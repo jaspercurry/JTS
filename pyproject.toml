@@ -22,7 +22,7 @@ streambox = [
     "numpy>=1.26,<3",
     "scipy>=1.13,<2",
     "spotipy==2.26.0",
-    "httpx==0.28.1",
+    "httpx==0.29.0",
     "gtfs-realtime-bindings==3.0.0",
     "protobuf==7.36.2",
     "rapidfuzz>=3.6,<4",
@@ -61,7 +61,7 @@ full = [
     # numpy 2.0 ABI, which numpy>=1.26,<3 above allows.
     "scipy>=1.13,<2",
     "spotipy==2.26.0",
-    "httpx==0.28.1",
+    "httpx==0.29.0",
     "onnxruntime>=1.29",
     # The subway fallback only needs the standard GTFS-Realtime wire
     # schema. nyct-gtfs hard-pins the unsupported protobuf 4.25.3 runtime;
@@ -124,7 +124,7 @@ fast-landing = [
     # tests/test_sound_plumbing.py imports sound_setup in a clean child
     # process to prove NumPy/SciPy stay out of cold start. The import reaches
     # the Camilla config parser, whose only non-base dependency is PyYAML.
-    "pyyaml==6.0.3",
+    "pyyaml==6.0.4",
 ]
 openwakeword-onnx = [
     # Support deps for the ONNX-only openWakeWord runtime installed with
