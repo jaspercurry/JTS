@@ -393,10 +393,13 @@ def _unannounced(program: Mapping[str, Any]) -> Mapping[str, Any]:
                          for s in segments if s not in prelude]}
 
 
-def take_stimulus_id(program: Mapping[str, Any]) -> str:
+def take_stimulus_id(program: Mapping[str, Any]) -> str | None:
     """The ``stimulus_id`` of the stimulus a take measures: its program's, less
     the courtesy prelude, so the take that announces a run keys and compares
-    with the run's other takes (ADR-0417)."""
+    with the run's other takes (ADR-0417). A document of an older schema names
+    none."""
+    if "stimulus_id" not in program:
+        return None
     stimulus = _unannounced(program)
     if stimulus is program:
         return str(program["stimulus_id"])
