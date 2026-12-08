@@ -102,8 +102,8 @@ def build_tuning_handoff_binding(
 ) -> dict[str, Any]:
     """Which speaker, declarations, applied tune and round this prompt names.
 
-    **No credential of any kind belongs here** — not the control token, not a
-    PSK, not the peer id. Anything here is disclosed to a third-party chat.
+    **No credential of any kind belongs here** — not the household secret,
+    not a PSK, not the peer id. Anything here is disclosed to a third-party chat.
     """
     identity = read_identity()
     revision = design_draft.get("revision")

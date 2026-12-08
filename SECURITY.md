@@ -53,8 +53,10 @@ setup wizards under `jasper/web/` share those guards and add a
 double-submit CSRF token (SameSite=Strict cookie) on every state-changing
 request. A DNS-rebinding / cross-site browser should not be able to read
 masked wizard pages, write Wi-Fi PSKs, Home Assistant tokens, or API
-keys, or trigger reboots. These guards do not stop a program on the LAN
-that sends its own requests (for example `curl`).
+keys, or trigger reboots. The Origin must match the request's host and
+port. These guards do not stop a program on the LAN that sends its own
+requests (for example `curl`), nor a form POST from a very old browser
+that sends neither `Origin` nor `Sec-Fetch-Site`.
 
 ### Threat model — what network position gets you
 

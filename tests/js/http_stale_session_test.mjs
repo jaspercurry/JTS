@@ -38,7 +38,8 @@ globalThis.location = { reload() { reloadCalled = true; } };
 
 let nextResponse = null;
 let lastInit = null;
-globalThis.fetch = async (_path, init) => { lastInit = init; return nextResponse; };
+let lastPath = null;
+globalThis.fetch = async (path, init) => { lastPath = path; lastInit = init; return nextResponse; };
 
 function jsonResponse(status, jsonBody) {
   return { ok: status >= 200 && status < 300, status, async json() { return jsonBody; } };
@@ -50,7 +51,7 @@ function htmlResponse(status) {
   };
 }
 
-const { postJSON, isStaleSessionRejection } = await import(
+const { getJSON, postJSON, isStaleSessionRejection } = await import(
   "../../deploy/assets/shared/js/http.js"
 );
 
@@ -152,6 +153,48 @@ check(
   check(
     lastInit.method === "POST" && lastInit.body === JSON.stringify({ curve_id: "harman" }),
     "the options bag leaves the method and JSON body alone",
+  );
+}
+
+// --- getJSON: success body, the server's verdict, and non-JSON fallbacks ---
+{
+  nextResponse = jsonResponse(200, { value: 7 });
+  const body = await getJSON("/probe");
+  check(JSON.stringify(body) === JSON.stringify({ value: 7 }), "getJSON returns the success body");
+  check(
+    lastPath === "/probe" && JSON.stringify(lastInit) === JSON.stringify({ cache: "no-store" }),
+    "getJSON fetches the path with cache: no-store",
+  );
+}
+async function getJSONError(response) {
+  nextResponse = response;
+  try {
+    await getJSON("/probe");
+  } catch (err) {
+    return err;
+  }
+  return null;
+}
+{
+  const err = await getJSONError(jsonResponse(409, { error: "not_ready" }));
+  check(
+    err && err.message === "not_ready" && err.status === 409 && err.body.error === "not_ready",
+    "getJSON keeps the server's JSON error verdict",
+  );
+}
+{
+  const err = await getJSONError(htmlResponse(502));
+  check(
+    err && err.message === "HTTP 502" && err.status === 502 && err.body === null,
+    "getJSON falls back to the status for a non-JSON error",
+  );
+}
+{
+  const err = await getJSONError(htmlResponse(403));
+  check(
+    err && err.status === 403 && err.body === null &&
+      err.message === "Request rejected (HTTP 403). Reload the page and try again.",
+    "a non-JSON 403 is actionable, not a JSON parse error",
   );
 }
 

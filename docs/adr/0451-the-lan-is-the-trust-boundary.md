@@ -26,6 +26,12 @@
     every POST passes the Host, Origin and Fetch-Metadata check, before any
     route runs (`jasper/net/http_security.py`). The web wizards keep the same
     guard plus double-submit CSRF (SameSite=Strict) on every POST.
+  - The custom token header also forced a CORS preflight, which
+    jasper-control never answers, so a page on another port of the same host
+    could not POST to it; the Origin check now compares the port too (a Host
+    with no port, as nginx forwards it, matches the scheme's default port).
+    Accepted now: a form POST from a very old browser that sends neither
+    `Origin` nor `Sec-Fetch-Site` passes the guard, as `curl` does.
   - `/grouping/set` keeps the household credential (`X-JTS-Household`): a
     paired speaker refuses it without the matching header. An unpaired
     speaker accepts it, because the first bond hands out the credential over

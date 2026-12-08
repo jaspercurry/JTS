@@ -86,8 +86,36 @@ def test_management_read_rejects_cross_site_fetch_metadata():
             id="allows_missing_origin_for_non_browser_clients",
         ),
         pytest.param(
-            _headers(Host="jts.local:8780", Origin="http://jts.local"), (True, "ok"),
-            id="allows_same_host_browser_origin",
+            _headers(Host="jts.local", Origin="http://jts.local"), (True, "ok"),
+            id="allows_same_host_page_through_nginx",
+        ),
+        pytest.param(
+            _headers(Host="jts.local", Origin="https://jts.local"), (True, "ok"),
+            id="allows_https_page_through_nginx",
+        ),
+        pytest.param(
+            _headers(Host="jts.local:8770", Origin="http://jts.local:8770"), (True, "ok"),
+            id="allows_direct_same_port_access",
+        ),
+        pytest.param(
+            _headers(Host="192.168.1.23:8780", Origin="http://192.168.1.23:8780"),
+            (True, "ok"),
+            id="allows_ip_address_host_same_port",
+        ),
+        pytest.param(
+            _headers(Host="jts.local:8780", Origin="http://jts.local:1780"),
+            (False, "origin_host_mismatch"),
+            id="rejects_same_host_other_port",
+        ),
+        pytest.param(
+            _headers(Host="jts.local:8780", Origin="http://jts.local"),
+            (False, "origin_host_mismatch"),
+            id="rejects_default_port_page_against_explicit_port",
+        ),
+        pytest.param(
+            _headers(Host="jts.local", Origin="http://jts.local:1780"),
+            (False, "origin_host_mismatch"),
+            id="rejects_non_default_origin_port_through_nginx",
         ),
         pytest.param(
             _headers(Host="127.0.0.1:8780", Origin="http://localhost:8780"), (True, "ok"),

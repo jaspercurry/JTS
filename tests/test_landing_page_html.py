@@ -955,3 +955,11 @@ def test_landing_page_stereo_pair_banner_wiring() -> None:
     # nginx exposes GET /grouping on the landing origin.
     nginx = _nginx_conf(_NGINX_PATH)
     assert "location = /grouping" in nginx
+
+
+@pytest.mark.parametrize("profile", tuple(nginx_site.PROFILE_CONFS))
+def test_nginx_serves_landing_no_store(profile: str) -> None:
+    """The install-rendered landing page must never be cached past a re-install."""
+    m = re.search(r"location\s*=\s*/\s*\{(.*?)\}", nginx_site.conf_text(profile), flags=re.S)
+    assert m, f"{profile} conf missing the `location = /` landing block"
+    assert "no-store" in m.group(1)
