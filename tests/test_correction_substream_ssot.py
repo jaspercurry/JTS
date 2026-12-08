@@ -134,7 +134,6 @@ def test_guard_detects_a_reintroduced_literal(tmp_path) -> None:
 # jasper.audio_measurement.correction_lane and not beside the sweep kernel.
 _LIGHT_CONSUMERS = (
     "jasper.web.sound_setup",
-    "jasper.web.sync_flow",
 )
 
 # Poisoned so a transitive re-import can't hide behind an already-installed

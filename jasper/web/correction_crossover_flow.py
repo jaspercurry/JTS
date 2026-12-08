@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""HTTPS active-crossover microphone measurement flow."""
+"""Active-crossover microphone measurement flow."""
 
 from __future__ import annotations
 

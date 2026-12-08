@@ -297,14 +297,13 @@ def test_design_language_doc_is_reachable_and_dated():
 
 # ---------------------------------------------------------------- #
 # docs/UX-AUDIT-2026-09-03.md §5.2 — every page shell renders        #
-# `.app-header` (recurrence: /balance/ [deleted], /sync/ [moved]).   #
+# `.app-header` (recurrence: /balance/ and /sync/, both deleted).    #
 # ---------------------------------------------------------------- #
 
 # A "page" is a *_setup.py/*_flow.py/*_page.py module that owns a page shell
 # (it calls canonical_page() itself). A pure router that delegates every GET
-# route to another such module, or a stateless helper (pair_flow.py,
-# active_speaker_flow.py), renders no shell of its own and is not a page for
-# this guard.
+# route to another such module, or a stateless helper, renders no shell of
+# its own and is not a page for this guard.
 _PAGE_SHELL_MODULES = tuple(
     p for p in (
         sorted((ROOT / "jasper" / "web").glob("*_setup.py"))

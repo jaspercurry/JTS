@@ -84,24 +84,6 @@ const { refs } = await loadEsm(repoPath("deploy/assets/rooms/js/main.js"), {
   exportNames: ["refs"],
 });
 
-function collectAnchors(node, out) {
-  if (!node || !Array.isArray(node.children)) return out;
-  if (node.tagName === "a") out.push(node);
-  for (const child of node.children) collectAnchors(child, out);
-  return out;
-}
-
-const hrefs = collectAnchors(refs.bondCard.el, []).map(
-  (a) => a.getAttribute("href"),
-);
-assert.deepEqual(hrefs, ["sync/"], "bond card links only its timing child");
-for (const href of hrefs) {
-  assert.ok(
-    !/^([a-z][a-z0-9+.-]*:|\/\/)/i.test(href),
-    `bond card anchor must stay on this origin, got ${href}`,
-  );
-}
-
 function buttons(node) {
   return [node, ...node.children.flatMap(buttons)].filter((el) => el.tagName === "button");
 }

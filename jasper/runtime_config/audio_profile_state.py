@@ -20,18 +20,16 @@ from dataclasses import dataclass
 from typing import Any, Mapping
 
 from jasper.chip_aec.health import (
-    ACTION_RECOMMISSION, ENV_KEYS, STATUS_DISCLOSED_STALE, STATUS_READY,
+    ACTION_RECOMMISSION, ACTION_WAIT_FOR_OUTPUTD, ENV_KEYS, STATUS_DISCLOSED_STALE,
+    STATUS_READY,
     AlignmentHealth,
-)
-from jasper.chip_aec.policy import (
-    ACTION_USE_SOFTWARE_OR_TEST, STATUS_TESTING, permits_selection,
 )
 from jasper.aec.bridge_engines import DTLN_ENABLED_ENV
 from jasper.platform.env_load import parse_bool_value
 from jasper.mics import xvf3800
 from jasper.mics.profile_ids import (
     PROFILE_AUTO, PROFILE_CUSTOM, PROFILE_DIRECT_MIC,
-    PROFILE_XVF_CHIP_AEC, PROFILE_XVF_CHIP_AEC_TESTING, PROFILE_XVF_SOFTWARE_AEC3,
+    PROFILE_XVF_CHIP_AEC, PROFILE_XVF_SOFTWARE_AEC3,
 )
 from jasper.mics.xvf3800 import (
     AEC_MIC_DEVICE_ENV,
@@ -61,7 +59,6 @@ WAKE_LEG_DEFAULTS: tuple[tuple[str, str, bool], ...] = (
 SELECTABLE_PROFILES = (
     PROFILE_AUTO,
     PROFILE_XVF_CHIP_AEC,
-    PROFILE_XVF_CHIP_AEC_TESTING,
     PROFILE_XVF_SOFTWARE_AEC3,
     PROFILE_DIRECT_MIC,
 )
@@ -162,11 +159,6 @@ def normalize_audio_input_profile(raw: str, default: str = PROFILE_CUSTOM) -> st
         "chip_aec": PROFILE_XVF_CHIP_AEC,
         "chip": PROFILE_XVF_CHIP_AEC,
         "hardware_aec": PROFILE_XVF_CHIP_AEC,
-        "xvf_chip_aec_trial": PROFILE_XVF_CHIP_AEC_TESTING,
-        "xvf_chip_aec_test": PROFILE_XVF_CHIP_AEC_TESTING,
-        "chip_aec_testing": PROFILE_XVF_CHIP_AEC_TESTING,
-        "chip_aec_trial": PROFILE_XVF_CHIP_AEC_TESTING,
-        "hardware_aec_testing": PROFILE_XVF_CHIP_AEC_TESTING,
         "xvf_software": PROFILE_XVF_SOFTWARE_AEC3,
         "software_aec3": PROFILE_XVF_SOFTWARE_AEC3,
         "aec3": PROFILE_XVF_SOFTWARE_AEC3,
@@ -196,11 +188,9 @@ def infer_audio_input_profile(intent: AecIntent) -> str:
 
 
 def validation_profile(profile: str | None) -> str | None:
-    """Map UI/testing profiles to their physical validation artifact key."""
+    """Map UI profiles to their physical validation artifact key."""
 
     normalized = normalize_audio_input_profile(profile or "", default=PROFILE_CUSTOM)
-    if normalized == PROFILE_XVF_CHIP_AEC_TESTING:
-        return PROFILE_XVF_CHIP_AEC
     if normalized == PROFILE_CUSTOM:
         return None
     return normalized
@@ -226,7 +216,7 @@ def profile_env_updates(profile: str) -> dict[str, str]:
             "JASPER_WAKE_LEG_CHIP_AEC_150": "0",
             "JASPER_WAKE_LEG_CHIP_AEC_210": "0",
         })
-    elif normalized in {PROFILE_XVF_CHIP_AEC, PROFILE_XVF_CHIP_AEC_TESTING}:
+    elif normalized == PROFILE_XVF_CHIP_AEC:
         updates.update({
             AEC_MODE_ENV: AEC_MODE_AUTO,
             "JASPER_WAKE_LEG_RAW": "0",
@@ -264,19 +254,14 @@ def resolve_profile_wake_legs(
     """Runtime AEC mode and wake legs the reconciler applies for a profile.
 
     `profile_env_updates` owns the per-profile vectors; runtime capability
-    only decides which of them a chip-seeking profile lands on. `custom`
-    yields no keys — the operator's own mode and legs stand.
+    only decides which of them a chip-seeking profile lands on: the chip is
+    the only echo canceller, so without it the mic runs direct (ADR-0450).
+    `custom` yields no keys — the operator's own mode and legs stand.
     """
 
     normalized = normalize_audio_input_profile(profile, default=PROFILE_CUSTOM)
-    if normalized in (
-        PROFILE_AUTO,
-        PROFILE_XVF_CHIP_AEC,
-        PROFILE_XVF_CHIP_AEC_TESTING,
-    ):
-        normalized = (
-            PROFILE_XVF_CHIP_AEC if chip_available else PROFILE_XVF_SOFTWARE_AEC3
-        )
+    if normalized in (PROFILE_AUTO, PROFILE_XVF_CHIP_AEC):
+        normalized = PROFILE_XVF_CHIP_AEC if chip_available else PROFILE_DIRECT_MIC
     updates = profile_env_updates(normalized)
     updates.pop("JASPER_AUDIO_INPUT_PROFILE")
     return updates
@@ -305,15 +290,15 @@ def resolve_audio_input_intent(
                 profile_selection=selection,
             )
         return AecIntent(
-            mode="auto",
-            raw_enabled=True,
+            mode="disabled",
+            raw_enabled=False,
             dtln_enabled=False,
             chip_aec_enabled=False,
             chip_aec_150_enabled=False,
             chip_aec_210_enabled=False,
             profile_selection=selection,
         )
-    if selection in {PROFILE_XVF_CHIP_AEC, PROFILE_XVF_CHIP_AEC_TESTING}:
+    if selection == PROFILE_XVF_CHIP_AEC:
         return AecIntent(
             mode="auto",
             raw_enabled=False,
@@ -493,13 +478,12 @@ def _software_aec3_engine(runtime: RuntimeAecEnv) -> _Engine:
     return "Software AEC3", "WebRTC AEC3 via :9876", legs, PROFILE_XVF_SOFTWARE_AEC3
 
 
-def _chip_engine(runtime: RuntimeAecEnv, profile: str) -> _Engine:
-    testing = profile == PROFILE_XVF_CHIP_AEC_TESTING
+def _chip_engine(runtime: RuntimeAecEnv) -> _Engine:
     return (
-        "Chip-AEC testing" if testing else "Chip-AEC",
+        "Chip-AEC",
         _chip_session_source(runtime),
         _chip_wake_legs(runtime),
-        PROFILE_XVF_CHIP_AEC_TESTING if testing else PROFILE_XVF_CHIP_AEC,
+        PROFILE_XVF_CHIP_AEC,
     )
 
 
@@ -519,7 +503,6 @@ def _wake_engine(
     aec_auto: bool,
     bridge_active: bool,
     chip_claimable: bool,
-    chip_profile: str,
 ) -> _Engine | None:
     """The engine carrying the wake path right now, or None if none is.
 
@@ -535,7 +518,7 @@ def _wake_engine(
         return _direct_mic_engine(runtime)
     carrier = runtime.primary_device.startswith("udp:")
     if chip_claimable and runtime.chip_enabled and bridge_active and carrier:
-        return _chip_engine(runtime, chip_profile)
+        return _chip_engine(runtime)
     if bridge_active and (carrier or runtime.raw_device):
         return _software_aec3_engine(runtime)
     if (
@@ -580,7 +563,6 @@ def build_audio_profile_status(
     *,
     bridge_active: bool,
     chip_available: bool,
-    chip_gate: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Classify intent + observed runtime facts into status payloads.
 
@@ -593,24 +575,9 @@ def build_audio_profile_status(
         intent.profile_selection,
         default=infer_audio_input_profile(intent),
     )
-    gate = dict(chip_gate or {})
-    gate_auto_allowed = bool(gate.get("auto_allowed", chip_available))
-    # The two selections that arm chip-AEC by hand rather than by policy: the
-    # testing profile, and a custom profile whose chip leg the operator set and
-    # the reconciler honours. `permits_selection` owns what that buys them.
-    custom_chip_leg = selection == PROFILE_CUSTOM and intent.chip_aec_enabled
-    explicitly_armed = (
-        selection == PROFILE_XVF_CHIP_AEC_TESTING or custom_chip_leg
-    )
-    gate_permitted = permits_selection(
-        auto_allowed=gate_auto_allowed, testing_requested=explicitly_armed
-    )
-    gate_detail = str(gate.get("detail") or "")
-    gate_status = str(gate.get("status") or "")
-    chip_allowed_for_selection = chip_available and gate_permitted
     requested_intent = resolve_audio_input_intent(
         intent,
-        chip_available=chip_allowed_for_selection,
+        chip_available=chip_available,
     )
     managed_xvf = mic.xvf_present and selection != PROFILE_CUSTOM
     if managed_xvf:
@@ -627,11 +594,10 @@ def build_audio_profile_status(
         requested_profile = (
             PROFILE_XVF_CHIP_AEC
             if requested_intent.chip_aec_enabled
-            else PROFILE_XVF_SOFTWARE_AEC3
+            else PROFILE_DIRECT_MIC
         )
     elif selection in {
         PROFILE_XVF_CHIP_AEC,
-        PROFILE_XVF_CHIP_AEC_TESTING,
         PROFILE_XVF_SOFTWARE_AEC3,
         PROFILE_DIRECT_MIC,
     }:
@@ -674,11 +640,8 @@ def build_audio_profile_status(
         if aec_device_mismatch else ""
     )
 
-    hardware_requested = requested_profile in {
-        PROFILE_XVF_CHIP_AEC,
-        PROFILE_XVF_CHIP_AEC_TESTING,
-    }
-    # Serving rule for both records: jasper.chip_aec.policy's module docstring.
+    hardware_requested = requested_profile == PROFILE_XVF_CHIP_AEC
+    # Serving rule: AlignmentHealth.applies_to.
     alignment = runtime.chip_aec_alignment
     alignment_owned = alignment.applies_to(selection, custom_profile=PROFILE_CUSTOM)
     alignment_status = alignment.status if alignment_owned else ""
@@ -688,14 +651,14 @@ def build_audio_profile_status(
     # someone else's path.
     alignment_permits_chip = alignment_status == STATUS_READY or not alignment_owned
     # A device mismatch means the bridge is not capturing the detected XVF, so
-    # what arrives cannot be this mic's chip beam. The beam plan and the DAC
-    # gate answer whether chip-AEC may arm, not what the bridge is carrying, so
-    # they gate the ready arm alone: a disclosed box keeps the armed chip legs
-    # the reconciler left running under its disclosure.
+    # what arrives cannot be this mic's chip beam. The beam plan answers
+    # whether chip-AEC may arm, not what the bridge is carrying, so it gates
+    # the ready arm alone: a disclosed box keeps the armed chip legs the
+    # reconciler left running under its disclosure.
     chip_claimable = bool(
         not aec_device_mismatch
         and (
-            (chip_available and gate_permitted and alignment_permits_chip)
+            (chip_available and alignment_permits_chip)
             or alignment_status == STATUS_DISCLOSED_STALE
         )
     )
@@ -705,7 +668,6 @@ def build_audio_profile_status(
         aec_auto=requested_intent.mode == "auto",
         bridge_active=bridge_active,
         chip_claimable=chip_claimable,
-        chip_profile=requested_profile,
     )
     running_profile = running_engine[3] if running_engine is not None else None
     disclosed_engine = (
@@ -718,7 +680,7 @@ def build_audio_profile_status(
     chip_engine = (
         running_engine
         if alignment_permits_chip
-        and running_profile in {PROFILE_XVF_CHIP_AEC, PROFILE_XVF_CHIP_AEC_TESTING}
+        and running_profile == PROFILE_XVF_CHIP_AEC
         else None
     )
     software_engine = (
@@ -733,10 +695,16 @@ def build_audio_profile_status(
         and alignment_status
         and alignment_status not in {STATUS_READY, STATUS_DISCLOSED_STALE}
     ):
-        processing_mode = "Chip-AEC parked"
-        session_source = "parked pending chip-AEC alignment"
-        wake_legs: list[str] = []
-        active_profile: str | None = None
+        wake_legs: list[str]
+        active_profile: str | None
+        if running_engine is not None and running_profile == PROFILE_DIRECT_MIC:
+            # A chip fault degrades to the direct mic (ADR-0450).
+            processing_mode, session_source, wake_legs, active_profile = running_engine
+        else:
+            processing_mode = "Chip-AEC parked"
+            session_source = "parked pending chip-AEC alignment"
+            wake_legs = []
+            active_profile = None
         profile_state = alignment_status
         profile_reason = (
             alignment.reason or "Managed XVF chip-AEC alignment is not ready."
@@ -748,21 +716,23 @@ def build_audio_profile_status(
         # say what chip-AEC lost. A disclosed box with no live engine keeps
         # the pending/waiting arms below: it is not running anything to claim.
         processing_mode, session_source, wake_legs, active_profile = disclosed_engine
+        if alignment.action == ACTION_WAIT_FOR_OUTPUTD:
+            # aec-init left the chip bypassed: no echo cancel until it re-runs.
+            processing_mode = "Chip-AEC pending"
         profile_state = STATUS_DISCLOSED_STALE
         profile_reason = alignment.reason or "Chip-AEC is not fully armed."
         profile_action = alignment.action
     elif direct_engine is not None:
         processing_mode, session_source, wake_legs, active_profile = direct_engine
         profile_state = "disabled"
-        profile_reason = "AEC mode is disabled."
+        profile_reason = (
+            "This mic has no chip AEC; it is captured directly."
+            if selection == PROFILE_AUTO else "AEC mode is disabled."
+        )
     elif chip_engine is not None:
         processing_mode, session_source, wake_legs, active_profile = chip_engine
         profile_state = "active"
-        profile_reason = (
-            "Chip-AEC testing runtime env is applied."
-            if active_profile == PROFILE_XVF_CHIP_AEC_TESTING
-            else "Chip-AEC runtime env is applied."
-        )
+        profile_reason = "Chip-AEC runtime env is applied."
     else:
         if software_engine is not None:
             (
@@ -787,33 +757,17 @@ def build_audio_profile_status(
         elif not bridge_active:
             profile_state = "waiting_bridge"
             profile_reason = "AEC bridge is not active yet."
-        elif hardware_requested and not chip_allowed_for_selection:
+        elif hardware_requested and not chip_available:
             # ADR-0101: unproven chip-AEC is a disclosure on a box that is
             # hearing and a refusal only on one that is not, so the state
             # follows the engine the wake path actually has.
             profile_reason = (
                 "Chip-AEC needs a validated XVF3800 chip beam plan for "
                 "the detected mic geometry."
-                if not chip_available
-                else gate_detail or "Chip-AEC is not permitted for this output DAC."
             )
-            if active_profile is None:
-                profile_state = "unavailable"
-            else:
-                # The GATE's own disclosure, for a box whose blocked chip-AEC no
-                # alignment status describes; `disclosed_engine` above serves the
-                # ones the reconciler already published an alignment reason for.
-                profile_state = STATUS_DISCLOSED_STALE
-                # `action` is operator text, while the gate answers in action
-                # CODES. Only the uncodified-DAC code has a command behind it —
-                # the one the reconciler pairs with its own disclosure of that
-                # same condition; every other code is said by `reason` instead.
-                profile_action = (
-                    ACTION_RECOMMISSION
-                    if str(gate.get("recommended_action") or "")
-                    == ACTION_USE_SOFTWARE_OR_TEST
-                    else ""
-                )
+            profile_state = (
+                "unavailable" if active_profile is None else STATUS_DISCLOSED_STALE
+            )
         elif hardware_requested:
             profile_state = "pending"
             profile_reason = (
@@ -840,15 +794,9 @@ def build_audio_profile_status(
             "Chip-AEC needs a validated XVF3800 chip beam plan for the "
             "detected mic geometry."
         )
-    if hardware_requested and chip_available and not gate_permitted:
-        if gate_status:
-            warnings.append(f"Chip-AEC DAC gate is {gate_status}: {gate_detail}")
-        else:
-            warnings.append("Chip-AEC is not permitted for this output DAC.")
     if (
         hardware_requested
         and chip_available
-        and gate_permitted
         and bridge_active
         and chip_engine is None
     ):
@@ -861,11 +809,6 @@ def build_audio_profile_status(
         warnings.append("XVF3800 mic is not detected.")
     if mic.probe_error:
         warnings.append(f"Microphone probe failed: {mic.probe_error}")
-    if hardware_requested and gate_status == STATUS_TESTING:
-        warnings.append(
-            "Chip-AEC testing profile is active; this output DAC path is not "
-            "approved for automatic production chip-AEC."
-        )
 
     audio_profile: dict[str, Any] = {
         "selection": selection,
@@ -879,8 +822,6 @@ def build_audio_profile_status(
         # so UI surfaces gate on a boolean rather than matching prose.
         "commission_recommended": profile_action == ACTION_RECOMMISSION,
     }
-    if gate:
-        audio_profile["chip_aec_gate"] = gate
 
     return {
         "audio_profile": audio_profile,
@@ -937,7 +878,6 @@ def audio_profile_status(
     *,
     bridge_active: bool,
     mic: MicProbe | None = None,
-    chip_gate: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Probe the mic, then classify: the one audio-profile status reader.
 
@@ -955,5 +895,4 @@ def audio_profile_status(
         mic,
         bridge_active=bridge_active,
         chip_available=mic.chip_aec_supported,
-        chip_gate=chip_gate,
     )

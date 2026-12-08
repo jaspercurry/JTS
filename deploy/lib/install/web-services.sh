@@ -4,67 +4,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# Management web surface for deploy/install.sh: TLS, landing page, nginx, polkit rules, writable dirs.
-
-provision_correction_tls() {
-    # The measurement pages require HTTPS because getUserMedia (mic capture)
-    # only works in a secure context. There's no way around this in
-    # any browser, so we provision a private CA the user trusts once
-    # on iOS, then issue a server cert from it for jts.local.
-    #
-    # CA is generated once and preserved across reinstalls so the
-    # iOS trust survives upgrades. Server cert is re-issued every
-    # install (cheap, and lets a hostname change propagate).
-    #
-    # 825-day server cert expiry is Apple's hard ceiling — Safari
-    # rejects leaf certs valid longer than that since iOS 13. CA
-    # cert can be longer (10 years).
-    #
-    # See deploy/nginx-jasper.conf "Why HTTPS is added back" for context.
-    local hostname="${JASPER_HOSTNAME:-jts.local}"
-    local ca_dir=/var/lib/jasper/ca
-    local ssl_dir=/etc/nginx/ssl
-    install -d -m 0700 "${ca_dir}"
-    install -d -m 0755 "${ssl_dir}"
-
-    if [[ ! -f "${ca_dir}/ca.crt" || ! -f "${ca_dir}/ca.key" ]]; then
-        echo "  generating measurement-page private CA at ${ca_dir}/ca.crt"
-        openssl genrsa -out "${ca_dir}/ca.key" 4096 2>/dev/null
-        openssl req -x509 -new -nodes -key "${ca_dir}/ca.key" \
-            -sha256 -days 3650 -out "${ca_dir}/ca.crt" \
-            -subj "/CN=JTS Speaker Local CA" 2>/dev/null
-        chmod 0600 "${ca_dir}/ca.key"
-    fi
-
-    local tmp_csr tmp_ext
-    tmp_csr=$(mktemp)
-    tmp_ext=$(mktemp)
-    openssl genrsa -out "${ssl_dir}/jts.local.key" 2048 2>/dev/null
-    openssl req -new -key "${ssl_dir}/jts.local.key" \
-        -out "${tmp_csr}" -subj "/CN=${hostname}" 2>/dev/null
-    # Always include "jts.local" + 127.0.0.1 in SANs so the cert
-    # works whether the user typed the configured hostname or the
-    # default mDNS name. Wildcard covers any future sub-host
-    # (e.g. correction.jts.local if we split routes later).
-    cat > "${tmp_ext}" <<EOF
-subjectAltName = DNS:${hostname}, DNS:*.${hostname}, DNS:jts.local, IP:127.0.0.1
-extendedKeyUsage = serverAuth
-EOF
-    openssl x509 -req -in "${tmp_csr}" -CA "${ca_dir}/ca.crt" \
-        -CAkey "${ca_dir}/ca.key" -CAcreateserial \
-        -out "${ssl_dir}/jts.local.crt" -days 825 -sha256 \
-        -extfile "${tmp_ext}" 2>/dev/null
-    chmod 0600 "${ssl_dir}/jts.local.key"
-    rm -f "${tmp_csr}" "${tmp_ext}"
-
-    # Publish CA for download by iOS (chicken-and-egg: user can't
-    # trust HTTPS until they've installed this file, so it's served
-    # over plain HTTP at http://<host>/jts-root-ca.crt — see the
-    # location block in nginx-jasper.conf).
-    install -d -m 0755 /usr/share/jasper-web
-    install -m 0644 "${ca_dir}/ca.crt" /usr/share/jasper-web/jts-root-ca.crt
-    echo "  measurement-page TLS provisioned (server cert for ${hostname}, CA at /usr/share/jasper-web/jts-root-ca.crt)"
-}
+# Management web surface for deploy/install.sh: landing page, nginx, polkit rules, writable dirs.
 
 install_management_static_assets() {
     local index_src="$1"
@@ -195,22 +135,12 @@ install_nginx_site_conf() {
     systemctl reload nginx
 }
 
-NGINX_PUBLIC_SURFACE="http://<host>/{,sources/,sound/,assistant/,system/} + https://<host>/sound/{speaker/crossover/,measurements/,bass/,pair/sync/} are live"
+NGINX_PUBLIC_SURFACE="http://<host>/{,sources/,sound/,assistant/,system/} are live"
 
 install_nginx_site() {
-    # Standalone nginx site that reverse-proxies /spotify/ (multi-account
-    # OAuth web flow) and /assistant/voice/ (voice-provider config wizard)
-    # on plain HTTP. The /sound/* measurement routes are proxied on both
-    # listeners, but browser mic capture only works on the HTTPS one:
-    # getUserMedia grants mic access in a secure context only. That origin is
-    # the installer's own self-signed cert, so it is entered deliberately and
-    # never by redirect — a cert interstitial is un-automatable (issue #2632).
-    # The legacy routes stay HTTP — Spotify's HTTPS requirement is satisfied
-    # by the GitHub Pages bounce, and there's no point breaking working flows
-    # for one feature. Google rejects mDNS redirect URIs, so /assistant/google/
-    # stays HTTP and its bounce returns to /google/callback over HTTP. The
-    # correction-only cert is provisioned by provision_correction_tls() before
-    # this function runs.
+    # Standalone plain-HTTP nginx site. Spotify's HTTPS redirect requirement
+    # is met by the GitHub Pages bounce; Google rejects mDNS redirect URIs, so
+    # its bounce returns to /google/callback over HTTP too.
     install_management_static_assets "${REPO_DIR}/deploy/index.html"
     tune_nginx_worker_processes
     install_nginx_site_conf "${REPO_DIR}/deploy/nginx-jasper.conf" /etc/nginx

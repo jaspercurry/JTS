@@ -23,7 +23,6 @@ from ._shared import (
     run,
     systemctl_unavailable_result,
 )
-from ...identity import identity_state
 from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR, camilla_statefile
 from ...active_speaker.environment import (
     classify_camilla_config_text,
@@ -46,11 +45,6 @@ REASON_IDLE_HOLDS_JOURNAL_UNREADABLE = "idle_holds_journal_unreadable"
 REASON_IDLE_HOLDS_NONE = "idle_holds_none"
 REASON_IDLE_HOLD_LEAKED = "idle_hold_leaked"
 
-REASON_HTTPS_ASSETS_NOT_INSTALLED = "https_assets_not_installed"
-REASON_HTTPS_ASSETS_UNREACHABLE = "https_assets_unreachable"
-REASON_HTTPS_ASSETS_HTTP_REDIRECT = "https_assets_http_redirect"
-REASON_HTTPS_ASSETS_UNEXPECTED_STATUS = "https_assets_unexpected_status"
-
 REASON_STATE_DIRS_NOT_DIRECTORIES = "state_dirs_not_directories"
 REASON_STATE_DIRS_NOT_WRITABLE = "state_dirs_not_writable"
 REASON_STATE_DIRS_MISSING = "state_dirs_missing"
@@ -61,12 +55,6 @@ REASON_CURRENT_CONFIG_FLAT_BASE = "current_config_flat_base"
 REASON_CURRENT_CONFIG_MANAGED = "current_config_managed"
 REASON_CURRENT_CONFIG_UNCLASSIFIED = "current_config_unclassified"
 REASON_CURRENT_CONFIG_ROOM_CORRECTION = "current_config_room_correction"
-
-REASON_CERT_NOT_INSTALLED = "cert_not_installed"
-REASON_CERT_IDENTITY_ABSENT = "cert_identity_absent"
-REASON_CERT_HOSTNAME_UNKNOWN = "cert_hostname_unknown"
-REASON_CERT_SAN_UNREADABLE = "cert_san_unreadable"
-REASON_CERT_SAN_MISMATCH = "cert_san_mismatch"
 
 REASON_MEASUREMENT_HOLD_CONTROL_UNREACHABLE = "measurement_hold_control_unreachable"
 REASON_MEASUREMENT_HOLD_ACTIVE = "measurement_hold_active"
@@ -235,72 +223,6 @@ def check_correction_idle_exit_holds() -> CheckResult:
     )
 
 
-def _probe_https_status(
-    host: str, port: int, path: str, *, timeout: float = 4.0
-) -> "tuple[int, str]":
-    """GET ``path`` over HTTPS without following redirects, returning
-    ``(status, location_header)``.
-
-    Verification is off on purpose: the cert is from a private CA and this
-    probe checks nginx *routing*, not validity. ``http.client`` rather than
-    ``urllib`` because it does not follow redirects — the redirect target is
-    the signal."""
-    import http.client
-    import ssl
-
-    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-    ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE
-    conn = http.client.HTTPSConnection(host, port, context=ctx, timeout=timeout)
-    try:
-        conn.request("GET", path)
-        resp = conn.getresponse()
-        return resp.status, (resp.getheader("Location", "") or "")
-    finally:
-        conn.close()
-
-@doctor_check()
-def check_correction_https_assets() -> CheckResult:
-    """nginx's 443 block must serve ``/assets/``, not redirect it to HTTP.
-
-    The measurement pages are served over HTTPS (browser mic capture needs a
-    secure context) and link their CSS/ES modules by absolute path, so a 443
-    block that does not serve ``/assets/`` leaves them mixed-content-blocked.
-    ``check_web_design_assets`` covers the files existing on disk; this covers
-    them being *reachable over HTTPS*."""
-    web_root = Path(os.environ.get("JASPER_WEB_SHARE_DIR", "/usr/share/jasper-web"))
-    if not (web_root / "assets" / "app.css").is_file():
-        return CheckResult(
-            "correction HTTPS assets", "skipped", "web root not installed",
-            reason=REASON_HTTPS_ASSETS_NOT_INSTALLED,
-        )
-    try:
-        status, location = _probe_https_status("127.0.0.1", 443, "/assets/app.css")
-    except OSError:
-        return CheckResult(
-            "correction HTTPS assets", "skipped",
-            "nginx 443 not reachable (see the nginx / correction-web checks)",
-            reason=REASON_HTTPS_ASSETS_UNREACHABLE,
-        )
-    if status == 200:
-        return CheckResult(
-            "correction HTTPS assets", "ok",
-            "https://127.0.0.1/assets/app.css → 200",
-        )
-    if status in (301, 302, 307, 308) and location.startswith("http://"):
-        return CheckResult(
-            "correction HTTPS assets", "warn",
-            f"/assets over HTTPS → {status} → {location}: the measurement "
-            "pages' CSS/JS will be mixed-content-blocked. Add an `/assets/` location to "
-            "the nginx 443 server block and redeploy.",
-            reason=REASON_HTTPS_ASSETS_HTTP_REDIRECT,
-        )
-    return CheckResult(
-        "correction HTTPS assets", "warn",
-        f"https://127.0.0.1/assets/app.css → HTTP {status} (expected 200); redeploy.",
-        reason=REASON_HTTPS_ASSETS_UNEXPECTED_STATUS,
-    )
-
 # jasper-correction-web and jasper-web (WS1 drop) both run as this user; see
 # privsep.MANIFEST. Named here so a writability failure tells the operator
 # WHO is locked out, not just that the doctor's own check succeeded.
@@ -363,7 +285,7 @@ def _uploaded_calibrations_needing_sign_review() -> list[str]:
             continue
         if str(data.get("provider") or "") != "manual_upload":
             continue
-        if str(data.get("sign_convention") or "correction") == "correction":
+        if data.get("sign_convention") != calibration.DEFAULT_SIGN_CONVENTION:
             flagged.append(str(data.get("label") or data.get("calibration_id") or "?"))
     return flagged
 
@@ -485,64 +407,6 @@ def check_correction_current_config() -> CheckResult:
         "current correction", "ok",
         f"JTS-generated config with no room correction ({config_path})",
         reason=REASON_CURRENT_CONFIG_MANAGED,
-    )
-
-
-@doctor_check()
-def check_correction_cert_hostname() -> CheckResult:
-    """The measurement pages' TLS cert SAN must cover the name the LAN actually
-    resolves for this speaker.
-
-    install.sh issues the leaf cert for JASPER_HOSTNAME at deploy time, so a
-    later rename (operator or Avahi collision) leaves the SAN stale and the one
-    HTTPS wizard shows a browser warning. The effective name comes from
-    /var/lib/jasper/identity.env; the fix is a redeploy."""
-    label = "correction cert ↔ hostname"
-    cert_path = Path("/etc/nginx/ssl/jts.local.crt")
-    if not cert_path.is_file():
-        return CheckResult(
-            label, "skipped", "cert not installed",
-            reason=REASON_CERT_NOT_INSTALLED,
-        )
-    snap = identity_state.snapshot()
-    if snap.get("status") == "absent":
-        return CheckResult(
-            label, "skipped", "identity snapshot absent",
-            reason=REASON_CERT_IDENTITY_ABSENT,
-        )
-    effective = snap.get("avahi_hostname", "")
-    if not effective:
-        return CheckResult(
-            label, "skipped", "no effective hostname recorded",
-            reason=REASON_CERT_HOSTNAME_UNKNOWN,
-        )
-    try:
-        proc = subprocess.run(
-            ["openssl", "x509", "-in", str(cert_path), "-noout",
-             "-ext", "subjectAltName"],
-            capture_output=True, text=True, timeout=5,
-        )
-    except (OSError, subprocess.SubprocessError) as e:
-        return CheckResult(
-            label, "skipped", f"could not read cert SAN: {e}",
-            reason=REASON_CERT_SAN_UNREADABLE,
-        )
-    if proc.returncode != 0:
-        return CheckResult(
-            label, "warn",
-            f"openssl exited {proc.returncode} reading {cert_path}",
-            reason=REASON_CERT_SAN_UNREADABLE,
-        )
-    san = proc.stdout.lower()
-    if effective.lower() in san:
-        return CheckResult(label, "ok", f"SAN covers {effective}")
-    return CheckResult(
-        label, "warn",
-        f"cert SAN does not include the advertised name {effective} — "
-        "https://" + effective + "/sound/speaker/crossover/ will show a browser "
-        "warning. Redeploy (bash scripts/deploy-to-pi.sh) to regenerate "
-        "the leaf cert after converging the hostname.",
-        reason=REASON_CERT_SAN_MISMATCH,
     )
 
 

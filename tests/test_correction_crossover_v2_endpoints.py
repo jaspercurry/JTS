@@ -76,7 +76,7 @@ from jasper.active_speaker import baseline_profile
 import jasper.playback_state.capture_protocol as capture_protocol
 from jasper.playback_state.capture_protocol import MAX_TTL_S
 from jasper.web import correction_crossover_v2 as v2host
-from jasper.web import correction_capture, correction_crossover_backend, correction_runtime, correction_setup
+from jasper.web import correction_crossover_backend, correction_runtime, correction_setup
 from jasper.web import correction_crossover_v2_apply as v2apply
 from jasper.active_speaker.crossover_v2.conductor_context import ensure_crossover_preview_ready
 from jasper.web import correction_crossover_v2_status as v2status
@@ -1152,6 +1152,7 @@ def _seed_household_mic(tmp_path, monkeypatch):
     )
 
     record = store_calibration(
+        sign_convention="correction",
         text="20 -1\n100 0\n1000 1\n",
         provider="minidsp",
         model="minidsp_umik2",
@@ -2714,7 +2715,6 @@ def test_a_session_request_its_door_refuses_answers_its_code(monkeypatch, body, 
     monkeypatch.setattr(v2host, "resolve_conductor_context", lambda _: _inline_context(mono_output_topology()))
     v2volume.set_volume_plan_for_tests(SimpleNamespace(needs_recovery=False))
     monkeypatch.setattr(correction_runtime, "read_json_body", lambda _: body)
-    monkeypatch.setattr(correction_capture, "_crossover_blocking_phase", lambda: None)
     monkeypatch.setattr(correction_crossover_backend, "status_payload", lambda: {})
     replies = []
     handler = SimpleNamespace(path="/crossover/v2/session", idle_hold=contextlib.nullcontext,

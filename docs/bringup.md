@@ -735,8 +735,8 @@ fine, surface the exact fix when not):
   disclosed. State table:
   [Step 5](#step-5--bring-aec-online-reconcile-then-commission).
 - **AEC bridge service** — active whenever a mic profile needs its UDP
-  outputs. `ok` while it runs (software AEC3, or a chip beam forwarded with
-  WebRTC AEC3 bypassed) and under an explicit `JASPER_AEC_MODE` opt-out;
+  outputs. `ok` while it runs (a chip beam forwarded with WebRTC AEC3
+  bypassed) and under an explicit `JASPER_AEC_MODE` opt-out;
   `warn` with no XVF plugged in, or one still on 2-channel firmware; `fail`
   only when AEC should be on and the bridge isn't (a real bug — the row
   names the commands).
@@ -747,57 +747,6 @@ is `bash scripts/xvf-interrogate.sh --host
 
 ---
 
-## Phase 9 — Trust the speaker's HTTPS cert on each iPhone (one-time, 1 min per device)
-
-This step is **only required** if you want to use the speaker-timing
-wizard at `https://jts.local/sound/pair/sync/`. The Spotify and voice
-settings pages don't need it (they're plain HTTP). If you don't plan
-to measure yet, skip this section — you can come back any time.
-
-`getUserMedia` (microphone access in the browser) requires a secure
-context, so the measurement pages are the routes on this speaker that
-have to be HTTPS. `install.sh` provisions a private CA on the Pi the
-first time it runs and signs a server cert for `${JASPER_HOSTNAME}`
-from it; the user-visible step is installing that CA on each iPhone
-(or iPad, or Mac) once.
-
-On each iPhone:
-
-1. In Safari, visit `http://jts.local/jts-root-ca.crt`. Safari
-   downloads the file silently and prompts: *"This website is trying
-   to download a configuration profile. Do you want to allow this?"*
-   Tap **Allow**.
-2. Open the **Settings** app. There will be a new entry near the top:
-   *"Profile Downloaded — JTS Speaker Local CA"*. Tap it.
-3. Tap **Install** (top right). Enter your passcode if asked. Tap
-   **Install** again on the consent screen, then **Done**.
-4. Go to **Settings → General → About → Certificate Trust Settings**.
-   Toggle **JTS Speaker Local CA** on. iOS shows a confirmation
-   dialog warning that "Enabling this certificate for websites will
-   allow third parties to view any private data sent to websites" —
-   this is the standard warning Apple shows for any non-public CA
-   and is fine for a personal smart speaker on your home network.
-   Tap **Continue**.
-
-Verify by visiting `https://jts.local/sound/pair/sync/` in Safari. The
-page should load without a "Connection is not private" warning, and
-starting a measurement should bring up the standard iOS microphone
-permission prompt.
-
-If the cert was reissued after a hostname change, only the leaf cert
-changes — the CA on the iPhone keeps working, no re-trust needed.
-`bash scripts/deploy-to-pi.sh` forwards the hostname automatically.
-If you wipe `/var/lib/jasper/ca` and redeploy, the old CA still appears in
-Certificate Trust Settings but no longer matches; remove it (Settings
-→ General → VPN & Device Management → JTS Speaker Local CA → Remove
-Profile) and repeat steps 1-4.
-
-To remove the CA from an iPhone (e.g., decommissioning a speaker):
-**Settings → General → VPN & Device Management → JTS Speaker Local CA
-→ Remove Profile**.
-
----
-
 ## Optional: AEC bridge on/off
 
 `install.sh` runs `jasper-aec-reconcile`, which converges the AEC stack
@@ -805,10 +754,10 @@ against the mic it detects and clears stale UDP mic config when the XVF
 is absent. The household control is the profile picker at
 `http://jts.local/assistant/wake/`; to make the reconciler look again after a
 firmware flash, `sudo systemctl start jasper-aec-reconcile`. On a managed
-XVF that selection carries intent only: the reconciler arms chip AEC when
-the detected hardware can carry it. Otherwise, it selects software AEC3
-on 6-channel XVF firmware or direct capture on 2-channel firmware, with a
-disclosure. `JASPER_AUDIO_INPUT_PROFILE=custom` is the one
+XVF that selection carries intent only: the reconciler arms chip AEC on any
+6-channel XVF with a production beam plan, on the default delay until
+`jasper-aec-commission` banks one (ADR-0450). Otherwise it selects direct
+capture with no echo cancel, with a disclosure. `JASPER_AUDIO_INPUT_PROFILE=custom` is the one
 way to pin legs by hand.
 
 The bridge→voice transport is UDP localhost.
@@ -991,10 +940,12 @@ ALSA mixer to known-good values for the newly-exposed ch2-5 (the stale-mute
 trap — see "Why the reconciler step matters" below). `jasper-aec-commission`
 then measures and banks this box's chip-AEC alignment. Neither is a gate
 ([ADR-0101](adr/0101-proven-once-disclose-on-change.md)): until an
-alignment is banked the speaker still hears — software
-AEC3 on 6-channel firmware, the chip's plain capture on 2-channel — and
-discloses what chip AEC is missing. The stack parks only for a microphone
-that is physically absent, and for a unit that observably failed.
+alignment is banked the speaker still hears — chip AEC on its default delay
+on 6-channel firmware, the chip's plain capture on 2-channel — and discloses
+what chip AEC is missing. A unit that fails during bring-up drops the speaker
+to the chip's plain capture with `state=fault`
+([ADR-0450](adr/0450-the-xvf3800-chip-is-the-only-echo-canceller.md)). The
+stack parks only for a microphone that is physically absent.
 
 On hardware whose class already ships a proof, a fresh install starts from
 that alignment and discloses it, so commissioning personalizes rather than
@@ -1027,13 +978,13 @@ profile** reads `warn` and carries the reconciler's own `reason=` and
 
 | Doctor says | What it means | What to do |
 |---|---|---|
-| `state=disclosed_stale` | The speaker is running — on chip AEC from a banked alignment, on software AEC3, or on the chip's plain capture — but chip AEC is not fully armed. `reason=` names why (running on a shipped class proof, a proof measured on a sibling unit or on a since-changed edge, an uncodified output DAC, no production beam plan, 2-channel firmware) | Whatever `action=` says (`sudo jasper-aec-commission`, or a DFU flash); the box keeps working until you get to it |
+| `state=disclosed_stale` | The speaker is running — on chip AEC, or on the chip's plain capture — but chip AEC is not fully aligned. `reason=` names why (running on the default delay because nothing is commissioned, on a shipped class proof, on a proof measured on a sibling unit or on a since-changed edge, outputd not yet on its current declaration, no production beam plan, 2-channel firmware) | Whatever `action=` says (`sudo jasper-aec-commission`, or a DFU flash); the box keeps working until you get to it |
 | `state=unavailable` | There is no usable capture device: no XVF present, or the only candidate is a measurement mic | Plug the microphone back in, then re-run the reconciler |
-| `state=fault` | A unit in the managed activation failed (`jasper-aec-init`, `jasper-aec-bridge`, or `jasper-outputd`) — observed breakage, not a designed wait | Inspect the unit its `action=` names, then re-run the reconciler |
+| `state=fault` | A unit in the managed activation failed (`jasper-aec-init`, `jasper-aec-bridge`, or `jasper-outputd`) — observed breakage, not a designed wait. The mic is captured directly with no echo cancel | Inspect the unit its `action=` names, then re-run the reconciler |
 
-On Flex LINEAR-4 (`L16K6Ch` firmware), `state=disclosed_stale` on software AEC3
-means no production chip beam plan is registered for that geometry. Re-running
-commissioning does not supply one.
+On Flex LINEAR-4 (`L16K6Ch` firmware), `state=disclosed_stale` with direct
+capture means no production chip beam plan is registered for that geometry.
+Re-running commissioning does not supply one.
 
 #### Why the reconciler step matters
 

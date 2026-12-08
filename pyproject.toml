@@ -153,7 +153,6 @@ jasper-xvf-firmware-update = "jasper.cli.xvf_firmware_update:main"
 jasper-enhanced-aec-install = "jasper.cli.enhanced_aec_install:main"
 jasper-audio-validate = "jasper.cli.audio_validate:main"
 jasper-audio-hw-validate = "jasper.cli.audio_hw_validate:hardware_main"
-jasper-route-latency-harness = "jasper.cli.route_latency_harness:main"
 jasper-audio-config = "jasper.cli.audio_config:main"
 jasper-usbsink-volume = "jasper.cli.usbsink_volume_main:main"
 jasper-correction-web = "jasper.web.correction_setup:main"
@@ -359,7 +358,6 @@ module = [
     "jasper.web.sound_active_speaker",
     "jasper.web.sound_profile_apply",
     "jasper.web.spotify_setup",
-    "jasper.web.sync_flow",
     "jasper.web.voice_setup",
     "jasper.web.wake_setup",
     "jasper.xvf.xvf_host",

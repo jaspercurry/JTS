@@ -174,9 +174,8 @@ Ownership is deliberately split:
   phase-by-phase log spam.
 - `jasper-fanin` owns the cheap audio gate and nothing above it. Its control
   socket takes `STATUS`, `SELECT <label>` (pass one renderer lane), `NONE`
-  (pass none), `MUTE`/`UNMUTE <label>` (mux's USB preemption) and
-  `TAP_ARM`/`TAP_DISARM` (the diagnostic impulse tap). None of them carry policy — fan-in never chooses a
-  source. The correction/test lane is always mixed so diagnostics and room
+  (pass none) and `MUTE`/`UNMUTE <label>` (mux's USB preemption). None of
+  them carry policy — fan-in never chooses a source. The correction/test lane is always mixed so diagnostics and room
   correction still work. Fan-in starts in `NONE`, and mux keeps it there
   whenever no source has a guarded winner.
 - `jasper-control` is the HTTP proxy for the web UI, and merges `/sources/`
@@ -190,10 +189,7 @@ connect, send, response and close; every command line is built by a helper in
 mute verbs, the mux verbs and the TTS verbs — no caller spells one as a
 literal, so a rename is one edit in `wire.py` plus its dedicated wire-format
 pin, `tests/test_platform_wire.py`, which spells every verb as a literal on
-purpose so a formatter change that moves a byte on the wire fails there. The
-diagnostic tap is the exception: `jasper/route_latency/tap_client.py` builds
-`TAP_ARM`/`TAP_DISARM` as literals over its own `AF_UNIX` socket and uses
-neither helper.
+purpose so a formatter change that moves a byte on the wire fails there.
 
 ## Adding a new music source
 

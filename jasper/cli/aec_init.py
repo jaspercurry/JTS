@@ -64,7 +64,6 @@ from jasper.platform.logging_setup import configure_logging
 from jasper.platform.service_units import OUTPUTD_SERVICE
 
 logger = logging.getLogger("jasper.aec_init")
-COMMISSION_REQUIRED_EXIT = 2
 # Where this run publishes its `jasper.chip_aec.health` verdict, as the shell
 # assignments jasper-aec-reconcile evals and copies into /etc/jasper/jasper.env.
 # Absent means this run reached no verdict (a bypass/corpus run, or one killed
@@ -156,10 +155,6 @@ class ChipInitError(RuntimeError):
 
 class ReferenceCountersMovedError(ChipInitError):
     """The reference writer's error counters advanced mid-window."""
-
-
-class CommissionRequired(ChipInitError):
-    pass
 
 
 class ChipProfileError(ChipInitError):
@@ -941,41 +936,31 @@ def _find_device(xvf_host):
 
 
 def shipped_class_alignment(
-    dev, plan: xvf3800.ChipBeamPlan, status: Mapping[str, Any], *, absent: str
+    dev, plan: xvf3800.ChipBeamPlan, status: Mapping[str, Any]
 ) -> shipped_alignment.ShippedAlignment:
-    """Return the alignment shipped for this box's hardware class, or refuse.
+    """Return the alignment shipped for this box's hardware class.
 
-    Nothing is banked on this box, so every way this can fail lands on the
-    disposition the absent artifact already had — commission required, which
-    the reconciler discloses and runs software AEC3 for — never a fault.
-
-    A miss names the nearest row and the class fields it disagrees on: after a
-    firmware flash or a geometry change, "no shipped row" and "the row is one
-    field away" are the same park otherwise.
+    Raises ChipInitError naming the nearest row and the class fields it
+    disagrees on: after a firmware flash or a geometry change, "no shipped row"
+    and "the row is one field away" read the same otherwise.
     """
 
-    try:
-        live = build_identity(dev, plan, status)
-    except ChipInitError as exc:
-        raise CommissionRequired(absent) from exc
+    live = build_identity(dev, plan, status)
     entry = shipped_alignment.for_identity(live)
     if entry is not None:
         return entry
-    # The caller only reaches here with a non-empty REGISTRY, and the divergence
-    # that ranks the rows is the same one the message names.
     nearest, changed = min(
         ((row, row.divergence(live)) for row in shipped_alignment.REGISTRY),
         key=lambda pair: len(pair[1]),
     )
-    raise CommissionRequired(
-        f"{absent}; nearest shipped class {nearest.label} differs in "
-        + ", ".join(changed)
+    raise ChipInitError(
+        f"nearest shipped class {nearest.label} differs in " + ", ".join(changed)
     )
 
 
 @dataclass(frozen=True)
 class BankedAlignment:
-    """The banked proof one run resolved, and what it says about its source.
+    """The K one run resolved, and what it says about its source.
 
     ``commissioned_sys_delay`` is the delay banked alongside K — by this unit's
     own artifact or by the row shipped for its hardware class — journalled so a
@@ -983,31 +968,39 @@ class BankedAlignment:
     the live reference queue resolves that K to, and is what the chip is written
     with; it is not bounded against the commissioned one (ADR-0223).
 
-    ``shipped_label`` names the hardware-class row this ran from when nothing is
-    banked on the unit; ``identity_diff`` is what the unit's own commissioned
-    identity disagrees with live.  `jasper.chip_aec.health` turns them into the
-    household verdict — they are facts here, never prose.
+    ``k_samples`` is None when nothing banked or shipped resolves on this box:
+    the chip then runs on ``CHIP_AEC_SYS_DELAY_DEFAULT`` and ``default_reason``
+    says why (ADR-0450).  ``shipped_label`` names the hardware-class row this ran
+    from; ``identity_diff`` is what the unit's own commissioned identity
+    disagrees with live.  `jasper.chip_aec.health` turns them into the household
+    verdict — they are facts here, never prose.
     """
 
-    k_samples: int
-    commissioned_sys_delay: int
+    k_samples: int | None
+    commissioned_sys_delay: int | None
     sys_delay: int
     queue: tuple[int, ...]
     shipped_label: str
     identity_diff: tuple[str, ...]
+    default_reason: str = ""
+
+
+def _default_alignment(reason: str) -> BankedAlignment:
+    return BankedAlignment(
+        None, None, xvf3800.CHIP_AEC_SYS_DELAY_DEFAULT, (), "", (), reason
+    )
 
 
 def resolve_banked_alignment(
     dev, plan: xvf3800.ChipBeamPlan, *, card: str
 ) -> BankedAlignment:
-    """Resolve the K this run applies, against the live native-reference queue.
+    """Resolve the SYS_DELAY this run applies.
 
-    ADR-0101: a proof that stopped describing this box is applied and disclosed,
-    not parked. This returns what moved; `jasper.chip_aec.health` judges it into
-    the `disclosed_stale` the reconciler publishes.
-
-    Raises:
-        CommissionRequired: this box has no banked K it can run from.
+    Per-unit banked K, else the row shipped for the hardware class, each against
+    the live native-reference queue; else ``CHIP_AEC_SYS_DELAY_DEFAULT``.  An
+    unproven delay is applied and disclosed, never parked (ADR-0101, ADR-0450).
+    A per-unit K that will not resolve is a fault, not a default: the box was
+    commissioned, so something it was measured against broke.
     """
 
     shipped_label = ""
@@ -1020,24 +1013,23 @@ def resolve_banked_alignment(
         commissioned_sys_delay = artifact.sys_delay
         commissioned_identity = artifact.identity
     except (OSError, ValueError) as exc:
-        # Nothing banked on this box. ADR-0101 (#2984): if the shipped table
-        # knows this hardware class, run from the proof measured on a sibling;
-        # otherwise there is no K to run from at all. Which one it is needs the
-        # live identity, so the verdict waits for STATUS — but an EMPTY table can
-        # match nothing, so it does not spend the queue budget discovering that.
+        # Matching the shipped table needs the live identity, so the verdict
+        # waits for STATUS — but an EMPTY table can match nothing, so it does
+        # not spend the queue budget discovering that.
         if not shipped_alignment.REGISTRY:
-            raise CommissionRequired(str(exc)) from exc
+            return _default_alignment(str(exc))
         absent = str(exc)
     try:
         status, queue = collect_reference_queue(native_reference_pcm(card))
     except ChipInitError as exc:
         if absent is None or isinstance(exc, OutputdEnvStale):
             raise
-        # Nothing is banked either way, so a queue that will not settle leaves
-        # the disposition the absent artifact already had.
-        raise CommissionRequired(absent) from exc
+        return _default_alignment(f"{absent}; {exc}")
     if absent is not None:
-        shipped = shipped_class_alignment(dev, plan, status, absent=absent)
+        try:
+            shipped = shipped_class_alignment(dev, plan, status)
+        except ChipInitError as exc:
+            return _default_alignment(f"{absent}; {exc}")
         k_samples = shipped.k_samples
         commissioned_sys_delay = shipped.sys_delay
         shipped_label = shipped.label
@@ -1048,12 +1040,8 @@ def resolve_banked_alignment(
     try:
         delay = runtime_sys_delay(k_samples, queue)
     except ValueError as exc:
-        # A shipped K that will not resolve on this box (the driver cap refuses
-        # the delay, or the queue is unstable) leaves the same disposition its
-        # absent artifact already had — this box needs its own commissioning,
-        # not an inspection of a healthy daemon.
         if absent is not None:
-            raise CommissionRequired(f"{absent}; {exc}") from exc
+            return _default_alignment(f"{absent}; {exc}")
         raise ChipInitError(str(exc)) from exc
     return BankedAlignment(
         k_samples, commissioned_sys_delay, delay, queue, shipped_label, changed
@@ -1127,16 +1115,26 @@ def main() -> int:
                 )
             banked = resolve_banked_alignment(dev, plan, card=card)
             apply_profile(dev, plan, banked.sys_delay, card=card)
-            record = chip_aec_health.alignment_health(
-                chip_aec_health.APPLIED,
-                selection=selection,
-                shipped_label=banked.shipped_label,
-                identity_diff=banked.identity_diff,
-            )
+            if banked.k_samples is None:
+                record = chip_aec_health.alignment_health(
+                    chip_aec_health.COMMISSION_REQUIRED, selection=selection
+                )
+            else:
+                record = chip_aec_health.alignment_health(
+                    chip_aec_health.APPLIED,
+                    selection=selection,
+                    shipped_label=banked.shipped_label,
+                    identity_diff=banked.identity_diff,
+                )
             disclosure = (
                 "" if record.status == chip_aec_health.STATUS_READY
-                else record.reason
+                else banked.default_reason or record.reason
             )
+            queue_fields = {
+                "queue_median": median_samples(banked.queue),
+                "queue_spread": max(banked.queue) - min(banked.queue),
+                "queue_samples": len(banked.queue),
+            } if banked.queue else {}
             log_event(
                 logger,
                 "chip_aec_init.result",
@@ -1145,10 +1143,9 @@ def main() -> int:
                 sys_delay=banked.sys_delay,
                 commissioned_sys_delay=banked.commissioned_sys_delay,
                 k_samples=banked.k_samples,
-                queue_median=median_samples(banked.queue),
-                queue_spread=max(banked.queue) - min(banked.queue),
-                queue_samples=len(banked.queue),
+                **queue_fields,
                 **({"reason": disclosure} if disclosure else {}),
+                **({"action": "run jasper-aec-commission"} if banked.k_samples is None else {}),
             )
         elif mode == "corpus":
             plan = xvf3800.chip_beam_plan_from_env(os.environ)
@@ -1187,17 +1184,6 @@ def main() -> int:
             level=logging.ERROR,
         )
         return OUTPUTD_ENV_STALE_EXIT
-    except CommissionRequired as exc:
-        record = chip_aec_health.alignment_health(
-            chip_aec_health.COMMISSION_REQUIRED, selection=selection
-        )
-        if dev is not None:
-            _safe_bypass(dev)
-        log_event(
-            logger, "chip_aec_init.result", outcome="parked",
-            reason=str(exc), action="run jasper-aec-commission", level=logging.ERROR,
-        )
-        return COMMISSION_REQUIRED_EXIT
     except Exception as exc:  # noqa: BLE001
         record = chip_aec_health.alignment_health(
             chip_aec_health.REAPPLY_FAILED, selection=selection

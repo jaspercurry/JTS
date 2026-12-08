@@ -16,7 +16,6 @@ from jasper.audio_routes import enhanced_aec
 from jasper.service_state import wake_models
 from jasper.runtime_config.audio_profile_state import (
     PROFILE_XVF_CHIP_AEC,
-    PROFILE_XVF_CHIP_AEC_TESTING,
     WAKE_LEG_DEFAULTS,
     normalize_audio_input_profile,
     profile_env_updates,
@@ -162,10 +161,7 @@ def _enhanced_aec_status(
         if isinstance(audio_profile, dict)
         else ""
     )
-    chip_active = active_profile in {
-        PROFILE_XVF_CHIP_AEC,
-        PROFILE_XVF_CHIP_AEC_TESTING,
-    }
+    chip_active = active_profile == PROFILE_XVF_CHIP_AEC
     return enhanced_aec.status(
         chip_aec_active=chip_active,
         service_active=aec_endpoints.unit_active(_ENHANCED_AEC_INSTALL_SERVICE),

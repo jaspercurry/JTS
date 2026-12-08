@@ -27,3 +27,19 @@ JASPER_RETIRED_FILES=(
 retire_leftovers() {
     rm -f -- "${JASPER_RETIRED_FILES[@]}" || true
 }
+
+# The private CA, server cert and :443 server of the deleted browser-mic
+# measurement pages. REMOVAL CONDITION: every box has taken one install after
+# this lands.
+JASPER_RETIRED_TLS_PATHS=(
+    "/etc/nginx/snippets/jts-tls-server.conf"
+    "/etc/nginx/ssl/jts.local.crt"
+    "/etc/nginx/ssl/jts.local.key"
+    "/usr/share/jasper-web/jts-root-ca.crt"
+    "/var/lib/jasper/ca"
+)
+
+retire_tls_leftovers() {
+    rm -rf -- "${JASPER_RETIRED_TLS_PATHS[@]}"
+    rmdir /etc/nginx/ssl 2>/dev/null || true
+}

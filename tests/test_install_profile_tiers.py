@@ -313,8 +313,8 @@ _ON_EVERY_PROFILE = (
     "journald",
     "web_polkit",
     "web_writable_dirs",
-    "correction_tls",
     "nginx_site",
+    "retired_tls",
     "control_env_modes",
     "build_manifest",
     "doctor",
@@ -358,8 +358,9 @@ _REQUIRED_ORDER = (
     # after it.
     ("systemd_units", "nginx_site"),
     ("systemd_units", "doctor"),
-    # `nginx -t` needs the cert files on disk.
-    ("correction_tls", "nginx_site"),
+    # A rejected site conf is restored with its old :443 include, which
+    # needs the old cert files still on disk.
+    ("nginx_site", "retired_tls"),
     # install_alsa exports DONGLE_CARD, which the unit install consumes as
     # APPLE_DONGLE_SERVICE_CARD.
     ("alsa", "systemd_units"),

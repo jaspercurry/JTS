@@ -121,7 +121,7 @@ def _decode_body(body: bytes) -> str:
 
 def _looks_like_calibration(text: str) -> bool:
     try:
-        parse_calibration_text(text)
+        parse_calibration_text(text, sign_convention=DEFAULT_SIGN_CONVENTION)
     except ValueError:
         return False
     return True

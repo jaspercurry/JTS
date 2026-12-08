@@ -2,31 +2,10 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Click/capture route-latency measurement harness — supporting modules.
+"""Helpers `scripts/jasper-pipe-probe` imports, on the laptop and on the box.
 
-Measures the `usb_low_latency_48k` route's real per-impulse latency, on
-demand. Nothing here grades the result (ADR-0185). See
-`jasper.cli.route_latency_harness` for the CLI entry point
-(`jasper-route-latency-harness`).
-
-Module map:
-
-  - `click_track` — generates the WAV a human plays on the host, plus its
-    JSON schedule, sized with margin over the sample count and window a
-    target percentile needs to be meaningful.
-  - `impulse_detect` — the shared peak/hysteresis/refractory detector
-    algorithm, mirrored (not imported — different runtime) by the Rust
-    ingress tap in `rust/jasper-fanin`.
-  - `mic_readers` — the egress (mic) audio sources: the default UDP raw0
-    leg on `:9879`, and an ALSA fallback for boxes without an XVF3800.
-  - `pairing` — nearest-match pairing of tap/mic detections with ambiguity
-    rejection and a match-rate floor.
-  - `tap_client` — the fan-in control-UDS client for the Rust tap's
-    arm/disarm surface plus its JSONL event-log reader.
-
-This package intentionally has no audio-device or network I/O at import
-time (readers/clients open sockets lazily in `__init__`), so importing it
-is cheap and safe from any environment, including CI without hardware.
+  - `click_track` — the latency marker click.
+  - `ref9891_pcap` — what a datagram on outputd's `:9891` reference tap is.
 """
 from __future__ import annotations
 

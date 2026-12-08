@@ -19,17 +19,7 @@ _IGNORED_DELTA_LEAF_KEYS = frozenset({"captured_at_monotonic_ns", "uptime_second
 # Counters whose nonzero change means the route glitched during a window: stable
 # paths, and fan-in lane counters matched under any lane index since lanes
 # reorder with the topology. Every name is cross-checked against the Rust STATUS
-# serializers by tests/test_usbsink_impulse_tap_contract.py.
-# The USB latency harness's set.
-KNOWN_HEALTH_COUNTER_PATHS: tuple[tuple[str, ...], ...] = (
-    ("outputd", "dac", "xrun_count"),
-)
-KNOWN_HEALTH_COUNTER_SUFFIXES: tuple[tuple[str, ...], ...] = (
-    ("fanin", "inputs", "xrun_count"),
-    ("fanin", "inputs", "resampler", "unlock_count"),
-    ("fanin", "inputs", "resampler", "silence_frames"),
-    ("fanin", "inputs", "resampler", "overrun_frames"),
-)
+# serializers by tests/test_route_health_counter_contract.py.
 # A measurement take's set, read on the measurement lane: the only lane that sounds
 # during a take, where one catch-up drops ~70 ms of sweep. Idle lanes catch up on
 # their own clocks, and only the USB direct lane has a resampler.
