@@ -5,9 +5,7 @@
 """Handler-level tests for the acoustic-sync apply path.
 
 The signal/analysis math is covered by test_multiroom_sync_measure.py; this
-file pins the apply -> /grouping/set wiring, in particular that the browser's
-X-JTS-Token is forwarded so the leader's token-gated /grouping/set write
-isn't 403'd by the mandatory control-token gate. The page shell the correction
+file pins the apply -> /grouping/set wiring. The page shell the correction
 daemon serves under nginx's /sound/pair/sync/ mount is pinned end-to-end in
 test_correction_setup.py.
 """
@@ -15,7 +13,6 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
-import io
 import logging
 import threading
 import time
@@ -204,16 +201,6 @@ def sync_env(loop_thread, monkeypatch):
                 future.cancel()
             except (concurrent.futures.CancelledError, RuntimeError):
                 pass
-
-
-class FakeHandler:
-    """Carries the optional X-JTS-Token the apply path forwards."""
-
-    def __init__(self, *, token: str | None = None):
-        self.headers = {}
-        if token is not None:
-            self.headers["X-JTS-Token"] = token
-        self.rfile = io.BytesIO(b"{}")
 
 
 SELF_G = {
@@ -650,7 +637,7 @@ def test_apply_owns_session_until_bounded_grouping_write_finishes(
     finish = threading.Event()
     writes: list[dict] = []
 
-    def post(_addr, body, _known=None, *, token=None):
+    def post(_addr, body, _known=None):
         writes.append(dict(body))
         entered.set()
         assert finish.wait(1)
@@ -682,7 +669,7 @@ def test_apply_owns_session_until_bounded_grouping_write_finishes(
 
     outcome: list[tuple[dict, int]] = []
     thread = threading.Thread(
-        target=lambda: outcome.append(sync_flow.handle_apply(FakeHandler()))
+        target=lambda: outcome.append(sync_flow.handle_apply())
     )
     thread.start()
     assert entered.wait(1)
@@ -724,8 +711,8 @@ def analyzed(monkeypatch):
     capturing fake for the cross-speaker write. Returns the captured calls."""
     captured: list[dict] = []
 
-    def fake_post(addr, body, known=None, *, token=None):
-        captured.append({"addr": addr, "body": dict(body), "token": token})
+    def fake_post(addr, body, known=None):
+        captured.append({"addr": addr, "body": dict(body)})
         return True, "HTTP 200"
 
     monkeypatch.setattr(rooms, "post_grouping_to_member", fake_post)
@@ -748,23 +735,14 @@ def analyzed(monkeypatch):
         sync_flow.handle_stop()
 
 
-def test_apply_forwards_control_token(analyzed):
-    payload, status = sync_flow.handle_apply(FakeHandler(token="tok-xyz"))
+def test_apply_writes_the_leaders_own_grouping(analyzed):
+    payload, status = sync_flow.handle_apply()
     assert status == 200 and payload["ok"]
     assert len(analyzed) == 1
     call = analyzed[0]
     assert call["addr"] == ""             # self-only write (the leader)
-    assert call["token"] == "tok-xyz"     # the regression: token forwarded
     assert call["body"]["right_delay_ms"] == 1.25
     assert sync_flow.handle_status()["phase"] == "applied"
-
-
-def test_apply_without_token_passes_none(analyzed):
-    """Gate-off speakers send no token; the handler forwards None rather
-    than raising, preserving the default-off pass-through."""
-    payload, status = sync_flow.handle_apply(FakeHandler())
-    assert status == 200 and payload["ok"]
-    assert analyzed[0]["token"] is None
 
 
 def test_apply_rejection_restores_analyzed_for_retry(analyzed, monkeypatch):
@@ -774,7 +752,7 @@ def test_apply_rejection_restores_analyzed_for_retry(analyzed, monkeypatch):
         lambda *_args, **_kwargs: (False, "HTTP 503"),
     )
 
-    payload, status = sync_flow.handle_apply(FakeHandler())
+    payload, status = sync_flow.handle_apply()
 
     assert status == HTTPStatus.BAD_GATEWAY
     assert payload["ok"] is False
@@ -789,7 +767,7 @@ def test_apply_exception_restores_analyzed_for_retry(analyzed, monkeypatch):
     monkeypatch.setattr(rooms, "post_grouping_to_member", fail)
 
     with pytest.raises(RuntimeError):
-        sync_flow.handle_apply(FakeHandler())
+        sync_flow.handle_apply()
 
     assert sync_flow.handle_status()["phase"] == "analyzed"
 

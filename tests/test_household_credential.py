@@ -4,12 +4,9 @@
 
 """Unit tests for the household credential (device-to-device control auth).
 
-The household secret is the M2M counterpart to the per-device control token:
 ONE secret per household, minted at the /sound/pair/ bond, distributed to each
-member, and presented as X-JTS-Household on the cross-device /grouping/set. A
-near-line-for-line clone of control_token.py, so these mirror
-test_control_token.py — but they pin the load-bearing DIFFERENCES the design
-turns on:
+member, and presented as X-JTS-Household on the cross-device /grouping/set.
+These pin the load-bearing choices the design turns on:
 
 - FAIL-SAFE direction (absent/empty/unreadable ⇒ accept) — a refactor flipping
   it to fail-closed would deadlock first-bond bootstrap and brick re-bonding.
@@ -115,8 +112,7 @@ def test_ensure_generates_when_absent(monkeypatch, tmp_path):
 def test_ensure_is_0640_group_readable(monkeypatch, tmp_path):
     # 0640, NOT 0600: two non-root daemons in the shared `jasper` group read it
     # (jasper-web mints, jasper-control verifies/adopts/clears). 0600 would make
-    # one daemon's file unreadable by the other — mirrors WS1's control_token
-    # widening. (Group ownership comes from the service users' primary `jasper`
+    # one daemon's file unreadable by the other. (Group ownership comes from the service users' primary `jasper`
     # group on the Pi; the mode bits are what we can assert hermetically here.)
     path = tmp_path / "household_secret"
     monkeypatch.setattr(hc, "SECRET_FILE", str(path))
@@ -199,13 +195,3 @@ def test_clear_then_adopt_round_trips_a_rekey(monkeypatch, tmp_path):
     assert hc.adopt("new") is True
     assert hc.verify("new") is True
     assert hc.verify("old") is False
-
-
-# --- distinct from control_token (must never blur the two trust domains) ---
-
-
-def test_distinct_file_and_env_from_control_token():
-    from jasper.control import control_token as ct
-
-    assert hc.SECRET_FILE != ct.TOKEN_FILE
-    assert "household_secret" in hc.SECRET_FILE

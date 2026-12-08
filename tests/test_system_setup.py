@@ -331,11 +331,6 @@ def upstream_control():
 
         def do_POST(self) -> None:  # noqa: N802
             received.append(("POST", self.path))
-            # Record any forwarded control token so a test can assert the
-            # wizard relays the browser's X-JTS-Token.
-            token = self.headers.get("X-JTS-Token")
-            if token is not None:
-                received.append(("X-JTS-Token", token))
             if self.path in responses:
                 payload = dict(responses[self.path])
                 length = int(self.headers.get("Content-Length") or "0")
@@ -551,33 +546,6 @@ def test_post_poweroff_proxies(dashboard_server) -> None:
     payload = json.loads(body)
     assert payload["action"] == "poweroff"
     assert ("POST", "/system/poweroff") in received
-
-
-def _http_post_with_token(url: str, token: str) -> tuple[int, bytes]:
-    """_http_post + an X-JTS-Token header (the browser-supplied control
-    token the wizard must forward to jasper-control)."""
-    return _csrf_post(url, headers={"X-JTS-Token": token})
-
-
-def test_reboot_forwards_control_token_to_upstream(dashboard_server) -> None:
-    """The /system/ wizard proxies server-side, so a browser-supplied
-    X-JTS-Token must be forwarded to jasper-control or the control-token gate
-    would 403 the dashboard."""
-    base, received, _ = dashboard_server
-    status, _ = _http_post_with_token(f"{base}/reboot", "household-secret")
-    assert status == 200
-    assert ("POST", "/system/reboot") in received
-    assert ("X-JTS-Token", "household-secret") in received
-
-
-def test_reboot_without_token_forwards_no_token(dashboard_server) -> None:
-    """Default-off: no X-JTS-Token on the browser request -> the wizard
-    forwards none (no header injected from disk)."""
-    base, received, _ = dashboard_server
-    status, _ = _http_post(f"{base}/reboot")
-    assert status == 200
-    assert ("POST", "/system/reboot") in received
-    assert not any(k == "X-JTS-Token" for k, _ in received)
 
 
 def test_poweroff_requires_csrf(dashboard_server) -> None:

@@ -616,16 +616,7 @@ def fake_control():
                 parsed = json.loads(raw.decode()) if raw else None
             except (UnicodeDecodeError, json.JSONDecodeError):
                 parsed = None
-            if self.path in (
-                "/aec/firmware/update",
-                "/aec/usb-mic",
-                "/aec/usb-mic-leg",
-            ):
-                received.append((
-                    "POST", self.path, parsed, self.headers.get("X-JTS-Token"),
-                ))
-            else:
-                received.append(("POST", self.path, parsed))
+            received.append(("POST", self.path, parsed))
             payload = responses.get(self.path)
             if payload is None:
                 self.send_error(404)
@@ -664,13 +655,7 @@ def wired_server(tmp_path: Path, fake_control):
         thread.join(timeout=2)
 
 
-def _json_post_with_csrf(
-    base_url: str,
-    path: str,
-    payload: dict,
-    *,
-    headers: dict[str, str] | None = None,
-):
+def _json_post_with_csrf(base_url: str, path: str, payload: dict):
     """POST JSON to `base_url + path` with the CSRF cookie + header set.
     Returns (status, parsed json body)."""
     import json as _json
@@ -681,7 +666,6 @@ def _json_post_with_csrf(
         "Content-Type": "application/json",
         "X-CSRF-Token": session["token"],
     }
-    request_headers.update(headers or {})
     req = urllib.request.Request(
         base_url + path, data=body, method="POST", headers=request_headers,
     )
@@ -849,58 +833,26 @@ def test_usb_mic_posts_boolean_to_control(wired_server):
 
     assert status == 200
     assert body["usb_mic"] == {"enabled": True, "state": "starting"}
-    assert ("POST", "/aec/usb-mic", {"enabled": True}, None) in received
+    assert ("POST", "/aec/usb-mic", {"enabled": True}) in received
 
 
-def test_usb_mic_forwards_control_token(wired_server):
+def test_usb_mic_leg_posts_choice(wired_server):
     base, received, _, _ = wired_server
 
-    status, body = _json_post_with_csrf(
-        base,
-        "/usb-mic",
-        {"enabled": True},
-        headers={"X-JTS-Token": "control-token"},
-    )
-
-    assert status == 200
-    assert body["usb_mic"] == {"enabled": True, "state": "starting"}
-    assert (
-        "POST", "/aec/usb-mic", {"enabled": True}, "control-token",
-    ) in received
-
-
-def test_usb_mic_leg_posts_choice_and_forwards_control_token(wired_server):
-    base, received, _, _ = wired_server
-
-    status, body = _json_post_with_csrf(
-        base,
-        "/usb-mic-leg",
-        {"leg": "primary"},
-        headers={"X-JTS-Token": "control-token"},
-    )
+    status, body = _json_post_with_csrf(base, "/usb-mic-leg", {"leg": "primary"})
 
     assert status == 200
     assert body["usb_mic"]["source_selection"]["requested"] == "primary"
-    assert (
-        "POST",
-        "/aec/usb-mic-leg",
-        {"leg": "primary"},
-        "control-token",
-    ) in received
+    assert ("POST", "/aec/usb-mic-leg", {"leg": "primary"}) in received
 
 
 def test_firmware_update_posts_control_update_route(wired_server):
     base, received, _, _ = wired_server
-    status, body = _json_post_with_csrf(
-        base,
-        "/firmware/update",
-        {},
-        headers={"X-JTS-Token": "control-token"},
-    )
+    status, body = _json_post_with_csrf(base, "/firmware/update", {})
 
     assert status == 200
     assert body["firmware_update"]["state"] == "updating"
-    assert ("POST", "/aec/firmware/update", {}, "control-token") in received
+    assert ("POST", "/aec/firmware/update", {}) in received
 
 
 def test_sensitivity_posts_aec_threshold(wired_server):

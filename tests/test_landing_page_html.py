@@ -41,12 +41,11 @@ _PROFILE_BY_CONF = {v: k for k, v in nginx_site.PROFILE_CONFS.items()}
 
 def _index_html() -> str:
     """The document nginx serves: the template with install.sh's placeholders
-    (icon sprite, caps island, control token, nav groups) substituted."""
+    (icon sprite, caps island, nav groups) substituted."""
     return render_landing(
         _INDEX_PATH.read_text(encoding="utf-8"),
         app_css_version="testsha",
         caps={},
-        control_token="test-token",
     )
 
 

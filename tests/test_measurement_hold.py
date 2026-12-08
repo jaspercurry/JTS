@@ -783,10 +783,10 @@ async def test_an_unreachable_jasper_control_is_fail_soft(monkeypatch, caplog):
 
 
 async def test_a_non_409_refusal_is_fail_soft_too(monkeypatch):
-    """A 403 from the control-token gate must not block a measurement either."""
+    """A 403 from jasper-control's request guard must not block a measurement either."""
     calls = _hold_transport(
         monkeypatch,
-        script=lambda path, body: (403, {"error": "control_token_required"}),
+        script=lambda path, body: (403, {"error": "host_not_allowed"}),
     )
 
     ran = False
