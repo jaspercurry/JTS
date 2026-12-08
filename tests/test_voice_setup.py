@@ -25,7 +25,7 @@ from jasper.control import service_restart
 from jasper.platform import atomic_io, env_file
 from jasper.voice import catalog
 from jasper.voice import model_discovery
-from jasper.web import _common, voice_cost_page, voice_costs, voice_setup
+from jasper.web import _common, voice_cost_page, voice_costs, voice_settings, voice_setup
 from jasper.web._common import RESTART_CLAUSE, RestartOutcome
 
 
@@ -939,6 +939,17 @@ def test_e2e_clear_credentials_removes_provider_keys(
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_cleared_key_left_in_process_env_is_not_shown(monkeypatch):
+    # jasper-web loads voice_keys.env via EnvironmentFile=, so after a clear
+    # os.environ still holds the old key until the unit restarts.
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-stale-12345abc")
+    openai = catalog.provider_by_id("openai")
+
+    settings = voice_settings.provider_settings(openai, {}, None)
+
+    assert settings.masked_key == ""
 
 
 # ---------- Pricing editor (/pricing) --------------------------------------

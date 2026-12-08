@@ -688,6 +688,50 @@ def test_system_snapshot_shares_the_samplers_health_and_reads_outputd_once() -> 
         thread.join(timeout=2)
 
 
+@pytest.mark.parametrize(
+    ("module", "reader", "section"),
+    [
+        ("jasper.control.system_metrics", "read_build_info", "build"),
+        ("jasper.control.transport_eligibility", "snapshot", "transport_park"),
+        (
+            "jasper.control.state_aggregate",
+            "active_speaker_output_safety_snapshot",
+            "active_speaker_output_safety",
+        ),
+        ("jasper.voice.provider_state", "read_active_provider", "voice_provider"),
+        ("jasper.control.state_aggregate", "speaker_name_section", "speaker_name"),
+        ("jasper.control.usb_gadget_forensics", "snapshot", "usb_gadget_forensics"),
+    ],
+)
+def test_system_snapshot_one_failing_section_does_not_drop_the_payload(
+    monkeypatch, module: str, reader: str, section: str,
+) -> None:
+    def fail(*_args, **_kwargs):
+        raise IndexError("boom")
+
+    monkeypatch.setattr(f"{module}.{reader}", fail)
+    handler = _make_handler(
+        "127.0.0.1",
+        1234,
+        "/nonexistent.sock",
+        sampler=None,
+        audio_health_sampler=None,
+        ha_status_cache=FakeHaStatus(),
+    )
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        status, body = _get(f"http://127.0.0.1:{server.server_port}/system/snapshot")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+    assert status == 200
+    assert body[section] is None
+    assert "home_assistant" in body
+
+
 # --- routes ---
 
 
