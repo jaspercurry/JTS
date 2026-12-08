@@ -357,7 +357,7 @@ def _bus_card_html(
 
     # SIRI-probe each candidate stop in parallel to enumerate the
     # routes ACTUALLY dispatching there. OBA's static `routes` field
-    # lags real-world dispatch (the B70-at-4 Av/39 St case); SIRI is
+    # lags real-world dispatch (the B70-at-7 Av/42 St case); SIRI is
     # ground truth. Fan out across stops to keep the render under the
     # nginx read timeout.
     siri_routes_by_stop: dict[str, tuple[str, ...]] = {}
@@ -835,9 +835,9 @@ def _advanced_section_html(state: dict[str, str], csrf_token: str) -> str:
       <label for="adv_bus_stops">Bus stops</label>
       <input id="adv_bus_stops" name="nyc_bus_stops" type="text"
              form="save-form"
-             placeholder="MTA_302680|4 Av/39 St eastbound,MTA_302682|4 Av/39 St westbound"
+             placeholder="MTA_100001|7 Av/42 St eastbound,MTA_100002|7 Av/42 St westbound"
              value="{html.escape(bus_stops_raw)}">
-      <p class="form-hint">Comma-separated list. Each entry is <code>id</code> or <code>id|label</code>. Accepts either <code>MTA_302680</code> or just <code>302680</code>. Find IDs on the BusTime bus-stop sign or at <a href="https://bustime.mta.info/" target="_blank" rel="noopener">bustime.mta.info</a>.</p>
+      <p class="form-hint">Comma-separated list. Each entry is <code>id</code> or <code>id|label</code>. Accepts either <code>MTA_100001</code> or just <code>100001</code>. Find IDs on the BusTime bus-stop sign or at <a href="https://bustime.mta.info/" target="_blank" rel="noopener">bustime.mta.info</a>.</p>
     </div>
   </div>
 </details>"""
