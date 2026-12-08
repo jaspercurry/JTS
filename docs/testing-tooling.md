@@ -31,7 +31,6 @@ restate either.
 | Capture the AEC bridge's three streams | [Capture: 3-stream bridge captures](#capture-3-stream-bridge-captures) |
 | Generate a fixed audio test track | [Test-track generation](#test-track-generation) |
 | Diagnose a bridge / AEC issue forensically | [AEC / bridge forensics](#aec--bridge-forensics) |
-| Measure `usb_low_latency_48k`'s real p95/p99 route latency | [Route-latency click/capture harness](#route-latency-clickcapture-harness) |
 | Read the reverse `JTS Mic` emit→ALSA-write latency | [USB microphone export latency](#usb-microphone-export-latency) |
 | Hold a field incident still in CI as a committed fixture | [Committed incident replay](#committed-incident-replay) |
 | Find what a measurement change actually moved, at value level | [Reading comparator (pre/post value diff)](#reading-comparator-prepost-value-diff) |
@@ -359,67 +358,6 @@ Uses `tf2onnx 1.17`; `tflite2onnx 0.4.1` fails on the SQUARE op DTLN-aec uses.
 
 Template for any future TFLite-only model: `tf2onnx --tflite` with `--opset 17`,
 sanity-check against the original on random input, ship the ONNX.
-
----
-
-## Route-latency click/capture harness
-
-`jasper-route-latency-harness` ([`jasper/cli/route_latency_harness.py`](../jasper/cli/route_latency_harness.py)
-plus `jasper/route_latency/`) plays real impulses through the USB route and
-reports what they measured. It grades nothing — latency is monitored live and
-adapted at runtime, never certified
-([ADR-0185](adr/0185-latency-is-monitored-and-adapted-never-certified.md)).
-
-A host (Mac/Windows, no JTS software) plays a generated click-track WAV into the
-JTS USB audio device. A default-off ingress tap inside `jasper-fanin`'s own
-`hw:UAC2Gadget` DIRECT capture — armed over fan-in's control UDS (`TAP_ARM`,
-`/run/jasper-fanin/impulse-tap.jsonl`) — timestamps each click as it lands in the
-claiming route's capture stream, binding the measurement to route identity by
-construction; the harness separately reads the AEC bridge's `raw0` leg on
-localhost UDP `:9879` to detect the same clicks acoustically. Latency is the
-tap→mic delta, and `t_tap` anchors at the Pi's UAC2 capture read, so host-side
-buffering before ingress is excluded.
-
-Invoke every CLI by its absolute venv path — under `sudo` the venv `bin/` is not
-on `secure_path`.
-
-```sh
-# 1. generate (laptop or Pi, no daemon needed): quick >=200 impulses / >=5 min,
-#    promotion >=1000 jittered / >=30 min
-/opt/jasper/.venv/bin/jasper-route-latency-harness generate quick --out-dir /tmp/route-latency
-
-# 2+3. on the Pi: capture and analyze in one shot, then play the WAV on the host
-sudo /opt/jasper/.venv/bin/jasper-route-latency-harness run \
-  /tmp/route-latency/quick-schedule.json --out-dir /tmp/route-latency
-
-# or split them; `analyze` needs the tap JSONL named explicitly
-sudo /opt/jasper/.venv/bin/jasper-route-latency-harness capture \
-  /tmp/route-latency/quick-schedule.json --out-dir /tmp/route-latency
-/opt/jasper/.venv/bin/jasper-route-latency-harness analyze \
-  --tap-events /run/jasper-fanin/impulse-tap.jsonl \
-  --mic-detections /tmp/route-latency/mic-detections.jsonl \
-  --route-health-snapshot /tmp/route-latency/route-health-snapshot.json \
-  --out-dir /tmp/route-latency
-```
-
-- **Play at a modest volume** — start very quiet and confirm by ear.
-  CamillaDSP's `volume_limit` 0 dB ceiling is the hard floor either way
-  (AGENTS.md non-negotiable 1). **Generate `promotion` on the laptop**: the
-  track is ~415 MB and the 1 GB Pi is busy running the stack under test.
-- **Route-health honesty.** `capture` snapshots the fan-in and outputd `STATUS`
-  sockets before and after; `analyze` diffs them. **Any** nonzero change to a
-  curated counter marks the window unclean (a negative delta means the daemon
-  restarted mid-window), and incomplete telemetry is not a clean window. It
-  gates nothing — read the deltas before trusting the numbers.
-- **Mic source.** Default `udp:9879` needs an XVF3800 with 6-channel firmware
-  and the bridge running; it fails loudly on a read timeout rather than hanging.
-  `--mic alsa:<device>` is the fallback.
-- **Clock discipline.** Both the Rust tap and the mic reader timestamp against
-  `CLOCK_MONOTONIC` **freshly per packet/period**, never one stream-start
-  anchor — the mic's USB clock drifts ~180 ms over 30 minutes at 100 ppm.
-  **Pairing** is nearest-match in a bounded window; an ambiguous detection is
-  rejected rather than guessed, and no samples file is emitted below the
-  match-rate floor (default 90% of tap events).
 
 ---
 

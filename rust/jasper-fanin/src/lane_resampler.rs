@@ -340,13 +340,6 @@ impl LaneResampler {
         })
     }
 
-    /// The current published ring fill in frames — the same value STATUS shows.
-    /// The USB DIRECT read calls this every period, so it must stay a single
-    /// relaxed load and never allocate the way `observability()` does.
-    pub fn fill_frames_gauge(&self) -> u64 {
-        self.fill_frames.load(Ordering::Relaxed)
-    }
-
     /// Clone the observability handles for the STATUS snapshot.
     pub fn observability(&self) -> LaneResamplerObservability {
         LaneResamplerObservability {

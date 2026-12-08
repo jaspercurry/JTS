@@ -23,10 +23,9 @@ mod lane_fade;
 mod pcm_open;
 pub(crate) mod ring_output;
 
-use std::mem::MaybeUninit;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
-use std::sync::mpsc::{Sender, SyncSender};
-use std::sync::{Arc, Mutex};
+use std::sync::mpsc::Sender;
+use std::sync::Arc;
 
 use alsa::pcm::{Frames, State, IO, PCM};
 use anyhow::{Context, Result};
@@ -42,11 +41,8 @@ use crate::config::{
     periods_for_ms, Config, DEFAULT_PERIOD_FRAMES, DEFAULT_SAMPLE_RATE, INPUT_LANES,
     MEASUREMENT_LANE, RING_SLOT_FRAMES, USB_DIRECT_LANE,
 };
-use crate::impulse_tap::{ImpulseDetector, TapConfig, TapEvent, TapState};
 use crate::lane_resampler::{LaneResampler, LaneResamplerObservability};
-use crate::log_writer::{
-    run_ring_stall_log_writer, send_drop_counted, FaninLogEvent, FANIN_LOG_CHANNEL_CAPACITY,
-};
+use crate::log_writer::{run_ring_stall_log_writer, FaninLogEvent, FANIN_LOG_CHANNEL_CAPACITY};
 use crate::tts::{TtsInput, TtsMixer};
 use crate::watchdog::Heartbeat;
 
@@ -124,7 +120,7 @@ const CATCHUP_LOG_EVERY: u64 = 64;
 /// This is the compile-time DEFAULT gadget open period and the one spelling of
 /// it — `Config::usb_direct_period_frames` resolves
 /// `JASPER_FANIN_USB_DIRECT_PERIOD_FRAMES` against this constant. The chunk-read
-/// cap and the narrowing scratch below stay pinned to it regardless of the open
+/// cap and the chunk scratch below stay pinned to it regardless of the open
 /// period actually negotiated: they bound the per-`readi` granularity, which is
 /// independent of the gadget's period IRQ cadence, so a larger open period never
 /// overflows the fixed scratch and a smaller one never under-reads. It must stay
@@ -184,27 +180,20 @@ fn drain_avail_bucket(avail: i64) -> usize {
 /// direct-enabled box.
 const DRAIN_STATS_LOG_EVERY: u64 = 1 << 15;
 
-/// Length of the S16 narrowing scratch the direct drain's TAP uses per chunk
-/// read (the audio path is never narrowed).
+/// Length of the direct drain's i32 chunk-read scratch.
 ///
 /// The drain reads the gadget in chunks of at most [`DIRECT_PERIOD_FRAMES`]
 /// frames (`to_read` in `drain_direct_capture`), so one chunk yields at most
-/// `DIRECT_PERIOD_FRAMES × CHANNELS` interleaved S16 samples. This sizing is
+/// `DIRECT_PERIOD_FRAMES × CHANNELS` interleaved samples. This sizing is
 /// INDEPENDENT of `config.period_frames`: the lane's `read_buf` is
 /// `period_frames × CHANNELS` (the render-period contract), and reusing it for
-/// the narrowing would slice out of bounds whenever `period_frames <
+/// the chunk read would slice out of bounds whenever `period_frames <
 /// DIRECT_PERIOD_FRAMES` (e.g. `JASPER_FANIN_PERIOD_FRAMES=128`). That OOB is a
 /// `panic=abort` in the hot loop → the `jasper-fanin` `StartLimitAction=reboot`
-/// ladder, so the narrowing scratch is deliberately its own fixed buffer.
+/// ladder, so the chunk scratch is deliberately its own fixed buffer.
 const fn direct_narrow_scratch_samples() -> usize {
     (DIRECT_PERIOD_FRAMES as usize) * (CHANNELS as usize)
 }
-
-/// Bounded capacity of the impulse tap's off-thread event channel. Its producer
-/// cannot fill it in practice (the single tap detector fires at most once per
-/// refractory window, ~4/s at the 250 ms default); the bound is a drop-and-count
-/// safety net that keeps the mixer thread's `try_send` non-blocking.
-pub(crate) const EVENT_CHANNEL_CAPACITY: usize = 256;
 
 /// Millisecond intent of the direct lane's two ~2 s recovery cadences, and of
 /// the ~1 s liveness probe below. Each is COUNTED in render periods so the hot
@@ -406,22 +395,10 @@ pub struct Mixer {
     /// Ring A's shared counters and attached-header echo, cloned for the STATUS
     /// endpoint.
     pub ring_observability: RingObservability,
-    /// The impulse tap over the USB DIRECT capture ingress. Runs inline in
-    /// `read_direct_and_render`, before `push_input`, over its own S16 view of
-    /// the read (the marker detector is an S16 contract; the audio path is not
-    /// narrowed).
-    /// Present regardless of the direct flag; its disarmed cost is one relaxed
-    /// atomic load per direct read.
-    direct_tap: DirectTapHook,
-    /// The receiver half of the tap channel, taken by `main` to drive the
-    /// `fanin-tap-writer` thread (the single JSONL writer). `None` after
-    /// `take_direct_tap_receiver`.
-    direct_tap_receiver: Option<std::sync::mpsc::Receiver<TapEvent>>,
     /// The `fanin-ring-log` thread's handle, taken by `main` and joined at
     /// shutdown — after `drop(mixer)` drops `RingOutput::stall_log` and ends
     /// the writer's `for event in receiver` loop — so a stall line fired late
-    /// in the mixer's life is flushed before the process exits, the same
-    /// reason `main` joins `fanin-tap-writer`. `None` after
+    /// in the mixer's life is flushed before the process exits. `None` after
     /// `take_ring_stall_log_writer`.
     ring_stall_log_writer: Option<std::thread::JoinHandle<()>>,
     host_clock_ladder_l0: Arc<AtomicBool>,
@@ -497,13 +474,6 @@ pub struct Input {
     /// neither allocates nor zero-fills it per period. Empty on every lane that
     /// has no `direct` capture.
     direct_scratch: Vec<i32>,
-    /// The S16 view of that chunk the ARMED impulse tap reads
-    /// ([`direct_narrow_scratch_samples`] samples, the same fixed length as
-    /// `direct_scratch`). Beside it for the same reason: an armed lane narrows
-    /// once per CHUNK read, several times per period, so a per-chunk stack
-    /// buffer would zero-fill on the render thread every time. Empty on every
-    /// lane that has no `direct` capture.
-    direct_narrow_scratch: Vec<i16>,
     pub xrun_count: Arc<AtomicU64>,
     /// `CLOCK_MONOTONIC` milliseconds of this lane's last xrun, or
     /// [`jasper_daemon::json::NEVER_MS`] until the first one. Bumped with `xrun_count` by
@@ -646,8 +616,7 @@ impl Mixer {
         // it is because CamillaDSP is wedged — precisely when the mixer thread
         // can least afford to allocate a String and write synchronously to
         // journald's socket under CPUSchedulingPolicy=fifo. Hand the raw
-        // (`Copy`) event to a dedicated thread instead, mirroring the impulse
-        // tap's mixer-thread/writer-thread split above. The TTS mixer thread
+        // (`Copy`) event to a dedicated thread instead. The TTS mixer thread
         // shares this SAME channel/thread for its own log events (issue
         // #4787) — one clone of the sender, not a second writer thread.
         let (stall_log_tx, stall_log_rx) =
@@ -672,18 +641,6 @@ impl Mixer {
                 USB_DIRECT_LANE, config.usb_direct_device,
             );
         }
-        // Impulse-tap channel. Default-disarmed: the tap state starts unarmed so
-        // the direct read pays one relaxed atomic load until a TAP_ARM verb
-        // arrives. The bounded channel keeps the mixer thread's hand-off
-        // non-blocking (drop-and-count on Full); the fanin-tap-writer thread is
-        // the sole JSONL writer.
-        let (tap_sender, tap_receiver) =
-            std::sync::mpsc::sync_channel::<TapEvent>(EVENT_CHANNEL_CAPACITY);
-        let direct_tap = DirectTapHook::new(
-            Arc::new(TapState::default()),
-            Arc::new(Mutex::new(TapConfig::default())),
-            tap_sender,
-        );
         Ok(Self {
             inputs,
             output,
@@ -712,8 +669,6 @@ impl Mixer {
                 config.sample_rate,
             ),
             ring_observability,
-            direct_tap,
-            direct_tap_receiver: Some(tap_receiver),
             ring_stall_log_writer: Some(ring_stall_log_writer),
             // Init to the inert state (not-l0, 0 ppm) so decay never leaves the
             // ceiling until the servo thread actually reports `l0_locked`.
@@ -797,25 +752,6 @@ impl Mixer {
         })
     }
 
-    /// The shared impulse-tap state (armed + counters + knobs), cloned for the
-    /// state-server thread's `TAP_ARM`/`TAP_DISARM`/STATUS handling.
-    pub fn direct_tap_state(&self) -> Arc<TapState> {
-        self.direct_tap.state()
-    }
-
-    /// The last-armed impulse-tap config, cloned for the state-server thread
-    /// (published on arm, read on STATUS) and the writer thread.
-    pub fn direct_tap_config(&self) -> Arc<Mutex<TapConfig>> {
-        self.direct_tap.config()
-    }
-
-    /// Take the impulse-tap channel receiver so `main` can drive the
-    /// `fanin-tap-writer` thread (the single JSONL writer). Returns `None` if
-    /// already taken.
-    pub fn take_direct_tap_receiver(&mut self) -> Option<std::sync::mpsc::Receiver<TapEvent>> {
-        self.direct_tap_receiver.take()
-    }
-
     /// Take the `fanin-ring-log` thread's handle so `main` can join it at
     /// shutdown, after dropping the `Mixer` (which drops `stall_log` and ends
     /// the writer's loop). Returns `None` if already taken.
@@ -881,9 +817,8 @@ impl Mixer {
             let frames = if input.direct.is_some() {
                 // USB DIRECT lane: read hw:UAC2Gadget directly, feed the SAME
                 // resampler untouched, render one DAC-paced period. The aloop
-                // substream is never touched (`pcm` is None). The tap runs inline
-                // over its own narrowed view inside this call.
-                read_direct_and_render(input, period_frames, &mut self.direct_tap)
+                // substream is never touched (`pcm` is None).
+                read_direct_and_render(input, period_frames)
             } else {
                 // Bounded catch-up resync BEFORE the period read, for EVERY lane
                 // regardless of selection. A free-running lane (the USB host-clock
@@ -1345,123 +1280,6 @@ fn drain_input_excess(input: &mut Input, period_frames: usize) {
     }
 }
 
-/// The mixer-thread side of the impulse tap. Holds the shared [`TapState`]
-/// (armed + detector knobs, read lock-free), the last-armed [`TapConfig`] (read
-/// only on an arm-generation change), the bounded channel to the
-/// `fanin-tap-writer` thread, and the mixer-local detector state + cumulative
-/// capture cursor. Runs inline in `read_direct_and_render` BEFORE `push_input`,
-/// over an S16 view narrowed for the detector alone.
-///
-/// Disarmed cost: one relaxed atomic load per direct read
-/// ([`TapState::armed`]) and nothing else.
-pub struct DirectTapHook {
-    state: Arc<TapState>,
-    config: Arc<Mutex<TapConfig>>,
-    sender: SyncSender<TapEvent>,
-    /// The mixer-thread-local detector, rebuilt on each arm generation.
-    detector: Option<ImpulseDetector>,
-    last_generation: u64,
-    /// Cumulative direct-capture frames read BEFORE the current read (the
-    /// detector's `read_start_frame`), so refractory anchoring is stable across
-    /// reads of any size.
-    capture_frames_cursor: u64,
-}
-
-impl DirectTapHook {
-    fn new(
-        state: Arc<TapState>,
-        config: Arc<Mutex<TapConfig>>,
-        sender: SyncSender<TapEvent>,
-    ) -> Self {
-        Self {
-            state,
-            config,
-            sender,
-            detector: None,
-            last_generation: 0,
-            capture_frames_cursor: 0,
-        }
-    }
-
-    /// Clone the shared state + config for the state-server/writer threads.
-    fn state(&self) -> Arc<TapState> {
-        Arc::clone(&self.state)
-    }
-
-    fn config(&self) -> Arc<Mutex<TapConfig>> {
-        Arc::clone(&self.config)
-    }
-
-    /// Run the tap over one converted S16 read, BEFORE it enters the resampler.
-    /// Reloads the detector only on a fresh arm generation, timestamps with the
-    /// caller's post-read `read_ns`, and non-blocking `try_send`s the event
-    /// (drop-and-count on Full). Only called from the armed branch; the disarmed
-    /// fast path is the caller's `state.armed()` check.
-    ///
-    /// - `converted`: the S16 slice just narrowed from S32 (this read only).
-    /// - `read_frames`: frames in this read.
-    /// - `read_ns`: `CLOCK_MONOTONIC` ns taken immediately after `readi`.
-    /// - `ring_fill_frames`: the lane resampler fill BEFORE `push_input`,
-    ///   recorded (as frames) for the JSONL diagnostic field.
-    fn tap_over_read(
-        &mut self,
-        converted: &[i16],
-        read_frames: usize,
-        read_ns: i128,
-        ring_fill_frames: u64,
-    ) {
-        let generation = self.state.generation_acquire();
-        if self.detector.is_none() || generation != self.last_generation {
-            let (threshold, hysteresis, refractory_frames) = self.state.detector_knobs();
-            self.detector = Some(ImpulseDetector::new(
-                threshold,
-                hysteresis,
-                refractory_frames,
-                CHANNELS as usize,
-            ));
-            self.last_generation = generation;
-        }
-        let Some(detector) = self.detector.as_mut() else {
-            return;
-        };
-        let Some(hit) = detector.detect(
-            &converted[..read_frames * (CHANNELS as usize)],
-            self.capture_frames_cursor,
-        ) else {
-            return;
-        };
-        let event = TapEvent {
-            monotonic_ns: crate::impulse_tap::detection_monotonic_ns(
-                read_ns,
-                read_frames,
-                hit.sample_offset_frames,
-                SAMPLE_RATE_HZ,
-            ),
-            frame_index: self
-                .capture_frames_cursor
-                .saturating_add(hit.sample_offset_frames as u64),
-            ring_fill_frames,
-            peak: hit.peak,
-        };
-        send_drop_counted(&self.sender, event, || self.state.note_dropped());
-    }
-}
-
-/// `CLOCK_MONOTONIC` in nanoseconds — the direct tap's ingress timeline. The
-/// tap and the Python mic harness both read `CLOCK_MONOTONIC` on the same Pi;
-/// that shared timeline is the only reason their cross-process subtraction is
-/// valid. On a syscall failure this returns 0 rather than crashing the work
-/// loop; a stray 0-anchored event is dropped by the harness's pairing window.
-fn monotonic_ns() -> i128 {
-    let mut ts = MaybeUninit::<libc::timespec>::uninit();
-    let rc = unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, ts.as_mut_ptr()) };
-    if rc != 0 {
-        return 0;
-    }
-    let ts = unsafe { ts.assume_init() };
-    (ts.tv_sec as i128) * 1_000_000_000 + (ts.tv_nsec as i128)
-}
-
 /// `CLOCK_MONOTONIC` milliseconds for a `NEVER_MS`-sentinel recency stamp,
 /// on the same timeline `state` ages it against.
 pub(crate) fn event_stamp_ms() -> u64 {
@@ -1885,71 +1703,17 @@ mod tests {
         }
     }
 
-    // ---- B2: direct-drain narrowing scratch never overflows (OOB panic) ---
+    // ---- B2: direct-drain chunk scratch never overflows (OOB panic) --------
 
     #[test]
-    fn direct_narrow_scratch_bounds_max_chunk_regardless_of_period() {
-        // The drain reads in chunks of at most DIRECT_PERIOD_FRAMES frames and
-        // narrows `got = n × CHANNELS` samples into the narrowing scratch. The
-        // largest `got` a single chunk can produce:
-        let max_chunk_samples = (DIRECT_PERIOD_FRAMES as usize) * (CHANNELS as usize);
-        // The narrowing scratch must bound it, and its size must NOT depend on
-        // the lane's period geometry.
+    fn direct_chunk_scratch_bounds_a_full_chunk_regardless_of_period() {
+        // The drain reads at most DIRECT_PERIOD_FRAMES frames per chunk; the
+        // scratch must hold one full chunk and must NOT be sized from the
+        // lane's render period (`read_buf`), which is smaller at e.g. 128.
         assert_eq!(
             direct_narrow_scratch_samples(),
-            max_chunk_samples,
-            "narrowing scratch must fit one full DIRECT_PERIOD_FRAMES chunk"
+            (DIRECT_PERIOD_FRAMES as usize) * (CHANNELS as usize),
         );
-        assert!(
-            max_chunk_samples <= direct_narrow_scratch_samples(),
-            "a full chunk read must never slice past the narrowing scratch"
-        );
-    }
-
-    #[test]
-    fn small_period_would_overflow_the_render_buf_but_not_the_narrow_scratch() {
-        // The regression: `read_buf` is sized `period_frames × CHANNELS` for the
-        // `render_period` contract. Reusing it as the narrowing target (the pre-
-        // fix code) slices out of bounds whenever a single chunk yields more
-        // frames than `period_frames` — reachable within seconds of real
-        // streaming at any legal small geometry. `panic=abort` in this hot loop
-        // escalates to the jasper-fanin StartLimitAction=reboot ladder.
-        let channels = CHANNELS as usize;
-        let max_chunk_samples = (DIRECT_PERIOD_FRAMES as usize) * channels;
-        // Every legal period at/under the chunk size is a hazard for the OLD
-        // (read_buf-reuse) sizing; the fixed narrowing scratch is safe for all.
-        for period_frames in [1usize, 32, 64, 128, 200, 255, 256] {
-            let old_read_buf_len = period_frames * channels;
-            if period_frames < DIRECT_PERIOD_FRAMES as usize {
-                assert!(
-                    old_read_buf_len < max_chunk_samples,
-                    "pre-fix read_buf ({old_read_buf_len}) would overflow on a \
-                     {max_chunk_samples}-sample chunk at period {period_frames}"
-                );
-            }
-            // The fix's dedicated scratch fits the worst-case chunk at EVERY
-            // period, small or large.
-            assert!(
-                max_chunk_samples <= direct_narrow_scratch_samples(),
-                "narrowing scratch must bound a full chunk at period {period_frames}"
-            );
-        }
-        // Behavioral pin: actually run the hot-loop slice ops the drain does
-        // (`narrow_scratch[..got]` with `got == max_chunk_samples`) against a
-        // scratch sized the way the real code sizes it. This panics if the
-        // sizing ever regresses to a period-dependent length.
-        let mut narrow_scratch = [0i16; direct_narrow_scratch_samples()];
-        let _convert_target = &mut narrow_scratch[..max_chunk_samples];
-        let _tap_view = &narrow_scratch[..max_chunk_samples];
-    }
-
-    #[test]
-    fn direct_i32_and_narrow_scratches_are_equal_length() {
-        // The i32 read fills `scratch[..samples]` and the narrow fills
-        // `narrow_scratch[..got]` with `got == samples`; both must be the same
-        // fixed length so neither read nor narrow can slice out of bounds.
-        let i32_len = (DIRECT_PERIOD_FRAMES as usize) * (CHANNELS as usize);
-        assert_eq!(i32_len, direct_narrow_scratch_samples());
     }
 
     #[test]
@@ -2171,6 +1935,7 @@ mod tests {
     use jasper_tts_protocol::loudness::{gain_db_to_linear, AssistantLoudnessConfig};
     use jasper_tts_protocol::{flush::QueuedFlush, QueuedTtsCommand, TtsCommand};
     use std::sync::atomic::AtomicU64 as TestAtomicU64;
+    use std::sync::mpsc::SyncSender;
 
     use crate::tts::tts_channels;
 
@@ -2297,8 +2062,6 @@ mod tests {
         let (tts, _tx, _flush_tx) = ducking_tts_mixer(&payload, PROGRAM_DUCK_DB);
         let duck_gain = gain_db_to_linear(PROGRAM_DUCK_DB);
 
-        let (tap_sender, tap_receiver) =
-            std::sync::mpsc::sync_channel::<TapEvent>(EVENT_CHANNEL_CAPACITY);
         let counters = RingCounters::new();
         let ring_observability = RingObservability {
             path: out_path.clone(),
@@ -2331,12 +2094,6 @@ mod tests {
             program_duck_attack_step: duck_step_per_frame(20, 48_000),
             program_duck_release_step: duck_step_per_frame(200, 48_000),
             ring_observability,
-            direct_tap: DirectTapHook::new(
-                Arc::new(TapState::default()),
-                Arc::new(Mutex::new(TapConfig::default())),
-                tap_sender,
-            ),
-            direct_tap_receiver: Some(tap_receiver),
             // No `run_ring_stall_log_writer` thread in this hand-built test
             // fixture: `tmp_ring_output`'s `stall_log` sender has no reader.
             ring_stall_log_writer: None,

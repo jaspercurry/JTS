@@ -170,25 +170,6 @@ pub fn s32_high_word_to_s16(sample: i32) -> i16 {
     (sample >> 16) as i16
 }
 
-/// Narrow a slice of interleaved S32_LE samples into an equal-length S16 slice
-/// via [`s32_high_word_to_s16`]. `input` and `output` MUST be the same length
-/// (the caller sizes both to the same sample count); mismatched lengths are a
-/// programming error and return `false` without touching `output` past the
-/// common prefix.
-///
-/// Returns `true` on success. Allocation-free — the caller owns both slices.
-/// Kept as a slice-map sibling of [`clamp_i16`] so the ALSA owner does not also
-/// own a second conversion implementation.
-pub fn convert_s32_to_s16(input: &[i32], output: &mut [i16]) -> bool {
-    if input.len() != output.len() {
-        return false;
-    }
-    for (src, dst) in input.iter().zip(output.iter_mut()) {
-        *dst = s32_high_word_to_s16(*src);
-    }
-    true
-}
-
 /// Widen one S16 sample to S32 by left-justifying it — `i32::from(s) << 16`.
 ///
 /// The OUTPUT side's widening primitive, and the exact conversion ALSA's own
@@ -952,16 +933,6 @@ mod tests {
         assert_eq!(s32_high_word_to_s16(-1), -1);
         assert_eq!(s32_high_word_to_s16(-65_536), -1);
         assert_eq!(s32_high_word_to_s16(-65_537), -2);
-    }
-
-    #[test]
-    fn convert_s32_to_s16_maps_each_sample_and_rejects_length_mismatch() {
-        let input = [0i32, 0x7fff_ffff, i32::MIN, -1, -65_536, -65_537];
-        let mut output = [7i16; 6];
-        assert!(convert_s32_to_s16(&input, &mut output));
-        assert_eq!(output, [0, 0x7fff, i16::MIN, -1, -1, -2]);
-        let mut short = [0i16; 3];
-        assert!(!convert_s32_to_s16(&input, &mut short));
     }
 
     // ---- The widened DIRECT-lane path (#2223) -----------------------------
