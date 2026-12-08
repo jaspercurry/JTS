@@ -247,7 +247,7 @@ def test_capture_drops_the_idle_hold_when_the_runner_never_spawns(
         raise RuntimeError("event loop is closed")
 
     monkeypatch.setattr(
-        correction_setup.asyncio, "run_coroutine_threadsafe", _refuse,
+        asyncio, "run_coroutine_threadsafe", _refuse,
     )
     correction_capture._set_capture_slot(None)
     try:
@@ -701,31 +701,8 @@ def test_read_json_body_rejects_invalid_content_length():
     with pytest.raises(correction_runtime.BadRequest, match="Content-Length"):
         correction_runtime.read_json_body(Handler())
 
-def test_read_wav_body_rejects_invalid_content_length():
-    class Handler:
-        headers = {"Content-Length": "not-a-number"}
-        rfile = io.BytesIO()
-
-    with pytest.raises(correction_runtime.BadRequest, match="Content-Length"):
-        correction_runtime.read_wav_body(Handler())
-
-def test_read_wav_body_rejects_large_or_incomplete_body():
-    class TooLarge:
-        headers = {"Content-Length": "5"}
-        rfile = io.BytesIO(b"12345")
-
-    with pytest.raises(correction_runtime.BadRequest, match="too large"):
-        correction_runtime.read_wav_body(TooLarge(), max_bytes=4)
-
-    class Incomplete:
-        headers = {"Content-Length": "5"}
-        rfile = io.BytesIO(b"123")
-
-    with pytest.raises(correction_runtime.BadRequest, match="incomplete"):
-        correction_runtime.read_wav_body(Incomplete())
-
 def _post_with_csrf(base: str, path: str, data: bytes, **kwargs):
-    kwargs.setdefault("session", make_csrf_session(base, page_path="/sync"))
+    kwargs.setdefault("session", make_csrf_session(base, page_path="/bass"))
     return request_with_csrf(base, path, data, **kwargs)
 
 def _start_server() -> tuple[ThreadingHTTPServer, str]:

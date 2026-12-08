@@ -1474,7 +1474,7 @@ _NODE = shutil.which("node")
         # fallback; un-exporting it threw on every bonded poll.
         "dom_test.mjs",
         # No bond-card anchor leaves the household's origin (#1842, #2632).
-        "rooms_bond_card_link_test.mjs",
+        "rooms_bond_card_dissolve_test.mjs",
         "rooms_grouping_view_test.mjs",
         # The slider's live saves, queued commits, failed-write rollback and
         # poll reconciliation.
