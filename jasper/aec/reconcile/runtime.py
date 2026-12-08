@@ -15,7 +15,6 @@ from dataclasses import replace
 from pathlib import Path
 
 from jasper.aec.bridge_config import OUTPUTD_REF_UDP_PORT
-from jasper.aec.reconcile import VOICE_RESTART_INTENT_MARKER
 from jasper.aec.reconcile.observe import card_id, observe
 from jasper.service_state.aec_ready import aec_bridge_ready_marker_path
 from jasper.platform.atomic_io import atomic_write_json, locked_upsert_env_file
@@ -78,7 +77,6 @@ class Reconcile:
         self.ready_marker = Path(aec_bridge_ready_marker_path())
         self.alignment_path = _path("JASPER_AEC_ALIGNMENT_RECORD_FILE", "/run/jasper-aec-init/alignment")
         self.restart_stamp = _path("JASPER_VOICE_RESTART_STAMP", "/run/jasper-aec-reconcile/voice-restart.stamp")
-        self.restart_intent = _path("JASPER_VOICE_RESTART_INTENT_MARKER", VOICE_RESTART_INTENT_MARKER)
         self.group_path = _path("JASPER_GROUPING_VOICE_ENV_FILE", VOICE_GROUPING_ENV_FILE)
         self.want_dropin = _path("JASPER_SYSTEMD_DIR", "/etc/systemd/system") / "jasper-voice.service.d/10-aec-bridge-want.conf"
         self.systemctl = os.environ.get("JASPER_SYSTEMCTL", "systemctl")
@@ -429,11 +427,9 @@ class Reconcile:
             return 0
         if not self.arm:
             self.seed_mode()
-            if self.reason == "install" or self.restart_intent.exists():
+            if self.reason == "install":
                 self.voice_restart_needed = True
-                intent = re.sub(r"[^a-zA-Z0-9_.-]", "", _text(self.restart_intent)) or self.reason
-                _unlink(self.restart_intent)
-                self.log(f"event=aec_reconcile.voice_restart_intent reason={intent}")
+                self.log(f"event=aec_reconcile.voice_restart_intent reason={self.reason}")
         self.values.update(read_env_file(self.mode_path))
         raw_profile = self.values.get("JASPER_AUDIO_INPUT_PROFILE", "custom")
         self.profile = normalize_audio_input_profile(raw_profile)

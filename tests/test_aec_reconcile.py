@@ -217,9 +217,6 @@ def _run_reconcile(
             "JASPER_VOICE_RESTART_STAMP": str(
                 tmp_path / "run" / "voice-restart.stamp"
             ),
-            "JASPER_VOICE_RESTART_INTENT_MARKER": str(
-                tmp_path / "run" / "voice-restart-intent"
-            ),
             "JASPER_AEC_BRIDGE_READY_MARKER": str(
                 tmp_path / "run" / "aec-bridge-ready"
             ),
@@ -3336,33 +3333,6 @@ def test_a_repeat_install_pass_still_restarts_voice(tmp_path: Path) -> None:
         in result.stderr
     )
     assert VOICE_RESTART_CMD in _systemctl_log(tmp_path)
-
-
-def test_a_declared_intent_marker_defeats_the_gate_once(tmp_path: Path) -> None:
-    """The enhanced-AEC v2 activation changes nothing the gate inspects (the
-    verified engine lives in a venv), and its systemctl kick can carry no
-    arguments — so it declares intent through the one-shot marker. The pass
-    that acts on it consumes it: the next unchanged pass skips again."""
-    _armed_chip_aec_box(tmp_path)
-    marker = tmp_path / "run" / "voice-restart-intent"
-    marker.parent.mkdir(parents=True, exist_ok=True)
-    marker.write_text("enhanced_aec_v2_activation\n")
-
-    result = _run_reconcile(tmp_path, "--reason", "systemd")
-
-    assert result.returncode == 0, result.stderr
-    assert (
-        "event=aec_reconcile.voice_restart_intent reason=enhanced_aec_v2_activation"
-        in result.stderr
-    )
-    assert VOICE_RESTART_CMD in _systemctl_log(tmp_path)
-    assert not marker.exists()
-
-    _clear_systemctl_log(tmp_path)
-    result = _run_reconcile(tmp_path, "--reason", "systemd")
-    assert result.returncode == 0, result.stderr
-    assert VOICE_RESTART_CMD not in _systemctl_log(tmp_path)
-
 
 
 def test_resolver_detected_hardware_drift_on_disk_still_restarts_voice(
