@@ -65,7 +65,7 @@
 }
 
 /* Bus-stop cluster header — groups opposing-direction stops at one MTA-named
-   intersection (e.g. "4 AV/39 ST"). Directions sit one indent below as rows. */
+   intersection (e.g. "7 AV/42 ST"). Directions sit one indent below as rows. */
 .cluster-heading {
   display: flex;
   align-items: baseline;

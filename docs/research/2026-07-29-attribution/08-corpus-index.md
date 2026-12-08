@@ -23,7 +23,7 @@
 
 ## Where the data actually lives — four stores, no shared index
 
-1. **`/Users/jaspercurry/Code/JTS/captures/`** (laptop, gitignored) — the
+1. **`/Users/example/Code/JTS/captures/`** (laptop, gitignored) — the
    agent/owner session archives. Best-documented tier: `xover-e0-2026-07-21`
    and `flat-linearization-20260725` each ship a MANIFEST/REPORT that names
    its own corpus, its matching method, and its own known defects. This is
@@ -170,7 +170,7 @@ back to a session is the WAV's SHA-256.
    `apply: null`, `verification: null`, `mic.calibration_id: ""` — even on
    `7f54494228cc`, which contains a full 8-position cloud and an apply. The
    mic identity is recorded in the *dump sidecars*
-   (`minidsp-minidsp_umik2-b7343c0c625b`) but not in the bundle.
+   (`minidsp-minidsp_umik2-000000000001`) but not in the bundle.
 3. **`state` is a slot marker, not an outcome.** `abandoned` is written when
    the next session opens. The room line has the same shape: bundles that
    accepted and applied a correction end at `idle`.

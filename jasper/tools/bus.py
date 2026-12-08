@@ -54,7 +54,7 @@ def make_bus_tools(bus):
 
         Response shape:
           {
-            stops_queried: ["302680", "302682"],
+            stops_queried: ["100001", "100002"],
             arrivals: [
               {route, destination, minutes_from_now,
                presentable_distance, stops_from_call,
@@ -80,7 +80,7 @@ def make_bus_tools(bus):
         user's question already pins the stop.
 
         Examples:
-          'B35 westbound at 4 Av/39 St in 4 minutes, B70 eastbound
+          'B35 westbound at 7 Av/42 St in 4 minutes, B70 eastbound
             in 7.'                                  (multi-stop)
           'B35 at the eastbound stop in 2, then a B35 at the
             westbound stop in 5.'                   (multi-stop)
