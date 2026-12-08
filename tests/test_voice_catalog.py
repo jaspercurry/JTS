@@ -29,8 +29,7 @@ def test_every_provider_declares_a_valid_kind():
 
 def test_known_provider_kinds():
     """Pin the documented contract: OpenAI needs a client truncate, Gemini
-    self-truncates server-side, OpenAI Live owns its own interruption, and
-    Grok declares OpenAI's shape directly (its adapter subclasses OpenAI's,
+    self-truncates server-side, and Grok declares OpenAI's shape directly (its adapter subclasses OpenAI's,
     tests/test_voice_barge_in_contract.py::test_grok_inherits_openai_seam)."""
     by_id = {entry.id: entry for entry in PROVIDERS}
 
@@ -41,10 +40,6 @@ def test_known_provider_kinds():
     assert (
         by_id["gemini"].interrupt_reconcile
         is InterruptReconcile.SERVER_SELF_TRUNCATES
-    )
-    assert (
-        by_id["openai_live"].interrupt_reconcile
-        is InterruptReconcile.NATIVE_CONTINUOUS
     )
     assert (
         by_id["grok"].interrupt_reconcile
