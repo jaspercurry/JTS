@@ -87,11 +87,12 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0206](0206-the-airplay-sender-slider-is-an-inbound-control-surface.md) | The AirPlay sender slider is an inbound control surface — shairport's volume hook drives the master fader | accepted |
 | [0211](0211-a-live-eq-edit-ducks-only-when-camilladsp-rebuilds.md) | A live EQ edit ducks only when CamillaDSP rebuilds | accepted |
 | [0213](0213-the-reconciler-asks-the-dsp-writer-lock-before-it-corrects-the-fader.md) | The reconciler asks the DSP writer lock before it corrects the fader | amended by 0368, 0375 |
-| [0313](0313-the-camilla-controller-refuses-a-graph-that-breaks-the-hearing-ceiling.md) | The CamillaController refuses a graph that breaks the hearing ceiling | accepted |
+| [0313](0313-the-camilla-controller-refuses-a-graph-that-breaks-the-hearing-ceiling.md) | The CamillaController refuses a graph that breaks the hearing ceiling | accepted; its unreadable-path clause superseded by 0452 |
 | [0368](0368-the-volume-floor-audition-holds-the-dsp-writer-lock.md) | The volume-floor audition holds the DSP writer lock, so the reconciler has no quiet carve-out | accepted |
 | [0375](0375-the-volume-owner-arbitrates-levels-only.md) | The volume owner arbitrates levels only; the graph-swap duck stays outside it | accepted |
 | [0376](0376-nothing-locks-camilla-during-a-voice-session.md) | Nothing locks Camilla during a voice session, so there is no duck lock to ask about | accepted |
 | [0399](0399-the-passive-stereo-prefix-charges-the-room-chains-netted-peak.md) | The passive stereo prefix charges the room chain's netted peak: `room_headroom` is `headroom_charge_db` of the louder room chain's peak, read numpy-free by the one Peaking-cascade function the room-off rise also reads, and the charge rule moves to `jasper/platform/biquad.py` | accepted |
+| [0452](0452-the-path-door-refuses-a-graph-file-it-cannot-read.md) | The path door refuses a graph file it cannot read: `set_config_file_path` and `dsp_apply`'s apply gate refuse a graph file they cannot read or decode with `VolumeLimitViolation` code `volume_limit_missing`, because CamillaDSP runs as root and could load a file the door never checked | accepted |
 
 ## Local sources & renderers
 

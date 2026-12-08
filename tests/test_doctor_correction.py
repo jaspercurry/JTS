@@ -194,7 +194,7 @@ def test_check_correction_state_dirs_flags_uploaded_calibrations_needing_review(
         model="minidsp_umik2",
         label="UMIK-2",
         source="vendor_lookup",
-        serial="810-8494",
+        serial="000-0001",
         sign_convention="correction",
         root=cal_dir,
     )

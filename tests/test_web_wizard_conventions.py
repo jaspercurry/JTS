@@ -42,7 +42,6 @@ from jasper.web import (
     tools_setup,
     transit_setup,
     voice_setup,
-    wake_corpus_setup,
     wake_setup,
     weather_setup,
     wifi_setup,
@@ -123,8 +122,7 @@ def test_local_json_responses_use_the_shared_response_helper():
 # guard_mutating_request(), and "Route-check unknown POST paths before
 # guard_mutating_request() so bogus paths return 404 without revealing CSRF
 # state" (the convention block at the top of jasper/web/_common.py says the
-# same). First run of the ordering guard caught wake_corpus_setup.py checking
-# CSRF before routing in both do_POST and do_DELETE — bogus paths 403'd.
+# same).
 
 _CSRF_GUARD_CALL_RE = re.compile(
     r"\bguard_mutating_request\s*\(|\bguard_mutating_host\s*\("
@@ -436,7 +434,6 @@ _TABLED_WIZARD_FACTORIES = {
         "assistant_loudness_profile_path": str(_SCRATCH / "voice-loudness.json"),
         "loudness_seed_fn": lambda *a, **k: None,
     }),
-    "wake_corpus_setup": lambda: wake_corpus_setup.make_handler_class(object()),
     "wake_setup": lambda: wake_setup._make_handler(
         {
             "state_path": str(_SCRATCH / "wake.env"),
@@ -462,7 +459,6 @@ _HEADER_CSRF_WIZARDS = frozenset({
     "sources_setup",
     "system_setup",
     "tools_setup",
-    "wake_corpus_setup",
     "wifi_setup",
 })
 
@@ -1194,7 +1190,6 @@ _PAGE_MODULE = {
     "/sound/pair/": "rooms_setup",
     "/system/": "system_setup",
     "/speaker/": "speaker_setup",
-    "/wake-corpus/": "wake_corpus_setup",
 }
 
 # Shrink-only: every row whose page disagrees with its label today, against

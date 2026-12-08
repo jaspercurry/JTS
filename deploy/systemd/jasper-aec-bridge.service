@@ -90,10 +90,6 @@ EnvironmentFile=-/etc/jasper/jasper.env
 # selected source leg. Load it after the system env so the household choice
 # wins without granting the web/control surface write access to /etc.
 EnvironmentFile=-/var/lib/jasper/usb_mic.env
-# Corpus-recorder experiment flags live under /var/lib/jasper so the
-# sandboxed web UI can deliberately enable optional bridge outputs
-# (reference / cheap USB / DTLN) without writing to /etc.
-EnvironmentFile=-/var/lib/jasper/wake_corpus_bridge.env
 ExecStart=/opt/jasper/.venv/bin/jasper-aec-bridge
 # `Restart=on-failure` covers non-zero exit + signals + watchdog
 # timeouts (systemd.service(5)); `on-watchdog` alone does not restart
@@ -105,7 +101,7 @@ Restart=on-failure
 # spend the StartLimitAction=reboot budget above, which ADR-0146 sized for
 # transients. Copies jasper-voice.service, and the split is the same:
 #   78 (EX_CONFIG)  — chip-AEC armed with no validated beam plan or no
-#                     JASPER_OUTPUTD_CHIP_REF_PCM; the opt-in wake-corpus USB
+#                     JASPER_OUTPUTD_CHIP_REF_PCM; the opt-in corpus USB
 #                     leg naming a mic that is not plugged in.
 #   66 (EX_NOINPUT) — the wake mic itself would not open.
 # See ADR-0340 for silent microphone absence.

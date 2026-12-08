@@ -28,7 +28,6 @@ belongs in Git, issues, pull requests, and
 - Continue bass-extension commissioning only after the resumed plan's limiter
   evidence and hardware gates are satisfied. See
   [ADR-0257](docs/adr/0257-bass-extension-resumes-rebased-on-wired-capture-and-validated-in-room-below-the-ceiling.md).
-- Improve wake-word performance with measured corpus work and a custom model.
 
 ## Later
 

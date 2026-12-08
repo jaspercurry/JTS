@@ -4,7 +4,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# Reader-less library copies from earlier installs. REMOVAL CONDITION: every
+# Reader-less files from earlier installs. REMOVAL CONDITION: every
 # box has taken one install after this lands. build-sandbox.sh remains live:
 # deploy/bin/jasper-contained-build sources it alone.
 JASPER_RETIRED_FILES=(
@@ -21,6 +21,7 @@ JASPER_RETIRED_FILES=(
     "/usr/local/lib/jasper/install/web-assets.sh"
     "/usr/local/lib/jasper/jasper-core-graph-park-units.sh"
     "/usr/local/lib/jasper/jasper-apple-dongle.sh"
+    "/var/lib/jasper/wake_corpus_bridge.env"
 )
 
 retire_leftovers() {

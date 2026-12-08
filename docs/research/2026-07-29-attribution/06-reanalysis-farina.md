@@ -2,7 +2,7 @@
 
 > Agent B, 2026-07-29. Read-only re-analysis; no new measurement, no Pi
 > writes. Repo checkout at commit `28d259f42`. Analysis venv
-> `/Users/jaspercurry/Code/JTS/.venv` (numpy 2.4.6, scipy 1.17.1); no
+> `/Users/example/Code/JTS/.venv` (numpy 2.4.6, scipy 1.17.1); no
 > matplotlib/soundfile available, so plots are hand-emitted SVG.
 
 **Verdict up front: P6 is productizable, at zero measurement cost, from the
@@ -101,7 +101,7 @@ deconvolution; the shipped linear path is protected only because
 
 ## 3. Results — corpus A: JTS3 vs a commercial reference, same mic and room
 
-Source: `captures/iloud-comparison-20260727/sweeps/` — UMIK-2 s/n 8108494 at
+Source: `captures/iloud-comparison-20260727/sweeps/` — UMIK-2 s/n 0000001 at
 0°, laptop-side, 48 kHz, 10 s synchronized ESS, three repeats per state,
 levels matched to 0.15 dB over 500–2000 Hz before capture. This is the
 cleanest control in the corpus for the mic-floor question: a commercial

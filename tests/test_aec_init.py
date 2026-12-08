@@ -131,7 +131,7 @@ def _output_state(
     *,
     profile_id: str = "apple_usb_c_dongle",
     card_id: str = "A",
-    serial: str | None = "DWH53530FLL2FN3A3",
+    serial: str | None = "DWH00000000000002",
 ) -> output_hardware.OutputHardwareState:
     child = output_hardware.OutputCardFact(
         card_id=card_id,
@@ -204,7 +204,7 @@ def test_production_chip_profile_uses_chip_flag_and_delay(
             xvf3800.SQUARE_FIXED_150_210_PLAN
         ),
         "apple_usb_c_dongle",
-        "usb-serial:DWH53530FLL2FN3A3",
+        "usb-serial:DWH00000000000002",
         "single:outputd_dac",
         "S16_LE",
         48_000,
@@ -274,7 +274,7 @@ def _live_identity() -> AlignmentIdentity:
     return AlignmentIdentity(
         "xvf3800_legacy_square_6ch", "XVF3800-001", "firmware", plan.plan_id,
         xvf3800.chip_aec_fixed_profile_fingerprint(plan),
-        "apple_usb_c_dongle", "usb-serial:DWH53530FLL2FN3A3",
+        "apple_usb_c_dongle", "usb-serial:DWH00000000000002",
         "single:outputd_dac", "S16_LE", 48_000, 2, 128, 384,
     )
 
@@ -531,7 +531,7 @@ def test_build_identity_binds_physical_xvf_and_usb_output() -> None:
 
     assert identity.output_channels == 2
     assert identity.xvf_serial == "XVF3800-001"
-    assert identity.output_hardware_key == "usb-serial:DWH53530FLL2FN3A3"
+    assert identity.output_hardware_key == "usb-serial:DWH00000000000002"
     assert identity.output_format == "S32_LE"
 
 
@@ -1017,7 +1017,7 @@ def test_production_chip_profile_defers_when_outputd_predates_its_declaration(
     identity = AlignmentIdentity(
         "xvf3800_legacy_square_6ch", "XVF3800-001", "firmware", plan.plan_id,
         xvf3800.chip_aec_fixed_profile_fingerprint(plan),
-        "apple_usb_c_dongle", "usb-serial:DWH53530FLL2FN3A3",
+        "apple_usb_c_dongle", "usb-serial:DWH00000000000002",
         "single:outputd_dac", "S16_LE", 48_000, 2, 128, 384,
     )
     monkeypatch.setattr(
@@ -1114,9 +1114,7 @@ def test_deferred_and_commission_required_exits_stay_distinct() -> None:
 def test_a_parked_init_hands_the_box_to_the_reconciler() -> None:
     # Every exit above 0 leaves this oneshot failed, and the reconciler is what
     # turns that into a published disposition (alignment status/reason/action,
-    # the voice-input-absent marker). The wake-corpus exit path documents this
-    # directive as its backstop when a corpus exit parks an uncommissioned box
-    # (issue #2254), so it is load-bearing rather than incidental.
+    # the voice-input-absent marker).
     unit = (
         ROOT / "deploy" / "systemd" / "jasper-aec-init.service"
     ).read_text(encoding="utf-8")

@@ -1125,7 +1125,7 @@ def test_setup_calibration_observation_is_redacted_safe():
         {"calibration": {"mode": "stored", "calibration_id": "cal-1"}}
     ) == ("stored", "cal-1")
     assert v2evidence._setup_calibration_observation(
-        {"calibration": {"mode": "serial", "serial": "810-8494"}}
+        {"calibration": {"mode": "serial", "serial": "000-0001"}}
     ) == ("serial", "")
 
 
@@ -1157,11 +1157,11 @@ def _seed_household_mic(tmp_path, monkeypatch):
         model="minidsp_umik2",
         label="miniDSP UMIK-2",
         source="https://vendor.example/cal.txt",
-        serial="810-8494",
+        serial="000-0001",
         root=cal_root,
     )
     write_household_mic(
-        household_mic_from_calibration(record, serial="810-8494"),
+        household_mic_from_calibration(record, serial="000-0001"),
         path=household_path,
     )
     return record

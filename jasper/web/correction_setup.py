@@ -465,8 +465,7 @@ def _get_bass_status(handler: _Handler) -> None:
 
 
 # do_GET / do_POST dispatch through these exact-path tables
-# (path -> callable taking the handler). Mirrors the table in
-# jasper/web/wake_corpus_setup.py.
+# (path -> callable taking the handler).
 
 _GET_ROUTES = {
     "/crossover": _get_crossover,

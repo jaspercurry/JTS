@@ -70,7 +70,8 @@ rogue access point, or hostile device on the same Wi-Fi can observe or
 send LAN traffic unless the network itself isolates it. Server-side,
 secrets are kept in root-owned files where possible, usually mode
 `0600` or group-readable `0640` when sibling non-root daemons must share
-them.
+them. A secret goes in but never comes back out: wizard pages show a
+stored secret masked, and no wizard route returns its value.
 
 Bluetooth pairing uses Just Works auto-accept, but only inside an
 explicit 300-second pairing window opened from `/bluetooth/`. This is

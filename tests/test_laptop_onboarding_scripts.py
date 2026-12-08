@@ -1464,7 +1464,7 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
                 [
                     "bash",
                     str(checkout / "scripts" / "use"),
-                    "192.168.1.92",
+                    "192.168.1.50",
                     "pi",
                     "jts3.local",
                 ],
@@ -1475,7 +1475,7 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
             )
             env_lines = (checkout / ".env.local").read_text().splitlines()
             for line in (
-                "PI_HOST=192.168.1.92",
+                "PI_HOST=192.168.1.50",
                 "PI_USER=pi",
                 "JASPER_HOSTNAME=jts3.local",
             ):
@@ -1501,7 +1501,7 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
             (
                 "a new transport is another speaker",
                 recorded,
-                ["192.168.1.92", "pi", "jts3.local"],
+                ["192.168.1.50", "pi", "jts3.local"],
                 False,
             ),
             ("no record to keep", named, ["jts3.local"], False),

@@ -27,7 +27,6 @@ class NavRow(NamedTuple):
     icon: str
     status_id: str
     status_text: str
-    operator: bool = False
 
 
 NAV: tuple[NavRow, ...] = (
@@ -77,8 +76,6 @@ NAV: tuple[NavRow, ...] = (
            "wifi", "", "Network profiles"),
     NavRow("System", "Speaker name", "/speaker/", "/", "",
            "tag", "status-speaker-name", "JTS"),
-    NavRow("System", "Wake corpus", "/wake-corpus/", "/", "wake_detection",
-           "dev", "", "Recordings", True),
 )
 
 
@@ -109,8 +106,7 @@ def _row_html(row: NavRow) -> str:
     status_id = f' id="{row.status_id}"' if row.status_id else ""
     gate = f' data-requires="{row.requires}" hidden' if row.requires else ""
     return f"""\
-          <a class="setting-row{' operator' if row.operator else ''}" \
-href="{row.path}"{gate}>
+          <a class="setting-row" href="{row.path}"{gate}>
             <span class="row-icon"><svg aria-hidden="true"><use href="#icon-{row.icon}"></use></svg></span>
             <span class="setting-copy">
               <span class="setting-title">{row.label}</span>
