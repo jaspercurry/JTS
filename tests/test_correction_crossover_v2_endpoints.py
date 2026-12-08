@@ -1494,24 +1494,6 @@ def test_candidate_summary_carries_the_linearization_disclosures(
         assert key not in summary
 
 
-def test_candidate_summary_carries_whether_the_polarity_was_pinned():
-    """Persist whether the operator pinned polarity, including pre-field candidates."""
-    pinned = _linearization_summary(analysis={
-        "alignment_confidence": 0.9,
-        "alignment_objective": "explicit_prescription_committed",
-        "polarity_pinned": True,
-    })
-    assert pinned["polarity_pinned"] is True
-
-    # The same objective WITHOUT the bit — the discriminator the objective
-    # cannot supply, which is the whole reason this key exists.
-    unpinned = _linearization_summary(analysis={
-        "alignment_confidence": 0.9,
-        "alignment_objective": "explicit_prescription_committed",
-    })
-    assert unpinned["polarity_pinned"] is False
-
-
 def test_candidate_summary_none_candidate_returns_none():
     assert v2durable.candidate_summary(None) is None
 
@@ -2364,32 +2346,6 @@ def test_a_post_commit_write_outwaits_a_holder_a_request_gives_up_on(monkeypatch
         write()
 
     assert v2state.load_v2_state() != before
-
-
-def test_a_pre_pr6b_candidate_payload_still_applies(monkeypatch, tmp_path):
-    _topology, preset = _seed_baseline_apply_environment(monkeypatch, tmp_path)
-    candidate = _run6_measured_candidate(preset)
-
-    pre_pr6b_payload = dict(candidate.to_dict())
-    assert "exclusion_evidence" in pre_pr6b_payload
-    del pre_pr6b_payload["exclusion_evidence"]  # the pre-PR-6b persisted shape
-
-    v2state.save_v2_state({
-        "session_id": "cap_run6",
-        "candidate": {"fingerprint": candidate.fingerprint},
-    })
-
-    payload = _apply(
-        {
-            "expected_candidate_fingerprint": candidate.fingerprint,
-            "candidate": pre_pr6b_payload,
-        },
-        _bg_run_async,
-        _FakeApplyCam,
-    )
-
-    assert payload["status"] == "applied", payload.get("issues")
-    assert v2state.load_v2_state()["candidate"]["fingerprint"] == candidate.fingerprint
 
 
 def _prior_measured_candidate(preset):

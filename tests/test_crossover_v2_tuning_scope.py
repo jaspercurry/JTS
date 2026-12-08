@@ -18,7 +18,9 @@ names would pin the test's spelling instead of the product's.
 
 from __future__ import annotations
 
-from tests.active_speaker_fixtures import compile_applied_fixture, empty_protection, isolated_candidate_bank as isolated_candidate_bank
+from tests.active_speaker_fixtures import (
+    bank_applied_fixture, compile_applied_fixture, empty_protection, isolated_candidate_bank as isolated_candidate_bank, snapshot_candidate,
+)
 
 
 from copy import deepcopy
@@ -279,15 +281,12 @@ def test_saved_tune_composes_with_its_declared_driver_protection(tuning_profile)
                  "family_or_equivalent": "equivalent_or_steeper"}]},
         ],
     }
-    candidate = candidate_from_applied_profile(tuning_profile.topology, saved)
     expected, issues = compile_applied_fixture(
         tuning_profile.topology, applied_profile=saved, bass_extension={}, room_peqs=(), playback_device="null",
     )
     assert not issues
     filters = yaml.safe_load(expected)["filters"]
     assert any(name.startswith("as_woofer_declared_protection") for name in filters)
-    assert candidate.role_attenuations_db == {
-        role: entry["gain_db"] for role, entry in saved["recomposition_snapshot"]["corrections"].items()}
 
 
 @pytest.mark.parametrize("purpose", mp.PURPOSES)
@@ -300,8 +299,8 @@ def test_program_baselines_play_every_applied_layer_their_purpose_keeps(tuning_p
     snapshot = saved["recomposition_snapshot"]
     snapshot["room_correction"] = _room_correction()
     snapshot["bass_extension"] = BASS_EXTENSION
+    candidate = bank_applied_fixture(saved)
     before = deepcopy(saved)
-    candidate = candidate_from_applied_profile(tuning_profile.topology, saved)
     assert candidate.linearization and candidate.blend_correction
     assert candidate.room_correction == snapshot["room_correction"]
     assert candidate.bass_extension.items() >= snapshot["bass_extension"].items()
@@ -318,6 +317,7 @@ def test_program_baselines_play_every_applied_layer_their_purpose_keeps(tuning_p
     assert (spec.cleared_layers, trial.cleared_layers) == (in_room if base_off else (), in_room if trial_off else ())
     assert extract_room_peqs_from_config_text(text) == ([] if base_off else list(candidate_room_peqs(candidate)))
     played = deepcopy(saved)
+    del played["source"]
     if base_off:
         del played["recomposition_snapshot"]["room_correction"], played["recomposition_snapshot"]["bass_extension"]
     expected, issues = compile_applied_fixture(
@@ -511,26 +511,13 @@ def test_peak_admission_uses_the_composed_bass_layer(tuning_profile, scope):
 
 def test_program_base_is_banked_and_reopens_by_its_fingerprint(tuning_profile, tmp_path):
 
-    candidate = candidate_from_applied_profile(tuning_profile.topology, _saved_tuning(tuning_profile))
+    candidate = snapshot_candidate(_saved_tuning(tuning_profile)["recomposition_snapshot"])
     banked = publish_authored_candidate(candidate, root=tmp_path)
     reopened = find_banked_candidate(banked.fingerprint, root=tmp_path).candidate
     assert reopened.fingerprint == candidate.fingerprint
     assert yaml.safe_load(compile_tuning_graph(tuning_profile, candidate=reopened)) == yaml.safe_load(
         compile_tuning_graph(tuning_profile, candidate=candidate)
     )
-
-
-def test_baseline_is_banked_once_at_run_open(tuning_profile, tmp_path, monkeypatch):
-    calls = []
-    monkeypatch.setattr(candidate_parts, "load_output_topology_strict", lambda: tuning_profile.topology)
-    monkeypatch.setattr(candidate_parts, "load_applied_baseline_profile_state", lambda: _saved_tuning(tuning_profile))
-    def bank(candidate):
-        calls.append(candidate.fingerprint)
-        return publish_authored_candidate(candidate, root=tmp_path)
-    monkeypatch.setattr(candidate_parts, "publish_authored_candidate", bank)
-    identity = candidate_parts.baseline_candidate_id()
-    assert calls == [identity]
-    assert find_banked_candidate(identity, root=tmp_path).fingerprint == identity
 
 
 @pytest.mark.parametrize("fault", [OSError("unreadable"), ValueError("invalid")])
@@ -545,8 +532,7 @@ def test_baseline_open_refuses_by_registry_code(monkeypatch, fault):
 
 
 def test_banked_applied_candidate_does_not_read_the_retired_snapshot(tuning_profile):
-    applied = _saved_tuning(tuning_profile)
-    candidate = candidate_from_applied_profile(tuning_profile.topology, applied)
+    candidate = bank_applied_fixture(_saved_tuning(tuning_profile))
     record = {"status": "applied", "source": {"measured_candidate_fingerprint": candidate.fingerprint},
               "recomposition_snapshot": {"preset": "retired"}}
     assert candidate_from_applied_profile(tuning_profile.topology, record) == candidate

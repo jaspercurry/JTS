@@ -7,10 +7,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import replace
 from typing import Any, Literal
 
-from jasper.audio_measurement.evidence_identity import json_fingerprint
 from jasper.audio_measurement.program_analysis.model import TIMING_MEASURED
 from jasper.audio_routes.output_topology import OutputTopology
 from jasper.audio_routes.output_topology_store import load_output_topology_strict
@@ -29,17 +27,15 @@ from .graph_safety import view_from_emitted_text
 from .measured_crossover_candidate import (
     MeasuredCrossoverAlignment,
     MeasuredCrossoverCandidate,
-    MeasuredCrossoverCandidateError,
     candidate_room_peqs,
     compile_candidate_config,
-    driver_corrections,
     prove_candidate_config,
 )
 
 from .level_trim import declared_driver_gains
 from ._common import MeasurementGraphRefused
 from .measurement_programs import PRESCRIPTION_SECTIONS, PROGRAM_ROWS, PURPOSE_SPEAKER
-from .profile import ActiveSpeakerPreset, required_driver_roles
+from .profile import required_driver_roles
 from .program_headroom import graph_headroom_db
 
 COMPOSITION_KIND = "jts_candidate_composition"
@@ -83,7 +79,7 @@ def candidate_from_applied_profile(
     topology: OutputTopology | None, applied_profile: Mapping[str, Any],
     *, find_candidate: Callable[[str], BankedCandidate] | None = None,
 ) -> MeasuredCrossoverCandidate:
-    """Look up the applied candidate, migrating pre-bank records once."""
+    """Look up the applied candidate in the candidate bank."""
     if applied_profile.get("status") != "applied":
         raise CandidateBankRefusal("composition_saved_tune_unavailable", "there is no applied candidate")
     if find_candidate is None and applied_profile.get("candidate_artifact_path"):
@@ -93,16 +89,14 @@ def candidate_from_applied_profile(
         ).candidate
     find_candidate = find_candidate or find_banked_candidate
     fingerprint = (applied_profile.get("source") or {}).get("measured_candidate_fingerprint")
-    if fingerprint:
-        try:
-            return find_candidate(fingerprint).candidate
-        except CandidateBankRefusal as exc:
-            if exc.code != "not_found":
-                raise
+    if not fingerprint:
+        raise CandidateBankRefusal("composition_saved_tune_unavailable", "the applied tune names no candidate")
     try:
-        return _migrate_applied_candidate(applied_profile, find_candidate)
-    except (KeyError, TypeError, ValueError) as exc:
-        raise CandidateBankRefusal("composition_saved_tune_unavailable", str(exc)) from exc
+        return find_candidate(fingerprint).candidate
+    except CandidateBankRefusal as exc:
+        if exc.code != "not_found":
+            raise
+        raise CandidateBankRefusal("composition_saved_tune_unavailable", "the applied candidate is not banked") from exc
 
 
 def candidate_from_design_draft(
@@ -116,56 +110,6 @@ def candidate_from_design_draft(
         program_id=DECLARED_CROSSOVER_PROGRAM_ID, analysis={"measurement_status": "unmeasured", "issues": issues},
         source_preset=preset, role_attenuations_db=gains,
     )
-
-
-def _migrate_applied_candidate(
-    applied_profile: Mapping[str, Any], find_candidate: Callable[[str], BankedCandidate],
-) -> MeasuredCrossoverCandidate:
-    snapshot = applied_profile.get("recomposition_snapshot")
-    if not isinstance(snapshot, Mapping) or snapshot.get("schema_version") != 1:
-        raise CandidateBankRefusal("composition_saved_tune_unavailable", "saved candidate inputs are missing")
-    preset = ActiveSpeakerPreset.from_mapping(snapshot.get("preset"))
-    corrections = snapshot.get("corrections")
-    if not isinstance(corrections, Mapping) or set(corrections) != set(required_driver_roles(preset.way_count)):
-        raise CandidateBankRefusal("composition_saved_tune_unavailable", "saved driver corrections are missing")
-    candidate = MeasuredCrossoverCandidate(
-        program_id="jts_saved_tune",
-        analysis={"measurement_status": "unmeasured", "saved_snapshot_sha256": json_fingerprint(snapshot)},
-        source_preset=preset,
-        role_attenuations_db={role: values["gain_db"] for role, values in corrections.items()},
-        linearization={
-            role: _linearization_entry(filters, role=role, roles=corrections)
-            for role, filters in snapshot.get("linearization", {}).items()
-        },
-        blend_correction=snapshot.get("blend_correction", ()),
-        room_correction=snapshot.get("room_correction", {}),
-        bass_extension=snapshot.get("bass_extension", {}),
-        rear_calibration=snapshot.get("rear_calibration", {}),
-    )
-    if driver_corrections(candidate) != corrections:
-        # The current candidate model can refine one region; verify its inverse
-        # through the same correction reducer instead of inventing another one.
-        for role, values in corrections.items():
-            for polarity in ("keep", "invert"):
-                try:
-                    aligned = replace(candidate, alignment=MeasuredCrossoverAlignment(
-                        values["delay_ms"] * 1000, role, polarity,
-                    ))
-                except MeasuredCrossoverCandidateError:
-                    continue
-                if driver_corrections(aligned) == corrections:
-                    candidate = aligned
-                    break
-            if driver_corrections(candidate) == corrections:
-                break
-        else:
-            raise CandidateBankRefusal("composition_saved_tune_unrepresentable", "saved driver corrections cannot be represented")
-    try:
-        return find_candidate(candidate.fingerprint).candidate
-    except CandidateBankRefusal as exc:
-        if exc.code != "not_found":
-            raise
-        return publish_authored_candidate(candidate).candidate
 
 
 def baseline_candidate_id() -> str:

@@ -13,8 +13,8 @@ import pytest
 import yaml as yaml_lib
 
 from jasper.active_speaker import baseline_record
-from jasper.active_speaker.candidate_bank import CandidateBankRefusal, bank_candidate, publish_authored_candidate
-from jasper.active_speaker.candidate_parts import candidate_from_applied_profile, compose_candidate
+from jasper.active_speaker.candidate_bank import bank_candidate, publish_authored_candidate
+from jasper.active_speaker.candidate_parts import compose_candidate
 from jasper.active_speaker.crossover_v2.planning import applied_profile_timing
 import jasper.active_speaker.baseline_profile as baseline_profile_mod
 from jasper.active_speaker import baseline_apply
@@ -42,7 +42,7 @@ from jasper.audio_routes.output_hardware import DUAL_APPLE_USB_C_DAC_4CH_DEVICE_
 from jasper.audio_routes.output_topology import OutputTopology
 from tests.active_speaker_fixtures import (
     current_research, declared_profile_fixture, declared_graph_fixture, research_design_draft, standard_design_draft,
-    mono_output_topology,
+    mono_output_topology, snapshot_candidate,
     valid_camilla_config as _valid_config,  # noqa: F401 - shared fixture export
 )
 from tests.test_active_speaker_profile import _two_way_preset
@@ -498,10 +498,7 @@ def test_rear_calibration_rides_the_recomposition_snapshot(cardioid_declaration)
 
     assert prepared["recomposition_snapshot"]["rear_calibration"] == candidate.rear_calibration
 
-    def unbanked(fingerprint: str, root: Any = None) -> Any:
-        raise CandidateBankRefusal("not_found", fingerprint)
-
-    restored = candidate_from_applied_profile(topology, {**prepared, "status": "applied"}, find_candidate=unbanked)
+    restored = snapshot_candidate(prepared["recomposition_snapshot"])
     assert compile_candidate_config(restored, playback_device="null") == compile_candidate_config(
         candidate, playback_device="null")
 

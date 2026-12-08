@@ -18,7 +18,6 @@ from __future__ import annotations
 import pytest
 import yaml as yaml_lib
 
-from jasper.active_speaker.candidate_bank import load_candidate_artifact, publish_authored_candidate
 from jasper.active_speaker.crossover_v2.contracts import POLARITY_INVERT, POLARITY_KEEP
 from jasper.active_speaker.measured_crossover_candidate import (
     CANDIDATE_KIND,
@@ -296,33 +295,6 @@ def test_from_mapping_rejects_tampered_payload():
     assert excinfo.value.code == "candidate_tampered"
 
 
-@pytest.mark.parametrize("tampered", [False, True])
-def test_stored_candidate_integrity_survives_retired_preset_fields(tmp_path, tampered):
-    raw = _candidate(program_id="synthetic-legacy").to_dict()
-    raw["analysis"] = {"measurement_status": "unmeasured"}
-    raw["source_preset"]["preset_id"] = "synthetic-preset"
-    raw["source_preset"]["safety"]["require_channel_identity_before_drivers"] = True
-    raw["source_preset"]["verification"] = {"channel_identity_verified": False}
-    raw["fingerprint"] = json_fingerprint({
-        key: value for key, value in raw.items()
-        if key != "fingerprint" and (key not in _OPTIONAL_FIELD_TYPES or value)
-    })
-    if tampered:
-        raw["role_attenuations_db"]["tweeter"] -= 1.0
-        with pytest.raises(MeasuredCrossoverCandidateError) as excinfo:
-            MeasuredCrossoverCandidate.from_mapping(raw)
-        assert excinfo.value.code == "candidate_tampered"
-        return
-    candidate = MeasuredCrossoverCandidate.from_mapping(raw)
-    assert candidate.fingerprint == raw["fingerprint"]
-    assert candidate.to_dict() == raw
-    banked = publish_authored_candidate(candidate, root=tmp_path)
-    reopened = load_candidate_artifact(banked.path)
-    assert reopened is not None
-    assert reopened.fingerprint == candidate.fingerprint
-    assert reopened.to_dict() == raw
-
-
 @pytest.mark.parametrize(
     "field, bad_value, code",
     [
@@ -354,10 +326,7 @@ def test_linearization_defaults_to_empty_dict():
     assert candidate.to_dict()["linearization"] == {}
 
 
-def test_linearization_empty_dict_is_the_old_shape_and_round_trips():
-    """Empty dict = no linearization -- the shape every pre-PR-C candidate
-    has -- must round-trip through from_mapping exactly like any other
-    field, with zero special-casing."""
+def test_linearization_empty_dict_round_trips():
     candidate = _candidate()
     reopened = MeasuredCrossoverCandidate.from_mapping(candidate.to_dict())
     assert reopened.fingerprint == candidate.fingerprint
@@ -428,37 +397,12 @@ def test_linearization_must_be_exact_json_data():
     assert excinfo.value.code == "linearization_invalid"
 
 
-# --- linearization era tolerance (adversarial review P1 blocker, 2026-07-24) -
-#
-# Every candidate persisted before #1668 PR-C landed lacks the
-# "linearization" key entirely — the field, and even the possibility of a
-# non-empty value, did not exist yet. The candidate bank reads candidate.json
-# straight off disk, so a
-# candidate published moments before a deploy can be reopened moments after
-# it by code that now expects the newer shape. from_mapping must treat
-# "linearization" as OPTIONAL on read (absent -> {}), and the fingerprint of
-# an empty-linearization candidate must be identical whether or not the key
-# was ever present — otherwise every pre-PR-C candidate in flight at a
-# deploy trips a false candidate_tampered refusal the moment this PR ships.
-# (Non-empty linearization round-tripping AND staying tamper-protected is
-# already pinned above by test_linearization_populated_round_trips and
-# test_linearization_tampering_trips_the_tamper_check — unaffected by any
-# of this, since a non-empty value is never era-tolerant-omitted.)
-
-
 def test_empty_linearization_is_omitted_from_the_fingerprinted_core():
-    """The independent proof, not a self-referential round trip: hand-build
-    the EXACT pre-#1668-PR-C ``_core()`` shape (this module's own history
-    shows that shape never had a "linearization" key at all — PR-C added
-    it) and confirm ``json_fingerprint`` of THAT dict equals the current
-    code's fingerprint for an empty-linearization candidate. This never
-    calls ``_core()`` or any of this module's own linearization code, so it
-    cannot be fooled by a bug in how ``_core()`` itself decides to omit the
-    key — it is the byte-for-byte compatibility guarantee, verified from
-    first principles."""
+    """Hand-built core, so a bug in how ``_core()`` omits the key cannot hide:
+    an empty optional field leaves the fingerprint unchanged."""
 
     candidate = _candidate()  # linearization defaults to {}
-    pre_prc_core = {
+    core = {
         "schema_version": SCHEMA_VERSION,
         "kind": CANDIDATE_KIND,
         "program_id": candidate.program_id,
@@ -466,123 +410,17 @@ def test_empty_linearization_is_omitted_from_the_fingerprinted_core():
         "source_preset": candidate.source_preset.to_dict(),
         "role_attenuations_db": dict(candidate.role_attenuations_db),
         "alignment": candidate.alignment.to_dict(),
-        # Deliberately no "linearization" key — every candidate persisted
-        # before #1668 PR-C looked exactly like this.
     }
-    assert json_fingerprint(pre_prc_core) == candidate.fingerprint
+    assert json_fingerprint(core) == candidate.fingerprint
 
 
-def test_from_mapping_accepts_pre_prc_shape_missing_linearization_key():
-    """Era tolerance (the P1 blocker): the candidate bank can hand from_mapping a
-    candidate.json published by a build that predates the "linearization"
-    field. That payload must load cleanly — not refuse candidate_malformed
-    — default to linearization=={}, and its RECOMPUTED fingerprint must
-    equal the ORIGINAL persisted one (independently proven identical to the
-    pre-PR-C shape by the previous test), or the reviewed-fingerprint check
-    in jasper.web.correction_crossover_v2 trips a false candidate_tampered
-    / fingerprint-mismatch refusal on every pre-PR-C candidate straddling a
-    deploy."""
-    candidate = _candidate()
-    raw = candidate.to_dict()
-    original_fingerprint = raw["fingerprint"]
-    assert "linearization" in raw  # to_dict is always the current, full shape
-    del raw["linearization"]  # simulate the pre-PR-C persisted shape
-
-    reopened = MeasuredCrossoverCandidate.from_mapping(raw)
-
-    assert reopened.linearization == {}
-    assert reopened.fingerprint == original_fingerprint
-
-
-def test_from_mapping_still_rejects_other_missing_fields():
-    """"linearization" and "linearization_outcome" are the only two optional
-    fields — every sibling (alignment, role_attenuations_db, ...) stays
-    strictly required, exactly as before either was added."""
+def test_from_mapping_rejects_a_missing_field():
     candidate = _candidate()
     raw = candidate.to_dict()
     del raw["role_attenuations_db"]
     with pytest.raises(MeasuredCrossoverCandidateError) as excinfo:
         MeasuredCrossoverCandidate.from_mapping(raw)
     assert excinfo.value.code == "candidate_malformed"
-
-
-def test_empty_linearization_outcome_is_omitted_from_the_fingerprinted_core():
-    """The independent proof, not a self-referential round trip: hand-build
-    the EXACT pre-gauge-fix ``_core()`` shape (no "linearization_outcome"
-    key at all) and confirm ``json_fingerprint`` of THAT dict equals the
-    current code's fingerprint for a not-evaluated candidate. This never
-    calls ``_core()`` or any of this module's own code, so it cannot be
-    fooled by a bug in how ``_core()`` itself decides to omit the key."""
-
-    candidate = _candidate()  # linearization_outcome defaults to ""
-    pre_gauge_fix_core = {
-        "schema_version": SCHEMA_VERSION,
-        "kind": CANDIDATE_KIND,
-        "program_id": candidate.program_id,
-        "analysis": candidate.analysis,
-        "source_preset": candidate.source_preset.to_dict(),
-        "role_attenuations_db": dict(candidate.role_attenuations_db),
-        "alignment": candidate.alignment.to_dict(),
-        # Deliberately no "linearization" or "linearization_outcome" key —
-        # every candidate persisted before either existed looked exactly
-        # like this.
-    }
-    assert json_fingerprint(pre_gauge_fix_core) == candidate.fingerprint
-
-
-def test_from_mapping_accepts_shape_missing_exclusion_evidence_key():
-    """Era tolerance, third of three (the P1 this file's :418 test names,
-    reintroduced verbatim by the flat-linearization plan's PR-6b and caught in
-    review): a candidate.json published by a build that predates
-    "exclusion_evidence" must load cleanly — not refuse candidate_malformed,
-    and NOT refuse candidate_tampered on the reopen comparison — default to
-    exclusion_evidence=={}, and its RECOMPUTED fingerprint must equal the
-    ORIGINAL persisted one.
-
-    The tampered refusal is the sharp edge: ``to_dict()`` always writes the
-    key, so an older ``raw`` that omits it fails the equality check in
-    ``from_mapping`` unless the comparison setdefaults it. That route is LIVE
-    (``handle_v2_apply`` → ``find_banked_candidate``), and its failure
-    tells a household their persisted correction was tampered with when the
-    file is merely older than the field."""
-    candidate = _candidate()
-    raw = candidate.to_dict()
-    original_fingerprint = raw["fingerprint"]
-    # to_dict is always the current, full shape.
-    assert "exclusion_evidence" in raw
-    del raw["exclusion_evidence"]  # simulate the pre-PR-6b persisted shape
-
-    reopened = MeasuredCrossoverCandidate.from_mapping(raw)
-
-    assert reopened.exclusion_evidence == {}
-    assert reopened.fingerprint == original_fingerprint
-
-
-def test_every_optional_field_is_setdefaulted_in_the_reopen_comparison():
-    """The structural guard behind the three era tests above.
-
-    ``from_mapping`` compares ``candidate.to_dict()`` against the raw payload,
-    and ``to_dict()`` always writes every optional field — so each one needs a
-    ``setdefault`` at the comparison site or every older candidate refuses as
-    tampered. Rather than trusting three hand-written era tests to keep pace
-    with a growing field set, this drops EACH optional key in turn and
-    requires a clean reopen, so a fourth optional field added without its
-    ``setdefault`` line fails here even if nobody writes its era test.
-
-    Walks the EMPTY-field candidate, because that is what the era case
-    actually is: a payload predating a field never carried a value for it. A
-    NON-empty optional field is fingerprinted, so deleting or editing one of
-    those is real tampering and must still refuse — covered in the other
-    direction by ``test_linearization_outcome_tampering_trips_the_tamper_check``
-    and ``test_exclusion_evidence_tampering_trips_the_tamper_check``."""
-    full = _candidate().to_dict()
-    optional = set(_OPTIONAL_FIELD_TYPES)
-    assert all(not full[key] for key in optional), "the era case is the empty one"
-
-    for key in sorted(optional):
-        raw = {k: v for k, v in full.items() if k != key}
-        reopened = MeasuredCrossoverCandidate.from_mapping(raw)
-        assert reopened.fingerprint == full["fingerprint"], key
 
 
 def test_bass_extension_is_fingerprinted_and_reopened():
@@ -729,10 +567,9 @@ def test_invalid_bass_descriptor_keeps_its_field_code():
 
 
 def test_exclusion_evidence_tampering_trips_the_tamper_check():
-    """The other direction of the era tolerance above, and the claim
-    ``_core()``'s docstring makes: a NON-empty ``exclusion_evidence`` is
-    fingerprinted, so the recorded reason for refusing to correct a band
-    cannot be edited out of — or narrowed inside — a persisted candidate.
+    """A NON-empty ``exclusion_evidence`` is fingerprinted, so the recorded
+    reason for refusing to correct a band cannot be edited out of — or
+    narrowed inside — a persisted candidate.
 
     Widening an excluded interval would be the interesting attack (it hides
     correction that WAS applied); narrowing it is the same mechanism and is
@@ -756,29 +593,16 @@ def test_exclusion_evidence_tampering_trips_the_tamper_check():
         MeasuredCrossoverCandidate.from_mapping(narrowed)
     assert excinfo.value.code == "candidate_tampered"
 
-    # And removing it wholesale is caught too — that is NOT the era case,
-    # because the era case never had a value to remove.
     stripped = {k: v for k, v in raw.items() if k != "exclusion_evidence"}
     with pytest.raises(MeasuredCrossoverCandidateError) as excinfo:
         MeasuredCrossoverCandidate.from_mapping(stripped)
-    assert excinfo.value.code == "candidate_tampered"
+    assert excinfo.value.code == "candidate_malformed"
 
 
-def test_to_dict_canonical_shape_always_includes_linearization_key():
-    """Canonical to_dict shape (forward-shape consistency, chosen over
-    omitting the key when empty): every NEWLY-serialized candidate always
-    carries "linearization" and "linearization_outcome", populated or not —
-    only an OLD, already-persisted pre-PR-C / pre-gauge-fix payload is ever
-    missing either key. This is what lets from_mapping's tamper check
-    compare raw's fields byte-for-byte without a special case for a fresh
-    empty write: to_dict() and a freshly-built raw dict always agree.
-    ``_core()`` (the fingerprint input) intentionally does NOT follow this
-    rule — see test_empty_linearization_is_omitted_from_the_fingerprinted_core
-    for why the two disagree."""
+def test_to_dict_writes_every_optional_field_even_when_empty():
+    """``from_mapping`` requires every key; ``_core()`` (the fingerprint
+    input) still omits the empty ones."""
     raw = _candidate().to_dict()
-    # Every optional field, written with the empty value its absence claims —
-    # walked off the module's own vocabulary so a new one joins this pin
-    # without an edit here.
     assert {key: raw[key] for key in _OPTIONAL_FIELD_TYPES} == {
         key: empty() for key, empty in _OPTIONAL_FIELD_TYPES.items()
     }
@@ -1131,8 +955,7 @@ def test_compile_emits_trims():
 
 
 def test_compile_without_linearization_emits_no_stage():
-    """A plain trims candidate (linearization={}, every pre-PR-D candidate's
-    shape) must not emit any linearization filter."""
+    """A plain trims candidate (linearization={}) emits no linearization filter."""
     candidate = _candidate()
     assert candidate.linearization == {}
     yaml_text = compile_candidate_config(candidate, playback_device="hw:ActiveDAC")
