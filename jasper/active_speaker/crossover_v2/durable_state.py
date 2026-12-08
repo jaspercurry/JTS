@@ -170,9 +170,6 @@ def candidate_summary(
         },
         "polarity_pinned": bool(analysis.get("polarity_pinned")),
         "left_anchor_lobe": analysis.get("left_anchor_lobe"),
-        "linearization_outcome": str(
-            getattr(candidate, "linearization_outcome", "") or ""
-        ),
         "linearization_octaves": octaves,
         "linearization_octave_reasons": _candidate_octave_reasons(
             candidate.linearization, octaves

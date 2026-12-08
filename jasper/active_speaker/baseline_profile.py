@@ -109,8 +109,6 @@ def _frozen_applied_profile(
         **({"timing": applied["timing"]} if "timing" in applied else {}),
         "level_match": dict(applied.get("level_match") or {}),
         "linearization": dict(applied.get("linearization") or {}),
-        "linearization_outcome": str(applied.get("linearization_outcome") or ""),
-        "trim_decision": dict(applied.get("trim_decision") or {}),
         "blend_correction": list(applied.get("blend_correction") or []),
         "tuning_owner": str(applied.get("tuning_owner") or ""),
         # Quality state belongs to the immutable applied anchor too.  Dropping

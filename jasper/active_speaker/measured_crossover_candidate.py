@@ -57,7 +57,7 @@ from .camilla_yaml import (
     role_polarity,
     emit_active_speaker_baseline_config,
 )
-from .crossover_v2.contracts import LINEARIZATION_OUTCOME_SINGLE_BRANCH, POLARITY_INVERT, POLARITY_KEEP
+from .crossover_v2.contracts import POLARITY_INVERT, POLARITY_KEEP
 from .crossover_v2.room_prescription import ROOM_MEDIAN_FIELD
 from .graph_safety import unprotected_tweeter_outputs, view_from_yaml_dict
 from .measurement_programs import PROGRAM_DOCUMENT_ORDER
@@ -80,19 +80,6 @@ SCHEMA_VERSION = 1
 CANDIDATE_KIND = "jts_measured_crossover_candidate_v2"
 
 _POLARITY_VALUES = frozenset({POLARITY_KEEP, POLARITY_INVERT})
-
-# The exact set the retired planner stamped onto this field; "" means
-# linearization was never evaluated this attempt.
-_LINEARIZATION_OUTCOME_VALUES = frozenset({
-    "",
-    "fitted",
-    LINEARIZATION_OUTCOME_SINGLE_BRANCH,
-    "trim_rejected",
-    "ineligible_mic_tier",
-    "ineligible_repeats",
-    "fit_failed",
-})
-
 
 # Shared by the unknown-field check, from_mapping persisted-core filter, and optional-field coverage test.
 _OPTIONAL_FIELD_TYPES = {field.name: field.type for row in PROGRAM_DOCUMENT_ORDER for field in row.candidate_fields}
@@ -414,14 +401,7 @@ class MeasuredCrossoverCandidate:
     (``filters`` only: ``candidate_parts.compose_candidate`` keeps nothing
     else), so every reader must treat a fit-quality key as OPTIONAL rather than
     a shape guarantee. Only the compact fit result is persisted, never the
-    underlying ``EnvelopeCurve``. ``linearization_outcome`` is the WHY behind
-    the FITTED half only.
-
-    ``trim_decision`` is WHICH trim pair ``role_attenuations_db`` came from,
-    never those dB: ``{"strategy", "committed_side", "anchor_drift_db"}``. It
-    exists because ``linearization_outcome`` cannot tell an anchored commit
-    from a resolved one. Empty where no pair was committed, and where a trim
-    pin displaced the one that was.
+    underlying ``EnvelopeCurve``.
 
     ``exclusion_evidence`` is ``{"trusted_floor_hz"}``: the floor below which
     the speaker sections' gated woofer evidence is not trusted, so where the
@@ -460,8 +440,6 @@ class MeasuredCrossoverCandidate:
     role_attenuations_db: Mapping[str, float]
     alignment: MeasuredCrossoverAlignment = _NO_ALIGNMENT
     linearization: Mapping[str, Any] = field(default_factory=dict)
-    linearization_outcome: str = ""
-    trim_decision: Mapping[str, Any] = field(default_factory=dict)
     exclusion_evidence: Mapping[str, Any] = field(default_factory=dict)
     blend_correction: Sequence[Mapping[str, Any]] = ()
     room_correction: Mapping[str, Any] = field(default_factory=dict)
@@ -578,12 +556,6 @@ class MeasuredCrossoverCandidate:
                 f"blend_correction must be exact JSON data: {exc}",
             )
         object.__setattr__(self, "blend_correction", frozen_blend)
-        if self.linearization_outcome not in _LINEARIZATION_OUTCOME_VALUES:
-            _refuse(
-                "linearization_outcome_invalid",
-                "linearization_outcome must be one of "
-                f"{sorted(_LINEARIZATION_OUTCOME_VALUES)}",
-            )
         try:
             fingerprint = json_fingerprint(self._core())
         except EvidenceIdentityError as exc:
@@ -623,10 +595,6 @@ class MeasuredCrossoverCandidate:
         }
         if self.linearization:
             core["linearization"] = dict(self.linearization)
-        if self.linearization_outcome:
-            core["linearization_outcome"] = self.linearization_outcome
-        if self.trim_decision:
-            core["trim_decision"] = dict(self.trim_decision)
         if self.exclusion_evidence:
             core["exclusion_evidence"] = dict(self.exclusion_evidence)
         if self.blend_correction:
@@ -704,17 +672,6 @@ class MeasuredCrossoverCandidate:
             _refuse(
                 "linearization_malformed", "candidate linearization is malformed"
             )
-        # Absent -> "" (era tolerance); present -> validated by __post_init__.
-        linearization_outcome_raw = raw.get("linearization_outcome", "")
-        if not isinstance(linearization_outcome_raw, str):
-            _refuse(
-                "linearization_outcome_malformed",
-                "candidate linearization_outcome is malformed",
-            )
-        # Absent -> {} (era tolerance); present -> validated by __post_init__.
-        trim_decision_raw = raw.get("trim_decision", {})
-        if not isinstance(trim_decision_raw, Mapping):
-            _refuse("trim_decision_malformed", "candidate trim_decision is malformed")
         # Absent -> {} (era tolerance); present -> validated by __post_init__.
         exclusion_evidence_raw = raw.get("exclusion_evidence", {})
         if not isinstance(exclusion_evidence_raw, Mapping):
@@ -761,8 +718,6 @@ class MeasuredCrossoverCandidate:
                     polarity=alignment_raw["polarity"],
                 ),
                 linearization=dict(linearization_raw),
-                linearization_outcome=linearization_outcome_raw,
-                trim_decision=dict(trim_decision_raw),
                 exclusion_evidence=dict(exclusion_evidence_raw),
                 blend_correction=list(blend_correction_raw),
                 room_correction=dict(room_correction_raw),

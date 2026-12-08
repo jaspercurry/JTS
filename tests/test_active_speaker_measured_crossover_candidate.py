@@ -61,8 +61,6 @@ def _candidate(
     alignment: MeasuredCrossoverAlignment | None = None,
     program_id: str = "prog-abc123",
     linearization: dict | None = None,
-    linearization_outcome: str | None = None,
-    trim_decision: dict | None = None,
     exclusion_evidence: dict | None = None,
     room_correction: dict | None = None,
     bass_extension: dict | None = None,
@@ -75,10 +73,6 @@ def _candidate(
         kwargs["alignment"] = alignment
     if linearization is not None:
         kwargs["linearization"] = linearization
-    if linearization_outcome is not None:
-        kwargs["linearization_outcome"] = linearization_outcome
-    if trim_decision is not None:
-        kwargs["trim_decision"] = trim_decision
     if exclusion_evidence is not None:
         kwargs["exclusion_evidence"] = exclusion_evidence
     if room_correction is not None:
@@ -338,10 +332,6 @@ def test_stored_candidate_integrity_survives_retired_preset_fields(tmp_path, tam
             id="non_mapping_exclusion_evidence",
         ),
         pytest.param(
-            "linearization_outcome", 7, "linearization_outcome_malformed",
-            id="non_string_linearization_outcome",
-        ),
-        pytest.param(
             "linearization", "not-a-mapping", "linearization_malformed",
             id="non_mapping_linearization",
         ),
@@ -516,72 +506,6 @@ def test_from_mapping_still_rejects_other_missing_fields():
     assert excinfo.value.code == "candidate_malformed"
 
 
-# --- linearization_outcome (gauge fix, 2026-07-24) --------------------------
-#
-# Mirrors "linearization" above field-for-field: optional, era-tolerant,
-# omitted from the fingerprint when empty ("" means "not evaluated," the
-# same claim absence makes), and tamper-protected when non-empty.
-
-
-def test_linearization_outcome_defaults_to_empty_string():
-    candidate = _candidate()
-    assert candidate.linearization_outcome == ""
-    assert candidate.to_dict()["linearization_outcome"] == ""
-
-
-def test_linearization_outcome_empty_string_round_trips():
-    """Empty string = not evaluated -- the shape every pre-gauge-fix
-    candidate has -- must round-trip through from_mapping exactly like any
-    other field, with zero special-casing."""
-    candidate = _candidate()
-    reopened = MeasuredCrossoverCandidate.from_mapping(candidate.to_dict())
-    assert reopened.fingerprint == candidate.fingerprint
-    assert reopened.linearization_outcome == ""
-
-
-@pytest.mark.parametrize(
-    "outcome",
-    ["fitted", "trim_rejected", "ineligible_mic_tier", "ineligible_repeats", "fit_failed"],
-)
-def test_linearization_outcome_populated_round_trips(outcome):
-    candidate = _candidate(linearization_outcome=outcome)
-    assert candidate.linearization_outcome == outcome
-    reopened = MeasuredCrossoverCandidate.from_mapping(candidate.to_dict())
-    assert reopened.fingerprint == candidate.fingerprint
-    assert reopened.linearization_outcome == outcome
-
-
-def test_linearization_outcome_participates_in_the_fingerprint():
-    preset = _preset()
-    base = _candidate(preset=preset, linearization_outcome="")
-    fitted = _candidate(preset=preset, linearization_outcome="fitted")
-    assert base.fingerprint != fitted.fingerprint
-
-
-def test_linearization_outcome_tampering_trips_the_tamper_check():
-    """Verified, not assumed: mutating the persisted linearization_outcome
-    without updating the fingerprint must be caught by from_mapping's
-    exact-JSON re-derivation, the SAME mechanism every other field uses."""
-    candidate = _candidate(linearization_outcome="ineligible_mic_tier")
-    raw = dict(candidate.to_dict())
-    tampered = dict(raw)
-    tampered["linearization_outcome"] = "fitted"
-    with pytest.raises(MeasuredCrossoverCandidateError) as excinfo:
-        MeasuredCrossoverCandidate.from_mapping(tampered)
-    assert excinfo.value.code == "candidate_tampered"
-
-
-def test_linearization_outcome_rejects_unrecognized_value():
-    """Validated defensively (unlike the free-string "linearization" filter
-    payload): the single writer (CrossoverV2Session) only ever stamps one
-    of six literal values, so a typo there should fail loudly at
-    construction rather than silently persist garbage a UI would have to
-    guess how to render."""
-    with pytest.raises(MeasuredCrossoverCandidateError) as excinfo:
-        _candidate(linearization_outcome="fitted_maybe")
-    assert excinfo.value.code == "linearization_outcome_invalid"
-
-
 def test_empty_linearization_outcome_is_omitted_from_the_fingerprinted_core():
     """The independent proof, not a self-referential round trip: hand-build
     the EXACT pre-gauge-fix ``_core()`` shape (no "linearization_outcome"
@@ -604,26 +528,6 @@ def test_empty_linearization_outcome_is_omitted_from_the_fingerprinted_core():
         # like this.
     }
     assert json_fingerprint(pre_gauge_fix_core) == candidate.fingerprint
-
-
-def test_from_mapping_accepts_shape_missing_linearization_outcome_key():
-    """Era tolerance: a candidate.json published by a build that predates
-    "linearization_outcome" must load cleanly — not refuse
-    candidate_malformed — default to linearization_outcome=="", and its
-    RECOMPUTED fingerprint must equal the ORIGINAL persisted one
-    (independently proven identical to the pre-gauge-fix shape by the
-    previous test)."""
-    candidate = _candidate()
-    raw = candidate.to_dict()
-    original_fingerprint = raw["fingerprint"]
-    # to_dict is always the current, full shape.
-    assert "linearization_outcome" in raw
-    del raw["linearization_outcome"]  # simulate the pre-gauge-fix persisted shape
-
-    reopened = MeasuredCrossoverCandidate.from_mapping(raw)
-
-    assert reopened.linearization_outcome == ""
-    assert reopened.fingerprint == original_fingerprint
 
 
 def test_from_mapping_accepts_shape_missing_exclusion_evidence_key():
@@ -1394,33 +1298,3 @@ _TRIM = {
 }
 
 
-@pytest.mark.parametrize("trim", [None, _TRIM])
-def test_trim_decision_is_fingerprinted_only_when_present(trim):
-    """The applied profile's record of WHICH trim pair committed.
-
-    Absent (the shape every candidate written before the field has) it is
-    omitted from the fingerprinted core, so an older candidate.json keeps its
-    identity; present it is fingerprinted like any other evidence, so the
-    committed pair cannot be edited out of a persisted correction.
-    """
-    baseline = _candidate()
-    candidate = _candidate(trim_decision=trim)
-    assert candidate.to_dict()["trim_decision"] == (trim or {})
-    assert ("trim_decision" in candidate._core()) is (trim is not None)
-    assert (candidate.fingerprint == baseline.fingerprint) is (trim is None)
-
-    raw = candidate.to_dict()
-    assert MeasuredCrossoverCandidate.from_mapping(raw).trim_decision == (trim or {})
-    if trim is not None:
-        raw["trim_decision"] = dict(trim, committed_side="anchored")
-        with pytest.raises(MeasuredCrossoverCandidateError) as excinfo:
-            MeasuredCrossoverCandidate.from_mapping(raw)
-        assert excinfo.value.code == "candidate_tampered"
-
-
-def test_from_mapping_rejects_non_mapping_trim_decision():
-    raw = _candidate().to_dict()
-    raw["trim_decision"] = ["resolved"]
-    with pytest.raises(MeasuredCrossoverCandidateError) as excinfo:
-        MeasuredCrossoverCandidate.from_mapping(raw)
-    assert excinfo.value.code == "trim_decision_malformed"

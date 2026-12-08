@@ -391,64 +391,6 @@ def test_frozen_applied_profile_defaults_linearization_when_absent():
     assert frozen["linearization"] == {}
 
 
-def test_frozen_applied_profile_carries_linearization_outcome_top_level():
-    """Gauge fix (2026-07-24): mirrors
-    test_frozen_applied_profile_carries_linearization_top_level for the new
-    field — this is a field-by-field allowlist, so a candidate saved OVER
-    an applied, linearized profile must not silently lose
-    linearization_outcome from the retained applied_recomposition_profile
-    sidecar (the same Gap 3c bug class "linearization" itself was fixed
-    for)."""
-    saved = {
-        "status": "applied",
-        "artifact_schema_version": 1,
-        "kind": "jts_active_speaker_baseline_profile_candidate",
-        "baseline_id": "baseline-x",
-        "applied_at": "2026-07-23T00:00:00Z",
-        "source": {},
-        "config": {},
-        "corrections": {"woofer": {"gain_db": 0.0}},
-        "level_match": {},
-        "tuning_owner": "automatic",
-        "provisional": False,
-        "linearization": {"woofer": [{"biquad_type": "Peaking"}]},
-        "linearization_outcome": "fitted",
-        "recomposition_snapshot": {
-            "schema_version": 1,
-            "linearization": {"woofer": [{"biquad_type": "Peaking"}]},
-        },
-    }
-    from jasper.active_speaker.baseline_profile import _frozen_applied_profile
-
-    frozen = _frozen_applied_profile(saved)
-    assert frozen is not None
-    assert frozen["linearization_outcome"] == "fitted"
-
-
-def test_frozen_applied_profile_defaults_linearization_outcome_when_absent():
-    """Era-tolerant: a pre-gauge-fix applied dict with no
-    "linearization_outcome" key at all must not raise, defaulting to ""."""
-    from jasper.active_speaker.baseline_profile import _frozen_applied_profile
-
-    saved = {
-        "status": "applied",
-        "artifact_schema_version": 1,
-        "kind": "jts_active_speaker_baseline_profile_candidate",
-        "baseline_id": "baseline-x",
-        "applied_at": "2026-07-23T00:00:00Z",
-        "source": {},
-        "config": {},
-        "corrections": {},
-        "level_match": {},
-        "tuning_owner": "automatic",
-        "provisional": False,
-        "recomposition_snapshot": {"schema_version": 1},
-    }
-    frozen = _frozen_applied_profile(saved)
-    assert frozen is not None
-    assert frozen["linearization_outcome"] == ""
-
-
 @pytest.mark.parametrize("source", ["measured", "composed", "document", "saved", "cleared", "base"])
 @pytest.mark.parametrize("delay", [-37.5, 22.0])
 def test_timing_record_round_trip_apply_to_priors(tmp_path, source, delay):

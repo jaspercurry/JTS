@@ -98,7 +98,7 @@ def candidate_sections(
         "corrections": driver_corrections(shaped),
         "linearization": linearization_filters_by_role(candidate.linearization),
         **{field.name: field.type(getattr(candidate, field.name)) for row in PROGRAM_DOCUMENT_ORDER
-           for field in row.candidate_fields if field.snapshot and field.name != "linearization"},
+           for field in row.candidate_fields if field.name != "linearization"},
     }
 
 
@@ -178,8 +178,6 @@ def prepare_applied_baseline_profile(
                    "playback_device": declaration.playback_device, "domain": "full"},
         "corrections": corrections, "linearization": linearization,
         "level_match": (provenance or {}).get("level_match", meta["level_match"]),
-        "linearization_outcome": (provenance or {}).get("linearization_outcome", candidate.linearization_outcome),
-        "trim_decision": (provenance or {}).get("trim_decision", dict(candidate.trim_decision)),
         "tuning_owner": (provenance or {}).get("tuning_owner", "automatic"),
         "blend_correction": snapshot["blend_correction"],
         "recomposition_snapshot": snapshot,

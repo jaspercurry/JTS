@@ -1323,7 +1323,7 @@ def test_the_status_block_is_the_stored_failure_and_the_recovery_flag():
     assert v2status.crossover_v2_status_block() == {"failure": {"code": "clipped"}, "needs_recovery": True}
 
 
-def _linearization_summary(linearization=None, *, outcome=None, analysis=None):
+def _linearization_summary(linearization=None, *, analysis=None):
     """``_candidate_summary`` of a measured candidate — the projection itself.
 
     This is the hop from ``MeasuredCrossoverCandidate`` into the session-scoped
@@ -1338,8 +1338,6 @@ def _linearization_summary(linearization=None, *, outcome=None, analysis=None):
     extra = {}
     if linearization is not None:
         extra["linearization"] = linearization
-    if outcome is not None:
-        extra["linearization_outcome"] = outcome
     return v2durable.candidate_summary(
         MeasuredCrossoverCandidate(
             program_id="prog-abc",
@@ -1364,7 +1362,7 @@ _VERDICTS_WITHOUT_NUMBERS = {
 
 
 @pytest.mark.parametrize(
-    ("linearization", "outcome", "expected", "absent"),
+    ("linearization", "expected", "absent"),
     (
         # Gauge fix items 2/3: only the octave dict is threaded — the rest of
         # ``LinearizationFit.to_dict()``'s cargo stays out of this
@@ -1392,16 +1390,14 @@ _VERDICTS_WITHOUT_NUMBERS = {
                     },
                 },
             },
-            "fitted",
             {
-                "linearization_outcome": "fitted",
                 "linearization_octaves": {
                     "woofer": {"8000": -0.3, "12000": -1.1, "16000": -2.8},
                     "tweeter": {"8000": -0.1, "12000": -3.2, "16000": -9.4},
                 },
             },
             ("filters", "residual_rms_db"),
-            id="outcome-and-octaves",
+            id="octaves",
         ),
         # #2638: the number and the verdict travel together or not at all. A
         # stopband octave reads large and POSITIVE, and without its label it
@@ -1417,7 +1413,6 @@ _VERDICTS_WITHOUT_NUMBERS = {
                     },
                 },
             },
-            "fitted",
             {
                 "linearization_octaves": {"woofer": {"8000": -0.3, "16000": 23.0}},
                 "linearization_octave_reasons": {
@@ -1442,7 +1437,6 @@ _VERDICTS_WITHOUT_NUMBERS = {
                 },
                 "tweeter": _VERDICTS_WITHOUT_NUMBERS,
             },
-            "fitted",
             {
                 "linearization_octaves": {"woofer": {"8000": -0.3}},
                 "linearization_octave_reasons": {
@@ -1466,7 +1460,6 @@ _VERDICTS_WITHOUT_NUMBERS = {
                     "driver_class": "unknown",
                 },
             },
-            "fitted",
             {"linearization_driver_class": {"woofer": "unknown"}},
             (),
             id="declared-driver-class",
@@ -1475,16 +1468,13 @@ _VERDICTS_WITHOUT_NUMBERS = {
         # class with no octave row to sit beside is never displayed.
         pytest.param(
             {"tweeter": {**_VERDICTS_WITHOUT_NUMBERS, "driver_class": "soft_dome"}},
-            "fitted",
             {"linearization_driver_class": {}},
             (),
             id="no-numbers-persists-no-driver-class",
         ),
         pytest.param(
             None,
-            None,
             {
-                "linearization_outcome": "",
                 "linearization_octaves": {},
                 "linearization_octave_reasons": {},
                 "linearization_driver_class": {},
@@ -1495,9 +1485,9 @@ _VERDICTS_WITHOUT_NUMBERS = {
     ),
 )
 def test_candidate_summary_carries_the_linearization_disclosures(
-    linearization, outcome, expected, absent,
+    linearization, expected, absent,
 ):
-    summary = _linearization_summary(linearization, outcome=outcome)
+    summary = _linearization_summary(linearization)
     for key, value in expected.items():
         assert summary[key] == value, key
     for key in absent:
@@ -2107,7 +2097,6 @@ def _boosting_candidate(preset, *, boost_db: float):
                 ],
             },
         },
-        linearization_outcome="fitted",
     )
 
 
