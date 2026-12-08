@@ -390,9 +390,6 @@ def test_check_sound_profile_warns_when_saved_profile_not_active(
 @pytest.mark.parametrize(
     "active_name",
     [
-        "sound_reset_s1_1717000000.yml",
-        "sound_snapshot_s1_1717000000.yml",
-        "sound_lean_current.yml",
         "grouping_leader.yml",
         Path(LEADER_BAKE_CONFIG_PATH).name,
         Path(CROSSOVER_CONFIG_PATH).name,

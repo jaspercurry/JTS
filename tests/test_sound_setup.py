@@ -2888,7 +2888,7 @@ def test_state_skips_the_carrier_probe_off_the_eq_page(
 
 
 async def test_apply_profile_preserves_active_room_peqs(tmp_path: Path, monkeypatch):
-    config_dir, fake = _eq_box(monkeypatch, tmp_path, "correction_abc_123.yml")
+    config_dir, fake = _eq_box(monkeypatch, tmp_path, "sound_current.yml")
     profile_path = tmp_path / "sound_profile.json"
 
     payload = await sound_setup._apply_profile(
@@ -3078,7 +3078,7 @@ async def test_apply_profile_trims_the_output_only_when_match_loudness_is_on(
     """By default boosts boost. The preamp filter is DEFINED either way — its
     presence must never depend on a value — and inert at 0 dB until
     match-loudness asks for a trim."""
-    config_dir, fake = _eq_box(monkeypatch, tmp_path, "correction_abc_123.yml", peqs=())
+    config_dir, fake = _eq_box(monkeypatch, tmp_path, "sound_current.yml", peqs=())
     (tmp_path / "settings.json").write_text(json.dumps({"match_loudness": match_loudness}))
 
     payload = await sound_setup._apply_profile(
@@ -3098,7 +3098,7 @@ async def test_apply_profile_trims_the_output_only_when_match_loudness_is_on(
 async def test_apply_settings_reapplies_with_trim_without_restamping_profile(
     tmp_path: Path, monkeypatch
 ):
-    config_dir, fake = _eq_box(monkeypatch, tmp_path, "correction_abc_123.yml", peqs=())
+    config_dir, fake = _eq_box(monkeypatch, tmp_path, "sound_current.yml", peqs=())
     settings_path = tmp_path / "settings.json"
     profile_path = tmp_path / "sound_profile.json"
     # An applied profile with a boost, stamped at a fixed time.
@@ -3131,7 +3131,7 @@ async def test_apply_settings_merges_only_recognized_posted_fields(
     tmp_path: Path, monkeypatch,
 ):
     config_dir, fake = _eq_box(
-        monkeypatch, tmp_path, "correction_abc_123.yml", peqs=(), layout=False,
+        monkeypatch, tmp_path, "sound_current.yml", peqs=(), layout=False,
     )
     settings_path = tmp_path / "settings.json"
     settings_path.write_text(
@@ -3960,7 +3960,7 @@ async def test_apply_settings_warns_but_keeps_settings_on_reapply_failure(
     # Without a saved layout the re-apply refuses before it ever reaches the
     # failing reload, and a refusal is a typed body, not this warning.
     config_dir, fake = _eq_box(
-        monkeypatch, tmp_path, "correction_abc_123.yml", fail_set=True,
+        monkeypatch, tmp_path, "sound_current.yml", fail_set=True,
     )
     settings_path = tmp_path / "settings.json"
 
@@ -4404,7 +4404,7 @@ async def test_apply_profile_rolls_back_when_reload_fails(
     monkeypatch,
 ):
     config_dir, fake = _eq_box(
-        monkeypatch, tmp_path, "correction_abc_123.yml", fail_set=True,
+        monkeypatch, tmp_path, "sound_current.yml", fail_set=True,
     )
 
     with pytest.raises(DspApplyError) as failed:
