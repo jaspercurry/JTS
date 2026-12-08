@@ -8,8 +8,8 @@ whole install.
 Bug ("require_outputd_ready aborts the whole install on a transient
 failure"): `require_outputd_ready` was a *bare* call
 under `set -euo pipefail` inside `install_systemd_units`, which runs BEFORE
-`provision_correction_tls` / `install_nginx_site` / `regenerate_audio_cues` /
-`run_doctor_summary` in `main()`. The helper restarts jasper-outputd and then
+`install_nginx_site` / `regenerate_audio_cues` / `run_doctor_summary` in
+`main()`. The helper restarts jasper-outputd and then
 probes its STATUS socket with only a 3 s deadline; a momentary "device busy"
 or a >3 s service settle on a loaded 1 GB Pi returns non-zero and aborts
 `main()` *before nginx exists* — stranding the operator with no web UI or

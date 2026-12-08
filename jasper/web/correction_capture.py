@@ -466,14 +466,6 @@ def _run_capture(
                 _set_capture_slot({"status": CAPTURE_FAILED, "kind": kind.label})
 
 
-def _crossover_blocking_phase() -> str | None:
-    """Return another active measurement phase that should block crossover."""
-
-    from .active_speaker_flow import blocking_measurement_phase
-
-    return blocking_measurement_phase()
-
-
 def _default_setup_calibration_for_spec() -> Any | None:
     """Build the OPTIONAL household-mic hint (a ``DefaultSetupCalibration``)
     from the household's remembered mic.

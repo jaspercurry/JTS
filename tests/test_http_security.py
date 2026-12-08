@@ -91,7 +91,7 @@ def test_management_read_rejects_cross_site_fetch_metadata():
         ),
         pytest.param(
             _headers(Host="jts.local", Origin="https://jts.local"), (True, "ok"),
-            id="allows_https_page_through_nginx",
+            id="https_origin_matches_portless_host_on_default_port",
         ),
         pytest.param(
             _headers(Host="jts.local:8770", Origin="http://jts.local:8770"), (True, "ok"),

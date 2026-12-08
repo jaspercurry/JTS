@@ -20,7 +20,6 @@ from jasper.audio_measurement.correction_lane import (
     CORRECTION_SUBSTREAM,
     correction_play_argv,
     correction_play_device,
-    exec_correction_play,
     popen_correction_play,
     run_correction_play,
 )
@@ -102,38 +101,6 @@ def test_popen_operator_cli_shape(monkeypatch) -> None:
     }
 
 
-async def test_exec_walkthrough_shape(monkeypatch) -> None:
-    """create_subprocess_exec("aplay", …, DEVNULL×2) — the async shape.
-
-    Program+args as separate positionals, both stdio DEVNULL.
-    """
-    import asyncio
-
-    captured: dict[str, object] = {}
-    sentinel = object()
-
-    async def fake_exec(*args, **kwargs):
-        captured["args"] = args
-        captured["kwargs"] = kwargs
-        return sentinel
-
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
-    proc = await exec_correction_play(
-        "/tmp/marker.wav",
-        stdout=asyncio.subprocess.DEVNULL,
-        stderr=asyncio.subprocess.DEVNULL,
-    )
-    assert proc is sentinel
-    assert captured["args"] == (
-        "aplay", "-D", CORRECTION_SUBSTREAM, "-q", "/tmp/marker.wav",
-    )
-    # asyncio.subprocess.DEVNULL IS subprocess.DEVNULL (re-exported int).
-    assert captured["kwargs"] == {
-        "stdout": subprocess.DEVNULL,
-        "stderr": subprocess.DEVNULL,
-    }
-
-
 def test_run_cli_shape(monkeypatch) -> None:
     """run(argv, capture_output=True, text=True, timeout) — the blocking
     root-CLI shape.
@@ -180,22 +147,4 @@ def test_popen_forwards_stdout_and_stderr_independently(monkeypatch) -> None:
     assert captured["kwargs"] == {
         "stdout": subprocess.DEVNULL,
         "stderr": None,
-    }
-
-
-async def test_exec_forwards_stdout_and_stderr_independently(monkeypatch) -> None:
-    """Same forwarding proof for the asyncio wrapper (same rationale)."""
-    import asyncio
-
-    captured: dict[str, object] = {}
-
-    async def fake_exec(*args, **kwargs):
-        captured["kwargs"] = kwargs
-        return object()
-
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
-    await exec_correction_play("/tmp/x.wav", stdout=None, stderr=subprocess.DEVNULL)
-    assert captured["kwargs"] == {
-        "stdout": None,
-        "stderr": subprocess.DEVNULL,
     }
