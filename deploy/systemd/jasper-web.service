@@ -73,7 +73,6 @@ EnvironmentFile=-/var/lib/jasper/transit.env
 #   /assistant/transit/  →  127.0.0.1:8777
 #   /assistant/ha/       →  127.0.0.1:8778
 #   /assistant/weather/  →  127.0.0.1:8779
-#   /wake-corpus/        →  127.0.0.1:8782
 #   /speaker/            →  127.0.0.1:8783
 #   /sound/              →  127.0.0.1:8784
 #   /sound/pair/         →  127.0.0.1:8785

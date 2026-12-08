@@ -132,8 +132,7 @@ MANAGED_UNITS = frozenset({
     "jasper-web.service",
     "jasper-mux.service",
     "jasper-input.service",
-    # Audio chain + reconcilers (control endpoints / supervisors /
-    # wake-corpus bridge-output enable flow)
+    # Audio chain + reconcilers (control endpoints / supervisors)
     AEC_BRIDGE_SERVICE,
     "jasper-aec-init.service",
     AEC_RECONCILE_SERVICE,

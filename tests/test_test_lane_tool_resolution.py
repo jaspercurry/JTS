@@ -303,18 +303,18 @@ def test_fatal_headline_survives_tail_truncation(
             # by grepping each routed test for the changed module's own
             # stem, so the stand-in test files need that stem in them, same
             # as a real importer.
-            "tests/wake_feature_bank_fixtures.py",
+            "tests/widget_fixtures.py",
             (
-                "tests/test_build_wake_feature_bank.py",
-                "tests/test_build_wake_negative_feature_bank.py",
-                "tests/test_wake_training_feature_bank.py",
+                "tests/test_widget_a.py",
+                "tests/test_widget_b.py",
+                "tests/test_widget_c.py",
             ),
             {
-                name: "from tests.wake_feature_bank_fixtures import x\n"
+                name: "from tests.widget_fixtures import x\n"
                 for name in (
-                    "tests/test_build_wake_feature_bank.py",
-                    "tests/test_build_wake_negative_feature_bank.py",
-                    "tests/test_wake_training_feature_bank.py",
+                    "tests/test_widget_a.py",
+                    "tests/test_widget_b.py",
+                    "tests/test_widget_c.py",
                 )
             },
             (),

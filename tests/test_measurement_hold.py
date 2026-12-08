@@ -167,12 +167,7 @@ def test_releasing_nothing_is_a_no_op_success():
 
 
 def test_only_implemented_modes_are_accepted():
-    """The surface may not advertise a mode whose behaviour does not exist.
-
-    ``evict`` (stop jasper-voice so its UDP sockets free, for the wake-corpus
-    recorder) is a later change and adds itself to MEASUREMENT_HOLD_MODES
-    together with the behaviour.
-    """
+    """The surface may not advertise a mode whose behaviour does not exist."""
     hold = mh.MeasurementHold(clock=Clock())
     assert mh.MEASUREMENT_HOLD_MODES == frozenset({"gate"})
 

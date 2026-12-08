@@ -70,9 +70,6 @@ DOCS_ROUTING_MAP = "docs/doc-map.toml"
 # directions -- an undiscoverable entry cannot arrive with no reason, and a
 # note cannot outlive the entry becoming discoverable.
 DOCS_HAND_REGISTERED_READERS = {
-    "tests/test_run_wake_training_phase0.py": (
-        "CWD-relative README hashed by an importlib-loaded script"
-    ),
     "tests/test_tuning_tool_menu_generator.py": (
         "RUNBOOK read via an attribute on an importlib-loaded script"
     ),
@@ -87,14 +84,9 @@ DOCS_TEST_FILES = (
     "tests/test_docs_impact.py",
     "tests/test_docs_linkcheck.py",
     "tests/test_launch_blocker_docs_exist.py",
-    "tests/test_prepare_wake_livekit_smoke.py",
-    "tests/test_prepare_wake_training_workdir.py",
-    "tests/test_run_wake_training_phase0.py",
     "tests/test_tuning_docs.py",
     "tests/test_tuning_tool_menu_generator.py",
     "tests/test_voice_eval_registry.py",
-    "tests/test_wake_review.py",
-    "tests/test_waveform_fusion_experiment.py",
     "tests/test_web_design_system.py",
 )
 # The bundle RUNS the routing-policy test, so every docs PR re-validates its

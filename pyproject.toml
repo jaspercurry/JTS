@@ -178,11 +178,6 @@ jasper-fanin-coupling-reconcile = "jasper.fanin.coupling_reconcile:main"
 jasper-system-web = "jasper.web.system_setup:main"
 jasper-chat-web = "jasper.web.chat_setup:main"
 jasper-system-soak = "jasper.cli.system_soak:main"
-jasper-wake-enroll = "jasper.cli.wake_enroll:main"
-jasper-noise-capture = "jasper.cli.noise_capture:main"
-jasper-wake-score = "jasper.cli.wake_score:main"
-jasper-wake-review = "jasper.cli.wake_review:main"
-jasper-wake-corpus-web = "jasper.web.wake_corpus_setup:main"
 jasper-declare-geometry = "jasper.cli.declare_geometry:main"
 jasper-mic-calibration = "jasper.cli.mic_calibration:main"
 jasper-settings = "jasper.cli.settings:main"
@@ -330,7 +325,6 @@ module = [
     "jasper.cli.doctor.audio",
     "jasper.cli.doctor.correction",
     "jasper.cli.doctor.grouping",
-    "jasper.cli.wake_enroll",
     "jasper.control.aec_endpoints",
     "jasper.control.airplay_health",
     "jasper.control.server",
@@ -360,7 +354,6 @@ module = [
     "jasper.voice.daemon_main",
     "jasper.voice_daemon",
     "jasper.audio_routes.volume_diagnostics",
-    "jasper.wake_corpus.bridge_session",
     "jasper.service_state.weather",
     "jasper.web._common",
     "jasper.web.rooms_setup",
@@ -436,7 +429,6 @@ exhaustive_ignores = [
   "transit",
   "usbsink",
   "voice",
-  "wake_corpus",
 ]
 
 [[tool.importlinter.contracts]]

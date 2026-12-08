@@ -139,7 +139,7 @@ def test_start_only_units_are_not_general_managed_units():
 
 
 def test_managed_units_cover_every_routed_client_unit():
-    # Units the wizard / mux / correction / wake-corpus client sites send that
+    # Units the wizard / mux / correction client sites send that
     # no inventory declares — they exist only at their call sites.
     must_contain = {
         "jasper-voice.service", "jasper-control.service", "jasper-web.service",

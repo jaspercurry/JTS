@@ -1114,9 +1114,7 @@ def test_deferred_and_commission_required_exits_stay_distinct() -> None:
 def test_a_parked_init_hands_the_box_to_the_reconciler() -> None:
     # Every exit above 0 leaves this oneshot failed, and the reconciler is what
     # turns that into a published disposition (alignment status/reason/action,
-    # the voice-input-absent marker). The wake-corpus exit path documents this
-    # directive as its backstop when a corpus exit parks an uncommissioned box
-    # (issue #2254), so it is load-bearing rather than incidental.
+    # the voice-input-absent marker).
     unit = (
         ROOT / "deploy" / "systemd" / "jasper-aec-init.service"
     ).read_text(encoding="utf-8")

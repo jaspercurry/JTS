@@ -11,7 +11,7 @@ END_OF_UTTERANCE_SILENCE_SEC = 0.8
 END_OF_UTTERANCE_SPEECH_THRESHOLD = 0.15
 # Short commands last about 250 ms; wake-word tails still need the peak test.
 SUSTAINED_SPEECH_TO_ARM_SEC = 0.20
-# See scripts/probe-wake-gate.py: wake-tail peaks reached 0.52.
+# Wake-tail peaks reached 0.52 in captured wake events.
 SPEECH_RUN_PEAK_MIN = 0.60
 
 

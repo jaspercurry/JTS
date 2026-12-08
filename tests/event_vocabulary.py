@@ -66,7 +66,6 @@ PREFIX_OWNERS: dict[str, tuple[str, ...]] = {
     "voice": ("jasper", "runtime", "voice", "web"),
     "volume": ("audio_control", "audio_resources", "control", "tools"),
     "wake": ("jasper", "service_state", "voice", "web"),
-    "wake_corpus": ("wake_corpus", "web"),
     "weather": ("service_state", "web"),
     "wifi": ("net", "web"),
 }

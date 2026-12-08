@@ -470,7 +470,7 @@ def test_aec_loop_emits_both_streams(monkeypatch):
     assert raw_sock.sendto.call_count == 2
 
     # The loop's emitters count into the process singleton the stats writer
-    # and the wake-corpus recorder read.
+    # reads.
     sent = aec_bridge._bridge_stats.snapshot()["counters"]["packets_sent_by_leg"]
     assert {leg: n for leg, n in sent.items() if n} == {"on": 2, "off": 2}
 
@@ -528,15 +528,6 @@ def test_raw_sendto_failure_does_not_affect_aec_stream(monkeypatch):
     aec_sock.sendto.assert_called_once_with(
         b"".join(aec_frames), (OUT_HOST, OUT_PORT),
     )
-
-
-def test_raw0_port_default_9879():
-    """Default raw mic 0 UDP port is the canonical 9879. wake-corpus
-    recorder + wake_enroll CLI both subscribe to this port; if it
-    drifts from the bridge's default they'd silently get no audio."""
-    from jasper.cli.wake_enroll import DEFAULT_AEC_RAW0_PORT
-    assert leg_default_port("raw0") == 9879
-    assert DEFAULT_AEC_RAW0_PORT == 9879
 
 
 @pytest.mark.parametrize(
