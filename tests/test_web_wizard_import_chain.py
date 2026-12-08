@@ -24,13 +24,6 @@ Poisoned modules:
 - ``onnxruntime`` — wake-model scoring belongs to the voice daemon,
   never to a settings page.
 
-``numpy`` is intentionally NOT poisoned (yet): ``wake_corpus_setup``
-pulls it at module top through ``jasper.cli.wake_enroll`` and
-``jasper.wake_corpus.bridge_session`` (the recorder's audio pipeline).
-The combined settings host already keeps that page lazy
-(``tests/test_web_main_imports.py``); making the recorder module itself
-numpy-free is a separate burn-down. Add ``numpy`` here once it lands.
-
 Deliberately OUT of scope: daemon-side top-level ``import httpx``
 (``jasper/mux.py``, ``jasper/transit/subway.py``, ``jasper/service_state/weather.py``, …).
 Those modules run inside long-lived daemons where httpx is a hard

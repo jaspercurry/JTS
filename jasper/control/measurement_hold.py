@@ -49,11 +49,7 @@ Contract:
   next renewal) needs a ``/run`` deadline file and is deliberately deferred.
 
 Modes: only the modes whose behaviour is implemented are accepted. Today that
-is ``gate`` alone — voice keeps running and drops mic frames in-process. The
-``evict`` mode (stop jasper-voice so its UDP sockets free, for the wake-corpus
-recorder) is a later change and will add itself to
-:data:`MEASUREMENT_HOLD_MODES` together with the behaviour, so this surface
-can never advertise a mode it does not honour.
+is ``gate`` alone — voice keeps running and drops mic frames in-process.
 """
 from __future__ import annotations
 
