@@ -36,7 +36,6 @@ restate either.
 | Diagnose a bridge / AEC issue forensically | [AEC / bridge forensics](#aec--bridge-forensics) |
 | Measure `usb_low_latency_48k`'s real p95/p99 route latency | [Route-latency click/capture harness](#route-latency-clickcapture-harness) |
 | Read the reverse `JTS Mic` emit→ALSA-write latency | [USB microphone export latency](#usb-microphone-export-latency) |
-| Check the DSP realizes a linearization as the fit says, offline | [Offline emit loop](#offline-emit-loop) |
 | Hold a field incident still in CI as a committed fixture | [Committed incident replay](#committed-incident-replay) |
 | Find what a measurement change actually moved, at value level | [Reading comparator (pre/post value diff)](#reading-comparator-prepost-value-diff) |
 | Detect, probe, or move the USB turntable | [USB turntable](#usb-turntable) |
@@ -562,65 +561,6 @@ ssh pi@jts.local 'jq "{host_streaming, source_age_ms_p50, source_age_ms_p95, sou
 The scope is `bridge_emit_to_alsa_write` — **not** physical mic→host end-to-end
 latency. XVF/PortAudio capture time, gadget fill, USB transport and the host
 audio stack are separate terms.
-
----
-
-## Offline emit loop
-
-`jasper-active-speaker-emit-bench`
-([`jasper/cli/active_speaker_emit_bench.py`](../jasper/cli/active_speaker_emit_bench.py),
-library in [`jasper/active_speaker/bench/`](../jasper/active_speaker/bench/))
-answers: **does the DSP realize a linearization the way the fit claims?** It
-emits the preset twice through the real emitter (with and without the
-linearization), renders both through the real pinned CamillaDSP binary as
-file-to-file batch passes, and grades the difference against
-`linearization_fit.complex_correction_response`. Everything the two configs
-share cancels exactly, so nothing has to be modelled. It is the offline twin of
-[`delta_probe.py`](../jasper/active_speaker/delta_probe.py), whose verdict
-vocabulary and classifier it reuses.
-
-The bench runs **on the speaker** (the binary's identity comes from the running
-`jasper-camilla.service`; there is deliberately no `--binary` override), but you
-invoke it from the laptop checkout — every path below is Pi-side.
-
-```sh
-bash scripts/pi-run-diagnostic.sh -- \
-  /opt/jasper/.venv/bin/jasper-active-speaker-emit-bench \
-    --linearization /var/tmp/fits.json \
-    --playback-device "$(...)" \
-    --out /var/tmp/emit-loop
-
-# a longer sweep needs a higher ceiling
-JTS_DIAG_MEMORY_HIGH=512M JTS_DIAG_MEMORY_MAX=768M bash scripts/pi-run-diagnostic.sh -- ...
-```
-
-- **Run it through the bounded runner, not bare.** The deconvolution and FFTs
-  run in the CLI's own process: a production-length run measures 221–235 MiB
-  peak RSS on a 1 GB Pi, against runner defaults (`MemoryHigh=256M`,
-  `MemoryMax=384M`, `RuntimeMaxSec=10min`) that fit with little headroom. The
-  dominant term scales with `--sweep-seconds`, so a longer sweep is OOM-killed
-  by the cgroup — which looks exactly like a bench bug and is not one.
-- `--linearization` is a JSON object of persisted per-role `LinearizationFit`
-  records (`{role: {"filters": [...], ...}}`).
-- **Exit codes are three-state:** `0` every gradeable branch matched and at
-  least one was; `1` a graded branch did not match (the finding); `2` no verdict
-  (refused, or nothing gradeable). A role the fit left alone reaches no verdict
-  and is listed in the report's `unavailable_roles`, never counted either way.
-- `--dry-run` runs the real emitter and derivation for both candidates and writes both
-  configs without resolving a binary or rendering — a genuine preflight, so an
-  emitter refusal, a non-allowlisted stage, a hard-clip limiter or an over-cap
-  stimulus surfaces on the laptop. The bundle keeps both candidates' configs, **four
-  `.raw` renders** (`<candidate>.{first,repeat}.raw` — the repeat's SHA-256 is the
-  determinism receipt), the stimulus WAV, and `report.json`.
-- **Read `band_max_error_db` per branch, not just the verdict.** The
-  classifier's tolerances are calibrated for a microphone (1.5 dB below 10 kHz)
-  and are generous offline: an exact render lands at 0.003–0.013 dB while the
-  shelf-Q realization defect this exists for reads 1.705 dB.
-
-Coverage: `tests/test_active_speaker_emit_bench_{derivation,compare,loop,cli}.py`
-against [`tests/_fake_camilladsp.py`](../tests/_fake_camilladsp.py) — the
-plumbing only; what the real binary does with an emitted biquad needs the
-on-device run.
 
 ---
 
