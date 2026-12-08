@@ -12,17 +12,13 @@
 //                         on result rows and recent-URL chips.
 //   state 3 (connected) — the "Test connection" button, the agent-picker
 //                         populate-on-load, the post-save restart-poll chip,
-//                         and the two voice-pack copy buttons.
+//                         and the voice-pack copy button.
 //
-// It imports the shared CSRF/fetch helpers and the shared <dialog> confirm
-// (never window.confirm — the browser can suppress that; see dialog.js). The
-// CSRF token rides in the <meta name="jts-csrf"> tag that canonical_page()
+// It imports the shared CSRF/fetch helpers. The CSRF token rides in the <meta name="jts-csrf"> tag that canonical_page()
 // renders, read at call time by http.js so this cacheable module bakes in no
-// secret. The live HA URL + token are NEVER in the page DOM — the credentials
-// copy button fetches them lazily from ./credentials-for-copy (CSRF-gated).
-// The Disconnect form's data-confirm guard is wired by the shared
-// confirm-forms.js module; the voice-pack copy buttons stay page-local (they
-// copy a live-fetched, template-substituted prompt, not a static value).
+// secret. The HA token never leaves the speaker: the copy button fills the
+// prompt with placeholders only. The Disconnect form's data-confirm guard is
+// wired by the shared confirm-forms.js module.
 //
 // Untrusted strings (mDNS-advertised instance names/URLs) are written via
 // textContent / escaped data-* attributes, never innerHTML string-concat, so a
@@ -30,7 +26,6 @@
 
 import { copyText } from "/assets/shared/js/copy.js";
 import { csrfHeaders } from "/assets/shared/js/http.js";
-import { jtsConfirm } from "/assets/shared/js/dialog.js";
 import { wireConfirmForms } from "/assets/shared/js/confirm-forms.js";
 
 // ---- shared helpers --------------------------------------------------------
@@ -47,8 +42,7 @@ function setLoading(el, label) {
 }
 
 async function postForm(path) {
-  // Mutating-but-bodyless POSTs (./discover, ./ready, ./verify,
-  // ./credentials-for-copy). csrfHeaders() adds X-CSRF-Token from the meta
+  // Bodyless POSTs (./discover, ./ready, ./verify). csrfHeaders() adds X-CSRF-Token from the meta
   // tag; the server's guard_mutating_request() accepts the header like a form field.
   return fetch(path, { method: "POST", headers: csrfHeaders({}) });
 }
@@ -271,10 +265,10 @@ function wireConnected() {
     });
   }
 
-  wireCopyButtons(pageData.voicePackPrompt || "");
+  wireCopyButton(pageData.voicePackPrompt || "");
 }
 
-// ---- state 3: voice-pack copy buttons --------------------------------------
+// ---- state 3: voice-pack copy button ---------------------------------------
 
 const URL_PLACEHOLDER_FOR_SHARING =
   "<your HA URL, e.g. http://homeassistant.local:8123>";
@@ -282,7 +276,7 @@ const TOKEN_PLACEHOLDER_FOR_SHARING =
   "<paste a long-lived access token from HA → Profile → Security → " +
   "Long-Lived Access Tokens>";
 
-function wireCopyButtons(template) {
+function wireCopyButton(template) {
   const feedback = document.getElementById("copy-voice-prompt-feedback");
   function showFeedback(msg, ok) {
     if (!feedback) return;
@@ -305,50 +299,6 @@ function wireCopyButtons(template) {
           ? "Prompt copied — paste into your coding agent"
           : "Copy failed — try selecting the page text manually",
         ok,
-      );
-    });
-  }
-
-  const credsBtn = document.getElementById("copy-voice-prompt-creds-btn");
-  if (credsBtn) {
-    credsBtn.addEventListener("click", async () => {
-      const ok = await jtsConfirm(
-        "This will put your Home Assistant URL and a long-lived access " +
-          "token onto your clipboard.\n\n" +
-          "Anyone with this token can control your Home Assistant. Do NOT:\n" +
-          "  • paste into a public chat or shared doc\n" +
-          "  • commit to a git repo\n" +
-          "  • share a screenshot of the prompt\n\n" +
-          "Continue?",
-        { danger: true },
-      );
-      if (!ok) return;
-      // Fetch credentials lazily — the page never holds the live URL/token in
-      // the DOM. csrfHeaders() supplies the X-CSRF-Token the endpoint requires.
-      let creds;
-      try {
-        const r = await postForm("./credentials-for-copy");
-        if (!r.ok) {
-          showFeedback(
-            "Could not fetch credentials (server returned " + r.status + ")",
-            false,
-          );
-          return;
-        }
-        creds = await r.json();
-      } catch (e) {
-        showFeedback("Could not fetch credentials — network error", false);
-        return;
-      }
-      const text = template
-        .replace("{HA_URL_PLACEHOLDER}", creds.url)
-        .replace("{HA_TOKEN_PLACEHOLDER}", creds.token);
-      const copied = await copyText(text);
-      showFeedback(
-        copied
-          ? "Prompt + credentials copied — paste into your coding agent"
-          : "Copy failed — try the placeholder button instead",
-        copied,
       );
     });
   }
