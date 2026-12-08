@@ -44,6 +44,7 @@ from urllib.parse import parse_qs, urlparse
 
 
 from jasper.active_speaker import session_volume_plan as volume_plan
+from jasper.active_speaker.crossover_v2.refusal_copy import REASON_GRAPH_RESTORE_FAILED
 from jasper.active_speaker.state_paths import DEFAULT_CAMPAIGN_ROOT
 from jasper.audio_control.camilla import CamillaUnavailable
 from jasper.audio_control.volume_process import install_env_canonical_target_provider
@@ -56,6 +57,7 @@ from jasper.platform.logging_setup import configure_logging
 from ..platform.systemd import no_hold
 
 from ._common import (
+    RouteFn,
     begin_request,
     dispatch_get,
     dispatch_post,
@@ -124,7 +126,7 @@ class _Handler(BaseHTTPRequestHandler):
         dispatch_get(self, _GET_ROUTES)
 
     def do_POST(self) -> None:  # noqa: N802
-        dispatch_post(self, _POST_ROUTES, guard="header")
+        dispatch_post(self, _POST_ROUTES, guard="header", run=_run_post_route)
 
 
 # ---------------------------------------------------------------------------
@@ -464,6 +466,17 @@ def _get_bass_status(handler: _Handler) -> None:
     )
 
 
+def _run_post_route(handler: Any, route: RouteFn, path: str) -> None:
+    """The seam's guarded-call hook (`run=`). Every POST route is a
+    /crossover/* route that answers its own failures."""
+    if (correction_runtime.graph_restore_failed and path not in _NO_RESTORE_RETRY_ROUTES
+            and correction_capture.live_run_id() is None and not _restore_program_graph()
+            and path not in _RECOVERY_POST_ROUTES):
+        handler._send_json(refusal_envelope(code=REASON_GRAPH_RESTORE_FAILED), status=HTTPStatus.CONFLICT)
+        return
+    route(handler)
+
+
 # do_GET / do_POST dispatch through these exact-path tables
 # (path -> callable taking the handler).
 
@@ -579,6 +592,13 @@ async def _restore_protected_neutral_program_graph() -> None:
         )
 
 
+#: While correction_runtime.graph_restore_failed is set the daemon still serves: fader recovery and
+#: the stops (neither loads a graph nor plays) are never refused; every other POST, and Start over,
+#: retries the restore first. A live run started over a restored graph, so its requests skip the retry.
+_RECOVERY_POST_ROUTES = frozenset({"/crossover/recover-volume", "/crossover/capture-cancel", "/crossover/reset"})
+_NO_RESTORE_RETRY_ROUTES = frozenset({"/crossover/recover-volume", "/crossover/capture-cancel"})
+
+
 def _recover_crash_left_session_volume() -> None:
     """Restore the fader a killed run left, through the recovery button's path.
 
@@ -630,6 +650,11 @@ def _recover_crossover_state() -> None:
             reason=type(exc).__name__,
         )
 
+    _restore_program_graph()
+
+
+def _restore_program_graph() -> bool:
+    """Restore an abandoned temporary graph; a failure leaves the daemon in its graph-restore fault."""
     try:
         correction_runtime.run_async(_restore_protected_neutral_program_graph(), timeout=15.0)
     except (OSError, RuntimeError, ValueError, CamillaUnavailable) as exc:
@@ -639,7 +664,10 @@ def _recover_crossover_state() -> None:
             level=logging.ERROR,
             reason=type(exc).__name__,
         )
-        raise
+        correction_runtime.graph_restore_failed = True
+        return False
+    correction_runtime.graph_restore_failed = False
+    return True
 
 
 def _start(args, tracker) -> dict[str, Any]:

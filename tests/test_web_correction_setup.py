@@ -745,6 +745,46 @@ def test_failed_volume_recovery_does_not_skip_program_graph(monkeypatch):
     assert claims == ["program"]
 
 
+def test_failed_graph_restore_serves_in_recovery_and_refuses_other_doors(monkeypatch):
+    camilla = {"up": False}
+    opened: list[str] = []
+
+    async def restore_graph():
+        if not camilla["up"]:
+            raise RuntimeError("camilla down")
+
+    from jasper.web import correction_crossover_backend, correction_crossover_flow
+
+    monkeypatch.setattr(correction_runtime, "graph_restore_failed", False)
+    monkeypatch.setattr(correction_setup, "_recover_crash_left_session_volume", lambda: None)
+    monkeypatch.setattr(correction_setup, "_restore_protected_neutral_program_graph", restore_graph)
+    monkeypatch.setattr(_common, "guard_mutating_request", lambda handler: True)
+    monkeypatch.setattr(correction_handlers, "_handle_crossover_v2_capture",
+                        lambda handler, idle_hold: opened.append("session") or {"ok": True})
+    monkeypatch.setattr(correction_handlers, "_handle_crossover_capture_cancel",
+                        lambda raw: {"status": "stopping"})
+    monkeypatch.setattr(correction_crossover_backend, "status_payload", lambda: {"crossover_v2": {}})
+    correction_setup._recover_crossover_state()
+    status, _ = correction_crossover_flow.handle_status()
+    assert status["crossover_v2"]["failure"]["code"] == refusal_copy.REASON_GRAPH_RESTORE_FAILED
+
+    def post(path):
+        resp = _drive(path, method="POST", body=b"{}")
+        return int(resp.split(b" ", 2)[1]), json.loads(resp.split(b"\r\n\r\n", 1)[1])
+
+    v2volume.set_volume_plan_for_tests(_CleanSessionVolumePlan())
+    try:
+        assert post("/crossover/recover-volume")[1].get("reason") == "crossover_volume_recovery_not_required"
+    finally:
+        v2volume.set_volume_plan_for_tests(None)
+    assert post("/crossover/capture-cancel") == (200, {"status": "stopping"})
+    code, body = post("/crossover/v2/session")
+    assert (code, body["code"], opened) == (409, refusal_copy.REASON_GRAPH_RESTORE_FAILED, [])
+    camilla["up"] = True
+    assert post("/crossover/v2/session")[0] == 200
+    assert opened == ["session"] and correction_runtime.graph_restore_failed is False
+
+
 @pytest.mark.parametrize(
     ("crashed", "hold", "restored_to", "results"),
     [

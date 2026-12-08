@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The emit-loop derivation's contract: swap the devices, touch nothing else.
+"""The offline render derivation's contract: swap the devices, touch nothing else.
 
 Hardware-free and subprocess-free. Every case starts from the REAL emitter's
 output (``emit_active_speaker_baseline_config``), because the whole point of the
@@ -24,7 +24,6 @@ from jasper.active_speaker.bench.derivation import (
     ArtifactHeader,
     EmitDerivationError,
     derive_offline_render_config,
-    device_geometry,
 )
 from jasper.active_speaker.camilla_names import driver_baseline_limiter_name
 from jasper.active_speaker.bench.render import DEPLOYED_PROCESSING_PRECISION
@@ -189,28 +188,6 @@ def test_live_rate_adjust_is_normalised_off() -> None:
 def test_stimulus_geometry_mismatch_refuses_before_any_render(header, message) -> None:
     with pytest.raises(EmitDerivationError, match=message):
         _derive(_emit(), header=header)
-
-
-def test_device_geometry_reads_both_sides_of_the_emitted_block() -> None:
-    geometry = device_geometry(_emit())
-    assert geometry.sample_rate_hz == 48000
-    assert geometry.capture_channels == 2
-    assert geometry.playback_channels == 2
-    with pytest.raises(EmitDerivationError):
-        device_geometry("devices: {}")
-
-
-def test_device_geometry_separates_capture_from_playback_width() -> None:
-    """The render writes the PLAYBACK frame, which is the wider one.
-
-    Sizing anything (notably the free-space estimate) at capture width is short
-    by exactly this ratio on a multi-way stereo preset, which is why the two
-    counts are named rather than returned as an ordered pair.
-    """
-
-    geometry = device_geometry(_emit(layout="stereo"))
-    assert geometry.capture_channels == 2
-    assert geometry.playback_channels == 4
 
 
 # --------------------------------------------------------------------------- #

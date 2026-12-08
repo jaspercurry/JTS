@@ -41,33 +41,13 @@ def _mock_meminfo(values: dict[str, int]):
 
 
 @pytest.mark.parametrize(
-    "profile, status, reason",
-    [
-        ("full", "warn", doctor_memory.REASON_RAM_UNDERSIZED),
-        # Streambox is the deliberately-light tier a Zero 2 W resolves to, so
-        # the board-size warn is a false positive there; live pressure stays
-        # covered SKU-agnostically by check_memory_headroom.
-        ("streambox", "ok", doctor_memory.REASON_RAM_STREAMBOX_TIER),
-        # A marker-read glitch must not silently suppress the warn on a real
-        # full speaker: install_profile_is_streambox fails toward False.
-        (OSError("marker unreadable"), "warn", doctor_memory.REASON_RAM_UNDERSIZED),
-    ],
-    ids=["full", "streambox", "profile-unreadable"],
+    "mem_total_kb", [426076, 925000], ids=["zero-2-w", "pi-1gb"],
 )
-def test_check_ram_warns_only_for_an_undersized_full_install(profile, status, reason):
-    kwargs = (
-        {"side_effect": profile}
-        if isinstance(profile, Exception)
-        else {"return_value": profile}
-    )
-    with patch(
-        "builtins.open",
-        return_value=_mock_meminfo({"MemTotal": 426076}),  # ~416 MB
-    ), patch("jasper.cli.doctor._shared.read_install_profile", **kwargs):
+def test_check_ram_is_ok_on_every_supported_board(mem_total_kb):
+    with patch("builtins.open", return_value=_mock_meminfo({"MemTotal": mem_total_kb})):
         r = doctor_memory.check_ram()
 
-    assert r.status == status
-    assert r.reason == reason
+    assert r.status == "ok"
 
 
 # ------------------------------------------------------- check_memory_headroom

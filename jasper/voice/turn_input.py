@@ -41,11 +41,8 @@ class TurnInputState:
         self.ended = True
         self.speech.reset_run()
 
-    def manual_frame(self, now: float, *, continuous: bool) -> None:
+    def manual_frame(self) -> None:
         self.manual_frames += 1
-        if continuous:
-            self.speech.confirm(now)
-            self.speech_seen = True
 
     def endpointed_frame(
         self, score: float, now: float, *, frame_seconds: float,
@@ -70,21 +67,6 @@ class TurnInputState:
                 return "speech_end"
             if now - self.speech.silence_started_at >= END_OF_UTTERANCE_SILENCE_SEC:
                 return "end-of-utterance"
-        return None
-
-    def continuous_frame(
-        self, score: float, threshold: float, now: float,
-    ) -> Literal["utterance", "pause"] | None:
-        self.max_silero_aec = max(self.max_silero_aec, score)
-        if self.speech.update(score, threshold, now):
-            new_utterance = self.speech.confirm(now)
-            self.speech_seen = True
-            self.ended = False
-            if new_utterance:
-                return "utterance"
-        elif (score < threshold and self.speech_seen and not self.ended
-              and now - self.speech.last_at >= END_OF_UTTERANCE_SILENCE_SEC):
-            return "pause"
         return None
 
     def playback_frame(self, score: float, threshold: float, now: float) -> bool:

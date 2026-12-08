@@ -34,7 +34,7 @@ import importlib
 from dataclasses import dataclass
 from typing import Awaitable, Callable, TypeVar
 
-from ._shared import CheckResult
+from ._shared import CheckResult, REASON_MODULE_IMPORT_FAILED, redacted_detail
 
 F = TypeVar(
     "F", bound=Callable[..., CheckResult] | Callable[..., Awaitable[CheckResult]]
@@ -218,10 +218,36 @@ def registered_checks(
     wanted = CORE_MODULES if core_only else frozenset(MODULE_ROSTER)
     if only is not None:
         wanted = wanted & {only}
+    failed: dict[str, Exception] = {}
     for name in wanted:
-        importlib.import_module(f".{name}", __package__)
+        try:
+            importlib.import_module(f".{name}", __package__)
+        except Exception as e:  # noqa: BLE001
+            failed[name] = e
     entries = [
         c for c in _REGISTRY
-        if c.module in wanted and (not core_only or c.core)
+        if c.module in wanted and c.module not in failed
+        and (not core_only or c.core)
     ]
+    entries += [_import_failed_entry(m, e) for m, e in failed.items()]
     return sorted(entries, key=lambda c: _ROSTER_POSITION[c.module])
+
+
+def _import_failed_entry(module: str, exc: Exception) -> RegisteredCheck:
+    """One failing row in place of every row a module that cannot import
+    would have registered, so the rest of the run still gives a verdict."""
+    missing = exc.name if isinstance(exc, ImportError) and exc.name else ""
+    detail = redacted_detail(
+        f"module failed to import: {type(exc).__name__}"
+        + (f" ({missing})" if missing else "")
+    )
+    label = f"{module} module"
+
+    def check_module_import() -> CheckResult:
+        return CheckResult(
+            label, "fail", detail, reason=REASON_MODULE_IMPORT_FAILED,
+        )
+
+    return RegisteredCheck(
+        module=module, func=check_module_import, label=label, core=True,
+    )

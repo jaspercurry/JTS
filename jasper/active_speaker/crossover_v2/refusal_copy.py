@@ -67,6 +67,7 @@ REASON_CAPTURE_OVERRUN = LOST_AT_CAPTURE_OVERRUN
 REASON_DELAY_EXCEEDS_SEARCH_WINDOW = "delay_exceeds_search_window"
 REASON_LOCATE_FAILED = "locate_failed"
 REASON_VOLUME_UNRESOLVED = "volume_unresolved"
+REASON_GRAPH_RESTORE_FAILED = "crossover_v2_graph_restore_failed"
 REASON_PROGRAM_UNPLAYABLE = "program_unplayable"
 # A take's admission found an output it excites ending in its terminal mute,
 # ``ProgramAdmission.muted_output`` (#6113).
@@ -917,6 +918,11 @@ REASON_REGISTRY: dict[str, ReasonSpec] = {
         "safe volume before continuing.",
         own_action={"id": "recover_volume", "label": "Recover safe listening volume",
                     "href": "/sound/speaker/crossover/"},
+    ),
+    REASON_GRAPH_RESTORE_FAILED: ReasonSpec(
+        REASON_GRAPH_RESTORE_FAILED, TEMPLATE_SESSION_RESTART, 0,
+        "JTS could not put the speaker's normal sound back after a measurement. "
+        "Check that CamillaDSP is running, then start over.",
     ),
     "driver_protection_invalid": ReasonSpec(
         "driver_protection_invalid", TEMPLATE_HARD_STOP, 0,

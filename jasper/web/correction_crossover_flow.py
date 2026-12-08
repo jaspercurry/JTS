@@ -13,6 +13,8 @@ from typing import Any, Mapping
 
 from jasper.platform.log_event import log_event
 from jasper.active_speaker.capture_status import SESSION_ENDED_STATUSES
+from jasper.active_speaker.crossover_v2.refusal_copy import REASON_GRAPH_RESTORE_FAILED
+from . import correction_capture, correction_runtime
 from .chrome import canonical_header, canonical_page
 
 logger = logging.getLogger(__name__)
@@ -102,6 +104,9 @@ def handle_status(
 
     payload = backend.status_payload()
     payload["capture"] = dict(capture) if capture else None
+    if correction_runtime.graph_restore_failed and correction_capture.live_run_id() is None:
+        payload["crossover_v2"] = {**(payload.get("crossover_v2") or {}),
+                                   "failure": {"code": REASON_GRAPH_RESTORE_FAILED}}
     return payload, HTTPStatus.OK
 
 

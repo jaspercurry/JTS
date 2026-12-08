@@ -81,6 +81,10 @@ def refusal_envelope(
     return envelope
 
 
+#: Set while a needed startup temporary-graph restore has not succeeded (owner: correction_setup).
+graph_restore_failed = False
+
+
 # Lazy-init on first use so importing this module is cheap (lets `python -m
 # jasper.web.correction_setup --help` work without spinning up a loop). The
 # lock exists only to keep loop creation single-creator: every caller must

@@ -249,12 +249,6 @@ def _make_connection(
             voice=cfg.gemini_voice,
             context_reset_sec=float(cfg.gemini_context_reset_sec),
         )
-    if cfg.voice_provider == "openai_live":
-        from .openai_live_session import OpenAILiveConnection  # lazy — optional provider SDK
-        return OpenAILiveConnection(
-            api_key=cfg.openai_api_key, model=cfg.openai_live_model,
-            voice=cfg.openai_live_voice, backend_model=cfg.openai_live_backend_model,
-        )
     if cfg.voice_provider == "openai":
         from .openai_session import OpenAIRealtimeConnection  # lazy: optional provider SDK and import cost
         return OpenAIRealtimeConnection(
