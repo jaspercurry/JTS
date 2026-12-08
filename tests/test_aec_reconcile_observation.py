@@ -20,7 +20,7 @@ XVF_USB_ID = xvf3800.USB_VID_PIDS[0]
 def _run(tmp_path: Path, *cards: str) -> frozenset[str]:
     return observe(
         {"JASPER_MIC_DEVICE_CANDIDATES": ",".join(cards)},
-        tmp_path / "asound", str(tmp_path / "absent-outputd.sock"), lambda _message: None,
+        tmp_path / "asound", lambda _message: None,
     ).measurement_cards
 
 
@@ -75,15 +75,13 @@ def test_an_undecodable_usbid_only_unclassifies_its_own_card(
     assert values == {"UMIK2"}
 
 
-def test_each_owner_is_observed_once_and_the_status_is_forwarded(tmp_path: Path, monkeypatch) -> None:
+def test_each_owner_is_observed_once(tmp_path: Path, monkeypatch) -> None:
     import importlib
     from collections import Counter
 
     observation = importlib.import_module("jasper.aec.reconcile.observe")
     calls = Counter()
-    status = {"reference_outputs": {}}
     profile = xvf3800.detect_runtime_profile(asound_root=tmp_path / "asound")
-    gate_owner = observation.resolve_chip_aec_dac_gate
 
     def mic(**kwargs):
         calls["mic"] += 1
@@ -93,20 +91,9 @@ def test_each_owner_is_observed_once_and_the_status_is_forwarded(tmp_path: Path,
         calls["accessories"] += 1
         return ("remote",)
 
-    def outputd(_path):
-        calls["outputd"] += 1
-        return status
-
-    def gate(*args, **kwargs):
-        calls["policy"] += 1
-        assert kwargs["outputd_status"] is status
-        return gate_owner(*args, **kwargs)
-
     monkeypatch.setattr(observation.xvf3800, "detect_runtime_profile", mic)
     monkeypatch.setattr(observation, "read_accessory_mic_sources", accessories)
-    monkeypatch.setattr(observation, "read_status_socket", outputd)
-    monkeypatch.setattr(observation, "resolve_chip_aec_dac_gate", gate)
-    facts = observation.observe({}, tmp_path / "asound", "unused", lambda _message: None)
-    assert calls == {"mic": 1, "accessories": 1, "outputd": 1, "policy": 1}
+    facts = observation.observe({}, tmp_path / "asound", lambda _message: None)
+    assert calls == {"mic": 1, "accessories": 1}
     assert facts.mic is profile
     assert facts.accessory_sources == ("remote",)

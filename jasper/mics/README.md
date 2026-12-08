@@ -14,14 +14,13 @@ and circular variants, each with 2- and 6-channel firmware.
   plan is `xvf_square_fixed_150_210`. Its two fixed ASR beams use channels
   0 and 1. Chip AEC also needs the output reference and commissioning state
   selected by the reconciler.
-- **Flex, 6-channel:** software AEC3 fallback is implemented. No production
-  chip beam plan is registered for either Flex geometry. Recognition and
-  fallback support do not establish measured wake or echo performance.
+- **Flex, 6-channel:** direct capture with no echo cancel. No production
+  chip beam plan is registered for either Flex geometry. Recognition does
+  not establish measured wake performance.
 - **2-channel:** direct capture is implemented; the 6-channel bridge does
   not open this endpoint.
 - **Other microphones and Pi Zero voice performance:** evidence gaps.
-  Direct microphone configuration does not imply a generic software-AEC3
-  capture path. The Pi Zero 2 W `streambox` profile excludes local wake/mic/AEC;
+  Any other microphone runs direct with no echo cancel (ADR-0450). The Pi Zero 2 W `streambox` profile excludes local wake/mic/AEC;
   a paired remote with a microphone enables push-to-talk assistant use.
 
 The software-AEC main input uses `MIC_CHANNEL_INDEX` (channel 1) with

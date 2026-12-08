@@ -64,17 +64,6 @@ _MISMATCHED_XVF = MicProbe(
     geometry="square",
     chip_beam_plan="xvf_square_fixed_150_210",
 )
-_UNCODIFIED_GATE = {
-    "status": "needs_calibration",
-    "auto_allowed": False,
-    "detail": "no codified timing",
-}
-_REFUSING_GATE = {
-    **_UNCODIFIED_GATE,
-    "recommended_action": "use_software_aec3_or_enable_testing",
-}
-
-
 def _disclosed_runtime(**kwargs) -> RuntimeAecEnv:
     return RuntimeAecEnv(
         chip_aec_alignment=AlignmentHealth(
@@ -129,6 +118,20 @@ _STATUS_CASES = {
                     "microphone": {"processing_mode": "Chip-AEC parked"},
                 },
                 "excludes": {("microphone", "processing_mode"): ("AEC3",)},
+    },
+    "managed-xvf-fault-runs-the-direct-mic": {
+                # ADR-0450: a chip fault with the mic present goes direct.
+                "runtime": RuntimeAecEnv(
+                    primary_device="Array", aec_device="Array", chip_enabled=False,
+                    chip_aec_alignment=AlignmentHealth("fault", "bridge failed", "x"),
+                ),
+                "bridge_active": False,
+                "equals": {
+                    "audio_profile": {"state": "fault", "active": "direct_mic"},
+                    "microphone": {
+                        "processing_mode": "Direct mic", "wake_legs": ["Direct mic"],
+                    },
+                },
     },
     "saved-aec-card-is-stale": {
                 "intent": AecIntent(mode="auto", profile_selection="xvf_chip_aec"),
@@ -199,24 +202,6 @@ _STATUS_CASES = {
                     },
                 },
     },
-    "testing-selection-uses-chip-runtime": {
-                "intent": AecIntent(
-                    mode="auto", profile_selection="xvf_chip_aec_testing",
-                ),
-                "runtime": _EXTRA_BEAMS_RUNTIME,
-                "chip_gate": {
-                    "status": "testing", "auto_allowed": False,
-                    "detail": "operator validation",
-                },
-                "equals": {
-                    "audio_profile": {
-                        "selection": "xvf_chip_aec_testing",
-                        "requested": "xvf_chip_aec", "active": "xvf_chip_aec",
-                        "validation_profile": "xvf_chip_aec",
-                    },
-                    "microphone": {"processing_mode": "Chip-AEC"},
-                },
-    },
     "disclosed-managed-xvf-reports-live-engine": {
                 "intent": AecIntent(mode="auto", profile_selection="auto"),
                 "runtime": RuntimeAecEnv(
@@ -228,7 +213,6 @@ _STATUS_CASES = {
                         "Run sudo jasper-aec-commission",
                     ),
                 ),
-                "chip_gate": _UNCODIFIED_GATE,
                 "equals": {
                     "audio_profile": {
                         "state": "disclosed_stale", "active": "xvf_software_aec3",
@@ -260,11 +244,10 @@ _STATUS_CASES = {
                 },
                 "contains": {("audio_profile", "reason"): ("DFU flash",)},
     },
-    "custom-chip-leg-runs-on-uncodified-dac": {
+    "custom-chip-leg-runs": {
                 "intent": AecIntent(
                     mode="auto", chip_aec_enabled=True, profile_selection="custom",
                 ),
-                "chip_gate": _UNCODIFIED_GATE,
                 "equals": {
                     "audio_profile": {"active": "xvf_chip_aec"},
                     "microphone": {"processing_mode": "Chip-AEC"},
@@ -282,7 +265,6 @@ _STATUS_CASES = {
                 ACTION_RECOMMISSION,
             ),
         ),
-        "chip_gate": {"status": "approved", "auto_allowed": True},
         "equals": {"audio_profile": {"commission_recommended": True}},
     },
     "other-action-is-not-recommended": {
@@ -297,8 +279,11 @@ _STATUS_CASES = {
                 "Wait for jasper-outputd to restart, then run the reconciler",
             ),
         ),
-        "chip_gate": {"status": "approved", "auto_allowed": True},
-        "equals": {"audio_profile": {"commission_recommended": False}},
+        # The chip is bypassed while aec-init waits for outputd (ADR-0450).
+        "equals": {
+            "audio_profile": {"commission_recommended": False},
+            "microphone": {"processing_mode": "Chip-AEC pending"},
+        },
         "not_equals": {("audio_profile", "action"): ""},
     },
     "leftover-alignment-on-mic-less-auto": {
@@ -306,10 +291,8 @@ _STATUS_CASES = {
         "runtime": _disclosed_runtime(),
         "mic": MicProbe(xvf_present=False, capture_channels=None),
         "bridge_active": False, "chip_available": False,
-        "equals": {
-            "audio_profile": {"state": "waiting_bridge", "active": None},
-            "microphone": {"wake_legs": []},
-        },
+        # ADR-0450: auto with no chip AEC is the direct mic, not a leftover verdict.
+        "equals": {"audio_profile": {"state": "disabled", "active": "direct_mic"}},
     },
     "leftover-alignment-on-aec-off": {
         "intent": AecIntent(mode="off", profile_selection="direct_mic"),
@@ -352,36 +335,6 @@ _STATUS_CASES = {
             "microphone": {"wake_legs": []},
         },
     },
-    "unqualified-chip-path-with-software-engine": {
-        "intent": AecIntent(
-            mode="auto", chip_aec_enabled=True, profile_selection="xvf_chip_aec",
-        ),
-        "runtime": RuntimeAecEnv(
-            primary_device="udp:9876", raw_device="udp:9877",
-        ),
-        "mic": MicProbe(
-            xvf_present=False, capture_channels=2, recommended_channels=6,
-        ),
-        "chip_gate": _REFUSING_GATE,
-        "equals": {"audio_profile": {
-            "state": "disclosed_stale", "active": "xvf_software_aec3",
-            "reason": "no codified timing",
-            "action": "Run sudo jasper-aec-commission",
-        }},
-    },
-    "unqualified-chip-path-with-no-engine": {
-        "intent": AecIntent(
-            mode="auto", chip_aec_enabled=True, profile_selection="xvf_chip_aec",
-        ),
-        "runtime": RuntimeAecEnv(primary_device=""),
-        "mic": MicProbe(
-            xvf_present=False, capture_channels=2, recommended_channels=6,
-        ),
-        "chip_gate": _REFUSING_GATE,
-        "equals": {"audio_profile": {
-            "state": "unavailable", "active": None, "action": "",
-        }},
-    },
     "chip-engine-stamps-the-profile-it-runs": {
         "intent": AecIntent(
             mode="auto", raw_enabled=True, profile_selection="custom",
@@ -412,7 +365,6 @@ def test_audio_profile_status_decision_table(case: dict) -> None:
         case.get("mic", _MANAGED_XVF),
         bridge_active=case.get("bridge_active", True),
         chip_available=case.get("chip_available", True),
-        chip_gate=case.get("chip_gate"),
     )
 
     if "exact_profile" in case:
@@ -437,28 +389,29 @@ def test_audio_profile_status_decision_table(case: dict) -> None:
 
 
 @pytest.mark.parametrize(
-    ("input_intent", "chip_available", "raw_enabled", "chip_aec_enabled"),
+    ("input_intent", "chip_available", "mode", "chip_aec_enabled"),
     [
         pytest.param(
             AecIntent(profile_selection="auto", raw_enabled=True),
-            True, False, True, id="chip-available",
+            True, "auto", True, id="chip-available",
         ),
+        # ADR-0450: auto never resolves to software AEC3.
         pytest.param(
             AecIntent(profile_selection="auto", chip_aec_enabled=True),
-            False, True, False, id="chip-unavailable",
+            False, "disabled", False, id="chip-unavailable",
         ),
     ],
 )
 def test_auto_profile_resolves_by_chip_availability(
     input_intent: AecIntent,
     chip_available: bool,
-    raw_enabled: bool,
+    mode: str,
     chip_aec_enabled: bool,
 ) -> None:
     intent = resolve_audio_input_intent(input_intent, chip_available=chip_available)
 
-    assert intent.mode == "auto"
-    assert intent.raw_enabled is raw_enabled
+    assert intent.mode == mode
+    assert intent.raw_enabled is False
     assert intent.dtln_enabled is False
     assert intent.chip_aec_enabled is chip_aec_enabled
     assert intent.chip_aec_150_enabled is False
@@ -500,9 +453,7 @@ def test_an_alignment_record_classifies_only_the_selection_it_was_written_for(
     """One owner for the rule, and it is the stamp (issue #3073 item 1).
 
     The engine half is the kill-test: dropping a leftover verdict must not
-    cost the box the chip beam it is demonstrably running, and the
-    uncodified-DAC disclosure the leftover used to carry still reaches the
-    payload from the gate that actually authored it.
+    cost the box the chip beam it is demonstrably running.
     """
     status = build_audio_profile_status(
         AecIntent(
@@ -525,11 +476,6 @@ def test_an_alignment_record_classifies_only_the_selection_it_was_written_for(
         MicProbe(xvf_present=True, capture_channels=6, recommended_channels=6),
         bridge_active=True,
         chip_available=True,
-        chip_gate={
-            "status": "needs_calibration",
-            "auto_allowed": False,
-            "detail": "no codified timing",
-        },
     )
 
     profile = status["audio_profile"]
@@ -538,7 +484,6 @@ def test_an_alignment_record_classifies_only_the_selection_it_was_written_for(
     assert profile["commission_recommended"] is (
         action == ACTION_RECOMMISSION
     )
-    assert profile["chip_aec_gate"]["status"] == "needs_calibration"
     assert profile["active"] == "xvf_chip_aec"
     assert status["microphone"]["processing_mode"] == "Chip-AEC"
     assert status["microphone"]["wake_legs"] == ["Primary chip beam", "Chip AEC 210"]
@@ -549,7 +494,6 @@ def _chip_box(
     aec_device: str,
     alignment_status: str,
     chip_available: bool = True,
-    chip_gate: dict | None = None,
 ) -> dict:
     return build_audio_profile_status(
         AecIntent(mode="auto", profile_selection="xvf_chip_aec"),
@@ -569,7 +513,6 @@ def _chip_box(
         ),
         bridge_active=True,
         chip_available=chip_available,
-        chip_gate=chip_gate,
     )
 
 
@@ -613,29 +556,15 @@ def test_a_mic_the_bridge_is_not_using_stops_every_arm_claiming_its_chip_beam(
     assert mismatched["microphone"]["processing_mode"] == mismatched_mode
 
 
-@pytest.mark.parametrize(
-    ("chip_available", "chip_gate"),
-    [
-        (False, None),
-        (True, {"auto_allowed": False, "status": "unsupported"}),
-    ],
-    ids=["no_beam_plan", "dac_gate_refuses"],
-)
-def test_the_ready_arm_claims_no_chip_beam_it_was_never_allowed_to_arm(
-    chip_available,
-    chip_gate,
-):
-    """Arming policy gates the ready arm, whatever the runtime env applied.
-
-    Every live fact says chip: the leg is enabled, the bridge is up on the
-    carrier and the mic matches. Only the beam plan and the DAC gate say this
-    box may not arm chip-AEC on its own, and `active` follows them.
+def test_the_ready_arm_claims_no_chip_beam_it_was_never_allowed_to_arm():
+    """Every live fact says chip: the leg is enabled, the bridge is up on the
+    carrier and the mic matches. Only the beam plan says this box may not arm
+    chip-AEC, and `active` follows it.
     """
     status = _chip_box(
         aec_device="XVF3800",
         alignment_status="ready",
-        chip_available=chip_available,
-        chip_gate=chip_gate,
+        chip_available=False,
     )
 
     assert status["audio_profile"]["active"] is None

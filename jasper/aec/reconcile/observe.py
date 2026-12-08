@@ -5,19 +5,14 @@
 """Read the input owners once before a reconcile pass changes runtime state."""
 from __future__ import annotations
 
-import json
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from collections.abc import Mapping
 
 from jasper.accessories.mic_env import read_accessory_mic_sources
 from jasper.audio_measurement.mic_identity import measurement_mic_usb_ids, read_card_usb_id
-from jasper.chip_aec.policy import (
-    ChipAecGate, gate_from_runtime_env, normalize_dac_id, resolve_chip_aec_dac_gate,
-)
 from jasper.mics import xvf3800
-from jasper.platform.status_socket import read_status_socket
 
 
 @dataclass(frozen=True)
@@ -27,7 +22,6 @@ class Observation:
     measurement_cards: frozenset[str]
     accessory_sources: tuple[str, ...]
     accessory_status: str
-    dac_gate: ChipAecGate
 
 
 def card_id(spec: str) -> str:
@@ -35,7 +29,7 @@ def card_id(spec: str) -> str:
     return match.group(1) if match else spec
 
 
-def observe(values: Mapping[str, str], asound_root: Path, outputd_socket: str, log) -> Observation:
+def observe(values: Mapping[str, str], asound_root: Path, log) -> Observation:
     mic = None
     try:
         mic = xvf3800.detect_runtime_profile(asound_root=asound_root)
@@ -77,23 +71,4 @@ def observe(values: Mapping[str, str], asound_root: Path, outputd_socket: str, l
     except (OSError, UnicodeError, ValueError) as exc:
         sources, accessory_status = (), "failed"
         log(f"event=aec_reconcile.accessory_mic status=failed error={exc}")
-    status, error = None, ""
-    try:
-        status = read_status_socket(outputd_socket)
-    except (OSError, ValueError, json.JSONDecodeError) as exc:
-        error = str(exc)
-    dac_id = normalize_dac_id(values.get("JASPER_AUDIO_DAC_ID", "unknown"))
-    try:
-        gate = resolve_chip_aec_dac_gate(
-            dac_id, outputd_status=status, outputd_error=error,
-            testing_requested=values.get("JASPER_AUDIO_INPUT_PROFILE") == "xvf_chip_aec_testing",
-        )
-    except (OSError, ValueError) as exc:
-        carried = gate_from_runtime_env(values)
-        if carried is None:
-            gate = ChipAecGate(dac_id, "needs_calibration", "policy_unavailable", str(exc), False)
-        else:
-            note = "chip-AEC DAC gate could not be evaluated; carrying last verdict"
-            gate = replace(carried, source="runtime_env_carried", detail=f"{carried.detail.removesuffix('; ' + note)}; {note}".lstrip('; '))
-        log(f"event=aec_reconcile.dac_gate status=failed error={exc}")
-    return Observation(mic, channels, frozenset(measurement), sources, accessory_status, gate)
+    return Observation(mic, channels, frozenset(measurement), sources, accessory_status)

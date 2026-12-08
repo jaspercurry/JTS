@@ -25,7 +25,7 @@ Four stacked sections, one page:
      household to reason about AEC engines.
 
   4. **Advanced wake fusion** — collapsed diagnostics/corpus controls
-     for raw, DTLN, chip beam scoring, and DAC validation mode. These are
+     for raw, DTLN and chip beam scoring. These are
      intentionally not first-run controls.
 
 Both sections write the same /var/lib/jasper/wake_model.env so a
@@ -232,7 +232,6 @@ def _echo_card_html() -> str:
               id="firmware-update-button" disabled>Download and update firmware</button>
     </div>
     {_profile_rows_html(_ECHO_PROFILES)}
-    <div class="mic-status-warning" id="echo-status-warning" hidden></div>
   </div>
 </section>"""
 
