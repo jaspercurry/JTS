@@ -124,7 +124,7 @@ def _dual_apple_hardware() -> dict:
                 "child_id": "left_dac",
                 "device_id": APPLE_USB_C_DONGLE_DEVICE_ID,
                 "device_label": "Apple USB-C audio adapter",
-                "serial": "DWH53530FHL2FN3AC",
+                "serial": "DWH00000000000001",
                 "card_id": "A",
                 "usb_path": "usb1/1-2",
                 "controller": "xhci-hcd.0",
@@ -134,7 +134,7 @@ def _dual_apple_hardware() -> dict:
                 "child_id": "right_dac",
                 "device_id": APPLE_USB_C_DONGLE_DEVICE_ID,
                 "device_label": "Apple USB-C audio adapter",
-                "serial": "DWH53530FLL2FN3A3",
+                "serial": "DWH00000000000002",
                 "card_id": "A_1",
                 "usb_path": "usb1/1-1",
                 "controller": "xhci-hcd.0",
@@ -147,8 +147,8 @@ def _dual_apple_hardware() -> dict:
 
 def _dual_apple_observation(
     *,
-    serial_a: str = "DWH53530FHL2FN3AC",
-    serial_b: str = "DWH53530FLL2FN3A3",
+    serial_a: str = "DWH00000000000001",
+    serial_b: str = "DWH00000000000002",
     port_b: str = "usb1/1-1",
     same_bus: bool = True,
 ) -> OutputHardwareState:

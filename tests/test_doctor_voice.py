@@ -32,9 +32,9 @@ from .doctor_test_support import _fresh_cfg
     ("subway", {"JASPER_SUBWAY_STATION_ID": "unknown"}, {}, "warn", "subway_station_unknown"),
     ("subway", {"JASPER_TRANSIT_CITIES": "", "JASPER_SUBWAY_STATION_ID": "R31"}, {}, "ok", "subway_not_configured"),
     ("bus", {}, {}, "ok", "bus_not_configured"),
-    ("bus", {"JASPER_BUS_STOPS": "MTA_302680|4 Av"}, {}, "warn", "bus_key_missing"),
-    ("bus", {"JASPER_BUS_STOPS": "MTA_302680|4 Av", "JASPER_MTA_BUSTIME_KEY": "test-bustime-key"}, {}, "ok", "bus_configured"),
-    ("bus", {"JASPER_TRANSIT_CITIES": "", "JASPER_BUS_STOPS": "MTA_302680"}, {}, "ok", "bus_not_configured"),
+    ("bus", {"JASPER_BUS_STOPS": "MTA_100001|4 Av"}, {}, "warn", "bus_key_missing"),
+    ("bus", {"JASPER_BUS_STOPS": "MTA_100001|4 Av", "JASPER_MTA_BUSTIME_KEY": "test-bustime-key"}, {}, "ok", "bus_configured"),
+    ("bus", {"JASPER_TRANSIT_CITIES": "", "JASPER_BUS_STOPS": "MTA_100001"}, {}, "ok", "bus_not_configured"),
     ("weather", {}, {}, "ok", "weather_no_default"),
     ("weather", {}, {"weather_default_location": "Brooklyn"}, "ok", "weather_configured"),
     ("weather", {}, {"weather_default_lat": 40.7, "weather_default_lon": -74.0}, "ok", "weather_configured"),
@@ -801,7 +801,7 @@ def _ha_probe(monkeypatch, result=None, raises: Exception | None = None):
 
 _CONNECTED = {
     "configured": True, "connected": True,
-    "instance_name": "Brooklyn House", "version": "2026.5.1", "error": None,
+    "instance_name": "Home", "version": "2026.5.1", "error": None,
 }
 _UNREACHABLE = {
     "configured": True, "connected": False,

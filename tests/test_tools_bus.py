@@ -73,8 +73,8 @@ def _arrival(route: str, minutes: int, **kw) -> BusArrival:
         minutes_from_now=minutes,
         presentable_distance="approaching",
         stops_from_call=0,
-        stop_id="302680",
-        stop_label="4 Av/39 St eastbound",
+        stop_id="100001",
+        stop_label="7 Av/42 St eastbound",
     )
     defaults.update(kw)
     return BusArrival(**defaults)
@@ -137,7 +137,7 @@ async def test_tool_result_shape_on_success():
     [fn] = make_bus_tools(fake)
     result = await fn()
     assert set(result.keys()) == {"stops_queried", "arrivals"}
-    assert result["stops_queried"] == ["302680"]
+    assert result["stops_queried"] == ["100001"]
     assert [a["route"] for a in result["arrivals"]] == ["B35", "B70"]
     assert result["arrivals"][0]["minutes_from_now"] == 3
 
@@ -151,7 +151,7 @@ async def test_tool_empty_arrivals_is_not_an_error():
     result = await fn()
     assert "error" not in result
     assert result["arrivals"] == []
-    assert result["stops_queried"] == ["302680"]
+    assert result["stops_queried"] == ["100001"]
 
 
 # --- Error handling: total outage -------------------------------------

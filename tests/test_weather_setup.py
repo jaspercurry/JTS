@@ -44,9 +44,9 @@ def test_apply_save_can_seed_from_transit_location_without_geocoding(monkeypatch
 
     monkeypatch.setattr(geocode_mod, "geocode", fail)
     transit_state = {
-        "JASPER_TRANSIT_LAT": "40.653",
-        "JASPER_TRANSIT_LON": "-74.007",
-        "JASPER_TRANSIT_DISPLAY_NAME": "Sunset Park, Brooklyn",
+        "JASPER_TRANSIT_LAT": "40.76",
+        "JASPER_TRANSIT_LON": "-73.99",
+        "JASPER_TRANSIT_DISPLAY_NAME": "Midtown, Manhattan",
     }
     new, err = weather_setup._apply_save(
         {"units": "celsius"},
@@ -54,26 +54,26 @@ def test_apply_save_can_seed_from_transit_location_without_geocoding(monkeypatch
         transit_state=transit_state,
     )
     assert err is None
-    assert new[weather_setup.LAT_ENV] == "40.653"
-    assert new[weather_setup.LON_ENV] == "-74.007"
-    assert new[weather_setup.DISPLAY_NAME_ENV] == "Sunset Park, Brooklyn"
+    assert new[weather_setup.LAT_ENV] == "40.76"
+    assert new[weather_setup.LON_ENV] == "-73.99"
+    assert new[weather_setup.DISPLAY_NAME_ENV] == "Midtown, Manhattan"
 
 
 def test_seed_transit_from_weather_only_when_transit_missing(tmp_path):
     transit_path = tmp_path / "transit.env"
     weather_state = {
-        weather_setup.LAT_ENV: "40.653",
-        weather_setup.LON_ENV: "-74.007",
-        weather_setup.DISPLAY_NAME_ENV: "Sunset Park, Brooklyn",
+        weather_setup.LAT_ENV: "40.76",
+        weather_setup.LON_ENV: "-73.99",
+        weather_setup.DISPLAY_NAME_ENV: "Midtown, Manhattan",
     }
     assert weather_setup._seed_transit_from_weather_if_missing(
         weather_state,
         transit_path=str(transit_path),
     ) is True
     fields = env_file.read_env_file(str(transit_path))
-    assert fields["JASPER_TRANSIT_LAT"] == "40.653"
-    assert fields["JASPER_TRANSIT_LON"] == "-74.007"
-    assert fields["JASPER_TRANSIT_DISPLAY_NAME"] == "Sunset Park, Brooklyn"
+    assert fields["JASPER_TRANSIT_LAT"] == "40.76"
+    assert fields["JASPER_TRANSIT_LON"] == "-73.99"
+    assert fields["JASPER_TRANSIT_DISPLAY_NAME"] == "Midtown, Manhattan"
 
     transit_path.write_text(
         "JASPER_TRANSIT_LAT=1.000\n"

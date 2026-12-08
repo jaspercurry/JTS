@@ -1477,7 +1477,7 @@ def test_state_home_assistant_connected(server_with_coordinator, monkeypatch):
             "configured": True,
             "connected": True,
             "url": "http://homeassistant.local:8123",
-            "instance_name": "Brooklyn House",
+            "instance_name": "Home",
             "version": "2026.5.1",
             "error": None,
         }),
@@ -1488,7 +1488,7 @@ def test_state_home_assistant_connected(server_with_coordinator, monkeypatch):
     ha = body["home_assistant"]
     assert ha["configured"] is True
     assert ha["connected"] is True
-    assert ha["instance_name"] == "Brooklyn House"
+    assert ha["instance_name"] == "Home"
     assert ha["version"] == "2026.5.1"
 
 

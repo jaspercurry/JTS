@@ -72,7 +72,7 @@ async def test_probe_status_connected_returns_instance_metadata(monkeypatch):
             return httpx.Response(200, json={"message": "API running."})
         if path == "/api/config":
             return httpx.Response(200, json={
-                "location_name": "Brooklyn House",
+                "location_name": "Home",
                 "version": "2026.5.1",
             })
         return httpx.Response(404)
@@ -90,7 +90,7 @@ async def test_probe_status_connected_returns_instance_metadata(monkeypatch):
     assert result["configured"] is True
     assert result["connected"] is True
     assert result["url"] == "http://homeassistant.local:8123"
-    assert result["instance_name"] == "Brooklyn House"
+    assert result["instance_name"] == "Home"
     assert result["version"] == "2026.5.1"
     assert result["error"] is None
     # Both endpoints exercised in order.

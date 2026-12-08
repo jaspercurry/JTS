@@ -13,7 +13,7 @@
   - Woofer → **DAC output index 0** — Dayton Audio **Epique E150HE-44** (sens 83.3 dB, 8 Ω, HP 40 Hz, hard band 45–4000 Hz).
   - Tweeter → **DAC output index 1** — B&C **DE250-8** compression driver (sens 108.5 dB, 8 Ω, protective HP **2000 Hz ≥24 dB/oct**, hard band 1600–20000 Hz, HF level cap −65 dBFS).
   - Crossover: **Linkwitz-Riley, 2000 Hz, 24 dB/oct** (Fc aligned to the compression-driver protective-HP floor).
-- **Measurement mic:** miniDSP **UMIK-2 #810-8494**, plugged into the operator's Mac Studio (same machine driving the browser). getUserMedia capture confirmed (secure context, AGC/echo/NS off, 48 kHz).
+- **Measurement mic:** miniDSP **UMIK-2 #000-0001**, plugged into the operator's Mac Studio (same machine driving the browser). getUserMedia capture confirmed (secure context, AGC/echo/NS off, 48 kHz).
 
 ## Goal
 
@@ -100,7 +100,7 @@ so JTS auto-re-levels quieter between attempts — a real measurement-setup nuan
 
 Full room pass on the applied active profile: measure → analyze → apply →
 accept. Ingests the UMIK-2 calibration by serial (`/correction/calibration/fetch`,
-`minidsp_umik2`, `810-8494`).
+`minidsp_umik2`, `000-0001`).
 
 ## Observations & findings
 
