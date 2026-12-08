@@ -90,7 +90,7 @@ def test_from_env_reads_an_absent_record_as_no_verdict():
 
 # What `/state` published for each record on the ladder before the record
 # became one typed object — captured from origin/main at f116741ee and asserted
-# unchanged.  `chip_aec_gate` is echoed back verbatim and is elided.
+# unchanged.
 _LADDER_SNAPSHOTS = {
     "ready": (
         health.alignment_health(health.APPLIED, selection="xvf_chip_aec"),

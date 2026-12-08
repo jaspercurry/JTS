@@ -583,7 +583,7 @@ def check_aec_bridge_running() -> CheckResult:
     if not chip_present:
         return CheckResult(
             "AEC bridge service", "warn",
-            f"off — {xvf3800.DISPLAY_NAME} not present. Software AEC needs it; "
+            f"off — {xvf3800.DISPLAY_NAME} not present. Echo cancel needs it; "
             "plug it in and the reconciler will enable AEC on next event.",
             reason=REASON_BRIDGE_CHIP_ABSENT,
         )
@@ -597,9 +597,9 @@ def check_aec_bridge_running() -> CheckResult:
             reason=REASON_BRIDGE_WRONG_FIRMWARE,
         )
 
-    # An alignment the reconciler could not apply no longer stops the bridge
-    # (ADR-0101) — it runs software AEC3 and discloses — so a bridge that is
-    # down here is a bridge that failed OR one the reconciler never admitted.
+    # An unproven alignment no longer stops the bridge: the chip arms on the
+    # default delay and discloses (ADR-0450). So a bridge that is down here is
+    # a bridge that failed OR one the reconciler never admitted.
     # The ready marker separates the two (ADR-0224): PID 1 refuses to even
     # start the unit while it is absent, so a missing verdict is a reconciler
     # problem and a present one is a bridge problem. The alignment disclosure

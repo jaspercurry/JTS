@@ -8,7 +8,6 @@ recorder backend and HTTP layer that consume them."""
 
 from __future__ import annotations
 
-import pytest
 
 from jasper.wake_corpus import capture_plan, runtime_probe
 from jasper.service_state.wake_ports import build_ports
@@ -127,7 +126,6 @@ def test_chip_capture_plan_id_is_stable_across_its_own_env_apply() -> None:
             "outputd_chip_ref_buffer_frames": 1024,
             "bridge_output_enabled": False,
         },
-        "chip_gate": {"allowed": True},
     }
     before = {
         "identity_recomputable": True,
@@ -245,13 +243,8 @@ def test_validate_active_capture_plan_refuses_mic_fingerprint_change() -> None:
     assert result.fingerprint_mismatches == ["mic"]
 
 
-@pytest.mark.parametrize(
-    "active_profile",
-    ["xvf_chip_aec", "xvf_chip_aec_testing"],
-)
-def test_capture_plan_describes_on_leg_runtime_overlay(
-    active_profile: str,
-) -> None:
+def test_capture_plan_describes_on_leg_runtime_overlay() -> None:
+    active_profile = "xvf_chip_aec"
     plan = capture_plan.build_capture_plan(
         build_ports(),
         include_dtln=False,

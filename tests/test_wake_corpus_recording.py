@@ -562,52 +562,6 @@ def test_metadata_records_audio_context_snapshot(
     )
 
 
-def test_audio_context_snapshot_uses_chip_aec_dac_gate(
-    backend,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _use_tmp_bridge_env(
-        monkeypatch,
-        tmp_path,
-        system_env=(
-            "JASPER_MIC_DEVICE=udp:9876\n"
-            "JASPER_AEC_MIC_DEVICE=Array\n"
-            "JASPER_AEC_CHIP_AEC_ENABLED=0\n"
-            "JASPER_XVF_VARIANT=xvf3800_legacy_square_6ch\n"
-            "JASPER_XVF_GEOMETRY=square\n"
-            "JASPER_XVF_CHIP_BEAM_PLAN=xvf_square_fixed_150_210\n"
-            "JASPER_XVF_CHIP_AEC_SUPPORTED=1\n"
-            "JASPER_AUDIO_DAC_ID=innomaker_hifi_amp_pro\n"
-        ),
-    )
-    aec_mode_path = tmp_path / "aec_mode.env"
-    aec_mode_path.write_text(
-        "JASPER_AUDIO_INPUT_PROFILE=auto\n"
-        "JASPER_AEC_MODE=auto\n"
-        "JASPER_WAKE_LEG_RAW=1\n"
-        "JASPER_WAKE_LEG_DTLN=0\n"
-        "JASPER_WAKE_LEG_CHIP_AEC=0\n",
-    )
-    monkeypatch.setattr(runtime_probe, "AEC_MODE_PATH", aec_mode_path)
-    monkeypatch.setattr(runtime_probe, "aec_bridge_active", lambda: True)
-    _stub_xvf_runtime(monkeypatch)
-
-    backend.begin_session("jasper")
-    backend.start_recording("quiet", "near")
-    _wait_for_recorded_frames(backend)
-    backend.stop_recording()
-
-    _, data = _session_metadata(tmp_path)
-    context = data["audio_context"]
-    profile = context["production_audio_profile"]
-    assert profile["selection"] == "auto"
-    assert profile["requested"] == "xvf_chip_aec"
-    assert profile["active"] is None
-    assert profile["state"] == "unavailable"
-    assert profile["validation_profile"] == "xvf_chip_aec"
-
-
 def test_standard_metadata_marks_on_leg_as_chip_primary_when_runtime_active(
     backend,
     tmp_path: Path,

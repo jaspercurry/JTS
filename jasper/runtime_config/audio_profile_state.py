@@ -715,7 +715,10 @@ def build_audio_profile_status(
     elif direct_engine is not None:
         processing_mode, session_source, wake_legs, active_profile = direct_engine
         profile_state = "disabled"
-        profile_reason = "AEC mode is disabled."
+        profile_reason = (
+            "This mic has no chip AEC; it is captured directly."
+            if selection == PROFILE_AUTO else "AEC mode is disabled."
+        )
     elif chip_engine is not None:
         processing_mode, session_source, wake_legs, active_profile = chip_engine
         profile_state = "active"

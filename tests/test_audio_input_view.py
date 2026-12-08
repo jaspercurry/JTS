@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-from jasper.runtime.audio_input_view import build_microphone_settings_view, valid_profile_ids
+from jasper.runtime.audio_input_view import build_microphone_settings_view
 
 
 def _base_status() -> dict:
@@ -15,13 +15,6 @@ def _base_status() -> dict:
             "state": "active",
             "reason": "Chip-AEC runtime env is applied.",
         },
-        "chip_aec_gate": {
-            "status": "approved",
-            "detail": "Apple USB-C dongle is approved",
-            "mic_available": True,
-            "production_available": True,
-            "testing_available": True,
-        },
         "software_aec3": {
             "configured": False,
             "active": False,
@@ -31,11 +24,7 @@ def _base_status() -> dict:
         "legs": {
             "raw": {"configured": False},
             "dtln": {"configured": False},
-            "chip_aec": {
-                "configured": True,
-                "production_available": True,
-                "testing_available": True,
-            },
+            "chip_aec": {"configured": True, "available": True},
         },
         "microphone": {
             "detected": True,
@@ -91,12 +80,7 @@ def test_no_mic_disables_echo_choices() -> None:
         "firmware": {"state": "absent", "label": "not detected"},
         "warnings": ["XVF3800 mic is not detected."],
     }
-    status["chip_aec_gate"] = {
-        "status": "needs_calibration",
-        "mic_available": False,
-        "production_available": False,
-        "testing_available": False,
-    }
+    status["legs"]["chip_aec"] = {"configured": False, "available": False}
     status["software_aec3"] = {
         "configured": False,
         "active": False,
@@ -110,90 +94,48 @@ def test_no_mic_disables_echo_choices() -> None:
     assert all(not choice["enabled"] for choice in view["echo"]["choices"])
 
 
-def test_absent_mic_preserves_hidden_testing_profile_as_hardware_choice() -> None:
+def test_xvf_without_chip_plan_reads_as_direct_mic_with_the_chip_choice_shut() -> None:
     status = _base_status()
-    status["audio_profile"] = {
-        "selection": "xvf_chip_aec_testing",
-        "requested": "xvf_chip_aec_testing",
-        "active": None,
-        "state": "unavailable",
-    }
-    status["microphone"] = {
-        "detected": False,
-        "firmware": {"state": "absent", "label": "not detected"},
-        "warnings": ["XVF3800 mic is not detected."],
-    }
-    status["chip_aec_gate"] = {
-        "status": "needs_calibration",
-        "mic_available": False,
-        "production_available": False,
-        "testing_available": False,
-    }
-
-    view = build_microphone_settings_view(status)
-    hardware = _choice(view, "xvf_chip_aec")
-
-    assert hardware["selected"] is True
-    assert hardware["visible"] is True
-    assert hardware["enabled"] is False
-    assert sum(choice["selected"] for choice in view["echo"]["choices"]) == 1
-
-
-def test_xvf_without_chip_plan_reads_as_running_aec3_with_the_chip_choice_shut() -> None:
-    status = _base_status()
+    status["bridge_active"] = False
     status["audio_profile"] = {
         "selection": "auto",
         "requested": "xvf_chip_aec",
-        "active": "xvf_software_aec3",
+        "active": "direct_mic",
         "state": "disclosed_stale",
         "reason": "mic has no validated production chip-AEC beam plan",
         "action": "Run sudo jasper-aec-commission",
         "commission_recommended": True,
     }
-    status["chip_aec_gate"] = {
-        "status": "needs_calibration",
-        "detail": "mic has no validated production chip-AEC beam plan",
-        "mic_available": False,
-        "production_available": False,
-        "testing_available": False,
-    }
     status["software_aec3"] = {
-        "configured": True,
-        "active": True,
+        "configured": False,
+        "active": False,
         "bypassed": False,
     }
     status["legs"] = {
-        "raw": {"configured": True},
+        "raw": {"configured": False},
         "dtln": {"configured": False},
-        "chip_aec": {
-            "configured": False,
-            "production_available": False,
-            "testing_available": True,
-        },
+        "chip_aec": {"configured": False, "available": False},
     }
     status["microphone"].update({
         "name": "ReSpeaker Flex XVF3800 LINEAR-4 16 kHz 6-channel",
-        "processing_mode": "Software AEC3",
+        "processing_mode": "Direct mic",
         "variant_id": "xvf3800_flex_linear_6ch",
         "geometry": "linear",
         "chip_beam_plan": "",
-        "wake_legs": ["AEC3", "Chip-direct raw"],
+        "wake_legs": ["Direct mic"],
     })
 
     view = build_microphone_settings_view(status)
 
     assert view["mic"]["kind"] == "xvf3800"
     assert view["mic"]["chip_aec_capable"] is False
-    # ADR-0101: the managed XVF is hearing through AEC3, so the headline names
-    # that engine instead of waiting on a chip path nothing is applying.
-    assert view["echo"]["mode"] == "software_aec3"
+    # ADR-0450: no chip beam plan means the direct mic, disclosed.
+    assert view["echo"]["mode"] == "direct_mic"
     assert view["echo"]["state"] == "disclosed_stale"
     hardware = _choice(view, "xvf_chip_aec")
     assert hardware["visible"] is True
     assert hardware["enabled"] is False
-    assert hardware["status"] == "needs calibration"
-    assert _choice(view, "xvf_software_aec3")["selected"] is False
-    assert _choice(view, "xvf_software_aec3")["visible"] is False
+    assert hardware["status"] == "unavailable"
     assert _choice(view, "auto")["selected"] is True
     # No capable array means no commission button, so the SSH remedy is the
     # only remedy this box has and it survives on the web wire.
@@ -272,31 +214,3 @@ def test_direct_mic_view_keeps_no_aec_danger_choice_visible() -> None:
         toggle["disabled_reason"]
         for toggle in view["fusion"]["toggles"]
     } == {"Advanced wake streams require the AEC bridge."}
-
-
-def test_stored_testing_profile_maps_to_hardware_without_legacy_control() -> None:
-    status = _base_status()
-    status["audio_profile"] = {
-        "selection": "xvf_chip_aec_testing",
-        "requested": "xvf_chip_aec_testing",
-        "active": "xvf_software_aec3",
-        "state": "fallback",
-        "reason": "chip-AEC cannot be armed; using software AEC3.",
-    }
-    status["chip_aec_gate"] = {
-        "status": "needs_calibration",
-        "detail": "output DAC has no codified chip-AEC calibration",
-        "mic_available": True,
-        "production_available": False,
-        "testing_available": False,
-    }
-
-    view = build_microphone_settings_view(status)
-    hardware = _choice(view, "xvf_chip_aec")
-
-    assert hardware["selected"] is True
-    assert hardware["visible"] is True
-    assert hardware["enabled"] is False
-    assert hardware["status"] == "needs calibration"
-    assert view["advanced"] == {}
-    assert "xvf_chip_aec_testing" not in valid_profile_ids()
