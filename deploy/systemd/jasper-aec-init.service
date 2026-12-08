@@ -15,7 +15,6 @@ OnFailure=jasper-aec-reconcile.service
 Type=oneshot
 RemainAfterExit=yes
 EnvironmentFile=-/etc/jasper/jasper.env
-EnvironmentFile=-/var/lib/jasper/wake_corpus_bridge.env
 ExecStart=/opt/jasper/.venv/bin/jasper-aec-init
 StandardOutput=journal
 StandardError=journal

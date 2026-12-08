@@ -31,7 +31,8 @@ from jasper.active_speaker.measurement_programs import POSE_KIND_BEARING, POSE_K
 from jasper.audio_measurement.household_mic import resolve_setup_calibration
 from jasper.audio_measurement.program import ExcitationProgram, build_verify_program, render_program_pcm
 from jasper.audio_measurement.program_analysis import MeasurementGeometry, analyze_program_capture
-from jasper.audio_measurement.wired_capture import WiredMicDevice, WiredRecording, decode_wav_to_mono
+from jasper.audio_measurement.wired_capture import WiredMicDevice, WiredRecording, WiredSplMonitor, decode_wav_to_mono
+from tests.test_wired_capture import _Sensitivity
 from tests.active_speaker_fixtures import mono_output_topology
 from tests.run_manifest_fixture import manifest_set, write_bundle_manifest, write_manifest
 from jasper.active_speaker.crossover_v2.contracts import POSITION_EVIDENCE_KIND
@@ -707,10 +708,13 @@ def summed_capture_bundle(tmp_path, request):
         )
 
         class Recorder:
+            failure = None
+
             def start(self):
                 pass
 
             def finish(self, **kwargs):
+                self.spl_monitor.observe(recording.chunks, 2, sample_rate_hz=program.sample_rate_hz)
                 return recording
 
             def abort(self):
@@ -721,7 +725,8 @@ def summed_capture_bundle(tmp_path, request):
 
         configured = WiredStimulusCapture(
             WiredMicDevice("UMIK2", 2, "2752:002b", "minidsp_umik2", "miniDSP UMIK-2"),
-            bundle, recorder_factory=lambda *_: Recorder(), setup_reference=lambda: setup,
+            bundle, WiredSplMonitor(_Sensitivity(), 85.0, 0), recorder_factory=lambda *_: Recorder(),
+            setup_reference=lambda: setup,
         )
         records = CapturedRecordStore(BankedRecordStore(evidence, "capture"), configured,
                                       enrich=partial(host_analysis, exempt=exempt, keep_impulses=keep_impulses) if analyzed else None)

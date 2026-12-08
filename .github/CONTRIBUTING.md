@@ -171,7 +171,8 @@ Two operational notes:
   merge through the full `ci` lane. No SDK auth or network. Runs the
   `lint-imports` layers contract and then the lenient, baselined `mypy`
   gate (pyproject.toml config) as steps before pytest, then the
-  hardware-free suite in parallel, excluding paid `tests/voice_eval`.
+  hardware-free suite in parallel (paid `tests/voice_eval` is never collected
+  by default).
   Full CI's `pytest` job runs this lane on Python 3.13 only — the
   deployed interpreter (PiOS Trixie ships python3.13).
 - **Python static checks** (`ruff check .` and `mypy`) — `ruff check .`

@@ -81,7 +81,6 @@ WAKE_MODEL_ENV_PATH = "/var/lib/jasper/wake_model.env"
 WEATHER_ENV_PATH = "/var/lib/jasper/weather.env"
 DEFAULT_AEC_MODE_PATH = Path("/var/lib/jasper/aec_mode.env")
 CONVERSATION_HISTORY_ENV_PATH = "/var/lib/jasper/conversation_history.env"
-WAKE_CORPUS_BRIDGE_ENV_PATH = "/var/lib/jasper/wake_corpus_bridge.env"
 
 
 def env_file_path() -> str:
@@ -118,7 +117,6 @@ ENV_FILES = (
     PEERING_ENV_PATH,
     ACCESSORY_MIC_ENV_FILE,
     USB_MIC_ENV_FILE,
-    WAKE_CORPUS_BRIDGE_ENV_PATH,
 )
 
 EnvFileReadStatus = Literal["loaded", "missing", "unreadable"]

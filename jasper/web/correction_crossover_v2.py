@@ -42,6 +42,7 @@ from jasper.active_speaker.capture_provenance import CaptureProvenanceRecorder
 from jasper.active_speaker.crossover_v2.conductor_context import resolve_conductor_context
 from jasper.active_speaker.crossover_v2.journey import PHASE_LATERAL
 from jasper.active_speaker.crossover_v2.summed_alignment import session_reference
+from jasper.audio_measurement.wired_capture import WiredSplMonitor
 
 V2_CAPTURE_KIND_SESSION = "crossover_v2:session"
 
@@ -129,7 +130,7 @@ def _mint_wired_session(wired_device: Any, spec: Any) -> Any:
 
 
 def _wired_stimulus_capture(
-    wired_device: Any, evidence_store: Any, *, spl_monitor: Any = None,
+    wired_device: Any, evidence_store: Any, *, spl_monitor: WiredSplMonitor,
 ) -> Any:
     from jasper.active_speaker.crossover_v2.wired_stimulus import (
         WiredStimulusCapture,

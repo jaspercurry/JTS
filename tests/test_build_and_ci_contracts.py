@@ -298,7 +298,7 @@ def test_ci_pytest_gate_is_parallel_and_hardware_free() -> None:
     test_merge = (ROOT / "scripts" / "test-merge").read_text(encoding="utf-8")
 
     assert "run: scripts/test-merge" in workflow
-    assert "-q --tb=short --ignore=tests/voice_eval -n 4" in test_merge
+    assert "-q --tb=short -n 4" in test_merge
 
 
 def test_test_lane_scripts_are_agent_facing_and_executable() -> None:

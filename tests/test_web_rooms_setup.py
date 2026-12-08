@@ -411,14 +411,14 @@ def test_rooms_json_carries_the_live_pair_balance(lan, recorded):
     [
         pytest.param(
             "jts.local", {"192.168.1.74"},
-            [{"name": "JTS3", "hostname": "jts3", "room": "", "address": "192.168.1.92"}],
+            [{"name": "JTS3", "hostname": "jts3", "room": "", "address": "192.168.1.50"}],
             ["JTS3"],
             id="substring-must-not-exclude",
         ),
         pytest.param(
             "jts.local", {"192.168.1.74"},
             [{"name": "JTS", "hostname": "jts", "room": "", "address": "127.0.1.1"},
-             {"name": "JTS3", "hostname": "jts3", "room": "", "address": "192.168.1.92"}],
+             {"name": "JTS3", "hostname": "jts3", "room": "", "address": "192.168.1.50"}],
             ["JTS3"],
             id="exact-hostname-excludes-despite-address-miss",
         ),

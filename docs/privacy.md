@@ -11,15 +11,11 @@ After the wake word fires, the live voice turn sends microphone audio from the
 wake interaction, including up to about 0.6 seconds of audio captured
 immediately before the wake word fired, to the configured voice provider
 selected by `JASPER_VOICE_PROVIDER` in `/var/lib/jasper/voice_provider.env`
-(`gemini`, `openai`, `openai_live`, or `grok`). That provider performs the realtime
+(`gemini`, `openai`, or `grok`). That provider performs the realtime
 speech-to-speech turn.
 
-Endpointed adapters close the conversation as soon as playback drains. GPT-Live
-streams the admitted microphone during the active conversation, including pauses
-and assistant speech, waits up to five seconds for an answer to start after each
-user utterance, and holds it open for a follow-up after playback drains (two
-seconds by default; `JASPER_FOLLOWUP_TIMEOUT_SEC=0` skips this follow-up wait);
-its session closes when JTS ends that conversation. The closing chirp marks listening ending.
+The conversation closes as soon as playback drains. The closing chirp marks
+listening ending.
 
 Voice tools may also send tool results back to that same voice provider so it
 can answer the question. For example, Gmail and Calendar tools are read-only
@@ -38,11 +34,9 @@ by `JASPER_WAKE_EVENTS_MAX_AUDIO_BYTES` (default 128 MiB). SQLite rows remain; W
 paths are marked rolled off when audio is pruned, and a row whose audio is gone
 is deleted at the first voice-daemon start after it turns a year old.
 
-Wake-corpus and wake-enrollment clips are raw WAVs saved under the configured
-wake-corpus directory (`/var/lib/jasper/enrollment_positives/` on an installed
-speaker; `data/enrollment_positives/` for the standalone CLI/dev default) with
-member names in filenames. This corpus is not size-capped; it stays until an
-operator deletes clips or sessions.
+Earlier releases could record raw wake clips, with member names in filenames,
+under `/var/lib/jasper/enrollment_positives/`. Nothing writes there now; clips
+already on a speaker stay until an operator deletes them.
 
 Spend accounting lives in `/var/lib/jasper/usage.db` by default
 (`JASPER_USAGE_DB`). It stores provider usage, token counts, estimated cost,
@@ -91,9 +85,7 @@ there. This database stores no audio.
 Text comes from the active provider's native events; history adds no separate
 speech-to-text pass. OpenAI and Grok use the shared transcript path. Gemini
 requests input and output transcription and also records a `voice_turn` marker,
-a transcript-availability flag, and tool names when present. GPT-Live stores
-user/assistant transcript deltas with start/end times and voice-usage data in
-addition to the text. Missing provider text stays null; a turn can contain only
+a transcript-availability flag, and tool names when present. Missing provider text stays null; a turn can contain only
 metadata. The page displays that absence instead of inventing a transcript.
 
 Rows stay on the speaker; history has no upload or cloud-sync path. People on
@@ -123,9 +115,7 @@ Implementation: [store and settings](../jasper/runtime/conversation_history.py),
 The dashboard's **Voice assistant** Pause control persists its legacy internal
 flag at `/var/lib/jasper/mic_mute.env`. When paused, the normal wake/audio legs
 do not feed a voice turn, wake-event telemetry records the paused state instead
-of treating it like an ordinary listening event, the wake-corpus recorder
-refuses to start and stops if pause is enabled mid-recording, and
-`jasper-wake-enroll` refuses or stops the same way.
+of treating it like an ordinary listening event.
 
 Pause is not a hardware-wide microphone mute. If the household has explicitly
 enabled **Use JTS as a computer microphone** on `/assistant/wake/`, that independent

@@ -63,8 +63,8 @@ class SpeechVAD:
         filename = _silero_asset_filename()
         # Must precede the openwakeword import; see jasper/service_state/openwakeword_guard.py.
         # This module is imported by jasper-voice *after* jasper.service_state.wake, but it is
-        # also constructible on its own (scripts/probe-wake-gate.py) — the guard
-        # belongs here, not in whatever happened to be imported first.
+        # also constructible on its own — the guard belongs here, not in
+        # whatever happened to be imported first.
         ensure_openwakeword_import_safe()
         try:
             import openwakeword

@@ -75,7 +75,7 @@ def bind_engine_seams(
     volume_claim: VolumeClaim,
     session_volume_plan: Any,
     compose_stimulus: Compose,
-    capture_stimulus: StimulusCapture | None = None,
+    capture_stimulus: StimulusCapture,
 ) -> EngineSeams:
     """Bind the engine's graph, volume, records and playback owners."""
     play: PlaybackTransaction = ProgramPlaybackTransaction(

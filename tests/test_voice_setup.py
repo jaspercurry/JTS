@@ -25,7 +25,7 @@ from jasper.control import service_restart
 from jasper.platform import atomic_io, env_file
 from jasper.voice import catalog
 from jasper.voice import model_discovery
-from jasper.web import _common, voice_cost_page, voice_costs, voice_setup
+from jasper.web import _common, voice_cost_page, voice_costs, voice_settings, voice_setup
 from jasper.web._common import RESTART_CLAUSE, RestartOutcome
 
 
@@ -71,7 +71,7 @@ def test_catalog_defaults_are_listed_with_their_validation_status():
         model = next((m for m in provider.models if m.default), None)
         assert model is not None, f"{provider.id} model default missing"
         assert model.id == model_default
-        assert model.status is (catalog.ModelStatus.EXPERIMENTAL if provider.id == "openai_live" else catalog.ModelStatus.TESTED)
+        assert model.status is catalog.ModelStatus.TESTED
         voice = next((v for v in provider.voices if v.default), None)
         assert voice is not None, f"{provider.id} voice default missing"
         assert voice.id == voice_default
@@ -620,13 +620,13 @@ def test_e2e_spend_cap_save_writes_voice_env_and_restarts(
     server, base, _ = _start_server(tmp_path)
     try:
         status, location, _ = _post(f"{base}/spend-cap", {
-            "provider": "openai_live",
+            "provider": "grok",
             "daily_spend_cap_usd": "5",
             "daily_spend_cap_safety_multiplier": "1.1",
         })
         assert status == 303
         assert urllib.parse.urlsplit(location).path == "costs"
-        assert urllib.parse.parse_qs(urllib.parse.urlsplit(location).query)["provider"] == ["openai_live"]
+        assert urllib.parse.parse_qs(urllib.parse.urlsplit(location).query)["provider"] == ["grok"]
         assert "Saved spend cap" in urllib.parse.unquote(location)
         loaded = env_file.read_env_file(str(state_path))
         # WS1 Phase 4a — the key is preserved across a spend-cap save, but lives
@@ -939,6 +939,17 @@ def test_e2e_clear_credentials_removes_provider_keys(
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_cleared_key_left_in_process_env_is_not_shown(monkeypatch):
+    # jasper-web loads voice_keys.env via EnvironmentFile=, so after a clear
+    # os.environ still holds the old key until the unit restarts.
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-stale-12345abc")
+    openai = catalog.provider_by_id("openai")
+
+    settings = voice_settings.provider_settings(openai, {}, None)
+
+    assert settings.masked_key == ""
 
 
 # ---------- Pricing editor (/pricing) --------------------------------------

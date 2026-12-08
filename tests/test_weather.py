@@ -488,19 +488,19 @@ async def test_get_weather_uses_default_coordinates_without_geocoding():
     weather = WeatherClient(
         default_location="11232",
         units="fahrenheit",
-        default_lat=40.653,
-        default_lon=-74.007,
-        default_name="Sunset Park, Brooklyn",
+        default_lat=40.76,
+        default_lon=-73.99,
+        default_name="Midtown, Manhattan",
         http=http,
     )
     try:
         result = await weather.get_weather()
         assert "error" not in result
-        assert result["location"] == "Sunset Park, Brooklyn"
+        assert result["location"] == "Midtown, Manhattan"
         assert result["units"] == "°F"
         assert geocode_calls == 0
-        assert captured_forecast_query[0]["latitude"] == "40.653"
-        assert captured_forecast_query[0]["longitude"] == "-74.007"
+        assert captured_forecast_query[0]["latitude"] == "40.76"
+        assert captured_forecast_query[0]["longitude"] == "-73.99"
     finally:
         await http.aclose()
 
@@ -732,15 +732,15 @@ async def test_get_weather_retries_transient_forecast_timeout_once():
 
     http = httpx.AsyncClient(transport=_mock_transport(handler))
     weather = WeatherClient(
-        default_lat=40.653,
-        default_lon=-74.007,
-        default_name="Sunset Park, Brooklyn",
+        default_lat=40.76,
+        default_lon=-73.99,
+        default_name="Midtown, Manhattan",
         http=http,
     )
     try:
         result = await weather.get_weather()
         assert "error" not in result
-        assert result["location"] == "Sunset Park, Brooklyn"
+        assert result["location"] == "Midtown, Manhattan"
         assert forecast_calls == 2
     finally:
         await http.aclose()
@@ -755,7 +755,7 @@ async def test_get_weather_timeout_error_includes_class_and_spoken_error():
         raise httpx.ReadTimeout("")
 
     http = httpx.AsyncClient(transport=_mock_transport(handler))
-    weather = WeatherClient(default_lat=40.653, default_lon=-74.007, http=http)
+    weather = WeatherClient(default_lat=40.76, default_lon=-73.99, http=http)
     try:
         result = await weather.get_weather()
         assert result["error"] == "weather lookup failed: ReadTimeout"
@@ -770,7 +770,7 @@ async def test_get_weather_bad_json_returns_spoken_error(caplog):
         return httpx.Response(200, content=b"not json")
 
     http = httpx.AsyncClient(transport=_mock_transport(handler))
-    weather = WeatherClient(default_lat=40.653, default_lon=-74.007, http=http)
+    weather = WeatherClient(default_lat=40.76, default_lon=-73.99, http=http)
     try:
         caplog.set_level("WARNING", logger="jasper.weather")
         result = await weather.get_weather()
@@ -902,8 +902,8 @@ async def test_forecast_cache_serves_second_call_within_ttl(monkeypatch):
 
     http = httpx.AsyncClient(transport=_mock_transport(handler))
     weather = WeatherClient(
-        default_lat=40.653, default_lon=-74.007,
-        default_name="Sunset Park, Brooklyn", http=http,
+        default_lat=40.76, default_lon=-73.99,
+        default_name="Midtown, Manhattan", http=http,
     )
     try:
         first = await weather.get_weather()
@@ -934,8 +934,8 @@ async def test_forecast_cache_refetches_after_ttl(monkeypatch):
 
     http = httpx.AsyncClient(transport=_mock_transport(handler))
     weather = WeatherClient(
-        default_lat=40.653, default_lon=-74.007,
-        default_name="Sunset Park, Brooklyn", http=http,
+        default_lat=40.76, default_lon=-73.99,
+        default_name="Midtown, Manhattan", http=http,
     )
     try:
         await weather.get_weather()

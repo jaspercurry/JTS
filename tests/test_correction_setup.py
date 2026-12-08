@@ -782,7 +782,7 @@ def test_e2e_invalid_json_returns_400():
         server.shutdown()
         server.server_close()
 
-def _stored_umik2(tmp_path, *, serial="810-8494"):
+def _stored_umik2(tmp_path, *, serial="000-0001"):
     """Establish a UMIK-2 calibration and remember it as the household mic."""
     from jasper.audio_measurement import calibration
     from jasper.audio_measurement.household_mic import (
@@ -963,11 +963,11 @@ def test_default_setup_calibration_for_spec_present_and_absent(tmp_path, monkeyp
         model="minidsp_umik2",
         label="miniDSP UMIK-2",
         source="https://vendor.example/cal.txt",
-        serial="810-8494",
+        serial="000-0001",
         root=cal_root,
     )
     write_household_mic(
-        household_mic_from_calibration(record, serial="810-8494"),
+        household_mic_from_calibration(record, serial="000-0001"),
         path=household_path,
     )
 
@@ -975,7 +975,7 @@ def test_default_setup_calibration_for_spec_present_and_absent(tmp_path, monkeyp
     assert hint is not None
     assert hint.mode == "serial"
     assert hint.model == "minidsp_umik2"
-    assert hint.serial_display == "8494"
+    assert hint.serial_display == "0001"
     assert hint.calibration_id == record.calibration_id
     assert hint.resolvable is True
 
@@ -1002,11 +1002,11 @@ def test_default_setup_calibration_for_spec_resolvable_is_a_fresh_check(
         model="minidsp_umik2",
         label="miniDSP UMIK-2",
         source="https://vendor.example/cal.txt",
-        serial="810-8494",
+        serial="000-0001",
         root=cal_root,
     )
     write_household_mic(
-        household_mic_from_calibration(record, serial="810-8494"),
+        household_mic_from_calibration(record, serial="000-0001"),
         path=household_path,
     )
 

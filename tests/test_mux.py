@@ -179,14 +179,21 @@ def _record_order(mux: Mux) -> list[str]:
     return events
 
 
-def _usb_direct_lane(mux: Mux, monkeypatch, streaming):
+def _usb_direct_lane(mux: Mux, monkeypatch, streaming, *, fanin=None):
     """Drive the real USB liveness probe from fan-in's per-tick STATUS: each
     element is the direct lane's ``streaming`` edge, ``None`` a STATUS miss;
-    the last element repeats."""
+    the last element repeats. ``fanin``, when given, is fan-in's lane state
+    (``{"muted": bool}``): STATUS reports it and mux's MUTE/UNMUTE set it."""
     monkeypatch.setattr(
         mux, "_usbsink_streaming", Mux._usbsink_streaming.__get__(mux, Mux),
     )
     ticks = list(streaming)
+    if fanin is not None:
+        async def lane_mute(_label, muted):
+            fanin["muted"] = muted
+            return {}
+
+        mux._fanin_lane_mute = AsyncMock(side_effect=lane_mute)
 
     async def status(_socket_path, **_):
         value = ticks.pop(0) if len(ticks) > 1 else ticks[0]
@@ -199,6 +206,7 @@ def _usb_direct_lane(mux: Mux, monkeypatch, streaming):
                     "label": "usbsink",
                     "source": "direct",
                     "direct": {"streaming": value},
+                    **(fanin or {}),
                 },
             ],
         }
@@ -639,10 +647,13 @@ async def test_usb_lane_is_muted_while_preempted_and_unmuted_once_others_idle(
     mux, probes, monkeypatch,
 ):
     """The mute sits downstream of the lane's telemetry, so a muted host still
-    reads as playing (no release/re-mute flap). Fan-in does not persist the
-    mute, so it is reasserted every tick until every other source is idle."""
-    mute = mux._fanin_lane_mute = AsyncMock(return_value={})
-    _usb_direct_lane(mux, monkeypatch, [False, True, True, False])
+    reads as playing (no release/re-mute flap). A fan-in restart drops the
+    mute, and the next tick's STATUS makes mux mute the lane again."""
+    fanin = {"muted": False}
+    _usb_direct_lane(
+        mux, monkeypatch, [False, True, True, True, False], fanin=fanin,
+    )
+    mute = mux._fanin_lane_mute
     await mux._tick()
     await mux._tick()
     assert mux._winner is U
@@ -652,12 +663,31 @@ async def test_usb_lane_is_muted_while_preempted_and_unmuted_once_others_idle(
     assert mux._winner is A
     assert mux._status_payload()["sources"]["usbsink"]["playing"] is True
 
+    fanin["muted"] = False
+    await mux._tick()
+    assert fanin["muted"] is True
+
     probes.play()
     await mux._tick()
     assert mute.await_args_list == [
         call("usbsink", True), call("usbsink", True), call("usbsink", False),
     ]
-    assert mux._usbsink_preempted is False
+    assert fanin["muted"] is False
+
+
+async def test_mux_restart_unmutes_a_lane_fanin_still_holds_muted(
+    mux, probes, monkeypatch,
+):
+    """Fan-in keeps a lane mute across a mux-only restart. A fresh mux must
+    read it from STATUS and unmute the lane when USB should be audible."""
+    _stub_pauses(mux)
+    fanin = {"muted": True}
+    _usb_direct_lane(mux, monkeypatch, [True], fanin=fanin)
+
+    await mux._tick()
+    await mux._tick()
+    assert mux._winner is U
+    assert mux._fanin_lane_mute.await_args_list == [call("usbsink", False)]
 
 
 async def test_a_new_usb_start_clears_its_old_mute_inside_the_handoff(

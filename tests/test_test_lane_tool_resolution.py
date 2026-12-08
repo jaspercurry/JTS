@@ -303,18 +303,18 @@ def test_fatal_headline_survives_tail_truncation(
             # by grepping each routed test for the changed module's own
             # stem, so the stand-in test files need that stem in them, same
             # as a real importer.
-            "tests/wake_feature_bank_fixtures.py",
+            "tests/widget_fixtures.py",
             (
-                "tests/test_build_wake_feature_bank.py",
-                "tests/test_build_wake_negative_feature_bank.py",
-                "tests/test_wake_training_feature_bank.py",
+                "tests/test_widget_a.py",
+                "tests/test_widget_b.py",
+                "tests/test_widget_c.py",
             ),
             {
-                name: "from tests.wake_feature_bank_fixtures import x\n"
+                name: "from tests.widget_fixtures import x\n"
                 for name in (
-                    "tests/test_build_wake_feature_bank.py",
-                    "tests/test_build_wake_negative_feature_bank.py",
-                    "tests/test_wake_training_feature_bank.py",
+                    "tests/test_widget_a.py",
+                    "tests/test_widget_b.py",
+                    "tests/test_widget_c.py",
                 )
             },
             (),
@@ -610,12 +610,12 @@ def test_lane_prints_failed_sentinel_as_the_last_stdout_line_on_a_real_failure(
     # test-fast's always-on guards phase is the one call site every run of
     # it reaches when nothing is stale/selected, so failing there exercises
     # the LATEST point in the lane, not just the first gate. test-merge has
-    # one invocation; `--ignore=tests/voice_eval` is part of its hardcoded
+    # one invocation; `--durations=25` is part of its hardcoded
     # argv, so it fails that one call.
     fail_marker = (
         "test_dependency_groups.py"
         if lane == "test-fast"
-        else "--ignore=tests/voice_eval"
+        else "--durations=25"
     )
     _fake_pytest_script(stand_in, fail_argv_substring=fail_marker)
     # The other gates must CLEAR here: the failure under test is specifically

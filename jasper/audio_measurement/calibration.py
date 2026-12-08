@@ -325,7 +325,7 @@ def parse_calibration_sensitivity(text: str) -> MicSensitivity | None:
     :func:`parse_calibration_text` deliberately skips (it does not start with a
     number). Verbatim shapes::
 
-        "Sens Factor =-12.07dB, AGain =18dB, SERNO: 8108494"   # UMIK-2
+        "Sens Factor =-12.07dB, AGain =18dB, SERNO: 0000001"   # UMIK-2
         "Sens Factor =-.9099dB, SERNO: 7031234"                # UMIK-1, no AGain
 
     Returns ``None`` when no parseable ``Sens Factor`` is present -- a mic with

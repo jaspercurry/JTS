@@ -111,7 +111,7 @@
     "tweeter": -34.96673915027996,
     "woofer": -6.185870665756447
   },
-  "mic_calibration_id": "minidsp-minidsp_umik2-b7343c0c625b",
+  "mic_calibration_id": "minidsp-minidsp_umik2-000000000001",
   "mic_tier": "reference",
   "selected_fc_hz": 1648.7,
   "sweep_band_hz": {

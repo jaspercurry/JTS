@@ -435,24 +435,29 @@ class SystemRoutes(ControlHandlerMixin):
         park_reader = self._transport_park_reader()
 
         payload: dict[str, Any] = {
-            "build": read_build_info(),
-            "transport_park": park_reader(),
+            "build": _safe("build info", read_build_info),
+            "transport_park": _safe("transport park", park_reader),
             "metrics": (
                 self._sampler.snapshot() if self._sampler is not None else None
             ),
             "audio_health": audio_health,
-            "active_speaker_output_safety": (
-                state_aggregate.active_speaker_output_safety_snapshot(
+            "active_speaker_output_safety": _safe(
+                "active speaker output safety",
+                lambda: state_aggregate.active_speaker_output_safety_snapshot(
                     airplay_health,
-                )
+                ),
             ),
             "outputd": outputd_status,
             "audio_quality": _safe_audio_quality_state(),
             "usb_latency": _safe_usb_latency_state(airplay_health),
-            "voice_provider": read_active_provider(),
-            "speaker_name": state_aggregate.speaker_name_section(),
+            "voice_provider": _safe("voice provider", read_active_provider),
+            "speaker_name": _safe(
+                "speaker name", state_aggregate.speaker_name_section,
+            ),
             "home_assistant": ha_status,
-            "usb_gadget_forensics": usb_gadget_forensics.snapshot(),
+            "usb_gadget_forensics": _safe(
+                "usb gadget forensics", usb_gadget_forensics.snapshot,
+            ),
         }
         self._send_json(payload)
 

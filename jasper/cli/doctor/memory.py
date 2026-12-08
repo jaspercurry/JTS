@@ -41,8 +41,6 @@ from jasper.platform.paths import WAKE_EVENTS_DIR
 
 # Machine-stable codes naming which branch of a memory check produced a
 # result (AGENTS.md: tests pin status + reason, never detail prose).
-REASON_RAM_STREAMBOX_TIER = "ram_streambox_tier"
-REASON_RAM_UNDERSIZED = "ram_undersized"
 REASON_RAM_UNREADABLE = "ram_unreadable"
 
 REASON_MEMORY_HEADROOM_UNREADABLE = "memory_headroom_unreadable"
@@ -90,27 +88,10 @@ def check_ram() -> CheckResult:
             "RAM", "skipped", "couldn't read /proc/meminfo",
             reason=REASON_RAM_UNREADABLE,
         )
-    mb = kb // 1024
-    if mb < 1500:
-        # The "recommend a bigger board" signal is a full-speaker sizing
-        # check. Streambox is the deliberately-light tier a small board
-        # resolves to (a Zero 2 W -> streambox), so a board-size warn there
-        # is a false positive — live memory pressure is caught
-        # SKU-agnostically by check_memory_headroom.
-        if evidence.install_profile_is_streambox():
-            return CheckResult(
-                "RAM", "ok",
-                f"{mb} MB total (streambox tier; live "
-                "pressure covered by the memory-headroom "
-                "check)",
-                reason=REASON_RAM_STREAMBOX_TIER,
-            )
-        return CheckResult(
-            "RAM", "warn",
-            f"{mb} MB total — recommend 2GB Pi 5 for v1 stack",
-            reason=REASON_RAM_UNDERSIZED,
-        )
-    return CheckResult("RAM", "ok", f"{mb} MB total")
+    # Board size alone never warns: every supported board, down to the
+    # 415 MB Zero 2 W, is in budget (ADR-0226). check_memory_headroom
+    # judges live pressure.
+    return CheckResult("RAM", "ok", f"{kb // 1024} MB total")
 
 # "memory-sample" keeps this off the wire while another check is holding a
 # large transient allocation of its own. Today that is voice.py's

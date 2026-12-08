@@ -38,7 +38,7 @@ def _identity() -> AlignmentIdentity:
         plan.plan_id,
         xvf3800.chip_aec_fixed_profile_fingerprint(plan),
         "apple_usb_c_dongle",
-        "usb-serial:DWH53530FLL2FN3A3",
+        "usb-serial:DWH00000000000002",
         "single:outputd_dac",
         "S16_LE",
         48_000,
