@@ -57,7 +57,7 @@ class _FakeClient:
 
     @property
     def stop_ids(self) -> tuple[str, ...]:
-        return tuple(f"30268{i}" for i in range(self.stop_count))
+        return tuple(f"10000{i + 1}" for i in range(self.stop_count))
 
     async def get_arrivals(self, route: str = ""):
         self.calls.append(route)

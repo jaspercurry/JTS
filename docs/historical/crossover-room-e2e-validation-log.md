@@ -145,7 +145,7 @@ accept. Ingests the UMIK-2 calibration by serial (`/correction/calibration/fetch
 6. **Relay mic flow works end to end** — both drivers level-matched via the
    relay + UMIK-2 (relay `complete`, protected passband tones, level locked).
    The capture page recognizes and remembers the mic calibration by serial
-   ("miniDSP UMIK-2 · 8494").
+   ("miniDSP UMIK-2 · 0001").
 8. **Correct surface split (operator correction):** the **control page is HTTP**
    on `jts3.local` (its mkcert cert is untrusted in a normal browser — you should
    not reach it over HTTPS), and the **getUserMedia capture is HTTPS on the
