@@ -351,3 +351,18 @@ def test_deconv_does_not_amplify_unexcited_noise(silent):
     assert np.max(spectrum[frequencies >= 5000]) < 0.001
     if silent:
         assert np.count_nonzero(recovered) == 0
+
+
+def test_deconv_of_a_full_range_sweep_reads_flat_across_its_band():
+    """A log sweep's power falls as 1/f; the default floor must stay under it
+    up to the top of the widest band the product sweeps."""
+    stimulus, _ = sweep.synchronized_swept_sine(
+        f1=20, f2=23000, duration_approx_s=6, sample_rate=48000,
+    )
+    recovered = deconv.regularized_deconvolution_full(
+        np.pad(stimulus, (0, 48000)), stimulus, 48000,
+    )
+    frequencies = np.fft.rfftfreq(recovered.size, 1 / 48000)
+    magnitude_db = 20 * np.log10(np.abs(np.fft.rfft(recovered)))
+    band = (frequencies >= 24) & (frequencies <= 22500)
+    assert np.max(np.abs(magnitude_db[band])) < 0.05
