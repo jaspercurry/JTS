@@ -133,7 +133,6 @@ _POST_ROUTES: dict[str, tuple[str, Capability | None]] = {
     ),
     "/aec/commission": ("_post_aec_commission", Capability.WAKE_DETECTION),
     "/debug": ("_post_debug", None),
-    "/usb-forensics": ("_post_usb_forensics", None),
     "/system/audio-quality": ("_post_system_audio_quality", None),
     "/system/usb-latency": ("_post_system_usb_latency", None),
     "/measurement/hold": ("_post_measurement_hold", None),
@@ -153,8 +152,7 @@ _POST_ROUTES: dict[str, tuple[str, Capability | None]] = {
 # low-impact accessory and automation controls stay open. poweroff/reboot =
 # power loop; mic/mute = defeats the privacy-mic
 # promise; grouping/set = hijacks output routing; restart/voice|audio =
-# disrupt playback + the assistant; usb-forensics can restart the composite
-# gadget; aec/firmware/update downloads and flashes microphone firmware;
+# disrupt playback + the assistant; aec/firmware/update downloads and flashes microphone firmware;
 # aec/usb-mic = starts or stops live room-audio export; aec/usb-mic-leg =
 # changes which live room-audio stream reaches the computer; aec/commission =
 # stops voice/AEC for minutes and plays audible measurement sweeps;
@@ -169,7 +167,6 @@ _TOKEN_GATED_ROUTES = frozenset({
     "/system/restart/audio",
     "/system/audio-quality",
     "/system/usb-latency",
-    "/usb-forensics",
     "/mic/mute",
     "/aec/usb-mic",
     "/aec/usb-mic-leg",

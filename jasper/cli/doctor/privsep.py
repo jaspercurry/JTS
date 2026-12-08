@@ -289,7 +289,7 @@ _SPEC_BY_UNIT: dict[str, DaemonReadSpec] = {s.unit: s for s in MANIFEST}
 # `User=jasper-*` unit to appear in MANIFEST or here, so a new non-root daemon
 # cannot be added without a scope decision.
 OUT_OF_SCOPE_NONROOT_UNITS: frozenset[str] = frozenset(
-    {"jasper-dac-init", "jasper-headphone-monitor", "jasper-usbsink"}
+    {"jasper-dac-init", "jasper-usbsink"}
 )
 
 

@@ -375,14 +375,8 @@ enable_usb_hcd_recover() {
 }
 
 install_usbsink_unit_files() {
-    # Root-owned, bounded USB incident artifacts. Creating it here makes the
-    # opt-in sampler's narrow ReadWritePaths= contract valid even when the
-    # gadget has never bound (and therefore never emitted a startup snapshot).
-    install -d -m 0750 /var/lib/jasper/usb-gadget-incidents
     _install_file_rows \
-        "0644 deploy/systemd/jasper-usbgadget.service ${SYSTEMD_DIR}/jasper-usbgadget.service" \
-        "0644 deploy/systemd/jasper-usbgadget-forensics.service ${SYSTEMD_DIR}/jasper-usbgadget-forensics.service" \
-        "0644 deploy/systemd/jasper-usbgadget-forensics.path ${SYSTEMD_DIR}/jasper-usbgadget-forensics.path"
+        "0644 deploy/systemd/jasper-usbgadget.service ${SYSTEMD_DIR}/jasper-usbgadget.service"
     # Kick-only (no [Install]): jasper-usbgadget's name-patch ExecStartPre
     # starts it with `systemctl --no-block` so the 10.3 s depmod runs in its
     # own cgroup instead of the gadget's 5 s start budget (#2176).
@@ -522,17 +516,10 @@ enable_usbgadget() {
     # unless live fan-in reports the DIRECT lane armed — so a stale endpoint
     # from an old release is withdrawn by the converge below, and a converged
     # one is left exactly where it is.
-    #
-    # The path watcher is always cheap/inert; the sampler starts only while the
-    # persistent operator marker exists. try-restart picks up helper updates on
-    # deploy without turning a disabled sampler on.
     systemctl enable jasper-usb-network-plan.service >/dev/null 2>&1 || {
         echo "  ERROR: could not enable USB network address-plan boot gate" >&2
         return 1
     }
-    systemctl enable --now jasper-usbgadget-forensics.path >/dev/null 2>&1 || \
-        echo "  WARN: could not arm opt-in USB gadget forensics watcher"
-    systemctl try-restart jasper-usbgadget-forensics.service >/dev/null 2>&1 || true
 
     # NOTE the failure branch below only fires on a REAL failure (modprobe
     # failure, gadget-up exit >=255, masked unit): the ExecCondition
@@ -640,9 +627,6 @@ install_renderer_source_unit_files() {
 }
 
 install_audio_output_recovery_unit_files() {
-    install -m 0644 \
-        "${REPO_DIR}/deploy/systemd/jasper-dongle-recover.service" \
-        "${SYSTEMD_DIR}/jasper-dongle-recover.service"
     # No hardware stage may limit or boost: dynamic volume belongs to
     # CamillaDSP, or to the source's own slider.
     install -m 0755 \
@@ -651,21 +635,6 @@ install_audio_output_recovery_unit_files() {
     install -m 0644 \
         "${REPO_DIR}/deploy/systemd/jasper-dac-init.service" \
         "${SYSTEMD_DIR}/jasper-dac-init.service"
-    install -m 0755 \
-        "${REPO_DIR}/deploy/bin/jasper-headphone-monitor" \
-        /usr/local/bin/jasper-headphone-monitor
-    # APPLE_DONGLE_SERVICE_CARD is always "auto": the monitor resolves the card
-    # on every start, so a card id sampled during a re-enumeration cannot be
-    # frozen into its unit. Render into the caller's transaction directory and
-    # promote with `install`, so the result is snapshot-able like every other
-    # destination (install_transaction_dir is a _with_unit_install_transaction
-    # local, reached here by dynamic scoping).
-    sed -e "s/__APPLE_DONGLE_CARD__/${APPLE_DONGLE_SERVICE_CARD}/g" \
-        "${REPO_DIR}/deploy/systemd/jasper-headphone-monitor.service" \
-        > "${install_transaction_dir}/jasper-headphone-monitor.service"
-    install -m 0644 \
-        "${install_transaction_dir}/jasper-headphone-monitor.service" \
-        "${SYSTEMD_DIR}/jasper-headphone-monitor.service"
     install -d -m 0755 /etc/udev/rules.d
     # Two upstream defects make this rule necessary: Trixie's alsa-utils
     # 1.2.14-1 ships a /usr/lib/udev/rules.d/90-alsa-restore.rules whose GOTO
@@ -859,19 +828,6 @@ restart_core_camilla_after_dsp_reconcile() {
         verb=restart
     fi
     systemctl "${verb}" jasper-camilla.service 2>/dev/null || true
-}
-
-restart_headphone_monitor_after_deploy() {
-    # jasper-headphone-monitor is Restart=always: once running, it keeps
-    # executing the OLD deploy/bin/jasper-headphone-monitor in memory until
-    # something restarts it, unlike a oneshot/ExecStartPre helper that
-    # re-execs fresh on its owner's next start. try-restart is the same
-    # no-op-when-inactive primitive used above for jasper-camilla: a no-op
-    # on the streambox profile (unit disabled/never started there) and a
-    # restart in place wherever jasper-audio-hardware-reconcile has it
-    # running. Deploy-time only — the reconcile pass itself must never call
-    # this (would burn StartLimitBurst on every udev/reconcile pass).
-    systemctl try-restart jasper-headphone-monitor.service 2>/dev/null || true
 }
 
 # Stop fan-in before outputd removes its downstream pacer.
@@ -1311,7 +1267,6 @@ _start_core_graph_units() {
     ensure_outputd_camilla_statefile
     reconcile_sound_dsp_state
     restart_core_camilla_after_dsp_reconcile
-    restart_headphone_monitor_after_deploy
     release_fanin_coupling_fence
 }
 

@@ -20,15 +20,10 @@ REPO = Path(__file__).resolve().parent.parent
 UNIT_PATH = REPO / "deploy" / "systemd" / "jasper-usbsink.service"
 GADGET_UNIT_PATH = REPO / "deploy" / "systemd" / "jasper-usbgadget.service"
 NAME_INDEX_UNIT_PATH = REPO / "deploy" / "systemd" / "jasper-usbsink-name-index.service"
-FORENSICS_SERVICE_PATH = (
-    REPO / "deploy" / "systemd" / "jasper-usbgadget-forensics.service"
-)
-FORENSICS_PATH_PATH = REPO / "deploy" / "systemd" / "jasper-usbgadget-forensics.path"
 HARDWARE_RECONCILE_UNIT_PATH = (
     REPO / "deploy" / "systemd" / "jasper-audio-hardware-reconcile.service"
 )
 PYPROJECT_PATH = REPO / "pyproject.toml"
-INSTALL_HELPER_PATH = REPO / "deploy" / "lib" / "install" / "systemd-units.sh"
 
 USB_ROLE_TEST_SEAMS = {
     "JASPER_PI_MODEL_FILE",
@@ -124,42 +119,6 @@ def test_installer_ships_usb_gadget_snapshot_helper(tmp_path) -> None:
     source = str(REPO / "deploy/usbsink/jasper-usbgadget-snapshot")
     assert source in copies
     assert copies[source] == "/usr/local/sbin/jasper-usbgadget-snapshot"
-
-
-def test_forensics_is_opt_in_ram_bounded_and_deploy_persistent() -> None:
-    from jasper.control import usb_gadget_forensics
-
-    service = FORENSICS_SERVICE_PATH.read_text()
-    path = FORENSICS_PATH_PATH.read_text()
-    install = INSTALL_HELPER_PATH.read_text()
-
-    assert "ConditionPathExists=/var/lib/jasper/usb_gadget_forensics.env" in service
-    assert usb_gadget_forensics.ENABLED_FILE in service
-    assert usb_gadget_forensics.ENABLED_FILE in path
-    assert "ExecStart=/usr/local/sbin/jasper-usbgadget-snapshot watch" in service
-    assert "MemoryMax=32M" in service
-    assert "RuntimeDirectory=jasper-usb-gadget-forensics" in service
-    assert "ReadWritePaths=/var/lib/jasper/usb-gadget-incidents" in service
-    assert "CapabilityBoundingSet=" in service
-    assert "jasper-usbgadget.service" not in service
-    assert "PathExists=/var/lib/jasper/usb_gadget_forensics.env" in path
-    assert "WantedBy=multi-user.target" in path
-    assert "jasper-usbgadget-forensics.path" in install
-    assert "install -d -m 0750 /var/lib/jasper/usb-gadget-incidents" in install
-    assert "systemctl enable --now jasper-usbgadget-forensics.path" in install
-    assert "systemctl try-restart jasper-usbgadget-forensics.service" in install
-
-    unset = set(_values_for(service, "UnsetEnvironment"))
-    assert {
-        "JASPER_USBGADGET_FORENSICS_ENABLED_FILE",
-        "JASPER_USBGADGET_FORENSICS_RUN_DIR",
-        "JASPER_USBGADGET_FORENSICS_INTERVAL",
-        "JASPER_USBGADGET_FORENSICS_MAX_BYTES",
-        # The repair action's systemctl seam (jasper-usbgadget-converge's own
-        # JASPER_USBGADGET_SYSTEMCTL pattern): a test-only override, so this
-        # always-installed root daemon must never inherit one.
-        "JASPER_USBGADGET_SYSTEMCTL",
-    } <= unset
 
 
 def test_hardware_reconciler_strips_usb_role_test_seams() -> None:

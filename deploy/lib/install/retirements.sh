@@ -8,6 +8,14 @@
 # box has taken one install after this lands. build-sandbox.sh remains live:
 # deploy/bin/jasper-contained-build sources it alone.
 JASPER_RETIRED_FILES=(
+    "/etc/systemd/system/jasper-dongle-recover.service"
+    "/etc/systemd/system/jasper-headphone-monitor.service"
+    "/etc/systemd/system/multi-user.target.wants/jasper-headphone-monitor.service"
+    "/usr/local/bin/jasper-headphone-monitor"
+    "/etc/systemd/system/jasper-usbgadget-forensics.path"
+    "/etc/systemd/system/jasper-usbgadget-forensics.service"
+    "/etc/systemd/system/multi-user.target.wants/jasper-usbgadget-forensics.path"
+    "/var/lib/jasper/usb_gadget_forensics.env"
     "/usr/local/lib/jasper/install/env-migrations.sh"
     "/usr/local/lib/jasper/install/first-party-runtime.sh"
     "/usr/local/lib/jasper/install/memory-resilience.sh"

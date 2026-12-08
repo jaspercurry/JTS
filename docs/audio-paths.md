@@ -462,14 +462,12 @@ own measurement spawns resolve the same device through
 **Test the TTS chain**: use `jasper-voice`/cue playback or the canonical
 local TTS socket, `/run/jasper-fanin/tts.sock`.
 
-On Apple-dongle installs, the dongle `Headphone` control is pinned at 100% by
-`jasper-dac-init`, watched by `jasper-headphone-monitor`, and checked by
-`jasper-doctor`. Those units are enabled only when
-`jasper-audio-hardware-reconcile` recognizes the selected final-output DAC as
-the Apple USB-C dongle; DAC8x and unknown-output states disable them. The
-reconciler runs at install/boot and from udev `controlC*` events, so DAC
-changes converge without a deploy-only scan, and `outputd_dac` follows the
-detected single-device final-output card. The same pass writes
+On Apple-dongle installs, the dongle `Headphone` control is pinned at 100%
+at boot by `jasper-dac-init` and on every replug by the udev rule
+`deploy/udev/99-jasper-apple-dongle.rules`, and checked by `jasper-doctor`.
+`jasper-audio-hardware-reconcile` runs at install/boot and from udev
+`controlC*` events, so DAC changes converge without a deploy-only scan, and
+`outputd_dac` follows the detected single-device final-output card. The same pass writes
 `/run/jasper-output-hardware/output_hardware.json`, the observed state `/state`
 exposes as `audio.output_hardware` and `/sound/output-topology` uses to seed an
 unsaved draft when no topology is saved — so two Apple adapters can appear as

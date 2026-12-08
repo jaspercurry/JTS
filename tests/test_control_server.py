@@ -983,7 +983,6 @@ def test_grouping_set_stays_in_token_gated_routes():
         "/system/restart/audio",
         "/system/audio-quality",
         "/system/usb-latency",
-        "/usb-forensics",
         "/mic/mute",
         "/aec/usb-mic",
         "/aec/usb-mic-leg",

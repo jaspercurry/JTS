@@ -312,7 +312,6 @@ def _technical(
             "camilla": copy.deepcopy(current.get("camilla")),
             "summary_5m": copy.deepcopy(ap.get("summary_5m")),
             "summary_30m": copy.deepcopy(ap.get("summary_30m")),
-            "storm": copy.deepcopy(ap.get("storm")),
         },
         "link": copy.deepcopy(current.get("link")),
     }

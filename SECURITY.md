@@ -109,8 +109,6 @@ automatically (embedded in each page behind the read guard, read by
   `asound.conf`, and restarts every music renderer.
 - `POST /system/usb-latency` — changes the USB buffer target and reconciles the
   CamillaDSP coupling, pausing audio for every listener.
-- `POST /usb-forensics` — enable/disable the bounded USB sampler, freeze its
-  local evidence, or request the gadget-only repair restart.
 - `POST /mic/mute` — the legacy route behind the dashboard's Voice assistant
   Pause/Resume control. It stops JTS wake detection and voice capture; it does
   not stop an independently enabled USB microphone export.

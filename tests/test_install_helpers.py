@@ -1346,41 +1346,6 @@ def test_mask_distro_background_units_masks_present_timers_only(tmp_path):
     assert reset == masked
 
 
-def test_restart_headphone_monitor_after_deploy_try_restarts(tmp_path):
-    """New deploy/bin/jasper-headphone-monitor code must replace the running
-    Restart=always poll loop, not wait for a manual restart (2026-09-10
-    finding: deploy installed the binary but left the old loop running).
-    try-restart is the no-op-when-inactive primitive already used for
-    jasper-camilla, so a disabled/never-started unit (streambox profile,
-    no Apple dongle) is untouched even when systemctl itself errors on it."""
-    bindir = tmp_path / "bin"
-    bindir.mkdir()
-    log = tmp_path / "systemctl.log"
-    stub = bindir / "systemctl"
-    stub.write_text(
-        "#!/usr/bin/env bash\n"
-        f'printf "%s\\n" "$*" >> {shlex.quote(str(log))}\n'
-        "exit 1\n",
-        encoding="utf-8",
-    )
-    stub.chmod(0o755)
-
-    result = run_bash(
-        [
-            "-c",
-            f"export PATH={shlex.quote(str(bindir))}:$PATH && "
-            f"source {_SYSTEMD_UNITS_LIB} >/dev/null 2>&1 && "
-            "restart_headphone_monitor_after_deploy",
-        ],
-        timeout=15,
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert log.read_text(encoding="utf-8").splitlines() == [
-        "try-restart jasper-headphone-monitor.service"
-    ]
-
-
 def _run_tune_nginx_worker_processes(conf: Path) -> None:
     result = run_bash(
         [
