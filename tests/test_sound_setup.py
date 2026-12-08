@@ -5187,6 +5187,21 @@ def test_setup_routes_call_the_existing_sync_topology_writer(tmp_path, monkeypat
     assert (v2state.load_v2_state() is None) is (path == '/setup/reset')
 
 
+def test_a_refused_layout_save_reaches_the_page_with_its_code(monkeypatch, tmp_path: Path):
+    register_passive_only_dac(monkeypatch)
+    with sound_server(tmp_path) as base:
+        resp = json_post_with_csrf(
+            base,
+            "/setup/save-layout",
+            {"output_topology": _no_lane_topology_payload(active=True)},
+            expect_status=400,
+        )
+        payload = json.loads(resp.read().decode("utf-8"))
+
+    assert payload["code"] == "dac_no_active_lane"
+    assert not (tmp_path / "output_topology.json").exists()
+
+
 def test_a_refused_reset_keeps_the_stored_run(tmp_path, monkeypatch):
     """A reset that fails before it clears anything (audio could not stop) keeps the run."""
     from jasper.web import correction_crossover_v2_state as v2state, sound_speaker_setup as setup
