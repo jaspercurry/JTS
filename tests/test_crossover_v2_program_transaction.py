@@ -40,7 +40,6 @@ from jasper.active_speaker.crossover_v2.playback_transaction import (
 )
 from jasper.active_speaker.crossover_v2.program_transaction import (
     STIMULUS_ADMISSION_REFUSED,
-    STIMULUS_CAPTURE_NOT_BOUND,
     STIMULUS_EMISSION_FAILED,
     STIMULUS_LEVEL_NOT_READY,
     STIMULUS_NOT_CAPTURED,
@@ -183,7 +182,7 @@ def _transaction(
         return ProgramForStimulus(program=_Program(), seams=bound.as_kwargs())
 
     return ProgramPlaybackTransaction(
-        compose=_compose, session_volume_plan=plan or _Plan(), capture=capture,
+        compose=_compose, session_volume_plan=plan or _Plan(), capture=capture or _Capture(),
     )
 
 
@@ -441,33 +440,7 @@ async def test_the_recorder_rolls_before_the_stimulus_and_stops_after_it():
 
 
 async def test_a_played_stimulus_with_no_evidence_never_returns_a_silent_path():
-    """The defect this whole seam exists to remove.
-
-    An empty ``wav_path`` beside an empty ``incident`` tells a reader nothing:
-    ``analyze`` can only answer it with a generic "no bytes", and the two real
-    causes — nothing was ever going to record here, versus a recording that was
-    lost — send an operator to two different places. So EVERY played-and-
-    restored outcome either carries a path or names which one it was.
-
-    Mutation: collapse the adapter's tail to a bare
-    ``PlaybackOutcome(stage_reached=STAGE_RESTORE)`` and this pin alone reds.
-    """
-    outcome = await _run(_transaction())
-
-    assert outcome.played is True
-    assert outcome.playback.emission == "completed"
-    assert outcome.wav_path == ""
-    assert outcome.incident == STIMULUS_CAPTURE_NOT_BOUND
-
-
-async def test_a_bound_half_that_hands_back_no_path_is_not_the_unbound_case():
-    """Two causes, two codes, and a broken half is not an absent one.
-
-    A host that bound a recorder and got nothing back has a fault to chase; a
-    host that bound none never had a microphone here. Collapsing them would
-    make ``capture_not_bound`` appear on a wired session, which is the one
-    reading that sends the operator to the wrong box.
-    """
+    """An empty ``wav_path`` beside an empty ``incident`` tells a reader nothing."""
     outcome = await _run(_transaction(capture=_Capture(relpath="")))
 
     assert outcome.played is True
@@ -653,7 +626,7 @@ async def test_an_async_compose_is_awaited_rather_than_passed_through():
         return ProgramForStimulus(program=_Program(), seams=seams.as_kwargs())
 
     transaction = ProgramPlaybackTransaction(
-        compose=_compose, session_volume_plan=_Plan(),
+        compose=_compose, session_volume_plan=_Plan(), capture=_Capture(),
     )
 
     outcome = await _run(transaction)
@@ -784,7 +757,7 @@ async def test_scope_evaluator_failure_is_a_typed_unplayed_take(tmp_path, fault)
         cam_factory=lambda: None, config_dir=str(tmp_path), topology=_profile_and_targets()[0],
         safety_profile={}, role_targets={}, graph_yaml=lambda: yaml.safe_dump(config),
         level_reference_yaml=reference, roles=_roles())
-    outcome = await ProgramPlaybackTransaction(compose=compose, session_volume_plan=_Plan()).run(
+    outcome = await ProgramPlaybackTransaction(compose=compose, session_volume_plan=_Plan(), capture=_Capture()).run(
         spec=MeasureSpec(kind="baseline", graph_scope="drivers", program_phase="check"),
         position_deg=None, prompt="", level_db=-20, stimulus_dbfs=None)
     assert (outcome.stage_reached, outcome.incident, outcome.played) == (STAGE_READY, STIMULUS_NOT_COMPOSED, False)

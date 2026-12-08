@@ -46,7 +46,7 @@ import pytest
 from jasper.active_speaker.crossover_v2.capture_source import (
     INTEGRITY_COUNTER_KEYS,
 )
-from jasper.active_speaker.crossover_v2.program_transaction import StimulusCaptureStopped
+from jasper.active_speaker.crossover_v2.program_transaction import ProgramPlaybackTransaction, StimulusCaptureStopped
 from jasper.active_speaker.crossover_v2 import wired_stimulus
 from jasper.active_speaker.crossover_v2.wired_stimulus import WiredStimulusCapture
 from jasper.active_speaker.profile import ramp_bound_db_spl
@@ -459,6 +459,16 @@ async def test_a_loud_read_waiting_at_a_reader_exit_stops_the_take_as_the_spl_st
     assert float(event_fields(caplog, "active_speaker.measurement_spl_ceiling_stop")["observed_db_spl"]) > 85
 
 
+@pytest.mark.parametrize("build", [
+    lambda tmp_path: WiredStimulusCapture(device=None, bundle_dir=tmp_path),
+    lambda tmp_path: ProgramPlaybackTransaction(compose=lambda **_: None, session_volume_plan=None),
+])
+def test_a_take_cannot_be_built_without_the_spl_stop(tmp_path, build):
+    """Non-negotiable 1: no play path exists that runs without the SPL monitor."""
+    with pytest.raises(TypeError):
+        build(tmp_path)
+
+
 @pytest.mark.parametrize("probe, failure, played", [
     (True, None, False), (False, None, True), (True, WiredSplCeilingExceeded(86.0, 85.0), False)])
 async def test_a_level_probe_ends_at_its_ramp_bound_and_the_spl_stop_still_stops_it(
@@ -508,6 +518,8 @@ async def test_a_take_banks_how_the_playback_route_counters_moved(monkeypatch, t
                       {"fanin": {"inputs": moved}, "outputd": {"shm_ring": {"reader_resyncs": 2}}}])
 
     class Recorder:
+        failure = None
+
         def start(self):
             pass
 
@@ -519,8 +531,8 @@ async def test_a_take_banks_how_the_playback_route_counters_moved(monkeypatch, t
 
     monkeypatch.setattr(wired_stimulus, "mint_wired_answer", lambda *_, **__: WiredCaptureAnswer(wav=b"", wav_path="a.wav"))
     monkeypatch.setattr(wired_stimulus, "place_wired_answer", lambda _dir, answer, **_: answer)
-    capture = WiredStimulusCapture(device=None, bundle_dir=tmp_path, recorder_factory=lambda *_: Recorder(),
-                                   read_route_health=lambda: next(snapshots))
+    capture = WiredStimulusCapture(device=None, bundle_dir=tmp_path, spl_monitor=WiredSplMonitor(_Sensitivity(), 85.0, 0),
+                                   recorder_factory=lambda *_: Recorder(), read_route_health=lambda: next(snapshots))
 
     async def play():
         pass

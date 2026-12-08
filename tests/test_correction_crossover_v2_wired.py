@@ -349,6 +349,7 @@ def _capture_half(tmp_path, *, factory=None, script=None):
     return v2wired.WiredStimulusCapture(
         device=_device(),
         bundle_dir=tmp_path,
+        spl_monitor=WiredSplMonitor(_Sensitivity(), 85, 0),
         recorder_factory=factory or _factory,
     )
 
@@ -365,8 +366,6 @@ async def test_the_capture_half_records_across_the_play_and_places_the_bytes(tmp
     half = _capture_half(tmp_path, script=[
         (RATE // 2, [(2 ** 26, 0)] * (RATE // 2)), (1024, [(2 ** 27, 0)] * 1024),
     ] if watched else None)
-    if watched:
-        half = replace(half, spl_monitor=WiredSplMonitor(_Sensitivity(), 85, 0))
 
     async def _play() -> None:
         order.append("played")
@@ -482,6 +481,7 @@ async def test_a_capture_that_cannot_be_placed_says_so_after_the_play(
 @pytest.mark.parametrize("answer", [WiredCaptureAnswer(wav=b"heard", program={"stimulus_id": "played"}), None])
 async def test_the_capture_half_records_into_this_sessions_bundle(source, answer):
     store = SimpleNamespace(bundle_dir="/var/lib/jasper/bundle")
+    monitor = WiredSplMonitor(_Sensitivity(), 85, 0)
     banked = []
 
     async def bank(record):
@@ -489,8 +489,8 @@ async def test_the_capture_half_records_into_this_sessions_bundle(source, answer
         return "record-id"
 
     half = (
-        v2host._wired_stimulus_capture(_device(), store)
-        if source == "wizard" else core_capture.WiredStimulusCapture(_device(), Path(store.bundle_dir))
+        v2host._wired_stimulus_capture(_device(), store, spl_monitor=monitor)
+        if source == "wizard" else core_capture.WiredStimulusCapture(_device(), Path(store.bundle_dir), monitor)
     )
 
     assert isinstance(half, v2wired.WiredStimulusCapture)
@@ -527,7 +527,8 @@ async def test_cancelling_recorder_start_drains_and_aborts_before_return(tmp_pat
         def abort(self):
             events.append("aborted")
     half = core_capture.WiredStimulusCapture(
-        device=_device(), bundle_dir=tmp_path, recorder_factory=lambda *args: Recorder(),
+        device=_device(), bundle_dir=tmp_path, spl_monitor=WiredSplMonitor(_Sensitivity(), 85, 0),
+        recorder_factory=lambda *args: Recorder(),
     )
     async def play():
         events.append("played")
@@ -753,7 +754,8 @@ async def test_capture_failure_keeps_exception_detail_in_the_round(monkeypatch, 
     monkeypatch.setattr(v2state, "persist_terminal_failure", terminal)
     failure = Mock(side_effect=ValueError("x"))
     if step == "compose":
-        monkeypatch.setattr(fakes.play, "run", ProgramPlaybackTransaction(compose=failure, session_volume_plan=None).run)
+        monkeypatch.setattr(fakes.play, "run", ProgramPlaybackTransaction(
+            compose=failure, session_volume_plan=None, capture=_capture_half(tmp_path)).run)
     elif step == "analysis":
         monkeypatch.setattr(plan_run, "assess", failure)
     else:
