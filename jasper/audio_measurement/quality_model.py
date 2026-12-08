@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2026 Jasper Curry
+#
+# SPDX-License-Identifier: Apache-2.0
+
 """Parameterized capture-quality thresholds shared across tuning layers.
 
 A :class:`QualityModel` holds one layer's gate as data; :data:`DRIVER` is the
