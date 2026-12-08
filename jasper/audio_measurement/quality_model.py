@@ -1,14 +1,7 @@
-# SPDX-FileCopyrightText: 2026 Jasper Curry
-#
-# SPDX-License-Identifier: Apache-2.0
-
 """Parameterized capture-quality thresholds shared across tuning layers.
 
-A :class:`QualityModel` holds one layer's gate as data; two profiles ship —
-:data:`ROOM` (listening-position) and :data:`DRIVER` (per-driver / summed
-near-field). Both carry equal values today: the driver capture path already
-used room correction's ``assess_capture`` verbatim, and the driver-verdict
-fields coincide with the dataclass defaults.
+A :class:`QualityModel` holds one layer's gate as data; :data:`DRIVER` is the
+profile every consumer reads.
 
 This module also owns the WORDS those thresholds are reported in, so the
 numbers and the vocabulary answering one question keep one owner.
@@ -18,34 +11,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-# --------------------------------------------------------------------------
-# Verdict vocabulary — one set of words per question.
-# --------------------------------------------------------------------------
-#
-# Three aliases because they answer three questions; a surface picks the one
-# whose question it answers:
-#
-#   Severity    — "how bad is this ONE finding?"        info < warn < fail
-#   ReportLevel — "how does the WHOLE report roll up?"    ok < warn < fail
-#   TrustLevel  — "how much do I trust this READING?"    low < medium < high
-#
-# Severity and ReportLevel share two of three words and are still distinct: a
-# report with no findings rolls up ``ok``, which no single finding can carry,
-# and a finding can be ``info``, which no report rolls up to.
-#
-# NOT in this vocabulary, deliberately: ``snr_policy``'s per-band
-# ``ok``/``reduced``/``insufficient``/``unknown`` rank. That is a REFUSAL — it
-# carries a ``shortfall_db`` and is scoped per decision class, so the same
-# capture is magnitude-``ok`` and alignment-``insufficient``. Do not unify it
-# into :data:`TrustLevel`.
-
-#: How bad ONE finding is. Widest of the three: a surface that never emits
-#: ``info`` still speaks this vocabulary.
-Severity = Literal["info", "warn", "fail"]
-
-#: How a WHOLE report rolls up, once its findings are reduced.
-ReportLevel = Literal["ok", "warn", "fail"]
-
 #: How much a reported READING can be trusted — a measured number, or a
 #: classifier's verdict about one. ``medium`` is spelled in full.
 TrustLevel = Literal["high", "medium", "low"]
@@ -53,6 +18,12 @@ TrustLevel = Literal["high", "medium", "low"]
 #: The no-evidence slot beside :data:`TrustLevel`. Deliberately not a member of
 #: it: "we did not measure this" is not a low reading.
 TRUST_UNAVAILABLE = "unavailable"
+
+# NOT in this vocabulary, deliberately: ``snr_policy``'s per-band
+# ``ok``/``reduced``/``insufficient``/``unknown`` rank. That is a REFUSAL — it
+# carries a ``shortfall_db`` and is scoped per decision class, so the same
+# capture is magnitude-``ok`` and alignment-``insufficient``. Do not unify it
+# into :data:`TrustLevel`.
 
 
 @dataclass(frozen=True)
@@ -63,12 +34,9 @@ class QualityModel:
       dbfs_floor: dBFS substituted for silence / non-finite input so a deep
         null does not log as ``-inf``.
       clip_abs_threshold: absolute sample magnitude counted as "at full scale".
-      clip_fraction_fail: fraction of clipped samples that FAILS a capture;
-        below it, any clipped sample is a warning.
 
-    Capture-quality gate (read by :func:`quality.assess_capture`):
+    Capture-quality gate:
       peak_too_low_dbfs: capture peak below this warns of poor SNR.
-      rms_too_low_dbfs: capture RMS below this warns of a noise-dominated room.
 
     SNR trust (read by the acoustic-quality report builder):
       snr_ok_db: at/above this the capture SNR is "high" confidence.
@@ -79,23 +47,15 @@ class QualityModel:
     docs/active-crossover-information-design.md):
       alignment_snr_ok_db: overlap-band SNR at/above which a polarity/delay
         decision is trusted. Higher than snr_ok_db because a null of depth D is
-        provably that deep only with roughly D + null_cap_margin_db of SNR.
-      null_cap_margin_db: that margin. A measured null deeper than
-        (overlap SNR - this) is reported capped at that ceiling.
-
-    Driver verdict logic (read by the active-crossover driver analyzers; the
-    room and ramp profiles carry a value but do not consume it):
-      null_threshold_db: a crossover null at least this deep is "present".
+        provably that deep only with roughly D + 10 dB of SNR.
     """
 
     # --- structural (shared) ---
     dbfs_floor: float = -120.0
     clip_abs_threshold: float = 0.999
-    clip_fraction_fail: float = 1e-4
 
     # --- capture-quality gate ---
     peak_too_low_dbfs: float = -45.0
-    rms_too_low_dbfs: float = -65.0
 
     # --- SNR trust ---
     snr_ok_db: float = 25.0
@@ -103,18 +63,6 @@ class QualityModel:
 
     # --- alignment SNR trust ---
     alignment_snr_ok_db: float = 35.0
-    null_cap_margin_db: float = 10.0
-
-    # --- driver verdict logic ---
-    null_threshold_db: float = 6.0
 
 
-# Room correction (listening-position). The driver-verdict field carries the
-# dataclass default and is unused by the room flow.
-ROOM = QualityModel()
-
-# Active-crossover driver checks. The verdict field is spelled out rather than
-# defaulted because this profile owns it; it equals the dataclass default today.
-DRIVER = QualityModel(
-    null_threshold_db=6.0,
-)
+DRIVER = QualityModel()

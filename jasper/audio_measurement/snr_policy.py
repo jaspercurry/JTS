@@ -29,10 +29,10 @@ from jasper.audio_measurement.band_ladders import (
     SNR_BANDS_HZ as SNR_BANDS_HZ, CROSSOVER_SNR_BANDS_HZ as CROSSOVER_SNR_BANDS_HZ, band_ladder_name,
 )
 from jasper.audio_measurement.quality import dbfs
-from jasper.audio_measurement.quality_model import ROOM, QualityModel
+from jasper.audio_measurement.quality_model import DRIVER, QualityModel
 from jasper.platform.json_fields import as_float
 
-DBFS_FLOOR = ROOM.dbfs_floor
+DBFS_FLOOR = DRIVER.dbfs_floor
 
 # Decision-class vocabulary for band_snr_verdicts.
 DECISION_CLASS_MAGNITUDE = "magnitude"
