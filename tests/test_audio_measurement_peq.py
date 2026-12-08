@@ -396,6 +396,17 @@ def test_design_peq_flattens_a_true_rbj_room():
     assert float(np.max(np.abs(corrected[band]))) < 2.5
 
 
+@pytest.mark.parametrize("gain_db", [4.0, 6.0, 9.0, 12.0, -9.0])
+def test_estimate_q_reads_rbj_q_at_any_gain(gain_db):
+    """Q is read at the half-gain width, so a true RBJ bell of Q 2 reads Q 2
+    (within 5 %) at every gain, not only at 6 dB."""
+    freqs = np.geomspace(20.0, 350.0, 2000)
+    resp = _rbj_peaking_db(freqs, 100.0, 2.0, gain_db)
+    peak_idx = int(np.argmax(np.abs(resp)))
+    q = peq._estimate_q(freqs, resp, peak_idx, q_min=0.1, q_max=50.0)
+    assert q == pytest.approx(2.0, rel=0.05)
+
+
 def test_total_max_boost_zero_when_cuts_only():
     freqs = _log_freqs()
     measured = _bell(freqs, fc=80, q=4, gain_db=6) - _bell(freqs, fc=200, q=4, gain_db=4)
