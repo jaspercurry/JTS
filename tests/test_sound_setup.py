@@ -898,7 +898,6 @@ def test_follower_block_set_is_content_dsp_only():
     blocked = sound_setup._FOLLOWER_BLOCKED_CONTENT_DSP_POSTS
     assert blocked == frozenset({
         "/apply",
-        "/audition",
         "/live-draft",
         "/cardioid-compare",
         "/settings",
@@ -4009,38 +4008,6 @@ async def test_apply_settings_returns_the_typed_refusal_not_a_prose_warning(
     assert payload["reason_code"] == "unknown_config"
     assert "warning" not in payload
     assert load_sound_settings(settings_path).match_loudness is True
-
-
-async def test_audition_profile_loads_draft_without_persisting(
-    tmp_path: Path,
-    monkeypatch,
-):
-    config_dir, fake = _eq_box(monkeypatch, tmp_path, "correction_abc_123.yml")
-    profile_path = tmp_path / "sound_profile.json"
-    # match-loudness on -> the audition gets a loudness-weighted output trim.
-    (tmp_path / "settings.json").write_text('{"match_loudness": true}')
-    draft = SoundProfile(
-        curve_id="harman",
-        parametric_bands=(ParametricBand(freq_hz=1000.0, gain_db=3.0, q=1.0),),
-    )
-
-    payload = await sound_setup._audition_profile(
-        draft,
-        profile_path=profile_path,
-        config_dir=config_dir,
-        camilla_factory=lambda: fake,
-    )
-
-    assert fake.loaded_path is not None
-    assert Path(fake.loaded_path).name == "sound_audition.yml"
-    generated = Path(fake.loaded_path).read_text()
-    assert "sound_curve_bass:" in generated
-    assert "sound_advanced_1:" in generated
-    assert "sound_preamp:" in generated  # match-loudness trim applied
-    assert payload["audition_profile"]["curve_id"] == "harman"
-    assert payload["output_trim_db"] > 0
-    assert payload["dsp_write_epoch"] == payload["last_dsp_apply"]["op_id"]
-    assert not profile_path.exists()
 
 
 async def test_live_draft_profile_updates_active_config_without_persisting(

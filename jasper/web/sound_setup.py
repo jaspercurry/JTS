@@ -88,7 +88,6 @@ from .sound_profile_apply import (
     _EQ_CARRIER_NOT_PROBED,
     _apply_profile,
     _apply_settings,
-    _audition_profile,
     _camilla,
     _carrier_refusal,
     _live_draft_profile,
@@ -99,7 +98,6 @@ logger = logging.getLogger(__name__)
 
 _FOLLOWER_BLOCKED_CONTENT_DSP_POSTS = frozenset({
         "/apply",
-        "/audition",
         "/live-draft",
         "/cardioid-compare",
         "/settings",
@@ -528,7 +526,7 @@ def _make_handler(
                         return
                     self._send_json(payload)
                     return
-                if path in {"/audition", "/live-draft"}:
+                if path == "/live-draft":
                     raw_profile = raw.get("profile", raw)
                 else:
                     raw_profile = raw
@@ -553,38 +551,23 @@ def _make_handler(
                 self._send_json(_state_payload(profile))
                 return
             try:
-                if path in {"/audition", "/live-draft"}:
-                    if path == "/live-draft":
-                        expected_epoch = raw.get("dsp_write_epoch")
-                        if not isinstance(expected_epoch, str) or not expected_epoch:
-                            self._send_json(
-                                {"error": "missing dsp_write_epoch"},
-                                status=400,
-                            )
-                            return
-                        payload = asyncio.run(
-                            _live_draft_profile(
-                                profile,
-                                expected_dsp_write_epoch=expected_epoch,
-                                config_dir=config_dir,
-                                profile_path=profile_path,
-                                camilla_factory=camilla_factory,
-                            )
+                if path == "/live-draft":
+                    expected_epoch = raw.get("dsp_write_epoch")
+                    if not isinstance(expected_epoch, str) or not expected_epoch:
+                        self._send_json(
+                            {"error": "missing dsp_write_epoch"},
+                            status=400,
                         )
-                    else:
-                        audition_mode = str(raw.get("mode") or "draft")
-                        if audition_mode not in {"bypass", "applied", "draft"}:
-                            audition_mode = "draft"
-                        payload = asyncio.run(
-                            _audition_profile(
-                                profile,
-                                audition_mode=audition_mode,
-                                profile_path=profile_path,
-                                library_path=library_path,
-                                config_dir=config_dir,
-                                camilla_factory=camilla_factory,
-                            )
+                        return
+                    payload = asyncio.run(
+                        _live_draft_profile(
+                            profile,
+                            expected_dsp_write_epoch=expected_epoch,
+                            config_dir=config_dir,
+                            profile_path=profile_path,
+                            camilla_factory=camilla_factory,
                         )
+                    )
                 else:
                     payload = asyncio.run(
                         _apply_profile(
@@ -647,7 +630,6 @@ def _make_handler(
                          "/setup/apply", "/setup/reset"), Handler._dispatch_post_route),
         "/cardioid-compare": Handler._dispatch_post_route,
         "/apply": Handler._dispatch_post_route,
-        "/audition": Handler._dispatch_post_route,
         "/live-draft": Handler._dispatch_post_route,
         "/preview": Handler._dispatch_post_route,
         "/settings": Handler._dispatch_post_route,
