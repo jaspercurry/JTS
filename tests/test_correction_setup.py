@@ -791,6 +791,7 @@ def _stored_umik2(tmp_path, *, serial="810-8494"):
     )
 
     record = calibration.store_calibration(
+        sign_convention="correction",
         text="20 -1\n100 0\n1000 1\n",
         provider="minidsp",
         model="minidsp_umik2",
@@ -838,6 +839,7 @@ def test_setup_reference_resolves_an_uploaded_calibration(tmp_path, monkeypatch)
     )
 
     record = calibration.store_calibration(
+        sign_convention="correction",
         text="20 -1\n100 0\n1000 1\n",
         provider="manual_upload",
         model="other",
@@ -955,6 +957,7 @@ def test_default_setup_calibration_for_spec_present_and_absent(tmp_path, monkeyp
     )
 
     record = store_calibration(
+        sign_convention="correction",
         text="20 -1\n100 0\n1000 1\n",
         provider="minidsp",
         model="minidsp_umik2",
@@ -993,6 +996,7 @@ def test_default_setup_calibration_for_spec_resolvable_is_a_fresh_check(
     )
 
     record = store_calibration(
+        sign_convention="correction",
         text="20 -1\n100 0\n1000 1\n",
         provider="minidsp",
         model="minidsp_umik2",

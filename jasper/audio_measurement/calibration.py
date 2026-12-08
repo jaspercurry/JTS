@@ -165,7 +165,7 @@ class CalibrationRecord:
                 else None
             ),
             orientation=str(data.get("orientation") or "unknown"),
-            sign_convention=str(data.get("sign_convention") or "correction"),
+            sign_convention=str(data["sign_convention"]),
             fetched_at=float(data["fetched_at"]),
             point_count=int(data["point_count"]),
             curve=CalibrationCurve.from_dict(data["curve"]),
@@ -208,7 +208,7 @@ _MARKUP_RE = re.compile(r"<[A-Za-z!/]")
 def parse_calibration_text(
     text: str,
     *,
-    sign_convention: str = "correction",
+    sign_convention: str,
 ) -> CalibrationCurve:
     """Parse a broad REW/HouseCurve-style calibration text file.
 
@@ -456,7 +456,7 @@ def store_calibration(
     source: str,
     serial: str | None = None,
     orientation: str = "unknown",
-    sign_convention: str = "correction",
+    sign_convention: str,
     root: Path = DEFAULT_CALIBRATION_DIR,
 ) -> CalibrationRecord:
     curve = parse_calibration_text(text, sign_convention=sign_convention)

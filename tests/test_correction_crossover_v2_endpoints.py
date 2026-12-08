@@ -1152,6 +1152,7 @@ def _seed_household_mic(tmp_path, monkeypatch):
     )
 
     record = store_calibration(
+        sign_convention="correction",
         text="20 -1\n100 0\n1000 1\n",
         provider="minidsp",
         model="minidsp_umik2",

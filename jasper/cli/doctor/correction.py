@@ -363,7 +363,7 @@ def _uploaded_calibrations_needing_sign_review() -> list[str]:
             continue
         if str(data.get("provider") or "") != "manual_upload":
             continue
-        if str(data.get("sign_convention") or "correction") == "correction":
+        if data.get("sign_convention") != calibration.DEFAULT_SIGN_CONVENTION:
             flagged.append(str(data.get("label") or data.get("calibration_id") or "?"))
     return flagged
 
