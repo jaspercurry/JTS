@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import os
-import math
 from dataclasses import dataclass, field
 from types import MappingProxyType, ModuleType
 from typing import Any
@@ -185,9 +184,6 @@ def _parse_provider_env(
         # Without a pinned voice, Gemini picks one per session.
         gemini_voice=_env("JASPER_GEMINI_VOICE", default_voice_id("gemini")),
         openai_api_key=openai_key,
-        openai_live_model=_env("JASPER_OPENAI_LIVE_MODEL", default_model_id("openai_live")),
-        openai_live_voice=_env("JASPER_OPENAI_LIVE_VOICE", default_voice_id("openai_live")),
-        openai_live_backend_model=_env("JASPER_OPENAI_LIVE_BACKEND_MODEL", default_extra_value("openai_live", "backend_model")),
         openai_model=_env("JASPER_OPENAI_MODEL", default_model_id("openai")),
         openai_voice=_env("JASPER_OPENAI_VOICE", default_voice_id("openai")),
         # The adapter sends this only for `-2` models. `minimal` reduces
@@ -297,7 +293,6 @@ def _parse_session_env() -> dict[str, Any]:
         # audio, transcript deltas, tool calls, or turn_complete reset it.
         # Session bookkeeping/errors do not. Observed first audio took ~7.7 s.
         idle_timeout_sec=_env_int("JASPER_IDLE_TIMEOUT_SEC", 20),
-        followup_timeout_sec=_env_float("JASPER_FOLLOWUP_TIMEOUT_SEC", 2.0),
         # Bounds stalled speech and turns that keep progressing without audio
         # (measured from end-of-input), so a wedged turn cannot keep music ducked.
         response_stall_timeout_sec=_env_int(
@@ -455,8 +450,6 @@ def _parse_control_env(
 def _validate(cfg: "Config") -> "Config":
     if not 0.0 <= cfg.wake_threshold <= 1.0:
         raise VoiceConfigError("JASPER_WAKE_THRESHOLD must be between 0.0 and 1.0")
-    if not math.isfinite(cfg.followup_timeout_sec) or cfg.followup_timeout_sec < 0:
-        raise VoiceConfigError("JASPER_FOLLOWUP_TIMEOUT_SEC must be finite and >= 0")
     if cfg.idle_timeout_sec <= 0:
         raise VoiceConfigError("JASPER_IDLE_TIMEOUT_SEC must be > 0")
     if cfg.response_stall_timeout_sec <= 0:
@@ -526,9 +519,6 @@ class Config:
 
     openai_api_key: str = field(repr=False)
     openai_model: str
-    openai_live_model: str
-    openai_live_voice: str
-    openai_live_backend_model: str
     openai_voice: str
     openai_reasoning_effort: str
     openai_noise_reduction: str
@@ -571,7 +561,6 @@ class Config:
     camilla_host: str
     camilla_port: int
     idle_timeout_sec: int
-    followup_timeout_sec: float
     response_stall_timeout_sec: int
     # Per-provider idle context reset thresholds (seconds). 0 = disabled
     # (default). Without a reset, the persistent live session keeps
@@ -744,7 +733,7 @@ class Config:
         # block's other env vars have sensible defaults, so the user
         # only needs to set the key + provider to switch backends.
         gemini_key = _env("GEMINI_API_KEY", required=(provider == "gemini"))
-        openai_key = _env("OPENAI_API_KEY", required=(provider in {"openai", "openai_live"}))
+        openai_key = _env("OPENAI_API_KEY", required=(provider == "openai"))
         grok_key = _env("XAI_API_KEY", required=(provider == "grok"))
         # Speaker hostname is the single source of truth for "where do
         # other devices reach this speaker?" — read first so URL
@@ -779,10 +768,6 @@ class Config:
             **_parse_control_env(mic_mute_persistence, peering_config),
         ))
 
-    @property
-    def openai_live_api_key(self) -> str:
-        return self.openai_api_key
-
     def voice_model_for(self, provider: str) -> str:
         """Model name this config resolves for ``provider``, or "" for an
         unknown provider id. The one provider→model mapping: a new
@@ -801,7 +786,6 @@ class Config:
         return {
             "gemini": self.gemini_model,
             "openai": self.openai_model,
-            "openai_live": self.openai_live_model,
             "grok": self.grok_model,
         }.get(provider, "")
 
