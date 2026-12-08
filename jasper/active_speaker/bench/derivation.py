@@ -54,9 +54,7 @@ class BranchStep:
       names: the branch's filter chain, in pipeline order.
       limiter_clip_limit_dbfs: the branch limiter's ``clip_limit``. CamillaDSP's
         ``Limiter`` soft clip is **always on**, not a threshold that engages
-        only above the limit, so this is the reference level the loop's
-        soft-clip budget is measured against (see
-        :mod:`~jasper.active_speaker.bench.compare`).
+        only above the limit.
     """
 
     role: str
@@ -66,7 +64,7 @@ class BranchStep:
 
     @property
     def extract_channel(self) -> int:
-        """The frame index the loop pulls this branch's samples from.
+        """The frame index a reader pulls this branch's samples from.
 
         The lowest of :attr:`channels`. Every channel in the set carries the
         identical filter chain (they are one pipeline step), so which one is
@@ -253,15 +251,8 @@ def _branch_steps(
             raise EmitDerivationError(
                 f"{limiter!r} is not a Limiter in the emitted graph"
             )
-        # The comparison's soft-clip refusal bound
-        # (:func:`jasper.active_speaker.bench.compare.soft_clip_error_bound_db`)
-        # is derived from the CUBIC transform, and is the only thing standing
-        # between a hot render and an unattributable residual. A HARD-clip
-        # limiter is a different, discontinuous transform whose contribution
-        # that bound does not describe at all — it would be wrong without limit,
-        # and silently. Read the flag rather than assume it: this derivation is
-        # already reading this filter, so the premise costs one line here and is
-        # unfalsifiable anywhere else.
+        # A HARD-clip limiter is a discontinuous transform, unlike the cubic
+        # soft clip the render is read against.
         if definition.params.get("soft_clip") is not True:
             raise EmitDerivationError(
                 f"{limiter!r} is not a soft-clip Limiter (soft_clip="
@@ -289,53 +280,6 @@ def _nonnegative_int(value: Any, what: str) -> int:
     if type(value) is not int or value < 0:
         raise EmitDerivationError(f"{what} is not a non-negative integer")
     return value
-
-
-@dataclass(frozen=True, slots=True)
-class DeviceGeometry:
-    """What the emitted config expects on each side of the pipeline.
-
-    ``capture_channels`` sizes the stimulus file; ``playback_channels`` sizes
-    the render OUTPUT, which is the wider of the two on any multi-way preset
-    (a 2-way stereo main captures 2 and plays back 4). They are named rather
-    than returned as a tuple because using one where the other belongs is a
-    silent, plausible-looking mistake — the free-space estimate sized at
-    capture width is short by exactly that ratio.
-    """
-
-    sample_rate_hz: int
-    capture_channels: int
-    playback_channels: int
-
-
-def device_geometry(emitted_text: str) -> DeviceGeometry:
-    """Read the emitted config's device geometry.
-
-    The loop needs the capture side BEFORE it can build a stimulus file, and the
-    stimulus's own header is then what :func:`derive_offline_render_config`
-    validates against — so this reads the live values from the same block, and
-    the derivation's check stays an independent re-proof rather than a tautology
-    (it compares the artifact's header, not this return value).
-    """
-
-    devices = _parse(emitted_text).get("devices")
-    if not isinstance(devices, Mapping):
-        raise EmitDerivationError("emitted config has no devices mapping")
-    capture = devices.get("capture")
-    playback = devices.get("playback")
-    if not isinstance(capture, Mapping):
-        raise EmitDerivationError("emitted devices.capture is not a mapping")
-    if not isinstance(playback, Mapping):
-        raise EmitDerivationError("emitted devices.playback is not a mapping")
-    return DeviceGeometry(
-        sample_rate_hz=_positive_int(devices.get("samplerate"), "devices.samplerate"),
-        capture_channels=_positive_int(
-            capture.get("channels"), "devices.capture.channels"
-        ),
-        playback_channels=_positive_int(
-            playback.get("channels"), "devices.playback.channels"
-        ),
-    )
 
 
 def _derive_devices(
@@ -499,10 +443,8 @@ def derive_offline_render_config(
 
 __all__ = [
     "BranchStep",
-    "DeviceGeometry",
     "DerivedRenderConfig",
     "EmitDerivationError",
     "assert_no_async_resampler",
     "derive_offline_render_config",
-    "device_geometry",
 ]

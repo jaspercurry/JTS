@@ -636,8 +636,7 @@ def test_reported_residual_grades_the_realized_biquad_not_the_lorentzian():
     bilinear warping that reshapes a biquad near the top of the band. Using it
     to fit is fine — a search heuristic may be approximate. Using it to GRADE
     is the shelf-Q defect class of 2026-07-27 in peaking form: a fit auditing
-    itself with an evaluator the hardware does not run
-    (see :mod:`jasper.active_speaker.delta_probe`'s docstring).
+    itself with an evaluator the hardware does not run.
 
     Under the default CUT-ONLY vocabulary the lift stage is inert, so before
     R10b the whole-cascade rebuild never fired and every claim below was the
