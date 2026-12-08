@@ -76,12 +76,6 @@ install_jasper_support_files() {
         "0755 deploy/bin/jasper-wifi-guardian /usr/local/sbin/jasper-wifi-guardian" \
         "0644 deploy/lib/jasper-asound-render.sh /usr/local/lib/jasper/jasper-asound-render.sh" \
         "0644 deploy/lib/jasper-env-file.sh /usr/local/lib/jasper/jasper-env-file.sh"
-    # deploy/bin/jasper-contained-build is the only reader of this directory,
-    # and it sources build-sandbox.sh alone.
-    install -d -m 0755 /usr/local/lib/jasper/install
-    _install_file_rows \
-        "0644 deploy/lib/install/build-sandbox.sh /usr/local/lib/jasper/install/build-sandbox.sh" \
-        "0755 deploy/bin/jasper-contained-build /usr/local/sbin/jasper-contained-build"
 }
 
 # Core copies attempt every row before reporting failure; daemon-reload still runs.
@@ -1185,7 +1179,6 @@ park_streambox_brain_units() {
     for brain_unit in \
         jasper-voice.service jasper-aec-bridge.service jasper-aec-init.service \
         jasper-aec-reconcile.service jasper-usbmic.service \
-        jasper-enhanced-aec-install.service jasper-enhanced-aec-reconcile.path \
         camillagui.socket camillagui.service camillagui-proxy.service; do
         systemctl disable --now "${brain_unit}" >/dev/null 2>&1 || true
     done
@@ -1498,10 +1491,6 @@ install_streambox_systemd_units() {
 }
 
 _stage_full_unit_files() {
-    # The enhanced-AEC installed marker authorizes loading native code. Keep
-    # its containing directory outside group-writable StateDirectory=jasper so
-    # a non-root service in the shared `jasper` group cannot replace the proof.
-    install -d -m 0755 -o root -g root /var/lib/jasper-enhanced-aec
     install_voice_unit_files
     install_web_unit_files jasper-web
     install_hid_accessory_unit_files
@@ -1517,12 +1506,6 @@ _stage_full_unit_files() {
     install -m 0644 \
         "${REPO_DIR}/deploy/systemd/jasper-aec-reconcile.service" \
         "${SYSTEMD_DIR}/jasper-aec-reconcile.service"
-    install -m 0644 \
-        "${REPO_DIR}/deploy/systemd/jasper-enhanced-aec-install.service" \
-        "${SYSTEMD_DIR}/jasper-enhanced-aec-install.service"
-    install -m 0644 \
-        "${REPO_DIR}/deploy/systemd/jasper-enhanced-aec-reconcile.path" \
-        "${SYSTEMD_DIR}/jasper-enhanced-aec-reconcile.path"
     install -m 0755 \
         "${REPO_DIR}/deploy/bin/jasper-aec-reconcile" \
         /usr/local/sbin/jasper-aec-reconcile
@@ -1610,16 +1593,6 @@ install_systemd_units() {
         # loop also covers, so the order is safe.
         systemctl restart "${unit}.socket" 2>/dev/null || true
     done
-
-    # Boot retries durable opt-in once. The path unit handles later successful
-    # deploys asynchronously after build.txt is published; neither is awaited
-    # by install.sh, so an enhancement failure cannot fail the core deploy.
-    systemctl enable jasper-enhanced-aec-install.service \
-        >/dev/null 2>&1 || \
-        echo "  WARN: enhanced-AEC boot retry could not be enabled"
-    systemctl enable --now jasper-enhanced-aec-reconcile.path \
-        >/dev/null 2>&1 || \
-        echo "  WARN: enhanced-AEC deploy reconcile path could not start"
 
     _start_core_graph_units jasper-camilla.service jasper-fanin.service \
         jasper-outputd.service \

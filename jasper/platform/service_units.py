@@ -71,7 +71,6 @@ DOCTOR_EXTRA_UNITS = (
     GROUPING_RECONCILE_SERVICE,
     "jasper-source-intent-reconcile.service",
     "jasper-aec-commission.service",
-    "jasper-enhanced-aec-install.service",
     "jasper-usbnet-dhcp.service",
     "jasper-camilla-crossover.service",
     "jasper-snapclient.service",

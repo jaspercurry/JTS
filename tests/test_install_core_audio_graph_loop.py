@@ -18,7 +18,6 @@ import pytest
 from jasper.platform import source_intent_units as units
 from jasper.fanin.coupling_reconcile import ENTRY_LOCK_PATH
 from jasper.local_sources.registry import local_source_audio_refresh_units
-from tests.install_surface import installer_shell_paths
 
 ROOT = Path(__file__).resolve().parents[1]
 FRAGMENT = ROOT / "deploy" / "lib" / "install" / "systemd-units.sh"
@@ -1232,7 +1231,7 @@ _with_unit_install_transaction {stage}
             "_stage_full_unit_files",
             "jasper-voice.service",
             "jasper-input.service",
-            "jasper-enhanced-aec-reconcile.path",
+            "jasper-aec-reconcile.service",
         ),
         (
             "_stage_streambox_unit_files",
@@ -1568,14 +1567,7 @@ def _destinations(tmp_path: Path, function: str) -> set[str]:
     }
 
 
-def test_only_the_contained_builder_policy_lands_in_the_install_lib_dir(tmp_path):
-    landed = {
-        Path(destination).name
-        for destination in _destinations(tmp_path, "install_jasper_support_files")
-        if destination.startswith("/usr/local/lib/jasper/install/")
-    }
-    assert landed == {"build-sandbox.sh"}
-    assert landed < {path.name for path in installer_shell_paths()}
+def test_support_files_land_with_the_guardian_first(tmp_path):
     support = _destinations(
         tmp_path / "support", "install_jasper_support_files"
     )
