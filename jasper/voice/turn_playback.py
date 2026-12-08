@@ -62,9 +62,6 @@ async def _flush_for_interrupt(turn: LiveTurn, tts: TtsPlayout) -> bool:
     if dropped:
         log_event(logger, "barge.dropped_pending_audio", chunks=dropped)
     if not isinstance(turn, Interruptible):
-        # Gate is the `Interruptible` seam, not `owns_interruption` directly
-        # — their exclusivity per catalog provider is pinned by
-        # tests/test_voice_barge_in_contract.py. See ADR-0294.
         return confirmed
     await turn.cancel_response("barge_in")
     if confirmed and ack is not None:
@@ -93,7 +90,6 @@ async def play_responses(
     tts: TtsPlayout,
     *,
     barge_in_enabled: bool = False,
-    continuous: bool = False,
     report: PlaybackReport | None = None,
     admission_refusal: Callable[[], str | None] | None = None,
     on_response_started: Callable[[], Awaitable[None]] | None = None,
@@ -147,19 +143,6 @@ async def play_responses(
         await tts.end_segment()
         if barge_in_enabled:
             await tts.wait_drained()
-
-    if continuous:
-        while True:
-            await play_responses(
-                turn, tts, barge_in_enabled=barge_in_enabled, report=report,
-                admission_refusal=admission_refusal, on_response_started=on_response_started,
-                on_first_write=on_first_write,
-            )
-            if report.stop_reason != "barge_in":
-                return
-            report.stop_reason = None
-            if turn.turn_lost():
-                return
 
     interrupt = asyncio.create_task(turn.wait_for_interrupt())
     playback = asyncio.create_task(play())
