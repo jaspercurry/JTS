@@ -12,6 +12,8 @@ Check membership and order are owned by
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import threading
 from dataclasses import dataclass
 from functools import partial
 from types import SimpleNamespace
@@ -124,13 +126,43 @@ def _build_doctor_checks(
     return checks
 
 
+def _settle(future: asyncio.Future, result: Any, exc: BaseException | None) -> None:
+    if future.done():
+        return
+    if exc is None:
+        future.set_result(result)
+    else:
+        future.set_exception(exc)
+
+
+async def _in_daemon_thread(fn: Callable[[], CheckResult]) -> CheckResult:
+    """``asyncio.to_thread`` on a daemon thread: ``asyncio.run`` joins
+    default-executor threads for up to 300 s at shutdown, which would hold
+    the report (and ``--core``'s verdict line) behind a timed-out row."""
+    loop = asyncio.get_running_loop()
+    future = loop.create_future()
+
+    def _run() -> None:
+        result: Any = None
+        exc: BaseException | None = None
+        try:
+            result = fn()
+        except BaseException as e:  # noqa: BLE001
+            exc = e
+        with contextlib.suppress(RuntimeError):  # the loop already closed
+            loop.call_soon_threadsafe(_settle, future, result, exc)
+
+    threading.Thread(target=_run, daemon=True).start()
+    return await future
+
+
 async def _run_runnable_doctor_check(
     runnable: _RunnableDoctorCheck,
 ) -> CheckResult:
     try:
         if runnable.is_async:
             return await runnable.check()
-        return await asyncio.to_thread(runnable.check)
+        return await _in_daemon_thread(runnable.check)
     except Exception as e:  # noqa: BLE001
         return _crashed_check_result(runnable.name, e)
 
@@ -139,9 +171,8 @@ async def _run_runnable_with_timeout(
     runnable: _RunnableDoctorCheck,
     timeout: float,
 ) -> CheckResult:
-    # Outer row-level guard only: `asyncio.to_thread` cannot kill a worker
-    # already inside a blocking syscall, and asyncio waits for
-    # default-executor threads during shutdown. Blocking probes must stay
+    # Outer row-level guard only: a worker already inside a blocking syscall
+    # keeps running after its row times out. Blocking probes must stay
     # bounded by their own subprocess/socket timeouts too.
     try:
         return await asyncio.wait_for(

@@ -510,7 +510,7 @@ Design prose lives in each module's docstring. What that index does not cover:
 | [`linearization_fit.py`](../../jasper/active_speaker/linearization_fit.py) | The Layer-1a fit engine: `fit_driver_linearization` and its budgets, bands, give-back, and the trim solve. |
 | [`camilla_yaml.py`](../../jasper/active_speaker/camilla_yaml/__init__.py) | The baseline emitter, and the independent re-validation of every linearization filter before it reaches CamillaDSP. |
 | [`crossover_envelope_v2.py`](../../jasper/active_speaker/crossover_envelope_v2.py) | The pure `status → envelope` renderer: step list, screen dispatch, registry copy. |
-| [`delta_probe.py`](../../jasper/active_speaker/delta_probe.py) | The realized-vs-commanded map for an applied correction change, and its four verdicts. |
+| `delta_probe.py` (since deleted) | The realized-vs-commanded map for an applied correction change, and its four verdicts. |
 | [`web/correction_crossover_v2.py`](../../jasper/web/correction_crossover_v2.py) | The web host: endpoint bindings, durable v2 state, the real seams, apply/restore, `resolve_conductor_context`, `persist_conductor_state`. |
 | `web/correction_crossover_v2_republish.py` (deleted; ADR-0301) | The republish door: re-publish a banked candidate by fingerprint so apply can reach it. |
 | `web/correction_crossover_v2_relay.py` (deleted; ADR-0222) | The relay capture provider: plan-walk hosting, the phone phase ladder, purge grace, link-TTL policy. |

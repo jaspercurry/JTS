@@ -939,9 +939,8 @@ class ProgramAnalysis:
     measure_pair_not_evaluated: str | None = None
     # The SMOOTHED (freqs_hz, measured_db, predicted_db) triple the tracking
     # scalars were reduced from — own field since `verify_tracking` travels
-    # to the phone and these are full curves. Feeds the delta probe
-    # (jasper.active_speaker.delta_probe) so it grades the same comparison
-    # the tracking gate does. ``None`` whenever `verify_tracking` is.
+    # to the phone and these are full curves. ``None`` whenever
+    # `verify_tracking` is.
     verify_tracking_curve: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None
     # MEASURE-predicted summed magnitude at the candidate's COMMITTED trim
     # and delay, handed to VERIFY as `MeasurementPriors.predicted_sum` so

@@ -680,7 +680,7 @@ async def _active_speaker_baseline_profile_apply_payload(
         camilla_factory=camilla_factory,
         on_candidate_verified=on_candidate_verified,
     )
-    if payload.get("status") == "applied":
+    if (payload.get("apply") or {}).get("result") == "success":
         payload["reconcile"] = await asyncio.to_thread(trigger_reconcile, reason="baseline_apply")
         if not payload["reconcile"].get("ok"):
             issue = {"code": "output_route_not_ready", "message": "The configuration is saved, but the audio output is not ready. Try Save to speaker again."}

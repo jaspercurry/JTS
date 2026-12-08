@@ -105,6 +105,10 @@ async def apply_candidate(
                 result = await baseline_apply.apply_result(topology, profile, apply_state=applied)
             log_event(logger, "correction.crossover_v2_apply", status="applied", candidate_fingerprint=expected, config_sha256=sha,
                       expected_post_apply_offset_db=round(offset, 3))
+            if update["status"] == "failed":
+                result = {**result, "status": "needs_attention", "code": "declaration_update_failed",
+                          "issues": [{"code": "declaration_update_failed", "message": "The crossover is applied to the "
+                                      "speaker, but the speaker setup could not record it."}, *result["issues"]]}
             return {**result, "declaration_update": update, "expected_post_apply_offset_db": round(offset, 3)}
         except (CandidateBankRefusal, CrossoverV2Refused, MeasurementGraphRefused,
                 MeasuredCrossoverCandidateError, ActiveSpeakerConfigError, CrossoverBelowDeclaredFloor) as exc:
