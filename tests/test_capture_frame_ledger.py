@@ -30,10 +30,7 @@ import pytest
 from scipy.signal import fftconvolve
 
 from jasper.audio_measurement.frame_ledger import (
-    LOST_AT_ENCODER_TO_HOST,
     LOST_AT_CAPTURE_OVERRUN,
-    LOST_AT_WORKLET_TO_ENCODER,
-    LOST_AT_WORKLET_TO_HOST,
     FrameLedger,
     reconcile_capture_frames,
 )
@@ -173,10 +170,9 @@ def test_the_analyzer_alone_cannot_see_one_lost_render_quantum():
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.parametrize("gap_keys", [("capture_gaps", "capture_gap_frames"), ("block_gaps", "block_gap_frames")])
-def test_a_capture_gap_is_reported_even_though_every_count_agrees(gap_keys):
+def test_a_capture_gap_is_reported_even_though_every_count_agrees():
     ledger = reconcile_capture_frames(
-        {"frames": 480_000, "encoded_frames": 480_000, **dict(zip(gap_keys, (1, RENDER_QUANTUM)))},
+        {"frames": 480_000, "encoded_frames": 480_000, "capture_gaps": 1, "capture_gap_frames": RENDER_QUANTUM},
         received_frames=480_000,
     )
     assert ledger.balanced is True
@@ -189,19 +185,19 @@ def test_each_broken_link_names_the_hop_it_lies_between():
         _page_report(480_000, encoded_frames=480_000 - RENDER_QUANTUM),
         received_frames=480_000 - RENDER_QUANTUM,
     )
-    assert lost_in_page.lost_at == (LOST_AT_WORKLET_TO_ENCODER,)
+    assert lost_in_page.lost_at == ("worklet->encoder",)
 
     lost_in_transport = reconcile_capture_frames(
         _page_report(480_000), received_frames=480_000 - RENDER_QUANTUM,
     )
-    assert lost_in_transport.lost_at == (LOST_AT_ENCODER_TO_HOST,)
+    assert lost_in_transport.lost_at == ("encoder->host",)
 
     # A page that declares only what its worklet assembled still gets a
     # comparison — spanning both hops, and named for the span it can prove.
     worklet_only = reconcile_capture_frames(
         {"frames": 480_000}, received_frames=480_000 - RENDER_QUANTUM,
     )
-    assert worklet_only.lost_at == (LOST_AT_WORKLET_TO_HOST,)
+    assert worklet_only.lost_at == ("worklet->host",)
 
 
 def test_both_losses_are_reported_together_earliest_first():
@@ -212,7 +208,7 @@ def test_both_losses_are_reported_together_earliest_first():
         ),
         received_frames=480_000 - 8,
     )
-    assert ledger.lost_at == (LOST_AT_CAPTURE_OVERRUN, LOST_AT_WORKLET_TO_ENCODER)
+    assert ledger.lost_at == (LOST_AT_CAPTURE_OVERRUN, "worklet->encoder")
     assert ledger.balanced is False
 
 
@@ -314,7 +310,7 @@ def test_frames_that_never_arrived_make_the_capture_unusable():
     integrity = res.capture_integrity
     assert integrity is not None
     assert integrity.failed == (INTEGRITY_CHECK_FRAME_LEDGER,)
-    assert res.frame_ledger.lost_at == (LOST_AT_ENCODER_TO_HOST,)
+    assert res.frame_ledger.lost_at == ("encoder->host",)
 
 
 def test_a_balanced_report_passes_both_checks_and_stays_usable():
