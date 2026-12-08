@@ -24,7 +24,6 @@ import {
 import { outputAlert, outputAlertBody, usbSourceOff } from "./audio-sections.js";
 import { buildDebugCard } from "./debug-card.js";
 import { buildUsbForensicsCard } from "./usb-forensics-card.js";
-import { buildEnhancedAecCard } from "./optional-features-card.js";
 
 export function buildSystemPanel(handlers) {
   const live = livePill();
@@ -47,7 +46,7 @@ export function buildSystemPanel(handlers) {
   const vitals = h("section.stat-grid");
   const software = titledCard("Software");
   const softwareDetails = h("div");
-  software.body.append(softwareDetails, buildEnhancedAecCard());
+  software.body.append(softwareDetails);
   const ha = titledCard("Home Assistant");
   const network = titledCard("Network");
 

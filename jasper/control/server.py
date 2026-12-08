@@ -101,7 +101,6 @@ _GET_ROUTES: dict[str, tuple[str, Capability | None]] = {
     "/mic": ("_get_mic", Capability.WAKE_DETECTION),
     "/source/state": ("_get_source_state", None),
     "/aec": ("_get_aec", Capability.WAKE_DETECTION),
-    "/aec/enhanced-aec": ("_get_enhanced_aec", Capability.WAKE_DETECTION),
     "/debug": ("_get_debug", None),
     "/state": ("_get_state", None),
     "/measurement": ("_get_measurement", None),
@@ -128,9 +127,6 @@ _POST_ROUTES: dict[str, tuple[str, Capability | None]] = {
     "/aec/usb-mic-leg": ("_post_aec_usb_mic_leg", Capability.WAKE_DETECTION),
     "/aec/threshold": ("_post_aec_threshold", Capability.WAKE_DETECTION),
     "/aec/firmware/update": ("_post_aec_firmware_update", Capability.WAKE_DETECTION),
-    "/aec/enhanced-aec/install": (
-        "_post_enhanced_aec_install", Capability.WAKE_DETECTION,
-    ),
     "/aec/commission": ("_post_aec_commission", Capability.WAKE_DETECTION),
     "/debug": ("_post_debug", None),
     "/usb-forensics": ("_post_usb_forensics", None),
@@ -175,7 +171,6 @@ _TOKEN_GATED_ROUTES = frozenset({
     "/aec/usb-mic-leg",
     "/grouping/set",
     "/aec/firmware/update",
-    "/aec/enhanced-aec/install",
     "/aec/commission",
     # measurement/hold|release own the cross-process measurement mutex: a hold
     # gates household volume observations and, once taken, refuses every other

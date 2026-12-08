@@ -107,19 +107,10 @@ def _make_handler(
         )
         send_proxy_json(handler, body, status=status)
 
-    def _get_enhanced_aec(handler: BaseHTTPRequestHandler) -> None:
-        status, body = proxy_get(
-            "/aec/enhanced-aec", control_base=control_base, timeout=5.0,
-        )
-        send_proxy_json(handler, body, status=status)
-
     def _post_proxy(handler: BaseHTTPRequestHandler) -> None:
         path = route_path(handler.path)
         body = None
-        if path in (
-            "/audio-quality", "/usb-latency", "/usb-forensics",
-            "/optional-features/enhanced-aec/install",
-        ):
+        if path in ("/audio-quality", "/usb-latency", "/usb-forensics"):
             try:
                 length = int(handler.headers.get("Content-Length") or "0")
             except ValueError:
@@ -137,8 +128,6 @@ def _make_handler(
             "/usb-forensics",
         ):
             control_path = path
-        elif path == "/optional-features/enhanced-aec/install":
-            control_path = "/aec/enhanced-aec/install"
         else:
             control_path = "/system" + path
         status, body = proxy_post(
@@ -153,7 +142,6 @@ def _make_handler(
         "/audio": _get_index,
         "/data.json": _get_data,
         "/diagnostics.json": _get_diagnostics,
-        "/optional-features/enhanced-aec": _get_enhanced_aec,
     }
     _POST_ROUTES = {
         "/restart/voice": _post_proxy,
@@ -163,7 +151,6 @@ def _make_handler(
         "/audio-quality": _post_proxy,
         "/usb-latency": _post_proxy,
         "/usb-forensics": _post_proxy,
-        "/optional-features/enhanced-aec/install": _post_proxy,
     }
 
     class Handler(BaseHTTPRequestHandler):

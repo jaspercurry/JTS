@@ -987,7 +987,6 @@ def test_grouping_set_stays_in_token_gated_routes():
         "/mic/mute",
         "/aec/usb-mic",
         "/aec/usb-mic-leg",
-        "/aec/enhanced-aec/install",
         "/grouping/set",
         "/aec/firmware/update",
         "/aec/commission",

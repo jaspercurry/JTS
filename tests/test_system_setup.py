@@ -32,9 +32,6 @@ _NODE = shutil.which("node")
 _NAV_HARNESS = Path(__file__).resolve().parent / "js" / "system_status_navigation_test.mjs"
 _AUDIO_HARNESS = Path(__file__).resolve().parent / "js" / "system_audio_sections_test.mjs"
 _LATENCY_HARNESS = Path(__file__).resolve().parent / "js" / "system_latency_control_test.mjs"
-_OPTIONAL_FEATURES_HARNESS = (
-    Path(__file__).resolve().parent / "js" / "system_optional_features_test.mjs"
-)
 _TRANSPORT_PARK_HARNESS = (
     Path(__file__).resolve().parent / "js" / "system_transport_park_test.mjs"
 )
@@ -48,11 +45,6 @@ _MAIN_JS = (
 _AUDIO_SECTIONS_JS = (
     Path(__file__).resolve().parents[1]
     / "deploy" / "assets" / "system-status" / "js" / "audio-sections.js"
-)
-_OPTIONAL_FEATURES_JS = (
-    Path(__file__).resolve().parents[1]
-    / "deploy" / "assets" / "system-status" / "js"
-    / "optional-features-card.js"
 )
 
 
@@ -80,17 +72,6 @@ def test_audio_sections_runtime_contract() -> None:
         pytest.skip("node not on PATH")
     proc = subprocess.run(
         [_NODE, str(_AUDIO_HARNESS), str(_AUDIO_SECTIONS_JS)],
-        capture_output=True, text=True, timeout=30,
-    )
-    assert proc.returncode == 0, proc.stderr
-    assert json.loads(proc.stdout) == {"ok": True}
-
-
-def test_optional_features_runtime_contract() -> None:
-    if _NODE is None:
-        pytest.skip("node not on PATH")
-    proc = subprocess.run(
-        [_NODE, str(_OPTIONAL_FEATURES_HARNESS), str(_OPTIONAL_FEATURES_JS)],
         capture_output=True, text=True, timeout=30,
     )
     assert proc.returncode == 0, proc.stderr
@@ -263,44 +244,6 @@ def upstream_control():
                 {"name": "env_file", "status": "ok", "detail": "/etc/jasper/jasper.env present"},
             ],
         },
-        "/aec/enhanced-aec": {
-            "schema_version": 1,
-            "feature": "enhanced_aec",
-            "state": "not_installed",
-            "requested": False,
-            "installed": False,
-            "current": False,
-            "summary": "Standard echo cancellation is active.",
-            "detail": "",
-            "last_error": "",
-            "desired_fingerprint": "abc123",
-            "installed_fingerprint": "",
-            "engine": "v1",
-            "action": {
-                "enabled": True,
-                "label": "Install enhancement",
-                "reason": "",
-            },
-        },
-        "/aec/enhanced-aec/install": {
-            "schema_version": 1,
-            "feature": "enhanced_aec",
-            "state": "installing",
-            "requested": True,
-            "installed": False,
-            "current": False,
-            "summary": "Installing in the background.",
-            "detail": "",
-            "last_error": "",
-            "desired_fingerprint": "abc123",
-            "installed_fingerprint": "",
-            "engine": "v1",
-            "action": {
-                "enabled": False,
-                "label": "Installing…",
-                "reason": "installation_in_progress",
-            },
-        },
         "/system/restart/voice": {"ok": True, "action": "restart-voice"},
         "/system/restart/audio": {"ok": True, "action": "restart-audio"},
         "/system/audio-quality": {"ok": True, "action": "audio-quality"},
@@ -444,22 +387,6 @@ def test_diagnostics_json_proxies_doctor(dashboard_server) -> None:
     assert ("GET", "/system/diagnostics") in received
 
 
-def test_enhanced_aec_status_proxies_versioned_contract(
-    dashboard_server,
-) -> None:
-    base, received, _ = dashboard_server
-    status, body = _http_get(
-        f"{base}/optional-features/enhanced-aec",
-    )
-    assert status == 200
-    payload = json.loads(body)
-    assert payload["schema_version"] == 1
-    assert payload["feature"] == "enhanced_aec"
-    assert payload["state"] == "not_installed"
-    assert payload["action"]["label"] == "Install enhancement"
-    assert ("GET", "/aec/enhanced-aec") in received
-
-
 def test_post_restart_voice_proxies(dashboard_server) -> None:
     base, received, _ = dashboard_server
     status, body = _http_post(f"{base}/restart/voice")
@@ -520,21 +447,6 @@ def test_post_usb_forensics_proxies_json_body(dashboard_server) -> None:
         "action": "set_enabled", "enabled": True,
     }
     assert ("POST", "/usb-forensics") in received
-
-
-def test_post_enhanced_aec_install_proxies_json_body(
-    dashboard_server,
-) -> None:
-    base, received, _ = dashboard_server
-    status, body = _http_post_json(
-        f"{base}/optional-features/enhanced-aec/install", {},
-    )
-    assert status == 200
-    payload = json.loads(body)
-    assert payload["schema_version"] == 1
-    assert payload["state"] == "installing"
-    assert payload["received_body"] == {}
-    assert ("POST", "/aec/enhanced-aec/install") in received
 
 
 def test_post_reboot_proxies(dashboard_server) -> None:
@@ -611,7 +523,7 @@ _SHARED_DOM_JS = _ASSETS_DIR / "shared" / "js" / "dom.js"
 # in via _system_js() below rather than listed here.
 _EXPECTED_MODULES = (
     "format", "charts", "components", "sections", "audio-sections", "audio-view",
-    "views", "usb-forensics-card", "optional-features-card", "actions",
+    "views", "usb-forensics-card", "actions",
     "main",
 )
 
