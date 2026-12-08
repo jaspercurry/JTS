@@ -1074,10 +1074,10 @@ def test_settle_wait_fits_inside_the_calling_reconcilers_start_budget() -> None:
 
 
 def test_a_parked_init_hands_the_box_to_the_reconciler() -> None:
-    # Every exit above 0 leaves this oneshot failed, and the reconciler is what
-    # turns that into a published disposition (alignment status/reason/action,
-    # the voice-input-absent marker). A boot-time OUTPUTD_ENV_STALE exit is
-    # retried through it (ADR-0450), so it is load-bearing.
+    # Every exit above 0 leaves this oneshot failed. When it fails outside a
+    # reconcile pass (a boot or bridge start pulled it in), this starts the
+    # reconciler, which publishes the disposition. Inside a pass the start
+    # merges into the running job and adds nothing (ADR-0450).
     unit = (
         ROOT / "deploy" / "systemd" / "jasper-aec-init.service"
     ).read_text(encoding="utf-8")

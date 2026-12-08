@@ -120,6 +120,20 @@ _STATUS_CASES = {
                 },
                 "excludes": {("microphone", "processing_mode"): ("AEC3",)},
     },
+    "managed-xvf-fault-runs-the-direct-mic": {
+                # ADR-0450: a chip fault with the mic present goes direct.
+                "runtime": RuntimeAecEnv(
+                    primary_device="Array", aec_device="Array", chip_enabled=False,
+                    chip_aec_alignment=AlignmentHealth("fault", "bridge failed", "x"),
+                ),
+                "bridge_active": False,
+                "equals": {
+                    "audio_profile": {"state": "fault", "active": "direct_mic"},
+                    "microphone": {
+                        "processing_mode": "Direct mic", "wake_legs": ["Direct mic"],
+                    },
+                },
+    },
     "saved-aec-card-is-stale": {
                 "intent": AecIntent(mode="auto", profile_selection="xvf_chip_aec"),
                 "runtime": RuntimeAecEnv(
@@ -266,7 +280,11 @@ _STATUS_CASES = {
                 "Wait for jasper-outputd to restart, then run the reconciler",
             ),
         ),
-        "equals": {"audio_profile": {"commission_recommended": False}},
+        # The chip is bypassed while aec-init waits for outputd (ADR-0450).
+        "equals": {
+            "audio_profile": {"commission_recommended": False},
+            "microphone": {"processing_mode": "Chip-AEC pending"},
+        },
         "not_equals": {("audio_profile", "action"): ""},
     },
     "leftover-alignment-on-mic-less-auto": {

@@ -239,9 +239,9 @@ the alignment (or a shipped row covers the hardware class), the chip runs on
 its default delay and the status says so. A 2-channel XVF or any other
 microphone runs direct with no echo cancel, with a disclosure.
 
-Chip processing depends on the active profile; the explicit
-`xvf_software_aec3` profile uses `SHF_BYPASS=1`. Chip-AEC profiles do not
-also arm software raw/DTLN wake legs. `/assistant/wake/` exposes the household-level profile
+On a 6-channel XVF the reconciler arms the chip whatever managed profile is
+stored; the chip sits in `SHF_BYPASS=1` only while `jasper-aec-init` cannot
+apply a delay. Chip-AEC profiles do not also arm software raw/DTLN wake legs. `/assistant/wake/` exposes the household-level profile
 choice (`auto`, `xvf_chip_aec`, `xvf_software_aec3`, `direct_mic`) and keeps the
 per-leg toggles as advanced custom controls. Changing either runs
 `jasper-aec-reconcile`, which restarts the affected services and updates

@@ -325,12 +325,12 @@ class Reconcile:
         self.commit_alignment(health)
         return True
 
-    def fault(self, disposition: str, reason: str) -> None:
-        _unlink(self.ready_marker)
+    def fault(self, disposition: str) -> None:
+        # A present mic never parks on a chip fault: it is captured directly,
+        # with no echo cancel, under the fault record (ADR-0450).
         self.alignment(disposition)
-        self.write_legs("reference")
-        self.outputd_restart()
-        self.park("chip_aec_bringup_failed", reason)
+        self.log(f"event=aec_reconcile.chip_aec_fault disposition={disposition} mic={self.aec_mic}")
+        self.direct()
 
     def direct(self) -> None:
         # No echo cancel: the alignment record already published says why (ADR-0450).
@@ -357,7 +357,7 @@ class Reconcile:
         self.reset("jasper-voice.service", "jasper-aec-bridge.service")
         self.write_legs("1", chip=True)
         if not self.outputd_restart(strict=True):
-            self.fault("reference_producer_down", "chip-reference producer failed; inspect jasper-outputd")
+            self.fault("reference_producer_down")
             return
         self.system("enable", "jasper-aec-init.service", "jasper-aec-bridge.service")
         self.bridge_want(True)
@@ -366,17 +366,22 @@ class Reconcile:
         init_ok = self.system("restart", "jasper-aec-init.service")
         published = self.init_alignment()
         # A disclosed init exit (outputd env not settled) keeps the chip beam
-        # lane; the next reconcile trigger re-runs the pass (ADR-0450).
+        # lane with the chip bypassed. The bridge start below re-runs the
+        # failed init unit through its Wants=; a later trigger is the fallback
+        # (ADR-0450).
         if not init_ok and not (published and self.values.get("JASPER_AEC_CHIP_AEC_ALIGNMENT_STATUS") == "disclosed_stale"):
-            self.fault("reapply_failed", "chip-AEC alignment reapply failed; inspect jasper-aec-init")
+            self.fault("reapply_failed")
             return
         if not published:
             self.alignment("applied")
         self.ready(True)
         if (not self.system("restart", "jasper-aec-bridge.service")
                 or not self.system("is-active", "--quiet", "jasper-aec-bridge.service")):
-            self.fault("bridge_failed", "chip-AEC bridge failed; inspect jasper-aec-bridge")
+            self.fault("bridge_failed")
             return
+        if not init_ok:
+            # Publish what the init run the bridge pulled in decided.
+            self.init_alignment()
         self.restart_voice()
 
     def voice_mic(self, spec: str) -> bool:

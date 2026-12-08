@@ -17,21 +17,30 @@
   alignment record is `disclosed_stale` with the action to run
   `jasper-aec-commission`. An unproven delay is a disclosure, never a park and
   never another engine. While outputd has not loaded its declaration
-  (`outputd_env_stale`) the mic stays on the chip beam lane, disclosed, and the
-  reconciler's next trigger re-runs the pass. A 2-channel XVF, an XVF with no
-  beam plan, or any other microphone runs direct with no echo cancel,
+  (`outputd_env_stale`) aec-init leaves the chip bypassed and the mic stays on
+  the chip beam lane, disclosed, with no echo cancel. The bridge start in the
+  same reconcile pass re-runs the failed init unit through its `Wants=`; when
+  that run also fails, the chip stays bypassed until a later trigger: a udev
+  event, an audio-hardware pass, an install, a boot, or `OnFailure=` when the
+  init unit fails outside a reconcile pass. A chip bring-up fault with the mic
+  present (aec-init, the bridge, or the outputd restart fails) degrades to the
+  direct mic under a `fault` record; it never parks. A 2-channel XVF, an XVF
+  with no beam plan, or any other microphone runs direct with no echo cancel,
   disclosed. `auto` never resolves to software AEC3. Software AEC3, DTLN and
   their build are deleted by the PRs that follow. The remote keeps its own
   microphone.
 - **Consequences:** Supersedes in part ADR-0101 (its "chip-AEC-or-disclose"
   is now "chip on the default delay, disclosed", not a software fallback),
   ADR-0170 (the `xvf_chip_aec_testing` profile is gone), and ADR-0132 (its
-  AEC3 and DTLN wake legs go with their engines in the follow-up PRs). Doctor
-  warns on `disclosed_stale`; a bridge that will not come up still fails.
-  Echo cancel quality on a DAC whose K was never measured is unproven until
+  AEC3 and DTLN wake legs go with their engines in the follow-up PRs). The
+  `chip_aec_bringup_failed` park code is gone: only an absent mic parks
+  (ADR-0340), so no cue is needed for a chip fault. Doctor warns on
+  `disclosed_stale`; a bridge that should run and does not still fails. Echo
+  cancel quality on a DAC whose K was never measured is unproven until
   `jasper-aec-commission` runs: the default is causal only when that DAC's
   output plus acoustic latency is at least the reference queue plus USB-out
-  latency minus 37 samples. Nothing at runtime measures real cancellation;
-  that is an open item. Rejected: keeping software AEC3 as the fallback for
-  unapproved DACs (a second canceller to build and test for hardware nobody
-  runs).
+  latency minus 37 samples. Open items: nothing at runtime measures real
+  cancellation, and the same-pass re-run of a bypassed init is systemd
+  semantics not yet proven on hardware. Rejected: keeping software AEC3 as the
+  fallback for unapproved DACs (a second canceller to build and test for
+  hardware nobody runs).

@@ -38,7 +38,6 @@ from jasper.cli import aec_init
 from jasper.platform.env_load import parse_bool_value, parse_env_file
 from jasper.audio_control.mic_presence import (
     MIC_ABSENT_ACCESSORY_UNKNOWN,
-    MIC_ABSENT_CHIP_AEC_BRINGUP_FAILED,
     MIC_ABSENT_CHIP_AEC_VALIDATING,
     MIC_ABSENT_NO_LOCAL_OR_ACCESSORY,
     MIC_ABSENT_REASONS,
@@ -766,17 +765,20 @@ def test_a_custom_pass_neither_writes_nor_clears_an_inherited_record(
 
 
 @pytest.mark.parametrize(
-    "failing_unit",
-    ["jasper-outputd.service", "jasper-aec-bridge.service"],
+    ("failing_unit", "disposition"),
+    [
+        ("jasper-outputd.service", chip_aec_health.REFERENCE_PRODUCER_DOWN),
+        ("jasper-aec-init.service", chip_aec_health.REAPPLY_FAILED),
+        ("jasper-aec-bridge.service", chip_aec_health.BRIDGE_FAILED),
+    ],
 )
-def test_a_unit_that_will_not_come_up_faults_and_parks(
-    tmp_path: Path, failing_unit: str
+def test_a_chip_fault_with_the_mic_present_degrades_to_the_direct_mic(
+    tmp_path: Path, failing_unit: str, disposition: str
 ) -> None:
-    """Both ends of the chip-AEC bring-up: the output owner that has to carry
-    the settled reference vector, and the bridge that has to carry the mic.
-    Either failing records the fault, clears the live reference target, and
-    parks rather than starting voice onto a carrier nothing feeds."""
-    env_file = _stage(tmp_path, "Array", mode="auto", channels=6)
+    # ADR-0450 / non-negotiable 6: a present mic never parks on a chip fault.
+    # Voice keeps running on the XVF card with no echo cancel, under the
+    # fault record.
+    env_file = _stage(tmp_path, "Array", profile="auto", channels=6)
 
     result = _run_reconcile(
         tmp_path,
@@ -786,20 +788,24 @@ def test_a_unit_that_will_not_come_up_faults_and_parks(
     )
 
     assert result.returncode == 0, result.stderr
-    body = env_file.read_text()
-    assert "JASPER_AEC_CHIP_AEC_ALIGNMENT_STATUS=fault" in body
-    assert "JASPER_OUTPUTD_REFERENCE_UDP_TARGET=''" in body
-    assert _marker(tmp_path).exists()
-    # The bridge case publishes before its restart, so the park has to take the
-    # verdict back — while that restart's Restart=on-failure is re-arming every
-    # 2 s into StartLimitAction=reboot.
+    values = parse_env_file(str(env_file))
+    assert {key: values.get(key) for key in chip_aec_health.ENV_KEYS} == (
+        alignment_health(disposition, selection="auto").to_env()
+    )
+    assert values["JASPER_MIC_DEVICE"] == "Array"
+    assert values["JASPER_AEC_CHIP_AEC_ENABLED"] == "0"
+    assert values["JASPER_MIC_DEVICE_RAW"] == ""
+    assert values["JASPER_OUTPUTD_REFERENCE_UDP_TARGET"] == ""
+    assert not _marker(tmp_path).exists()
     assert not _ready_marker(tmp_path).exists()
-    commands = _systemctl_log(tmp_path)
-    assert VOICE_RESTART_CMD not in commands
-    if failing_unit == "jasper-outputd.service":
-        # The bounce precedes the stack, so neither unit is reached at all.
-        assert "restart jasper-aec-init.service" not in commands
-        assert "restart jasper-aec-bridge.service" not in commands
+    assert [d["disposition"] for d in stderr_events(
+        result.stderr, "aec_reconcile.chip_aec_fault"
+    )] == [disposition]
+    lines = _systemctl_log(tmp_path).splitlines()
+    assert VOICE_RESTART_CMD in lines
+    assert "stop jasper-voice.service jasper-aec-bridge.service" in lines
+    disabled = _unit_command_indices(lines, "disable", "jasper-aec-bridge.service")
+    assert disabled and max(disabled) < lines.index(VOICE_RESTART_CMD)
 
 
 def test_a_killed_init_faults_rather_than_reading_back_the_previous_pass(
@@ -1463,16 +1469,6 @@ def _park_managed_xvf_unusable(tmp_path: Path) -> Path:
     return _marker(tmp_path)
 
 
-def _park_chip_aec_bringup(disposition: str) -> Callable[[Path], Path]:
-    """park_to_reference_leg, once per fault it can be reached through."""
-
-    def _park(tmp_path: Path) -> Path:
-        _drive_alignment_disposition(tmp_path, disposition)
-        return _marker(tmp_path)
-
-    return _park
-
-
 def _park_validation_bounce(tmp_path: Path) -> Path:
     """activate_managed_chip_aec's own park: the ~8 s validation round trip.
 
@@ -1503,24 +1499,10 @@ def _park_validation_bounce(tmp_path: Path) -> Path:
         (_park_no_accessory, MIC_ABSENT_NO_LOCAL_OR_ACCESSORY),
         (_park_accessory_unknown, MIC_ABSENT_ACCESSORY_UNKNOWN),
         (_park_managed_xvf_unusable, MIC_ABSENT_XVF_CAPTURE_ABSENT),
-        (
-            _park_chip_aec_bringup(chip_aec_health.REFERENCE_PRODUCER_DOWN),
-            MIC_ABSENT_CHIP_AEC_BRINGUP_FAILED,
-        ),
-        (
-            _park_chip_aec_bringup(chip_aec_health.BRIDGE_FAILED),
-            MIC_ABSENT_CHIP_AEC_BRINGUP_FAILED,
-        ),
-        (
-            _park_chip_aec_bringup(chip_aec_health.REAPPLY_FAILED),
-            MIC_ABSENT_CHIP_AEC_BRINGUP_FAILED,
-        ),
         (_park_validation_bounce, MIC_ABSENT_CHIP_AEC_VALIDATING),
     ],
     ids=(
-        "no-accessory", "accessory-unknown", "xvf-unusable",
-        "reference-producer-down", "bridge-failed", "reapply-failed",
-        "validation-bounce",
+        "no-accessory", "accessory-unknown", "xvf-unusable", "validation-bounce",
     ),
 )
 def test_every_park_writes_a_code_the_reader_knows(

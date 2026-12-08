@@ -130,7 +130,7 @@ _LADDER_SNAPSHOTS = {
             "requested": "xvf_chip_aec",
             "active": None,
             "state": "fault",
-            "reason": "silent chip-AEC alignment reapply failed",
+            "reason": health.REASON_REAPPLY_FAILED,
             "validation_profile": "xvf_chip_aec",
             "action": "Inspect jasper-aec-init and jasper-outputd, then run the "
                       "reconciler",

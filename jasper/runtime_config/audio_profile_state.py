@@ -20,7 +20,8 @@ from dataclasses import dataclass
 from typing import Any, Mapping
 
 from jasper.chip_aec.health import (
-    ACTION_RECOMMISSION, ENV_KEYS, STATUS_DISCLOSED_STALE, STATUS_READY,
+    ACTION_RECOMMISSION, ACTION_WAIT_FOR_OUTPUTD, ENV_KEYS, STATUS_DISCLOSED_STALE,
+    STATUS_READY,
     AlignmentHealth,
 )
 from jasper.aec.bridge_engines import DTLN_ENABLED_ENV
@@ -694,10 +695,16 @@ def build_audio_profile_status(
         and alignment_status
         and alignment_status not in {STATUS_READY, STATUS_DISCLOSED_STALE}
     ):
-        processing_mode = "Chip-AEC parked"
-        session_source = "parked pending chip-AEC alignment"
-        wake_legs: list[str] = []
-        active_profile: str | None = None
+        wake_legs: list[str]
+        active_profile: str | None
+        if running_engine is not None and running_profile == PROFILE_DIRECT_MIC:
+            # A chip fault degrades to the direct mic (ADR-0450).
+            processing_mode, session_source, wake_legs, active_profile = running_engine
+        else:
+            processing_mode = "Chip-AEC parked"
+            session_source = "parked pending chip-AEC alignment"
+            wake_legs = []
+            active_profile = None
         profile_state = alignment_status
         profile_reason = (
             alignment.reason or "Managed XVF chip-AEC alignment is not ready."
@@ -709,6 +716,9 @@ def build_audio_profile_status(
         # say what chip-AEC lost. A disclosed box with no live engine keeps
         # the pending/waiting arms below: it is not running anything to claim.
         processing_mode, session_source, wake_legs, active_profile = disclosed_engine
+        if alignment.action == ACTION_WAIT_FOR_OUTPUTD:
+            # aec-init left the chip bypassed: no echo cancel until it re-runs.
+            processing_mode = "Chip-AEC pending"
         profile_state = STATUS_DISCLOSED_STALE
         profile_reason = alignment.reason or "Chip-AEC is not fully armed."
         profile_action = alignment.action

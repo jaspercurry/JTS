@@ -736,7 +736,7 @@ fine, surface the exact fix when not):
   [Step 5](#step-5--bring-aec-online-reconcile-then-commission).
 - **AEC bridge service** — active whenever a mic profile needs its UDP
   outputs. `ok` while it runs (a chip beam forwarded with WebRTC AEC3
-  bypassed, or the explicit software AEC3 profile) and under an explicit `JASPER_AEC_MODE` opt-out;
+  bypassed) and under an explicit `JASPER_AEC_MODE` opt-out;
   `warn` with no XVF plugged in, or one still on 2-channel firmware; `fail`
   only when AEC should be on and the bridge isn't (a real bug — the row
   names the commands).
@@ -991,10 +991,12 @@ ALSA mixer to known-good values for the newly-exposed ch2-5 (the stale-mute
 trap — see "Why the reconciler step matters" below). `jasper-aec-commission`
 then measures and banks this box's chip-AEC alignment. Neither is a gate
 ([ADR-0101](adr/0101-proven-once-disclose-on-change.md)): until an
-alignment is banked the speaker still hears — software
-AEC3 on 6-channel firmware, the chip's plain capture on 2-channel — and
-discloses what chip AEC is missing. The stack parks only for a microphone
-that is physically absent, and for a unit that observably failed.
+alignment is banked the speaker still hears — chip AEC on its default delay
+on 6-channel firmware, the chip's plain capture on 2-channel — and discloses
+what chip AEC is missing. A unit that fails during bring-up drops the speaker
+to the chip's plain capture with `state=fault`
+([ADR-0450](adr/0450-the-xvf3800-chip-is-the-only-echo-canceller.md)). The
+stack parks only for a microphone that is physically absent.
 
 On hardware whose class already ships a proof, a fresh install starts from
 that alignment and discloses it, so commissioning personalizes rather than
@@ -1029,7 +1031,7 @@ profile** reads `warn` and carries the reconciler's own `reason=` and
 |---|---|---|
 | `state=disclosed_stale` | The speaker is running — on chip AEC, or on the chip's plain capture — but chip AEC is not fully aligned. `reason=` names why (running on the default delay because nothing is commissioned, on a shipped class proof, on a proof measured on a sibling unit or on a since-changed edge, outputd not yet on its current declaration, no production beam plan, 2-channel firmware) | Whatever `action=` says (`sudo jasper-aec-commission`, or a DFU flash); the box keeps working until you get to it |
 | `state=unavailable` | There is no usable capture device: no XVF present, or the only candidate is a measurement mic | Plug the microphone back in, then re-run the reconciler |
-| `state=fault` | A unit in the managed activation failed (`jasper-aec-init`, `jasper-aec-bridge`, or `jasper-outputd`) — observed breakage, not a designed wait | Inspect the unit its `action=` names, then re-run the reconciler |
+| `state=fault` | A unit in the managed activation failed (`jasper-aec-init`, `jasper-aec-bridge`, or `jasper-outputd`) — observed breakage, not a designed wait. The mic is captured directly with no echo cancel | Inspect the unit its `action=` names, then re-run the reconciler |
 
 On Flex LINEAR-4 (`L16K6Ch` firmware), `state=disclosed_stale` with direct
 capture means no production chip beam plan is registered for that geometry.

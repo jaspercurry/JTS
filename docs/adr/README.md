@@ -190,7 +190,7 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0244](0244-the-server-vad-path-is-deleted-not-kept-as-a-knob.md) | The server-VAD path is deleted, not kept as a knob | amended by 0294 |
 | [0246](0246-arbitration-is-the-whole-of-peering.md) | Arbitration is the whole of peering | accepted |
 | [0267](0267-the-aec-bridge-restart-ladder-matches-controls.md) | The AEC bridge's restart ladder matches control's | accepted |
-| [0450](0450-the-xvf3800-chip-is-the-only-echo-canceller.md) | The XVF3800 chip is the only echo canceller: any 6-channel XVF with a beam plan runs chip AEC whatever the output DAC; K is banked, else shipped, else the default delay, disclosed `disclosed_stale`; an unproven delay is never a park and never another engine; any other mic runs direct, disclosed | accepted |
+| [0450](0450-the-xvf3800-chip-is-the-only-echo-canceller.md) | The XVF3800 chip is the only echo canceller: any 6-channel XVF with a beam plan runs chip AEC whatever the output DAC; K is banked, else shipped, else the default delay, disclosed `disclosed_stale`; an unproven delay is never a park and never another engine; a chip fault with the mic present and any other mic run direct, disclosed | accepted |
 
 ## Control plane, state & observability
 

@@ -60,9 +60,17 @@ REASON_NOT_COMMISSIONED = (
     "the chip runs on the default SYS_DELAY"
 )
 REASON_OUTPUTD_ENV_STALE = "jasper-outputd has not loaded the current output declaration"
-REASON_REAPPLY_FAILED = "silent chip-AEC alignment reapply failed"
-REASON_REFERENCE_PRODUCER_DOWN = "final chip-reference producer failed to start"
-REASON_BRIDGE_FAILED = "chip-AEC bridge failed after alignment reapply"
+REASON_REAPPLY_FAILED = (
+    "chip-AEC alignment reapply failed; the mic is captured directly with no echo cancel"
+)
+REASON_REFERENCE_PRODUCER_DOWN = (
+    "final chip-reference producer failed to start; the mic is captured directly "
+    "with no echo cancel"
+)
+REASON_BRIDGE_FAILED = (
+    "chip-AEC bridge failed after alignment reapply; the mic is captured directly "
+    "with no echo cancel"
+)
 REASON_VALIDATING = "validating commissioned alignment"
 REASON_XVF_ABSENT = "managed XVF is not present"
 
