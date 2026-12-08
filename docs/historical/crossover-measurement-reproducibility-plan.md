@@ -715,7 +715,7 @@ Captured so they're off the table for the landing work:
 - *2026-07-22 (post-merge controlled repeat failed; prior sound restored)* —
   On merged T2-core plus the review-only status/contract-text corrections, a
   fresh headless CHECK → MEASURE → automatic APPLY → VERIFY run used the
-  stored UMIK-2 calibration (`minidsp-minidsp_umik2-b7343c0c625b`). CHECK
+  stored UMIK-2 calibration (`minidsp-minidsp_umik2-000000000001`). CHECK
   passed with 48.35 dB tweeter and 24.95 dB woofer pilot SNR; both 10 dB
   linearity steps and channel-map checks passed. MEASURE capture integrity was
   clean: **30.656 ppm** clock drift, **0.02 sample** maximum residual,

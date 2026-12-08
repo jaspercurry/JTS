@@ -44,7 +44,7 @@ from jasper.platform.atomic_io import (
 )
 from jasper.dsp_control.camilla_config_contract import (
     VolumeLimitViolation,
-    check_volume_limit,
+    check_volume_limit_file,
 )
 from jasper.platform.json_fields import finite_float, sha256_file, utc_now_iso
 from jasper.platform.log_event import log_event
@@ -185,17 +185,9 @@ def _camilladsp_binary() -> str | None:
 
 
 def _volume_limit_safety_error(cfg_path: Path) -> VolumeLimitViolation | None:
-    """Return the hearing-ceiling refusal for a config file, else None.
-
-    Fail-open on an unreadable file: the load step will fail loudly on its
-    own, and a read race must not invent a safety verdict.
-    """
+    """Return the hearing-ceiling refusal for a config file, else None."""
     try:
-        text = cfg_path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return None
-    try:
-        check_volume_limit(text)
+        check_volume_limit_file(cfg_path)
     except VolumeLimitViolation as e:
         return e
     return None

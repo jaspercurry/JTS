@@ -206,14 +206,14 @@ def _dual_apple_topology():
                         "child_id": "left_dac",
                         "device_id": APPLE_USB_C_DONGLE_DEVICE_ID,
                         "device_label": "Apple USB-C audio adapter",
-                        "serial": "DWH53530FHL2FN3AC",
+                        "serial": "DWH00000000000001",
                         "physical_output_indexes": [0, 1],
                     },
                     {
                         "child_id": "right_dac",
                         "device_id": APPLE_USB_C_DONGLE_DEVICE_ID,
                         "device_label": "Apple USB-C audio adapter",
-                        "serial": "DWH53530FLL2FN3A3",
+                        "serial": "DWH00000000000002",
                         "physical_output_indexes": [2, 3],
                     },
                 ],
@@ -278,7 +278,7 @@ def test_active_speaker_hardware_mismatch_is_separate_from_basic_output_health(
             OutputCardFact(
                 card_id="A",
                 device_id=APPLE_USB_C_DONGLE_DEVICE_ID,
-                serial="DWH53530FHL2FN3AC",
+                serial="DWH00000000000001",
             ),
         ),
     )

@@ -46,7 +46,6 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 __all__ = [
     "BELOW_READY_INCIDENTS",
     "STIMULUS_ADMISSION_REFUSED",
-    "STIMULUS_CAPTURE_NOT_BOUND",
     "STIMULUS_EMISSION_FAILED",
     "STIMULUS_LEVEL_NOT_READY",
     "STIMULUS_NOT_CAPTURED",
@@ -83,12 +82,6 @@ STIMULUS_NOT_COMPOSED = "program_not_composed"
 #: played; at ``restore`` the stimulus played and the recording could not be
 #: finished or placed, and the record is banked with an empty ``wav_path``.
 STIMULUS_NOT_CAPTURED = "stimulus_not_captured"
-#: This host bound no capture half, so the stimulus played and nothing on this
-#: box recorded it (a browser capture answers through
-#: :class:`~.capture_source.CaptureAnswer` instead). NOT a failure: an empty
-#: ``wav_path`` beside an empty ``incident`` is what made ``analyze``'s skip
-#: unattributable.
-STIMULUS_CAPTURE_NOT_BOUND = "capture_not_bound"
 
 #: The incidents reported at ``ready`` where ``ready`` did not actually
 #: complete. Every other ``ready`` outcome means ready genuinely completed and a
@@ -172,8 +165,7 @@ class ProgramPlaybackTransaction:
     NOT this transaction's to open or close — the session's volume claim owns
     the level (ADR-0231 §4).
 
-    ``capture`` is ``None`` on a host that does not record what it plays: the
-    Pi's wired microphone binds one, and a browser capture binds none.
+    ``capture`` plays every stimulus under its SPL stop (non-negotiable 1).
     """
 
     def __init__(
@@ -181,7 +173,7 @@ class ProgramPlaybackTransaction:
         *,
         compose: Compose,
         session_volume_plan: Any,
-        capture: StimulusCapture | None = None,
+        capture: StimulusCapture,
     ) -> None:
         self._compose = compose
         self._session_volume_plan = session_volume_plan
@@ -240,10 +232,7 @@ class ProgramPlaybackTransaction:
         stage, incident = STAGE_RESTORE, ""
         evidence: dict[str, Any] = {}
         try:
-            if self._capture is None:
-                await _play()
-            else:
-                wav_path = await self._capture.around(_play, program=prepared.program)
+            wav_path = await self._capture.around(_play, program=prepared.program)
         except PlaybackInterrupted:
             raise
         except (WavPlaybackCancelled, WavPlaybackCancelledBeforeSpawn) as exc:
@@ -275,10 +264,7 @@ class ProgramPlaybackTransaction:
             stage, incident = STAGE_LOCK, STIMULUS_EMISSION_FAILED
 
         if not incident and not wav_path:
-            incident = (
-                STIMULUS_CAPTURE_NOT_BOUND if self._capture is None
-                else STIMULUS_NOT_CAPTURED
-            )
+            incident = STIMULUS_NOT_CAPTURED
         return PlaybackOutcome(
             stage_reached=stage, incident=incident, wav_path=wav_path,
             playback=observation, evidence=evidence,

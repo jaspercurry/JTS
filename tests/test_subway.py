@@ -49,8 +49,8 @@ _FIXTURES = Path(__file__).parent / "fixtures"
 
 
 def test_load_stations_includes_b12_for_9_av():
-    """The bundled CSV must include 9 Av (B12) since that's the user's
-    home station and the demo target. Verified live against
+    """The bundled CSV must include 9 Av (B12) as a representative
+    station. Verified live against
     api.subwaynow.app."""
     stations = _load_stations()
     assert "B12" in stations

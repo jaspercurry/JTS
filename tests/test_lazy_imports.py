@@ -576,7 +576,7 @@ def test_vad_alone_does_not_load_sklearn() -> None:
     Before the shared guard, this probe loaded 169 sklearn modules
     (+144,928 KiB RSS on jts3.local, 2026-08-06): jasper/service_state/vad.py imported
     openwakeword with no guard of its own and free-rode on jasper-voice
-    importing jasper.service_state.wake first. scripts/probe-wake-gate.py constructs
+    importing jasper.service_state.wake first. Any other caller constructs
     SpeechVAD without that import order.
     """
     probe = (

@@ -58,11 +58,10 @@ def test_bridge_does_not_elect_process_wide_rt_to_avoid_rttime_startup_kill() ->
     assert _value_for(unit, "Nice") == "-10"
 
 
-def test_bridge_sources_wake_corpus_env_after_system_env() -> None:
-    """The recorder UI writes optional corpus-output flags under
-    /var/lib/jasper because jasper-web cannot write /etc. The bridge
-    must source that file after /etc/jasper/jasper.env so UI-enabled
-    corpus outputs take effect on restart.
+def test_bridge_sources_usb_mic_env_after_system_env() -> None:
+    """The web UI writes USB-mic export intent under /var/lib/jasper
+    because jasper-web cannot write /etc; the bridge sources it after
+    /etc/jasper/jasper.env so the household choice wins.
     """
     unit = UNIT_PATH.read_text()
     env_files = [
@@ -73,11 +72,8 @@ def test_bridge_sources_wake_corpus_env_after_system_env() -> None:
 
     assert "-/etc/jasper/jasper.env" in env_files
     assert "-/var/lib/jasper/usb_mic.env" in env_files
-    assert "-/var/lib/jasper/wake_corpus_bridge.env" in env_files
-    assert (
-        env_files.index("-/etc/jasper/jasper.env")
-        < env_files.index("-/var/lib/jasper/usb_mic.env")
-        < env_files.index("-/var/lib/jasper/wake_corpus_bridge.env")
+    assert env_files.index("-/etc/jasper/jasper.env") < env_files.index(
+        "-/var/lib/jasper/usb_mic.env"
     )
 
 

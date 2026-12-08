@@ -40,7 +40,7 @@ LEADER_G = {
     "channel": "left",
     "bond_id": "bond-x",
     "leader_addr": "",
-    "peer_addr": "192.168.1.92",
+    "peer_addr": "192.168.1.50",
     "peer_name": "jts3",
     "trim_db": 0.0,
 }
@@ -160,7 +160,7 @@ def sync_env(loop_thread, monkeypatch):
         rooms,
         "discover_speakers_cached",
         lambda: [
-            {"address": "192.168.1.92", "name": "jts3", "hostname": "jts3"}
+            {"address": "192.168.1.50", "name": "jts3", "hostname": "jts3"}
         ],
     )
     monkeypatch.setattr(
@@ -256,7 +256,7 @@ def test_start_rejects_unbonded_follower_ambiguous_and_bad_channels(
         rooms,
         "discover_speakers_cached",
         lambda: [
-            {"address": "192.168.1.92", "name": "jts3"},
+            {"address": "192.168.1.50", "name": "jts3"},
             {"address": "192.168.1.93", "name": "jts4"},
         ],
     )

@@ -35,12 +35,12 @@ TOKEN = "x" * 43
 
 
 # ---- Coords fixtures ------------------------------------------------------
-# Sunset Park is inside the NYC bbox (subway + bus + Citi Bike cards render);
+# Midtown Manhattan is inside the NYC bbox (subway + bus + Citi Bike cards render);
 # London is outside every provider's bbox (no-coverage card).
 NYC_STATE = {
-    "JASPER_TRANSIT_LAT": "40.646",
-    "JASPER_TRANSIT_LON": "-73.994",
-    "JASPER_TRANSIT_DISPLAY_NAME": "Sunset Park, Brooklyn",
+    "JASPER_TRANSIT_LAT": "40.76",
+    "JASPER_TRANSIT_LON": "-73.99",
+    "JASPER_TRANSIT_DISPLAY_NAME": "Midtown, Manhattan",
 }
 LONDON_STATE = {
     "JASPER_TRANSIT_LAT": "51.5",
@@ -156,8 +156,8 @@ def test_with_coords_renders_subway_card_and_locked_bus_card(stub_gbfs):
     assert "Travel time" in out
     assert "NYC Subway" in out
     assert "provider-card" in out
-    # Subway picker present (B12 = 9 Av is the nearest hit).
-    assert "9 Av" in out
+    # Subway picker present (Port Authority is the nearest hit).
+    assert "Port Authority" in out
     # Bus card locked: no key set, so only the register CTA + key input.
     assert "needs an API key" in out
     # The needs-a-key badge names its state, never a colour of its own.
@@ -241,7 +241,7 @@ def test_flash_renders_canonical_banner():
     assert "banner--ok" in _render({}, flash="Cleared transit settings. Voice restarting.")
     assert "banner--danger" in _render({}, flash="MTA BusTime rejected that key (probe failed).")
     # A neutral flash (e.g. the geocode "Found location: …") -> info banner.
-    assert "banner--info" in _render({}, flash="Found location: Sunset Park")
+    assert "banner--info" in _render({}, flash="Found location: Midtown")
     # No flash → no banner element.
     assert 'class="banner' not in _render({})
 

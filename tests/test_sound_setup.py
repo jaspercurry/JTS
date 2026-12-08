@@ -2134,8 +2134,8 @@ def test_apply_measured_crossover_geometry_refuses_an_unreconcilable_declaration
         )
 
 
-LEFT_APPLE_SERIAL = "DWH53530FHL2FN3AC"
-RIGHT_APPLE_SERIAL = "DWH53530FLL2FN3A3"
+LEFT_APPLE_SERIAL = "DWH00000000000001"
+RIGHT_APPLE_SERIAL = "DWH00000000000002"
 
 
 def _apple_cards(*serials: str) -> list[OutputCardFact]:

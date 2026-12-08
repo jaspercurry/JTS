@@ -54,7 +54,7 @@ def test_raw0_packet_size_matches_1280_samples_16k_mono_s16le():
 
 
 def test_udp_mic_reader_bind_conflict_raises_guided_unavailable():
-    # A live wake-corpus session (or anything) already bound to raw0's UDP
+    # Any process already bound to raw0's UDP
     # port must surface as the harness's own guided "mic unavailable" error,
     # not a raw EADDRINUSE traceback — and the caller's socket must be closed
     # so we don't leak an fd on the failed construction.

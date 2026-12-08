@@ -257,22 +257,22 @@ def test_assistant_loudness_profile_path_override(monkeypatch):
 
 def test_weather_default_coordinates_from_weather_env(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
-    monkeypatch.setenv("JASPER_WEATHER_LAT", "40.653")
-    monkeypatch.setenv("JASPER_WEATHER_LON", "-74.007")
-    monkeypatch.setenv("JASPER_WEATHER_DISPLAY_NAME", "Sunset Park, Brooklyn")
+    monkeypatch.setenv("JASPER_WEATHER_LAT", "40.76")
+    monkeypatch.setenv("JASPER_WEATHER_LON", "-73.99")
+    monkeypatch.setenv("JASPER_WEATHER_DISPLAY_NAME", "Midtown, Manhattan")
     monkeypatch.setenv("JASPER_WEATHER_UNITS", "fahrenheit")
     cfg = Config.from_env()
-    assert cfg.weather_default_lat == 40.653
-    assert cfg.weather_default_lon == -74.007
-    assert cfg.weather_default_display_name == "Sunset Park, Brooklyn"
-    assert cfg.weather_prompt_location == "Sunset Park, Brooklyn"
+    assert cfg.weather_default_lat == 40.76
+    assert cfg.weather_default_lon == -73.99
+    assert cfg.weather_default_display_name == "Midtown, Manhattan"
+    assert cfg.weather_prompt_location == "Midtown, Manhattan"
     assert cfg.weather_units == "fahrenheit"
 
 
 @pytest.mark.parametrize("lat, lon, expected", [
-    ("40.653", "-74.007", (40.653, -74.007, "341, 39th Street, Brooklyn")),
-    ("nan", "-74.007", (None, None, "")),
-    ("40.653", "-181", (None, None, "")),
+    ("40.76", "-73.99", (40.76, -73.99, "350 Fifth Avenue, Manhattan")),
+    ("nan", "-73.99", (None, None, "")),
+    ("40.76", "-181", (None, None, "")),
 ], ids=["usable", "nan", "out_of_range"])
 def test_weather_default_falls_back_to_a_usable_transit_location(
     monkeypatch, lat, lon, expected,
@@ -287,7 +287,7 @@ def test_weather_default_falls_back_to_a_usable_transit_location(
     monkeypatch.setenv("JASPER_TRANSIT_LON", lon)
     monkeypatch.setenv(
         "JASPER_TRANSIT_DISPLAY_NAME",
-        "341, 39th Street, Brooklyn",
+        "350 Fifth Avenue, Manhattan",
     )
     cfg = Config.from_env()
     assert (
@@ -299,7 +299,7 @@ def test_weather_default_falls_back_to_a_usable_transit_location(
 
 def test_weather_coordinate_pair_must_be_complete(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
-    monkeypatch.setenv("JASPER_WEATHER_LAT", "40.653")
+    monkeypatch.setenv("JASPER_WEATHER_LAT", "40.76")
     monkeypatch.delenv("JASPER_WEATHER_LON", raising=False)
     with pytest.raises(RuntimeError, match="JASPER_WEATHER_LAT"):
         Config.from_env()

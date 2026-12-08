@@ -14,7 +14,7 @@ wake-detection input; this module only *consumes* the already-emitted stream,
 matching AGENTS.md's rule that raw0 stays corpus/tooling-only. On a Pi with no XVF3800 (or no bridge running),
 nothing feeds :9879 and ``UdpMicReader`` fails loudly on a read timeout
 rather than hanging forever — see :meth:`UdpMicReader.read_chunk`. If the raw0
-port is already held (e.g. a live wake-corpus session), construction fails
+port is already held by another process, construction fails
 loudly with a guided :class:`MicSourceUnavailableError` rather than a raw
 ``EADDRINUSE`` traceback — see :meth:`UdpMicReader.__init__`.
 
@@ -127,17 +127,15 @@ class UdpMicReader:
         try:
             self._sock.bind((host, port))
         except OSError as e:
-            # Most commonly EADDRINUSE: a live wake-corpus session is already
-            # bound to raw0's :9879 (only one process can hold the UDP port).
+            # Most commonly EADDRINUSE: another process is already bound to
+            # raw0's :9879 (only one process can hold the UDP port).
             # Surface it as the harness's own "mic unavailable" signal with a
             # guided message rather than a raw bind traceback.
             self._sock.close()
             raise MicSourceUnavailableError(
                 f"could not bind {host}:{port} for the raw0 mic leg ({e}). "
-                "Another process may hold it — most often a live wake-corpus "
-                "recording session (they share raw0's :9879). Stop that "
-                "session and retry, or point --mic at a dedicated capture "
-                "device (alsa:<device>)."
+                "Another process may hold it. Stop that process and retry, "
+                "or point --mic at a dedicated capture device (alsa:<device>)."
             ) from e
         self._timeout_seconds = timeout_seconds
 

@@ -68,7 +68,7 @@ def test_load_stations_returns_empty_for_invalid_utf8(
 ) -> None:
     (tmp_path / "mta_stations.csv").write_bytes(
         b"stop_id,stop_name,borough,lines,lat,lon,north_label,south_label\n"
-        b"B12,\xff,Bk,D,40.646,-73.994,Manhattan,Coney Island\n"
+        b"B12,\xff,Bk,D,40.758,-73.985,Manhattan,Coney Island\n"
     )
     _point_loader_at(monkeypatch, tmp_path)
 

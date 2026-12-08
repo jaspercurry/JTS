@@ -401,20 +401,16 @@ def test_post_disconnect_clears_and_restarts(monkeypatch):
     assert restarted["n"] == 1
 
 
-def test_credentials_for_copy_returns_creds_with_csrf(monkeypatch):
+def test_no_route_returns_the_stored_token(monkeypatch):
     token = "f" * 64
     monkeypatch.setattr(ha, "read_env_file", lambda path: _state_connected())
-    # Header-form CSRF (the JS sends X-CSRF-Token).
     h = _make_request("/credentials-for-copy", body=b"", cookies="jts_csrf=" + token)
     h.headers["X-CSRF-Token"] = token
     h.do_POST()
-    assert h.status == 200
-    payload = json.loads(h.wfile.getvalue().decode())
-    assert payload["url"] == "http://homeassistant.local:8123"
-    assert payload["token"].startswith("eyJ0eXAi")
+    assert h.status == int(http.HTTPStatus.NOT_FOUND)
 
 
-def test_confirm_copy_and_ha_credentials_via_node():
+def test_confirm_and_copy_via_node():
     node = shutil.which("node")
     if node is None:
         pytest.skip("node not on PATH")

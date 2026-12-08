@@ -220,7 +220,7 @@ docs = [
 ]
 
 [[subsystem]]
-id = "wake-and-wake-corpus"
+id = "wake"
 safety = "voice-runtime"
 code = [
   # voice_daemon.py hosts WakeLoop, so wake-internals changes here should
@@ -233,13 +233,8 @@ code = [
   "jasper/service_state/wake_models.py",
   "jasper/service_state/wake_events.py",
   "jasper/service_state/wake_ports.py",
-  "wake_training/**",
   "jasper/web/wake_setup.py",
-  "jasper/web/wake_corpus_setup.py",
-  "jasper/wake_corpus/**",
-  "jasper/cli/wake_*.py",
   "scripts/*wake*",
-  "scripts/*corpus*",
 ]
 docs = [
   "AGENTS.md",

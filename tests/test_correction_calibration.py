@@ -781,7 +781,7 @@ def test_vendor_fetched_umik_is_stored_as_the_negated_response(tmp_path: Path):
         return UMIK_0DEG_CAL.encode("utf-8")
 
     record = vendor.fetch_vendor_calibration(
-        model_key="minidsp_umik2", serial="810-8494", root=tmp_path,
+        model_key="minidsp_umik2", serial="000-0001", root=tmp_path,
         opener=fake_open,
     )
 

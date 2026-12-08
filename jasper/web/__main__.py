@@ -35,9 +35,7 @@ import os
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
-from socketserver import BaseRequestHandler, StreamRequestHandler
+from http.server import ThreadingHTTPServer
 from jasper.playback_state.install_profile import (
     VALID_INSTALL_PROFILES,
     Capability,
@@ -45,7 +43,6 @@ from jasper.playback_state.install_profile import (
     read_install_profile,
 )
 from jasper.audio_control import volume_process
-from jasper.service_state import wake_ports
 from jasper.platform.log_event import log_event
 from jasper.active_speaker.audition import recover_web_audition
 from jasper.audio_control.camilla import primary_controller
@@ -109,139 +106,6 @@ def _serve_forever(server, label: str) -> None:
         logger.exception("jasper-web %s worker crashed", label)
 
 
-def _wake_corpus_ports_from_env() -> dict[str, int]:
-    """Resolve wake-corpus UDP ports for the combined jasper-web unit."""
-    return wake_ports.build_ports(
-        aec_on_port=int(os.environ.get(
-            "JASPER_WAKE_CORPUS_AEC_ON_PORT",
-            str(wake_ports.DEFAULT_AEC_ON_PORT),
-        )),
-        aec_off_port=int(os.environ.get(
-            "JASPER_WAKE_CORPUS_AEC_OFF_PORT",
-            str(wake_ports.DEFAULT_AEC_OFF_PORT),
-        )),
-        aec_dtln_port=int(os.environ.get(
-            "JASPER_WAKE_CORPUS_AEC_DTLN_PORT",
-            str(wake_ports.DEFAULT_AEC_DTLN_PORT),
-        )),
-        aec_raw0_port=int(os.environ.get(
-            "JASPER_WAKE_CORPUS_AEC_RAW0_PORT",
-            str(wake_ports.DEFAULT_AEC_RAW0_PORT),
-        )),
-        aec_ref_port=int(os.environ.get(
-            "JASPER_WAKE_CORPUS_AEC_REF_PORT",
-            str(wake_ports.DEFAULT_AEC_REF_PORT),
-        )),
-        aec_usb_raw_port=int(os.environ.get(
-            "JASPER_WAKE_CORPUS_AEC_USB_RAW_PORT",
-            str(wake_ports.DEFAULT_AEC_USB_RAW_PORT),
-        )),
-        aec_usb_webrtc_port=int(os.environ.get(
-            "JASPER_WAKE_CORPUS_AEC_USB_WEBRTC_PORT",
-            str(wake_ports.DEFAULT_AEC_USB_WEBRTC_PORT),
-        )),
-        aec_usb_dtln_port=int(os.environ.get(
-            "JASPER_WAKE_CORPUS_AEC_USB_DTLN_PORT",
-            str(wake_ports.DEFAULT_AEC_USB_DTLN_PORT),
-        )),
-        aec_chip_aec_150_port=int(os.environ.get(
-            "JASPER_WAKE_CORPUS_AEC_CHIP_AEC_150_PORT",
-            str(wake_ports.DEFAULT_AEC_CHIP_AEC_150_PORT),
-        )),
-        aec_chip_aec_210_port=int(os.environ.get(
-            "JASPER_WAKE_CORPUS_AEC_CHIP_AEC_210_PORT",
-            str(wake_ports.DEFAULT_AEC_CHIP_AEC_210_PORT),
-        )),
-        aec_xvf_raw0_webrtc_aec3_port=int(os.environ.get(
-            "JASPER_WAKE_CORPUS_AEC_XVF_RAW0_WEBRTC_AEC3_PORT",
-            str(wake_ports.DEFAULT_AEC_XVF_RAW0_WEBRTC_AEC3_PORT),
-        )),
-        aec_xvf_raw0_dtln_port=int(os.environ.get(
-            "JASPER_WAKE_CORPUS_AEC_XVF_RAW0_DTLN_PORT",
-            str(wake_ports.DEFAULT_AEC_XVF_RAW0_DTLN_PORT),
-        )),
-        aec3_sweep_ports={
-            leg: int(os.environ.get(
-                f"JASPER_WAKE_CORPUS_AEC3_SWEEP_{leg.upper()}_PORT",
-                str(port),
-            ))
-            for leg, port in wake_ports.DEFAULT_AEC3_SWEEP_PORTS.items()
-        },
-        include_dtln=os.environ.get("JASPER_WAKE_CORPUS_DTLN", "1") != "0",
-        include_usb=os.environ.get("JASPER_WAKE_CORPUS_USB", "1") != "0",
-    )
-
-
-def _make_lazy_wake_corpus_server(
-    target,
-    *,
-    output_dir: Path,
-    ports: dict[str, int],
-) -> ThreadingHTTPServer:
-    """Bind `/wake-corpus/` without importing NumPy until first use."""
-
-    class _LazyWakeCorpusHandler(BaseHTTPRequestHandler):
-        _load_lock = threading.Lock()
-        _loaded = False
-
-        @classmethod
-        def _load_real_handler(cls) -> None:
-            if cls._loaded:
-                return
-            with cls._load_lock:
-                if cls._loaded:
-                    return
-
-                from . import wake_corpus_setup  # lazy: numpy import cost
-
-                backend = wake_corpus_setup.RecordingBackend(
-                    output_dir=output_dir,
-                    ports=ports,
-                )
-                backend.start()
-                real_cls = wake_corpus_setup.make_handler_class(backend)
-
-                for base in reversed(real_cls.mro()):
-                    if base in {
-                        object,
-                        BaseRequestHandler,
-                        StreamRequestHandler,
-                        BaseHTTPRequestHandler,
-                    }:
-                        continue
-                    for name, value in base.__dict__.items():
-                        if name.startswith("__") or name == "log_request":
-                            continue
-                        setattr(cls, name, value)
-                cls._loaded = True
-                logger.info(
-                    "jasper-web /wake-corpus loaded recorder lazily "
-                    "(output=%s legs=%s)",
-                    output_dir,
-                    ",".join(ports.keys()),
-                )
-
-        def _delegate(self, method_name: str) -> None:
-            try:
-                self.__class__._load_real_handler()
-            except Exception as e:  # noqa: BLE001
-                logger.exception("wake-corpus lazy load failed")
-                self.send_error(503, f"wake-corpus recorder unavailable: {e}")
-                return
-            getattr(self, method_name)()
-
-        def do_GET(self) -> None:  # noqa: N802
-            self._delegate("do_GET")
-
-        def do_POST(self) -> None:  # noqa: N802
-            self._delegate("do_POST")
-
-        def do_DELETE(self) -> None:  # noqa: N802
-            self._delegate("do_DELETE")
-
-    return _systemd.make_http_server(target, _LazyWakeCorpusHandler)
-
-
 def _make_spotify_server(target: object) -> ThreadingHTTPServer:
     return spotify_setup.make_server(
         target,
@@ -285,19 +149,6 @@ def _make_wake_server(target: object) -> ThreadingHTTPServer:
     )
 
 
-def _make_wake_corpus_server(target: object) -> ThreadingHTTPServer:
-    return _make_lazy_wake_corpus_server(
-        target,
-        output_dir=Path(
-            os.environ.get(
-                "JASPER_WAKE_CORPUS_OUTPUT",
-                "/var/lib/jasper/enrollment_positives",
-            )
-        ),
-        ports=_wake_corpus_ports_from_env(),
-    )
-
-
 # `requires` is the tier gate: WAKE_DETECTION for the always-on wake/mic/AEC
 # pages, None for the pages every tier hosts. Nothing here names a profile.
 WIZARD_SPECS: tuple[WizardSpec, ...] = (
@@ -336,10 +187,6 @@ WIZARD_SPECS: tuple[WizardSpec, ...] = (
     WizardSpec(
         "/weather", "JASPER_WEATHER_WEB_PORT", 8779, weather_setup.make_server,
         requires=None,
-    ),
-    WizardSpec(
-        "/wake-corpus", "JASPER_WAKE_CORPUS_WEB_PORT", 8782,
-        _make_wake_corpus_server, requires=Capability.WAKE_DETECTION,
     ),
     WizardSpec(
         "/speaker", "JASPER_SPEAKER_WEB_PORT", 8783, _make_speaker_server,
