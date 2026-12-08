@@ -42,7 +42,6 @@ ClockDomainContract = Literal[
     "independent",
     "measured_sync_required",
 ]
-ChipAecQualification = Literal["approved", "needs_calibration"]
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$")
 
 # The only values ``DacProfile.__post_init__`` accepts for ``final_edge_format``.
@@ -171,8 +170,6 @@ class DacProfile:
     supports_active_outputd_lane: bool = False
     active_outputd_lane_channels: int | None = None
     mixer_controls: tuple[MixerControl, ...] = ()
-    chip_aec_qualification: ChipAecQualification = "needs_calibration"
-    chip_aec_detail: str = ""
     dtoverlay: str | None = None
     # The DECLARED sample format the DAC's hw device should open at, at the
     # final ALSA edge, and it is now what outputd ASKS ALSA for.
@@ -249,11 +246,6 @@ class DacProfile:
             raise ValueError(
                 f"{self.id}: unsupported clock_domain_contract "
                 f"{self.clock_domain_contract!r}"
-            )
-        if self.chip_aec_qualification not in ("approved", "needs_calibration"):
-            raise ValueError(
-                f"{self.id}: unsupported chip_aec_qualification "
-                f"{self.chip_aec_qualification!r}"
             )
         if self.final_edge_format not in FINAL_EDGE_FORMATS:
             raise ValueError(
@@ -358,8 +350,6 @@ APPLE_USB_C_DONGLE = DacProfile(
     # width-aware single-ALSA active lane used by wider coherent DACs.
     supports_active_outputd_lane=True,
     active_outputd_lane_channels=2,
-    chip_aec_qualification="approved",
-    chip_aec_detail="Apple USB-C dongle is the measured known-good chip-AEC baseline",
     # Measured stable floor on Apple-dongle lab boxes: CamillaDSP chunk 256 /
     # target 1536, outputd period 128 / dac_buffer 256. The exact 4x Camilla
     # target (1024) caused USB bridge playback xruns on jts.local under the
@@ -418,11 +408,6 @@ HIFIBERRY_DAC8X = DacProfile(
     supported_card_matches=(r"\bsnd_rpi_hifiberry_dac8x\b",),
     supports_active_outputd_lane=True,
     active_outputd_lane_channels=8,
-    chip_aec_qualification="approved",
-    chip_aec_detail=(
-        "HiFiBerry DAC8x is a measured chip-AEC profile: jts3, Studio "
-        "silicon under the base overlay/driver, per HiFiBerry's datasheet"
-    ),
     dtoverlay="hifiberry-dac8x",
     # HiFiBerry's own datasheet prescribes this overlay for DAC8x Studio boards
     # too, so the evidence below is Studio silicon running the base driver. It
@@ -585,10 +570,6 @@ INNOMAKER_HIFI_AMP_PRO = DacProfile(
     # which only commissioning produces — so this flag makes the layout
     # SELECTABLE at /sound/speaker/ and leaves a running box byte-identically
     # passive until it is commissioned.
-    #
-    # Remaining per-board work, which does not gate the lane: chip-AEC
-    # qualification, which stays needs_calibration below. (The latency floor was
-    # the other item and is now declared — see below.)
     supports_active_outputd_lane=True,
     active_outputd_lane_channels=2,
     final_edge_format="S32_LE",
@@ -610,9 +591,6 @@ INNOMAKER_HIFI_AMP_PRO = DacProfile(
         outputd_period_frames=128,
         outputd_dac_buffer_frames=512,
     ),
-    chip_aec_detail=(
-        "InnoMaker HiFi AMP Pro needs per-profile chip-AEC timing calibration"
-    ),
     # Boot overlay SSOT consumed by the root audio-hardware reconciler.
     dtoverlay="merus-amp",
 )
@@ -632,10 +610,6 @@ DUAL_APPLE_USB_C_DAC_4CH = DacProfile(
     requires_same_usb_bus=True,
     supports_active_outputd_lane=True,
     active_outputd_lane_channels=4,
-    chip_aec_detail=(
-        "dual Apple dongle profile has a measured-sync contract and needs "
-        "calibration before arming production chip AEC"
-    ),
     # THE CHILDREN'S FLOOR, INHERITED VERBATIM. Both children ARE
     # APPLE_USB_C_DONGLE (``child_profile_ids``), so the empirically-measured
     # Apple floor is this composite's floor: the same silicon, driven at the

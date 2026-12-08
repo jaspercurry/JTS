@@ -119,7 +119,6 @@ def test_render_has_echo_choices_and_advanced_fusion():
     ):
         assert f'id="profile-{profile}"' in html
     assert "Advanced wake fusion" in html
-    assert 'id="profile-xvf_chip_aec_testing"' not in html
     assert "Legacy hardware AEC test intent" not in html
 
 

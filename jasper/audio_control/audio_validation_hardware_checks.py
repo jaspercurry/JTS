@@ -503,7 +503,6 @@ def _hardware_recommendation(checks: Mapping[str, Mapping[str, Any]]) -> str:
         "runtime_identity",
         "runtime_profile",
         "mic_detected",
-        "dac_support",
         "runtime_env",
         "service_state",
         "dac_reference",

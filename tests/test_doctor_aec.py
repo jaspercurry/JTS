@@ -1312,7 +1312,7 @@ def test_chip_aec_alignment_row_follows_the_published_record(
         ("xvf_chip_aec", "xvf_chip_aec", True),
         ("xvf_chip_aec", "custom", False),
         ("xvf_chip_aec", "xvf_software_aec3", False),
-        ("xvf_chip_aec_testing", "xvf_chip_aec", False),
+        ("auto", "xvf_chip_aec", False),
         ("", "xvf_chip_aec", True),
         ("", "custom", False),
     ],
@@ -1660,8 +1660,9 @@ def test_audio_validation_advisory_status_for_chip_aec(summary, expected_status)
     [
         ("hifiberry_dac8x", {}, aec.REASON_VALIDATION_PASSIVE_EVIDENCE),
         ("apple_usb_c_dongle", {}, aec.REASON_VALIDATION_PASSIVE_EVIDENCE),
-        ("innomaker_hifi_amp_pro", {}, aec.REASON_VALIDATION_ADVISORY),
-        ("unknown", {}, aec.REASON_VALIDATION_ADVISORY),
+        # ADR-0450: the output DAC no longer gates chip AEC.
+        ("innomaker_hifi_amp_pro", {}, aec.REASON_VALIDATION_PASSIVE_EVIDENCE),
+        ("unknown", {}, aec.REASON_VALIDATION_PASSIVE_EVIDENCE),
         (
             "apple_usb_c_dongle",
             {"chip_convergence": "fail"},
@@ -1669,7 +1670,7 @@ def test_audio_validation_advisory_status_for_chip_aec(summary, expected_status)
         ),
     ],
 )
-def test_audio_validation_passive_evidence_follows_dac_approval(
+def test_audio_validation_passive_evidence_needs_every_required_check(
     dac_id, check_overrides, expected_reason
 ):
     statuses = {

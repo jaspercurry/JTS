@@ -16,12 +16,6 @@ from jasper.platform import atomic_io
 from jasper.audio_routes import enhanced_aec
 from jasper.service_state import wake_models
 from jasper.aec.bridge_telemetry import BRIDGE_STATS_PATH_ENV
-from jasper.chip_aec.policy import (
-    ACTION_FIX_MIC_PROFILE,
-    BLOCKER_DAC,
-    BLOCKER_MIC,
-    CHIP_AEC_BLOCKER_CODES,
-)
 from jasper.cli.doctor import aec
 from jasper.control import aec_endpoints
 from jasper.control.handlers import aec as aec_routes
@@ -533,13 +527,7 @@ def test_audio_profile_status_answers_the_same_on_doctor_and_aec(
     )
 
     assert endpoint["microphone"] == from_doctor["microphone"]
-    endpoint_profile = dict(endpoint["audio_profile"])
-    doctor_profile = dict(from_doctor["audio_profile"])
-    assert (
-        endpoint_profile.pop("chip_aec_gate")["status"]
-        == doctor_profile.pop("chip_aec_gate")["status"]
-    )
-    assert endpoint_profile == doctor_profile
+    assert endpoint["audio_profile"] == from_doctor["audio_profile"]
 
 
 
@@ -595,7 +583,6 @@ def test_aec_full_status_includes_legs_and_threshold(
     assert status["legs"]["dtln"]["configured"] is True
     assert status["legs"]["chip_aec"]["configured"] is False
     assert status["legs"]["chip_aec"]["available"] is True
-    assert status["chip_aec_gate"]["status"] == "approved"
     assert status["threshold"] == 0.40
     assert status["audio_profile"]["requested"] == "xvf_software_aec3"
     assert status["audio_profile"]["active"] == "xvf_software_aec3"
@@ -1093,7 +1080,6 @@ def test_aec_full_status_auto_profile_resolves_chip_when_available(
     assert status["audio_profile"]["validation_profile"] == "xvf_chip_aec"
     assert status["mic_settings"]["echo"]["mode"] == "hardware_chip_aec"
     assert status["mic_settings"]["echo"]["software_aec3"]["bypassed"] is True
-    assert status["chip_aec_gate"]["production_available"] is True
 
 
 def test_custom_chip_beam_toggle_uses_saved_intent_until_reconcile(
@@ -1139,51 +1125,6 @@ def test_custom_chip_beam_toggle_uses_saved_intent_until_reconcile(
     assert toggles["chip_aec_150"]["checked"] is True
     assert toggles["chip_aec_150"]["applied"] is False
     assert toggles["chip_aec_150"]["status"] == "starting"
-
-
-@pytest.mark.parametrize("profile", ["xvf_chip_aec_testing", "chip_aec_trial"])
-def test_aec_full_status_testing_profile_cannot_bypass_managed_xvf_policy(
-    aec_mode_file, wake_model_file, monkeypatch, profile,
-):
-    aec_mode_file.write_text(
-        f"JASPER_AUDIO_INPUT_PROFILE={profile}\n"
-        "JASPER_AEC_MODE=auto\n"
-        "JASPER_WAKE_LEG_RAW=0\n"
-        "JASPER_WAKE_LEG_DTLN=0\n"
-        "JASPER_WAKE_LEG_CHIP_AEC=1\n"
-    )
-    monkeypatch.setattr(aec_endpoints, "_aec_bridge_active", lambda: True)
-    monkeypatch.delenv("JASPER_WAKE_THRESHOLD", raising=False)
-    _stub_xvf_runtime(monkeypatch)
-    monkeypatch.setattr(
-        aec_endpoints,
-        "fresh_jasper_env",
-        lambda: {
-            "JASPER_MIC_DEVICE": "udp:9876",
-            "JASPER_AEC_MIC_DEVICE": "Array",
-            "JASPER_AUDIO_DAC_ID": "mystery_usb_audio",
-            "JASPER_AEC_CHIP_AEC_ENABLED": "0",
-            "JASPER_AEC_CHIP_AEC_ALIGNMENT_STATUS": "unavailable",
-            "JASPER_AEC_CHIP_AEC_ALIGNMENT_REASON": "output profile is not approved",
-            "JASPER_AEC_CHIP_AEC_ALIGNMENT_ACTION": "Choose an approved output profile",
-            "JASPER_AEC_CHIP_AEC_DAC_STATUS": "testing",
-            "JASPER_AEC_CHIP_AEC_DAC_SOURCE": "explicit_testing",
-            "JASPER_AEC_CHIP_AEC_DAC_DETAIL": "operator validation",
-        },
-    )
-
-    status = aec_endpoints.aec_full_status()
-
-    assert status["profile"] == "xvf_chip_aec_testing"
-    assert status["audio_profile"]["requested"] == "xvf_chip_aec"
-    assert status["audio_profile"]["active"] is None
-    assert status["audio_profile"]["state"] == "unavailable"
-    assert status["audio_profile"]["validation_profile"] == "xvf_chip_aec"
-    assert status["chip_aec_gate"]["status"] == "testing"
-    assert status["chip_aec_gate"]["auto_allowed"] is False
-    assert status["chip_aec_gate"]["testing_available"] is True
-    assert status["legs"]["chip_aec"]["available"] is True
-    assert status["legs"]["chip_aec"]["production_available"] is False
 
 
 def test_aec_full_status_flex_linear_auto_parks_without_software_fallback(
@@ -1267,63 +1208,6 @@ def test_aec_full_status_chip_aec_request_never_reports_stale_software_fallback(
     assert status["microphone"]["processing_mode"] == "Chip-AEC parked"
     assert status["mic_settings"]["echo"]["mode"] == "hardware_chip_aec_pending"
     assert "not applied" in " ".join(status["microphone"]["warnings"])
-
-
-def test_aec_full_status_explicit_chip_failure_reports_actionable_park(
-    aec_mode_file, wake_model_file, monkeypatch,
-):
-    """Unsupported managed hardware-AEC remains parked and actionable."""
-    aec_mode_file.write_text(
-        "JASPER_AUDIO_INPUT_PROFILE=xvf_chip_aec\n"
-        "JASPER_AEC_MODE=auto\n"
-        "JASPER_WAKE_LEG_RAW=0\n"
-        "JASPER_WAKE_LEG_DTLN=0\n"
-        "JASPER_WAKE_LEG_CHIP_AEC=1\n"
-    )
-    monkeypatch.setattr(aec_endpoints, "_aec_bridge_active", lambda: True)
-    monkeypatch.delenv("JASPER_WAKE_THRESHOLD", raising=False)
-    _stub_xvf_runtime(monkeypatch)
-    monkeypatch.setattr(
-        aec_endpoints,
-        "fresh_jasper_env",
-        lambda: {
-            "JASPER_MIC_DEVICE": "udp:9876",
-            "JASPER_AEC_MIC_DEVICE": "Array",
-            "JASPER_AUDIO_DAC_ID": "dual_apple_usb_c_dac_4ch",
-            "JASPER_AEC_CHIP_AEC_ENABLED": "0",
-            "JASPER_AEC_CHIP_AEC_ALIGNMENT_STATUS": "unavailable",
-            "JASPER_AEC_CHIP_AEC_ALIGNMENT_REASON": "output profile needs calibration",
-            "JASPER_AEC_CHIP_AEC_ALIGNMENT_ACTION": "Choose an approved output profile",
-            "JASPER_AEC_CHIP_AEC_DAC_ID": "dual_apple_usb_c_dac_4ch",
-            "JASPER_AEC_CHIP_AEC_DAC_STATUS": "needs_calibration",
-            "JASPER_AEC_CHIP_AEC_DAC_SOURCE": "static",
-            "JASPER_AEC_CHIP_AEC_DAC_DETAIL": (
-                "Dual Apple USB-C DAC measured-sync contract needs validation"
-            ),
-        },
-    )
-
-    status = aec_endpoints.aec_full_status()
-
-    assert status["bridge_role"] == "pending"
-    assert status["software_aec3"]["active"] is False
-    assert status["raw_intent"]["leg_chip_aec"] is True
-    assert status["legs"]["chip_aec"]["configured"] is False
-    assert status["legs"]["raw"]["configured"] is False
-    assert status["audio_profile"]["selection"] == "xvf_chip_aec"
-    assert status["audio_profile"]["requested"] == "xvf_chip_aec"
-    assert status["audio_profile"]["active"] is None
-    assert status["audio_profile"]["state"] == "unavailable"
-    assert status["audio_profile"]["action"] == "Choose an approved output profile"
-    assert status["mic_settings"]["echo"]["mode"] == "hardware_chip_aec_pending"
-    hardware = next(
-        choice
-        for choice in status["mic_settings"]["echo"]["choices"]
-        if choice["profile"] == "xvf_chip_aec"
-    )
-    assert hardware["selected"] is True
-    assert hardware["enabled"] is False
-    assert hardware["status"] == "needs calibration"
 
 
 def test_aec_full_status_names_stale_saved_aec_card(
@@ -1475,102 +1359,3 @@ def test_write_aec_leg_chip_aec_150_writes_boolean(aec_mode_file):
     assert "JASPER_WAKE_LEG_RAW=1" in body   # preserved
     assert "JASPER_AUDIO_INPUT_PROFILE=custom" in body
     assert aec_endpoints._read_aec_state()["leg_chip_aec_150"] is True
-
-
-# ---------- chip_aec_gate blockers: one canonical vocabulary ----------------
-#
-# `chip_aec_gate.blockers` once carried two vocabularies on one JSON field:
-# the ChipAecGate dataclass emitted "mic"/"dac" (and recommended_action
-# switched on them), while jasper-control's _chip_aec_gate overwrote the list
-# with a parallel "mic_beam_plan"/"dac_gate" scheme. A consumer could not
-# reliably switch on the field. These tests pin the unified vocabulary
-# (CHIP_AEC_BLOCKER_CODES) and fail if a mixed/foreign value is reintroduced.
-
-# An approved DAC needs no calibration (no "dac" blocker); an unapproved one
-# does. Pulled from the registry so a profile rename can't silently rot these.
-_APPROVED_DAC_ID = "hifiberry_dac8x"
-_UNAPPROVED_DAC_ID = "mystery_usb_audio_not_in_registry"
-
-
-@pytest.mark.parametrize(
-    ("mic_available", "dac_id", "expected"),
-    [
-        # mic present + approved DAC -> nothing blocks
-        (True, _APPROVED_DAC_ID, set()),
-        # mic absent + approved DAC -> only the mic blocks
-        (False, _APPROVED_DAC_ID, {BLOCKER_MIC}),
-        # mic present + unapproved DAC -> only the DAC blocks
-        (True, _UNAPPROVED_DAC_ID, {BLOCKER_DAC}),
-        # mic absent + unapproved DAC -> both block
-        (False, _UNAPPROVED_DAC_ID, {BLOCKER_MIC, BLOCKER_DAC}),
-    ],
-)
-def test_chip_aec_gate_blockers_use_canonical_vocabulary(
-    mic_available, dac_id, expected,
-):
-    """Every blocker _chip_aec_gate emits is a canonical code, in every
-    mic/DAC permutation — and matches the exact expected set so the
-    gating itself is pinned alongside the vocabulary."""
-    payload = aec_endpoints._chip_aec_gate(
-        {"JASPER_AUDIO_DAC_ID": dac_id},
-        testing_requested=False,
-        mic_available=mic_available,
-    )
-    blockers = payload["blockers"]
-    assert set(blockers) == expected
-    # The whole point of the fix: a consumer can switch on these codes.
-    assert set(blockers) <= CHIP_AEC_BLOCKER_CODES
-    # Mutation guard — the retired foreign vocabulary must never come back.
-    assert "mic_beam_plan" not in blockers
-    assert "dac_gate" not in blockers
-
-
-def test_chip_aec_gate_blockers_never_emit_foreign_codes():
-    """Exhaustive scan: across the mic x DAC matrix, the union of every
-    code _chip_aec_gate can put on `blockers` is exactly the canonical
-    set's subset — reintroducing a second vocabulary fails here."""
-    emitted: set[str] = set()
-    for mic_available in (True, False):
-        for dac_id in (_APPROVED_DAC_ID, _UNAPPROVED_DAC_ID):
-            payload = aec_endpoints._chip_aec_gate(
-                {"JASPER_AUDIO_DAC_ID": dac_id},
-                testing_requested=False,
-                mic_available=mic_available,
-            )
-            emitted.update(payload["blockers"])
-    assert emitted == {BLOCKER_MIC, BLOCKER_DAC}
-    assert emitted <= CHIP_AEC_BLOCKER_CODES
-
-
-def test_chip_aec_gate_recommended_action_reflects_mic_blocker():
-    """recommended_action reads the same vocabulary the gate emits: a
-    missing mic routes the operator to fix the mic first. This was dead
-    before unification because the endpoint's foreign 'mic_beam_plan'
-    code never reached the dataclass that recommended_action inspects."""
-    payload = aec_endpoints._chip_aec_gate(
-        {"JASPER_AUDIO_DAC_ID": _APPROVED_DAC_ID},
-        testing_requested=False,
-        mic_available=False,
-    )
-    assert BLOCKER_MIC in payload["blockers"]
-    assert payload["recommended_action"] == ACTION_FIX_MIC_PROFILE
-
-
-@pytest.mark.parametrize("dac_id", [_APPROVED_DAC_ID, _UNAPPROVED_DAC_ID])
-def test_chip_aec_gate_payload_answers_arming_only_where_it_varies(dac_id):
-    """The payload carries only keys a box can actually differ on (#3073 item 3)."""
-    payload = aec_endpoints._chip_aec_gate(
-        {"JASPER_AUDIO_DAC_ID": dac_id},
-        testing_requested=False,
-        mic_available=True,
-    )
-
-    assert set(payload) == {
-        "dac_id", "status", "source", "detail", "auto_allowed",
-        "recommended_action", "blockers", "mic_available",
-        "production_available", "testing_available", "available",
-    }
-    approved = dac_id == _APPROVED_DAC_ID
-    assert payload["auto_allowed"] is approved
-    assert payload["production_available"] is approved
-    assert payload["available"] is approved

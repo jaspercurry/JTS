@@ -23,7 +23,6 @@ from jasper.runtime_config.audio_profile_state import (
     runtime_env_from_mapping,
 )
 from jasper.aec.bridge_telemetry import read_bridge_stats
-from jasper.chip_aec.policy import resolve_chip_aec_dac_gate
 from jasper.platform.service_units import (
     AEC_BRIDGE_SERVICE,
     CAMILLA_SERVICE,
@@ -46,7 +45,6 @@ from jasper.audio_control.audio_validation_readiness import (
     _rollup_status,
     _readiness_recommendation,
     _runtime_identity_check,
-    _chip_aec_dac_support_check,
     _runtime_profile_check,
     _runtime_env_check,
     _service_state_check,
@@ -125,14 +123,12 @@ def build_chip_aec_readiness_artifact(
     runtime = runtime_env_from_mapping(system_env, process_env=os.environ)
     chip_available = mic_probe.chip_aec_supported
     dac = _dac_details(system_env, outputd_status)
-    chip_gate = resolve_chip_aec_dac_gate(dac.get("id"), outputd_status=outputd_status)
     profile_status = build_audio_profile_status(
         intent,
         runtime,
         mic_probe,
         bridge_active=service_states.get(AEC_BRIDGE_SERVICE) == "active",
         chip_available=chip_available,
-        chip_gate=chip_gate.to_dict(),
     )
     mic = _mic_details(mic_probe)
     checks = {
@@ -154,7 +150,6 @@ def build_chip_aec_readiness_artifact(
                 "chip_beam_plan": "validated",
             },
         ),
-        "dac_support": _chip_aec_dac_support_check(dac),
         "runtime_env": _runtime_env_check(runtime),
         "service_state": _service_state_check(service_states),
         "dac_reference": _dac_reference_check(outputd_status),

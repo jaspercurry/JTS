@@ -91,7 +91,6 @@ def mic_profile_state_path() -> str:
 MIC_ABSENT_NO_LOCAL_OR_ACCESSORY = "no_local_or_accessory_mic"
 MIC_ABSENT_ACCESSORY_UNKNOWN = "accessory_mic_unknown"
 MIC_ABSENT_XVF_CAPTURE_ABSENT = "xvf_capture_absent"
-MIC_ABSENT_CHIP_AEC_BRINGUP_FAILED = "chip_aec_bringup_failed"
 MIC_ABSENT_CHIP_AEC_VALIDATING = "chip_aec_validating"
 MIC_ABSENT_UNKNOWN = "unknown"
 
@@ -100,7 +99,6 @@ MIC_ABSENT_REASONS: frozenset[str] = frozenset(
         MIC_ABSENT_NO_LOCAL_OR_ACCESSORY,
         MIC_ABSENT_ACCESSORY_UNKNOWN,
         MIC_ABSENT_XVF_CAPTURE_ABSENT,
-        MIC_ABSENT_CHIP_AEC_BRINGUP_FAILED,
         MIC_ABSENT_CHIP_AEC_VALIDATING,
         MIC_ABSENT_UNKNOWN,
     }
