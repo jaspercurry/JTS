@@ -171,6 +171,7 @@ class AudioHealthSampler:
         self._transport_park: dict[str, Any] | None = None
         self._service_states: dict[str, dict[str, Any]] = {}
         self._snapshot: dict[str, Any] | None = None
+        self._last_sample_error: dict[str, Any] | None = None
         self._last_route_sample_at = 0.0
         self._counter_baselines = CounterBaselines()
         self._lock = threading.Lock()
@@ -193,6 +194,7 @@ class AudioHealthSampler:
             snapshot = copy.deepcopy(self._snapshot)
         if snapshot is None:
             return None
+        snapshot["last_sample_error"] = self._last_sample_error
         sampled_at = snapshot.get("sampled_at")
         stale_after = max(15.0, self._sample_interval * 3.0)
         if (
@@ -273,8 +275,16 @@ class AudioHealthSampler:
             started = time.monotonic()
             try:
                 self._tick()
-            except MONITOR_ERRORS:
-                logger.exception("audio health sampler tick failed")
+            except Exception as exc:  # noqa: BLE001 - the resident thread is never restarted
+                logger.exception(
+                    "event=audio_health.sample_failed error_type=%s",
+                    type(exc).__name__,
+                )
+                self._last_sample_error = {
+                    "type": type(exc).__name__, "at": self._time(),
+                }
+            else:
+                self._last_sample_error = None
             elapsed = time.monotonic() - started
             # Floor bounds the loop rate when a tick overruns the interval,
             # so a slow tick under load can't collapse it to a tight spin.
