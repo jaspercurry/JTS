@@ -4,9 +4,8 @@
 
 """Shared AEC3 corpus-sweep definitions.
 
-The wake-corpus recorder can ask jasper-aec-bridge to run a bounded
-set of extra WebRTC AEC3 engines in parallel with the production
-baseline. Keep the sweep small: each variant has adaptive state, CPU
+jasper-aec-bridge can run a bounded set of extra WebRTC AEC3 engines
+in parallel with the production baseline. Keep the sweep small: each variant has adaptive state, CPU
 cost, a UDP stream, a WAV per utterance, and a listening burden.
 
 Sweep tuning is intentionally file-backed at runtime. The code owns
