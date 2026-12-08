@@ -144,7 +144,8 @@ class WizardClient:
                 return http, {"run_id": run_id, "status": capture["status"],
                               "result": None, "pending": None, "current": None,
                               "code": capture["code"], "faults": [], "captured": False}
-            capture = {"status": "starting"}
+            # The slot is process memory; a staged run already names its id, so no slot means the run is gone.
+            return 409, {"code": REASON_RUN_NOT_LIVE, "run_id": run_id}
         progress = capture.get("run") or {}
         return http, {"run_id": run_id, **progress,
                       "status": capture.get("status"),
@@ -221,12 +222,15 @@ def apply_by_fingerprint(
     http, payload = client.apply(named)
     outcome = str(payload.get("status") or "") if isinstance(payload, Mapping) else ""
     applied = http == 200 and outcome == "applied"
+    # The graph is live, but a record after it failed (e.g. declaration_update_failed).
+    needs_attention = (http == 200 and outcome == "needs_attention"
+                       and (payload.get("apply") or {}).get("result") == "success")
     lost = http == 0
     error = error_of(payload)
     code = error.get("code") if isinstance(error, Mapping) else None
     return {
-        "status": "applied" if applied else "blocked",
-        "refused_by": "" if applied or lost else "wizard",
+        "status": "applied" if applied else "needs_attention" if needs_attention else "blocked",
+        "refused_by": "" if applied or needs_attention or lost else "wizard",
         "reason": (
             "" if applied else REASON_ANSWER_LOST if lost else code or REASON_NOT_APPLIED
         ),

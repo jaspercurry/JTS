@@ -168,20 +168,33 @@ def _begin_capture_slot(
     race for one position — mirrors /autolevel's "already in progress" guard).
     The slot is released by `_set_capture_slot(None)` on a failed open, or by the
     background runner setting `complete`/`failed`."""
+    with _session_lock:
+        return _claim_capture_slot_locked(
+            kind_label, session_id=session_id, request_stop=request_stop, position_gate=position_gate,
+            request_complete=request_complete, request_retake=request_retake,
+        )
+
+
+def _claim_capture_slot_locked(
+    kind_label: str, *, session_id: str, request_stop: Callable[[str], None] | None, position_gate: Any | None,
+    request_complete: Callable[[], None] | None, request_retake: Callable[[], None] | None,
+) -> bool:
+    """`_begin_capture_slot`'s claim; the caller holds `_session_lock`."""
     global _capture_slot, _capture_stop_request, _capture_position_gate
     global _capture_complete_request, _capture_retake_request
-    with _session_lock:
-        if (
-            _capture_slot
-            and _capture_slot.get("status") in _CAPTURE_IN_FLIGHT_STATUSES
-        ):
-            return False
-        _capture_slot = {"status": "starting", "kind": kind_label, **({"session_id": session_id} if session_id else {})}
-        _capture_stop_request = request_stop
-        _capture_position_gate = position_gate
-        _capture_complete_request = request_complete
-        _capture_retake_request = request_retake
-        return True
+    if _capture_slot and _capture_slot.get("status") in _CAPTURE_IN_FLIGHT_STATUSES:
+        return False
+    _capture_slot = {"status": "starting", "kind": kind_label, **({"session_id": session_id} if session_id else {})}
+    _capture_stop_request = request_stop
+    _capture_position_gate = position_gate
+    _capture_complete_request = request_complete
+    _capture_retake_request = request_retake
+    return True
+
+
+def _kind_slot_owners(kind: CaptureKind) -> dict[str, Any]:
+    return {"session_id": kind.session_id, "request_stop": kind.request_stop, "position_gate": kind.position_gate,
+            "request_complete": kind.request_complete, "request_retake": kind.request_retake}
 
 
 def _publish_capture_waiting(kind_label: str, *, joined: bool = False) -> dict[str, Any]:
@@ -325,9 +338,11 @@ def _join_capture_locked(index: int, attempt: int, run_id: str | None) -> dict[s
         if (index, attempt) != (1, 1):
             raise CrossoverV2Refused("The first placement must name index 1 and attempt 1", code="capture_slot_busy")
         _pending_capture = None
+        # Claimed under the same lock that clears the pending run, so a status read never sees neither.
+        claimed = _claim_capture_slot_locked(pending[0].label, **_kind_slot_owners(pending[0]))
     kind, idle_hold = pending
     try:
-        return _run_capture(kind, idle_hold=idle_hold)
+        return _run_capture(kind, idle_hold=idle_hold, claimed=claimed)
     except Exception as exc:  # noqa: BLE001 - publish admission faults, then propagate
         if kind.position_gate is not None:
             envelope = refusal_envelope(exc)
@@ -346,6 +361,7 @@ def _run_capture(
     kind: CaptureKind,
     *,
     idle_hold: Callable[[str], AbstractContextManager[Any]],
+    claimed: bool = False,
 ) -> dict[str, Any]:
     """Own the common capture lifecycle for any kind. The caller has already run
     the kind's own state/calibration prechecks; this claims the slot, mints the
@@ -367,14 +383,7 @@ def _run_capture(
     A real hold is taken here, on the request thread BEFORE the runner is
     scheduled, and released in the runner's own ``finally``, so no window
     exists in either direction."""
-    if not _begin_capture_slot(
-        kind.label,
-        session_id=kind.session_id,
-        request_stop=kind.request_stop,
-        position_gate=kind.position_gate,
-        request_complete=kind.request_complete,
-        request_retake=kind.request_retake,
-    ):
+    if not claimed and not _begin_capture_slot(kind.label, **_kind_slot_owners(kind)):
         # Name the ACTUAL holder when it is still readable. A race between
         # this read and the failed claim above can only widen to the generic
         # wording, never misreport which measurement is in the way.
