@@ -120,7 +120,6 @@ class ProviderCatalogEntry:
     # the code they describe.
     runtime_imports: tuple[str, ...]
     continuous_input: bool = False
-    barge_in_default: bool = False
     extras: tuple[ProviderExtra, ...] = ()
     pricing_url: str = ""
     pricing_buckets: tuple[str, ...] = ()

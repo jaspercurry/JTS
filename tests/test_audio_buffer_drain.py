@@ -24,7 +24,7 @@ def _frame(tag):
 
 
 def _stub_turn(**members) -> SimpleNamespace:
-    return SimpleNamespace(continuous_input=False, discard_input=lambda: None, **members)
+    return SimpleNamespace(discard_input=lambda: None, **members)
 
 
 @pytest.mark.parametrize("overflow", [False, True])

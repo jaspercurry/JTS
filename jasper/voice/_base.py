@@ -880,13 +880,11 @@ class BaseLiveConnection:
         meter.mark_started()
         self._billable_activity_interval_open = True
 
-    def _mark_billable_activity_ended(self, *, seconds: float | None = None) -> None:
-        """Close the open interval; `seconds` is the provider's own final
-        duration, when it reports one."""
+    def _mark_billable_activity_ended(self) -> None:
         meter = self._billable_activity_meter
         if meter is None or not self._billable_activity_interval_open:
             return
-        meter.mark_ended(seconds=seconds)
+        meter.mark_ended()
         self._billable_activity_interval_open = False
 
     async def _take_turn_lock(self) -> bool:
