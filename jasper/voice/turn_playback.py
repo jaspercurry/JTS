@@ -27,9 +27,6 @@ PRE_RESPONSE_CAPPED_REASON = "pre_response_capped"
 @dataclass
 class PlaybackReport:
     accepted_audio: bool = False
-    last_accepted_at: float = 0.0
-    audible_drain_at: float = 0.0
-    write_started_at: float = 0.0
     stop_reason: str | None = None
 
 
@@ -101,8 +98,6 @@ async def play_responses(
     report = report if report is not None else PlaybackReport()
 
     async def first_write() -> None:
-        report.last_accepted_at = time.monotonic()
-        report.audible_drain_at = max(report.last_accepted_at, tts.expected_drain_at())
         if not report.accepted_audio:
             report.accepted_audio = True
             if on_first_write is not None:
@@ -114,27 +109,21 @@ async def play_responses(
             async for chunk in chunks:
                 if not chunk.pcm:
                     continue
-                report.write_started_at = time.monotonic()
-                try:
-                    if not response_started and chunk.audible:
-                        response_started = True
-                        if on_response_started is not None:
-                            try:
-                                await on_response_started()
-                            except Exception as e:  # noqa: BLE001
-                                logger.warning("turn response observer failed: %s", e)
-                    if interrupt.done():
-                        return
-                    accepted = await tts.write_segment(
-                        chunk.pcm,
-                        provider_item_id=chunk.provider_item_id,
-                        segment_kind=chunk.kind,
-                        on_first_write=first_write if chunk.audible else None,
-                    )
-                    if accepted and chunk.audible:
-                        report.audible_drain_at = max(report.last_accepted_at, tts.expected_drain_at())
-                finally:
-                    report.write_started_at = 0.0
+                if not response_started and chunk.audible:
+                    response_started = True
+                    if on_response_started is not None:
+                        try:
+                            await on_response_started()
+                        except Exception as e:  # noqa: BLE001
+                            logger.warning("turn response observer failed: %s", e)
+                if interrupt.done():
+                    return
+                accepted = await tts.write_segment(
+                    chunk.pcm,
+                    provider_item_id=chunk.provider_item_id,
+                    segment_kind=chunk.kind,
+                    on_first_write=first_write if chunk.audible else None,
+                )
                 if not accepted:
                     report.stop_reason = admission_refusal() if admission_refusal else None
                     if report.stop_reason is None:
@@ -159,8 +148,7 @@ async def play_responses(
             if interrupt.done() and not interrupt.cancelled():
                 await interrupt
                 report.stop_reason = "barge_in"
-                if await _flush_for_interrupt(turn, tts):
-                    report.audible_drain_at = min(report.audible_drain_at, time.monotonic())
+                await _flush_for_interrupt(turn, tts)
         finally:
             interrupt.cancel()
             await asyncio.gather(interrupt, return_exceptions=True)

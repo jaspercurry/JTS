@@ -6,15 +6,11 @@
 from __future__ import annotations
 
 import asyncio
-import time
 from unittest.mock import AsyncMock
 
 import pytest
 
-from jasper.voice._base import BaseLiveTurn
 from jasper.voice.turn_lifecycle import State
-from jasper.voice.turn_playback import PlaybackReport, play_responses
-from jasper.voice.session import AudioOutChunk
 from tests._live_turn_fake import FakeLiveTurn
 from tests._playout import FakeTts
 from tests._wake_loop import wake_loop_for_tests
@@ -91,16 +87,6 @@ async def test_the_hang_up_chirp_is_written_ahead_of_the_teardown_behind_it(inpu
     assert chirp < order.index("release")
     assert chirp < order.index("unduck")
     await loop._cancel_fire_and_forget_tasks()
-
-
-async def test_playout_acceptance_updates_after_the_first_answer():
-    turn = BaseLiveTurn(conn=None, started_at=time.monotonic())  # type: ignore[arg-type]
-    turn._enqueue_audio(AudioOutChunk(b"\x00\x40" * 120))
-    turn._audio_q.put_nowait(None)
-    report = PlaybackReport(accepted_audio=True)
-    started = time.monotonic()
-    await play_responses(turn, FakeTts(), report=report)
-    assert report.last_accepted_at >= started
 
 
 @pytest.mark.parametrize("reason", ["response_stalled", "playout_stalled"])
