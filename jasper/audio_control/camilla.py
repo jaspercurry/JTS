@@ -847,7 +847,7 @@ class CamillaController:
         try:
             check_volume_limit_file(path)
         except VolumeLimitViolation as e:
-            if e.__cause__ is not None:
+            if isinstance(e.__cause__, (OSError, UnicodeDecodeError)):
                 log_event(
                     logger,
                     "camilla.graph_admission_unreadable",

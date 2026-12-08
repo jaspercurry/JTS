@@ -396,11 +396,20 @@ async def test_every_graph_door_admits_a_declared_ceiling(tmp_path: Path) -> Non
     assert fake.queries == [("PatchConfig", patch)]
 
 
-@pytest.mark.parametrize("raw", [None, b"devices:\n  device: \xff\xfe\n", b"devices: [unclosed\n  :{\n"])
-async def test_the_path_door_refuses_a_graph_it_cannot_read(tmp_path: Path, raw: bytes | None) -> None:
-    """Non-negotiable 1: a graph whose limit the door cannot prove never loads."""
+@pytest.mark.parametrize(("raw", "code", "unreadable"), [
+    (None, "volume_limit_missing", True),
+    (b"devices:\n  device: \xff\xfe\n", "volume_limit_missing", True),
+    (b"devices: [unclosed\n  :{\n", "volume_limit_missing", False),
+    (LOUD_GRAPH.encode(), "volume_limit_positive", False),
+])
+async def test_the_path_door_refuses_a_graph_it_cannot_prove(
+    tmp_path: Path, caplog, raw: bytes | None, code: str, unreadable: bool,
+) -> None:
+    """Non-negotiable 1: a graph whose limit the door cannot prove never loads,
+    and only a read or decode failure logs as unreadable (ADR-0452)."""
     fake = _FakeClient()
     cam = _controller(fake, tmp_path)
+    caplog.set_level(logging.WARNING, logger=camilla_module.__name__)
     path = tmp_path / "graph.yml"
     if raw is not None:
         path.write_bytes(raw)
@@ -408,8 +417,9 @@ async def test_the_path_door_refuses_a_graph_it_cannot_read(tmp_path: Path, raw:
     with pytest.raises(VolumeLimitViolation) as refused:
         await cam.set_config_file_path(str(path))
 
-    assert refused.value.code == "volume_limit_missing"
+    assert refused.value.code == code
     assert fake.ops == []
+    assert len(event_records(caplog, "camilla.graph_admission_unreadable")) == int(unreadable)
 
 
 async def test_all_graph_mutations_enter_the_lowest_admission_context(
