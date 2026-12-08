@@ -379,7 +379,7 @@ while IFS= read -r changed; do
       # lane, so a Rust edit that trips them fails immediately.
       add_test_if_present "tests/test_rust_runtime_panic_freedom.py"
       add_test_if_present "tests/test_outputd_wiring.py"
-      add_test_if_present "tests/test_usbsink_impulse_tap_contract.py"
+      add_test_if_present "tests/test_route_health_counter_contract.py"
       ;;
   esac
 done < "${changed_file_tmp}"

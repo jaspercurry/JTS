@@ -103,7 +103,7 @@ def read_status_socket_or_none(
     *,
     timeout: float = DEFAULT_STATUS_TIMEOUT_SECONDS,
     max_bytes: int = STATUS_MAX_BYTES,
-    event: str = "route_latency.status_socket_unavailable",
+    event: str = "status_socket.unavailable",
 ) -> dict[str, Any] | None:
     """Fail-soft wrapper around :func:`read_status_socket`.
 

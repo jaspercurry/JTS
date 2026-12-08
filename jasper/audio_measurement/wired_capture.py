@@ -172,7 +172,7 @@ CODE_CAPTURE_GAIN_UNVERIFIED = "mic_capture_gain_unverified"
 
 class WiredCaptureError(RuntimeError):
     """Callers must treat this as a hard failure — never fall back to another source mid-session
-    or synthesize samples (same rule as ``route_latency.mic_readers.MicSourceUnavailableError``).
+    or synthesize samples.
     """
 
 
