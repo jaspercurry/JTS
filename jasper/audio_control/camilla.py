@@ -13,7 +13,6 @@ import threading
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, TypeVar
 
 from jasper.platform.atomic_io import flock_held
@@ -21,6 +20,7 @@ from jasper.dsp_control.camilla_config_contract import (
     DEFAULT_CAMILLA_PORT,
     VolumeLimitViolation,
     check_volume_limit,
+    check_volume_limit_file,
 )
 from jasper.audio_routes.camilla_emit import DEFAULT_VOLUME_LIMIT_DB
 from jasper.platform.log_event import log_event
@@ -845,24 +845,18 @@ class CamillaController:
         """
         source = "camilla.set_config_file_path"
         try:
-            text = Path(path).read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError) as e:
-            # A graph this door cannot read has no proven limit.
-            log_event(
-                logger,
-                "camilla.graph_admission_unreadable",
-                level=logging.WARNING,
-                source=source,
-                path=path,
-                err=type(e).__name__,
-            )
-            violation = VolumeLimitViolation(
-                f"cannot read {path} to prove devices.volume_limit: {type(e).__name__}",
-                code="volume_limit_missing",
-            )
-            return self._refuse_graph(violation, source=source, best_effort=best_effort)
-        if not self._admit_graph(text, source=source, best_effort=best_effort):
-            return False
+            check_volume_limit_file(path)
+        except VolumeLimitViolation as e:
+            if e.__cause__ is not None:
+                log_event(
+                    logger,
+                    "camilla.graph_admission_unreadable",
+                    level=logging.WARNING,
+                    source=source,
+                    path=path,
+                    err=type(e.__cause__).__name__,
+                )
+            return self._refuse_graph(e, source=source, best_effort=best_effort)
 
         def write_and_reload(c):
             c.config.set_file_path(path)
