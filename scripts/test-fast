@@ -300,7 +300,7 @@ while IFS= read -r changed; do
       # module. The conventions only reach tests whose own filename carries
       # the package/parent/module word, so a module that other files pin
       # through an import -- jasper/web/chrome.py, pinned by
-      # tests/test_control_token.py -- routes to none of them.
+      # tests/test_web_landing.py -- routes to none of them.
       add_tests_importing "${module}" || echo "==> no test imports ${changed}"
       ;;
     jasper/*.py)

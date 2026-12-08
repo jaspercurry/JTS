@@ -172,7 +172,7 @@ def _dispatch_sync(handler: _Handler) -> None:
                 return
             payload, status = sync_flow.handle_analyze(body)
         elif path == "/sync/apply":
-            payload, status = sync_flow.handle_apply(handler)
+            payload, status = sync_flow.handle_apply()
         else:
             payload, status = sync_flow.handle_stop()
         handler._send_json(payload, status=int(status))

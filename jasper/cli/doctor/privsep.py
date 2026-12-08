@@ -19,7 +19,7 @@ supplementary gids resolved from the unit's live ``systemctl show``
 directives) against the file's owner / group / mode bits.
 
 Scope is coarse and canonical: :data:`MANIFEST` lists the load-bearing reads
-per daemon — the security gates, the SSOT files each daemon re-reads fresh,
+per daemon — the SSOT files each daemon re-reads fresh,
 and the CamillaDSP configs — under the group-``jasper`` trees
 ``/var/lib/jasper`` and ``/var/lib/camilladsp``. It is not an exhaustive read
 trace, and it excludes the secret compartments (see
@@ -48,7 +48,6 @@ from jasper.runtime import conversation_history
 from jasper.service_state import mic_mute_persistence
 from jasper.playback_state import mux_mode_persistence
 from ...active_speaker.design_draft import DEFAULT_DESIGN_DRAFT_PATH
-from ...control.control_token import TOKEN_FILE
 from ...sound.profile import PROFILE_PATH
 from ...sound.settings import SETTINGS_PATH
 from jasper.service_state.volume_persistence import VolumePersistence
@@ -124,8 +123,6 @@ MANIFEST: tuple[DaemonReadSpec, ...] = (
             "jts-ring",
         ),
         paths=(
-            # Security gate: present-but-unreadable = CSRF gate silently off.
-            TOKEN_FILE,
             # SSOT files jasper-control re-reads FRESH on every /state / endpoint
             # call (it is not restarted on a wizard save).
             GROUPING_ENV_FILE,
@@ -217,12 +214,8 @@ MANIFEST: tuple[DaemonReadSpec, ...] = (
         user="jasper-web",
         group="jasper",
         supplementary_groups=(),
-        paths=(
-            # The dashboard writes nothing and proxies the rest to
-            # jasper-control. Its one on-disk read is the token canonical_page()
-            # embeds — and the token read fails safe to gate-OFF on EACCES.
-            TOKEN_FILE,
-        ),
+        # The dashboard writes nothing and proxies the rest to jasper-control.
+        paths=(),
     ),
     DaemonReadSpec(
         unit="jasper-mux",

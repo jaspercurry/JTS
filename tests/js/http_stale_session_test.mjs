@@ -51,7 +51,7 @@ function htmlResponse(status) {
   };
 }
 
-const { postJSON, isStaleSessionRejection, isControlTokenRequired } = await import(
+const { postJSON, isStaleSessionRejection } = await import(
   "../../deploy/assets/shared/js/http.js"
 );
 
@@ -67,20 +67,12 @@ check(
   "403 with a non-JSON (null) body classifies as a stale session",
 );
 check(
-  isStaleSessionRejection({ status: 403, body: { error: "control_token_required" } }) === false,
-  "403 with a JSON control-token-required body is NOT a stale session",
-);
-check(
   isStaleSessionRejection({ status: 403, body: { error: "some_domain_reason" } }) === false,
   "403 with any other JSON body is NOT a stale session (route keeps its own copy)",
 );
 check(
   isStaleSessionRejection({ status: 500, body: null }) === false,
   "a non-403 status is never classified as a stale session",
-);
-check(
-  isControlTokenRequired({ status: 403, body: null }) === false,
-  "control-token-required check does not misfire on the stale-session shape",
 );
 
 // --- postJSON integration: the stale-session 403 path -----------------------

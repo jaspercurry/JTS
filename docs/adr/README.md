@@ -210,6 +210,7 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0271](0271-jasper-heal-is-a-control-supervisor-that-observes-before-it-acts.md) | jasper-heal is a control supervisor that observes before it acts | superseded by 0349 |
 | [0349](0349-jasper-heal-is-deleted.md) | jasper-heal is deleted | accepted |
 | [0350](0350-agents-change-settings-through-the-owner-function-and-jasper-settings.md) | Agents change settings through the owner function and `jasper-settings` | accepted |
+| [0451](0451-the-lan-is-the-trust-boundary.md) | The LAN is the trust boundary: no login, no control token; the Host / Origin / Fetch-Metadata guard and wizard CSRF stay, and a paired speaker's `/grouping/set` keeps the household credential | accepted |
 | [0372](0372-a-remote-mic-is-armed-only-after-its-adapter-runs.md) | A remote mic is armed only after its adapter runs | accepted |
 
 ## Web & UI

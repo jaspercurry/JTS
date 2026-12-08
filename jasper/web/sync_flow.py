@@ -402,26 +402,16 @@ def handle_analyze(wav_bytes: bytes) -> tuple[dict, int]:
     return payload, HTTPStatus.OK
 
 
-def handle_apply(handler) -> tuple[dict, int]:
+def handle_apply() -> tuple[dict, int]:
     """Apply leader-owned acoustic delays through the grouping writer.
 
     This writes only the leader's grouping state. Fixed endpoint-path
     latency is a separate Snapcast client-latency apply path.
-
-    ``handler`` carries the browser-supplied ``X-JTS-Token``; we forward it
-    to the leader's /grouping/set just like the /rooms bond fan-out. That
-    route is one of jasper-control's mandatory token-gated mutations, so the
-    loopback write would otherwise be rejected 403 on a
-    gate-armed speaker — and since sync only writes self, a missing token
-    fails the apply outright.
     """
     from .rooms_peers import (  # lazy: tests/test_web_rooms_setup.py boundary
         post_grouping_to_member,
-        request_control_token,
         self_addresses,
     )
-
-    token = request_control_token(handler)
 
     with _lock:
         if _state["phase"] != "analyzed" or not _state["recommendation"]:
@@ -459,7 +449,7 @@ def handle_apply(handler) -> tuple[dict, int]:
     apply_call_completed = False
     try:
         ok, detail = post_grouping_to_member(
-            "", body, self_addresses(), token=token)
+            "", body, self_addresses())
         apply_call_completed = True
     finally:
         if not apply_call_completed:

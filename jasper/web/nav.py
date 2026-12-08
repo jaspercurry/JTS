@@ -169,6 +169,4 @@ def render_hub(path: str, *, caps: dict[str, bool], app_css_version: str) -> str
 </main>
 {json_island("landing-caps", caps)}
 <script type="module" src="/assets/hub/js/main.js"></script>"""
-    return canonical_page(
-        row.label, body, app_css_version=app_css_version, control_token_meta=False
-    ).decode()
+    return canonical_page(row.label, body, app_css_version=app_css_version).decode()
