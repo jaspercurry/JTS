@@ -138,7 +138,7 @@ def _migrate_applied_candidate(
             for role, filters in snapshot.get("linearization", {}).items()
         },
         blend_correction=snapshot.get("blend_correction", ()),
-        room_correction=snapshot.get("room_correction", applied_profile.get("room_correction", {})),
+        room_correction=snapshot.get("room_correction", {}),
         bass_extension=snapshot.get("bass_extension", {}),
         rear_calibration=snapshot.get("rear_calibration", {}),
     )

@@ -3308,9 +3308,6 @@ def test_apply_record_preserves_domain_and_measured_level_evidence(monkeypatch, 
     assert applied["level_match"]["applied"] is measured
     if measured:
         assert {role: entry["gain_db"] for role, entry in applied["corrections"].items()} == candidate.role_attenuations_db
-        assert set(applied["corrections_source"].values()) == {"measured"}
-        assert set(applied["gain_provenance"].values()) == {"measured"}
-        assert all(set(fields.values()) == {baseline_profile.PROVENANCE_MEASURED} for fields in applied["corrections_provenance"].values())
     assert result["status"] == "applied"
 
 

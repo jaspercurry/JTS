@@ -20,7 +20,7 @@ from jasper.audio_routes.output_topology import (
 
 from .applied_identity import layer_fingerprints
 from .baseline_profile import (
-    BASELINE_PROFILE_KIND, PROVENANCE_AUTHORED_BY_MODEL, PROVENANCE_MANUAL, PROVENANCE_MEASURED, SCHEMA_VERSION,
+    BASELINE_PROFILE_KIND, PROVENANCE_AUTHORED_BY_MODEL, PROVENANCE_MEASURED, SCHEMA_VERSION,
 )
 from .candidate_bank import BankedCandidate
 from .measured_crossover_candidate import (
@@ -36,14 +36,9 @@ from .profile import ActiveSpeakerPreset, required_driver_roles
 def _measured_candidate_metadata(
     candidate: MeasuredCrossoverCandidate, preset: ActiveSpeakerPreset, topology: OutputTopology,
 ) -> dict[str, Any]:
-    roles = required_driver_roles(preset.way_count)
     groups = sorted(group.id for group in topology.speaker_groups if group.mode in {"active_2_way", "active_3_way"})
     measured = candidate.analysis.get("measurement_status") != "unmeasured"
-    origin = PROVENANCE_MEASURED if measured else PROVENANCE_MANUAL
     return {
-        "sources": {role: "measured" if measured else "operator_pinned" for role in roles},
-        "gain_provenance": {role: "measured" if measured else "operator_pinned" for role in roles},
-        "corrections_provenance": {role: {"gain_db": origin} for role in roles},
         "level_match": {"groups_total": len(groups), "groups_measured": len(groups) if measured else 0,
                         "comparison": "strict_measured_candidate" if measured else "", "incomparable_groups": [],
                         "applied": measured},
@@ -182,18 +177,15 @@ def prepare_applied_baseline_profile(
                    "basename": Path(config_path).name if config_path else "", "sha256": config_sha256, "exists": bool(config_path),
                    "playback_device": declaration.playback_device, "domain": "full"},
         "corrections": corrections, "linearization": linearization,
-        "corrections_source": (provenance or {}).get("corrections_source", meta["sources"]),
-        **{key: (provenance or {}).get(key, meta[key]) for key in
-           ("gain_provenance", "corrections_provenance", "level_match")},
+        "level_match": (provenance or {}).get("level_match", meta["level_match"]),
         "linearization_outcome": (provenance or {}).get("linearization_outcome", candidate.linearization_outcome),
         "trim_decision": (provenance or {}).get("trim_decision", dict(candidate.trim_decision)),
         "tuning_owner": (provenance or {}).get("tuning_owner", "automatic"),
-        "blend_correction": snapshot["blend_correction"], "room_correction": snapshot["room_correction"],
+        "blend_correction": snapshot["blend_correction"],
         "recomposition_snapshot": snapshot,
     }
     if timing is not None:
         applied["timing"] = timing
     else:
         applied.pop("timing", None)
-    snapshot.pop("corrections_provenance", None)
     return applied

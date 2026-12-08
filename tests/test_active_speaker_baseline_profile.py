@@ -350,9 +350,6 @@ def test_frozen_applied_profile_carries_linearization_top_level():
         "source": {},
         "config": {},
         "corrections": {"woofer": {"gain_db": 0.0}},
-        "corrections_source": {},
-        "gain_provenance": {},
-        "corrections_provenance": {},
         "level_match": {},
         "tuning_owner": "automatic",
         "provisional": False,
@@ -384,9 +381,6 @@ def test_frozen_applied_profile_defaults_linearization_when_absent():
         "source": {},
         "config": {},
         "corrections": {},
-        "corrections_source": {},
-        "gain_provenance": {},
-        "corrections_provenance": {},
         "level_match": {},
         "tuning_owner": "automatic",
         "provisional": False,
@@ -414,9 +408,6 @@ def test_frozen_applied_profile_carries_linearization_outcome_top_level():
         "source": {},
         "config": {},
         "corrections": {"woofer": {"gain_db": 0.0}},
-        "corrections_source": {},
-        "gain_provenance": {},
-        "corrections_provenance": {},
         "level_match": {},
         "tuning_owner": "automatic",
         "provisional": False,
@@ -448,9 +439,6 @@ def test_frozen_applied_profile_defaults_linearization_outcome_when_absent():
         "source": {},
         "config": {},
         "corrections": {},
-        "corrections_source": {},
-        "gain_provenance": {},
-        "corrections_provenance": {},
         "level_match": {},
         "tuning_owner": "automatic",
         "provisional": False,
@@ -484,7 +472,6 @@ def test_timing_record_round_trip_apply_to_priors(tmp_path, source, delay):
     path = tmp_path / "applied.json"
     baseline_apply.persist_applied_baseline_profile(prepared, apply_state={"result": "success"}, state_path=path)
     applied = load_applied(path)
-    assert all(not ({"delay_ms", "inverted"} & set(values)) for values in applied["corrections_provenance"].values())
     if source in ("cleared", "base"):
         assert "timing" not in applied
         assert applied_profile_timing(applied) is None

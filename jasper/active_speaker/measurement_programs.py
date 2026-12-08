@@ -94,7 +94,6 @@ class TuningProgram:
     #: (ADR-0429); none: its default preset at its default layout.
     start: tuple[str, str] | None = None
     preview: tuple[int, str, tuple[str, ...]] | None = None
-    profile_fallback: bool = True
     graph_evidence: bool = False
     #: Applied layers every take of this purpose plays cleared, the further layers
     #: its base plays cleared, and whether its branches take also clears the
@@ -133,7 +132,7 @@ _PROGRAM_SECTIONS = (
         run_headline=("JTS is measuring the rear woofer, to cut the wall bounce at your listening position. "
                       "Follow the step below."),
         trial=(("rear/seat", "seat_express"), ("rear/express", "rear_express")),
-        preview=(0, "rear_calibration", ("rear_calibration",)), profile_fallback=False, graph_evidence=True,
+        preview=(0, "rear_calibration", ("rear_calibration",)), graph_evidence=True,
         clears=("room_correction", "bass_extension"), branches_clear_own=True,
     ),
     TuningProgram(
