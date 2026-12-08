@@ -66,12 +66,11 @@ LOCATION_RX = re.compile(
 def servers(conf: str) -> list[tuple[frozenset[int], dict]]:
     """Every top-level `server {}`: its listener ports and its locations.
 
-    Locations are keyed `(modifier, path)` — `("=", "/sound/pair/sync")` for
-    an exact block — and carry their brace-balanced body, so a caller reads
-    structure rather than slicing the file on comment text or line order.
-    Several callers pass a slice of a conf rather than the whole file; one
-    that starts inside a server block (they cut at `listen 443` to separate
-    the two) reads as that single server.
+    Locations are keyed `(modifier, path)` — `("=", "/sound/speaker/crossover")`
+    for an exact block — and carry their brace-balanced body, so a caller
+    reads structure rather than slicing the file on comment text or line
+    order.
+    A slice that starts inside a server block reads as that single server.
     """
     chunks = conf.split("\nserver {")
     out = []

@@ -7,7 +7,7 @@
 The Rust jasper-fanin daemon answers ``STATUS\\n`` on its control socket with a
 JSON snapshot (per-input lanes, output transport, watchdog metrics). Several
 Pi-side surfaces need to interpret that snapshot — jasper-control's ``/state``
-aggregator, the route-latency harness, the mux source arbiter, jasper-doctor —
+aggregator, the mux source arbiter, jasper-doctor —
 so the load-bearing field contracts live here, once, rather than as a copy of a
 magic string in each caller.
 

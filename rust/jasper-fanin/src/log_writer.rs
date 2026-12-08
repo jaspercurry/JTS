@@ -116,9 +116,7 @@ mod tests {
 
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    use crate::impulse_tap::TapEvent;
-
-    // ---- Bounded tap channel (must never block the SCHED_FIFO work loop) ----
+    // ---- Bounded log channel (must never block the SCHED_FIFO work loop) ----
 
     #[test]
     fn send_drop_counted_counts_a_full_channel_and_a_gone_writer_alike() {
@@ -127,14 +125,9 @@ mod tests {
         // calling) thread. Then the receiver goes, which is what a writer
         // thread that could not open its artifact leaves behind — every event
         // is lost from there on, and the gauge is the only place that shows it.
-        let (tx, rx) = std::sync::mpsc::sync_channel::<TapEvent>(2);
+        let (tx, rx) = std::sync::mpsc::sync_channel::<u32>(2);
         let dropped = AtomicU64::new(0);
-        let event = || TapEvent {
-            monotonic_ns: 1,
-            frame_index: 2,
-            ring_fill_frames: 3,
-            peak: 0.5,
-        };
+        let event = || 7u32;
         let bump = || {
             dropped.fetch_add(1, Ordering::Relaxed);
         };

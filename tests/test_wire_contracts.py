@@ -587,7 +587,6 @@ def test_control_socket_paths_agree_across_processes(monkeypatch):
     from jasper.fanin import status as fanin_status
     from jasper.peering.config import PEERING_UDS_PATH
     from jasper.platform import status_socket, uds
-    from jasper.route_latency import tap_client
 
     from .doctor_test_support import _fresh_cfg
 
@@ -603,7 +602,6 @@ def test_control_socket_paths_agree_across_processes(monkeypatch):
     assert {
         status_socket.FANIN_STATUS_SOCKET,
         fanin_status.FANIN_STATUS_SOCKET,
-        tap_client.FANIN_CONTROL_SOCKET,
         audio_runtime_fanin.FANIN_STATUS_SOCKET,
         system_soak.STATUS_SOCKETS["fanin"],
     } == {fanin_sock}

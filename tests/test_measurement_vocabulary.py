@@ -86,7 +86,6 @@ SWEPT_SURFACES: tuple[str, ...] = (
     "jasper/web/correction_capture.py",
     # Owns the BadRequest text the daemon's routes hand back.
     "jasper/web/correction_runtime.py",
-    "jasper/web/sync_flow.py",
     # Cluster 3 — the measurement pages' own chrome. The landing page is the
     # ENTRY POINT to the measurement pages, so its row labels and those pages'
     # subtitles have to agree; they did not until #1959. The labels live in the
@@ -95,7 +94,6 @@ SWEPT_SURFACES: tuple[str, ...] = (
     "deploy/index.html",
     "jasper/web/correction_crossover_flow.py",
     "deploy/assets/correction/js/crossover/main.js",
-    "deploy/assets/sync/js/main.js",
     "deploy/assets/rooms/js/main.js",
     # Cluster 4 — the capture spec.
     "jasper/active_speaker/crossover_v2/sweep_spec.py",

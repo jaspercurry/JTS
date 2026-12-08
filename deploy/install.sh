@@ -259,10 +259,11 @@ INSTALL_STEPS=(
     "journald|both|install_journald_persistent_storage|enable persistent journald storage"
     "web_polkit|both|install_jasper_web_polkit|install the jasper-web NetworkManager polkit rules"
     "web_writable_dirs|both|widen_jasper_web_writable_dirs|widen /etc/bluetooth and the camilladsp configs for jasper-web"
-    # provision_correction_tls first: the cert files must exist before nginx -t.
-    "correction_tls|both|provision_correction_tls|provision the correction TLS CA and cert files"
     "nginx_site|full|install_nginx_site|install the full-tier nginx route set"
     "nginx_site|streambox|install_streambox_nginx_site|install the streambox nginx route set"
+    # After nginx_site: a failed nginx -t restores the previous site conf,
+    # which may still include the :443 server and need its cert files.
+    "retired_tls|both|retire_tls_leftovers|remove the private CA, server cert and :443 config earlier releases made"
     "camillagui|full|install_camillagui|install the socket-activated CamillaGUI backend"
     "control_env_modes|both|widen_control_secret_env_modes|widen the config/state files jasper-control reads"
     # ADR-0172: the manifest is the LAST mutation, so reaching it proves every

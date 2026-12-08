@@ -48,8 +48,6 @@ NAV: tuple[NavRow, ...] = (
            "sliders", "", "Audio HAT · Volume shaping"),
     NavRow("Sound", "Stereo pair", "/sound/pair/", "/sound/", "",
            "peers", "", "Group speakers · Wake response"),
-    NavRow("Sound", "Speaker timing", "/sound/pair/sync/", "/sound/pair/",
-           "", "wave", "", "Timing between the two speakers"),
     NavRow("Sound", "Bass", "/sound/bass/", "/sound/", "",
            "sound", "", "Bass-management status"),
     NavRow("Sound", "Measurements", "/sound/measurements/", "/sound/",

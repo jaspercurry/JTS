@@ -492,7 +492,6 @@ def door(monkeypatch):
         (v2volume, "session_volume_plan", lambda: SimpleNamespace(needs_recovery=False)),
         (v2volume, "v2_volume_recovery_active", lambda: False),
         (v2evidence, "open_v2_evidence_store", lambda _topology: (store, store.session_id)),
-        (correction_capture, "_crossover_blocking_phase", lambda: None),
         (correction_crossover_backend, "status_payload", dict),
         (correction_runtime, "read_json_body", lambda handler: handler.body),
     ):

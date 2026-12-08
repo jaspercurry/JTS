@@ -13,9 +13,6 @@ import logging
 import os
 import subprocess
 import time
-from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import patch
 
 import pytest
 
@@ -28,7 +25,6 @@ from .doctor_test_support import (
     _own_group,
     _pretend_group_is_jasper,
     _stub_unit_active_states,
-    _write_identity_env,
 )
 
 
@@ -121,15 +117,6 @@ def test_latest_deferred_hold_keeps_the_newest_line(
         newer_fields["busy_for_s"], "relay:level_ramp:crossover",
     )
     assert correction._latest_deferred_hold("nothing to see\n") is None
-
-
-# ---------- measurement-page HTTPS assets
-
-
-def _web_root_with_app_css(tmp_path: Path) -> Path:
-    (tmp_path / "assets").mkdir()
-    (tmp_path / "assets" / "app.css").write_text("/* x */", encoding="utf-8")
-    return tmp_path
 
 
 # ---------- state dirs
@@ -403,126 +390,9 @@ def test_check_session_volume_unresolved_verdicts(
     assert r.reason == reason
 
 
-# ---------- measurement-page TLS cert
-#
-# check_correction_cert_hostname compares the cert's SAN against the name the
-# speaker actually advertises, so a collision-renamed box stops serving a cert
-# nobody's browser will accept.
-
-
-def _with_cert(monkeypatch, tmp_path, exists=True):
-    cert = tmp_path / "jts.local.crt"
-    if exists:
-        cert.write_text("---")
-    real_path = correction.Path
-    monkeypatch.setattr(
-        correction,
-        "Path",
-        lambda p: cert if p == "/etc/nginx/ssl/jts.local.crt" else real_path(p),
-    )
-
-
-def _openssl_san(*names: str):
-    return SimpleNamespace(
-        returncode=0,
-        stdout=(
-            "X509v3 Subject Alternative Name:\n    "
-            + ", ".join(f"DNS:{n}" for n in names)
-            + "\n"
-        ),
-        stderr="",
-    )
-
-
-def test_cert_check_skips_without_a_cert(monkeypatch, tmp_path):
-    _with_cert(monkeypatch, tmp_path, exists=False)
-
-    r = correction.check_correction_cert_hostname()
-
-    assert r.status == "skipped"
-    assert r.reason == correction.REASON_CERT_NOT_INSTALLED
-
-
-@pytest.mark.parametrize(
-    "advertised, san, status, reason",
-    [
-        (
-            "jts3.local", ("jts3.local", "*.jts3.local", "jts.local"), "ok", "",
-        ),
-        (
-            "jts3-2.local", ("jts3.local", "*.jts3.local"), "warn",
-            correction.REASON_CERT_SAN_MISMATCH,
-        ),
-    ],
-    ids=["san-covers", "san-misses"],
-)
-def test_cert_check_compares_the_san_to_the_advertised_name(
-    monkeypatch, tmp_path, advertised, san, status, reason
-):
-    _with_cert(monkeypatch, tmp_path)
-    _write_identity_env(
-        tmp_path,
-        monkeypatch,
-        avahi=advertised,
-        collision="0" if status == "ok" else "1",
-        drift="0" if status == "ok" else "1",
-    )
-
-    with patch("subprocess.run", return_value=_openssl_san(*san)):
-        r = correction.check_correction_cert_hostname()
-
-    assert r.status == status
-    assert r.reason == reason
-
-
-@pytest.mark.parametrize(
-    "failure",
-    [
-        FileNotFoundError("openssl"),
-        # PermissionError stands in for every plain OSError the narrower
-        # (FileNotFoundError, TimeoutExpired) clause would miss — including
-        # a fork failure (ENOMEM) under memory pressure on the Zero 2 W.
-        PermissionError("openssl not executable"),
-        subprocess.TimeoutExpired(cmd=["openssl"], timeout=5),
-    ],
-    ids=["absent", "oserror", "timeout"],
-)
-def test_cert_check_skips_when_the_san_cannot_be_read(
-    monkeypatch, tmp_path, failure,
-):
-    _with_cert(monkeypatch, tmp_path)
-    _write_identity_env(tmp_path, monkeypatch, avahi="jts3.local")
-
-    with patch("subprocess.run", side_effect=failure):
-        r = correction.check_correction_cert_hostname()
-
-    assert r.status == "skipped"
-    assert r.reason == correction.REASON_CERT_SAN_UNREADABLE
-
-
-def test_cert_check_warns_when_openssl_exits_nonzero(monkeypatch, tmp_path):
-    """openssl launched, unlike the skip cases above — but a non-zero exit
-    is not unambiguously "read the bytes and rejected them": an
-    unprivileged run, or a deploy rewriting the cert between `is_file()`
-    and openssl's own open, exits non-zero too. Same reason as the skip
-    arm, different status: this one ran."""
-    _with_cert(monkeypatch, tmp_path)
-    _write_identity_env(tmp_path, monkeypatch, avahi="jts3.local")
-
-    with patch(
-        "subprocess.run",
-        return_value=SimpleNamespace(returncode=1, stdout="", stderr="bad cert"),
-    ):
-        r = correction.check_correction_cert_hostname()
-
-    assert r.status == "warn"
-    assert r.reason == correction.REASON_CERT_SAN_UNREADABLE
-
-
 # ===========================================================================
 # check_correction_web_service / check_correction_idle_exit_holds /
-# check_correction_https_assets / check_correction_state_dirs /
-# check_correction_current_config — one seed/patch setup per behavior, one
+# check_correction_state_dirs / check_correction_current_config — one seed/patch setup per behavior, one
 # status+reason assertion tail (AGENTS.md: one altitude per behavior, prefer
 # one parametrized test over an example cluster). Test ids equal the old
 # per-behavior function names so `pytest -k` and CI history keep working.
@@ -558,35 +428,6 @@ def _corr_case_idle_exit_holds(active, journal):
 def _corr_case_idle_exit_holds_skips_no_systemctl(monkeypatch, tmp_path):
     monkeypatch.setattr(_evidence, "read_unit_states", _make_unit_states_fake(unavailable=True))
     return correction.check_correction_idle_exit_holds()
-
-
-def _corr_case_https_assets(probe):
-    def _case(monkeypatch, tmp_path):
-        monkeypatch.setenv("JASPER_WEB_SHARE_DIR", str(_web_root_with_app_css(tmp_path)))
-        monkeypatch.setattr(correction, "_probe_https_status", probe)
-        return correction.check_correction_https_assets()
-
-    return _case
-
-
-def _corr_case_https_assets_skips_no_web_root(monkeypatch, tmp_path):
-    monkeypatch.setenv("JASPER_WEB_SHARE_DIR", str(tmp_path))
-
-    def _boom(*a, **k):
-        raise AssertionError("must not probe when the web root is absent")
-
-    monkeypatch.setattr(correction, "_probe_https_status", _boom)
-    return correction.check_correction_https_assets()
-
-
-def _corr_case_https_assets_skips_443_unreachable(monkeypatch, tmp_path):
-    monkeypatch.setenv("JASPER_WEB_SHARE_DIR", str(_web_root_with_app_css(tmp_path)))
-
-    def _refused(*a, **k):
-        raise OSError("connection refused")
-
-    monkeypatch.setattr(correction, "_probe_https_status", _refused)
-    return correction.check_correction_https_assets()
 
 
 def _corr_case_state_dirs_warns_missing(monkeypatch, tmp_path):
@@ -650,11 +491,6 @@ _C = correction
         pytest.param(_corr_case_idle_exit_holds("active", _journal(returncode=1, stderr="invalid option -- since")), "skipped", _C.REASON_IDLE_HOLDS_JOURNAL_UNREADABLE, id="test_check_correction_idle_exit_holds_verdicts[journalctl-rc]"),
         pytest.param(_corr_case_idle_exit_holds("active", _journal()), "ok", _C.REASON_IDLE_HOLDS_NONE, id="test_check_correction_idle_exit_holds_verdicts[clean]"),
         pytest.param(_corr_case_idle_exit_holds_skips_no_systemctl, "skipped", _shared.REASON_SYSTEMCTL_UNAVAILABLE, id="test_check_correction_idle_exit_holds_skips_without_systemctl"),
-        pytest.param(_corr_case_https_assets(lambda *a, **k: (200, "")), "ok", "", id="test_check_correction_https_assets_verdicts[served]"),
-        pytest.param(_corr_case_https_assets(lambda *a, **k: (308, "http://jts.local/assets/app.css")), "warn", _C.REASON_HTTPS_ASSETS_HTTP_REDIRECT, id="test_check_correction_https_assets_verdicts[http-downgrade]"),
-        pytest.param(_corr_case_https_assets(lambda *a, **k: (404, "")), "warn", _C.REASON_HTTPS_ASSETS_UNEXPECTED_STATUS, id="test_check_correction_https_assets_verdicts[unexpected-status]"),
-        pytest.param(_corr_case_https_assets_skips_no_web_root, "skipped", _C.REASON_HTTPS_ASSETS_NOT_INSTALLED, id="test_check_correction_https_assets_skips_without_web_root"),
-        pytest.param(_corr_case_https_assets_skips_443_unreachable, "skipped", _C.REASON_HTTPS_ASSETS_UNREACHABLE, id="test_check_correction_https_assets_skips_when_443_unreachable"),
         pytest.param(_corr_case_state_dirs_warns_missing, "warn", _C.REASON_STATE_DIRS_MISSING, id="test_check_correction_state_dirs_warns_on_missing"),
         pytest.param(_corr_case_state_dirs_warns_locked_out, "warn", _C.REASON_STATE_DIRS_NOT_WRITABLE, id="test_check_correction_state_dirs_warns_when_locked_out_by_mode"),
         pytest.param(_corr_case_current_config("does-not-exist.yml", None), "fail", _C.REASON_CAMILLA_CONFIG_MISSING, id="test_check_correction_current_config_verdicts[missing-config]"),

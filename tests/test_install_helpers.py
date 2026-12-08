@@ -3387,22 +3387,34 @@ def test_exit_trap_finishes_the_unpark_when_its_own_logging_fails(tmp_path):
     assert run.returncode == 5, run.stderr
 
 
-def test_retire_leftovers_removes_only_listed_files_and_is_idempotent(tmp_path):
+@pytest.mark.parametrize(
+    "array, step",
+    [
+        ("JASPER_RETIRED_FILES", "retire_leftovers"),
+        ("JASPER_RETIRED_TLS_PATHS", "retire_tls_leftovers"),
+    ],
+)
+def test_retire_steps_remove_only_listed_paths_and_are_idempotent(tmp_path, array, step):
     retired = tmp_path / "retired.json"
     retired.write_text("obsolete")
     current = tmp_path / "current.json"
     current.write_text("current")
+    paths = [retired, tmp_path / "absent.json"]
+    if step == "retire_tls_leftovers":
+        ca_dir = tmp_path / "ca"
+        ca_dir.mkdir()
+        (ca_dir / "ca.key").write_text("key")
+        paths.append(ca_dir)
     result = run_bash(
         [
             "-euc",
             f"source {shlex.quote(str(_INSTALL_LIB_DIR / 'retirements.sh'))}\n"
-            f"JASPER_RETIRED_FILES=({shlex.quote(str(retired))} "
-            f"{shlex.quote(str(tmp_path / 'absent.json'))})\n"
-            "retire_leftovers\nretire_leftovers\n",
+            f"{array}=({' '.join(shlex.quote(str(p)) for p in paths)})\n"
+            f"{step}\n{step}\n",
         ],
         timeout=15,
     )
 
     assert result.returncode == 0, result.stderr
-    assert not retired.exists()
+    assert not any(p.exists() for p in paths)
     assert current.read_text() == "current"

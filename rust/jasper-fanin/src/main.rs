@@ -16,13 +16,12 @@
 //! - `mixer` — the read/sum/publish work loop, its lanes, and their recovery.
 //! - `lane_resampler`, `host_clock` — the USB lane's rate reconciliation.
 //! - `tts`, `playout` — the assistant/cue mix-in and its playout ledger.
-//! - `impulse_tap`, `source_notify`, `state` — latency diagnostics, mux
-//!   wakeups, and the UDS STATUS endpoint `/state` aggregates.
+//! - `source_notify`, `state` — mux wakeups and the UDS STATUS endpoint
+//!   `/state` aggregates.
 //! - `watchdog` — progress-sentinel heartbeat (sd_notify pattern).
 
 mod config;
 mod host_clock;
-mod impulse_tap;
 mod lane_resampler;
 mod log_writer;
 mod mixer;
@@ -213,26 +212,6 @@ fn run() -> Result<()> {
     );
     let source_notify_signals = mixer.source_notify_signals();
 
-    // Impulse-tap writer thread (C4) — the SINGLE JSONL writer for the USB
-    // DIRECT ingress tap. Default-disarmed, so this thread idles at a 100 ms
-    // wakeup until a TAP_ARM verb arrives. Spawned regardless of the direct
-    // flag (the tap simply never fires when direct is off); it costs one idle
-    // thread and no resident work when disarmed.
-    let tap_state = mixer.direct_tap_state();
-    let tap_config = mixer.direct_tap_config();
-    let tap_receiver = mixer
-        .take_direct_tap_receiver()
-        // PANIC-AUDITED: startup-only, taken once right after Mixer::new and before READY=1
-        .expect("tap receiver taken exactly once");
-    let tap_shutdown = Arc::clone(&shutdown);
-    let tap_writer = std::thread::Builder::new()
-        .name("fanin-tap-writer".into())
-        .stack_size(HELPER_STACK_BYTES)
-        .spawn(move || {
-            crate::impulse_tap::run_tap_writer(tap_receiver, tap_state, tap_config, tap_shutdown);
-        })
-        .context("spawning fanin-tap-writer thread")?;
-
     // USB source-flow wake adapter. It samples the direct lane's existing
     // frame counter on a non-audio helper thread and sends edge-only hints to
     // mux. Mux owns policy and patrol recovery; fan-in never selects a source.
@@ -409,12 +388,11 @@ fn run() -> Result<()> {
     shutdown.store(true, std::sync::atomic::Ordering::Relaxed);
 
     // Take the ring-stall-log writer's handle before dropping the mixer: it
-    // lives on the `Mixer` (like the tap channel), and once taken the mixer
-    // is free to drop.
+    // lives on the `Mixer`, and once taken the mixer is free to drop.
     let ring_stall_log_writer = mixer.take_ring_stall_log_writer();
-    // Drop the mixer (and its tap and ring-stall-log senders) so both writer
-    // threads' recv loops terminate. Then join the helper threads with a
-    // best-effort timeout — if either hangs, systemd's TimeoutStopSec=5s will
+    // Drop the mixer (and its ring-stall-log sender) so the writer thread's
+    // recv loop terminates. Then join the helper threads with a
+    // best-effort timeout — if one hangs, systemd's TimeoutStopSec=5s will
     // SIGKILL us anyway.
     drop(mixer);
     if let Some(handle) = assistant_reference_writer {
@@ -422,7 +400,6 @@ fn run() -> Result<()> {
     }
     let _ = state_thread.join();
     let _ = output_clock_thread.join();
-    let _ = tap_writer.join();
     if let Some(handle) = ring_stall_log_writer {
         let _ = handle.join();
     }

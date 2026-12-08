@@ -384,21 +384,7 @@ impl DirectOpener {
 /// transitions the lane to `Absent` and renders silence with a bounded reopen
 /// retry, so the daemon keeps running. Xruns recover through
 /// `recover_direct_xrun`.
-pub(super) fn read_direct_and_render(
-    input: &mut Input,
-    period_frames: usize,
-    tap: &mut DirectTapHook,
-) -> usize {
-    // The lane's resampler fill BEFORE this period's push — the diagnostic
-    // `ring_fill_frames` the tap records (not added to harness latency). Read via
-    // the single-atomic gauge, NOT observability() (which clones Arcs — never on
-    // the hot path).
-    let ring_fill_before = input
-        .resampler
-        .as_ref()
-        .map(|r| r.fill_frames_gauge())
-        .unwrap_or(0);
-
+pub(super) fn read_direct_and_render(input: &mut Input, period_frames: usize) -> usize {
     // Take ownership of the state machine so we can mutate `input` (resampler,
     // counters) inside the read without a double borrow. Restored at the end.
     let mut direct = input
@@ -409,8 +395,7 @@ pub(super) fn read_direct_and_render(
 
     match &direct {
         DirectCapture::Present(_) => {
-            let outcome =
-                drain_direct_capture(&direct, input, period_frames, tap, ring_fill_before);
+            let outcome = drain_direct_capture(&direct, input, period_frames);
             // Every non-`Ok` outcome retires this handle. Take it OUT of the state
             // machine so the opener thread performs the `snd_pcm_close` (#2533);
             // dropping it here would run a blocking device call in the render loop.
@@ -504,8 +489,7 @@ pub(super) fn read_direct_and_render(
     }
 
     // Render one DAC-paced period from whatever the resampler holds (silence
-    // while Absent / priming). Advance the tap's capture cursor only by frames
-    // actually read this period (done inside drain_direct_capture).
+    // while Absent / priming).
     let real_frames = match input.resampler.as_mut() {
         Some(r) => r.render_period(&mut input.read_buf),
         None => {
@@ -539,32 +523,28 @@ enum DirectDrainOutcome {
 }
 
 /// Drain all currently-available frames from the gadget capture into the lane
-/// resampler, carrying the samples untouched, and tapping each read. Bounded by
+/// resampler, carrying the samples untouched. Bounded by
 /// `RESAMPLER_MAX_READ_PERIODS`. EAGAIN stops the drain; EPIPE/ESTRPIPE recovers
 /// the PCM + resets the resampler; any other errno is a device loss.
 fn drain_direct_capture(
     direct: &DirectCapture,
     input: &mut Input,
     period_frames: usize,
-    tap: &mut DirectTapHook,
-    ring_fill_before: u64,
 ) -> DirectDrainOutcome {
     let DirectCapture::Present(pcm) = direct else {
         return DirectDrainOutcome::Ok;
     };
     let channels = CHANNELS as usize;
-    // Both chunk scratches — the i32 read (`input.direct_scratch`) and the armed
-    // tap's S16 narrowing (`input.direct_narrow_scratch`) — are allocated once at
-    // lane open (`direct_narrow_scratch_samples()` samples each). This runs on
-    // the SCHED_FIFO render thread once per period and reads several chunks per
-    // call, so neither an allocation nor a zero-fill belongs here. A single chunk
+    // The chunk scratch (`input.direct_scratch`) is allocated once at lane open
+    // (`direct_narrow_scratch_samples()` samples). This runs on the SCHED_FIFO
+    // render thread once per period and reads several chunks per call, so
+    // neither an allocation nor a zero-fill belongs here. A single chunk
     // read is capped at DIRECT_PERIOD_FRAMES frames (`to_read` below), so that
     // fixed length always bounds `samples`; MUST NOT be `input.read_buf` (sized
     // `period_frames × CHANNELS`) — see `direct_narrow_scratch_samples` for the
     // OOB-on-small-period hazard.
     let mut read_budget_remaining =
         period_frames.saturating_mul(RESAMPLER_MAX_READ_PERIODS as usize);
-    let armed = tap.state.armed();
     // Sample the drain-ENTRY avail exactly once per drain call. The first
     // `avail_update()` reading is the standing gadget-capture dwell — the
     // frames sitting readable when the mixer render cycle reaches this lane
@@ -646,25 +626,6 @@ fn drain_direct_capture(
                 }
                 Ok(n) => {
                     let got = n * channels;
-                    // The tap's marker detector is an S16 contract by design, so
-                    // an ARMED tap gets a narrowed view of the chunk. It is a
-                    // diagnostic branch OFF the audio path, computed only while
-                    // armed so a disarmed lane pays for no conversion at all.
-                    if armed {
-                        let _ = jasper_resampler::convert_s32_to_s16(
-                            &input.direct_scratch[..got],
-                            &mut input.direct_narrow_scratch[..got],
-                        );
-                        // read_ns is taken immediately after readi returned above.
-                        let read_ns = monotonic_ns();
-                        tap.tap_over_read(
-                            &input.direct_narrow_scratch[..got],
-                            n,
-                            read_ns,
-                            ring_fill_before,
-                        );
-                    }
-                    tap.capture_frames_cursor = tap.capture_frames_cursor.saturating_add(n as u64);
                     input.frames_read.fetch_add(n as u64, Ordering::Relaxed);
                     if let Some(r) = input.resampler.as_mut() {
                         // No `>> 16` anywhere on this route (#2223), so a hi-res
@@ -690,11 +651,6 @@ fn drain_direct_capture(
         if stop {
             break;
         }
-    }
-    // Reset the tap detector across a disarm transition (mirrors the aloop tap's
-    // arm-boundary reset) so a fresh arm starts clean.
-    if !armed && tap.detector.is_some() {
-        tap.detector = None;
     }
     DirectDrainOutcome::Ok
 }

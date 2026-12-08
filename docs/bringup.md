@@ -747,57 +747,6 @@ is `bash scripts/xvf-interrogate.sh --host
 
 ---
 
-## Phase 9 — Trust the speaker's HTTPS cert on each iPhone (one-time, 1 min per device)
-
-This step is **only required** if you want to use the speaker-timing
-wizard at `https://jts.local/sound/pair/sync/`. The Spotify and voice
-settings pages don't need it (they're plain HTTP). If you don't plan
-to measure yet, skip this section — you can come back any time.
-
-`getUserMedia` (microphone access in the browser) requires a secure
-context, so the measurement pages are the routes on this speaker that
-have to be HTTPS. `install.sh` provisions a private CA on the Pi the
-first time it runs and signs a server cert for `${JASPER_HOSTNAME}`
-from it; the user-visible step is installing that CA on each iPhone
-(or iPad, or Mac) once.
-
-On each iPhone:
-
-1. In Safari, visit `http://jts.local/jts-root-ca.crt`. Safari
-   downloads the file silently and prompts: *"This website is trying
-   to download a configuration profile. Do you want to allow this?"*
-   Tap **Allow**.
-2. Open the **Settings** app. There will be a new entry near the top:
-   *"Profile Downloaded — JTS Speaker Local CA"*. Tap it.
-3. Tap **Install** (top right). Enter your passcode if asked. Tap
-   **Install** again on the consent screen, then **Done**.
-4. Go to **Settings → General → About → Certificate Trust Settings**.
-   Toggle **JTS Speaker Local CA** on. iOS shows a confirmation
-   dialog warning that "Enabling this certificate for websites will
-   allow third parties to view any private data sent to websites" —
-   this is the standard warning Apple shows for any non-public CA
-   and is fine for a personal smart speaker on your home network.
-   Tap **Continue**.
-
-Verify by visiting `https://jts.local/sound/pair/sync/` in Safari. The
-page should load without a "Connection is not private" warning, and
-starting a measurement should bring up the standard iOS microphone
-permission prompt.
-
-If the cert was reissued after a hostname change, only the leaf cert
-changes — the CA on the iPhone keeps working, no re-trust needed.
-`bash scripts/deploy-to-pi.sh` forwards the hostname automatically.
-If you wipe `/var/lib/jasper/ca` and redeploy, the old CA still appears in
-Certificate Trust Settings but no longer matches; remove it (Settings
-→ General → VPN & Device Management → JTS Speaker Local CA → Remove
-Profile) and repeat steps 1-4.
-
-To remove the CA from an iPhone (e.g., decommissioning a speaker):
-**Settings → General → VPN & Device Management → JTS Speaker Local CA
-→ Remove Profile**.
-
----
-
 ## Optional: AEC bridge on/off
 
 `install.sh` runs `jasper-aec-reconcile`, which converges the AEC stack

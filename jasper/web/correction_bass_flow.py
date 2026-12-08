@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""HTTPS bass-management display flow (revision plan §3.3 / P5).
+"""Bass-management display flow (revision plan §3.3 / P5).
 
 DISPLAY-ONLY. This page does NOT own the crossover corner — the SPEAKER layer
 does. It reads the live corner
