@@ -392,21 +392,25 @@ def test_apply_document_timing_reaches_record_and_loaded_graph(monkeypatch, tmp_
     ({"status": "apply_failed", "issue": {"code": "apply_failed", "message": "Load failed."}}, "apply_failed"),
     ({"status": "blocked", "issue": {}, "issues": [{"code": "tweeter:required_highpass_missing", "message": "Declare the tweeter floor."}]}, "tweeter:required_highpass_missing"),
     ({"ok": False}, wc.REASON_NOT_APPLIED),
+    ({"status": "needs_attention", "code": "declaration_update_failed", "apply": {"result": "success"},
+      "issues": [{"code": "declaration_update_failed", "message": "Not recorded."}]}, "declaration_update_failed"),
 ])
 def test_an_apply_that_answered_but_did_not_apply_is_a_refusal(
     payload, reason, monkeypatch, capsys
 ):
-    """200 alone passes `apply_failed`; only 200 AND `applied` is right."""
+    """200 alone passes `apply_failed`; only 200 AND `applied` is right. A live graph whose record failed is no refusal."""
     opener = _opener(v2={"candidate": {"fingerprint": _FINGERPRINT}}, apply=json.dumps(payload))
     code, receipt = _run(
         ["apply", _FINGERPRINT],
         opener, monkeypatch, capsys,
     )
 
-    assert code == cli.EXIT_REFUSED
-    assert receipt["status"] == STATUS_BY_CODE[cli.EXIT_REFUSED]
+    graph_live = payload.get("status") == "needs_attention"
+    exit_code = cli.EXIT_WRITE_FAILED if graph_live else cli.EXIT_REFUSED
+    assert code == exit_code
+    assert receipt["status"] == STATUS_BY_CODE[exit_code]
     assert receipt["reason"] == reason
-    assert receipt["detail"]["refused_by"] == "wizard"
+    assert receipt["detail"]["refused_by"] == ("" if graph_live else "wizard")
     if reason != wc.REASON_NOT_APPLIED:
         issue = payload.get("issue") or payload["issues"][0]
         assert receipt["code"] == reason

@@ -47,6 +47,7 @@ from urllib.parse import parse_qs, urlparse
 
 
 from jasper.active_speaker import session_volume_plan as volume_plan
+from jasper.active_speaker.crossover_v2.refusal_copy import REASON_GRAPH_RESTORE_FAILED
 from jasper.active_speaker.state_paths import DEFAULT_CAMPAIGN_ROOT
 from jasper.audio_control.camilla import CamillaUnavailable
 from jasper.audio_control.volume_process import install_env_canonical_target_provider
@@ -469,10 +470,9 @@ def _get_crossover_status(handler: _Handler) -> None:
         # a session volume that outlived its 1800 s ceiling is
         # force-drained here (cheap in-memory stale check first).
         correction_capture._enforce_session_volume_ceiling(v2volume)
-        payload, status = correction_crossover_flow.handle_status(
+        return correction_crossover_flow.handle_status(
             capture=correction_capture._get_capture_slot_for("crossover_v2:"),
         )
-        return {**payload, "graph_restore_failed": _graph_restore_failed}, status
 
     handler._serve_json_route("/crossover/status", _crossover_status)
 
@@ -559,14 +559,10 @@ def _run_post_route(handler: Any, route: RouteFn, path: str) -> None:
             status=HTTPStatus.CONFLICT,
         )
         return
-    if _graph_restore_failed and path != "/crossover/recover-volume" and not _restore_program_graph():
-        handler._send_json(
-            refusal_envelope(code=GRAPH_RESTORE_FAILED, message=(
-                "the speaker could not restore its graph after a measurement; "
-                "check CamillaDSP, then retry"
-            )),
-            status=HTTPStatus.CONFLICT,
-        )
+    if (correction_runtime.graph_restore_failed and path not in _NO_RESTORE_RETRY_ROUTES
+            and correction_capture.live_run_id() is None and not _restore_program_graph()
+            and path not in _RECOVERY_POST_ROUTES):
+        handler._send_json(refusal_envelope(code=REASON_GRAPH_RESTORE_FAILED), status=HTTPStatus.CONFLICT)
         return
     if path.startswith(("/sync/", "/crossover/")):
         route(handler)
@@ -704,10 +700,11 @@ async def _restore_protected_neutral_program_graph() -> None:
         )
 
 
-GRAPH_RESTORE_FAILED = "crossover_v2_graph_restore_failed"
-#: Set while a needed temporary-graph restore has not succeeded. The daemon still serves, so the
-#: fader recovery stays reachable; every other POST retries the restore first and refuses on failure.
-_graph_restore_failed = False
+#: While correction_runtime.graph_restore_failed is set the daemon still serves: fader recovery and
+#: the stops (neither loads a graph nor plays) are never refused; every other POST, and Start over,
+#: retries the restore first. A live run started over a restored graph, so its requests skip the retry.
+_RECOVERY_POST_ROUTES = frozenset({"/crossover/recover-volume", "/crossover/capture-cancel", "/crossover/reset"})
+_NO_RESTORE_RETRY_ROUTES = frozenset({"/crossover/recover-volume", "/crossover/capture-cancel"})
 
 
 def _recover_crash_left_session_volume() -> None:
@@ -766,7 +763,6 @@ def _recover_crossover_state() -> None:
 
 def _restore_program_graph() -> bool:
     """Restore an abandoned temporary graph; a failure leaves the daemon in its graph-restore fault."""
-    global _graph_restore_failed
     try:
         correction_runtime.run_async(_restore_protected_neutral_program_graph(), timeout=15.0)
     except (OSError, RuntimeError, ValueError, CamillaUnavailable) as exc:
@@ -776,9 +772,9 @@ def _restore_program_graph() -> bool:
             level=logging.ERROR,
             reason=type(exc).__name__,
         )
-        _graph_restore_failed = True
+        correction_runtime.graph_restore_failed = True
         return False
-    _graph_restore_failed = False
+    correction_runtime.graph_restore_failed = False
     return True
 
 
