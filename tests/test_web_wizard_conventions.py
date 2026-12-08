@@ -1176,7 +1176,6 @@ _PAGE_MODULE = {
     "/sound/speaker/": "sound_setup",
     "/sound/output/": "sound_setup",
     "/sound/speaker/crossover/": "correction_crossover_flow",
-    "/sound/bass/": "correction_bass_flow",
     "/sound/measurements/": "correction_measurements",
     "/assistant/voice/": "voice_page",
     "/assistant/wake/": "wake_setup",
