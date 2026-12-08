@@ -963,7 +963,7 @@ def _exchange_code(
         token_uri=granted.token_uri or _TOKEN_URI,
     )
     # Best-effort identity lookup so the management page can
-    # show "jasper@gmail.com" next to the label. Failure here
+    # show "user@example.com" next to the label. Failure here
     # is non-fatal — the account still works for tools.
     info = _fetch_userinfo(granted.token or "")
     email = (info.get("email") or "").strip()

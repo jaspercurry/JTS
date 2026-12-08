@@ -34,7 +34,7 @@ AGC and harmonic floor. Corpus instrument census:
 
 | instrument | tier | where |
 |---|---|---|
-| UMIK-2 s/n 810-8494, cal `minidsp-minidsp_umik2-b7343c0c625b` | reference | all 12 crossover-v2 bundles (every retained sidecar reads `UMIK-2 (2752:002b)`), the iLoud comparison, all S0 legs, the 2026-07-11 hardware bundles, ~half of `xover-e0` |
+| UMIK-2 s/n 000-0001, cal `minidsp-minidsp_umik2-000000000001` | reference | all 12 crossover-v2 bundles (every retained sidecar reads `UMIK-2 (2752:002b)`), the iLoud comparison, all S0 legs, the 2026-07-11 hardware bundles, ~half of `xover-e0` |
 | Dayton iMM-6C s/n CMM31555 | consumer | ~30 captures in `xover-e0-2026-07-21` (per-capture tags in `phase0-forensics/REPORT.md` §1); 3 room-correction bundles |
 | phone / browser | phone | `jts3-hardware-20260711-room-browser-retest`; the relay path generally |
 | **unknown** | — | 14 of 41 room-correction bundles record only a `device_id_hash` with no model. **Excluded from any harmonic conclusion.** |

@@ -53,8 +53,6 @@ VOICE_DOES_NOT_READ: dict[str, str] = {
     "/var/lib/jasper/usb_mic.env":
         "JASPER_USB_MIC* export intent read by the AEC bridge and USB-mic "
         "relay/application path; voice keeps its independent clean stream",
-    "/var/lib/jasper/wake_corpus_bridge.env":
-        "JASPER_AEC_CORPUS_* read by the AEC bridge / aec-init / outputd",
 }
 
 

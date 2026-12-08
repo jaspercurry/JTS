@@ -17,12 +17,12 @@ unions the results, sorted by ETA and capped at a limit. Each
 arrival carries its own `stop_id` + `stop_label` so the voice model
 can say which stop each bus is at:
 
-    "B35 westbound in 4 minutes at 4 Av/39 St, B70 eastbound in 7."
+    "B35 westbound in 4 minutes at 7 Av/42 St, B70 eastbound in 7."
 
 API endpoint per stop:
   https://bustime-classic.mta.info/api/siri/stop-monitoring.json
     ?key=<MTA_BUSTIME_KEY>
-    &MonitoringRef=<numeric-stop-id, e.g. 302680>
+    &MonitoringRef=<numeric-stop-id, e.g. 100001>
     &OperatorRef=MTA
 
 SIRI is single-`MonitoringRef` per call (no batch endpoint exists
@@ -94,7 +94,7 @@ class BusArrival:
     presentable_distance: str   # "approaching" / "0.7 miles away" / etc.
     stops_from_call: int | None  # numeric stops away if available
     stop_id: str                # bare numeric (no MTA_ prefix)
-    stop_label: str             # e.g., "4 Av/39 St eastbound"
+    stop_label: str             # e.g., "7 Av/42 St eastbound"
 
     def as_dict(self) -> dict:
         return {
@@ -117,9 +117,9 @@ def parse_bus_stops(raw: str) -> list[tuple[str, str]]:
     safe; the wizard sanitises labels on save just in case.
 
     Examples:
-        "MTA_302680|4 Av/39 St eastbound,MTA_302682|4 Av/39 St westbound"
-        "MTA_302680,MTA_302682"          # no labels
-        "MTA_302680|4 Av/39 St"          # one stop with label
+        "MTA_100001|7 Av/42 St eastbound,MTA_100002|7 Av/42 St westbound"
+        "MTA_100001,MTA_100002"          # no labels
+        "MTA_100001|7 Av/42 St"          # one stop with label
     """
     out: list[tuple[str, str]] = []
     for token in (raw or "").split(","):

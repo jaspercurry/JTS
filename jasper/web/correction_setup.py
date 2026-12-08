@@ -571,8 +571,7 @@ def _run_post_route(handler: Any, route: RouteFn, path: str) -> None:
 
 
 # do_GET / do_POST dispatch through these exact-path tables
-# (path -> callable taking the handler). Mirrors the table in
-# jasper/web/wake_corpus_setup.py.
+# (path -> callable taking the handler).
 
 _GET_ROUTES = {
     "/crossover": _get_crossover,

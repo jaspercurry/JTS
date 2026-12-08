@@ -193,7 +193,6 @@ rust/              jasper-fanin (mixer), jasper-outputd (final output owner),
                      jasper-ring, jasper-resampler, jasper-clock and crates
 c/                 jts-ring-ioplug: ALSA shared-memory ring plugin
 jasper_aec3/       pybind11 binding for WebRTC AEC3 (optional built wheel)
-wake_training/     Off-Pi wake-model training helpers (data prep only)
 deploy/            install.sh + lib/install/, systemd units, nginx confs,
                      ALSA/CamillaDSP templates, web assets (app.css)
 scripts/           Laptop-side operator tools (deploy, logs, diagnostics)

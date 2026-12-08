@@ -37,7 +37,7 @@ CDHORN_ROOT = (
     / "flat-linearization-20260725"
     / "cdhorn-live-session"
 )
-CDHORN_CALIBRATION = CDHORN_ROOT.parent / "umik2-cal" / "umik2-b7343c0c625b.txt"
+CDHORN_CALIBRATION = CDHORN_ROOT.parent / "umik2-cal" / "umik2-000000000001.txt"
 
 requires_cdhorn = pytest.mark.skipif(
     not CDHORN_ROOT.is_dir(),
@@ -49,7 +49,7 @@ requires_cdhorn = pytest.mark.skipif(
 
 # DELIBERATELY "correction", which is NOT what that file is.
 #
-# CDHORN_CALIBRATION resolves to umik2-b7343c0c625b.txt, which is
+# CDHORN_CALIBRATION resolves to umik2-000000000001.txt, which is
 # byte-identical to the raw miniDSP 0-degree file, i.e. the MIC'S RESPONSE, and
 # the product negates it (jasper.audio_measurement.calibration.SUPPORTED_MODELS,
 # fixed 2026-07-27). The 2026-07-24/25 analyses were performed on the parser's

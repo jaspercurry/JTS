@@ -341,7 +341,7 @@ chip-AEC as operator validation without promoting the DAC to approved.
 Existing passing tests run in this investigation:
 
 ```text
-/Users/jaspercurry/Code/JTS/.venv/bin/pytest -q \
+/Users/example/Code/JTS/.venv/bin/pytest -q \
   tests/test_aec_init.py \
   tests/test_aec_reconcile.py \
   tests/test_outputd_wiring.py \

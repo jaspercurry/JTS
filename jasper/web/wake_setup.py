@@ -443,8 +443,8 @@ def _privacy_disclosure_html() -> str:
       under <code>/var/lib/jasper/wake-events/</code> for reliability review.
     </p>
     <p>
-      Nothing leaves the speaker automatically. Review or export with
-      <code>jasper-wake-review</code> and <code>scripts/fetch-wake-events.sh</code>.
+      Nothing leaves the speaker automatically. Export with
+      <code>scripts/fetch-wake-events.sh</code>.
       <code>scripts/reset-wake-events.sh</code> archives before resetting;
       delete old archives manually when you want erasure.
     </p>

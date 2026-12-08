@@ -396,15 +396,17 @@ async def test_every_graph_door_admits_a_declared_ceiling(tmp_path: Path) -> Non
     assert fake.queries == [("PatchConfig", patch)]
 
 
-@pytest.mark.parametrize(
-    ("raw", "err"),
-    [(None, "FileNotFoundError"), (b"devices:\n  device: \xff\xfe\n", "UnicodeDecodeError")],
-)
-async def test_an_unreadable_config_path_is_disclosed_not_refused(
-    tmp_path: Path, caplog, raw: bytes | None, err: str,
+@pytest.mark.parametrize(("raw", "code", "unreadable"), [
+    (None, "volume_limit_missing", True),
+    (b"devices:\n  device: \xff\xfe\n", "volume_limit_missing", True),
+    (b"devices: [unclosed\n  :{\n", "volume_limit_missing", False),
+    (LOUD_GRAPH.encode(), "volume_limit_positive", False),
+])
+async def test_the_path_door_refuses_a_graph_it_cannot_prove(
+    tmp_path: Path, caplog, raw: bytes | None, code: str, unreadable: bool,
 ) -> None:
-    """A read race must not invent a safety verdict: CamillaDSP's own load
-    fails loudly on a file it cannot read."""
+    """Non-negotiable 1: a graph whose limit the door cannot prove never loads,
+    and only a read or decode failure logs as unreadable (ADR-0452)."""
     fake = _FakeClient()
     cam = _controller(fake, tmp_path)
     caplog.set_level(logging.WARNING, logger=camilla_module.__name__)
@@ -412,12 +414,12 @@ async def test_an_unreadable_config_path_is_disclosed_not_refused(
     if raw is not None:
         path.write_bytes(raw)
 
-    assert await cam.set_config_file_path(str(path))
+    with pytest.raises(VolumeLimitViolation) as refused:
+        await cam.set_config_file_path(str(path))
 
-    assert fake.file_paths == [str(path)]
-    fields = event_fields(caplog, "camilla.graph_admission_unreadable")
-    assert fields["err"] == err
-    assert fields["source"] == "camilla.set_config_file_path"
+    assert refused.value.code == code
+    assert fake.ops == []
+    assert len(event_records(caplog, "camilla.graph_admission_unreadable")) == int(unreadable)
 
 
 async def test_all_graph_mutations_enter_the_lowest_admission_context(
@@ -434,8 +436,10 @@ async def test_all_graph_mutations_enter_the_lowest_admission_context(
         yield
 
     monkeypatch.setattr("jasper.dsp_control.dsp_apply.camilla_graph_mutation", admit)
+    candidate = tmp_path / "candidate.yml"
+    candidate.write_text(CEILING_GRAPH, encoding="utf-8")
 
-    assert await cam.set_config_file_path(str(tmp_path / "candidate.yml"))
+    assert await cam.set_config_file_path(str(candidate))
     assert await cam.set_active_config_raw(CEILING_GRAPH)
     assert await cam.patch_config({"filters": {"gain": {"type": "Gain"}}})
 
@@ -464,6 +468,7 @@ async def test_every_pipeline_replacement_is_bracketed_by_a_duck(
     duck = -camilla_module.GRAPH_SWAP_DUCK_DB
 
     cam = _controller(fake, tmp_path)
+    (tmp_path / "candidate.yml").write_text(CEILING_GRAPH, encoding="utf-8")
     assert await cam.set_config_file_path(str(tmp_path / "candidate.yml"))
     assert fake.ops == [f"vol={duck:g}", "set_file_path", "reload", "vol=0"]
 
@@ -563,6 +568,7 @@ async def test_failed_graph_mutation_restores_the_pre_swap_volume(
         raise CamillaUnavailable("websocket closed mid-swap")
 
     fake.set_file_path = boom  # type: ignore[method-assign]
+    (tmp_path / "candidate.yml").write_text(CEILING_GRAPH, encoding="utf-8")
 
     with pytest.raises(CamillaUnavailable):
         await cam.set_config_file_path(str(tmp_path / "candidate.yml"))
@@ -595,6 +601,7 @@ async def test_every_ducking_swap_releases_against_the_canonical_target(
         return canonical_db
 
     monkeypatch.setattr(camilla_module, "_canonical_target_db_provider", household)
+    (tmp_path / "c.yml").write_text(CEILING_GRAPH, encoding="utf-8")
 
     for mutate in (
         lambda cam: cam.set_config_file_path(str(tmp_path / "c.yml")),

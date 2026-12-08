@@ -1095,7 +1095,7 @@ async def test_cancel_settles_post_play_workers_and_counts_the_record(tmp_path, 
     from types import SimpleNamespace
     from jasper.active_speaker.crossover_v2 import program_transaction as transaction
     from jasper.active_speaker.crossover_v2.wired_stimulus import (
-        CapturedRecordStore, WiredCaptureAnswer, WiredStimulusCapture,
+        CapturedRecordStore, WiredCaptureAnswer, WiredSplMonitor, WiredStimulusCapture,
     )
 
     reached, release = asyncio.Event(), threading.Event()
@@ -1109,6 +1109,8 @@ async def test_cancel_settles_post_play_workers_and_counts_the_record(tmp_path, 
         finished.append(stage)
 
     class Recorder:
+        failure = None
+
         def start(self):
             pass
 
@@ -1132,7 +1134,7 @@ async def test_cancel_settles_post_play_workers_and_counts_the_record(tmp_path, 
 
     monkeypatch.setattr(transaction, "play_program", play)
     monkeypatch.setattr(WiredStimulusCapture, "_mint_and_place", place)
-    capture = WiredStimulusCapture(None, tmp_path, recorder_factory=lambda *_: Recorder())
+    capture = WiredStimulusCapture(None, tmp_path, WiredSplMonitor(None, 85, 0), recorder_factory=lambda *_: Recorder())
     records = CapturedRecordStore(
         Records(), capture, enrich=lambda *_: work("enrich") or {},
         after_bank=lambda *_: work("after_bank"),

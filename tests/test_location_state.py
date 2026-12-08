@@ -8,8 +8,8 @@ from jasper.service_state.location_state import CoordinateError, SavedLocation, 
 
 
 def test_round_coord_three_decimals():
-    assert round_coord(40.646292) == 40.646
-    assert round_coord(-73.994324) == -73.994
+    assert round_coord(40.758292) == 40.758
+    assert round_coord(-73.985324) == -73.985
 
 
 @pytest.mark.parametrize(
@@ -17,7 +17,7 @@ def test_round_coord_three_decimals():
     [
         ("", "", None),
         (" \t", "\n", None),
-        (" 40.646292 ", " -73.994324 ", SavedLocation(40.646, -73.994, "Manual: 40.646, -73.994")),
+        (" 40.758292 ", " -73.985324 ", SavedLocation(40.758, -73.985, "Manual: 40.758, -73.985")),
         ("-90", "180", SavedLocation(-90, 180, "Manual: -90.000, 180.000")),
         ("90.0004", "-180.0004", SavedLocation(90, -180, "Manual: 90.000, -180.000")),
         ("0", "0", SavedLocation(0, 0, "Manual: 0.000, 0.000")),

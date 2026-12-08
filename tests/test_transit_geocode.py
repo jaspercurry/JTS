@@ -34,16 +34,16 @@ def _client_with(handler) -> httpx.Client:
 def test_geocode_nominatim_success_returns_parsed_result():
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.host == "nominatim.openstreetmap.org"
-        assert request.url.params.get("q") == "9 Av Brooklyn"
+        assert request.url.params.get("q") == "Times Square"
         return httpx.Response(200, json=[{
-            "lat": "40.646292", "lon": "-73.994324",
-            "display_name": "9 Av, Sunset Park, Brooklyn, NY",
+            "lat": "40.758292", "lon": "-73.985324",
+            "display_name": "Times Square, Midtown, Manhattan, NY",
         }])
 
-    result = gc.geocode("9 Av Brooklyn", http=_client_with(handler))
-    assert result.lat == pytest.approx(40.646292)
-    assert result.lon == pytest.approx(-73.994324)
-    assert "Sunset Park" in result.display_name
+    result = gc.geocode("Times Square", http=_client_with(handler))
+    assert result.lat == pytest.approx(40.758292)
+    assert result.lon == pytest.approx(-73.985324)
+    assert "Midtown" in result.display_name
     assert result.source == "nominatim"
 
 

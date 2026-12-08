@@ -55,7 +55,7 @@ def test_registry_round_trip(tmp_path):
     path = str(tmp_path / "accounts.json")
     r = GoogleRegistry(path=path)
     r.add_or_update(
-        GoogleAccount(name="jasper", email="jasper@gmail.com",
+        GoogleAccount(name="jasper", email="user@example.com",
                       display_name="Jasper Curry"),
         make_default=True,
     )
@@ -65,7 +65,7 @@ def test_registry_round_trip(tmp_path):
     r2 = GoogleRegistry.load(path)
     assert len(r2.accounts) == 2
     assert r2.default_name == "jasper"
-    assert r2.get("jasper").email == "jasper@gmail.com"
+    assert r2.get("jasper").email == "user@example.com"
     assert r2.get("jasper").display_name == "Jasper Curry"
     # default_token_path_for fills in when the caller didn't specify
     assert r2.get("brittany").token_path.endswith("brittany.json")
@@ -115,14 +115,14 @@ def test_add_or_update_preserves_existing_email_when_arg_blank():
     add_or_update must not overwrite filled-in metadata with blanks."""
     r = GoogleRegistry()
     r.add_or_update(
-        GoogleAccount(name="jasper", email="jasper@gmail.com",
+        GoogleAccount(name="jasper", email="user@example.com",
                       display_name="Jasper Curry"),
         make_default=True,
     )
     r.add_or_update(GoogleAccount(name="jasper", token_path="/new/path.json"))
     a = r.get("jasper")
     assert a.token_path == "/new/path.json"
-    assert a.email == "jasper@gmail.com"
+    assert a.email == "user@example.com"
     assert a.display_name == "Jasper Curry"
 
 

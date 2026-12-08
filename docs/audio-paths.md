@@ -498,7 +498,6 @@ tap reads.
   microphone observation.
 - Chip AEC uses outputd's final speaker buffer as the XVF USB-IN reference,
   downsampled to the chip's 16 kHz playback contract. The profile and
-  reconciler own production activation; the wake-corpus recorder owns its
-  temporary comparison overlay. The bridge's UDP reference remains at
+  reconciler own activation. The bridge's UDP reference remains at
   outputd's 48 kHz graph rate. See the
   [microphone reference](../jasper/mics/README.md) for chip beam-plan support.

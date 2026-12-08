@@ -19,7 +19,6 @@ from jasper.runtime_config.audio_profile_state import (
     runtime_env_from_mapping,
 )
 from jasper.cli.doctor import aec as doctor_aec
-from jasper.wake_corpus import runtime_probe
 
 
 def test_runtime_env_from_mapping_prefers_fresh_env_file_over_process_env():
@@ -575,8 +574,8 @@ def test_the_ready_arm_claims_no_chip_beam_it_was_never_allowed_to_arm():
 
 
 # ---------------------------------------------------------------------------
-# intent_from_env — the one WAKE_LEG_DEFAULTS reader; runtime_probe and the
-# doctor used to hand-retype it and silently drop chip_aec_150/210.
+# intent_from_env — the one WAKE_LEG_DEFAULTS reader; the doctor used to
+# hand-retype it and silently drop chip_aec_150/210.
 # ---------------------------------------------------------------------------
 
 
@@ -605,9 +604,8 @@ _WAKE_LEG_ENV_CASES = {
     ),
     # ADR-0101/review gap: a pre-profile file with only a per-beam leg armed.
     # A reader that drops chip_aec_150/210 sees raw-on/chip-off and infers
-    # software AEC3 instead of custom — exactly the drift the two lossy
-    # copies (runtime_probe.read_aec_intent, doctor.doctor_aec_intent)
-    # produced before they consumed intent_from_env.
+    # software AEC3 instead of custom — exactly the drift the lossy copy
+    # in doctor.doctor_aec_intent produced before it consumed intent_from_env.
     "chip_aec_150_leg_alone_pre_profile": (
         {"JASPER_WAKE_LEG_CHIP_AEC_150": "1"},
         AecIntent(chip_aec_150_enabled=True),
@@ -645,11 +643,6 @@ def test_intent_from_env_matches_field_by_field_and_reaches_every_consumer(
     mode_path.write_text(
         "".join(f"{key}={value}\n" for key, value in values.items()),
     )
-
-    monkeypatch.setattr(runtime_probe, "AEC_MODE_PATH", mode_path)
-    probe_intent = runtime_probe.read_aec_intent()
-    assert probe_intent.chip_aec_150_enabled == expected.chip_aec_150_enabled
-    assert probe_intent.chip_aec_210_enabled == expected.chip_aec_210_enabled
 
     monkeypatch.setattr(doctor_aec, "DEFAULT_AEC_MODE_PATH", mode_path)
     doctor_intent = doctor_aec.doctor_aec_intent()

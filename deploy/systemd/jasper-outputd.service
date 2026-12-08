@@ -76,10 +76,6 @@ Environment="JASPER_OUTPUTD_CONTROL_SOCKET=/run/jasper-outputd/control.sock"
 # /etc/jasper/jasper.env so a reconciler-derived DAC floor wins over a hand-set
 # one — the precedence jasper.audio_control.audio_runtime_plan models.
 EnvironmentFile=-/var/lib/jasper/outputd.env
-# Wake-corpus test mode can temporarily enable the XVF USB-IN reference fanout
-# and outputd's UDP reference tap. Keep it after operator retunes so
-# entering/leaving corpus mode is reversible.
-EnvironmentFile=-/var/lib/jasper/wake_corpus_bridge.env
 # Written ONLY by jasper-grouping-reconcile:
 # JASPER_OUTPUTD_DAC_CONTENT_LANE + _CHANNEL arm the dac_content reader onto
 # the dac-content RETURN ring and pin this speaker's channel. PERSISTENT (not
