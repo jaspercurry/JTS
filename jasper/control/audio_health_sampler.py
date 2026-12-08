@@ -24,6 +24,7 @@ from typing import Any
 from jasper.dsp_control.camilla_config_contract import DEFAULT_CAMILLA_PORT
 from jasper.audio_routes.output_hardware import load_state as load_output_hardware_state
 from ..platform import wire
+from ..platform.log_event import log_event
 from ..platform.status_socket import (
     OUTPUTD_STATUS_SOCKET, STATUS_MAX_BYTES, read_status_socket_or_none,
 )
@@ -276,9 +277,10 @@ class AudioHealthSampler:
             try:
                 self._tick()
             except Exception as exc:  # noqa: BLE001 - the resident thread is never restarted
-                logger.exception(
-                    "event=audio_health.sample_failed error_type=%s",
-                    type(exc).__name__,
+                log_event(
+                    logger, "audio_health.sample_failed",
+                    level=logging.ERROR, exc_info=True,
+                    error_type=type(exc).__name__,
                 )
                 self._last_sample_error = {
                     "type": type(exc).__name__, "at": self._time(),
