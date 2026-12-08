@@ -546,8 +546,6 @@ code = [
   "jasper/web/correction_*.py",
   "jasper/web/sound_setup.py",
   "jasper/web/sound_active_speaker.py",
-  "jasper/web/sync_flow.py",
-  "jasper/web/pair_flow.py",
   "deploy/assets/correction/js/**",
   "deploy/assets/correction/crossover.css",
   "deploy/systemd/jasper-correction-web.*",

@@ -657,7 +657,7 @@ def main(argv: list[str] | None = None) -> int:
 
     return _wizard_cli.run_wizard_cli(
         "jasper-correction-web",
-        "HTTPS measurement daemon for the JTS speaker's /sound/ pages",
+        "Measurement daemon for the JTS speaker's /sound/ pages",
         8770,
         argv,
         make_server=make_server,

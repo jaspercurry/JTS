@@ -402,7 +402,7 @@ plain HTTP was a deliberate trade.
 What this means for upgrading installs:
 
 - The Spotify wizard and callback use plain HTTP; this flow needs no
-  local certificate. Both nginx profiles also include a TLS listener.
+  local certificate.
 - The wizard's `spotify_credentials.env` schema changed from
   `SPOTIFY_CLIENT_ID + SPOTIFY_CLIENT_SECRET` to
   `SPOTIFY_CLIENT_ID + SPOTIFY_OAUTH_MODE`. The wizard re-prompts

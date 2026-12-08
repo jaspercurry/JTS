@@ -5,7 +5,7 @@
 """Hardware-free tests for the measurement daemon's pages and dispatch.
 
 The measurement pages are HARDWARE/BROWSER-CRITICAL — the real flow
-(getUserMedia, the sweep, the CamillaDSP apply) only runs on the Pi. These
+(the wired capture, the sweep, the CamillaDSP apply) only runs on the Pi. These
 tests cover the parts that can be checked off-device: the pages render the
 canonical document shell, their behaviour ships as ES modules (no inline
 IIFE), the routes still resolve, and the CSRF guard still fires. Network /
@@ -165,23 +165,6 @@ def test_measurement_data_answers_a_round_that_refuses_by_name(monkeypatch):
     assert (body["code"], body["detail"]["field"]) == (TAKE_CURVES_NOT_BANKED, "pose_kind")
 
 
-def test_follower_keeps_local_crossover_measurement_post(monkeypatch):
-    monkeypatch.setattr(correction_setup, "bonded_follower_active", lambda: True)
-    monkeypatch.setattr(_common, "guard_mutating_request", lambda _handler: True)
-    monkeypatch.setattr(
-        correction_handlers,
-        "_handle_crossover_reset",
-        lambda: ({"route": "crossover-reset"}, HTTPStatus.OK),
-    )
-
-    resp = _drive("/crossover/reset", "POST", body=b"{}")
-
-    assert b" 200 " in resp.split(b"\r\n", 1)[0]
-    assert json.loads(resp.split(b"\r\n\r\n", 1)[1]) == {
-        "route": "crossover-reset"
-    }
-
-
 def test_get_bass_subpath_renders_display_page():
     resp = _drive("/bass/")
     assert b"200" in resp.split(b"\r\n", 1)[0]
@@ -264,8 +247,6 @@ def test_known_post_routes_reach_csrf_guard():
     route: each known route reaches the CSRF guard (403 without a token),
     proving it is still registered."""
     known = {
-        "/sync/start", "/sync/play", "/sync/analyze",
-        "/sync/apply", "/sync/stop", "/sync/reset",
         "/crossover/capture-cancel",
         "/crossover/reset", "/crossover/recover-volume",
         # v2 conductor flow (Wave 5a) — the only crossover-measurement flow

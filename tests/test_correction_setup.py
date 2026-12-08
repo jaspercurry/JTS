@@ -11,12 +11,11 @@ import concurrent.futures
 import io
 import inspect
 import logging
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from types import SimpleNamespace
 import threading
 import urllib.error
 import urllib.request
-from email.message import Message
 from http.server import ThreadingHTTPServer
 
 import pytest
@@ -297,7 +296,6 @@ def test_the_v2_dispatch_threads_the_idle_hold_into_the_capture_runner(
     from jasper.web import correction_crossover_v2 as v2host
 
     monkeypatch.setattr(correction_runtime, "read_json_body", lambda _h: {})
-    monkeypatch.setattr(correction_capture, "_crossover_blocking_phase", lambda: None)
     monkeypatch.setattr(correction_crossover_backend, "status_payload", dict)
     monkeypatch.setattr(v2host, "prepare_v2_session", _fake_prepare)
     monkeypatch.setattr(correction_capture, "_run_capture", _fake_run_capture)
@@ -348,7 +346,6 @@ def test_the_v2_dispatch_carries_its_routes_stage_into_the_capture_kind(
         return {"status": "awaiting_capture"}
 
     monkeypatch.setattr(correction_runtime, "read_json_body", lambda _h: {})
-    monkeypatch.setattr(correction_capture, "_crossover_blocking_phase", lambda: None)
     monkeypatch.setattr(correction_crossover_backend, "status_payload", dict)
     monkeypatch.setattr(v2host, "prepare_v2_session", _fake_prepare)
     monkeypatch.setattr(correction_capture, "_run_capture", _fake_run_capture)
@@ -403,7 +400,6 @@ def test_capture_recovers_stranded_volume_before_preparing(monkeypatch, recovery
     monkeypatch.setattr(v2volume, "session_volume_plan", lambda: plan)
     monkeypatch.setattr(v2volume, "recover_session_volume", recover)
     monkeypatch.setattr(correction_runtime, "read_json_body", lambda _: body)
-    monkeypatch.setattr(correction_capture, "_crossover_blocking_phase", lambda: None)
     monkeypatch.setattr(correction_crossover_backend, "status_payload", dict)
     monkeypatch.setattr(v2host, "prepare_v2_session", prepare)
     monkeypatch.setattr(correction_capture, "_stage_capture", stage)
@@ -740,21 +736,6 @@ def _start_server() -> tuple[ThreadingHTTPServer, str]:
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, f"http://127.0.0.1:{port}"
 
-def test_get_serves_the_speaker_timing_page_on_the_manifest_label():
-    server, base = _start_server()
-    try:
-        resp = urllib.request.urlopen(f"{base}/sync", timeout=5)
-        assert resp.status == 200
-        body = resp.read().decode()
-    finally:
-        server.shutdown()
-        server.server_close()
-
-    assert "<title>Speaker timing</title>" in body
-    assert '<h1 class="app-header__title">Speaker timing</h1>' in body
-    assert 'href="/sound/pair/"' in body
-    assert "/assets/sync/sync.css?v=" in body
-
 def test_e2e_unknown_path_404s():
     server, base = _start_server()
     try:
@@ -1040,29 +1021,6 @@ def test_e2e_correction_posts_require_csrf():
     finally:
         server.shutdown()
         server.server_close()
-
-def test_sync_analyze_rejects_oversized_capture_before_body_read():
-    handler_cls = correction_setup._make_handler_class(
-        hostname="jts.local", idle_hold=nullcontext,
-    )
-    handler = handler_cls.__new__(handler_cls)
-    handler.path = "/sync/analyze"
-    handler.headers = Message()
-    handler.headers["Content-Length"] = str(2 * 1024 * 1024 + 1)
-    handler.rfile = io.BytesIO(b"")
-    sent: dict = {}
-
-    def _send_json(payload, status=200):
-        sent["payload"] = payload
-        sent["status"] = int(status)
-
-    handler._send_json = _send_json
-
-    correction_setup._dispatch_sync(handler)
-
-    assert sent["status"] == 400
-    assert "WAV body too large" in sent["payload"]["error"]
-
 
 @pytest.mark.parametrize("code", [None, "unknown_refusal", "measure_box_not_ready"])
 @pytest.mark.parametrize("explicit", [False, True])

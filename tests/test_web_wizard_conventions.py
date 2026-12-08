@@ -1192,7 +1192,6 @@ _PAGE_MODULE = {
     "/assistant/ha/": "home_assistant_setup",
     "/wifi/": "wifi_setup",
     "/sound/pair/": "rooms_setup",
-    "/sound/pair/sync/": "sync_flow",
     "/system/": "system_setup",
     "/speaker/": "speaker_setup",
     "/wake-corpus/": "wake_corpus_setup",
