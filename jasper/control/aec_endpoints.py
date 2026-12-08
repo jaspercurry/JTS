@@ -22,7 +22,6 @@ from jasper.runtime_config.audio_profile_state import (
     AecIntent,
     PROFILE_DIRECT_MIC,
     PROFILE_XVF_CHIP_AEC,
-    PROFILE_XVF_CHIP_AEC_TESTING,
     PROFILE_XVF_SOFTWARE_AEC3,
     RuntimeAecEnv,
     audio_profile_status,
@@ -41,10 +40,6 @@ from jasper.audio_routes.usb_mic import (
     build_usb_mic_status,
     read_usb_mic_leg,
     usb_mic_leg_choices,
-)
-from ..chip_aec.policy import (
-    combine_mic_availability,
-    effective_chip_aec_dac_gate,
 )
 from jasper.service_state.wake_models import WAKE_MODEL_FILE, read_wake_threshold
 from jasper.platform import env_load, systemd_probe
@@ -242,37 +237,6 @@ def _read_wake_word_status() -> dict[str, Any]:
     }
 
 
-def _chip_aec_gate(
-    env: dict[str, str],
-    *,
-    testing_requested: bool,
-    mic_available: bool,
-) -> dict[str, Any]:
-    """Resolve chip-AEC gate status for /aec without probing devices."""
-
-    dac_gate = effective_chip_aec_dac_gate(env, testing_requested=testing_requested)
-    # Fold the input-mic fact into the DAC-only gate so blockers +
-    # recommended_action use chip_aec.policy's single canonical vocabulary
-    # (BLOCKER_MIC / BLOCKER_DAC). Do not re-add a parallel code scheme here.
-    gate = combine_mic_availability(
-        dac_gate,
-        mic_available=mic_available,
-        testing_requested=testing_requested,
-    )
-    payload = gate.to_dict()
-    payload["mic_available"] = mic_available
-    payload["production_available"] = bool(
-        mic_available and gate.permits(testing_requested=False)
-    )
-    payload["testing_available"] = bool(
-        mic_available and gate.permits(testing_requested=True)
-    )
-    payload["available"] = bool(
-        mic_available and gate.permits(testing_requested=testing_requested)
-    )
-    return payload
-
-
 def aec_full_status() -> dict:
     with _batched_unit_probes(
         AEC_BRIDGE_SERVICE,
@@ -301,11 +265,7 @@ def _build_aec_full_status() -> dict:
     env = fresh_jasper_env()
     runtime = runtime_env_from_mapping(env, process_env=os.environ)
     mic_probe = probe_xvf_mic()
-    chip_gate = _chip_aec_gate(
-        env,
-        testing_requested=state["profile"] == PROFILE_XVF_CHIP_AEC_TESTING,
-        mic_available=mic_probe.chip_aec_supported,
-    )
+    chip_available = mic_probe.chip_aec_supported
     requested_intent = AecIntent(
         mode=state["mode"],
         raw_enabled=bool(state["leg_raw"]),
@@ -320,7 +280,6 @@ def _build_aec_full_status() -> dict:
         runtime,
         bridge_active=bridge_active,
         mic=mic_probe,
-        chip_gate=chip_gate,
     )
     effective = _applied_aec_intent(
         requested_intent,
@@ -329,7 +288,7 @@ def _build_aec_full_status() -> dict:
     )
     configured = resolve_audio_input_intent(
         requested_intent,
-        chip_available=bool(chip_gate["available"]),
+        chip_available=chip_available,
     )
     software_aec3 = _software_aec3_status(
         effective,
@@ -398,16 +357,14 @@ def _build_aec_full_status() -> dict:
             ),
             "chip_aec": {
                 "configured": effective.chip_aec_enabled,
-                "available": chip_gate["available"],
-                "production_available": chip_gate["production_available"],
-                "testing_available": chip_gate["testing_available"],
+                "available": chip_available,
             },
             "chip_aec_150": _leg_status(
                 configured=effective.chip_aec_150_enabled,
                 available=bool(
                     configured.mode == "auto"
                     and configured.chip_aec_enabled
-                    and chip_gate["available"]
+                    and chip_available
                 ),
                 active=bool(
                     bridge_active
@@ -417,7 +374,7 @@ def _build_aec_full_status() -> dict:
                 disabled_reason=(
                     "Use hardware echo cancellation first."
                     if not configured.chip_aec_enabled
-                    else "Hardware AEC is unavailable for this mic/DAC path."
+                    else "Hardware AEC is unavailable for this mic."
                 ),
             ),
             "chip_aec_210": _leg_status(
@@ -425,7 +382,7 @@ def _build_aec_full_status() -> dict:
                 available=bool(
                     configured.mode == "auto"
                     and configured.chip_aec_enabled
-                    and chip_gate["available"]
+                    and chip_available
                 ),
                 active=bool(
                     bridge_active
@@ -435,13 +392,12 @@ def _build_aec_full_status() -> dict:
                 disabled_reason=(
                     "Use hardware echo cancellation first."
                     if not configured.chip_aec_enabled
-                    else "Hardware AEC is unavailable for this mic/DAC path."
+                    else "Hardware AEC is unavailable for this mic."
                 ),
             ),
         },
         "threshold": read_wake_threshold(),
         "wake_word": _read_wake_word_status(),
-        "chip_aec_gate": chip_gate,
         "audio_profile": profile_status["audio_profile"],
         "microphone": profile_status["microphone"],
         "firmware_update": _xvf_firmware_update_status(),
@@ -604,7 +560,7 @@ def _applied_aec_intent(
             chip_aec_210_enabled=False,
             profile_selection=selection,
         )
-    if active in {PROFILE_XVF_CHIP_AEC, PROFILE_XVF_CHIP_AEC_TESTING}:
+    if active == PROFILE_XVF_CHIP_AEC:
         return AecIntent(
             mode="auto",
             raw_enabled=False,
@@ -639,7 +595,7 @@ def _bridge_role(intent: AecIntent, *, profile_status: dict[str, Any]) -> str:
     active_profile = str(profile_status.get("active") or "")
     if intent.mode != "auto" or active_profile == PROFILE_DIRECT_MIC:
         return "off"
-    if active_profile in {PROFILE_XVF_CHIP_AEC, PROFILE_XVF_CHIP_AEC_TESTING}:
+    if active_profile == PROFILE_XVF_CHIP_AEC:
         return "chip_aec_carrier"
     if active_profile == PROFILE_XVF_SOFTWARE_AEC3:
         return "software_aec3"
@@ -670,7 +626,7 @@ def _software_aec3_status(
             "bypassed": False,
             "reason": "AEC bridge is disabled by the direct-mic profile.",
         }
-    if active_profile in {PROFILE_XVF_CHIP_AEC, PROFILE_XVF_CHIP_AEC_TESTING}:
+    if active_profile == PROFILE_XVF_CHIP_AEC:
         return {
             "configured": False,
             "active": False,

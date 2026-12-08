@@ -64,7 +64,6 @@ from jasper.chip_aec.record import (
     OUTCOME_PATH,
     write as write_outcome_record,
 )
-from jasper.chip_aec.policy import STATUS_APPROVED, static_dac_qualification
 from jasper.chip_aec.shipped import render_entry
 from jasper.cli import aec_init
 from jasper.runtime.measurement_window import (
@@ -498,13 +497,8 @@ def _commission(
             artifact = AlignmentArtifact(
                 identity, choice.sys_delay + queue_median, choice.sys_delay
             )
-            # Derived at publication, never banked into the artifact (which
-            # already records the DAC as identity.output_id): a verdict frozen
-            # here would keep disclosing a since-approved DAC — ADR-0101.
-            qualification = static_dac_qualification(identity.output_id)
             evidence: dict[str, Any] = {
-                "dac_id": qualification.dac_id,
-                "dac_qualification": qualification.status,
+                "dac_id": identity.output_id,
                 "sys_delay": choice.sys_delay,
                 "k_samples": artifact.k_samples,
                 "queue_median": queue_median,
@@ -616,11 +610,6 @@ def run_commissioning(
             f"SYS_DELAY={evidence['sys_delay']}, K={artifact.k_samples}, "
             f"lags={evidence['lags']}, suppression={evidence['beam_suppression_db']} dB"
         )
-        if evidence["dac_qualification"] != STATUS_APPROVED:
-            print(
-                "commissioned against an unqualified DAC profile "
-                f"({evidence['dac_id']}); treat the alignment as provisional"
-            )
         return artifact
     except BaseException as exc:  # noqa: BLE001
         primary = exc

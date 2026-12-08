@@ -30,10 +30,7 @@ import numpy as np
 from jasper.control import restart_broker
 from jasper.platform.log_event import log_event
 from jasper.platform.service_units import (
-    AEC_RECONCILE_SERVICE,
     OUTPUTD_SERVICE,
-    read_unit_property,
-    systemd_int,
 )
 from jasper.runtime_config.audio_profile_state import (
     build_audio_profile_status,
@@ -105,12 +102,6 @@ _BRIDGE_ENV_OWNER = "JTS /wake-corpus recorder control"
 AUDIO_CONTEXT_SCHEMA_VERSION = 1
 OUTPUTD_UNIT = OUTPUTD_SERVICE
 AEC_INIT_UNIT = "jasper-aec-init.service"
-# Owner of the chip-AEC arming decision and single writer of the daemon-facing
-# mic env. The recorder owns its corpus overrides and nothing else, so a corpus
-# exit that lands the box in a state only this reconciler can resolve hands off
-# here rather than deciding locally — same shape as
-# jasper/accessories/reconcile.py's VOICE_INPUT_GATE_UNIT.
-AEC_RECONCILE_UNIT = AEC_RECONCILE_SERVICE
 BRIDGE_RESTART_TIMEOUT_SEC = 30.0
 DEFAULT_USB_MIXER_CARD = "Device"
 USB_AGC_CONTROL = "Auto Gain Control"
@@ -278,14 +269,12 @@ def build_session_audio_context(
         runtime = runtime_env_from_mapping(system_env, process_env=os.environ)
         mic_probe, mic_identity = runtime_probe.mic_probe_and_identity()
         bridge_outputs = runtime_probe.bridge_output_status()
-        chip_gate = runtime_probe.chip_aec_gate_for_status(system_env, intent)
         profile_status = build_audio_profile_status(
             intent,
             runtime,
             mic_probe,
             bridge_active=runtime_probe.aec_bridge_active(),
             chip_available=runtime_probe.mic_chip_aec_available(mic_probe),
-            chip_gate=chip_gate,
         )
     except Exception as e:  # noqa: BLE001 - metadata must not block recording
         log_event(
@@ -599,78 +588,6 @@ BRIDGE_RESTART_ERRORS = (
 )
 
 
-def _aec_init_exec_main_status() -> int | None:
-    """jasper-aec-init's last ExecStart exit code, or None if unreadable.
-
-    The same signal jasper-aec-reconcile's ``activate_managed_chip_aec``
-    branches on to tell a designed park from a fault: `systemctl restart`
-    collapses every unit failure to rc=1, so the unit's own exit code is the
-    only place that distinction survives. A read-only `systemctl show` — no
-    privilege, no broker.
-    """
-    values = read_unit_property(
-        "ExecMainStatus", [AEC_INIT_UNIT], timeout=UNIT_STATE_TIMEOUT_SEC,
-    )
-    return systemd_int(values[0]) if values else None
-
-
-def _aec_init_parked_for_commissioning() -> bool:
-    """True when aec-init's failure is its designed commissioning park.
-
-    Unreadable status answers False, which keeps the caller on the existing
-    rollback path: we only skip a rollback on positive evidence that the box
-    parked by design.
-    """
-    # aec-init owns this exit-code contract; import it rather than restate the
-    # integer here. Lazily, because jasper.cli.aec_init pulls the XVF / output-
-    # hardware stack into the socket-activated jasper-web process, and this
-    # runs only after an aec-init restart has already failed.
-    from jasper.cli.aec_init import COMMISSION_REQUIRED_EXIT
-
-    return _aec_init_exec_main_status() == COMMISSION_REQUIRED_EXIT
-
-
-def _hand_chip_stack_to_reconciler(*, reason: str) -> None:
-    """Ask the AEC reconciler to converge the chip stack. Best-effort.
-
-    Non-blocking on purpose: the reconciler restarts aec-init inside its own
-    120 s start budget, which does not fit this module's 30 s restart timeout,
-    and nothing in the caller's response depends on the converged state — the
-    park it lands on is published by its owner (alignment status/reason/action,
-    the voice-input-absent marker, doctor, /state).
-
-    A failed kick is logged, not raised: the operator's env change has already
-    landed, and jasper-aec-init.service's ``OnFailure=`` names this same unit as
-    the backstop (pinned by tests/test_aec_init.py).
-
-    ``manage_units`` documents that it never raises, and the guard below is not
-    idle defensiveness against that: this runs inside the ``restart`` closure,
-    so anything escaping here would be caught as a failed restart and roll the
-    corpus env back — resurrecting the very trap this path exists to close.
-    """
-    try:
-        resp = restart_broker.manage_units(
-            AEC_RECONCILE_UNIT, verb="start", reason=reason, no_block=True,
-        )
-    except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
-        log_event(
-            logger,
-            "wake_corpus.aec_reconcile_kick_failed",
-            unit=AEC_RECONCILE_UNIT,
-            error=exc,
-            level=logging.WARNING,
-        )
-        return
-    if not resp.get("ok"):
-        log_event(
-            logger,
-            "wake_corpus.aec_reconcile_kick_failed",
-            unit=AEC_RECONCILE_UNIT,
-            error=resp.get("error") or f"rc={resp.get('rc')}",
-            level=logging.WARNING,
-        )
-
-
 def _write_env_and_restart_with_rollback(
     *,
     env_path: str,
@@ -798,11 +715,6 @@ def disable_bridge_corpus_outputs() -> bool:
     flag written by `jasper-aec-reconcile`, so cleanup must not force it
     off when the /system Wake detection card intentionally enabled it.
     Unrelated settings such as the selected USB mic device are preserved.
-
-    Leaving a chip corpus profile puts jasper-aec-init back on the production
-    path, where an uncommissioned box parks by design. That park is the
-    *correct* post-corpus state, not a broken restart, so it does not roll the
-    exit back — see the aec-init branch in ``restart`` below.
     """
     env_path = str(runtime_probe.BRIDGE_CORPUS_ENV_PATH)
     existed = runtime_probe.BRIDGE_CORPUS_ENV_PATH.exists()
@@ -825,34 +737,7 @@ def disable_bridge_corpus_outputs() -> bool:
     def restart() -> None:
         if had_chip_profile:
             restart_unit(OUTPUTD_UNIT)
-            try:
-                restart_unit(AEC_INIT_UNIT)
-            except BRIDGE_RESTART_ERRORS:
-                if not _aec_init_parked_for_commissioning():
-                    raise
-                # The exit landed and the box is now on the production path,
-                # where it correctly requires commissioning. Rolling back here
-                # would restore the corpus env and re-enter corpus mode — an
-                # inescapable trap, because the artifact an uncommissioned box
-                # lacks is exactly what it cannot obtain from inside corpus
-                # mode (issue #2254). Returning instead of raising leaves the
-                # env written: an exit intent is never reverted.
-                #
-                # The bridge is deliberately NOT restarted: park_managed_xvf
-                # stops it, so starting it here would race the owner's stop and
-                # can leave a bridge running against a parked mic.
-                log_event(
-                    logger,
-                    "wake_corpus.corpus_exit_parked",
-                    unit=AEC_INIT_UNIT,
-                    reason="chip-AEC alignment is not commissioned",
-                    action="run sudo jasper-aec-commission",
-                    level=logging.WARNING,
-                )
-                _hand_chip_stack_to_reconciler(
-                    reason="wake-corpus exit: chip-AEC needs commissioning",
-                )
-                return
+            restart_unit(AEC_INIT_UNIT)
         restart_aec_bridge()
 
     _write_env_and_restart_with_rollback(

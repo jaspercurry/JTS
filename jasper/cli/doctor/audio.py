@@ -583,10 +583,8 @@ def check_dac_usb_sync_mode() -> CheckResult:
     """Classify the speaker DAC's USB sync mode as an advisory clock-coherence
     observation for chip-AEC.
 
-    NOT the chip-AEC gate: the binding production gate is the fixed DAC-profile
-    qualification (`resolve_chip_aec_dac_gate`), and an async-but-approved DAC
-    still passes it. This is an observation that helps explain a chip-AEC
-    verdict, never an enable/disable switch.
+    No DAC gates chip-AEC (ADR-0450). This is an observation that helps
+    explain a chip-AEC verdict, never an enable/disable switch.
 
     Chip-AEC assumes the output and the mic reference share a clock domain: a
     synchronous or adaptive (host-paced) USB playback endpoint keeps the DAC on

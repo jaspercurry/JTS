@@ -21,7 +21,6 @@ from jasper.audio_routes.aec_sweep import (
 )
 from jasper.runtime_config.audio_profile_state import (
     PROFILE_XVF_CHIP_AEC,
-    PROFILE_XVF_CHIP_AEC_TESTING,
     build_audio_profile_status,
     runtime_env_from_mapping,
 )
@@ -208,23 +207,6 @@ class PlanConformance:
         return asdict(self)
 
 
-# The dac_reference fingerprint asks "which physical DAC, and what is its
-# commissioning verdict", so only these two gate keys may reach it. The rest
-# move for other causes: when its resolver is briefly down,
-# deploy/bin/jasper-aec-reconcile re-records an unchanged verdict as
-# source=runtime_env_carried with a note appended to detail, and detail embeds
-# outputd's live `chip_ref_sro_ppm=` estimate, which moves on nearly every pass
-# on a chip-AEC box (see that script's VOICE_IRRELEVANT_ENV_KEYS rationale);
-# auto_allowed/recommended_action/blockers are derived policy. Narrowing here
-# is structural: no future shape of to_dict() can perturb this digest.
-CHIP_GATE_IDENTITY_KEYS: tuple[str, ...] = ("dac_id", "status")
-
-
-def chip_gate_identity(gate: Mapping[str, Any]) -> dict[str, Any]:
-    """The identity-bearing slice of a serialized ChipAecGate."""
-
-    return {key: gate.get(key) for key in CHIP_GATE_IDENTITY_KEYS}
-
 
 def _capture_plan_runtime_context() -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     """Best-effort runtime overlay for capture-plan labels.
@@ -254,7 +236,6 @@ def _capture_plan_runtime_snapshot() -> dict[str, Any]:
     runtime = runtime_env_from_mapping(system_env, process_env=os.environ)
     mic_probe, mic_identity = runtime_probe.mic_probe_and_identity()
     bridge_outputs = runtime_probe.bridge_output_status()
-    chip_gate = runtime_probe.chip_aec_gate_for_status(system_env, intent)
     bridge_active = runtime_probe.aec_bridge_active()
     profile_status = build_audio_profile_status(
         intent,
@@ -262,7 +243,6 @@ def _capture_plan_runtime_snapshot() -> dict[str, Any]:
         mic_probe,
         bridge_active=bridge_active,
         chip_available=mic_chip_aec_available(mic_probe),
-        chip_gate=chip_gate,
     )
     runtime_dict = asdict(runtime)
     runtime_dict["bridge_active"] = bridge_active
@@ -301,7 +281,6 @@ def _capture_plan_runtime_snapshot() -> dict[str, Any]:
         "audio_dac_id": published_dac_id(system_env),
         "dac": dac_reference.get("dac"),
         "reference": dac_reference.get("reference"),
-        "chip_gate": chip_gate_identity(chip_gate),
     }
     return {
         # The builder may overlay its desired recorder-owned bridge env and
@@ -637,7 +616,7 @@ def _primary_on_leg_overlay(
     profile_reports_chip = bool(
         isinstance(active_audio_profile, Mapping)
         and active_audio_profile.get("active")
-        in {PROFILE_XVF_CHIP_AEC, PROFILE_XVF_CHIP_AEC_TESTING}
+        == PROFILE_XVF_CHIP_AEC
         and active_audio_profile.get("state") == "active"
     )
     runtime_reports_chip = False

@@ -20,7 +20,6 @@ from jasper.runtime_config.audio_profile_state import (
     MicProbe,
     PROFILE_CUSTOM,
     PROFILE_XVF_CHIP_AEC,
-    PROFILE_XVF_CHIP_AEC_TESTING,
     RuntimeAecEnv,
     audio_profile_status,
     infer_audio_input_profile,
@@ -34,11 +33,6 @@ from jasper.runtime.audio_validation import CHIP_AEC_PROFILE
 from jasper.audio_control.audio_validation_probes import current_artifact_filter_kwargs as _audio_validation_filter_kwargs
 from jasper.audio_resources.audio_validation_artifacts import latest_artifact_summary as _audio_validation_summary
 from ...chip_aec.health import STATUS_READY
-from ...chip_aec.policy import (
-    STATUS_APPROVED,
-    effective_chip_aec_dac_gate,
-    resolve_chip_aec_dac_gate,
-)
 from jasper.platform.env_load import (
     env_file_path,
     parse_bool_value,
@@ -223,17 +217,11 @@ def _audio_profile_status_for_doctor(
         bridge_active = evidence.unit_active(AEC_BRIDGE_SERVICE) is True
     if env is None:
         env = _doctor_env_file()
-    testing_requested = (
-        normalize_audio_input_profile(_aec_profile_setting(), default="")
-        == PROFILE_XVF_CHIP_AEC_TESTING
-    )
-    gate = effective_chip_aec_dac_gate(env, testing_requested=testing_requested)
     return audio_profile_status(
         doctor_aec_intent(),
         runtime_env_from_mapping(env, process_env=os.environ),
         bridge_active=bridge_active,
         mic=mic_probe,
-        chip_gate=gate.to_dict(),
     )
 
 def _assess_audio_profile(status: dict) -> CheckResult:
@@ -255,12 +243,6 @@ def _assess_audio_profile(status: dict) -> CheckResult:
         f"session={mic.get('session_source') or 'unknown'}, "
         f"legs={legs_text}"
     )
-    gate = profile.get("chip_aec_gate")
-    if isinstance(gate, dict):
-        detail += (
-            f"; chip_aec_gate={gate.get('status') or 'unknown'}"
-            f"/{gate.get('source') or 'unknown'}"
-        )
     if warnings:
         detail += "; " + " ".join(str(w) for w in warnings)
 
@@ -401,10 +383,7 @@ def check_enhanced_aec() -> CheckResult:
             str(audio_profile.get("active") or ""),
             default="",
         )
-        chip_active = active_profile in {
-            PROFILE_XVF_CHIP_AEC,
-            PROFILE_XVF_CHIP_AEC_TESTING,
-        }
+        chip_active = active_profile == PROFILE_XVF_CHIP_AEC
         install_state = evidence.unit_state("jasper-enhanced-aec-install.service")
         service_state = str((install_state or {}).get("active_state") or "")
         payload = enhanced_aec.status(
@@ -462,7 +441,7 @@ def _assess_audio_validation_summary(
             "ok",
             detail
             + f"; mic={passive_pair[0]}/dac={passive_pair[1]} passed passive "
-            "hardware validation on an approved chip-AEC DAC; optional "
+            "hardware validation; optional "
             "acoustic drift/delay probe not implemented/run",
             reason=REASON_VALIDATION_PASSIVE_EVIDENCE,
         )
@@ -496,10 +475,8 @@ def _chip_aec_passive_evidence_pair(
     """Return the (mic, DAC) pair whose passive evidence banks the row.
 
     The artifact stays partial because no acoustic drift/delay probe exists
-    yet. Clean passive evidence on a registry-approved DAC is enough to bank
-    it (ADR-0101): the gate below already answers "is this hardware
-    known good", so no second hard-coded pair table is kept here. The caller
-    discloses the pair.
+    yet. Clean passive evidence is enough to bank it (ADR-0101, ADR-0450).
+    The caller discloses the pair.
     """
 
     if str(summary.get("state") or "unknown") != "current":
@@ -511,9 +488,6 @@ def _chip_aec_passive_evidence_pair(
         return None
     mic_id = str(hardware.get("mic_id") or "unknown")
     dac_id = str(hardware.get("dac_id") or "unknown")
-    gate = resolve_chip_aec_dac_gate(dac_id)
-    if gate.status != STATUS_APPROVED:
-        return None
     statuses = summary.get("check_statuses")
     if not isinstance(statuses, dict):
         return None

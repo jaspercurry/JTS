@@ -34,13 +34,9 @@ from jasper.runtime_config.audio_profile_state import (
     AEC_MODE_FILE_ENV,
     AecIntent,
     MicProbe,
-    PROFILE_XVF_CHIP_AEC_TESTING,
     env_value,
-    infer_audio_input_profile,
     intent_from_env,
-    normalize_audio_input_profile,
 )
-from jasper.chip_aec.policy import effective_chip_aec_dac_gate
 from jasper.aec.bridge_config import (
     OUTPUTD_REF_UDP_HOST_ENV,
     OUTPUTD_REF_UDP_PORT_ENV,
@@ -504,22 +500,6 @@ def mic_chip_aec_available(mic_probe: MicProbe) -> bool:
     chip-AEC beam plan."""
 
     return mic_probe.chip_aec_supported
-
-
-def chip_aec_gate_for_status(
-    system_env: Mapping[str, str],
-    intent: AecIntent,
-) -> dict[str, object]:
-    """Resolve the same DAC gate used by /aec for metadata-only snapshots."""
-
-    selection = normalize_audio_input_profile(
-        intent.profile_selection,
-        default=infer_audio_input_profile(intent),
-    )
-    testing_requested = selection == PROFILE_XVF_CHIP_AEC_TESTING
-    return effective_chip_aec_dac_gate(
-        system_env, testing_requested=testing_requested,
-    ).to_dict()
 
 
 def validation_artifact_summary(

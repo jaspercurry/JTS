@@ -15,8 +15,7 @@ publishes as the `JASPER_AEC_CHIP_AEC_ALIGNMENT_*` record and
 instead of scanning prose.  `reason` is operator text — it is shown, never
 matched, so a consumer that switches on it is reading the wrong field.
 
-Pure: no device, filesystem, service or env access.  `jasper.chip_aec.policy`
-owns who may READ the published record; this module owns what it says.
+Pure: no device, filesystem, service or env access.
 
 `jasper-aec-init` publishes the record for the pass it ran; the reconciler
 asks this module by disposition token for the ones only it can see — the
@@ -57,7 +56,8 @@ ACTION_CONNECT_SUPPORTED_XVF = "Connect a supported XVF microphone"
 
 REASON_APPLIED = "commissioned alignment applied and verified"
 REASON_NOT_COMMISSIONED = (
-    "chip-AEC alignment is not commissioned for this hardware/output identity"
+    "chip-AEC alignment is not commissioned for this hardware/output identity; "
+    "the chip runs on the default SYS_DELAY"
 )
 REASON_OUTPUTD_ENV_STALE = "jasper-outputd has not loaded the current output declaration"
 REASON_REAPPLY_FAILED = "silent chip-AEC alignment reapply failed"
@@ -67,10 +67,11 @@ REASON_VALIDATING = "validating commissioned alignment"
 REASON_XVF_ABSENT = "managed XVF is not present"
 
 # What one alignment pass resolved.  APPLIED means the chip is holding a banked
-# K; COMMISSION_REQUIRED/OUTPUTD_ENV_STALE/REAPPLY_FAILED are jasper-aec-init's
-# exits, and the rest are what the reconciler sees around a pass: the faults on
-# either side of it, the transient while it runs, an absent or unusable managed
-# XVF, and the two capability disclosures whose detail it measured itself.
+# K; COMMISSION_REQUIRED means it is armed on the default SYS_DELAY (ADR-0450);
+# OUTPUTD_ENV_STALE/REAPPLY_FAILED are jasper-aec-init's exits, and the rest are
+# what the reconciler sees around a pass: the faults on either side of it, the
+# transient while it runs, an absent or unusable managed XVF, and the no-echo-
+# cancel disclosure whose detail it measured itself.
 APPLIED = "applied"
 COMMISSION_REQUIRED = "commission_required"
 OUTPUTD_ENV_STALE = "outputd_env_stale"
@@ -80,7 +81,6 @@ BRIDGE_FAILED = "bridge_failed"
 CHECKING = "checking"
 XVF_ABSENT = "xvf_absent"
 XVF_UNUSABLE = "xvf_unusable"
-DAC_UNCALIBRATED = "dac_uncalibrated"
 DISCLOSED = "disclosed"
 
 # disposition -> (status, reason, action); None takes the caller's own text.
@@ -99,7 +99,6 @@ _DISPOSITIONS = {
     CHECKING: (STATUS_CHECKING, REASON_VALIDATING, ""),
     XVF_ABSENT: (STATUS_UNAVAILABLE, REASON_XVF_ABSENT, ACTION_RECONNECT_XVF),
     XVF_UNUSABLE: (STATUS_UNAVAILABLE, None, ACTION_CONNECT_SUPPORTED_XVF),
-    DAC_UNCALIBRATED: (STATUS_DISCLOSED_STALE, None, ACTION_RECOMMISSION),
     DISCLOSED: (STATUS_DISCLOSED_STALE, None, None),
 }
 
@@ -150,9 +149,8 @@ class AlignmentHealth:
     def applies_to(self, selection: str, *, custom_profile: str) -> bool:
         """Whether this record answers for `selection`.
 
-        `jasper.chip_aec.policy`'s module docstring is the serving rule: the
-        record is stamped with the selection it was written under and serves
-        ONLY that one.  The reconciler writes it on managed-XVF paths alone
+        The record is stamped with the selection it was written under and
+        serves ONLY that one.  The reconciler writes it on managed-XVF paths alone
         and never clears it, so a record read under any other selection is a
         leftover — an operator who toggles a leg lands on the custom profile
         and must not keep reading the chip-AEC path's verdict.  A legacy

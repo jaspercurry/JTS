@@ -41,9 +41,7 @@ from jasper.voice.catalog import PROVIDER_IDS_MANIFEST_FILE
 
 VOICE_IRRELEVANT_ENV_KEYS = frozenset({
     "JASPER_XVF_DISPLAY_NAME", "JASPER_XVF_REASON", "JASPER_XVF_RECOMMENDED_PROFILE",
-    "JASPER_AEC_CHIP_AEC_TESTING_REQUESTED", "JASPER_AEC_CHIP_AEC_DAC_ID",
-    "JASPER_AEC_CHIP_AEC_DAC_STATUS", "JASPER_AEC_CHIP_AEC_DAC_SOURCE",
-    "JASPER_AEC_CHIP_AEC_DAC_DETAIL", "JASPER_AEC_CHIP_AEC_ALIGNMENT_STATUS",
+    "JASPER_AEC_CHIP_AEC_ALIGNMENT_STATUS",
     "JASPER_AEC_CHIP_AEC_ALIGNMENT_REASON", "JASPER_AEC_CHIP_AEC_ALIGNMENT_ACTION",
     "JASPER_AEC_CHIP_AEC_ALIGNMENT_SELECTION",
 })
@@ -334,23 +332,11 @@ class Reconcile:
         self.outputd_restart()
         self.park("chip_aec_bringup_failed", reason)
 
-    def disclose(self) -> None:
-        self.log(f"chip-AEC disclosed stale: {self.values.get('JASPER_AEC_CHIP_AEC_ALIGNMENT_REASON', '')}")
-        bridge_up = False
-        if self.aec_ready():
-            self.write_legs("1", raw=True)
-            if self.aec_skip():
-                self.ready(True)
-                self.log(f"event=aec_reconcile.disclosed_bounce_skipped reason=no_voice_relevant_change alignment=disclosed_stale profile={self.profile}")
-            else:
-                self.start_aec()
-            bridge_up = self.system("is-active", "--quiet", "jasper-aec-bridge.service")
-        if bridge_up:
-            self.outputd_restart()
-            self.publish({"JASPER_MIC_DEVICE": self.udp_device})
-        else:
-            self.stop_aec()
-            self.publish({"JASPER_MIC_DEVICE": self.aec_mic})
+    def direct(self) -> None:
+        # No echo cancel: the alignment record already published says why (ADR-0450).
+        self.log(f"event=aec_reconcile.direct_mic_selected reason=no_chip_aec mic={self.aec_mic}")
+        self.stop_aec()
+        self.publish({"JASPER_MIC_DEVICE": self.aec_mic})
         self.restart_voice()
 
     def activate_chip(self) -> None:
@@ -375,19 +361,21 @@ class Reconcile:
         self.bridge_want(True)
         self.reset("jasper-aec-init.service", "jasper-aec-bridge.service")
         _unlink(self.alignment_path)
-        if self.system("restart", "jasper-aec-init.service"):
-            if not self.init_alignment():
-                self.alignment("applied")
-            self.ready(True)
-            if (not self.system("restart", "jasper-aec-bridge.service")
-                    or not self.system("is-active", "--quiet", "jasper-aec-bridge.service")):
-                self.fault("bridge_failed", "chip-AEC bridge failed; inspect jasper-aec-bridge")
-                return
-            self.restart_voice()
-        elif self.init_alignment() and self.values.get("JASPER_AEC_CHIP_AEC_ALIGNMENT_STATUS") == "disclosed_stale":
-            self.disclose()
-        else:
+        init_ok = self.system("restart", "jasper-aec-init.service")
+        published = self.init_alignment()
+        # A disclosed init exit (outputd env not settled) keeps the chip beam
+        # lane; the next reconcile trigger re-runs the pass (ADR-0450).
+        if not init_ok and not (published and self.values.get("JASPER_AEC_CHIP_AEC_ALIGNMENT_STATUS") == "disclosed_stale"):
             self.fault("reapply_failed", "chip-AEC alignment reapply failed; inspect jasper-aec-init")
+            return
+        if not published:
+            self.alignment("applied")
+        self.ready(True)
+        if (not self.system("restart", "jasper-aec-bridge.service")
+                or not self.system("is-active", "--quiet", "jasper-aec-bridge.service")):
+            self.fault("bridge_failed", "chip-AEC bridge failed; inspect jasper-aec-bridge")
+            return
+        self.restart_voice()
 
     def voice_mic(self, spec: str) -> bool:
         return card_id(spec) in self.facts.channels and card_id(spec) not in self.facts.measurement_cards
@@ -453,8 +441,7 @@ class Reconcile:
             raw = self.values.get(key, "")
             if raw and raw != value:
                 self.log(f"event=audio_input_profile.normalized key={key} raw={shlex.quote(raw)} value={value}")
-        self.facts = observe(self.values, _path("JASPER_ASOUND_ROOT", "/proc/asound"),
-                             os.environ.get("JASPER_OUTPUTD_CONTROL_SOCKET", "/run/jasper-outputd/control.sock"), self.log)
+        self.facts = observe(self.values, _path("JASPER_ASOUND_ROOT", "/proc/asound"), self.log)
         mic = self.facts.mic
         self.aec_mic = self.values.get("JASPER_AEC_MIC_DEVICE", "")
         default_candidates = ",".join((mic.alsa_card_name if mic else "", self.aec_mic, *xvf3800.ALSA_CARD_NAMES))
@@ -487,16 +474,8 @@ class Reconcile:
         self.publish({"JASPER_LOCAL_MIC_PRESENT": str(int(bool(self.present_mic))) if self.owned_mic() else "unknown"})
         if self.profile != "custom":
             self.publish({"JASPER_AEC_MIC_DEVICE": self.aec_mic})
-        gate = self.facts.dac_gate
-        self.publish({
-            "JASPER_AEC_CHIP_AEC_TESTING_REQUESTED": str(int(self.profile == "xvf_chip_aec_testing")),
-            "JASPER_AEC_CHIP_AEC_DAC_ID": gate.dac_id,
-            "JASPER_AEC_CHIP_AEC_DAC_STATUS": gate.status,
-            "JASPER_AEC_CHIP_AEC_DAC_SOURCE": gate.source,
-            "JASPER_AEC_CHIP_AEC_DAC_DETAIL": gate.detail,
-        })
         managed = self.profile != "custom" and (mic is None or mic.present)
-        chip_available = bool(mic and mic.chip_aec_supported and mic.chip_beam_plan_id and gate.permits(testing_requested=False))
+        chip_available = bool(mic and mic.chip_aec_supported and mic.chip_beam_plan_id)
         if mic and not mic.present and self.profile.startswith("xvf_"):
             self.alignment("xvf_absent")
         if "JASPER_GROUPING_VOICE_PARK=1" in (self.group_text or "").splitlines():
@@ -520,8 +499,8 @@ class Reconcile:
                 if not self.aec_ready():
                     self.alignment("disclosed", reason=XVF_2CH_DISCLOSURE, action=XVF_2CH_ACTION)
                 else:
-                    self.alignment("dac_uncalibrated", reason="mic profile resolver failed" if mic is None else mic.reason if not mic.chip_aec_supported else gate.detail)
-                self.disclose()
+                    self.alignment("disclosed", reason="mic profile resolver failed" if mic is None else mic.reason)
+                self.direct()
             return 0
         if self.profile != "custom":
             updates = resolve_profile_wake_legs(self.profile, chip_available=chip_available and (self.profile != "auto" or self.aec_ready()))
@@ -529,8 +508,6 @@ class Reconcile:
             self.legs = [updates.get(key, "0") == "1" for _, key, _ in WAKE_LEG_DEFAULTS]
         elif self.legs[2] and not (mic and mic.chip_aec_supported and mic.chip_beam_plan_id):
             self.legs[2:] = [False, False, False]
-        if self.profile == "custom" and self.legs[2] and not gate.permits(testing_requested=False):
-            self.log(f"custom chip-AEC leg requested on output_dac={gate.dac_id}; honouring the explicit leg: {gate.detail}")
         if not self.owned_mic():
             self.clear_absent()
             self.stop_aec()
