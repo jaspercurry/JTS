@@ -144,7 +144,8 @@ class WizardClient:
                 return http, {"run_id": run_id, "status": capture["status"],
                               "result": None, "pending": None, "current": None,
                               "code": capture["code"], "faults": [], "captured": False}
-            capture = {"status": "starting"}
+            # The slot is process memory; a staged run already names its id, so no slot means the run is gone.
+            return 409, {"code": REASON_RUN_NOT_LIVE, "run_id": run_id}
         progress = capture.get("run") or {}
         return http, {"run_id": run_id, **progress,
                       "status": capture.get("status"),

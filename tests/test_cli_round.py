@@ -756,7 +756,7 @@ def test_stop_cancels_only_live_runs(status, session_id, monkeypatch, capsys):
     opener.pages[wc.CAPTURE_CANCEL_PATH] = json.dumps(answer)
     code, body = _run(["stop", "--run", "run-1"], opener, monkeypatch, capsys)
     assert opener.requests[0].full_url.endswith(wc.STATUS_PATH)
-    if status in wc.SESSION_ENDED_STATUSES and (session_id or status == "stopped"):
+    if session_id is None or status in wc.SESSION_ENDED_STATUSES:
         assert code == cli.EXIT_REFUSED and body["code"] == "run_not_live"
         assert body["detail"]["http"] == 409
         assert not opener.posts()
@@ -859,12 +859,13 @@ def test_named_run_never_reads_or_releases_a_different_run(verb, monkeypatch, ca
 
 
 @pytest.mark.parametrize("captures,status,reason,result,polls,elapsed", [
-    ([None, {"status": "complete", "run": {"status": "complete"}},
+    ([{"session_id": "run-1", "status": "starting"}, {"session_id": "run-1", "status": "awaiting_capture"},
       {"session_id": "run-1", "status": "complete", "run": {"status": "complete"}}],
-     "terminal", None, "complete", 3, 15),
+     "terminal", None, "complete", 3, 10),
     ([{"session_id": "run-2", "status": "running"}],
      "failed", "run_not_current", None, 1, 0),
-    ([{}], "timed_out", "wait_timeout", None, 4, 20),
+    ([None], "failed", "run_not_live", None, 1, 0),
+    ([{"session_id": "run-1", "status": "awaiting_capture"}], "timed_out", "wait_timeout", None, 4, 20),
 ])
 def test_wait_uses_live_capture_identity(captures, status, reason, result, polls, elapsed):
     envelopes = [json.dumps({
@@ -877,12 +878,10 @@ def test_wait_uses_live_capture_identity(captures, status, reason, result, polls
     start = clock.now()
     initial_http, initial = client.run_status("run-1")
     if status == "failed":
-        assert initial_http == 409
-        assert initial == {"run_id": "run-1", "code": reason, "current_run_id": "run-2"}
+        assert (initial_http, initial["run_id"], initial["code"]) == (409, "run-1", reason)
     else:
         assert initial_http == 200
-        assert initial == {"run_id": "run-1", "status": "starting", "result": None,
-                           "pending": None, "current": None, "code": None, "faults": []}
+        assert initial["status"] == captures[0]["status"]
     opener.envelopes, opener.requests = list(envelopes), []
     answer = wc.wait_for_round(client, run_id="run-1", timeout_s=20,
                                now=clock.now, sleep=clock.sleep)
@@ -907,10 +906,10 @@ def test_wizard_client_without_session_keeps_ended_status(status, reason):
     opener = _run_opener({"session_id": None, "status": status, "code": reason})
     client = wc.WizardClient(opener=opener)
     http, report = client.run_status("run-1")
-    assert http == 200
-    assert report["status"] == (status if ended else "starting")
-    assert report["code"] == ("user_stopped" if ended else None)
+    assert http == (200 if ended else 409)
+    assert report["code"] == ("user_stopped" if ended else "run_not_live")
     if ended:
+        assert report["status"] == status
         opener.requests.clear()
         clock = FakeWalkClock(max_sleeps=0)
         answer = wc.wait_for_round(client, run_id="run-1", timeout_s=20,
