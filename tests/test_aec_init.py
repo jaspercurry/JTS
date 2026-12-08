@@ -242,33 +242,6 @@ def test_production_chip_profile_uses_chip_flag_and_delay(
     )
 
 
-def test_production_chip_profile_parks_when_nothing_is_banked_or_shipped(
-    monkeypatch,
-) -> None:
-    # No artifact and an empty shipped table: there is no K to run from, so the
-    # commissioner is still the answer — and the box does not spend the
-    # reference-queue budget discovering that a table with no rows cannot
-    # match it.
-    dev = _FakeXvfDevice()
-    _install_fake_xvf(monkeypatch, dev)
-    monkeypatch.delenv("JASPER_AEC_CORPUS_CHIP_AEC_ENABLED", raising=False)
-    monkeypatch.setenv("JASPER_AEC_CHIP_AEC_ENABLED", "1")
-    monkeypatch.setattr(
-        aec_init,
-        "load_artifact",
-        lambda: (_ for _ in ()).throw(ValueError("missing")),
-    )
-    monkeypatch.setattr(shipped_alignment, "REGISTRY", ())
-    monkeypatch.setattr(
-        aec_init,
-        "collect_reference_queue",
-        lambda _pcm: pytest.fail("collected the queue with nothing to match"),
-    )
-
-    assert aec_init.main() == aec_init.COMMISSION_REQUIRED_EXIT
-    assert _write_map(dev)["SHF_BYPASS"] == [1]
-
-
 def _live_identity() -> AlignmentIdentity:
     plan = xvf3800.SQUARE_FIXED_150_210_PLAN
     return AlignmentIdentity(
@@ -403,83 +376,81 @@ def test_a_fresh_install_on_a_shipped_hardware_class_arms_and_discloses(
     assert _published(alignment_record).status == chip_aec_health.STATUS_DISCLOSED_STALE
 
 
-def test_a_fresh_install_on_an_unrecognized_hardware_class_still_parks(
-    monkeypatch, alignment_record, caplog
-) -> None:
-    # The shipped row is for a different DAC, so it says nothing about this
-    # box: no K to run from, and the commissioner is the answer. The park
-    # names the near-miss field, or a row one firmware flash away is
-    # indistinguishable from an empty table.
-    dev = _FakeXvfDevice()
-    _arm_chip_aec(
-        monkeypatch, dev, artifact=lambda: (_ for _ in ()).throw(ValueError("missing"))
-    )
-    row = _shipped_row(output_id="different_dac")
-    monkeypatch.setattr(shipped_alignment, "REGISTRY", (row,))
+def _no_artifact():
+    raise ValueError("missing")
 
-    with caplog.at_level(logging.ERROR, logger="jasper.aec_init"):
-        assert aec_init.main() == aec_init.COMMISSION_REQUIRED_EXIT
 
-    assert _write_map(dev)["SHF_BYPASS"] == [1]
-    assert _published(alignment_record) == alignment_health(
-        chip_aec_health.COMMISSION_REQUIRED, selection=_SELECTION
-    )
-    assert row.divergence(_live_identity()) == ("output_id",)
+def _queue_raises(exc):
+    def collect(_pcm):
+        raise exc
+    return collect
 
 
 @pytest.mark.parametrize(
-    "raised, expected_exit",
+    "registry, collect, exit_code, sys_delay, disposition",
     [
-        # Nothing is banked either way, so a queue that will not settle leaves
-        # the disposition the absent artifact already had.
-        (aec_init.ChipInitError("queue never settled"), aec_init.COMMISSION_REQUIRED_EXIT),
-        # ...but an outputd that predates its own declaration keeps its own
-        # exit, so the reconciler names the ordering race and not the
-        # commissioner.
-        (aec_init.OutputdEnvStale("declaration not loaded"), aec_init.OUTPUTD_ENV_STALE_EXIT),
-    ],
-)
-def test_a_fresh_install_that_cannot_read_the_queue_keeps_its_own_exit(
-    monkeypatch, raised, expected_exit
-) -> None:
-    dev = _FakeXvfDevice()
-    _arm_chip_aec(
-        monkeypatch, dev, artifact=lambda: (_ for _ in ()).throw(ValueError("missing"))
-    )
-    monkeypatch.setattr(shipped_alignment, "REGISTRY", (_shipped_row(),))
-    monkeypatch.setattr(
-        aec_init,
-        "collect_reference_queue",
-        lambda _pcm: (_ for _ in ()).throw(raised),
-    )
-
-    assert aec_init.main() == expected_exit
-    assert _write_map(dev)["SHF_BYPASS"] == [1]
-
-
-def test_a_shipped_k_the_driver_cap_refuses_parks_instead_of_faulting(
-    monkeypatch,
-) -> None:
-    # Non-negotiable #2 still refuses the write. What changes is the
-    # disposition: this box has nothing banked, so it needs commissioning
-    # (exit 2, software AEC3) rather than an inspection of a healthy daemon.
-    dev = _FakeXvfDevice()
-    _arm_chip_aec(
-        monkeypatch, dev, artifact=lambda: (_ for _ in ()).throw(ValueError("missing"))
-    )
-    monkeypatch.setattr(
-        shipped_alignment,
-        "REGISTRY",
+        # Nothing banked and nothing shipped: the chip arms on the default delay
+        # without spending the queue budget on a table with no rows.
         (
-            _shipped_row(
-                k_samples=283 + xvf3800.CHIP_AEC_SYS_DELAY_MAX + 1,
-                sys_delay=xvf3800.CHIP_AEC_SYS_DELAY_MAX,
-            ),
+            lambda: (),
+            lambda _pcm: pytest.fail("collected the queue with nothing to match"),
+            0, xvf3800.CHIP_AEC_SYS_DELAY_DEFAULT, chip_aec_health.COMMISSION_REQUIRED,
         ),
-    )
+        # The shipped row is for another DAC.
+        (
+            lambda: (_shipped_row(output_id="different_dac"),),
+            None,
+            0, xvf3800.CHIP_AEC_SYS_DELAY_DEFAULT, chip_aec_health.COMMISSION_REQUIRED,
+        ),
+        # A queue that will not settle leaves nothing to resolve a shipped K with.
+        (
+            lambda: (_shipped_row(),),
+            _queue_raises(aec_init.ChipInitError("queue never settled")),
+            0, xvf3800.CHIP_AEC_SYS_DELAY_DEFAULT, chip_aec_health.COMMISSION_REQUIRED,
+        ),
+        # Non-negotiable #2: the driver cap refuses the shipped K's delay.
+        (
+            lambda: (
+                _shipped_row(
+                    k_samples=283 + xvf3800.CHIP_AEC_SYS_DELAY_MAX + 1,
+                    sys_delay=xvf3800.CHIP_AEC_SYS_DELAY_MAX,
+                ),
+            ),
+            None,
+            0, xvf3800.CHIP_AEC_SYS_DELAY_DEFAULT, chip_aec_health.COMMISSION_REQUIRED,
+        ),
+        # An outputd that predates its declaration keeps its own exit and
+        # leaves the chip bypassed; the reconciler keeps the beam lane.
+        (
+            lambda: (_shipped_row(),),
+            _queue_raises(aec_init.OutputdEnvStale("declaration not loaded")),
+            aec_init.OUTPUTD_ENV_STALE_EXIT, None, chip_aec_health.OUTPUTD_ENV_STALE,
+        ),
+    ],
+    ids=["empty_table", "unrecognized_class", "queue_unstable", "driver_cap", "outputd_stale"],
+)
+def test_an_unproven_delay_arms_the_chip_on_the_default_and_discloses(
+    monkeypatch, alignment_record, registry, collect, exit_code, sys_delay, disposition
+) -> None:
+    # ADR-0450: with no banked or shipped K the chip still arms, on the
+    # default SYS_DELAY, and the record says `disclosed_stale`.
+    dev = _FakeXvfDevice()
+    _arm_chip_aec(monkeypatch, dev, artifact=_no_artifact)
+    monkeypatch.setattr(shipped_alignment, "REGISTRY", registry())
+    if collect is not None:
+        monkeypatch.setattr(aec_init, "collect_reference_queue", collect)
 
-    assert aec_init.main() == aec_init.COMMISSION_REQUIRED_EXIT
-    assert _write_map(dev)["SHF_BYPASS"] == [1]
+    assert aec_init.main() == exit_code
+
+    writes = _write_map(dev)
+    if sys_delay is None:
+        assert writes["SHF_BYPASS"] == [1]
+    else:
+        assert writes["SHF_BYPASS"] == [0]
+        assert writes["AUDIO_MGR_SYS_DELAY"] == [sys_delay]
+    published = _published(alignment_record)
+    assert published == alignment_health(disposition, selection=_SELECTION)
+    assert published.status == chip_aec_health.STATUS_DISCLOSED_STALE
 
 
 def test_a_commissioned_artifact_outranks_the_row_shipped_for_its_class(
@@ -1103,20 +1074,11 @@ def test_settle_wait_fits_inside_the_calling_reconcilers_start_budget() -> None:
     assert budget - inner_worst >= 60.0
 
 
-def test_deferred_and_commission_required_exits_stay_distinct() -> None:
-    # The reconciler branches on these two integers to pick between "wait for
-    # outputd" and "send a human to the commissioner"; collapsing them would
-    # send households at a two-minute sweep session for a scheduling race.
-    assert aec_init.OUTPUTD_ENV_STALE_EXIT != aec_init.COMMISSION_REQUIRED_EXIT
-    assert aec_init.OUTPUTD_ENV_STALE_EXIT not in (0, 1)
-
-
 def test_a_parked_init_hands_the_box_to_the_reconciler() -> None:
     # Every exit above 0 leaves this oneshot failed, and the reconciler is what
     # turns that into a published disposition (alignment status/reason/action,
-    # the voice-input-absent marker). The wake-corpus exit path documents this
-    # directive as its backstop when a corpus exit parks an uncommissioned box
-    # (issue #2254), so it is load-bearing rather than incidental.
+    # the voice-input-absent marker). A boot-time OUTPUTD_ENV_STALE exit is
+    # retried through it (ADR-0450), so it is load-bearing.
     unit = (
         ROOT / "deploy" / "systemd" / "jasper-aec-init.service"
     ).read_text(encoding="utf-8")

@@ -13,8 +13,6 @@ _CHIP_INTENT = AecIntent(
     mode="auto", chip_aec_enabled=True, profile_selection="xvf_chip_aec"
 )
 _MANAGED_XVF = MicProbe(xvf_present=True, capture_channels=6, recommended_channels=6)
-_APPROVED_GATE = {"status": "approved", "auto_allowed": True}
-
 # Every disposition the judge answers for, against the status/action pair
 # consumers match on.  `reason` is operator prose: the pin is that it is
 # non-empty, and byte-identical for the three the ladder snapshots below carry.
@@ -159,9 +157,6 @@ def test_state_ladder_is_unchanged_by_the_typed_record(verdict, expected):
         _MANAGED_XVF,
         bridge_active=True,
         chip_available=True,
-        chip_gate=_APPROVED_GATE,
     )
-    published = dict(status["audio_profile"])
-    published.pop("chip_aec_gate")
 
-    assert published == expected
+    assert status["audio_profile"] == expected

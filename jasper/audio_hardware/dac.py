@@ -570,10 +570,6 @@ INNOMAKER_HIFI_AMP_PRO = DacProfile(
     # which only commissioning produces — so this flag makes the layout
     # SELECTABLE at /sound/speaker/ and leaves a running box byte-identically
     # passive until it is commissioned.
-    #
-    # Remaining per-board work, which does not gate the lane: chip-AEC
-    # qualification, which stays needs_calibration below. (The latency floor was
-    # the other item and is now declared — see below.)
     supports_active_outputd_lane=True,
     active_outputd_lane_channels=2,
     final_edge_format="S32_LE",

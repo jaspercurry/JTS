@@ -613,19 +613,11 @@ class _ProductionDetectIO(_FakeIO):
         return runtime.detect()
 
 
-@pytest.mark.parametrize(
-    "dac_id, qualification",
-    [
-        ("apple_usb_c_dongle", "approved"),
-        ("innomaker_hifi_amp_pro", "needs_calibration"),
-    ],
-)
-def test_a_registered_dac_commissions_and_the_record_carries_its_qualification(
-    tmp_path: Path, caplog, capsys, monkeypatch, dac_id: str, qualification: str
+@pytest.mark.parametrize("dac_id", ["apple_usb_c_dongle", "innomaker_hifi_amp_pro"])
+def test_a_registered_dac_commissions_and_the_record_names_it(
+    tmp_path: Path, caplog, monkeypatch, dac_id: str
 ) -> None:
-    # The doctor's own remedy for a parked box is this command, so refusing to
-    # run it on an unqualified DAC left the household with no exit (#2984). The
-    # run proceeds and the outcome carries the DAC's registry verdict instead.
+    # Any registered DAC commissions; no DAC gates chip-AEC (ADR-0450).
     caplog.set_level("INFO", logger="jasper.aec_commission")
     monkeypatch.setattr(
         aec_commission.xvf3800, "detect_runtime_profile", _supported_xvf
@@ -638,11 +630,7 @@ def test_a_registered_dac_commissions_and_the_record_carries_its_qualification(
         effective_uid=0,
     )
 
-    fields = event_fields(caplog, "chip_aec_commission.passed")
-    assert fields["dac_qualification"] == qualification
-    # Named, not merely flagged: the operator has to learn WHICH profile made
-    # the alignment provisional, and only then.
-    assert (dac_id in capsys.readouterr().out) is (qualification != "approved")
+    assert event_fields(caplog, "chip_aec_commission.passed")["dac_id"] == dac_id
 
 
 @pytest.mark.parametrize("dac_id", ["", "dac_nobody_has_codified"])

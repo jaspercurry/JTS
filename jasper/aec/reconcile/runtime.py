@@ -24,7 +24,7 @@ from jasper.runtime_config.audio_profile_state import (
     normalize_aec_mode, normalize_audio_input_profile,
     resolve_profile_wake_legs,
 )
-from jasper.chip_aec.health import AlignmentHealth, alignment_health
+from jasper.chip_aec.health import ACTION_KEY, ACTION_WAIT_FOR_OUTPUTD, AlignmentHealth, alignment_health
 from jasper.platform.env_file import parse_env_mapping, quote_env_value, read_env_file, read_env_file_text
 from jasper.platform.env_load import (
     parse_bool_value,
@@ -340,9 +340,11 @@ class Reconcile:
         self.restart_voice()
 
     def activate_chip(self) -> None:
+        # The outputd ordering race is the one disclosure that must re-run (ADR-0450).
         settled = self.values.get("JASPER_AEC_CHIP_AEC_ALIGNMENT_STATUS") == "ready" or (
             self.values.get("JASPER_AEC_CHIP_AEC_ALIGNMENT_STATUS") == "disclosed_stale"
             and self.values.get("JASPER_AEC_CHIP_AEC_ENABLED") == "1"
+            and self.values.get(ACTION_KEY) != ACTION_WAIT_FOR_OUTPUTD
         )
         if settled and self.aec_skip():
             self.ready(True)

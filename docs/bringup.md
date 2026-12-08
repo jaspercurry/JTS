@@ -805,10 +805,10 @@ against the mic it detects and clears stale UDP mic config when the XVF
 is absent. The household control is the profile picker at
 `http://jts.local/assistant/wake/`; to make the reconciler look again after a
 firmware flash, `sudo systemctl start jasper-aec-reconcile`. On a managed
-XVF that selection carries intent only: the reconciler arms chip AEC when
-the detected hardware can carry it. Otherwise, it selects software AEC3
-on 6-channel XVF firmware or direct capture on 2-channel firmware, with a
-disclosure. `JASPER_AUDIO_INPUT_PROFILE=custom` is the one
+XVF that selection carries intent only: the reconciler arms chip AEC on any
+6-channel XVF with a production beam plan, on the default delay until
+`jasper-aec-commission` banks one (ADR-0450). Otherwise it selects direct
+capture with no echo cancel, with a disclosure. `JASPER_AUDIO_INPUT_PROFILE=custom` is the one
 way to pin legs by hand.
 
 The bridge→voice transport is UDP localhost.
@@ -1027,13 +1027,13 @@ profile** reads `warn` and carries the reconciler's own `reason=` and
 
 | Doctor says | What it means | What to do |
 |---|---|---|
-| `state=disclosed_stale` | The speaker is running — on chip AEC from a banked alignment, on software AEC3, or on the chip's plain capture — but chip AEC is not fully armed. `reason=` names why (running on a shipped class proof, a proof measured on a sibling unit or on a since-changed edge, an uncodified output DAC, no production beam plan, 2-channel firmware) | Whatever `action=` says (`sudo jasper-aec-commission`, or a DFU flash); the box keeps working until you get to it |
+| `state=disclosed_stale` | The speaker is running — on chip AEC, or on the chip's plain capture — but chip AEC is not fully aligned. `reason=` names why (running on the default delay because nothing is commissioned, on a shipped class proof, on a proof measured on a sibling unit or on a since-changed edge, outputd not yet on its current declaration, no production beam plan, 2-channel firmware) | Whatever `action=` says (`sudo jasper-aec-commission`, or a DFU flash); the box keeps working until you get to it |
 | `state=unavailable` | There is no usable capture device: no XVF present, or the only candidate is a measurement mic | Plug the microphone back in, then re-run the reconciler |
 | `state=fault` | A unit in the managed activation failed (`jasper-aec-init`, `jasper-aec-bridge`, or `jasper-outputd`) — observed breakage, not a designed wait | Inspect the unit its `action=` names, then re-run the reconciler |
 
-On Flex LINEAR-4 (`L16K6Ch` firmware), `state=disclosed_stale` on software AEC3
-means no production chip beam plan is registered for that geometry. Re-running
-commissioning does not supply one.
+On Flex LINEAR-4 (`L16K6Ch` firmware), `state=disclosed_stale` with direct
+capture means no production chip beam plan is registered for that geometry.
+Re-running commissioning does not supply one.
 
 #### Why the reconciler step matters
 

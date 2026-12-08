@@ -572,7 +572,7 @@ def run_commissioning(
     lease: IsolationLease | None = None
     try:
         runtime.wait_reconciler_idle()
-        # Zero-hardware-cost refusals (unsupported XVF, uncodified output DAC)
+        # Zero-hardware-cost refusals (unsupported XVF, unregistered output DAC)
         # land here — before the volume move, the service stop, and the XVF
         # reset buy the same dead end.
         hardware = runtime.detect()

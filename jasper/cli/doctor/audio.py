@@ -646,22 +646,18 @@ def check_dac_usb_sync_mode() -> CheckResult:
         f"{card}:{tag}" for card, tag in syncs if tag in {"SYNC", "ADAPTIVE"}
     ]
     if async_cards:
-        # Advisory only: an async endpoint is a weak clock-coherence signal,
-        # but the binding chip-AEC gate is fixed DAC qualification, not this
-        # tag. WARN so a maintainer notices the drift risk; software AEC3 keeps
-        # echo cancelled either way.
+        # Advisory only: an async endpoint is a weak clock-coherence signal.
+        # WARN so a maintainer notices the drift risk.
         return CheckResult(
             "DAC USB sync mode", "warn",
-            "async USB playback endpoint — weak clock coherence; chip-AEC is "
-            "still gated by fixed DAC-profile qualification "
+            "async USB playback endpoint — weak clock coherence for chip-AEC "
             f"(async on {','.join(async_cards)}; profile={dac_id})",
             reason=REASON_DAC_SYNC_ASYNC,
         )
     return CheckResult(
         "DAC USB sync mode", "ok",
         f"synchronous USB playback endpoint ({', '.join(coherent)}); "
-        "clock-coherence observation only — production chip-AEC is gated by "
-        f"fixed DAC-profile qualification (profile={dac_id})",
+        f"clock-coherence observation only (profile={dac_id})",
     )
 
 

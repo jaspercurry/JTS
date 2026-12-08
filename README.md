@@ -229,15 +229,15 @@ A speaker that plays music and listens for a wake word hears its own
 output. AEC uses a playback reference to reduce that echo before wake
 detection and speech capture.
 
-Fresh installs default to `JASPER_AUDIO_INPUT_PROFILE=auto`. With a
-registered production chip beam plan and a supported output DAC profile,
-`sudo jasper-aec-commission` measures the alignment. Then `auto` resolves to
-the chip-AEC profile: `jasper-outputd` fans the final speaker buffer out to the
-XVF3800 USB-IN reference, the chip emits its fixed AEC beams, and the bridge
-forwards the selected beam to `jasper-voice` with WebRTC AEC3 bypassed. If
-chip-AEC cannot be armed, the managed XVF keeps hearing on the best leg its
-mic can carry and discloses the reason and action rather than parking or
-falling back silently.
+Fresh installs default to `JASPER_AUDIO_INPUT_PROFILE=auto`. The XVF3800 chip
+is the only echo canceller (ADR-0450). On any 6-channel XVF with a registered
+production chip beam plan, `auto` resolves to the chip-AEC profile:
+`jasper-outputd` fans the final speaker buffer out to the XVF3800 USB-IN
+reference, the chip emits its fixed AEC beams, and the bridge forwards the
+selected beam to `jasper-voice`. Until `sudo jasper-aec-commission` measures
+the alignment (or a shipped row covers the hardware class), the chip runs on
+its default delay and the status says so. A 2-channel XVF or any other
+microphone runs direct with no echo cancel, with a disclosure.
 
 Chip processing depends on the active profile; the software fallback uses
 `SHF_BYPASS=1`. Chip-AEC profiles do not also arm software raw/DTLN wake
