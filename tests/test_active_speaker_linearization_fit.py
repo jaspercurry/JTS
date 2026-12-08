@@ -659,7 +659,7 @@ def test_reported_residual_grades_the_realized_biquad_not_the_lorentzian():
         _bell(_NATIVE_FREQS_HZ, 3000.0, 6.0, 0.12)
         + _bell(_NATIVE_FREQS_HZ, 6000.0, 6.0, 0.12)
         + _bell(_NATIVE_FREQS_HZ, 11000.0, 7.0, 0.12)
-        + _bell(_NATIVE_FREQS_HZ, 17000.0, 7.0, 0.12)
+        + _bell(_NATIVE_FREQS_HZ, 17000.0, 8.0, 0.12)
     )
     resp = _driver_response("tweeter", db)
     envelope = _envelope(
@@ -1173,10 +1173,10 @@ def test_cd_horn_budget_binding_reports_uncapped_measured_deficit():
 
 
 @pytest.mark.parametrize("row,expected", [
-    ("canonical", (11.000, 10.720, 13.682, 3)),
-    ("live-rig", (11.000, 10.651, 16.085, 3)),
-    ("budget-bound", (9.867, 11.891, 13.726, 4)),
-    ("flattening-cuts-only", (0.000, 1.535, 0.000, 1)),
+    ("canonical", (11.000, 10.735, 13.682, 3)),
+    ("live-rig", (11.000, 10.683, 16.085, 3)),
+    ("budget-bound", (9.867, 11.922, 13.728, 6)),
+    ("flattening-cuts-only", (0.000, 1.444, 0.000, 1)),
     ("flat", (0.000, 0.000, 0.000, 0)),
 ])
 def test_correction_giveback_fixture_family(row, expected):
@@ -2046,7 +2046,7 @@ def _realized_boost_db(fit, freqs_hz):
 #:
 #: * ``unlock`` — the base fit is suppressed WHOLESALE (``exceeds_envelope``)
 #:   and emits nothing; removing demand shrinks the residue enough that the
-#:   cascade fits, so the bound turns "no boost at all" into an emitted boost.
+#:   cascade fits, so the bound turns "no boost at all" into +7.85 dB.
 #: * ``greedy_relocation`` — both fits emit, but ``design_peq`` is greedy over
 #:   the residue, so a changed residue moves and enlarges filters elsewhere:
 #:   +3.19 dB more gain at some bin than the unbounded fit had.
@@ -2061,8 +2061,8 @@ def _realized_boost_db(fit, freqs_hz):
 _NON_MONOTONE_SHAPES = (
     (
         "unlock",
-        ((2781.3, 8.12, 0.198), (3330.9, 7.91, 0.377),
-         (571.5, 8.15, 0.326), (2975.3, 15.23, 0.117)),
+        ((3011.3, 8.04, 0.236), (3265.9, 8.13, 0.416),
+         (596.8, 8.86, 0.297), (2888.3, 14.41, 0.144)),
         (1499.8, 4035.1),
     ),
     (
@@ -2957,7 +2957,7 @@ def _measured_hot_lf_woofer():
     MEASUREMENT does not have.
     """
     hot = _bell(_NATIVE_FREQS_HZ, 430.0, 4.0, 0.75)
-    spike = _bell(_NATIVE_FREQS_HZ, 340.0, 10.0, 0.03)
+    spike = _bell(_NATIVE_FREQS_HZ, 340.0, 14.0, 0.05)
     resp = _driver_response("woofer", hot + spike)
     return resp, _envelope("woofer", resp, excited_band_hz=(150.0, 4000.0))
 
@@ -2994,11 +2994,11 @@ def test_a_boost_into_a_measured_excess_is_refused_and_named():
     assert [f for f in fit.filters if f.gain > 0.0] == []
 
     (drop,) = fit.lift_boost_evidence_drops
-    assert drop.gain_db == pytest.approx(2.2503, abs=0.01)
+    assert drop.gain_db == pytest.approx(2.4467, abs=0.01)
     # Its action region spans the anchor bin, and the measurement is above
     # target across ALL of it -- the least-hot bin included.
     assert drop.action_band_hz[0] < anchor < drop.action_band_hz[1]
-    assert drop.measured_excess_db == pytest.approx(2.0476, abs=0.01)
+    assert drop.measured_excess_db == pytest.approx(2.7819, abs=0.01)
     assert drop.measured_excess_db > 0.0
 
 
@@ -3227,7 +3227,7 @@ def test_the_measured_target_bound_is_a_bound_and_not_a_ban():
     # enough that any bell filling the dip necessarily acts on hot bins too.
     curve_db = (
         -_bell(grid_hz, 434.01678699822264, 4.0, 0.18)
-        + _bell(grid_hz, 513.2885422866489, 5.0, 0.16)
+        + _bell(grid_hz, 558.1989824372294, 5.0, 0.16)
     )
 
     class _Env:
@@ -3414,7 +3414,7 @@ def test_declared_fit_budget_bounds_the_realized_fit(field, value, shape):
         assert fit.correction_giveback_db <= value < before.correction_giveback_db
         assert all(abs(f.gain) >= _MIN_FILTER_GAIN_DB for f in fit.filters)
         if shape == "peaks":
-            assert len(before.filters) == 7
+            assert len(before.filters) == 8
             assert 0 < len(fit.filters) < fit.vocabulary.max_filters
             assert "max_filters" not in fit.budget_binding
         if value == 0:
@@ -3434,9 +3434,9 @@ def test_absent_budget_preserves_the_existing_fit():
         "max_filters": 8, "boost_floor_hz": None, "max_gain_db": 12, "max_giveback_db": 18,
     }))
     assert default.to_dict() == explicit.to_dict()
-    assert len(default.filters) == 7
-    assert default.correction_giveback_db == pytest.approx(4.9036425533833174, abs=1e-9)
-    assert default.residual_rms_db == pytest.approx(2.444382708507198, abs=1e-9)
+    assert len(default.filters) == 8
+    assert default.correction_giveback_db == pytest.approx(4.870345031568821, abs=1e-9)
+    assert default.residual_rms_db == pytest.approx(2.388350442230124, abs=1e-9)
 
 
 @pytest.mark.parametrize("cap,expected_boosts", [(8.0, 2), (5.0, 1), (2.0, 0)])

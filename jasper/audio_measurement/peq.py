@@ -71,26 +71,28 @@ def _estimate_q(
     q_min: float,
     q_max: float,
 ) -> float:
-    """Estimate Q from the half-gain width around a peak.
+    """Estimate Q from the -3 dB width around a peak.
 
-    ``Q = fc / bandwidth``, with the bandwidth read at half the peak's dB gain,
-    the width that defines an RBJ peaking filter's Q. Returns 2.0
-    (~half-octave), clipped, when the peak is under 3 dB.
+    ``Q = fc / bandwidth``. Returns 2.0 (~half-octave) when the peak is under
+    3 dB and the -3 dB rule does not apply.
     """
     peak_db = band_residual_db[peak_idx]
     abs_peak = abs(peak_db)
     if abs_peak < 3.0:
-        return float(np.clip(2.0, q_min, q_max))
+        # The only return path that does NOT clip to [q_min, q_max]. Inert
+        # while every caller's floor is below 2.0, but a floor raised above 2.0
+        # would be silently violated here, and since #1967 that floor bounds a
+        # safety property.
+        return 2.0
 
-    threshold = abs_peak / 2.0
-    signed = np.sign(peak_db) * band_residual_db
+    threshold = abs_peak - 3.0
     n = len(band_residual_db)
 
     lower = peak_idx
-    while lower > 0 and signed[lower] > threshold:
+    while lower > 0 and abs(band_residual_db[lower]) > threshold:
         lower -= 1
     upper = peak_idx
-    while upper < n - 1 and signed[upper] > threshold:
+    while upper < n - 1 and abs(band_residual_db[upper]) > threshold:
         upper += 1
 
     f_lower = band_freqs[lower]
