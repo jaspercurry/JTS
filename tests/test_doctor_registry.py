@@ -429,3 +429,43 @@ def test_harness_rows_carry_a_harness_reason():
 def test_a_status_outside_the_contract_is_rejected():
     with pytest.raises(ValueError):
         CheckResult("x", "unknown")
+
+
+def test_a_module_that_cannot_import_costs_only_its_own_rows(
+    monkeypatch, capsys,
+):
+    """One unimportable module becomes one failing row; the other modules
+    still run, and the --core verdict line the deploy reads says fail."""
+    def ok(name):
+        def check():
+            return CheckResult(name, "ok")
+        return check
+
+    monkeypatch.setattr(_registry, "_REGISTRY", [
+        _registry.RegisteredCheck("renderers", ok("renderers row"), core=True),
+        _registry.RegisteredCheck("privsep", ok("privsep row"), core=True),
+        _registry.RegisteredCheck("web", ok("web row"), core=True),
+    ])
+
+    def import_module(name, package=None):
+        if name == ".privsep":
+            raise ModuleNotFoundError("gone", name="jasper.aec.gone")
+
+    monkeypatch.setattr(_registry.importlib, "import_module", import_module)
+    monkeypatch.setattr(_harness, "read_install_profile", lambda: "full")
+
+    from types import SimpleNamespace
+
+    results = asyncio.run(_harness.run_async(SimpleNamespace(), core_only=True))
+
+    assert [(r.name, r.status, r.reason) for r in results] == [
+        ("renderers row", "ok", ""),
+        ("privsep module", "fail", _shared.REASON_MODULE_IMPORT_FAILED),
+        ("web row", "ok", ""),
+    ]
+    assert _cli.render(results, core=True) == 1
+    verdict = next(
+        line for line in capsys.readouterr().out.splitlines()
+        if line.startswith("event=deploy.health ")
+    )
+    assert "status=fail" in verdict.split()

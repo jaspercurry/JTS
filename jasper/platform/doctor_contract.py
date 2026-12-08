@@ -24,6 +24,8 @@ REASON_CHECK_CRASHED = "check_crashed"
 
 REASON_CHECK_TIMED_OUT = "check_timed_out"
 
+REASON_MODULE_IMPORT_FAILED = "module_import_failed"
+
 REASON_NOT_INSTALLED = "not_installed_for_profile"
 
 REASON_CONFIG_ERROR = "config_error"

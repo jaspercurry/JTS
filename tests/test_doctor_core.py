@@ -936,3 +936,31 @@ def test_librespot_check_reports_ok_on_streambox_cfg(monkeypatch):
     )
 
     assert result.status == "ok"
+
+
+def test_a_hung_blocking_check_does_not_hold_the_run(monkeypatch):
+    """A row past its guard reports timed out, and the run returns without
+    waiting for the stuck thread (asyncio.run joins executor threads for up
+    to 300 s at shutdown)."""
+    release = threading.Event()
+
+    def hung():
+        release.wait(10)
+        return doctor.CheckResult("hung", "ok")
+
+    monkeypatch.setattr(_harness, "read_install_profile", lambda: "full")
+    monkeypatch.setattr(_harness, "registered_checks", lambda **_scope: [_reg(hung)])
+
+    started = time.monotonic()
+    try:
+        results = asyncio.run(
+            doctor.run_async(SimpleNamespace(), check_timeout=0.1)
+        )
+        elapsed = time.monotonic() - started
+    finally:
+        release.set()
+
+    assert [(r.status, r.reason) for r in results] == [
+        ("fail", _shared.REASON_CHECK_TIMED_OUT),
+    ]
+    assert elapsed < 5
