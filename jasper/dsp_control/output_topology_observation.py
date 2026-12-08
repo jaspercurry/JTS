@@ -25,17 +25,14 @@ from jasper.audio_routes.output_hardware import (
     OutputHardwareState,
     text,
     apple_output_card_ids,
-    detected_hardware_adoption_precondition,
     normalize_output_device_id,
 )
 from jasper.audio_routes.output_topology import (
     APPLE_USB_C_DONGLE_DEVICE_ID,
     DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID,
     SCHEMA_VERSION,
-    OutputChildDevice,
     OutputHardware,
     OutputTopology,
-    OutputTopologyError,
 )
 from jasper.audio_routes.output_topology_store import load_output_topology, topology_path
 
@@ -279,102 +276,6 @@ def clock_domain_report(
     }
 
 
-@dataclass(frozen=True)
-class CompositeRepinPlan:
-    """The number of composite children replaced by a same-shape re-pin."""
-
-    child_count: int
-    replaced_child_count: int
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "child_count": self.child_count,
-            "replaced_child_count": self.replaced_child_count,
-        }
-
-
-def _composite_repin_pairs(
-    topology: OutputTopology,
-    observed: OutputHardwareState | None,
-) -> tuple[tuple[str, OutputChildDevice, OutputCardFact], ...] | None:
-    """Pair same-shape children by USB port, preserving declared lane indexes.
-
-    Serials change on replacement; USB port paths retain the speaker assignment.
-    Observed ALSA lane order must not replace the saved physical output indexes.
-    Usability belongs to ``detected_hardware_adoption_precondition``.
-    """
-
-    if observed is None:
-        return None
-    if not detected_hardware_adoption_precondition(observed)["allowed"]:
-        return None
-    hardware = topology.hardware
-    # Two or more child DACs is what "composite" means in a saved topology
-    # (mirrors ``active_speaker.output_contract.topology_sink_is_composite``);
-    # a single-child DAC has no serial-keyed pairing contract to repair.
-    if len(hardware.child_devices) < 2:
-        return None
-    if normalize_output_device_id(observed.profile_id) != hardware.device_id:
-        return None
-    if observed.physical_output_count != hardware.physical_output_count:
-        return None
-    if len(observed.child_devices) != len(hardware.child_devices):
-        return None
-
-    saved_by_port: dict[str, OutputChildDevice] = {}
-    for child in hardware.child_devices:
-        if not child.usb_path or child.usb_path in saved_by_port:
-            return None
-        saved_by_port[child.usb_path] = child
-    attached_by_port: dict[str, OutputCardFact] = {}
-    for card in observed.child_devices:
-        if not card.usb_path:
-            return None
-        attached_by_port[card.usb_path] = card
-    if set(saved_by_port) != set(attached_by_port):
-        return None
-
-    pairs: list[tuple[str, OutputChildDevice, OutputCardFact]] = []
-    for port, child in saved_by_port.items():
-        card = attached_by_port[port]
-        if card.device_id != child.device_id or not card.serial:
-            return None
-        pairs.append((port, child, card))
-    return tuple(pairs)
-
-
-def _composite_repin_plan(
-    pairs: tuple[tuple[str, OutputChildDevice, OutputCardFact], ...],
-) -> CompositeRepinPlan | None:
-    """Project paired children into a plan, or ``None`` when nothing changed."""
-
-    replaced = [
-        child for _port, child, card in pairs if child.serial != card.serial
-    ]
-    if not replaced:
-        return None
-    return CompositeRepinPlan(
-        child_count=len(pairs),
-        replaced_child_count=len(replaced),
-    )
-
-
-def composite_serial_repin_plan(
-    topology: OutputTopology,
-    observed: OutputHardwareState | None,
-) -> CompositeRepinPlan | None:
-    """Return the same-shape re-pin available for ``topology``, if any.
-
-    ``None`` means "not offerable": the attached hardware is a different shape,
-    is not usable, or is the very same pair of units already pinned.
-    """
-
-    pairs = _composite_repin_pairs(topology, observed)
-    if pairs is None:
-        return None
-    return _composite_repin_plan(pairs)
-
-
 _OBSERVED_HARDWARE_CLOCK_ISSUE_CODES = frozenset({
     "dual_apple_observation_missing",
     "dual_apple_usb_topology_mismatch",
@@ -454,43 +355,6 @@ def declared_hardware_mismatch(
         "clock_blockers": clock_blockers,
         "message": message,
     }
-
-
-def repin_composite_child_serials(
-    topology: OutputTopology,
-    observed: OutputHardwareState | None,
-) -> OutputTopology:
-    """Update physical identities without changing the saved speaker design.
-
-    Raises ``OutputTopologyError`` unless the attached hardware has the same shape.
-    """
-
-    pairs = _composite_repin_pairs(topology, observed)
-    plan = _composite_repin_plan(pairs) if pairs is not None else None
-    if pairs is None or plan is None:
-        raise OutputTopologyError(
-            "attached output hardware is not a same-shape re-pin of the saved "
-            "speaker setup"
-        )
-    composed = replace(
-        topology.hardware,
-        child_devices=tuple(
-            replace(
-                child,
-                serial=card.serial,
-                card_id=card.card_id,
-                stable_path=card.stable_path,
-                controller=card.controller,
-            )
-            for _port, child, card in pairs
-        ),
-    )
-    # Round-trip through the artifact contract before it can be persisted: the
-    # rewritten fields are observed strings from the reconciler, and `replace`
-    # bypasses every check `from_mapping` owns (id shape, length caps, lane
-    # coverage).
-    hardware = OutputHardware.from_mapping(composed.to_dict())
-    return replace(topology, hardware=hardware)
 
 
 @dataclass(frozen=True)

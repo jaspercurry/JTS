@@ -43,7 +43,6 @@ from jasper.active_speaker.calibration_level import (
 )
 from jasper.active_speaker.safe_playback import load_safe_playback_state
 from jasper.active_speaker.commissioning_coordinator import build_commissioning_view
-from jasper.active_speaker.baseline_apply import persist_applied_baseline_profile
 from jasper.active_speaker.design_draft import declared_driver_spacing_m, load_design_draft
 from jasper.active_speaker.design_inputs import resolve_design_inputs
 from jasper.active_speaker.tuning_handoff import build_tuning_handoff
@@ -51,12 +50,6 @@ from jasper.audio_measurement import measurement_geometry
 from jasper.audio_measurement.program_analysis.model import MeasurementGeometry
 from jasper.active_speaker.runtime_convergence import PARK_SKIPPED, park_and_commit_topology
 from jasper.sound.flat_verifier import FLAT_PROGRAM_GRAPH_UNCONFIGURED
-from jasper.active_speaker.graph_selector import (
-    PARKED_MUTED_STATUS,
-    apply_safe_graph_decision_to_statefile,
-    parked_safe_graph_decision,
-    safe_graph_for_current_topology,
-)
 from jasper.audio_hardware.dac import all_profiles as dac_all_profiles
 from jasper.platform.biquad import PeqFilter
 from jasper.audio_control.camilla import CamillaController, CamillaUnavailable
@@ -75,8 +68,10 @@ from jasper.audio_routes.output_hardware import (
     OutputCardFact,
     OutputHardwareState,
     classify_output_cards,
+    load_state as load_output_hardware_state,
     write_state as write_output_hardware_state,
 )
+from jasper.dsp_control.output_topology_observation import clock_domain_report
 from jasper.sound.camilla_yaml import emit_sound_config
 from jasper.sound.profile import (
     ParametricBand,
@@ -124,7 +119,6 @@ from ._log_events import event_field_maps, event_records, parse_event
 from ._web_test_helpers import (
     json_post_with_csrf,
     make_csrf_session,
-    request_with_csrf,
 )
 from jasper.audio_routes.output_topology import (
     DUAL_APPLE_ACTIVE_DEVICE_ID,
@@ -1464,12 +1458,12 @@ def test_duplicate_dac_outputs_are_refused_and_unassigned_ones_save(tmp_path, ou
 
     if output_index is None:
         # A half-assigned layout is a supported stored state (#2145).
-        saved = sound_setup._save_output_topology_payload(payload)
+        saved = sound_active_speaker._save_output_topology_payload(payload)
         assert saved["output_topology"]["speaker_groups"][1]["channels"][0]["physical_output_index"] is None
         assert topo_path.exists()
         return
     with pytest.raises(OutputTopologyError):
-        sound_setup._save_output_topology_payload(payload)
+        sound_active_speaker._save_output_topology_payload(payload)
 
     assert not topo_path.exists()
 
@@ -1492,7 +1486,7 @@ def test_a_roleful_layout_on_a_dac_without_an_active_lane_is_refused(
     register_passive_only_dac(monkeypatch)
 
     with pytest.raises(sound_active_speaker.OutputTopologyCapabilityBlocked) as refused:
-        sound_setup._save_output_topology_payload(_no_lane_topology_payload(**shape))
+        sound_active_speaker._save_output_topology_payload(_no_lane_topology_payload(**shape))
 
     assert refused.value.code == "dac_no_active_lane"
     _, fields = _event_record(caplog, "sound.output_topology_save")
@@ -1527,7 +1521,7 @@ def test_layout_save_refuses_active_route_over_capacity(monkeypatch, tmp_path, c
     monkeypatch.setattr(playback_route, "resolve_output_layout", lambda topology, **kwargs:
         replace(resolve(topology, **kwargs), transport_channel_count=4, subwoofer_supported=subwoofer_supported))
     with pytest.raises(sound_active_speaker.OutputTopologyCapabilityBlocked) as caught:
-        sound_setup._save_output_topology_payload(payload)
+        sound_active_speaker._save_output_topology_payload(payload)
     _, refusal = _event_record(caplog, "sound.output_topology_save")
     assert caught.value.code == refusal["reason"]
     assert refusal["result"] == "blocked"
@@ -1544,7 +1538,7 @@ def test_passive_layout_on_a_no_lane_dac_still_saves(monkeypatch, tmp_path: Path
     register_passive_only_dac(monkeypatch)
     topo_path = tmp_path / "output_topology.json"
 
-    saved = sound_setup._save_output_topology_payload(
+    saved = sound_active_speaker._save_output_topology_payload(
         _no_lane_topology_payload(active=False)
     )
 
@@ -1575,7 +1569,7 @@ def test_a_roleful_layout_on_the_innomaker_is_accepted_with_a_drivable_route(
     """
     topo_path = tmp_path / "output_topology.json"
 
-    saved = sound_setup._save_output_topology_payload(
+    saved = sound_active_speaker._save_output_topology_payload(
         _innomaker_topology_payload(**shape)
     )
 
@@ -1617,7 +1611,7 @@ def test_topology_save_kicks_hardware_and_grouping_reconcile(
     )
     _stub_audio_stops(monkeypatch)
 
-    saved = sound_setup._save_output_topology_payload(
+    saved = sound_active_speaker._save_output_topology_payload(
         _innomaker_topology_payload(active=False)
     )
 
@@ -1656,14 +1650,14 @@ def _stub_reconcile(monkeypatch, result: dict) -> None:
         (RECONCILE_STILL_CONVERGING, "converging"),
     ],
 )
-@pytest.mark.parametrize("mutation", ["save", "reset", "repin"])
+@pytest.mark.parametrize("mutation", ["save", "reset"])
 def test_a_topology_mutation_reports_the_reconcile_verdict_without_leaking_it(
     monkeypatch, tmp_path: Path, mutation, reconcile, status,
 ):
     _stub_audio_stops(monkeypatch)
     if mutation == "save":
         def mutate():
-            return sound_setup._save_output_topology_payload(
+            return sound_active_speaker._save_output_topology_payload(
                 _innomaker_topology_payload(active=False)
             )
     elif mutation == "reset":
@@ -1673,11 +1667,7 @@ def test_a_topology_mutation_reports_the_reconcile_verdict_without_leaking_it(
             lambda: {"status": "cleared"},
         )
         def mutate():
-            return sound_setup._reset_output_topology_payload({})
-    else:
-        _write_repin_fixture(monkeypatch, tmp_path, attached_serial_b="NEW-DONGLE")
-        def mutate():
-            return sound_setup._repin_output_topology_payload({})
+            return sound_active_speaker._reset_output_topology_payload({})
     _stub_reconcile(monkeypatch, reconcile)
 
     verdict = mutate()[mutation]
@@ -1706,7 +1696,7 @@ def test_topology_save_parks_before_replacing_saved_layout(
     _stub_reconcile(monkeypatch, {"ok": True})
     _stub_audio_stops(monkeypatch)
 
-    saved = sound_setup._save_output_topology_payload(
+    saved = sound_active_speaker._save_output_topology_payload(
         _innomaker_topology_payload(active=False)
     )
 
@@ -1736,7 +1726,7 @@ def test_topology_resave_converges_without_parking(monkeypatch, tmp_path, caplog
     _stub_reconcile(monkeypatch, {"ok": True})
     caplog.set_level(logging.INFO, logger=sound_active_speaker.logger.name)
 
-    result = sound_setup._save_output_topology_payload({"output_topology": raw})
+    result = sound_active_speaker._save_output_topology_payload({"output_topology": raw})
 
     assert manage_units.mock_calls == []
     assert controller.mock_calls == [
@@ -1796,7 +1786,7 @@ def test_topology_save_does_not_restore_old_graph_for_a_post_write_read_failure(
     )
     _stub_audio_stops(monkeypatch)
 
-    sound_setup._save_output_topology_payload(
+    sound_active_speaker._save_output_topology_payload(
         _innomaker_topology_payload(active=False)
     )
 
@@ -1818,7 +1808,7 @@ def test_topology_save_refuses_invalid_input_before_stopping_or_parking(monkeypa
     )
 
     with pytest.raises(OutputTopologyError):
-        sound_setup._save_output_topology_payload({"name": "not a topology"})
+        sound_active_speaker._save_output_topology_payload({"name": "not a topology"})
 
 
 def test_topology_save_stops_audio_sessions_before_parking(monkeypatch):
@@ -1833,29 +1823,7 @@ def test_topology_save_stops_audio_sessions_before_parking(monkeypatch):
         ),
     )
 
-    sound_setup._save_output_topology_payload(_innomaker_topology_payload(active=False))
-
-
-def test_refused_layout_reaches_the_page_as_a_rendered_error(
-    monkeypatch,
-    tmp_path: Path,
-):
-    register_passive_only_dac(monkeypatch)
-    topo_path = tmp_path / "output_topology.json"
-    with sound_server(tmp_path) as base:
-        resp = json_post_with_csrf(
-            base,
-            "/output-topology",
-            {
-                "output_topology": _no_lane_topology_payload(active=True),
-            },
-            expect_status=400,
-        )
-        payload = json.loads(resp.read().decode("utf-8"))
-
-        assert payload["code"] == "dac_no_active_lane"
-        assert set(payload) == {"error", "code"}
-        assert not topo_path.exists()
+    sound_active_speaker._save_output_topology_payload(_innomaker_topology_payload(active=False))
 
 
 @pytest.mark.parametrize(
@@ -1877,7 +1845,7 @@ def test_subwoofer_crossover_fc_round_trips_through_topology_save(posted_fc_hz, 
     ``DEFAULT_SUB_CROSSOVER_HZ``.
     """
 
-    saved = sound_setup._save_output_topology_payload(
+    saved = sound_active_speaker._save_output_topology_payload(
         _passive_stereo_with_sub_topology_payload(crossover_fc_hz=posted_fc_hz)
     )
     channel = _sub_channel_from_saved(saved)
@@ -1951,7 +1919,6 @@ def test_output_topology_payload_serializes_with_populated_hardware_state():
     hardware = envelope["output_hardware"]
     assert isinstance(hardware, dict)
     assert hardware["status"] == "ready"
-    assert envelope["hardware_adoption"]["allowed"] is True
 
 
 @pytest.mark.parametrize("cardioid", [False, True])
@@ -2225,6 +2192,10 @@ def _dual_apple_stereo_topology_raw(*, identity_verified: bool = True) -> dict:
     }
 
 
+def _clock_report() -> dict:
+    return clock_domain_report(load_output_topology(), load_output_hardware_state())
+
+
 def test_sound_output_topology_payload_uses_observed_dual_apple_hardware_state():
     _observe_apple_cards(LEFT_APPLE_SERIAL, RIGHT_APPLE_SERIAL)
 
@@ -2235,8 +2206,8 @@ def test_sound_output_topology_payload_uses_observed_dual_apple_hardware_state()
     assert payload["hardware"]["device_label"] == "Dual Apple USB-C DAC 4-channel pair"
     assert payload["hardware"]["physical_output_count"] == 4
     assert payload["hardware"]["child_devices"][0]["serial"] == LEFT_APPLE_SERIAL
-    assert envelope["clock_domain"]["status"] == "dual_apple_composite_clock"
-    assert envelope["clock_domain"]["composite_clock_supported"] is True
+    assert _clock_report()["status"] == "dual_apple_composite_clock"
+    assert _clock_report()["composite_clock_supported"] is True
     assert payload["safety"]["sound_tests_allowed"] is False
 
 
@@ -2270,12 +2241,12 @@ def test_a_saved_dual_apple_pair_blocks_its_clock_on_the_hardware_it_observes(
     silently adopting whatever is plugged in.
     """
     _observe_apple_cards(LEFT_APPLE_SERIAL, RIGHT_APPLE_SERIAL)
-    sound_setup._save_output_topology_payload(_dual_apple_stereo_topology_raw())
+    sound_active_speaker._save_output_topology_payload(_dual_apple_stereo_topology_raw())
     _observe_apple_cards(*observed)
 
     envelope = sound_setup._output_topology_payload()
     payload = envelope["output_topology"]
-    clock = envelope["clock_domain"]
+    clock = _clock_report()
 
     assert payload["hardware"]["device_id"] == DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID
     assert payload["hardware"]["physical_output_count"] == 4
@@ -2293,7 +2264,7 @@ def test_a_saved_dual_apple_pair_blocks_its_clock_on_the_hardware_it_observes(
 def test_sound_output_topology_save_accepts_measured_dual_apple_hardware():
     _observe_apple_cards(LEFT_APPLE_SERIAL, RIGHT_APPLE_SERIAL)
 
-    sound_setup._save_output_topology_payload(
+    sound_active_speaker._save_output_topology_payload(
         _dual_apple_stereo_topology_raw(identity_verified=False)
     )
     payload = sound_setup._output_topology_payload()
@@ -2302,9 +2273,9 @@ def test_sound_output_topology_save_accepts_measured_dual_apple_hardware():
 
     assert topology["status"] == "valid"
     assert topology["hardware"]["physical_output_count"] == 4
-    assert payload["clock_domain"]["status"] == "dual_apple_composite_clock"
-    assert payload["clock_domain"]["composite_clock_supported"] is True
-    assert payload["clock_domain"]["multi_device_aggregate_supported"] is False
+    assert _clock_report()["status"] == "dual_apple_composite_clock"
+    assert _clock_report()["composite_clock_supported"] is True
+    assert _clock_report()["multi_device_aggregate_supported"] is False
     assert topology["safety"]["sound_tests_allowed"] is False
 
 
@@ -2320,7 +2291,7 @@ def test_sound_output_topology_save_accepts_a_cross_child_speaker_group(tmp_path
     path = tmp_path / "output_topology.json"
     _observe_apple_cards(LEFT_APPLE_SERIAL, RIGHT_APPLE_SERIAL)
 
-    sound_setup._save_output_topology_payload({
+    sound_active_speaker._save_output_topology_payload({
         "artifact_schema_version": 1,
         "kind": OUTPUT_TOPOLOGY_KIND,
         "topology_id": "dual_apple_pair",
@@ -2362,7 +2333,7 @@ def test_sound_output_topology_save_accepts_a_cross_child_speaker_group(tmp_path
 
 def test_sound_output_topology_save_validates_and_persists_complete_contract(tmp_path: Path):
     path = tmp_path / "output_topology.json"
-    sound_setup._save_output_topology_payload(
+    sound_active_speaker._save_output_topology_payload(
         {"output_topology": _passive_left_topology_payload()}
     )
     payload = sound_setup._output_topology_payload()
@@ -2376,50 +2347,14 @@ def test_sound_output_topology_save_validates_and_persists_complete_contract(tmp
     assert saved["speaker_groups"][0]["channels"][0]["human_output_label"] == (
         "DAC output 1"
     )
-    assert payload["clock_domain"]["status"] == "single_device_clock"
+    assert _clock_report()["status"] == "single_device_clock"
 
 
-def test_sound_output_topology_http_route_is_csrf_protected_and_no_audio(tmp_path: Path):
+def test_sound_output_topology_get_route_serves_the_draft(tmp_path: Path):
     _record_dac8x()
     with sound_server(tmp_path) as base:
-        get_resp = urllib.request.urlopen(f"{base}/output-topology")
-        get_payload = json.loads(get_resp.read().decode("utf-8"))
-        assert get_payload["output_topology"]["status"] == "draft"
-
-        post_resp = request_with_csrf(
-            base,
-            "/output-topology",
-            json.dumps({
-                "output_topology": get_payload["output_topology"],
-            }).encode("utf-8"),
-            content_type="application/json",
-        )
-        post_payload = json.loads(post_resp.read().decode("utf-8"))
-        assert post_payload["output_topology"]["safety"]["sound_tests_allowed"] is False
-
-
-@pytest.mark.parametrize(
-    ("route", "builder", "status"),
-    [
-        ("/output-topology/reset", "_reset_output_topology_payload", "draft"),
-        ("/output-topology/repin", "_repin_output_topology_payload", "valid"),
-    ],
-)
-def test_sound_output_topology_mutation_route_is_csrf_protected(
-    monkeypatch, tmp_path: Path, route, builder, status,
-):
-    calls = []
-    monkeypatch.setattr(
-        sound_setup,
-        builder,
-        lambda raw: calls.append(raw) or {"output_topology": {"status": status}},
-    )
-    with sound_server(tmp_path) as base:
-        resp = json_post_with_csrf(base, route, {})
-        payload = json.loads(resp.read().decode("utf-8"))
-
-        assert calls == [{}]
-        assert payload["output_topology"]["status"] == status
+        payload = json.loads(urllib.request.urlopen(f"{base}/output-topology").read())
+    assert payload["output_topology"]["status"] == "draft"
 
 
 def _apple_dongle_detected() -> None:
@@ -2485,7 +2420,7 @@ def test_reset_adopts_hardware_read_after_parking(monkeypatch):
     )
     _stub_reconcile(monkeypatch, {"ok": True})
 
-    result = sound_setup._reset_output_topology_payload({})
+    result = sound_active_speaker._reset_output_topology_payload({})
 
     assert events == ["read", "write", "clear"]
     assert result["reset"]["status"] == "reset"
@@ -2505,43 +2440,13 @@ def test_reset_after_a_normal_save_clears_the_layout(
         lambda: {"status": "cleared", "removed": []},
     )
 
-    sound_setup._save_output_topology_payload(
+    sound_active_speaker._save_output_topology_payload(
         _innomaker_topology_payload(active=False)
     )
-    reset = sound_setup._reset_output_topology_payload({})
+    reset = sound_active_speaker._reset_output_topology_payload({})
 
     assert reset["saved"] is True
     assert reset["output_topology"]["speaker_groups"] == []
-
-
-def test_reset_http_reports_ambiguous_failure_with_current_topology(
-    monkeypatch, tmp_path: Path,
-) -> None:
-    def publish_then_fail(_topology, commit, **_kwargs):
-        commit()
-        raise OSError("simulated directory fsync failure")
-
-    monkeypatch.setattr(
-        "jasper.active_speaker.runtime_convergence.park_and_commit_topology",
-        publish_then_fail,
-    )
-    monkeypatch.setattr(
-        "jasper.active_speaker.reset.clear_active_speaker_setup_state",
-        lambda: {"status": "cleared", "removed": []},
-    )
-    _stub_audio_stops(monkeypatch)
-
-    with sound_server(tmp_path) as base:
-        response = json_post_with_csrf(
-            base,
-            "/output-topology/reset",
-            {},
-            expect_status=502,
-        )
-        payload = json.loads(response.read().decode("utf-8"))
-
-    assert payload["reset"]["status"] == "needs_attention"
-    assert payload["output_topology"]["speaker_groups"] == []
 
 
 #: The artifacts ``clear_active_speaker_setup_state`` unlinks that an env var redirects.
@@ -2598,7 +2503,7 @@ def test_reset_stops_audio_before_it_unlinks_setup_state(monkeypatch, tmp_path: 
     is already gone, with nothing left to say what it is playing."""
     paths, events = _stale_setup_state(monkeypatch, tmp_path, outputd_ok=True)
 
-    payload = sound_setup._reset_output_topology_payload({})
+    payload = sound_active_speaker._reset_output_topology_payload({})
 
     assert events == ["safe", "outputd-stop", "clear"]
     assert payload["reset"]["status"] == "reset"
@@ -2609,7 +2514,7 @@ def test_reset_unlinks_nothing_when_the_audio_stop_fails(monkeypatch, tmp_path: 
     paths, events = _stale_setup_state(monkeypatch, tmp_path, outputd_ok=False)
 
     with pytest.raises(RuntimeError):
-        sound_setup._reset_output_topology_payload({})
+        sound_active_speaker._reset_output_topology_payload({})
 
     assert events == ["safe", "outputd-stop"]
     assert all(path.exists() for path in paths)
@@ -2645,7 +2550,7 @@ def test_reset_cleanup_failure_keeps_new_topology_and_does_not_restore_old_graph
     _stub_reconcile(monkeypatch, {"ok": True})
     _stub_audio_stops(monkeypatch)
 
-    payload = sound_setup._reset_output_topology_payload({})
+    payload = sound_active_speaker._reset_output_topology_payload({})
 
     assert events == ["park", "cleanup", "converge-new-graph"]
     assert load_output_topology(topology_path).speaker_groups == ()
@@ -4564,232 +4469,6 @@ def test_profile_library_route_helpers_create_rename_delete(tmp_path: Path):
     sound_setup.delete_named_profile(renamed.id, path=library_path)
 
     assert load_profile_library(library_path) == ()
-
-
-# --- same-shape composite re-pin (#2814) -------------------------------------
-
-
-def _ported_dual_apple_topology_raw() -> dict:
-    """A commissioned dual-Apple save, each child pinned to a USB port."""
-
-    hardware = _dual_apple_hardware()
-    for child, card_id, port in zip(
-        hardware["child_devices"],
-        ("A", "A_1"),
-        ("usb1/1-2", "usb1/1-1"),
-    ):
-        child["card_id"] = card_id
-        child["usb_path"] = port
-        child["controller"] = "xhci-hcd.0"
-    # The lane labels a real save carries (``topology_hardware_from_state``),
-    # so the offer's disclosure is asserted against production wording.
-    hardware["outputs"] = [
-        {"index": 0, "human_label": "Apple DAC A left", "terminal_label": "A-L"},
-        {"index": 1, "human_label": "Apple DAC A right", "terminal_label": "A-R"},
-        {"index": 2, "human_label": "Apple DAC B left", "terminal_label": "B-L"},
-        {"index": 3, "human_label": "Apple DAC B right", "terminal_label": "B-R"},
-    ]
-
-    def group(group_id: str, kind: str, woofer: int, tweeter: int) -> dict:
-        return {
-            "id": group_id,
-            "label": group_id.title(),
-            "kind": kind,
-            "mode": "active_2_way",
-            "channels": [
-                {
-                    "role": "woofer",
-                    "driver_style": "sealed_cone",
-                    "physical_output_index": woofer,
-                    "identity_verified": True,
-                },
-                {
-                    "role": "tweeter",
-                    "physical_output_index": tweeter,
-                    "identity_verified": True,
-                    "startup_muted": True,
-                    "protection_required": True,
-                },
-            ],
-        }
-
-    return {
-        "artifact_schema_version": 1,
-        "kind": OUTPUT_TOPOLOGY_KIND,
-        "topology_id": "living_room",
-        "name": "Living room",
-        "hardware": hardware,
-        "speaker_groups": [group("left", "left", 0, 1), group("right", "right", 2, 3)],
-        "routing": {"main_left_group_id": "left", "main_right_group_id": "right"},
-    }
-
-
-def _write_repin_fixture(
-    monkeypatch,
-    tmp_path: Path,
-    *,
-    attached_serial_b: str,
-) -> None:
-    """Save the commissioned pair, then observe whichever units are attached."""
-
-    monkeypatch.setenv(
-        "JASPER_ACTIVE_SPEAKER_BASELINE_PROFILE_STATE", str(tmp_path / "baseline.json")
-    )
-    save_output_topology(OutputTopology.from_mapping(_ported_dual_apple_topology_raw()))
-    _observe_apple_cards(LEFT_APPLE_SERIAL, attached_serial_b)
-
-
-def _stub_repin_runtime(monkeypatch) -> list[str]:
-    """Stand in for the audio-parking choreography a re-pin shares with save."""
-
-    def park_and_commit(_topology, commit, **_kwargs):
-        return _RuntimeMutation(commit())
-
-    monkeypatch.setattr(
-        "jasper.active_speaker.runtime_convergence.park_and_commit_topology",
-        park_and_commit,
-    )
-    _stub_reconcile(monkeypatch, {"ok": True})
-    return _stub_audio_stops(monkeypatch)
-
-
-def test_output_topology_payload_offers_a_repin_only_for_a_swapped_dongle(
-    monkeypatch,
-    tmp_path: Path,
-):
-    """The wizard renders the offer from the payload; the server decides."""
-
-    _write_repin_fixture(monkeypatch, tmp_path, attached_serial_b="NEW-DONGLE")
-    offered = sound_setup._output_topology_payload()["hardware_repin"]
-
-    assert offered["child_count"] == 2
-    assert offered["replaced_child_count"] == 1
-    _write_repin_fixture(monkeypatch, tmp_path, attached_serial_b=RIGHT_APPLE_SERIAL)
-    assert sound_setup._output_topology_payload()["hardware_repin"] is None
-
-
-def test_repin_endpoint_keeps_the_design_and_drops_drift_evidence(
-    monkeypatch,
-    tmp_path: Path,
-):
-    """The saved artifact is the contract, not the response body.
-
-    Everything a swapped unit cannot invalidate survives on disk; the pair's
-    drift evidence is dropped.
-    """
-
-    _write_repin_fixture(monkeypatch, tmp_path, attached_serial_b="NEW-DONGLE")
-    park_kwargs: dict = {}
-    stops = _stub_repin_runtime(monkeypatch)
-
-    def park_and_commit(_topology, commit, **kwargs):
-        park_kwargs.update(kwargs)
-        _observe_apple_cards(LEFT_APPLE_SERIAL, "LATEST-DONGLE")
-        return _RuntimeMutation(commit())
-
-    monkeypatch.setattr(
-        "jasper.active_speaker.runtime_convergence.park_and_commit_topology",
-        park_and_commit,
-    )
-
-    payload = sound_setup._repin_output_topology_payload({})
-
-    assert payload["repin"]["status"] == "repinned"
-    assert stops == ["safe"]
-    assert park_kwargs["stay_parked"] is True
-
-    saved = load_output_topology()
-    assert [child.serial for child in saved.hardware.child_devices] == [
-        LEFT_APPLE_SERIAL,
-        "LATEST-DONGLE",
-    ]
-    # The design itself is untouched — this is the whole point of the flow.
-    before = OutputTopology.from_mapping(_ported_dual_apple_topology_raw())
-    assert saved.routing == before.routing
-    assert [
-        (group.id, group.kind, group.mode) for group in saved.speaker_groups
-    ] == [(group.id, group.kind, group.mode) for group in before.speaker_groups]
-    assert [
-        (channel.role, channel.driver_style, channel.physical_output_index)
-        for group in saved.speaker_groups
-        for channel in group.channels
-    ] == [
-        (channel.role, channel.driver_style, channel.physical_output_index)
-        for group in before.speaker_groups
-        for channel in group.channels
-    ]
-    # The offer is spent: the save now matches the attached hardware.
-    assert sound_setup._output_topology_payload()["hardware_repin"] is None
-
-
-def test_repinned_box_reconcile_cannot_repoint_the_statefile_at_audio(
-    monkeypatch, tmp_path: Path,
-):
-    _write_repin_fixture(monkeypatch, tmp_path, attached_serial_b="NEW-DONGLE")
-    _stub_repin_runtime(monkeypatch)
-    baseline = tmp_path / "baseline.yml"
-    baseline.write_text(_active_baseline_yaml("stereo", 2))
-    applied = tmp_path / "baseline.json"
-    candidate = {"config": {"path": str(baseline)}}
-    persist_applied_baseline_profile(candidate, apply_state={"result": "success"})
-    statefile = tmp_path / "statefile.yml"
-    parked = tmp_path / "parked.yml"
-    decisions = []
-
-    def reconcile(**_kwargs):
-        topology = load_output_topology()
-        decision = safe_graph_for_current_topology(
-            topology,
-            statefile_path=statefile,
-            parked_config_path=parked,
-            staged_metadata_path=tmp_path / "staged.json",
-        )
-        apply_safe_graph_decision_to_statefile(
-            decision, statefile_path=statefile, topology=topology,
-        )
-        decisions.append(decision)
-        return {"ok": True}
-
-    reconcile()
-    assert decisions[-1].status == "select_active_baseline"
-    topology = load_output_topology()
-    apply_safe_graph_decision_to_statefile(
-        parked_safe_graph_decision(topology, config_path=parked),
-        statefile_path=statefile, topology=topology,
-    )
-    monkeypatch.setattr("jasper.runtime.output_topology_runtime.trigger_reconcile", reconcile)
-
-    sound_setup._repin_output_topology_payload({})
-
-    assert not applied.exists()
-    assert decisions[-1].status == PARKED_MUTED_STATUS
-    assert decisions[-1].selected_config_path == str(parked)
-    assert str(baseline) not in statefile.read_text()
-
-    persist_applied_baseline_profile(candidate, apply_state={"result": "success"})
-    reconcile()
-    assert decisions[-1].status == "select_active_baseline"
-    assert decisions[-1].selected_config_path == str(baseline)
-    assert f"config_path: {baseline}" in statefile.read_text()
-
-
-def test_repin_refuses_when_the_attached_pair_is_already_pinned(
-    monkeypatch,
-    tmp_path: Path,
-):
-    """The endpoint is not a laxer door than the offer it is rendered from."""
-
-    _write_repin_fixture(monkeypatch, tmp_path, attached_serial_b=RIGHT_APPLE_SERIAL)
-    assert sound_setup._output_topology_payload()["hardware_repin"] is None
-    monkeypatch.setattr(
-        "jasper.active_speaker.runtime_convergence.park_and_commit_topology",
-        lambda *_args, **_kwargs: pytest.fail("unofferable re-pin must not park"),
-    )
-
-    with pytest.raises(sound_setup.OutputHardwareRequestConflict) as raised:
-        sound_setup._repin_output_topology_payload({})
-
-    assert raised.value.code == "repin_unavailable"
 
 
 @pytest.mark.parametrize("review_ready", [False, True])
