@@ -848,6 +848,14 @@ class CamillaController:
             text = Path(path).read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as e:
             # A graph this door cannot read has no proven limit.
+            log_event(
+                logger,
+                "camilla.graph_admission_unreadable",
+                level=logging.WARNING,
+                source=source,
+                path=path,
+                err=type(e).__name__,
+            )
             violation = VolumeLimitViolation(
                 f"cannot read {path} to prove devices.volume_limit: {type(e).__name__}",
                 code="volume_limit_missing",
