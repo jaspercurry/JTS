@@ -124,15 +124,6 @@ function applyProfileStatus(s) {
     commissionDetail.textContent = text;
   }
 
-  const warning = el("echo-status-warning");
-  const hardware = echo.hardware || {};
-  if (warning) {
-    const showGateWarning =
-      hardware.selected && !hardware.active && hardware.gate_detail;
-    warning.hidden = !showGateWarning;
-    warning.textContent = showGateWarning ? hardware.gate_detail : "";
-  }
-
   profileInputs().forEach((input) => {
     const id = input.value;
     const row = el("profile-row-" + id);

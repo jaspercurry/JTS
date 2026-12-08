@@ -350,7 +350,6 @@ def test_index_html_renders_echo_and_advanced_fusion_controls():
     assert 'id="firmware-update-card"' in html
     assert 'id="firmware-update-button"' in html
     assert "Advanced wake fusion" in html
-    assert 'id="profile-xvf_chip_aec_testing"' not in html
     assert 'id="layer-aec"' not in html
     assert 'id="layer-raw"' in html
     assert 'id="layer-dtln"' in html

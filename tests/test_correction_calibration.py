@@ -35,7 +35,7 @@ def test_parse_calibration_text_accepts_common_curve_shape():
     """A vendor phase column is read past, not kept: the correction is
     magnitude-only, so a third column must neither reach the curve nor
     stop the two columns that do."""
-    curve = calibration.parse_calibration_text(SAMPLE_CAL)
+    curve = calibration.parse_calibration_text(SAMPLE_CAL, sign_convention="correction")
     assert curve.freqs_hz == [20.0, 100.0, 1000.0, 20000.0]
     assert curve.correction_db == [-2.0, 0.5, 1.5, -1.0]
     assert curve.to_dict() == {
@@ -52,8 +52,19 @@ def test_parse_calibration_text_can_invert_response_curve():
     assert curve.correction_db == [2.0, -3.0]
 
 
+def test_a_stored_record_without_a_sign_does_not_load(tmp_path: Path):
+    """A record that omits the sign must fail, not get one of the two signs."""
+    record = calibration.store_calibration(
+        text=SAMPLE_CAL, provider="manual_upload", model="other",
+        source="uploaded:lab.txt", root=tmp_path, sign_convention="response",
+    ).to_dict()
+    del record["sign_convention"]
+    with pytest.raises(KeyError):
+        calibration.CalibrationRecord.from_dict(record)
+
+
 def test_apply_calibration_curve_interpolates_on_measurement_grid():
-    curve = calibration.parse_calibration_text("20 -2\n100 0\n1000 2\n")
+    curve = calibration.parse_calibration_text("20 -2\n100 0\n1000 2\n", sign_convention="correction")
     freqs = np.array([20.0, 60.0, 100.0, 1000.0])
     mag = np.array([0.0, 0.0, 0.0, 0.0])
     corrected = calibration.apply_calibration_curve(freqs, mag, curve)
@@ -64,7 +75,7 @@ def test_apply_calibration_curve_interpolates_on_measurement_grid():
 
 
 def test_apply_calibration_curve_interpolates_in_log_frequency():
-    curve = calibration.parse_calibration_text("10 0\n1000 2\n")
+    curve = calibration.parse_calibration_text("10 0\n1000 2\n", sign_convention="correction")
     freqs = np.array([100.0])
     corrected = calibration.apply_calibration_curve(
         freqs, np.array([0.0]), curve,
@@ -99,6 +110,7 @@ def test_calibration_curve_from_dict_is_strict_persisted_boundary():
 
 def test_store_load_roundtrip_redacts_serial_from_public_metadata(tmp_path: Path):
     record = calibration.store_calibration(
+        sign_convention="correction",
         text=SAMPLE_CAL,
         provider="manual_upload",
         model="other",
@@ -129,6 +141,7 @@ def test_stored_calibration_files_are_readable_by_the_registry_roots_group(
     daemon that resolves a calibration -- and both resolvers skip what they
     cannot read, so the take would measure uncalibrated with no trace."""
     record = calibration.store_calibration(
+        sign_convention="correction",
         text=SAMPLE_CAL,
         provider="manual_upload",
         model="other",
@@ -144,6 +157,7 @@ def test_stored_calibration_files_are_readable_by_the_registry_roots_group(
 
 def test_load_calibration_record_rejects_corrupt_persisted_curve(tmp_path: Path):
     record = calibration.store_calibration(
+        sign_convention="correction",
         text=SAMPLE_CAL,
         provider="manual_upload",
         model="other",
@@ -614,6 +628,7 @@ def test_fetch_vendor_calibration_reuses_stored_record(tmp_path: Path):
 ])
 def test_find_stored_calibration_respects_orientation(tmp_path: Path, provider, model):
     calibration.store_calibration(
+        sign_convention="correction",
         text="20 -1\n1000 0\n20000 1\n", provider=provider,
         model=model, source="vendor",
         serial="700-1234", orientation="0deg", root=tmp_path,
@@ -646,6 +661,7 @@ def test_find_stored_calibration_unknown_query_matches_any_stored_orientation(
     gets exact matching (test_find_stored_calibration_respects_orientation
     above, unchanged)."""
     calibration.store_calibration(
+        sign_convention="correction",
         text="20 -1\n1000 0\n20000 1\n", provider="minidsp",
         model="minidsp_umik1", label="UMIK-1", source="vendor",
         serial="7001234", orientation="0deg", root=tmp_path,
@@ -702,6 +718,7 @@ def test_find_stored_calibration_by_content_hash_resolves_upload_with_no_serial(
     tmp_path: Path,
 ):
     record = calibration.store_calibration(
+        sign_convention="correction",
         text=SAMPLE_CAL,
         provider="manual_upload",
         model="other",
@@ -724,6 +741,7 @@ def test_find_stored_calibration_by_content_hash_also_resolves_vendor_records(
     # Not upload-only: any stored calibration (vendor OR upload) can be
     # found again purely from its content hash.
     record = calibration.store_calibration(
+        sign_convention="correction",
         text="20 -1\n1000 0\n20000 1\n", provider="minidsp",
         model="minidsp_umik1", label="UMIK-1", source="vendor",
         serial="7001234", orientation="0deg", root=tmp_path,
@@ -918,6 +936,7 @@ def test_a_corrupt_stored_record_is_journaled_and_skipped(
     tmp_path: Path, caplog, find, corrupt_body, reason,
 ):
     record = calibration.store_calibration(
+        sign_convention="correction",
         text=SAMPLE_CAL, provider="minidsp", model="minidsp_umik1",
         source="vendor", serial="7001234", root=tmp_path,
     )

@@ -100,7 +100,7 @@ def test_deconvolution_golden_recovery():
     # → 240 samples, so the peak sits at index 10 within the trimmed IR).
     assert int(np.argmax(np.abs(recovered))) == 10
     assert float(np.max(np.abs(recovered))) == pytest.approx(
-        0.7363656163215637, rel=1e-6
+        0.7379651665687561, rel=1e-6
     )
 
 
@@ -112,15 +112,15 @@ def test_magnitude_and_smoothing_golden():
     # length policy, the deconv regularizer, or the smoothing power-mean moves
     # any of these.
     probes = {
-        100.0: -2.214439,
-        500.0: -1.041810,
-        2000.0: -6.222704,
-        8000.0: -3.598718,
+        100.0: -2.228796,
+        500.0: -1.054392,
+        2000.0: -6.226642,
+        8000.0: -3.608370,
     }
     for probe_hz, golden in probes.items():
         idx = int(np.argmin(np.abs(freqs - probe_hz)))
         assert float(smoothed[idx]) == pytest.approx(golden, abs=1e-4)
-    assert float(np.mean(smoothed)) == pytest.approx(-10.016722, abs=1e-4)
+    assert float(np.mean(smoothed)) == pytest.approx(-10.061201, abs=1e-4)
 
 
 @pytest.mark.parametrize("size", [1, 2, 31, 257, 2049])

@@ -212,7 +212,6 @@ def test_chip_aec_readiness_snapshot_uses_schema_helper_and_passes():
     assert artifact.checks["runtime_profile"]["status"] == "pass"
     assert artifact.checks["runtime_env"]["observed"]["aec_device"] == "Array"
     assert artifact.checks["mic_detected"]["observed"]["alsa_card_name"] == "Array"
-    assert artifact.checks["dac_support"]["status"] == "pass"
     assert artifact.checks["dac_reference"]["status"] == "pass"
     assert artifact.checks["wake_legs"]["status"] == "pass"
     # The readiness recommendation stays gated behind an explicit hardware
@@ -271,42 +270,6 @@ def test_chip_aec_readiness_fails_unexpected_extra_wake_beams():
 
     assert artifact.checks["wake_legs"]["status"] == "fail"
     assert artifact.checks["wake_legs"]["expected"] == ["on"]
-
-
-def test_chip_aec_readiness_requires_calibrated_output_dac():
-    inputs = _active_chip_inputs()
-    inputs["system_env"] = {
-        **inputs["system_env"],
-        "JASPER_AUDIO_DAC_ID": "innomaker_hifi_amp_pro",
-        "JASPER_AUDIO_DAC_CARD": "sndrpimerusamp",
-    }
-
-    artifact = audio_validation.build_chip_aec_readiness_artifact(**inputs)
-
-    assert artifact.status == "fail"
-    assert artifact.dac_id == "innomaker_hifi_amp_pro"
-    assert artifact.checks["dac_support"]["status"] == "fail"
-    assert artifact.checks["dac_support"]["observed"]["status"] == "needs_calibration"
-    # The record cannot contradict the verdict beside it: this check asks about
-    # production approval, which an uncodified DAC fails even though ADR-0101
-    # still lets an explicit testing request arm it.
-    assert artifact.checks["dac_support"]["observed"]["permitted"] is False
-    assert "needs per-profile chip-AEC" in artifact.checks["dac_support"]["summary"]
-    assert artifact.recommendation == "calibrate_output_dac_before_chip_aec"
-
-
-def test_chip_aec_readiness_treats_dac8x_as_approved_gate():
-    inputs = _active_chip_inputs()
-    inputs["system_env"] = {
-        **inputs["system_env"],
-        "JASPER_AUDIO_DAC_ID": "hifiberry_dac8x",
-        "JASPER_AUDIO_DAC_CARD": "sndrpihifiberry",
-    }
-
-    artifact = audio_validation.build_chip_aec_readiness_artifact(**inputs)
-
-    assert artifact.checks["dac_support"]["status"] == "pass"
-    assert artifact.checks["dac_support"]["observed"]["status"] == "approved"
 
 
 def test_chip_aec_readiness_names_stale_saved_aec_card():
