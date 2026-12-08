@@ -225,6 +225,8 @@ include = ["jasper", "jasper.*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Paid suite: collected only when named on the command line (AGENTS.md rule 7).
+norecursedirs = ["voice_eval", "*.egg", ".*", "build", "dist", "node_modules", "venv", ".venv"]
 python_files = ["test_*.py"]
 # `auto` mode applies @pytest.mark.asyncio implicitly to every async
 # def test, so we don't have to repeat the marker on every test.

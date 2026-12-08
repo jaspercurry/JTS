@@ -610,12 +610,12 @@ def test_lane_prints_failed_sentinel_as_the_last_stdout_line_on_a_real_failure(
     # test-fast's always-on guards phase is the one call site every run of
     # it reaches when nothing is stale/selected, so failing there exercises
     # the LATEST point in the lane, not just the first gate. test-merge has
-    # one invocation; `--ignore=tests/voice_eval` is part of its hardcoded
+    # one invocation; `--durations=25` is part of its hardcoded
     # argv, so it fails that one call.
     fail_marker = (
         "test_dependency_groups.py"
         if lane == "test-fast"
-        else "--ignore=tests/voice_eval"
+        else "--durations=25"
     )
     _fake_pytest_script(stand_in, fail_argv_substring=fail_marker)
     # The other gates must CLEAR here: the failure under test is specifically
