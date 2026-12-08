@@ -735,8 +735,8 @@ fine, surface the exact fix when not):
   disclosed. State table:
   [Step 5](#step-5--bring-aec-online-reconcile-then-commission).
 - **AEC bridge service** — active whenever a mic profile needs its UDP
-  outputs. `ok` while it runs (software AEC3, or a chip beam forwarded with
-  WebRTC AEC3 bypassed) and under an explicit `JASPER_AEC_MODE` opt-out;
+  outputs. `ok` while it runs (a chip beam forwarded with WebRTC AEC3
+  bypassed, or the explicit software AEC3 profile) and under an explicit `JASPER_AEC_MODE` opt-out;
   `warn` with no XVF plugged in, or one still on 2-channel firmware; `fail`
   only when AEC should be on and the bridge isn't (a real bug — the row
   names the commands).
