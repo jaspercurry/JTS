@@ -198,8 +198,8 @@ create_jasper_service_users() {
         usermod -aG jasper-intsecrets jasper-web 2>/dev/null || true
     fi
     if getent group jts-ring >/dev/null 2>&1; then
-        # jasper-web READS one ring header: the /rooms/ wizards
-        # (jasper/web/rooms_setup.py, pair_flow.py) import
+        # jasper-web READS one ring header: the /rooms/ wizard
+        # (jasper/web/rooms_setup.py) imports
         # jasper.multiroom.state, whose ring_flow_state opens
         # /dev/shm/jts-ring/grouping.ring O_RDONLY. It writes no ring.
         # Its RUNTIME grant comes from the unit's SupplementaryGroups=

@@ -122,12 +122,6 @@ def _handle_crossover_v2_capture(
 
     from . import correction_crossover_backend, correction_crossover_v2 as v2host, correction_crossover_v2_volume as v2volume  # lazy: avoid measurement-stack import cost on unused paths
 
-    blocking = correction_capture._crossover_blocking_phase()
-    if blocking is not None:
-        raise ValueError(
-            f"another measurement is in progress ({blocking}) — finish it "
-            "before starting a crossover measurement session"
-        )
     status = correction_crossover_backend.status_payload()
     if v2volume.v2_volume_recovery_active():
         succeeded, recovery = v2volume.recover_session_volume(

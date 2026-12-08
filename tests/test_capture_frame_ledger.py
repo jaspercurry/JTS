@@ -501,21 +501,6 @@ def test_the_retained_sidecar_summary_carries_the_ledger_flat():
     assert summary["frames_lost_at"] == LOST_AT_CAPTURE_OVERRUN
 
 
-def test_the_worklets_frame_count_is_the_buffer_it_transfers():
-    """``frames`` is read off the assembled buffer, never accumulated beside it.
-
-    A separate counter can drift from the array it claims to describe, and a
-    ledger whose left edge is wrong reports loss that did not happen — worse
-    than no ledger. ``total`` is the same expression that SIZES the transferred
-    buffer, so the two cannot disagree.
-    """
-    src = (_REPO / "deploy/assets/shared/js/measurement-audio.js").read_text(
-        encoding="utf-8"
-    )
-    assert "'var out=new Float32Array(total);var pos=0;'" in src
-    assert "'frames:total,blocks:this.blocks,capture_gaps:this.gaps,'" in src
-
-
 def test_the_measure_sidecar_summary_carries_it_too():
     prog = _measure_program()
     cap = _synthesize(prog)

@@ -81,7 +81,7 @@ install_deps() {
         dfu-util \
         libwebrtc-audio-processing-dev \
         meson ninja-build \
-        nginx-light openssl \
+        nginx-light \
         dnsmasq-base \
         rustc cargo
     # dnsmasq-base is the DHCP server BINARY only — NOT the full `dnsmasq`
@@ -112,7 +112,7 @@ install_streambox_deps() {
         libasound2-dev libasound2 portaudio19-dev \
         libasound2-plugins libsndfile1 \
         curl ca-certificates rsync \
-        nginx-light openssl \
+        nginx-light \
         dnsmasq-base \
         snapclient snapserver
 

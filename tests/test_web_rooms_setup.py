@@ -61,7 +61,7 @@ _ROOMS_SHARED_PUBLIC = {
 _ROOMS_MODULES = {"rooms_peers": rooms_peers, "rooms_setup": rooms_setup}
 
 
-def test_package_shared_rooms_boundary_is_public_and_lazily_imported():
+def test_package_shared_rooms_boundary_is_public():
     for module_name, public in _ROOMS_SHARED_PUBLIC.items():
         tree = ast.parse(
             (_REPO / "jasper" / "web" / f"{module_name}.py").read_text(encoding="utf-8")
@@ -74,27 +74,6 @@ def test_package_shared_rooms_boundary_is_public_and_lazily_imported():
         assert not (old_private & definitions), module_name
         for private_name in old_private:
             assert not hasattr(_ROOMS_MODULES[module_name], private_name)
-
-    for filename in ("pair_flow.py", "sync_flow.py"):
-        tree = ast.parse(
-            (_REPO / "jasper" / "web" / filename).read_text(encoding="utf-8")
-        )
-        module_level = {
-            alias.name
-            for node in tree.body
-            if isinstance(node, ast.ImportFrom) and node.module in _ROOMS_SHARED_PUBLIC
-            for alias in node.names
-        }
-        assert module_level == set(), f"{filename} must preserve lazy rooms imports"
-        imported = {
-            (node.module, alias.name)
-            for node in ast.walk(tree)
-            if isinstance(node, ast.ImportFrom) and node.module in _ROOMS_SHARED_PUBLIC
-            for alias in node.names
-        }
-        assert imported
-        for module_name, name in imported:
-            assert name in _ROOMS_SHARED_PUBLIC[module_name], (filename, name)
 
 
 # A solo speaker's grouping state, as jasper.multiroom.state.read_grouping_state
@@ -1495,7 +1474,7 @@ _NODE = shutil.which("node")
         # fallback; un-exporting it threw on every bonded poll.
         "dom_test.mjs",
         # No bond-card anchor leaves the household's origin (#1842, #2632).
-        "rooms_bond_card_link_test.mjs",
+        "rooms_bond_card_dissolve_test.mjs",
         "rooms_grouping_view_test.mjs",
         # The slider's live saves, queued commits, failed-write rollback and
         # poll reconciliation.

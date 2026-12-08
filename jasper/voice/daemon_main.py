@@ -278,7 +278,7 @@ def _build_cues_manager(
     cfg: Config, tts: TtsPlayout | None = None,
 ) -> AudioCueManager:
     """Construct the audio-cue manager. Hostname for templates is
-    extracted from JASPER_MANAGEMENT_URL ("https://jts.local" →
+    extracted from JASPER_MANAGEMENT_URL ("http://jts.local" →
     "jts.local") so cues say "visit jts.local" rather than reading
     out the full URL with scheme/path. Backend via the shared
     `build_cue_tts_backend` so the daemon and `jasper-cues` dispatch

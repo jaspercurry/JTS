@@ -628,7 +628,7 @@
 > on jasper-control `/state`). Attenuation-only + the 0 dB ceiling are preserved,
 > so the emitted baseline still passes the runtime_contract tweeter guard.
 > Commissioning serializes against room correction / balance / sync cooperatively
-> via [`jasper/web/active_speaker_flow.py`](../../jasper/web/active_speaker_flow.py)'s
+> via `jasper/web/active_speaker_flow.py`'s
 > self-expiring `active_phase()` (it can't hold `measurement_window` across its
 > per-request flow). On-Pi (jts3) audible pass still owed.
 > **Phone measurement is optional for safe normal playback.** A household can
@@ -1104,7 +1104,7 @@ reference is a clip-proof mono sum of the driven lanes — no per-DAC L/R fold.
    load it muted through the guarded
    path, open the protected playback window, play an ESS sweep through the
    production fan-in lane, capture the phone mic in the HTTPS browser flow with
-   [`measurement-audio.js`](../../deploy/assets/shared/js/measurement-audio.js),
+   `measurement-audio.js`,
    return the bounded WAV through `/correction/crossover/relay-capture`, analyze with
    `active_speaker.driver_acoustics.analyze_driver_capture`, and record via
    `commissioning_capture.record_driver_acoustic_capture` →
