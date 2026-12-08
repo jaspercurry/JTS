@@ -26,7 +26,7 @@ group-`jasper-secrets` dir so only jasper-voice + jasper-web can read the refres
         {
           "name": "jasper",
           "token_path": "/var/lib/jasper-secrets/google/tokens/jasper.json",
-          "email": "jasper@gmail.com",
+          "email": "user@example.com",
           "display_name": "Jasper Curry"
         },
         ...
@@ -78,7 +78,7 @@ def registry_path() -> str:
 
 # Read-only v1 scopes. The OIDC triplet (openid/email/profile) is used
 # during the OAuth dance to fetch the user's email + display name so
-# the wizard can show "Jasper Curry (jasper@gmail.com)" rather than a
+# the wizard can show "Jane Doe (user@example.com)" rather than a
 # bare label. Costs nothing extra at Google's end. Calendar/Gmail are
 # the two read scopes the v1 tool surface needs.
 GOOGLE_SCOPES = [

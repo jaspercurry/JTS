@@ -166,7 +166,7 @@ def test_classify_single_apple_as_valid_two_channel_profile() -> None:
         OutputCardFact(
             card_id="A",
             device_id=APPLE_USB_C_DONGLE_DEVICE_ID,
-            serial="DWH53530FHL2FN3AC",
+            serial="DWH00000000000001",
             busnum="1",
             controller="xhci-hcd.0",
         )

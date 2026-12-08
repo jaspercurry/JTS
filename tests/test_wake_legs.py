@@ -4,19 +4,15 @@
 
 """Contract tests for the wake-leg registry (``jasper.playback_state.wake_legs``).
 
-PR 0.1 of the mic-fusion architecture. The registry is the single
-source of truth for leg identity + UDP ports; ``jasper.service_state.wake_ports``
-derives its ``DEFAULT_*_PORT`` constants from it. These tests lock the
-back-compat contract: the wire / on-disk tokens and ports must not
-drift, or the historical ``wake_events`` corpus and the analysis
-tooling (``scripts/analyze-three-leg.sh``) break.
+The registry is the single source of truth for leg identity + UDP
+ports. These tests lock the wire / on-disk tokens and ports so the
+historical ``wake_events`` rows keep their meaning.
 """
 from __future__ import annotations
 
 import pytest
 
 from jasper.playback_state import wake_legs
-from jasper.service_state import wake_ports
 
 
 # The frozen wire contract: token -> udp_port. These values are baked
@@ -92,41 +88,3 @@ def test_by_token_round_trip():
 def test_lookup_raises_keyerror_on_miss():
     with pytest.raises(KeyError):
         wake_legs.by_token("nope")
-
-
-def test_wake_ports_constants_derive_from_registry():
-    # The shim contract: every DEFAULT_*_PORT equals the registry port.
-    assert wake_ports.DEFAULT_AEC_ON_PORT == wake_legs.by_token("on").udp_port
-    assert wake_ports.DEFAULT_AEC_OFF_PORT == wake_legs.by_token("off").udp_port
-    assert wake_ports.DEFAULT_AEC_DTLN_PORT == wake_legs.by_token("dtln").udp_port
-    assert wake_ports.DEFAULT_AEC_RAW0_PORT == wake_legs.by_token("raw0").udp_port
-    assert wake_ports.DEFAULT_AEC_REF_PORT == wake_legs.by_token("ref").udp_port
-    assert wake_ports.DEFAULT_AEC_USB_RAW_PORT == wake_legs.by_token("usb_raw").udp_port
-    assert wake_ports.DEFAULT_AEC_USB_WEBRTC_PORT == wake_legs.by_token("usb_webrtc").udp_port
-    assert wake_ports.DEFAULT_AEC_USB_DTLN_PORT == wake_legs.by_token("usb_dtln").udp_port
-    assert wake_ports.DEFAULT_AEC_CHIP_AEC_150_PORT == wake_legs.by_token("chip_aec_150").udp_port
-    assert wake_ports.DEFAULT_AEC_CHIP_AEC_210_PORT == wake_legs.by_token("chip_aec_210").udp_port
-    assert wake_ports.DEFAULT_AEC_XVF_RAW0_WEBRTC_AEC3_PORT == wake_legs.by_token(
-        "xvf_raw0_webrtc_aec3",
-    ).udp_port
-    assert wake_ports.DEFAULT_AEC_XVF_RAW0_DTLN_PORT == wake_legs.by_token(
-        "xvf_raw0_dtln",
-    ).udp_port
-
-
-def test_build_ports_default_output_unchanged():
-    # Behavior-preservation: build_ports() still yields the fixed legs at
-    # the frozen ports (sweep variants are parametric and added on top).
-    ports = wake_ports.build_ports()
-    for token, port in _EXPECTED_TOKEN_PORTS.items():
-        assert ports[token] == port
-
-
-def test_build_ports_include_flags_behaviour_preserved():
-    # Mirrors the documented gating (and tests/test_wake_corpus_capture_plan.py).
-    no_dtln = wake_ports.build_ports(include_dtln=False)
-    assert "dtln" not in no_dtln
-    assert "raw0" in no_dtln  # raw0 is always present
-    no_usb = wake_ports.build_ports(include_usb=False)
-    for token in ("ref", "usb_raw", "usb_webrtc", "usb_dtln"):
-        assert token not in no_usb

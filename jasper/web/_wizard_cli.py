@@ -34,8 +34,8 @@ def run_wizard_cli(
 ) -> int:
     """Run one wizard and release its listener and timer on exit.
 
-    ``start`` precedes socket adoption so correction's claim boundary can
-    refuse to serve. Callers must keep ``detail`` safe for the journal.
+    ``start`` precedes socket adoption so correction's startup recovery
+    runs before any request. Callers must keep ``detail`` safe for the journal.
     ``configure`` remains overridable for the correction_setup exception in
     tests/test_logging_setup.py's _ALLOWLIST until that set is empty.
     """

@@ -166,6 +166,21 @@ def check_volume_limit(text: str) -> None:
         ) from e
 
 
+def check_volume_limit_file(path: str | Path) -> None:
+    """:func:`check_volume_limit` for a graph file. A file that cannot be read
+    or decoded has no proven limit and fails as missing (ADR-0452); the read
+    error is the violation's ``__cause__``."""
+
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        raise VolumeLimitViolation(
+            f"cannot read {path} to prove devices.volume_limit",
+            code="volume_limit_missing",
+        ) from e
+    check_volume_limit(text)
+
+
 def _clean_yaml_scalar(value: str) -> str:
     value = value.split("#", 1)[0].strip()
     if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:

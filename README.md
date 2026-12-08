@@ -8,13 +8,12 @@ Raspberry Pi OS Lite Trixie, with
 [CamillaDSP](https://github.com/HEnquist/camilladsp) for audio. It is a
 music streamer that is also a voice assistant, built from open hardware
 and open audio software. The voice loop is provider-agnostic: any of
-four real-time speech-to-speech APIs can drive it via a single env-var
+three real-time speech-to-speech APIs can drive it via a single env-var
 switch —
 [Gemini Flash Live](https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-live-preview),
 [OpenAI Realtime](https://developers.openai.com/api/docs/guides/realtime),
-[OpenAI Live](https://developers.openai.com/api/docs/guides/realtime),
 or [xAI Grok Voice Agent](https://docs.x.ai/docs/guides/voice/agent)
-(`jasper/voice/{gemini,openai,openai_live,grok}_session.py`). This is a personal
+(`jasper/voice/{gemini,openai,grok}_session.py`). This is a personal
 hobby project; not a product.
 
 Privacy: [docs/privacy.md](docs/privacy.md) covers cloud egress, local retention,
@@ -114,7 +113,7 @@ Phone (AirPlay / Spotify Connect / BT)      Computer (USB audio)
         │                            jasper-voice
         │                            - openWakeWord + Silero VAD
         │                            - real-time LLM session
-        │                              (Gemini | OpenAI Realtime | OpenAI Live | Grok)
+        │                              (Gemini | OpenAI Realtime | Grok)
         │                            - tool registry
         │                                     │
         │                                     ▼
@@ -193,7 +192,6 @@ rust/              jasper-fanin (mixer), jasper-outputd (final output owner),
                      jasper-ring, jasper-resampler, jasper-clock and crates
 c/                 jts-ring-ioplug: ALSA shared-memory ring plugin
 jasper_aec3/       pybind11 binding for WebRTC AEC3 (optional built wheel)
-wake_training/     Off-Pi wake-model training helpers (data prep only)
 deploy/            install.sh + lib/install/, systemd units, nginx confs,
                      ALSA/CamillaDSP templates, web assets (app.css)
 scripts/           Laptop-side operator tools (deploy, logs, diagnostics)

@@ -684,7 +684,6 @@ _CONF_LOCATION_DIFF_ALLOWLIST = {
     frozenset({80}): frozenset({
         "/assistant/wake/",
         "/mic",
-        "/wake-corpus/",
     }),
 }
 

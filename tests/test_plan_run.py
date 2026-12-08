@@ -2203,6 +2203,7 @@ async def test_run_host_banks_admission_failure_code_and_segments(monkeypatch, t
     """A refused admission banks its code; one that found an excited output in its
     terminal mute banks that output's own code (#6113)."""
     from tests.test_correction_crossover_v2_wired import _run_door  # lazy: fixture module imports this module
+    from tests.test_crossover_v2_program_transaction import _Capture
 
     admission = ProgramAdmission("verify", "verify", -23, (), (), (ProgramAdmissionRefusal.GRAPH_NOT_PROVEN,),
                                  {"target_id": "woofer:rear", "output_index": 2}) if muted else ProgramAdmission(
@@ -2220,6 +2221,7 @@ async def test_run_host_banks_admission_failure_code_and_segments(monkeypatch, t
         })
         monkeypatch.setattr(fakes.play, "run", ProgramPlaybackTransaction(
             compose=lambda **kw: prepared, session_volume_plan=SimpleNamespace(assert_ready=Mock()),
+            capture=_Capture(),
         ).run)
     else:
         monkeypatch.setattr(fakes.play, "run", AsyncMock(side_effect=failure))

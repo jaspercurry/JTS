@@ -5,7 +5,7 @@
 """Wire + stats pin for `jasper.aec.bridge_telemetry`.
 
 Consumers read the emitted packets (jasper-voice, jasper-usbmic) and the
-counter deltas in the stats file (the wake-corpus recorder, jasper-doctor),
+counter deltas in the stats file (jasper-doctor),
 so one fixed emit sequence pins both surfaces together.
 """
 from __future__ import annotations
@@ -31,7 +31,6 @@ from jasper.audio_routes.usb_mic import (
     USB_MIC_PACKET_MAGIC,
     USB_MIC_PACKET_VERSION,
 )
-from jasper.wake_corpus import runtime_probe
 from tests._aec_bridge_helpers import IDENTITY
 
 ON_DEST = ("127.0.0.1", 9876)
@@ -309,15 +308,9 @@ def _read_via_doctor(path, monkeypatch):
     return doctor_aec._read_bridge_stats_snapshot()
 
 
-def _read_via_wake_corpus(path, monkeypatch):
-    monkeypatch.setenv(bridge_telemetry.BRIDGE_STATS_PATH_ENV, str(path))
-    return runtime_probe.read_bridge_stats_snapshot()
-
-
 _READERS = {
     "shared": _read_via_shared,
     "doctor": _read_via_doctor,
-    "wake_corpus": _read_via_wake_corpus,
 }
 
 # `None` means "leave the file missing"; every other value is written as
@@ -325,8 +318,8 @@ _READERS = {
 # Every shape of unreadable snapshot is exercised only via the `shared`
 # reader (`bridge_telemetry.read_bridge_stats`, which delegates to
 # `atomic_io.read_json_mapping`) — that helper's own contract owns those
-# cases now. `doctor` and `wake_corpus` get one case each, to pin that their
-# env-var plumbing still reaches the shared reader.
+# cases now. `doctor` gets one case, to pin that its env-var plumbing still
+# reaches the shared reader.
 _UNREADABLE_CASES = [
     ("missing_file", None),
     ("invalid_utf8", b"\xff\xfe{"),
@@ -339,9 +332,6 @@ _UNREADABLE_PARAMS = [
     for case_id, content in _UNREADABLE_CASES
 ] + [
     pytest.param("doctor", None, id="doctor-missing_file"),
-    pytest.param("wake_corpus", None, id="wake_corpus-missing_file"),
-    # Only the wake-corpus reader additionally requires a `counters` dict.
-    pytest.param("wake_corpus", b'{"x": 1}', id="wake_corpus-no_counters"),
 ]
 
 
@@ -349,8 +339,8 @@ _UNREADABLE_PARAMS = [
 def test_bridge_stats_readers_return_none_on_unreadable_snapshot(
     monkeypatch, tmp_path, reader, content,
 ) -> None:
-    """The shared reader, jasper-doctor, and the wake-corpus recorder each
-    read `/run/jasper/aec_bridge_stats.json` independently; all three must
+    """The shared reader and jasper-doctor each read
+    `/run/jasper/aec_bridge_stats.json` independently; both must
     degrade a missing, undecodable, malformed, or wrongly-shaped snapshot to
     `None` rather than raising, since every caller maps `None` to unknown
     health instead of crashing."""

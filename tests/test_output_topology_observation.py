@@ -170,7 +170,7 @@ def test_clock_domain_report_accepts_measured_dual_apple_composite() -> None:
     assert report["multi_device_aggregate_supported"] is False
     assert report["composite_clock_supported"] is True
     assert report["issues"] == []
-    assert hardware_payload["child_devices"][0]["serial"] == "DWH53530FHL2FN3AC"
+    assert hardware_payload["child_devices"][0]["serial"] == "DWH00000000000001"
 
 
 def test_clock_domain_report_blocks_wrong_observed_dual_apple_usb_bus() -> None:
@@ -285,7 +285,7 @@ def test_composite_repin_keeps_the_design_and_repins_only_the_swapped_child() ->
 
     # Re-pinned: the swapped unit's observed identity, and nothing else.
     assert [child.serial for child in after.hardware.child_devices] == [
-        "DWH53530FHL2FN3AC",
+        "DWH00000000000001",
         "NEW-DONGLE-SERIAL",
     ]
     # Preserved: everything keyed to physical output index, not to a serial.

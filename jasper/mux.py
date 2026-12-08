@@ -110,6 +110,7 @@ from .platform.uds import fanin_command, local_status_json
 from jasper.audio_control.renderer import RendererClient
 from jasper.platform.service_units import LIBRESPOT_SERVICE
 from jasper.service_state.source_events import start_source_event_tasks
+from jasper.fanin.status import fanin_usbsink_input
 from jasper.playback_state.source_state import (
     airplay_playing_observed as airplay_playing,
     bluetooth_playing_observed as bluetooth_playing,
@@ -283,6 +284,9 @@ class Mux:
         # before USB becomes the winner and once all other sources go idle, so
         # source selection and the lane mute cannot disagree.
         self._usbsink_preempted = False
+        # Fan-in's own report of the lane mute from the last STATUS (None when
+        # unknown). Fan-in owns the mute and keeps it across a mux restart.
+        self._usbsink_fanin_muted: bool | None = None
         self._volume_coordinator = volume_coordinator
         self._last_handoff: dict[str, Any] | None = None
         self._handoff_seq = 0
@@ -527,7 +531,10 @@ class Mux:
         non-direct snapshot is unknown and retains the arbiter's last-known
         state; do not issue a second STATUS probe.
         """
-        return usbsink_direct_streaming(await self._fanin_status_best_effort())
+        status = await self._fanin_status_best_effort()
+        muted = (fanin_usbsink_input(status) or {}).get("muted")
+        self._usbsink_fanin_muted = muted if isinstance(muted, bool) else None
+        return usbsink_direct_streaming(status)
 
     async def _fanin_status_best_effort(self) -> dict[str, Any] | None:
         return await local_status_json(
@@ -667,7 +674,7 @@ class Mux:
 
         # After the release above, so a just-released lane isn't re-muted this
         # tick.
-        await self._reassert_usbsink_preempt_mute()
+        await self._reconcile_usbsink_lane_mute()
 
     async def select_source(self, source: Source) -> dict[str, Any]:
         """Manual source selection from the web UI.
@@ -1522,6 +1529,7 @@ class Mux:
             )
             return
         self._usbsink_preempted = silenced
+        self._usbsink_fanin_muted = silenced
         log_event(
             logger,
             "usbsink.preempt_set",
@@ -1530,25 +1538,35 @@ class Mux:
             via="fanin_mute",
         )
 
-    async def _reassert_usbsink_preempt_mute(self) -> None:
-        """Re-issue the fan-in usbsink lane MUTE while USB is preempted.
+    async def _reconcile_usbsink_lane_mute(self) -> None:
+        """Make fan-in's lane mute match this mux's preempt decision.
 
-        fan-in does NOT persist the mute (it comes up unmuted on restart), so a
-        fan-in bounce mid-preempt would drop the silence while mux still tracks
-        ``_usbsink_preempted=True`` and would never re-mute — the state guard in
-        ``_usbsink_set_preempt`` short-circuits the unchanged decision. This
-        per-reconcile reassertion closes that gap: the next alert or patrol
-        re-mutes an unmuted-after-restart lane. Idempotent on the fan-in side
-        (it logs only on a real flip, so no steady-state journal spam) and
-        fail-soft.
-
-        No-op when USB isn't preempted."""
-        if not self._usbsink_preempted:
+        Fan-in owns the mute and reports it in STATUS. It comes up unmuted
+        after a fan-in restart and keeps a mute across a mux restart, so either
+        side can disagree with ``_usbsink_preempted``. Fail-soft; the next tick
+        retries. No-op when the last STATUS did not report the mute."""
+        fanin_muted = self._usbsink_fanin_muted
+        silenced = self._usbsink_preempted
+        if fanin_muted is None or fanin_muted == silenced:
             return
         try:
-            await self._fanin_lane_mute(USBSINK_FANIN_LABEL, True)
+            await self._fanin_lane_mute(USBSINK_FANIN_LABEL, silenced)
         except Exception as e:  # noqa: BLE001
-            logger.warning("usbsink fanin lane mute reassert failed: %s", e)
+            log_event(
+                logger,
+                "usbsink.mute_correct_failed",
+                silenced=silenced,
+                error=str(e),
+                level=logging.WARNING,
+            )
+            return
+        self._usbsink_fanin_muted = silenced
+        log_event(
+            logger,
+            "usbsink.mute_corrected",
+            fanin_muted=fanin_muted,
+            silenced=silenced,
+        )
 
     # ------------------------------------------------------------------
     # Spotify Web API helpers — librespot 0.8.0 has no local control

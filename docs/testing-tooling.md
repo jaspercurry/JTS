@@ -28,15 +28,11 @@ restate either.
 | Test the assistant's *behavior* (does it call the right tool) | [Voice-eval (paid LLM tests)](#voice-eval-paid-llm-tests) |
 | Count wake-word detections on captured audio offline | [Wake-word scoring (offline)](#wake-word-scoring-offline) |
 | Pull production wake events + clips off the Pi | [Wake-event telemetry (production)](#wake-event-telemetry-production) |
-| Audit the deliberate wake-corpus recorder output | [Wake-corpus audit (deliberate recordings)](#wake-corpus-audit-deliberate-recordings) |
-| Analyze wake-corpus audio artifacts / quality | [Wake-corpus quality analyzer](#wake-corpus-quality-analyzer) |
-| Export a corpus, build feature banks, smoke a LiveKit train | [Wake training pipeline (offline)](#wake-training-pipeline-offline) |
 | Capture the AEC bridge's three streams | [Capture: 3-stream bridge captures](#capture-3-stream-bridge-captures) |
 | Generate a fixed audio test track | [Test-track generation](#test-track-generation) |
 | Diagnose a bridge / AEC issue forensically | [AEC / bridge forensics](#aec--bridge-forensics) |
 | Measure `usb_low_latency_48k`'s real p95/p99 route latency | [Route-latency click/capture harness](#route-latency-clickcapture-harness) |
 | Read the reverse `JTS Mic` emit→ALSA-write latency | [USB microphone export latency](#usb-microphone-export-latency) |
-| Check the DSP realizes a linearization as the fit says, offline | [Offline emit loop](#offline-emit-loop) |
 | Hold a field incident still in CI as a committed fixture | [Committed incident replay](#committed-incident-replay) |
 | Find what a measurement change actually moved, at value level | [Reading comparator (pre/post value diff)](#reading-comparator-prepost-value-diff) |
 | Detect, probe, or move the USB turntable | [USB turntable](#usb-turntable) |
@@ -265,7 +261,6 @@ before each invocation.
 
 ```sh
 python3 scripts/_offline_wake_count.py <wav> [--json]
-jasper-wake-score …        # batch, per-clip CSV + aggregate by leg/condition/split
 ```
 
 `_offline_wake_count.py` scores one file per utterance with
@@ -300,124 +295,6 @@ SQLite at `/var/lib/jasper/wake-events/wake-events.sqlite3` plus per-event WAVs
 **Production telemetry only.** Controlled-lab WAVs (from `wake-rate-test.sh` or
 `capture-reference-condition.sh`) have a different schema and different
 assumptions — score them offline instead of ingesting them here.
-
----
-
-## Wake-corpus audit (deliberate recordings)
-
-The recorder at `http://jts.local/wake-corpus/` writes the gold corpus under
-`/var/lib/jasper/enrollment_positives/` with per-session JSON sidecars. After
-rsyncing to `./data/enrollment_positives/`:
-
-```sh
-bash scripts/audit-wake-corpus.sh data/enrollment_positives --expect-raw0
-```
-
-- `--min-per-cell N` once a session's recording is complete (7 for Session A;
-  2 for Session B's Jarvis held-out portion — hard negatives have a different
-  target distribution and are reviewed separately).
-- `--expect-leg <leg>` repeated for cheap-USB sessions (`ref`, `usb_raw`,
-  `usb_webrtc`; `usb_dtln` only where USB DTLN was enabled). AEC3 sweep pilots
-  discover their legs from `jasper/audio_routes/aec_sweep.py` and still accept legacy sweep
-  legs so same-day recordings stay auditable.
-
-It checks session metadata and `include_raw_mic_0` flags, missing legs,
-condition × distance coverage, WAV existence/format (16 kHz mono int16)/
-duration/RMS/peak, recorder `capture_health` (compromised fails, warning/unknown
-is surfaced), the `audio_context` summary, and per-clip `selected_legs` drift.
-It is the fast integrity gate — it reads no `wake-events.sqlite3` and scores no
-models; for signal quality use the
-[Wake-corpus quality analyzer](#wake-corpus-quality-analyzer).
-
----
-
-## Wake-corpus quality analyzer
-
-```sh
-bash scripts/analyze-wake-corpus-quality.sh data/enrollment_positives --latest
-```
-
-Laptop-side, offline, deterministic. It does not score wake models — it surfaces
-*artifacts* (clipping, transients/clicks, AGC pumping, spectral damage) and
-prioritizes clips for human listening review. Outputs to an output dir:
-
-- `metrics.csv` — one row per WAV/leg, plus a bounded `review_priority`.
-- `cross_leg.csv` — sibling-leg deltas, FFT-alignment confidence, event
-  coincidence.
-- `events.json` — flagged events plus the exact analyzer config (a run is
-  reproducible from it).
-- `summary.md` — human triage, newest first, with explicit "review hints, not
-  auto-reject gates" caveats.
-
-Transient damage is **two-stage confirmed** (a local-MAD sample-delta candidate
-AND an LPC-residual outlier within a few ms), which suppresses the
-plosive/fricative false-positive mode.
-
----
-
-## Wake training pipeline (offline)
-
-Laptop- or training-host-side, offline. Each stage consumes the previous
-stage's directory. None of them alters Pi runtime state, launches cloud jobs,
-registers, deploys, or activates.
-
-```sh
-# 1. corpus -> training bundle (audio/<split>/… tree + bundle.json, manifest.jsonl,
-#    manifest.csv, rejections.jsonl, SHA256SUMS)
-bash scripts/export-wake-corpus-bundle.sh data/enrollment_positives [outdir] [--latest 3]
-
-# 2. bundle -> positive feature bank (positive_features_{train,eval}.npy,
-#    feature_manifest.jsonl, feature_rejections.jsonl, feature_bank.json)
-bash scripts/build-wake-feature-bank.sh <bundle-dir> [outdir] [--leg chip_aec_150]
-
-# 3. bundle -> negative feature bank (negative_features_*.npy + manifests)
-bash scripts/build-wake-negative-feature-bank.sh <bundle-dir> [outdir] \
-  [--label-kind hard_negative] [--allow-unlabeled-as ambient_negative]
-
-# 4. feature bank -> LiveKit/openWakeWord positive-feature workdir
-bash scripts/prepare-wake-training-workdir.sh <feature-bank-dir> [outdir] \
-  [--target-phrase "hey jarvis"] [--model-name hey_jarvis_jts] [--positive-weight 3]
-
-# 5. workdir -> smallest complete LiveKit model dir for a train/export/eval smoke
-bash scripts/prepare-wake-livekit-smoke.sh <workdir> [outdir] \
-  [--steps 20] [--model-type conv_attention] [--model-size tiny] [--run-livekit]
-
-# or all of 1-5 into one evidence directory
-bash scripts/run-wake-training-phase0.sh logs/wake-phase0 \
-  --positive-corpus-dir data/enrollment_positives \
-  --negative-corpus-dir data/wake_negatives \
-  --positive-leg chip_aec_150 --negative-label-kind hard_negative
-```
-
-Constraints worth knowing:
-
-- **The exporter keeps sibling legs from one spoken utterance in the same
-  train/eval split**, preserves capture metadata, remaps Pi absolute WAV paths
-  to the local copy, hashes every accepted WAV, and rejects malformed or
-  compromised clips into `rejections.jsonl` instead of training on them. It does
-  not resample, segment, score or train.
-- **Feature banks** need `openwakeword==0.6.0`, `onnxruntime`, `numpy`, and
-  staged `melspectrogram.onnx` / `embedding_model.onnx` (`--melspec-model` /
-  `--embedding-model` outside the JTS runtime). They keep the bundle split as
-  source of truth, end-align each WAV into a 2 s / 32,000-sample window, extract
-  `(16, 96)` embeddings, and verify each WAV's SHA-256 first. Both banks share
-  `wake_training/feature_bank.py` — reuse that module rather than importing
-  private helpers from another CLI script.
-- **Negative rows must be explicitly labeled** `negative`, `hard_negative`,
-  `ambient_negative` or `background`; `--allow-unlabeled-as` is the escape hatch
-  for pre-label corpora. The summary reports selected duration in **hours**,
-  because false-accept analysis is measured in hours, not clip counts.
-- **The workdir prep** maps the JTS `eval` split to the trainer `test` split and
-  repeats train positives for up-weighting (default `3x`, every repeated row
-  recorded with its source index) while leaving eval/test unweighted.
-- **The LiveKit smoke's default negatives are deterministic placeholders** —
-  enough to prove mechanics, **not** model-quality evidence. Pass real banks via
-  `--negative-{train,test}-features`. It calls LiveKit only with `--run-livekit`
-  (`train`, `export --format onnx`, `eval`).
-- **The Phase 0 runner requires** `--negative-corpus-dir` or
-  `--negative-bundle-dir`; `--allow-placeholder-negatives` is a mechanics smoke
-  test only. The decision is made from `livekit-phase0/livekit_smoke.json` plus a
-  held-out JTS evaluation, not from the runner.
 
 ---
 
@@ -565,65 +442,6 @@ audio stack are separate terms.
 
 ---
 
-## Offline emit loop
-
-`jasper-active-speaker-emit-bench`
-([`jasper/cli/active_speaker_emit_bench.py`](../jasper/cli/active_speaker_emit_bench.py),
-library in [`jasper/active_speaker/bench/`](../jasper/active_speaker/bench/))
-answers: **does the DSP realize a linearization the way the fit claims?** It
-emits the preset twice through the real emitter (with and without the
-linearization), renders both through the real pinned CamillaDSP binary as
-file-to-file batch passes, and grades the difference against
-`linearization_fit.complex_correction_response`. Everything the two configs
-share cancels exactly, so nothing has to be modelled. It is the offline twin of
-[`delta_probe.py`](../jasper/active_speaker/delta_probe.py), whose verdict
-vocabulary and classifier it reuses.
-
-The bench runs **on the speaker** (the binary's identity comes from the running
-`jasper-camilla.service`; there is deliberately no `--binary` override), but you
-invoke it from the laptop checkout — every path below is Pi-side.
-
-```sh
-bash scripts/pi-run-diagnostic.sh -- \
-  /opt/jasper/.venv/bin/jasper-active-speaker-emit-bench \
-    --linearization /var/tmp/fits.json \
-    --playback-device "$(...)" \
-    --out /var/tmp/emit-loop
-
-# a longer sweep needs a higher ceiling
-JTS_DIAG_MEMORY_HIGH=512M JTS_DIAG_MEMORY_MAX=768M bash scripts/pi-run-diagnostic.sh -- ...
-```
-
-- **Run it through the bounded runner, not bare.** The deconvolution and FFTs
-  run in the CLI's own process: a production-length run measures 221–235 MiB
-  peak RSS on a 1 GB Pi, against runner defaults (`MemoryHigh=256M`,
-  `MemoryMax=384M`, `RuntimeMaxSec=10min`) that fit with little headroom. The
-  dominant term scales with `--sweep-seconds`, so a longer sweep is OOM-killed
-  by the cgroup — which looks exactly like a bench bug and is not one.
-- `--linearization` is a JSON object of persisted per-role `LinearizationFit`
-  records (`{role: {"filters": [...], ...}}`).
-- **Exit codes are three-state:** `0` every gradeable branch matched and at
-  least one was; `1` a graded branch did not match (the finding); `2` no verdict
-  (refused, or nothing gradeable). A role the fit left alone reaches no verdict
-  and is listed in the report's `unavailable_roles`, never counted either way.
-- `--dry-run` runs the real emitter and derivation for both candidates and writes both
-  configs without resolving a binary or rendering — a genuine preflight, so an
-  emitter refusal, a non-allowlisted stage, a hard-clip limiter or an over-cap
-  stimulus surfaces on the laptop. The bundle keeps both candidates' configs, **four
-  `.raw` renders** (`<candidate>.{first,repeat}.raw` — the repeat's SHA-256 is the
-  determinism receipt), the stimulus WAV, and `report.json`.
-- **Read `band_max_error_db` per branch, not just the verdict.** The
-  classifier's tolerances are calibrated for a microphone (1.5 dB below 10 kHz)
-  and are generous offline: an exact render lands at 0.003–0.013 dB while the
-  shelf-Q realization defect this exists for reads 1.705 dB.
-
-Coverage: `tests/test_active_speaker_emit_bench_{derivation,compare,loop,cli}.py`
-against [`tests/_fake_camilladsp.py`](../tests/_fake_camilladsp.py) — the
-plumbing only; what the real binary does with an emitted biquad needs the
-on-device run.
-
----
-
 ## Committed incident replay
 
 A replay over a gitignored bank cannot guard anything in CI. When an incident's
@@ -749,8 +567,7 @@ arm's path is clear (`--attest-rig-clear`); a power sign voids it.
 
 Default to extending. Add a new tool only for **a different audio source** the
 existing ones can't reach (phone relay vs. XVF over USB-UAC2 vs. a Bluetooth
-remote mic), **a different output audience** (`jasper-wake-score`'s CSV vs.
-`_offline_wake_count.py`'s one-shot report), or **a fundamentally different
+remote mic), **a different output audience**, or **a fundamentally different
 question**. A flag on an existing tool is almost always cheaper than a new file
 — especially watch for re-implementing the systemd drop-in / debug-record /
 bridge-stop dance, which `wake-rate-test.sh` and `capture-reference-condition.sh`

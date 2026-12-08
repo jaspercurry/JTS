@@ -36,6 +36,7 @@ from jasper.platform.doctor_contract import (  # noqa: F401 — re-exported for 
     REASON_CHECK_TIMED_OUT,
     REASON_CONFIG_ERROR,
     REASON_DOCTOR_CRASHED,
+    REASON_MODULE_IMPORT_FAILED,
     REASON_NOT_INSTALLED,
     check_row,
     summarize,

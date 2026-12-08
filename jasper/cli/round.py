@@ -259,7 +259,8 @@ def _cmd_apply(client: WizardClient, args: argparse.Namespace) -> int:
                       parameters={}, line=f"applied {fingerprint}", http=result["http"], outcome=result["outcome"])
     lost = result["reason"] == REASON_ANSWER_LOST
     return _wizard_failure(
-        EXIT_UNREADABLE if lost else EXIT_REFUSED, str(result["reason"]),
+        EXIT_UNREADABLE if lost else EXIT_WRITE_FAILED if result["status"] == "needs_attention" else EXIT_REFUSED,
+        str(result["reason"]),
         {
             "refused_by": result["refused_by"],
             "expected_candidate_fingerprint":
@@ -301,7 +302,8 @@ def _cmd_reset(client: WizardClient, args: argparse.Namespace) -> int:
     result = apply_by_fingerprint(client, published.fingerprint)
     fingerprint = str(result["candidate_fingerprint"])
     if result["status"] != "applied":
-        return _wizard_failure(EXIT_REFUSED, str(result["reason"]),
+        return _wizard_failure(EXIT_WRITE_FAILED if result["status"] == "needs_attention" else EXIT_REFUSED,
+                               str(result["reason"]),
                                {"candidate_fingerprint": fingerprint}, result.get("payload"))
     timing = (load_applied_baseline_profile_state() or {}).get("timing")
     return answer(

@@ -50,7 +50,7 @@ PASS_K_OUTAGE = 1
 @pytest.mark.parametrize("trial", range(PASS_K))
 async def test_next_bus_default_stop(harness, trial: int) -> None:
     """Asks 'when's the next bus?' — at the speaker's configured stop
-    with multiple routes (e.g. B35 + B70 at 4 Av/39 St eastbound),
+    with multiple routes (e.g. B35 + B70 at 7 Av/42 St eastbound),
     the model should call `get_bus_arrivals` with an empty route
     string, get back arrivals for both, and speak the next few.
 

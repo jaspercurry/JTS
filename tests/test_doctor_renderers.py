@@ -252,7 +252,7 @@ def test_shairport_legacy_remediations_name_the_canonical_device(
 
 _AIRPLAY_RESOLVED_ROW = (
     '=;wlan0;IPv4;JTS3;AirPlay Remote Video;local;jts3.local;'
-    '192.168.1.92;7000;"fv=1"\n'
+    '192.168.1.50;7000;"fv=1"\n'
 )
 _AIRPLAY_BROWSE_ROW_ONLY = "+;wlan0;IPv4;JTS3;AirPlay Remote Video;local\n"
 _AIRPLAY_OTHER_HOST_ROW = (

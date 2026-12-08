@@ -80,7 +80,6 @@ from ._common import (
     dispatch_post,
     flash_error,
     form_guarded,
-    header_guarded,
     read_guarded,
     mask_secret,
     send_html_response,
@@ -581,10 +580,8 @@ Home Assistant.</p>
 # their actual HA usage and build a personalized pack of sentence-
 # trigger automations. Generic — assumes nothing about which agent
 # runs it. Two placeholders ({HA_URL_PLACEHOLDER},
-# {HA_TOKEN_PLACEHOLDER}) get substituted client-side: the default
-# "Copy prompt" button keeps them as visible placeholders; the
-# opt-in "Copy with credentials" button substitutes the live URL +
-# token after a confirm dialog. Methodology mirrors what we learned
+# {HA_TOKEN_PLACEHOLDER}) are filled client-side with fill-in-yourself
+# text, never the stored values. Methodology mirrors what we learned
 # pairing through this manually: classify firings by source so the
 # proposal targets real voice intent, not every entity in HA.
 VOICE_PACK_PROMPT = """\
@@ -836,13 +833,11 @@ def _state_connected_html(state: dict[str, str], csrf_token: str = "") -> str:
     and a Disconnect button.
 
     Behaviour (Test connection, agent-picker populate, post-save
-    restart-poll, and the two voice-pack copy buttons) lives in
+    restart-poll, and the voice-pack copy button) lives in
     /assets/home-assistant/js/main.js. The current agent id and the
     voice-pack prompt template ride in the #ha-page-data JSON block so
-    the cacheable module carries no page-specific data; the live URL +
-    token are NEVER rendered into the page DOM — the module fetches them
-    lazily from /credentials-for-copy on the user's click (see that
-    handler's docstring)."""
+    the cacheable module carries no page-specific data. The token is
+    shown masked only; no route returns it."""
     url = state.get(ENV_URL, "")
     token = state.get(ENV_TOKEN, "")
     agent_id = state.get(ENV_AGENT_ID, "")
@@ -892,7 +887,6 @@ to this Home Assistant instance.</p>
   few clarifying questions, and deploy the pack.</p>
   <div class="form-actions">
     <button id="copy-voice-prompt-btn" type="button" class="btn btn--primary">Copy prompt</button>
-    <button id="copy-voice-prompt-creds-btn" type="button" class="btn btn--default">Copy with HA credentials</button>
     <span id="copy-voice-prompt-feedback" class="copy-feedback"></span>
   </div>
   <p class="form-hint"><strong>Recommended:</strong>
@@ -1038,29 +1032,6 @@ def _post_verify(cfg: dict[str, Any], handler: BaseHTTPRequestHandler) -> None:
     ))
 
 
-def _post_credentials_for_copy(
-    cfg: dict[str, Any], handler: BaseHTTPRequestHandler,
-) -> None:
-    """The live HA URL + token for the "Copy with HA credentials" button.
-
-    Fetched on the click rather than rendered into the page, so the token
-    never sits in the DOM where extensions, screenshots, "save page as"
-    and stale tabs can reach it. The response carries a credential, hence
-    the CSRF header guard on its table entry; cross-origin reads are
-    SOP-blocked by the browser."""
-    state = read_env_file(cfg["state_path"])
-    url_val = state.get(ENV_URL, "")
-    token_val = state.get(ENV_TOKEN, "")
-    if not (url_val and token_val):
-        # Defensive — shouldn't happen if the connected-state page
-        # even rendered (it only does when both are set).
-        send_json_response(
-            handler, {"error": "credentials not set"}, status=400,
-        )
-        return
-    send_json_response(handler, {"url": url_val, "token": token_val})
-
-
 def _post_save(
     cfg: dict[str, Any], handler: BaseHTTPRequestHandler, form: dict[str, str],
 ) -> None:
@@ -1170,7 +1141,7 @@ def _post_disconnect(
 
 def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
     # The tables live in this closure because they bind each route body to
-    # `cfg`. Three POST guards sit side by side, so each entry wears its own.
+    # `cfg`. Two POST guards sit side by side, so each entry wears its own.
     _GET_ROUTES: RouteTable = {
         "/": functools.partial(_get_index, cfg),
         "/reset": read_guarded(functools.partial(_get_reset, cfg)),
@@ -1179,9 +1150,6 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         "/discover": read_guarded(functools.partial(_post_discover, cfg)),
         "/ready": read_guarded(functools.partial(_post_ready, cfg)),
         "/verify": read_guarded(functools.partial(_post_verify, cfg)),
-        "/credentials-for-copy": header_guarded(
-            functools.partial(_post_credentials_for_copy, cfg),
-        ),
         "/save": form_guarded(functools.partial(_post_save, cfg)),
         "/disconnect": form_guarded(functools.partial(_post_disconnect, cfg)),
     }

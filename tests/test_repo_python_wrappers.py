@@ -31,73 +31,14 @@ class WrapperCase:
 
 WRAPPERS = (
     WrapperCase(
-        "analyze-three-leg.sh",
-        "_analyze_three_leg.py",
-        ("--top", "7", "relative-corpus", "--since=2026-06-01"),
-        ("relative-corpus", "--top", "7", "--since=2026-06-01"),
-    ),
-    WrapperCase(
-        "analyze-wake-corpus-quality.sh",
-        "_analyze_wake_corpus_quality.py",
-        ("--sentinel", "value with spaces"),
-        ("--sentinel", "value with spaces"),
-        "WARN: no venv with numpy/scipy found; falling back to python3\n",
-    ),
-    WrapperCase(
-        "audit-wake-corpus.sh",
-        "_audit_wake_corpus.py",
-        ("--sentinel", "value with spaces"),
-        ("--sentinel", "value with spaces"),
-        "WARN: no venv with numpy found; falling back to python3\n",
-    ),
-    WrapperCase(
         "audit-wake-events.sh",
         "_audit_wake_events.py",
         ("relative-events", "ignored-by-existing-contract"),
         ("relative-events",),
         "WARN: no venv with numpy/scipy found; falling back to python3\n",
     ),
-    WrapperCase(
-        "build-wake-feature-bank.sh",
-        "_build_wake_feature_bank.py",
-        ("--sentinel", "value with spaces"),
-        ("--sentinel", "value with spaces"),
-    ),
-    WrapperCase(
-        "build-wake-negative-feature-bank.sh",
-        "_build_wake_negative_feature_bank.py",
-        ("--sentinel", "value with spaces"),
-        ("--sentinel", "value with spaces"),
-    ),
-    WrapperCase(
-        "export-wake-corpus-bundle.sh",
-        "_export_wake_corpus_bundle.py",
-        ("--sentinel", "value with spaces"),
-        ("--sentinel", "value with spaces"),
-    ),
-    WrapperCase(
-        "prepare-wake-livekit-smoke.sh",
-        "_prepare_wake_livekit_smoke.py",
-        ("--sentinel", "value with spaces"),
-        ("--sentinel", "value with spaces"),
-    ),
-    WrapperCase(
-        "prepare-wake-training-workdir.sh",
-        "_prepare_wake_training_workdir.py",
-        ("--sentinel", "value with spaces"),
-        ("--sentinel", "value with spaces"),
-    ),
-    WrapperCase(
-        "run-wake-training-phase0.sh",
-        "_run_wake_training_phase0.py",
-        ("--sentinel", "value with spaces"),
-        ("--sentinel", "value with spaces"),
-    ),
 )
 
-HELP_WRAPPERS = tuple(
-    case for case in WRAPPERS if case.name != "audit-wake-events.sh"
-)
 
 
 def _clean_env(**updates: str) -> dict[str, str]:
@@ -271,25 +212,6 @@ def test_implicit_python3_preserves_existing_warning_contract(
     assert completed.stderr == case.warning
 
 
-@pytest.mark.parametrize("case", HELP_WRAPPERS, ids=lambda case: case.name)
-def test_help_still_works_from_foreign_cwd(
-    case: WrapperCase,
-    tmp_path: Path,
-) -> None:
-    completed = subprocess.run(
-        ["bash", str(SCRIPTS / case.name), "--help"],
-        cwd=tmp_path,
-        env=_clean_env(PYTHON=sys.executable),
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
-    )
-
-    assert completed.returncode == 0, completed.stderr
-    assert "usage:" in completed.stdout.lower()
-
-
 def test_audit_wake_events_retains_non_help_positional_contract(
     tmp_path: Path,
 ) -> None:
@@ -312,7 +234,7 @@ def test_invalid_explicit_interpreter_fails_without_fallback_warning(
 ) -> None:
     missing = tmp_path / "missing-python"
     completed = subprocess.run(
-        ["bash", str(SCRIPTS / "audit-wake-corpus.sh"), "--help"],
+        ["bash", str(SCRIPTS / "audit-wake-events.sh"), "--help"],
         cwd=tmp_path,
         env=_clean_env(PYTHON=str(missing)),
         capture_output=True,
@@ -331,7 +253,7 @@ def test_explicit_python3_token_does_not_emit_implicit_fallback_warning(
     repo = tmp_path / "repo"
     scripts = repo / "scripts"
     _copy_lib(repo)
-    shutil.copy2(SCRIPTS / "audit-wake-corpus.sh", scripts)
+    shutil.copy2(SCRIPTS / "audit-wake-events.sh", scripts)
     python3, log = _logging_python(tmp_path)
     python3_path = python3.with_name("python3")
     python3.rename(python3_path)
@@ -339,7 +261,7 @@ def test_explicit_python3_token_does_not_emit_implicit_fallback_warning(
     env["PATH"] = f"{tmp_path}{os.pathsep}{env['PATH']}"
 
     completed = subprocess.run(
-        ["bash", str(scripts / "audit-wake-corpus.sh"), "--help"],
+        ["bash", str(scripts / "audit-wake-events.sh"), "--help"],
         cwd=tmp_path,
         env=env,
         capture_output=True,
@@ -350,28 +272,3 @@ def test_explicit_python3_token_does_not_emit_implicit_fallback_warning(
 
     assert completed.returncode == 0
     assert completed.stderr == ""
-
-
-def test_audit_corpus_imports_jasper_from_invoking_worktree(
-    tmp_path: Path,
-) -> None:
-    foreign_package = tmp_path / "foreign-package" / "jasper"
-    foreign_package.mkdir(parents=True)
-    (foreign_package / "__init__.py").write_text(
-        'raise RuntimeError("imported foreign jasper checkout")\n'
-    )
-    env = _clean_env(PYTHON=sys.executable)
-    env["PYTHONPATH"] = str(foreign_package.parent)
-
-    completed = subprocess.run(
-        ["bash", str(SCRIPTS / "audit-wake-corpus.sh"), "--help"],
-        cwd=tmp_path,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
-    )
-
-    assert completed.returncode == 0, completed.stderr
-    assert "imported foreign jasper checkout" not in completed.stderr

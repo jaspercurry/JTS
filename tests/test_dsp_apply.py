@@ -547,6 +547,23 @@ def test_validate_rejects_missing_volume_limit(tmp_path: Path, monkeypatch):
     assert not result.ok_to_apply
 
 
+@pytest.mark.parametrize("raw", [None, b"devices:\n  volume_limit: 0.0\n  device: \xff\xfe\n"])
+def test_validate_refuses_a_candidate_it_cannot_read(tmp_path: Path, monkeypatch, raw: bytes | None):
+    """The apply gate gives the path door's verdict (ADR-0452)."""
+    import jasper.dsp_control.dsp_apply as dsp_apply
+
+    cfg = tmp_path / "candidate.yml"
+    if raw is not None:
+        cfg.write_bytes(raw)
+    monkeypatch.setattr(dsp_apply, "_camilladsp_binary", lambda: None)
+
+    result = validate_camilla_config(cfg)
+
+    assert result.status == ValidationStatus.INVALID_CONFIG
+    assert result.code == "volume_limit_missing"
+    assert not result.ok_to_apply
+
+
 @pytest.mark.parametrize(
     "text",
     [
