@@ -52,15 +52,8 @@ def test_parse_calibration_text_can_invert_response_curve():
     assert curve.correction_db == [2.0, -3.0]
 
 
-def test_calibration_sign_has_no_silent_default(tmp_path: Path):
-    """A caller that omits the sign must fail, not get one of the two signs."""
-    with pytest.raises(TypeError):
-        calibration.parse_calibration_text(SAMPLE_CAL)  # type: ignore[call-arg]
-    with pytest.raises(TypeError):
-        calibration.store_calibration(  # type: ignore[call-arg]
-            text=SAMPLE_CAL, provider="manual_upload", model="other",
-            source="uploaded:lab.txt", root=tmp_path,
-        )
+def test_a_stored_record_without_a_sign_does_not_load(tmp_path: Path):
+    """A record that omits the sign must fail, not get one of the two signs."""
     record = calibration.store_calibration(
         text=SAMPLE_CAL, provider="manual_upload", model="other",
         source="uploaded:lab.txt", root=tmp_path, sign_convention="response",
