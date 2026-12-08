@@ -880,8 +880,8 @@ def dispatch_post(
     route body wears `@form_guarded` / `@header_guarded` / `@read_guarded`.
 
     `run=` is the guarded-call hook for a dispatcher that owns a policy no
-    route body can (correction_setup blocks content DSP on a bonded
-    follower and nets a whole path family's exceptions): it is handed
+    route body can (sound_setup blocks content DSP on a bonded
+    follower): it is handed
     `(handler, route, path)` after the header guard and calls the route
     itself. It pairs with `guard="header"` only — under `guard="per-body"`
     there is no dispatcher guard for it to run behind, so the pairing is

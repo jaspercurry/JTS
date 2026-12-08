@@ -269,10 +269,6 @@ def test_streambox_doctor_skips_voice_brain_but_keeps_local_audio_checks():
         by_name["check_correction_web_service"],
         "streambox",
     )
-    assert not _harness._doctor_skip_detail(
-        by_name["check_correction_cert_hostname"],
-        "streambox",
-    ), "the correction module's cert-SAN check still applies on streambox"
 
 
 def test_streambox_profile_doctor_keeps_local_audio_groups(monkeypatch):

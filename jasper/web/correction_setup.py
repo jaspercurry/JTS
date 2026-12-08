@@ -2,11 +2,10 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""HTTPS measurement daemon behind the /sound/ measurement pages.
+"""Measurement daemon behind the /sound/ measurement pages.
 
-It serves the active-crossover commissioning walk, the stereo-pair
-timing wizard, the read-only measurements browser and the bass display
-page.
+It serves the active-crossover commissioning walk, the read-only
+measurements browser and the bass display page.
 
 Architecture:
   - stdlib `ThreadingHTTPServer` — same pattern as voice_setup,
@@ -33,8 +32,6 @@ from __future__ import annotations
 
 from jasper.web import correction_crossover_v2_volume as v2volume
 
-import asyncio
-import functools
 import logging
 import os
 from collections.abc import Callable
@@ -59,20 +56,16 @@ from jasper.platform.logging_setup import configure_logging
 from ..platform.systemd import no_hold
 
 from ._common import (
-    RouteFn,
     begin_request,
-    bonded_follower_active,
-    bonded_follower_leader_web_url,
     dispatch_get,
     dispatch_post,
     route_path,
     send_html_response,
     send_json_response,
 )
-from . import correction_capture, correction_handlers, correction_runtime, sync_flow
+from . import correction_capture, correction_handlers, correction_runtime
 from .correction_runtime import (
     BadRequest,
-    MAX_SYNC_WAV_BODY_BYTES,
     logger,
     refusal_envelope,
 )
@@ -131,7 +124,7 @@ class _Handler(BaseHTTPRequestHandler):
         dispatch_get(self, _GET_ROUTES)
 
     def do_POST(self) -> None:  # noqa: N802
-        dispatch_post(self, _POST_ROUTES, guard="header", run=_run_post_route)
+        dispatch_post(self, _POST_ROUTES, guard="header")
 
 
 # ---------------------------------------------------------------------------
@@ -142,44 +135,6 @@ class _Handler(BaseHTTPRequestHandler):
 # the tables below hold them directly, so a body bound to the class would
 # be dispatched past any override on the per-server subclass
 # `_make_handler_class` builds.
-
-def _dispatch_sync(handler: _Handler) -> None:
-    """POST /sync/* — stereo-pair acoustic timing walkthrough."""
-    path = route_path(handler.path)
-
-    def _schedule(coro):
-        return asyncio.run_coroutine_threadsafe(
-            coro, correction_runtime.ensure_loop())
-
-    try:
-        if path == "/sync/start":
-            payload, status = sync_flow.handle_start(
-                handler.hostname, _schedule)
-        elif path == "/sync/play":
-            payload, status = sync_flow.handle_play(
-                correction_runtime.run_async, _schedule)
-        elif path == "/sync/analyze":
-            try:
-                body = correction_runtime.read_wav_body(
-                    handler,
-                    max_bytes=MAX_SYNC_WAV_BODY_BYTES,
-                )
-            except BadRequest as e:
-                handler._send_json(
-                    refusal_envelope(e),
-                    status=HTTPStatus.BAD_REQUEST,
-                )
-                return
-            payload, status = sync_flow.handle_analyze(body)
-        elif path == "/sync/apply":
-            payload, status = sync_flow.handle_apply(handler)
-        else:
-            payload, status = sync_flow.handle_stop()
-        handler._send_json(payload, status=int(status))
-    except Exception as e:  # noqa: BLE001
-        logger.exception("%s failed", path)
-        handler._send_json(refusal_envelope(e), status=500)
-
 
 def _dispatch_crossover(handler: _Handler) -> None:
     """POST /crossover/* — secure active-crossover measurement."""
@@ -509,67 +464,6 @@ def _get_bass_status(handler: _Handler) -> None:
     )
 
 
-def _get_sync(handler: _Handler) -> None:
-    ctx = begin_request(handler)
-    handler._send_html(sync_flow.render_page(ctx["csrf_token"]))
-
-
-def _get_sync_status(handler: _Handler) -> None:
-    try:
-        handler._send_json(sync_flow.handle_status())
-    except Exception as e:  # noqa: BLE001
-        logger.exception("/sync/status failed")
-        handler._send_json(refusal_envelope(e), status=500)
-
-
-def _follower_delegated(fn: RouteFn) -> RouteFn:
-    """A page a bonded follower does not own: it renders the "controlled on
-    the leader" page instead of its own. Pair timing is the one left — it is
-    a measurement of the paired playback image, so it runs on the leader."""
-    @functools.wraps(fn)
-    def route(handler: Any) -> None:
-        if bonded_follower_active():
-            ctx = begin_request(handler)
-            handler._send_html(sync_flow.render_follower_page(
-                ctx["csrf_token"],
-                leader_url=bonded_follower_leader_web_url("/sound/pair/sync/"),
-            ))
-            return
-        fn(handler)
-    return route
-
-
-def _run_post_route(handler: Any, route: RouteFn, path: str) -> None:
-    """The seam's guarded-call hook (`run=`). Content DSP is the pair
-    leader's on a bonded follower; only /crossover/* stays local. The
-    /sync/* and /crossover/* families answer their own failures, so they
-    run outside the blanket 500 net."""
-    if bonded_follower_active() and not path.startswith("/crossover/"):
-        log_event(
-            logger,
-            "correction.follower_content_dsp_blocked",
-            path=path,
-        )
-        handler._send_json(
-            refusal_envelope(code=None, message=(
-                "sound measurement is controlled on the pair "
-                "leader while this speaker is a follower"
-            )),
-            status=HTTPStatus.CONFLICT,
-        )
-        return
-    if path.startswith(("/sync/", "/crossover/")):
-        route(handler)
-        return
-    try:
-        route(handler)
-    except BadRequest as e:
-        handler._send_client_error(e)
-    except Exception as e:  # noqa: BLE001
-        logger.exception("POST %s failed", path)
-        handler._send_json(refusal_envelope(e), status=500)
-
-
 # do_GET / do_POST dispatch through these exact-path tables
 # (path -> callable taking the handler). Mirrors the table in
 # jasper/web/wake_corpus_setup.py.
@@ -582,8 +476,6 @@ _GET_ROUTES = {
     "/crossover/envelope": _get_crossover_envelope,
     "/bass": _get_bass,
     "/bass/status": _get_bass_status,
-    "/sync": _follower_delegated(_get_sync),
-    "/sync/status": _get_sync_status,
 }
 
 # Mutating routes this handler accepts. Membership gates the 404 above;
@@ -608,12 +500,6 @@ _POST_ROUTES = {
     # ``begin_capture {retake: true}``, re-opening the slot that just
     # completed while the walk is still waiting on a person.
     "/crossover/v2/retake": _dispatch_crossover,
-    "/sync/start": _dispatch_sync,
-    "/sync/play": _dispatch_sync,
-    "/sync/analyze": _dispatch_sync,
-    "/sync/apply": _dispatch_sync,
-    "/sync/stop": _dispatch_sync,
-    "/sync/reset": _dispatch_sync,
 }
 
 
