@@ -847,21 +847,14 @@ class CamillaController:
         try:
             text = Path(path).read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as e:
-            # Camilla's own load fails loudly on an unreadable file, and a read
-            # race must not invent a verdict — same policy as the validator.
-            log_event(
-                logger,
-                "camilla.graph_admission_unreadable",
-                level=logging.WARNING,
-                source=source,
-                path=path,
-                err=type(e).__name__,
+            # A graph this door cannot read has no proven limit.
+            violation = VolumeLimitViolation(
+                f"cannot read {path} to prove devices.volume_limit: {type(e).__name__}",
+                code="volume_limit_missing",
             )
-        else:
-            if not self._admit_graph(
-                text, source=source, best_effort=best_effort,
-            ):
-                return False
+            return self._refuse_graph(violation, source=source, best_effort=best_effort)
+        if not self._admit_graph(text, source=source, best_effort=best_effort):
+            return False
 
         def write_and_reload(c):
             c.config.set_file_path(path)
