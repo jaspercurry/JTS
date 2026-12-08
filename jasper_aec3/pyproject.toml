@@ -1,7 +1,7 @@
 [build-system]
-# Exact pins make the native-extension build reproducible. The optional
-# installer uses PEP 517 isolation, so these are provisioned in its temporary
-# build environment rather than assumed to exist in /opt/jasper/.venv.
+# Exact pins make the native-extension build reproducible. pip builds with
+# PEP 517 isolation, so these are provisioned in its temporary build
+# environment rather than assumed to exist in /opt/jasper/.venv.
 requires = ["setuptools==83.0.0", "pybind11==2.13.6"]
 build-backend = "setuptools.build_meta"
 
