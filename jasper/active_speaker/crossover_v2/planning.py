@@ -76,7 +76,6 @@ def analysis_json(analysis: ProgramAnalysis) -> dict[str, Any]:
         "polarity_agrees_with_sum": (
             align.polarity_agrees_with_sum if align else None
         ),
-        "polarity_pinned": bool(cand.polarity_pinned) if cand else False,
         "left_anchor_lobe": bool(cand.left_anchor_lobe) if cand else None,
         "alignment_confidence": round(float(align.confidence), 4) if align else None,
         "parallax_us": align.parallax_us if align else None,

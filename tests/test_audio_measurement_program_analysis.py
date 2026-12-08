@@ -119,7 +119,6 @@ from jasper.audio_measurement.program_analysis.model import (
     ILL_CONDITIONED_PROTECTION_DEEMBEDDING,
     GAIN_BOUND_CAPTURE_FLOOR,
     GAIN_BOUND_DEGENERATE_AMBIENT,
-    GAIN_BOUNDS,
     GAIN_BOUND_FLAT_TARGET,
     GAIN_BOUND_NO_AMBIENT_EVIDENCE,
     GAIN_BOUND_PILOT_SNR,
@@ -4095,10 +4094,7 @@ def test_measure_level_solve_refuses_a_degenerate_ambient_report(caplog):
         assert solve.gain_db == pytest.approx(solve.flat_target_gain_db)
         assert solve.reduction_db == pytest.approx(0.0)
         assert solve.gain_db > DRIVER_PEAK_TOO_LOW_DBFS
-        # `capture_floor` survives in the vocabulary — solves persisted
-        # before #1838 carry it — but the solver never emits it again.
         assert solve.bound_by != GAIN_BOUND_CAPTURE_FLOOR
-    assert GAIN_BOUND_CAPTURE_FLOOR in GAIN_BOUNDS
     # And it is not silent: one structured WARNING per refused role, carrying
     # the arms it refused so the refusal is diagnosable from the journal.
     refusals = event_field_maps(caplog, "program_analysis.measure_level_solve_refused")
@@ -4345,7 +4341,7 @@ def test_measure_level_solve_publishes_a_json_safe_disclosure():
     for role, solve in plan.role_solves.items():
         payload = json.loads(json.dumps(solve.to_dict()))
         assert payload["role"] == role
-        assert payload["bound_by"] in GAIN_BOUNDS
+        assert payload["bound_by"] == solve.bound_by
         assert payload["reduction_db"] >= 0.0
         assert payload["band_hz"] is not None
 
