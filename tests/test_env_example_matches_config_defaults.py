@@ -100,7 +100,6 @@ _CASES: tuple[tuple[str, str, str], ...] = (
     ("JASPER_CAMILLA_PORT", "camilla_port", "int"),
     # Timeouts / idle context reset.
     ("JASPER_IDLE_TIMEOUT_SEC", "idle_timeout_sec", "int"),
-    ("JASPER_FOLLOWUP_TIMEOUT_SEC", "followup_timeout_sec", "float"),
     ("JASPER_OPENAI_CONTEXT_RESET_SEC", "openai_context_reset_sec", "int"),
     ("JASPER_GEMINI_CONTEXT_RESET_SEC", "gemini_context_reset_sec", "int"),
     ("JASPER_GROK_CONTEXT_RESET_SEC", "grok_context_reset_sec", "int"),

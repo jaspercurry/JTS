@@ -144,7 +144,7 @@ def _seed_config_from_state(state: dict[str, str]) -> SimpleNamespace:
     }
     for provider in PROVIDERS:
         prefix = provider.id
-        values[f"{prefix}_api_key"] = _value_for(state, provider.key_env)
+        values[f"{prefix}_api_key"] = state.get(provider.key_env, "").strip()
         values[f"{prefix}_model"] = _value_for(
             state,
             provider.model_env,
@@ -448,7 +448,7 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         if provider is None:
             send_see_other(handler, "./", flash="Choose a provider.")
             return
-        api_key = _value_for(current, provider.key_env).strip()
+        api_key = current.get(provider.key_env, "").strip()
         if not api_key:
             send_see_other(
                 handler,

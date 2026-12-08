@@ -34,9 +34,6 @@ from .voice.session import LiveConnection
 from .voice.content_activity import ContentActivityTracker
 from .voice.conversation_capture import ConversationCapture
 from .voice.catalog import InterruptReconcile, resolve_interrupt_reconcile
-from .voice.speech_activity import (
-    END_OF_UTTERANCE_SPEECH_THRESHOLD,
-)
 from .voice._base import SESSION_CLOSE_TIMEOUT_SEC
 from .voice._tasks import cancel_tracked_tasks, capture_cleanup_error, track_task
 from .voice.input_policy import contract_from_config
@@ -297,7 +294,6 @@ class WakeLoop:
             connection,
             content_activity,
             usage_store,
-            spend_cap,
             self._push_to_talk,
             timeline=self._turn_timeline,
             peering=self._peering,
@@ -1038,12 +1034,7 @@ class WakeLoop:
         report it identically: a barge-in only one of them counts is one
         nobody can debug from /state or the journal.
 
-        A turn whose provider owns acoustic interruption gets neither — it
-        stops itself when the user really talks over it, and what the local
-        detector scored here is as likely to be the assistant's own echo.
         """
-        if self._turns.turn.owns_interruption:
-            return
         self._barge_in_count += 1
         self._barge_in_last_leg = "on"
         self._barge_in_last_at = datetime.now(timezone.utc).isoformat(
@@ -1099,9 +1090,7 @@ class WakeLoop:
         capped = self._push_to_talk.hold_cap_exceeded(
             now - self._turns.input.started_at, self._cfg.idle_timeout_sec,
         )
-        self._turns.input.manual_frame(
-            now, continuous=not capped and self._turns.turn is not None and self._turns.turn.continuous_input,
-        )
+        self._turns.input.manual_frame()
         if capped:
             await self._end_session_input("push-to-talk hold cap")
             return
@@ -1116,9 +1105,6 @@ class WakeLoop:
             await self._turns.finish_response(reason)
             return
         assert self._turns.turn is not None
-        if self._turns.turn.continuous_input and not self._turns.input.manual:
-            await self._handle_continuous_frame(frame, captured_at=captured_at)
-            return
         if self._turns.input.ended:
             if self._turns.barge_in_active:
                 await self._handle_playback_frame(frame, captured_at=captured_at)
@@ -1144,29 +1130,6 @@ class WakeLoop:
             await self._wake_telemetry.stage(event)
         elif event == "speech_end":
             self._turn_timeline.stamp(event, first=False)
-        await self._send_session_audio(frame)
-
-    async def _handle_continuous_frame(self, frame, *, captured_at: float | None = None) -> None:
-        now = time.monotonic() if captured_at is None else captured_at
-        speaking = (self._turns.turn.audio_chunks_pending() > 0
-                    or self._tts.expected_drain_at() > now)
-        if speaking and not self._barge_in_reference_available:
-            # Digital silence keeps the HOST's own endpointer off this
-            # unreferenced echo, but a turn that owns interruption is only
-            # stoppable by the provider's VAD, which needs the real room.
-            if self._turns.turn.owns_interruption:
-                await self._send_session_audio(frame)
-            else:
-                await self._turns.turn.send_audio(bytes(frame.nbytes))
-            return
-        score = self._vad.predict(frame)
-        threshold = self._cfg.vad_barge_in_threshold if speaking else END_OF_UTTERANCE_SPEECH_THRESHOLD
-        event = self._turns.input.continuous_frame(score, threshold, now)
-        if event == "utterance" and speaking and self._turns.barge_in_active:
-            speech = self._turns.input.speech
-            self._signal_barge_in(silero=speech.peak, sustained=now - speech.run_started_at)
-        elif event == "pause":
-            await self._end_session_input("continuous speech pause")
         await self._send_session_audio(frame)
 
     async def _drain_acquire_audio(self) -> tuple[int, bool]:

@@ -1019,7 +1019,7 @@ ship; the later owner inherits the record and may extend it.
     different fix class);
   - the **predicted-vs-measured delta of every applied change enters the
     findings stream as first-class evidence**. This generalizes the shipped
-    [`delta_probe`](../../jasper/active_speaker/delta_probe.py) —
+    `delta_probe` (since deleted) —
     realized-vs-commanded per-frequency map, four verdicts, three of which
     roll back — from a rollback gate to a per-attempt evidence producer.
     Where an attempt's delta must bound the next attempt's correction depth,

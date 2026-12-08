@@ -505,3 +505,29 @@ def test_run_sleep_floor_bounds_the_tick_rate(
     monkeypatch.setattr(audio_health_sampler.time, "sleep", fake_sleep)
     sampler._run()
     assert captured == [expected_sleep]
+
+
+def test_run_survives_an_unexpected_tick_error_and_reports_it(monkeypatch) -> None:
+    sampler = AudioHealthSampler(
+        airplay_sampler=_FakeAirPlay([_airplay()]),
+        outputd_probe=_outputd,
+        mux_probe=lambda: _mux(),
+        route_probe=_route,
+        time_fn=lambda: 1000.0,
+    )
+    sampler._tick()
+    monkeypatch.setattr(sampler, "_tick", lambda: [][0])
+    sleeps: list[float] = []
+
+    def fake_sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        if len(sleeps) == 2:
+            sampler._stopped = True
+
+    monkeypatch.setattr(audio_health_sampler.time, "sleep", fake_sleep)
+    sampler._run()
+
+    assert len(sleeps) == 2
+    assert sampler.snapshot()["last_sample_error"] == {
+        "type": "IndexError", "at": 1000.0,
+    }

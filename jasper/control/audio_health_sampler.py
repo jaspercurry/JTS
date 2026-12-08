@@ -24,6 +24,7 @@ from typing import Any
 from jasper.dsp_control.camilla_config_contract import DEFAULT_CAMILLA_PORT
 from jasper.audio_routes.output_hardware import load_state as load_output_hardware_state
 from ..platform import wire
+from ..platform.log_event import log_event
 from ..platform.status_socket import (
     OUTPUTD_STATUS_SOCKET, STATUS_MAX_BYTES, read_status_socket_or_none,
 )
@@ -171,6 +172,7 @@ class AudioHealthSampler:
         self._transport_park: dict[str, Any] | None = None
         self._service_states: dict[str, dict[str, Any]] = {}
         self._snapshot: dict[str, Any] | None = None
+        self._last_sample_error: dict[str, Any] | None = None
         self._last_route_sample_at = 0.0
         self._counter_baselines = CounterBaselines()
         self._lock = threading.Lock()
@@ -193,6 +195,7 @@ class AudioHealthSampler:
             snapshot = copy.deepcopy(self._snapshot)
         if snapshot is None:
             return None
+        snapshot["last_sample_error"] = self._last_sample_error
         sampled_at = snapshot.get("sampled_at")
         stale_after = max(15.0, self._sample_interval * 3.0)
         if (
@@ -273,8 +276,17 @@ class AudioHealthSampler:
             started = time.monotonic()
             try:
                 self._tick()
-            except MONITOR_ERRORS:
-                logger.exception("audio health sampler tick failed")
+            except Exception as exc:  # noqa: BLE001 - the resident thread is never restarted
+                log_event(
+                    logger, "audio_health.sample_failed",
+                    level=logging.ERROR, exc_info=True,
+                    error_type=type(exc).__name__,
+                )
+                self._last_sample_error = {
+                    "type": type(exc).__name__, "at": self._time(),
+                }
+            else:
+                self._last_sample_error = None
             elapsed = time.monotonic() - started
             # Floor bounds the loop rate when a tick overruns the interval,
             # so a slow tick under load can't collapse it to a tight spin.
