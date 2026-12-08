@@ -218,7 +218,7 @@ def build_env_cue_manager(
             "JASPER_SOUNDS_DIR", SOUNDS_DIR,
         )
         management_url = os.environ.get(
-            "JASPER_MANAGEMENT_URL", "https://jts.local",
+            "JASPER_MANAGEMENT_URL", "http://jts.local",
         )
     except RuntimeError as e:
         warn(f"TTS backend disabled ({e})", err=type(e).__name__)
@@ -228,7 +228,7 @@ def build_env_cue_manager(
             "JASPER_SOUNDS_DIR", SOUNDS_DIR,
         )
         management_url = os.environ.get(
-            "JASPER_MANAGEMENT_URL", "https://jts.local",
+            "JASPER_MANAGEMENT_URL", "http://jts.local",
         )
     hostname = urllib.parse.urlparse(management_url).hostname or "this speaker"
     return AudioCueManager(
