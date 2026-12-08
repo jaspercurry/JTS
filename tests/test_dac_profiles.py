@@ -430,11 +430,6 @@ def test_innomaker_hifi_amp_pro_declares_the_width_two_active_i2s_shape() -> Non
     )
 
 
-def test_innomaker_lane_requires_chip_aec_calibration() -> None:
-    assert APPLE_USB_C_DONGLE.supports_active_outputd_lane is True
-    assert INNOMAKER_HIFI_AMP_PRO.chip_aec_qualification == "needs_calibration"
-
-
 def test_dual_apple_profile_is_first_class_composite_four_output_dac() -> None:
     assert DUAL_APPLE_USB_C_DAC_4CH.kind == "composite"
     assert DUAL_APPLE_USB_C_DAC_4CH.physical_output_count == 4

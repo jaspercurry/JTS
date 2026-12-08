@@ -37,6 +37,7 @@ def _store(tmp_path: Path, **overrides) -> calibration.CalibrationRecord:
         label="Lab mic",
         source="uploaded:lab.txt",
         root=tmp_path / "calibrations",
+        sign_convention="correction",
     )
     kwargs.update(overrides)
     return calibration.store_calibration(**kwargs)

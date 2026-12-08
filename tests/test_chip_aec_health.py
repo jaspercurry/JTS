@@ -13,8 +13,6 @@ _CHIP_INTENT = AecIntent(
     mode="auto", chip_aec_enabled=True, profile_selection="xvf_chip_aec"
 )
 _MANAGED_XVF = MicProbe(xvf_present=True, capture_channels=6, recommended_channels=6)
-_APPROVED_GATE = {"status": "approved", "auto_allowed": True}
-
 # Every disposition the judge answers for, against the status/action pair
 # consumers match on.  `reason` is operator prose: the pin is that it is
 # non-empty, and byte-identical for the three the ladder snapshots below carry.
@@ -92,7 +90,7 @@ def test_from_env_reads_an_absent_record_as_no_verdict():
 
 # What `/state` published for each record on the ladder before the record
 # became one typed object — captured from origin/main at f116741ee and asserted
-# unchanged.  `chip_aec_gate` is echoed back verbatim and is elided.
+# unchanged.
 _LADDER_SNAPSHOTS = {
     "ready": (
         health.alignment_health(health.APPLIED, selection="xvf_chip_aec"),
@@ -132,7 +130,7 @@ _LADDER_SNAPSHOTS = {
             "requested": "xvf_chip_aec",
             "active": None,
             "state": "fault",
-            "reason": "silent chip-AEC alignment reapply failed",
+            "reason": health.REASON_REAPPLY_FAILED,
             "validation_profile": "xvf_chip_aec",
             "action": "Inspect jasper-aec-init and jasper-outputd, then run the "
                       "reconciler",
@@ -159,9 +157,6 @@ def test_state_ladder_is_unchanged_by_the_typed_record(verdict, expected):
         _MANAGED_XVF,
         bridge_active=True,
         chip_available=True,
-        chip_gate=_APPROVED_GATE,
     )
-    published = dict(status["audio_profile"])
-    published.pop("chip_aec_gate")
 
-    assert published == expected
+    assert status["audio_profile"] == expected

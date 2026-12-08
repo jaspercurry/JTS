@@ -56,6 +56,7 @@ def test_fetch_stores_the_vendor_calibration_and_remembers_the_mic(
 
     def fake_fetch(*, model_key, serial, orientation, root, opener=None):
         return calibration.store_calibration(
+            sign_convention="correction",
             text=SAMPLE_CAL, provider="dayton_audio", model=model_key,
             label="Dayton Audio iMM-6 / iMM-6C",
             source="https://vendor.example/cal.txt", serial=serial,

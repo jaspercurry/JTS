@@ -7,10 +7,12 @@
     H(f) = Y(f) * conj(X(f)) / max(|X(f)|², ε)
     h(t) = ifft(H(f))
 
-The denominator floor bounds inversion where the stimulus has little energy
-without tilting a log sweep's excited band. The recovered IR is trimmed around
-the direct-arrival peak: 5 ms before (non-causal artifacts of the inversion)
-and 500 ms after (domestic-room decay).
+The denominator floor bounds inversion where the stimulus has little energy.
+A log sweep's power at its top edge is about f1/f2 of its peak, so the floor
+must sit under that: 5e-4 keeps the widest product sweep, 20 Hz - 23 kHz
+(f1/f2 = 8.7e-4), flat. A lower floor lets more sweep-edge content through the gate.
+The recovered IR is trimmed around the direct-arrival peak: 5 ms before
+(non-causal artifacts of the inversion) and 500 ms after (domestic-room decay).
 """
 from __future__ import annotations
 
@@ -26,7 +28,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_PRE_ARRIVAL_MS = 5.0
 DEFAULT_POST_ARRIVAL_MS = 500.0
-DEFAULT_EPSILON_RELATIVE = 1e-3
+DEFAULT_EPSILON_RELATIVE = 5e-4
 
 # Upper bound on captured-signal length fed to the FFT, in seconds. The
 # correction HTTP layer caps the WAV body at 32 MB (~350 s of 48 kHz mono),

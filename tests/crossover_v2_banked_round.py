@@ -853,7 +853,8 @@ def bank_executor_take(root, monkeypatch, *, program=None, raw_record=None, anal
     raw_record = raw_record or {}
     calibration_root = root / "calibration"
     calibration = store_calibration(text="20 -1\n1000 1\n20000 0\n", provider="minidsp",
-        model="minidsp_umik2", label="miniDSP UMIK-2", source="fixture", root=calibration_root)
+        model="minidsp_umik2", label="miniDSP UMIK-2", source="fixture", root=calibration_root,
+        sign_convention="correction")
     with monkeypatch.context() as patch:
         patch.setenv("JASPER_CORRECTION_CALIBRATION_DIR", str(calibration_root))
         if recording is None:
