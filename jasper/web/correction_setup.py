@@ -469,9 +469,10 @@ def _get_crossover_status(handler: _Handler) -> None:
         # a session volume that outlived its 1800 s ceiling is
         # force-drained here (cheap in-memory stale check first).
         correction_capture._enforce_session_volume_ceiling(v2volume)
-        return correction_crossover_flow.handle_status(
+        payload, status = correction_crossover_flow.handle_status(
             capture=correction_capture._get_capture_slot_for("crossover_v2:"),
         )
+        return {**payload, "graph_restore_failed": _graph_restore_failed}, status
 
     handler._serve_json_route("/crossover/status", _crossover_status)
 
@@ -554,6 +555,15 @@ def _run_post_route(handler: Any, route: RouteFn, path: str) -> None:
             refusal_envelope(code=None, message=(
                 "sound measurement is controlled on the pair "
                 "leader while this speaker is a follower"
+            )),
+            status=HTTPStatus.CONFLICT,
+        )
+        return
+    if _graph_restore_failed and path != "/crossover/recover-volume" and not _restore_program_graph():
+        handler._send_json(
+            refusal_envelope(code=GRAPH_RESTORE_FAILED, message=(
+                "the speaker could not restore its graph after a measurement; "
+                "check CamillaDSP, then retry"
             )),
             status=HTTPStatus.CONFLICT,
         )
@@ -694,6 +704,12 @@ async def _restore_protected_neutral_program_graph() -> None:
         )
 
 
+GRAPH_RESTORE_FAILED = "crossover_v2_graph_restore_failed"
+#: Set while a needed temporary-graph restore has not succeeded. The daemon still serves, so the
+#: fader recovery stays reachable; every other POST retries the restore first and refuses on failure.
+_graph_restore_failed = False
+
+
 def _recover_crash_left_session_volume() -> None:
     """Restore the fader a killed run left, through the recovery button's path.
 
@@ -745,6 +761,12 @@ def _recover_crossover_state() -> None:
             reason=type(exc).__name__,
         )
 
+    _restore_program_graph()
+
+
+def _restore_program_graph() -> bool:
+    """Restore an abandoned temporary graph; a failure leaves the daemon in its graph-restore fault."""
+    global _graph_restore_failed
     try:
         correction_runtime.run_async(_restore_protected_neutral_program_graph(), timeout=15.0)
     except (OSError, RuntimeError, ValueError, CamillaUnavailable) as exc:
@@ -754,7 +776,10 @@ def _recover_crossover_state() -> None:
             level=logging.ERROR,
             reason=type(exc).__name__,
         )
-        raise
+        _graph_restore_failed = True
+        return False
+    _graph_restore_failed = False
+    return True
 
 
 def _start(args, tracker) -> dict[str, Any]:
