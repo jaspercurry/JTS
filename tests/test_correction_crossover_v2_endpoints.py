@@ -3343,7 +3343,8 @@ def test_declaration_record_failure_does_not_hide_a_successful_apply(monkeypatch
     monkeypatch.setattr(v2apply, "apply_measured_crossover_geometry", refuse)
     cam = _FakeApplyCam()
     result = _apply({"expected_candidate_fingerprint": candidate.fingerprint, "candidate": candidate.to_dict()}, _bg_run_async, lambda: cam)
-    assert result["status"] == "applied"
+    assert (result["status"], result["code"]) == ("needs_attention", "declaration_update_failed")
+    assert result["apply"]["result"] == "success"
     assert result["apply"]["active_config_path"] == cam.path
     assert result["declaration_update"]["status"] == "failed"
     assert result["declaration_update"]["code"] == "ValueError"
