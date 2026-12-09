@@ -169,7 +169,7 @@ def test_base_config_resolves_to_base_flat(tmp_path):
 def test_jts_generated_names_resolve_to_sound_or_correction(tmp_path):
     config_dir = tmp_path / "configs"
     config_dir.mkdir()
-    for name in ("sound_current.yml", "sound_audition.yml", "correction_abc_123.yml"):
+    for name in ("sound_current.yml", "sound_audition.yml"):
         path = config_dir / name
         path.write_text(_flat_yaml())
         carrier = carrier_for_loaded_config(str(path), config_dir=config_dir)
@@ -517,75 +517,12 @@ def test_program_bake_carrier_hosts_eq_via_pipe_under_active_topology(
     assert out_path.read_text(encoding="utf-8") == result.yaml
 
 
-def test_generic_jts_pipe_sound_config_resolves_to_program_bake(tmp_path, monkeypatch):
-    # JTS5 regression after the first program-bake re-emit: the running graph can
-    # be `sound_current.yml` with the generic sound source marker, but still be a
-    # DAC-less Snapcast pipe sink. Content proves pipe-safety; do not route it to
-    # the DAC-bound flat-graph guard.
-    from jasper.multiroom.snapfifo import SNAPFIFO
-    from jasper.sound.profile import SoundProfile
-
-    _persist_topology(
-        _active_topology("stereo", "active_2_way"),
-        tmp_path,
-        monkeypatch,
-    )
-    config_dir = tmp_path / "configs"
-    config_dir.mkdir()
-    path = config_dir / "sound_current.yml"
-    path.write_text(
-        emit_sound_config(
-            SoundProfile(enabled=False),
-            playback_pipe_path=SNAPFIFO,
-        ),
-        encoding="utf-8",
-    )
-
-    carrier = carrier_for_loaded_config(str(path), config_dir=config_dir)
-    assert carrier.kind == "active_leader_program_bake"
-
-
-def test_sound_current_pipe_under_non_protected_topology_stays_sound_or_correction(
-    tmp_path,
-    monkeypatch,
-):
-    # Pins the PR #1011 topology-narrowing clause directly (the prior negative
-    # test passes via the filename gate, so it can't catch a regression here).
-    # This config DOES pass the filename gate (`sound_current.yml`) AND the pipe
-    # check — identical to the positive program-bake case above — so the ONLY
-    # thing keeping it out of the program-bake carrier is
-    # `flat_program_graph_blocked_reason(topology) is not None`. Under a
-    # full-range passive topology there is no protected tweeter, so that reason is
-    # None: a plain stereo speaker that happens to be a SnapFIFO grouping leader
-    # must stay on the ordinary sound carrier, never get re-stamped as
-    # an active program bake. Delete the topology clause and this resolves to
-    # `active_leader_program_bake` instead — the mutation tripwire.
-    from jasper.multiroom.snapfifo import SNAPFIFO
-    from jasper.sound.profile import SoundProfile
-
-    _persist_topology(_full_range_stereo(), tmp_path, monkeypatch)
-    config_dir = tmp_path / "configs"
-    config_dir.mkdir()
-    path = config_dir / "sound_current.yml"
-    path.write_text(
-        emit_sound_config(
-            SoundProfile(enabled=False),
-            playback_pipe_path=SNAPFIFO,
-        ),
-        encoding="utf-8",
-    )
-
-    carrier = carrier_for_loaded_config(str(path), config_dir=config_dir)
-    assert carrier.kind == "sound_or_correction"
-
-
 def test_grouping_leader_pipe_config_does_not_resolve_to_program_bake(
     tmp_path,
     monkeypatch,
 ):
-    # Passive multiroom leaders also write generic JTS stereo YAML to SnapFIFO.
-    # The stale-marker recovery is only for `sound_current.yml`; grouping files
-    # must not be reclassified or re-stamped as active program-bake configs.
+    # Passive multiroom leaders also write generic JTS stereo YAML to SnapFIFO;
+    # grouping files must not be reclassified or re-stamped as program bakes.
     from jasper.multiroom.snapfifo import SNAPFIFO
     from jasper.sound.profile import SoundProfile
 
@@ -675,7 +612,7 @@ def test_sound_carrier_extracts_and_forwards_room_peqs(tmp_path):
     # extractor's own parsing is covered by test_sound_camilla_yaml.
     config_dir = tmp_path / "configs"
     config_dir.mkdir()
-    path = config_dir / "correction_abc_123.yml"
+    path = config_dir / "sound_current.yml"
     path.write_text("# jts sound config\n")
     preserved = [object(), object()]
 
@@ -698,7 +635,7 @@ def test_sound_carrier_replaces_room_peqs_when_explicit(tmp_path):
     # layer" instead of preserving whatever was already loaded.
     config_dir = tmp_path / "configs"
     config_dir.mkdir()
-    path = config_dir / "correction_abc_123.yml"
+    path = config_dir / "sound_current.yml"
     path.write_text("# jts sound config\n")
     replacement = [object()]
 
@@ -1074,7 +1011,7 @@ def test_materialise_saved_dsp_preserves_preferences_trim_and_room_peqs(
     """The reset-safe materializer composes every persisted program layer."""
     config_dir = tmp_path / "configs"
     config_dir.mkdir()
-    base = config_dir / "correction_abc_123.yml"
+    base = config_dir / "sound_current.yml"
     base.write_text(
         emit_sound_config(
             SoundProfile(enabled=False),

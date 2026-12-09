@@ -25,12 +25,6 @@ from dataclasses import dataclass
 # Metadata/index budget; WAVs are stored per take. Supports 11 poses × 3 candidates × 3 levels.
 MAX_CAPTURE_PLAN_ATTEMPTS = 128
 
-# Sanity ceiling for a capture-session timeout budget — the longest a
-# session should reasonably run. Used as the upper clamp for
-# ``v2_first_begin_timeout_s`` and by any caller sizing a timeout against a
-# session's own budget.
-MAX_TTL_S = 3600
-
 
 class CaptureSpecError(ValueError):
     """A capture spec violated the contract. Raised loudly at the boundary."""
