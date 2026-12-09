@@ -1682,10 +1682,12 @@ def test_a_pass_that_dies_before_it_settles_withdraws_the_verdict(
     assert not _ready_marker(tmp_path).exists()
 
 
-def test_the_managed_aec3_fallback_publishes_the_verdict(tmp_path: Path) -> None:
-    """A managed XVF whose chip leg the DAC gate refuses still needs the bridge:
-    software AEC3 on the same UDP carrier IS the wake path there, so the
-    disclose route publishes exactly like the chip route above."""
+def test_an_unlisted_dac_with_a_stale_alignment_publishes_the_verdict(
+    tmp_path: Path,
+) -> None:
+    """The chip is the only echo canceller (ADR-0450): an unlisted DAC with a
+    disclosed-stale alignment still runs the chip carrier, so the verdict
+    publishes exactly like the chip route above."""
     _stage(
         tmp_path,
         "Array",
@@ -1704,9 +1706,9 @@ def test_the_managed_aec3_fallback_publishes_the_verdict(tmp_path: Path) -> None
 
 
 # ---------- Wake-detection leg mapping ------------------------------------
-# The reconciler maps two booleans in aec_mode.env to three underlying
-# env vars in jasper.env that the bridge + voice each read at startup.
-# These tests pin the mapping + the "clear-on-bridge-off" behavior.
+# The reconciler maps the chip-beam booleans in aec_mode.env to the leg env
+# vars in jasper.env that the bridge + voice each read at startup, and clears
+# every leg var when the bridge is off.
 
 
 def _write_mode_with_legs(
@@ -2115,7 +2117,6 @@ _CHIP_AEC_VECTOR = {"mic": "udp:9876", "chip_enabled": "1"}
     [
         ("auto", 6, _CHIP_AEC_VECTOR),
         ("xvf_chip_aec", 6, _CHIP_AEC_VECTOR),
-        ("xvf_software_aec3", 6, _CHIP_AEC_VECTOR),
         ("direct_mic", 6, _CHIP_AEC_VECTOR),
         ("auto", 2, {"mic": "Array", "chip_enabled": "0"}),
     ],
@@ -2148,7 +2149,6 @@ def test_profile_env_updates_are_consumed_by_reconciler(
 _PROFILE_VECTORS = {
     "auto": ("auto", "direct_mic", "xvf_chip_aec"),
     "xvf_chip_aec": ("xvf_chip_aec", "direct_mic", "xvf_chip_aec"),
-    "xvf_software_aec3": ("xvf_software_aec3", "xvf_software_aec3", "xvf_software_aec3"),
     "direct_mic": ("direct_mic", "direct_mic", "direct_mic"),
     "custom": ("custom", None, None),
 }
@@ -2187,6 +2187,7 @@ def test_a_stored_software_aec_choice_resolves_like_auto(
 
     assert result.returncode == 0, result.stderr
     values = _env_assignments(tmp_path / "jasper.env")
+    assert stderr_event(result.stderr, "aec_reconcile.pass")["profile"] == "auto"
     assert values["JASPER_MIC_DEVICE"] == mic_device
     assert values["JASPER_AEC_CHIP_AEC_ENABLED"] == chip_enabled
     assert not _marker(tmp_path).exists()

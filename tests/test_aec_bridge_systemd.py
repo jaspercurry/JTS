@@ -39,7 +39,7 @@ def test_bridge_camilla_dependency_is_startup_only_not_lifecycle_coupled() -> No
 def test_bridge_does_not_elect_process_wide_rt_to_avoid_rttime_startup_kill() -> None:
     """Regression guard for the 2026-06-27 jts finding: the G6 attempt elected a
     process-wide SCHED_FIFO policy plus a 200 ms RTTIME cap, but the bridge's
-    CPU-heavy startup (DTLN / WebRTC-AEC3 model load runs >200 ms) hit the RTTIME
+    CPU-heavy startup (a model load then ran >200 ms) hit the RTTIME
     hard limit while scheduled FIFO and was SIGKILLed (status=9/KILL) in a crash
     loop. jts3 has no XVF mic, so process-wide bridge RT was never exercised
     pre-merge. The bridge must run SCHED_OTHER (it keeps Nice=-10 + realtime IO).

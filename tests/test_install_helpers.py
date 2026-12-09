@@ -1639,14 +1639,13 @@ def test_install_dry_run_env_alias_and_plan_flag_match():
 def test_model_downloads_are_bounded_and_split_by_runtime_need():
     """install.sh stages model assets through the bounded
     jasper.cli.model_downloads CLI, split by runtime need: required
-    openWakeWord assets, optional wake models, optional DTLN models."""
+    openWakeWord assets and optional wake models."""
     shell_text = "\n".join(_installer_shell_texts().values())
 
     assert "urllib.request.urlretrieve" not in shell_text
     assert "python\" -m jasper.cli.model_downloads" in shell_text
     assert "stage --registry openwakeword --required" in shell_text
     assert "stage --registry wake --optional" in shell_text
-    assert "stage --registry dtln --optional" in shell_text
 
 
 def test_install_help_is_clean_and_non_root():

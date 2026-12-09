@@ -34,7 +34,7 @@ _IMPORTED_FIXTURES = (
 
 
 def test_aec_leg_restarts_reconciler(monkeypatch, tmp_path, server_with_coordinator):
-    """Leg changes use the same restart kick as the software-AEC3 toggle.
+    """Leg changes use the same restart kick as the profile toggle.
 
     The kick is `--no-block`, so nothing here observes the reconciler finish:
     the answer is 202 accepted, never a claim that it restarted."""
