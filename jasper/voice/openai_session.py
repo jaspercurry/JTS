@@ -686,10 +686,7 @@ class OpenAIRealtimeConnection(BaseLiveConnection):
                     if etype == "session.updated":
                         break
                     if etype == "error":
-                        error = _event_field(event, "error")
-                        code, error_type, message = (_event_field(error, key) for key in ("code", "type", "message"))
-                        self._log_server_error(code=code, error_type=error_type, message=message)
-                        error_cls = ValueError if openai_error_is_terminal(code=code, error_type=error_type) else RuntimeError
+                        error_cls, code, error_type, message = log_server_error(self, event)
                         raise error_cls(self._redacted(
                             error_cls(message or f"{error_type or '?'} {code or '?'}"),
                         ))
@@ -786,9 +783,7 @@ class OpenAIRealtimeConnection(BaseLiveConnection):
         if turn is not None and self._owns_turn(turn) and _is_progress_event(etype):
             turn._note_activity()
         if etype == "error":
-            error = _event_field(event, "error")
-            code, error_type, message = (_event_field(error, key) for key in ("code", "type", "message"))
-            self._log_server_error(code=code, error_type=error_type, message=message)
+            log_server_error(self, event)
             return
         if etype in ("session.created", "session.updated"):
             return
@@ -939,6 +934,18 @@ def _event_field(event, name: str):
     if isinstance(event, dict):
         return event.get(name)
     return getattr(event, name, None)
+
+
+def log_server_error(
+    conn: BaseLiveConnection, event,
+) -> tuple[type[Exception], str | None, str | None, str | None]:
+    """Log an OpenAI ``error`` event; return the exception class it maps to
+    (``ValueError`` when terminal, see ADR-0215) and its code, type and message."""
+    error = _event_field(event, "error")
+    code, error_type, message = (_event_field(error, key) for key in ("code", "type", "message"))
+    conn._log_server_error(code=code, error_type=error_type, message=message)
+    error_cls = ValueError if openai_error_is_terminal(code=code, error_type=error_type) else RuntimeError
+    return error_cls, code, error_type, message
 
 
 def _normalise_usage(usage_obj) -> dict | None:

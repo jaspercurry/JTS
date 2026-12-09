@@ -71,7 +71,7 @@ def test_catalog_defaults_are_listed_with_their_validation_status():
         model = next((m for m in provider.models if m.default), None)
         assert model is not None, f"{provider.id} model default missing"
         assert model.id == model_default
-        assert model.status is (catalog.ModelStatus.EXPERIMENTAL if provider.id == "openai_live" else catalog.ModelStatus.TESTED)
+        assert model.status is catalog.ModelStatus.TESTED
         voice = next((v for v in provider.voices if v.default), None)
         assert voice is not None, f"{provider.id} voice default missing"
         assert voice.id == voice_default

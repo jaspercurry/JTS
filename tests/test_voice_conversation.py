@@ -58,6 +58,20 @@ async def test_endpointed_answer_closes_the_turn_once_playout_drains():
     await loop._cancel_fire_and_forget_tasks()
 
 
+async def test_spend_cap_close_plays_its_cue_after_the_turn_ends():
+    loop = answered_loop()
+    played = []
+
+    async def play_cue(slug):
+        played.append((slug, loop._turns.state))
+        return True
+
+    loop._play_cue = play_cue
+    await loop._turns.finish_response("spend_cap_reached")
+    assert played == [("spend_cap_reached", State.WAKE)]
+    await loop._cancel_fire_and_forget_tasks()
+
+
 @pytest.mark.parametrize(
     "last_speech, accepted_at, drain_at, backend, followup_seconds, deadline, wait, activity_at",
     [
