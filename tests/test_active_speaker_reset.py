@@ -101,12 +101,7 @@ def test_clear_active_speaker_measurement_journey_clears_only_journey_subset(
     tmp_path: Path,
     _declared_rig: Path,
 ) -> None:
-    """A scoped "start over" clears the measurement journey and nothing else.
-
-    Preserves design_draft (driver research + manual settings + topology
-    intent), baseline_profile (the applied Layer-A anchor other subsystems
-    read as SSOT), and the declared placement.
-    """
+    """A scoped "start over" clears the measurement journey and nothing else."""
 
     journey_paths: list[Path] = []
     for env_name, filename in _MEASUREMENT_JOURNEY_ENVS.items():
@@ -151,13 +146,7 @@ def test_clear_active_speaker_measurement_journey_clears_only_journey_subset(
 
 
 class _StagePublish:
-    """A second thread standing in for a concurrent staging writer.
-
-    It does what both real writers do (``stage_protected_startup_config`` and
-    ``baseline-reemit``'s publish): take the pair's lock, publish BOTH halves
-    under it, release. Same-process is enough to contend — ``flock`` is scoped
-    to the open file description, and this opens its own.
-    """
+    """A second thread standing in for a concurrent staging writer."""
 
     def __init__(self, *, graph: Path, metadata: Path) -> None:
         self._graph = graph
@@ -199,22 +188,7 @@ def test_reset_refuses_the_staged_anchor_while_a_stage_holds_the_pair_lock(
     tmp_path: Path,
     _staged_graph_half: Path,
 ) -> None:
-    """The lost-reset race is closed: a held pair blocks ONLY its own unlink.
-
-    Interleaving, not just "a lock exists". A second thread takes the pair's
-    lock and publishes both halves while still holding it; the reset runs in
-    between. Three things have to be true at once for the race to be closed,
-    and each is asserted:
-
-      1. the staged metadata the concurrent stage published is STILL ON DISK —
-         the reset did not unlink a half of a pair another writer owns, which
-         is the lost-reset / torn-pair outcome #2590 names;
-      2. the contention is reported as THAT artifact's error, through the
-         existing ``errors``/``status="partial"`` contract — no new exception
-         type and no new return shape;
-      3. the other artifacts still cleared — the hold is scoped to the
-         one unlink, so a contending stage cannot block unrelated deletions.
-    """
+    """The lost-reset race is closed: a held pair blocks ONLY its own unlink."""
     paths = _seed_state_paths(monkeypatch, tmp_path)
     metadata = tmp_path / _STATE_ENVS["JASPER_ACTIVE_SPEAKER_STAGED_METADATA_PATH"]
     others = [path for path in paths if path != metadata]
@@ -266,13 +240,7 @@ def test_reset_takes_the_pair_lock_keyed_on_the_graph_half(
     tmp_path: Path,
     _staged_graph_half: Path,
 ) -> None:
-    """The reset locks the SAME file the two staging writers lock.
-
-    A lock keyed on the metadata half would serialize nothing: both writers
-    pass ``staged_config_path()``. Proved by holding the lock at the writers'
-    own key and observing the reset refuse — a different key would let the
-    unlink straight through.
-    """
+    """The reset locks the SAME file the two staging writers lock."""
     _seed_state_paths(monkeypatch, tmp_path)
     monkeypatch.setattr(staging_mod, "STAGED_ANCHOR_LOCK_TIMEOUT_SEC", 0.2)
     writers_key = staging_mod.staged_anchor_lock_path(
@@ -295,12 +263,7 @@ def test_measurement_journey_reset_also_locks_the_staged_anchor(
     tmp_path: Path,
     _staged_graph_half: Path,
 ) -> None:
-    """The scoped "start over" clears ``staged_config`` too, so it locks too.
-
-    Both public entry points reach the same ``_clear_paths``; this pins that
-    the in-flow reset — the one a household actually triggers mid-measurement,
-    where a concurrent stage is most likely — is not the unguarded half.
-    """
+    """The scoped "start over" clears ``staged_config`` too, so it locks too."""
     for env_name, filename in _MEASUREMENT_JOURNEY_ENVS.items():
         path = tmp_path / filename
         path.write_text('{"stale": true}\n', encoding="utf-8")

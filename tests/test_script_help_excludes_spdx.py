@@ -2,16 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Regression guard for self-documenting scripts' complete usage blocks.
-
-Several diagnostic/lab scripts print their own leading ``#`` comment block as
-``--help`` / usage text by extracting it from ``$0`` (``sed -n '2,…' "$0"``).
-The 2026-06 Apache-2.0 SPDX header sweep exposed two brittle extraction
-strategies: fixed line ranges drifted, while a decorative ``# ===`` delimiter
-truncated safety-critical help at the title box. The scripts now extract the
-contiguous leading documentation block after SPDX and stop before code. Deep
-tokens pin each block's footer, not merely its surviving title.
-"""
+"""Regression guard for self-documenting scripts' complete usage blocks."""
 
 from __future__ import annotations
 

@@ -2,12 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Active-follower CamillaDSP apply/restore arm (distributed-active Slice 3).
-
-Pins invariant 5 — a follower whose driver-only graph cannot be re-proven
-REFUSES to bond (no full-range emit) — plus the happy-path emit/apply/stash and
-the unbond restore (which must always restore an ACTIVE graph, never passive).
-"""
+"""Active-follower CamillaDSP apply/restore arm (distributed-active Slice 3)."""
 from __future__ import annotations
 
 from jasper.audio_routes.output_topology import OutputTopologyError
@@ -274,8 +269,7 @@ def test_apply_emit_gate_refusal_surfaces_as_follower_error(
     the gate's ActiveSpeakerConfigError (a ValueError) is converted to
     ActiveFollowerError (a RuntimeError) so the reconciler's `except RuntimeError`
     fail-safe-to-solo path catches it (test_main_active_follower_precheck_failure_
-    falls_back_to_solo) instead of the oneshot crashing. CamillaDSP is never
-    loaded."""
+    falls_back_to_solo) instead of the oneshot crashing."""
     import jasper.active_speaker.camilla_yaml.pipeline as camilla_yaml
 
     topology = _dual_apple_topology()
@@ -404,14 +398,7 @@ def test_live_proof_waits_for_reload_to_replace_the_previous_graph(monkeypatch):
 
 
 def test_live_proof_failure_carries_the_boundary_message(monkeypatch) -> None:
-    """The raised error must carry the issue MESSAGE, not just its code.
-
-    The boundary's codes are coarse: every way of declining reports
-    ``bass_extension_active_snapshot_unstable``. If this caller logs only the
-    code, an operator reading the journal is told "unstable" no matter what
-    actually happened — which is exactly how the 2026-08-06 bonded-pair outage
-    stayed misdiagnosed.
-    """
+    """The raised error must carry the issue MESSAGE, not just its code."""
 
     monkeypatch.setattr(
         output_topology_mod,
@@ -455,23 +442,7 @@ def test_reconcile_logs_the_boundary_reason_not_just_the_code(
     tmp_path,
     caplog,
 ) -> None:
-    """END TO END: the boundary's reason must reach the journal line.
-
-    The test above pins only the RAISE site. That is not where the detail was
-    being lost — it was lost one hop later. ``apply_prebuilt_follower_config``
-    re-wraps the RuntimeError as ``ActiveFollowerError(reason, short_message)
-    from exc``, and ``ActiveFollowerError.__init__`` passes only
-    ``short_message`` to ``super().__init__``. So the detail survived on
-    ``__cause__`` alone — and ``reconcile`` logs these with ``error=e`` and NO
-    ``exc_info``, which renders ``str(e)`` and never walks the cause. The
-    operator-visible line therefore said "failed canonical live re-proof" no
-    matter which of the boundary's causes had fired, which is how the
-    2026-08-06 bonded-pair outage stayed misdiagnosed.
-
-    So this walks all four hops with production code: boundary issue message ->
-    ``prove_live_bass_extension_graph`` -> ``apply_prebuilt_follower_config``
-    -> the rendered ``event=multiroom.reconcile.camilla_failed`` line.
-    """
+    """END TO END: the boundary's reason must reach the journal line."""
 
     monkeypatch.setattr(
         fc,
@@ -681,11 +652,7 @@ def test_restore_refuses_candidate_when_reproof_has_no_graph(
 
 
 def test_precheck_fails_closed_on_unreadable_topology(monkeypatch, tmp_path) -> None:
-    """The re-proof must use the STRICT topology loader.
-
-    A corrupt/unreadable topology.json (the filesystem-loss class) must
-    make precheck REFUSE to bond — not fall through to an empty draft where a
-    flat full-range graph would re-prove allowed and reach the tweeter."""
+    """The re-proof must use the STRICT topology loader."""
     topology = _dual_apple_topology()
     draft = _draft(topology)
     preview = build_crossover_preview(draft)

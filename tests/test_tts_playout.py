@@ -4,18 +4,6 @@
 
 """Tests for TtsPlayout's end-of-stream drain primitive and its wire
 transport.
-
-The drain primitive (``expected_drain_at`` / ``wait_drained``) is the
-load-bearing defense against the *opposite* failure: ending the turn
-before the last sample exits the DAC. The orchestrator (idle watchdog
-+ play-loop) anchors end-of-turn on this primitive, so its math has
-to track real ring contents through write/idle/flush/append cycles.
-
-``expected_drain_at`` / ``wait_drained`` are exercised directly against a
-bare ``TtsPlayout`` — no stream needed, the deadline is a plain field.
-The ring-population side — the write path that advances the deadline as
-audio is queued — needs a capturing fake stream (``FakeOutputdStream``,
-tests/_playout.py) instead of opening a real socket.
 """
 from __future__ import annotations
 
@@ -86,11 +74,7 @@ async def test_wait_drained_returns_immediately_when_idle():
 def test_drain_deadline_includes_chunk_and_tail():
     """`expected_drain_at` adds the configured tail to whatever ring
     deadline is queued (regression catch: if the `+ self._drain_tail_sec`
-    in `expected_drain_at` gets removed, this test fails).
-
-    The ring deadline itself is set directly here — populating it as
-    audio is written is the write path's job, pinned separately below
-    via ``_make_outputd``."""
+    in `expected_drain_at` gets removed, this test fails)."""
     p = TtsPlayout(drain_tail_sec=0.05)
     ring_end = time.monotonic() + 0.4
     p._ring_end_monotonic = ring_end
@@ -101,23 +85,6 @@ async def test_wait_drained_requests_the_full_remaining_deadline(monkeypatch):
     """wait_drained must ask for (at least) the deadline's remaining
     duration — the mechanism the idle watchdog leans on to never end a
     turn before the last sample exits the DAC.
-
-    A prior version of this test measured real wall-clock elapsed time
-    against a ~50ms + 50ms-slack budget. That flaked under adversarial
-    parallel load (observed elapsed 0.2989s vs. a 0.0998s budget — see
-    https://github.com/jaspercurry/JTS/issues/2066): `asyncio.sleep` only
-    guarantees it won't wake *early*, and has no upper bound on how late
-    a CPU-starved event loop resumes the sleeper. That is a scheduler
-    property outside wait_drained's own control, not a correctness bug —
-    ending a turn *early* is the failure mode this primitive defends
-    against, not sleeping "too long" under contention.
-
-    So pin the mechanism instead of the wall clock: jasper/runtime/tts_playout.py
-    imports `asyncio` as a full module, so `tts_mod.asyncio.sleep`
-    is patchable from the test side. Recording the requested duration
-    instead of actually sleeping removes the flaky scheduler dependency
-    entirely while still asserting the one thing wait_drained computes
-    and controls.
     """
     p = _make()
     wait_sec = 0.05  # keep the test fast
@@ -166,9 +133,6 @@ async def test_drain_anchors_fresh_after_idle_gap(monkeypatch):
     """The opposite of the append case: if enough wall-clock has
     passed that the prior deadline is in the past, the next write must
     anchor on now() — NOT chain onto the stale deadline.
-
-    Without this, an idle daemon would push every subsequent end-of-turn
-    further into the future based on every cue / chirp ever written.
     """
     p, _ = playout_over_fake_stream()
     chunk_sec = 0.1
@@ -242,9 +206,7 @@ def _played_mono(stream) -> np.ndarray:
 async def test_chunked_upsample_matches_the_whole_signal_at_every_join():
     """Provider audio arrives as ~95 ms deltas and each was resampled on its
     own, so both edges of every chunk were interpolated against silence — a
-    tick at ~10 joins a second. Chunked playout now reproduces the
-    whole-signal resample, delayed by the context it carries, and still emits
-    exactly two output samples per input sample.
+    tick at ~10 joins a second.
     """
     chunk = int(TtsPlayout.INPUT_RATE * 0.095)
     source = _speech_like_24k(10, chunk)
@@ -460,9 +422,7 @@ async def test_outputd_transport_caches_loudness_profile_between_chunks(monkeypa
 
 async def test_outputd_transport_pins_assistant_profile_for_one_turn(monkeypatch):
     """A mid-turn profile save (segment 1's end_segment) rewrites the
-    on-disk profile once it measures segment 1's audio. Segment 2 of the
-    SAME turn must still get segment 1's profile — not the rewrite — and
-    only `prepare_assistant_context` (the next turn) may pick it up."""
+    on-disk profile once it measures segment 1's audio."""
     monkeypatch.setattr(tts_mod, "upsample_2x", lambda arr: arr)
     profiles = [
         AssistantLoudnessProfile(
@@ -1409,12 +1369,6 @@ def test_the_shared_playout_fakes_track_the_real_surface(fake, real):
     """A fake that has drifted from the object it stands in for passes while
     the defect it should catch is present — a real adapter method gained a
     keyword its hand-rolled fakes lacked, so cancellation raised TypeError inside the tests.
-
-    So: no PUBLIC method the real class does not have (no invented surface —
-    a `_`-prefixed name is either the real one's, checked below, or the fake's
-    own bookkeeping), and wherever both classes have the name, every keyword
-    the REAL method accepts must be accepted by the fake, since production
-    code calls the fake through the real call sites.
     """
     for name, member in vars(fake).items():
         if name.startswith("__"):

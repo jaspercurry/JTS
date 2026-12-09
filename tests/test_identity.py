@@ -48,11 +48,7 @@ def test_read_identity_assembles_all_fields(monkeypatch, tmp_path):
 
 
 def test_read_identity_hostname_defaults_when_unset(monkeypatch, tmp_path):
-    """Neither source names a hostname -> the literal default.
-
-    The identity file is bound to an absent tmp path so the assertion does
-    not depend on /var/lib/jasper/identity.env being missing (it is present
-    on a Pi, and its recorded hostname now feeds this fallback)."""
+    """Neither source names a hostname -> the literal default."""
     monkeypatch.delenv("JASPER_HOSTNAME", raising=False)
     monkeypatch.setenv("JASPER_IDENTITY_FILE", str(tmp_path / "absent.env"))
     assert identity.read_identity().hostname == "jts.local"
@@ -83,9 +79,7 @@ def test_read_identity_hostname_recorded_wins_over_the_process_env(
     monkeypatch, tmp_path,
 ):
     """The record is re-read fresh; a process environment is frozen at unit
-    start. After a rename the reconciler rewrites the file, so a daemon that
-    has not restarted must answer with the new name, not the one it booted
-    with."""
+    start."""
     identity_file = tmp_path / "identity.env"
     identity_file.write_text(
         "JASPER_IDENTITY_CONFIGURED_HOSTNAME=jts5.local\n", encoding="utf-8",

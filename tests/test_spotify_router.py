@@ -148,9 +148,7 @@ def test_resolve_for_transport_no_clients_returns_none():
 
 def test_resolve_for_transport_retries_on_transient_none():
     """First call: current_playback returns None (transient blip).
-    Second call: returns real data with matching title. Resolver should
-    retry and find the match instead of returning None on the first
-    miss."""
+    Second call: returns real data with matching title."""
     jasper = AccountClient(account=Account(name="jasper"), sp=MagicMock())
     jasper.sp.current_playback = MagicMock(side_effect=[
         None,  # attempt 1: API hiccup
@@ -321,10 +319,7 @@ def test_build_clients_marks_missing_cache_as_needs_oauth(tmp_path):
 
 
 def test_classify_oauth_error_revoked_vs_other():
-    """The revoked-vs-error classifier drives the user-facing message.
-    Any error whose `.error` attr is 'invalid_grant' or whose rendered
-    text contains 'invalid_grant'/'revoked' maps to revoked; everything
-    else falls through to error."""
+    """The revoked-vs-error classifier drives the user-facing message."""
     from jasper.service_state.spotify_router import (
         ACCOUNT_ERROR, ACCOUNT_REVOKED, _classify_oauth_error,
     )
@@ -340,9 +335,7 @@ def test_classify_oauth_error_revoked_vs_other():
 
 def test_classify_oauth_error_inspects_error_attr_for_spotipy_exceptions():
     """spotipy's SpotifyOauthError carries structured `.error` and
-    `.error_description` attributes. Inspect `.error` directly so a
-    future spotipy refactor of the str() format doesn't silently
-    reclassify revoked → error and break the user-facing message."""
+    `.error_description` attributes."""
     from jasper.service_state.spotify_router import ACCOUNT_REVOKED, _classify_oauth_error
 
     class FakeSpotifyOauthError(Exception):
@@ -404,9 +397,7 @@ def test_router_refresh_if_empty_no_op_when_clients_present():
 def test_router_refresh_if_empty_rate_limited():
     """When a token is persistently revoked, every voice command would
     otherwise hammer the rebuild path → one HTTP refresh attempt per
-    voice turn. Rate-limit blocks repeat rebuild calls inside the
-    cooldown window. Uses a controlled `time.monotonic` so the test is
-    deterministic regardless of CI scheduling."""
+    voice turn."""
     from unittest.mock import patch
     from jasper.service_state.spotify_router import (
         ACCOUNT_REVOKED, AccountStatus, BuildResult,
@@ -431,9 +422,7 @@ def test_router_refresh_if_empty_rate_limited():
 
 def test_router_refresh_if_empty_retries_after_cooldown_window():
     """The flip side of rate-limiting: after the cooldown elapses, the
-    next attempt actually fires. A one-shot lockout bug (e.g. wrong
-    comparison operator) would pass the rate-limit test above but fail
-    here."""
+    next attempt actually fires."""
     from unittest.mock import patch
     from jasper.service_state.spotify_router import (
         ACCOUNT_REVOKED, AccountStatus, BuildResult,
@@ -487,9 +476,7 @@ def test_router_refresh_if_empty_no_rebuild_fn_returns_false_without_side_effect
 
 def test_router_refresh_if_empty_updates_default_name_on_rebuild():
     """When the wizard changes the default account (POST /default),
-    the rebuild_fn surfaces the new default via BuildResult.default_name.
-    Router.refresh_if_empty must mirror it onto self.default_name so
-    subsequent active() calls route to the new default."""
+    the rebuild_fn surfaces the new default via BuildResult.default_name."""
     from jasper.service_state.spotify_router import (
         ACCOUNT_OK, AccountStatus, BuildResult,
     )
@@ -652,13 +639,7 @@ def test_build_clients_classifies_invalid_grant_from_real_spotipy(tmp_path):
     given a cache file with an expired access_token + revoked
     refresh_token, attempts the refresh and Spotify's auth server
     returns HTTP 400 + invalid_grant. build_clients must classify
-    that as ACCOUNT_REVOKED and skip the client.
-
-    Mocks spotipy at the HTTP transport layer (requests.Session.post)
-    rather than at any spotipy boundary, so this would catch a
-    regression even if spotipy refactored its internal exception
-    handling. This is the test that would have caught the original
-    production bug end-to-end."""
+    that as ACCOUNT_REVOKED and skip the client."""
     import json
     from unittest.mock import MagicMock, patch
     from jasper.service_state.spotify_router import ACCOUNT_REVOKED, build_clients
@@ -800,17 +781,7 @@ def test_build_clients_dedupes_persistent_account_warnings(
 def test_failure_log_cache_evicted_on_recovery(tmp_path, monkeypatch, caplog):
     """Core invariant: when an account transitions back to ACCOUNT_OK,
     its failure-log entries are evicted so a future failure logs at WARNING
-    again rather than being silently suppressed as a DEBUG repeat.
-
-    Sequence:
-      1. build_clients → failure (revoked) → WARNING logged, key cached
-      2. build_clients → failure again → suppressed (DEBUG, key cached)
-      3. build_clients → SUCCESS (ok) → cache evicted for this account
-      4. build_clients → failure again → WARNING logged again (not suppressed)
-
-    Mutation check: removing the _evict_failure_log_cache call from the
-    ACCOUNT_OK path breaks step 4 — the failure is still suppressed (DEBUG)
-    even though the account recovered and failed again."""
+    again rather than being silently suppressed as a DEBUG repeat."""
     import json
     from unittest.mock import patch, MagicMock
     from jasper.service_state import spotify_router as router_mod
@@ -891,12 +862,7 @@ def test_failure_log_cache_eviction_does_not_affect_other_accounts(
 ):
     """Evicting one account's failure-log entries on recovery must not
     clear entries for other accounts — those other accounts may still
-    be in a failure state and their dedup should be preserved.
-
-    Includes a PREFIX-named sibling ("jasper2") so the eviction's key
-    match must be EXACT, not a prefix. Mutation: changing
-    `k[0] == account_name` to `k[0].startswith(account_name)` wrongly
-    evicts "jasper2" when "jasper" recovers, and this test fails."""
+    be in a failure state and their dedup should be preserved."""
     from jasper.service_state import spotify_router as router_mod
     from jasper.service_state.spotify_router import _evict_failure_log_cache
 
@@ -925,11 +891,7 @@ def test_failure_log_cache_hard_cap_bounds_never_recovering_account(
     """Backstop bound: an account that never recovers but keeps emitting
     ACCOUNT_ERROR with varying detail strings (network errors with
     changing addresses/ports/request-IDs → distinct cache keys) must not
-    grow the cache without limit. The hard cap drops oldest-first so the
-    cache never exceeds _ACCOUNT_FAILURE_LOG_CACHE_MAX.
-
-    Mutation: removing the _cap_failure_log_cache() call lets the cache
-    grow to the full number of distinct keys, and this test fails."""
+    grow the cache without limit."""
     from jasper.service_state import spotify_router as router_mod
     from jasper.service_state.spotify_router import (
         _ACCOUNT_FAILURE_LOG_CACHE_MAX, _log_account_unavailable, ACCOUNT_ERROR,

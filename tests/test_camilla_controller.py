@@ -338,7 +338,8 @@ async def test_every_graph_door_refuses_a_config_above_the_hearing_ceiling(
     """NN-1 holds at the controller, not only inside ``apply_dsp_config``'s
     file transaction: each door asks the one rule before it mutates anything,
     and the refusal is a ValueError so no ``except CamillaUnavailable`` site
-    swallows it. See ADR-0313."""
+    swallows it.
+    See ADR-0313."""
     fake = _FakeClient()
     cam = _controller(fake, tmp_path)
     loud = tmp_path / "loud.yml"
@@ -457,11 +458,6 @@ async def test_every_pipeline_replacement_is_bracketed_by_a_duck(
     """The headroom gain can move tens of dB across a swap at an unchanged
     volume; each mutation that REPLACES the pipeline must duck the fader
     before it and restore after.
-
-    ``patch_config`` is deliberately absent and is pinned separately below:
-    it writes one declared parameter of an already-running filter, so there is
-    no new graph whose headroom could step. Its exclusion is the claim, so it
-    gets its own assertion rather than a silent gap in this one.
     """
     fake = _FakeClient()
     duck = -camilla_module.GRAPH_SWAP_DUCK_DB
@@ -649,8 +645,7 @@ async def test_swap_below_the_duck_clamp_boundary_skips_the_duck(
 ) -> None:
     """Guards the clamp boundary only. A fader within GRAPH_SWAP_DUCK_DB of
     MIN_MAIN_VOLUME_DB cannot be ducked further without clamping, so the swap
-    runs without one. It is unreachable from the product fader range — 0-1%%
-    listening is around -60 dB and the duck still applies there."""
+    runs without one."""
     fake = _FakeClient()
     fake.volume.values.append(camilla_module.MIN_MAIN_VOLUME_DB + 1.0)
     fake.ops.clear()
@@ -803,12 +798,7 @@ async def test_failure_memory_skips_the_retry_only_inside_the_window(
 ):
     """A wedged websocket must not charge every caller two connect timeouts.
     Each attempt burns CAMILLA_OPERATION_TIMEOUT_S, so the window is judged
-    from before the attempt; a reachable daemon disarms the memory. When
-    ``recovers`` is the string ``"retry"``, the disarming call itself only
-    succeeds on its retry (its first attempt is config-rejected, which
-    bypasses stale memory rather than a real transport failure) -- pinning
-    that a retry that succeeds disarms the memory too, not only a first
-    attempt that does."""
+    from before the attempt; a reachable daemon disarms the memory."""
     from camilladsp.exceptions import ConfigValidationError
 
     clock = types.SimpleNamespace(now=0.0, healthy=False)
@@ -880,11 +870,7 @@ async def test_call_classifies_config_validation_error_as_config_rejected(monkey
     (e.g. "Use of missing mixer 'split_active_2way'") used to be folded into
     the same ``CamillaUnavailable`` a dead/unreachable daemon raises, so the
     journal logged ``reason=CamillaUnavailable`` while Camilla was up and
-    answering. Exercised directly against the REAL
-    ``camilladsp.exceptions.ConfigValidationError`` (the pip package is a real
-    project dependency, not a fake stand-in) via ``_call``'s own retry/classify
-    boundary -- bypassing transport with a stubbed ``_ensure`` the same way
-    ``test_wall_budget_aborts_each_attempt_and_bounds_retry`` does above."""
+    answering."""
     from camilladsp.exceptions import ConfigValidationError
 
     from jasper.audio_control.camilla import CamillaConfigRejected

@@ -2,11 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""R5/R9 — binary resolution and the argv contract, plus the replay paths.
-
-Every subprocess call is mocked (``subprocess.run``) — no real camilladsp
-binary, no real systemctl. Deterministic, no sleeps, no network.
-"""
+"""R5/R9 — binary resolution and the argv contract, plus the replay paths."""
 
 from __future__ import annotations
 
@@ -312,17 +308,7 @@ def test_render_config_argv_carries_the_bracketed_fader_gain(
     fader gain" for the pinned build, and a render that omits it is
     systematically off by the fader's dB (silently permissive on the
     Discovery path, since finish_discovery never cross-checks against a
-    live capture).
-
-    Uses a NEGATIVE ``fader_db`` deliberately: JTS fader values are always
-    ``<= 0`` dB, and the pinned v4.1.3 README's "Initial volume" section
-    documents that clap (no ``allow_hyphen_values`` on this ``Arg``) parses
-    a SPACE-separated ``--gain -6.5`` (two argv tokens) as broken —
-    "have a space before the minus sign and do **NOT** work" — while
-    ``--gain=-6.5`` (one token) works. A test asserting only the two-token
-    shape would pass regardless of which form the code actually emits
-    (this mock never invokes real clap), so the assertion below pins the
-    single-token ``=`` form specifically."""
+    live capture)."""
 
     output_path = tmp_path / "out.raw"
     seen_argv: list[Any] = []
@@ -429,23 +415,7 @@ def test_render_config_refuses_on_nonzero_exit(
 def test_render_config_refuses_on_timeout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Also the ordering guard for ``render_config``'s two ``subprocess`` arms.
-
-    The match is ANCHORED, and that anchor is the whole guard. ``TimeoutExpired``
-    subclasses ``SubprocessError``, so if those two ``except`` arms were ever
-    swapped, a timeout would be caught by the bounds arm — whose message
-    interpolates the exception, and ``TimeoutExpired`` renders as ``Command
-    '...' timed out after 5.0 seconds``. An unanchored ``match="timed out"`` is
-    a ``re.search`` and finds that substring in the WRONG message, so it passes
-    under the swap and guards nothing (measured: swapped, all 54 cases in this
-    file still passed). ``^render timed out after`` cannot match the bounds
-    message, so it fails.
-
-    What the swap would cost is diagnosis, not the exit code: every genuine
-    300-second render timeout on the Pi would be reported as a bounds-setup
-    failure, for a render whose bounds were fine and which then ran for five
-    minutes — on the only offline-render instrument the bench has.
-    """
+    """Also the ordering guard for ``render_config``'s two ``subprocess`` arms."""
 
     def _responder(argv, kwargs):  # type: ignore[no-untyped-def]
         raise subprocess.TimeoutExpired(cmd=argv, timeout=kwargs.get("timeout", 0))
@@ -524,11 +494,7 @@ def test_hashing_an_unreadable_file_is_a_render_error(tmp_path: Path) -> None:
 def test_a_directory_at_the_render_destination_is_a_render_error(
     tmp_path: Path,
 ) -> None:
-    """The case #2020 measured escaping to exit 1.
-
-    A directory satisfies the ``exists()`` guard and then fails to unlink. The
-    refusal lands before any subprocess starts, so no binary is involved.
-    """
+    """The case #2020 measured escaping to exit 1."""
 
     output_path = tmp_path / "output.raw"
     output_path.mkdir()
@@ -548,27 +514,7 @@ def test_a_directory_at_the_render_destination_is_a_render_error(
 def test_a_child_that_cannot_apply_the_bounds_is_a_render_error(
     tmp_path: Path,
 ) -> None:
-    """A ``preexec_fn`` failure is ``SubprocessError``, NOT ``OSError``.
-
-    CPython's ``_posixsubprocess`` deliberately declines to report the child's
-    failure as an ``OSError``, so an ``except OSError`` alone never sees it and
-    it escapes to the caller as itself.
-
-    The trigger is real, not stubbed: ``nice=-5`` makes ``os.nice()`` inside
-    the actual ``_rlimit_preexec`` raise ``PermissionError`` in the actual
-    child. So this exercises the whole path — real ``subprocess.run``, real
-    ``preexec_fn``, real fork — rather than asserting the handler against a
-    hand-thrown exception. It needs no camilladsp: the child dies in
-    ``preexec_fn``, before ``exec``.
-
-    The precise condition is narrower than "requires privilege": on Linux it is
-    governed by ``RLIMIT_NICE``, which defaults to 0 but can be raised by
-    ``ulimit -e``, a unit's ``LimitNICE=``, or ``docker --ulimit nice=``. On a
-    host that has raised it, the child SUCCEEDS, ``/bin/echo`` exits 0, and this
-    case fails on "produced no output file" instead of the expected match — a
-    false red rather than a false green, and not CI-exposed, since GitHub
-    runners and Docker both default it to 0.
-    """
+    """A ``preexec_fn`` failure is ``SubprocessError``, NOT ``OSError``."""
 
     bounds = render.RenderBounds(
         timeout_s=30.0,
@@ -620,15 +566,7 @@ def test_an_unstattable_render_binary_is_a_render_error(
 def test_an_uninspectable_render_output_is_a_render_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The result block: ``is_file()``/``stat()`` after the binary exited 0.
-
-    The bundle goes unsearchable DURING the render, which is the only trigger
-    that can be constructed hardware-free: the destination-prep block ran while
-    the directory was still fine, and a plain missing file is reported as
-    "produced no output file" rather than as an OS failure. It is not the only
-    trigger that exists — ``stat`` also fails on EIO from failing media, on
-    ESTALE over NFS, and on a symlink loop introduced during the render window.
-    """
+    """The result block: ``is_file()``/``stat()`` after the binary exited 0."""
 
     bundle = tmp_path / "bundle"
     bundle.mkdir()

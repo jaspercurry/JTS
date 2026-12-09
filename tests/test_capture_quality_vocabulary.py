@@ -2,33 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""One vocabulary per question, and no second declaration of one.
-
-``jasper.audio_measurement.quality_model`` owns both halves of the
-capture-quality model: the THRESHOLDS (already shared) and, since 2026-08-22,
-the WORDS the verdicts crossing them are spelled in — :data:`TrustLevel`
-("how much do I trust this number?").
-
-Before that, every surface reporting one declared its own. Copies that agree
-are still copies, and each one is a chance to disagree — one had already taken
-it: the crossover-v2 feature classifier wrote ``med`` where the room surfaces
-wrote ``medium``, so a banked lab artifact and a room report answered one
-question in two spellings.
-
-These tests pin the words themselves, so a seventh surface cannot re-open the
-question by declaring a seventh ``Literal``. That qualifier is the honest
-bound, not modesty: the scan below detects a ``Literal[...]`` declaration, so a
-copy of the same words in another SHAPE — a ``frozenset``, a rank ``dict``, a
-bare ``-> str`` returning them, a hand-mirrored JS array — is invisible to it.
-What each test catches:
-
-* the redeclaration scan — a surface that re-declares it as a ``Literal``
-  instead of importing it (``typing.Literal`` is cached, so an identical
-  re-declaration IS the same object);
-* the refusal test — the one rank that is deliberately NOT this vocabulary,
-  pinned so nobody "unifies" it by mistake;
-* the synthetic-key test — a copy key readable as a verdict value it is not.
-"""
+"""One vocabulary per question, and no second declaration of one."""
 from __future__ import annotations
 
 import ast
@@ -53,33 +27,17 @@ _CANONICAL_SETS = {
 
 
 def test_the_no_evidence_slot_is_not_a_trust_level() -> None:
-    """"We did not measure this" is not a low reading.
-
-    A consumer that cannot tell them apart treats a missing noise floor as a
-    bad one — which is why ``unavailable`` sits beside :data:`TrustLevel`
-    rather than inside it.
-    """
+    """"We did not measure this" is not a low reading."""
     assert TRUST_UNAVAILABLE not in _TRUST_WORDS
 
 
 def test_the_no_evidence_slot_keeps_its_published_spelling() -> None:
-    """``TRUST_UNAVAILABLE``'s VALUE is a wire contract, not an internal name.
-
-    Python callers import the constant, so renaming the symbol is free — but
-    the STRING is written into banked artifacts and read back by readers that
-    cannot import anything. Change the value and those readers silently start
-    treating "not measured" as a real trust rank. Pinned here because no
-    Python type can reach across that boundary.
-    """
+    """``TRUST_UNAVAILABLE``'s VALUE is a wire contract, not an internal name."""
     assert TRUST_UNAVAILABLE == "unavailable"
 
 
 def _literal_word_sets(tree: ast.AST) -> list[frozenset[str]]:
-    """Every ``Literal["a", "b", ...]`` in one module, as its member set.
-
-    AST-based, so a docstring or comment quoting the words does not count —
-    only an actual type declaration does.
-    """
+    """Every ``Literal["a", "b", ...]`` in one module, as its member set."""
     out: list[frozenset[str]] = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.Subscript):
@@ -104,13 +62,7 @@ def _literal_word_sets(tree: ast.AST) -> list[frozenset[str]]:
 
 
 def test_no_module_redeclares_a_canonical_word_set() -> None:
-    """Only quality_model may DECLARE these words; everyone else imports them.
-
-    This is the guard the alias test cannot be: a module that writes
-    ``Severity = Literal["info", "warn", "fail"]`` of its own passes every
-    member comparison in this file and is still a second source of truth —
-    the exact shape that let ``med`` diverge in the first place.
-    """
+    """Only quality_model may DECLARE these words; everyone else imports them."""
     owner = "jasper/audio_measurement/quality_model.py"
     offenders: dict[str, list[str]] = {}
     for path in sorted(_JASPER.rglob("*.py")):
@@ -144,17 +96,7 @@ def test_an_unknown_confidence_is_kept_verbatim() -> None:
 
 
 def test_the_snr_refusal_rank_is_deliberately_a_different_vocabulary() -> None:
-    """``snr_policy``'s rank must NOT be folded into :data:`TrustLevel`.
-
-    It looks like a trust rank — the magnitude class even reads the same two
-    thresholds — and is not one. It REFUSES a decision, ships a
-    ``shortfall_db`` saying how many dB would clear it, and is scoped per
-    decision class, so one capture is legitimately magnitude-``ok`` and
-    alignment-``insufficient`` at once. Two trust labels contradicting each
-    other on one number would be a bug; two refusals about two different
-    decisions is the split policy working. Pinned so the resemblance never
-    gets "fixed".
-    """
+    """``snr_policy``'s rank must NOT be folded into :data:`TrustLevel`."""
     rank_words = set(snr_policy._VERDICT_RANK)
     assert rank_words.isdisjoint(_TRUST_WORDS), (
         "the SNR refusal rank started sharing words with the trust vocabulary "

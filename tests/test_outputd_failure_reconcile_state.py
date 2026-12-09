@@ -2,13 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The one reader of jasper-outputd's park record.
-
-The record is written by a shell ``ExecStopPost=`` helper, removed by the
-unit's ``ExecStartPost=``, and read back in Python by two surfaces
-(jasper-doctor, ``/state.resilience``), so these pin both halves: the reader's
-branches, and the path literal it duplicates from the two files that own it.
-"""
+"""The one reader of jasper-outputd's park record."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -114,11 +108,6 @@ def test_the_env_override_matches_the_scripts_own_name(tmp_path, monkeypatch):
 def test_the_record_path_is_the_one_the_script_writes_and_the_unit_removes():
     """A literal duplicated across a shell writer, a unit file and a Python
     reader is exactly the set that drifts.
-
-    The retirer (jasper-unpark) takes the path as argv, not an env read of its
-    own — it is shared with jasper-camilla.service's different record — so the
-    unit is what has to honor the variable: one Environment= the writer's
-    ExecStopPost= and the retirer's ExecStartPost= both run under.
     """
     script = SCRIPT.read_text()
     unit = UNIT.read_text()

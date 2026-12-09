@@ -2,14 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pin env-file modes for cross-user daemon reads.
-
-The broad `/var/lib/jasper` state files that jasper-control still fresh-reads
-must be 0640 for the shared `jasper` group. The real secrets live in sibling
-compartments (`jasper-secrets`, `jasper-intsecrets`); those files
-still use mode 0640, but their group membership and relocation are pinned by the
-compartment hardening/migration tests instead of this broad-widening guard.
-"""
+"""Pin env-file modes for cross-user daemon reads."""
 from __future__ import annotations
 
 import os

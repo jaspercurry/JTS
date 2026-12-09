@@ -84,12 +84,7 @@ def _assert_household_copy(code: str, field: str, text: str) -> None:
 def test_every_reason_renders_household_copy_never_a_bare_code():
     """``crossover_v2_flow``'s §5.10 header states the contract in prose —
     "never a bare code reaches the household; the envelope renders each through
-    its template copy" — and nothing asserted it. Pin it for the WHOLE registry,
-    not just the code this issue was filed about.
-
-    EVERY copy-carrying field is checked independently: a mutation that turned
-    the message or ``next_action.label``, the copy-carrying field this issue
-    added, into a slug must fail this test."""
+    its template copy" — and nothing asserted it."""
 
     assert REASON_REGISTRY, "the registry must not be empty"
     for code, spec in REASON_REGISTRY.items():
@@ -235,12 +230,7 @@ def test_classifier_preserves_typed_conditioning_slug():
 
 
 def test_the_two_conditioning_branches_name_two_different_levers():
-    """#1820 again: a refusal must not send the household to a dead control.
-
-    ``abs(P) < floor`` does not involve ``C``, so "change the crossover
-    frequency" cannot clear it; ``abs(C/P) > cap`` is the branch Fc moves.
-    Same slug either way, so the journal stays correlatable.
-    """
+    """#1820 again: a refusal must not send the household to a dead control."""
     from jasper.audio_measurement.program_analysis import ConfiguredPathConditioningError
     from jasper.audio_measurement.program_analysis.model import (
         ILL_CONDITIONED_PROTECTION_DEEMBEDDING,
@@ -300,19 +290,7 @@ def _profile(topology, *, saved_at: str = "2026-07-28T12:00:00Z"):
 
 @pytest.fixture()
 def session_open(monkeypatch, tmp_path):
-    """Drive the REAL session-open path with real driver-safety evaluation.
-
-    Only the seams this test is not about are stubbed: the crossover-preview
-    ensure (global disk state) and the evidence-store bundle I/O. The safety
-    profile, its evaluation, the topology, and the ceiling/volume derivations
-    are all real, so the gate under test is the production one.
-
-    ``calls`` records the two side effects that must NOT happen on a refused
-    pre-flight — the evidence-store bundle open (the first durable write after
-    the gate) and ``_mint_wired_session`` (the wired-mic session that opens the
-    measurement). That seam is wired to raise if it is ever reached, so "no
-    session minted" is pinned by construction, not by absence of an assertion.
-    """
+    """Drive the REAL session-open path with real driver-safety evaluation."""
     from jasper.active_speaker import preflight_live
     from tests.test_preflight import ready_facts
     monkeypatch.setattr(v2state, "_state_path", lambda: tmp_path / "v2_state.json")

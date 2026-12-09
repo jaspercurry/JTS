@@ -89,13 +89,6 @@ def _profiled_conductor(*, woofer_peak: float, tweeter_peak: float):
 def test_composed_programs_admit_at_shaped_caps(tmp_path, woofer_peak, tweeter_peak):
     """CHECK and MEASURE admit at the JTS3-shaped caps; VERIFY (no admission
     path — it rides the applied graph) is clamped to the most restrictive cap.
-
-    This is the pin that was missing (the conductor knew the caps but the fake
-    play seam never admitted). The readmit gate REFUSES VERIFY by design
-    (test_active_speaker_program_admission.test_verify_program_not_admitted_here
-    pins that — VERIFY is mono/summed with no per-driver target), so VERIFY's
-    equivalent safety proof is its compose-time clamp: no segment can exceed the
-    binding cap that its summed signal reaches every driver at.
     """
     from jasper.active_speaker.program_admission import (
         ProgramAdmissionError,
@@ -292,9 +285,7 @@ def test_check_pilot_delta_is_the_delta_measure_pilots_actually_use():
     """#1825's pilot floor reserves `hi_seg.gain_db - lo_seg.gain_db` read off
     the CHECK program — because that is what MEASURE's own leading pair will
     drop its quiet side by (`SessionExcitation.pilot_gains` /
-    `PILOT_LEVEL_DELTA_DB`). If the
-    two ever diverged the floor would be mis-sized in silence, so pin them
-    equal at the composers that produce them."""
+    `PILOT_LEVEL_DELTA_DB`)."""
 
     fakes = FakeSeams()
     fakes.check = _check_analysis_with_solves

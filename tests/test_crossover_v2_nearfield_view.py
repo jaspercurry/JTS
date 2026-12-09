@@ -119,9 +119,8 @@ def test_a_drivers_distance_step_stops_at_its_own_trusted_band():
 
 def test_a_driver_in_front_and_behind_reads_apart_and_each_take_states_its_gate():
     """A driver's takes in front and behind at one distance are two placements,
-    never pooled, and a step pairs two distances of one kind only. Each take
-    states the gate its sweeps ran: gated only if every sweep was, at the
-    shortest window (ADR-0383 §2)."""
+    never pooled, and a step pairs two distances of one kind only.
+    See ADR-0383."""
     takes = [_take("front", "woofer", 500, 86.0, kind="bearing", gate_ms=(6.0, 5.0, 6.0)),
              _take("behind", "woofer", 500, 70.0, seed=1, kind="behind", gate_ms=(6.0, None, 6.0)),
              _take("behind_far", "woofer", 1000, 64.0, seed=2, kind="behind", gate_ms=(8.0,) * 3)]
@@ -154,9 +153,8 @@ def test_the_pose_names_the_window_a_one_driver_take_is_read_through():
 def test_placements_past_the_near_field_read_the_gated_band_their_takes_banked(tmp_path, capsys):
     """One-driver takes past 100 mm read gated, each placement stating the band
     its take banked from the declared room at its own distance, a pose at the
-    mark at 1 m. Both gate floors sit above the whole step band, so the step
-    says so rather than grading, and no band row below a floor is trusted
-    (ADR-0366)."""
+    mark at 1 m.
+    See ADR-0366."""
     room = DeclaredGeometry(speaker_height_m=1.0, mic_height_m=1.0, distance_m=1.0)
     bundle = tmp_path / "sessions" / "nearfield"
     bundle.mkdir(parents=True)
@@ -209,9 +207,7 @@ def test_a_placement_states_the_band_its_take_banked_and_a_curve_without_one_ref
 def test_a_driver_reads_raw_with_its_fader_and_played_graph_divided_out():
     """A placement's raw curve pools its takes' settled sweeps with the fader
     and the played graph divided out, so takes played through different pads
-    read one driver on one reference, over the band they swept only. A take
-    whose graph was not read back, or cannot be modelled, or whose curve sits
-    on another grid stays out of it, and the rest of the view still reads (#5713)."""
+    read one driver on one reference, over the band they swept only."""
     coarse = _take("coarse", "woofer", 15, 70.0, seed=3)
     curve, = coarse["curves"]
     coarse["curves"] = [{**curve, **{key: curve[key][::2] for key in ("freqs_hz", "magnitude_db")},
@@ -252,8 +248,7 @@ def test_drivers_of_one_size_at_one_placement_are_flagged_when_they_play_apart(
         tmp_path, capsys, driver, distance_mm, stimulus_dbfs, kind, flagged):
     """Two drivers of one role at one near-field position are compared per unit of
     drive: the median over each driver's kept takes of level less the stimulus
-    gain and fader its set played. More than 3 dB apart is flagged; a take not
-    kept, another role, another position or a far pose never compares (#5714)."""
+    gain and fader its set played."""
     bundle = tmp_path / "sessions" / "nearfield"
     bundle.mkdir(parents=True)
     (bundle / "info.json").write_text(json.dumps({"session_id": bundle.name}))

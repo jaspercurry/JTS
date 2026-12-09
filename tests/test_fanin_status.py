@@ -2,12 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""jasper-fanin STATUS interpretation predicates (`jasper.fanin.status`).
-
-The single owner of the ``source=="direct"`` combo-mode contract, shared by
-jasper-control's /state aggregator, jasper-doctor, and (future) the route-latency
-harness / mux — so the magic string isn't copied per caller.
-"""
+"""jasper-fanin STATUS interpretation predicates (`jasper.fanin.status`)."""
 from __future__ import annotations
 
 import pytest

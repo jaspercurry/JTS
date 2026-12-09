@@ -2,15 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for jasper.platform.log_event — the canonical structured-log emitter.
-
-Pins the logfmt rendering (so the on-the-wire `event=` shape stays
-grep-stable), the quoting/escaping that fixes the broken-parse bug for
-values with whitespace/`=`/quotes (the SSID-with-a-space case), the
-predictable scalar rendering, the opt-in JASPER_LOG_JSON sink, and the
-fact that `log_event` routes through the caller's own logger at the
-requested level. All stdlib, no hardware.
-"""
+"""Tests for jasper.platform.log_event — the canonical structured-log emitter."""
 from __future__ import annotations
 
 import json

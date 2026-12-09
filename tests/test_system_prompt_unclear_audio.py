@@ -23,8 +23,7 @@ def test_unclear_audio_lists_fragment_trigger():
     """The model needs the explicit 'fragment' trigger; without it, the
     model perceives 'transcript came back, it's short' as 'audio was
     clear and the user said exactly that one word' and then hallucinates
-    a tool call. Pinning these literal example fragments because they
-    are the exact ones observed in production failures."""
+    a tool call."""
     from jasper.voice.prompt import build_system_instruction
     prompt = build_system_instruction(location="")
     assert "fragment" in prompt.lower()
@@ -35,9 +34,7 @@ def test_unclear_audio_lists_fragment_trigger():
 def test_unclear_audio_lists_empty_args_antipattern():
     """The model is observed calling tools with empty-string args
     (`{'direction': '', 'line': ''}`, `{'station_label': ''}`) as a
-    hallucination signature. Including this anti-pattern in the prompt
-    lets the model self-detect: 'I'm about to pass empty strings — I
-    must be guessing.'"""
+    hallucination signature."""
     from jasper.voice.prompt import build_system_instruction
     prompt = build_system_instruction(location="")
     assert "empty-string arguments" in prompt

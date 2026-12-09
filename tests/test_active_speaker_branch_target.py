@@ -4,15 +4,6 @@
 
 """R10a: the crossover-shaped fit objective (#1817) and its stopband guard
 (#1968).
-
-Three groups, in the order a reader should meet them:
-
-1. :mod:`jasper.active_speaker.branch_target`'s own contract — what the record
-   promises about shape, level, contribution and the gain band.
-2. The #1817 closure, end to end on the fit engine: a driver that is PERFECT
-   behind its crossover attracts no correction.
-3. The structural guard, including a test that proves it is load-bearing by
-   running the identical fit with the guard withheld.
 """
 from __future__ import annotations
 
@@ -76,22 +67,14 @@ def _bell(center_hz: float, height_db: float, width_oct: float) -> np.ndarray:
 
 
 def test_a_branch_with_no_committed_crossover_has_no_target():
-    """No committed region -> ``None``, never a flat stand-in.
-
-    The emitter builds its filters from the same regions, so such a branch runs
-    FULL RANGE in the emitted graph: it has no shape to be held to and no
-    stopband to guard. ``None`` is also what routes the fit down its exact
-    pre-R10a path, which is what keeps a one-way box and the room-correction
-    lane byte-identical.
-    """
+    """No committed region -> ``None``, never a flat stand-in."""
     assert branch_target((), _FREQS_HZ) is None
 
 
 def test_the_target_shape_is_the_committed_crossovers_own_magnitude():
     """The shape is not a re-derivation — it IS
     ``branch_chain.crossover_response_db`` of the committed sections, the
-    digital filter CamillaDSP realizes. One owner, so the shape the fit aims at
-    and the filter the graph runs cannot drift."""
+    digital filter CamillaDSP realizes."""
     target = branch_target(_LOWPASS, _FREQS_HZ)
     assert target is not None
     np.testing.assert_allclose(
@@ -102,11 +85,6 @@ def test_the_target_shape_is_the_committed_crossovers_own_magnitude():
 def test_centring_moves_shape_not_level():
     """``centred_on`` subtracts the shape's own median over the level band, so
     the target curve's median there equals ``target_level_db`` exactly.
-
-    This is the property that let #1817 be closed WITHOUT changing what
-    ``target_level_db`` means to its four level consumers: the scalar still
-    reads as "where this driver's passband sits", and the curve adds only the
-    difference from flat.
     """
     target = branch_target(_LOWPASS, _FREQS_HZ)
     assert target is not None
@@ -133,8 +111,7 @@ def test_an_empty_level_mask_centres_nothing():
 def test_contribution_is_an_amplitude_fraction_that_falls_through_the_crossover():
     """``contribution`` is this branch's output as a fraction of its own full
     output: ~1.0 deep in the passband, falling monotonically through the
-    crossover, always inside [0, 1]. It reads the RAW shape (never the centred
-    one) because it is a physical quantity, not a shape relative to a level."""
+    crossover, always inside [0, 1]."""
     target = branch_target(_LOWPASS, _FREQS_HZ)
     assert target is not None
     assert np.all(target.contribution >= 0.0)
@@ -248,9 +225,7 @@ def _perfect_branch_fit(*, shaped: bool):
 
 def test_a_target_built_on_the_wrong_grid_is_refused_loudly():
     """The composer has both the driver response's native grid and the
-    envelope's in scope, and only the envelope's is the fit's. Handing the
-    wrong one used to surface as an ``IndexError`` from inside a median
-    several frames down; it is a named ``ValueError`` at the boundary now.
+    envelope's in scope, and only the envelope's is the fit's.
     """
     resp, envelope = _perfect_branch_env()
     wrong_grid = branch_target(_LOWPASS, _FREQS_HZ)
@@ -263,29 +238,6 @@ def test_a_target_built_on_the_wrong_grid_is_refused_loudly():
 def test_a_flat_driver_behind_its_crossover_attracts_no_correction():
     """**#1817, closed.** The canonical instance: a driver with nothing wrong
     with it, measured through its own LR4, must not be corrected at all.
-
-    Against the FLAT target the same driver attracted a lift just inside its
-    own band edge — the issue measured +2.379 dB at 1570.6 Hz (0.79*Fc) — for
-    the sole reason that its crossover's rolloff read as a driver deficit.
-    Against the crossover-shaped target there is nothing to correct, because
-    the branch already IS its target.
-
-    The residual is pinned too, not just the filter count: it falls from
-    2.5759 dB rms to 0.0124 dB, which is the statement that the shaped target
-    is not merely *declining* to correct but is actually the curve the branch
-    already sits on.
-
-    **The 0.0124 was 0.0230 before #2523**, on the same fixture and the same
-    filters (none). What moved is the band the FIT claim is made over: the
-    residual now runs to the SOLVE band's edge rather than the adaptive trim's
-    (2597.9 -> 2259.0 Hz here), and the bins it drops are the ones where the
-    branch's own measured curve parts company with the IDEAL crossover it is
-    graded against. Both numbers say "this branch already IS its target"; the
-    smaller one says it over the span the fit actually solved.
-
-    **OBSERVE is the layer that still covers everything** — it is whole-grid
-    by construction, independent of the band, and it is what keeps the deep
-    stopband disclosed rather than merely unsolved.
     """
     shaped = _perfect_branch_fit(shaped=True)
     assert shaped.filters == ()
@@ -295,15 +247,6 @@ def test_a_flat_driver_behind_its_crossover_attracts_no_correction():
 def test_the_flat_target_is_what_put_a_filter_on_a_perfect_driver():
     """The other half of the claim above, so it is a MEASURED contrast rather
     than an assertion about one arm.
-
-    Identical driver, identical envelope, identical radiating bound; the only
-    difference is whether the fit is handed its branch's shape. The flat-target
-    arm corrects a driver that is already perfect.
-
-    **The flat arm reproduces #1817's own measurement to four decimals** —
-    one Peaking filter, +2.3786 dB at 1570.6 Hz — which is what makes this a
-    regression record for that issue rather than a demonstration of some
-    neighbouring effect.
     """
     flat = _perfect_branch_fit(shaped=False)
     shaped = _perfect_branch_fit(shaped=True)
@@ -353,20 +296,6 @@ _FIXTURE_BAND_HI_HZ = 2000.0
 def _lift_inputs():
     """A branch whose deficit sits right at its radiating edge — the shape that
     makes a boost's SKIRT reach into the stopband.
-
-    The dip is centred at the -3 dB edge itself (0.801*Fc = 1602.9 Hz) and is
-    broad, so the bell the designer answers it with is low-Q and wide.
-
-    **``band_mask`` stops at 2000 Hz, and that is the whole point of the
-    fixture.** The gain band ends at 2266.8 Hz, so every bin the guard must
-    refuse lies ABOVE the fit band — which is what makes this fixture able to
-    tell the shipped whole-grid guard apart from a mask-limited one. An earlier
-    version of this fixture ran the mask to 6000 Hz; the offending bins then sat
-    INSIDE it, ``realized_db[band_mask & ~gain_permitted]`` saw them too, and
-    the test passed against the very mutation it exists to forbid (caught by
-    adversarial review of PR #1999, 2026-08-01).
-    ``test_a_mask_limited_guard_would_miss_these_bins_entirely`` is the
-    counterfactual that keeps it that way.
     """
     grid_hz = np.geomspace(150.0, 20_000.0, 512)
     shape_db = crossover_response_db(grid_hz, _LOWPASS)
@@ -412,20 +341,7 @@ def _realized_db(filters, grid_hz):
 
 
 def test_the_guard_is_load_bearing_a_boost_skirt_does_reach_the_stopband():
-    """**This is the test that would FAIL on the pre-R10a fit.**
-
-    Identical inputs, run twice, with the gain mask withheld from one arm.
-    Unguarded, the lift stage answers a deficit at the radiating edge with a
-    bell whose SKIRT puts significant gain past the half-octave line — gain the
-    branch's own crossover then attenuates. That is #1809's pathology arriving
-    by the one route #1809's own mask cannot see, because that mask bounds
-    where the deficit is READ, not where the emitted filter reaches.
-
-    The pre-existing realization gate cannot be relied on to catch it either:
-    it tests ``realized_db[band_mask]``, and whether the stopband falls inside
-    ``band_mask`` is not guaranteed — see
-    :func:`test_a_mask_limited_guard_would_miss_these_bins_entirely`.
-    """
+    """**This is the test that would FAIL on the pre-R10a fit.**"""
     grid_hz, target, band_mask, unguarded = _run_lift(guarded=False)
     assert unguarded, "the fixture must emit a boost to mean anything"
 
@@ -441,19 +357,6 @@ def test_the_guard_is_load_bearing_a_boost_skirt_does_reach_the_stopband():
 def test_a_mask_limited_guard_would_miss_these_bins_entirely():
     """**The counterfactual, carried in the test rather than left to a
     reviewer's mutation.**
-
-    The shipped guard reads ``realized_db[~gain_permitted]`` — the WHOLE grid.
-    The plausible-looking alternative is to reuse the stage's existing
-    band-limited idiom, ``realized_db[band_mask & ~gain_permitted]``. This
-    asserts the two are not the same test: on this fixture the offending bins
-    lie entirely ABOVE the fit band, so the mask-limited form sees **zero** of
-    them and would let the boost through.
-
-    Without this, the suite could not tell the two apart. The first version of
-    this fixture ran ``band_mask`` to 6000 Hz, which put every offending bin
-    inside it; the mask-limited mutation then passed all twenty tests in this
-    module (adversarial review of PR #1999, 2026-08-01). The fixture is now
-    built so that it cannot.
     """
     grid_hz, target, band_mask, unguarded = _run_lift(guarded=False)
     realized_db = _realized_db(unguarded, grid_hz)
@@ -475,11 +378,6 @@ def test_a_mask_limited_guard_would_miss_these_bins_entirely():
 def test_the_guard_refuses_the_cascade_that_would_have_put_gain_there():
     """The same inputs WITH the mask: the stage refuses and emits no boost
     at all rather than a trimmed one.
-
-    Refusing outright (rather than shrinking) is the conservative arm and
-    matches the stage's two existing realization refusals — a cascade the
-    guard rejects is one the designer built against the wrong constraint, and
-    re-deriving it under the constraint is a search this stage does not run.
     """
     _grid_hz, _target, _band_mask, guarded = _run_lift(guarded=True)
     assert all(f.gain <= 0.0 for f in guarded)
@@ -515,13 +413,6 @@ def _boost_db(filters) -> float:
 def test_contribution_weighting_shrinks_a_low_contribution_deficit():
     """#1968's contribution weighting, gain side only — as BEHAVIOUR, not as
     an array of numbers.
-
-    The same 6 dB dip is placed twice: once deep in the passband, once out
-    where the crossover has already taken this branch mostly out of the sum.
-    In the passband the weight is inert (the branch is at full output, so
-    there is nothing to discount). Out at the edge it materially shrinks what
-    the stage asks for — which is the whole point: headroom spent where the
-    listener barely hears it is headroom wasted.
     """
     passband_on = _boost_db(_lift_with(deficit_hz=400.0, contribution=True))
     passband_off = _boost_db(_lift_with(deficit_hz=400.0, contribution=False))
@@ -539,19 +430,7 @@ def test_contribution_weighting_shrinks_a_low_contribution_deficit():
 
 
 def test_the_shelf_slope_gate_reads_the_crossover_not_the_driver():
-    """The shelf stage's own instance of #1817, pinned to the numbers.
-
-    A FLAT tweeter behind a 2 kHz LR4 high-pass has no slope of its own. Its
-    high-pass drags the bottom of the fit band down, and a regression over the
-    raw curve reads that as the DRIVER rising steeply — arming a gate whose
-    threshold is 3.0 dB/oct with 5.70 dB/oct of pure crossover.
-
-    Deliberately asserts the SLOPE, not an emitted filter: in this
-    configuration no shelf results anyway (the corner selection takes the low
-    side, whose drop below target is negative). The stage is being asked the
-    wrong question and saved by an unrelated downstream test, which is worth
-    fixing but is not worth over-claiming — see ``_shelf_stage``'s docstring.
-    """
+    """The shelf stage's own instance of #1817, pinned to the numbers."""
     grid_hz = np.geomspace(150.0, 20_000.0, 512)
     measured_db = crossover_response_db(grid_hz, _HIGHPASS)
     level_mask = (grid_hz >= radiating_band_hz(_HIGHPASS)[0]) & (grid_hz <= 18_000.0)
@@ -575,13 +454,6 @@ def test_the_shelf_slope_gate_reads_the_crossover_not_the_driver():
 def test_cuts_are_deliberately_not_contribution_weighted():
     """The documented departure from #1968, pinned so it cannot be "tidied"
     into agreement with the research later.
-
-    Read literally, weighting the whole least-squares error would also shrink
-    CUT authority outside the passband. #1809 measured that case and ruled the
-    other way: a cut there is ordinary useful work — the crossover attenuated
-    the band but did not silence it, whatever leaks through still reaches the
-    sum, and a cut spends no headroom. So the fit must still place cuts past
-    the radiating edge.
     """
     magnitude_db = crossover_response_db(_FREQS_HZ, _LOWPASS) + _bell(2600.0, 6.0, 0.25)
     resp = _driver_response("woofer", magnitude_db)

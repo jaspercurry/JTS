@@ -2,51 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Home Assistant regression scenario — the `home_assistant` relay tool.
-
-Pins the LLM-visible routing for smart-home control: a device-control
-utterance ("turn on the living room lights") must reach the
-`home_assistant` tool, which relays the phrase verbatim to HA's
-conversation pipeline. The trajectory assertion is load-bearing — the
-documented failure mode is the model answering smart-home requests
-conversationally ("I can't control your lights") instead of calling
-the tool, or mis-routing to spotify/transport. The tool's docstring
-uses conditional WHEN/WHEN-NOT framing precisely to keep this routing
-sticky; this scenario is its guard.
-
-============================================================
-SIDE-EFFECT + COST NOTICE — read carefully before running
-============================================================
-The `home_assistant` tool performs a REAL action against the
-configured Home Assistant: when the model calls
-`home_assistant("turn on the living room lights")`, HA will TURN
-ON THE LIGHTS (or whichever entity matches). This is a physical
-side-effect on the household. Skip via
-`JASPER_VOICE_EVAL_SKIP_PLAYBACK=1` (the same env that silences
-playback scenarios — one switch to disable everything that touches
-the physical world) AND it auto-skips when HA isn't configured.
-
-The prompt deliberately uses a low-stakes "turn on the living room
-lights" command rather than a lock/garage/scene so a stray run is
-recoverable by eye. If your HA has no `light` entity in a "living
-room" area the command will no_intent_match — still a valid tool
-call, so the trajectory assertion passes and the outcome assertion
-tolerates the documented error shape.
-
-PASS_K = 3 turns per scenario. DO NOT loop or increase PASS_K
-without explicit human approval. Per-turn cost: read harness.py
-top docstring.
-============================================================
-
-Three-assertion shape:
-  1. Trajectory: the model called `home_assistant` (not a deflection).
-  2. Outcome: the tool returned HA's documented result shape
-     (spoken_response / success / response_type / error_code).
-  3. Reality: the model passed a query that carries the smart-home
-     intent through to HA (the relay didn't drop the request), and
-     the spoken response isn't the "smart-home isn't set up"
-     conversational fallback.
-"""
+"""Home Assistant regression scenario — the `home_assistant` relay tool."""
 from __future__ import annotations
 
 import pytest
@@ -61,16 +17,7 @@ PASS_K = 3
 async def test_lights_command_routes_to_home_assistant(harness, trial: int) -> None:
     """Asks 'turn on the living room lights' — the model must call
     `home_assistant` with the phrase relayed through, NOT answer
-    conversationally and NOT route to a music tool.
-
-    KNOWN ENVIRONMENT DEPENDENCY: requires a configured Home Assistant
-    (JASPER_HA_URL + JASPER_HA_TOKEN) — the tool is gated on
-    `cfg.ha_enabled` in the harness registry exactly as in the daemon,
-    so without HA the model never sees the tool and this scenario
-    skips. The outcome assertion tolerates HA's no_intent_match /
-    no_valid_targets error (e.g. no 'living room' light entity) because
-    that's still a correct relay — the trajectory is what we're
-    locking."""
+    conversationally and NOT route to a music tool."""
     if not harness.cfg.ha_enabled:
         pytest.skip(
             "voice-eval: Home Assistant not configured "

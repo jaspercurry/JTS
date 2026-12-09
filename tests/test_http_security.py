@@ -50,9 +50,7 @@ def test_allowed_management_host_accepts_usb_gadget_network_address():
     """The derived USB management address and legacy migration address are
     inside the RFC 1918 /8 the private-IP allowlist already covers, pinned so a
     future tightening of the RFC1918 ranges can't silently lock out the
-    USB fallback path. Both bare and Host-header-with-port forms must
-    pass, and a link-local (no-DHCP-yet) address must too, contrasted
-    against a public IP that must still be rejected."""
+    USB fallback path."""
     assert http_security.is_allowed_management_host(USB_PLAN.device_address)
     assert http_security.is_allowed_management_host(
         f"{USB_PLAN.device_address}:8780"
@@ -177,11 +175,7 @@ def test_management_read_accepts_usb_gadget_and_link_local_host_headers():
 
 
 def test_management_read_rejects_unspecified_address_host():
-    """0.0.0.0 is a bind address, never a legitimate browser Host. The
-    fix for the 2026-06-11 /system/ 403 lives in the control *client*
-    (jasper.platform.control_client._connect_host maps unspecified → loopback
-    before connecting), NOT here: the guard keeps rejecting so a
-    poisoned client surfaces as a loud 403 instead of silently passing."""
+    """0.0.0.0 is a bind address, never a legitimate browser Host."""
     ok, reason = http_security.management_read_allowed({"Host": "0.0.0.0:8780"})
     assert (ok, reason) == (False, "host_not_allowed")
 
@@ -189,8 +183,7 @@ def test_management_read_rejects_unspecified_address_host():
 def test_avahi_suffix_rename_of_local_hostname_is_allowed(monkeypatch):
     """RFC 6762 collision rename: when another device claims our
     hostname, Avahi silently renames us to <name>-2.local — the only
-    name the speaker is still reachable as. Rejecting it would lock
-    the household out of the management UI with no self-heal."""
+    name the speaker is still reachable as."""
     monkeypatch.setattr(http_security.socket, "gethostname", lambda: "jts")
     for host in ("jts-2.local", "jts-2", "jts-3.local", "jts-12.local:8780"):
         ok, reason = http_security.management_read_allowed({"Host": host})

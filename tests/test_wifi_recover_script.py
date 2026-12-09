@@ -2,12 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for deploy/bin/jasper-wifi-recover.
-
-The recovery timer must be cheap when Wi-Fi is healthy, repair the narrow
-brcmfmac scan-suppression wedge even when NetworkManager still reports an
-active profile, and delegate no-active recovery to the PSK-owning guardian.
-"""
+"""Tests for deploy/bin/jasper-wifi-recover."""
 from __future__ import annotations
 
 import os
@@ -207,9 +202,7 @@ def test_active_wifi_with_scan_suppression_runs_repair_without_guardian(tmp_path
 
 def test_scan_repair_skipped_while_an_install_is_in_progress(tmp_path):
     """#4123: the repair imports out of /opt/jasper, which an install rewrites
-    in place. The rest of the tick — including the nmcli-only guardian handoff
-    that is the only self-heal for a Wi-Fi drop DURING a long install — must
-    keep running."""
+    in place."""
     proc, paths = _run_recover(
         tmp_path,
         kernel="brcmf_cfg80211_scan: Scanning suppressed: status (4)\n",

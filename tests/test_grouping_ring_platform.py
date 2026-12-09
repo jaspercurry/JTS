@@ -2,39 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Contracts for the grouping-ingress ring platform (#2508, PR-1).
-
-The platform is three files that ship together and open nothing:
-``deploy/alsa/conf.d/62-jts-ring-grouping.conf`` declares the PCM,
-:mod:`jasper.multiroom.grouping_ring` owns the same identity in Python, and
-``deploy/lib/install/ring-platform.sh`` places the conf.d on every box.
-
-Three contracts, in rising order of what they cost to get wrong:
-
-**T-1 — the conf.d is a block the ioplug can parse.** This is an AVAILABILITY
-guard, not tidiness. ``/etc/alsa/conf.d`` is parsed by alsa-lib on EVERY PCM
-open on the box, so a malformed block here would break every renderer on every
-box in the fleet — including the boxes that never group. The accepted key set
-and the ``n_slots`` bounds are read out of the C source rather than restated,
-so the guard cannot claim the plugin accepts something it refuses.
-
-**T-2 — the geometry and the wire have one source of truth.** Three
-declarations of the same facts exist by necessity (an ALSA conf file, a Python
-module, and the snapcast stream's pinned sample format), in three languages
-that cannot import each other. Nothing but this test ties them together, and a
-disagreement is silent in the worst direction: a conf.d that declares a
-different wire from the one snapclient decodes to fails negotiation at open,
-because the shipped ring PCMs are raw ``type jts_ring`` rather than
-``plug``-wrapped.
-
-**T-3 — the installer places the PCM.** Ring cleanup is covered by
-``test_install_ring_platform_sequencing``.
-
-**T-6 — the writer's unit adopts the ring-writer contract.** Once snapclient
-writes this ring it inherits the platform's cadence rules: a restart slower
-than the writer-liveness window, a start limit a burst of refusals cannot
-reach, and the umask that leaves the ring file group-writable for its reader.
-"""
+"""Contracts for the grouping-ingress ring platform (#2508, PR-1)."""
 
 from __future__ import annotations
 
@@ -84,13 +52,7 @@ def _c_define(name: str, text: str) -> int:
 
 
 def test_the_grouping_confd_declares_exactly_one_pcm_and_it_is_the_grouping_ring():
-    """One file, one block, and its name is the one Python hands consumers.
-
-    A second block here would be a second geometry nobody derived, and a
-    misspelled name would resolve to nothing at open — the ioplug never sees
-    the request at all, so the failure surfaces as ALSA's generic "No such
-    device" rather than anything naming this file.
-    """
+    """One file, one block, and its name is the one Python hands consumers."""
     conf = _read(_GROUPING_CONF)
     declared = re.findall(r"^\s*pcm\.([A-Za-z0-9_]+)\s*\{", conf, re.MULTILINE)
     assert declared == [GROUPING_RING_PCM], (
@@ -102,13 +64,7 @@ def test_the_grouping_confd_declares_exactly_one_pcm_and_it_is_the_grouping_ring
 
 
 def _strip_conf_comments(text: str) -> str:
-    """Drop ``#``-to-end-of-line comments that are not inside a quoted string.
-
-    Needed because the structural counts below must see the DECLARATION, not
-    the header prose: this file's comments legitimately contain braces and
-    apostrophes. The scanner tracks double quotes as it walks, so a ``#`` inside
-    ``path "…"`` is kept.
-    """
+    """Drop ``#``-to-end-of-line comments that are not inside a quoted string."""
     out: list[str] = []
     in_quote = False
     in_comment = False
@@ -142,12 +98,7 @@ def _strip_conf_comments(text: str) -> str:
 def test_ring_confd_files_have_only_expected_top_level_blocks(
     path, expected, expected_depth,
 ):
-    """Every non-comment top-level token is one complete PCM declaration.
-
-    Value parsers see only block bodies, so they cannot catch a stray brace,
-    token, or alias outside every block. Any such text can break every ALSA
-    open or override an earlier conf.d declaration.
-    """
+    """Every non-comment top-level token is one complete PCM declaration."""
     stripped = _strip_conf_comments(_read(path))
     assert stripped.count('"') % 2 == 0, f"unterminated string in {path.name}"
     structural = re.sub(r'"[^"\n]*"', '""', stripped)
@@ -174,18 +125,7 @@ def test_ring_confd_files_have_only_expected_top_level_blocks(
 
 
 def test_the_grouping_confd_uses_only_keys_the_ioplug_accepts():
-    """Every key in the block is one the C parser handles, derived from the C.
-
-    The ioplug REFUSES an unknown field with -EINVAL ("jts_ring: unknown field
-    %s"), and that refusal is deliberate — it is what makes a deploy-skew
-    mismatch fail at open instead of on the wire. So a key this file invents is
-    not a typo that degrades, it is a PCM that cannot open.
-
-    The accepted set is read off ``pcm_jts_ring.c``'s own ``strcmp(id, …)``
-    calls rather than restated here: the skipped-but-legal keys (``type``,
-    ``comment``, ``hint``) and the parsed ones come from the same loop, so a
-    plugin that learns or loses a field moves this guard with it.
-    """
+    """Every key in the block is one the C parser handles, derived from the C."""
     accepted = set(re.findall(r'strcmp\(id,\s*"([A-Za-z0-9_]+)"\)', _read(_IOPLUG_C)))
     assert {"path", "period_frames", "n_slots", "format", "channels", "type"} <= accepted, (
         "the ioplug key scan found an implausibly small set — the parse loop's "
@@ -211,14 +151,7 @@ def test_the_grouping_confd_uses_only_keys_the_ioplug_accepts():
 
 
 def test_the_grouping_ring_slot_count_is_inside_the_plugins_bounds():
-    """``n_slots`` is range-checked by the C at open, so CI checks it first.
-
-    The equality against the CEILING is asserted on purpose and is not the same
-    claim as the range: the design took the deepest geometry the plugin allows,
-    which means depth is not tunable upward from a conf.d edit. If
-    JTS_RING_MAX_SLOTS ever moves, this line should be re-decided deliberately
-    rather than drifting along with it.
-    """
+    """``n_slots`` is range-checked by the C at open, so CI checks it first."""
     header = _read(_IOPLUG_H)
     min_slots = _c_define("JTS_RING_MIN_SLOTS", header)
     max_slots = _c_define("JTS_RING_MAX_SLOTS", header)
@@ -238,13 +171,7 @@ def test_the_grouping_ring_slot_count_is_inside_the_plugins_bounds():
 
 
 def _confd_field(key: str) -> str:
-    """The single value the grouping block declares for ``key``.
-
-    Deliberately reads the SHIPPED file with the ring platform's own block
-    parser rather than a private regex, so "how a jts_ring block is read" keeps
-    one owner (:mod:`jasper.dsp_control.ring_conf`, which the conf.d renderer and every
-    doctor check already share).
-    """
+    """The single value the grouping block declares for ``key``."""
     readers = {
         "period_frames": lambda: ring_conf.ring_conf_period_frames(str(_GROUPING_CONF)),
         "n_slots": lambda: ring_conf.ring_conf_n_slots(
@@ -275,15 +202,7 @@ def _confd_field(key: str) -> str:
     ],
 )
 def test_the_confd_block_and_the_python_constants_agree(key, constant):
-    """The ALSA file and :mod:`jasper.multiroom.grouping_ring` are one fact.
-
-    Two languages, no import between them. The writer resolves the geometry
-    through the conf.d (ALSA hands the ioplug the parsed block) and every
-    Python consumer resolves it through the module, so a drift means the two
-    ends of one transport disagree about the same ring — which the ioplug
-    reports as a hard -EINVAL at attach against an existing header, and which
-    nothing reports at all before the ring exists.
-    """
+    """The ALSA file and :mod:`jasper.multiroom.grouping_ring` are one fact."""
     assert _confd_field(key) == str(constant), (
         f"{_GROUPING_CONF.name}'s `{key}` and grouping_ring.py disagree: "
         f"conf.d={_confd_field(key)!r} vs constant={constant!r}"
@@ -291,25 +210,7 @@ def test_the_confd_block_and_the_python_constants_agree(key, constant):
 
 
 def test_only_the_rings_snapclient_writes_ask_to_be_paced():
-    """``pace_nominal 1`` is here, and nowhere a clock-carrying writer writes.
-
-    The field opts a PCM's PLAYBACK direction into the ioplug's rate limiter
-    (``jts_ring_pace_apply``). The scoping rule is about the WRITER, not the
-    ring: every other ring's writer already carries a clock, and the limiter's
-    whole reason to exist is the one writer that does not — snapclient, whose
-    ALSA player expects the device to pace it. Two ways that scoping breaks
-    silently — the field being dropped from a file that needs it (the storm
-    comes back with nothing to say so), and the field spreading to a ring that
-    never needed it (a rate bound on a path nobody measured) — so both
-    directions are pinned.
-
-    The DAC-content return ring (``63-``, #3118) joined this set when it landed:
-    same writer, same missing clock. That it is read by DAC-paced outputd rather
-    than by CamillaDSP does not exempt it — the governor is a floor under the
-    reader's failure, not a substitute for the reader's clock. A THIRD file
-    appearing here should be re-decided, not waved through: the question is only
-    ever "does this block's writer carry its own clock?".
-    """
+    """``pace_nominal 1`` is here, and nowhere a clock-carrying writer writes."""
     conf = _read(_GROUPING_CONF)
     body = conf[conf.index("{") + 1 : conf.rindex("}")]
     assert re.search(r"^\s*pace_nominal\s+1\s*$", body, re.MULTILINE), (
@@ -335,16 +236,7 @@ def test_only_the_rings_snapclient_writes_ask_to_be_paced():
 
 
 def test_the_governor_is_armed_from_prepare_and_not_from_start():
-    """The pace bucket is armed in the PREPARE callback, never in START.
-
-    A PCM can transfer while still PREPARED — with ``start_threshold > period``
-    and a dead reader, ALSA's start condition never trips against the ioplug's
-    dead-reader avail discount, so the stream may never leave PREPARED at all.
-    ``jts_ring_pace_apply`` early-returns on an unarmed bucket, so arming at
-    ``start`` left that whole window ungoverned free-run. The header seam
-    (``jts_ring_pointer_prepare``) has its own host test; this pins the half a
-    host test cannot see, which is which callback the plugin wires it into.
-    """
+    """The pace bucket is armed in the PREPARE callback, never in START."""
     c = _read(_IOPLUG_C)
 
     def _body(fn: str) -> str:
@@ -381,16 +273,7 @@ def test_the_governor_is_armed_from_prepare_and_not_from_start():
 
 
 def test_the_grouping_ring_slot_is_one_ring_slot():
-    """The chunk this ring's period reads is itself the box's ring slot.
-
-    ``GROUPING_RING_PERIOD_FRAMES`` reads
-    :data:`jasper.dsp_control.fanin_coupling.RING_CAMILLA_CHUNKSIZE`, and that chunk is a
-    separate declaration whose whole justification is that one chunk is one
-    :data:`jasper.dsp_control.fanin_coupling.RING_SLOT_FRAMES` slot — a link the two have
-    only by value. Moving the slot without moving the chunk would leave this
-    ring's geometry derived for a chunk that spans a different number of slots,
-    which the emitter cannot see.
-    """
+    """The chunk this ring's period reads is itself the box's ring slot."""
     assert GROUPING_RING_PERIOD_FRAMES == RING_SLOT_FRAMES, (
         f"the grouping ring's slot ({GROUPING_RING_PERIOD_FRAMES}, the ring "
         f"path's CamillaDSP chunk) and the ring slot ({RING_SLOT_FRAMES}) have "
@@ -400,17 +283,7 @@ def test_the_grouping_ring_slot_is_one_ring_slot():
 
 
 def test_the_grouping_ring_wire_is_the_snapcast_streams_wire():
-    """The ring carries what snapclient decodes to — asserted from the ARGV.
-
-    snapserver pins ``sampleformat=48000:16:2`` on its pipe source, so a
-    snapclient writing this ring emits 16-bit stereo. The ring PCM is raw
-    ``type jts_ring`` with single-valued hw_params and no ``plug`` wrapper, so
-    there is nothing in between to absorb a mismatch: a widened ring would fail
-    negotiation rather than convert.
-
-    Read off ``snapserver_argv``'s emitted command line rather than the module
-    source, so the pin follows the value actually shipped to snapserver.
-    """
+    """The ring carries what snapclient decodes to — asserted from the ARGV."""
     cfg = GroupingConfig(
         enabled=True,
         role="leader",
@@ -448,26 +321,7 @@ def test_the_confd_path_key_is_the_ring_file_python_names():
 
 
 def test_the_doctor_stall_check_judges_the_grouping_ring(monkeypatch, tmp_path):
-    """The grouping ring is in ``check_ring_reader_stall``'s hand-kept tuple.
-
-    It belongs there by the check's own stated reason: the alarm exists for a
-    ring whose writer is the **C ioplug**, whose drop counters are process-local
-    fields printed at close and therefore invisible to any reader. The grouping
-    ring is exactly that shape — snapclient writes it through the same plugin —
-    so without an entry a bonded endpoint whose CamillaDSP wedged would drop
-    audio with nothing reporting it.
-
-    **Inert until the file exists**, which is why it can land now rather than
-    with the transport: ``ring_stall_verdict`` answers ``present=False`` for an
-    absent file (asserted below against a path that does not exist), and the
-    check ``continue``s on every non-present ring. So on every box in the fleet
-    this entry costs one stat and changes no verdict, and it starts judging by
-    itself on the box where something creates the ring.
-
-    Pinned by EXECUTION rather than by scanning the source: the paths the check
-    actually asks about are recorded, so an entry deleted or respelled fails
-    here.
-    """
+    """The grouping ring is in ``check_ring_reader_stall``'s hand-kept tuple."""
     # An absent file is not present -> the check skips it. The inertness claim.
     assert ring_header.ring_stall_verdict(str(tmp_path / "absent.ring")).present is False
 
@@ -492,16 +346,7 @@ def test_the_doctor_stall_check_judges_the_grouping_ring(monkeypatch, tmp_path):
 
 
 def test_the_installer_ships_the_grouping_confd():
-    """Placed by the same helper as its two siblings, at the same mode.
-
-    0644 is load-bearing (AGENTS.md, the PR #214 class): a definition only root
-    can read is a name the non-root renderer users cannot resolve. Asserting
-    the install LINE rather than a doctor presence check is the sibling
-    precedent — ``63-jts-ring-dac-content.conf`` is covered exactly this way,
-    and :func:`jasper.audio_control.ring_assets.ring_asset_presence` deliberately stays scoped to
-    the coupling's own conf.d, because it is the shm_ring ACTIVATION gate: a
-    missing grouping conf.d must not refuse the fan-in coupling's arm.
-    """
+    """Placed by the same helper as its two siblings, at the same mode."""
     platform = _read(_RING_PLATFORM_SH)
     assert "62-jts-ring-grouping.conf" in platform
     assert re.search(
@@ -523,18 +368,7 @@ def _ring_liveness_window_sec() -> float:
 
 
 def test_snapclient_restarts_slower_than_the_ring_liveness_window():
-    """The grouping ring's WRITER must clear the ring's own liveness window.
-
-    A SIGKILLed writer's flock drops with its fd, but it leaves ``writer_pid``
-    stamped and its heartbeat frozen-fresh, so the secondary guard refuses a new
-    writer for up to that window. snapclient shipped at ``RestartSec=2s`` — ON
-    the boundary — which is a respawn racing its own predecessor into an
-    avoidable ``-EBUSY``.
-
-    The bound is READ FROM THE GENERATED RING ABI that owns it. A bespoke
-    "2 s" here would be a second owner of a number ``layout.json`` decides,
-    and the two would drift the first time it moved.
-    """
+    """The grouping ring's WRITER must clear the ring's own liveness window."""
     text = _read(_SNAPCLIENT_UNIT)
     m = re.search(r"^RestartSec=(\d+(?:\.\d+)?)s?$", text, re.M)
     assert m, "jasper-snapclient.service declares no RestartSec"
@@ -550,13 +384,6 @@ def test_snapclient_tolerates_a_burst_of_ring_refusals():
     in 10 s) is what turns a transient refusal loop into a PARKED unit, and a
     parked snapclient is a bonded endpoint that stays silent until an operator
     intervenes.
-
-    The same ``> 5`` bar every ring-writing renderer satisfies
-    (``test_every_ring_writing_renderer_tolerates_a_burst_of_refusals``). This
-    unit sat at 4 — below even systemd's own default — because it was written
-    before it wrote a ring. Raising it PRESERVES the unit's stated anti-storm
-    intent: still bounded, still ``StartLimitAction`` unset, so a follower whose
-    leader is powered off still degrades visibly instead of rebooting.
     """
     text = _read(_SNAPCLIENT_UNIT)
     burst = re.search(r"^StartLimitBurst=(\d+)$", text, re.M)
@@ -573,24 +400,7 @@ def test_snapclient_tolerates_a_burst_of_ring_refusals():
 
 
 def test_snapclient_creates_the_ring_group_writable():
-    """``UMask=0007``, because whichever end opens first CREATES the ring file.
-
-    ``ring_mapping_open`` creates at 0660, and the process umask masks it:
-    systemd's default 0022 lands 0640 — group-READABLE but not group-WRITABLE —
-    while BOTH ends of a ring write its header (the reader stamps ``read_seq``
-    and its heartbeat). The setgid directory fixes the file's GROUP; only the
-    umask fixes its MODE.
-
-    Scoped to the unit this transport adds. ``deploy/tmpfiles/jts-ring.conf``
-    states the rule for every ring writer and the rule is not currently exact —
-    ``jasper-camilla.service`` writes Ring B and carries no ``UMask`` anywhere
-    in its own file. That is a real gap in an AXIS-1 unit, recorded rather than
-    fixed here, and this test deliberately does not assert the fleet-wide claim.
-    The same unit is also THIS ring's READER end, and neither camilla unit
-    carries ``UMask`` either — latent only, because every participant on this
-    ring runs as root today, so no open takes EACCES on a 0640 file. Recorded
-    with the gap above; it moves with whoever fixes that one.
-    """
+    """``UMask=0007``, because whichever end opens first CREATES the ring file."""
     assert re.search(r"^UMask=0007$", _read(_SNAPCLIENT_UNIT), re.M), (
         "jasper-snapclient.service writes a ring and must set UMask=0007"
     )

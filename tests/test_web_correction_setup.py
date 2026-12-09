@@ -2,16 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Hardware-free tests for the measurement daemon's pages and dispatch.
-
-The measurement pages are HARDWARE/BROWSER-CRITICAL — the real flow
-(the wired capture, the sweep, the CamillaDSP apply) only runs on the Pi. These
-tests cover the parts that can be checked off-device: the pages render the
-canonical document shell, their behaviour ships as ES modules (no inline
-IIFE), the routes still resolve, and the CSRF guard still fires. Network /
-CamillaDSP imports are lazy inside the handlers, so a static render needs no
-hardware.
-"""
+"""Hardware-free tests for the measurement daemon's pages and dispatch."""
 from __future__ import annotations
 
 from jasper.active_speaker.crossover_v2 import refusal_copy
@@ -264,12 +255,7 @@ def test_known_post_routes_reach_csrf_guard():
 def test_crossover_v2_refusal_is_logged_not_silent(monkeypatch, caplog):
     """W6 finding: a refused v2 session/verify start (CrossoverV2Refused or any
     other precondition ValueError) mapped straight to a 400 with NO journal
-    signal — the failed session-start was invisible in journalctl. The 400
-    response is correct for the browser; the gap was purely observability.
-
-    WHICH gate this bare box hits first is not the subject and is free to move.
-    The subject is that whichever gate refuses, the refusal is journaled, never
-    silent, and it carries the code the household's screen renders from."""
+    signal — the failed session-start was invisible in journalctl."""
     monkeypatch.setattr(
         _common, "guard_mutating_request", lambda handler: True
     )
@@ -287,16 +273,7 @@ def test_crossover_v2_refusal_is_logged_not_silent(monkeypatch, caplog):
 def test_flow_error_reaching_the_500_arm_is_copy_not_a_programmer_string(
     monkeypatch,
 ):
-    """#1833 leak 1. ``CrossoverV2FlowError`` subclasses ``RuntimeError``, not
-    ``ValueError`` — so one raised SYNCHRONOUSLY inside ``prepare_v2_session``'s
-    ``_open`` (the spec / index-phase-map builders, both of which validate) skips
-    the 400 arm entirely and lands in this 500 arm, which echoed ``str(e)``
-    straight into the wizard's DOM.
-
-    ``test_whole_program_family_is_mapped_at_the_wizard_boundary`` asserts the
-    mapper handles this exception class, which reads like end-to-end containment
-    and is not: nothing on this route called the mapper.
-    """
+    """#1833 leak 1."""
     from jasper.active_speaker.crossover_v2.refusal_copy import (
         REASON_PROGRAM_UNPLAYABLE,
         REASON_REGISTRY,
@@ -349,18 +326,7 @@ def test_the_500_arm_still_reports_unmapped_failures_verbatim(monkeypatch):
 def test_coded_refusal_carries_its_resolution_action_in_the_400_body(
     monkeypatch, caplog,
 ):
-    """Issues #1820/#1821 review, S1. The session-open pre-flight is now the
-    PRIMARY path for a profile-not-confirmed refusal — and a pre-flight refusal
-    can never reach the envelope's hard-stop screen, because that screen renders
-    from a PERSISTED failure and the pre-flight deliberately refuses before any
-    state is written. So the reason's own ``next_action`` has to ride the 400
-    body, or the household reads the exact remedy as flat text and has to go
-    find the control themselves.
-
-    An UNCODED refusal must still answer with a bare message: most refusals'
-    only honest answer is prose, and inventing a button for them would be worse
-    than none.
-    """
+    """Issues #1820/#1821 review, S1."""
     from jasper.active_speaker.crossover_v2.refusal_copy import (
         REASON_PROGRAM_MEASUREMENT_INPUTS_INVALID,
         REASON_REGISTRY,
@@ -472,23 +438,6 @@ def test_an_apply_400_is_always_recorded_fault_as_error_refusal_as_warning(
 ):
     """#2839 gate round: the apply 400 arm answered with a raw string and
     journaled nothing.
-
-    ``test_crossover_v2_refusal_is_logged_not_silent`` had already ruled that
-    shape a defect on the session/verify arm — "the 400 response is correct for
-    the browser; the gap was purely observability" — so NOTHING leaving this
-    arm is silent either. What the two halves differ in is severity, because
-    they are different events:
-
-    * a ``CrossoverV2Refused`` or a ``BadRequest`` is the caller being told no,
-      and is journaled at WARNING under ``correction.crossover_v2_refused`` —
-      the sibling's own vocabulary and field set, and the sibling exempts a
-      malformed body no more than this does;
-    * anything else is the speaker faulting on its own apply path, which
-      ``save_v2_state``'s ``allow_nan=False`` refusal made reachable, and is
-      journaled at ERROR under ``correction.crossover_v2_apply_fault``.
-
-    Both directions asserted, and each asserted NOT to carry the other's event:
-    one arm emitting both names would make the severity split meaningless.
     """
     from jasper.web import correction_crossover_v2_apply as v2host_mod
 
@@ -502,12 +451,7 @@ def test_an_apply_400_is_always_recorded_fault_as_error_refusal_as_warning(
         return _handler
 
     def _levels(event: str) -> list[str]:
-        """Levels of THIS arm's records for ``event``.
-
-        Filtered by event name rather than read off ``caplog.records`` whole:
-        an unrelated backend probe logs its own ERROR during the drive, so a
-        bare level list would assert something other than what it reads.
-        """
+        """Levels of THIS arm's records for ``event``."""
         return [r.levelname for r in event_records(caplog, event)]
 
     # The fault half: a bare ValueError, exactly what json's non-finite
@@ -592,23 +536,7 @@ def test_service_start_recovers_volume_before_program_graph(monkeypatch):
 def test_program_graph_startup_recovery_is_exact_and_fail_closed(
     monkeypatch, tmp_path, caplog,
 ):
-    """A fresh process converges a REAL abandoned program graph to its anchor.
-
-    No monkeypatched classifier: the graph fed in is what
-    ``emit_active_speaker_program_config`` actually emits, so the test proves
-    the shipped classifier recognises the shipped emitter rather than proving a
-    lambda returns True. Three shapes, all three consumed:
-
-    * the exact emitted graph (origin True) restores and logs `_recovered`;
-    * the same graph with one filter MUTATED (origin False — our namespace,
-      wrong shape) also restores, because a mutated commissioning graph is
-      still this path's mess and the persisted config is the SSOT, and logs
-      the DISTINCT `_mutated_recovered` event so the drift stays visible;
-    * an unrelated graph (origin None) is left alone.
-
-    Fail-closed is pinned last: a load that does not take raises rather than
-    letting the service accept requests over measurement wiring.
-    """
+    """A fresh process converges a REAL abandoned program graph to its anchor."""
     import asyncio
     from contextlib import asynccontextmanager
     from jasper.active_speaker.camilla_yaml import (
@@ -692,12 +620,7 @@ def test_program_graph_startup_recovery_is_exact_and_fail_closed(
 def test_main_configures_root_logging_at_info(wizard_harness):
     """``event=correction.crossover_apply_succeeded`` (and every other INFO
     event this process logs) needs a root handler at INFO, or Python's
-    ``lastResort`` floors at WARNING and drops it silently. This process is the
-    one that reaches the apply seam, so it is the one that must configure it.
-
-    Unredacted by design: this file is a listed entry in
-    ``tests/test_logging_setup.py``'s ``_ALLOWLIST``, which is why it hands
-    the shared runner its own ``configure``.
+    ``lastResort`` floors at WARNING and drops it silently.
     """
 
     wizard_harness(correction_setup, [])
@@ -785,12 +708,7 @@ def test_failed_graph_restore_serves_in_recovery_and_refuses_other_doors(monkeyp
 def test_service_start_restores_the_fader_a_killed_run_left(
     monkeypatch, tmp_path, caplog, crashed, hold, restored_to, results,
 ):
-    """A kill skips the run's ``finally``; the next start restores the level.
-
-    Only on positive evidence that this service's own run just died: its
-    measurement hold, still live. Any other start leaves the plan to the
-    recovery screen, which must still see a plan crash-left after the start.
-    """
+    """A kill skips the run's ``finally``; the next start restores the level."""
     import asyncio
 
     from jasper.active_speaker import session_volume_plan as volume_plan
@@ -1011,8 +929,7 @@ def test_crossover_reset_ignores_a_legacy_volume_safety_file(
     """The pre-v2 per-step leveler's read side used to hydrate
     active_speaker_crossover_volume_safety.json as an unresolved latch even
     after its writer was deleted, so a box that had not re-run install got
-    /crossover/reset refused forever. Nothing reads that file any more --
-    writing one here only reproduces the on-disk scenario."""
+    /crossover/reset refused forever."""
     import json
 
     _write_legacy_volume_safety_file(tmp_path)

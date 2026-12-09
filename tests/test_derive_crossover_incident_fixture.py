@@ -2,26 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the incident-fixture derivation script's hand-banked field.
-
-``scripts/derive-crossover-incident-fixture.py`` can no longer derive
-``anchor_replay``: the give-back it encodes is measured over
-``branch_level_bands_hz`` and needs the per-driver complex responses the
-2026-08-10 bank never retained. The value is hand-banked in the committed
-fixture instead, and the script guards it two ways — ``_carry_hand_banked``
-splices the committed block into a re-derivation so a plain re-run cannot
-delete it, and ``--check`` FAILS when it is gone rather than reporting a pass
-it did not earn (the diff loop cannot see the deletion: absent from both sides
-compares equal).
-
-The script is a script, not a package module, and its filename is not an
-identifier, so it is loaded by path.
-
-Nothing here reads the banked bundle — it is 93 MB of gitignored capture data.
-The end-to-end ``--check`` tests stub ``derive`` (the one function that reads
-the bank) and drive ``main`` for real over a tmp_path fixture directory, so the
-exit code, the carry, and the message all come from production code.
-"""
+"""Tests for the incident-fixture derivation script's hand-banked field."""
 
 import importlib.util
 from pathlib import Path
@@ -58,12 +39,7 @@ def _derived_payload() -> dict[str, dict[str, object]]:
 
 
 def _commit(out: Path, payload: dict[str, object]) -> None:
-    """Write ``payload`` as the committed expected_outcome.json.
-
-    Rendered through the script's own ``_render`` so the bytes match what a
-    re-derivation would produce, and ``--check`` compares content rather than
-    formatting.
-    """
+    """Write ``payload`` as the committed expected_outcome.json."""
     out.mkdir(parents=True, exist_ok=True)
     (out / "expected_outcome.json").write_text(
         derive_fixture._render(payload), encoding="utf-8"
@@ -133,12 +109,7 @@ def test_returns_none_when_the_derived_payload_has_no_entry_to_splice_into(tmp_p
 
 @pytest.fixture
 def stubbed_bundle(tmp_path, monkeypatch):
-    """A bundle directory ``main`` accepts, with ``derive`` stubbed.
-
-    ``derive`` is the only function that reads the gitignored 93 MB bank;
-    everything else under test — the carry, the diff loop, the exit code, the
-    messages — runs for real.
-    """
+    """A bundle directory ``main`` accepts, with ``derive`` stubbed."""
     bundle = tmp_path / "bundle"
     bundle.mkdir()
     monkeypatch.setattr(derive_fixture, "derive", lambda _bundle: _derived_payload())
@@ -148,12 +119,7 @@ def stubbed_bundle(tmp_path, monkeypatch):
 def test_check_fails_when_a_hand_banked_field_is_missing(
     tmp_path, stubbed_bundle, capsys
 ):
-    """A guarded field going missing is a FAILED check, not a passed one.
-
-    The committed fixture here is byte-identical to what this run re-derives,
-    so the diff loop finds nothing: without the presence guard this exits 0
-    and the deleted value is never reported.
-    """
+    """A guarded field going missing is a FAILED check, not a passed one."""
     out = tmp_path / "fixture"
     _commit(out, _derived_payload()["expected_outcome.json"])
 
@@ -176,12 +142,7 @@ def test_check_fails_when_a_hand_banked_field_is_missing(
 def test_check_passes_when_the_hand_banked_field_is_present(
     tmp_path, stubbed_bundle, capsys
 ):
-    """Positive control: the same run, with the field restored, exits 0.
-
-    Without this the failure above could be an unconditional failure rather
-    than a guard, and it also pins that the carry makes the hand-banked field
-    match by construction instead of registering as drift.
-    """
+    """Positive control: the same run, with the field restored, exits 0."""
     out = tmp_path / "fixture"
     committed = {**_derived_payload()["expected_outcome.json"]}
     committed.update(
@@ -202,12 +163,7 @@ def test_check_passes_when_the_hand_banked_field_is_present(
 def test_write_mode_warns_but_still_writes_when_the_field_cannot_be_carried(
     tmp_path, stubbed_bundle, capsys
 ):
-    """Write mode stays recoverable: loud, not fatal.
-
-    A first-ever derivation legitimately has nothing to carry from, and a
-    fixture written without the field is repaired by restoring the field — so
-    this must not block. It must not be silent either.
-    """
+    """Write mode stays recoverable: loud, not fatal."""
     out = tmp_path / "fixture"
 
     rc = derive_fixture.main(["--bundle", str(stubbed_bundle), "--out", str(out)])

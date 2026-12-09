@@ -2,38 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Contracts for the DAC-content return ring platform (#3118, PR-1).
-
-The platform is three files that ship together and open nothing:
-``deploy/alsa/conf.d/63-jts-ring-dac-content.conf`` declares the PCM,
-:mod:`jasper.multiroom.dac_content_ring` owns the same identity in Python, and
-``deploy/lib/install/ring-platform.sh`` places the conf.d on every box. Its one
-reader is outputd's round-trip arm (``rust/jasper-outputd/src/dac_content.rs``),
-which attaches the ring only when the lane marker is armed.
-
-Three contracts, in rising order of what they cost to get wrong:
-
-**T-1 — the conf.d is a block the ioplug can parse.** This is an AVAILABILITY
-guard, not tidiness. ``/etc/alsa/conf.d`` is parsed by alsa-lib on EVERY PCM
-open on the box, so a malformed block here would break every renderer on every
-box in the fleet — including the boxes that never group. The accepted key set
-and the ``n_slots`` bounds are read out of the C source rather than restated,
-so the guard cannot claim the plugin accepts something it refuses. Sibling of
-``tests/test_grouping_ring_platform.py``, whose helpers this module consumes
-rather than re-spelling.
-
-**T-2 — the geometry and the wire have one source of truth.** Three
-declarations of the same facts exist by necessity (an ALSA conf file, a Python
-module, and outputd's Rust config), in three languages that cannot import each
-other. Nothing but this test ties them together, and a disagreement is silent
-in the worst direction: the ioplug reports a geometry mismatch as a hard
-``-EINVAL`` at attach against an existing header, and reports nothing at all
-before the ring exists. The load-bearing one is SLOT == READER PERIOD, which on
-every DAC-floored box is the ring slot the whole box already uses (#3656).
-
-**T-3 — the installer places the PCM.** Ring cleanup is covered by
-``test_install_ring_platform_sequencing``.
-"""
+"""Contracts for the DAC-content return ring platform (#3118, PR-1)."""
 
 from __future__ import annotations
 
@@ -90,14 +59,7 @@ def _read(path: Path) -> str:
 
 
 def _rust_production_half(path: Path) -> str:
-    """A Rust source with its ``#[cfg(test)]`` module cut off.
-
-    The pins below count their matches, and the crate's own tests construct
-    the same readers with throwaway geometries — an unscoped count would trip
-    on them, or worse, pass by matching a test literal. The split is on a
-    COLUMN-ZERO attribute: ``dac_content.rs`` also carries an indented
-    ``#[cfg(test)]`` on a field, well above the call this pins.
-    """
+    """A Rust source with its ``#[cfg(test)]`` module cut off."""
     return re.split(
         r"^#\[cfg\(test\)\]", _read(path), maxsplit=1, flags=re.MULTILINE
     )[0]
@@ -107,13 +69,7 @@ def _rust_production_half(path: Path) -> str:
 
 
 def test_the_dac_content_confd_declares_exactly_one_pcm_and_it_is_the_return_ring():
-    """One file, one block, and its name is the one Python hands consumers.
-
-    A second block here would be a second geometry nobody derived, and a
-    misspelled name would resolve to nothing at open — the ioplug never sees
-    the request at all, so the failure surfaces as ALSA's generic "No such
-    device" rather than anything naming this file.
-    """
+    """One file, one block, and its name is the one Python hands consumers."""
     conf = _read(_DAC_CONTENT_CONF)
     declared = re.findall(r"^\s*pcm\.([A-Za-z0-9_]+)\s*\{", conf, re.MULTILINE)
     assert declared == [DAC_CONTENT_RING_PCM], (
@@ -125,17 +81,7 @@ def test_the_dac_content_confd_declares_exactly_one_pcm_and_it_is_the_return_rin
 
 
 def test_the_dac_content_confd_is_structurally_one_block_and_nothing_else():
-    """Catches MALFORMATION and the ALIAS form, which key names cannot.
-
-    The key-name guard below reads the block's contents; it is blind to text
-    OUTSIDE the block and to a declaration with no braces at all. Both are
-    reachable and both are worse than a bad key: a stray brace or top-level
-    token makes the whole drop-in unparseable, and alsa-lib reads this directory
-    on EVERY PCM open on the box. The alias form
-    (``pcm.jts_ring_dac_content "jts_ring_grouping"``) declares no block, so a
-    block-shaped scan never sees it — and this file sorts LAST in conf.d, after
-    60-, 61- and 62-, so it holds override authority over every PCM they define.
-    """
+    """Catches MALFORMATION and the ALIAS form, which key names cannot."""
     stripped = _strip_conf_comments(_read(_DAC_CONTENT_CONF))
     assert stripped.count('"') % 2 == 0, (
         f"{_DAC_CONTENT_CONF.name} has an odd number of double quotes — an "
@@ -160,14 +106,7 @@ def test_the_dac_content_confd_is_structurally_one_block_and_nothing_else():
 
 
 def test_the_dac_content_confd_uses_only_keys_the_ioplug_accepts():
-    """Every key in the block is one the C parser handles, derived from the C.
-
-    The ioplug REFUSES an unknown field with -EINVAL, and that refusal is
-    deliberate — it is what makes a deploy-skew mismatch fail at open instead of
-    on the wire. So a key this file invents is not a typo that degrades, it is a
-    PCM that cannot open. The accepted set is read off ``pcm_jts_ring.c``'s own
-    ``strcmp(id, …)`` calls rather than restated here.
-    """
+    """Every key in the block is one the C parser handles, derived from the C."""
     accepted = set(re.findall(r'strcmp\(id,\s*"([A-Za-z0-9_]+)"\)', _read(_IOPLUG_C)))
     assert {
         "path",
@@ -199,17 +138,7 @@ def test_the_dac_content_confd_uses_only_keys_the_ioplug_accepts():
 
 
 def test_the_dac_content_ring_geometry_is_inside_the_plugins_bounds():
-    """``n_slots`` and the slot BYTE size are range-checked by the C at open.
-
-    The equality against the slot CEILING is asserted on purpose and is not the
-    same claim as the range: this ring, like the grouping ring, took the deepest
-    geometry the plugin allows, which means depth is not tunable upward from a
-    conf.d edit. If JTS_RING_MAX_SLOTS ever moves, this line should be
-    re-decided deliberately rather than drifting along with it.
-
-    The byte check rides along because the slot is a geometry a conf.d edit can
-    move: ``JTS_RING_MAX_SLOT_BYTES`` is a real bound (512 of 65536 today).
-    """
+    """``n_slots`` and the slot BYTE size are range-checked by the C at open."""
     header = _read(_IOPLUG_H)
     min_slots = _c_define("JTS_RING_MIN_SLOTS", header)
     max_slots = _c_define("JTS_RING_MAX_SLOTS", header)
@@ -244,13 +173,7 @@ def test_the_dac_content_ring_geometry_is_inside_the_plugins_bounds():
 
 
 def _confd_field(key: str) -> str:
-    """The single value the DAC-content block declares for ``key``.
-
-    Deliberately reads the SHIPPED file with the ring platform's own block
-    parser rather than a private regex, so "how a jts_ring block is read" keeps
-    one owner (:mod:`jasper.dsp_control.ring_conf`, which the conf.d renderer and every
-    doctor check already share).
-    """
+    """The single value the DAC-content block declares for ``key``."""
 
     readers = {
         "period_frames": lambda: ring_conf.ring_conf_period_frames(
@@ -284,15 +207,7 @@ def _confd_field(key: str) -> str:
     ],
 )
 def test_the_confd_block_and_the_python_constants_agree(key, constant):
-    """The ALSA file and :mod:`jasper.multiroom.dac_content_ring` are one fact.
-
-    Two languages, no import between them. The writer resolves the geometry
-    through the conf.d (ALSA hands the ioplug the parsed block) and every Python
-    consumer resolves it through the module, so a drift means the two ends of
-    one transport disagree about the same ring — which the ioplug reports as a
-    hard -EINVAL at attach against an existing header, and which nothing reports
-    at all before the ring exists.
-    """
+    """The ALSA file and :mod:`jasper.multiroom.dac_content_ring` are one fact."""
     assert _confd_field(key) == str(constant), (
         f"{_DAC_CONTENT_CONF.name}'s `{key}` and dac_content_ring.py disagree: "
         f"conf.d={_confd_field(key)!r} vs constant={constant!r}"
@@ -300,16 +215,7 @@ def test_the_confd_block_and_the_python_constants_agree(key, constant):
 
 
 def test_the_dac_content_ring_slot_is_the_boxs_ring_slot():
-    """SLOT == READER PERIOD, and that period is the box's ring slot (#3656).
-
-    outputd consumes exactly one slot per DAC period, so a slot that is not the
-    reader's period leaves it holding a partial slot every period. Every DAC
-    profile that declares a latency floor runs outputd at
-    :data:`~jasper.dsp_control.fanin_coupling.RING_SLOT_FRAMES`, so this ring takes the same
-    slot every other ring on the box uses rather than a number of its own — a
-    profile that runs any other period cannot arm the lane, which is what
-    outputd's own config guard says.
-    """
+    """SLOT == READER PERIOD, and that period is the box's ring slot (#3656)."""
     assert DAC_CONTENT_RING_PERIOD_FRAMES == RING_SLOT_FRAMES
 
     from jasper.audio_hardware.dac import all_profiles
@@ -336,16 +242,7 @@ def test_the_dac_content_ring_slot_is_the_boxs_ring_slot():
 def test_the_reader_side_rust_constants_agree_with_the_python_ones(
     rust_const, rust_type, constant
 ):
-    """The THIRD declarer the module docstring names: outputd's Rust config.
-
-    outputd's ring arm resolves the return ring from its own constants, because
-    nothing hands a Rust daemon a Python module — so the path it opens and the
-    depth it declares are spelled a second time there. A drift in the PATH means
-    the reader attaches a ring the writer never writes (a leader that plays
-    silence with a climbing starvation counter, forever); a drift in the SLOTS
-    is a geometry mismatch the crate refuses at attach, parking the box. Neither
-    is visible in either language alone.
-    """
+    """The THIRD declarer the module docstring names: outputd's Rust config."""
     literal = f'"{constant}"' if rust_type == "&str" else str(constant)
     needle = f"pub const {rust_const}: {rust_type} = {literal};"
     assert _rust_declares_line(_OUTPUTD_CONFIG_RS, needle), (
@@ -356,16 +253,7 @@ def test_the_reader_side_rust_constants_agree_with_the_python_ones(
 
 
 def test_the_reader_side_period_is_read_from_the_shared_crate_not_respelled():
-    """The PERIOD, unlike the path and the depth, is not spelled per daemon.
-
-    outputd already links `jasper-ring` — the same crate fan-in links for the
-    writer half — so the slot is declared there once and read here, and there is
-    no second Rust literal for a slot change to miss. What the shared crate
-    declares is pinned against
-    :data:`jasper.dsp_control.fanin_coupling.RING_SLOT_FRAMES` (and against the C ioplug's
-    own `#define`, which cannot import a Rust const) by
-    ``tests/test_ring_emitter_ioplug_negotiation.py``.
-    """
+    """The PERIOD, unlike the path and the depth, is not spelled per daemon."""
     needle = "pub const DAC_CONTENT_RING_PERIOD_FRAMES: u32 = jasper_ring::RING_SLOT_FRAMES;"
     assert _rust_declares_line(_OUTPUTD_CONFIG_RS, needle), (
         f"{_OUTPUTD_CONFIG_RS.name} must spell `{needle}` as a declaration — the "
@@ -378,20 +266,7 @@ def test_the_reader_side_period_is_read_from_the_shared_crate_not_respelled():
 
 
 def test_the_rust_ring_arm_opens_the_wire_python_and_the_confd_declare():
-    """FORMAT and CHANNELS, pinned where the reader actually spells them.
-
-    ``config.rs`` declares the path and the depth as named constants, so the
-    parametrized pin above reaches them. The other two axes are not constants
-    at all: they are POSITIONAL literals in the one call that builds the
-    reader, which is why nothing above guards them. A drift is a geometry
-    mismatch ``RingReader::create_or_attach`` refuses — the leader parks
-    instead of playing, and neither language shows the disagreement alone.
-
-    The two spellings are compared NORMALIZED (underscores dropped, folded to
-    lower) rather than through a lookup table, so no edit keeps them in step
-    artificially — and unlike a title-case derivation it stays correct for the
-    crate's three-part ``S24_3Le``, which no rule of that shape reproduces.
-    """
+    """FORMAT and CHANNELS, pinned where the reader actually spells them."""
     calls = re.findall(
         r"ShmRingSource::new\(\s*[^,]+,\s*[^,]+,\s*(\d+),\s*SampleFormat::(\w+)\s*,",
         _rust_production_half(_OUTPUTD_DAC_CONTENT_RS),
@@ -416,15 +291,7 @@ def test_the_rust_ring_arm_opens_the_wire_python_and_the_confd_declare():
 
 
 def test_the_ring_readers_rate_is_the_one_rate_this_box_runs():
-    """The RATE axis — the only one no declarer but the reader carries.
-
-    The conf.d block names no rate and the Python identity holds no constant for
-    it; every ring geometry in either language takes it from
-    ``jasper_ring::RATE_HZ``, which the generated ABI publishes. It is VALIDATED
-    rather than negotiated: the geometry goes field-by-field against the live
-    header at attach, so a changed rate presents as a refused attach, not a
-    resample — which is why this file's timing arithmetic may assume it.
-    """
+    """The RATE axis — the only one no declarer but the reader carries."""
     assert RING_ABI["rate_hz"] == _RING_RATE_HZ, (
         f"the ring ABI carries {RING_ABI['rate_hz']} Hz where this file's "
         f"timing claims are computed at {_RING_RATE_HZ} Hz"
@@ -432,19 +299,7 @@ def test_the_ring_readers_rate_is_the_one_rate_this_box_runs():
 
 
 def test_the_dac_content_ring_asks_to_be_paced():
-    """``pace_nominal 1``, for the same reason the grouping ring declares it.
-
-    The field opts this PCM's PLAYBACK direction into the ioplug's rate limiter
-    (``jts_ring_pace_apply``). It is here because of the WRITER, not the reader:
-    snapclient's ALSA player expects the device to pace it, so against a stalled
-    or dead reader it storms. That outputd owns the DAC clock is what holds the
-    steady state at nominal — it is not a reason to drop the floor under the
-    failure.
-
-    Both directions are pinned in ``tests/test_grouping_ring_platform.py``'s
-    scoping test, which owns the fleet-wide claim about WHICH files may declare
-    this field; this one owns only "the block still has it".
-    """
+    """``pace_nominal 1``, for the same reason the grouping ring declares it."""
     conf = _read(_DAC_CONTENT_CONF)
     body = conf[conf.index("{") + 1 : conf.rindex("}")]
     assert re.search(r"^\s*pace_nominal\s+1\s*$", body, re.MULTILINE), (
@@ -464,17 +319,7 @@ def test_the_confd_path_key_is_the_ring_file_python_names():
 
 
 def test_the_installer_ships_the_dac_content_confd():
-    """Placed by the same helper as its three siblings, at the same mode.
-
-    0644 is load-bearing (AGENTS.md, the PR #214 class): a definition only root
-    can read is a name the non-root renderer users cannot resolve. Asserting the
-    install LINE rather than a doctor presence check is the sibling precedent —
-    ``62-jts-ring-grouping.conf`` is covered exactly this way, and
-    :func:`jasper.audio_control.ring_assets.ring_asset_presence`
-    deliberately stays scoped to the coupling's own conf.d because it is the
-    shm_ring ACTIVATION gate: a missing conf.d here must not refuse the fan-in
-    coupling's arm.
-    """
+    """Placed by the same helper as its three siblings, at the same mode."""
     platform = _read(_RING_PLATFORM_SH)
     assert "63-jts-ring-dac-content.conf" in platform
     assert re.search(

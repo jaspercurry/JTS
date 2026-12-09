@@ -32,10 +32,7 @@ def _connection(reply: bytes):
 async def test_voice_socket_command_retries_connect_until_socket_appears(
     monkeypatch,
 ):
-    """voice_daemon creates its control socket last during startup. A
-    connect landing just before that must not surface as a hard 503 --
-    it should retry within the bounded budget and succeed once the
-    socket appears."""
+    """voice_daemon creates its control socket last during startup."""
     clock = FakeClock()
     monkeypatch.setattr(uds.time, "monotonic", clock.monotonic)
     monkeypatch.setattr(uds.asyncio, "sleep", clock.sleep)

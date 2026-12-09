@@ -197,8 +197,7 @@ def _record_order(mux: Mux) -> list[str]:
 def _usb_direct_lane(mux: Mux, monkeypatch, streaming, *, fanin=None):
     """Drive the real USB liveness probe from fan-in's per-tick STATUS: each
     element is the direct lane's ``streaming`` edge, ``None`` a STATUS miss;
-    the last element repeats. ``fanin``, when given, is fan-in's lane state
-    (``{"muted": bool}``): STATUS reports it and mux's MUTE/UNMUTE set it."""
+    the last element repeats."""
     monkeypatch.setattr(
         mux, "_usbsink_streaming", Mux._usbsink_streaming.__get__(mux, Mux),
     )
@@ -1568,9 +1567,7 @@ async def test_the_daemon_reports_ready_once_and_unwinds_on_sigterm(
 ):
     """SIGTERM's default disposition kills the interpreter with `run()`'s
     finally — the control server and renderer event tasks — unrun, so the
-    daemon asks asyncio to unwind instead and says so once. The handler is
-    captured rather than raised for real: a regression would otherwise kill
-    the pytest process instead of failing this test. Delete with the events.
+    daemon asks asyncio to unwind instead and says so once.
     """
     caplog.set_level(logging.INFO, logger=mux_module.__name__)
     handlers: dict[int, object] = {}

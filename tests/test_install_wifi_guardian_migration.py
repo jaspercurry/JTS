@@ -2,17 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Test the install.sh `migrate_wifi_guardian` shell helper.
-
-The helper seeds /var/lib/jasper-secrets/wifi_guardian.env from the currently-
-active NM WiFi profile during install, covering the SSH-driven setup
-case where the operator brought up WiFi via raspi-config or `nmcli`
-directly before ever opening the /wifi/ wizard.
-
-We exercise it by extracting the helper from its installer lib
-(deploy/lib/install/state-and-secrets.sh) under bash with a fake nmcli on
-PATH and JTS env vars (SECRETS_DIR, etc.) pointing at tmp_path.
-"""
+"""Test the install.sh `migrate_wifi_guardian` shell helper."""
 from __future__ import annotations
 
 import os
@@ -36,13 +26,6 @@ def _write_fake_nmcli(
 ) -> None:
     """Write a fake nmcli that responds to the two queries the
     migration helper makes.
-
-    `active`: response for `nmcli -t -f TYPE,NAME connection show --active`
-    `secrets`: response for `nmcli -s -t -f 802-11-... connection show NAME`
-    `secrets_name`: when non-empty, the secrets response is withheld unless
-    nmcli's `connection show` NAME argument (its last positional arg)
-    equals this exactly — proves the caller unescaped the active profile
-    name before using it as an nmcli argument.
     """
     fake = bin_dir / "nmcli"
     fake.write_text(rf"""#!/bin/bash
@@ -239,14 +222,7 @@ def test_migrate_wifi_guardian_skips_enterprise(tmp_path):
 
 
 def test_migrate_wifi_guardian_unescapes_colon_in_profile_name(tmp_path):
-    """nmcli terse output escapes a literal ':' in a field as '\\:'. A
-    NAME containing one (e.g. "Kitchen:Office") must still be matched
-    against TYPE and recovered verbatim — both for the stashed SSID and
-    for the NAME argument passed to the second nmcli call, not silently
-    no-op or leave the SSID with a stray backslash. `secrets_name`
-    withholds the secrets response unless nmcli is asked to
-    `connection show` the UNESCAPED name, so a still-escaped NAME
-    fails this test rather than merely looking wrong in the stash."""
+    """nmcli terse output escapes a literal ':' in a field as '\\:'."""
     proc = _run_migrate(
         tmp_path,
         active=r"802-11-wireless:Kitchen\:Office" + "\n",

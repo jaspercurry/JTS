@@ -820,10 +820,8 @@ _BASS_PROGRAM = build_verify_program(2500, sweep_band_hz=(20, 1100), sweep_s=1.5
 def test_a_summed_take_banks_what_a_decode_of_its_recording_reads(tmp_path, monkeypatch, purpose, kind, program, gap):
     """The capture host banks a summed take's curves and bass reading, bit for
     bit, as a decode of its recording reads them, and the reader then serves
-    them with the recording gone. A take at a seat banks its ungated curve; one
-    at a bearing, whatever its purpose, banks both windows (ADR-0400). A sweep
-    above the bass band, or too narrow for H3 in it, banks its curves and the
-    harmonics' coded gap."""
+    them with the recording gone.
+    See ADR-0400."""
     pcm = render_program_pcm(program)[:, 0] * 0.4 * 10 ** (-20 / 20)
     signal = np.concatenate([np.zeros(800), pcm + 2 * pcm ** 2, np.zeros(5000)])
     signal += np.random.default_rng(8).normal(0, 1e-6, signal.size)

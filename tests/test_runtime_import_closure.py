@@ -2,16 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The tuning truth layer imports nothing from the product runtime.
-
-Structural, not behavioural: the walk reads ``ast`` import nodes, so it sees
-the edge a convenience re-export adds before anyone runs the code. Two
-questions per module — what its own file imports at any depth, and what its
-module-scope import closure executes. A third asks the same walk whether
-every ``jasper`` import in ``jasper/active_speaker`` still resolves — relative
-ones from their own module depth, absolute ones at the spelled home — which
-is what a relocated def gets wrong.
-"""
+"""The tuning truth layer imports nothing from the product runtime."""
 
 from __future__ import annotations
 
@@ -79,12 +70,7 @@ def _import_nodes(
     *,
     deferred: bool,
 ) -> Iterator[ast.Import | ast.ImportFrom]:
-    """Import statements in ``body``; ``deferred`` also enters function bodies.
-
-    A class body executes with the module, so it is always entered. The
-    ``if TYPE_CHECKING:`` arm never executes, so it is always skipped — its
-    ``else:`` arm is not.
-    """
+    """Import statements in ``body``; ``deferred`` also enters function bodies."""
 
     for node in body:
         if isinstance(node, (ast.Import, ast.ImportFrom)):
@@ -206,12 +192,7 @@ def test_the_truth_layer_never_imports_the_runtime(module):
 
 
 def _bound_names(path: Path) -> set[str] | None:
-    """Every name ``path``'s module scope binds; ``None`` if it cannot be read.
-
-    ``None`` for a module that answers names dynamically -- a module-level
-    ``__getattr__`` or a star import binds what no walk can enumerate, and
-    guessing there would fail a legitimate import.
-    """
+    """Every name ``path``'s module scope binds; ``None`` if it cannot be read."""
 
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     names: set[str] = set()
@@ -234,16 +215,7 @@ def _bound_names(path: Path) -> set[str] | None:
 
 @pytest.mark.parametrize("path", ACTIVE_SPEAKER_SOURCES, ids=_dotted)
 def test_every_jasper_import_resolves(path):
-    """A def moved between modules leaves imports naming its old home.
-
-    A relocation re-levels relative imports and leaves absolute ones spelled at
-    the old module; both halves are checked — the module must exist, and it
-    must still bind the names asked of it. Deferred imports execute on a path
-    the suite stubs out, so either mistake survives a green run and fails first
-    on hardware as an ImportError no caller classifies. Resolved against the
-    checkout rather than ``find_spec``, which executes the parent packages it
-    walks through.
-    """
+    """A def moved between modules leaves imports naming its old home."""
 
     package = _dotted(path)
     if path.name != "__init__.py":

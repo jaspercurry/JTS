@@ -1,20 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Jasper Curry
 # SPDX-License-Identifier: Apache-2.0
 
-"""W5a endpoint binding: the v2 host, its status projection, and the conductor.
-
-Integration tests drive :mod:`jasper.web.correction_crossover_v2`'s apply,
-recovery and evidence-retention handlers and
-:mod:`jasper.web.correction_crossover_v2_status`'s projection against a REAL
-``CrossoverV2Session`` conductor and REAL evidence store — no network, no
-phone driver, no wire protocol.
-
-Route registration + CSRF ordering ride the existing exact-surface contract
-test (tests/test_web_correction_setup.py::test_known_post_routes_reach_csrf_guard,
-which drives every ``_POST_ROUTES`` entry — now including the three
-``/crossover/v2/*`` routes — to the CSRF guard); this file adds the
-flow-selector refusals the dispatch relies on.
-"""
+"""W5a endpoint binding: the v2 host, its status projection, and the conductor."""
 
 from __future__ import annotations
 
@@ -107,11 +94,7 @@ def _bg_run_async(coro, *, timeout=None):
 
 
 def _own_the_fader(monkeypatch, cam) -> None:
-    """Seat a real ``VolumeOwner`` over ``cam`` for the drain paths.
-
-    After W5-c1 the plan reaches the fader through the owner, so a drain test
-    without one exercises the fail-closed no-owner door instead of the drain.
-    """
+    """Seat a real ``VolumeOwner`` over ``cam`` for the drain paths."""
     seat_process_volume_owner(
         monkeypatch,
         lambda db: cam.set_volume_db(db, best_effort=True),
@@ -145,17 +128,7 @@ def _live_measurement_session(
     *,
     ceiling_s: float = 10.0,
 ):
-    """A plan holding a LIVE rank-1 claim over a real owner, as a drain finds it.
-
-    Every out-of-runner drain scenario needs the same four things standing up
-    together — a real ``VolumeOwner`` over a fake fader, a genuinely held
-    ``MeasurementVolumeClaim``, an opened plan, and that plan installed as the
-    host's — because a double that merely LOOKS held exercises the no-claim
-    door instead of the drain.
-
-    Returns ``(plan, cam, claim, clock)``; ``clock`` is a one-element list the
-    caller advances to walk past the ceiling.
-    """
+    """A plan holding a LIVE rank-1 claim over a real owner, as a drain finds it."""
     from jasper.active_speaker.crossover_v2.volume_claim import (
         MeasurementVolumeClaim,
         OwnerVolumeDoor,
@@ -206,19 +179,7 @@ def _apply(raw, run_async, camilla_factory, *, status=None):
 def test_position_retention_survives_a_retake_through_the_real_evidence_store(
     tmp_path,
 ):
-    """The retention seam against the REAL, write-once store — not a lambda.
-
-    Round-1 review blocker B3: every other test substitutes a recorder for
-    the retention seam, so nothing exercised the store's write-once contract.
-    Against the real one, two takes of a retaken position used to collide on a
-    single path: the second write was refused (fail-soft, so the session
-    survived) and the ONLY surviving sidecar described the REPLACED take — its
-    wav, its prompt — while the curve actually in the cloud had no record at
-    all. That inverts the forensic honesty the retention bump was paid for.
-
-    What this pins: both takes persist, under distinguishable paths, each
-    describing itself.
-    """
+    """The retention seam against the REAL, write-once store — not a lambda."""
     from jasper.active_speaker.bundles import open_bundle
     from jasper.active_speaker.commissioning_evidence_store import (
         CommissioningEvidenceStore,
@@ -360,9 +321,7 @@ def _bundle_store(tmp_path):
 def test_an_old_state_file_with_retired_blocks_loads_and_drops_them(monkeypatch):
     """A state file from an older build carries ``cloud``,
     ``evidence.cloud_artifacts`` and ``evidence.household_findings``, and the
-    stored journey (``accepted_phases``, ``applied``). It still loads
-    everywhere, no surface reports or grades those stale blocks, and the next
-    persist does not carry them. A new run carries no candidate."""
+    stored journey (``accepted_phases``, ``applied``)."""
     from jasper.active_speaker.crossover_envelope_v2 import build_crossover_envelope_v2
 
     passing_group = {
@@ -433,24 +392,7 @@ def _rearm_conductor(session_id: str, *, index_phase_map: dict) -> Any:
 
 
 def test_a_persisted_state_write_drops_the_retired_fc_selection():
-    """``fc_selection`` is versioned-ABSENT, not versioned-null (ticket 2.4).
-
-    Stage 2 used to copy a measuring session's Fc recommendation forward across
-    the seam, because a stage-2 conductor never had one and would otherwise
-    persist ``None`` over a live recommendation the household was mid-decision
-    on. The selector that produced recommendations is retired, so there is no
-    live value to protect and no product read path that reads one (the offline
-    archaeology scripts still do, deliberately): the carry-forward
-    went with it.
-
-    What replaces it is the honest shape. A persist writes no ``fc_selection``
-    key at ALL — not the key set to ``None``, which would read as "a comparison
-    that produced nothing", and not a copy of a legacy value, which would carry
-    a retired verdict into a record whose version has no such field. A round
-    banked under the old build keeps its payload right up until the next write
-    ages it out, and no reader touches it either way
-    (``test_a_legacy_fc_selection_is_inert_and_never_refuses``).
-    """
+    """``fc_selection`` is versioned-ABSENT, not versioned-null (ticket 2.4)."""
     legacy = {
         "verdict": "recommend_alternative", "configured_hz": 2000.0,
         "recommended_hz": 1750.0, "margin_db": 1.4, "evaluated": 6,
@@ -569,19 +511,7 @@ def test_prepare_refuses_unrepresentable_confirmed_protection_before_bundle(
 
 
 def test_save_v2_state_refuses_a_non_finite_number_and_writes_nothing():
-    """#2839: the writer fails, not the packet.
-
-    The crossover-v2 evidence packet copies fields out of this state verbatim
-    and fingerprints them, and ``evidence_identity.json_fingerprint`` refuses a
-    non-finite number — so a NaN banked here costs the round its WHOLE evidence
-    packet, at a reader, hours after the code that produced it returned.
-    ``allow_nan=False`` moves the failure to this writer, where that code is
-    still on the stack.
-
-    Nothing half-written, and that is structural rather than lucky:
-    ``json.dumps`` raises while evaluating an ARGUMENT, so ``atomic_write_text``
-    is never entered and the prior state is still on disk afterwards.
-    """
+    """#2839: the writer fails, not the packet."""
     v2state.save_v2_state({"session_id": "cap_ok"})
     good = v2state.load_v2_state()
 
@@ -674,13 +604,7 @@ def test_production_analyze_threads_geometry_and_resolved_calibration(monkeypatc
 
 
 def test_production_analyze_threads_the_pages_frame_report(monkeypatch):
-    """#2094: this seam is the ONLY place both halves of the frame ledger exist.
-
-    The page's account arrives on the capture's authenticated event channel and
-    the received count comes out of the WAV this function just decoded, so if
-    the report does not cross here it never gets compared to anything — which
-    is precisely the state the 2026-08-03 forensics found.
-    """
+    """#2094: this seam is the ONLY place both halves of the frame ledger exist."""
     from jasper.audio_measurement import program_analysis as pa_mod
     from jasper.audio_measurement.program import build_verify_program
     from jasper.audio_measurement.program_analysis import (
@@ -1077,11 +1001,7 @@ def test_plan_flow_stored_calibration_refuses_on_device_mismatch(
 ):
     """The 2026-07-20 incident, through the full production seam: the
     household's UMIK-2 calibration is the resolvable stored default, but THIS
-    capture's phone-reported device is a Dayton iMM-6C. The real
-    ``resolve_setup_calibration`` seam must refuse to apply it — the
-    analysis still runs (never blocked), annotated uncalibrated, with BOTH
-    the existing ``crossover_v2_uncalibrated_capture`` WARN and the NEW
-    distinct mismatch event."""
+    capture's phone-reported device is a Dayton iMM-6C."""
     import logging as _logging
 
     from jasper.audio_measurement import program_analysis as pa_mod
@@ -1150,13 +1070,7 @@ def test_the_status_block_is_the_stored_failure_and_the_recovery_flag():
 
 
 def _linearization_summary(linearization=None, *, analysis=None):
-    """``_candidate_summary`` of a measured candidate — the projection itself.
-
-    This is the hop from ``MeasuredCrossoverCandidate`` into the session-scoped
-    wizard payload. The envelope suite's own ``_candidate_summary`` is a test
-    fixture that starts on the far side of it, so nothing over there can see
-    this projection at all.
-    """
+    """``_candidate_summary`` of a measured candidate — the projection itself."""
     from jasper.active_speaker.measured_crossover_candidate import (
         MeasuredCrossoverCandidate,
     )
@@ -1369,12 +1283,7 @@ def test_a_raising_ceiling_drain_still_reports_the_expired_ceiling(monkeypatch):
 
 
 def test_recover_on_a_deferral_reports_no_recovery(monkeypatch):
-    """Arm 3 of G2: a deferral is not a recovery, and must not be sold as one.
-
-    ``succeeded`` gates the household's ``recovered`` banner, so counting
-    DEFERRED as success told the household its volume was restored while a
-    live session still held the fader.
-    """
+    """Arm 3 of G2: a deferral is not a recovery, and must not be sold as one."""
     _plan, cam, _claim, _clock = _live_measurement_session(monkeypatch)
 
     succeeded, recovery = v2volume.recover_session_volume(_bg_run_async, lambda: cam)
@@ -1559,14 +1468,7 @@ def _run6_measured_candidate(preset):
 
 
 def _emitted_crossover_filters(cam) -> dict[str, tuple[float, int]]:
-    """``{Linkwitz-Riley filter type: (freq, order)}`` from the graph that LOADED.
-
-    Read out of the CamillaDSP config the fake controller was actually handed
-    — the far end of the chain this seam keeps honest: declaration written,
-    preset recomposed from it, YAML emitted, config loaded. Asserting only
-    what ``/sound`` declares proves the first link and takes the other three
-    on trust, and "the two agree by construction" is a claim about all four.
-    """
+    """``{Linkwitz-Riley filter type: (freq, order)}`` from the graph that LOADED."""
     import yaml
 
     config = yaml.safe_load(Path(cam.path).read_text())
@@ -1581,13 +1483,7 @@ def _emitted_crossover_filters(cam) -> dict[str, tuple[float, int]]:
 
 
 def _apply_issue_ids(payload) -> set[str]:
-    """Every issue id an apply payload names, in either shape it names them.
-
-    ``handle_v2_apply`` hands a blocker back as the singular ``issue`` and the
-    seam's own list as ``issues``. An assertion that reads only one of the two
-    can pass because it looked in the wrong place, which is exactly the
-    reassurance a "this guard did NOT fire" test must not give.
-    """
+    """Every issue id an apply payload names, in either shape it names them."""
     named = [payload.get("issue")] + list(payload.get("issues") or [])
     return {
         str(item.get("id") or item.get("code") or "")
@@ -1599,25 +1495,7 @@ def _apply_issue_ids(payload) -> set[str]:
 def _seed_alternative_apply(
     monkeypatch, tmp_path, *, selected_hz=2750.0, selected_order=None,
 ):
-    """A configured draft plus the exact alternative candidate under review.
-
-    **The alternative moves UP, and it has to.** This fixture's tweeter
-    declares a protective high-pass floor, and ``handle_v2_apply`` re-checks
-    that floor against the candidate BEFORE it writes the declaration. Raising
-    a corner can never cross a floor, so 2750 Hz is legal wherever the fixture
-    happens to put that floor and stays well under the woofer's 5000 Hz usable
-    ceiling. Lowering one walks straight at it: a downward seed would be a
-    fixture whose legality is an accident of a number declared in another
-    file, and where it is illegal, every test built on it proves nothing
-    except that the refusal fires. The downward case gets its own test
-    (:func:`test_a_below_floor_apply_is_refused_before_sound_is_written`).
-
-    ``selected_order`` moves the declared SLOPE instead of, or as well as, the
-    corner. Sound declares a crossover as three fields and one writer owns all
-    three, so a candidate measured at a different order asks the declaration
-    to change exactly as a retuned corner does. ``None`` keeps the configured
-    order (4, i.e. 24 dB/octave).
-    """
+    """A configured draft plus the exact alternative candidate under review."""
     from jasper.active_speaker.design_draft import build_design_draft
     from tests.test_active_speaker_baseline_profile import _draft
 
@@ -1712,22 +1590,6 @@ def test_a_below_floor_apply_is_refused_before_sound_is_written(
 ):
     """A refused apply must displace NOTHING — and the only way to promise
     that is to refuse before the durable write, not after it.
-
-    The apply saves the Sound declaration first because the seam's whole-preset
-    equality guard demands the declaration already carry the candidate's
-    crossover. So the L0 emit gate, which refuses this same below-floor
-    condition, can only refuse once ``/sound`` has already been moved: the
-    graph is correctly rejected and the household is left with a declaration
-    naming a crossover the speaker is not playing and cannot be made to play.
-    The failure this pins is that ordering, not the refusal — a boundary check
-    that ran one line later would still raise, and would still be broken.
-
-    **1500 Hz is chosen, not tidied.** It sits below any declared floor this
-    fixture's tweeter has carried, so the pin survives the floor moving in the
-    file that owns it; a value nearer the configured 2500 Hz corner would stop
-    being below the floor the next time that number is retuned, and this test
-    would then pass by measuring nothing. Nothing here asserts what the floor
-    IS — only that a refusal names one and says how to clear it.
     """
     from jasper.active_speaker.design_draft import load_design_draft
 
@@ -1767,14 +1629,6 @@ def test_a_persisted_fc_selection_no_longer_decides_what_sound_is_told(
 ):
     """The apply is fed by the CANDIDATE, never by a record that claims
     something about it.
-
-    A persisted ``fc_selection`` is advisory evidence the review screen renders
-    — and while it was the gate, the two could disagree: a stale
-    ``recommend_alternative`` from an earlier sweep made an apply write a
-    crossover into ``/sound`` that the candidate about to be emitted was never
-    measured at. Here the candidate crosses exactly where Sound already
-    declares, so the honest answer is "write nothing", and a fully-formed
-    contrary record must not change it.
     """
     from jasper.active_speaker.preset_binding import compile_preset_from_crossover_preview
     from jasper.active_speaker.design_draft import load_design_draft
@@ -1822,19 +1676,7 @@ def test_a_persisted_fc_selection_no_longer_decides_what_sound_is_told(
 def test_a_slope_only_change_reaches_the_declaration_and_leaves_fc_alone(
     monkeypatch, tmp_path,
 ):
-    """A candidate measured at a different SLOPE moves ``/sound`` too.
-
-    The declaration states three fields and the seam's staleness guard is a
-    whole-preset equality, so a candidate measured at 12 dB/octave against a
-    draft declaring 24 is exactly as unapplyable as one measured at a different
-    corner. While the writer carried only the frequency, this apply could ONLY
-    be refused ``measured_candidate_preset_mismatch``: nothing could make the
-    declaration come to agree with it.
-
-    The corner is asserted UNCHANGED beside the slope, for the opposite
-    hazard — a writer that moves a field the change never named leaves the
-    same disagreement, pointing the other way.
-    """
+    """A candidate measured at a different SLOPE moves ``/sound`` too."""
     from jasper.active_speaker.design_draft import load_design_draft
 
     # Same corner, half the slope: order 2 is 12 dB/octave, against the 24
@@ -1927,23 +1769,7 @@ def _open_session_volume_plan(*, household_db: float, measurement_db: float = -2
 def test_apply_declares_its_level_move_and_never_touches_the_volume(
     monkeypatch, tmp_path,
 ):
-    """#1811, through the REAL apply seam.
-
-    The applied graph absorbs its correction's boost as a pre-split common
-    attenuation, so the same commanded volume drives the speaker quieter the
-    instant the config swaps. That absorption is the excitation-safety property
-    (``camilla_yaml``: the boosted band lands "at or under unity no matter how
-    deep the correction"), so the apply must **declare** the move for the
-    analysis and must **not** compensate it at the main volume — compensating
-    would put the boosted band over the driver's excitation cap by the
-    branch's own boost.
-
-    Three things must hold:
-
-    * the declared offset is the emitter's OWN delta (here −6 dB, read off the
-      applied profile, not a constant);
-    * the commanded session volume is completely untouched.
-    """
+    """#1811, through the REAL apply seam."""
     _topology, preset = _seed_baseline_apply_environment(monkeypatch, tmp_path)
     candidate = _boosting_candidate(preset, boost_db=6.0)
     plan = _open_session_volume_plan(household_db=-6.0)
@@ -2019,13 +1845,6 @@ def test_every_host_owned_apply_key_survives_persist_conductor_state():
     literal, so any key whose value comes from the apply path — which the
     conductor neither produces nor reads — is erased unless a carry-forward
     line exists for it.
-
-    The host-owned set is derived MECHANICALLY rather than listed: a key is
-    host-owned when the apply path gives it a value and a persist driven by
-    the conductor ALONE (empty prior, nothing to carry) cannot regenerate one.
-    A new such key fails this test the moment it is written, without anyone
-    having to remember to extend a list. The run's own next persist is what
-    this crosses: a new run starts a fresh document.
     """
     # (1) What a persist can rebuild from the conductor alone, with an empty
     # prior so nothing can be carried forward.
@@ -2331,9 +2150,7 @@ class _RecordingEvidenceStore:
 
 def test_check_evidence_artifact_carries_the_per_role_level_solve():
     """`check.json` is the session's durable record of what MEASURE was about
-    to be played at. The solved gains alone are not self-explaining, so the
-    artifact carries the derivation beside them — which limit chose each
-    driver's level, and the ambient band it was solved against."""
+    to be played at."""
     from jasper.audio_measurement.program_analysis import GainPlan
     from jasper.audio_measurement.program_analysis.model import RoleGainSolve
 
@@ -2468,15 +2285,7 @@ def test_apply_refuses_a_banked_candidate_after_pruning(monkeypatch, tmp_path):
 
 
 def test_the_ceiling_defers_under_a_live_claim_and_offers_no_recovery(monkeypatch):
-    """B1 at the host: the wall-clock ceiling fires on a LIVE session.
-
-    ``_enforce_session_volume_ceiling`` exists for the slow-but-alive
-    positioner, so it runs on the request thread while a ``TuningSession``
-    still holds the claim. The owner records the household level behind that
-    claim and lands it on release, so this must read as DEFERRED — zero fader
-    writes, nothing latched, and no recovery screen for a household whose
-    session is simply still running.
-    """
+    """B1 at the host: the wall-clock ceiling fires on a LIVE session."""
     plan, cam, _claim, clock = _live_measurement_session(monkeypatch)
     clock[0] += 3600.0  # walked away, well past the ceiling
     writes_before = cam.vol
@@ -3023,11 +2832,7 @@ def test_apply_keeps_unsafe_config_refusals(monkeypatch, tmp_path, caplog, fault
 
 def test_apply_proves_the_snapshot_it_persists(monkeypatch, tmp_path):
     """The pre-apply proof reads the section set the applied record writes.
-
-    Both snapshots come from one builder. Hand-assembling the proof's copy
-    dropped ``rear_calibration`` and refused every banked cardioid candidate
-    against a plain role chain (ADR-0322); no graph the route emits differs
-    between the two, so the proof's own input is what this pins.
+    See ADR-0322.
     """
     from jasper.active_speaker import baseline_profile
     from jasper.active_speaker.graph import bass_extension

@@ -21,14 +21,6 @@ def _make_unit_states_fake(
 ):
     """Table-driven double for ``_evidence.read_unit_states`` (also
     ``jasper.platform.service_units.read_unit_states``, the same function).
-
-    ``overrides`` maps a FULL unit name (e.g. ``"jasper-camilla.service"``)
-    to a partial state dict merged over a default of
-    ``default_active_state``/``default_load_state`` (running, MainPID 0). A
-    unit requested but absent from ``overrides`` gets that default — pass
-    e.g. ``{"load_state": "not-found"}`` to model a unit this profile does
-    not install. ``unavailable=True`` models systemctl itself being absent:
-    every call returns None, as the real reader does on a dev host.
     """
     overrides = overrides or {}
 
@@ -88,13 +80,7 @@ def _own_group() -> str:
 
 
 def _pretend_group_is_jasper(monkeypatch):
-    """CI has no `jasper` group; resolve every gid to it.
-
-    Patches the shared ``grp`` module object, so it takes effect regardless
-    of which doctor submodule performs the lookup (``_shared.group_writable_dir``,
-    ``_classify_state_group_write``, …) — all of them do a bare ``import grp``
-    and read ``grp.getgrgid`` off the same module.
-    """
+    """CI has no `jasper` group; resolve every gid to it."""
     import grp
     import types
 
@@ -169,12 +155,7 @@ def record_active_dac(
     profile_id: str, *, card_id: str | None = None, status: str = "ready",
 ) -> None:
     """Write the reconciler's record naming ``profile_id`` at the path conftest
-    isolates, so a check resolves the DAC the way a live box does.
-
-    ``selected_card_id`` defaults to ``card_id`` (or ``profile_id`` when no
-    card is given) because ``active_profile_id`` requires a non-empty one for
-    a single DAC — a bare ``status="ready"`` without it would resolve no
-    active DAC and no floor, unlike every real reconciler-written record."""
+    isolates, so a check resolves the DAC the way a live box does."""
     children = (
         (OutputCardFact(card_id=card_id, device_id=profile_id),) if card_id else ()
     )

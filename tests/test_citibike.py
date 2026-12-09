@@ -2,12 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for jasper.transit.citibike and jasper.transit.providers.citibike.
-
-All hardware-free; httpx network calls mocked via MockTransport. The
-module-level GBFS cache is cleared between every test by the autouse
-fixture below so cache hits in one test don't bleed into another.
-"""
+"""Tests for jasper.transit.citibike and jasper.transit.providers.citibike."""
 from __future__ import annotations
 
 import time

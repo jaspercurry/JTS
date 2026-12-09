@@ -2,19 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the /spotify/ wizard after its migration to the canonical look.
-
-1. Each of the wizard's page states (setup, redirect-URI, manual pre-warn,
-   management) renders canonical design-system bytes: it links /assets/app.css
-   and the per-page /assets/spotify/spotify.css, carries the shared .app-header,
-   embeds the CSRF meta tag, and loads its behaviour as an ES module with no
-   inline <script> and no inline on*-handlers.
-2. The migration was presentation-only: every <form> keeps its csrf_token
-   hidden field, the OAuth + multi-account routes still resolve, and the public
-   module surface (render fns, make_server, main) is unchanged. Network / disk
-   side effects (spotipy, Registry, systemctl) are mocked like the other web
-   tests.
-"""
+"""Tests for the /spotify/ wizard after its migration to the canonical look."""
 from __future__ import annotations
 
 from jasper.control.service_restart import RestartResult
@@ -244,13 +232,7 @@ def test_playlist_section_add_form_has_no_inline_js():
 
 
 class _Request:
-    """A real Handler instance wired to a synthetic request.
-
-    Wraps ``handler_cls.__new__(handler_cls)`` so ``self`` is a genuine Handler:
-    the migrated ``_render_*`` / ``_send_*`` helpers exist and execute. Captures
-    the response status into ``.status`` and emitted headers into ``.sent_headers``
-    (exposed via ``header_values``); the body is read off ``.wfile`` as before.
-    """
+    """A real Handler instance wired to a synthetic request."""
 
     def __init__(self, handler_cls, path: str, body: bytes = b"",
                  cookies: str = "") -> None:
@@ -305,9 +287,7 @@ def _handler_cls(client_id="", mode="bounce", registry_path="/tmp/no.json"):
 
 def test_the_callback_access_log_never_carries_the_authorization_code(caplog):
     """Spotify returns the single-use authorization code as `?code=…` on the
-    callback request line, which the stdlib hands to `log_message` verbatim.
-    The query string is dropped before the record exists, so the code cannot
-    reach the journal even if no redaction pattern happened to match it."""
+    callback request line, which the stdlib hands to `log_message` verbatim."""
     handler_cls = _handler_cls()
     h = handler_cls.__new__(handler_cls)
     h.address_string = lambda: "127.0.0.1"

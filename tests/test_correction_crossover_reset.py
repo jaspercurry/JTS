@@ -125,11 +125,7 @@ def _reset_scaffold(monkeypatch):
 
 def test_handle_reset_clears_stale_v2_state_under_v2_flow(monkeypatch, tmp_path):
     """W6.10 fold-in: Start-over must clear the durable v2 conductor state so the
-    next envelope serves the clean start screen. Without this, a stale
-    candidate/verify/failure re-rendered "Ready to start again" with stale
-    verify-fail actions and no start button (round-1 finding #4). The clear
-    is total, with or without an applied tune: the tune is the applied
-    profile's, not this file's."""
+    next envelope serves the clean start screen."""
 
     v2state.set_state_path_for_tests(tmp_path / "v2_state.json")
     try:

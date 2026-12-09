@@ -91,10 +91,7 @@ def _adapter_host_units() -> set[Path]:
 def test_an_accessory_adapter_host_is_not_gated_on_the_bluetooth_marker():
     """Adapters run inside the always-on HID bridge (ADR-0225), so their host
     unit must start with Bluetooth Off — its buttons are USB-capable and its
-    push-to-talk is how a wired mic is used. Bluetooth Off reaches the adapter
-    through jasper-accessory-reconcile, which publishes no source and refreshes
-    the host, rather than through a unit Condition that would take the buttons
-    down with the microphone."""
+    push-to-talk is how a wired mic is used."""
 
     for path in _adapter_host_units():
         assert path.exists(), path
@@ -114,13 +111,7 @@ def test_source_start_markers_do_not_order_after_the_coordinator():
 
 
 def test_composite_gadget_is_infrastructure_without_local_source_marker():
-    """The composite USB gadget is recomposed, not stopped, on park.
-
-    When hardware permits it, the gadget carries the default-on management
-    network, so it must not carry a source marker gate: follower parking
-    withdraws audio without dropping NCM. The hardware and audio-function
-    gates live inside the gadget boundary.
-    """
+    """The composite USB gadget is recomposed, not stopped, on park."""
     for unit, path in PARK_RESTART_UNIT_DEPLOY_FILES.items():
         assert path.exists(), unit
         text = path.read_text()
@@ -133,8 +124,7 @@ def test_composite_gadget_is_infrastructure_without_local_source_marker():
 def test_usbgadget_unloads_gadget_modules_in_dependency_order():
     """The composite gadget owner unloads BOTH the network (usb_f_ncm/u_ether)
     and audio (usb_f_uac2/u_audio) function modules ahead of libcomposite, so a
-    clean stop leaves only the ~50 KB dwc2 module. Function modules first, then
-    their ether/audio helpers, then libcomposite last."""
+    clean stop leaves only the ~50 KB dwc2 module."""
     unit = (
         REPO / "deploy/systemd/jasper-usbgadget.service"
     ).read_text().splitlines()

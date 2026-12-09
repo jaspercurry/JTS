@@ -149,11 +149,6 @@ async def test_refractory_blocks_immediate_re_fire():
 def test_no_local_mic_plus_accessory_plans_zero_wake_legs():
     """The published no-local-mic verdict + a published accessory source is
     the one shape that drops the wake leg.
-
-    Without this the "on" leg is built against a card that is not there,
-    run() re-raises InputDeviceUnavailable, and the daemon exits 66 before it
-    ever reaches the manual-mic loop — the gate opens and the remote's button
-    still does nothing.
     """
     legs = configured_wake_legs(_cfg(
         mic_device="Array",
@@ -166,11 +161,6 @@ def test_no_local_mic_plus_accessory_plans_zero_wake_legs():
 def test_leg_planner_never_infers_push_to_talk_from_an_empty_mic_device():
     """An empty or odd `JASPER_MIC_DEVICE` must NOT be read as "this is a
     push-to-talk speaker".
-
-    `Config.from_env` defaults `mic_device` to the literal "Array" and the AEC
-    reconciler writes a real candidate name on its no-mic paths to clear a
-    stale udp: device, so "empty device" is not evidence of anything on a
-    real box. Only the reconciler's published verdict may drop the leg.
     """
     legs = configured_wake_legs(_cfg(
         mic_device="",
@@ -180,13 +170,7 @@ def test_leg_planner_never_infers_push_to_talk_from_an_empty_mic_device():
 
 
 def test_unresolved_local_mic_still_plans_the_wake_leg():
-    """`unknown` (custom device, or no reconcile has run) is NOT `absent`.
-
-    This is the property that keeps "this speaker has no room mic" separable
-    from "the room mic should be here and isn't". Collapse them and a broken
-    mic silently downgrades to push-to-talk on a box with no remote — a
-    speaker that looks healthy and cannot hear.
-    """
+    """`unknown` (custom device, or no reconcile has run) is NOT `absent`."""
     legs = configured_wake_legs(_cfg(
         mic_device="UMIK-2",
         local_mic_present=None,
@@ -196,12 +180,7 @@ def test_unresolved_local_mic_still_plans_the_wake_leg():
 
 
 def test_no_local_mic_without_an_accessory_still_plans_the_wake_leg():
-    """No local mic AND no accessory is a BROKEN speaker, not a PTT one.
-
-    The gate marker should have parked it before Python ran; if it somehow
-    starts, the planned leg fails to open and the daemon parks loudly on
-    exit 66 rather than idling deaf with no wake detection.
-    """
+    """No local mic AND no accessory is a BROKEN speaker, not a PTT one."""
     legs = configured_wake_legs(_cfg(mic_device="Array", local_mic_present=False))
     assert [(s.token, dev) for s, dev in legs] == [("on", "Array")]
 

@@ -8,11 +8,7 @@ snapclient's sample-stuffing is the single rate-tracker for the synced chain
 play into — the leader's pipe, or Ring B for everything else — is one CamillaDSP
 cannot actuate rate_adjust on regardless (a File sink has no output clock; a
 ring PCM is an ioplug, and alsa-lib reports card -1 for every ioplug), which is
-why the emitter resolves the field from the sink. A DUMB follower's local
-CamillaDSP is out of the bonded path (canonical model, Increment 5) and keeps
-solo defaults. Covers the shared predicate, the member-config policy, the
-emitted bonded config, and the jasper-doctor backstops
-(active-config rate_adjust + leader pipe + outputd channel-pick env drift)."""
+why the emitter resolves the field from the sink."""
 from __future__ import annotations
 
 import pytest
@@ -98,10 +94,7 @@ def test_member_camilla_kwargs_carries_only_the_leaders_pipe(cfg, expects_pipe):
     """CANONICAL (Increment 5): a LEADER's local CamillaDSP bakes the shared
     program to snapserver's pipe whatever channel it is assigned — the pipe
     carries BOTH channels and members pick theirs downstream in outputd's
-    ChannelPick. Every other shape needs no member policy at all: a follower's
-    local CamillaDSP is OUT of the bonded playback path (it keeps producing the
-    inv-B fallback feed), and solo / off / invalid are the emitter's own
-    defaults, byte-for-byte."""
+    ChannelPick."""
     from jasper.multiroom.member_config import member_camilla_kwargs
     from jasper.multiroom.snapfifo import SNAPFIFO
 
@@ -131,16 +124,7 @@ def test_member_camilla_kwargs_active_leader_preserves_channel_delays():
 def test_member_camilla_kwargs_resolves_config_at_call_time(monkeypatch):
     """Regression for #1270. member_config must resolve ``load_config`` /
     ``is_active_leader`` through ``jasper.multiroom.config`` at CALL time, not
-    capture them via ``from .config import ...`` at import time. A captured
-    binding survived a monkeypatch teardown in an unrelated grouping-doctor
-    test (which patches ``config.load_config``) and poisoned later tests —
-    pytest-xdist sharding hid it by varying which test first-imported this
-    module.
-
-    The spy is the leak-proof part: a stale from-import binding would bypass
-    BOTH patches below, so ``is_active_leader`` would never see our sentinel.
-    (Asserting on the returned kwargs alone is not enough — the leaked lambda
-    happened to also be a bonded leader, so a value check passes by accident.)
+    capture them via ``from .config import ...`` at import time.
     """
     import jasper.multiroom.config as cfgmod
     from jasper.multiroom.member_config import member_camilla_kwargs
@@ -199,11 +183,7 @@ def test_doctor_parser_reads_devices_enable_rate_adjust():
 
 
 def _stub_active_box(monkeypatch, active: bool):
-    """Drive `is_active_speaker_box`'s answer without touching a topology file.
-
-    The check imports it function-locally, so patching the owning module is what
-    the call resolves.
-    """
+    """Drive `is_active_speaker_box`'s answer without touching a topology file."""
     import jasper.multiroom.grouping_env as ge
 
     monkeypatch.setattr(ge, "is_active_speaker_box", lambda: active)
@@ -231,13 +211,7 @@ def test_doctor_check_skips_when_no_local_camilla_is_in_the_chain(monkeypatch):
 
 
 def test_doctor_check_covers_the_active_follower(monkeypatch, tmp_path):
-    """The widening: inv-5 is not leader-only. An ACTIVE follower's camilla#1 IS
-    in the bonded chain (it captures the grouping ring and runs Layer A), and the
-    check's own docstring used to assert the opposite for every follower
-    ("rate_adjust: true is REQUIRED there") — already false on a ring-armed box
-    and false everywhere once the ingress is on the ring, because a ring PCM is
-    an ioplug: CamillaDSP builds no HCtl and the request cannot be actuated.
-    """
+    """The widening: inv-5 is not leader-only."""
     import jasper.cli.doctor.correction as corrmod
     import jasper.multiroom.config as cfgmod
     from jasper.cli.doctor.grouping import check_grouping_rate_adjust
@@ -271,13 +245,7 @@ def test_doctor_check_covers_the_active_follower(monkeypatch, tmp_path):
 
 def test_doctor_check_does_not_warn_on_a_dumb_follower(monkeypatch, tmp_path):
     """The scope's OTHER edge, and the reason it is not a bare `is_active_member`.
-
-    A DUMB (passive, single-DAC) follower plays the bond through outputd's
-    dac_content lane; its own camilla#1 stays on the solo fallback feed, whose
-    sink is Ring B (ADR-0100), an ioplug CamillaDSP cannot actuate rate_adjust
-    on. This check still must not warn there: it has no bond apply on that box
-    to catch, so it would red every passive follower in the fleet regardless of
-    the local config's value — a doctor that cries wolf.
+    See ADR-0100.
     """
     import jasper.cli.doctor.correction as corrmod
     import jasper.multiroom.config as cfgmod
@@ -306,7 +274,7 @@ def test_doctor_check_will_not_claim_rate_adjust_off_it_cannot_read(
     """The fail-soft asymmetry: `_devices_rate_adjust_from_text` returns None for
     ABSENT *or* unparseable, and the check tested only `is True` — so a config
     with no key reported ok "rate_adjust off", a claim the file does not
-    support. Unconfirmed is now warn."""
+    support."""
     import jasper.cli.doctor.correction as corrmod
     import jasper.multiroom.config as cfgmod
     from jasper.cli.doctor.grouping import check_grouping_rate_adjust
@@ -554,11 +522,7 @@ def test_channel_pick_check_warns_on_channel_drift(monkeypatch, tmp_path):
 def test_channel_pick_check_names_an_unreadable_topology_as_such(
     monkeypatch, tmp_path,
 ):
-    """An unreadable topology is not "the topology forbids a flat graph".
-
-    The reconciler takes its own `active_speaker_topology_unknown` branch there
-    and never asks the lane rule at all, so naming the flat-graph rule would
-    send the operator to fix a permission the box has not been asked for."""
+    """An unreadable topology is not "the topology forbids a flat graph"."""
     env = tmp_path / "grouping-outputd.env"
     r = _channel_pick_check(
         monkeypatch,
@@ -667,12 +631,7 @@ def test_outputd_grouping_env_clears_when_not_active():
 
 
 def test_only_the_armed_branch_touches_the_content_bridge_key():
-    """UNARMED SHAPES MUST NOT WRITE THE KEY AT ALL, in any spelling.
-
-    This layer loads after ``outputd.env``, so a key written here overrides what
-    ``jasper-fanin-coupling-auto`` put there. Without the marker outputd reads
-    the bridge with ``env_str``, whose BLANK is a value it parks on, so an
-    unarmed box has to inherit layer 1 verbatim — absent, not cleared."""
+    """UNARMED SHAPES MUST NOT WRITE THE KEY AT ALL, in any spelling."""
     from jasper.multiroom.grouping_env import outputd_grouping_env
     configs = [
         _cfg(),
@@ -878,11 +837,7 @@ def test_tts_lane_check_bonded_skips_when_outputd_env_is_unreadable(
 
 
 def test_tts_lane_check_uses_systemd_resolved_voice_socket(monkeypatch, tmp_path):
-    """The voice file can look correct while a later unit directive wins.
-
-    The doctor must judge the same resolved env jasper-voice actually
-    starts with, not the reconciler-written file in isolation.
-    """
+    """The voice file can look correct while a later unit directive wins."""
     from jasper.multiroom.grouping_env import outputd_grouping_env
     cfg = _cfg(enabled=True, role="leader", channel="left", bond_id="b")
     r = _tts_lane_check(

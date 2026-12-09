@@ -3,42 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Conventions guard: operational ``event=`` lines go through ``jasper.platform.log_event``.
-
-JTS logs operational events as ``event=<domain>.<action> k=v k=v`` lines so
-``jasper-trace.sh`` / ``journalctl | grep event=`` show what happened, when, and
-from which surface. Historically every call site hand-rolled that f-string, and
-**none of them escaped field values** — an SSID, USB descriptor, Bluetooth
-device name, HA error body, or free-text reason that contains a space, ``=``, or
-a quote silently corrupted the logfmt parse for anything reading the journal as
-key=val. :mod:`jasper.platform.log_event` is the one place that renders the line (logfmt
-by default, JSON under ``JASPER_LOG_JSON``), byte-identical for clean values and
-properly quoted/escaped for dirty ones.
-
-This guard makes the canonical emitter the enforced default: a NEW (or surviving
-hand-written) ``logger.<level>("event=...")`` call fails CI. The whole codebase
-was migrated to ``log_event(logger, "<name>", ...)`` in the same change that
-added this test. There is no permanent exemption — a field whose name collides
-with a reserved parameter (chiefly ``level``) rides log_event's ``fields=``
-mapping — so the allowlist below holds only files an in-flight work-stream owns
-(active zones), deferred to avoid churning a parallel session's edits. Each is
-pinned by a staleness check so an entry can't outlive its migration.
-
-Detection is AST-based and deliberately precise: it flags a ``Call`` whose
-function is an attribute access ending in a logging-level method
-(``debug``/``info``/``warning``/``warn``/``error``/``exception``/``critical``)
-whose first positional argument — or the generic ``<logger>.log(LEVEL, …)``
-form, whose *second* argument (after the level) — is a string (a plain ``str``
-constant or an f-string) whose literal text starts with ``event=``. That keys on
-the ``event=`` *prefix in a logging call*, so docstring ``journalctl | grep
-event=`` examples, ``# event=...`` comments, ``log_event(logger,
-"domain.action")`` calls (which pass the bare name, no ``event=`` prefix), and
-the emitter's own ``logger.log(level, message)`` (a *variable* message) are all
-correctly ignored.
-
-The same walk collects the **vocabulary** the three name checks below hold. It
-stays test-only: ``log_event`` does no membership check at runtime, so no daemon
-pays for a ~1,150-name table on a 415 MB Pi (ADR-0226) and no logging call can
-raise on a wake-blocking path.
+See ADR-0226.
 """
 from __future__ import annotations
 
@@ -118,19 +83,7 @@ ALLOWLIST: dict[str, set[str]] = dict(DEFERRED_ACTIVE_ZONE)
 
 
 class _Event(NamedTuple):
-    """One emitted event name.
-
-    ``partial`` marks a name an f-string placeholder completes
-    (``f"multiroom.reconcile.{key}_env_failed"`` → ``multiroom.reconcile.``):
-    the literal head is all a static reader can know.
-
-    ``fields`` holds the keyword names a ``log_event`` call passes, empty
-    for the other emission forms, whose fields are inside a rendered line.
-
-    ``empty_fields`` is the subset of ``fields`` passed a literal empty
-    string (``provider=""``); a non-literal value (an attribute read, a
-    call) can't be judged statically and is never included.
-    """
+    """One emitted event name."""
 
     name: str
     partial: bool
@@ -141,11 +94,7 @@ class _Event(NamedTuple):
 
 
 class _Scan(NamedTuple):
-    """One file's AST pass.
-
-    ``emit_linenos`` holds every line that emits an event, literal name or not,
-    so the reader scan can tell a grep-for-this-name from an emission.
-    """
+    """One file's AST pass."""
 
     violations: tuple[tuple[int, str], ...]
     events: tuple[_Event, ...]
@@ -154,14 +103,7 @@ class _Scan(NamedTuple):
 
 
 def _literal_head(arg: ast.expr) -> tuple[str, bool] | None:
-    """``(leading literal text, truncated)`` of a string/f-string arg, else None.
-
-    A plain ``ast.Constant`` str returns its whole value, untruncated. An
-    f-string (``ast.JoinedStr``) returns the text of its first segment when that
-    segment is a constant, marked truncated — enough to see an ``event=`` prefix
-    and, where the name itself is interpolated, its literal head. Anything else
-    (a name, a call, a ``%`` format) → None.
-    """
+    """``(leading literal text, truncated)`` of a string/f-string arg, else None."""
     if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
         return arg.value, False
     if isinstance(arg, ast.JoinedStr) and arg.values:
@@ -178,13 +120,7 @@ def _event_name(prefix: str) -> str:
 
 
 def _message_arg(node: ast.Call) -> ast.expr | None:
-    """The message-string arg of a logging call, or None if not a logging call.
-
-    Covers `<obj>.{debug,info,warning,…}("event=…")` (message is the 1st arg)
-    and the generic `<obj>.log(LEVEL, "event=…")` (message is the 2nd arg, after
-    the level). log_event's own internal `logger.log(level, message)` passes a
-    *variable* message, so it never trips the literal-prefix check below.
-    """
+    """The message-string arg of a logging call, or None if not a logging call."""
     func = node.func
     if not isinstance(func, ast.Attribute):
         return None
@@ -238,17 +174,7 @@ def _rendered_events(arg: ast.expr, rel_path: str) -> list[_Event]:
 
 
 def _scan(path: Path) -> _Scan:
-    """Walk one file once: hand-written event= violations AND the vocabulary.
-
-    Five emission forms reach the vocabulary: ``log_event(logger, "<name>")``;
-    a literal ``event=``/``*_event=`` keyword argument to any call (the helpers
-    that emit on their caller's behalf); ``print("event=…")``;
-    ``<stream>.write("… event=… ")`` (the flight recorder's dumps); and the
-    hand-written ``logger.<level>("event=…")`` lines the allowlist still defers.
-    A name passed as a Name or attribute instead of a literal (a module constant
-    such as ``EVENT_FIT_FAILED_JOURNAL_DROPPED``) is not collected: the
-    vocabulary is the set of *literal* names.
-    """
+    """Walk one file once: hand-written event= violations AND the vocabulary."""
     rel_path = _rel(path)
     source = path.read_text(encoding="utf-8")
     tree = ast.parse(source, filename=str(path))
@@ -371,11 +297,7 @@ def test_no_unmigrated_event_logger_calls():
 
 
 def test_allowlist_is_not_stale():
-    """Each ALLOWLIST entry must still have a matching hand-written event= line.
-
-    Prevents the allowlist from outliving its reason: once a file (or its
-    specific exempt event) is migrated, its entry must be removed.
-    """
+    """Each ALLOWLIST entry must still have a matching hand-written event= line."""
     violations = _all_violations()
     stale: list[str] = []
     for rel_path, exempt in ALLOWLIST.items():
@@ -430,11 +352,7 @@ def test_sound_setup_migration_has_no_exemption_or_backdoor_prefix():
 
 
 def test_event_names_are_domain_action():
-    """Every emitted name is `domain.action`, bar the frozen flat set.
-
-    A partial name is checked with a placeholder segment appended, so
-    `multiroom.reconcile.` passes and `Ramp.Locked.` would not.
-    """
+    """Every emitted name is `domain.action`, bar the frozen flat set."""
     offending = sorted(
         f"{event.path}:{event.lineno}  {event.name}"
         for event in _events()
@@ -450,11 +368,7 @@ def test_event_names_are_domain_action():
 def test_provider_events_name_the_adapter_they_came_from():
     """The `provider.*` family is one vocabulary shared by every voice
     adapter — OpenAI Realtime, Grok, Gemini Live, OpenAI Live — so the
-    adapter is a field, never part of the name. A line without `provider=`
-    would leave `journalctl | grep event=provider.` unable to say which
-    adapter produced it, which is the whole reason the family is shared.
-    A literal `provider=""` is just as useless as a missing field, so it
-    fails the same check."""
+    adapter is a field, never part of the name."""
     offending = sorted(
         f"{event.path}:{event.lineno}  {event.name}"
         for event in _events()

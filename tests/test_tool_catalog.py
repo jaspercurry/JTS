@@ -2,13 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""jasper.tools.catalog — full catalog enumeration + status computation.
-
-The catalog lists EVERY first-party tool (needs_setup ones via
-gate-satisfying sentinel deps) and computes each tool's status from set
-membership: live registry (configured + enabled), disabled-set, or
-neither (needs_setup). Pins the /run JSON shape the /assistant/tools/ wizard reads.
-"""
+"""jasper.tools.catalog — full catalog enumeration + status computation."""
 from __future__ import annotations
 
 import json

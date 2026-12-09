@@ -212,10 +212,7 @@ def _sibling_bundle(
     """One MINIMAL bundle directly under ``root`` -- the TRUE production
     shape (``info.json`` inside the bundle dir itself), unlike this file's
     own ``_bundle`` helper, which nests everything one level under a
-    "session" subdirectory for its own readability. A structural-history read
-    across SIBLING bundles needs each one's ``info.json`` at the level
-    ``bundles.list_bundles`` actually scans -- ``session_dir.parent`` in
-    production, which for ``_bundle``'s own shape is one level too shallow.
+    "session" subdirectory for its own readability.
     """
     bundle_dir = root / name
     round_dir = bundle_dir / "evidence/v1/artifacts/crossover_v2" / f"capture_{name}"
@@ -333,16 +330,7 @@ def test_the_history_is_empty_when_no_round_banked_a_candidate(tmp_path):
 
 
 def test_the_history_carries_every_declared_structural_axis(tmp_path):
-    """#3484: the cross-round surface stops being trim-only.
-
-    The witnessed defect: r4 applied ``invert``, r5's candidate re-derived
-    ``keep`` at an essentially unchanged delay, polarity not pinned, and
-    the review surface for a flipped structural axis was byte-identical to one
-    that held it. The trim's own runaway was caught the same night precisely
-    BECAUSE its per-round values were lined up here. Every axis a prescription
-    can pin now gets the same row, and the axis list is a declaration rather
-    than a branch per axis, so an axis cannot be silently left out of it.
-    """
+    """#3484: the cross-round surface stops being trim-only."""
     root = tmp_path / "bundles"
     root.mkdir()
     _sibling_bundle(
@@ -420,14 +408,7 @@ def _bank_candidate_take(
     round_dir: Path, *, take_id: str, candidate_id: str, position_deg: int,
     phase: str | None = None,
 ) -> None:
-    """One banked take carrying the candidate it measured.
-
-    The ENGINE's record shape as ``record_store.bank`` envelopes it: the
-    artifact kind and ``measure_kind`` the store writes, and no ``phase`` —
-    ``session._record`` carries none, which is the reason this block cannot
-    select on one. ``phase`` is passed only to stand in for the walk's own
-    lateral take, which carries both.
-    """
+    """One banked take carrying the candidate it measured."""
     positions = round_dir / "positions"
     positions.mkdir(parents=True, exist_ok=True)
     (positions / f"{take_id}.json").write_text(json.dumps({
@@ -500,15 +481,7 @@ def test_candidates_groups_the_takes_by_the_candidate_they_measured(tmp_path):
 def test_the_session_block_reads_the_declaration_the_caller_resolved(
     tmp_path, stored, room,
 ):
-    """The room comes from the path the CALLER hands in, never an on-box read.
-
-    A banked round freezes its declaration beside the bundle like the other
-    SSOT documents, so a round read on another machine reports the room the
-    SPEAKER declared rather than that machine's. Never declared (most
-    households) and declared-but-unreadable are two different facts about the
-    round, kept apart because an offline reader must not derive an
-    entanglement floor from a room nobody stated.
-    """
+    """The room comes from the path the CALLER hands in, never an on-box read."""
     session, _ = _bundle(tmp_path)
     declared = tmp_path / "declared-geometry.json"
     if stored is not None:
@@ -541,12 +514,7 @@ def test_a_declaration_the_packet_cannot_read_names_its_refused_field(tmp_path):
 def test_an_unbanked_declaration_never_reads_the_machine_building_the_packet(
     tmp_path,
 ):
-    """No path handed in means NO ROOM — not whatever this machine declares.
-
-    The packet is rebuilt by every reader, so a builder that fell back to the
-    on-box SSOT would make a banked round's room, and its
-    ``packet_fingerprint``, drift to the reading speaker's own declaration.
-    """
+    """No path handed in means NO ROOM — not whatever this machine declares."""
     session, _ = _bundle(tmp_path)
 
     block = build_crossover_evidence_packet(session)["session"]["declared_geometry"]

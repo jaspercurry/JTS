@@ -2,12 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Build a fully-shaped `WakeLoop` without opening hardware.
-
-The supported seam for unit tests that exercise individual `WakeLoop`
-methods, so production code needs no defensive probes for
-partially-initialised instances.
-"""
+"""Build a fully-shaped `WakeLoop` without opening hardware."""
 from __future__ import annotations
 
 import asyncio

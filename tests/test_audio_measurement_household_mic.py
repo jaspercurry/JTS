@@ -4,14 +4,6 @@
 
 """Tests for jasper/audio_measurement/household_mic.py — the durable record
 of the household's remembered measurement microphone (Wave-2 persistence).
-
-Before this module, nothing about the measurement mic survived across
-sessions: the capture page's setup validated against a per-run
-``setup_binding_id`` and an uploaded calibration carried no serial, so
-neither path could ever be found again on a later run. These tests pin the
-record's round-trip, its fail-soft behavior on a malformed file, and the
-content-hash resolution path that makes an upload (no serial) findable
-again.
 """
 from __future__ import annotations
 

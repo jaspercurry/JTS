@@ -623,15 +623,7 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
         self.assertNotIn("deploy/install.sh", calls)
 
     def test_identity_mismatch_aborts_before_rsync_on_every_sudo_and_flag_path(self):
-        """No path reaches `rsync --delete` with the identity guard unrun.
-
-        .env.local records another speaker's peer_id, so every combination
-        of sudo channel and SKIP_INSTALL must abort before rsync and leave
-        the recorded identity alone.
-
-        Removal condition: delete when the identity and direction guards
-        move out of scripts/deploy-to-pi.sh.
-        """
+        """No path reaches `rsync --delete` with the identity guard unrun."""
         env_local = textwrap.dedent(
             """\
             PI_HOST=jts3.local
@@ -676,11 +668,7 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
 
     def test_a_non_uuid_read_is_reported_unavailable_and_never_recorded(self):
         """Attended sudo prompts inside every new ssh session, so a captured
-        read can pick up prompt text where a peer_id should be. Only a
-        UUID is an identity: anything else is `unavailable` — nothing is
-        recorded, and the deploy is not blocked by it.
-
-        Removal condition: delete with the peer_id TOFU guard.
+        read can pick up prompt text where a peer_id should be.
         """
         env_local = textwrap.dedent(
             """\
@@ -713,8 +701,6 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
         """A root fact the Pi has but will not hand over must abort the
         deploy, not read back as absent — an unstaged peer_id that reported
         `unavailable` would skip the identity guard silently.
-
-        Removal condition: delete when the guards stop reading staged facts.
         """
         fake = FakeRemote(self)
         env = fake.env(
@@ -739,8 +725,6 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
     def test_skip_restart_skips_the_restarts_and_still_runs_the_gates(self):
         """SKIP_RESTART=1 leaves the daemons on prior code — it is not a
         verification switch, so the post-deploy probes still run.
-
-        Removal condition: delete with the SKIP_RESTART flag.
         """
         fake = FakeRemote(self)
         result = self.run_deploy(
@@ -809,10 +793,7 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
     def test_the_install_is_launched_as_a_transient_unit(self):
         """install.sh runs as jts-install.service, not as a child of this
         ssh session, so a severed transport cannot kill a half-applied
-        install (#4190). The unit name is also the single-instance guard,
-        and the unit is left loaded so its exit status outlives it.
-
-        Removal condition: delete with the transient-unit install launch.
+        install (#4190).
         """
         fake = FakeRemote(self)
         result = self.run_deploy(
@@ -862,8 +843,6 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
         """The deploy's exit code is the unit's ExecMainStatus, polled back
         over a channel that may drop: the launch call itself always returns
         0, so a non-zero exit here can only have come from the poll.
-
-        Removal condition: delete with the transient-unit install launch.
         """
         signal = "Result=signal ExecMainCode=2 ExecMainStatus=9 " \
             "LoadState=loaded SubState=failed InvocationID=fresh0001"
@@ -925,13 +904,8 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
                     )
 
     def test_a_running_install_is_never_displaced_by_a_second_deploy(self):
-        """Two installs must never interleave. The pre-rsync probe refuses
-        before --delete can rewrite the tree the running install is
-        building from (ADR-0172); the launch's own check is the backstop
-        for a unit that started inside that window. Neither shortens the
-        AirPlay maintenance window, because that install is still going.
-
-        Removal condition: delete with the transient-unit install launch.
+        """Two installs must never interleave.
+        See ADR-0172.
         """
         for label, overrides, expect_rsync in (
             ("before rsync", {"FAKE_UNIT_PRE_SUBSTATE": "running"}, False),
@@ -973,12 +947,7 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
         self,
     ):
         """RemainAfterExit leaves the previous deploy's unit sitting in
-        `exited 0`. A launch call that failed before its body ran would
-        otherwise poll that corpse and report someone else's success —
-        and pass the manifest gate on a same-SHA redeploy. The unit only
-        counts when its InvocationID differs from the pre-launch read.
-
-        Removal condition: delete with the transient-unit install launch.
+        `exited 0`.
         """
         fake = FakeRemote(self)
         result = self.run_deploy(
@@ -1004,8 +973,6 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
         """A Pi that reboots mid-install loses the unit; systemd then
         reports every other field as a default, so an unloaded unit must
         fail the deploy rather than read as a clean exit 0.
-
-        Removal condition: delete with the transient-unit install launch.
         """
         fake = FakeRemote(self)
         result = self.run_deploy(
@@ -1078,11 +1045,7 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
     def test_core_health_waits_for_pending_jobs_before_judging(self):
         """The reconciler's --no-block voice restart is still a queued job
         when the doctor would otherwise read the units, and a unit caught
-        mid-transition fails its runtime-state row. One remote wait runs
-        first; hitting its ceiling discloses itself and still lets the
-        gate judge.
-
-        Removal condition: delete with the wait it pins.
+        mid-transition fails its runtime-state row.
         """
         fake = FakeRemote(self)
         result = self.run_deploy(
@@ -1272,16 +1235,7 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
         self.assertEqual(repo_state_after, repo_state_before)
 
     def test_explicitly_set_targeting_outranks_env_local(self):
-        """The caller's target moves as one record; the checkout's never mixes.
-
-        Sourcing .env.local under `set -a` used to overwrite the PI_HOST an
-        operator passed on the command line, so a deploy aimed at one speaker
-        went to the checkout's usual one while the identity guard — reading
-        PI_PEER_ID from that same clobbered file — called it verified.
-        Per-key precedence leaves the other half of that hazard: the SSH
-        target taken from one source and the cert CN/SAN from the other
-        deploys to one speaker under another speaker's name.
-        """
+        """The caller's target moves as one record; the checkout's never mixes."""
         env_local = textwrap.dedent(
             """\
             PI_HOST=jts3.local
@@ -1313,14 +1267,7 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
                 self.assertNotIn("jts3.local", calls)
 
     def test_a_caller_redirect_leaves_the_checkouts_identity_record_alone(self):
-        """A deploy you aimed elsewhere must not rewrite this checkout's TOFU.
-
-        The recorded peer_id describes the speaker `.env.local` names. Letting
-        a redirected deploy record the OTHER Pi's id — or re-record it under
-        JTS_ACCEPT_NEW_IDENTITY=1 — leaves the checkout still pointed at its
-        own speaker while claiming that speaker's identity is the other one,
-        so the next plain deploy aborts against the Pi it has always used.
-        """
+        """A deploy you aimed elsewhere must not rewrite this checkout's TOFU."""
         env_local = textwrap.dedent(
             """\
             PI_HOST=jts.local
@@ -1371,15 +1318,7 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
             self.assertEqual(state.read_bytes(), recorded)
 
     def test_naming_the_checkouts_own_host_still_records_and_verifies(self):
-        """The setup scripts' own shape: write .env.local, then deploy to it.
-
-        onboard.sh and rename-speaker.sh both call write_laptop_state and then
-        invoke deploy-to-pi.sh with PI_HOST/PI_USER/JASPER_HOSTNAME set to the
-        values they just wrote. Naming the host the file already names is the
-        checkout's own speaker, not a redirect, so it is how the record gets
-        established at all — and a plain `PI_HOST=<own host>` deploy is
-        verified rather than silently unguarded.
-        """
+        """The setup scripts' own shape: write .env.local, then deploy to it."""
         env_local = textwrap.dedent(
             """\
             PI_HOST=jts.local
@@ -1485,11 +1424,7 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
 
     def test_use_keeps_the_identity_record_only_for_the_speaker_it_names(self):
         """The recorded peer_id describes the speaker `.env.local` names:
-        PI_HOST and JASPER_HOSTNAME together. Re-selecting that speaker
-        keeps it; dropping it would make the next deploy a first contact
-        that compares nothing. Selecting any other speaker drops it.
-
-        Removal condition: delete with the peer_id TOFU guard.
+        PI_HOST and JASPER_HOSTNAME together.
         """
         record = f"PI_PEER_ID={fake_peer_id('jts3.local')}"
         named = "PI_HOST=jts3.local\nPI_USER=pi\nJASPER_HOSTNAME=jts3.local\n"

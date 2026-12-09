@@ -2,12 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""End-to-end pin for the librespot --onevent hook.
-
-The hook is POSIX sh, so the only honest test runs it for real and reads
-the result back through its consumers, ``jasper.playback_state.librespot_state`` and
-``jasper.playback_state.source_state``.
-"""
+"""End-to-end pin for the librespot --onevent hook."""
 from __future__ import annotations
 
 import stat
@@ -55,12 +50,7 @@ def _fire(state: Path, env: dict[str, str]) -> None:
 
 
 async def test_session_events_merge_into_reader_state(tmp_path):
-    """Every event leaves a complete, world-readable state file.
-
-    0644 matters on both create and replace: librespot runs as pi:audio
-    while jasper-mux/control read the file as jasper:*, so a tighter mode
-    fails Spotify source detection closed.
-    """
+    """Every event leaves a complete, world-readable state file."""
     state = tmp_path / "run" / "librespot" / "state.env"
     expected: dict[str, object] = {}
 

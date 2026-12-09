@@ -2,29 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for `jasper.platform.watchdog.Heartbeat`.
-
-The progress-sentinel pattern is load-bearing for the JTS
-resilience contract: a naive heartbeat thread that pats systemd
-every N seconds would mask exactly the bug it's meant to catch
-(work loop wedged while the heartbeat thread keeps running).
-These tests pin the contract:
-
-  - When the work loop bumps recently, the heartbeat fires
-    `WATCHDOG=1` on each tick.
-  - When the work loop hasn't bumped within the stale threshold,
-    the heartbeat suppresses `WATCHDOG=1` so systemd's
-    `WatchdogSec=` timer expires and `Restart=on-watchdog`
-    revives the daemon.
-  - When `NOTIFY_SOCKET` is unset (not running under systemd),
-    the helper degrades to a no-op without raising.
-
-Staleness is decided against a clock the test owns, so a fresh or
-stale verdict holds however long the box takes to reach the next
-tick, and every wait below is on a transition the heartbeat itself
-makes. Nothing here is gated on elapsed wall-clock time, so load
-makes this file slower, never red (#2658).
-"""
+"""Unit tests for `jasper.platform.watchdog.Heartbeat`."""
 from __future__ import annotations
 
 import logging
@@ -109,9 +87,7 @@ def transitions(monkeypatch):
 @pytest.fixture
 def build(transitions):
     """Build heartbeats on a clock the test owns, stopped on teardown so a
-    failed assertion cannot leak a thread. Construction and `start()` stay
-    separate so a test can set the clock in between, pinning the first
-    tick's verdict instead of racing the thread for it."""
+    failed assertion cannot leak a thread."""
     built: list[Heartbeat] = []
 
     def build_one(clock: FakeMonotonic, *, stale_threshold_sec: float) -> Heartbeat:

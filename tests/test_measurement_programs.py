@@ -207,10 +207,7 @@ _ROUND_DIR = "/var/lib/jasper/active_speaker/campaigns/round-7"
 def test_every_programs_prompt_is_one_template_that_lists_the_declared_components():
     """The copied prompt comes from the rows (#5737 P11). It lists each declared output as its
     owners resolve it: the rear woofer declares no size or sensitivity, so it takes the front's
-    size (ADR-0384) and its role's sensitivity (ADR-0382 §3); the tweeter's is after its pad. It
-    lists the one-driver presets this speaker runs and the catalog that reads their rounds.
-    Blanking the program row's own fields leaves one text for every program, and a 2-way
-    cardioid's prompt, with an applied tune and a round, stays under 300 words."""
+    size (ADR-0384) and its role's sensitivity (ADR-0382 §3); the tweeter's is after its pad."""
     topology = mono_output_topology(card_id=None)
     group, = topology.speaker_groups
     rear = replace(group.channels[0], output_variant="rear", physical_output_index=2)
@@ -276,9 +273,8 @@ def test_a_stereo_pairs_outputs_are_named_apart_and_it_offers_no_one_driver_pres
 @pytest.mark.parametrize("program", mp.RUNNABLE_PROGRAMS)
 def test_the_prompt_points_at_status_the_catalog_and_the_contract(program, round_dir, room_round):
     """Where tuning stands, what the agent can ask and what a document may write (#5928 TB6), each
-    a call its tool's own parser accepts; the contract evaluates its bounds on the latest round. When the
-    next-program pointer names an in-room round and set, the room and bass prompts' contract, judge and
-    compose calls name them, they trial the candidate, and they run no new round (ADR-0437)."""
+    a call its tool's own parser accepts; the contract evaluates its bounds on the latest round.
+    See ADR-0437."""
     parsers = {module.PROG: module.build_parser() for module in (crossover_prescriber, round_views, round_cli)}
     prompt = th.build_tuning_handoff_prompt(
         {"latest_round_dir": round_dir, "room_round": room_round, "bass_round": room_round}, program)
@@ -583,8 +579,8 @@ def test_rear_layouts_pin_no_mover_and_repeat_the_zero_pose(layout, poses) -> No
 def test_a_take_reads_ungated_only_at_a_seat_or_within_one_drivers_near_field(kind, driver, distance_m, reason) -> None:
     """A seat take is the room's own measurement; a pose at one driver reads
     ungated only within the near-field distance, so a far-field one-driver
-    take is gated. A room, bass or rear take at a bearing or behind the
-    cabinet is gated too: a purpose never exempts a take (ADR-0400)."""
+    take is gated.
+    See ADR-0400."""
     assert mp.gate_exemption(kind, driver=driver, distance_m=distance_m) == reason
 
 
@@ -638,11 +634,8 @@ def test_a_pose_of_any_purpose_names_its_driver_and_a_near_field_one_is_referenc
     door, refusal, purpose, regime, kind, distance_m, driver, accepted,
 ) -> None:
     """Every door a pose enters through judges its driver the same way: a
-    program row or layout, and a stop in a hand-written plan. A pose of any
-    purpose but bass names the driver it plays alone, at any regime, kind and
-    distance (ADR-0366 §1); one within that driver's near-field distance, never
-    at a seat (ADR-0400 §1), is reference evidence (ADR-0360 §2), and a
-    reference pose on a regime that plays drivers names one."""
+    program row or layout, and a stop in a hand-written plan.
+    See ADR-0366, ADR-0400, ADR-0360."""
     if accepted:
         door(purpose, regime, kind, distance_m, driver)
     else:

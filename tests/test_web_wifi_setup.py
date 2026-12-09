@@ -2,17 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the /wifi/ wizard after its migration to the canonical look.
-
-1. The page renders canonical design-system bytes (links /assets/app.css and
-   the per-page /assets/wifi/wifi.css, carries the shared .app-header, embeds
-   the CSRF meta tag) and delivers its behaviour as an ES module -- no inline
-   <script>.
-2. The migration was presentation-only: the live JSON endpoints
-   (/state, /scan, /connect, /forget, /radio), the connect rollback / lockout
-   logic, and the public module surface (render fn, make_server, main) are
-   unchanged. nmcli is mocked so nothing shells out.
-"""
+"""Tests for the /wifi/ wizard after its migration to the canonical look."""
 from __future__ import annotations
 
 import http
@@ -108,13 +98,7 @@ def test_wifi_page_has_no_server_form():
 
 def _make_request(path: str, body: bytes = b"", cookies: str = "",
                   csrf_header: str = ""):
-    """Build a real wifi Handler instance wired to a synthetic request.
-
-    The Handler defines its response helpers (_send_json / _read_json)
-    as instance methods, so we instantiate the *real* class (via __new__, to
-    skip BaseHTTPRequestHandler.__init__'s socket plumbing) and bolt the request
-    I/O onto it. Returns (handler, captured) where ``captured`` exposes
-    ``.status`` and ``.body`` after do_GET/do_POST runs."""
+    """Build a real wifi Handler instance wired to a synthetic request."""
     headers = {}
     if cookies:
         headers["Cookie"] = cookies

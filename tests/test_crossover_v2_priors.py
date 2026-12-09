@@ -2,19 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""#2291 Phase 5a-iii: what the analyzer is told, and what it is deliberately not.
-
-Every function in :mod:`jasper.active_speaker.crossover_v2.priors` is a decision
-about what to WITHHOLD, and a withholding is exactly the kind of claim that
-survives in a docstring while quietly dying in the code — nothing fails when a
-prior is threaded back in, the analyzer simply starts making a claim its capture
-cannot support.  So these pin the ABSENCES, not the presences.
-
-The presences are covered elsewhere and better: the dual-run in this PR compares
-every field of all six phases against the pre-extraction conductor, and the
-suite that consumes the priors (``test_crossover_v2_lateral_evidence.py``)
-grades what the analyzer does with them.
-"""
+"""#2291 Phase 5a-iii: what the analyzer is told, and what it is deliberately not."""
 
 from __future__ import annotations
 
@@ -43,12 +31,7 @@ PROTECTION = sections_by_role(PRESET.crossover_regions)
 
 
 def test_a_lateral_pose_is_analyzed_as_M_and_keeps_the_room_floor():
-    """§4.2's composition is per-candidate and offline; a pose must not bake it.
-
-    Baking the configured ``C`` in here would make the retained evidence answer
-    for one corner alone — which is precisely what R17's comparison exists to
-    avoid. The ambient report is kept, because a pose still grades its own SNR.
-    """
+    """§4.2's composition is per-candidate and offline; a pose must not bake it."""
     got = priors.lateral_priors(fc_hz=FC_HZ, ambient_report={"floor_db": -70.0})
 
     assert got.configured_crossover_response_by_role is None
@@ -60,13 +43,7 @@ def test_a_lateral_pose_is_analyzed_as_M_and_keeps_the_room_floor():
 
 
 def test_check_is_told_the_corner_and_nothing_else():
-    """Withholding Fc is not neutral — the solve would go LOUDER without it.
-
-    Its gain solve scopes each band's SNR requirement by whether the band lies
-    inside the crossover overlap window; absent the corner it applies the
-    ALIGNMENT requirement everywhere. So this prior can only make MEASURE
-    quieter, which is why it is the one field CHECK gets.
-    """
+    """Withholding Fc is not neutral — the solve would go LOUDER without it."""
     got = priors.check_priors(fc_hz=FC_HZ)
 
     assert got.crossover_fc_hz == FC_HZ
@@ -79,14 +56,7 @@ def test_check_is_told_the_corner_and_nothing_else():
 
 
 def test_the_required_band_covers_both_declarations_without_widening():
-    """A superset of radiating ∪ overlap, and no wider than the wider edge.
-
-    Stated as a COVERAGE property against the two declarations obtained
-    independently, not as a restatement of the union expression: a swapped
-    ``min``/``max`` produces the INTERSECTION, which fails the coverage half,
-    and a hard-coded ``(0.0, inf)`` fails the tightness half.  Anchoring on
-    ``candidate_required_band_hz`` itself would pass under both.
-    """
+    """A superset of radiating ∪ overlap, and no wider than the wider edge."""
     sections = sections_by_role(PRESET.crossover_regions)
     overlap_lo, overlap_hi = overlap_band_hz(float(FC_HZ))
 
@@ -127,12 +97,7 @@ def test_measure_priors_asks_the_owner_rather_than_re_spelling_it():
 
 
 def test_role_transfers_hands_over_callables_never_sections():
-    """The kernel may not import this package, so it gets behaviour, not data.
-
-    Pinned as "callable, and it answers" rather than as a type check, because
-    what the boundary needs is something the kernel can evaluate without knowing
-    what a ``CrossoverSection`` is.
-    """
+    """The kernel may not import this package, so it gets behaviour, not data."""
     import numpy as np
 
     got = priors.role_transfers(PROTECTION)
@@ -168,12 +133,7 @@ def _wired_conductor(**kwargs):
 
 
 def test_measure_is_handed_the_room_floor_and_the_declared_delay_bounds():
-    """CHECK's ambient report and the preset's delay range both reach MEASURE.
-
-    Without the first, ``DriverResponse.snr`` is None on every v2 session (issue
-    #1830 — a shipped instrument reading nothing). Without the second the
-    flatness search has no declared magnitude window to centre its lobe in.
-    """
+    """CHECK's ambient report and the preset's delay range both reach MEASURE."""
     from jasper.active_speaker.crossover_v2.alignment_prescription import (  # lazy: avoid measurement-stack import cost on unused paths
         alignment_delay_search_bounds_us,
     )
@@ -194,16 +154,7 @@ def test_measure_is_handed_the_room_floor_and_the_declared_delay_bounds():
 
 
 def shadowed_methods(source: str) -> dict[str, list[str]]:
-    """Class name → the method names a LATER definition silently shadows.
-
-    The guard's predicate, factored out so its positive control can exercise
-    **this function** rather than ``ast`` in general. A control that re-walks the
-    tree by hand proves the standard library works; it says nothing about
-    whether the rule below still finds anything.
-
-    Parsed rather than imported, because a duplicate definition is legal Python
-    and leaves no runtime trace: ``ast`` is the only place it is visible at all.
-    """
+    """Class name → the method names a LATER definition silently shadows."""
     import ast
 
     duplicates: dict[str, list[str]] = {}
@@ -254,20 +205,7 @@ class CrossoverV2Session:
 
 
 def test_no_class_in_the_flow_defines_a_method_twice():
-    """A shadowed method is a silent extraction failure, and it happened here.
-
-    This phase's first cut replaced five priors methods with delegates but left
-    the originals further down the class body — the slice ran to a marker that
-    turned out to sit in the middle of the group. Python's later definition won,
-    so the delegates were dead and the originals were still running, and EVERY
-    signal was green for the wrong reason: the suites passed because the old
-    code was executing, and the byte-identical dual-run compared the old
-    behaviour against itself. Only a mutation aimed at a delegate — which did
-    not change the result — exposed it.
-
-    A whole strangler phase moves methods out of one class one organ at a time,
-    so this is a defect the process can produce again.
-    """
+    """A shadowed method is a silent extraction failure, and it happened here."""
     from pathlib import Path
 
     module = (
@@ -283,32 +221,14 @@ def test_no_class_in_the_flow_defines_a_method_twice():
 
 
 def test_the_guard_finds_the_defect_it_exists_for():
-    """The positive control, on the REAL shape and through the REAL predicate.
-
-    :data:`SHADOW_PROBE` is the 5a-iii defect reproduced: a private,
-    underscore-named delegate; its original further down; an unrelated method
-    between them; and a legitimate property/setter pair alongside, so a
-    predicate that went blind to any of those would show here.
-
-    Verified against three deliberate breaks of :func:`shadowed_methods` — the
-    decorator skip replaced with an unconditional ``continue``, a
-    leading-underscore exclusion, and dropping the ``seen.add`` that makes the
-    second definition detectable at all. Each one turns this assertion red,
-    which is the property a control has to have: it controls the GUARD, not the
-    parser.
-    """
+    """The positive control, on the REAL shape and through the REAL predicate."""
     assert shadowed_methods(SHADOW_PROBE) == {
         "CrossoverV2Session": ["_check_priors"]
     }
 
 
 def test_the_guard_does_not_cry_wolf_on_a_property_setter():
-    """The other direction, which is what stops the guard from being deleted.
-
-    A property and its setter share a name legitimately and appear in every
-    conductor-shaped class; a guard that flagged them would be turned off within
-    a week, and then the real defect walks through.
-    """
+    """The other direction, which is what stops the guard from being deleted."""
     legitimate = '''\
 class C:
     @property

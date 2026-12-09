@@ -200,11 +200,7 @@ MIXED_READERS = {
 @pytest.mark.parametrize("reader", MIXED_READERS)
 def test_each_role_is_read_through_the_window_its_reader_names(tmp_path, reader):
     """A take whose gate windowed the woofer but found no window for the
-    tweeter banks woofer [gated, ungated] and tweeter [ungated]. A reader of
-    the take's own window reads each role through that role's own; a speaker
-    reader names the gated window, so it reads no tweeter, and a pair of both
-    drivers finds none; the page draws every window each role banked, each
-    named by its window."""
+    tweeter banks woofer [gated, ungated] and tweeter [ungated]."""
     take = _banked(("gated", "ungated"), gate_missed=("tweeter",))
     read, expected = MIXED_READERS[reader]
 

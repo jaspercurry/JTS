@@ -5,36 +5,6 @@
 """Calendar regression scenarios — pins the LLM-visible contract for
 the two calendar tools (`calendar_today_summary`, `calendar_upcoming`)
 backed by `jasper.tools.calendar.make_calendar_tools`.
-
-Each scenario follows the same three-assertion shape as
-`test_subway.py`:
-
-  1. Trajectory: the model called the expected tool.
-  2. Outcome: the tool returned ok=True with the expected fields.
-  3. Reality: the response is internally consistent (count matches the
-     events list; the scope label matches the request).
-
-We don't build an independent Google oracle. Verifying "is this event
-really on the user's calendar" would require us to authenticate
-against the same account and re-list events — essentially re-running
-the tool. So the reality check here is consistency-based, the same
-posture `test_spotify.py` documents for "is this playlist in the
-library".
-
-============================================================
-AUTH + COST NOTICE — read carefully before running
-============================================================
-These scenarios need a linked Google account (CLIENT_ID/SECRET set
-AND at least one account OAuth-linked at jts.local/assistant/google/). When
-Google isn't configured the calendar tools aren't registered in the
-harness, so each scenario **skips cleanly** — `pytest
-tests/voice_eval/regression/test_calendar.py` is safe to run in any
-environment. Read-only: no calendar is mutated, no playback.
-
-Plus the usual paid LLM API cost per turn. PASS_K = 3 turns per
-scenario function. DO NOT loop or increase PASS_K without explicit
-human approval.
-============================================================
 """
 from __future__ import annotations
 
@@ -54,10 +24,7 @@ def _require_google(harness) -> None:
 async def test_calendar_today_summary(harness, trial: int) -> None:
     """Asks 'what's on my calendar today?' — the model should call
     `calendar_today_summary` (NOT `calendar_upcoming`) and speak the
-    events the tool returned.
-
-    Catches: model answering from nothing (it has no calendar in
-    context), and a today-question misrouted to the upcoming tool."""
+    events the tool returned."""
     _require_google(harness)
 
     result = await harness.ask("what's on my calendar today?")
@@ -114,10 +81,7 @@ async def test_calendar_today_summary(harness, trial: int) -> None:
 async def test_calendar_upcoming_this_week(harness, trial: int) -> None:
     """Asks 'what's on my calendar this week?' — the model should call
     `calendar_upcoming` (NOT `calendar_today_summary`) with a wide
-    `hours` window (the tool docstring maps 'this week' → 168).
-
-    Catches: a forward-looking 'this week' misrouted to the today tool,
-    and a too-narrow window for a multi-day request."""
+    `hours` window (the tool docstring maps 'this week' → 168)."""
     _require_google(harness)
 
     result = await harness.ask("what's on my calendar this week?")

@@ -2,18 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Hardware-free coverage for ``jasper-angle-capture serve`` and its loop.
-
-Every safety sentence the harness's docstrings make is a test here: power before
-every walk move, the envelope clamp, the park-and-verify on each exit path, the
-never-``set-zero`` rule, and the settle floor.
-
-Two harness-level rules the individual tests lean on: :class:`FakeWalkClock` bounds
-the sleeps, so a loop that stops terminating FAILS rather than hangs; and
-:meth:`_RecordingTrail.error` records the log LEVEL, so a failure that quietly
-logged at INFO — invisible to an operator grepping the journal for trouble — is
-a test failure rather than a passing assertion about its fields.
-"""
+"""Hardware-free coverage for ``jasper-angle-capture serve`` and its loop."""
 
 from __future__ import annotations
 
@@ -77,12 +66,7 @@ def _load_turntable():
 
 
 class FakeWalkClock:
-    """Time only moves when something sleeps, so a measured settle is exact.
-
-    ``max_sleeps`` is the bounded-waits rule: a loop that stops terminating
-    FAILS here, with a sentence, instead of hanging the suite until a timeout
-    kills it. Every scenario below finishes in tens of sleeps.
-    """
+    """Time only moves when something sleeps, so a measured settle is exact."""
 
     def __init__(self, max_sleeps: int = 500) -> None:
         self.t = 1000.0
@@ -129,12 +113,7 @@ class FakeMover:
 
 
 class FakeSession:
-    """A queue of polls that advances on RELEASE, exactly as the gate does.
-
-    The real gate republishes the same hold on every read until the driver
-    reports the position, so a fake that popped per poll would let a walk skip a
-    position no live session ever skips. The final entry repeats forever.
-    """
+    """A queue of polls that advances on RELEASE, exactly as the gate does."""
 
     _timeout = 30.0
 
@@ -162,15 +141,7 @@ class FakeSession:
 
 @contextlib.contextmanager
 def _own_signals():
-    """Install handlers for the block, then always give the process back.
-
-    A test that left SIGTERM on ``SIG_IGN`` would make every later test — and
-    pytest's own shutdown — unkillable.
-
-    Keyed off ``PARK_ON_SIGNALS`` rather than a hand-listed pair: a signal
-    added to the park set is one this fixture must hand back, and a list that
-    fell behind would leave it disarmed for the rest of the session.
-    """
+    """Install handlers for the block, then always give the process back."""
     previous = {sig: signal.getsignal(sig) for sig in aw.PARK_ON_SIGNALS}
     try:
         yield
@@ -198,13 +169,7 @@ def _failed(error: str = "the fit refused: level too low") -> aw.Poll:
 
 
 class LiveThen:
-    """One LIVE poll, then the given poll forever.
-
-    A terminal status is only this walk's verdict once the walk has read its
-    session live, so a double that answers terminal from the first poll is
-    replaying the PREVIOUS round's outcome, not this walk's session. Every test
-    about a session ENDING therefore has to let it begin.
-    """
+    """One LIVE poll, then the given poll forever."""
 
     _timeout = 30.0
 
@@ -307,12 +272,7 @@ def test_the_geometry_ceiling_still_refuses_both_movers():
 
 
 def test_power_is_read_before_every_walk_move():
-    """One read immediately before each move the WALK makes.
-
-    The trailing park move is deliberately not preceded by one here — see
-    ``test_the_park_move_is_attempted_without_a_fresh_power_read`` for why that
-    is the safe direction and what gates it instead.
-    """
+    """One read immediately before each move the WALK makes."""
     mover = FakeMover()
     session = FakeSession([_pending(1, 0), _pending(2, 22), _QUIET])
     assert _walk(mover, session, idle_ceiling_s=10.0).run() == aw.EXIT_OK
@@ -322,13 +282,7 @@ def test_power_is_read_before_every_walk_move():
 
 
 def test_the_park_move_is_attempted_without_a_fresh_power_read():
-    """A walk parking BECAUSE of a power sign must still be allowed home.
-
-    Re-checking here would refuse the park in exactly the case it matters most
-    and strand the arm at the last measured angle. The adapter's own preflight
-    still blocks a motion under a CURRENT flag, so a park during a live brownout
-    is refused there and reported, not silently attempted.
-    """
+    """A walk parking BECAUSE of a power sign must still be allowed home."""
     mover = FakeMover(power=[aw.PowerVerdict(False, "current=[under_voltage]")])
     assert _walk(mover, FakeSession([_pending(1, 22)])).run() == aw.EXIT_POWER_VOID
     # The void is the FIRST call; the park move follows it with no second read.
@@ -478,11 +432,7 @@ def test_a_stray_cancel_that_finds_no_matching_capture_is_reported_ok():
 
 
 def test_the_park_readbacks_sign_is_never_consumed():
-    """Command sign is truth; the readback's is negated upstream.
-
-    A negative reading well inside tolerance is a PARKED arm, and a check that
-    looked at the sign would call it a failure.
-    """
+    """Command sign is truth; the readback's is negated upstream."""
     mover = FakeMover(offset=-0.01)
     trail = _RecordingTrail()
     assert _walk(mover, FakeSession([_QUIET]), trail=trail,
@@ -562,13 +512,7 @@ def test_the_first_signal_disarms_both_so_a_second_cannot_land():
 
 
 def test_a_park_signal_leaves_serve_on_128_plus_signum(monkeypatch, capsys):
-    """The one ending `serve` does not publish a record for -- through `main`.
-
-    Its exit contract is the shared 0/1/3 with the stall in the record; a signal
-    ending is the exception, and it goes out as the shell's own 128+signum with
-    NOTHING on stdout. A caller's fall back to the bare
-    rc rides on exactly that, so it is pinned here rather than assumed.
-    """
+    """The one ending `serve` does not publish a record for -- through `main`."""
     def _signalled(self):
         os.kill(os.getpid(), signal.SIGTERM)
         # The handler fires at the interpreter's next check, which this sleep
@@ -588,13 +532,7 @@ def test_a_park_signal_leaves_serve_on_128_plus_signum(monkeypatch, capsys):
 
 
 def test_every_park_signal_is_installed_and_named_by_its_own_exit_code():
-    """One rule, both ends: the handler exits 128+signum and EXIT_NAMES says so.
-
-    SIGHUP is the load-bearing member. A remote walk is stopped by its ssh
-    transport going away, which hangs up this process group — and Python's
-    DEFAULT for SIGHUP is death with no unwinding, so before it joined this set
-    every dropped link left the arm wherever it stood.
-    """
+    """One rule, both ends: the handler exits 128+signum and EXIT_NAMES says so."""
     with _own_signals():
         aw.install_park_on_signals()
         for sig in aw.PARK_ON_SIGNALS:
@@ -610,13 +548,7 @@ def test_every_park_signal_is_installed_and_named_by_its_own_exit_code():
 
 
 def test_a_real_sighup_runs_the_park_rather_than_killing_the_process(tmp_path):
-    """A DELIVERED SIGHUP, in a real process — not a hand-called handler.
-
-    The bug this pins is Python's default disposition, so calling the handler
-    in-process cannot see it: that path is already unwinding. Only an actual
-    kill(SIGHUP) against a process that installed the handlers proves the
-    ``finally`` still runs, which on a speaker is the park.
-    """
+    """A DELIVERED SIGHUP, in a real process — not a hand-called handler."""
     # File finalizers swallow signal exceptions; close markers explicitly.
     child = textwrap.dedent(f"""
         import sys, time
@@ -651,13 +583,7 @@ def test_a_real_sighup_runs_the_park_rather_than_killing_the_process(tmp_path):
 
 
 def test_a_second_signal_during_the_park_cannot_abandon_the_arm():
-    """The worst timing there is: SIGTERM while the adapter is mid-travel.
-
-    With the handler still armed it raises a SECOND ``SystemExit`` inside the
-    walk's own ``finally``, and the arm stops at an unknown angle, unverified —
-    the state one signal was meant to avoid. The park's completion is what this
-    asserts; ``trail.one("parked")`` is absent entirely if the park was cut off.
-    """
+    """The worst timing there is: SIGTERM while the adapter is mid-travel."""
     class Signalling(FakeMover):
         def move_to(self, degrees: int) -> bool:
             super().move_to(degrees)
@@ -752,11 +678,7 @@ def test_a_whole_walk_emits_only_the_allowed_verbs():
 
 
 def test_every_emitted_argv_is_one_the_adapter_actually_accepts():
-    """The argv is a contract with a tool this module never imports.
-
-    Parsed by the ADAPTER's own parser, so a flag rename or a reordered global
-    option fails here rather than at 2 a.m. on a rig.
-    """
+    """The argv is a contract with a tool this module never imports."""
     recorded: list[list[str]] = []
 
     def fake_run(argv, **_):
@@ -1000,11 +922,7 @@ def test_executor_progress_resets_the_stuck_clock_without_mic_moves(field):
 
 
 def test_an_unreadable_status_is_never_diagnosed_as_a_stuck_capture():
-    """The mis-attribution S4 names: a wrong --hostname blamed on #2506.
-
-    A 403ing endpoint has no pending and no verdict, which looks exactly like a
-    session sitting on a rejected capture. It must be reported for what it is.
-    """
+    """The mis-attribution S4 names: a wrong --hostname blamed on #2506."""
     trail = _RecordingTrail()
     walk = _walk(FakeMover(), FakeSession([_UNREADABLE]), trail=trail,
                  unreadable_ceiling_s=30.0, stuck_alarm_s=10.0,
@@ -1063,14 +981,7 @@ def test_a_retake_of_the_same_index_re_gates():
 
 
 def test_a_session_that_finished_is_never_diagnosed_as_a_stuck_capture():
-    """The 2026-08-21 jts3 incident, as a test.
-
-    A stage-1 measure round served every planned position, the session closed
-    itself cleanly, and the walk -- which read only the PRESENCE of the capture
-    block, never its terminal ``status`` -- called that "in flight with nothing
-    pending" and fired the stuck alarm 300 s later. rc 6 on a round that had
-    measured everything it was asked for, and the laptop runner skipped banking.
-    """
+    """The 2026-08-21 jts3 incident, as a test."""
     trail = _RecordingTrail()
     session = FakeSession([_pending(1, 7), _COMPLETE])
     walk = _walk(FakeMover(), session, trail=trail,
@@ -1082,11 +993,7 @@ def test_a_session_that_finished_is_never_diagnosed_as_a_stuck_capture():
 
 
 def test_a_finished_session_ends_the_walk_rather_than_the_idle_ceiling():
-    """Waiting the ceiling out would reach the same rc twenty minutes later.
-
-    ``DEFAULT_IDLE_CEILING_S`` is 1200 s and the round runner is blocked on this
-    process, so "the session said it is done" has to be read, not waited out.
-    """
+    """Waiting the ceiling out would reach the same rc twenty minutes later."""
     clock = FakeWalkClock()
     started = clock.now()
     session = FakeSession([_pending(1, 7), _COMPLETE])
@@ -1117,8 +1024,7 @@ def test_a_session_that_ends_parks_the_arm_like_every_other_exit():
 def test_the_previous_rounds_outcome_never_ends_a_fresh_walk(residue):
     """The wizard keeps ONE capture slot, and a walk is launched BEFORE its
     session opens -- so the first polls of round N+1 read round N's terminal
-    block. Ending on it would report the previous round's verdict as this
-    walk's, and after the first round of a night nothing would ever measure."""
+    block."""
     class ResidueThenLive:
         def __init__(self) -> None:
             self._polls = 0
@@ -1235,11 +1141,7 @@ def test_no_capture_block_is_no_session():
 
 @pytest.mark.parametrize("status", sorted(aw.SESSION_ENDED_STATUSES))
 def test_a_terminal_capture_block_is_not_a_live_session(status):
-    """The block the status page renders the OUTCOME from is not a session.
-
-    Reading its presence as "in flight" is what turned a finished round into
-    :data:`EXIT_STUCK` (2026-08-21, jts3).
-    """
+    """The block the status page renders the OUTCOME from is not a session."""
     poll = aw.poll_from_status({"capture": {"status": status}})
     assert poll.ended == status
     assert not poll.in_flight and poll.readable
@@ -1473,13 +1375,7 @@ def test_a_clean_walk_leaves_as_the_shared_ok(monkeypatch, capsys):
 
 
 class _RecordingTrail(aw.Trail):
-    """A trail that keeps its rows in memory instead of a file.
-
-    ``level`` is recorded like any other field -- it is the severity an operator
-    greps the journal by, so a failure that logged at INFO would be a real
-    defect this double used to be blind to. :meth:`error` is how a failure
-    assertion states that expectation in one place.
-    """
+    """A trail that keeps its rows in memory instead of a file."""
 
     def __init__(self) -> None:
         super().__init__(None)

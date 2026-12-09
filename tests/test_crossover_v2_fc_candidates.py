@@ -1,16 +1,5 @@
 """The declarations that say WHERE this speaker may be crossed (#1894).
-
-Hardware-free throughout, in two parts: each declared driver fact resolved by
-measurement target (ADR-0384), and the single owner of corner admissibility —
-``_fc_rejection``, "is this corner within both drivers' declared hard
-excitation bands".
-
-The corner is executed, not hunted: a round crosses where the household declared
-or where an operator pinned, so nothing here ranks one corner against another.
-And only a damage stop refuses one: the invented ``crossover_search_band_hz``
-that used to narrow the two hard bands was deleted by the 2026-08-22 owner
-ruling (#2870), so the bounds pinned here are exactly the two that name a
-component-damage mechanism.
+See ADR-0384.
 """
 
 from __future__ import annotations
@@ -41,16 +30,6 @@ JTS3_CONFIGURED_HZ = 2000.0
 def test_a_corner_exactly_at_the_declared_floor_is_legal():
     """Owner ruling, 2026-08-17: "exact is legal — if the user/manufacturer says
     1600, we should be able to do it. no nannies."
-
-    The manufacturer's minimum recommended crossover is a SANCTIONED operating
-    point, so a round may be opened there. #1654's earlier strictness cited the
-    candidate's handoff landing on the evidence band's edge; that is a continuum
-    (every Fc within an octave of the floor is clamped the same way, just less),
-    not a degeneracy at equality — at ``fc == floor`` the scoring band is a full
-    octave wide — so there was conservatism to drop and no math to repair.
-
-    Pinned at the BOUNDARY, which is what the table below cannot carry: one
-    epsilon under the floor is still refused, and refused by name.
     """
     assert _fc_rejection(
         JTS3_HF_FLOOR_HZ, JTS3_HF_FLOOR_HZ, JTS3_WOOFER_CEILING_HZ,
@@ -86,13 +65,7 @@ def test_every_bound_has_a_named_reason(fc, floor, ceiling, expected):
 
 
 def test_only_a_declared_hard_band_can_refuse_a_corner():
-    """#2870's whole content, pinned as a property rather than a table.
-
-    Every corner strictly inside both declared hard bands is admissible, with
-    no third bound left that can narrow them. The sweep is what makes this more
-    than a restatement of the two comparisons: before the ruling, a declared
-    search band could refuse any of these, and half of jts3's own range was.
-    """
+    """#2870's whole content, pinned as a property rather than a table."""
     for fc in range(int(JTS3_HF_FLOOR_HZ), int(JTS3_WOOFER_CEILING_HZ) + 1, 50):
         assert _fc_rejection(
             float(fc), JTS3_HF_FLOOR_HZ, JTS3_WOOFER_CEILING_HZ,
@@ -107,11 +80,7 @@ def test_only_a_declared_hard_band_can_refuse_a_corner():
 
 
 def test_the_refusal_vocabulary_is_exactly_the_two_damage_stops():
-    """The retired code is gone from the vocabulary, not merely unreachable.
-
-    A constant left defined is a constant something can start returning again,
-    and the ruling deleted the CONCEPT rather than one call site.
-    """
+    """The retired code is gone from the vocabulary, not merely unreachable."""
     from jasper.active_speaker.crossover_v2 import corner_admissibility
 
     assert not hasattr(corner_admissibility, "FC_REJECT_OUTSIDE_SEARCH_BAND")

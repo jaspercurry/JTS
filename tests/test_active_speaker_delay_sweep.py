@@ -213,14 +213,7 @@ def test_a_lateral_pose_answers_when_the_caller_asks_for_one(
 def test_the_proposal_echoes_the_composition_its_take_was_banked_under(
     tmp_path, capsys,
 ) -> None:
-    """docs/tuning-methodology.md §4 step 1, stated by the tool.
-
-    Whether the analysis divided the emitted protection out and multiplied the
-    configured crossover in is a fact about the take, not about its phase, and
-    a protection-retained optimum is contaminated evidence. So the proposal
-    echoes what the take stamped — and `None` for a take banked before the
-    field existed, which is unknown rather than either one.
-    """
+    """docs/tuning-methodology.md §4 step 1, stated by the tool."""
 
     curves = [_curve("woofer", arrival_us=200.0), _curve("tweeter")]
     stated = _bank(

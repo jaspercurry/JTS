@@ -4,35 +4,6 @@
 
 """Pin the README invariant: ``jasper-outputd`` is the only normal writer to
 the physical DAC.
-
-README ("Important: one final output owner") and AGENTS.md ("Final output —
-jasper-outputd") both assert that ``jasper-outputd`` owns the final DAC write
-loop and *nothing else normally writes to the physical sink*. Music routes
-through renderer loopback lanes → fan-in → CamillaDSP → outputd; assistant
-TTS/cues enter fan-in's outputd-compatible TTS socket. No renderer, no
-CamillaDSP, no voice daemon opens the physical DAC directly.
-
-**Where the invariant is actually enforced.** The physical DAC is exposed to
-daemons through exactly one wired ALSA PCM alias, ``outputd_dac`` (rendered by
-``deploy/lib/jasper-asound-render.sh`` to ``type hw; card <detected DAC>``).
-Whichever daemon is configured to *open* ``outputd_dac`` is the writer. The
-enforcement point is therefore the shipped systemd unit wiring: ``outputd_dac``
-is named by exactly one unit (``jasper-outputd.service``, via
-``JASPER_OUTPUTD_DAC_PCM``), and the sibling audio daemons route to loopback
-lanes / local sockets instead. The retired pre-outputd rollback alias
-``pcm.jasper_out`` (also a raw ``hw:CARD=...`` on the physical card, removed
-from the ALSA template by issue #2240) must never be wired into any daemon
-again — a name denylist, kept even though the alias itself is gone, since a
-future revert or hand-edit reintroducing the name would resurrect a second
-writer.
-
-These tests parse the unit files as data (no hardware). They fail loudly if a
-future edit points a second daemon at the physical DAC — the exact "two
-writers" regression the README invariant forbids. They intentionally do NOT
-re-assert outputd's own DAC-PCM env line beyond identifying the writer (that
-positive is pinned by ``test_outputd_systemd.py``); the new coverage here is
-the cross-unit *sole*-writer claim, which the 2026-07-11 deep audit flagged as
-unverified.
 """
 from __future__ import annotations
 
@@ -83,10 +54,6 @@ def _all_units() -> dict[str, str]:
 def test_physical_dac_pcm_is_wired_into_exactly_one_unit():
     """``outputd_dac`` (the physical DAC PCM) is opened by exactly one shipped
     systemd unit — jasper-outputd — and via its ``JASPER_OUTPUTD_DAC_PCM`` env.
-
-    This is the load-bearing pin for "sole normal writer": if a renderer, a new
-    daemon, or a copy-pasted unit references ``outputd_dac``, this set grows and
-    the test fails.
     """
     units = _all_units()
     assert units, "expected shipped systemd units under deploy/systemd/"
@@ -115,8 +82,6 @@ def test_rollback_dac_alias_is_wired_into_no_unit():
     """``pcm.jasper_out`` (the pre-outputd rollback alias for the raw physical
     card, retired from the ALSA template by issue #2240) must never be wired
     into any daemon unit — a name denylist that outlives the alias itself.
-
-    Wiring it into any unit resurrects a second writer to the physical sink.
     """
     offenders = {
         name

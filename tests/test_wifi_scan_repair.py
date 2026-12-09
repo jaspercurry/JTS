@@ -202,12 +202,7 @@ def _nlmsg(nlmsg_type: int, payload: bytes = b"") -> bytes:
 
 
 class _FakeNetlinkSocket:
-    """A fake AF_NETLINK socket for driving send_crit_proto_stop().
-
-    ``recv_frames`` is the queue of byte buffers recv() returns in order;
-    once exhausted it either repeats the last frame forever (``repeat_last``)
-    or raises ``socket.timeout`` to model the kernel going quiet. Records
-    the recv() count so a test can prove the loop is bounded."""
+    """A fake AF_NETLINK socket for driving send_crit_proto_stop()."""
 
     def __init__(self, recv_frames, *, repeat_last: bool = False):
         self._frames = list(recv_frames)
@@ -277,13 +272,7 @@ def test_crit_stop_returns_ack_on_errno_zero(monkeypatch):
 
 
 def test_crit_stop_bounded_on_unexpected_traffic(monkeypatch):
-    """Unexpected (non-ERROR) messages must not spin the recv loop forever.
-
-    The socket here returns an unrecognized netlink message type on EVERY
-    recv() and NEVER times out. The old `while True` loop relied solely on
-    the socket timeout to terminate, so it would loop indefinitely on this
-    input. The bounded loop raises after NETLINK_MAX_RECV_ITERS reads. The
-    recv_count assertion is what fails (hangs) on the unbounded version."""
+    """Unexpected (non-ERROR) messages must not spin the recv loop forever."""
     # NLMSG_MIN_TYPE+ (0x10) is a benign "not an ACK" type the loop ignores.
     noise = _nlmsg(0x10)
     fake = _FakeNetlinkSocket([noise], repeat_last=True)

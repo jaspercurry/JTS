@@ -4,22 +4,6 @@
 
 """AST guard: every blocking-shaped call site carries a deadline (R23,
 #4416).
-
-Scans every ``jasper/`` module for ``subprocess.run``/``check_output``/
-``call`` (must carry a ``timeout=`` keyword), ``subprocess.Popen`` whose
-return value is captured rather than fired-and-forgotten (its constructor
-takes no ``timeout=`` at all, so the bound has to come from a nearby
-``.wait(timeout=...)``/``.communicate(timeout=...)`` -- this walk cannot
-verify that across statements), and ``asyncio.open_unix_connection``/
-``open_connection`` (must sit inside ``asyncio.wait_for(...)`` or
-``async with asyncio.timeout(...):``).
-
-A call this walk cannot clear needs a trailing ``# unbounded: <short tag>``
-comment on its own call statement, naming why. The marker lives at the call
-site instead of a keyed-by-line-number allowlist, so an unrelated line
-shift elsewhere in the file can't turn this test red -- git history keeps
-the fuller rationale. A marker on a call that turns out to be bounded
-(fixed, or the marker drifted) fails just as loud as a missing one.
 """
 from __future__ import annotations
 
@@ -74,13 +58,7 @@ def _markers(source: str) -> dict[int, str]:
 
 
 class _BlockingCallVisitor(ast.NodeVisitor):
-    """Finds every unbounded call this contract cares about in one module.
-
-    ``_timeout_depth``/``_wait_for_depth`` track whether the call under
-    visit is lexically inside an ``asyncio.timeout(...)`` with-block or an
-    ``asyncio.wait_for(...)`` argument list -- both count as bounded for
-    the asyncio connect functions.
-    """
+    """Finds every unbounded call this contract cares about in one module."""
 
     def __init__(self) -> None:
         self.findings: list[tuple[int, str]] = []

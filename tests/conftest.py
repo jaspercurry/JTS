@@ -3,25 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Pytest configuration.
-
-Three pieces here, all load-bearing:
-
-- A Python version guard (module-level) that fires before any collection
-  so a venv below the `requires-python` floor (ADR-0347) errors with a
-  clear fix message instead of running an interpreter CI never tests.
-
-- A module-level `socketserver` shutdown-latency shim (see below), which
-  has to run before any fixture starts a throwaway HTTP server.
-
-- An autouse os.environ snapshot/restore fixture so any test (or any
-  production code under test) that writes to os.environ directly gets
-  cleaned up at teardown. pytest's monkeypatch only rolls back changes
-  *it* made via setenv/delenv; direct os.environ[...] = ... mutations
-  (e.g. by jasper.platform.env_load.load_env_files, which is what production
-  ships) silently leak across tests. The leak's most-visible victim
-  was tests/voice_eval/ running with OPENAI_API_KEY=wiz-key dragged in
-  from a test_doctor case — see #254 / #255 / #256 for context (this
-  fixture, which contains that leak, landed in #256).
+Holds a Python version guard, a socketserver shutdown shim and an autouse os.environ restore fixture.
+See ADR-0347.
 """
 import contextlib
 import io
@@ -136,12 +119,7 @@ def _serve_forever_with_fast_shutdown(
     self: socketserver.BaseServer,
     poll_interval: float = SERVER_POLL_INTERVAL_SEC,
 ) -> None:
-    """socketserver.BaseServer.serve_forever with a test-suite default.
-
-    Identical to the stdlib method except that `poll_interval` defaults to
-    SERVER_POLL_INTERVAL_SEC instead of 0.5 s. Resolves the original as a
-    module global so a test can intercept the forwarding call.
-    """
+    """socketserver.BaseServer.serve_forever with a test-suite default."""
     return _stdlib_serve_forever(self, poll_interval)
 
 
@@ -185,14 +163,7 @@ def _reset_doctor_evidence():
 
 @pytest.fixture(autouse=True)
 def _isolate_environ():
-    """Snapshot os.environ before each test, restore after.
-
-    Covers the gap that monkeypatch leaves: production code under test
-    can mutate os.environ directly (load_env_files is the canonical
-    example — its job is exactly that), and monkeypatch only undoes
-    its own setenv/delenv calls. Without this, mutations leak forward
-    and break later tests' assumptions about a clean environment.
-    """
+    """Snapshot os.environ before each test, restore after."""
     saved = os.environ.copy()
     try:
         yield
@@ -224,12 +195,7 @@ _HOST_STATE_FILES = (
 
 @pytest.fixture(autouse=True)
 def _isolate_host_state_paths(tmp_path_factory, monkeypatch):
-    """One absent per-test path per host-state file the product reads.
-
-    Named by a process counter, not ``tmp_path_factory.mktemp``: pytest's numbered-dir
-    scan lists the whole basetemp on every call, which at seven calls per test over ~7k
-    tests per xdist worker cost more than the tests themselves.
-    """
+    """One absent per-test path per host-state file the product reads."""
     root = tmp_path_factory.getbasetemp() / "host-state"
     root.mkdir(exist_ok=True)
     scratch = root / str(next(_host_state_dirs))
@@ -240,23 +206,7 @@ def _isolate_host_state_paths(tmp_path_factory, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _isolate_canonical_target_provider():
-    """Reset the process-global canonical main_volume target around each test.
-
-    ``jasper.audio_control.camilla.set_canonical_target_db_provider`` is per process by
-    design: a graph swap's duck release runs on ad-hoc ``primary_controller()``
-    instances that no ``VolumeCoordinator`` ever sees, so the target is
-    registered once per daemon rather than passed down. A test process has no
-    such boundary. Any test that enters a daemon's ``main()`` installs a real
-    provider for the rest of that xdist worker —
-    ``tests/test_web_correction_setup.py``'s logging test calls
-    ``correction_setup.main()`` — and every later duck release answers THAT
-    provider's level instead of its own fixture's. Observed as two failures
-    sharing ``percent_to_db(50)`` = −25.2525 under full-suite ordering while
-    every targeted subset stayed green.
-
-    Both sides matter, as with the width cache above: clearing BEFORE stops a
-    test inheriting a provider, restoring AFTER stops it handing one forward.
-    """
+    """Reset the process-global canonical main_volume target around each test."""
     from jasper.audio_control import camilla
 
     saved = camilla._canonical_target_db_provider
@@ -269,18 +219,7 @@ def _isolate_canonical_target_provider():
 
 @pytest.fixture(autouse=True)
 def _isolate_process_volume_owner():
-    """Reset the process-global fader owner around each test.
-
-    The sibling of the fixture above, for the same reason and the same
-    processes: ``install_env_canonical_target_provider`` registers both, so any
-    test that enters one of those daemons' ``main()`` installs a real owner for
-    the rest of that xdist worker. An owner is worse to inherit than a target
-    reader — it carries a CLAIM LEDGER, so a leaked one would let one test's
-    held claim decide what a later test's fader write is allowed to do.
-
-    Both sides matter, as above: clearing BEFORE stops a test inheriting an
-    owner, restoring AFTER stops it handing one forward.
-    """
+    """Reset the process-global fader owner around each test."""
     from jasper.audio_resources import volume_owner
 
     saved = volume_owner.volume_owner()
@@ -304,14 +243,7 @@ def _isolate_jasper_logger_level():
 
 @pytest.fixture(autouse=True)
 def _isolate_root_logger_filters():
-    """Undo any filter a test's real ``main()`` left on a root handler.
-
-    ``configure_logging()`` (``jasper/platform/logging_setup.py``) unconditionally
-    adds ``REDACTING_FILTER`` to every handler already on root -- pytest's
-    own session-long capture handler included -- and never removes it.
-    Restoring each handler's filter list after every test is what keeps
-    that mutation from outliving the test that caused it.
-    """
+    """Undo any filter a test's real ``main()`` left on a root handler."""
     snapshot = [(h, h.filters[:]) for h in logging.getLogger().handlers]
     try:
         yield
@@ -321,13 +253,7 @@ def _isolate_root_logger_filters():
 
 
 def seat_process_volume_owner(monkeypatch, set_fader_db, get_fader_db) -> None:
-    """Seat a real ``VolumeOwner`` over one (set, get) fader pair.
-
-    Through the module global rather than ``install_volume_owner``, so
-    monkeypatch puts the process back at teardown. The FADER stays the
-    caller's — what a suite drives the owner over is its subject, so only the
-    seating is shared.
-    """
+    """Seat a real ``VolumeOwner`` over one (set, get) fader pair."""
     import jasper.audio_resources.volume_owner as volume_owner_module
 
     monkeypatch.setattr(
@@ -351,21 +277,7 @@ def owner_door(set_fader_db, get_fader_db):
 
 @pytest.fixture
 def a_process_with_a_volume_owner(monkeypatch):
-    """Stand up the precondition every crossover-v2 session has in production.
-
-    After W5-c1 the session claims the fader through
-    :class:`~jasper.audio_resources.volume_owner.VolumeOwner`, and ``bind_v2_engine_seams``
-    REFUSES when no owner is installed rather than minting a second authority
-    over one fader. ``jasper.web.__main__`` installs one before serving, so a
-    process without one is a registration defect — but a test module driving
-    that wiring has to stand the same precondition up, or it exercises the
-    refusal instead of its subject.
-
-    **Opted into by name, never autouse.** A suite that wants to pin the
-    no-owner refusal itself must not have an owner seated underneath it, so
-    modules declare ``pytestmark = pytest.mark.usefixtures(...)`` rather than
-    getting one whether they want it or not.
-    """
+    """Stand up the precondition every crossover-v2 session has in production."""
     fader = {"db": -20.0}
 
     async def _set(db: float) -> bool:
@@ -380,19 +292,7 @@ def a_process_with_a_volume_owner(monkeypatch):
 
 @pytest.fixture
 def no_real_pi_paths(tmp_path, monkeypatch):
-    """Point ``round_inputs``' three on-Pi SSOT defaults at absent temp files.
-
-    A LIVE session bundle resolves its flow state, design draft and applied
-    profile to real ``/var/lib/jasper`` paths, so the two CLI suites that read
-    one -- ``jasper-crossover-prescriber`` and ``jasper-round-views`` -- would
-    otherwise answer differently on a box that is a speaker. Absent here is the
-    hermetic baseline; a test that wants one of the three populated re-points
-    the same attribute at a file it wrote.
-
-    **Opted into by name, never autouse.** Only those two suites resolve a live
-    bundle, so modules declare ``pytestmark = pytest.mark.usefixtures(...)``
-    rather than the whole tree paying for it.
-    """
+    """Point ``round_inputs``' three on-Pi SSOT defaults at absent temp files."""
     from jasper.active_speaker.crossover_v2 import round_inputs
 
     for name in (
@@ -406,9 +306,7 @@ def no_real_pi_paths(tmp_path, monkeypatch):
 @contextlib.contextmanager
 def bare_root_logger():
     """The root and ``jasper`` loggers as a fresh interpreter has them, both
-    restored on exit. Yields the root logger. With pytest's caplog handler
-    still on root, ``basicConfig`` no-ops and ``set_console_debug`` finds the
-    wrong handler, so every test of the logging bootstrap starts from here."""
+    restored on exit. Yields the root logger."""
     root, jasper = logging.getLogger(), logging.getLogger("jasper")
     saved = (root.handlers[:], root.level, jasper.handlers[:], jasper.level)
     root.handlers[:], jasper.handlers[:] = [], []

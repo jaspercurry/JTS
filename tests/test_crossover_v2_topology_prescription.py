@@ -2,26 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The explicit, admissibility-gated, provenance-carrying crossover pin.
-
-Covers the request gate (shape, provenance, and every bound), the single-owner
-claim that a PINNED corner and a DECLARED one are admissible on identical terms,
-that the pin reaches the emitted filters under a region name apply accepts, the
-durable read-back, and — the control that matters most — that a request with no
-prescription changes nothing.
-
-The declarations in the candidate tests are jts3's own, read out of the banked
-``captures/armloop-first-drive-2026-08/r1-baseline-summed/design-draft.json``
-on 2026-08-20, deliberately: this gate exists so a pre-registered Fc/slope
-tournament can run on that speaker, and a test written against placeholder
-declarations cannot say which of its candidates that speaker actually admits.
-
-Two candidates of that tournament were refused ``outside_declared_search_band``
-by an invented ``crossover_search_band_hz`` until the 2026-08-22 owner ruling
-deleted it (#2870). Both drivers' declared HARD bands admitted them the whole
-time, so they are admitted here now, and the refusals this file still pins are
-exactly the two that name a component-damage mechanism.
-"""
+"""The explicit, admissibility-gated, provenance-carrying crossover pin."""
 
 from __future__ import annotations
 
@@ -85,12 +66,7 @@ ARTIFACTS = ("armloop-first-drive-2026-08/offline-fc-search",)
 
 
 def _pin(corner_hz: float, /, **overrides: object) -> dict:
-    """One candidate as the session POST body carries it.
-
-    The positional parameter is deliberately NOT called ``fc_hz``: several
-    tests below override that very key, and a same-named parameter would make
-    those calls a ``TypeError`` instead of a mutation.
-    """
+    """One candidate as the session POST body carries it."""
     body: dict = {
         "kind": TOPOLOGY_PRESCRIPTION_KIND,
         "artifact_schema_version": TOPOLOGY_PRESCRIPTION_SCHEMA_VERSION,
@@ -140,13 +116,7 @@ def test_an_unknown_field_is_refused_rather_than_ignored():
 
 
 def test_polarity_is_refused_here_because_the_alignment_door_owns_it():
-    """The one-field-one-owner rule, made a refusal rather than a convention.
-
-    Polarity is pinned through ``alignment_prescription``, which translates the
-    candidate's action word into the measurement frame's sign. A second door
-    onto the same knob is how two halves of one decision enter by two paths and
-    disagree — so a prescriber that puts it here learns at the tap.
-    """
+    """The one-field-one-owner rule, made a refusal rather than a convention."""
     with pytest.raises(TopologyPrescriptionRefused) as excinfo:
         _read(_pin(2400.0, polarity="invert"))
     assert excinfo.value.reason == TOPOLOGY_MALFORMED
@@ -160,11 +130,7 @@ def test_a_prescription_must_be_a_mapping():
 
 
 def test_the_receipt_carries_kind_and_schema_version():
-    """The envelope, on the established shape.
-
-    Mirrors :data:`~jasper.active_speaker.crossover_v2.driver_prescription.
-    DriverPrescription.to_dict`'s ``kind``/``artifact_schema_version`` pair.
-    """
+    """The envelope, on the established shape."""
     pinned = _read(_pin(2400.0))
     assert pinned is not None
     record = pinned.to_dict()
@@ -182,12 +148,7 @@ def test_the_receipt_carries_kind_and_schema_version():
     ],
 )
 def test_the_envelope_is_checked_before_any_content_field(mutation, reason):
-    """The version+kind envelope, on the established shape.
-
-    Mirrors :mod:`~jasper.active_speaker.crossover_v2.driver_prescription`'s
-    own gate: a document naming the wrong kind is malformed, and one naming a
-    version this build does not speak is its own, distinct refusal.
-    """
+    """The version+kind envelope, on the established shape."""
     with pytest.raises(TopologyPrescriptionRefused) as excinfo:
         _read(_pin(2400.0, **mutation))
     assert excinfo.value.reason == reason
@@ -289,15 +250,7 @@ def test_a_corner_above_the_lower_drivers_ceiling_is_refused():
 
 
 def test_the_corner_the_invented_search_band_used_to_refuse_is_admitted():
-    """#2870's acceptance case, on jts3's own declared bands.
-
-    2600 Hz is the closest horn/woofer beamwidth match for the 190 mm R-OSSE
-    waveguide (112.0 deg against 115.2 deg). Both declarations admit it
-    comfortably — it is a kilohertz above the tweeter's 1600 Hz floor and well
-    under the woofer's 4000 Hz ceiling — yet it was refused
-    ``outside_declared_search_band`` purely by an invented 2500 Hz edge that
-    named no mechanism. That was the nanny the ruling removed.
-    """
+    """#2870's acceptance case, on jts3's own declared bands."""
     pinned = _read(_pin(2600.0))
     assert pinned is not None and pinned.fc_hz == 2600.0
     # And the receipt records the two bounds it actually cleared, so a reader
@@ -307,13 +260,7 @@ def test_the_corner_the_invented_search_band_used_to_refuse_is_admitted():
 
 
 def test_the_gate_has_no_third_frequency_bound_left():
-    """The deletion, pinned at the gate rather than only at the predicate.
-
-    Nothing between the two declared hard edges may refuse a pin any more, and
-    the retired keyword is gone from the signature rather than merely ignored —
-    a caller still passing it learns immediately instead of believing a bound
-    is being applied that is not.
-    """
+    """The deletion, pinned at the gate rather than only at the predicate."""
     for corner_hz in (1600.0, 1800.0, 2400.0, 2600.0, 3000.0, 4000.0):
         assert _read(_pin(corner_hz)) is not None, corner_hz
     with pytest.raises(TypeError):
@@ -325,18 +272,7 @@ def test_the_gate_has_no_third_frequency_bound_left():
     2499.9, 2500.0, 2500.1, 2600.0, 3999.9, 4000.0, 4000.1, 5000.0,
 ])
 def test_a_pin_and_a_declared_corner_are_admissible_on_identical_terms(corner_hz):
-    """The single-owner proof, and the reason the gate imports a private name.
-
-    An operator who pins the corner their declarations already permit must not
-    be refused, and one who pins a corner those declarations exclude must not be
-    admitted. Two spellings of the same comparisons is exactly how those two
-    answers drift apart on one speaker — so the gate asks
-    ``corner_admissibility._fc_rejection``, and this walks a grid across every declared
-    edge to prove it still does.
-
-    Neither side has a beaming term: #1675 makes the ka onset guidance rather
-    than a fence, so the shared predicate carries none.
-    """
+    """The single-owner proof, and the reason the gate imports a private name."""
     expected = _fc_rejection(
         corner_hz, DECLARED_FLOOR_HZ, LOWER_CEILING_HZ,
     )
@@ -365,15 +301,7 @@ def test_a_corner_exactly_at_a_declared_edge_is_legal(corner_hz):
 
 
 def test_an_order_below_the_declared_slope_is_refused_with_both_numbers():
-    """C3's receipt.
-
-    Nothing downstream applies this: the declared clamp is read by the
-    COMMISSIONING admission path and by the derived protection filter, while
-    crossover apply compares corner FREQUENCIES only. Without this refusal an
-    order-2 candidate at a legal corner runs with less sub-Fc attenuation than
-    the tweeter's own declaration asks for, silently, on a receipt carrying
-    the candidate's name.
-    """
+    """C3's receipt."""
     with pytest.raises(TopologyPrescriptionRefused) as excinfo:
         _read(_pin(2400.0, order=2))
     assert excinfo.value.reason == TOPOLOGY_SLOPE_BELOW_DECLARED_REQUIREMENT
@@ -399,9 +327,7 @@ def test_a_steeper_order_than_declared_is_legal():
 
 def test_an_undeclared_slope_gates_nothing():
     """``None`` means no slope was declared — never a guessed default, on
-    ``declared_protection_highpass_floor_hz``'s never-nanny rule. Inventing a
-    requirement where the operator declared none is the nanny behaviour the
-    2026-08-14 ruling excludes."""
+    ``declared_protection_highpass_floor_hz``'s never-nanny rule."""
     pinned = _read(_pin(2400.0, order=2), minimum_slope_db_per_octave=None)
     assert pinned is not None
     assert pinned.order == 2
@@ -411,23 +337,14 @@ def test_an_undeclared_slope_gates_nothing():
 def test_the_frequency_bounds_are_answered_before_the_slope():
     """The two send a prescriber to different places — re-declare the band
     versus re-choose the order — and a corner outside the hardware's declared
-    range is the more fundamental of the two answers. A candidate that fails
-    both must be told the frequency one."""
+    range is the more fundamental of the two answers."""
     with pytest.raises(TopologyPrescriptionRefused) as excinfo:
         _read(_pin(5000.0, order=2))
     assert excinfo.value.reason == FC_REJECT_ABOVE_LOWER_DRIVER_BAND
 
 
 def test_the_de250_admits_order_2_because_its_maker_publishes_12():
-    """The 2026-08-23 owner ruling, at jts3's real driver.
-
-    B&C print "1.6 kHz — 12 dB/oct. or higher" for the DE250, and this pin —
-    2400 Hz at order 2 — is what the gate refused as "below the protected
-    driver's declared minimum of 24 dB/octave". Nobody declared 24: that was
-    ``max(published, PROTECTION_SLOPE_FLOOR_DB_PER_OCTAVE)``, a code figure the
-    2026-08-22 ruling bars from refusing anything. Order 2 IS 12 dB/octave, the
-    corner clears both declared bands, so it is admitted — and disclosed.
-    """
+    """The 2026-08-23 owner ruling, at jts3's real driver."""
     pinned = _read(
         _pin(2400.0, order=2),
         minimum_slope_db_per_octave=DE250_PUBLISHED_SLOPE,
@@ -439,12 +356,7 @@ def test_the_de250_admits_order_2_because_its_maker_publishes_12():
 
 
 def test_the_de250s_declared_corner_still_refuses_a_pin_below_it():
-    """The half of the envelope that DOES name a damage mechanism is untouched.
-
-    De-nannying the slope did not widen the frequency gate: 1500 Hz is below the
-    driver's declared 1.6 kHz floor and is refused at order 2 exactly as it is at
-    order 4, by the shared predicate the automatic path uses.
-    """
+    """The half of the envelope that DOES name a damage mechanism is untouched."""
     for order in (2, 4):
         with pytest.raises(TopologyPrescriptionRefused) as excinfo:
             _read(
@@ -455,13 +367,7 @@ def test_the_de250s_declared_corner_still_refuses_a_pin_below_it():
 
 
 def test_a_published_slope_above_the_recommendation_still_refuses_order_2():
-    """The declaration is the authority in BOTH directions.
-
-    A maker publishing 24 gets order 2 refused, and a maker publishing 36 —
-    above this build's own commissioning recommendation — gets order 4 refused
-    too. Nothing about the ruling makes a published number advisory; it makes
-    the UNPUBLISHED one advisory.
-    """
+    """The declaration is the authority in BOTH directions."""
     with pytest.raises(TopologyPrescriptionRefused) as excinfo:
         _read(_pin(2400.0, order=2), minimum_slope_db_per_octave=24.0)
     assert excinfo.value.reason == TOPOLOGY_SLOPE_BELOW_DECLARED_REQUIREMENT
@@ -481,13 +387,7 @@ def test_the_refusal_says_published_not_declared_minimum():
 
 
 def test_an_admitted_shallow_pin_discloses_the_commissioning_recommendation():
-    """Disclose-and-recommend, on the receipt rather than only on /sound/.
-
-    ``crossover_preview`` warns a DESIGN below the 24 dB/octave floor, and until
-    this ruling that was the only surface that named it — a pinned measurement
-    arm crossed shallower with nothing on its record to say so. The number rides
-    the prescription now, the beaming ceiling's sibling and read the same way.
-    """
+    """Disclose-and-recommend, on the receipt rather than only on /sound/."""
     pinned = _read(
         _pin(2400.0, order=2),
         minimum_slope_db_per_octave=DE250_PUBLISHED_SLOPE,
@@ -516,13 +416,7 @@ def test_the_recommendation_is_disclosed_even_when_nothing_was_published():
 
 
 def test_the_slope_relation_matches_the_one_confirmed_protection_uses():
-    """``order * 6`` has one meaning in this repository.
-
-    ``branch_chain.confirmed_protection_sections`` turns a declared slope into
-    the smallest supported order that meets it by exactly this relation; this
-    gate runs the same relation in the other direction. A second constant would
-    make a declaration and its filter disagree about what "24 dB/octave" is.
-    """
+    """``order * 6`` has one meaning in this repository."""
     for order in sorted(SUPPORTED_LR_ORDERS):
         pinned = _read(_pin(2400.0, order=order), minimum_slope_db_per_octave=None)
         assert pinned is not None
@@ -537,9 +431,7 @@ def test_the_slope_relation_matches_the_one_confirmed_protection_uses():
 def test_a_pin_above_the_beaming_onset_is_admitted_and_disclosed():
     """#1675 defines the ka ceiling as guidance to warn on rather than a fence,
     so no admissibility bound anywhere reads it — ``corner_admissibility._fc_rejection``
-    carries no beaming term for the automatic path either. A pinned corner IS
-    its round's configured corner, so enforcing it here would be stricter about
-    this speaker than that path is."""
+    carries no beaming term for the automatic path either."""
     pinned = _read(_pin(2400.0), beaming_ceiling_hz=1800.0)
     assert pinned is not None
     # Admitted despite sitting ABOVE the onset…
@@ -585,9 +477,7 @@ def test_the_gate_records_what_it_compared_this_pin_to():
 
 def test_the_authority_caveat_is_stamped_on_every_accepted_pin():
     """The corner was PINNED by an operator from an offline argument, and no
-    shipped path ranks one topology against another. A receipt read six weeks
-    later must not be mistakable for a measured verdict, so the caveat travels
-    on the record rather than living in a doc that outlives nothing."""
+    shipped path ranks one topology against another."""
     pinned = _read(_pin(2400.0))
     assert pinned is not None
     assert pinned.authority == TOPOLOGY_AUTHORITY_OPERATOR_PINNED
@@ -671,11 +561,7 @@ def test_the_response_format_advertises_exactly_the_refusals_that_exist():
 
 
 def test_the_request_gate_still_refuses_a_freshly_authored_retired_field():
-    """#2870 deleted ``checked_against_search_band_hz``. A prescriber
-    AUTHORING it today is talking to a build that no longer exists, and must
-    learn at the tap rather than have the field silently dropped — which
-    would look like a bound being applied that is not.
-    """
+    """#2870 deleted ``checked_against_search_band_hz``."""
     with pytest.raises(TopologyPrescriptionRefused) as excinfo:
         _read(_pin(2400.0, checked_against_search_band_hz=[1600.0, 2500.0]))
     assert excinfo.value.reason == TOPOLOGY_MALFORMED
@@ -690,11 +576,6 @@ def test_the_request_gate_still_refuses_a_freshly_authored_retired_field():
 def test_a_pinned_order_reaches_both_branches_filters():
     """A round that crosses at a prescribed order must compose, fit, predict,
     emit and verify through that order — not wear it as a label.
-
-    Through the route production takes: ``apply_topology_pin`` re-corners the
-    PRESET, and every downstream branch reads its sections back off that preset
-    with ``sections_by_role``. So this asserts the pinned order survives the one
-    hop that carries it to the filters.
     """
     import dataclasses
 
@@ -724,17 +605,7 @@ def test_a_pinned_order_reaches_both_branches_filters():
 
 
 def test_the_recornered_region_id_is_spelled_the_way_apply_recompiles_it():
-    """The contract with a module this one may not import.
-
-    ``baseline_profile.build_baseline_profile`` admits a reviewed candidate
-    only when its ``source_preset`` equals — by whole-dataclass ``!=``, ``id``
-    included — the preset ``preset_binding.compile_preset_from_crossover_preview``
-    recompiles from the SAVED declaration, which spells it
-    ``f"{lower_role}_{upper_role}_{int(round(frequency))}hz"``. A region left
-    named for the old corner, or given a name recompilation can never produce
-    (an ``_lr2`` suffix, say), is refused ``measured_candidate_preset_mismatch``
-    forever. Change this format only together with preset_binding's.
-    """
+    """The contract with a module this one may not import."""
     import dataclasses
 
     @dataclasses.dataclass(frozen=True)
@@ -799,15 +670,6 @@ def test_the_pre_registered_tournament_arms_run_on_jts3s_own_declarations(
 ):
     """The pre-flight, banked so it cannot be re-derived wrongly later — and
     the clearest single measure of what #2870 changed.
-
-    Until the 2026-08-22 ruling all three pre-registered candidates were refused
-    ``outside_declared_search_band``: they sit above a 2500 Hz edge that neither
-    driver declared as a limit on anything, so the tournament could not run at
-    all. Both drivers' HARD bands admitted every one of them — 2600 and 4000 are
-    inside [1600, 4000] — and now the gate says so.
-
-    C3 is deliberately not in this table: its corner is legal now, so its
-    order-2 slope becomes its FIRST refusal rather than its second (below).
     """
     pinned = _read(_pin(corner_hz, order=order))
     assert pinned is not None, arm
@@ -816,26 +678,14 @@ def test_the_pre_registered_tournament_arms_run_on_jts3s_own_declarations(
 
 
 def test_the_order_2_candidate_is_refused_for_its_slope_now_its_corner_is_legal():
-    """C3, whose second refusal used to be hidden behind its corner.
-
-    jts3's tweeter declares 24 dB/octave; order 2 is 12. That is a declaration
-    about what the crossover's own filter must do, so it still refuses — the
-    ruling deleted a bound that named no mechanism, not the ones that do.
-    """
+    """C3, whose second refusal used to be hidden behind its corner."""
     with pytest.raises(TopologyPrescriptionRefused) as excinfo:
         _read(_pin(4000.0, order=2))
     assert excinfo.value.reason == TOPOLOGY_SLOPE_BELOW_DECLARED_REQUIREMENT
 
 
 def test_a_candidates_topology_is_read_off_its_own_preset():
-    """The household surface reports what the CANDIDATE crosses at.
-
-    Not what a session believes it asked for. On a pinned round the two agree
-    by construction, and this is the reading that keeps saying so rather than
-    assuming it — a candidate built at one corner and labelled with another is
-    the incoherence the whole pin exists to prevent, so the label comes off the
-    graph.
-    """
+    """The household surface reports what the CANDIDATE crosses at."""
     import dataclasses
 
     @dataclasses.dataclass(frozen=True)
@@ -901,12 +751,7 @@ def test_a_candidate_whose_order_is_unreadable_names_no_corner(order):
 
 
 def test_applying_no_pin_returns_the_very_same_preset():
-    """The automatic path must not rebuild its own crossover regions.
-
-    ``is`` and not ``==``: an equal copy would still be a new object every
-    ordinary round, and the cheapest way to be sure nothing was re-cornered is
-    to be handed the same object back.
-    """
+    """The automatic path must not rebuild its own crossover regions."""
     preset = SimpleNamespace(crossover_regions=())
     assert apply_topology_pin(None, preset=preset, fc_hz=INCUMBENT_HZ) == (
         preset, INCUMBENT_HZ,
@@ -947,31 +792,7 @@ def test_applying_a_pin_moves_the_preset_and_the_corner_together():
 
 
 def test_the_announced_capture_program_follows_the_corner_it_is_built_at():
-    """WHY a pinned round's capture plan must be built at the pinned corner.
-
-    The session and the capture spec are built from what used to be one number,
-    and a pin that moved only the session would leave two corners in one round.
-    The entry-baseline program the plan announces is stage 2's own anchor, and
-    ``build_verify_program`` is fc-dependent in TWO places:
-
-    * the summed sweep's low bound, ``min(VERIFY_F_LO_HZ, fc / 2)``, live below
-      fc = 300 Hz;
-    * the leading pilot's high bound,
-      ``min(VERIFY_PILOT_F_HI_HZ, fc / VERIFY_PILOT_FC_CLEARANCE_RATIO)``, live
-      below fc = **2000 Hz**.
-
-    The second is the one that matters, and an earlier version of this test
-    missed it: it covers most of a two-way's legal pin band — all of jts3's
-    1600-2500 Hz up to 2000 — so the two-corner bug was live on the very rounds
-    this door exists to run, not the sub-300 Hz curiosity the first reading
-    called it. Both are pinned here so neither can be argued away again.
-
-    The web boundary now passes its own ``session_fc_hz`` / ``verify_fc_hz`` to
-    both spec builders. That WIRING is not covered by a test: the builders sit
-    inside a capture-hosting callback this suite cannot reach without the
-    autouse stage harness. Verified by inspection at both call sites in
-    ``jasper/web/correction_crossover_v2.py``.
-    """
+    """WHY a pinned round's capture plan must be built at the pinned corner."""
     from jasper.audio_measurement.program import (
         VERIFY_F_LO_HZ,
         VERIFY_PILOT_F_HI_HZ,

@@ -2,14 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Contract tests for the privileged restart broker.
-
-Pins the closed verb vocabulary, the unit allowlist, SO_PEERCRED peer-uid
-auth, the request/response wire contract, and the root fallback — the
-properties the user-drop PR relies on. No real systemctl runs: the broker's
-``subprocess.run`` and the uid allowlist are patched so the suite is
-hardware-free and side-effect-free.
-"""
+"""Contract tests for the privileged restart broker."""
 from __future__ import annotations
 
 import json
@@ -155,10 +148,7 @@ def test_managed_units_cover_every_routed_client_unit():
 def test_local_source_registry_units_are_broker_authorized(verb):
     """jasper.local_sources.registry is the inventory the /system audio-refresh
     and follower-park paths restart from, so the broker must authorize every
-    unit it declares. Derived, not listed: a unit added to a lifecycle without a
-    matching allowlist entry fails here instead of at runtime with
-    'unit(s) not in allowlist'. START_ONLY membership does not count — these
-    paths restart, they do not merely start."""
+    unit it declares."""
     declared = set(local_source_park_units())
     declared.update(local_source_audio_refresh_units())
     for lifecycle in local_source_lifecycles():
@@ -222,10 +212,7 @@ def _record_popen(monkeypatch) -> list[list[str]]:
 @pytest.fixture
 def broker(tmp_path, monkeypatch):
     """Start a real broker on a tmp socket. Yields (socket_path, calls)
-    where `calls` records every systemctl argv the broker would run. The
-    peer-uid allowlist is widened to include the test runner's uid so the
-    in-process client is authorized; `subprocess.run` is faked so nothing
-    real restarts."""
+    where `calls` records every systemctl argv the broker would run."""
     if not hasattr(socket, "SO_PEERCRED"):
         pytest.skip("SO_PEERCRED is Linux-only (the restart broker runs on the Pi)")
     calls: list[list[str]] = []
@@ -374,25 +361,12 @@ def _watch_broker_handler_activity(monkeypatch):
 
 
 class _TransientBrokerConnectRetryWarning(UserWarning):
-    """Emitted once per transient-connection retry (see comment above).
-
-    A momentary blip warns 1-2x and the test still passes; a persistently
-    broken connection warns on every attempt and then fails loudly via the
-    bounded re-raise, so the retry can never silently hide a real problem.
-    """
+    """Emitted once per transient-connection retry (see comment above)."""
 
 
 def _transient_broker_cause(exc: BaseException) -> BaseException | None:
     """The "peer already closed on us" failure inside `exc`, or None when
     `exc` is not one.
-
-    Accepts every shape the race produces: the raw exception (the hand-rolled
-    socket round trip), the `BrokerUnavailable` that `request_restart` chains
-    it onto, and the causeless `BrokerUnavailable` of shape 2, for which `exc`
-    itself is the whole story. A `BrokerUnavailable` reporting a response the
-    broker actually wrote ("invalid broker response: …", "broker response was
-    not an object") is a real protocol-level answer and never matches — the
-    handler cannot have written those without having run.
     """
     if isinstance(exc, restart_broker.BrokerUnavailable):
         if str(exc) == _BROKER_CLOSED_WITHOUT_ANSWER:
@@ -406,12 +380,7 @@ def _transient_broker_cause(exc: BaseException) -> BaseException | None:
 
 
 def _retry_transient_broker_io(call):
-    """Run `call`, retrying only a transient connection failure.
-
-    The single retry policy for every real round trip in this file — bound,
-    backoff, and warning are defined once here so the three call shapes
-    (`request_restart`, the raw socket, `manage_units`) cannot drift apart.
-    """
+    """Run `call`, retrying only a transient connection failure."""
     last_exc: BaseException | None = None
     for attempt in range(_BROKER_CONNECT_RETRIES + 1):
         before = dict(_HANDLER_ACTIVITY)
@@ -452,22 +421,7 @@ def _request_restart_retrying_transient_failures(*args, **kwargs):
 
 
 def _forbid_silent_direct_fallback(monkeypatch):
-    """Make `manage_units`' root fallback impossible to take silently.
-
-    `manage_units` swallows `BrokerUnavailable` and, when root, re-runs the
-    request through `_direct_systemctl` — which builds its argv with the same
-    `_build_argv` the broker uses, so the two paths record IDENTICAL systemctl
-    calls. (Their result dicts do differ: only the broker's carries
-    `status`/`confirmed`/`self_deferred`, which is why the caller also asserts
-    on `status` as positive proof of provenance.) A transient connect failure
-    would therefore have left a `calls == [...]` assertion passing while the
-    broker was never used at all.
-
-    Re-raising the failure that drove us here does two jobs: it feeds a
-    transient cause back to the retry so a blip does not flake the test, and
-    it turns a genuine preference regression into an immediate, named failure
-    instead of a silent pass.
-    """
+    """Make `manage_units`' root fallback impossible to take silently."""
 
     def direct_is_forbidden(verb, units, **kwargs):
         pending = sys.exc_info()[1]
@@ -584,9 +538,7 @@ def test_the_reaper_journals_only_a_nonzero_detached_spawn(
     monkeypatch, caplog, script, expected_events,
 ):
     """A detached spawn's rc can never reach the client — reboot/poweroff and
-    the control self-restart answer `queued_unconfirmed` by contract. So the
-    journal is the only place a polkit/logind denial can land, and the exit
-    status is the only thing that decides: stderr on a rc=0 child is noise.
+    the control self-restart answer `queued_unconfirmed` by contract.
     """
     monkeypatch.setattr(
         restart_broker, "threading", SimpleNamespace(Thread=_InlineThread),
@@ -870,9 +822,6 @@ def test_retry_wrapper_does_not_retry_a_response_the_broker_actually_wrote(
     protocol-level answer -- the handler cannot have written them without
     having run, so load is ruled out and it must surface on the very first
     attempt.
-
-    Note this is NOT true of every causeless BrokerUnavailable: "empty broker
-    response" carries no cause either, and IS a load artefact (shape 2 above).
     """
     calls = {"n": 0}
 
@@ -914,11 +863,6 @@ def test_peer_close_without_answer_uses_the_sentinel_the_retry_matches(
 ):
     """Pins the exact message request_restart raises when the peer accepts,
     reads the request, then closes without writing.
-
-    _BROKER_CLOSED_WITHOUT_ANSWER has to match it by string because there is
-    no exception to chain, so a product reword would silently narrow the retry
-    back to shape 1 and re-open the flake. No _BrokerServer here, so this
-    runs on every platform.
     """
     # Bound relative to a chdir'd tmp_path: an absolute pytest tmp_path blows
     # AF_UNIX's ~104-char sun_path limit on macOS, where this test also runs.
@@ -979,11 +923,6 @@ def test_retry_wrapper_bounded_retries_then_raises_loudly(monkeypatch):
     """A persistently-broken connection must not retry forever: bounded at
     _BROKER_CONNECT_RETRIES + 1 total attempts, then the last exception is
     raised loudly -- never swallowed.
-
-    One warning per RETRY, not per attempt: the final attempt is followed by
-    a re-raise, so announcing a retry there would be a promise the helper does
-    not keep (and would burn a pointless backoff sleep). Mirrors
-    test_wifi_guardian_script.py's `if attempt < _SPAWN_RETRIES` guard.
     """
     monkeypatch.setattr(time, "sleep", lambda *_a, **_k: None)  # no real backoff
     calls = {"n": 0}
@@ -1040,9 +979,7 @@ def test_direct_fallback_guard_hands_a_transient_cause_back_to_the_retry(
     """manage_units swallows BrokerUnavailable and answers from
     _direct_systemctl, whose argv is byte-identical to the broker's -- so
     without the guard a transient failure passes every "prefers the broker"
-    assertion while the broker was never used. The guard must re-raise the
-    original failure (cause intact) so the retry core sees it and the final
-    answer genuinely comes from the broker."""
+    assertion while the broker was never used."""
     monkeypatch.setattr(time, "sleep", lambda *_a, **_k: None)  # no real backoff
     monkeypatch.setattr(os, "geteuid", lambda: 0)  # root: the fallback is armed
     calls = {"n": 0}
@@ -1079,27 +1016,7 @@ def test_direct_fallback_guard_fails_loudly_without_a_pending_failure(monkeypatc
 
 
 def _send_late(monkeypatch, answered):
-    """Make request_restart's sendall land AFTER the peer has answered.
-
-    That ordering is what the deny path hits under load: peer credentials
-    come from the socket itself, so the broker can reject and close before a
-    byte is sent. `answered` is an Event the peer sets once it is done with
-    the connection — having replied or not, depending on the caller.
-
-    Waiting on it rather than sleeping a guessed interval is what makes these
-    deterministic, and the reason is NOT that a slow peer would fail loudly.
-    Measured with the wait neutered so the client's send always wins: only
-    test_a_failed_send_with_no_answer_still_raises goes red. The other two —
-    including test_a_reply_already_delivered_survives_a_failed_send, the test
-    that pins the fix — go VACUOUSLY GREEN, taking the ordinary path and
-    never touching the salvage at all. A peer starved past a sleep window on
-    a loaded box would therefore retire the coverage silently instead of
-    reporting it, which is the exact failure mode this file exists to
-    prevent.
-
-    Patches only restart_broker's own `socket` name, so the server side and
-    every other socket in the process are untouched.
-    """
+    """Make request_restart's sendall land AFTER the peer has answered."""
     class LateSendingSocket(socket.socket):
         def sendall(self, data, *args, **kwargs):
             assert answered.wait(5), "peer never answered; ordering not forced"
@@ -1111,11 +1028,7 @@ def _send_late(monkeypatch, answered):
 
     class _SocketModuleWithLateSend:
         """Everything the real socket module has, except a slow-sending
-        socket class. The delegation is not optional: the broker's own
-        _peer_cred resolves SOL_SOCKET through this same name (SO_PEERCRED
-        itself is captured at import), so a shim carrying only what
-        request_restart uses crashed the handler instead of delaying the
-        client.
+        socket class.
         """
 
         socket = LateSendingSocket
@@ -1127,18 +1040,7 @@ def _send_late(monkeypatch, answered):
 
 
 def test_a_reply_already_delivered_survives_a_failed_send(tmp_path, monkeypatch):
-    """A failed sendall must not discard an answer the peer already wrote.
-
-    The broker answers its two pre-auth rejections from peer credentials
-    alone, so it can reply and close before the client's send completes. The
-    reply is then sitting in the client's receive queue -- measured on Linux
-    AF_UNIX: sendall raised 200/200 and the reply was still readable 200/200.
-    Reporting the send error without looking is what turned "unauthorized
-    peer" into "broken pipe" for 6% of denials under 8-wide load on a Pi 5.
-
-    No _BrokerServer here (a plain listener replies and hangs up), so this
-    pins the client's control flow on every platform, not just Linux.
-    """
+    """A failed sendall must not discard an answer the peer already wrote."""
     monkeypatch.chdir(tmp_path)  # AF_UNIX sun_path is ~104 chars on macOS
     sock_path = "denied.sock"
     listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -1216,21 +1118,7 @@ def test_a_denied_peer_receives_its_rejection_not_a_broken_pipe(
     tmp_path, monkeypatch,
 ):
     """The two pre-auth rejections answer from peer credentials alone, so the
-    handler can reply and close before the client's send completes. The reply
-    is NOT lost when that happens -- measured on Linux AF_UNIX against the
-    pre-fix server, sendall raised 200/200 and the reply was still readable
-    200/200. It was only skipped, because request_restart used to wrap the
-    send and the read in one `try`. The denied caller therefore saw "broken
-    pipe" and the journal's `event=restart_broker.denied` was the only
-    evidence left of why: 6% of denials (147/2400) under 8-wide concurrent
-    load on a Pi 5, 0% idle.
-
-    End to end against a real broker, with the ordering forced by the Event
-    rather than left to load, so the salvage is always the path exercised.
-    The signal comes from the server's `shutdown_request` — the moment the
-    connection is actually closed, and the one hook socketserver still calls
-    when the handler thread fails to spawn, so a transient race unblocks the
-    client into a retry instead of stalling it.
+    handler can reply and close before the client's send completes.
     """
     monkeypatch.setattr(restart_broker, "_allowed_uids", lambda: {999999})
     sock_path = str(tmp_path / "restart.sock")
@@ -1264,15 +1152,7 @@ def test_a_denied_peer_receives_its_rejection_not_a_broken_pipe(
 
 @requires_peercred
 def test_a_handler_that_ran_without_crashing_does_not_block_the_retry(broker):
-    """The `crashed` half of the conjunction is load-bearing on its own.
-
-    A handler can run to completion and the client still see a transient
-    failure, so "a handler ran" must NOT by itself veto the retry -- that
-    over-strict rule passed every serial loop and then failed 1-in-64 under
-    8-wide concurrent load. Delete the `crashed` conjunct and this test goes
-    red: the round trip below enters a handler that never crashes, so an
-    entered-only rule would refuse to retry and re-raise the blip.
-    """
+    """The `crashed` half of the conjunction is load-bearing on its own."""
     sock_path, _calls, _ = broker
     attempts = {"n": 0}
 
@@ -1297,10 +1177,6 @@ def test_a_crashed_handler_is_not_retried_away(tmp_path, monkeypatch):
     through the very signatures this file retries on -- observed as both
     ConnectionResetError and a causeless "empty broker response", depending on
     where the crash lands relative to the client's send.
-
-    It is a real broker bug, so it must surface on the first attempt instead
-    of being retried away and mislabelled transient. Which signature appears
-    is a race, so this asserts the property that matters: no retry happened.
     """
     monkeypatch.setattr(restart_broker, "_allowed_uids", lambda: {os.getuid(), 0})
     monkeypatch.setattr(
@@ -1342,13 +1218,6 @@ def test_retry_recovers_the_real_accept_then_close_race(tmp_path, monkeypatch):
     stand-in: socketserver fails to spawn the handler thread, so
     `_handle_request_noblock` closes the already-accepted socket without ever
     reading it.
-
-    Pins the assumption the whole retry policy rests on: whichever of the two
-    shapes the race lands in — and under concurrent load it lands in both —
-    the client-visible failure is one the retry recognises. Asserting a
-    specific exception class here would be asserting which side of a race won.
-    Also pins the claim that a retried round trip leaves the exact `calls`
-    assertions intact, because the handler never ran.
     """
     calls: list[list[str]] = []
     monkeypatch.setattr(
@@ -1521,14 +1390,7 @@ def test_root_fallback_uses_same_narrow_timeout_exception(tmp_path, monkeypatch)
 
 
 def test_camilla_start_exemption_mirrors_its_callers_derived_bound():
-    """The broker must not silently truncate the bound its caller derived.
-
-    jasper-camilla.service Wants= a Type=oneshot hardware reconciler whose
-    RemainAfterExit is unset, so a camilla start re-queues it in full — measured
-    25.5-26.0 s of a 28.7-30.3 s restart on jts4. Clamping the caller's derived
-    bound back to the ordinary 120 s ceiling would re-create the same false
-    timeout that bound removes.
-    """
+    """The broker must not silently truncate the bound its caller derived."""
     assert (
         restart_broker._EXTENDED_EXEC_TIMEOUT_CEILING_SEC[
             (restart_broker._CAMILLA_UNIT, "start")
@@ -1591,10 +1453,7 @@ def test_manage_units_power_verb_fallback_gated_like_the_broker(
     tmp_path, monkeypatch, verb,
 ):
     """Broker unreachable + a caller that is neither root nor jasper-control
-    -> refused, never a direct `systemctl reboot`/`poweroff`. The dead-broker
-    fallback must refuse exactly what the broker's own peer-uid check would
-    refuse (test_power_verb_is_refused_from_a_non_control_peer) -- a power
-    verb alone must not arm it for every non-root process."""
+    -> refused, never a direct `systemctl reboot`/`poweroff`."""
     monkeypatch.setattr(
         restart_broker, "DEFAULT_SOCKET_PATH", str(tmp_path / "absent.sock"),
     )
@@ -1631,23 +1490,6 @@ def test_manage_units_power_verb_fallback_armed_for_jasper_control(
 def test_default_socket_path_is_resolved_at_call_time(call, tmp_path, monkeypatch):
     """Both client entry points must read DEFAULT_SOCKET_PATH when called, not
     when defined.
-
-    `socket_path` used to default to the module attribute directly, which
-    Python binds once at def time -- so every `monkeypatch.setattr(
-    restart_broker, "DEFAULT_SOCKET_PATH", ...)` in this file was a silent
-    no-op and the call went to the real /run/jasper-control/restart.sock. That
-    is how test_manage_units_prefers_broker_over_fallback passed while only
-    ever exercising the fallback (EACCES on a box running jasper-control,
-    ENOENT elsewhere -- it fell back either way), and it meant a suite run as
-    root would have driven the LIVE broker: _allowed_uids() includes uid 0, so
-    the real daemons would have been restarted for real.
-
-    Proved by putting a real listener at the rebound path and requiring the
-    call to actually reach it -- a connect error names no path, and a spy on
-    request_restart would only ever prove the manage_units half. No
-    _BrokerServer here, so this runs on every platform. (chdir + a relative
-    name because an absolute pytest tmp_path blows AF_UNIX's ~104-char
-    sun_path limit on macOS.)
     """
     monkeypatch.chdir(tmp_path)
     rebound = "rebound.sock"
@@ -1691,17 +1533,7 @@ def test_default_socket_path_is_resolved_at_call_time(call, tmp_path, monkeypatc
 def test_root_fallback_refuses_what_the_broker_would_refuse(
     tmp_path, monkeypatch, caplog, verb, unit,
 ):
-    """The broker's request validation must hold on the fallback path too.
-
-    The broker's own rejections are covered by
-    test_unknown_verb_rejected_without_running_anything,
-    test_unit_not_in_allowlist_rejected and
-    test_power_verbs_run_unit_less_and_detached, but _direct_systemctl runs as
-    ROOT and enforces them separately — so MANAGED_UNITS is a property of the
-    manage_units API, not of whichever transport happened to run. Mutation
-    testing (neutering its `verb not in ALLOWED_VERBS` guard) left the whole
-    file green, so nothing pinned it.
-    """
+    """The broker's request validation must hold on the fallback path too."""
     monkeypatch.setattr(
         restart_broker, "DEFAULT_SOCKET_PATH", str(tmp_path / "absent.sock"),
     )
@@ -1759,13 +1591,7 @@ def test_operation_ceiling_preserves_reconciler_budgets(
 def test_reset_then_manage_runs_the_action_whatever_the_reset_did(
     monkeypatch, reset_ok,
 ):
-    """The single owner of "clear the budget, then act anyway".
-
-    ``reset-failed`` is denied for START_ONLY units and exits nonzero against
-    an already-GC'd oneshot (#3237), so its verdict may never gate — or be
-    mistaken for — the action's. This is the pin every caller of
-    :func:`restart_broker.reset_then_manage` inherits instead of restating.
-    """
+    """The single owner of "clear the budget, then act anyway"."""
     calls: list[tuple[str, str, bool, float]] = []
 
     def fake_manage(*units, verb="restart", reason="", no_block=True, timeout=5.0):
@@ -1975,8 +1801,7 @@ def test_restart_unit_routes_through_broker(
 ):
     """Each call site asks the broker to reset-failed the target FIRST, then
     run the verb/no_block/timeout combination it selected — reconcile.py no
-    longer builds a systemctl argv of its own. Pinning ``timeout`` too means
-    swapping the blocking/control constants fails this test."""
+    longer builds a systemctl argv of its own."""
     from jasper.control import restart_broker as rb
 
     calls: list[tuple[str, str, bool, float]] = []

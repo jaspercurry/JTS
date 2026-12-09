@@ -2,13 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""#2291 Phase 1: the crossover-v2 domain contracts and their invariants.
-
-These are construction-time guards, so every one of them is asserted in BOTH
-directions — a value that must be refused is refused, and the neighbouring
-legal value still constructs. A guard pinned only on the failing side passes
-just as happily when the guard is deleted and the type accepts everything.
-"""
+"""#2291 Phase 1: the crossover-v2 domain contracts and their invariants."""
 
 from __future__ import annotations
 
@@ -51,12 +45,7 @@ def test_a_context_whose_sections_all_name_its_corner_constructs():
 
 
 def test_a_section_cornered_away_from_the_declared_fc_fails_closed():
-    """The 2026-08-10 defect, refused at construction.
-
-    The configured session said 2,000 Hz and the candidate's sections said
-    1,648.7 Hz. Whichever number the caller believes, a context cannot hold
-    both.
-    """
+    """The 2026-08-10 defect, refused at construction."""
     sections = _sections(FC)
     sections["tweeter"] = (CrossoverSection(fc_hz=2000.0, order=4, highpass=True),)
     with pytest.raises(CrossoverV2ContractError, match="disagrees with"):
@@ -71,14 +60,7 @@ def test_a_declared_fc_away_from_agreeing_sections_fails_closed():
 
 
 def test_agreement_is_exact_and_not_toleranced():
-    """A corner one float ulp away is a disagreement, not round-trip noise.
-
-    ``REGION_FC_MATCH_TOLERANCE_HZ`` (1e-6) exists for a corner that has been
-    through persisted JSON. These sections are built in-process from one float,
-    so any inequality is real — and a tolerance here is precisely how a
-    2,000 Hz session corner would eventually be allowed to stand in for a
-    1,648.7 Hz candidate one.
-    """
+    """A corner one float ulp away is a disagreement, not round-trip noise."""
     sections = _sections(FC)
     sections["woofer"] = (
         CrossoverSection(fc_hz=FC + 1e-9, order=4, highpass=False),
@@ -101,11 +83,7 @@ def test_from_sections_refuses_a_split_corner_set():
 
 
 def test_a_full_range_role_carries_no_sections_and_that_is_legal():
-    """``sections_by_role`` gives a role with no crossover region no sections.
-
-    That role runs full range in the emitted graph — the honest answer, and one
-    the context must not turn into a refusal as long as some crossover exists.
-    """
+    """``sections_by_role`` gives a role with no crossover region no sections."""
     sections = dict(_sections())
     sections["sub"] = ()
     context = CandidateAcousticContext(fc_hz=FC, sections_by_role=sections)

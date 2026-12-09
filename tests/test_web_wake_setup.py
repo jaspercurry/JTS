@@ -2,21 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Hardware-free tests for the /assistant/wake/ wizard (jasper.web.wake_setup).
-
-Covers the canonical-design migration (app.css link, .app-header, CSRF
-surfaces, ES-module script, no legacy chrome) and the preserved
-request/response behaviour (model save writes the env file + restarts
-voice; the sensitivity and mic routes proxy to jasper-control; CSRF is
-enforced). Network (jasper-control proxy) and the daemon restart are
-mocked, mirroring the other web-wizard tests.
-
-The handler tests drive the *real* Handler class — instantiated via
-``__new__`` to skip BaseHTTPRequestHandler's socket setup — with a fake
-request I/O surface stamped onto the instance. Driving the real class
-(rather than a stand-in with copied methods) is what exercises the
-``_GET_ROUTES`` / ``_POST_ROUTES`` dispatch and the per-route guards.
-"""
+"""Hardware-free tests for the /assistant/wake/ wizard (jasper.web.wake_setup)."""
 from __future__ import annotations
 
 from jasper.control.service_restart import RestartResult
@@ -134,8 +120,6 @@ def test_render_custom_row_when_active_model_off_registry():
 def _make_request(method, path, *, body=b"", headers=None, cookie=None):
     """Build a real Handler instance (skipping the socket-binding __init__)
     with a fake request I/O surface, so the real route dispatch runs.
-
-    Returns (handler, captured) where captured records status/headers/body.
     """
     cfg = {
         "state_path": _make_request.state_path,

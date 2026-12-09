@@ -3,13 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """A broken cloud connection is announced once, and only when a human must act.
-
-Covers `is_transient` (which failures retrying can fix),
-`is_network_down` (whether the household's own link is the fault),
-`outage_cue` (which pre-baked remedy a failure names), `OutageTracker`
-(the once-per-remedy-per-outage edge trigger and the network cue's
-consecutive-failure debounce), and one end-to-end pass through the
-Gemini supervisor's reconnect loop. See ADR-0215.
+See ADR-0215.
 """
 from __future__ import annotations
 
@@ -89,8 +83,7 @@ def _provider_closed(code: int) -> ConnectionClosedError:
 def _we_closed(code: int) -> ConnectionClosedError:
     """A real close OUR client opened — a truncated text frame from the
     provider's edge rejected with 1007, say — which the server echoed
-    back as RFC 6455 requires. Both frames carry the same code, so
-    ``.rcvd.code`` alone cannot tell this apart from a rejection."""
+    back as RFC 6455 requires."""
     close = Close(code, "")
     return ConnectionClosedError(close, close, rcvd_then_sent=False)
 
@@ -193,9 +186,7 @@ async def test_the_sdk_setup_error_still_says_who_closed(
     monkeypatch: pytest.MonkeyPatch, close: ConnectionClosedError, transient: bool,
 ) -> None:
     """The real google-genai connect re-raises a setup close as an
-    ``APIError`` without ``rcvd_then_sent``. Fails when an SDK upgrade
-    stops chaining the close under it, which would bring back the false
-    alarm on an echoed close. See #3895."""
+    ``APIError`` without ``rcvd_then_sent``."""
     from google import genai
     from google.genai import errors, live
 
@@ -387,9 +378,7 @@ async def test_escalation_speaks_once_per_remedy_per_outage(
 
 async def test_cue_tracks_the_latest_failure() -> None:
     """`cue` is what the wake path would play right now: the current
-    remedy, and nothing once a retry might still fix it. The network
-    cue's announcement debounce delays the proactive cue, not this
-    answer — `wake_cue` names the network on the very first failure."""
+    remedy, and nothing once a retry might still fix it."""
     calls: list[str] = []
 
     async def cb(slug: str) -> None:

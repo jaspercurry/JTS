@@ -433,9 +433,7 @@ def test_program_take_routes_by_physical_target_and_parks_the_rest(
 ):
     """A take names physical targets. The crossover take names neither the rear
     nor a rear channel, so the rear is parked AND stays terminally muted — a
-    routed-but-muted output would record silence as a measurement. The cardioid
-    take gives the rear its own channel, so it must not be muted and keeps its
-    role's protection at its own output index; the tweeter it parks is named."""
+    routed-but-muted output would record silence as a measurement."""
     preset, _ = _rear_pair("mono")
     text = emit.emit_active_speaker_program_config(
         preset, role_channels=role_channels, playback_device="jts_ring_active_playback",

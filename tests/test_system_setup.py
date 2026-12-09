@@ -2,12 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the /system/ dashboard server (jasper.web.system_setup).
-
-The page itself is mostly client-side JS so server-side tests focus
-on the routes' wiring + the JSON proxy. We don't try to test the
-sparkline rendering — that's browser territory.
-"""
+"""Tests for the /system/ dashboard server (jasper.web.system_setup)."""
 from __future__ import annotations
 
 import json
@@ -79,12 +74,7 @@ def test_audio_sections_runtime_contract() -> None:
 
 
 def test_transport_park_card_runtime_contract() -> None:
-    """The park card's model, its body, and where its section lands.
-
-    Takes views.js too: the card's PLACEMENT (beside the audio alert, above
-    the vitals grid) is behaviour, and pinning it by building the panel beats
-    grepping the source for an argument list.
-    """
+    """The park card's model, its body, and where its section lands."""
     if _NODE is None:
         pytest.skip("node not on PATH")
     js_dir = (
@@ -311,10 +301,7 @@ def dashboard_server(upstream_control):
 
 def test_root_serves_canonical_shell(dashboard_server) -> None:
     """The page is the canonical design-system shell: the shared app.css
-    link, a CSRF meta tag, the icon sprite, and the ES module entry. All
-    behaviour now lives in /assets/system-status/js/ (asserted against the
-    module files below), so the rendered HTML must NOT inline the old
-    script or its DOM ids."""
+    link, a CSRF meta tag, the icon sprite, and the ES module entry."""
     base, _received, _ = dashboard_server
     status, body = _http_get(f"{base}/")
     assert status == 200
@@ -531,10 +518,7 @@ def test_unknown_route_404(dashboard_server) -> None:
 
 
 def test_aec_card_moved_to_wake(dashboard_server) -> None:
-    """The Wake detection card moved to /assistant/wake/. /system/ must no
-    longer serve the routes that backed it — /aec.json,
-    /aec/threshold all 404 here, and the HTML must not
-    reference the old DOM ids the card's JS bound to."""
+    """The Wake detection card moved to /assistant/wake/."""
     base, received, _ = dashboard_server
     for route in ("/aec.json",):
         status, _ = _http_get(f"{base}{route}")

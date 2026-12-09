@@ -28,14 +28,7 @@ def deconvolve(
     epsilon_relative: float = DEFAULT_EPSILON_RELATIVE,
     max_capture_seconds: float | None = None,
 ) -> np.ndarray:
-    """Recover h(t) from y(t) ≈ (h * x)(t) via regularized FFT.
-
-    ``sweep`` must be the EXACT signal played, or the math is wrong by an
-    unknown filter. ``epsilon_relative`` is the denominator floor as a fraction
-    of peak |X(f)|². ``post_arrival_ms`` of
-    500 covers a living room (RT60 < 1 s). ``max_capture_seconds=None`` reads
-    :data:`DEFAULT_MAX_CAPTURE_SECONDS` at call time; <= 0 disables.
-    """
+    """Recover h(t) from y(t) ≈ (h * x)(t) via regularized FFT."""
     full_ir = regularized_deconvolution_full(
         captured,
         sweep,
