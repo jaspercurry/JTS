@@ -242,8 +242,9 @@ microphone runs direct with no echo cancel, with a disclosure.
 
 The chip sits in `SHF_BYPASS=1` only while `jasper-aec-init` cannot apply a
 delay. There is no profile choice and no off switch: `jasper-aec-reconcile`
-runs at boot and on install, restarts the affected services and updates
-`/state`, doctor, and the dashboard.
+runs at boot, on install and when a sound card is plugged or unplugged,
+restarts the affected services and updates `/state`, doctor, and the
+dashboard.
 
 The bridge opens a 6-channel XVF capture endpoint; 2-channel firmware uses
 direct capture. Firmware and beam-plan support are owned by the
