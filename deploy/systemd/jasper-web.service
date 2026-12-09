@@ -1,6 +1,6 @@
 [Unit]
-Description=Jasper smart-speaker web setup service (Spotify + voice provider + Google + Sources + Speaker + Wake + Wi-Fi + Transit + Weather + Sound + Rooms + Tools)
-# Socket-activated by jasper-web.socket — daemon exits after 10 min idle.
+Description=Jasper smart-speaker web settings host (setup wizards, system dashboard, chat history, Bluetooth)
+# Socket-activated by jasper-web.socket — daemon exits after 30 min idle.
 Requires=jasper-web.socket
 After=jasper-web.socket network-online.target time-sync.target
 Wants=network-online.target time-sync.target
@@ -76,6 +76,9 @@ EnvironmentFile=-/var/lib/jasper/transit.env
 #   /sound/              →  127.0.0.1:8784
 #   /sound/pair/         →  127.0.0.1:8785
 #   /assistant/tools/    →  127.0.0.1:8786
+#   /system/             →  127.0.0.1:8772
+#   /assistant/chat/     →  127.0.0.1:8787
+#   /bluetooth/          →  127.0.0.1:8769
 # When socket-activated, all fds arrive via LISTEN_FDS and the
 # Python side disambiguates by getsockname()[1] (port). See
 # jasper/web/__main__.py for the wiring.

@@ -4655,7 +4655,7 @@ def test_web_startup_recovers_after_installing_idle_hold(monkeypatch):
     monkeypatch.setattr(web_main, "_specs_for_role", lambda role: (spec,))
     monkeypatch.setattr(web_main, "_active_install_role", lambda: "speaker")
     monkeypatch.setattr("jasper.audio_control.volume_process.install_env_canonical_target_provider", lambda: None)
-    monkeypatch.setattr(web_main._systemd, "IdleShutdownTracker", lambda: tracker)
+    monkeypatch.setattr(web_main._systemd, "IdleShutdownTracker", lambda **_kw: tracker)
     monkeypatch.setattr(web_main._systemd, "adopt_systemd_sockets", lambda: [])
     monkeypatch.setattr(web_main._systemd, "install_request_idle_bump", lambda *args: None)
     monkeypatch.setattr(web_main._systemd, "notify_ready", lambda: None)

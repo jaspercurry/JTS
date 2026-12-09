@@ -1,12 +1,12 @@
 [Unit]
-Description=Jasper web setup wizards (Spotify, voice, Google, Sources, Speaker, Wake, Wi-Fi, Transit, Home Assistant, Weather, Sound, Rooms, Tools) — socket
+Description=Jasper web settings host (setup wizards, system dashboard, chat history, Bluetooth) — socket
 # When any of these ports gets a connection, systemd will activate
-# jasper-web.service to handle it. The service exits after 10 min
+# jasper-web.service to handle it. The service exits after 30 min
 # of no activity; this .socket stays listening throughout, so
 # nginx-fronted requests transparently re-spawn the daemon.
 
 [Socket]
-# 13 ListenStream= → 13 fds passed to the daemon at LISTEN_FDS_START.
+# 16 ListenStream= → 16 fds passed to the daemon at LISTEN_FDS_START.
 # Order is undefined per systemd issue #16647, so the Python side
 # matches by getsockname()[1] (port) rather than by fd index.
 # All ports bind 127.0.0.1 — multi-Pi households need no cross-host
@@ -28,6 +28,12 @@ ListenStream=127.0.0.1:8784
 ListenStream=127.0.0.1:8785
 # 8786 = tool catalog wizard (jasper.web.tools_setup).
 ListenStream=127.0.0.1:8786
+# 8772 = system dashboard (jasper.web.system_setup).
+ListenStream=127.0.0.1:8772
+# 8787 = conversation history (jasper.web.chat_setup).
+ListenStream=127.0.0.1:8787
+# 8769 = Bluetooth control panel (jasper.web.bluetooth_setup).
+ListenStream=127.0.0.1:8769
 # Accept=no — single daemon for all fds; Python startup cost forbids
 # per-connection accept.
 Accept=no

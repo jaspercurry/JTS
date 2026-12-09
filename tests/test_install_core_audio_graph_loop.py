@@ -1043,7 +1043,7 @@ trap install_exit_cleanup EXIT
     assert not dropin.exists() and not loaded.exists()
 
 
-_WIZARD_UNITS = ("jasper-web", "jasper-bluetooth-web", "jasper-correction-web", "jasper-system-web", "jasper-chat-web")
+_WIZARD_UNITS = ("jasper-web", "jasper-correction-web")
 _ACCESSORY_PASS = (
     "fn install_run_bounded 65 -- /opt/jasper/.venv/bin/jasper-accessory-reconcile --reason install --restart-hosts"
 )

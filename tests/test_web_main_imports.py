@@ -17,6 +17,7 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -31,7 +32,7 @@ _REPO = Path(__file__).resolve().parent.parent
 # ----------------------------------------------------------------------
 
 
-def test_wizard_registry_has_unique_routes_envs_and_ports():
+def test_wizard_registry_has_unique_routes_and_ports():
     """The combined settings host should be driven by WIZARD_SPECS.
 
     This replaces the old hand-maintained `<name>_port` locals: adding
@@ -42,16 +43,14 @@ def test_wizard_registry_has_unique_routes_envs_and_ports():
 
     specs = web_main.WIZARD_SPECS
     labels = [spec.label for spec in specs]
-    env_vars = [spec.env_var for spec in specs]
-    ports = [spec.default_port for spec in specs]
+    ports = [spec.port for spec in specs]
 
     assert len(labels) == len(set(labels))
-    assert len(env_vars) == len(set(env_vars))
     assert len(ports) == len(set(ports))
 
 
-def test_registered_wizard_default_ports_are_socket_backed():
-    """Every default port in WIZARD_SPECS must have a ListenStream.
+def test_registered_wizard_ports_are_socket_backed():
+    """Every port in WIZARD_SPECS must have a ListenStream.
 
     jasper-web.socket is the socket-activation contract. If a new
     WizardSpec lands without a matching ListenStream, nginx will 502
@@ -61,19 +60,72 @@ def test_registered_wizard_default_ports_are_socket_backed():
 
     socket_text = (_REPO / "deploy" / "systemd" / "jasper-web.socket").read_text()
     for spec in web_main.WIZARD_SPECS:
-        assert f"ListenStream=127.0.0.1:{spec.default_port}" in socket_text, (
-            f"{spec.label} defaults to port {spec.default_port}, but "
+        assert f"ListenStream=127.0.0.1:{spec.port}" in socket_text, (
+            f"{spec.label} serves port {spec.port}, but "
             f"deploy/systemd/jasper-web.socket has no matching ListenStream."
         )
 
 
-def test_every_registered_wizard_builds_its_server():
+def test_every_registered_wizard_builds_its_server(monkeypatch):
     """A factory resolves its module attributes only when called, which on a
     speaker is when jasper-web starts the wizard: build every one."""
     from jasper.web import __main__ as web_main
+    from jasper.web import bluetooth_setup
 
+    # The real dispatcher opens a D-Bus loop thread.
+    monkeypatch.setattr(bluetooth_setup, "DISPATCH", None)
+    monkeypatch.setattr(bluetooth_setup, "_AsyncDispatcher", _NoDispatcher)
     for spec in web_main.WIZARD_SPECS:
         spec.make_server(("127.0.0.1", 0)).server_close()
+
+
+class _NoDispatcher:
+    def start(self) -> None:
+        pass
+
+
+def test_folded_pages_keep_their_ports_and_bluetooth_holds_the_idle_exit(
+    monkeypatch,
+):
+    from types import SimpleNamespace
+
+    from jasper.audio_control import volume_process
+    from jasper.web import __main__ as web_main
+
+    specs = {spec.label: spec for spec in web_main._specs_for_role("full")}
+    assert {
+        label: specs[label].port for label in ("/system", "/chat", "/bluetooth")
+    } == {"/system": 8772, "/chat": 8787, "/bluetooth": 8769}
+
+    built: dict[str, object] = {}
+    tracker = SimpleNamespace(hold=object(), start=lambda: None)
+
+    def make_server(target, **kwargs):
+        built.update(kwargs)
+        return SimpleNamespace(
+            RequestHandlerClass=object, serve_forever=lambda: None,
+        )
+
+    def make_tracker(**kwargs):
+        built["idle_threshold_sec"] = kwargs["idle_threshold_sec"]
+        return tracker
+
+    bluetooth = replace(specs["/bluetooth"], make_server=make_server)
+    monkeypatch.setattr(web_main, "_specs_for_role", lambda role: (bluetooth,))
+    monkeypatch.setattr(web_main, "_active_install_role", lambda: "full")
+    monkeypatch.setattr(
+        volume_process, "install_env_canonical_target_provider", lambda: None,
+    )
+    monkeypatch.setattr(web_main._systemd, "IdleShutdownTracker", make_tracker)
+    monkeypatch.setattr(web_main._systemd, "adopt_systemd_sockets", lambda: [])
+    monkeypatch.setattr(
+        web_main._systemd, "install_request_idle_bump", lambda *args: None,
+    )
+    monkeypatch.setattr(web_main._systemd, "notify_ready", lambda: None)
+    monkeypatch.setattr(web_main._systemd, "notify_stopping", lambda: None)
+
+    assert web_main.main() == 0
+    assert built == {"idle_hold": tracker.hold, "idle_threshold_sec": 1800.0}
 
 
 # Which capability each wizard's availability follows. Named as literals so
@@ -83,6 +135,7 @@ _WAKE_PATHS = frozenset({"/wake"})
 _EVERY_TIER_PATHS = frozenset({
     "/spotify", "/sources", "/wifi", "/speaker", "/sound", "/rooms",
     "/voice", "/google", "/transit", "/ha", "/weather", "/tools",
+    "/system", "/chat", "/bluetooth",
 })
 
 
@@ -123,11 +176,11 @@ def test_streambox_nginx_routes_every_non_wake_wizard_port():
     from jasper.web import __main__ as web_main
 
     wake_ports = {
-        spec.default_port
+        spec.port
         for spec in web_main.WIZARD_SPECS
         if spec.requires is Capability.WAKE_DETECTION
     }
-    wizard_ports = {spec.default_port for spec in web_main.WIZARD_SPECS}
+    wizard_ports = {spec.port for spec in web_main.WIZARD_SPECS}
 
     nginx_text = nginx_site.conf_text("streambox")
     nginx_ports = {

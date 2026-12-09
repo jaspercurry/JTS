@@ -15,7 +15,7 @@ name — see ``WizardSpec.requires``.
 Socket activation:
   When started by `jasper-web.socket` (systemd), the listening sockets
   for all ports are handed to us via LISTEN_FDS at process start.
-  We adopt them by matching `getsockname()` port → wizard. After 10 min
+  We adopt them by matching `getsockname()` port → wizard. After 30 min
   of no incoming requests on any wizard, the process exits cleanly and
   systemd's .socket goes back to listening — saving ~60-90 MB Pss when
   no one's using a setup page. Falls back to direct bind when launched
@@ -52,6 +52,8 @@ from jasper.platform.env_load import SPEAKER_NAME_ENV_PATH, VOICE_PROVIDER_ENV_P
 from jasper.service_state.google_creds import registry_path as google_registry_path
 from ..platform import systemd as _systemd
 from . import (
+    bluetooth_setup,
+    chat_setup,
     google_setup,
     home_assistant_setup,
     rooms_setup,
@@ -59,6 +61,7 @@ from . import (
     sources_setup,
     speaker_setup,
     spotify_setup,
+    system_setup,
     tools_setup,
     transit_setup,
     voice_setup,
@@ -69,19 +72,22 @@ from jasper.platform.logging_setup import configure_logging
 
 logger = logging.getLogger(__name__)
 
+# Longer than systemd.DEFAULT_IDLE_SHUTDOWN_SEC: /system/ is a monitoring
+# surface a user may leave open in a tab.
+IDLE_SHUTDOWN_SEC = 1800.0
+
 
 @dataclass(frozen=True)
 class WizardSpec:
     """One socket-activated settings surface hosted by jasper-web."""
 
     label: str
-    env_var: str
-    default_port: int
+    port: int
     make_server: Callable[..., ThreadingHTTPServer]
     requires: Capability | None
-
-    def port(self) -> int:
-        return int(os.environ.get(self.env_var, str(self.default_port)))
+    # The handler starts work a request never awaits, so it takes the idle
+    # tracker's hold (issue #1854).
+    idle_hold: bool = False
 
     def available_for(self, role: str) -> bool:
         """Whether this tier hosts the wizard.
@@ -137,6 +143,23 @@ def _make_speaker_server(target: object) -> ThreadingHTTPServer:
     )
 
 
+def _make_system_server(target: object) -> ThreadingHTTPServer:
+    return system_setup.make_server(
+        target,
+        control_base=os.environ.get(
+            "JASPER_CONTROL_BASE",
+            system_setup.DEFAULT_CONTROL_BASE,
+        ),
+    )
+
+
+def _make_bluetooth_server(
+    target: object, *, idle_hold=_systemd.no_hold,
+) -> ThreadingHTTPServer:
+    bluetooth_setup.start_dispatcher()
+    return bluetooth_setup.make_server(target, idle_hold=idle_hold)
+
+
 def _make_wake_server(target: object) -> ThreadingHTTPServer:
     from . import wake_setup  # lazy: only a wake-detection tier builds it
 
@@ -152,57 +175,25 @@ def _make_wake_server(target: object) -> ThreadingHTTPServer:
 # `requires` is the tier gate: WAKE_DETECTION for the always-on wake/mic/AEC
 # pages, None for the pages every tier hosts. Nothing here names a profile.
 WIZARD_SPECS: tuple[WizardSpec, ...] = (
+    WizardSpec("/spotify", 8765, _make_spotify_server, requires=None),
+    WizardSpec("/voice", 8767, _make_voice_server, requires=None),
+    WizardSpec("/google", 8768, _make_google_server, requires=None),
+    WizardSpec("/sources", 8773, sources_setup.make_server, requires=None),
+    WizardSpec("/wake", 8774, _make_wake_server, requires=Capability.WAKE_DETECTION),
+    WizardSpec("/wifi", 8775, wifi_setup.make_server, requires=None),
+    WizardSpec("/transit", 8777, transit_setup.make_server, requires=None),
+    WizardSpec("/ha", 8778, home_assistant_setup.make_server, requires=None),
+    WizardSpec("/weather", 8779, weather_setup.make_server, requires=None),
+    WizardSpec("/speaker", 8783, _make_speaker_server, requires=None),
     WizardSpec(
-        "/spotify", "JASPER_SPOTIFY_WEB_PORT", 8765,
-        _make_spotify_server, requires=None,
+        "/sound", 8784, sound_setup.make_server, requires=None, idle_hold=True,
     ),
+    WizardSpec("/rooms", 8785, rooms_setup.make_server, requires=None),
+    WizardSpec("/tools", 8786, tools_setup.make_server, requires=None),
+    WizardSpec("/system", 8772, _make_system_server, requires=None),
+    WizardSpec("/chat", 8787, chat_setup.make_server, requires=None),
     WizardSpec(
-        "/voice", "JASPER_VOICE_WEB_PORT", 8767, _make_voice_server,
-        requires=None,
-    ),
-    WizardSpec(
-        "/google", "JASPER_GOOGLE_WEB_PORT", 8768, _make_google_server,
-        requires=None,
-    ),
-    WizardSpec(
-        "/sources", "JASPER_SOURCES_WEB_PORT", 8773, sources_setup.make_server,
-        requires=None,
-    ),
-    WizardSpec(
-        "/wake", "JASPER_WAKE_WEB_PORT", 8774, _make_wake_server,
-        requires=Capability.WAKE_DETECTION,
-    ),
-    WizardSpec(
-        "/wifi", "JASPER_WIFI_WEB_PORT", 8775, wifi_setup.make_server,
-        requires=None,
-    ),
-    WizardSpec(
-        "/transit", "JASPER_TRANSIT_WEB_PORT", 8777, transit_setup.make_server,
-        requires=None,
-    ),
-    WizardSpec(
-        "/ha", "JASPER_HA_WEB_PORT", 8778, home_assistant_setup.make_server,
-        requires=None,
-    ),
-    WizardSpec(
-        "/weather", "JASPER_WEATHER_WEB_PORT", 8779, weather_setup.make_server,
-        requires=None,
-    ),
-    WizardSpec(
-        "/speaker", "JASPER_SPEAKER_WEB_PORT", 8783, _make_speaker_server,
-        requires=None,
-    ),
-    WizardSpec(
-        "/sound", "JASPER_SOUND_WEB_PORT", 8784, sound_setup.make_server,
-        requires=None,
-    ),
-    WizardSpec(
-        "/rooms", "JASPER_ROOMS_WEB_PORT", 8785, rooms_setup.make_server,
-        requires=None,
-    ),
-    WizardSpec(
-        "/tools", "JASPER_TOOLS_WEB_PORT", 8786, tools_setup.make_server,
-        requires=None,
+        "/bluetooth", 8769, _make_bluetooth_server, requires=None, idle_hold=True,
     ),
 )
 
@@ -241,7 +232,7 @@ def main() -> int:
     # their graph swaps need a canonical target to release the swap duck to.
     volume_process.install_env_canonical_target_provider()
 
-    # Port assignments mirror deploy/nginx/*.conf and deploy/systemd/jasper-web*.socket
+    # Port assignments mirror deploy/nginx/*.conf and deploy/systemd/jasper-web.socket
     # (no per-wizard CLI). The registry above is the local source of truth
     # for this host: adding a wizard should add one WizardSpec, one
     # factory, and one ListenStream in deploy/systemd/jasper-web.socket.
@@ -269,11 +260,11 @@ def main() -> int:
 
     # Built before the servers so /sound's handler can hold the process up
     # across audition work a request starts but never awaits (issue #1854).
-    tracker = _systemd.IdleShutdownTracker()
+    tracker = _systemd.IdleShutdownTracker(idle_threshold_sec=IDLE_SHUTDOWN_SEC)
     servers: list[tuple[WizardSpec, int, ThreadingHTTPServer]] = []
     for spec in specs:
-        port = spec.port()
-        hold = {"idle_hold": tracker.hold} if spec.label == "/sound" else {}
+        port = spec.port
+        hold = {"idle_hold": tracker.hold} if spec.idle_hold else {}
         servers.append((spec, port, spec.make_server(target_for(port), **hold)))
 
     # The .socket unit is static and binds ports this tier's capabilities may

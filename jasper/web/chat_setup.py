@@ -13,7 +13,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 from ..platform import systemd
-from . import _wizard_cli
 from jasper.runtime.conversation_history import ConversationStore, read_settings, write_settings
 from ._common import (
     begin_request,
@@ -31,7 +30,6 @@ logger = logging.getLogger(__name__)
 DEFAULT_LIMIT = 50
 MAX_LIMIT = 200
 MAX_JSON_BYTES = 4096
-IDLE_SHUTDOWN_SEC = 1800.0
 
 
 def _render_page(csrf_token: str = "") -> bytes:
@@ -218,19 +216,3 @@ def make_server(target) -> ThreadingHTTPServer:
     """
 
     return systemd.make_http_server(target, _make_handler())
-
-
-def main(argv: list[str] | None = None) -> int:
-    return _wizard_cli.run_wizard_cli(
-        "jasper-chat-web",
-        "Conversation history dashboard at /assistant/chat/ for JTS",
-        8787,
-        argv,
-        make_server=make_server,
-        detail=lambda _args: f"idle={int(IDLE_SHUTDOWN_SEC)}s",
-        idle_threshold_sec=IDLE_SHUTDOWN_SEC,
-    )
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

@@ -111,10 +111,7 @@ COMPARTMENTS: tuple[SecretCompartment, ...] = (
         group="jasper-secrets",
         directory="/var/lib/jasper-secrets",
         member_units=(
-            "jasper-bluetooth-web",
-            "jasper-chat-web",
             "jasper-correction-web",
-            "jasper-system-web",
             "jasper-voice",
             "jasper-web",
         ),
@@ -130,12 +127,9 @@ COMPARTMENTS: tuple[SecretCompartment, ...] = (
         group="jasper-intsecrets",
         directory="/var/lib/jasper-intsecrets",
         member_units=(
-            "jasper-bluetooth-web",
-            "jasper-chat-web",
             "jasper-control",
             "jasper-correction-web",
             "jasper-mux",
-            "jasper-system-web",
             "jasper-voice",
             "jasper-web",
         ),

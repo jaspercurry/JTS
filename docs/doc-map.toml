@@ -179,7 +179,6 @@ code = [
   "jasper/runtime/conversation_history.py",
   "jasper/web/chat_setup.py",
   "jasper/cli/doctor/web.py",
-  "deploy/systemd/jasper-chat-web.*",
   "deploy/nginx-jasper.conf",
   "deploy/nginx/**",
 ]
@@ -761,7 +760,6 @@ code = [
   "deploy/systemd/jasper-input.service",
   "deploy/systemd/jts-audio.slice",
   "deploy/systemd/jts-mic.slice",
-  "deploy/systemd/jasper-system-web.*",
   "deploy/bin/jasper-apply-airplay-mode",
   "deploy/bin/jasper-audio-hardware-reconcile",
   "deploy/bin/jasper-bootloop-guard",

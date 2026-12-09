@@ -335,10 +335,7 @@ _RECOVERABLE_ALWAYS_ON_UNITS = (
 
 _RECOVERABLE_SOCKET_WEB_UNITS = (
     _DEPLOY / "systemd" / "jasper-web.service",
-    _DEPLOY / "systemd" / "jasper-bluetooth-web.service",
     _DEPLOY / "systemd" / "jasper-correction-web.service",
-    _DEPLOY / "systemd" / "jasper-system-web.service",
-    _DEPLOY / "systemd" / "jasper-chat-web.service",
 )
 
 

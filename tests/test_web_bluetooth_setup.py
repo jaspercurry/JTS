@@ -1006,7 +1006,7 @@ def test_slow_bluez_boot_defers_the_engine_instead_of_failing_the_daemon(
 ):
     """A bounded connect must not turn a slow BlueZ boot into a permanent 502.
 
-    jasper-bluetooth-web is Restart=on-failure with a start limit: raising out
+    jasper-web is Restart=on-failure with a start limit: raising out
     of the bootstrap crash-loops the unit into start-limit-hit, which fails the
     socket unit and serves 502 until a `reset-failed`. The daemon serves
     degraded instead, and the next request that needs the bus reconnects.
