@@ -84,6 +84,16 @@ class _FakeVolumeCoordinator:
     async def publish_volume_context(self):
         self.events.append("publish_volume_context")
 
+    # The boot restore and the observer `run()` starts.
+    async def initialize(self):
+        return 50, "test"
+
+    async def active_source(self):
+        return Source.IDLE
+
+    async def maybe_reconcile_camilla(self, source=None):
+        return None
+
 
 def _handoff(source: Source) -> list[str]:
     """One successful handoff's coordinator steps, as `_record_order` logs them."""
@@ -1222,6 +1232,69 @@ async def test_a_failed_auto_handoff_is_retried_unless_a_newer_start_wins(
     assert (handoff["id"], handoff["to"], handoff["reason"], handoff["result"]) == (
         3, winner.value, reason, "ok",
     )
+
+
+@pytest.mark.parametrize(
+    ("winner", "handed_back"), [(S, True), (B, True), (A, False)],
+)
+async def test_a_push_mode_winner_stopping_hands_camilla_the_idle_level(
+    mux, probes, winner, handed_back,
+):
+    """A push-mode lane leaves Camilla at its pin; the same handoff as any
+    switch gives it the idle level before the gate closes (ADR-0455)."""
+    events = _record_order(mux)
+    probes.play(winner)
+    await mux._tick()
+    events.clear()
+
+    probes.play()
+    await mux._tick()
+
+    assert events == (_handoff(Source.IDLE) if handed_back else [])
+    assert mux._winner is None
+    assert mux._fanin_none.await_count == 1
+
+
+async def test_run_restores_the_level_once_then_starts_the_one_observer(
+    mux, monkeypatch,
+):
+    """jasper-mux owns the boot restore and the slider observer (ADR-0455):
+    the restore lands before the first reconcile, the observer stops with
+    `run()`."""
+    lifecycle: list[str] = []
+    reconciled = asyncio.Event()
+    coord = mux._volume_coordinator
+
+    async def initialize():
+        lifecycle.append("initialize")
+        return 50, "test"
+
+    class _Observer:
+        def __init__(self, coordinator, *, librespot_state_path):
+            assert coordinator is coord
+            lifecycle.append("observer")
+
+        async def start(self):
+            lifecycle.append("observer_start")
+
+        async def stop(self):
+            lifecycle.append("observer_stop")
+
+    async def reconcile(*, trigger, dirty_sources):
+        lifecycle.append(trigger)
+        reconciled.set()
+
+    coord.initialize = initialize
+    monkeypatch.setattr(mux_module, "VolumeObserver", _Observer)
+    task = _run(mux, monkeypatch, reconcile, patrol_sec=30.0)
+    try:
+        await wait_signalled(reconciled, "startup reconcile", producer=task)
+    finally:
+        await _stop(task)
+
+    assert lifecycle == [
+        "observer", "initialize", "observer_start", "startup", "observer_stop",
+    ]
 
 
 # --- The fan-in gate's idle latch and failure episode ----------------------

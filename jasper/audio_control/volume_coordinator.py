@@ -26,9 +26,9 @@ and ignored — this also covers a short stale-read window where a poll lands
 before the protocol surface has caught up with our write.
 
 This file is the dispatch layer. Inbound observers live in
-`volume_observers.py`, started by voice_daemon at boot; jasper-control's
-per-request coordinators share the same persistence file, so remote- and
-voice-driven changes converge.
+`volume_observers.py`, started by jasper-mux at boot (ADR-0455);
+jasper-control's per-request coordinators share the same persistence file, so
+remote- and voice-driven changes converge.
 """
 from __future__ import annotations
 
@@ -101,7 +101,7 @@ class VolumeCoordinator:
     avoids cross-daemon coordination of a shared loop.
 
     Inbound observers are separate ``VolumeObserver`` instances owned by
-    the voice daemon. The coordinator does not create or own observer tasks;
+    jasper-mux. The coordinator does not create or own observer tasks;
     short-lived control-daemon instances therefore need no observer cleanup.
 
     Short-lived builders in a process that registered a fader owner pass it
@@ -153,18 +153,11 @@ class VolumeCoordinator:
         # via UDS, observer) can race.
         self._lock = asyncio.Lock()
 
-        # Voice-session gate: while True, the source-transition
-        # handler is suppressed. Set/cleared by voice_daemon's WakeLoop
-        # via `note_voice_session(True/False)`. Only meaningful on
-        # the long-lived coordinator owned by jasper-voice; per-
-        # request coordinators in jasper-control always read False.
-        self._voice_session_active: bool = False
         self._measurement = MeasurementGate()
         self._reconciler = VolumeReconciler(
             carrier=self._carrier,
             measurement=self._measurement,
             graph_mutation_in_progress=lambda: camilla.graph_mutation_in_progress(),
-            voice_session_active=lambda: self._voice_session_active,
             active_source=lambda: self.active_source(),
             refresh=lambda: self._refresh_from_disk(),
             effective_level=lambda: self._effective_level(),
@@ -187,14 +180,7 @@ class VolumeCoordinator:
                 db, context=context, persist=persist,
             ),
             push_source=lambda source, level: self._push_source(source, level),
-            stamp_outbound=lambda source: self._stamp_outbound(source),
             write_level=lambda level: self._set_camilla(level),
-            voice_session_active=lambda: self._voice_session_active,
-            active_source=lambda: self.active_source(),
-            mux_last_handoff=lambda: self._backend.last_handoff(),
-            refresh=lambda: self._refresh_from_disk(),
-            mutation=lambda: self._mutation(),
-            publish=lambda: self.publish_volume_context(),
             handoff_settle_sec=handoff_settle_sec,
             push_settle_sec=push_settle_sec,
         )
@@ -296,7 +282,7 @@ class VolumeCoordinator:
         (target_level, reason) for logging.
 
         Apply-side: if a source is already active when we boot (rare —
-        usually voice_daemon starts before any music), we still write
+        usually jasper-mux starts before any music), we still write
         through the dispatch path. If idle, we set camilla main_volume.
         Nothing is applied while a measurement may hold the fader.
 
@@ -519,7 +505,7 @@ class VolumeCoordinator:
         """Sync in-memory state with the persistence file. Cheap (~1ms
         sync read of a small JSON file) and called on every public
         operation so cross-process writes (jasper-control via remote)
-        don't leave voice_daemon's coordinator with stale state.
+        don't leave a long-lived coordinator with stale state.
 
         Refreshes both `listening_level` and `pre_mute_level` — the
         latter so an unmute call on a per-request coordinator can see
@@ -855,19 +841,6 @@ class VolumeCoordinator:
 
     async def abort_source_handoff(self, handoff: SourceHandoff) -> bool:
         return await self._handoff.abort_source_handoff(handoff)
-
-    async def apply_active_source_transition(
-        self, prev_source: Source, current_source: Source,
-    ) -> None:
-        """The observer's source transition: :meth:`VolumeHandoff.apply_transition`."""
-        await self._handoff.apply_transition(prev_source, current_source)
-
-    def note_voice_session(self, active: bool) -> None:
-        """Called by voice_daemon's WakeLoop on session start/end. While a
-        session is active, `apply_active_source_transition` and
-        `maybe_reconcile_camilla` stand down; volume writes still land
-        (ADR-0376)."""
-        self._voice_session_active = bool(active)
 
     async def effective_volume_context(self) -> EffectiveVolumeContext:
         """The fan-in context snapshot: :meth:`VolumeContextPublication.snapshot`."""
