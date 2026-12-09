@@ -10,9 +10,12 @@ from functools import partial
 from typing import Any
 
 import pytest
+from openai.types.live.client_event_param import ClientEventParam
+from pydantic import TypeAdapter
 
 from jasper.voice.grok_session import GrokRealtimeConnection
 from jasper.voice.openai_session import OpenAIRealtimeConnection
+from jasper.voice.openai_live_session import OpenAILiveConnection
 from tests._async_wait import wait_until
 from tests._gemini_fakes import ServerContent, Response as _Resp
 
@@ -21,6 +24,9 @@ try:
     from jasper.voice.gemini_session import GeminiLiveConnection
 except ImportError:
     types = None
+
+CLIENT_EVENT = TypeAdapter(ClientEventParam)
+
 
 class RealtimeSocket:
     def __init__(self) -> None:
@@ -191,6 +197,42 @@ class GeminiConnect:
         return GeminiContext(sess)
 
 
+class LiveSocket:
+    def __init__(self):
+        self.events = asyncio.Queue()
+        self.sent = []
+        self.closed = False
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_):
+        self.closed = True
+
+    async def send(self, event):
+        CLIENT_EVENT.validate_python(event)
+        if event["type"] == "session.start":
+            tools = event["session"]["delegation"]["responses"]["tools"]
+            assert tools.count({"type": "web_search"}) == 1
+        self.sent.append(event)
+        if event["type"] == "session.start":
+            await self.events.put({"type": "session.started"})
+        if event["type"] == "session.close":
+            await self.events.put({"type": "session.closed", "usage": {"seconds": 12.5}})
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        event = await self.events.get()
+        if isinstance(event, BaseException):
+            raise event
+        return event
+
+    def feed_error(self, exc):
+        self.events.put_nowait(exc)
+
+
 async def no_wait(_seconds: float) -> None:
     """A reconnect backoff that is over at once."""
     await asyncio.sleep(0)
@@ -216,6 +258,8 @@ def stop_after(conn, attempts: int) -> list[float]:
 
 
 def make_provider(provider, *, sleep=no_wait, watchdog_sec=None, **kwargs):
+    if provider == "openai_live":
+        return OpenAILiveConnection(api_key="test", connect=LiveSocket, **kwargs), None
     if watchdog_sec is not None:
         if provider == "gemini":
             kwargs["rotate_after_sec"] = watchdog_sec
@@ -236,7 +280,15 @@ def make_provider(provider, *, sleep=no_wait, watchdog_sec=None, **kwargs):
     return conn, factory
 
 
-@pytest.fixture(params=("openai", "grok", "gemini"))
+PERSISTENT_PROVIDERS = ("openai", "grok", "gemini")
+
+
+@pytest.fixture(params=PERSISTENT_PROVIDERS)
+def persistent_provider(request):
+    return partial(make_provider, request.param)
+
+
+@pytest.fixture(params=[*PERSISTENT_PROVIDERS, "openai_live"])
 def provider(request):
     return partial(make_provider, request.param)
 

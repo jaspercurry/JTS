@@ -2174,12 +2174,12 @@ async def test_reconnect_discards_ownership_and_late_release(pending_ack):
         fresh = await conn.acquire_turn()
         fresh_wire = factory.conns[-1]
         assert fresh_wire is not old_wire
-        assert meter_events == ["started", "ended", "started"]
+        assert meter_events == ["started", ("ended", None), "started"]
         conn._deferred_reconnect.request()
         await old.release()
         assert conn._state is ConnectionState.IN_TURN
         assert conn._deferred_reconnect.pending
-        assert meter_events == ["started", "ended", "started"]
+        assert meter_events == ["started", ("ended", None), "started"]
         assert conn._pending_commit is None
         assert conn._pending_response is None
         for event in (

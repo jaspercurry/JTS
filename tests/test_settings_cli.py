@@ -111,9 +111,9 @@ CASES = {
         ["voice", "--voice", "cedar"], 0, {"voice": "cedar", "changed": ["voice"]},
         writes={"JASPER_OPENAI_VOICE": "cedar"}, event="voice.save",
     ),
-    "barge_in_on_writes": Case(
-        ["voice", "--barge-in", "on"], 0, {"barge_in": True, "changed": ["barge_in"]},
-        writes={"JASPER_BARGE_IN_OPENAI": "true"},
+    "barge_in_off_writes": Case(
+        ["voice", "--barge-in", "off"], 0, {"barge_in": False, "changed": ["barge_in"]},
+        writes={"JASPER_BARGE_IN_OPENAI_LIVE": "false"}, provider="openai_live",
     ),
     "provider_voice_and_barge_in_save_together": Case(
         ["voice", "--provider", "gemini", "--voice", "Puck", "--barge-in", "on"], 0,

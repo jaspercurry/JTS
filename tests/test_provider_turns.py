@@ -9,6 +9,7 @@ from jasper.tools import ToolRegistry
 from jasper.voice.session import ConnectionState
 from tests._live_turn_fake import RecordingMeter, drain_audio_chunks
 from tests._provider_fakes import (
+    persistent_provider as persistent_provider,
     provider as provider,
 )
 
@@ -34,8 +35,8 @@ async def test_connection_lost_marks_active_turn_lost(provider):
         await conn.stop()
 
 
-async def test_activity_meter_hooks_fire_on_turn_acquire_and_release(provider):
-    conn, _ = provider()
+async def test_activity_meter_hooks_fire_on_turn_acquire_and_release(persistent_provider):
+    conn, _ = persistent_provider()
     meter = RecordingMeter()
     conn.set_billable_activity_meter(meter)
     await conn.start(ToolRegistry(), "system")
@@ -46,12 +47,12 @@ async def test_activity_meter_hooks_fire_on_turn_acquire_and_release(provider):
         assert conn._active_turn is turn
         assert conn._state is ConnectionState.IN_TURN
         await turn.release()
-        assert meter.marks == ["started", "ended"]
+        assert meter.marks == ["started", ("ended", None)]
         assert conn._active_turn is None
         assert conn._state is ConnectionState.CONNECTED
     finally:
         await conn.stop()
-    assert meter.marks == ["started", "ended"]
+    assert meter.marks == ["started", ("ended", None)]
 
 
 async def test_no_activity_meter_by_default_is_safe(provider):
