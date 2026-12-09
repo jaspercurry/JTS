@@ -23,7 +23,10 @@ from jasper.runtime_config.audio_profile_state import (
     normalize_aec_mode, normalize_audio_input_profile,
     resolve_profile_wake_legs,
 )
-from jasper.chip_aec.health import ACTION_KEY, ACTION_WAIT_FOR_OUTPUTD, AlignmentHealth, alignment_health
+from jasper.chip_aec.health import (
+    ACTION_KEY, ACTION_WAIT_FOR_OUTPUTD, STATUS_DISCLOSED_STALE, STATUS_KEY, STATUS_READY,
+    AlignmentHealth, alignment_health,
+)
 from jasper.platform.env_file import parse_env_mapping, quote_env_value, read_env_file, read_env_file_text
 from jasper.platform.env_load import (
     parse_bool_value,
@@ -372,6 +375,9 @@ class Reconcile:
             return
         if not published:
             self.alignment("applied")
+        if not init_ok:
+            # The re-run must publish its own record; no record is a fault.
+            _unlink(self.alignment_path)
         self.ready(True)
         if (not self.system("restart", "jasper-aec-bridge.service")
                 or not self.system("is-active", "--quiet", "jasper-aec-bridge.service")):
@@ -379,7 +385,10 @@ class Reconcile:
             return
         if not init_ok:
             # Publish what the init run the bridge pulled in decided.
-            self.init_alignment()
+            if (not self.init_alignment()
+                    or self.values.get(STATUS_KEY) not in {STATUS_READY, STATUS_DISCLOSED_STALE}):
+                self.fault("reapply_failed")
+                return
         self.restart_voice()
 
     def voice_mic(self, spec: str) -> bool:

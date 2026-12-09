@@ -1273,7 +1273,7 @@ reconcile_aec_state() {
     # aec_mode.env has one BASH writer: ensure_mode_file in the run below.
     local aec_bridge_marker="/run/jasper-aec-reconcile/aec-bridge-ready"
     systemctl enable jasper-aec-reconcile.service
-    if ! install_run_bounded 125 -- /usr/local/sbin/jasper-aec-reconcile --reason install; then
+    if ! install_run_bounded 215 -- /usr/local/sbin/jasper-aec-reconcile --reason install; then
         echo "  WARN: AEC/mic reconcile failed. Check logs with: journalctl -u jasper-aec-reconcile -e"
         JASPER_CORE_GRAPH_TAIL_DEGRADED=1
         if [[ -e "$aec_bridge_marker" ]]; then
