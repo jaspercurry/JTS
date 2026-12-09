@@ -22,8 +22,7 @@ from .doctor_test_support import _fresh_cfg, _grouping_cfg
 def _seed_unit_states(**by_unit):
     """Seed the batched-roster evidence read so `evidence.unit_state(unit)`
     (and `unit_active`) answer from these fields without spawning
-    `systemctl`. Missing fields default to falsy/None, matching a real
-    `systemctl show` reply's absent keys."""
+    `systemctl`."""
     fields = ("unit", "load_state", "active_state", "sub_state",
               "unit_file_state", "result", "n_restarts", "main_pid")
     states = {
@@ -99,8 +98,7 @@ def _run_bt_pairing_probe(monkeypatch, *, exec_path: str, bt_result):
     """Seed the agent's `ExecStart` evidence and stand in for the one
     subprocess `check_bluetooth_pairing_policy` still runs, `bluetoothctl
     show` — skipped by the wrong-agent case, which returns before ever
-    reaching it. ``bt_result`` is a `SimpleNamespace(returncode, stdout,
-    stderr)` or an exception instance to raise in its place."""
+    reaching it."""
     _evidence.evidence.seed(
         "prop:ExecStart:bt-agent.service", [f"{{ path={exec_path} ; }}"],
     )
@@ -265,9 +263,7 @@ def test_check_airplay_advert_resolves_verdicts(
     monkeypatch, setup, expected_status, expected_reason,
 ):
     """A stranded SRV/TXT record still shows a `+` (or another host's `=`)
-    row; only a resolved `=` row naming THIS speaker counts as reachable.
-    AirPlay off/parked is not applicable, same as the neighbouring
-    shairport-sync-gated renderer checks."""
+    row; only a resolved `=` row naming THIS speaker counts as reachable."""
     setup(monkeypatch)
 
     r = renderers.check_airplay_advert_resolves()
@@ -542,12 +538,7 @@ _PROBE_ROWS = [
 def test_probe_verdict_and_check_status(
     monkeypatch, device, probe, cgroup, expect_outcome, expect_status
 ):
-    """(probe argv, probe result, lane owner) -> verdict -> check status.
-
-    Real aplay output captured on jts3, run through the real classifier and
-    the real ownership gate; only the probe subprocess and the /proc read are
-    stubbed. A busy verdict is what licenses the ownership check — never a
-    substitute for a probe that did not open."""
+    """(probe argv, probe result, lane owner) -> verdict -> check status."""
     monkeypatch.setattr(renderers, "_renderer_device_shairport", lambda: None)
     monkeypatch.setattr(renderers, "_renderer_device_bluealsa", lambda: None)
     monkeypatch.setattr(
@@ -603,12 +594,7 @@ def test_probe_verdict_and_check_status(
 
 
 def test_ownership_gate_refuses_an_empty_unit(monkeypatch):
-    """`"/" in cgroup` matches everything, so an empty unit must fail closed.
-
-    Unreachable through the check today (the unit names are module constants),
-    which is why the guard needs its own pin. The cgroup read is stubbed with
-    a cgroup that WOULD match: reading the host's real /proc would pass on a
-    machine that has none, pinning nothing."""
+    """`"/" in cgroup` matches everything, so an empty unit must fail closed."""
     monkeypatch.setattr(
         renderers, "Path", lambda arg: _FakeProcPath(_OWNED_CGROUP)
     )
@@ -621,13 +607,7 @@ def test_ownership_gate_refuses_an_empty_unit(monkeypatch):
     [("not-found", "fail"), ("masked", "fail"), ("loaded", "ok")],
 )
 def test_absent_unit_is_not_a_root_probe(monkeypatch, load_state, expect_status):
-    """An unloaded unit must fail, not silently degrade to a root probe.
-
-    `systemctl show <unit> -p User` exits 0 with an EMPTY User= for a unit that
-    does not exist, which is indistinguishable from the genuine root case
-    (bluealsa-aplay really runs as root). Only LoadState separates them, so a
-    renamed or uninstalled renderer would otherwise be probed as root and pass
-    — the check claiming "as the unit's real User=" with no unit behind it."""
+    """An unloaded unit must fail, not silently degrade to a root probe."""
     monkeypatch.setattr(renderers, "_renderer_device_shairport", lambda: None)
     monkeypatch.setattr(renderers, "_renderer_device_bluealsa", lambda: None)
     monkeypatch.setattr(
@@ -653,13 +633,7 @@ def test_absent_unit_is_not_a_root_probe(monkeypatch, load_state, expect_status)
 
 def test_one_unparseable_block_does_not_widen_into_a_roster_wide_none(monkeypatch):
     """A batched `User` reply the parser cannot split must not cost the OTHER
-    units their user.
-
-    `read_unit_property` answers None for the whole batch when the block count
-    does not match the units asked for, so one unit's malformed block would
-    otherwise make every renderer probe run as the doctor's own user instead of
-    the unit's `User=` — the exact substitution AGENTS.md non-negotiable 5
-    forbids. The per-unit re-read is what keeps the failure to the one unit."""
+    units their user."""
     _seed_unit_states(**{
         unit: {"load_state": "loaded"} for unit in renderers._RENDERER_UNITS
     })
@@ -692,8 +666,7 @@ def test_one_unparseable_block_does_not_widen_into_a_roster_wide_none(monkeypatc
 def test_renderer_resolvable_catches_pr214_regression(monkeypatch):
     """The exact bug PR #223 fixes: configs look right, services look
     active, but shairport-sync's runtime user can't open the device.
-    Pre-#223 the doctor missed this entirely. This test pins that the
-    new check would have caught it."""
+    Pre-#223 the doctor missed this entirely."""
     monkeypatch.setattr(
         renderers, "_renderer_device_shairport", lambda: "shairport_substream"
     )
@@ -807,10 +780,7 @@ def test_renderer_resolvable_no_renderers_at_all_is_warn(monkeypatch):
 
 
 def test_renderer_resolvable_expands_systemd_env_vars(monkeypatch):
-    """Operator overrides can still use `${VAR}` device indirection.
-    The doctor's check must resolve those env vars via `systemctl show
-    -p Environment` before probing, otherwise it false-positives with
-    'Unknown PCM ${JASPER_LIBRESPOT_DEVICE}'."""
+    """Operator overrides can still use `${VAR}` device indirection."""
     monkeypatch.setattr(
         renderers, "_renderer_device_shairport", lambda: "shairport_substream"
     )  # already literal
@@ -900,9 +870,7 @@ def test_resolve_systemd_env_vars_no_op_when_no_placeholder():
 
 def test_resolve_systemd_env_vars_returns_original_on_failure(monkeypatch):
     """If systemctl is unavailable / errors, return the original
-    string unchanged. The caller's aplay probe will then fail with
-    a clear 'Unknown PCM ${VAR}' message — explicit failure beats
-    silent wrong-value substitution."""
+    string unchanged."""
     import subprocess as sp
 
     def fake_run(*args, **kwargs):
@@ -992,8 +960,7 @@ def test_parse_bluealsa_device_from_dropin(tmp_path, monkeypatch):
 def test_renderer_checks_read_parked_on_bonded_follower(monkeypatch):
     """The dumb-follower profile deliberately stops the renderer stack —
     every liveness check for a parked unit must read ok/'parked', never
-    fail against intended state. Driven through the real shared
-    predicate with only the grouping config patched."""
+    fail against intended state."""
     import jasper.multiroom.config as mr_config
     monkeypatch.setattr(
         mr_config,
@@ -1241,13 +1208,7 @@ def test_no_override_resolves_to_the_shipped_aloop_device(monkeypatch):
 
 
 def test_unit_runtime_environ_parses_real_nul_delimited_bytes(monkeypatch, tmp_path):
-    """Execute the /proc tier end to end on real bytes.
-
-    This is the tier the B1 fix EXISTS for — `systemctl show` cannot see
-    `EnvironmentFile=` — and it was the one mutation survivor: every other
-    path was covered by a monkeypatched stand-in. Feed it a genuine
-    NUL-delimited environ blob.
-    """
+    """Execute the /proc tier end to end on real bytes."""
     environ = tmp_path / "environ"
     environ.write_bytes(
         b"PATH=/usr/bin\x00JASPER_LIBRESPOT_DEVICE=operator_override_pcm\x00"

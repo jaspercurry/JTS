@@ -2,13 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for the jasper-doctor resilience domain.
-
-These checks surface state whose runtime readers are deliberately fail-open:
-the daemons treat missing/corrupt as "default behaviour", which is right at
-runtime but leaves a corrupt file or a parked unit invisible without a doctor
-line. The tests drive the path-parameterized classifiers with tmp files.
-"""
+"""Unit tests for the jasper-doctor resilience domain."""
 from __future__ import annotations
 
 import json
@@ -639,9 +633,7 @@ def test_speaker_silence_projects_the_control_signal_path(
     code, warmup, status, reason, silent,
 ):
     """The doctor's silence lead IS jasper-control's signal-path verdict, so
-    the /system dashboard headline and the doctor cannot disagree. Anything
-    control cannot classify — a code the doctor does not know, an unreachable
-    daemon, the warmup window — leaves the row skipped, claiming neither way."""
+    the /system dashboard headline and the doctor cannot disagree."""
     _seed_signal_path(code, warmup=warmup)
 
     result = resilience.check_speaker_silence()

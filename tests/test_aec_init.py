@@ -1153,25 +1153,7 @@ class _FakeClock:
 
 
 class _WriterStream:
-    """outputd STATUS from a box whose chip-ref writer runs at one mix cadence.
-
-    One completed write per mix period is the real contract — outputd enqueues
-    one packet per period and the writer records `snd_pcm_delay` when that
-    packet's write returns — so how many distinct observations exist is a
-    function of elapsed time, not of how often the poll asks.  What a read
-    returns is the last `RING_CAPACITY` of them, which is the whole point: the
-    reader's rate and the writer's rate are decoupled.
-
-    A read COSTS TIME, in the order outputd's state server spends it: it waits
-    to accept, THEN takes the snapshot, THEN builds and writes the reply.
-    Modelling that order is what makes the collector's `now`-sampling bias
-    measurable at all — with a read that advances the clock by zero, every
-    placement is exact by construction and the question cannot be asked.  The
-    defaults reproduce jts3's measured 11 reads in 5.14 s, from when the accept
-    paid a blind 500 ms sleep; the accept polls for readiness now, so this
-    charges the collector MORE than production does, which is the safe
-    direction for a bias test.
-    """
+    """outputd STATUS from a box whose chip-ref writer runs at one mix cadence."""
 
     def __init__(
         self,
@@ -1922,15 +1904,7 @@ def test_the_load_bearing_queue_literals_are_what_the_derivations_assume() -> No
 
 
 class _LiveClock:
-    """Real elapsed seconds, in the shape `_WriterStream` reads its clock.
-
-    Writes are absorbed rather than rejected: `_WriterStream` advances its
-    clock to model a server's accept wait, and against a real server that time
-    is spent for real. Tests using this clock pass zero for both — and the
-    setter checks that, so a future non-zero accept_wait against a live server
-    fails loudly instead of being silently discarded (which would make the
-    fixture model a delay it is not actually spending).
-    """
+    """Real elapsed seconds, in the shape `_WriterStream` reads its clock."""
 
     def __init__(self) -> None:
         self._started = time.monotonic()
@@ -1951,16 +1925,7 @@ class _LiveClock:
 
 
 class _ThrottledStatusServer:
-    """A real AF_UNIX STATUS server under a per-accept throughput ceiling.
-
-    outputd's state server is ONE thread answering one command per connection.
-    Every other test here substitutes `read_status_socket` with a free fake,
-    which is exactly how round one of #2253 shipped a collector that needed 232
-    readings at 4 reads/s from a socket that served 2.  This one charges a
-    price: the 500 ms ceiling below is the one outputd had when its accept slept
-    rather than polled, so the collector is still held to the slower socket it
-    was written against.
-    """
+    """A real AF_UNIX STATUS server under a per-accept throughput ceiling."""
 
     def __init__(self, path, stream, *, accept_interval: float = 0.5) -> None:
         self.path = str(path)

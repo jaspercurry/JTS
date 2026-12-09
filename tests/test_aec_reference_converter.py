@@ -2,13 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""`ReferenceFrameConverter` still emits the samples scipy used to emit.
-
-The bridge reports the far-end reference's RMS beside the mic's, and doctor
-reads that pair to prove the reference path. This pins the conversion (stereo
-fold, resample, high-pass, clip, int16 framing) against the `scipy.signal`
-pipeline it replaced, and pins delivery-boundary continuity without scipy.
-"""
+"""`ReferenceFrameConverter` still emits the samples scipy used to emit."""
 from __future__ import annotations
 
 import numpy as np
@@ -86,12 +80,7 @@ def test_reference_frames_match_the_scipy_pipeline(kind):
 
 @pytest.mark.parametrize("kind", ["programme", "square"])
 def test_reference_frames_are_continuous_across_delivery_boundaries(kind):
-    """Ragged UDP datagrams must fold into the same stream as one big one.
-
-    Accumulator and high-pass state both have to survive a delivery that ends
-    mid-block; a reset would stamp a filter transient into the reference every
-    packet.
-    """
+    """Ragged UDP datagrams must fold into the same stream as one big one."""
     interleaved = _interleaved(kind)
 
     whole_batch = ReferenceFrameConverter(ref_hpf_hz=HPF_HZ).feed(interleaved)

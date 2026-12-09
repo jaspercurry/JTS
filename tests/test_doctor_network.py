@@ -2,15 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for the jasper-doctor network domain.
-
-Covers the Wi-Fi lane (active connection, regdom, guardian stash, link-local
-IPv6, avahi, flap-recovery timer), speaker identity coherence, and the USB
-management network (usb0, its NetworkManager profile, the device-activated
-dnsmasq unit, and a loopback probe of the fallback management URL). The
-composite-gadget *function* composition is jasper/cli/doctor/usbsink.py's
-concern, pinned in test_doctor_usbsink.py.
-"""
+"""Unit tests for the jasper-doctor network domain."""
 from __future__ import annotations
 
 import shutil
@@ -67,10 +59,7 @@ def _completed(
 
 
 def _nmcli_active_run(stdout: str):
-    """Build a fake `run` returning ``stdout`` for any nmcli invocation.
-
-    Records the argv it was called with so tests can assert the field
-    order requested from nmcli."""
+    """Build a fake `run` returning ``stdout`` for any nmcli invocation."""
     calls: list[list[str]] = []
 
     def fake_run(argv, *a, **kw):
@@ -84,8 +73,7 @@ def _nmcli_active_run(stdout: str):
 def test_active_wifi_connection_requests_the_colon_safe_field_order(monkeypatch):
     """The variable-content NAME field must be requested LAST, so the
     fixed-format TYPE/DEVICE tokens parse unambiguously ahead of an SSID that
-    contains its own colon. The parse itself is pinned on the shared function
-    (tests/test_wifi_guardian_persistence.py)."""
+    contains its own colon."""
     fake_run = _nmcli_active_run("802-11-wireless:wlan0:Home\\:2.4G\n")
     monkeypatch.setattr(doctor_network, "run", fake_run)
 
@@ -144,11 +132,6 @@ def _mock_nmcli_proc(stdout: str = "", returncode: int = 0):
 def _patch_doctor_nmcli(monkeypatch, response_stack):
     """Patch shutil.which to return a path and doctor_network.run to return
     the next CompletedProcess in response_stack for each call.
-
-    Each entry can be either a string (treated as stdout, rc=0) or
-    a CompletedProcess. The check makes 0-2 run() calls depending
-    on the path; over-long stacks are fine, under-long stacks fail
-    the call with returncode=1.
     """
     monkeypatch.setattr(
         shutil,
@@ -491,8 +474,7 @@ def test_usbnet_interface_no_udc_pre_reboot_is_ok(monkeypatch, tmp_path):
 def test_usbnet_interface_absent_with_udc_is_fail(monkeypatch, tmp_path):
     """usb0 absent while a UDC IS present and the network is wanted means the
     gadget composed+bind FAILED — u_ether registers usb0 at bind time, so a
-    bound NCM gadget always has usb0. This is a real failure (the fallback
-    management network is down), not 'nothing plugged in' (review core-3)."""
+    bound NCM gadget always has usb0."""
     monkeypatch.setenv("JASPER_USB_NETWORK", "enabled")
     monkeypatch.setattr(
         doctor_network, "USBNET_SYS_CLASS_NET", tmp_path / "sys-class-net",

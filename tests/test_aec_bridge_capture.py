@@ -2,11 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pins for `jasper.aec.bridge_capture`.
-
-The near-end capture thread owns what the bridge loop can never recover: the
-stream geometry PortAudio actually negotiated.
-"""
+"""Pins for `jasper.aec.bridge_capture`."""
 from __future__ import annotations
 
 import threading

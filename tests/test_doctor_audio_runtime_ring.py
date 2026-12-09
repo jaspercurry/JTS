@@ -36,12 +36,7 @@ from .test_ring_header import _ring_file
 
 
 def _point_entry_lock_at(monkeypatch, tmp_path: Path) -> Path:
-    """Aim the reconcile entry-lock probe at a per-test path, absent by default.
-
-    Absent is "no pass has run since boot", which the merged check reads as
-    "nobody is reconciling" — so every arrangement that does not create the file
-    is arranging a wedge, deterministically, off any real /run state.
-    """
+    """Aim the reconcile entry-lock probe at a per-test path, absent by default."""
     lock = tmp_path / "entry.lock"
     monkeypatch.setattr(coupling_reconcile, "ENTRY_LOCK_PATH", str(lock))
     return lock
@@ -50,22 +45,7 @@ def _point_entry_lock_at(monkeypatch, tmp_path: Path) -> Path:
 def test_the_arm_waypoint_is_reported_once_by_the_check_that_owns_it(
     monkeypatch, tmp_path
 ):
-    """ONE fact, ONE check. This pins the de-duplication, in both directions.
-
-    The ACTIVE-ring arm waypoint — a loaded graph naming the ACTIVE ring while
-    outputd is off the ring bridge — used to surface twice:
-    `check_content_transport_coherence`
-    FAILed on it, and `check_outputd_service` separately elevated the same
-    detector's note to a WARN. Same statefile, same two terms, two check names,
-    two severities: a household or an operator reading `jasper-doctor` saw one
-    problem written up as two, and the louder of the two already carried the
-    runnable remedy.
-
-    So `check_outputd_service` is now silent on the waypoint and the split check
-    still names it. Asserting only the first half would pass just as well if the
-    finding had been dropped altogether, which is the failure this whole wave is
-    supposed to avoid — so the FAIL is asserted in the same test.
-    """
+    """ONE fact, ONE check. This pins the de-duplication, in both directions."""
     from jasper.audio_control.audio_runtime_plan import (
         output_endpoint_evidence_from_statefiles as _real_endpoint_evidence,
     )
@@ -522,12 +502,7 @@ _VALID_RING_CONF = (
 
 
 def _stage_ring_conf(monkeypatch, tmp_path, text=_VALID_RING_CONF):
-    """Point `_JTS_RING_CONF_D` at a tmp conf.d declaring every PCM block.
-
-    Standalone helper for the probe-mechanics tests below, which don't stage
-    the other P1 assets via `_stage_assets` but still need a readable conf.d
-    now that the probe's wire lookup reads one.
-    """
+    """Point `_JTS_RING_CONF_D` at a tmp conf.d declaring every PCM block."""
     conf = tmp_path / "60-jts-ring.conf"
     conf.write_text(text, encoding="utf-8")
     monkeypatch.setattr(audio_runtime_ring, "_JTS_RING_CONF_D", str(conf))
@@ -595,11 +570,7 @@ def test_a_live_fanin_is_never_open_probed(monkeypatch, tmp_path):
 
 
 def test_a_ring_file_already_on_disk_is_never_open_probed(monkeypatch, tmp_path):
-    """An existing ring may still be attached; an absent one cannot be.
-
-    That is what makes "never probe a ring in use" a property of this gate
-    rather than a hope about the ioplug's EBUSY.
-    """
+    """An existing ring may still be attached; an absent one cannot be."""
     _stage_assets(monkeypatch, tmp_path)
     rings = _probe_that_creates_the_ring(monkeypatch, tmp_path)
     _fanin_unit_state(monkeypatch, "inactive")
@@ -612,15 +583,7 @@ def test_a_ring_file_already_on_disk_is_never_open_probed(monkeypatch, tmp_path)
 
 
 def test_an_ioplug_alsa_cannot_open_is_a_hard_fail(monkeypatch, tmp_path):
-    """The -DPIC / arch-mismatch class: present on disk, unloadable by ALSA.
-
-    Presence cannot separate it from a healthy plugin, so without the probe the
-    box reports a green ring platform and carries no audio.
-
-    The second assertion is a PASS-THROUGH pin, not a prose pin: the sentinel is
-    the test's own, and what is being pinned is that the probe's reason reaches
-    the operator rather than being swallowed into "probe failed".
-    """
+    """The -DPIC / arch-mismatch class: present on disk, unloadable by ALSA."""
     probe_reason = "probe-reason-sentinel"
     _stage_assets(monkeypatch, tmp_path)
     _fanin_unit_state(monkeypatch, "inactive")
@@ -646,13 +609,7 @@ def test_an_ioplug_alsa_cannot_open_is_a_hard_fail(monkeypatch, tmp_path):
     ],
 )
 def test_any_missing_asset_is_a_hard_fail(monkeypatch, tmp_path, staged):
-    """A missing asset FAILs whatever the persisted file says, and says redeploy.
-
-    There is no second transport to degrade onto: the graph cannot resolve its
-    ring devices at all, so there is no "loopback still carries audio" warn to
-    fall back to. The verdict must not depend on a transport declaration, so
-    this never stubs it, and it must never open-probe a live ring.
-    """
+    """A missing asset FAILs whatever the persisted file says, and says redeploy."""
     _stage_assets(monkeypatch, tmp_path, **staged)
     _probe_must_not_run(monkeypatch)
     res = audio_runtime_ring.check_ring_platform_assets()
@@ -857,13 +814,7 @@ def test_probe_unlinks_even_when_open_fails(monkeypatch, tmp_path):
 
 def test_a_missing_asset_fails(monkeypatch, tmp_path):
     """The verdict does NOT turn on a transport declaration, and that is the fix.
-
-    It used to: an armed box FAILED and an unarmed one merely WARNED "inert
-    platform incomplete (loopback still active)". ADR-0100 retired that route,
-    so on a box whose persisted token had not been rewritten yet the warn
-    claimed a transport the box does not have — a speaker emitting nothing,
-    reported as degraded-but-playing, which is exactly the reported-as-healthy
-    case the transport parks exist to prevent.
+    See ADR-0100.
     """
     _stage_assets(monkeypatch, tmp_path, so=False)
 
@@ -878,13 +829,7 @@ def test_a_missing_asset_fails(monkeypatch, tmp_path):
 def test_probe_sources_the_conf_declared_wire_not_the_resolver(monkeypatch, tmp_path):
     """The ioplug advertises EXACTLY the conf-declared format/channels as its
     hardware constraint, so the probe must read `ring_conf_format` /
-    `ring_conf_channels` off THIS box's conf.d — never `resolve_ring_wire`.
-    The two answer different questions ("what does the file say" vs. "what
-    SHOULD this box declare") that are independently gated: conf rendering and
-    ring-coupling arm are separate gates, so a box can carry a per-box-rendered
-    Ring B conf.d while still sitting coupling-inert. Stage a conf.d rendered
-    wide (S32_LE, Ring B 6ch) and make the resolver explode if touched; the
-    probe argv must still follow the conf.d, per PCM."""
+    `ring_conf_channels` off THIS box's conf.d — never `resolve_ring_wire`."""
     conf = tmp_path / "60-jts-ring.conf"
     conf.write_text(
         "pcm.jts_ring_capture {\n"
@@ -942,29 +887,7 @@ def test_probe_sources_the_conf_declared_wire_not_the_resolver(monkeypatch, tmp_
 
 def test_probe_asks_for_the_shipped_wire_today(monkeypatch, tmp_path):
     """On the REAL shipped (never-rendered) conf.d, the probe asks for 2
-    channels / S32_LE.
-
-    THE FORMAT AXIS NO LONGER REACHES THIS VIA DORMANCY. Every block now
-    DECLARES ``format S32_LE`` EXPLICITLY (see
-    ``deploy/alsa/conf.d/60-jts-ring.conf``'s own "WIRE FORMAT" header comment)
-    — the probe reads a LITERAL in the file, not the ioplug's absent-key
-    default. The shipped file changed to spell the token because the
-    resolver's default went wide while the C ioplug's compiled-in default
-    (mirrored by ``jasper.dsp_control.ring_conf.RING_CONF_DEFAULT_FORMAT``) stayed
-    S16_LE: an omitted ``format`` key would now declare the OPPOSITE of what
-    every other end of the ring resolves. That same disagreement is what makes
-    the ioplug capability gate LIVE fleet-wide now (``ring_wire_caps_ready`` /
-    ``ring_ioplug_wire_supported``) rather than dormant — see
-    :data:`~jasper.dsp_control.ring_conf.RING_CONF_DEFAULT_FORMAT`'s own docstring.
-
-    THE CHANNELS AXIS IS UNCHANGED: no block declares ``channels``, so it
-    still answers via the ioplug's absent-key default (2), not a literal and
-    not the resolver.
-
-    Cross-checked against ``resolve_ring_wire``'s answer for the shipped
-    topology, which still coincides today — both land on S32_LE/2ch/2ch now —
-    a drift between the two independent policies would show up here as a
-    failing cross-check, not as the probe's own source."""
+    channels / S32_LE."""
     from jasper.dsp_control.fanin_coupling import resolve_ring_wire
 
     shipped = (
@@ -1005,11 +928,7 @@ _LOCK = f"{_SHM}/active-content.ring.writer.lock"
 
 
 def _fake_proc(tmp_path, holders, *, unreadable_pids=()):
-    """Build a /proc-shaped tree.
-
-    `holders` maps pid -> list of fd targets (a target ending in " (deleted)"
-    reproduces what the kernel shows for an fd on an unlinked file).
-    """
+    """Build a /proc-shaped tree."""
     root = tmp_path / "proc"
     root.mkdir(parents=True)
     (root / "self").mkdir()  # a non-numeric entry, must be skipped
@@ -1036,8 +955,7 @@ def _run_guard(monkeypatch, root):
 def test_writer_lock_guard_ok_with_one_writer(monkeypatch, tmp_path):
     """NEGATIVE CONTROL: the normal armed box — one C writer holding one ring's
     writer lock, plus the Rust reader's mapping of the ring FILE itself — is
-    `ok`. (Scanning maps for the ring file instead would call this a defect:
-    the reader mmaps the same file by design.)"""
+    `ok`."""
     root = _fake_proc(
         tmp_path,
         {
@@ -1095,8 +1013,7 @@ def test_writer_lock_guard_fails_on_two_writers_without_an_unlink(
 def test_writer_lock_guard_ignores_a_contender_that_gave_up(monkeypatch, tmp_path):
     """`acquire_writer_lock` OPENS the lock file and only THEN spins on flock
     for up to JTS_RING_OPEN_LOCK_WAIT_TIMEOUT_MS, so a healthy box legitimately
-    shows two fd holders for up to that long. Only pids present in BOTH samples
-    count: a contender that has gone by the confirm sample is not the defect."""
+    shows two fd holders for up to that long."""
     first = _fake_proc(tmp_path, {41: [_LOCK], 42: [_LOCK]})
     second = _fake_proc(tmp_path / "after", {41: [_LOCK]})
     seen = []
@@ -1122,13 +1039,7 @@ def test_writer_lock_guard_ignores_a_contender_that_gave_up(monkeypatch, tmp_pat
 
 
 def test_writer_lock_confirm_delay_outlasts_the_ring_open_budget():
-    """The confirm sample must land AFTER a legitimate contender has given up.
-
-    `acquire_writer_lock` opens the lock file and only then spins on flock until
-    the ring ABI's `open_lock_wait_timeout_ms` expires, so a healthy box has two
-    fd holders for up to that long. A confirm delay that did not OUTLAST the
-    budget would report an ordinary create-or-attach race as the defect.
-    """
+    """The confirm sample must land AFTER a legitimate contender has given up."""
     budget_sec = ring_abi()["open_lock_wait_timeout_ms"] / 1000.0
 
     assert audio_runtime_ring._WRITER_LOCK_CONFIRM_DELAY_SEC > budget_sec
@@ -1230,9 +1141,7 @@ def _fanin_payload_with_ring(ring: dict | None) -> bytes:
 
 def _absent_other_rings(monkeypatch, tmp_path):
     """Point Ring B / ACTIVE at absent paths so only Ring A (its header, or its
-    fan-in witness, set separately per test) can produce a verdict. The
-    grouping ring's own real default path is already absent on every dev/test
-    host, so it needs no stand-in here."""
+    fan-in witness, set separately per test) can produce a verdict."""
     import jasper.audio_control.ring_assets as ring_assets
 
     for attr in ("RING_B_CONTENT_FILE", "RING_ACTIVE_CONTENT_FILE"):
@@ -1288,14 +1197,7 @@ def test_ring_reader_stall_warns_on_ring_a_header_stall(monkeypatch, tmp_path):
 def test_ring_reader_stall_without_a_ring_a_header(
     monkeypatch, tmp_path, ring_status, expected_status, expected_reason,
 ):
-    """No coherent Ring A header: fan-in STATUS decides status and reason.
-
-    ``stall_active`` stands in for a header this check cannot judge;
-    cumulative drop counters must not latch a stall red once the episode
-    recovers; and with no STATUS to fall back on either, the check's
-    existing header-only behavior stands (see test_ring_stall_alarm.py's
-    unarmed-box pin).
-    """
+    """No coherent Ring A header: fan-in STATUS decides status and reason."""
     import jasper.audio_control.ring_assets as ring_assets
 
     _absent_other_rings(monkeypatch, tmp_path)
@@ -1331,12 +1233,7 @@ DIRECT_BRIDGE = "direct"
 
 
 def _write_pair(tmp_path, name: str, playback_device: str | None):
-    """Write a real statefile + the CamillaDSP config it points at.
-
-    Returns the statefile path. ``playback_device=None`` writes a config with no
-    ``playback`` device key at all — the program-bake / parked shape an active
-    leader really keeps in its primary statefile.
-    """
+    """Write a real statefile + the CamillaDSP config it points at."""
     config = tmp_path / f"{name}-config.yml"
     playback = (
         f"  playback:\n    type: Alsa\n    device: {playback_device}\n"
@@ -1367,19 +1264,7 @@ def _arrange(
     marker_armed: bool = False,
     env_lines: str = "",
 ) -> None:
-    """Put the box in one (content-bridge, loaded-graph-playback) combination.
-
-    REAL STATEFILES ON DISK, not stubs, and that is the point of this harness.
-    The check resolves its evidence through BOTH the primary and the camilla#2
-    crossover statefile (first recognized endpoint wins). Stubbing the resolved
-    device would let the two halves of that union drift apart without any test
-    noticing — which is exactly how the pre-#2285 gap between this check and
-    `check_outputd_service`'s transport note survived unseen.
-
-    Re-arranging the box mid-test drops what the run already learned about the
-    previous one: the doctor reads each evidence source once per RUN, and a
-    fixture that rewrites the same paths is a new run.
-    """
+    """Put the box in one (content-bridge, loaded-graph-playback) combination."""
     evidence.reset()
     outputd_env = tmp_path / "outputd.env"
     outputd_env.write_text(
@@ -1454,12 +1339,7 @@ def test_a_parked_box_is_not_a_split_but_its_ring_path_is_still_judged(
     "playback_device", [RING_ACTIVE_PLAYBACK_DEVICE, RING_PLAYBACK_DEVICE]
 )
 def test_a_stranded_ring_fails_loudly(monkeypatch, tmp_path, playback_device) -> None:
-    """EITHER post-DSP ring, written while outputd reads its ALSA lane, is SILENT.
-
-    Parametrized over both rings because the fault is the disagreement, not
-    which ring is on the graph side: a flat box stranding the stereo ring is as
-    silent as a roleful box stranding the active one.
-    """
+    """EITHER post-DSP ring, written while outputd reads its ALSA lane, is SILENT."""
     _arrange(
         monkeypatch, tmp_path, bridge=DIRECT_BRIDGE, playback_device=playback_device
     )
@@ -1490,16 +1370,7 @@ def test_a_bridge_waiting_on_a_ring_nobody_writes_fails_too(
 def test_a_marker_armed_member_on_the_stereo_ring_is_not_a_split(
     monkeypatch, tmp_path
 ) -> None:
-    """THE FALSE FAIL the cutover would otherwise create.
-
-    A dumb bonded member declares NO bridge — outputd refuses the marker beside
-    one — while its own CamillaDSP still loads the stereo ring nothing reads.
-    That pair is `graph_on_ring=True, outputd_on_ring=False`, which the
-    generalized predicate calls a split and reports as "this speaker is SILENT"
-    about a speaker audibly playing the bond. The marker carves it out, and it
-    is read out of the SECOND env layer, which is the only place it ever
-    appears.
-    """
+    """THE FALSE FAIL the cutover would otherwise create."""
     _arrange(
         monkeypatch,
         tmp_path,
@@ -1525,11 +1396,7 @@ def test_a_marker_armed_member_on_the_stereo_ring_is_not_a_split(
 
 def test_the_marker_stand_down_needs_a_cleared_bridge(monkeypatch, tmp_path) -> None:
     """The stand-down is for a SERVED member, not a merely armed one.
-
-    A marker declared beside a bridge is the pair outputd refuses at startup, so
-    this check must neither report the graph-vs-bridge pair coherent nor call it
-    a split: `check_ring_transport_park` owns that shape by name (ADR-0220), and
-    this check hands it over rather than describing a daemon that cannot run.
+    See ADR-0220.
     """
     for playback in ("outputd_content_playback", RING_PLAYBACK_DEVICE):
         _arrange(
@@ -1549,12 +1416,7 @@ def test_the_marker_stand_down_needs_a_cleared_bridge(monkeypatch, tmp_path) -> 
 
 
 def test_conjunct_one_the_bridge_term_alone_does_not_fire(monkeypatch, tmp_path) -> None:
-    """A direct bridge with a NON-ring graph is a coherent pair, not a split.
-
-    Whether that shape is one the single transport can serve at all belongs to
-    ``check_ring_transport_park``; claiming it here would red every bonded box,
-    whose grouping env pins ``direct`` on purpose.
-    """
+    """A direct bridge with a NON-ring graph is a coherent pair, not a split."""
     _arrange(
         monkeypatch,
         tmp_path,
@@ -1579,12 +1441,7 @@ def test_conjunct_two_the_graph_term_alone_does_not_fire(monkeypatch, tmp_path) 
 def test_an_unreadable_graph_does_not_manufacture_a_fault(
     monkeypatch, tmp_path, missing
 ) -> None:
-    """No loaded playback device is no evidence — never a FAIL on the ring side.
-
-    Fail-closed applies to arming, not to diagnosis: inventing a stranded ring
-    from an absent reading would make a fresh or non-JTS box report a silent
-    speaker it does not have.
-    """
+    """No loaded playback device is no evidence — never a FAIL on the ring side."""
     _arrange(monkeypatch, tmp_path, bridge=DIRECT_BRIDGE, playback_device=missing)
 
     assert audio_runtime_ring.check_content_transport_coherence().status == "ok"
@@ -1600,13 +1457,7 @@ def test_an_unreadable_graph_does_not_manufacture_a_fault(
 def test_a_program_bake_in_the_primary_does_not_hide_the_ring_in_camilla2(
     monkeypatch, tmp_path
 ) -> None:
-    """An active leader keeps a bake in the primary and its endpoint in camilla#2.
-
-    The primary's graph names no registered output endpoint at all (a File sink
-    — the program-bake / parked shape), so reading only the primary answers
-    "(none)" and the box reads healthy while camilla#2 writes the ACTIVE ring
-    with outputd on its ALSA lane: silent, with every daemon green.
-    """
+    """An active leader keeps a bake in the primary and its endpoint in camilla#2."""
     _arrange(
         monkeypatch,
         tmp_path,
@@ -1624,12 +1475,7 @@ def test_a_program_bake_in_the_primary_does_not_hide_the_ring_in_camilla2(
 def test_a_primary_statefile_pointing_at_a_deleted_config_does_not_hide_the_split(
     monkeypatch, tmp_path
 ) -> None:
-    """The primary parses but its config is gone — evidence errors, not absence.
-
-    The reader records "devices unavailable" for the primary and falls through
-    to camilla#2, which names the ACTIVE ring. Before the union this returned
-    the hardcoded `sound_current.yml` rescue's answer and went quiet.
-    """
+    """The primary parses but its config is gone — evidence errors, not absence."""
     _arrange(
         monkeypatch,
         tmp_path,
@@ -1645,11 +1491,7 @@ def test_a_primary_statefile_pointing_at_a_deleted_config_does_not_hide_the_spli
 def test_camilla2_evidence_still_respects_the_bridge_term(
     monkeypatch, tmp_path
 ) -> None:
-    """The union widens the GRAPH term only — the conjunction still holds.
-
-    Without this, widening the reader could have turned the check into a
-    one-term alarm that reds every correctly-armed box.
-    """
+    """The union widens the GRAPH term only — the conjunction still holds."""
     _arrange(
         monkeypatch,
         tmp_path,
@@ -1671,14 +1513,7 @@ def test_camilla2_evidence_still_respects_the_bridge_term(
 
 
 def _arrange_projection(monkeypatch, tmp_path, *, marker: str, carried: str, **kw):
-    """The endpoint rung: a box whose graph and bridge already agree ON the ring.
-
-    A real outputd.env on disk, not a stubbed mapping — the rung reads persisted
-    evidence precisely BECAUSE outputd is not running in its target state, so
-    what is under test includes the read itself. The graph half is arranged too:
-    the rung is only REACHED once the pair agrees, which is the partition the
-    merge made explicit.
-    """
+    """The endpoint rung: a box whose graph and bridge already agree ON the ring."""
     _arrange(
         monkeypatch,
         tmp_path,
@@ -1704,13 +1539,7 @@ def _arrange_projection(monkeypatch, tmp_path, *, marker: str, carried: str, **k
 def test_a_ring_path_lagging_its_marker_fails_with_the_runnable_remedy(
     monkeypatch, tmp_path, marker, carried, derived
 ) -> None:
-    """A crossed pair must produce a doctor line, and it must be actionable.
-
-    This is the state ``check_outputd_service`` structurally cannot report:
-    outputd refuses the crossed pair at startup, so that check returns its
-    systemd failure before ever reaching the transport comparison. Nothing owned
-    the finding, and the operator got "the unit is not running" with no cause.
-    """
+    """A crossed pair must produce a doctor line, and it must be actionable."""
     _arrange_projection(monkeypatch, tmp_path, marker=marker, carried=carried)
 
     result = audio_runtime_ring.check_content_transport_coherence()
@@ -1735,10 +1564,7 @@ def test_a_coherent_off_ring_pair_says_the_path_rung_did_not_run(
     monkeypatch, tmp_path
 ) -> None:
     """A box coherently OFF the ring is `ok`, and says which rung it skipped.
-
-    outputd never reads the ring path there, so the endpoint rung has no
-    subject — but the pair rung DID form a verdict, so this is an informational
-    `ok` carrying the reason, not a `skipped` row (ADR-0233 rule 3).
+    See ADR-0233.
     """
     _arrange(
         monkeypatch,
@@ -1771,10 +1597,6 @@ _CROSSED_IDS = ["ring_unconsumed", "ring_unfed"]
 def _hold_entry_lock(tmp_path: Path):
     """Hold the reconcile entry lock the way a pass holds it: a real exclusive
     flock on a real file, for the length of the test.
-
-    A REAL LOCK, never a stubbed `fcntl`: what the probe asserts is that a
-    shared non-blocking acquire is REFUSED, and only the kernel can refuse it.
-    Faking the syscall would pass with the probe deleted.
     """
     fh = (tmp_path / "entry.lock").open("w", encoding="utf-8")
     fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
