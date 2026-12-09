@@ -845,7 +845,7 @@ def test_a_killed_init_faults_rather_than_reading_back_the_previous_pass(
 def _failed_init_systemctl(tmp_path: Path, disposition: str) -> Path:
     """A systemctl double whose jasper-aec-init restart fails after publishing
     `disposition`'s record — what the real oneshot leaves behind on a non-zero
-    exit."""
+    exit. A bridge restart re-runs the failed init (Wants=) to the same end."""
     record = alignment_health(
         disposition,
         selection=aec_init.alignment_selection(
@@ -855,11 +855,12 @@ def _failed_init_systemctl(tmp_path: Path, disposition: str) -> Path:
     return _systemctl_double(
         tmp_path,
         f"init-{disposition}-systemctl",
-        "if [[ \"$*\" == 'restart jasper-aec-init.service' ]]; then\n"
+        "if [[ \"$*\" == 'restart jasper-aec-init.service'"
+        " || \"$*\" == 'restart jasper-aec-bridge.service' ]]; then\n"
         "cat > \"$JASPER_AEC_ALIGNMENT_RECORD_FILE\" <<'JTSRECORD'\n"
         f"{record}"
         "JTSRECORD\n"
-        "exit 1\n"
+        "[[ \"$*\" == 'restart jasper-aec-init.service' ]] && exit 1\n"
         "fi\n",
     )
 
