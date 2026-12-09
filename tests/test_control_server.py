@@ -5,8 +5,8 @@
 """Core control-server tests: dispatch, request guards, and lifecycle.
 
 Covers what ``jasper.control.server`` itself owns — the route table and
-its install-profile policy, the host/origin/body guards, control-token
-and household-credential gating, leader forwarding for a paired
+its install-profile policy, the host/origin/body guards, the
+household-credential gate on /grouping/set, leader forwarding for a paired
 follower, and the ThreadingHTTPServer's own lifecycle. Route bodies are
 tested beside the ``jasper.control.handlers`` mixin that owns them, in the
 sibling ``test_control_server_<concern>.py`` modules — including each
@@ -945,94 +945,41 @@ def test_follower_mic_mute_refuses_with_pair_parked_state(follower_server):
 
 
 # --------------------------------------------------------------------------
-# Control-token gate (jasper/control/control_token.py).
-#
-# The primitive is fail-safe-open with no token file, but production startup
-# auto-generates one so the high-impact route set requires a matching
-# X-JTS-Token header by default. Ungated routes (/volume*, /healthz, …) are
-# never affected.
+# The browser-attack guard is the only request guard on every route (ADR-0451).
+# A hostile Host or a cross-site browser request is refused before any route
+# runs, so iterating the mutating routes here triggers no side effect.
 # --------------------------------------------------------------------------
 
-# Derived from the server's own frozenset so a newly gated route is exercised
-# automatically and the two can never drift (the gate covers
-# /system/restart/voice + /system/restart/audio). The gate rejects before any
-# route dispatch, so iterating restart routes here triggers no side effect.
-import jasper.control.server as _srv_mod  # noqa: E402
-
-_GATED_ROUTES = tuple(sorted(_srv_mod._TOKEN_GATED_ROUTES))
-
-
-def test_grouping_set_stays_in_token_gated_routes():
-    """Pin the membership invariant the rest of this section derives from.
-
-    The gate-behavior tests below iterate `_TOKEN_GATED_ROUTES` itself, so they'd stay
-    green if `/grouping/set` were dropped — they'd just exercise one fewer route. This
-    test fails on that removal: `/grouping/set` MUST remain token-gated. Dropping it would
-    silently re-open the multiroom-vs-privilege-separation contradiction (the gate is
-    mandatory; someone "fixing" the cross-device grouping fan-out by removing the gate is
-    exactly the regression this pins). The household-credential work accepts that
-    credential *in addition* to the control token on this route — it never un-gates it.
-    """
-    assert "/grouping/set" in _srv_mod._TOKEN_GATED_ROUTES
-    # The full expected gated set, so adding/removing any route is a
-    # deliberate, reviewed change rather than a silent drift.
-    assert _srv_mod._TOKEN_GATED_ROUTES == frozenset({
-        "/system/poweroff",
-        "/system/reboot",
-        "/system/restart/voice",
-        "/system/restart/audio",
-        "/system/audio-quality",
-        "/system/usb-latency",
-        "/usb-forensics",
-        "/mic/mute",
-        "/aec/usb-mic",
-        "/aec/usb-mic-leg",
-        "/aec/enhanced-aec/install",
-        "/grouping/set",
-        "/aec/firmware/update",
-        "/aec/commission",
-        "/measurement/hold",
-        "/measurement/release",
-    })
+_HOSTILE_REQUESTS = {
+    "cross_origin": ({"Origin": "https://evil.example"}, "origin_not_allowed"),
+    "dns_rebinding": (
+        {"Host": "evil.example", "Origin": "http://evil.example"},
+        "host_not_allowed",
+    ),
+    "cross_site_fetch": ({"Sec-Fetch-Site": "cross-site"}, "cross_site_request"),
+}
 
 
-def test_usb_mic_export_stays_in_token_gated_routes():
-    """Live room-audio export is a privacy mutation, not a LAN-open control."""
-
-    assert "/aec/usb-mic" in _srv_mod._TOKEN_GATED_ROUTES
-    assert "/aec/usb-mic-leg" in _srv_mod._TOKEN_GATED_ROUTES
-
-
-def test_aec_commission_stays_in_token_gated_routes():
-    """An audible, minutes-long measurement that stops voice/AEC is a
-    high-impact mutation, not a LAN-open control."""
-
-    assert "/aec/commission" in _srv_mod._TOKEN_GATED_ROUTES
+@pytest.mark.parametrize("kind", sorted(_HOSTILE_REQUESTS))
+@pytest.mark.parametrize("route", sorted(_POST_ROUTES))
+def test_every_post_route_refuses_a_hostile_browser_request(
+    server_with_coordinator, route, kind,
+):
+    base, _ = server_with_coordinator
+    headers, reason = _HOSTILE_REQUESTS[kind]
+    status, body = _post(f"{base}{route}", {"muted": True}, headers=headers)
+    assert (status, body["error"]) == (403, reason)
 
 
-def _enable_control_token(monkeypatch, tmp_path, token="t0ken-value"):
-    """Point control_token at a tmp file containing `token` (gate ENABLED)."""
-    import jasper.control.control_token as ct
-
-    path = tmp_path / "control_token"
-    path.write_text(token + "\n")
-    monkeypatch.setattr(ct, "TOKEN_FILE", str(path))
-    return token
-
-
-def _disable_control_token(monkeypatch, tmp_path):
-    """Point control_token at an absent file (primitive fail-safe-open)."""
-    import jasper.control.control_token as ct
-
-    monkeypatch.setattr(ct, "TOKEN_FILE", str(tmp_path / "absent"))
+@pytest.mark.parametrize("route", sorted(_GET_ROUTES))
+def test_every_get_route_refuses_a_rebinding_host(server_with_coordinator, route):
+    base, _ = server_with_coordinator
+    status, body = _get(f"{base}{route}", headers={"Host": "evil.example"})
+    assert (status, body["error"]) == (403, "host_not_allowed")
 
 
 def _pair_household(monkeypatch, tmp_path, secret="hh-secret-value"):
-    """Point household_credential at a tmp file containing `secret` (PAIRED).
-
-    A paired speaker is the steady state: its /grouping/set requires EITHER the
-    control token OR this household credential.
-    """
+    """Point household_credential at a tmp file containing `secret` (PAIRED)."""
     import jasper.control.household_credential as hc
 
     path = tmp_path / "household_secret"
@@ -1044,7 +991,7 @@ def _pair_household(monkeypatch, tmp_path, secret="hh-secret-value"):
 def _unpair_household(monkeypatch, tmp_path):
     """Point household_credential at an absent file (NOT yet paired).
 
-    Unpaired ⇒ verify() fail-safe-accepts, so /grouping/set is open — the
+    Unpaired => verify() fail-safe-accepts, so /grouping/set is open: the
     deliberate bootstrap window (the secret is distributed over that very route).
     """
     import jasper.control.household_credential as hc
@@ -1052,120 +999,23 @@ def _unpair_household(monkeypatch, tmp_path):
     monkeypatch.setattr(hc, "SECRET_FILE", str(tmp_path / "absent_household"))
 
 
-def test_default_off_gated_routes_reach_handlers(
-    monkeypatch, tmp_path, server_with_coordinator, server_with_voice_socket,
-):
-    """Primitive fail-open invariant: with NO token file, none of the gated
-    routes return control_token_required — each reaches its real handler
-    exactly as before the gate existed. We assert the *gate* is a no-op by
-    confirming no 403 control_token_required comes back; the handler's own
-    success/failure is covered by the per-route tests elsewhere."""
-    base, _ = server_with_coordinator
-    _disable_control_token(monkeypatch, tmp_path)
-    # _grouping_test_setup also patches subprocess.Popen module-wide with a
-    # FakePopen, so the /system/poweroff|reboot calls below hit the fake — no
-    # test machine reboots. /grouping/set has a clean 200 path under the
-    # fixture; use it to prove the request flows straight through the (off)
-    # gate to the handler.
-    env, _ = _grouping_test_setup(monkeypatch, tmp_path)
-    status, body = _post(f"{base}/grouping/set", {"enabled": False})
-    assert status == 200
-    assert body.get("error") != "control_token_required"
-    # The other gated routes: never the token error when the gate is off.
-    for route in ("/system/poweroff", "/system/reboot", "/mic/mute"):
-        status, body = _post(f"{base}{route}", {"muted": True})
-        assert body.get("error") != "control_token_required", route
-
-
-def test_enabled_gated_routes_403_without_token(
-    monkeypatch, tmp_path, server_with_coordinator,
-):
-    """With the gate enabled, every gated route 403s control_token_required
-    when no X-JTS-Token is sent — including before any side effect runs.
-
-    /grouping/set also consults the household credential, so we PAIR the speaker
-    here: a paired speaker rejects a tokenless, householdless call on every gated
-    route (an UNPAIRED speaker's /grouping/set is the open bootstrap window,
-    pinned separately below)."""
-    base, _ = server_with_coordinator
-    _enable_control_token(monkeypatch, tmp_path)
-    _pair_household(monkeypatch, tmp_path)
-    for route in _GATED_ROUTES:
-        status, body = _post(f"{base}{route}", {"muted": True})
-        assert status == 403, route
-        assert body["error"] == "control_token_required", route
-
-
-def test_enabled_gated_routes_403_with_wrong_token(
-    monkeypatch, tmp_path, server_with_coordinator,
-):
-    base, _ = server_with_coordinator
-    _enable_control_token(monkeypatch, tmp_path, token="correct-horse")
-    _pair_household(monkeypatch, tmp_path)  # paired: /grouping/set also gated
-    for route in _GATED_ROUTES:
-        status, body = _post(
-            f"{base}{route}", {"muted": True},
-            headers={"X-JTS-Token": "wrong-token"},
-        )
-        assert status == 403, route
-        assert body["error"] == "control_token_required", route
-
-
-def test_enabled_gated_route_succeeds_with_matching_token(
-    monkeypatch, tmp_path, server_with_coordinator,
-):
-    """The matching token lets the request through to the handler. Uses
-    /grouping/set (a clean 200 under the fixture) so success is unambiguous."""
-    base, _ = server_with_coordinator
-    token = _enable_control_token(monkeypatch, tmp_path)
-    env, _ = _grouping_test_setup(monkeypatch, tmp_path)
-    status, body = _post(
-        f"{base}/grouping/set",
-        {"enabled": True, "role": "leader", "channel": "left", "bond_id": "x"},
-        headers={"X-JTS-Token": token},
-    )
-    assert status == 200
-    assert body["ok"] is True
-    assert "JASPER_GROUPING=on" in env.read_text()
-
-
-def test_enabled_gate_does_not_affect_ungated_routes(
-    monkeypatch, tmp_path, server_with_coordinator,
-):
-    """With the gate enabled, an UNgated route (/volume/set, and the
-    /healthz read) works with no token — the remote's low-impact controls stay
-    open by design."""
-    base, fake = server_with_coordinator
-    _enable_control_token(monkeypatch, tmp_path)
-    # Ungated POST: no token, still succeeds.
-    status, body = _post(f"{base}/volume/set", {"percent": 42})
-    assert status == 200
-    assert body["percent"] == 42
-    # Ungated GET liveness: unaffected.
-    status, body = _get(f"{base}/healthz")
-    assert status == 200 and body == {"ok": True}
-
-
 # --------------------------------------------------------------------------
 # Household credential on /grouping/set (jasper/control/household_credential.py).
 #
-# The device-to-device gate: a peer fan-out / autonomous re-group presents the
-# household secret as X-JTS-Household, verified against each member's persisted
-# copy — NOT the per-device CSRF token a leader can't hold for a follower. The
-# gate accepts EITHER on /grouping/set ONLY; every other gated route stays
-# control-token-only. Fail-safe (absent ⇒ accept) so the first bond, which
+# A peer fan-out / autonomous re-group presents the household secret as
+# X-JTS-Household, verified against each member's persisted copy. Only
+# /grouping/set checks it. Fail-safe (absent => accept) so the first bond, which
 # distributes the secret over this very route, isn't rejected by the gate it
 # installs.
 # --------------------------------------------------------------------------
 
 
-def test_grouping_set_accepts_household_credential_without_token(
+def test_grouping_set_accepts_household_credential(
     monkeypatch, tmp_path, server_with_coordinator,
 ):
-    """A paired member accepts /grouping/set on a valid X-JTS-Household with NO
-    X-JTS-Token — the cross-device path. Gate accepts EITHER credential."""
+    """A paired member accepts /grouping/set on a valid X-JTS-Household: the
+    cross-device path."""
     base, _ = server_with_coordinator
-    _enable_control_token(monkeypatch, tmp_path)  # CSRF gate armed
     secret = _pair_household(monkeypatch, tmp_path)
     env, _ = _grouping_test_setup(monkeypatch, tmp_path)
     status, body = _post(
@@ -1178,53 +1028,27 @@ def test_grouping_set_accepts_household_credential_without_token(
     assert "JASPER_GROUPING=on" in env.read_text()
 
 
-def test_grouping_set_403_without_either_credential_when_paired(
+def test_grouping_set_403_without_household_when_paired(
     monkeypatch, tmp_path, server_with_coordinator,
 ):
-    """Once a household is bonded, a tokenless+householdless caller can no longer
-    flip grouping — the whole point of the gate."""
+    """Once a household is bonded, a caller without the household credential
+    can no longer flip grouping."""
     base, _ = server_with_coordinator
-    _enable_control_token(monkeypatch, tmp_path)
     _pair_household(monkeypatch, tmp_path)
     status, body = _post(f"{base}/grouping/set", {"enabled": False})
-    assert status == 403
-    assert body["error"] == "control_token_required"
+    assert (status, body["error"]) == (403, "household_credential_required")
 
 
 def test_grouping_set_403_with_wrong_household(
     monkeypatch, tmp_path, server_with_coordinator,
 ):
     base, _ = server_with_coordinator
-    _enable_control_token(monkeypatch, tmp_path)
     _pair_household(monkeypatch, tmp_path, secret="correct-household")
     status, body = _post(
         f"{base}/grouping/set", {"enabled": False},
         headers={"X-JTS-Household": "wrong-household"},
     )
-    assert status == 403
-    assert body["error"] == "control_token_required"
-
-
-def test_household_credential_not_accepted_on_other_gated_routes(
-    monkeypatch, tmp_path, server_with_coordinator,
-):
-    """Scope: X-JTS-Household authorizes ONLY /grouping/set. The other gated
-    routes are browser→own-speaker and stay control-token-only — a household
-    bearer must NOT open /mic/mute, poweroff, reboot, or the restart routes."""
-    base, _ = server_with_coordinator
-    _enable_control_token(monkeypatch, tmp_path)
-    secret = _pair_household(monkeypatch, tmp_path)
-    for route in (
-        "/system/poweroff", "/system/reboot", "/mic/mute",
-        "/system/restart/voice", "/system/restart/audio",
-        "/aec/firmware/update",
-    ):
-        status, body = _post(
-            f"{base}{route}", {"muted": True},
-            headers={"X-JTS-Household": secret},
-        )
-        assert status == 403, route
-        assert body["error"] == "control_token_required", route
+    assert (status, body["error"]) == (403, "household_credential_required")
 
 
 def test_unbonded_follower_accepts_and_adopts_grouping_fanout(
@@ -1233,12 +1057,10 @@ def test_unbonded_follower_accepts_and_adopts_grouping_fanout(
     """BOOTSTRAP regression: an UNPAIRED follower (no secret) must accept the
     secret-distributing bond fan-out — proving the gate the secret installs
     doesn't deadlock the install — and ADOPT it so the next cross-device call
-    verifies against it. The CSRF gate is armed; the leader sends only
-    X-JTS-Household."""
+    verifies against it."""
     import jasper.control.household_credential as hc
 
     base, _ = server_with_coordinator
-    _enable_control_token(monkeypatch, tmp_path)
     secret_path = tmp_path / "household_secret"
     monkeypatch.setattr(hc, "SECRET_FILE", str(secret_path))  # follower UNPAIRED
     env, _ = _grouping_test_setup(monkeypatch, tmp_path)
@@ -1252,8 +1074,8 @@ def test_unbonded_follower_accepts_and_adopts_grouping_fanout(
     assert body["ok"] is True
     # ...and the follower ADOPTED the leader's secret (trust-on-first-use).
     assert hc.current() == "leader-minted-secret"
-    # Now the gate requires it: a tokenless, householdless call 403s (the
-    # bootstrap window has closed for this member).
+    # Now the gate requires it: a householdless call 403s (the bootstrap
+    # window has closed for this member).
     status, _ = _post(f"{base}/grouping/set", {"enabled": False})
     assert status == 403
 
@@ -1268,7 +1090,6 @@ def test_follower_with_deleted_secret_can_be_rebonded(
     import jasper.control.household_credential as hc
 
     base, _ = server_with_coordinator
-    _enable_control_token(monkeypatch, tmp_path)
     secret_path = tmp_path / "household_secret"
     secret_path.write_text("original-secret\n")
     monkeypatch.setattr(hc, "SECRET_FILE", str(secret_path))
@@ -1288,28 +1109,14 @@ def test_follower_with_deleted_secret_can_be_rebonded(
 def test_unpaired_grouping_set_is_open_bootstrap_window(
     monkeypatch, tmp_path, server_with_coordinator,
 ):
-    """The deliberate, documented trade: on an UNPAIRED speaker /grouping/set is
-    fail-safe-OPEN (so the distributing fan-out is never rejected), while the
-    OTHER gated routes — which never consult the household credential — stay
-    closed under the armed control-token gate.
-
-    Honest framing (control-plane-auth §6): this is NOT only a transient window.
-    A never-bonded speaker is unpaired permanently (until its first bond), so its
-    /grouping/set is open the whole time — genuinely weaker than the always-armed
-    control_token for the unpaired case. Accepted as the trusted-LAN residual and
-    unavoidable for TOFU bootstrap; pinned here so a change to that posture is
-    deliberate, not silent."""
+    """On an UNPAIRED speaker /grouping/set is fail-safe-OPEN (so the
+    distributing fan-out is never rejected). A never-bonded speaker stays open
+    until its first bond; SECURITY.md and ADR-0451 state it."""
     base, _ = server_with_coordinator
-    _enable_control_token(monkeypatch, tmp_path)
     _unpair_household(monkeypatch, tmp_path)
-    env, _ = _grouping_test_setup(monkeypatch, tmp_path)
-    # Unpaired /grouping/set: open even with no credential at all.
+    _grouping_test_setup(monkeypatch, tmp_path)
     status, _ = _post(f"{base}/grouping/set", {"enabled": False})
     assert status == 200
-    # The other gated routes are NOT loosened by the household fail-safe.
-    status, body = _post(f"{base}/mic/mute", {"muted": True})
-    assert status == 403
-    assert body["error"] == "control_token_required"
 
 
 def test_unbond_clears_household_secret(
@@ -1320,7 +1127,6 @@ def test_unbond_clears_household_secret(
     import jasper.control.household_credential as hc
 
     base, _ = server_with_coordinator
-    _enable_control_token(monkeypatch, tmp_path)
     secret = _pair_household(monkeypatch, tmp_path, secret="to-be-cleared")
     _grouping_test_setup(monkeypatch, tmp_path)
     assert hc.is_paired() is True

@@ -43,7 +43,6 @@ from ._common import (
     begin_request,
     dispatch_get,
     dispatch_post,
-    forward_control_token_headers,
     proxy_get,
     proxy_post,
     route_path,
@@ -129,10 +128,6 @@ def _make_handler(
                 handler.send_error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
                 return
             body = handler.rfile.read(length) if length else b"{}"
-        # Forward a browser-supplied X-JTS-Token so the opt-in
-        # control-token gate sees it on /system/reboot|poweroff (the
-        # wizard proxies server-side; the header can't ride the browser
-        # fetch otherwise).
         if path in (
             "/usb-forensics",
         ):
@@ -143,7 +138,6 @@ def _make_handler(
             control_path = "/system" + path
         status, body = proxy_post(
             control_path, control_base=control_base, body=body,
-            headers=forward_control_token_headers(handler),
             timeout=120.0 if path == "/usb-latency" else 5.0,
         )
         send_proxy_json(handler, body, status=status)

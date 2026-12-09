@@ -100,7 +100,6 @@ from ._common import (
     dispatch_get,
     dispatch_post,
     form_guarded,
-    forward_control_token_headers,
     header_guarded,
     json_body,
     proxy_get,
@@ -578,7 +577,6 @@ def _apply_usb_mic(
     enabled: bool,
     *,
     control_base: str,
-    headers: dict[str, str] | None = None,
 ) -> tuple[int, bytes]:
     """Forward the computer-microphone switch to jasper-control."""
 
@@ -587,7 +585,6 @@ def _apply_usb_mic(
         control_base=control_base,
         timeout=_AEC_BROKER_KICK_PROXY_TIMEOUT_SEC,
         body=json.dumps({"enabled": enabled}).encode(),
-        headers=headers,
     )
 
 
@@ -595,7 +592,6 @@ def _apply_usb_mic_leg(
     leg: str,
     *,
     control_base: str,
-    headers: dict[str, str] | None = None,
 ) -> tuple[int, bytes]:
     """Forward a server-provided computer-microphone source choice."""
 
@@ -604,14 +600,12 @@ def _apply_usb_mic_leg(
         control_base=control_base,
         timeout=_AEC_BROKER_KICK_PROXY_TIMEOUT_SEC,
         body=json.dumps({"leg": leg}).encode(),
-        headers=headers,
     )
 
 
 def _start_firmware_update(
     *,
     control_base: str,
-    headers: dict[str, str] | None = None,
 ) -> tuple[int, bytes]:
     """Forward the mic firmware-update action to jasper-control."""
     return proxy_post(
@@ -619,14 +613,12 @@ def _start_firmware_update(
         control_base=control_base,
         timeout=5.0,
         body=b"{}",
-        headers=headers,
     )
 
 
 def _start_commission(
     *,
     control_base: str,
-    headers: dict[str, str] | None = None,
 ) -> tuple[int, bytes]:
     """Forward the chip-AEC re-measurement action to jasper-control."""
     return proxy_post(
@@ -634,7 +626,6 @@ def _start_commission(
         control_base=control_base,
         timeout=_AEC_BROKER_KICK_PROXY_TIMEOUT_SEC,
         body=b"{}",
-        headers=headers,
     )
 
 
@@ -772,7 +763,6 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         status, resp = _apply_usb_mic(
             enabled,
             control_base=cfg["control_base"],
-            headers=forward_control_token_headers(handler),
         )
         send_proxy_json(handler, resp, status=status)
 
@@ -799,7 +789,6 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         status, resp = _apply_usb_mic_leg(
             leg,
             control_base=cfg["control_base"],
-            headers=forward_control_token_headers(handler),
         )
         send_proxy_json(handler, resp, status=status)
 
@@ -807,7 +796,6 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
     def _post_firmware_update(handler: BaseHTTPRequestHandler) -> None:
         status, body = _start_firmware_update(
             control_base=cfg["control_base"],
-            headers=forward_control_token_headers(handler),
         )
         send_proxy_json(handler, body, status=status)
 
@@ -816,7 +804,6 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         log_event(logger, "wake.commission", client=handler.address_string())
         status, body = _start_commission(
             control_base=cfg["control_base"],
-            headers=forward_control_token_headers(handler),
         )
         send_proxy_json(handler, body, status=status)
 

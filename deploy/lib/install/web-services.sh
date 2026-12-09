@@ -23,9 +23,7 @@ install_management_static_assets() {
     # manifest will record, so the cache key matches the installed build.
     app_css_ver="$(resolve_build_sha_short)"
     [[ -n "${app_css_ver}" && "${app_css_ver}" != "unknown" ]] || app_css_ver="dev"
-    # The renderer reads the control token itself, so it never reaches a shell
-    # argument or the process table. The profile marker it needs was persisted
-    # earlier in this run.
+    # The profile marker the renderer needs was persisted earlier in this run.
     if ! PYTHONPATH="${REPO_DIR}" python3 -m jasper.web.landing \
             /usr/share/jasper-web/index.html \
             --app-css-version "${app_css_ver}" \
@@ -33,7 +31,7 @@ install_management_static_assets() {
         echo "  ERROR: failed to render the landing page; refusing to ship a broken page" >&2
         return 1
     fi
-    echo "  landing page + /sound/ and /assistant/ hubs: rendered (capabilities, control token, icon sprite)"
+    echo "  landing page + /sound/ and /assistant/ hubs: rendered (capabilities, icon sprite)"
     # All /assets/ content (app.css, fonts, per-page CSS + ES modules) +
     # the .install-manifest the doctor verifies — see
     # deploy/lib/install/web-assets.sh for the copy shape and the
