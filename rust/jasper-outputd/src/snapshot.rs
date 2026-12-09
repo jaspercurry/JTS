@@ -862,11 +862,6 @@ impl OutputdState {
         buf.push(',');
         push_kv_str(buf, "verdict_reason", &verdict_reason);
         buf.push(',');
-        // Observe-only label: the chip-ref writer was armed purely to MEASURE
-        // drift on the DAC playout clock vs nominal (not chip-AEC). Pure
-        // self-description; no audio path reads it.
-        push_kv_bool(buf, "observe", self.chip_ref_observe);
-        buf.push(',');
         buf.push_str(r#""latency":{"#);
         push_kv_f64_opt(buf, "dac_presentation_ms", dac_presentation_ms, 3);
         buf.push(',');

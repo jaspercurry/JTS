@@ -190,11 +190,6 @@ pub struct Config {
     pub chip_ref_sample_rate: u32,
     pub chip_ref_period_frames: u32,
     pub chip_ref_buffer_frames: u32,
-    /// Observe-only label: the reconciler armed the chip-ref writer FOR DRIFT
-    /// MEASUREMENT on the software-AEC3 path, not for production chip-AEC. It
-    /// changes NO outputd behavior — the writer keys off `chip_ref_pcm` — and
-    /// only lets `/state` self-describe why the writer is running.
-    pub chip_ref_observe: bool,
     pub reference_udp_target: Option<String>,
     pub control_socket_path: Option<String>,
     /// Bonded-member return ring, armed by `jasper-grouping-reconcile`
@@ -333,7 +328,6 @@ impl Config {
             chip_ref_sample_rate,
             chip_ref_period_frames,
             chip_ref_buffer_frames,
-            chip_ref_observe: env_bool("JASPER_OUTPUTD_CHIP_REF_OBSERVE", false)?,
             reference_udp_target: env_optional("JASPER_OUTPUTD_REFERENCE_UDP_TARGET"),
             control_socket_path: env_optional("JASPER_OUTPUTD_CONTROL_SOCKET"),
             dac_content_ring,
@@ -864,7 +858,6 @@ mod tests {
             assert_eq!(cfg.chip_ref_period_frames, DEFAULT_CHIP_REF_PERIOD_FRAMES);
             assert_eq!(cfg.chip_ref_buffer_frames, DEFAULT_CHIP_REF_BUFFER_FRAMES);
             assert!(cfg.chip_ref_pcm.is_none());
-            assert!(!cfg.chip_ref_observe);
             assert!(cfg.reference_udp_target.is_none());
             assert!(cfg.control_socket_path.is_none());
             // The solo contract: the round-trip lane is off.
@@ -1289,7 +1282,6 @@ mod tests {
                 ("JASPER_OUTPUTD_CHIP_REF_SAMPLE_RATE", Some("16000")),
                 ("JASPER_OUTPUTD_CHIP_REF_PERIOD_FRAMES", Some("320")),
                 ("JASPER_OUTPUTD_CHIP_REF_BUFFER_FRAMES", Some("1280")),
-                ("JASPER_OUTPUTD_CHIP_REF_OBSERVE", Some("1")),
                 (
                     "JASPER_OUTPUTD_REFERENCE_UDP_TARGET",
                     Some("127.0.0.1:9891"),
@@ -1306,7 +1298,6 @@ mod tests {
                 assert_eq!(cfg.chip_ref_sample_rate, 16_000);
                 assert_eq!(cfg.chip_ref_period_frames, 320);
                 assert_eq!(cfg.chip_ref_buffer_frames, 1280);
-                assert!(cfg.chip_ref_observe);
                 assert_eq!(cfg.reference_udp_target.as_deref(), Some("127.0.0.1:9891"));
             },
         );
@@ -1349,16 +1340,18 @@ mod tests {
             ("OFF", false),
             ("", false),
         ] {
-            with_env(&[("JASPER_OUTPUTD_CHIP_REF_OBSERVE", Some(raw))], || {
-                let cfg = Config::from_env().unwrap();
-                assert_eq!(cfg.chip_ref_observe, want, "{raw:?}");
+            with_env(&[("JASPER_OUTPUTD_TEST_MARKER", Some(raw))], || {
+                assert_eq!(
+                    env_bool("JASPER_OUTPUTD_TEST_MARKER", false).unwrap(),
+                    want,
+                    "{raw:?}"
+                );
             });
         }
         for key in [
             "JASPER_OUTPUTD_DAC_CONTENT_LANE",
             "JASPER_OUTPUTD_ACTIVE_LANE",
             "JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT",
-            "JASPER_OUTPUTD_CHIP_REF_OBSERVE",
         ] {
             for bad in ["enabled", "2"] {
                 with_env(&[(key, Some(bad))], || {

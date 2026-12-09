@@ -1383,7 +1383,6 @@ mod tests {
             chip_ref_sample_rate: 16_000,
             chip_ref_period_frames: 320,
             chip_ref_buffer_frames: 1280,
-            chip_ref_observe: false,
             reference_udp_target: None,
             control_socket_path: None,
             dac_content_ring: None,
