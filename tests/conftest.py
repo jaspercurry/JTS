@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Pytest configuration.
+Holds a Python version guard, a socketserver shutdown shim and an autouse os.environ restore fixture.
 See ADR-0347.
 """
 import contextlib

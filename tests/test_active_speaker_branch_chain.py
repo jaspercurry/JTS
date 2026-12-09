@@ -631,7 +631,9 @@ def test_the_shared_grid_only_ever_reads_a_chain_higher():
         assert branch_chain_peak_db(filters) >= _background_only_read_db(filters)
 
 def test_a_graph_the_old_gate_accepted_still_proves_after_the_widening():
-    """**The migration bound, over a corpus rather than an anecdote.**"""
+    """**The migration bound, over a corpus rather than an anecdote.**
+    Near unity the tolerance is PEAK_EPS_DB (1e-3 dB), not the 1.0 dB margin: no charge is set aside there.
+    """
     from jasper.active_speaker.crossover_v2.driver_prescription import (
         DRIVER_MAX_FILTERS_PER_ROLE,
     )
