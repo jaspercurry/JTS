@@ -2385,6 +2385,7 @@ _SHELF = {"role": "woofer", "biquad_type": "Lowshelf", "freq": 100.0, "q": "igno
     ([{**_PEAK, "role": " "}], "driver_filter_malformed"),
     ([{k: v for k, v in _PEAK.items() if k != "q"}], "driver_filter_malformed"),
     ([{**_PEAK, "biquad_type": "Notch"}], "driver_filter_malformed"),
+    ([{**_PEAK, "biquad_type": ["Peaking"]}], "driver_filter_malformed"),
     ([{**_PEAK, "extra": 1}], "driver_filter_malformed"),
     ([{**_PEAK, "gain": False}], "driver_filter_malformed"),
     ([{**_PEAK, "freq": "5000"}], "driver_filter_malformed"),
