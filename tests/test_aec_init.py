@@ -149,51 +149,12 @@ def _output_state(
     )
 
 
-def test_explicit_lab_route_restores_complete_bypass_profile(monkeypatch) -> None:
-    dev = _FakeXvfDevice()
-    _install_fake_xvf(monkeypatch, dev)
-    _stub_amixer(monkeypatch)
-    monkeypatch.delenv("JASPER_AEC_CORPUS_CHIP_AEC_ENABLED", raising=False)
-    monkeypatch.delenv("JASPER_AEC_CHIP_AEC_ENABLED", raising=False)
-
-    assert aec_init.main() == 0
-
-    writes = _write_map(dev)
-    assert writes["SHF_BYPASS"] == [1]
-    assert writes["AEC_ASROUTONOFF"] == [0]
-    assert writes["AEC_FIXEDBEAMSONOFF"] == [0]
-    assert writes["AUDIO_MGR_OP_L"] == [8, 0]
-    assert writes["AUDIO_MGR_OP_R"] == [8, 0]
-    assert dev.dev.closed is True
-
-
-def test_corpus_profile_applies_and_verifies_expected_chip_routes(monkeypatch) -> None:
-    dev = _FakeXvfDevice()
-    _install_fake_xvf(monkeypatch, dev)
-    _stub_amixer(monkeypatch)
-    monkeypatch.setenv("JASPER_AEC_CORPUS_CHIP_AEC_ENABLED", "1")
-    monkeypatch.setenv("JASPER_AEC_CORPUS_CHIP_SYS_DELAY", "233")
-
-    assert aec_init.main() == 0
-
-    writes = _write_map(dev)
-    assert writes["SHF_BYPASS"] == [0]
-    assert writes["AUDIO_MGR_SYS_DELAY"] == [233]
-    assert writes["AEC_ASROUTONOFF"] == [1]
-    assert writes["AEC_FIXEDBEAMSONOFF"] == [1]
-    assert writes["AEC_FIXEDBEAMSGATING"] == [1]
-    assert writes["AUDIO_MGR_OP_L"] == [7, 0]
-    assert writes["AUDIO_MGR_OP_R"] == [7, 1]
-    assert dev.dev.closed is True
-
-
 def test_production_chip_profile_uses_chip_flag_and_delay(
     monkeypatch, alignment_record
 ) -> None:
     dev = _FakeXvfDevice()
     _install_fake_xvf(monkeypatch, dev)
     _stub_amixer(monkeypatch)
-    monkeypatch.delenv("JASPER_AEC_CORPUS_CHIP_AEC_ENABLED", raising=False)
     monkeypatch.setenv("JASPER_AEC_CHIP_AEC_ENABLED", "1")
     identity = AlignmentIdentity(
         "xvf3800_legacy_square_6ch",
@@ -255,7 +216,6 @@ def _live_identity() -> AlignmentIdentity:
 def _arm_chip_aec(monkeypatch, dev, *, artifact, live=None) -> None:
     _install_fake_xvf(monkeypatch, dev)
     _stub_amixer(monkeypatch)
-    monkeypatch.delenv("JASPER_AEC_CORPUS_CHIP_AEC_ENABLED", raising=False)
     monkeypatch.setenv("JASPER_AEC_CHIP_AEC_ENABLED", "1")
     monkeypatch.setattr(aec_init, "load_artifact", artifact)
     monkeypatch.setattr(
@@ -982,7 +942,6 @@ def test_production_chip_profile_defers_when_outputd_predates_its_declaration(
     # propagation out of collect_reference_queue, exit code, and event line.
     dev = _FakeXvfDevice()
     _install_fake_xvf(monkeypatch, dev)
-    monkeypatch.delenv("JASPER_AEC_CORPUS_CHIP_AEC_ENABLED", raising=False)
     monkeypatch.setenv("JASPER_AEC_CHIP_AEC_ENABLED", "1")
     plan = xvf3800.SQUARE_FIXED_150_210_PLAN
     identity = AlignmentIdentity(
@@ -1120,11 +1079,12 @@ def test_chip_profile_refuses_linear_geometry_without_beam_plan(monkeypatch) -> 
     assert dev.dev.closed is True
 
 
-def test_corpus_profile_fails_when_critical_write_fails(monkeypatch) -> None:
+def test_chip_profile_fails_when_critical_write_fails(monkeypatch) -> None:
     dev = _FakeXvfDevice(fail_on={"AUDIO_MGR_OP_L"})
-    _install_fake_xvf(monkeypatch, dev)
+    _arm_chip_aec(
+        monkeypatch, dev, artifact=lambda: AlignmentArtifact(_live_identity(), 245, -38)
+    )
     amixer_calls = _stub_amixer(monkeypatch)
-    monkeypatch.setenv("JASPER_AEC_CORPUS_CHIP_AEC_ENABLED", "1")
 
     assert aec_init.main() == 1
     assert "AUDIO_MGR_OP_L" not in _write_map(dev)
@@ -1132,11 +1092,12 @@ def test_corpus_profile_fails_when_critical_write_fails(monkeypatch) -> None:
     assert dev.dev.closed is True
 
 
-def test_corpus_profile_fails_when_readback_does_not_match(monkeypatch) -> None:
+def test_chip_profile_fails_when_readback_does_not_match(monkeypatch) -> None:
     dev = _FakeXvfDevice(readback_overrides={"AUDIO_MGR_OP_R": [0, 0]})
-    _install_fake_xvf(monkeypatch, dev)
+    _arm_chip_aec(
+        monkeypatch, dev, artifact=lambda: AlignmentArtifact(_live_identity(), 245, -38)
+    )
     amixer_calls = _stub_amixer(monkeypatch)
-    monkeypatch.setenv("JASPER_AEC_CORPUS_CHIP_AEC_ENABLED", "1")
 
     assert aec_init.main() == 1
     assert _write_map(dev)["SHF_BYPASS"] == [1]

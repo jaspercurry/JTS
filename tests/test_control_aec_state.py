@@ -172,7 +172,7 @@ def test_read_aec_state_chip_aec_defaults_off_when_absent(aec_mode_file):
         "JASPER_WAKE_LEG_DTLN=0\n"
     )
     assert aec_endpoints._read_aec_state()["leg_chip_aec"] is False
-    assert aec_endpoints._read_aec_state()["profile"] == "xvf_software_aec3"
+    assert aec_endpoints._read_aec_state()["profile"] == "auto"
 
 
 def test_read_aec_state_partial_file_uses_defaults_for_missing(aec_mode_file):
@@ -185,7 +185,7 @@ def test_read_aec_state_partial_file_uses_defaults_for_missing(aec_mode_file):
     assert state["mode"] == "auto"
     assert state["leg_raw"] is True   # default
     assert state["leg_dtln"] is False  # default
-    assert state["profile"] == "xvf_software_aec3"
+    assert state["profile"] == "auto"
 
 
 def test_read_aec_state_ignores_comments_and_blanks(aec_mode_file):
@@ -544,7 +544,8 @@ def test_aec_full_status_includes_legs_and_threshold(
     wake_model_file.write_text("JASPER_WAKE_THRESHOLD=0.40\n")
     # Stub the systemctl call — we don't want this unit test to
     # depend on a live jasper-aec-bridge.service.
-    monkeypatch.setattr(aec_endpoints, "_aec_bridge_active", lambda: True)
+    # A custom profile with no chip leg runs the mic direct (ADR-0450).
+    monkeypatch.setattr(aec_endpoints, "_aec_bridge_active", lambda: False)
     # Stub the mic profile probe so the chip leg's `available` flag is
     # deterministic off-device (no /proc/asound/Array here).
     _stub_xvf_runtime(monkeypatch)
@@ -552,40 +553,31 @@ def test_aec_full_status_includes_legs_and_threshold(
         aec_endpoints,
         "fresh_jasper_env",
         lambda: {
-            "JASPER_MIC_DEVICE": "udp:9876",
+            "JASPER_MIC_DEVICE": "Array",
             "JASPER_AEC_MIC_DEVICE": "Array",
-            "JASPER_MIC_DEVICE_RAW": "udp:9877",
-            "JASPER_MIC_DEVICE_DTLN": "udp:9878",
-            "JASPER_AEC_DTLN_ENABLED": "1",
             "JASPER_AUDIO_DAC_ID": "apple_usb_c_dongle",
         },
     )
     status = aec_endpoints.aec_full_status()
-    assert status["mode"] == "auto"
-    assert status["bridge_active"] is True
-    assert status["bridge_role"] == "software_aec3"
-    assert status["software_aec3"] == {
-        "configured": True,
-        "active": True,
-        "bypassed": False,
-        "reason": "Software AEC3 bridge is active.",
-    }
-    assert status["legs"]["raw"]["configured"] is True
-    assert status["legs"]["dtln"]["configured"] is True
+    assert status["mode"] == "disabled"
+    assert status["bridge_active"] is False
+    assert status["bridge_role"] == "off"
+    assert "software_aec3" not in status
+    assert status["raw_intent"]["leg_raw"] is True
+    assert status["raw_intent"]["leg_dtln"] is True
     assert status["legs"]["chip_aec"]["configured"] is False
     assert status["legs"]["chip_aec"]["available"] is True
     assert status["threshold"] == 0.40
-    assert status["audio_profile"]["requested"] == "xvf_software_aec3"
-    assert status["audio_profile"]["active"] == "xvf_software_aec3"
-    assert status["audio_profile"]["state"] == "active"
+    assert status["audio_profile"]["requested"] == "direct_mic"
+    assert status["audio_profile"]["active"] == "direct_mic"
+    assert status["audio_profile"]["state"] == "disabled"
     assert status["mic_settings"]["schema_version"] == 1
-    assert status["mic_settings"]["echo"]["mode"] == "software_aec3"
+    assert status["mic_settings"]["echo"]["mode"] == "direct_mic"
     assert status["mic_settings"]["mic"]["kind"] == "xvf3800"
     assert status["microphone"]["detected"] is True
     assert status["microphone"]["firmware"]["state"] == "ok"
-    assert status["microphone"]["processing_mode"] == "Software AEC3"
-    assert status["microphone"]["session_source"] == "WebRTC AEC3 via :9876"
-    assert status["microphone"]["wake_legs"] == ["AEC3", "Chip-direct raw", "DTLN"]
+    assert status["microphone"]["processing_mode"] == "Direct mic"
+    assert status["microphone"]["wake_legs"] == ["Direct mic"]
     assert status["wake_word"]["label"]
     assert status["usb_mic"]["source_selection"]["requested"] == "primary"
     assert status["usb_mic"]["source_selection"]["applied"] is None
@@ -598,16 +590,17 @@ def test_aec_full_status_includes_legs_and_threshold(
             "chip_aec_150",
             {
                 "selection": "chip_aec_150",
-                "mode": "software_aec3",
-                "leg": "clean",
+                "mode": "chip_aec",
+                "leg": "chip_aec_210",
+                "fallback_active": True,
             },
             {
                 "value": "chip_aec_150",
                 "label": "Front hardware beam",
-                "mode": "software_aec3",
-                "leg": "clean",
-                "effective_label": "Software-clean microphone",
-                "fallback_active": False,
+                "mode": "chip_aec",
+                "leg": "chip_aec_210",
+                "effective_label": "chip_aec_210",
+                "fallback_active": True,
             },
         ),
         (
@@ -777,12 +770,6 @@ def test_aec_full_status_with_disabled_aec(aec_mode_file, wake_model_file, monke
     assert status["profile"] == "direct_mic"
     assert status["bridge_active"] is False
     assert status["bridge_role"] == "off"
-    assert status["software_aec3"] == {
-        "configured": False,
-        "active": False,
-        "bypassed": False,
-        "reason": "AEC bridge is disabled by the direct-mic profile.",
-    }
     assert status["legs"]["raw"]["configured"] is False
     assert status["legs"]["raw"]["available"] is False
     assert status["legs"]["dtln"]["configured"] is False
@@ -1050,15 +1037,6 @@ def test_aec_full_status_auto_profile_resolves_chip_when_available(
 
     assert status["profile"] == "auto"
     assert status["bridge_role"] == "chip_aec_carrier"
-    assert status["software_aec3"] == {
-        "configured": False,
-        "active": False,
-        "bypassed": True,
-        "reason": (
-            "Chip-AEC profile selected; WebRTC AEC3 is bypassed while "
-            "the bridge carries the chip beam to voice."
-        ),
-    }
     assert status["legs"]["raw"]["configured"] is False
     assert status["legs"]["chip_aec"]["configured"] is True
     assert status["legs"]["chip_aec_150"]["configured"] is False
@@ -1070,7 +1048,6 @@ def test_aec_full_status_auto_profile_resolves_chip_when_available(
     assert status["audio_profile"]["requested"] == "xvf_chip_aec"
     assert status["audio_profile"]["validation_profile"] == "xvf_chip_aec"
     assert status["mic_settings"]["echo"]["mode"] == "hardware_chip_aec"
-    assert status["mic_settings"]["echo"]["software_aec3"]["bypassed"] is True
 
 
 def test_custom_chip_beam_toggle_uses_saved_intent_until_reconcile(
@@ -1191,7 +1168,6 @@ def test_aec_full_status_chip_aec_request_never_reports_stale_software_fallback(
     assert status["legs"]["chip_aec"]["configured"] is False
     assert status["legs"]["raw"]["configured"] is False
     assert status["bridge_role"] == "pending"
-    assert status["software_aec3"]["active"] is False
     assert status["audio_profile"]["selection"] == "xvf_chip_aec"
     assert status["audio_profile"]["requested"] == "xvf_chip_aec"
     assert status["audio_profile"]["active"] is None
@@ -1234,15 +1210,12 @@ def test_aec_full_status_names_stale_saved_aec_card(
     assert "detected XVF card Array" in warnings
 
 
-def test_aec_full_status_stale_aec_card_does_not_report_software_active(
+def test_aec_full_status_stale_aec_card_reports_pending(
     aec_mode_file, wake_model_file, monkeypatch,
 ):
-    """A stale runtime env is not an active software-AEC3 path.
-
-    The bridge service can briefly remain active while the reconciler is
+    """The bridge service can briefly remain active while the reconciler is
     correcting a mic-card change. `/aec` must surface that as pending instead
-    of treating "bridge process is up" as "WebRTC AEC3 is running on the
-    detected mic."
+    of treating "bridge process is up" as an active echo canceller.
     """
     aec_mode_file.write_text(
         "JASPER_AUDIO_INPUT_PROFILE=xvf_chip_aec\n"
@@ -1273,12 +1246,6 @@ def test_aec_full_status_stale_aec_card_does_not_report_software_active(
     assert status["audio_profile"]["active"] is None
     assert status["audio_profile"]["state"] == "pending"
     assert "configured AEC mic L16K6Ch" in status["audio_profile"]["reason"]
-    assert status["software_aec3"] == {
-        "configured": False,
-        "active": False,
-        "bypassed": False,
-        "reason": status["audio_profile"]["reason"],
-    }
     assert status["legs"]["raw"]["configured"] is False
     assert status["legs"]["dtln"]["configured"] is False
     assert status["legs"]["chip_aec"]["configured"] is False

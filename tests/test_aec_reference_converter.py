@@ -15,7 +15,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from jasper.aec.bridge_engines import FRAME_SAMPLES, SAMPLE_RATE
+from jasper.aec.bridge_capture import FRAME_SAMPLES, SAMPLE_RATE
 from jasper.aec.bridge_reference import (
     REF_CHANNELS,
     REF_RATE,

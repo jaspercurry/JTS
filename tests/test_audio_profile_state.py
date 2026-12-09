@@ -8,8 +8,8 @@ from jasper.chip_aec.health import ACTION_RECOMMISSION, AlignmentHealth
 from jasper.runtime_config.audio_profile_state import (
     AecIntent,
     MicProbe,
+    PROFILE_AUTO,
     PROFILE_CUSTOM,
-    PROFILE_XVF_SOFTWARE_AEC3,
     RuntimeAecEnv,
     build_audio_profile_status,
     infer_audio_input_profile,
@@ -117,7 +117,6 @@ _STATUS_CASES = {
                     },
                     "microphone": {"processing_mode": "Chip-AEC parked"},
                 },
-                "excludes": {("microphone", "processing_mode"): ("AEC3",)},
     },
     "managed-xvf-fault-runs-the-direct-mic": {
                 # ADR-0450: a chip fault with the mic present goes direct.
@@ -169,20 +168,17 @@ _STATUS_CASES = {
                     "Configured AEC mic L16K6Ch",
                 )},
     },
-    "software-aec3-optional-legs": {
+    "custom-without-chip-leg-runs-the-direct-mic": {
+                # ADR-0450: no chip leg means no echo cancel, not a software one.
                 "intent": AecIntent(mode="auto", raw_enabled=True, dtln_enabled=True),
-                "runtime": RuntimeAecEnv(
-                    primary_device="udp:9876", raw_device="udp:9877",
-                    dtln_device="udp:9878",
-                ),
+                "runtime": RuntimeAecEnv(primary_device="Array", aec_device="Array"),
+                "bridge_active": False,
                 "equals": {
                     "audio_profile": {
-                        "requested": "xvf_software_aec3", "selection": "custom",
-                        "active": "xvf_software_aec3",
+                        "requested": "direct_mic", "selection": "custom",
+                        "active": "direct_mic", "state": "disabled",
                     },
-                    "microphone": {
-                        "wake_legs": ["AEC3", "Chip-direct raw", "DTLN"],
-                    },
+                    "microphone": {"wake_legs": ["Direct mic"]},
                 },
     },
     "disabled-mode-is-direct-mic": {
@@ -205,8 +201,7 @@ _STATUS_CASES = {
     "disclosed-managed-xvf-reports-live-engine": {
                 "intent": AecIntent(mode="auto", profile_selection="auto"),
                 "runtime": RuntimeAecEnv(
-                    primary_device="udp:9876", raw_device="udp:9877",
-                    chip_enabled=False,
+                    primary_device="udp:9876", chip_enabled=True,
                     chip_aec_alignment=AlignmentHealth(
                         "disclosed_stale",
                         "output DAC has no codified chip-AEC calibration",
@@ -215,11 +210,11 @@ _STATUS_CASES = {
                 ),
                 "equals": {
                     "audio_profile": {
-                        "state": "disclosed_stale", "active": "xvf_software_aec3",
+                        "state": "disclosed_stale", "active": "xvf_chip_aec",
                         "reason": "output DAC has no codified chip-AEC calibration",
                         "action": "Run sudo jasper-aec-commission",
                     },
-                    "microphone": {"processing_mode": "Software AEC3"},
+                    "microphone": {"processing_mode": "Chip-AEC"},
                 },
                 "truthy": (("microphone", "wake_legs"),),
     },
@@ -303,15 +298,14 @@ _STATUS_CASES = {
         "bridge_active": False, "chip_available": False,
         "equals": {"audio_profile": {"state": "disabled"}},
     },
-    "leftover-alignment-on-software-custom": {
+    "leftover-alignment-on-direct-custom": {
         "intent": AecIntent(
             mode="auto", raw_enabled=True, profile_selection="custom",
         ),
-        "runtime": _disclosed_runtime(
-            primary_device="udp:9876", raw_device="udp:9877",
-        ),
+        "runtime": _disclosed_runtime(primary_device="Array", aec_device="Array"),
+        "bridge_active": False,
         "equals": {"audio_profile": {
-            "state": "active", "active": "xvf_software_aec3",
+            "state": "disabled", "active": "direct_mic",
         }},
     },
     "disclosed-managed-box-with-bridge-down": {
@@ -521,13 +515,7 @@ def _chip_box(
      "mismatched_mode"),
     [
         ("ready", "active", None, "pending", "Chip-AEC pending"),
-        (
-            "disclosed_stale",
-            "disclosed_stale",
-            "xvf_software_aec3",
-            "disclosed_stale",
-            "Software AEC3",
-        ),
+        ("disclosed_stale", "disclosed_stale", None, "pending", "Chip-AEC pending"),
     ],
 )
 def test_a_mic_the_bridge_is_not_using_stops_every_arm_claiming_its_chip_beam(
@@ -600,11 +588,11 @@ _WAKE_LEG_ENV_CASES = {
     "every_key_absent_falls_back_to_build_defaults": (
         {},
         AecIntent(),
-        PROFILE_XVF_SOFTWARE_AEC3,
+        PROFILE_AUTO,
     ),
     # ADR-0101/review gap: a pre-profile file with only a per-beam leg armed.
     # A reader that drops chip_aec_150/210 sees raw-on/chip-off and infers
-    # software AEC3 instead of custom — exactly the drift the lossy copy
+    # auto instead of custom — exactly the drift the lossy copy
     # in doctor.doctor_aec_intent produced before it consumed intent_from_env.
     "chip_aec_150_leg_alone_pre_profile": (
         {"JASPER_WAKE_LEG_CHIP_AEC_150": "1"},

@@ -5,7 +5,7 @@
 """The stats identity every AEC-bridge suite stamps its `BridgeStats` with."""
 from __future__ import annotations
 
-from jasper.aec.bridge_engines import FRAME_SAMPLES, SAMPLE_RATE
+from jasper.aec.bridge_capture import FRAME_SAMPLES, SAMPLE_RATE
 from jasper.aec.bridge_telemetry import StatsIdentity
 
 IDENTITY = StatsIdentity(

@@ -632,7 +632,13 @@ def build_audio_profile_status(
         and alignment_status == STATUS_DISCLOSED_STALE
         else None
     )
-    direct_engine = running_engine if requested_intent.mode != "auto" else None
+    # A custom box with no chip leg runs the mic direct too (ADR-0450).
+    direct_engine = (
+        running_engine
+        if requested_intent.mode != "auto"
+        or (running_profile == PROFILE_DIRECT_MIC and not managed_xvf)
+        else None
+    )
     chip_engine = (
         running_engine
         if alignment_permits_chip
@@ -677,8 +683,9 @@ def build_audio_profile_status(
         processing_mode, session_source, wake_legs, active_profile = direct_engine
         profile_state = "disabled"
         profile_reason = (
-            "This mic has no chip AEC; it is captured directly."
-            if selection == PROFILE_AUTO else "AEC mode is disabled."
+            "AEC mode is disabled."
+            if normalize_aec_mode(intent.mode) != AEC_MODE_AUTO
+            else "This mic has no chip AEC; it is captured directly."
         )
     elif chip_engine is not None:
         processing_mode, session_source, wake_legs, active_profile = chip_engine

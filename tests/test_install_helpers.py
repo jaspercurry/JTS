@@ -2114,49 +2114,6 @@ def test_build_manifest_not_written_during_python_runtime_install():
         f"{call_lines}"
     )
 
-
-def test_aec3_fingerprint_is_content_based_not_mtime_based(tmp_path):
-    install_dir = tmp_path / "opt" / "jasper"
-    package_dir = install_dir / "jasper_aec3"
-    src_dir = package_dir / "src"
-    py_dir = package_dir / "jasper_aec3"
-    venv_bin = install_dir / ".venv" / "bin"
-    src_dir.mkdir(parents=True)
-    py_dir.mkdir(parents=True)
-    venv_bin.mkdir(parents=True)
-    (package_dir / "pyproject.toml").write_text("[project]\nname='x'\n")
-    (src_dir / "aec3_binding.cpp").write_text("int one = 1;\n")
-    (py_dir / "__init__.py").write_text("from ._aec3 import Aec3\n")
-    (venv_bin / "python").symlink_to(sys.executable)
-
-    first = _run_install_snippet(
-        "INSTALL_DIR="
-        + shlex.quote(str(install_dir))
-        + "; jasper_aec3_source_fingerprint",
-    )
-    assert first.returncode == 0, first.stderr
-    baseline = first.stdout.strip()
-    assert baseline.startswith("content-v1:")
-
-    os.utime(src_dir / "aec3_binding.cpp", None)
-    second = _run_install_snippet(
-        "INSTALL_DIR="
-        + shlex.quote(str(install_dir))
-        + "; jasper_aec3_source_fingerprint",
-    )
-    assert second.returncode == 0, second.stderr
-    assert second.stdout.strip() == baseline
-
-    (src_dir / "aec3_binding.cpp").write_text("int one = 2;\n")
-    changed = _run_install_snippet(
-        "INSTALL_DIR="
-        + shlex.quote(str(install_dir))
-        + "; jasper_aec3_source_fingerprint",
-    )
-    assert changed.returncode == 0, changed.stderr
-    assert changed.stdout.strip() != baseline
-
-
 def test_landing_page_app_css_version_uses_resolved_build_sha():
     """Now that build.txt is written last, the landing-page cache-bust must
     resolve the SHA directly (deploy env → git → prior manifest), not read

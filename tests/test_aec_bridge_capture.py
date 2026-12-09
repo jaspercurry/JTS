@@ -20,7 +20,7 @@ import pytest
 
 from jasper.aec import bridge_capture
 from jasper.aec.bridge_capture import usb_resampler
-from jasper.aec.bridge_engines import FRAME_SAMPLES, SAMPLE_RATE
+from jasper.aec.bridge_capture import FRAME_SAMPLES, SAMPLE_RATE
 from jasper.aec.bridge_telemetry import BridgeStats
 from tests._aec_bridge_helpers import IDENTITY
 from tests._sounddevice_stub import stub_sounddevice
