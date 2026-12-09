@@ -54,7 +54,7 @@ from jasper.playback_state.install_profile import (
     read_install_profile,
 )
 from jasper.audio_control.renderer import RendererClient
-from jasper.service_state.spotify_router import Router, build_router
+from jasper.service_state.spotify_router import Router, build_router_or_none
 from jasper.service_state.timers import Timer, TimerScheduler, announcement_text
 from ..tools import ToolRegistry, UntrustedContentMonitor
 from ..tools.packs import ToolDeps, outcomes_to_state, register_packs
@@ -377,25 +377,15 @@ def _schedule_assistant_loudness_seed(
 
 
 def _build_router(cfg: Config) -> Router | None:
-    """Build the multi-account spotify router, or None if Spotify
-    isn't configured at the env level.
-
-    The returned router carries a `rebuild_fn` so it can recover from
-    a startup-time revocation (or a re-link via the web wizard)
-    without a daemon restart: when `router.clients` is empty, the next
-    tool call triggers a rebuild via Router.refresh_if_empty()."""
-    if not cfg.spotify_enabled:
-        return None
-    router = build_router(
+    """`build_router_or_none` from this daemon's config, logging an empty
+    start so a "Spotify tools are silent" report has a trail."""
+    router = build_router_or_none(
         client_id=cfg.spotify_client_id,
         redirect_uri=cfg.spotify_redirect_uri,
         accounts_path=cfg.spotify_accounts_path,
         cache_path=cfg.spotify_cache_path,
-        with_rebuild=True,
     )
-    if not router.clients:
-        # Surface the per-account reasons at startup so a "Spotify
-        # tools are silent" report has a forensic trail.
+    if router is not None and not router.clients:
         log_event(
             logger,
             "spotify.startup_empty",
@@ -943,7 +933,6 @@ async def _open_assistant_output(
     """Everything assistant audio leaves through."""
     tts = await _aenter(stack, "tts", TtsPlayout(
         socket_path=cfg.tts_outputd_socket,
-        gain_db=0.0,
         drain_tail_sec=cfg.tts_drain_tail_sec,
         provider=cfg.voice_provider,
         model=cfg.active_voice_model,

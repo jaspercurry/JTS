@@ -48,7 +48,6 @@ class FakeOutputdStream:
         self._active_segment: tuple[str, str | None, object | None] | None = None
         self.closed = False
         self.poison_reason: str | None = None
-        self.gains: list[float] = []
         self.ducks: list[bool] = []
         self.prepares: list[tuple[str, str, str, float]] = []
         self.volume_contexts: list[object | None] = []
@@ -59,9 +58,6 @@ class FakeOutputdStream:
         self.write_attempts = 0
         self.writes: list[bytes] = []
         self.flush_acks: list[dict] = []
-
-    def set_gain_db(self, db: float) -> None:
-        self.gains.append(db)
 
     def drop_if_peer_closed(self) -> bool:
         return False
@@ -134,14 +130,13 @@ def playout_over_fake_stream(
     *,
     on_write: Callable[[bytes], None] | None = None,
     socket_path: str = "/tmp/outputd-test.sock",
-    gain_db: float = -8.0,
     drain_tail_sec: float = 0.0,
     **kwargs: Any,
 ) -> tuple[TtsPlayout, FakeOutputdStream]:
     """A real `TtsPlayout` wired to a `FakeOutputdStream`, bypassing
     `__aenter__` (no real socket); `kwargs` go to `TtsPlayout`."""
     playout = TtsPlayout(
-        socket_path=socket_path, gain_db=gain_db, drain_tail_sec=drain_tail_sec, **kwargs,
+        socket_path=socket_path, drain_tail_sec=drain_tail_sec, **kwargs,
     )
     stream = FakeOutputdStream(on_write=on_write)
     playout._stream = stream  # type: ignore[assignment]
