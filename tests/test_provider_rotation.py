@@ -10,11 +10,11 @@ import pytest
 from jasper.tools import ToolRegistry
 from jasper.voice.session import ConnectionState
 from tests._async_wait import wait_until
-from tests._provider_fakes import release_turn, provider as provider
+from tests._provider_fakes import release_turn, persistent_provider as persistent_provider
 
 
-async def test_idle_context_reset_reopens_through_the_supervisor(provider):
-    conn, factory = provider(context_reset_sec=0.01)
+async def test_idle_context_reset_reopens_through_the_supervisor(persistent_provider):
+    conn, factory = persistent_provider(context_reset_sec=0.01)
     state_at_open = []
 
     def recording_factory(**kwargs):
@@ -46,8 +46,8 @@ async def test_idle_context_reset_reopens_through_the_supervisor(provider):
         await conn.stop()
 
 
-async def test_rotation_defers_until_the_active_turn_ends(provider):
-    conn, factory = provider(watchdog_sec=0.05)
+async def test_rotation_defers_until_the_active_turn_ends(persistent_provider):
+    conn, factory = persistent_provider(watchdog_sec=0.05)
     await conn.start(ToolRegistry(), "system")
     try:
         turn = await conn.acquire_turn()
@@ -63,13 +63,13 @@ async def test_rotation_defers_until_the_active_turn_ends(provider):
 
 
 @pytest.mark.parametrize("pending", ["requested", "deferred"])
-async def test_unplanned_drop_does_not_inherit_the_rotation_zero_backoff(provider, pending):
+async def test_unplanned_drop_does_not_inherit_the_rotation_zero_backoff(persistent_provider, pending):
     delays = []
 
     async def sleep(seconds):
         delays.append(seconds)
 
-    conn, factory = provider(
+    conn, factory = persistent_provider(
         sleep=sleep, watchdog_sec=0.05 if pending == "deferred" else None,
     )
     await conn.start(ToolRegistry(), "system")
@@ -87,8 +87,8 @@ async def test_unplanned_drop_does_not_inherit_the_rotation_zero_backoff(provide
         await conn.stop()
 
 
-async def test_watchdog_cancelled_on_teardown(provider):
-    conn, factory = provider(watchdog_sec=10.0)
+async def test_watchdog_cancelled_on_teardown(persistent_provider):
+    conn, factory = persistent_provider(watchdog_sec=10.0)
     await conn.start(ToolRegistry(), "system")
     task = conn._proactive_watchdog_task
     assert task is not None

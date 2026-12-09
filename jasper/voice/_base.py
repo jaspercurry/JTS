@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The skeleton every live-voice adapter subclasses: Gemini Live, OpenAI
-Realtime (and Grok, its subclass).
+Realtime (and Grok, its subclass) and OpenAI Live.
 
 `BaseLiveTurn` and `BaseLiveConnection` hold what the adapters share: the
 per-turn playout queue and its counters, the connection state machine,
@@ -151,6 +151,10 @@ class ToolCall:
 class BaseLiveTurn:
     """Shared state for `session.LiveTurn`; adapters supply `session.ProviderTurn`."""
 
+    owns_interruption = False
+    continuous_input = False
+    backend_pending = False
+    backend_completed_at = 0.0
     # The modality buckets this provider splits its counts into, keyed
     # as `usage.Pricing.estimate_cost` prices them. Empty reports the
     # scalars alone, which the store then prices as all-audio. Declare
@@ -880,11 +884,13 @@ class BaseLiveConnection:
         meter.mark_started()
         self._billable_activity_interval_open = True
 
-    def _mark_billable_activity_ended(self) -> None:
+    def _mark_billable_activity_ended(self, *, seconds: float | None = None) -> None:
+        """Close the open interval; `seconds` is the provider's own final
+        duration, when it reports one."""
         meter = self._billable_activity_meter
         if meter is None or not self._billable_activity_interval_open:
             return
-        meter.mark_ended()
+        meter.mark_ended(seconds=seconds)
         self._billable_activity_interval_open = False
 
     async def _take_turn_lock(self) -> bool:
