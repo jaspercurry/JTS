@@ -2,11 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Route tests for ``jasper.control.handlers.aec``.
-
-/aec/* and the USB-mic leg routes, including the ``aec_endpoints``
-persistence and reconciler-restart side effects they trigger.
-"""
+"""Route tests for ``jasper.control.handlers.aec``."""
 
 from __future__ import annotations
 
@@ -536,9 +532,7 @@ def test_usb_mic_recompose_routes_through_broker(monkeypatch):
     """Restarting the durable descriptor/producer apply job goes through the
     restart broker (reset-failed, then a no-block restart) instead of a
     hand-rolled systemctl call, so the crash budget and verb allowlist
-    apply. Both legs are bounded at _ONESHOT_KICK_TIMEOUT_SEC -- the reset
-    leg via reset_then_manage's own reset_timeout= -- so a wedged leg cannot
-    alone burn jasper-web's proxy budget."""
+    apply."""
     calls = _record_broker(monkeypatch)
 
     assert aec_routes._schedule_usb_gadget_recompose() is True
@@ -571,8 +565,7 @@ def test_aec_commission_starts_oneshot_when_idle(
 ):
     """POST /aec/commission on an idle box no-block-starts the root
     measurement oneshot through the restart broker and answers 202 with the
-    full /aec status body. No reset-failed leg: the unit is START_ONLY in the
-    broker, which would deny reset-failed against it anyway."""
+    full /aec status body."""
     base, _ = server_with_coordinator
 
     calls = _record_broker(monkeypatch)
@@ -645,14 +638,7 @@ def test_aec_commission_concurrent_second_click_starts_nothing(
     monkeypatch, server_with_coordinator,
 ):
     """Two interleaved POSTs race check-then-start: exactly one start, the
-    loser answers 409.
-
-    The first start blocks while a second POST is issued. Without the lock
-    the second request reaches the probe DURING the held start — the probe
-    snapshots `running` before releasing the first start, so it reads False
-    and a second start fires (starts == 2, both 202). With the lock the
-    second request cannot probe until the first completes, so it sees
-    running=True and answers 409 with nothing started."""
+    loser answers 409."""
     import threading
 
     base, _ = server_with_coordinator

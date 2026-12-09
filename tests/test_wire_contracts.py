@@ -2,19 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Cross-language / cross-process wire-contract guards.
-
-These tests pin the *names and shapes* that cross a language or process
-boundary — Rust daemon → Python consumer, bash writer → Rust reader,
-Python HTTP payload → dashboard ES module. Every consumer on these seams
-is fail-soft by design (a missing key degrades to null / a blank card /
-a silently-ignored env var), so drift never throws at runtime; it just
-quietly blanks a surface.
-
-Producers are executed wherever they can be. outputd's STATUS key set is
-pinned by `snapshot_json_emits_every_key_the_python_status_consumers_read`
-in `rust/jasper-outputd/src/state.rs`.
-"""
+"""Cross-language / cross-process wire-contract guards."""
 from __future__ import annotations
 
 import ast
@@ -68,12 +56,7 @@ _RUST_EMIT_RE = re.compile(
 
 
 def _rust_fn_bodies(src: str) -> dict[str, str]:
-    """Every `fn` body in rustfmt'd source, keyed by name.
-
-    Bodies are cut on the closing brace at the signature's own indent, which
-    brace counting cannot do here: the writers push literal `{` and `}` as
-    JSON text.
-    """
+    """Every `fn` body in rustfmt'd source, keyed by name."""
     bodies: dict[str, str] = {}
     lines = src.splitlines()
     for match in _RUST_FN_RE.finditer(src):
@@ -250,12 +233,7 @@ def _dotted_name(node: ast.AST) -> str | None:
 
 
 def _resolve_read(node: ast.AST, env: dict[str, tuple[str, ...]]) -> tuple[str, ...] | None:
-    """The `(root, key, key, ...)` an expression reads, or None.
-
-    Follows the fail-soft spellings these consumers actually use: `.get("k")`
-    with or without a default, `["k"]`, `x.get("k") or {}`, and the
-    `x.get("k") if isinstance(...) else None` guard.
-    """
+    """The `(root, key, key, ...)` an expression reads, or None."""
     if isinstance(node, ast.Name):
         return env.get(node.id, (node.id,))
     if isinstance(node, ast.Attribute):
@@ -299,13 +277,7 @@ def _record_reads(node: ast.AST, env: dict, out: set[tuple[str, ...]]) -> None:
 
 
 def _walk_reads(node: ast.AST, env: dict, out: set[tuple[str, ...]]) -> None:
-    """Collect every resolvable read, tracking `name = <read>` aliases.
-
-    Aliases are what make the walk see anything at all: every consumer binds
-    the block first (`refs = status.get("reference_outputs")`) and reads keys
-    off the binding. A rebinding to something unresolvable drops the alias, so
-    a name reused for an unrelated value cannot forge a path.
-    """
+    """Collect every resolvable read, tracking `name = <read>` aliases."""
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
         inner = dict(env)
         args = node.args
@@ -447,15 +419,7 @@ def test_status_path_exceptions_stay_accurate():
 
 
 def test_aec_init_reads_the_chip_ref_sample_ring_outputd_publishes():
-    """The chip-ref writer's per-write observation ring (#2253).
-
-    The one STATUS surface whose ABSENCE is a hard refusal rather than a blank
-    card: `jasper-aec-init` cannot assemble a K window from the single latest
-    reading at outputd's ~2 reads/s, so a missing ring parks the box. Read the
-    shape outputd's `snapshot_json_reports_the_chip_ref_writers_recent_
-    observations` builds; the ring depth its Python stand-in models must match
-    the daemon's declared capacity, a constant no Python path can reach.
-    """
+    """The chip-ref writer's per-write observation ring (#2253)."""
     writes = _reference_writes({
         RECENT_WRITES_KEY: [
             {
@@ -520,16 +484,6 @@ def _fanin_dispatch_verbs() -> set[str]:
 async def test_fanin_control_command_vocabulary_matches_mux(monkeypatch, tmp_path):
     """Every verb mux puts on fan-in's control UDS is one fan-in dispatches,
     and every one of them goes to the socket mux is configured with.
-
-    The mux half is OBSERVED — a real `Mux` drives the real gate transitions
-    against a recording transport — so this compares the two owners rather
-    than a substring of either. The same drive owns the socket half: a
-    mutation that split off onto the compiled-in default under an operator's
-    ``JASPER_FANIN_CONTROL_SOCKET`` override would talk to a different daemon
-    than STATUS does. `tests/test_platform_uds.py` owns the client's own wire
-    behaviour (one bounded exchange, raise on an ``{"error": ...}`` body);
-    fan-in's `state_server_wire_contract_returns_valid_json_for_status_trim_
-    and_errors` owns the responses.
     """
     override = "/tmp/override.sock"
     sent: list[tuple[str, str]] = []
@@ -569,16 +523,7 @@ def test_control_socket_paths_agree_across_processes(monkeypatch):
     """fan-in's control socket path is a hardcoded Rust constant (its
     config.rs reads no env override), outputd's unit pins the env explicitly,
     and mux's is hardcoded on both sides — fan-in's source-notify thread spells
-    it in Rust, so it is pinned against the Python constant here. Every Python
-    consumer below resolves the shared constant, so
-    the VALUE each process will connect to is asserted here: if either daemon
-    moves its socket, every consumer moves with it in the same PR.
-
-    One is deliberately absent. ``jasper.mux`` resolves
-    ``JASPER_FANIN_CONTROL_SOCKET`` at import time, so an operator exercising
-    that documented override would redden this; its default IS the shared
-    constant by construction, and
-    ``test_fanin_control_command_vocabulary_matches_mux`` owns the override.
+    it in Rust, so it is pinned against the Python constant here.
     """
     from jasper import mux
     from jasper.cli.doctor import audio_runtime_fanin, audio_runtime_outputd
@@ -633,14 +578,6 @@ async def test_state_aggregate_probes_both_daemon_control_sockets(
 ):
     """`/state` reaches both daemons over the paths their units bind, and
     forks nothing to do it (ADR-0233 rule 2).
-
-    Run the real aggregate with a recording status probe: a probe that moved
-    to a different socket, or stopped being called at all, is the drift this
-    exists to catch. The spawn ban is the other half of the same contract —
-    a probe that needs `busctl`, `nmcli` or `journalctl` reads a sampler that
-    already holds the fact, or moves to the doctor. Spawns are recorded rather
-    than raised on: the aggregate is fail-soft, so a raising stub would be
-    swallowed by the very handler that hides the fork.
     """
     from jasper.control import state_aggregate
 
@@ -757,13 +694,7 @@ async def test_state_carries_its_schema_version(monkeypatch, tmp_path):
 
 
 async def test_state_opens_no_secret_compartment(monkeypatch, tmp_path):
-    """No /state section reads a secrets compartment (ADR-0270).
-
-    The tool catalog, the chat store, the HA probe and `voice.model` each
-    merged the full env-file set — three compartment files opened on every
-    uncached build for fields nothing read. The configured provider is the
-    case that bites: the merge runs only on that branch.
-    """
+    """No /state section reads a secrets compartment (ADR-0270)."""
     import builtins
     from pathlib import Path
 
@@ -827,11 +758,7 @@ def _payload_key_names(payload: object) -> set[str]:
 
 
 def _system_snapshot_payload() -> dict:
-    """Run the real /system/snapshot builder with its samplers absent.
-
-    Every sampler slot is optional by design (the route answers a direct CLI
-    invocation too), so a bare handler exercises the payload assembly itself.
-    """
+    """Run the real /system/snapshot builder with its samplers absent."""
     from jasper.control.handlers.system import SystemRoutes
 
     class _Probe(SystemRoutes):
@@ -915,14 +842,7 @@ _HEALTH_SAMPLED_AT = 1000.0
 
 
 def test_dashboard_audio_health_keys_exist_in_normalized_sampler():
-    """Every name the Audio view reads must survive producer → payload.
-
-    The incident and session halves are driven through `IssueTracker` /
-    `SessionRollup` rather than hand-built: the session dict reaches the
-    payload verbatim, so a rename there would otherwise stay green while the
-    card blanks, and the incident lifecycle (recovered records, coalesced
-    counts) is what puts `recurrence` and the duration fields on it at all.
-    """
+    """Every name the Audio view reads must survive producer → payload."""
     from jasper.control.audio_health import compose_audio_health
     from jasper.control.audio_incidents import IssueTracker, SessionRollup, issue_row
 
@@ -995,17 +915,7 @@ def _js_property_accesses(js: str) -> set[str]:
 
 
 def test_dashboard_transport_park_keys_exist_in_park_snapshot():
-    """Every name the park card reads must survive the park reader → payload.
-
-    Both snapshot shapes are driven from the real module: the healthy envelope
-    (which carries `error` only on the unavailable branch, so a deliberately
-    unreadable topology produces that one) plus a real `TransportPark` record
-    for the per-park names.
-
-    Both halves compare WHOLE names — a token set on the JS side, the payload's
-    own key set on the other — so neither direction can be satisfied by a
-    longer name that merely contains the pinned one.
-    """
+    """Every name the park card reads must survive the park reader → payload."""
     from jasper.control import transport_eligibility
 
     js = _js_property_accesses(_system_status_js_text())

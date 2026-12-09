@@ -262,8 +262,7 @@ async def test_travel_routes_pack_dispatches_through_executor_boundary():
 def test_travel_routes_schema_has_no_empty_enum_value_and_is_optional():
     """Gemini's Live API closes the connection (error 1007,
     BidiGenerateContentRequest.setup validation) if a tool's `enum` contains
-    "". `travel_mode` must express "no preference" by omission, not by an
-    empty-string enum member."""
+    ""."""
     travel_mode_schema = TRAVEL_ROUTES_TOOL_PARAMETERS["properties"]["travel_mode"]
     assert "" not in travel_mode_schema["enum"]
     assert "travel_mode" not in TRAVEL_ROUTES_TOOL_PARAMETERS["required"]

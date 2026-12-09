@@ -2,15 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The graph-swap duck's settle budget assumes CamillaDSP's default ramp.
-
-`CamillaController._graph_mutation` ducks the main fader, waits
-`MAIN_VOLUME_RAMP_SETTLE_S`, then swaps the graph. That wait only covers the
-fade while `devices.volume_ramp_time` is unset, which is CamillaDSP 4.1.3's
-400 ms default. A generator that started emitting a longer ramp would swap
-mid-fade — silently, and in the loud direction — so the claim is pinned here
-rather than left as a comment.
-"""
+"""The graph-swap duck's settle budget assumes CamillaDSP's default ramp."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -49,11 +41,7 @@ def test_shipped_camilla_configs_leave_volume_ramp_time_at_the_default() -> None
 def test_no_camilla_config_generator_emits_volume_ramp_time() -> None:
     """Shipped YAML is only half the surface: correction, sound, and
     active-speaker configs are generated at runtime by these emitters.
-
-    `deploy/bin` is scanned alongside `jasper/` because the operator-side
-    scripts there rewrite CamillaDSP configs too (jasper-camilla-recover,
-    the crossover and pipe guards), and because AirPlay's volume hook now
-    lands on the fader whose ramp this budget covers (ADR-0206).
+    See ADR-0206.
     """
     # Match the key as an emitter would write it — a quoted dict key or a
     # line of YAML template text — so prose mentioning it does not trip.

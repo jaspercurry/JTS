@@ -2,13 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the transit provider registry and the two NYC providers.
-
-The subway provider is data-driven (CSV bundled in the package), so its
-tests are deterministic. The bus provider hits BusTime over HTTP — we
-construct a `_NycBus` instance with an injected `httpx.MockTransport`
-so the test suite stays offline.
-"""
+"""Tests for the transit provider registry and the two NYC providers."""
 from __future__ import annotations
 
 import asyncio
@@ -192,10 +186,7 @@ def test_nyc_bus_find_stops_parses_oba_response():
 
 def test_nyc_bus_find_stops_parses_routes_as_dict_list():
     """MTA's BusTime production response embeds `routes` as a list of
-    route dicts (not string IDs in a separate references block).
-    Regression for the "unhashable type: dict" crash that surfaced
-    live: dict-shape routes must be parsed by extracting shortName
-    directly, not by route_map lookup."""
+    route dicts (not string IDs in a separate references block)."""
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json={
             "data": {

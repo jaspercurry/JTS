@@ -2,36 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Contracts for scripts/tense-grep.sh's two scopes.
-
-#2325: the default (no-arg) scope is the merge base with origin/main, so
-it can only ever falsify prose in files the CURRENT branch's own diff
-touches. A cutover PR that deletes or supersedes a subsystem can leave a
-now-false "nothing produces this yet" sitting in a module the diff never
-opens -- the concrete instance was `jasper/active_speaker/crossover_v2/
-contracts.py` still declaring three types inert after a PR that never
-touched the file falsified that claim. `--all` sweeps every repo-tracked
-file instead, for a manual once-per-deletion-PR baseline (AGENTS.md doc
-rule 11).
-
-The critical regression this file guards against: `--all` silently
-falling back to the changed-files scoping (a copy/paste that reuses the
-diff instead of `git ls-files`, or a future edit that merges the two
-branches carelessly). The smoke tests below plant a match OUTSIDE the
-branch diff and assert `--all` still finds it while the default scope
-still misses it -- either direction would fail under that regression.
-
-This is advisory tooling (not wired into any CI lane): the smoke tests
-below are the ones that would catch the script silently losing its
-scoping distinction, not a full behavioral spec of its output shape.
-
-These tests spawn real `git` and `bash` subprocesses (one script
-invocation is a handful of git/grep/cut forks, not the long nmcli/awk/sed
-chains test_wifi_guardian_script.py works around) -- if this file ever
-flakes with a bare "posix_spawn"/EAGAIN/EMFILE-shaped failure on a loaded
-macOS box, that's the same transient fork-exhaustion class documented
-there, not a real regression; re-run before investigating the script.
-"""
+"""Contracts for scripts/tense-grep.sh's two scopes."""
 from __future__ import annotations
 
 from pathlib import Path

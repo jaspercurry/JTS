@@ -75,11 +75,7 @@ def _hourly_block(
     prob: int = 10,
 ) -> dict:
     """Build a parallel-arrays hourly block starting at <date>T<HH>:00,
-    `count` entries long, with predictable values for assertions.
-    `code` and `prob` are constant across the block by default, which
-    makes hourly-vs-daily aggregates internally consistent — pass an
-    explicit hourly dict to `_open_meteo_response` for tests that
-    need varying values across the day."""
+    `count` entries long, with predictable values for assertions."""
     times = [f"{date}T{(start_hour + i) % 24:02d}:00" for i in range(count)]
     return {
         "time": times,
@@ -259,8 +255,7 @@ def test_build_summary_daily_next_14d_caps_at_returned_length():
 def test_build_summary_today_reflects_remaining_hours_not_whole_day():
     """Open-Meteo's daily.precipitation_probability_max and weather_code
     aggregate over the WHOLE day, so morning rain that's already passed
-    keeps showing up in `today` all afternoon. Verify today's summary
-    reflects only the remaining hours from the current local time."""
+    keeps showing up in `today` all afternoon."""
     # Today has rain from 04:00–08:00 (70%, code 63), then clears.
     # Current time is 14:30 — rain is in the past.
     today_hours = {
@@ -792,17 +787,7 @@ def test_wmo_descriptions_complete():
 
 def test_get_weather_tool_routes_rain_timing_to_next_rain_window():
     """Regression for the bug where the model would answer 'when will
-    it rain' with only the start time. PR #182 added the precomputed
-    next_rain_window field + tool docstring guidance, but missed
-    updating SYSTEM_INSTRUCTION's get_weather block, which still only
-    mentioned precipitation_probability + will_rain. The model
-    followed the system instruction and skipped the end time.
-
-    Post-Path-B (2026-05-23): the system
-    instruction holds only cross-tool meta-rules. Per-tool conditional
-    rules (including the rain-timing routing for get_weather) live in
-    the tool's model-facing description. This test pins the guidance so
-    the regression can't slip back in."""
+    it rain' with only the start time."""
     import re
     from jasper.tools.weather import make_weather_tools
 

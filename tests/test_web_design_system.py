@@ -2,11 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Invariants for the shared canonical design system.
-
-The redesigned management UI shares one stylesheet — deploy/assets/app.css —
-served static by nginx and linked via jasper.web.chrome.canonical_page().
-"""
+"""Invariants for the shared canonical design system."""
 from __future__ import annotations
 
 import re
@@ -161,11 +157,7 @@ _PAGE_TEXT_TIER = re.compile(
 def test_pages_do_not_invent_their_own_text_tiers():
     """design-language.md §4: a text colour derived by weakening a foreground
     token is a fourth tier invented in one file. Mixing belongs in the token
-    layer, where --muted-faint is defined once.
-
-    `sound.css` is a known, ledgered exception outside the measurement-flow
-    pass's surfaces; it is listed rather than migrated so this guard can stay
-    exact about what remains."""
+    layer, where --muted-faint is defined once."""
     ledgered = {"deploy/assets/sound-profile/sound.css"}
     offenders: list[str] = []
     for path in _focus_ring_css_sources():
@@ -214,11 +206,7 @@ TYPE_LADDER_PX = {"11px", "12px", "13px", "14px", "16px"}
 
 
 def _off_ladder_sizes(css: str) -> set[str]:
-    """font-size values that are not on the ladder.
-
-    NB `em` is relative-to-parent sizing, not a ladder step, so it is skipped —
-    but the check must not also swallow `rem`, which IS an absolute size and is
-    exactly what this guard exists to catch."""
+    """font-size values that are not on the ladder."""
     out: set[str] = set()
     for raw in re.findall(r"font-size:\s*([^;}]+)", css):
         value = raw.strip()

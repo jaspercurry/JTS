@@ -2,15 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The classification instrument, against known answers it must get right.
-
-Every fixture here is SYNTHETIC and its answer is known before the instrument
-runs: a minimum-phase resonance built from an RBJ peaking filter is a
-minimum-phase peak by construction, its inverted twin is a minimum-phase dip,
-and an all-pass changes nothing a magnitude measurement can see. That is the
-only way to test a classifier — a real capture has no ground truth to check it
-against, which is exactly why the instrument carries controls at all.
-"""
+"""The classification instrument, against known answers it must get right."""
 
 from __future__ import annotations
 
@@ -222,15 +214,7 @@ _SHOULDER_SEARCH_OCT = 1.0
 
 
 def test_the_detrend_shoulders_of_a_resonance_are_not_features(peak_artifact):
-    """A one-octave baseline manufactures a trough on each flank of a peak.
-
-    The 2026-08-20 first draft of the detector reported both of them as
-    minimum-phase DIPS, either side of a resonance that has none — and a dip's
-    own shoulders are peaks, which could vouch for a cut at a frequency the
-    speaker is flat at. The two-sided prominence read off the PRE-detrend curve
-    is what rejects them, so this asserts that within an octave of the
-    resonance the instrument found the resonance and nothing else.
-    """
+    """A one-octave baseline manufactures a trough on each flank of a peak."""
     near = [
         row["hz"]
         for row in peak_artifact["rows"]
@@ -251,20 +235,7 @@ _ROOM_ARRIVAL_GAIN = 0.5
 
 
 def test_a_reflection_inside_the_window_is_classified_as_the_room(tmp_path):
-    """The gate test's own known answer, and the one a cut must never be aimed at.
-
-    A quiet delayed copy is MINIMUM phase (``|g| < 1``), so the excess-GD test
-    alone would call this a driver defect. The gate ladder is what separates
-    them: shorten the window past the arrival and the feature collapses far
-    beyond anything the matched-Q null model loses, which is
-    :data:`~jasper.active_speaker.crossover_v2.feature_classifier.GATE_MOVED`
-    and therefore ``room``.
-
-    These captures are repeat takes at ONE pose, so their across-pose sigma is
-    capture noise and the growth ratio is not read — this is the corrected-
-    delta route deciding alone, which is the route a round with no real pose
-    cloud still has.
-    """
+    """The gate test's own known answer, and the one a cut must never be aimed at."""
     ir = ep.add_delayed_copy(_flat_ir(), _ROOM_ARRIVAL_GAIN, _ROOM_ARRIVAL_MS, SR)
     bundle, _ = _bundle(tmp_path, ir)
     captures = fx.load_kept_captures(bundle)
@@ -304,15 +275,7 @@ _WIDE_LADDER_MS = (3.0, 5.0, 7.0, 9.0, 11.0)
 
 
 def test_a_commanded_gate_ladder_reports_per_rung_facts(tmp_path):
-    """6.1: every commanded rung, including ones past SEARCH_T_MAX_MS, is a fact.
-
-    A caller who commands a wider ladder gets every rung's own reading back,
-    additively, with nothing clamped at the shipped ceiling. The ladder is the
-    gate sweep's and the PRIMARY window is this instrument's, and the two are
-    independent: a commanded ladder replaces the engine's rungs and leaves the
-    primary — the window the phase test, the detector and the trusted band are
-    read through — exactly where it was.
-    """
+    """6.1: every commanded rung, including ones past SEARCH_T_MAX_MS, is a fact."""
     bundle, _ = _bundle(tmp_path, _resonant_ir(+3.0))
     captures = fx.load_kept_captures(bundle)
     artifact = fx.classify_round(captures, at=[RESONANCE_HZ], gates_ms=_WIDE_LADDER_MS)
@@ -382,13 +345,7 @@ _FDW_HF_NULL_HZ = 1750.0
 
 
 def test_fdw_5_excludes_a_reflection_the_fixed_gate_retains(tmp_path):
-    """6.10: the asymmetry ADR-0201 funds FDW to surface, pinned as facts.
-
-    Never a verdict here -- the reading rule ("disagreement is reflection
-    evidence") is guide content, not code (ADR-0201); this only pins that
-    the two windows disagree on this synthetic reflection the way the
-    physics says they must.
-    """
+    """6.10: the asymmetry ADR-0201 funds FDW to surface, pinned as facts."""
     ir = ep.add_delayed_copy(
         _flat_ir(), _FDW_REFLECTION_GAIN, _FDW_REFLECTION_MS, SR
     )
@@ -414,12 +371,7 @@ def test_cycles_in_primary_gate_is_frequency_times_the_primary_window(
 
 
 def test_the_egd_window_source_names_the_gate_and_lead_it_reads(peak_artifact):
-    """6.11b: the receipt. Investigated and judged deliberate and defensible
-    -- reflection-freeness (``DEFAULT_GATE_MS`` is already the longest window
-    the product ever calls reflection-free) with the C1/C3 controls
-    calibrated to this exact window on this round's own IR -- so nothing
-    about the window itself changed here, only the disclosure.
-    """
+    """6.11b: the receipt."""
     source = peak_artifact["measurement"]["egd_window_source"]
     assert source == {
         "kind": fx.EGD_WINDOW_KIND,
@@ -429,13 +381,7 @@ def test_the_egd_window_source_names_the_gate_and_lead_it_reads(peak_artifact):
 
 
 def test_the_cli_gates_ms_flag_reaches_the_banked_artifact(tmp_path, capsys):
-    """6.1: ``--gates-ms`` is not merely parsed -- it reaches classify_round.
-
-    It REPLACES the engine's ladder rather than adding to it, and the primary
-    window is not folded in: the two are independent choices now that the
-    ladder compares its own shortest and longest valid rungs instead of
-    everything against the primary.
-    """
+    """6.1: ``--gates-ms`` is not merely parsed -- it reaches classify_round."""
     bundle, _ = _bundle(tmp_path, _resonant_ir(+3.0))
     code = cli.main([
         "classify-features", str(bundle),
@@ -451,13 +397,7 @@ def test_the_cli_gates_ms_flag_reaches_the_banked_artifact(tmp_path, capsys):
 def test_a_single_rung_ladder_refuses_the_ladder_by_name_and_still_classifies(
     tmp_path, capsys
 ):
-    """One rung compares with nothing, and that costs the window verdict only.
-
-    The engine raises on a ladder it cannot walk. Letting that out would turn
-    a mistyped flag into an unreadable round -- so it is folded into the same
-    named ladder refusal a round with no radiated band gets, and every other
-    fact still reports.
-    """
+    """One rung compares with nothing, and that costs the window verdict only."""
     bundle, _ = _bundle(tmp_path, _resonant_ir(+3.0))
     code = cli.main([
         "classify-features", str(bundle),
@@ -479,12 +419,7 @@ def test_a_single_rung_ladder_refuses_the_ladder_by_name_and_still_classifies(
 def test_the_pose_each_ladder_row_belongs_to_is_banked_once_for_the_round(
     peak_artifact,
 ):
-    """Who a pose IS does not vary with the bin, so it is not banked per bin.
-
-    The engine keys every feature's pose rows on ``pose_key`` alone; the
-    triple that key is built from, and the capture behind it, are the ROUND's
-    facts and sit beside the frame they were read in.
-    """
+    """Who a pose IS does not vary with the bin, so it is not banked per bin."""
     banked = peak_artifact["measurement"]["gate_ladder_poses"]
     assert banked, peak_artifact["measurement"]["gate_ladder_refused"]
     assert [pose["capture_id"] for pose in banked] == (
@@ -508,11 +443,7 @@ _READABLE_SIGMA_DB = 0.5
 
 
 def _swept(*, verdict=WINDOW_STABLE, reasons=(), corrected_delta_db=0.0):
-    """One feature as :mod:`.gate_sweep` publishes it, window-stable by default.
-
-    The ROUTES are the engine's and are pinned in its own tests; what the
-    composer decides is what each of its three words costs a row.
-    """
+    """One feature as :mod:`.gate_sweep` publishes it, window-stable by default."""
     priced = verdict != WINDOW_UNRESOLVED
     return {
         "bin_hz": RESONANCE_HZ,
@@ -546,12 +477,7 @@ def _swept(*, verdict=WINDOW_STABLE, reasons=(), corrected_delta_db=0.0):
 
 
 def _composed(**overrides):
-    """One row through the composer, off a sweep that is stable by default.
-
-    Lets a case move exactly one input and read the verdict, which is how the
-    thresholds below are bracketed without either case being written as a
-    multiple of the constant it is testing.
-    """
+    """One row through the composer, off a sweep that is stable by default."""
     egd = {
         "pooled_excursion_us": overrides.pop("excursion_us", 0.0),
         "sd_us": 0.0,
@@ -596,25 +522,14 @@ def _composed(**overrides):
 def test_the_excess_gd_fraction_decides_the_phase_class(
     excursion_us, expected_egd, expected_class
 ):
-    """`interference-barred` is the instrument's headline safety verdict.
-
-    It is the answer that says a filter is STRUCTURALLY the wrong tool — a cut
-    aimed at a cancellation lowers the direct sound and its delayed copy
-    together — so the branch that produces it needs its own known input, not
-    coverage borrowed from a fixture that never reaches it.
-    """
+    """`interference-barred` is the instrument's headline safety verdict."""
     composed = _composed(excursion_us=excursion_us)
     assert composed["egd_verdict"] == expected_egd
     assert composed["classification"] == expected_class
 
 
 def test_a_barred_feature_stays_barred_when_the_gate_also_moved():
-    """Precedence: a cancellation is not reclassified as the room.
-
-    Both are refusals, so the ORDER looks harmless — but the two send a reader
-    somewhere different, and `interference-barred` is the one that says no
-    filter of either sign belongs here.
-    """
+    """Precedence: a cancellation is not reclassified as the room."""
     composed = _composed(
         excursion_us=400.0,
         sweep_kwargs={"verdict": WINDOW_MOVED, "reasons": [ROUTE_DEPTH_DELTA]},
@@ -650,28 +565,14 @@ def test_a_barred_feature_stays_barred_when_the_gate_also_moved():
 def test_the_engines_window_verdict_is_what_the_row_classifies_on(
     sweep_kwargs, expected_gate, expected_class
 ):
-    """A mapping, not a second rule.
-
-    :mod:`.gate_sweep` decides what counts as the window having moved a
-    feature and its own tests bracket every threshold; what is pinned here is
-    that each of its three words reaches the register intact -- and in
-    particular that ``unresolved`` costs the phase class rather than being
-    read as the ``STABLE`` half of a ``defect-*`` verdict.
-    """
+    """A mapping, not a second rule."""
     composed = _composed(sweep_kwargs=sweep_kwargs)
     assert composed["gate_verdict"] == expected_gate
     assert composed["classification"] == expected_class
 
 
 def test_a_ladder_that_did_not_run_never_vouches_for_a_filter():
-    """An unrun window test is ``ambiguous``, and never ``STABLE``.
-
-    ``STABLE`` is a finding -- the feature survived the ladder -- and it is
-    half of what a ``defect-*`` verdict vouches a filter with. A round with
-    one pose, or a ladder of one rung, gets no ladder at all, and reading that
-    silence as a pass would vouch for a filter aimed at a feature nothing
-    checked for the room.
-    """
+    """An unrun window test is ``ambiguous``, and never ``STABLE``."""
     composed = _composed(ladder_refusal={"reason": fx.GATE_LADDER_NEEDS_TWO_RUNGS})
     assert composed["gate_verdict"] == UNRESOLVED
     assert composed["classification"] == UNRESOLVED
@@ -692,11 +593,7 @@ def test_a_flat_speaker_refuses_by_name(tmp_path):
 
 
 def test_controls_separate_a_cancellation_from_its_minimum_phase_twin(peak_artifact):
-    """C4 against C4b: same comb geometry, opposite phase class.
-
-    If these did not separate, every verdict above would be a coin toss, and
-    the fraction each feature is scored against would have no scale.
-    """
+    """C4 against C4b: same comb geometry, opposite phase class."""
     verdict = peak_artifact["controls"]["verdict"]
     assert verdict["passes"] is True
     assert verdict["C4_min_separation_us"] > verdict["C4_required_separation_us"]
@@ -705,12 +602,7 @@ def test_controls_separate_a_cancellation_from_its_minimum_phase_twin(peak_artif
 
 
 def test_a_minimum_phase_magnitude_change_reads_flat(peak_artifact):
-    """C1 and C3 are both NEGATIVE controls, and C3 deliberately so.
-
-    ``h(t) - 0.5*h(t-0.4ms)`` is the research spec's own "interference" case,
-    and ``|g| < 1`` puts every zero inside the unit circle — it is MINIMUM
-    phase. Flagging it would be a false positive, not a pass.
-    """
+    """C1 and C3 are both NEGATIVE controls, and C3 deliberately so."""
     controls = peak_artifact["controls"]
     assert max(
         abs(v) for v in controls["C1_min_phase_peaking"]["delta_us"].values()
@@ -728,12 +620,7 @@ def test_an_allpass_recovers_its_own_group_delay(peak_artifact):
 
 
 def _controls(ir: np.ndarray, features: list[float]) -> dict:
-    """The control suite on a synthetic host, at the instrument's own defaults.
-
-    Straight at the suite rather than through a bundle: the subject here is its
-    own arithmetic, and the frequencies it is read at have to be commanded
-    rather than left to whatever the detector finds.
-    """
+    """The control suite on a synthetic host, at the instrument's own defaults."""
     trusted = (f_trusted_floor_hz(fx.DEFAULT_GATE_MS * 1e-3), fx.TRUSTED_CEILING_HZ)
     return fx._run_controls(
         ir, SR, features, gate_ms=fx.DEFAULT_GATE_MS, trusted_band_hz=trusted
@@ -747,14 +634,7 @@ def _band_edge_hz() -> float:
 
 
 def test_the_c3_control_reads_flat_at_the_bottom_of_the_classifiable_band():
-    """C3's known answer is flat at EVERY frequency a feature may be admitted at.
-
-    Issue #3493: on a bare synthetic host, with C1/C2/C4 all clean, C3 read
-    10.5 us against its own 10.0 us bar at the lowest frequency
-    :func:`classifiable_band_hz` allows — so the suite was failing itself, and
-    a rig that happened to detect a feature near the band edge could never be
-    certified. The bias belongs to the injection, not to any capture.
-    """
+    """C3's known answer is flat at EVERY frequency a feature may be admitted at."""
     verdict = _controls(_resonant_ir(+3.0), [_band_edge_hz(), RESONANCE_HZ])["verdict"]
     assert verdict["C3_max_false_positive_us"] < verdict["C3_limit_us"]
     assert verdict["failed"] == []
@@ -762,12 +642,7 @@ def test_the_c3_control_reads_flat_at_the_bottom_of_the_classifiable_band():
 
 
 def test_a_genuinely_non_minimum_phase_host_still_fails_c3():
-    """Removing the injection's own artifact is not a rubber stamp.
-
-    ``CONTROL_COMB_NMP_GAIN`` is the module's own ``|g| > 1``: a host the
-    chain genuinely cannot read flat. #3493 bars clearing this control by
-    widening it, and it equally bars clearing it by over-subtracting.
-    """
+    """Removing the injection's own artifact is not a rubber stamp."""
     host = ep.add_delayed_copy(_flat_ir(), fx.CONTROL_COMB_NMP_GAIN, 0.9, SR)
     verdict = _controls(host, [1800.0, RESONANCE_HZ])["verdict"]
     assert verdict["passes"] is False
@@ -776,12 +651,7 @@ def test_a_genuinely_non_minimum_phase_host_still_fails_c3():
 
 
 def test_the_c3_verdict_discloses_the_injection_bias_it_removed():
-    """#3480: a refusal has to say what moved, and only ``verdict`` rides one.
-
-    The bar itself is untouched — the artifact was removed, not tolerated —
-    and the amount removed at the band edge is larger than the whole bar,
-    which is the finding rather than a detail.
-    """
+    """#3480: a refusal has to say what moved, and only ``verdict`` rides one."""
     controls = _controls(_resonant_ir(+3.0), [_band_edge_hz(), RESONANCE_HZ])
     verdict = controls["verdict"]
     assert verdict["C3_limit_us"] == fx.CONTROL_MAX_ECHO_FALSE_POSITIVE_US == 10.0
@@ -796,11 +666,7 @@ def test_the_c3_verdict_discloses_the_injection_bias_it_removed():
 
 
 def test_the_bias_removal_is_defined_only_where_the_injection_is_minimum_phase():
-    """``|g| >= 1`` is signal, not artifact, and subtracting it would blind C3.
-
-    The one way this correction could become the rubber stamp #3493 forbids,
-    closed at the seam rather than left to a comment.
-    """
+    """``|g| >= 1`` is signal, not artifact, and subtracting it would blind C3."""
     trusted = (f_trusted_floor_hz(fx.DEFAULT_GATE_MS * 1e-3), fx.TRUSTED_CEILING_HZ)
     with pytest.raises(ValueError):
         ep.injection_excess_gd(
@@ -811,16 +677,7 @@ def test_the_bias_removal_is_defined_only_where_the_injection_is_minimum_phase()
 def test_failing_controls_withhold_the_phase_class_and_nothing_else(
     tmp_path, monkeypatch
 ):
-    """The gate is live, and it costs the PHASE test only.
-
-    All four controls calibrate the excess-group-delay scale; none of them
-    touches the magnitude ladder, whose verdict has a null model of its own. So
-    a failed suite withholds ``egd_verdict`` (and with it every ``defect-*``
-    verdict a filter could be vouched by) and publishes the window evidence it
-    never invalidated. Mutating the bar rather than corrupting a capture is
-    deliberate — it proves the withholding is driven by the CONTROL VERDICT and
-    not by some other property of a degraded signal.
-    """
+    """The gate is live, and it costs the PHASE test only."""
     monkeypatch.setattr(fx.controls, "CONTROL_MAX_FALSE_POSITIVE_US", 0.0)
     artifact = _classify(tmp_path, _resonant_ir(+3.0))
 
@@ -874,14 +731,7 @@ def test_lateral_per_driver_capture_classifies_without_inventing_timing(tmp_path
     pytest.param(("lateral",), None, NO_KEPT_TAKES, id="an_older_bank_with_no_run_manifest"),
 ])
 def test_each_way_to_reach_no_kept_take_refuses_under_its_own_name(tmp_path, capsys, phases, manifest, expected):
-    """#3480: one slug covered situations with different remedies.
-
-    A bundle that banked no take is the wrong round. One whose takes are all of
-    a phase classification cannot read (``measure`` is per-driver, not the
-    summed response) needs a verify or lateral round. One whose verify or
-    lateral takes the round kept none of, each refused or replaced or no run
-    manifest selecting it, is the right shape and says so.
-    """
+    """#3480: one slug covered situations with different remedies."""
     bundle, positions = _bundle(tmp_path, _resonant_ir(+3.0), phases=phases)
     if manifest == "refused":
         write_bundle_manifest(bundle, refused={path.stem for path in positions.glob("*.json")})
@@ -963,12 +813,7 @@ def test_a_kept_take_classifies_as_a_fresh_decode_of_its_recording_does(tmp_path
 
 
 def test_the_artifact_conforms_to_the_register(peak_artifact):
-    """The register's own reader types every row this instrument emits.
-
-    Imported, not restated: a schema this test spelled out itself would be a
-    second source of truth for the shape, and the one that matters is whatever
-    ``read_feature_verdicts`` accepts.
-    """
+    """The register's own reader types every row this instrument emits."""
     verdicts = read_feature_verdicts(peak_artifact)
     assert len(verdicts) == len(peak_artifact["rows"])
     for verdict, row in zip(verdicts, peak_artifact["rows"]):
@@ -996,20 +841,7 @@ def test_the_artifact_conforms_to_the_register(peak_artifact):
 def test_the_register_enumerates_exactly_the_columns_this_instrument_writes(
     peak_artifact, dip_artifact,
 ):
-    """``LAB_ROW_FIELDS`` is the packet's allowlist, so drift silently narrows it.
-
-    The evidence packet copies a banked row field by field through that tuple.
-    A column this instrument starts writing that nobody adds there would be
-    withheld from every reader — visible only as a name in ``redacted_fields``,
-    which is honest but is not what anyone intended. The reverse drift is worse
-    in a quieter way: a name left in the tuple after the instrument stops
-    emitting it makes the register describe a row that no longer exists.
-
-    Equality, both directions, against a real run rather than a fixture — the
-    instrument's own output is the only thing that can settle what it writes.
-    Order too: the tuple documents itself as the order the columns are written
-    in, and a claim about order that nothing checks is a claim that rots.
-    """
+    """``LAB_ROW_FIELDS`` is the packet's allowlist, so drift silently narrows it."""
     for artifact in (peak_artifact, dip_artifact):
         for row in artifact["rows"]:
             assert tuple(row) == LAB_ROW_FIELDS
@@ -1018,12 +850,7 @@ def test_the_register_enumerates_exactly_the_columns_this_instrument_writes(
 def test_every_uncertainty_the_register_labels_is_a_column_that_exists(
     peak_artifact,
 ):
-    """Labels for columns, not for hopes.
-
-    Both maps key on real row columns and never on each other's, so ``random``
-    versus ``systematic`` stays a statement about numbers a reader can actually
-    see, and no column is both an uncertainty and not one.
-    """
+    """Labels for columns, not for hopes."""
     row = peak_artifact["rows"][0]
     labelled = set(LAB_ROW_UNCERTAINTY) | set(LAB_ROW_NOT_AN_UNCERTAINTY)
 
@@ -1038,17 +865,7 @@ def test_every_uncertainty_the_register_labels_is_a_column_that_exists(
 def test_the_instrument_stamps_no_vertical_blindness_field(
     peak_artifact, dip_artifact,
 ):
-    """The capture geometry is disclosed ONCE, and not from here.
-
-    Every shape this instrument reads is still horizontal — that fact did not
-    change on 2026-08-21 and nothing here claims otherwise. What changed is
-    where it is said: the evidence packet's ``not_evaluated`` block states it
-    once, as ``vertical_plane_response``, for the whole corpus. A per-row flag
-    of that name is what #2783 was: two producers spelling one word two ways
-    (this instrument meant the PLANE, the 2026-08-19 lab tool meant "fewer than
-    two gates resolved"), with a boost bar honouring whichever it was handed.
-    The gate-resolution fact keeps its own honest name here.
-    """
+    """The capture geometry is disclosed ONCE, and not from here."""
     for artifact in (peak_artifact, dip_artifact):
         assert "vertical_blind" not in artifact["measurement"]
         assert "vertical_blind_note" not in artifact["measurement"]
@@ -1087,12 +904,7 @@ def test_the_artifact_states_every_threshold_it_used(peak_artifact):
 def test_the_operator_summary_is_one_line_per_row_under_any_disclosure(
     peak_artifact,
 ):
-    """What the view prints, owned beside the artifact whose columns it reads.
-
-    A round whose controls passed has no disclosure line, so the lines ARE the
-    rows; a failed suite prepends exactly one line, because an exit-0 round
-    that gave up its phase class must not read as a clean one.
-    """
+    """What the view prints, owned beside the artifact whose columns it reads."""
     clean = fx.summary_lines(peak_artifact)
     assert len(clean) == len(peak_artifact["rows"])
     assert all(f"{row['hz']:.0f} Hz" in line for row, line in zip(peak_artifact["rows"], clean))
@@ -1148,10 +960,6 @@ def test_off_axis_persistence_reads_present_and_not_resolved(tmp_path):
     """6.2: a feature present at every pose reads a depth/centre there; a
     pose whose curve never swept the feature's band reads not-resolved, and
     the block leads with the spread across the poses that DID resolve.
-
-    ``absent is not zero`` (the ticket's own words): the not-resolved pose's
-    numbers are ``None``, never a fabricated 0 dB, and it is out of the sigma
-    rather than in it as one.
     """
     bundle, _ = _bundle(tmp_path, _resonant_ir(+3.0))
     captures = fx.load_kept_captures(bundle)
@@ -1212,16 +1020,6 @@ def test_the_cli_reads_banked_lateral_poses_into_persistence(tmp_path, capsys):
     """6.2: the reuse this ticket requires, end to end -- ``load_round_pose_curves``
     reaches a REAL banked take file through the same reader
     ``jasper-round-views delay-landscape`` uses, never a second tree-walker.
-
-    The stop is banked TWICE -- a superseded first attempt whose curve never
-    swept the feature, then the retake the run manifest kept. Only the kept
-    take speaks for its stop: exactly one persistence entry, the retake's,
-    resolved. An include-all regression would read two poses; one that read
-    the superseded attempt would read unresolved.
-
-    The stop is a RAISED seat, so the entry's pose key carries both halves
-    of the pose -- bearing and elevation -- off the banked file, and so does
-    the take the window ladder read.
     """
     bundle, _ = _bundle(tmp_path, _resonant_ir(+3.0))
     superseded = _pose_curve(
@@ -1284,11 +1082,6 @@ def _kept_impulse_ir(fc: float, tau_s: float, *, ring: float = 0.5, noise: float
     """A kept impulse's shape: noise through the deconvolution pre-guard and
     after, then at its origin an impulse plus a decaying sinusoid of
     analytically KNOWN ring time.
-
-    Time-to-``DECAY_TARGET_DROP_DB`` of ``exp(-t/tau)`` is exactly
-    ``tau * ln(10^(DECAY_TARGET_DROP_DB/20))`` -- ``tau * ln(10)`` at the
-    shipped 20 dB target -- which is the known answer the controls below
-    grade :func:`fx._decay_read` against.
     """
     ir = np.random.default_rng(5).normal(0.0, noise, _KEPT_SAMPLES)
     ir[_ORIGIN] += 1.0
@@ -1369,13 +1162,7 @@ def test_the_artifact_carries_the_decay_field_with_units(peak_artifact):
 
 
 def test_the_vectorised_slope_matches_a_least_squares_fit():
-    """The group-delay derivative is a prefix-sum OLS; pin it against polyfit.
-
-    A per-bin ``polyfit`` over ~21 000 in-band bins is what this replaced, and
-    a silently-wrong vectorisation would move every excursion at once — which
-    is the one error the controls could NOT catch, because it would move the
-    controls too.
-    """
+    """The group-delay derivative is a prefix-sum OLS; pin it against polyfit."""
     rng = np.random.default_rng(4)
     y = np.cumsum(rng.normal(0, 0.01, 2048))
     lo = np.arange(2048) - 40
@@ -1416,14 +1203,7 @@ def test_a_requested_frequency_outside_that_band_is_not_classified(tmp_path):
 
 
 def test_a_quiet_delayed_copy_stays_minimum_phase():
-    """``|g| < 1`` keeps every zero inside the unit circle. This is physics.
-
-    The whole classification turns on it: a delayed copy only goes
-    non-minimum-phase once it is LOUDER than the direct sound, which is why the
-    spec's ``-0.5`` case is a NEGATIVE control and the ``1.2`` case is the
-    positive one. Asserted against the instrument's own perturbation, so the
-    claim in its docstring is checked rather than restated.
-    """
+    """``|g| < 1`` keeps every zero inside the unit circle. This is physics."""
     from scipy.signal import tf2zpk
 
     impulse = np.zeros(64)
@@ -1475,13 +1255,7 @@ def test_a_refusal_exits_two_and_banks_nothing(tmp_path, capsys):
 def test_failed_controls_exit_zero_and_bank_their_own_disclosure(
     tmp_path, monkeypatch, capsys
 ):
-    """The round is not the casualty of its own known-answer check.
-
-    A failed suite is a fact about the PHASE test; withholding the artifact
-    withheld the window evidence too. The verdict is filed, the summary says
-    what was lost, and a scripted caller sees exit 0 rather than a refusal it
-    cannot distinguish from a broken round.
-    """
+    """The round is not the casualty of its own known-answer check."""
     monkeypatch.setattr(fx.controls, "CONTROL_MAX_FALSE_POSITIVE_US", 0.0)
     bundle, _ = _bundle(tmp_path, _resonant_ir(+3.0))
     code = cli.main(["classify-features", str(bundle)])

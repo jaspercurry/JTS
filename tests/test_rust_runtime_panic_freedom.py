@@ -2,47 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pin the audited panic-freedom of the Rust audio daemons' runtime paths.
-
-The two daemons (``rust/jasper-fanin``, ``rust/jasper-outputd``) are the
-speaker's always-on audio path on a production Pi, so an unguarded panic in
-runtime code kills audio output until systemd restarts the unit: "no new
-panics outside test code" is a safety invariant worth pinning, not a style
-preference. CI builds and ``cargo test``s these crates, but cargo cannot run
-in every dev environment and nothing in cargo's gate distinguishes a
-test-only ``unwrap`` from a runtime one; this guard is the static-source twin.
-
-The contract, for every panic-capable construct outside ``#[cfg(test)]``
-code:
-
-- ``.expect(`` and the ``assert!`` family (``assert!``, ``assert_eq!``,
-  ``assert_ne!``, ``debug_assert!`` and its ``_eq`` / ``_ne`` twins) carry a
-  ``// PANIC-AUDITED: <invariant>`` comment naming what makes the site
-  unreachable -- inline on the site's own line, or alone on the line
-  directly above it. A marker with no such construct under it is itself a
-  violation, so a marker cannot outlive the site it audits.
-- ``.unwrap()``, ``panic!``, ``unreachable!``, ``todo!`` and
-  ``unimplemented!`` are unmarkable: no comment clears them, so a line
-  carrying one fails even beside a marked ``.expect(`` -- constructs are
-  judged one by one, never per line (issue #1718).
-
-``debug_assert!`` stays in scope even though this workspace's release
-profile (``panic = "abort"``, ``rust/Cargo.toml``) compiles
-it out and CI runs ``cargo test --release --locked``: an unqualified local
-``cargo test`` or any debug-profile developer run does execute it, and no
-other gate covers that.
-
-``RUNTIME_CRATES`` is every crate compiled into the shipped binaries, not
-just the daemons' own -- each is a ``path`` dependency of one or both, so
-its code executes in the audio runtime just the same. "On the default
-runtime path" is deliberately not read narrowly as "doing its feature's
-user-visible job": construction- and status-seeding code that runs
-unconditionally counts too. ``jasper-host-clock`` reads "Default OFF" in its
-own module doc, yet ``HostClock::new(...).status_fragment()`` runs at every
-fan-in startup to seed the disabled ``/state`` fragment; ``jasper-ring``
-reads "Ring B prototype", yet the ring is the ONLY central transport
-(``docs/adr/0100-one-audio-transport.md``).
-"""
+"""Pin the audited panic-freedom of the Rust audio daemons' runtime paths."""
 from __future__ import annotations
 
 import re
@@ -91,11 +51,7 @@ _CHAR_PAT = re.compile(r"'(?:\\u\{[0-9a-fA-F_]+\}|\\.|[^'\\])'")
 
 def _strip_literals(line: str) -> str:
     """Blank out char and string literals so brace counting and comment
-    detection aren't confused by braces / ``//`` / quotes inside them.
-    Char literals go first: a ``'"'`` would otherwise read as the start
-    of a string and blank the real code up to the next ``"``. Preserve
-    delimiter quotes and width so a later raw-string delimiter still indexes
-    the source line."""
+    detection aren't confused by braces / ``//`` / quotes inside them."""
     chars_stripped = _CHAR_PAT.sub(
         lambda match: "'" + " " * (len(match.group()) - 2) + "'", line
     )
@@ -311,9 +267,7 @@ def test_bare_panic_pattern_covers_all_five_constructs() -> None:
     """Issue #2251 gate SF1: RUNTIME_CRATES currently has zero live
     unreachable!/todo!/unimplemented! occurrences, so the tree test would
     stay green even if one of the five constructs -- or the whole
-    _BARE_PANIC_PAT category -- were silently dropped. Pin the pattern
-    object directly instead of relying on the corpus to self-detect a
-    regression here."""
+    _BARE_PANIC_PAT category -- were silently dropped."""
     for construct in (
         ".unwrap()",
         'panic!("boom")',
@@ -377,9 +331,7 @@ def test_quote_constructs_do_not_move_the_cfg_test_span(
 ) -> None:
     """Brace counting must read code only: whatever quote construct a
     ``#[cfg(test)]`` module's body holds, the span ends at that module's
-    own closing brace. So the runtime ``.unwrap()`` below it is the only
-    violation -- the test code above it is never flagged, and the runtime
-    code below it is never swallowed."""
+    own closing brace."""
     lines = (
         "#[cfg(test)]\nmod tests {\n"
         + _SPAN_FIXTURE_LINES[fixture]

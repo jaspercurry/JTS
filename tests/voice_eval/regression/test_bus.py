@@ -2,35 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Bus regression scenarios.
-
-`test_next_bus_default_stop` — same three-assertion shape as the
-other scenarios:
-  1. Trajectory: did the model call get_bus_arrivals?
-  2. Outcome: did the tool return a non-empty arrivals list?
-  3. Reality: do the tool's routes match the MTA's BusTime SIRI
-     response within tolerance?
-
-`test_bus_outage_speaks_error` — the regression for the
-narrate-an-outage-as-"no buses" bug. Forces a total BusTime outage
-(every stop fetch fails) and asserts the tool surfaces {error} and
-the model speaks it, NOT a confident "no buses in the next half
-hour." Without the fix the tool returned an empty arrivals list on
-a dead feed and the model narrated the empty list as "no buses."
-
-Read-only — no playback side-effects.
-
-============================================================
-COST NOTICE — read tests/voice_eval/harness.py top docstring
-============================================================
-Paid LLM API calls per turn. Read-only scenarios but the LLM
-cost still applies. PASS_K = 3 turns per scenario function;
-the outage scenario uses PASS_K_OUTAGE = 1 (one paid turn) — its
-contract is binary (error vs no-error narration), so one trial is
-enough and keeps the bill down. DO NOT loop or increase either
-PASS_K without explicit human approval.
-============================================================
-"""
+"""Bus regression scenarios."""
 from __future__ import annotations
 
 import os
@@ -52,16 +24,7 @@ async def test_next_bus_default_stop(harness, trial: int) -> None:
     """Asks 'when's the next bus?' — at the speaker's configured stop
     with multiple routes (e.g. B35 + B70 at 7 Av/42 St eastbound),
     the model should call `get_bus_arrivals` with an empty route
-    string, get back arrivals for both, and speak the next few.
-
-    Three assertions:
-      1. Trajectory — model called get_bus_arrivals (NOT
-         get_subway_arrivals — we're not on a train question)
-      2. Outcome — tool returned at least one arrival (or, if MTA
-         honestly has no buses coming, the scenario skips rather
-         than fails)
-      3. Reality — the routes the tool returned match the routes
-         MTA's SIRI API returned just now, in the same order"""
+    string, get back arrivals for both, and speak the next few."""
     if not (parse_bus_stops(os.environ.get("JASPER_BUS_STOPS", "")) and os.environ.get("JASPER_MTA_BUSTIME_KEY", "").strip()):
         pytest.skip(
             "voice-eval: bus not configured (JASPER_MTA_BUSTIME_KEY + "
@@ -122,23 +85,7 @@ async def test_next_bus_default_stop(harness, trial: int) -> None:
 async def test_bus_outage_speaks_error(harness, trial: int, monkeypatch) -> None:
     """Asks 'when's the next bus?' during a total BusTime outage. Every
     per-stop fetch is forced to fail (no cache), so the client raises
-    TransitError and `get_bus_arrivals` returns {error: ...}. The model
-    must speak that error — NOT a confident 'no buses in the next half
-    hour'.
-
-    Regression for the narrate-an-outage-as-"no buses" bug: pre-fix the
-    tool returned {stops_queried, arrivals: []} on a dead feed, so the
-    model heard an empty list and narrated it as "no buses." This is a
-    resilience defect — a dead API looked identical to a quiet stop.
-
-    Three assertions:
-      1. Trajectory — model called get_bus_arrivals.
-      2. Outcome — the tool returned {error}, not an arrivals list.
-      3. Reality (spoken) — the model did NOT say "no buses" / "no
-         more buses"; it surfaced trouble reaching the feed.
-
-    No real MTA call happens — the fetch is monkeypatched to fail — so
-    this scenario doesn't depend on live BusTime weather/service."""
+    TransitError and `get_bus_arrivals` returns {error: ...}."""
     if not (parse_bus_stops(os.environ.get("JASPER_BUS_STOPS", "")) and os.environ.get("JASPER_MTA_BUSTIME_KEY", "").strip()):
         pytest.skip(
             "voice-eval: bus not configured (JASPER_MTA_BUSTIME_KEY + "

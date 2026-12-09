@@ -2,18 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for the neutral stereo-prefix builder.
-
-``build_stereo_prefix`` (jasper.audio_routes.camilla_stereo_prefix) is the shared
-program-domain assembly: room PEQs -> netted-peak room headroom -> optional
-preamp -> preference filters, returning filter DEFINITIONS plus per-channel
-chain NAMES (not the mixer/pipeline). These tests exercise it directly on
-DATA inputs — built FilterSpecs + PeqFilters — with no SoundProfile, proving
-it is reusable from the neutral leaf layer.
-
-Byte-identity of the full emitted config is pinned separately by
-tests/test_sound_camilla_yaml_golden.py.
-"""
+"""Unit tests for the neutral stereo-prefix builder."""
 
 from __future__ import annotations
 
@@ -165,12 +154,7 @@ def _retired_strategy_room(rng: random.Random) -> list[PeqFilter]:
 @pytest.mark.parametrize("make_room", [_room_limits_room, _retired_strategy_room])
 @pytest.mark.parametrize("seed", range(3))
 def test_the_room_charge_never_under_states_the_netted_peak(make_room, seed):
-    """Random boost/cut rooms inside each producer's bounds, one per seat (ADR-0399).
-
-    The emitted charge covers the louder seat's dense peak within ε plus the grid
-    residue; a charged room keeps the margin less that residue; a cuts-only room
-    is never charged.
-    """
+    """Random boost/cut rooms inside each producer's bounds, one per seat (ADR-0399)."""
     rng = random.Random(seed)
     for _ in range(40):
         left, right = make_room(rng), make_room(rng)
@@ -214,20 +198,7 @@ def test_output_trim_emits_single_preamp_only_with_preference_filters():
 
 
 def test_the_trim_is_a_number_and_the_preamp_is_always_there():
-    """The trim applies whatever the profile is doing, and that is the point.
-
-    It used to be gated on the profile having active filters — "a flat program
-    can't clip from EQ, so a configured trim is a no-op". That made
-    ``sound_preamp`` appear and disappear as a gain crossed the flat window,
-    which is a STRUCTURAL change, and CamillaDSP rebuilds the filter group and
-    resets every filter's state across one (measured: an acoustically-null
-    identity filter added to a chain tore a tone 24 dB above the noise floor).
-    Emitting the preamp always makes that crossing a parameter write.
-
-    The dropped promise is user-visible and deliberate: a configured headroom
-    trim now attenuates even while the profile is flat. ``volume_limit`` remains
-    the hard clip guard; the trim is comfort accounting.
-    """
+    """The trim applies whatever the profile is doing, and that is the point."""
     trimmed, left, _right, trim = build_stereo_prefix([], [], output_trim_db=6.0)
     untrimmed, _l, _r, no_trim = build_stereo_prefix([], [], output_trim_db=0.0)
 

@@ -90,8 +90,7 @@ async def test_wait_idle_returns_false_when_the_bound_expires() -> None:
 async def test_wait_idle_rechecks_after_each_wake() -> None:
     """`asyncio.Event` wakes every waiter the instant it is set, so a
     waiter can be resumed by an episode that ended and only be scheduled
-    after the next one has begun. `wait_idle` must re-read the gate, not
-    trust the wake."""
+    after the next one has begun."""
     from jasper.voice.output_gate import AssistantOutputGate
 
     gate = AssistantOutputGate()

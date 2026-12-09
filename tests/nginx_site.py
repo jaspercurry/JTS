@@ -2,15 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The nginx site conf a profile actually gets, with its snippets resolved.
-
-`deploy/nginx-jasper.conf` and `deploy/nginx-jasper-streambox.conf` carry
-their listeners and a short set of `include` lines; the routes live once
-under `deploy/nginx/`, which install.sh installs beside the site conf into
-`/etc/nginx/snippets/`. A test that reasons about routes wants the assembled
-text, so this resolves those includes against the repo exactly as nginx
-resolves them against the Pi.
-"""
+"""The nginx site conf a profile actually gets, with its snippets resolved."""
 import functools
 import re
 from pathlib import Path
@@ -64,14 +56,7 @@ LOCATION_RX = re.compile(
 
 
 def servers(conf: str) -> list[tuple[frozenset[int], dict]]:
-    """Every top-level `server {}`: its listener ports and its locations.
-
-    Locations are keyed `(modifier, path)` — `("=", "/sound/speaker/crossover")`
-    for an exact block — and carry their brace-balanced body, so a caller
-    reads structure rather than slicing the file on comment text or line
-    order.
-    A slice that starts inside a server block reads as that single server.
-    """
+    """Every top-level `server {}`: its listener ports and its locations."""
     chunks = conf.split("\nserver {")
     out = []
     for chunk in (chunks[1:] or chunks):

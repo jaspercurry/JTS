@@ -59,11 +59,7 @@ def test_saving_one_provider_keeps_other_provider_settings(provider):
 
 
 def test_catalog_defaults_are_listed_with_their_validation_status():
-    """The wizard defaults should be conscious, audited catalog entries.
-
-    The catalog is still not an allow-list, but the built-in defaults
-    should not drift into an unlabelled or fallback-only state.
-    """
+    """The wizard defaults should be conscious, audited catalog entries."""
     for provider in catalog.PROVIDERS:
         defaults = _form_for(provider.id)
         model_default = defaults[f"{provider.id}_model"]
@@ -174,9 +170,7 @@ def test_apply_save_rejects_unknown_provider():
 
 def test_apply_save_strips_leading_trailing_whitespace_from_pasted_key():
     """Trailing-newline pastes are the most common way for a key to
-    arrive looking bad. We strip them silently — the alternative is
-    bouncing the user back to re-paste, which is annoying for what is
-    fundamentally a copy-paste artifact."""
+    arrive looking bad."""
     new, err = voice_setup._apply_save(
         _form_for(active="openai", openai_key="  sk-good\n"), {},
     )
@@ -312,8 +306,7 @@ def test_costs_renders_spend_cap_status_and_save_form(tmp_path: Path):
 def test_read_spend_cap_status_tuning_only_ledger_shows_dollars(tmp_path: Path):
     """Tuning-only box (usage.db absent, usage-tuning.db present): the card
     must render the real household dollars — the daemon's cap counts that
-    spend, so 'no usage yet' would disagree with a cap that can block. And
-    'Turns today' stays VOICE-only, so it reads 0 here."""
+    spend, so 'no usage yet' would disagree with a cap that can block."""
     usage_db = tmp_path / "usage.db"  # never created
     _usage_db_with_cost(tmp_path, 0.40, name="usage-tuning.db")
     status = voice_costs.read_spend_cap_status({
@@ -449,14 +442,7 @@ def _start_server(
 
 
 def _post(url: str, form: dict[str, str]) -> tuple[int, str, str]:
-    """POST a urlencoded form. Don't follow redirects — the wizard's
-    303-on-success now carries the flash text in a cookie (was `?msg=`
-    on the redirect URL before T1.1) so the Location header itself is
-    clean; assertions on this helper's return now treat `location` as
-    just the redirect target. Returns (status, location_header, body).
-
-    Mints the CSRF cookie via a GET to the wizard root first so the
-    POST passes guard_mutating_request."""
+    """POST a urlencoded form."""
     import http.cookiejar
     from ._web_test_helpers import CSRF_COOKIE_NAME, CSRF_FORM_FIELD
 
@@ -571,8 +557,7 @@ def test_e2e_a_saver_describes_the_restart_it_actually_got(
 ):
     """The privileged restart's real verdict has to reach the household, and
     every saver on the page has to describe the same verdict the same way —
-    otherwise /voice tells two stories about one daemon. The config IS saved
-    either way, so the answer stays a 303."""
+    otherwise /voice tells two stories about one daemon."""
     monkeypatch.setattr(
         voice_setup, "restart_voice_daemon", lambda: RestartResult(outcome),
     )
@@ -747,11 +732,7 @@ def test_e2e_save_and_test_runs_one_bounded_loudness_seed(
 def test_redact_provider_error_scrubs_a_key_with_no_recognised_prefix(
     monkeypatch,
 ):
-    """A pasted key the pattern rules cannot see must not reach the flash.
-
-    `api_key_token_is_valid` accepts any `[A-Za-z0-9_.~-]+`, so the literal
-    the wizard just wrote is the only thing that can remove it.
-    """
+    """A pasted key the pattern rules cannot see must not reach the flash."""
     for key_env in voice_setup._SECRET_KEY_ENVS:
         monkeypatch.delenv(key_env, raising=False)
     key = "myk3y_abcdefgh"

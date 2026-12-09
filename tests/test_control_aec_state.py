@@ -117,9 +117,7 @@ def test_wake_model_and_threshold_interleaved_writers_preserve_both_keys(
     wake_model_file, monkeypatch,
 ):
     """select_wake_model (the /assistant/wake/ form) and jasper-control's
-    sensitivity endpoint both read-modify-write wake_model.env. If the model
-    writer reads first and the threshold writer lands before it publishes, the
-    final file must still keep both keys."""
+    sensitivity endpoint both read-modify-write wake_model.env."""
     real_atomic_write = atomic_io.atomic_write_text
     model_write_paused = threading.Event()
     release_model_write = threading.Event()
@@ -172,9 +170,7 @@ def test_wake_model_and_threshold_interleaved_writers_preserve_both_keys(
 
 def test_write_wake_threshold_preserves_model(wake_model_file):
     """The slider on /system writes the same file as the /assistant/wake/
-    wizard. A threshold write must preserve any JASPER_WAKE_MODEL
-    in place — otherwise picking a new sensitivity would silently
-    revert the user's wake-word choice."""
+    wizard."""
     wake_model_file.write_text(
         "JASPER_WAKE_MODEL=/var/lib/jasper/wake/jarvis_v2.onnx\n"
         "JASPER_WAKE_THRESHOLD=0.50\n"
@@ -201,12 +197,7 @@ def test_write_wake_threshold_rejects_out_of_range(wake_model_file):
 
 
 def test_read_wake_threshold_default_when_file_missing(wake_model_file, monkeypatch):
-    """Fresh install: no wake_model.env yet. Slider must show the
-    daemon's compiled-in default (0.3, per Config.wake_threshold in
-    jasper/config.py and .env.example) so users see what's actually live
-    — not a misleading
-    0, and not a higher value that a Save would silently raise the real
-    threshold to."""
+    """Fresh install: no wake_model.env yet."""
     monkeypatch.delenv("JASPER_WAKE_THRESHOLD", raising=False)
     assert not wake_model_file.exists()
     assert wake_models.read_wake_threshold() == 0.3
@@ -228,12 +219,7 @@ def test_read_wake_threshold_uses_saved_base_before_shell(wake_model_file, monke
 
 def test_read_wake_threshold_default_matches_daemon_config(wake_model_file, monkeypatch):
     """The control-plane unconfigured fallback MUST equal the daemon's
-    compiled-in default. If they drift, /assistant/wake/'s slider and
-    /state.aec.threshold show a value higher than what jasper-voice is
-    actually running, and a Save at the displayed value silently RAISES
-    the live threshold (the bug this guards). Assert against the daemon
-    Config so the two can't diverge again rather than re-hardcoding the
-    literal."""
+    compiled-in default."""
     from jasper.config import Config
 
     monkeypatch.delenv("JASPER_WAKE_THRESHOLD", raising=False)
@@ -619,10 +605,7 @@ def test_chip_aec_unavailable_for_unvalidated_beam_plan(
     wake_model_file, monkeypatch, build_status,
 ):
     """A registered-but-unvalidated beam plan reads as chip-AEC NOT
-    available from both /aec and the doctor row. Both consumers now read
-    MicProbe.chip_aec_supported (sourced from RuntimeProfile.chip_aec_supported)
-    rather than re-deriving `bool(xvf_present and chip_beam_plan)`, which
-    ignored production_validated."""
+    available from both /aec and the doctor row."""
     monkeypatch.setattr(
         xvf3800, "detect_runtime_profile",
         lambda: _unvalidated_beam_plan_runtime_profile(),

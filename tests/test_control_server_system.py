@@ -2,13 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Route tests for ``jasper.control.handlers.system``.
-
-/healthz, /state (and the ``state_aggregate`` composition behind it),
-/system/snapshot, /system/diagnostics, and the /system/* actions.
-``jasper.control.single_flight.SingleFlightTTLCache``'s own pure unit
-tests live in ``test_control_single_flight.py``.
-"""
+"""Route tests for ``jasper.control.handlers.system``."""
 
 from __future__ import annotations
 
@@ -58,11 +52,7 @@ _IMPORTED_FIXTURES = (
 
 @pytest.fixture
 def diagnostics_snapshot(monkeypatch, tmp_path):
-    """Point /system/diagnostics at a private snapshot with no run in flight.
-
-    The refresh window is process-global state, so every diagnostics test
-    starts from "nothing running" or its own start would be swallowed.
-    """
+    """Point /system/diagnostics at a private snapshot with no run in flight."""
     import jasper.control.handlers.system as system_routes
 
     path = tmp_path / "doctor-result.json"
@@ -109,13 +99,7 @@ _DOCTOR_START = ("start", ["jasper-doctor-json.service"], 5.0, True)
 def test_diagnostics_serves_the_cached_oneshot_and_runs_no_doctor(
     server_with_coordinator, monkeypatch, diagnostics_snapshot,
 ):
-    """A fresh snapshot is served verbatim and nothing runs the doctor here.
-
-    jasper-control is non-root; the report is the ROOT
-    jasper-doctor-json.service oneshot's. A doctor run from this process —
-    in-process or by spawning the binary — reports ~7 permission failures as
-    real ones.
-    """
+    """A fresh snapshot is served verbatim and nothing runs the doctor here."""
     from jasper.cli import doctor as doctor_mod
     from jasper.cli.doctor import _harness as doctor_harness
     from jasper.control.handlers import system as system_routes
@@ -240,9 +224,7 @@ def test_diagnostics_age_comes_from_the_doctors_own_clock(
     server_with_coordinator, monkeypatch, diagnostics_snapshot, from_report: bool,
 ):
     """The doctor stamps `generated_at_epoch` when the run STARTED writing;
-    mtime is only the fallback for a report that carries no stamp. Mixing the
-    two made `cache_age_seconds` and `stale` disagree with the stamp the same
-    payload reports."""
+    mtime is only the fallback for a report that carries no stamp."""
     payload: dict = {"fails": 0, "warns": 0, "results": []}
     if not from_report:
         payload["generated_at_epoch"] = None
@@ -490,8 +472,7 @@ def test_system_action_reboot_audits_and_asks_the_broker(
     (so a dashboard-triggered reboot/poweroff is distinguishable from a
     watchdog/crash reset when debugging "the speaker restarted on its own")
     and reaches systemd only through the restart broker — never its own
-    subprocess. The box goes down before any verdict, so the answer is 202
-    accepted, never a claim that the action happened."""
+    subprocess."""
     import logging
 
     base, _ = server_with_coordinator
@@ -682,10 +663,7 @@ def test_sound_runtime_status_flags_base_config_mismatch() -> None:
 def test_state_returns_snapshot_with_fail_soft_sections(
     server_with_coordinator, monkeypatch, tmp_path,
 ):
-    """GET /state aggregates across daemons. In a unit test no daemon
-    is reachable (no camilla, no shairport, no voice UDS), so each
-    section comes back as null/None — but the response is still 200
-    with a stable top-level shape."""
+    """GET /state aggregates across daemons."""
     base, _ = server_with_coordinator
 
     state_path = tmp_path / "speaker_volume.json"
@@ -778,13 +756,7 @@ def test_state_wire_key_set_is_the_pinned_set(
     server_with_coordinator, monkeypatch, tmp_path, refuse_spawns,
 ):
     """What a client receives is what tests/test_wire_contracts.py pins.
-
-    The aggregate builds every top-level key, so a key bolted on in the
-    handler instead would reach consumers unpinned — the nesting-drift class
-    the key-set pin exists for. The second case refuses every spawn primitive:
-    no per-request process may be load-bearing for the payload (ADR-0233
-    rule 2), so a probe that forks and lets the failure escape takes it to
-    502. Retire with the key-set pin.
+    See ADR-0233.
     """
     if refuse_spawns:
         def refuse(*_args, **_kwargs):
@@ -807,13 +779,7 @@ def test_state_wire_key_set_is_the_pinned_set(
 async def test_state_section_read_past_the_deadline_reports_unavailable(
     monkeypatch, tmp_path,
 ):
-    """One deadline bounds the whole payload, not just the daemon fan-out.
-
-    A section read that never returns used to park the compute, and with it
-    every /state client behind the single-flight cache. It now costs that
-    section only: the key stays, its value is the same null every other
-    fail-soft section serves. Retire with the deadline in get_state.
-    """
+    """One deadline bounds the whole payload, not just the daemon fan-out."""
     from tests.test_wire_contracts import _state_payload
 
     released = threading.Event()
@@ -871,9 +837,7 @@ async def test_state_active_source_follows_the_one_source_rule(
 ):
     """One active_source on the wire (ADR-0233 rule 2). A voice session leads,
     then the audio-health sampler's verdict unless its sample is stale
-    (`status: unknown`). Then the volume path's rule
-    (`renderer.audible_source`): mux's answer when it names a source or idle,
-    else the facts `/state` already holds, in `renderer.PROBE_ORDER`.
+    (`status: unknown`).
     """
     from tests.test_wire_contracts import _state_payload
 
@@ -931,9 +895,7 @@ def test_state_voice_wake_legs_flows_from_session_status(
     """Regression for the curated-vs-passthrough drop: /state.voice is
     hand-built in get_state, so a session_status field (here wake_legs —
     the armed wake leg jasper-doctor reads) only reaches /state if it's
-    explicitly pulled through. Before
-    that pull-through, wake_legs lived in session_status but was absent
-    from /state.voice, silently disabling the doctor's runtime check."""
+    explicitly pulled through."""
     base, _ = server_with_coordinator
     import jasper.control.server as srv_mod
 
@@ -1031,12 +993,7 @@ def test_state_voice_push_to_talk_only_flows_from_session_status(
     button), and /state.voice must pull the field through — jasper-doctor's
     `Wake leg` check does not read it: the doctor re-derives the same fact
     from the published env + accessory file to report `n/a` instead of a
-    permanent yellow on such a box. Pinned here at the aggregator seam
-    specifically: get_state hand-curates /state.voice field-by-field, so a
-    key silently dropped from that dict literal is invisible to daemon-side
-    coverage of session_status() (tests/test_voice_daemon_observability.py)
-    and to source-level checks that the key is merely present somewhere in
-    the module."""
+    permanent yellow on such a box."""
     base, _ = server_with_coordinator
     import jasper.control.server as srv_mod
 
@@ -1165,13 +1122,7 @@ def test_state_audio_metrics_sanitize_non_finite_values(
 def test_state_audio_metrics_publish_every_playback_channel(
     server_with_coordinator, monkeypatch, tmp_path,
 ):
-    """#2668: a 4-output active-crossover box must publish four levels.
-
-    The fixture is the live reading taken off CamillaDSP's websocket during
-    the §8.7 dummy-load sweep, mid-woofer-ramp: outputs 0/2 are the two
-    woofers at the audible floor, 1/3 the two tweeters at digital silence.
-    Publishing only the front pair hides an entire speaker.
-    """
+    """#2668: a 4-output active-crossover box must publish four levels."""
     import jasper.audio_control.camilla as camilla_mod
 
     base, _ = server_with_coordinator
@@ -1529,11 +1480,7 @@ def test_restart_audio_carries_the_topology_gate_refusal_into_its_202(
     monkeypatch, server_with_coordinator, tmp_path,
 ):
     """A 202 is "systemd took the job", not "the speaker plays".
-
-    jasper-camilla's ExecCondition refuses a graph proved against a different
-    topology (ADR-0283), and a refusal survives a restart — so pressing the
-    button again cannot clear it and a bare 202 sends the household chasing
-    audio that will not come back. The record rides along.
+    See ADR-0283.
     """
     record = tmp_path / "gate.state"
     record.write_text(
@@ -1581,9 +1528,7 @@ def test_system_restart_audio_reports_each_renderer_on_its_own(
     monkeypatch, server_with_coordinator, rc, expected_status, group,
 ):
     """A renderer this box never installed (rc 5) is skipped, not a failure;
-    a renderer that really refused fails alone. Either way the core restart
-    that already went through stays in `accepted_units` — a partial success
-    reported as a total failure sends the household chasing working audio."""
+    a renderer that really refused fails alone."""
     from jasper.local_sources import local_source_audio_refresh_units
 
     odd_one = local_source_audio_refresh_units()[0]

@@ -2,12 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""jasper.tools.tool_state — wizard-owned SSOT for tool UI state.
-
-Fail-safe (missing/unreadable/malformed -> nothing disabled for configured
-runtime tools), parse, and deterministic round-trip. Mirrors the
-mic_mute_persistence posture: fail toward MORE configured functionality.
-"""
+"""jasper.tools.tool_state — wizard-owned SSOT for tool UI state."""
 from __future__ import annotations
 
 import os

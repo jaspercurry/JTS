@@ -2,20 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Host/Origin guard on the shared wizard mutating chokepoint.
-
-The nginx-fronted setup wizards under `jasper/web/` write WiFi PSKs, HA
-tokens, and API keys and can trigger reboots. They all funnel mutating
-(POST) requests through `guard_mutating_request()` in
-`jasper/web/_common.py`. This module asserts that `guard_mutating_request`
-applies the same DNS-rebinding / cross-site Host/Origin allowlist that the
-control daemon (`jasper/control/server.py:_guard_mutating_request`)
-already enforces — so a hostile Host/Origin is rejected BEFORE any state
-change, while a legitimate LAN client (configured hostname, `.local`, raw
-RFC1918 IP) keeps working. Lockout safety: it must accept exactly the
-hosts the control daemon accepts. Style mirrors
-tests/test_http_security.py.
-"""
+"""Host/Origin guard on the shared wizard mutating chokepoint."""
 from __future__ import annotations
 
 from email.message import Message
@@ -27,11 +14,7 @@ from jasper.web import _common
 
 
 class _FakeHandler:
-    """Minimal BaseHTTPRequestHandler stand-in carrying request headers.
-
-    Mirrors tests/test_web_common.py's fake, with a `path` so the
-    guard's structured-log line has something to render and response
-    sinks so guard_read_request can write its own 403."""
+    """Minimal BaseHTTPRequestHandler stand-in carrying request headers."""
 
     def __init__(self, *, cookies: str = "", path: str = "/save", **headers: str):
         self.headers = Message()

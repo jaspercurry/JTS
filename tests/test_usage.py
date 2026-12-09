@@ -77,15 +77,7 @@ def test_open_and_close_session_records_cost(tmp_path: Path):
 
 
 def test_session_writes_fail_soft_on_readonly_db(tmp_path: Path, caplog):
-    """A usage-accounting write must NEVER break the voice turn.
-
-    Reproduces the 2026-06-19 outage: usage.db ends up unwritable by
-    jasper-voice, so the per-turn INSERT raises "attempt to write a
-    readonly database". open_session must swallow it, return the
-    UNRECORDED_SESSION sentinel, and let the caller serve the turn;
-    close_session must no-op on that sentinel and also survive a failed
-    UPDATE. Neither may raise — a raise here aborted the turn and made
-    the daemon play the (false) cant_connect cue."""
+    """A usage-accounting write must NEVER break the voice turn."""
     db = tmp_path / "usage.db"
     store = UsageStore(str(db))  # creates the schema read-write
     # Swap in a read-only handle to the same file: every subsequent
@@ -116,8 +108,7 @@ def test_write_health_tracks_degraded_and_recovers(tmp_path: Path, caplog):
     the TRANSITION into degraded and on recovery — once each, never per-turn —
     so a persistently-unwritable usage.db is monitorable (and surfaced via
     /state.voice.usage_tracking_degraded) instead of buried in per-turn
-    WARNings. This is the S1 fix: the spend cap can't enforce while writes fail,
-    and now that's observable rather than silent."""
+    WARNings."""
     db = tmp_path / "usage.db"
     store = UsageStore(str(db))
     store.close_session(store.open_session(), 1, 1)  # healthy round-trip
@@ -201,14 +192,7 @@ def test_spend_cap_blocks_when_exceeded(tmp_path: Path):
 
 def test_openai_breakdown_priced_correctly(tmp_path: Path):
     """A single OpenAI Realtime tool-using turn should NOT be priced
-    as if every input token were audio. The previous implementation
-    ($32/M flat across all input) overstated cost by 50–100x for a
-    tool turn where the bulk of input is the cached system prompt.
-
-    Realistic numbers from the live Pi at the bug report time: total
-    input_tokens ≈ 12000, of which ≈ 1200 are cached system + tool
-    defs, ≈ 50 are user audio, and the rest are text history. Expected
-    cost: ~$0.005, not $0.40."""
+    as if every input token were audio."""
     usage = {
         "input_tokens": 12000,
         "input_token_details": {
@@ -304,14 +288,7 @@ def test_close_session_with_usage_dict_uses_breakdown(tmp_path: Path):
 def test_realistic_per_turn_cost_stays_within_bounds():
     """Regression guardrail: a realistic single OpenAI Realtime turn
     must not estimate at >$0.20 on gpt-realtime-2 (or >$0.10 on
-    gpt-realtime-mini). Trips on the next schema drift if every input
-    token starts being priced as audio again — the bug that produced
-    `est $0.1377` per turn on the live Pi before commit 07537ce.
-
-    Numbers represent a typical multi-sentence tool turn after the
-    prompt cache has warmed up: ~12k input total, ~1k of audio, the
-    rest text history + cached system + tool defs; ~300 output total
-    (~150 audio + ~150 transcript)."""
+    gpt-realtime-mini)."""
     realistic_turn = {
         "input_tokens": 12000,
         "input_token_details": {
@@ -466,9 +443,7 @@ def test_pricing_for_model_accepts_injected_defaults():
 # ---------------------------------------------------------------------------
 def test_spend_cap_safety_multiplier_pads_breaker_not_storage(tmp_path: Path):
     """The stored/displayed spend is a true estimate; the cap pads it at
-    read time. A true spend of $0.60 fits under a $1.00 cap at x1.0 but
-    trips it at x2.0 (0.60*2 = 1.20) — without changing what the
-    dashboard would show."""
+    read time."""
     db = tmp_path / "usage.db"
     store = UsageStore(str(db))  # default Gemini pricing: 3/12 per M
     sid = store.open_session()
@@ -498,9 +473,7 @@ def test_spend_cap_default_multiplier_is_one(tmp_path: Path):
 
 def test_spend_cap_multiplier_floored_at_one_never_disables(tmp_path: Path):
     """A safety multiplier below 1.0 (incl. 0) is floored to 1.0 so it can
-    never weaken — let alone disable — the cap. A 0 multiplier would
-    otherwise zero the padded spend and silently turn the breaker off;
-    disabling is solely JASPER_DAILY_SPEND_CAP_USD=0's job."""
+    never weaken — let alone disable — the cap."""
     db = tmp_path / "usage.db"
     store = UsageStore(str(db))
     sid = store.open_session()
@@ -516,8 +489,7 @@ def test_spend_cap_multiplier_floored_at_one_never_disables(tmp_path: Path):
 def test_spend_cap_zero_means_disabled_never_blocks(tmp_path: Path, caplog):
     """cap_usd=0 is the documented disable value (Config validation
     text, .env.example, the /voice wizard). It must allow every wake —
-    the pre-fix `padded < 0.0` comparison blocked all of them. The
-    disabled posture is logged once at construction, never per-wake."""
+    the pre-fix `padded < 0.0` comparison blocked all of them."""
     db = tmp_path / "usage.db"
     store = UsageStore(str(db))
     sid = store.open_session()
@@ -802,12 +774,7 @@ def test_read_only_old_interval_schema_ignores_legacy_rows(tmp_path: Path):
 
 def test_time_billed_provider_bills_no_token_cost(tmp_path: Path):
     """Grok is billed for connected time, not tokens: a closed session with
-    2,000 tokens must add nothing on top of the flat interval rate.
-
-    model_pricing.json gives grok-voice-think-fast-1.0 only
-    flat_per_hour_usd, and _pricing_from_fields defaults every token rate to
-    0.0 -- so adding any per-million rate there would silently bill a Grok
-    turn twice and trip the daily cap early."""
+    2,000 tokens must add nothing on top of the flat interval rate."""
     db = tmp_path / "usage.db"
     store = UsageStore(str(db), pricing=pricing_for_model("grok-voice-think-fast-1.0"))
     sid = store.open_session(provider="grok")

@@ -35,11 +35,7 @@ _RESAMPLER_RS = _REPO / "rust" / "jasper-resampler" / "src" / "lib.rs"
 
 
 def _probe_pcm(n: int = 2_400) -> bytes:
-    """24 kHz mono S16 with fine structure the 2x resampler can act on.
-
-    The third term is deliberately tiny (~13 LSB peak): a component whose
-    resampled values land between S16 codes and must survive quantization.
-    """
+    """24 kHz mono S16 with fine structure the 2x resampler can act on."""
     out = bytearray()
     for i in range(n):
         v = (
@@ -175,12 +171,7 @@ def test_the_wire_frame_and_chunk_limit():
 
 
 def test_the_spine_scale_is_the_shift_the_rust_primitive_applies():
-    """`_SPINE_SCALE` is a CONTRACT with `widen_i16_to_i32`, not a constant.
-
-    Read out of the Rust source rather than restated, so the two cannot drift:
-    if that shift ever stops being 16, this fails instead of silently emitting
-    a payload 96 dB off.
-    """
+    """`_SPINE_SCALE` is a CONTRACT with `widen_i16_to_i32`, not a constant."""
     if not _RESAMPLER_RS.exists():
         pytest.skip(f"rust source not present: {_RESAMPLER_RS}")
     source = _RESAMPLER_RS.read_text(encoding="utf-8")

@@ -2,11 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Behaviour pin for tests/js/_loader.mjs's buildFunction(strictImports).
-
-Skips when node isn't on PATH (e.g. a CI image without it); runs anywhere
-node is present.
-"""
+"""Behaviour pin for tests/js/_loader.mjs's buildFunction(strictImports)."""
 import json
 import shutil
 import subprocess

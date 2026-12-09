@@ -2,12 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""``jasper-basic-profile``: the machine surface on the basic-profile door.
-
-Every request is served by a fake opener -- :class:`WizardClient`'s own
-transport seam -- so these pin what the CLI SENDS and what it PRINTS without a
-wizard, a network, or a speaker.
-"""
+"""``jasper-basic-profile``: the machine surface on the basic-profile door."""
 from __future__ import annotations
 
 import json

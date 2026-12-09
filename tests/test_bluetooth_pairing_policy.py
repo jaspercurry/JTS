@@ -262,12 +262,7 @@ def test_no_code_agent_accepts_no_code_authorization():
 )
 @pytest.mark.parametrize("paired", (True, False))
 def test_no_code_agent_trusts_only_bonded_devices(authorization, paired):
-    """Trust never reaches a device BlueZ has not bonded, from either entry.
-
-    RequestAuthorization fires before the bond exists and AuthorizeService
-    after it; both must honour the guard. Why:
-    `NoCodeAgent._trust_device`.
-    """
+    """Trust never reaches a device BlueZ has not bonded, from either entry."""
     method, extra_args = authorization
     calls: list[tuple[str, object]] = []
     agent = NoCodeAgent(_FakeBus(_FakeProps(calls, paired=paired)))
@@ -334,12 +329,7 @@ def _device(paired: bool, trusted: bool, address: str) -> dict:
 
 
 def test_untrust_unbonded_drops_only_trusted_and_unpaired(monkeypatch):
-    """The sweep's own decision, not a stand-in for it.
-
-    Faking the sweep function pins the caller but leaves this predicate free:
-    inverting the Paired test would untrust every healthy remote on the box
-    and no bluetooth test would notice.
-    """
+    """The sweep's own decision, not a stand-in for it."""
     writes: list[tuple[str, bool]] = []
     managed = {
         "/org/bluez/hci0/dev_AA": _device(False, True, "AA"),   # strand -> drop
@@ -362,13 +352,7 @@ def test_untrust_unbonded_drops_only_trusted_and_unpaired(monkeypatch):
 
 
 def test_unbonded_trust_sweep_drops_and_reports(caplog):
-    """Trust must not outlive the bond.
-
-    Granting trust only to a bonded device is not enough: a pairing that was
-    never bonded disappears on the next disconnect and leaves the trust
-    behind, which is what strands a remote. The sweep also heals a device
-    stranded before that guard existed.
-    """
+    """Trust must not outlive the bond."""
     async def sweep():
         return ("CA:AC:04:04:09:D7",)
 
@@ -395,12 +379,7 @@ def test_unbonded_trust_sweep_survives_a_failing_probe():
 
 
 def test_floor_watch_runs_the_unbonded_trust_sweep():
-    """The sweep must run from the agent's existing poll, not just exist.
-
-    Tested separately from the sweep itself: an isolated sweep test stays
-    green when the call site is deleted, which leaves a stranded device
-    un-healed with nothing failing.
-    """
+    """The sweep must run from the agent's existing poll, not just exist."""
     swept = 0
 
     async def read_state():
@@ -492,12 +471,7 @@ class _AgentManagerStub:
 
 
 class _CountingBus:
-    """One system bus that records what a long-lived agent costs BlueZ.
-
-    Counts the two recurring costs the floor watch used to pay per pass: a
-    fresh bus connection (counted by the caller's MessageBus factory) and an
-    introspection per object path.
-    """
+    """One system bus that records what a long-lived agent costs BlueZ."""
 
     def __init__(self, stop_after: int) -> None:
         self.introspects: list[str] = []
@@ -572,12 +546,7 @@ async def test_connect_bounded_times_out_and_names_its_caller(caplog):
 
 
 async def test_connect_bounded_drops_a_real_hung_bus():
-    """The teardown must survive dbus-next\'s own never-connected bus.
-
-    The stub above pins that disconnect is *called*; this pins that the real
-    `MessageBus.disconnect()` runs to completion on a bus whose `connect()`
-    never finished, by reading the EOF the shutdown puts on the peer.
-    """
+    """The teardown must survive dbus-next\'s own never-connected bus."""
     with tempfile.TemporaryDirectory() as tmpdir:
         sock_path = os.path.join(tmpdir, "s")
         listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -600,12 +569,7 @@ async def test_connect_bounded_drops_a_real_hung_bus():
 
 
 def test_agent_lifetime_opens_one_bus_connection(monkeypatch):
-    """Steady-state idle must cost zero new connections and zero re-probing.
-
-    The watch used to call two adapter helpers that each opened their own
-    system bus and introspected BlueZ again, so an idle speaker paid
-    2 connections + 2 introspections per pass forever.
-    """
+    """Steady-state idle must cost zero new connections and zero re-probing."""
     monkeypatch.setattr(no_code_agent, "PAIRABLE_FLOOR_POLL_SEC", 0.01)
     bus = _CountingBus(stop_after=4)
     connections = 0

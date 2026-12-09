@@ -58,13 +58,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_plan_reports_the_emitted_geometry_the_config_declares(tmp_path):
-    """POLICY and EMITTED are two facts, and the plan reports both.
-
-    The settings report the operator/default value for the two Camilla keys;
-    camilla_emitted is a read of the config the statefile names. They differ
-    whenever the emitter takes the ring geometry on a ring end rather than
-    those settings.
-    """
+    """POLICY and EMITTED are two facts, and the plan reports both."""
     config = tmp_path / "sound_current.yml"
     config.write_text(
         "devices:\n"
@@ -277,12 +271,7 @@ def test_system_plan_warns_and_uses_process_route_when_base_env_unreadable(
     monkeypatch,
     tmp_path: Path,
 ):
-    """jasper-control must not silently downgrade /state on EACCES.
-
-    systemd injects /etc/jasper/jasper.env before dropping privileges. If the
-    later fresh file read fails, the plan may use the process copy for the base
-    route keys, but it must still surface the unreadable source-of-truth file.
-    """
+    """jasper-control must not silently downgrade /state on EACCES."""
 
     def fake_read(path: str) -> EnvFileState:
         if path == "base.env":
@@ -314,14 +303,7 @@ def test_system_plan_warns_and_uses_process_route_when_base_env_unreadable(
 
 
 def test_the_system_plan_reads_both_of_outputds_env_layers(tmp_path):
-    """The planner sees a bonded member's marker, which lives in the SECOND file.
-
-    Reading `outputd.env` alone left every consumer downstream of
-    `plan.transport_topology` — the route policy, the coherence report,
-    `/state`'s audio graph — resolving a central-ring shape for a box that has
-    none. The merged env is CARRIED on the plan so those consumers read it once
-    rather than merging the two files again.
-    """
+    """The planner sees a bonded member's marker, which lives in the SECOND file."""
     outputd_env = tmp_path / "outputd.env"
     outputd_env.write_text("", encoding="utf-8")
     grouping_env = tmp_path / "grouping-outputd.env"
@@ -416,11 +398,6 @@ def test_usb_low_latency_route_identity_carries_direct_capture_and_resampler():
 def test_usb_low_latency_route_rejects_any_non_ring_bridge_literal():
     """The route policy compares the RAW outputd bridge literal, so a box
     carrying a stale declaration is refused whatever the value spells.
-
-    `direct` and the `rate_match` spellings are the load-bearing cases: outputd
-    still PARSES them (that is how its park refusals name the retired route),
-    and a policy that resolved rather than compared would launder one into a
-    green `usb_low_latency_48k` claim it must not get.
     """
     for bridge in (
         "direct",
@@ -520,16 +497,7 @@ def test_capture_precedence_applies_shm_ring_when_no_stronger_topology():
 
 
 def test_capture_precedence_grouped_sink_keeps_the_capture_half_only():
-    """A grouped pipe SINK owns playback — and ONLY playback.
-
-    Dropping the capture half too was a silent-bond hazard, not a no-op: this is
-    the path a bonded leader's /sound save re-emits camilla#1
-    through (graph_carrier -> apply_capture_precedence), and camilla#1 is the
-    producer of the WHOLE bond's audio. Under an armed ring, keeping the
-    emitter's `plug:jasper_capture` default there points the LIVE config at the
-    snd-aloop tap fan-in no longer writes — every member silent, every daemon
-    healthy, and the on-disk bake still reading correctly.
-    """
+    """A grouped pipe SINK owns playback — and ONLY playback."""
     coupling = {
         "capture_device": "jts_ring_capture",
         "capture_format": "S32LE",
@@ -553,12 +521,7 @@ def test_capture_precedence_grouped_sink_keeps_the_capture_half_only():
 
 
 def test_capture_half_is_one_owner_shared_by_both_sink_owning_callers():
-    """`capture_half` is the single answer to "which keys are the capture half".
-
-    Two callers emit against a sink they already own — this precedence branch and
-    the active leader's program bake — and a second hand-rolled key list is
-    exactly how they would drift apart.
-    """
+    """`capture_half` is the single answer to "which keys are the capture half"."""
     from jasper.dsp_control.fanin_coupling import CAPTURE_HALF_KEYS, capture_half
 
     full = capture_kwargs_for_coupling()
@@ -656,12 +619,7 @@ def _t5_decision(cfg, active_endpoint: bool, flat_output_allowed: bool):
 
 
 def test_t5_cells_are_reachable():
-    """Guard the table itself: every row must be a state the system can be in.
-
-    Without this the table is just another free-boolean matrix wearing a
-    `GroupingConfig` costume — the exact failure the derived form exists to
-    avoid.
-    """
+    """Guard the table itself: every row must be a state the system can be in."""
     from jasper.active_speaker import output_contract as oc
     from jasper.multiroom.config import is_active_member
 
@@ -700,12 +658,7 @@ def test_t5_cells_are_reachable():
 
 
 def test_the_lane_arms_on_exactly_the_dumb_member_cells():
-    """Exactly the two DUMB-member rows arm; the other eight clear.
-
-    The WRITER is held to the same answer in the same loop: `outputd_grouping_env`
-    must emit the marker on exactly the cells the rule admits, or the two have
-    drifted apart.
-    """
+    """Exactly the two DUMB-member rows arm; the other eight clear."""
     from jasper.dsp_control.fanin_coupling import dac_content_lane_marker_armed
     from jasper.multiroom.dac_content_ring import DAC_CONTENT_RING_PERIOD_FRAMES
     from jasper.multiroom.grouping_env import outputd_grouping_env
@@ -755,13 +708,7 @@ def test_each_unarmed_member_cell_names_which_condition_refused_it():
 
 
 def test_an_off_ring_box_still_publishes_ring_a_and_no_post_dsp_hop():
-    """ADR-0100: the fan-in -> CamillaDSP hop does not branch.
-
-    A content bridge that is not the ring makes the shape off_ring, and only the
-    POST-DSP half goes away with it: fan-in serves Ring A or parks, so this layer
-    publishes Ring A either way and names no second route for the hop outputd is
-    not taking.
-    """
+    """ADR-0100: the fan-in -> CamillaDSP hop does not branch."""
     topology = transport_topology_for_coupling(
         outputd_env={"JASPER_OUTPUTD_CONTENT_BRIDGE": "direct"}
     ).to_dict()
@@ -1079,14 +1026,7 @@ def test_transport_coherence_shm_ring_format_axis_is_quiet_with_no_outputd_evide
 def test_transport_coherence_shm_ring_flags_a_ring_end_that_declares_another_wire(
     monkeypatch,
 ):
-    """The axis can still fail (the doctor-can-fail / mutation rule).
-
-    Its EVIDENCE changed: it compares the resolved wire against outputd's own
-    declared format rather than against a second derivation of the same
-    coupling kwargs, which could not disagree with the first. The failing case
-    is now reachable from real per-box state, and the wire-side half of the
-    mutation is pinned here — move the resolver and the axis follows it.
-    """
+    """The axis can still fail (the doctor-can-fail / mutation rule)."""
     import jasper.dsp_control.fanin_coupling as coupling
 
     monkeypatch.setattr(
@@ -1114,21 +1054,7 @@ def test_transport_coherence_shm_ring_flags_a_ring_end_that_declares_another_wir
 
 
 def test_removed_adaptive_buffer_keys_are_read_by_nothing():
-    """The deleted adaptive-shrink keys must be INERT, not merely unused here.
-
-    `JASPER_FANIN_ADAPTIVE_BUFFER` / `_ADAPTIVE_SHRUNK_FRAMES` gated the
-    mux-driven fan-in output-buffer shrink, which was removed. A migrating box
-    can still carry either line in `/var/lib/jasper/fanin.env`, and the
-    legacy-cleanup contract for them is *ignored*, not *honoured* and not
-    *fatal* — unlike the removed `rate_match` bridge value, nothing reads these
-    keys at all, so there is no reader left to warn from and a stale line is a
-    no-op.
-
-    That is only true while no source file names them. This is the guard for
-    that: a resurrected read (in Python or in either Rust daemon) would
-    silently give a stale operator value authority over the shared summing
-    daemon's output buffer again.
-    """
+    """The deleted adaptive-shrink keys must be INERT, not merely unused here."""
     removed = ("JASPER_FANIN_ADAPTIVE_BUFFER", "JASPER_FANIN_ADAPTIVE_SHRUNK_FRAMES")
     roots = (ROOT / "jasper", ROOT / "rust", ROOT / "deploy")
     offenders: list[str] = []
@@ -1165,13 +1091,7 @@ def test_removed_adaptive_buffer_keys_are_read_by_nothing():
 
 
 def test_shm_ring_transport_reports_the_resolved_wire_not_a_literal(monkeypatch):
-    """/state names the geometry the ring is built to.
-
-    Both channel counts and the format come from the one resolver every
-    declaring end reads. Patching it must move the reported transport; a literal
-    would keep reporting stereo for a ring built otherwise, which is exactly
-    the kind of observability that confirms a shear instead of catching it.
-    """
+    """/state names the geometry the ring is built to."""
     import jasper.dsp_control.fanin_coupling as fc
 
     monkeypatch.setattr(
@@ -1281,15 +1201,7 @@ _MARKER_ARMED_ENV = {"JASPER_OUTPUTD_DAC_CONTENT_LANE": "1"}
 
 
 def test_a_bonded_member_resolves_its_own_shape_and_declares_no_ring_b():
-    """A DUMB bonded member is a shape of its own, not the off-ring one.
-
-    Its post-DSP slot is the bonded RETURN ring, which its snapclient writes and
-    outputd reads; CamillaDSP is not in that path, so no camilla playback device
-    is published — a consumer that compared one would be comparing against a
-    lane camilla does not drive. `content.source` is what outputd actually
-    publishes for such a box: `dac_content_ring`, its own resolved bridge mode
-    (#4807 R-261).
-    """
+    """A DUMB bonded member is a shape of its own, not the off-ring one."""
     from jasper.multiroom.dac_content_ring import (
         DAC_CONTENT_RING_FILE,
         DAC_CONTENT_RING_PCM,
@@ -1314,15 +1226,7 @@ def test_a_bonded_member_resolves_its_own_shape_and_declares_no_ring_b():
 
 
 def test_a_bonded_member_keeps_ring_a_checked_and_claims_no_post_dsp_pair():
-    """The coherence report's branch for the bonded shape.
-
-    An unhandled shape fell through to an unconditionally empty report, which
-    silently stopped Ring A being checked for every bonded member — a graph
-    still sourcing the snd-aloop tap reads a device nobody writes, which is
-    digital silence with every daemon reading clean. So Ring A's comparison must
-    still fire here, while the bridge and post-DSP ones must NOT: a marker-armed
-    box declares no bridge by construction.
-    """
+    """The coherence report's branch for the bonded shape."""
     from jasper.dsp_control.fanin_coupling import RING_CAPTURE_DEVICE
 
     healthy = transport_coherence.transport_coherence_report(
@@ -1355,11 +1259,7 @@ _CONTRADICTED_ENV = {
 
 
 def test_the_marker_beside_a_declared_bridge_is_a_coherence_error():
-    """The pair outputd bails EX_CONFIG on must reach a caller that refuses.
-
-    It also must NOT resolve the served shape: a topology saying "bonded member,
-    all well" would send every consumer past a daemon that cannot start.
-    """
+    """The pair outputd bails EX_CONFIG on must reach a caller that refuses."""
     report = transport_coherence.transport_coherence_report(
         outputd_env=_CONTRADICTED_ENV
     )
@@ -1378,11 +1278,7 @@ def test_the_marker_beside_a_declared_bridge_is_a_coherence_error():
 
 
 def test_the_low_latency_route_names_the_bond_not_a_bridge_to_set():
-    """A bonded member has no CENTRAL ring, so the measured pair is unavailable.
-
-    The refusal must not tell the operator to set a bridge key: writing one
-    beside the marker is exactly what parks the daemon.
-    """
+    """A bonded member has no CENTRAL ring, so the measured pair is unavailable."""
     plan = audio_plan.build_audio_runtime_plan(
         base_env={audio_settings.AUDIO_ROUTE_PROFILE_KEY: ROUTE_USB_LOW_LATENCY_48K},
         grouping_outputd_env={"JASPER_OUTPUTD_DAC_CONTENT_LANE": "1"},
@@ -1400,14 +1296,7 @@ def test_the_low_latency_route_names_the_bond_not_a_bridge_to_set():
 
 @pytest.mark.parametrize("marker", ["", "1"], ids=["stereo", "active"])
 def test_an_undeclared_bridge_under_a_ring_plan_is_coherent(marker):
-    """THE CONTROL for the guard above, and the defect it was inverted on.
-
-    An UNDECLARED `JASPER_OUTPUTD_CONTENT_BRIDGE` is the ring — that is what
-    `Config::from_env` runs — so a ring plan over it is the ordinary converged
-    box, not a half flip. Reading absence the other way reported this box's
-    transport as split, which on the doctor's split-transport check called a
-    demonstrably playing speaker SILENT.
-    """
+    """THE CONTROL for the guard above, and the defect it was inverted on."""
     report = transport_coherence.transport_coherence_report(
         outputd_env={
             "JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT": marker,
@@ -1423,11 +1312,7 @@ def test_an_undeclared_bridge_under_a_ring_plan_is_coherent(marker):
 
 
 def test_a_shared_topology_reader_reads_once_and_changes_no_verdict(monkeypatch):
-    """The pass-scoped saved-topology reader is an optimization, not a verdict.
-
-    The ACTIVE ring's width is the one axis that reads the saved topology, so an
-    armed endpoint is where a pass would otherwise read it once per consumer.
-    """
+    """The pass-scoped saved-topology reader is an optimization, not a verdict."""
     import jasper.fanin.ring_readiness as rh
 
     outputd_env = {

@@ -2,19 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The comparability fingerprint a round banks: scoped to what it measures through.
-
-#3489. A round has to be able to tell that the bytes under its own captures
-moved, and it has to NOT say so when what moved was the household's taste EQ —
-a layer no capture in the round goes through. Both halves are pinned here, and
-the second one is pinned against the whole-graph hash so the exclusion cannot
-pass by hashing nothing.
-
-Preference filters come from the real owner (``jasper.sound.profile``) and are
-spelled by the real emitter, because the claim under test is that the exclusion
-set matches the names a graph actually carries — a fixture with hand-typed
-names would pin the test's spelling instead of the product's.
-"""
+"""The comparability fingerprint a round banks: scoped to what it measures through."""
 
 from __future__ import annotations
 
@@ -100,12 +88,7 @@ SAVED = SoundProfile(
 def household_graph(
     preference: Sequence[FilterSpec], *, woofer_gain_db: float = -3.0,
 ) -> str:
-    """A CamillaDSP-shaped graph: one tuning layer, one preference layer.
-
-    ``woofer_gain_db`` is the tuning layer's one movable number — a per-driver
-    trim, below the split, which is exactly the kind of change a round MUST
-    see.
-    """
+    """A CamillaDSP-shaped graph: one tuning layer, one preference layer."""
 
     lines = ["devices:", "  samplerate: 48000", "filters:"]
     lines += emit_gain_filter("active_baseline_headroom", -6.0)
@@ -150,23 +133,7 @@ def household_graph(
     ],
 )
 def test_a_preference_eq_save_is_not_a_comparability_boundary(before, after):
-    """The false boundary this exists to prevent, in every graph shape.
-
-    ``fixed_frame_slots`` is what every emitter writes since #3492: a slot per
-    declared band, idle ones neutral. ``legacy_active_bands_only`` is what a
-    graph banked before it carries — still reachable, because a round can
-    re-read an entry graph written by an older build.
-
-    ``frame_arrives_under_the_round`` is the migration itself, and it is the
-    sharpest: a round enters on a pre-frame graph, the box is
-    re-anchored onto a framed one underneath it, and thirteen filters plus a
-    whole pipeline step appear. Nothing the round measures through moved, so
-    the scope must not budge.
-
-    The save is real in every case — the whole-graph content hash moves, which
-    is the assertion that keeps this from passing vacuously — and the tuning
-    scope does not.
-    """
+    """The false boundary this exists to prevent, in every graph shape."""
 
     flat = household_graph(before)
     after_save = household_graph(after)
@@ -176,11 +143,7 @@ def test_a_preference_eq_save_is_not_a_comparability_boundary(before, after):
 
 
 def test_a_change_to_a_tuning_layer_moves_the_scope_fingerprint():
-    """The boundary that must fire: one number in a layer under tune.
-
-    Asserted with the preference layer held at the saved profile, so the only
-    difference between the two graphs is the per-driver trim.
-    """
+    """The boundary that must fire: one number in a layer under tune."""
 
     saved = build_sound_filters(SAVED)
 
@@ -192,33 +155,14 @@ def test_a_change_to_a_tuning_layer_moves_the_scope_fingerprint():
 
 
 def test_the_scope_refuses_a_graph_it_cannot_parse():
-    """An unparseable readback is refused, not hashed as the empty document.
-
-    Same refusal the whole-graph substrate makes, because a fingerprint over
-    nothing compares equal to every other fingerprint over nothing — which
-    would silently answer "comparable" for a session that could read no graph
-    at all.
-    """
+    """An unparseable readback is refused, not hashed as the empty document."""
 
     with pytest.raises(ActiveCommissioningAdmissionError):
         tuning_scope_fingerprint("- not: a mapping\n")
 
 
 def test_the_exclusion_set_covers_every_name_the_emitter_can_produce():
-    """The invariant the two pins above only reach by consequence.
-
-    ``sound_filter_slot_names`` is a CLOSED set derived from the three
-    declarations; ``build_sound_filter_slots`` is what a profile actually
-    emits. A name the second can produce and the first does not know is a real
-    preference slot leaking into the tuning-scope hash, and it leaks SILENTLY:
-    an idle slot is identical either side of most saves, so the round-trip pins
-    stay green while the exclusion is wrong. This asks the question directly.
-
-    The advanced pool is the specific way this breaks. It is fixed at
-    ``MAX_PARAMETRIC_BANDS`` whatever a profile declares (#3492), so a
-    derivation reading a PROFILE's bands rather than the pool would
-    under-report for every household with fewer than eight.
-    """
+    """The invariant the two pins above only reach by consequence."""
 
     names = sound_filter_slot_names()
     pool = {f"sound_advanced_{i}" for i in range(1, MAX_PARAMETRIC_BANDS + 1)}
@@ -409,13 +353,7 @@ def test_candidate_scopes_require_a_named_candidate(scope):
 
 
 def _room_candidate(tuning_profile, *, linearization_gain: float | None = None):
-    """A room candidate whose speaker layer IS the fixture's applied tune.
-
-    Every part is read back out of the applied snapshot, so the fixture stays
-    the one source of the tune. ``polarity="invert"`` because that snapshot's
-    corrections invert the tweeter while the declared preset does not, and
-    ``linearization_gain`` moves one filter off the applied tune.
-    """
+    """A room candidate whose speaker layer IS the fixture's applied tune."""
 
     snapshot = _saved_tuning(tuning_profile)["recomposition_snapshot"]
     corrections = snapshot["corrections"]

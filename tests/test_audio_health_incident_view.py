@@ -7,10 +7,6 @@ presented-incident shape (`jasper.control.audio_incident_view`): which
 ongoing issue `compose_audio_health` surfaces as `current_incident`, the
 30-minute recurrence rollup, and the evidence/likely-area rows an incident
 carries.
-
-`compose_audio_health`'s own signal-path and source-card verdicts stay
-pinned in test_audio_health.py; this file pins only the incident-shape and
-attribution-verdict layer built on top of them.
 """
 
 from __future__ import annotations

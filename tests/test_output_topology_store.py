@@ -394,8 +394,7 @@ def test_the_stamp_version_moves_with_the_fingerprint_projection() -> None:
     """The canary the whole bump discipline rests on: jasper-camilla's gate
     compares stamps only within one version, so a projection change that kept
     the old version would compare two hashes of different things and read a code
-    change as a wiring change. This literal moving means the projection moved —
-    bump `TOPOLOGY_STAMP_VERSION` with it, do not re-pin alone."""
+    change as a wiring change."""
     assert topology_fingerprint_stamp(_fingerprint_topology()) == (
         "v1:d19c8e21ed816bd01714eec33475c7d435ed97bbcbd4392eb144bfebc0badcc9"
     )

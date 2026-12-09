@@ -435,10 +435,7 @@ def test_remote_env_file_set_cmd_executes_the_upsert_it_prints(
 ) -> None:
     """Real-execute remote_env_file_set_cmd's own printed command (installed-
     lib path swapped for the repo copy): the value round-trips through
-    jasper_env_file_get and the file lands at the requested mode. Apostrophe
-    coverage is the lib's own concern, pinned in tests/test_env_file_lib.py.
-    The target dir itself carries a space, pinning that FILE is quoted too
-    (the dir does not exist yet, so the lib's own -d create also runs it)."""
+    jasper_env_file_get and the file lands at the requested mode."""
     target = tmp_path / "a dir" / "target.env"
     real_lib = ROOT / "deploy" / "lib" / "jasper-env-file.sh"
 

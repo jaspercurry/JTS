@@ -2,27 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for jasper.active_speaker.flat_spec (flat-linearization plan, S2).
-
-Cross-check style follows tests/test_active_speaker_linearization_envelope.py:
-numeric expectations are derived either from a literal, hand-computed pinned
-constant (for the single case the task explicitly calls "pinned to exact
-values") or from `_hand_power_mean_db` / `_signed_max_deviation` /
-`_rms_deviation` -- independent re-implementations of the module's formulas
-written fresh in this file, never by calling flat_spec's own private
-helpers. The point of the independent re-implementation is to catch a
-regression to the "linear-dB-mean-vs-power-mean trap" this repo has shipped
-at least three times before, not to re-derive the module under test.
-
-Two vocabulary points the assertions lean on throughout:
-
-* `max_deviation_db` is **signed** -- the deviation at the largest-absolute
-  bin, with its sign kept, plus `max_deviation_hz` naming that bin.
-* A band with zero non-excluded bins is **unevaluable** (`evaluable=False`,
-  `within_target=None`, `None` metrics), not an exception and not a pass. Only the
-  reference band still raises, because without a reference level nothing
-  anywhere is computable.
-"""
+"""Tests for jasper.active_speaker.flat_spec (flat-linearization plan, S2)."""
 from __future__ import annotations
 
 import json
@@ -91,9 +71,6 @@ def _hand_power_mean_db(values_db: list[float]) -> float:
 def _signed_max_deviation(values_db: list[float], reference_db: float) -> float:
     """The **signed** deviation at the largest-absolute bin -- the module's
     ``max_deviation_db`` contract, re-derived here in plain Python.
-
-    Signed rather than absolute because "2.4 dB too loud" and "2.4 dB too
-    quiet" call for opposite corrections; a bare magnitude hides which.
     """
     return max((v - reference_db for v in values_db), key=abs)
 
@@ -127,12 +104,7 @@ def test_reference_two_bin_power_mean_is_pinned_not_linear_average():
     """Two bins at 0 dB and 10 dB, both inside REFERENCE_BAND_HZ, plus one
     filler bin in each of the other two SPEC_BANDS bands so
     evaluate_flat_spec doesn't raise on THEIR zero-bin guard (this test
-    only cares about the reference computation). The correct power-mean
-    reference is 10*log10((10**(0/10) + 10**(10/10)) / 2) = 10*log10(5.5)
-    -- pinned below to an exact literal, NOT the naive linear-dB average
-    of (0 + 10) / 2 = 5.0 dB. This is the exact linear-vs-power-mean trap
-    called out in the module docstring; a regression to linear averaging
-    must fail this assertion loudly.
+    only cares about the reference computation).
     """
     freqs_hz = np.array([1000.0, 1500.0, 4000.0, 10000.0])  # 1000/1500 -> reference band
     spec_smoothed_db = np.array([0.0, 10.0, 0.0, 0.0])
@@ -257,13 +229,6 @@ def test_max_deviation_keeps_the_sign_of_a_dip():
 def test_dip_confined_to_band2_fails_only_that_band():
     """A -3.5 dB dip in the 2-8 kHz band (band2), against that band's
     +/-2.0 dB tolerance -- an unambiguous fail for band2 alone.
-
-    REFERENCE_BAND_HZ is now band1 (250-2000 Hz) alone, so a dip confined to
-    band2 never touches the reference-band bins at all: band1/band3 pass
-    from their own untouched 0 dB bins, with no reference-level shift in
-    play (unlike the pre-#1857-anchor days, when band2 was itself inside
-    the pooled reference and a dip there would shrink its own apparent
-    deviation slightly).
     """
     db = _flat_db(0.0)
     db[6] = -3.5  # 5000 Hz, inside band2 (2000-8000 Hz)
@@ -563,18 +528,7 @@ def test_band_with_no_frequency_coverage_is_unevaluable_not_fatal():
 
 
 def test_fully_excluded_band_is_unevaluable_and_never_silently_passes():
-    """S8 -- the honesty screen must not be able to *hide* a band.
-
-    Every bin in 8-16 kHz is interference-flagged. Two failure modes are
-    both unacceptable and both excluded here: raising (one band losing its
-    evidence would destroy the whole report, including the two bands that
-    measured fine), and quietly reporting the band as passed (the screen
-    would then be a way to make any band disappear from pass/fail).
-
-    The band is reported as unevaluable with ``None`` metrics, the other two
-    bands are untouched, and ``overall_within_target`` is False -- an unmeasured
-    band is never a clean one.
-    """
+    """S8 -- the honesty screen must not be able to *hide* a band."""
     exclusion_mask = np.zeros(_FREQS_HZ.shape, dtype=bool)
     exclusion_mask[8:12] = True  # every band3 bin
     db = _flat_db(0.0)
@@ -615,15 +569,6 @@ def test_fully_excluded_band_is_unevaluable_and_never_silently_passes():
 def test_the_most_bands_that_can_be_unevaluable_at_once_is_two():
     """The degenerate end of the same rule, and the structural reason the
     reference band is the one case that still raises.
-
-    ``REFERENCE_BAND_HZ`` is now exactly band1 (250-2000 Hz), so a mask that
-    empties band1 always empties the reference band too -- and with no
-    reference level there is nothing to compute a deviation against
-    anywhere, so that raises before a report is ever produced. Band2 and
-    band3 carry no such protection and can both go empty at once, which is
-    therefore the worst case that still survives as a report: the one band
-    that kept a bin (band1, which is also the reference) still reports, and
-    the overall verdict is False.
     """
     exclusion_mask = np.zeros(_FREQS_HZ.shape, dtype=bool)
     exclusion_mask[:12] = True  # every bin in all three spec bands
@@ -644,11 +589,7 @@ def test_the_most_bands_that_can_be_unevaluable_at_once_is_two():
 
 
 def test_non_ascending_freqs_raise_value_error():
-    """S3 -- required, not assumed. The merged exclusion intervals treat
-    index adjacency as frequency adjacency, which is only true on a sorted
-    axis; a descending or duplicated axis is a caller bug worth hearing
-    about, not a plausible-looking report.
-    """
+    """S3 -- required, not assumed."""
     descending = _FREQS_HZ[::-1].copy()
     with pytest.raises(ValueError, match="strictly increasing"):
         evaluate_flat_spec(descending, _flat_db(0.0))
@@ -665,14 +606,7 @@ def test_non_ascending_freqs_raise_value_error():
 
 
 def test_smoothing_fraction_is_recorded_verbatim_as_caller_attestation():
-    """S4 -- provenance the arrays cannot carry.
-
-    The plan evaluates pass/fail at 1/3-octave, but a bare magnitude array
-    has no evidence of how it was smoothed and this module deliberately does
-    not smooth. The value is therefore recorded exactly as handed over and
-    changes nothing about the evaluation -- which is the point, and is what
-    these assertions pin.
-    """
+    """S4 -- provenance the arrays cannot carry."""
     db = _flat_db(0.0)
     default = evaluate_flat_spec(_FREQS_HZ, db)
     assert default.smoothing_fraction == 3
@@ -741,11 +675,7 @@ _CLAMPED_REF_IDX = list(range(2, 4))
 
 def test_the_trusted_floor_raises_every_bands_lower_edge():
     """#2551 item 1. A band is graded from ``max(f_lo, trusted_floor_hz)``,
-    and the metrics come from that span and no other.
-
-    The two sub-floor bins carry a 20 dB spike here, so a grader that ignored
-    the floor could not possibly produce the same numbers as one that
-    honoured it — the assertion is not vacuous on a flat curve."""
+    and the metrics come from that span and no other."""
     db = _flat_db(0.0)
     db[0] = 20.0   # 300 Hz — below the floor
     db[1] = 20.0   # 600 Hz — below the floor
@@ -780,11 +710,7 @@ def test_the_trusted_floor_raises_every_bands_lower_edge():
 def test_the_trusted_floor_raises_the_reference_bands_lower_edge_too():
     """#2551 item 2. The reference is a power mean, so leaving sub-floor bins
     in the frame while removing them from every band would let untrustworthy
-    energy re-centre the zero each surviving deviation is stated against.
-
-    The clamp therefore MOVES the reference — asserted against a hand mean
-    over the surviving bins, and against the unclamped mean being different —
-    and the report publishes the span it was pooled over."""
+    energy re-centre the zero each surviving deviation is stated against."""
     db = _flat_db(0.0)
     db[0] = 20.0
     db[1] = 20.0
@@ -805,17 +731,7 @@ def test_the_trusted_floor_raises_the_reference_bands_lower_edge_too():
 
 
 def test_a_band_wholly_outside_the_trusted_range_is_unevaluable_never_failed():
-    """#2551 item 1's honesty half. No evidence is not a failure.
-
-    ``graded_lo_hz >= graded_hi_hz`` is the tell that separates this from
-    "the axis never reached this band" — that case reports the nominal edge.
-
-    Read through the CEILING rather than the floor, because the floor can no
-    longer reach this state: the reference band is ``SPEC_BANDS[0]`` exactly,
-    so a floor high enough to swallow the low band swallows the frame with
-    it and the evaluator raises instead of reporting (pinned by
-    ``test_a_floor_at_or_above_the_reference_band_top_raises``). The claim is
-    about a clamp swallowing a band, not about which clamp did it."""
+    """#2551 item 1's honesty half. No evidence is not a failure."""
     report = evaluate_flat_spec(
         _FREQS_HZ, _flat_db(0.0), trusted_ceiling_hz=8000.0,
     )
@@ -842,10 +758,7 @@ def test_a_band_wholly_outside_the_trusted_range_is_unevaluable_never_failed():
 
 
 def test_a_band_failing_above_the_trusted_floor_still_fails():
-    """The clamp must not become a way to stop failing. A band entirely above
-    the floor and genuinely out of tolerance keeps ``within_target=False``;
-    ``evaluable=False`` is reserved for absent evidence and is never borrowed
-    to soften a verdict."""
+    """The clamp must not become a way to stop failing."""
     db = _flat_db(0.0)
     for i in _BAND3_IDX:
         db[i] = -6.0  # 8-16 kHz, far above any floor asserted here
@@ -861,10 +774,7 @@ def test_a_band_failing_above_the_trusted_floor_still_fails():
 def test_no_floor_or_an_unusable_floor_clamps_nothing():
     """``None`` is "no floor was measured", and a non-finite one is the same
     statement arriving badly — both grade exactly as the pre-#2551 evaluator
-    did rather than silently clamping at zero or at NaN.
-
-    The NaN case is why the guard is a finiteness check and not a bare
-    ``max()``: ``max(250.0, nan)`` returns whichever argument came first."""
+    did rather than silently clamping at zero or at NaN."""
     db = _flat_db(0.0)
     db[0] = 20.0
     baseline = json.dumps(evaluate_flat_spec(_FREQS_HZ, db).to_dict(), sort_keys=True)
@@ -876,13 +786,7 @@ def test_no_floor_or_an_unusable_floor_clamps_nothing():
 
 
 def test_a_floor_at_or_above_the_reference_band_top_raises():
-    """The documented raise, at the documented boundary. With no reference
-    level there is nothing to state a deviation against anywhere, so the
-    honest answer is "this capture cannot be graded" rather than a report of
-    three unevaluable bands with a fabricated frame.
-
-    The wiring layer's own fail-soft turns this into an unavailable cloud
-    block; it is not a crash path."""
+    """The documented raise, at the documented boundary."""
     with pytest.raises(
         ValueError, match=r"reference band 2000\.0-2000\.0 Hz has zero non-excluded"
     ):
@@ -891,15 +795,7 @@ def test_a_floor_at_or_above_the_reference_band_top_raises():
 
 @pytest.mark.parametrize("ceiling_hz", [20000.0, 12000.0])
 def test_the_top_scored_band_and_best_effort_both_end_at_the_ceiling(ceiling_hz):
-    """The session's trusted ceiling IS where grading stops.
-
-    ``SPEC_BANDS[-1]``'s upper edge and the best-effort boundary are one
-    number, so they move together — up on a microphone trusted past the
-    nominal 16 kHz and down on one trusted below it. Two ceilings, one above
-    the nominal edge and one below, because a clamp that only ever narrowed
-    would leave the whole 16-20 kHz gap ungraded on the tier that motivated
-    this.
-    """
+    """The session's trusted ceiling IS where grading stops."""
     report = evaluate_flat_spec(
         _FREQS_HZ, _flat_db(0.0), trusted_ceiling_hz=ceiling_hz,
     )
@@ -941,12 +837,6 @@ def test_no_ceiling_grades_the_nominal_table_exactly_as_before():
 def test_the_reference_cannot_be_moved_by_a_band_above_it():
     """The low-mid anchor's whole point: an elevation confined to 2-8 kHz is
     charged to 2-8 kHz and to nothing else.
-
-    Under the pre-ruling 250 Hz-8 kHz frame this same curve lifted the
-    reference and split the elevation three ways — the elevated band read
-    HALF its real size while two untouched bands read a deficit that was not
-    there. Asserted as attribution (which band carries the number), not as
-    prose about the frame.
     """
     hot = _flat_db(0.0)
     for index in _BAND2_IDX:
@@ -991,15 +881,6 @@ def _rising_into_the_floor_db() -> np.ndarray:
     """A curve whose LF rise keeps climbing below the trusted floor, so the
     worst GRADED bin is the lowest graded bin and the true extremum is not
     graded at all.
-
-    280/329 Hz are sized so that, self-referenced against band1 alone (the
-    band this rise lives in, and -- since #1857's anchor ruling -- also
-    REFERENCE_BAND_HZ itself), 280 Hz remains the single worst-deviation bin
-    of the whole (untruncated) band even after its own bump pulls the
-    band's power-mean level up. That property is exercised by
-    ``test_an_untruncated_bands_lowest_bin_is_not_an_edge_extremum``; the
-    floor-truncated tests below never see these two bins at all, so this
-    choice does not affect them.
     """
     db = np.zeros_like(_EDGE_FREQS_HZ)
     db[0] = 10.3  # 280 Hz -- ungraded
@@ -1012,9 +893,7 @@ def _rising_into_the_floor_db() -> np.ndarray:
 def test_an_extremum_on_the_graded_edge_is_disclosed():
     """#2599 rule 3. The reported maximum is a maximum over the GRADED bins,
     so when it lands on the LOWEST of them it is a lower bound on the band's
-    real worst deviation -- and the report now says which case it is. Note
-    what is NOT claimed: the flag tests two conjuncts and no slope, so it
-    licenses "it may well be worse below", never "it is still rising"."""
+    real worst deviation -- and the report now says which case it is."""
     report = evaluate_flat_spec(
         _EDGE_FREQS_HZ, _rising_into_the_floor_db(),
         trusted_floor_hz=_ROUND3_FLOOR_HZ,
@@ -1069,13 +948,7 @@ def test_an_untruncated_bands_lowest_bin_is_not_an_edge_extremum():
 
 def test_an_unevaluable_band_states_no_edge_verdict():
     """No bins, no extremum, so no claim about where one sat -- `None`, never
-    a fabricated `False`, exactly like every other metric on the band.
-
-    Emptied by the ceiling rather than the floor, for the reason
-    ``test_a_band_wholly_outside_the_trusted_range_is_unevaluable_never_failed``
-    states: a floor that empties a band now empties the frame with it and
-    raises. ``max_at_graded_edge`` is a FLOOR-truncation disclosure either
-    way, and an unevaluable band makes no claim about it."""
+    a fabricated `False`, exactly like every other metric on the band."""
     report = evaluate_flat_spec(
         _EDGE_FREQS_HZ, _rising_into_the_floor_db(), trusted_ceiling_hz=8000.0,
     )

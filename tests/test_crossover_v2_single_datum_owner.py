@@ -2,27 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""#2609 — one measurement owns the level datum, and no threshold arbitrates it.
-
-Replaces ``test_crossover_v2_level_frame_dispute.py``, whose subject was
-deleted with the mechanism it pinned. That file pinned a three-case rule in
-:func:`jasper.active_speaker.crossover_v2.intervention.anchor_trims` under which
-two per-driver estimators voted and a 3.0 dB cliff decided whether their
-reconciliation was admitted. This file pins that there is no vote left and
-that the safety normalize the migration ran past is intact.
-
-**What went wrong, in one paragraph.** The anchor was
-``base + giveback + level_frame_offset``, and the offset carried a
-reconciliation between the trim solve's power-band average about Fc and the
-fit's median over each driver's own radiating band. Those two routinely
-disagree. When they disagreed past tolerance every offset was zeroed. On the
-2026-08-16 shortfall round they disagreed by 3.326 dB against a 3.0 dB bar —
-**a miss of 0.326 dB** — the zeroing fired, and the tweeter moved from a raw
-measured trim of ``-10.835`` to a committed ``-7.043``, +3.79 dB hotter than
-the measurement had asked for. The crossover band then realized +3.10 dB over
-commanded, VERIFY's absolute check failed at -2.83 dB @ 1935 Hz, and the probe
-rolled the round back.
-"""
+"""#2609 — one measurement owns the level datum, and no threshold arbitrates it."""
 
 from __future__ import annotations
 
@@ -90,13 +70,7 @@ def _anchor(**overrides):
 
 
 def test_anchor_trims_takes_no_tolerance_and_no_disagreement():
-    """The three arbitration parameters are gone from the signature.
-
-    A signature test rather than a behaviour one because the defect was
-    structural: as long as ``anchor_trims`` can be TOLD a disagreement and a
-    tolerance, some branch can compare them, and the cliff comes back. Its
-    inputs are now exactly the two terms the anchor is made of.
-    """
+    """The three arbitration parameters are gone from the signature."""
     params = set(inspect.signature(iv.anchor_trims).parameters)
     assert params == {"roles", "anchor_base_db", "giveback_db"}
     for gone in ("tolerance_db", "disagreement_db", "has_frame",
@@ -121,14 +95,7 @@ def test_the_anchor_is_base_plus_giveback_and_nothing_else():
 
 
 def test_the_fixture_reproduces_the_incidents_own_committed_trim():
-    """The deleted rule, replayed on these terms, gives back its own -7.043.
-
-    This is what makes the fixture the INCIDENT's rather than three numbers
-    chosen to make the next test pass. The deleted third case zeroed every
-    per-role offset and anchored on the overlap-band estimate, which is
-    exactly ``place(trim_band_average + giveback)`` — reproduced here by hand
-    because the branch that did it no longer exists to call.
-    """
+    """The deleted rule, replayed on these terms, gives back its own -7.043."""
     unnormalized = {
         role: _TRIM_BAND_AVERAGE_DB[role] + _GIVEBACK_DB[role] for role in _ROLES
     }
@@ -141,13 +108,7 @@ def test_the_fixture_reproduces_the_incidents_own_committed_trim():
 
 
 def test_the_incident_round_commits_the_measured_tweeter_trim():
-    """The 2026-08-16 shortfall round, replayed: the anchor lands near -10.8.
-
-    The whole claim of the migration in one assertion. Under the deleted rule
-    this pair committed -7.043 while the raw measurement asked for -10.835 and
-    the reigning tune sat at -10.214. With no branch left to take, the anchor
-    commits what the measurement said.
-    """
+    """The 2026-08-16 shortfall round, replayed: the anchor lands near -10.8."""
     anchored, _ = _anchor()
     assert anchored["tweeter"] == pytest.approx(
         _MEASURED_TWEETER_DB, abs=_INCIDENT_TOLERANCE_DB
@@ -185,14 +146,7 @@ def test_the_move_the_migration_removes_is_the_owners_stated_plus_3_79_db():
     ],
 )
 def test_no_committed_trim_is_ever_a_boost(giveback):
-    """Every returned trim is <= 0. The hearing-safety invariant, unchanged.
-
-    The migration moved where the anchor's base number comes from. It did not
-    touch the clamp around it, and this is what says so: a branch whose own
-    cuts give back more than its raw attenuation must still land non-positive,
-    because the emitter refuses a positive trim and the hardware must never
-    see one.
-    """
+    """Every returned trim is <= 0. The hearing-safety invariant, unchanged."""
     anchored, shift = _anchor(giveback_db=giveback)
     assert shift >= 0.0
     for role, value in anchored.items():
@@ -244,17 +198,7 @@ def test_the_trim_search_step_meets_the_setting_precision():
 
 
 def test_the_summed_owner_plumbing_is_gone_not_dormant():
-    """The deletion test, as a test.
-
-    An earlier cut of this migration made the summed at-the-mark capture the
-    level owner. It is unreachable in production — the session that holds the
-    baseline never plans (the VERIFY map has no MEASURE), the session that
-    plans never holds one (stage 1 captures the baseline AFTER the fit, and
-    hydrate passes none) — and the two captures are in different frames anyway:
-    the per-branch sweeps ride the protected-NEUTRAL graph while the baseline
-    rides the applied incumbent, so combining them double-counts the
-    incumbent's trims. Fixture-only code is not kept as aspiration.
-    """
+    """The deletion test, as a test."""
     from jasper.audio_measurement import program_analysis
 
     assert not hasattr(program_analysis, "summed_level_reference_db")

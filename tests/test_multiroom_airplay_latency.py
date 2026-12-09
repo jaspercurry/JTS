@@ -2,15 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Bonded-leader AirPlay latency-fit observability (the "Stage D" gap).
-
-Pins the pure fit math, the fail-soft journal reader, the /state snapshot
-gate, the doctor's fit-finding (folded into
-``jasper.cli.doctor.grouping.check_grouping_leader_pipe`` —
-``test_doctor_grouping.py`` pins that row end to end), and the AirPlay-health
-classification of shairport's authoritative "too short" warning.
-Hardware-free: the journal edge and config loader are injected.
-"""
+"""Bonded-leader AirPlay latency-fit observability (the "Stage D" gap)."""
 from __future__ import annotations
 
 import subprocess
@@ -65,8 +57,7 @@ def test_high_buffer_is_tight_even_at_the_default_budget():
     """shairport's tight condition is budget < need + the backend buffer, so
     a large enough buffer_ms is tight EVEN at the default 2.0 s budget,
     and shairport drops the whole offset => residual lag is the FULL need,
-    not a shortfall. Pins the adjacent pair straddling the boundary:
-    need + buffer crosses 2.0 between buffer_ms 1790 and 1791."""
+    not a shortfall."""
     tight = al.assess_fit(buffer_ms=1791, notified_frames=None)
     assert tight.need_sec == pytest.approx(1.956, abs=1e-9)
     assert tight.tight is True
@@ -90,8 +81,7 @@ def test_small_negotiated_budget_is_tight_residual_is_full_need():
 def test_backend_buffer_band_is_tight_against_the_production_backend_buffer():
     """The band the old (buffer-omitting) math wrongly called 'fits': a budget
     between need (0.565 s) and need + the backend buffer (0.610 s). shairport
-    DOES warn and drop the offset there. Pins the fix against the production
-    backend buffer, not just the synthetic 0.1 s classifier string."""
+    DOES warn and drop the offset there."""
     # frames=14543 -> budget = 25568/44100 ≈ 0.5798 s, inside (0.565, 0.610).
     fit = al.assess_fit(buffer_ms=400, notified_frames=14543)
     assert fit.budget_sec == pytest.approx(0.57977, abs=1e-4)
@@ -170,10 +160,7 @@ def test_real_journal_line_makes_tight_reachable_at_a_clamped_buffer_ms():
     """Before the regex fix, _NOTIFIED_RE hunted a string shairport never
     logs, so read_notified_frames was always None and assess_fit only ever
     saw the default 2.0 s budget -- which needs buffer_ms > 1790 to go
-    tight, above GroupingConfig's BUFFER_MS_HI clamp of 1500. So `tight`
-    was mathematically unreachable via the real journal -> fit pipeline. A
-    genuine non-default (smaller) negotiated latency now makes it reachable
-    at an in-clamp buffer_ms."""
+    tight, above GroupingConfig's BUFFER_MS_HI clamp of 1500."""
     line = "Stream-specified latency is 5000 frames. Normally it is 77175.\n"
     frames = al.read_notified_frames(runner=lambda u, lb: _proc(line))
     assert frames == 5000
@@ -382,9 +369,7 @@ def test_cached_notified_frames_caches_none_so_a_wedged_journalctl_is_not_hammer
 )
 def test_offset_write_gate_matches_observability_gate(cfg):
     """The reconciler ARMS the bonded offset (airplay_grouping_env != {}) under
-    exactly the condition the observability reports as `applicable`. If these
-    ever diverge, /state would claim a fit for an offset that is not armed (or
-    hide one that is). Bind both to is_active_leader and pin it here."""
+    exactly the condition the observability reports as `applicable`."""
     from jasper.multiroom.config import is_active_leader
     from jasper.multiroom.grouping_env import airplay_grouping_env
 

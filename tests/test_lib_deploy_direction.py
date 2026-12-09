@@ -2,35 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Test scripts/_lib.sh deploy-direction helpers — the downgrade guard.
-
-Multiple checkouts/worktrees (and multiple agent sessions) deploy to the
-same Pi. On 2026-06-11 (jts3.local) a stale parallel checkout deployed
-four minutes after a bugfix build and silently reverted it — the
-operator's hardware retest then ran the old code and the fix looked
-broken. deploy-to-pi.sh now classifies the deploy direction against the
-Pi's installed build manifest BEFORE rsync and aborts downgrades unless
-JASPER_DEPLOY_ALLOW_DOWNGRADE=1.
-
-These tests pin the pure helpers those decisions rest on, sourced under
-bash against a scratch git repo:
-
-* ``classify_deploy_direction`` outcome tokens for every history shape
-  (same / forward / downgrade / diverged / unknown), including the
-  ``-dirty`` suffix build.txt records for uncommitted-tree deploys;
-* ``build_manifest_value`` parsing of build.txt read over ssh,
-  including the CRLF line endings ``ssh -tt`` (interactive sudo)
-  produces;
-* ``classify_installed_vs_main`` — the BINARY behind-origin/main
-  staleness check (current / behind / unknown), against a faked
-  ``origin/main`` ref.
-
-The final section is an *integration* test: it drives the real
-``preflight_deploy_direction`` body out of deploy-to-pi.sh (stubbing only
-the ssh manifest read and the network fetch) to pin the advisory wiring —
-which stream each message lands on — and the documented promise that the
-advisory never blocks a deploy.
-"""
+"""Test scripts/_lib.sh deploy-direction helpers — the downgrade guard."""
 from __future__ import annotations
 
 import os
@@ -60,20 +32,7 @@ def _git_shim_dir(tmp_path: Path, *, fail_on_call: int | None = None) -> Path:
     """A directory holding a `git` wrapper that makes
     `git merge-base --is-ancestor …` exit 128 (a git ERROR, not a clean
     exit-1 "no") while passing every other git subcommand through to real
-    git. Prepended to PATH, it reproduces the transient failure the
-    ancestry probes must not misread as a topological answer — the
-    2026-07-02 spurious-"diverged" incident.
-
-    `git cat-file -e` (the existence guard the helpers run first) still
-    hits real git and succeeds, so the error lands specifically on the
-    `--is-ancestor` step under test.
-
-    fail_on_call=None → exit 128 on EVERY `--is-ancestor` (the simple
-    case: the first probe errors). fail_on_call=N → exit 128 only on the
-    Nth `--is-ancestor` invocation (counted across the git processes of
-    one classify call via a shared counter file), passing the others
-    through to real git — this lets a test reach the SECOND ancestry probe
-    with a clean first "no"."""
+    git."""
     real_git = shutil.which("git")
     assert real_git, "git not found on PATH"
     shim_dir = tmp_path / "gitshim"
@@ -413,11 +372,7 @@ def test_default_main_ref_is_origin_main(main_history):
 
 @pytest.fixture
 def deploy_history(tmp_path):
-    """Linear repo A -> B -> C on main, with origin/main pinned at tip C.
-
-    Individual tests re-point or delete refs/remotes/origin/main to model
-    a current Pi, a behind Pi, and an offline checkout.
-    """
+    """Linear repo A -> B -> C on main, with origin/main pinned at tip C."""
     repo = tmp_path / "repo"
     repo.mkdir()
     _git(repo, "init", "-q", "-b", "main")
@@ -457,13 +412,7 @@ preflight_deploy_direction
 
 
 def _run_preflight(repo, *, installed, local, sudo, host="bench-pi.local"):
-    """Run the real preflight against a stubbed manifest; return the proc.
-
-    stdout/stderr are captured separately so a test can assert which
-    stream a message landed on. preflight_deploy_direction is the last
-    command, so the script's exit status IS the function's return code —
-    returncode == 0 proves the advisory did not abort the deploy.
-    """
+    """Run the real preflight against a stubbed manifest; return the proc."""
     script = (
         _PREFLIGHT_HARNESS
         .replace("@LIB@", str(LIB))

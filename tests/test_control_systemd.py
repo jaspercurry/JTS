@@ -2,20 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Lock down the jasper-control.service systemd unit shape.
-
-jasper-control persists small state files under /var/lib/jasper — the
-wizard env files it owns (wake_model.env, debug.env),
-speaker_volume.json, and the T5.2 SystemSupervisor's reboot rate-limit
-at /var/lib/jasper/system_supervisor_reboot.json. That last one is
-load-bearing: the persisted timestamp is what keeps a *permanent*
-userspace wedge from reboot-looping forever (see
-jasper/control/system_supervisor.py).
-
-ProtectSystem=strict makes /var read-only outside of ReadWritePaths. The
-explicit `ReadWritePaths=/var/lib/jasper` pins the contract; this test
-catches a config edit that drops it. Mirrors tests/test_fanin_systemd.py.
-"""
+"""Lock down the jasper-control.service systemd unit shape."""
 from __future__ import annotations
 
 import os
@@ -138,11 +125,7 @@ def test_grouping_kick_drain_outlasts_legal_reconcile_activation():
 
 
 def test_readwritepaths_pins_control_write_contracts():
-    """The state-write contract must be explicit, not incidental.
-
-    ProtectSystem=strict makes /var and /etc read-only outside these
-    paths; without each one listed here, the write it backs (including
-    the supervisor's reboot rate-limit) would silently break."""
+    """The state-write contract must be explicit, not incidental."""
     unit = _read_unit()
     paths = _values_for(unit, "ReadWritePaths")
     assert paths, (
@@ -176,12 +159,7 @@ def test_readwritepaths_pins_control_write_contracts():
 
 
 def test_unit_caps_tasks_without_memorymax_kill_boundary():
-    """Control sheds overload in-process; systemd caps runaway task growth.
-
-    Do not use MemoryMax here: jasper-control is the protected recovery
-    surface, so a cgroup-local OOM kill would remove the dashboard/control
-    plane exactly when the household needs it.
-    """
+    """Control sheds overload in-process; systemd caps runaway task growth."""
     unit = _read_unit()
     assert _value_for(unit, "TasksMax") == "256"
     assert _value_for(unit, "MemoryMax") is None
@@ -193,17 +171,7 @@ def test_unit_caps_tasks_without_memorymax_kill_boundary():
 
 
 def test_bind_failure_parks_the_unit_instead_of_rebooting_the_box():
-    """The unit half of ADR-0251.
-
-    jasper-control carries StartLimitAction=reboot (pinned, with RestartSec
-    and the rest of the restart ladder, by tests/test_systemd_hardening.py's
-    RESTART_POLICY table — R22, #4416), so an exit code the unit does not
-    hold spends the burst and reboots the Pi. A refused listen socket cannot
-    be freed by a restart, so the park code the DAEMON returns (checked here
-    against the live constant, not a hardcoded literal) must appear in BOTH
-    exit-status directives — RestartPreventExitStatus stops the ladder,
-    SuccessExitStatus leaves the unit `inactive` rather than `failed`.
-    """
+    """The unit half of ADR-0251."""
     from jasper.control.server import CONTROL_BIND_FAILED_EXIT
 
     unit = _read_unit()

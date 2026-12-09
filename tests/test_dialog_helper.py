@@ -2,16 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Resolve-path contract coverage for the <dialog> confirm/alert helper.
-
-The dialog resolves its Promise on the native <dialog> `close` event, which
-headless Chrome does not fire — so this drives a Node DOM shim instead
-(tests/js/dialog_harness.mjs), giving the resolve path (click Confirm → resolve
-true → action proceeds) real automated coverage rather than manual-only.
-
-Skips when node isn't on PATH (e.g. a CI image without it); runs anywhere node
-is present.
-"""
+"""Resolve-path contract coverage for the <dialog> confirm/alert helper."""
 import json
 import shutil
 import subprocess

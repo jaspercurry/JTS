@@ -2,13 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Cross-language pins for the route-health counters a measurement take reads.
-
-A take's playback-fault log reads specific counter paths out of fan-in/outputd
-STATUS snapshots. If a Rust serializer renamed one, the lookup would stop
-observing the real counter and the fault log would silently read clean. Pin the
-leaf names against the Rust source so a rename fails loudly here.
-"""
+"""Cross-language pins for the route-health counters a measurement take reads."""
 from __future__ import annotations
 
 import json
@@ -31,12 +25,7 @@ _SURFACE_SOURCES = {
 
 
 def _rust_status_emits_leaf(source: str, leaf: str) -> bool:
-    """True iff `source` emits `leaf` as a JSON key.
-
-    Fan-in/outputd currently use ``push_kv_*`` helpers with plain string
-    literals. Accept the escaped form too so the check stays insensitive to
-    serializer construction style.
-    """
+    """True iff `source` emits `leaf` as a JSON key."""
 
     return f'\\"{leaf}\\":' in source or f'"{leaf}"' in source
 

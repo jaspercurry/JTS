@@ -2,22 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the wake-word picker wizard at /assistant/wake/.
-
-Two layers:
-  1. `jasper.service_state.wake_models` — registry sanity. Entries can't all be
-     bundled (we need at least one downloadable to install), the
-     default has to be in the registry, lookup helpers behave, and
-     availability tracks the staged model file.
-  2. `jasper.web.wake_setup` — a save `select_wake_model` refuses (the
-     registry is the allowlist; unavailable models can't be selected;
-     "__custom__" can't be persisted) writes nothing, plus HTML render
-     correctness (active row gets the active badge, unavailable rows
-     get disabled).
-
-The HTTP handler itself is exercised end-to-end via ThreadingHTTPServer
-on a random port to match `tests/test_voice_setup.py`.
-"""
+"""Tests for the wake-word picker wizard at /assistant/wake/."""
 from __future__ import annotations
 
 from jasper.control.service_restart import RestartResult
@@ -326,10 +311,7 @@ def test_index_html_marks_active_row(monkeypatch):
 
 
 def test_index_html_renders_custom_row_for_unknown_active(monkeypatch):
-    """Operator pointed JASPER_WAKE_MODEL at a hand-rolled .onnx. The
-    page must surface that as a Custom row so the household can see
-    the daemon's actual state, even if they can't pick it again from
-    the UI."""
+    """Operator pointed JASPER_WAKE_MODEL at a hand-rolled .onnx."""
     custom_path = "/home/pi/hand-rolled/custom_wake.onnx"
     monkeypatch.delenv("JASPER_WAKE_MODEL", raising=False)
     state = {"JASPER_WAKE_MODEL": custom_path}
@@ -468,10 +450,7 @@ def test_http_post_save_describes_the_restart_it_actually_got(
 
 def test_http_post_save_preserves_existing_threshold(running_server, monkeypatch):
     """Form save (model picker) and JSON POST /sensitivity write the
-    same wake_model.env. A model-save must preserve any
-    JASPER_WAKE_THRESHOLD the slider's /sensitivity handler previously
-    wrote into the file — otherwise picking a new model would silently
-    zap the user's sensitivity setting."""
+    same wake_model.env."""
     from ._web_test_helpers import post_with_csrf
     base, state_path = running_server
     _stage_bundled_asset(monkeypatch, Path(state_path).parent)

@@ -3,34 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The twin serves every shape of setup its 25 importers need.
-
-The twin is budgeted *"as part of the engine, not as a follow-up"* (ruling S4,
-ADR-0228), against proof it can carry the load:
-``tests/crossover_v2_fixtures.py`` is 1,950 lines imported by 26 test files
-totalling 57,079, and 25 of the 26 construct a session through it.
-
-**Why this is a demonstration and not a port.** The honest proof would be one
-of those 26 files rewritten against the twin with its assertions unchanged.
-That cannot be done yet: those files assert on what a session DOES, and the new
-engine's ``measure`` body lands in wave 2 — there is nothing yet for a ported
-assertion to be true about. Faking it by porting a file and weakening its
-assertions would prove the opposite of what it claims. So this walks the twin
-through each USE CLASS the census found instead, and each test below names the
-class it stands for and the importers in it.
-
-The classes, and roughly how the 25 divide across them:
-
-* **UC-1 — a whole session and a walk.** The bulk. Build it, measure, assert on
-  what was banked.
-* **UC-2 — one seam misbehaving.** A failure injected at one place, the rest of
-  the session real.
-* **UC-3 — a seam swapped mid-test**, or a second session built from the first's
-  parts.
-* **UC-4 — declarations only.** No session at all; the file wants the numbers.
-* **UC-5 — read the bank back.** What ``analyze`` will do offline (ruling S3).
-* **UC-6 — behaviour that differs by measurement KIND.** Where the old
-  fixture's swappable check/measure/verify capture factories land, now that
-  ruling S1 has made those one verb with a ``kind`` argument.
+See ADR-0228.
 """
 from __future__ import annotations
 

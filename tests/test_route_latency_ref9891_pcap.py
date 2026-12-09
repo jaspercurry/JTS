@@ -49,11 +49,6 @@ def test_a_datagram_is_exactly_what_its_udp_length_field_claims():
     """#3509: the payload is bounded by the UDP length field, never by the
     end of the frame -- a trailer would otherwise be appended to a period
     and a length pointing past the frame would yield a truncated one.
-
-    Pinned here, at the rule's one owner: `scripts/jasper-pipe-probe`'s
-    Pi-side sniffer imports this parse from the installed tree rather than
-    carrying a copy of it, so there is no second implementation to compare
-    against any more.
     """
     good = _payload(20000)
 
@@ -64,10 +59,7 @@ def test_a_datagram_is_exactly_what_its_udp_length_field_claims():
 
 def test_classify_frame_names_what_a_laxer_read_would_have_admitted():
     """The `rejected_by_header` vocabulary, at the module that declares the
-    bucket. A frame only a protocol/fragment-blind read would call a
-    datagram is COUNTED (that is #3509's evidence), while traffic that never
-    claimed this port is neither stored nor counted -- counting it would
-    read back as evidence about the port."""
+    bucket."""
     good = _payload(20000)
     quote = _udp_packet(bytes(540), proto=1)  # ICMP error quoting a lo header
 

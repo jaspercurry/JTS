@@ -2,24 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for deploy/bin/jasper-camilla-crossover-guard.
-
-The ExecStartPre chain-breaker for camilla#2 (the endpoint-crossover
-instance, :1235). It mirrors jasper-camilla-pipe-guard's shape but:
-  - reads its OWN statefile var (JASPER_CAMILLA2_STATEFILE) so the two
-    guards can never touch each other's statefile, and
-  - delegates repair to the active-speaker runtime contract, whose
-    contract is that camilla#2's roleful topology NEVER selects the flat
-    fallback — it returns the driver-domain (Layer-A-intact) baseline or
-    leaves the statefile untouched. ("never flat" is proven at the
-    contract level in tests/test_active_speaker_runtime_contract.py; here
-    we prove the guard delegates and is fail-open.)
-
-Pure-bash policy script, tested via subprocess.run with env-overridden
-paths — the jasper-camilla-pipe-guard harness pattern. Every test asserts
-exit 0 (FAIL-OPEN: never block the start path) plus the structured
-`event=camilla_crossover_guard.<outcome>` line and the statefile content.
-"""
+"""Tests for deploy/bin/jasper-camilla-crossover-guard."""
 from __future__ import annotations
 
 import os

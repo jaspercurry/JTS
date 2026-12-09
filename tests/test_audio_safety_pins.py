@@ -2,26 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pin the loud-output safety literals.
-
-Two hardware-safety claims had no test asserting the actual literals:
-
-1. There is intentionally no fixed max-gain ceiling in the TTS path.
-   Assistant loudness should follow the measured content target and the
-   dynamic peak-aware cap; the old -6 dB source-gain clamp made quiet,
-   peaky voices inaudible against music.
-
-2. ``volume_limit: 0.0`` "in every JTS CamillaDSP YAML". The Python
-   config *emitters* write 0.0 by construction (pinned by
-   ``test_every_emitter_writes_exactly_a_zero_volume_limit``), but the
-   checked-in static configs under ``deploy/camilladsp/`` had no guard
-   beyond a substring check on one file — a positive value edited into
-   ``v1.yml`` would ship. This parses every deploy YAML and fails on a
-   missing or positive ``volume_limit``.
-
-Rust literals are grep-pinned (cargo is not available in every dev
-environment).
-"""
+"""Pin the loud-output safety literals."""
 from __future__ import annotations
 
 import math

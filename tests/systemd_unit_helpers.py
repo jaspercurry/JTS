@@ -47,14 +47,7 @@ def _unit_label(unit_text: str) -> str:
 
 
 def seconds_for(unit_text: str, key: str, default: float | None = None) -> float:
-    """Return a time-span directive in seconds.
-
-    systemd reads both ``0`` and ``infinity`` as "no timeout", so either answers
-    ``math.inf``. An empty assignment resets the directive to the manager
-    default, which is also what an absent key leaves in force, so both answer
-    ``default``. ``default=None`` marks the key required: arithmetic callers get
-    a diagnostic naming the key and the unit rather than a ``None`` fault.
-    """
+    """Return a time-span directive in seconds."""
     raw = value_for(unit_text, key)
     if not raw:
         if default is None:
@@ -97,11 +90,7 @@ def exec_argv_for(unit_text: str, key: str) -> tuple[list[str], ...]:
 
 
 def values_for(unit_text: str, key: str) -> tuple[str, ...]:
-    """Resolve an accumulating, whitespace-tokenized systemd directive.
-
-    Repeated non-empty assignments append values. An empty assignment resets
-    the list, matching systemd's list-directive semantics.
-    """
+    """Resolve an accumulating, whitespace-tokenized systemd directive."""
     values: list[str] = []
     for assigned in assignments_for(unit_text, key):
         try:
@@ -112,14 +101,7 @@ def values_for(unit_text: str, key: str) -> tuple[str, ...]:
 
 
 def pulled_ordered_dependencies(unit_text: str) -> set[str]:
-    """Units a synchronous start of this unit must also drive to terminal.
-
-    A requirement dependency joins the same job transaction, and the ordering
-    edge makes PID 1 hold this unit's start job until that dependency reports
-    terminal. Type is deliberately not filtered: a long-running dependency that
-    happens to be inactive is waited on exactly like a oneshot that is inactive
-    by design.
-    """
+    """Units a synchronous start of this unit must also drive to terminal."""
     pulled: set[str] = set()
     for key in ("Wants", "Requires", "BindsTo"):
         pulled.update(values_for(unit_text, key))

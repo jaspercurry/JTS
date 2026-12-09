@@ -170,10 +170,8 @@ def test_an_unchanged_plan_restarts_the_adapter_host_only_when_asked(
 ):
     """With the plan unchanged nothing is applied — but the host is still
     observed, because that is the pass on which a bridge that died after the
-    last change would otherwise stay dead and unreported. The install asks for
-    the restart that loads its new code, and that pass withdraws the armed
-    source, restarts the host, and re-arms only once the adapter answers
-    (ADR-0372), without bouncing voice."""
+    last change would otherwise stay dead and unreported.
+    See ADR-0372."""
     env_file = tmp_path / "accessory-mics.env"
     _publish_steady_state(env_file)
     calls = []
@@ -696,13 +694,7 @@ def test_refresh_voice_input_starts_an_enabled_gate_owner():
 
 
 def test_refresh_voice_input_never_starts_a_parked_gate_owner(caplog):
-    """The un-park hazard. ``park_streambox_brain_units`` runs
-    ``disable --now`` on jasper-aec-reconcile but does NOT touch this
-    reconciler, so a converted full->streambox box keeps the unit FILE while we
-    keep running. ``systemctl start`` on a disabled-but-installed unit
-    SUCCEEDS, and the gate owner's ``restart_voice`` runs
-    ``systemctl enable jasper-voice.service`` — persistently re-arming the voice
-    brain on a Zero-class box whose profile exists to keep it off."""
+    """The un-park hazard."""
     calls = []
     systemctl = _gate_owner_systemctl(
         calls, load_state="loaded", unit_file_state="disabled",
@@ -765,13 +757,7 @@ def test_refresh_voice_input_falls_back_when_gate_owner_is_absent(caplog):
 
 def test_refresh_voice_input_uses_try_restart_so_it_never_starts_stopped_voice():
     """Plain `restart` would START a voice daemon the household or the
-    streambox profile deliberately stopped; `try-restart` cannot.
-
-    The no-op property is systemd's, measured on jts4 2026-08-07: rc=0 with
-    `ExecMainStartTimestamp` unchanged against a loaded-`inactive` unit AND a
-    deliberately-`failed` one, while a plain `start` on the same unit re-ran
-    it. What this test pins is the half that lives here — that we spend the
-    `try-restart` verb and never `restart`."""
+    streambox profile deliberately stopped; `try-restart` cannot."""
     for load_state, unit_file_state in (("not-found", ""), ("loaded", "disabled")):
         calls = []
         systemctl = _gate_owner_systemctl(
@@ -1021,8 +1007,7 @@ def test_accessory_units_never_pull_bluetooth_service_up():
 def test_nothing_can_start_the_deleted_adapter_daemon_again():
     """The fold is only done once no install step stages the old unit and no
     console script backs it: either survivor would ship a daemon that races the
-    folded task for the same GATT report and the same UDP mic source. The
-    installer's retirement block is the one place the name may still appear."""
+    folded task for the same GATT report and the same UDP mic source."""
     deleted = "jasper-wiim-remote-mic"
     assert not (ROOT / f"deploy/systemd/{deleted}.service").exists()
     assert deleted not in (ROOT / "pyproject.toml").read_text(encoding="utf-8")
@@ -1043,11 +1028,6 @@ def test_a_published_source_with_a_dead_host_is_not_a_clean_pass(
     """try-restart succeeds against a stopped or failed unit, so on its own it
     would report a microphone that will never stream — and voice, /state and
     the doctor all read that report as an accessory mic being present.
-
-    Both parametrizations matter, and the second is the one that bites: a host
-    past its start limit stays `failed` across every later pass, and on those
-    passes the published file is unchanged, so an observation gated on "the
-    file changed" would never look again.
     """
     env_file = tmp_path / "accessory-mics.env"
     if already_published:
@@ -1140,12 +1120,7 @@ def test_a_source_is_armed_only_while_its_adapter_runs(
     monkeypatch, tmp_path: Path, caplog, before, paired, link, profile,
     armed_after,
 ):
-    """Withdraw, instruct the host, then arm (ADR-0372). No source is armed
-    while the host restarts — not even one an earlier single-file install
-    armed — and afterwards a planned source is armed only if its adapter
-    answered BlueZ; otherwise the pass fails loudly. A streambox runs voice
-    exactly while a source is armed; elsewhere voice converges only when the
-    armed file ends up different."""
+    """Withdraw, instruct the host, then arm (ADR-0372)."""
     env_file = tmp_path / "accessory-mics.env"
     plan_file = Path(adapter_plan_path(str(env_file)))
     if before == "steady":

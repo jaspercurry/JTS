@@ -2,16 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The H2/H3 reading: what a take banks, what the view refuses, and what the packet says.
-
-Two halves, pinned separately because they are two modules with one file
-between them. :mod:`jasper.active_speaker.crossover_v2.harmonic_evidence` reads
-the readings takes banked and files a document; the evidence packet reads that
-document and declares it. The join is ``harmonic_distortion.json``, and the
-thing most worth pinning is the one the ticket is about: the packet's
-``not_evaluated`` row for harmonics must DISAPPEAR when a reading is banked and
-must be present, by name, when one is not.
-"""
+"""The H2/H3 reading: what a take banks, what the view refuses, and what the packet says."""
 
 from __future__ import annotations
 
@@ -79,12 +70,7 @@ def _bundle_dir(tmp_path: Path) -> Path:
 
 
 def _bundle(tmp_path: Path, *, harmonics: dict[str, Any] | None = None) -> Path:
-    """A commissioning bundle on disk, in the real tree shape.
-
-    Deliberately minimal: the harmonics block reads exactly one file, and a
-    fixture that also staged a receipt and a cloud artifact would let a test
-    pass for a reason it did not name.
-    """
+    """A commissioning bundle on disk, in the real tree shape."""
     session = _bundle_dir(tmp_path)
     round_dir = session / "evidence/v1/artifacts/crossover_v2/cap_TESTONLY"
     round_dir.mkdir(parents=True)
@@ -105,12 +91,7 @@ def _reading(
     f2: float = 4000.0,
     offset_db: float = 0.0,
 ) -> HarmonicReading:
-    """One real :class:`HarmonicReading` on a small synthetic grid.
-
-    A real one rather than a stand-in, because ``_role_block`` reads six of its
-    attributes and one of its methods, and a double would let the block drift
-    away from the dataclass it consumes.
-    """
+    """One real :class:`HarmonicReading` on a small synthetic grid."""
     meta = synchronized_sweep_metadata(
         f1=f1, f2=f2, duration_approx_s=1.0, sample_rate=48_000, amplitude_dbfs=-6.0
     )
@@ -261,14 +242,7 @@ def test_an_artifact_that_is_not_an_object_still_names_its_reason(tmp_path, bank
 def test_an_artifact_naming_no_order_refuses_rather_than_publishing_undeclared(
     tmp_path, orders
 ):
-    """The one way this block could quietly break the rule it exists to keep.
-
-    Every row column is declared by generating the declaration FROM the order
-    list, so an artifact that names no readable order would publish `h2_`/`h3_`
-    columns with nothing declaring them. `True` is in here because `bool`
-    subclasses `int` in Python: admitted, it would declare an "h1" no row
-    carries while still leaving the real columns undeclared.
-    """
+    """The one way this block could quietly break the rule it exists to keep."""
     artifact = _artifact()
     artifact["orders"] = orders
     block = _harmonics(_bundle(tmp_path, harmonics=artifact))
@@ -282,12 +256,7 @@ def test_an_artifact_naming_no_order_refuses_rather_than_publishing_undeclared(
 
 
 def test_a_reading_past_an_orders_own_band_edge_is_null_not_a_number():
-    """NaN reaches JSON as null, because a number there would read as clean.
-
-    H3 on this sweep is real only to ``f2/3``; above it the image collapses into
-    the regularization floor. A very negative float published there would be
-    read as a preternaturally clean driver exactly where nothing was measured.
-    """
+    """NaN reaches JSON as null, because a number there would read as clean."""
     block = he._role_block("woofer", [_reading(), _reading(offset_db=0.4)], ORDERS)
     top = block["rows"][-1]
 
@@ -323,12 +292,7 @@ def test_a_point_is_floor_limited_by_majority_vote_of_the_repeats():
 
 
 def test_the_worst_point_refuses_when_nothing_clears_the_floor():
-    """An order buried in its own floor reports nothing, never the floor.
-
-    The tweeter case on the real corpus: at a low drive every point is
-    floor-limited, and a summary that headlined the loudest noise bin would be
-    reporting the instrument as if it were the speaker.
-    """
+    """An order buried in its own floor reports nothing, never the floor."""
     readings = [_reading(), _reading(offset_db=0.1)]
     for reading in readings:
         # Bury H2 in its own floor everywhere. BOTH readings, because the vote
@@ -345,13 +309,7 @@ def test_the_worst_point_refuses_when_nothing_clears_the_floor():
 
 
 def test_two_captures_are_two_blocks_because_captures_are_poses(tmp_path):
-    """The reason the one spread above can be called random.
-
-    A MEASURE capture is one pose. Merging two of them would mix the in-capture
-    repeat scatter with whatever differs between takes, which is exactly the
-    unseparated case — so the instrument does not merge them, and a reader who
-    wants them combined can see what they are combining.
-    """
+    """The reason the one spread above can be called random."""
     blocks = _harmonics(_bundle(tmp_path, harmonics=_artifact(n_roles=2)))["roles"]
 
     assert len(blocks) == 2

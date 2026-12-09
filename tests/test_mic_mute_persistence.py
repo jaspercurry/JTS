@@ -2,15 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for jasper.service_state.mic_mute_persistence.
-
-Covers:
-- read of a missing file returns False (failure mode = unmuted)
-- round-trip write/read for both True and False
-- atomic write doesn't leave .tmp files behind on success
-- malformed / unknown values fall back to False
-- write_mic_muted doesn't raise when the directory is unwritable
-"""
+"""Tests for jasper.service_state.mic_mute_persistence."""
 from __future__ import annotations
 
 import os

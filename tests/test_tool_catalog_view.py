@@ -2,13 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""jasper.tools.tool_catalog_view — the light read/overlay side of the catalog.
-
-The wizard (and /state) read voice's /run/jasper/tools.json and overlay the
-FRESH disabled-set so the UI converges on a toggle without waiting on — or
-being raced by — a voice restart. These pin the overlay + the fail-safe reads
-+ the pending computation.
-"""
+"""jasper.tools.tool_catalog_view — the light read/overlay side of the catalog."""
 from __future__ import annotations
 
 import json

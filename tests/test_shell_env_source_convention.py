@@ -2,31 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Repo-wide drift guard: JTS env files are READ, never shell-sourced.
-
-``/etc/jasper/jasper.env`` is where an operator-pasted provider key lands
-until the next deploy sweeps it into its compartment, and
-``/var/lib/jasper*/`` holds the wizard- and reconciler-owned files (speaker
-name, WiFi PSK, grouping delay). Every value in them is operator or wizard
-text. ``source``-ing such a file hands that text to bash: ``$(…)`` and
-backticks EXECUTE (as root, on boot and ExecStartPre paths), a space splits
-the assignment and runs the tail as a command, and ``#`` truncates. ``set -a``
-then re-exports whatever survived into every child process.
-
-The sanctioned readers are ``jasper_env_file_get`` (one key) and
-``jasper_env_file_export`` (whole file, into the environment) from
-deploy/lib/jasper-env-file.sh: one awk parse, nothing evaluated.
-
-This is a tree scan by necessity — bash offers no structural altitude at
-which "an env file was sourced" can be asserted once. It flags two shapes:
-
-  1. a ``source``/``.`` whose target names a path under ``/etc/jasper`` or
-     ``/var/lib/jasper``, or carries a JTS env-file basename — literally, or
-     through a variable or ``for``-list this same file assigns; and
-  2. a ``source``/``.`` of a path the file takes as a POSITIONAL PARAMETER
-     while ``set -a`` is in effect — the generic ``load_env_file FILE``
-     loader shape, whose target no scanner can resolve.
-"""
+"""Repo-wide drift guard: JTS env files are READ, never shell-sourced."""
 from __future__ import annotations
 
 import re
@@ -121,12 +97,7 @@ def _assignments(text: str) -> dict[str, list[str]]:
 
 
 def _resolve(arg: str, assignments: dict[str, list[str]]) -> str:
-    """Splice in every assignment a referenced variable has, repeatedly.
-
-    The result is not a shell expansion — it is the union of the literal text
-    the target could carry, which is what a substring check against the JTS
-    env roots needs.
-    """
+    """Splice in every assignment a referenced variable has, repeatedly."""
     resolved = arg
     # Each name is spliced at most once: a self-referential assignment
     # (`PATH="$PATH:/x"`) would otherwise regrow its own reference every pass.
@@ -266,10 +237,7 @@ def test_classifier_allows_benign_shapes(good):
 
 
 def test_no_bash_script_sources_a_jasper_env_file():
-    """The repo-wide ratchet. On failure: read the keys you need with
-    jasper_env_file_get from deploy/lib/jasper-env-file.sh, or the whole
-    file with jasper_env_file_export when the values must reach child
-    processes. Never source one."""
+    """The repo-wide ratchet."""
     failures = []
     for path in shell_files(*SCAN_DIRS):
         rel = str(path.relative_to(ROOT))

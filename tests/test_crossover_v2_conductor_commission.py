@@ -18,17 +18,7 @@ from tests.crossover_v2_fixtures import (
 def test_bind_program_playback_seams_is_the_play_transaction_and_confirms_strictly(
     tmp_path,
 ):
-    """What the binding still owns after wave 6b, and what it hands off.
-
-    The graph seams moved to ``MeasurementSessionGraph``; the SetConfig
-    transport claim they carried — load and restore ride
-    ``set_active_config_raw``, never ``set_config_file_path``, so the statefile
-    boot anchor stays put and a crash mid-session reboots onto the staged
-    anchor — moved with them and is pinned in
-    ``tests/test_crossover_v2_session_graph.py``. ``confirm_graph_is_live``
-    moved with the binding to ``crossover_v2.composition``; its strictness is
-    still pinned here.
-    """
+    """What the binding still owns after wave 6b, and what it hands off."""
     from jasper.active_speaker.crossover_v2 import composition
     from jasper.active_speaker.crossover_v2.composition import (
         bind_program_playback_seams,
@@ -38,14 +28,7 @@ def test_bind_program_playback_seams_is_the_play_transaction_and_confirms_strict
     calls: list = []
 
     class _FakeCam:
-        """Models the 2026-08-05 hardware probe of CamillaDSP 4.1.3.
-
-        ``GetConfig`` returns a default-filled, value-normalized SUPERSET of
-        what was submitted (extra null keys; a submitted ``0`` back as ``0.0``),
-        and ``ReadConfig`` — ``normalize_config_raw`` — applies exactly the same
-        transform without applying anything. Comparing submitted TEXT against
-        the readback would refuse every load on this fake, which is the point.
-        """
+        """Models the 2026-08-05 hardware probe of CamillaDSP 4.1.3."""
 
         live = "prior: graph\n"
 

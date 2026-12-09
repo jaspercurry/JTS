@@ -4,11 +4,6 @@
 
 """Tests for jasper.playback_state.source_state — the three async probes that report
 which renderer is currently producing audio.
-
-The probes wrap I/O (a librespot state file, busctl, the BlueZ system
-bus); mock at that boundary. Both jasper.audio_control.renderer.RendererClient.active_renderers
-and jasper.mux's tick loop depend on these returning False on transport
-error rather than raising — every test here exercises that contract too.
 """
 from __future__ import annotations
 
@@ -43,10 +38,6 @@ def _mock_busctl_router(responses: dict[bytes, tuple[bytes, int]]):
     """Like _mock_subprocess but routes by which busctl property is
     requested. Lets a single test cover both PlaybackStatus and
     Metadata calls with different responses each.
-
-    `responses` maps a marker (e.g. b"PlaybackStatus" or b"Metadata")
-    that appears in the busctl args to (stdout, returncode). If no
-    marker matches, the mock returns empty stdout / returncode 0.
     """
     async def fake(*args, **kwargs):
         args_blob = b" ".join(

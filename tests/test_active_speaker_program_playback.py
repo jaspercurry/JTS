@@ -2,18 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Program playback orchestration.
-
-Exercises play_program with a fake aplay boundary: the session volume assertion
-and the fresh re-admission both gate playback, and the writer lock is held
-across the play so no other DSP writer can replace the measurement graph
-mid-capture.
-
-The graph load/restore bracket this used to own moved to
-``crossover_v2.session_graph.MeasurementSessionGraph`` (wave 6b) — its tests,
-including the restore-failure pins, live in
-``tests/test_crossover_v2_session_graph.py``.
-"""
+"""Program playback orchestration."""
 from __future__ import annotations
 
 import asyncio

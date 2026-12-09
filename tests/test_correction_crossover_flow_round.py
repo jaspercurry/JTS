@@ -61,10 +61,7 @@ def test_choices_use_registry_and_engine_counts(monkeypatch):
 ], ids=["no arm", "arm", "a person walks it"])
 def test_an_arm_plan_reads_its_arm_and_asks_before_it_starts(monkeypatch, selected, arm, code, asks, reads):
     """The plan answer reads the arm the way the CLI does, for an arm plan only, and
-    once for the page's repeated asks. With no arm the row refuses with the
-    registry's action and names this program's layouts that need no arm; with one,
-    its start first asks that the arm's path is clear and posts no word of its own;
-    a plan a person walks starts at once."""
+    once for the page's repeated asks."""
     from tests.test_correction_crossover_v2_endpoints import _inline_context  # lazy: the endpoint suite is heavy
 
     context = _inline_context()

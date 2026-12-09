@@ -185,8 +185,7 @@ def test_diagnostic_command_redaction_matches_pi_run_diagnostic_construction(
     the "-- /usr/bin/bash -lc " marker fetch-pi-logs.sh's redaction keys on,
     whatever shape the diagnostic argv takes -- otherwise the raw command
     (which may contain operator-typed secrets) lands unredacted in
-    ./logs/. Exercises the real construction and the real sed pattern,
-    not a hand-reimplementation of either."""
+    ./logs/."""
     remote_command = _pi_run_diagnostic_remote_command(tmp_path, *shape)
     synthetic_audit_line = (
         "Sep 10 08:00:00 jts3 sudo[12345]: pi : TTY=pts/0 ; "

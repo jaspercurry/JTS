@@ -2,24 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Handler-level tests for the /assistant/tools/ catalog wizard.
-
-The static web-convention/design-system gates (test_web_wizard_conventions,
-test_web_json_island, test_web_design_system) already cover the page's shape;
-these drive the real Handler through synthetic requests to pin behaviour:
-
-  * GET /            -> canonical document (app.css link, .app-header, CSRF meta)
-  * GET / host guard -> 403 on a DNS-rebinding Host, 404 on an unknown route
-  * GET /catalog.json -> catalog metadata + fresh disabled-set OVERLAID
-                        (+ pending flag); unavailable on missing
-  * POST /toggle     -> route + CSRF guards, name validation, file write —
-                        STAGES only, NO restart (no-op guard, needs_setup reject)
-  * POST /apply      -> restarts voice once; honest no-restart on no-provider /
-                        bonded; rate-limited under the reboot ladder
-
-Subprocess (systemctl, via restart_voice_daemon) and the filesystem paths are
-mocked / pointed at tmp_path, mirroring the other hardware-free web tests.
-"""
+"""Handler-level tests for the /assistant/tools/ catalog wizard."""
 from __future__ import annotations
 
 from jasper.control import service_restart

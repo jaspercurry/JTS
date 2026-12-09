@@ -2,27 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for jasper.transit.subway.
-
-Covers:
-  - Pure helpers (station loading, direction aliases, feed URL mapping).
-  - Pure extraction (`_extract_subwaynow` against fixture data).
-  - End-to-end SubwayClient flow with mocked Subway Now responses + a
-    fake MTA GTFS-Realtime feed for the fallback path.
-
-v2 response shape:
-    {
-      station: str,
-      directions_queried: list[str],     # ["N"] / ["S"] / ["N", "S"]
-      arrivals: list[{
-        line: str,                       # "D", "N", "4", etc.
-        direction: str,                  # "N" or "S"
-        direction_label: str,            # "Manhattan", "Coney Island", ...
-        minutes_from_now: int,
-      }],
-      source: "subwaynow" | "mta-gtfs",
-    }
-"""
+"""Unit tests for jasper.transit.subway."""
 from __future__ import annotations
 
 import base64
@@ -442,12 +422,7 @@ def test_subwaynow_failure_falls_back_to_mta_gtfs():
 
 
 def test_mta_fallback_parses_recorded_gtfs_realtime_feed():
-    """Parse real MTA wire bytes, not a hand-built protobuf-shaped fake.
-
-    The fixture is a reduced recording of the public BDFM feed captured
-    2026-07-11T22:30:05-04:00. It retains the real feed header plus the
-    paired TripUpdate/VehiclePosition for a southbound D approaching B12.
-    """
+    """Parse real MTA wire bytes, not a hand-built protobuf-shaped fake."""
     encoded = (_FIXTURES / "mta_bdfm_b12_20260711.pb.b64").read_bytes()
     feed = _GTFSRealtimeFeed.from_bytes(base64.b64decode(encoded))
     assert feed.last_generated == datetime.fromtimestamp(1783825805)

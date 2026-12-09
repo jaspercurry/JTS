@@ -2,31 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The wired capture engine's promises (#2662 W2b).
-
-What is pinned, and why each pin exists:
-
-* **Registry-anchored device resolution** — only a curated calibration-registry
-  USB id with a capture stream resolves; a voice array (the real XVF3800 id)
-  must NEVER select the wired source, and a playback-only device must not
-  either.
-* **Counter exactness** — the four frame-ledger counters come from real read
-  accounting: an injected overrun changes ``capture_gaps``/``capture_gap_frames``
-  by exactly the injected amount, and the clean path balances the ledger.
-  These are the counters the host's screening ladder grades, so they are
-  mutation-sensitive by design (drop the accounting and a test here names it).
-* **Zero-run thresholds** — the browser's ≥128-exact-zeros dropout detector,
-  re-homed: 127 is not a run, 128 is, offsets/lengths are exact, and the
-  record cap keeps the count exact past it.
-* **Format honesty** — S32 in, 32-bit PCM WAV out, byte-exact (no dither, no
-  truncation, no resample anywhere in the engine).
-* **The pre-roll guarantee** — ``start()`` does not return until real audio
-  arrived, and fails loudly (before any excitation could play) when none does.
-* **The ONE answer mint** — every wired take in the product (the wizard's plan
-  walk, the engine's play seam) becomes a
-  ``WiredCaptureAnswer`` here, so the device block, the calibration reference
-  and the integrity counters cannot differ by which door recorded it.
-"""
+"""The wired capture engine's promises (#2662 W2b)."""
 from __future__ import annotations
 
 import asyncio
@@ -193,9 +169,7 @@ def _record(script, *, max_capture_s=10.0, clock_ns=time.monotonic_ns, tail_s=0.
 class _PacedMic:
     """A mic whose clock runs with its audio. A step ``(samples, late_s)`` returns an int32
     ``(frames, channels)`` block once it was captured, and ``late_s`` later still (a reader held
-    off the GIL while ALSA's ring filled); a negative int is the overrun that caused. Each
-    scripted read blocks ``wall_s`` of real time first. After the script it trickles silence,
-    one 1 ms read per 20 ms, so a test can stop the reader between reads."""
+    off the GIL while ALSA's ring filled); a negative int is the overrun that caused."""
 
     def __init__(self, script, *, wall_s=0.0):
         self.now_ns = 0
@@ -676,8 +650,7 @@ _ALSAAudioError = type("ALSAAudioError", (Exception,), {})
 class _Umik2Mixer:
     """The UMIK-2's simple controls as pyalsaaudio reads them on jts3: ``Mic``,0 stereo and
     ``Mic``,1 mono, capture volume 0..50 (-50..0 dB) with a capture switch, beside a
-    read-only clock flag. A write the card refuses still shows on the writing handle,
-    whose cache keeps the asked value, as ALSA's does."""
+    read-only clock flag."""
 
     def __init__(self, level=50, on=True, *, takes_writes=True, capture=True, reachable=True):
         self.state = {("Mic", 0): ([level] * 2, [on] * 2), ("Mic", 1): ([level], [on])} if capture else {}
@@ -1085,12 +1058,7 @@ def _umik2() -> WiredMicDevice:
     ids=["stored", "unresolvable", "no-record"],
 )
 def test_the_answer_carries_a_stored_calibration_reference_or_none(hint, expected):
-    """The seam's reference shape, and the two ways there is none.
-
-    A door with no household session in reach — the CLI doors — resolves no
-    hint at all and mints with no ``setup``, which is the same
-    annotated-uncalibrated path the unresolvable hint lands on.
-    """
+    """The seam's reference shape, and the two ways there is none."""
     assert setup_from_hint(hint) == expected
     answer = mint_wired_answer(
         _record([(32, [(7, 3)] * 32)]),

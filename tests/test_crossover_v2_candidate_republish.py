@@ -69,9 +69,7 @@ def test_bank_refuses_an_unresolved_identity(bank, fault, code):
 ])
 def test_copies_sharing_a_fingerprint_resolve_to_the_campaign_store(bank, caplog, live_bundle):
     """R2-F15: the fingerprint hashes the whole candidate, so every copy that
-    carries it is one candidate, not an ambiguity. The campaign-store copy
-    wins: ``bank_round`` copies a bundle there under the same id, and
-    retention deletes only the live copy. The event names each lineage once.
+    carries it is one candidate, not an ambiguity.
     """
     caplog.set_level(logging.INFO, logger="jasper.active_speaker.candidate_bank")
     candidate = _candidate()

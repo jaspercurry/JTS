@@ -2,13 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The offline render derivation's contract: swap the devices, touch nothing else.
-
-Hardware-free and subprocess-free. Every case starts from the REAL emitter's
-output (``emit_active_speaker_baseline_config``), because the whole point of the
-derivation is that its input is what the emitter actually wrote — a hand-built
-YAML fixture would let the two drift and the tests would still pass.
-"""
+"""The offline render derivation's contract: swap the devices, touch nothing else."""
 
 from __future__ import annotations
 
@@ -116,12 +110,7 @@ def test_emitted_linearization_filters_appear_in_the_derived_config() -> None:
 
 
 def test_graph_preservation_assert_fires_on_a_tampered_block() -> None:
-    """The preservation gate is not a self-comparison that can never fail.
-
-    It re-parses the SOURCE TEXT rather than comparing the derived blocks
-    against the mapping they were copied from — this proves the difference,
-    which a same-object ``==`` could not.
-    """
+    """The preservation gate is not a self-comparison that can never fail."""
 
     text = _emit(linearization=_lin())
     tampered = yaml.safe_load(text)
@@ -156,12 +145,7 @@ def test_devices_are_swapped_for_file_backed_ones() -> None:
 
 
 def test_capture_block_carries_no_channels_key() -> None:
-    """``CaptureDeviceWavFile`` declares no ``channels`` and denies unknown fields.
-
-    Keeping the live value would make the pinned build reject the derived config
-    outright, so the live count is validated against the artifact header and
-    recorded in the receipt instead.
-    """
+    """``CaptureDeviceWavFile`` declares no ``channels`` and denies unknown fields."""
 
     result = _derive(_emit())
     assert "channels" not in yaml.safe_load(result.yaml_text)["devices"]["capture"]
@@ -280,13 +264,7 @@ def test_missing_branch_limiter_refuses() -> None:
 
 
 def test_a_hard_clip_limiter_refuses() -> None:
-    """The soft-clip bound describes the cubic transform and nothing else.
-
-    A hard-clip limiter is a different, discontinuous transform whose
-    contribution to the A/B that bound does not describe at all — so the premise
-    is read off the graph rather than assumed. (The stand-in binary refuses a
-    hard-clip limiter outright, so this has to be driven at the derivation.)
-    """
+    """The soft-clip bound describes the cubic transform and nothing else."""
 
     payload = yaml.safe_load(_emit())
     payload["filters"][driver_baseline_limiter_name("woofer")]["parameters"][
@@ -363,12 +341,7 @@ def test_program_headroom_is_read_from_the_emitted_graph() -> None:
 
 
 def test_a_boosting_linearization_moves_the_program_headroom() -> None:
-    """The A/B's ``expected_offset_db`` is a real quantity, not always zero.
-
-    A linearization carrying boost is absorbed as pre-split attenuation, so the
-    two arms of the A/B sit at different levels by exactly this difference —
-    which is why the loop reads it from both arms rather than assuming 0.
-    """
+    """The A/B's ``expected_offset_db`` is a real quantity, not always zero."""
 
     boosted = {
         "tweeter": [

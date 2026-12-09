@@ -2,13 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Static guardrails for web wizard UI/security conventions.
-
-These are intentionally narrow tripwires for patterns that have already
-caused maintenance or safety debt. They do not try to lint all HTML/JS;
-they keep future wizard changes aligned with the shared primitives in
-jasper.web._common.
-"""
+"""Static guardrails for web wizard UI/security conventions."""
 from __future__ import annotations
 
 import ast
@@ -189,12 +183,7 @@ class _WizardRequest:
         self._handler = h
 
     def _record_status(self, status, *args, **kwargs):  # noqa: ANN001
-        """Latch the FIRST status, and refuse a second.
-
-        Keeping the last status would let a body that answers before its
-        guard pass the CSRF pin: the guard's later 403 would overwrite the
-        body's own reply and the pin could not tell the two orders apart.
-        """
+        """Latch the FIRST status, and refuse a second."""
         if self.status is not None:
             raise AssertionError(
                 f"handler responded twice: {self.status} then {int(status)} "
@@ -488,9 +477,7 @@ def _route_table_paths(source_path: Path) -> dict[str, list[str]]:
 
 def _resolve_samples(dispatch_fn) -> dict:
     """`{sample path: route}` for each prefix family a dispatcher's `resolve=`
-    hook answers. `_common.resolve_samples` stamps the mapping on the hook,
-    and the hook is reachable from the dispatcher the same two ways a route
-    table is: a closure cell, or a module global it names."""
+    hook answers."""
     if dispatch_fn is None:
         return {}
     reachable = [cell.cell_contents for cell in dispatch_fn.__closure__ or ()]
@@ -511,11 +498,7 @@ def _sample_paths(handler_cls, dispatcher: str) -> list[str]:
 
 
 def _tabled_wizards():
-    """(module name, handler class, GET paths, POST paths) per tabled wizard.
-
-    Paths are the dict-literal keys plus one sample per prefix family the
-    dispatcher's `resolve=` hook declares, so `/pair/<addr>/stream` is covered by
-    the same generic pins an exact key is."""
+    """(module name, handler class, GET paths, POST paths) per tabled wizard."""
     out = []
     for source_path in sorted(WEB_SETUP_FILES):
         tables = _route_table_paths(source_path)
@@ -571,8 +554,7 @@ _COERCES_MALFORMED_BODY = frozenset({"wifi_setup"})
 def _post_route_table(handler_cls) -> dict:
     """The wizard's live POST table plus its prefix-family samples — a
     closure cell on `do_POST` when the table is closure-local (it captures
-    per-server cfg), else a module global. Same reach the header-CSRF pins
-    use to drive the real callables."""
+    per-server cfg), else a module global."""
     fn = handler_cls.do_POST
     freevars = fn.__code__.co_freevars
     if "_POST_ROUTES" in freevars:
@@ -821,12 +803,7 @@ def test_mutating_handlers_route_check_before_csrf_guard():
     """The first conditional in a hand-rolled do_POST/do_DELETE must be
     routing, never the CSRF guard: 'Route-check unknown POST paths before
     guard_mutating_request() so bogus paths return 404 without revealing
-    CSRF state' (AGENTS.md / jasper/web/_common.py). In every compliant
-    handler the first `if` tests the request path or a route-table lookup
-    of it; a handler whose first branch is the guard 403s on bogus paths
-    instead. A dispatcher on the shared `dispatch_post` seam has no branch
-    of its own — the seam looks the route up first, pinned behaviourally by
-    test_tabled_wizard_unknown_post_path_404s_with_or_without_a_token."""
+    CSRF state' (AGENTS.md / jasper/web/_common.py)."""
     branch_re = re.compile(r"^\s*(?:if|elif)\b")
     offenders = []
     for path, name, seg in _mutating_handlers():
@@ -936,12 +913,7 @@ _NATIVE_DIALOG_RE = re.compile(r"(?<![\w.$])(?:window\.)?(?:confirm|alert|prompt
 
 
 def _is_comment_line(line: str) -> bool:
-    """True for whole-line JS comments (// …, /* …, or a * continuation).
-
-    The native-dialog scan skips these so the dialog helper's own docstrings
-    (which necessarily *name* confirm()/alert()) don't read as offenders. Real
-    calls live on code lines; the migrated modules call jtsConfirm/jtsAlert
-    (capitalised), which the lowercase-only regex never matches."""
+    """True for whole-line JS comments (// …, /* …, or a * continuation)."""
     stripped = line.lstrip()
     return stripped.startswith(("//", "*", "/*"))
 

@@ -157,8 +157,7 @@ def test_play_unknown_slug_returns_2(cli_env, capsys):
 def test_play_valid_slug_routes_to_control_endpoint(cli_env, capsys):
     """Happy path: a valid slug must POST to jasper-control's /cue/play
     and report success — exercising the code past find_cue() that used
-    to raise NameError on the undefined `_env`. Mocks the typed control
-    client's POST so no network is touched."""
+    to raise NameError on the undefined `_env`."""
     from jasper.platform import control_client as control
 
     captured = {}

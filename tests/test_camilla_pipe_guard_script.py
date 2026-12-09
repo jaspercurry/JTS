@@ -2,22 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for deploy/bin/jasper-camilla-pipe-guard.
-
-The ExecStartPre chain-breaker for the bonded recovery loop: camilladsp
-4.1.3 exits CLEAN on a dead File sink (measured on jts3, 2026-06-11),
-which jasper-camilla's Restart=always would otherwise drive into its
-bounded start-limit recovery path. The guard repairs the statefile to
-the base config BEFORE camilla
-launches when the bonded pipe is dead.
-
-Pure-bash policy script, tested via subprocess.run with env-overridden
-paths into tmp dirs — the jasper-wifi-guardian harness pattern. Every
-test asserts exit 0 (the guard is FAIL-OPEN: it must never block the
-music chain's start path), plus the structured
-`event=camilla_pipe_guard.<outcome>` line and the statefile's final
-content.
-"""
+"""Tests for deploy/bin/jasper-camilla-pipe-guard."""
 from __future__ import annotations
 
 import os
@@ -190,10 +175,7 @@ def test_non_snapcast_file_playback_is_a_noop(tmp_path):
 def test_parked_null_sink_is_a_noop_and_matches_the_python_constant(tmp_path):
     """The parked graph's File sink (#2135) is ``/dev/null`` on both sides:
     the Python emitter (``PARKED_SINK_PATH``) and this guard's own label
-    branch. Uses the actual Python constant as input rather than a second
-    hardcoded ``"/dev/null"`` literal, so the two cannot silently drift
-    apart (#2164) — today drift would only rename the journal label, but
-    nothing else pinned that it can't rename to something misleading.
+    branch.
     """
     from jasper.active_speaker.camilla_yaml.emit_parked import PARKED_SINK_PATH
 

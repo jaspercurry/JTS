@@ -51,15 +51,6 @@ def test_executor_admission_uses_only_the_runs_pose_ledger(charge, spent, refuse
 def test_stimulus_locate_floor_is_per_role_not_per_capture():
     """D8 (#1838): one clearly-located driver must not clear the gate for a
     driver nobody heard.
-
-    `_stimulus_locate_ok` was `max(confidences) >= LOCATE_MIN_CONFIDENCE`
-    across every stimulus segment in the capture — on a two-driver program
-    that is effectively no floor at all: a confidently-located woofer let a
-    silent tweeter through to be analysed as if it had been measured.
-
-    Per ROLE, not per SEGMENT: a two-level pilot pair's quiet side locates
-    more coarsely by design, so the rule is "every role had at least one
-    stimulus we could find", not "every segment was easy to find".
     """
     from jasper.active_speaker.crossover_v2.capture_dispatch import (  # lazy: avoid measurement-stack import cost on unused paths
         _stimulus_locate_ok,
@@ -147,10 +138,7 @@ def test_check_linearity_fail_blames_the_room_when_ambient_is_elevated():
     """W6.12: agc_behavioral_fail's copy blames the phone's mic, but hardware
     round 4 proved a distinct honest cause with the identical symptom (the
     captured pilot-pair delta drifting from the programmed delta) — a loud
-    ambient burst during the pilot pair, with the phone's AGC verifiably off.
-    When the SAME capture's ambient bands ALSO fail the CHECK gain solve's own
-    SNR-floor verdict (computed unconditionally, independent of linearity),
-    the room — not the phone — is named."""
+    ambient burst during the pilot pair, with the phone's AGC verifiably off."""
     fakes = FakeSeams()
     fakes.check = lambda program: _check_analysis(
         program, linearity=False, snr_floor_ok=False,
