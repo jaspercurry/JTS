@@ -100,6 +100,7 @@ def contract_from_config(cfg: Any) -> SpeechInputContract:
     mic_device = str(getattr(cfg, "mic_device", "") or "")
     udp = parse_udp_device(mic_device.strip())
     chip_enabled = bool(getattr(cfg, "aec_chip_aec_enabled", False))
+    cancelling = bool(getattr(cfg, "aec_echo_cancelling", False))
     aec_port = getattr(cfg, "aec_udp_port", DEFAULT_AEC_ON_PORT)
     aec_host = getattr(cfg, "aec_udp_host", DEFAULT_AEC_UDP_HOST).strip().lower()
     if chip_enabled and udp is not None and udp[1] == aec_port and (
@@ -108,7 +109,7 @@ def contract_from_config(cfg: Any) -> SpeechInputContract:
         return SpeechInputContract(
             profile=PROFILE_XVF_CHIP_AEC,
             source=mic_device,
-            echo_cancelled=True,
+            echo_cancelled=cancelling,
             denoised=True,
             beamformed=True,
             provenance="aec_reconciler",

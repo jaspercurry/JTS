@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from jasper.chip_aec.health import ACTION_WAIT_FOR_OUTPUTD, AlignmentHealth
 from jasper.config import Config
 from jasper.voice.input_policy import (
     build_effective_speech_input_policy,
@@ -41,6 +42,10 @@ def test_auto_disables_openai_noise_reduction_for_chip_aec_input():
     assert policy.warnings == ()
 
 
+@pytest.mark.parametrize("record,cancelling", [
+    (AlignmentHealth("ready"), True),
+    (AlignmentHealth("disclosed_stale", action=ACTION_WAIT_FOR_OUTPUTD), False),
+])
 @pytest.mark.parametrize("chip", [False, True])
 @pytest.mark.parametrize("device,port,host,processed", [
     ("udp:9876", None, None, True),
@@ -61,8 +66,10 @@ def test_auto_disables_openai_noise_reduction_for_chip_aec_input():
     ("udp://localhost:9876", None, None, False),
 ])
 def test_applied_stream_processing_uses_configured_bridge_port(
-    monkeypatch, chip, device, port, host, processed,
+    monkeypatch, record, cancelling, chip, device, port, host, processed,
 ):
+    for key, value in record.to_env().items():
+        monkeypatch.setenv(key, value)
     monkeypatch.setenv("JASPER_VOICE_PROVIDER", "openai")
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     monkeypatch.setenv("JASPER_MIC_DEVICE", device)
@@ -78,7 +85,7 @@ def test_applied_stream_processing_uses_configured_bridge_port(
     contract = contract_from_config(Config.from_env())
     # Only the chip-AEC carrier is processed input (ADR-0450).
     processed = processed and chip
-    assert contract.echo_cancelled is processed
+    assert contract.echo_cancelled is (processed and cancelling)
     assert contract.beamformed is processed
     assert contract.source == device
     if not processed:

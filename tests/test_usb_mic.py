@@ -107,7 +107,7 @@ def test_usb_mic_leg_choices_follow_active_chip_beam_plan() -> None:
         "label": "Raw microphone (no echo cancellation)",
         "description": (
             "Comparison only — exports physical XVF microphone 0 without "
-            "chip or software echo cancellation or JTS voice gain. JTS "
+            "chip echo cancellation or JTS voice gain. JTS "
             "voice stays on its managed echo-cancelled source."
         ),
         "comparison_only": True,

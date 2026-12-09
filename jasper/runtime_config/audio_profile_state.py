@@ -20,8 +20,7 @@ from dataclasses import dataclass
 from typing import Any, Mapping
 
 from jasper.chip_aec.health import (
-    ACTION_RECOMMISSION, ACTION_WAIT_FOR_OUTPUTD, ENV_KEYS, STATUS_DISCLOSED_STALE,
-    STATUS_READY,
+    ACTION_RECOMMISSION, ENV_KEYS, STATUS_DISCLOSED_STALE, STATUS_READY,
     AlignmentHealth,
 )
 from jasper.platform.env_load import parse_bool_value
@@ -37,16 +36,12 @@ from jasper.mics.xvf3800 import (
 PROFILE_XVF_CHIP_AEC = "xvf_chip_aec"
 PROFILE_DIRECT_MIC = "direct_mic"
 
-AEC_MODE_AUTO = "auto"
-
 
 @dataclass(frozen=True)
 class AecIntent:
-    """The wake-leg intent the doctor's `Wake legs` row reads
-    (jasper/cli/doctor/wake.py). One audio input path is left (ADR-0458), so
-    it follows from the mic alone."""
+    """Read only by the uncalled `doctor_aec_intent` in jasper/cli/doctor/aec.py."""
 
-    mode: str = AEC_MODE_AUTO
+    mode: str = "auto"
     chip_aec_enabled: bool = False
     chip_aec_150_enabled: bool = False
     chip_aec_210_enabled: bool = False
@@ -81,25 +76,6 @@ class MicProbe:
     chip_beam_plan: str = ""
     chip_aec_supported: bool = False
     probe_error: str | None = None
-
-
-def normalize_aec_mode(raw: str) -> str:
-    value = raw.strip().strip("'\"").lower()
-    return AEC_MODE_AUTO if value in ("", AEC_MODE_AUTO) else "disabled"
-
-
-def resolve_audio_input_intent(
-    intent: AecIntent,
-    *,
-    chip_available: bool,
-) -> AecIntent:
-    """Chip AEC on the primary beam where the mic has it, else the direct mic."""
-
-    del intent
-    return AecIntent(
-        mode=AEC_MODE_AUTO if chip_available else "disabled",
-        chip_aec_enabled=chip_available,
-    )
 
 
 def chip_aec_requested(mic: MicProbe) -> bool:
@@ -283,12 +259,8 @@ def build_audio_profile_status(
     bridge_active: bool,
     chip_available: bool,
 ) -> dict[str, Any]:
-    """Classify observed runtime facts into status payloads.
-
-    The returned `microphone` shape intentionally matches the historical
-    `/aec.microphone` JSON object. `audio_profile` is additive and is the
-    shared vocabulary future status surfaces should consume.
-    """
+    """Classify observed runtime facts into the `/aec` `audio_profile` and
+    `microphone` objects."""
 
     # A present XVF is managed: chip-AEC is what it asks for, whatever it ends
     # up running, so a disclosed fallback reads as chip-AEC-not-armed.
@@ -324,7 +296,7 @@ def build_audio_profile_status(
 
     alignment = runtime.chip_aec_alignment
     alignment_status = alignment.status
-    alignment_permits_chip = alignment_status == STATUS_READY
+    chip_cancelling = alignment.echo_cancelling
     # A device mismatch means the bridge is not capturing the detected XVF, so
     # what arrives cannot be this mic's chip beam. The beam plan answers
     # whether chip-AEC may arm, not what the bridge is carrying, so it gates
@@ -333,7 +305,7 @@ def build_audio_profile_status(
     chip_claimable = bool(
         not aec_device_mismatch
         and (
-            (chip_available and alignment_permits_chip)
+            (chip_available and chip_cancelling)
             or alignment_status == STATUS_DISCLOSED_STALE
         )
     )
@@ -359,7 +331,7 @@ def build_audio_profile_status(
     )
     chip_engine = (
         running_engine
-        if alignment_permits_chip
+        if chip_cancelling
         and running_profile == PROFILE_XVF_CHIP_AEC
         else None
     )
@@ -391,8 +363,7 @@ def build_audio_profile_status(
         # say what chip-AEC lost. A disclosed box with no live engine keeps
         # the pending/waiting arms below: it is not running anything to claim.
         processing_mode, session_source, wake_legs, active_profile = disclosed_engine
-        if alignment.action == ACTION_WAIT_FOR_OUTPUTD:
-            # aec-init left the chip bypassed: no echo cancel until it re-runs.
+        if active_profile == PROFILE_XVF_CHIP_AEC and not chip_cancelling:
             processing_mode = "Chip-AEC pending"
         profile_state = STATUS_DISCLOSED_STALE
         profile_reason = alignment.reason or "Chip-AEC is not fully armed."
@@ -475,6 +446,9 @@ def build_audio_profile_status(
         # Structured decode of `action` against the writers' shared constant,
         # so UI surfaces gate on a boolean rather than matching prose.
         "commission_recommended": profile_action == ACTION_RECOMMISSION,
+        "echo_cancelling": bool(
+            chip_cancelling and active_profile == PROFILE_XVF_CHIP_AEC
+        ),
     }
 
     return {

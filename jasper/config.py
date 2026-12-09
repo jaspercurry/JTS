@@ -25,6 +25,7 @@ from jasper.service_state.location_state import (
     parse_transit_location,
 )
 from .mics.xvf3800 import CHIP_AEC_ENABLED_ENV
+from .chip_aec.health import AlignmentHealth
 from .platform.status_socket import VOICE_CONTROL_SOCKET_PATH
 from jasper.runtime_config.assistant_loudness import (
     DEFAULT_PROFILE_PATH as DEFAULT_ASSISTANT_LOUDNESS_PROFILE_PATH,
@@ -230,6 +231,7 @@ def _parse_wake_input_env() -> dict[str, Any]:
         aec_chip_aec_enabled=env_bool(
             CHIP_AEC_ENABLED_ENV, False,
         ),
+        aec_echo_cancelling=AlignmentHealth.from_env(os.environ).echo_cancelling,
         # XVF3800 supports 16 kHz mono. UMIK-2 and other 44.1/48 kHz
         # devices need 48000/2; MicCapture downsamples to 16 kHz mono.
         mic_capture_rate=_env_int("JASPER_MIC_CAPTURE_RATE", 16000),
@@ -510,6 +512,7 @@ class Config:
     local_mic_present: bool | None
     manual_mic_sources: MappingProxyType[str, str]
     aec_chip_aec_enabled: bool
+    aec_echo_cancelling: bool
     aec_udp_port: int
     aec_udp_host: str
     mic_capture_rate: int

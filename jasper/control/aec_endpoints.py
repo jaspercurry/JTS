@@ -15,10 +15,7 @@ from typing import Any, Iterator
 
 from ..chip_aec import record as commission_record
 from ..aec.bridge_telemetry import read_bridge_stats
-from jasper.service_state.aec_ready import read_aec_bridge_ready
 from jasper.runtime_config.audio_profile_state import (
-    PROFILE_DIRECT_MIC,
-    PROFILE_XVF_CHIP_AEC,
     audio_profile_status,
     probe_xvf_mic,
     runtime_env_from_mapping,
@@ -198,26 +195,9 @@ def _build_aec_full_status() -> dict:
         bridge_active=bridge_active,
         mic=mic_probe,
     )
-    active_profile = str(profile_status["audio_profile"].get("active") or "")
     payload = {
         "bridge_active": bridge_active,
-        # The reconciler's published verdict, which is what admits the bridge's
-        # next start (jasper-aec-bridge.service's ConditionPathExists). Read
-        # fresh per call: `ready:false` with `bridge_active:false` is "no
-        # reconcile pass has admitted the bridge", a different diagnosis from a
-        # bridge that was admitted and died.
-        "bridge_ready": read_aec_bridge_ready().as_dict(),
-        "bridge_role": (
-            "chip_aec_carrier" if active_profile == PROFILE_XVF_CHIP_AEC
-            else "off" if active_profile == PROFILE_DIRECT_MIC
-            else "pending"
-        ),
-        "legs": {
-            "chip_aec": {
-                "configured": active_profile == PROFILE_XVF_CHIP_AEC,
-                "available": mic_probe.chip_aec_supported,
-            },
-        },
+        "legs": {"chip_aec": {"available": mic_probe.chip_aec_supported}},
         "threshold": read_wake_threshold(),
         "wake_word": _read_wake_word_status(),
         "audio_profile": profile_status["audio_profile"],

@@ -105,7 +105,7 @@ def _echo_view(
     )
     chip_available = bool(mic_view.get("chip_aec_capable"))
     chip_selected = mic_view.get("kind") == "xvf3800" or chip_available
-    chip_active = active == PROFILE_XVF_CHIP_AEC
+    chip_active = active == PROFILE_XVF_CHIP_AEC and bool(profile.get("echo_cancelling"))
     direct_active = active == PROFILE_DIRECT_MIC or state == "disabled"
 
     if not detected:

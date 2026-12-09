@@ -14,12 +14,9 @@ def _base_status() -> dict:
             "active": "xvf_chip_aec",
             "state": "active",
             "reason": "Chip-AEC runtime env is applied.",
+            "echo_cancelling": True,
         },
-        "legs": {
-            "raw": {"configured": False},
-            "dtln": {"configured": False},
-            "chip_aec": {"configured": True, "available": True},
-        },
+        "legs": {"chip_aec": {"available": True}},
         "microphone": {
             "detected": True,
             "name": "Legacy square/circular XVF3800 USB 6-channel",
