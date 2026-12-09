@@ -65,27 +65,24 @@ STIMULUS_LEVEL_NOT_READY = "session_level_not_ready"
 #: Fresh re-admission refused the program before any audio. See ADR-0231 §3.
 STIMULUS_ADMISSION_REFUSED = "program_admission_refused"
 #: The program was admitted and the lock taken, and ``play_program``'s OWN
-#: family refused past that point. Kept apart from the mechanics family below
-#: because the host classifies them differently: this one renders the
-#: program-unplayable refusal, and folding the mechanics in would send a dead
-#: aplay to the household as safety copy.
+#: family refused past that point. Kept apart from the mechanics family below:
+#: the host renders this one as the program-unplayable refusal, and folding the
+#: mechanics in would send a dead aplay to the household as safety copy.
 STIMULUS_PLAY_FAILED = "program_play_failed"
-#: The program was admitted and the emission MECHANISM failed — an aplay death,
-#: a vanished device, an I/O fault (``PlaybackError``/``OSError``). The host
-#: answers this family ``internal_error`` (fix-and-retry), never safety copy.
+#: The program was admitted and the emission MECHANISM failed (an aplay death,
+#: a vanished device, an I/O fault: ``PlaybackError``/``OSError``). The host
+#: answers ``internal_error`` (fix-and-retry), never safety copy.
 STIMULUS_EMISSION_FAILED = "stimulus_emission_failed"
 #: The host could not assemble a program at all, so ``play_program`` was never
 #: called. One of :data:`BELOW_READY_INCIDENTS`.
 STIMULUS_NOT_COMPOSED = "program_not_composed"
-#: A bound capture half produced no evidence. Two stages carry it and they are
-#: two different facts: at ``ready`` the recorder never rolled, so nothing
-#: played; at ``restore`` the stimulus played and the recording could not be
-#: finished or placed, and the record is banked with an empty ``wav_path``.
+#: A bound capture half produced no evidence. At ``ready`` the recorder never
+#: rolled, so nothing played; at ``restore`` the stimulus played and the
+#: recording could not be finished or placed (banked with an empty ``wav_path``).
 STIMULUS_NOT_CAPTURED = "stimulus_not_captured"
 
-#: The incidents reported at ``ready`` where ``ready`` did not actually
-#: complete. Every other ``ready`` outcome means ready genuinely completed and a
-#: later stage did not. A fourth such arm has to join this set to pass its pin.
+#: The incidents reported at ``ready`` where ``ready`` did not complete. A
+#: fourth such arm has to join this set to pass its pin.
 BELOW_READY_INCIDENTS = frozenset({
     STIMULUS_LEVEL_NOT_READY,
     STIMULUS_NOT_CAPTURED,
@@ -123,9 +120,9 @@ class StimulusCaptureError(RuntimeError):
 
     The capture half's ONE error type, narrow on purpose: this adapter's
     ``except`` arms classify by the types ``play_program`` raises, so an
-    ``OSError`` escaping a recorder would land in the ``play`` arm and report a
-    play that in fact succeeded. A capture half wraps its own faults in this and
-    re-raises whatever the play raised untouched.
+    ``OSError`` escaping a recorder would be reported as a failed play. A
+    capture half wraps its own faults in this and re-raises the play's own
+    exception untouched.
     """
 
 
@@ -146,14 +143,11 @@ class StimulusCapture(Protocol):
     ) -> str:
         """Roll, run ``play()``, stop, and return the capture's path.
 
-        The recorder is armed BEFORE ``play()`` and stopped after it: that
-        ordering is the pre-roll guarantee, and it is why this is one act rather
-        than two seams. ``program`` is handed over so the half can size its own
-        budget from the schedule (``total_samples`` over ``sample_rate_hz``).
-
-        Returns the **bundle-relative** path of what was heard. Raises
-        :class:`StimulusCaptureError` when it cannot mint one, and lets
-        ``play()``'s own exception through unchanged.
+        The recorder is armed BEFORE ``play()`` (the pre-roll guarantee, hence
+        one act rather than two seams). ``program`` is handed over so the half
+        can size its budget from the schedule. Returns the **bundle-relative**
+        path of what was heard; raises :class:`StimulusCaptureError` when it
+        cannot mint one, and lets ``play()``'s own exception through.
         """
         raise NotImplementedError
 

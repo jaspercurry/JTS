@@ -39,24 +39,20 @@ TEMPLATE_VOLUME_RECOVERY = "volume_recovery"
 # renders each through its template copy).
 REASON_AGC_BEHAVIORAL_FAIL = "agc_behavioral_fail"
 # The same pilot mismatch ``REASON_AGC_BEHAVIORAL_FAIL`` names, caused by a
-# loud ambient burst rather than the phone's AGC. ``capture_dispatch.assess``
-# distinguishes the two on the CHECK gain solve's own ``gain_plan.
-# snr_floor_ok``, computed against this capture's ambient bands independent of
-# the linearity outcome.
+# loud ambient burst rather than the phone's AGC; ``capture_dispatch.assess``
+# tells them apart on the CHECK gain solve's ``gain_plan.snr_floor_ok``.
 REASON_NOISY_ROOM_LINEARITY = "noisy_room_linearity"
 # CHECK needs a level solve even when pilot SNR and linearity are unknown.
 REASON_PILOT_LEVEL_COLLAPSE = "pilot_level_collapse"
 REASON_SNR_FLOOR = "snr_floor"
 REASON_CHANNEL_MAP_MISMATCH = "channel_map_mismatch"
 # The analyzer could not decide WHICH scheduled tone a capture's first arrival
-# was, so it cannot say which driver played what. Retriable, and its copy names
-# the recording rather than the speaker: the alternative,
-# `REASON_CHANNEL_MAP_MISMATCH`, is a hard stop telling a household to open its
-# speaker, and the evidence cannot support that. Ladder rung:
-# `capture_dispatch.assess`.
+# was. Retriable, and its copy names the recording rather than the speaker:
+# the alternative, `REASON_CHANNEL_MAP_MISMATCH`, is a hard stop telling a
+# household to open its speaker, which this evidence cannot support.
 REASON_ANCHOR_AMBIGUOUS = "anchor_ambiguous"
 REASON_ANCHOR_TOO_QUIET = "anchor_too_quiet"
-# The test tones cleared the room but the sweep after them did not (#5672).
+# The test tones cleared the room but the sweep after them did not.
 REASON_SWEEP_MISSING = "sweep_missing"
 REASON_PILOT_STEP_IMPLAUSIBLE = "pilot_step_implausible"
 REASON_CLIPPED = "clipped"
@@ -70,27 +66,25 @@ REASON_VOLUME_UNRESOLVED = "volume_unresolved"
 REASON_GRAPH_RESTORE_FAILED = "crossover_v2_graph_restore_failed"
 REASON_PROGRAM_UNPLAYABLE = "program_unplayable"
 # A take's admission found an output it excites ending in its terminal mute,
-# ``ProgramAdmission.muted_output`` (#6113).
+# ``ProgramAdmission.muted_output``.
 REASON_PROGRAM_OUTPUT_MUTED = "program_output_muted"
-# #2059: a plan-shape request the household's link/client sent that this build
-# does not recognize -- an unknown tier, or a position count outside its
-# tier's range. Distinct from
-# ``program_unplayable`` -- that copy's "re-check the driver details" advice
-# is a loose fit for a malformed request, which no driver recheck fixes.
+# A plan-shape request this build does not recognize (an unknown tier, or a
+# position count outside its tier's range). Distinct from
+# ``program_unplayable``, whose "re-check the driver details" advice no driver
+# recheck fixes for a malformed request.
 REASON_PROGRAM_PLAN_SHAPE_INVALID = "program_plan_shape_invalid"
 # The main fader was not at the volume this session declared when a stimulus
-# was about to play, and re-asserting it could not be proven. The program was
-# admissible; the SPEAKER's level was not the one it was admitted against.
-# Terminal: the re-assert has already been tried and could not be confirmed.
-# NOT ``volume_unresolved``, whose subject is the RESTORE path.
+# was about to play, and re-asserting it could not be proven. Terminal: the
+# re-assert was already tried. NOT ``volume_unresolved``, whose subject is the
+# RESTORE path.
 REASON_MEASUREMENT_VOLUME_DRIFT = "measurement_volume_drift"
 REASON_MEASUREMENT_OUTPUT_MUTED = "measurement_output_muted"
 REASON_MEASUREMENT_GRAPH_UNAVAILABLE = "measurement_graph_unavailable"
 # The program PLAYED; the offline evidence math refused. §4.2 divides the
-# emitted measurement protection back out of the capture, and on a
-# candidate-required bin that division is inadmissible when the protection
-# attenuates more than 12 dB or the recovery would exceed 12 dB. Deterministic,
-# so terminal. The offending slug rides out in the refusal detail.
+# emitted measurement protection back out of the capture; on a
+# candidate-required bin that is inadmissible when the protection attenuates
+# more than 12 dB or the recovery would exceed 12 dB. Deterministic, so
+# terminal. The offending slug rides out in the refusal detail.
 REASON_PROTECTION_NOT_SEPARABLE = "protection_not_separable"
 # Sibling for the OTHER conditioning branch: `abs(P) < floor` does not involve
 # `C`, so "change the crossover frequency" cannot clear it.
@@ -106,11 +100,10 @@ REASON_MEASUREMENT_TARGETS_MISSING = "measurement_targets_missing"
 REASON_DRIVER_SENSITIVITY_UNDECLARED = "driver_sensitivity_undeclared"
 
 # The wired capture kernel stopped a take because the microphone heard a sound
-# above this session's SPL ceiling, from the speaker or from the room
-# (``audio_measurement.wired_capture.WiredSplCeilingExceeded``, wrapped as
-# ``crossover_v2.program_transaction.StimulusCaptureStopped``). Its own code,
-# not ``internal_error``: the household can act on this by waiting for quiet,
-# which is not true of a genuine host fault. Terminal.
+# above this session's SPL ceiling (``audio_measurement.wired_capture.
+# WiredSplCeilingExceeded``, wrapped as ``program_transaction.
+# StimulusCaptureStopped``). Its own code, not ``internal_error``: the
+# household can act on it by waiting for quiet. Terminal.
 REASON_SPL_CEILING_EXCEEDED = SPL_CEILING_EXCEEDED
 
 REASON_MEASUREMENT_BASELINE_UNAVAILABLE = "measurement_baseline_unavailable"
@@ -139,16 +132,13 @@ REASON_WALK_BRANCH_PAIR_UNDECLARED = "walk_branch_pair_undeclared"
 REASON_WALK_LAYOUT_UNSUPPORTED_FOR_PER_DRIVER_PROGRAMS = "walk_layout_unsupported_for_per_driver_programs"
 
 # Any OTHER host-side fault the session runner's catch-all cleanup arm caught.
-# The seams raise open-endedly (CamillaUnavailable is a bare Exception,
-# analyze/emit raise ValueError/RuntimeError, the held measurement window
-# raises MeasurementWindowError), so an enumerated except list is how failures
+# The seams raise open-endedly, so an enumerated except list would let failures
 # escape with the volume active and the phone frozen. Terminal.
 REASON_INTERNAL_ERROR = "internal_error"
 # The apply transaction came back blocked or raised.
 REASON_APPLY_FAILED = "apply_failed"
 # A deliberate phone Stop (CaptureAborted, abort_reason == "stopped") is not a
-# transport death — see the catch-all's exception classification in
-# jasper.web.correction_crossover_v2.
+# transport death; see jasper.web.correction_crossover_v2.
 REASON_USER_STOPPED = "user_stopped"
 REASON_ARM_HOST_STUCK = "arm_host_stuck"
 REASON_RETRIES_SPENT = "retries_spent"
@@ -158,26 +148,26 @@ REASON_LEVEL_UNSOLVED = "level_unsolved"
 REASON_NOT_REACHED = "not_reached"
 # The position gate's three refusals, reachable by EITHER gated shape
 # (``TIER_REMOTE`` and a hand-walked round on the WIRED capture source), so the
-# copy names neither mover. All three TEMPLATE_SESSION_RESTART: no retry can
-# help once the session has been torn down.
+# copy names neither mover. All three TEMPLATE_SESSION_RESTART.
 #
 #   position_hold_expired  — nothing reported the microphone in place before
 #                            REMOTE_POSITION_HOLD_BUDGET_S.
-#   position_target_missing— a plan entry carried no target angle, so the gate
-#                            refused rather than measure an unknown position.
+#   position_target_missing— a plan entry carried no target angle.
 #   session_ceiling_expired— the WHOLE walk outlived the session's wall-clock
-#                            ceiling while a hold was pending, no single hold
-#                            having expired. The per-hold budget catches a
-#                            driver that STOPS; this one that is merely slow.
+#                            ceiling while a hold was pending; the per-hold
+#                            budget catches a driver that STOPS, this one that
+#                            is merely slow.
 REASON_POSITION_HOLD_EXPIRED = "position_hold_expired"
 REASON_POSITION_TARGET_MISSING = "position_target_missing"
 REASON_SESSION_CEILING_EXPIRED = "session_ceiling_expired"
+
+
 class CrossoverV2Refused(ValueError):
     """A v2 endpoint refusal (maps to HTTP 400 in the dispatch ladder).
 
     Stamp ``code`` before rendering the envelope: a pre-flight refusal has no
     persisted failure, so its response needs the code to select registry copy
-    and an action (see #1821). Unknown provider codes have no registry action.
+    and an action. Unknown provider codes have no registry action.
     """
 
     def __init__(self, *args: Any, code: str = "", next_action: Mapping[str, Any] | None = None,
@@ -290,21 +280,16 @@ class ReasonSpec:
     code: str
     template: str
     # RETRIABLE-OR-NOT: the COUNT lives in
-    # :data:`MAX_EXTRA_ATTEMPTS_PER_POSITION`. Zero means "no extra attempt can
-    # help" — a statement about the CONDITION, not a budget — and those codes
-    # stop the moment they fire. Any non-zero value says only "retriable"; the
-    # specific value does not change behaviour. See
-    # :data:`NON_RETRIABLE_CODES`.
+    # :data:`MAX_EXTRA_ATTEMPTS_PER_POSITION`. Zero means no extra attempt can
+    # help (a statement about the CONDITION) and the run stops when it fires;
+    # any non-zero value says only "retriable". See :data:`NON_RETRIABLE_CODES`.
     retry_budget: int
     # What a run that ended on this code says: the fix/action copy the
-    # decision-screen template renders (one reason, one action: the Language
-    # guide), or a silent auto-retry's diagnosis alone, whose retry is over.
+    # decision-screen template renders, or a silent auto-retry's diagnosis alone.
     message: str
-    # The row's own action: the HARD-STOP screen's button (its default is
-    # a generic destination rather than a load-bearing control) and the
+    # The row's own action: the HARD-STOP screen's button and the
     # ``next_action`` of a refusal body or preflight issue (``refusal_copy_for``,
-    # ``PreflightIssue.from_code``). The web reads this field alone. Shape is the
-    # mapping the envelope emits: ``{"id", "label", "href"}``.
+    # ``PreflightIssue.from_code``). Shape: ``{"id", "label", "href"}``.
     own_action: Mapping[str, Any] | None = None
     # True only for measured-and-rejected recording quality, never a level or safety fault.
     capture_quality: bool = False
@@ -803,9 +788,8 @@ REASON_REGISTRY: dict[str, ReasonSpec] = {
     REASON_AGC_BEHAVIORAL_FAIL: _retriable_reason(
         REASON_AGC_BEHAVIORAL_FAIL, TEMPLATE_FIX_AND_RETRY, 1,
         # The captured two-pilot level delta did not match the programmed one
-        # at a level where it should have. Two things produce that — the input
-        # chain riding gain, or the speaker's own output compressing — so the
-        # copy names the observation, not a cause.
+        # where it should have. Input-chain gain or the speaker compressing both
+        # produce that, so the copy names the observation, not a cause.
         RetryableReasonCopy(
             "The two test tones didn't come back at the levels JTS played them.",
             "Re-allow the microphone, then try again.",
@@ -824,8 +808,8 @@ REASON_REGISTRY: dict[str, ReasonSpec] = {
     ),
     REASON_PILOT_LEVEL_COLLAPSE: _retriable_reason(
         REASON_PILOT_LEVEL_COLLAPSE, TEMPLATE_FIX_AND_RETRY, 1,
-        # The cause is genuinely two-sided and naming only half of it would be
-        # the over-claim this code exists to stop.
+        # The cause is two-sided; naming only half would be the over-claim
+        # this code exists to stop.
         RetryableReasonCopy(
             "The test tones didn't rise clearly above the room — it was too "
             "loud, or the speaker too quiet, for this check.",
@@ -845,16 +829,14 @@ REASON_REGISTRY: dict[str, ReasonSpec] = {
     ),
     REASON_CHANNEL_MAP_MISMATCH: ReasonSpec(
         REASON_CHANNEL_MAP_MISMATCH, TEMPLATE_HARD_STOP, 0,
-        # The numbers behind the refusal are on
-        # `event=correction.crossover_v2_check_diag`, which publishes each
-        # role's raw rises, isolation ratio, and bound.
+        # The numbers are on `event=correction.crossover_v2_check_diag`
+        # (each role's raw rises, isolation ratio and bound).
         channel_map_mismatch_message(()),
     ),
     REASON_ANCHOR_AMBIGUOUS: _retriable_reason(
         REASON_ANCHOR_AMBIGUOUS, TEMPLATE_FIX_AND_RETRY, 1,
-        # About the RECORDING and not the speaker: naming a cause in the
-        # speaker would be an over-claim. Re-recording clears it, because the
-        # anchor collapse is a property of one take.
+        # About the RECORDING, not the speaker: re-recording clears it, since
+        # the anchor collapse is a property of one take.
         RetryableReasonCopy(
             "JTS couldn't line that recording up with the test tones it played.",
             "Try that measurement again.",
@@ -967,12 +949,10 @@ REASON_REGISTRY: dict[str, ReasonSpec] = {
     ),
     REASON_MEASUREMENT_VOLUME_DRIFT: ReasonSpec(
         REASON_MEASUREMENT_VOLUME_DRIFT, TEMPLATE_HARD_STOP, 0,
-        # NAMES THE OBSERVATION, NOT A CAUSE. Two conditions reach this code:
-        # the fader was read and would not hold (something else owns the
-        # volume), or it could not be read at all (the DSP is not answering).
-        # Which one fired is on the
-        # ``event=active_speaker.measurement_fader_drift result=refused`` line:
-        # an empty ``observed_db`` is the unreadable case.
+        # NAMES THE OBSERVATION, NOT A CAUSE: the fader was read and would not
+        # hold, or it could not be read at all. An empty ``observed_db`` on the
+        # ``event=active_speaker.measurement_fader_drift result=refused`` line
+        # is the unreadable case.
         "JTS could not confirm the speaker was at the level it set for "
         "measuring, so it stopped rather than record a measurement it cannot "
         "trust. Try measuring again; if it keeps happening, restart the "
@@ -1034,7 +1014,6 @@ REASON_REGISTRY: dict[str, ReasonSpec] = {
             "href": "/sound/speaker/",
         },
     ),
-    # Measurement graph and walk refusals (tracking issue #4942).
     REASON_MEASUREMENT_GRAPH_UNAVAILABLE: ReasonSpec(
         REASON_MEASUREMENT_GRAPH_UNAVAILABLE, TEMPLATE_HARD_STOP, 0,
         "JTS could not install or restore the measurement audio setup. Check the speaker's audio state, then start a new session.",
@@ -1170,7 +1149,6 @@ REASON_REGISTRY: dict[str, ReasonSpec] = {
         'This layout declares three driver roles: woofer, mid and tweeter. '
         'The measurement programs are not built for it yet.',
     ),
-    # End measurement graph and walk refusals.
     REASON_SPL_CEILING_EXCEEDED: ReasonSpec(
         REASON_SPL_CEILING_EXCEEDED, TEMPLATE_HARD_STOP, 0,
         "The measurement stopped because the microphone heard a sound over this speaker's level stop. "
@@ -1275,13 +1253,9 @@ def reason_message(
     """The household sentence for ``code``, given what the failure recorded.
 
     THE single copy selector: one failure is narrated on surfaces that never
-    see each other — the capture verdict, the envelope, and the apply-seam
-    refusal — and a household looking at two of them after ONE failure must
-    not be handed two accounts of it. An evidence-keyed code adds its branch
-    HERE; a caller that renders ``spec.message`` directly re-opens the gap.
-
-    ``spec`` is passed in rather than looked up so each caller keeps its own
-    existence guard.
+    see each other, and a household must not get two accounts of it. An
+    evidence-keyed code adds its branch HERE. ``spec`` is passed in so each
+    caller keeps its own existence guard.
     """
     if code == REASON_CHANNEL_MAP_MISMATCH:
         return channel_map_mismatch_message(failed_roles)
@@ -1298,7 +1272,7 @@ CAPTURE_QUALITY_REFUSAL_CODES = frozenset(
 
 
 TakeNext = Literal["accept", "retake_same", "retake_louder", "retake_quieter", "fix_and_retake", "stop"]
-#: Who pays for the take that follows. ``replay`` pays no one: a planned play, such as a level probe's next one (#5722).
+#: Who pays for the take that follows. ``replay`` pays no one: a planned play, such as a level probe's next one.
 TakeCharge = Literal["speaker", "operator", "none", "replay"]
 
 

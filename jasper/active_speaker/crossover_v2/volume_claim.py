@@ -61,14 +61,13 @@ class MeasurementVolumeClaim:
     async def acquire(self, level_db: float) -> None:
         """Ensure this session's ONE claim is established at ``level_db``.
 
-        Idempotent for the same level — two callers (the plan's
-        :class:`OwnerVolumeDoor` and :meth:`~.session.TuningSession.open`) ask
-        for one claim — and raises
-        :class:`~jasper.audio_resources.volume_owner.VolumeClaimRefused` on a re-acquire at a
-        different level. Moving a held claim is
-        :meth:`~jasper.audio_resources.volume_owner.VolumeOwner.relevel`, not this verb. The
+        Idempotent for the same level (the plan's :class:`OwnerVolumeDoor` and
+        :meth:`~.session.TuningSession.open` both ask); raises
+        :class:`~jasper.audio_resources.volume_owner.VolumeClaimRefused` on a
+        re-acquire at a different level (moving a held claim is
+        :meth:`~jasper.audio_resources.volume_owner.VolumeOwner.relevel`). The
         handle is stored only once ``acquire_level`` returns one, so a raised
-        acquire leaves nothing held and :meth:`release` is then a no-op.
+        acquire leaves nothing held.
         """
         held = self._handle
         if held is None:
@@ -86,8 +85,7 @@ class MeasurementVolumeClaim:
     async def prove(self) -> float | None:
         """The fader reading, but only when it agrees with the declared level.
 
-        Delegated whole to the owner, which already answers ``None`` for every
-        way a level can fail to be in effect. ``None`` before an acquire.
+        Delegated whole to the owner; ``None`` before an acquire.
         """
         if self._handle is None:
             return None
@@ -106,13 +104,11 @@ class MeasurementVolumeClaim:
 
 
 class OwnerVolumeDoor:
-    """``SessionVolumePlan``'s door onto the owner — the plan stops writing.
+    """``SessionVolumePlan``'s door onto the owner: the plan stops writing.
 
-    Implements :class:`~jasper.active_speaker.session_volume_plan.VolumeDoor`
-    over the owner the session claims through: the plan's ladder chooses the
-    level, the owner makes every write. Restore ordering is load-bearing — the
-    session releases first (``TuningSession.close``), the plan declares its
-    durable snapshot second, and the snapshot wins because it is last.
+    Implements :class:`~jasper.active_speaker.session_volume_plan.VolumeDoor`.
+    Restore ordering is load-bearing: the session releases first, the plan
+    declares its durable snapshot second, and the snapshot wins by being last.
     """
 
     def __init__(
@@ -127,11 +123,10 @@ class OwnerVolumeDoor:
         self._claim = claim
 
     async def read_household_level_db(self) -> float | None:
-        """The PHYSICAL fader, deliberately — never the owner's declared level.
+        """The PHYSICAL fader, deliberately, never the owner's declared level.
 
         Becomes ``original_main_volume_db``, the number every drain restores
-        toward. A declared-level read would compare a number against itself and
-        pass by construction (#2925).
+        toward; a declared-level read would compare a number against itself.
         """
         return await read_fader_db(self._read_fader)
 
@@ -153,11 +148,9 @@ class OwnerVolumeDoor:
         try:
             await self._claim.acquire(level_db)
         except VolumeClaimRefused as exc:
-            # ``reason=`` separates a conflict from an unconfirmed write —
-            # opposite fixes. ``kind=`` is the claim this door tried to take —
-            # a conflict is always same-kind, so that names the conflict too.
-            # ``holder=`` is the owner's free-text message; the owner keeps no
-            # holder identity.
+            # ``reason=`` separates a conflict from an unconfirmed write;
+            # ``kind=`` is the claim this door tried to take; ``holder=`` is the
+            # owner's free-text message (it keeps no holder identity).
             log_event(
                 logger,
                 "correction.session_volume_claim_refused",
@@ -173,12 +166,12 @@ class OwnerVolumeDoor:
     async def restore_household_level_db(self, level_db: float) -> RestoreOutcome:
         """Declare the household level, then say what actually became of it.
 
-        ``declare_household_level_db`` answers ``True`` both for a written fader
-        and for a level merely RECORDED behind a higher-ranked claim; the
-        discriminator between them is
-        :meth:`~jasper.audio_resources.volume_owner.VolumeOwner.declared_level_db`, and the
-        recorded case is ``DEFERRED`` rather than ``FAILED`` so the drain does
-        not fall to its −60 dB emergency rung.
+        ``declare_household_level_db`` answers ``True`` both for a written
+        fader and for a level merely RECORDED behind a higher-ranked claim; the
+        discriminator is
+        :meth:`~jasper.audio_resources.volume_owner.VolumeOwner.declared_level_db`.
+        The recorded case is ``DEFERRED``, not ``FAILED``, so the drain does not
+        fall to its -60 dB emergency rung.
         """
         if not await self._owner.declare_household_level_db(level_db):
             return RestoreOutcome.FAILED

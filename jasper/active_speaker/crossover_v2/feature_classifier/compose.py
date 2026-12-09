@@ -33,38 +33,32 @@ from ..feature_classification import (
 )
 
 #: A feature must stand this many standard errors above the round's own
-#: capture-to-capture scatter. Same z convention as :data:`Z_LOCAL_FLAT`: what
-#: is being asked is whether the departure is a property of the speaker or of
-#: which seat happened to be measured.
+#: capture-to-capture scatter (same z convention as :data:`Z_LOCAL_FLAT`):
+#: is the departure a property of the speaker or of which seat was measured.
 FEATURE_STABILITY_Z = 3.0
 
-#: ...and this far from flat regardless. Below a tenth of a dB nothing
-#: downstream can act on the departure: the per-driver seam's own narrowest
-#: admissible filter is larger, so a "feature" this small can only produce a
-#: refusal further down the line.
+#: ...and this far from flat regardless. Below a tenth of a dB the per-driver
+#: seam's narrowest admissible filter is larger, so a smaller "feature" can only
+#: produce a refusal downstream.
 FEATURE_MIN_DEPARTURE_DB = 0.10
 
-#: Two extrema closer together than half a feature band are one feature, not
-#: two. Deliberately NOT
-#: :data:`~.feature_classification.VERDICT_MATCH_TOLERANCE_OCTAVES`: a
-#: reference record has peak/dip pairs 0.143 and 0.157 octaves apart,
-#: inside that tolerance, and merging them would delete four genuine
-#: features.
+#: Two extrema closer together than half a feature band are one feature.
+#: Deliberately NOT :data:`~.feature_classification.VERDICT_MATCH_TOLERANCE_OCTAVES`:
+#: a reference record has peak/dip pairs 0.143 and 0.157 octaves apart, inside
+#: that tolerance, and merging them would delete four genuine features.
 FEATURE_MIN_SEPARATION_OCT = FEATURE_HALF_OCT
 
 
-#: Bounded work per round. A reference record found nine; a response that
-#: offers more than this is reporting texture rather than features. Each
-#: feature costs two full excess-group-delay runs in the C4 control pair,
-#: so this is the instrument's CPU bound as well as its honesty bound.
+#: Bounded work per round. A reference record found nine; more than this is
+#: texture, not features. Each feature costs two full excess-group-delay runs
+#: in the C4 control pair, so this is the CPU bound as well.
 MAX_FEATURES = 12
 
 
 #: Fraction of a genuine same-frequency non-minimum-phase comb's excursion (the
 #: C4 control, measured on this round's own capture) below which the feature is
-#: called minimum-phase, and at or above which it is called non-minimum-phase.
-#: C4 and its minimum-phase twin separate by one to two orders of magnitude, so
-#: the gap between these two is wide and nothing lands in it by accident.
+#: called minimum-phase, and at or above which non-minimum-phase. C4 and its
+#: minimum-phase twin separate by one to two orders of magnitude.
 FRAC_NMP_MIN_PHASE = 0.25
 FRAC_NMP_NON_MIN_PHASE = 0.50
 
@@ -72,19 +66,16 @@ FRAC_NMP_NON_MIN_PHASE = 0.50
 #: must sit before it is a feature of the response rather than of the noise.
 Z_LOCAL_FLAT = 3.0
 
-# The room/speaker thresholds are :mod:`.gate_sweep`'s — the engine that runs
-# the ladder owns what counts as the window having moved a feature, and this
-# module maps its three-word verdict into the register (:func:`_gate_call`).
+# The room/speaker thresholds are :mod:`.gate_sweep`'s; this module maps its
+# three-word verdict into the register (:func:`_gate_call`).
 
 
 def classifiable_band_hz(trusted_band_hz: tuple[float, float]) -> tuple[float, float]:
     """Where a verdict can be about the SPEAKER rather than about the band edge.
 
-    A feature is read against its own +/-1/3-octave neighbourhood, so the
-    neighbourhood has to fit inside the trusted band — otherwise
-    :func:`egd_excursion` reports ``clean=False`` and the excursion is the
-    edge of the measurement. This bounds detection AND an explicitly
-    requested frequency.
+    A feature is read against its own +/-1/3-octave neighbourhood, which must
+    fit inside the trusted band, else :func:`egd_excursion` reports
+    ``clean=False``. Bounds detection AND an explicitly requested frequency.
     """
     lo, hi = trusted_band_hz
     return lo * 2**NEIGHBOURHOOD_OCT, hi * 2**-NEIGHBOURHOOD_OCT
@@ -98,21 +89,17 @@ def _detect_features(
 ) -> list[float]:
     """Which frequencies this round has features at, from its own captures.
 
-    Three things have to be true at once, and each rejects a different way of
-    being wrong:
+    Three things must hold at once:
 
-    * **Two-sided prominence in the RAW pooled curve.** A real peak falls
-      away on BOTH sides and a real dip rises on both, where the shoulder of
-      a large resonance does neither. Removing the broad tilt MANUFACTURES
-      those shoulders (a 1-octave baseline under a +3 dB resonance leaves a
-      −0.7 dB trough on each flank), so prominence is read before the
-      detrend. ``scipy``'s topographic prominence, bounded to the
+    * **Two-sided prominence in the RAW pooled curve.** A real peak falls away
+      on BOTH sides; the shoulder of a large resonance does not. Removing the
+      broad tilt MANUFACTURES shoulders (a 1-octave baseline under a +3 dB
+      resonance leaves a -0.7 dB trough on each flank), so prominence is read
+      before the detrend. ``scipy``'s topographic prominence, bounded to the
       neighbourhood width so a distant feature cannot supply the col.
-    * **A trend-removed size of the same sign.** When the two disagree about
-      which way the feature points, neither is trustworthy.
+    * **A trend-removed size of the same sign.**
     * **Stability across the round's captures**, :data:`FEATURE_STABILITY_Z`
-      standard errors above the capture-to-capture scatter: below that it is
-      a property of where the microphone was.
+      standard errors above the capture-to-capture scatter.
     """
 
     pooled = per_capture_detrended.mean(axis=0)
@@ -182,8 +169,8 @@ def _compose(
         raw_egd = EGD_MIN_PHASE
     else:
         raw_egd = EGD_AMBIGUOUS
-    # An instrument that just failed its own known-answer check does not get to
-    # assert a phase class. `egd_verdict_raw` keeps what the numbers said.
+    # An instrument that failed its own known-answer check does not assert a
+    # phase class; `egd_verdict_raw` keeps what the numbers said.
     egd_verdict = raw_egd if controls_ok else EGD_AMBIGUOUS
 
     gate_verdict = gate["gate_verdict"]
@@ -193,18 +180,15 @@ def _compose(
     elif gate_verdict == GATE_MOVED:
         classification = ROOM
     elif egd_verdict == EGD_MIN_PHASE and gate_verdict == GATE_STABLE:
-        # A defect verdict is what a filter is vouched by, so it needs BOTH
-        # tests to have answered. A ladder that did not run is not a stable
-        # one, and reading it as one would vouch for a filter aimed at a
-        # feature nothing checked for the room.
+        # A defect verdict needs BOTH tests to have answered: a ladder that did
+        # not run is not a stable one.
         classification = DEFECT_BOOSTABLE if is_dip else DEFECT_CUTTABLE
     else:
         classification = UNRESOLVED
 
-    # Confidence is deliberately NOT built on sign agreement across captures:
-    # an excursion of essentially zero — the strongest possible minimum-phase
-    # evidence — has random sign by construction, so a sign rule would punish
-    # the cleanest results. Decisiveness is measured against the control scale.
+    # Confidence is NOT built on sign agreement across captures: an excursion
+    # of essentially zero (the strongest minimum-phase evidence) has random
+    # sign. Decisiveness is measured against the control scale.
     agree = gate_verdict == GATE_STABLE and egd_verdict in (
         EGD_MIN_PHASE,
         EGD_NON_MIN_PHASE,
@@ -213,8 +197,7 @@ def _compose(
         egd_verdict == EGD_NON_MIN_PHASE and frac > 0.75
     )
     resolved_gates = gate["resolved_gates"]
-    # The three words are quality_model's shared TrustLevel — `medium` spelled in
-    # full.
+    # The three words are quality_model's shared TrustLevel.
     confidence: TrustLevel
     if classification == UNRESOLVED:
         confidence = "low"
@@ -260,9 +243,8 @@ def _compose(
 def summary_lines(artifact: Mapping[str, Any]) -> list[str]:
     """One line per classified feature, under the round's controls disclosure.
 
-    Here rather than in the CLI so the columns and the artifact they read stay
-    in one module: an exit-0 round whose known-answer controls failed must not
-    read as a clean one, which is what the first line says when there is one.
+    Here so the columns and the artifact they read stay in one module: an exit-0
+    round whose known-answer controls failed must not read as a clean one.
     """
     lines = []
     if artifact["controls_disclosure"] is not None:
