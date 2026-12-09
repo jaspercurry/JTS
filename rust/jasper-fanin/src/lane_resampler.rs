@@ -59,8 +59,6 @@ use std::sync::Arc;
 
 use jasper_resampler::{clamp_i32, AudioRing, RateController, SincTable, RADIUS_FRAMES};
 
-use crate::log_writer::LaneEvent;
-
 pub use decay::{
     CushionDecay, DecayFrozenReason, DecayParams, DecaySignals, LatencyMode, BUFFER_ADJUST_PPM,
 };
@@ -754,7 +752,7 @@ impl LaneResampler {
     }
 
     /// Advance the cushion decay one period; returns the refill edge to log.
-    pub fn tick_decay(&mut self, dll_l0_locked: bool) -> Option<LaneEvent> {
+    pub fn tick_decay(&mut self, dll_l0_locked: bool) -> Option<RefillEdge> {
         if self.reopening {
             return None;
         }
@@ -773,16 +771,16 @@ impl LaneResampler {
         self.note_refill_edge(was_refilling)
     }
 
-    fn note_refill_edge(&mut self, was_refilling: bool) -> Option<LaneEvent> {
+    fn note_refill_edge(&mut self, was_refilling: bool) -> Option<RefillEdge> {
         match (was_refilling, self.decay.refilling()) {
             (false, true) => {
                 self.refill_window_periods = 0;
-                Some(LaneEvent::DecayRefillEnter {
+                Some(RefillEdge::Enter {
                     deficit_frames: (self.ceiling_fill_frames() as u64)
                         .saturating_sub(self.fill_frames.load(Ordering::Relaxed)),
                 })
             }
-            (true, false) => Some(LaneEvent::DecayRefillLeave {
+            (true, false) => Some(RefillEdge::Leave {
                 periods: self.refill_window_periods,
             }),
             (true, true) => {
@@ -810,6 +808,13 @@ impl LaneResampler {
     fn publish_fill(&self, frames: u64) {
         self.fill_frames.store(frames, Ordering::Relaxed);
     }
+}
+
+/// A cushion-refill window edge, logged by `fanin-ring-log`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefillEdge {
+    Enter { deficit_frames: u64 },
+    Leave { periods: u64 },
 }
 
 #[path = "latency.rs"]

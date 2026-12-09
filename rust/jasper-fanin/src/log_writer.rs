@@ -12,6 +12,7 @@ use std::sync::Arc;
 use jasper_tts_protocol::loudness::{AssistantGainDecision, SegmentKind};
 use log::{info, warn};
 
+use crate::lane_resampler::RefillEdge;
 use crate::mixer::ring_output::{format_ring_stall_event, RingStallEvent};
 use crate::tts::log_assistant_loudness_decision;
 
@@ -110,12 +111,7 @@ pub(crate) enum LaneEvent {
         max_avail: u64,
         hist: [u64; 6],
     },
-    DecayRefillEnter {
-        deficit_frames: u64,
-    },
-    DecayRefillLeave {
-        periods: u64,
-    },
+    DecayRefill(RefillEdge),
 }
 
 /// One lane's sender into `fanin-ring-log`. Drops count into the ring's
@@ -237,11 +233,11 @@ fn log_lane_event(label: &str, device: &str, event: LaneEvent) {
              hist=[{},{},{},{},{},{}] (frames; buckets [0,64,128,192,256,320,+))",
             device, drains, mean_avail, max_avail, hist[0], hist[1], hist[2], hist[3], hist[4], hist[5],
         ),
-        LaneEvent::DecayRefillEnter { deficit_frames } => info!(
+        LaneEvent::DecayRefill(RefillEdge::Enter { deficit_frames }) => info!(
             "event=fanin.decay_refill state=enter reason=not_l0 deficit_frames={}",
             deficit_frames,
         ),
-        LaneEvent::DecayRefillLeave { periods } => {
+        LaneEvent::DecayRefill(RefillEdge::Leave { periods }) => {
             info!("event=fanin.decay_refill state=leave periods={}", periods);
         }
     }

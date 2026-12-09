@@ -880,7 +880,7 @@ impl Mixer {
                 .as_mut()
                 .and_then(|r| r.tick_decay(decay_l0))
             {
-                input.log(event);
+                input.log(LaneEvent::DecayRefill(event));
             }
             // Selection AND mute gate, applied at the SUM only: the per-lane
             // telemetry above is already accounted, so a de-selected OR muted
