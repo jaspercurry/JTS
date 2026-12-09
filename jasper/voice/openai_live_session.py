@@ -110,7 +110,7 @@ class OpenAILiveTurn(BaseLiveTurn):
     # Live's own VAD stops generation when the user talks over it, and the
     # protocol carries no frontend cancel/truncate command, so this turn is
     # deliberately not `session.Interruptible`. The host's own detector
-    # arms and measures a talk-over here; it cuts nothing yet (ADR-0456).
+    # arms a talk-over; held audio drops once Live's output agrees (ADR-0456).
     owns_interruption = True
 
     def __init__(self, conn, started_at):
@@ -217,8 +217,8 @@ class OpenAILiveTurn(BaseLiveTurn):
         return dropped
 
     def request_local_interrupt(self, on_settled: Callable[..., None] | None = None) -> None:
-        """Arm a talk-over and measure it: confirmed once Live's own output
-        is quiet too, in either order. Cuts nothing yet. See ADR-0456."""
+        """Arm a talk-over: held audio drops once Live's own output is quiet
+        too, in either order. See ADR-0456."""
         now = time.monotonic()
         if self._talkover is not None and now - self._talkover[0] > TALKOVER_CONFIRM_SEC:
             self._settle_talkover(now, "expired")
@@ -234,6 +234,8 @@ class OpenAILiveTurn(BaseLiveTurn):
         armed_at, quiet_ms, on_settled = self._talkover
         self._talkover = None
         confirmed = action == "confirmed"
+        if confirmed:
+            self._interrupt_event.set()
         if on_settled is not None:
             on_settled(
                 action=action, order=order,

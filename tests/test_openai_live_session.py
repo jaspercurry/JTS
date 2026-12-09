@@ -34,9 +34,11 @@ from jasper.voice._supervisor import (
 )
 from jasper.voice.openai_live_session import SILENCE_BRIDGE_SEC, OpenAILiveConnection
 from jasper.voice.session import ConnectionState
+from jasper.voice.turn_playback import play_responses
 from tests._live_turn_fake import RecordingMeter
 from tests._async_wait import wait_signalled, wait_until
 from tests._log_events import event_field_maps, event_fields, event_records, leaked_lines
+from tests._playout import FakeTts
 
 
 AUDIBLE_PCM = b"\x00\x40" * 120  # 5 ms of int16 tone at 24 kHz
@@ -1136,7 +1138,7 @@ _EXPIRED = {"action": "expired", "order": "local_first", "arm_to_confirm_ms": No
     ("expired_by_release", [_EXPIRED], None),
     ("pause_without_arm", [], 5),
 ])
-async def test_live_talkover_measures_and_cuts_nothing(monkeypatch, case, settled, pending_after):
+async def test_live_talkover_confirms_only_once_live_goes_quiet(monkeypatch, case, settled, pending_after):
     clock = FrozenClock()
     monkeypatch.setattr(openai_live_session, "time", clock)
     outcomes: list[dict] = []
@@ -1172,9 +1174,44 @@ async def test_live_talkover_measures_and_cuts_nothing(monkeypatch, case, settle
         else:
             await turn.on_event(output_audio(QUIET_PCM))
         assert outcomes == [dict(o, window_ms=round(window * 1000)) for o in settled]
-        assert not turn._interrupt_event.is_set()
+        confirmed = bool(settled) and settled[0]["action"] == "confirmed"
+        assert turn._interrupt_event.is_set() is confirmed
         if pending_after is not None:
             assert turn.audio_chunks_pending() == pending_after
+
+
+@pytest.mark.parametrize("quiet_first", [False, True])
+async def test_confirmed_talkover_flushes_held_audio_and_playback_resumes(monkeypatch, caplog, quiet_first):
+    clock = FrozenClock()
+    monkeypatch.setattr(openai_live_session, "time", clock)
+    monkeypatch.setattr(openai_live_session, "PLAYOUT_RESERVE_SEC", 0.0)
+    caplog.set_level(logging.INFO)
+    async with live_turn() as turn:
+        tts = FakeTts()
+        playback = asyncio.create_task(play_responses(
+            turn, tts, continuous=True, on_first_write=lambda: asyncio.Event().wait(),
+        ))
+        try:
+            await turn.on_event(output_audio(AUDIBLE_PCM))
+            await wait_until(lambda: len(tts.writes) == 1)
+            for _ in range(3):
+                await turn.on_event(output_audio(AUDIBLE_PCM))
+            if quiet_first:
+                await turn.on_event(output_audio(QUIET_PCM))
+                turn.request_local_interrupt()
+            else:
+                turn.request_local_interrupt()
+                await turn.on_event(output_audio(QUIET_PCM))
+            await wait_until(lambda: tts.flush_calls == 1)
+            assert turn.audio_chunks_pending() == 0
+            await turn.on_event(output_audio(AUDIBLE_PCM))
+            await wait_until(lambda: len(tts.writes) == 2)
+            # The reserve re-armed for the next answer: one wait per phrase opening.
+            assert len(event_records(caplog, "provider.playout_reserve")) == 2
+            assert tts.flush_calls == 1
+        finally:
+            playback.cancel()
+            await asyncio.gather(playback, return_exceptions=True)
 
 
 @pytest.mark.parametrize("count", [0, 5])
