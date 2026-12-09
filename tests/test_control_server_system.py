@@ -210,8 +210,11 @@ def test_diagnostics_refresh_starts_only_while_none_is_in_flight(
     assert _starts(started) == expected_starts * [_DOCTOR_START]
 
 
-def test_a_run_that_died_without_writing_reopens_the_refresh_window(
+# An unreadable probe (no word) holds the window rather than restart per request.
+@pytest.mark.parametrize("active_state, expected_starts", [("failed", 1), (None, 0), ("", 0)])
+def test_refresh_window_follows_systemds_answer_for_the_oneshot(
     server_with_coordinator, monkeypatch, diagnostics_snapshot,
+    active_state: str | None, expected_starts: int,
 ):
     """A oneshot OOM-killed or crashed before it wrote leaves no snapshot, so
     the elapsed-time test alone would hold the window for its full ceiling with
@@ -222,14 +225,14 @@ def test_a_run_that_died_without_writing_reopens_the_refresh_window(
     monkeypatch.setattr(
         srv_mod, "_diagnostics_refresh_started_at", time.monotonic() - 5.0,
     )
-    started = _record_systemctl(monkeypatch, active_state="failed")
+    started = _record_systemctl(monkeypatch, active_state=active_state)
 
     base, _ = server_with_coordinator
     status, body = _get(f"{base}/system/diagnostics")
 
     assert status == 200
     assert body["refreshing"] is True
-    assert _starts(started) == [_DOCTOR_START]
+    assert _starts(started) == expected_starts * [_DOCTOR_START]
 
 
 @pytest.mark.parametrize("from_report", [True, False])
