@@ -74,6 +74,26 @@ def test_alignment_health_refuses_an_unknown_disposition():
         health.alignment_health("half_applied")
 
 
+@pytest.mark.parametrize("verdict,cancelling", [
+    (health.alignment_health(health.APPLIED), True),
+    (health.alignment_health(health.APPLIED, shipped_label="xvf3800-square/pcm5122"), True),
+    (health.alignment_health(health.COMMISSION_REQUIRED), True),
+    (health.alignment_health(health.OUTPUTD_ENV_STALE), False),
+    (health.alignment_health(health.DISCLOSED, reason="2ch", action="Re-flash"), False),
+    (health.alignment_health(health.DISCLOSED, reason="no beam plan"), False),
+    (health.alignment_health(health.CHECKING), False),
+    (health.alignment_health(health.XVF_ABSENT), False),
+    (health.alignment_health(health.XVF_UNUSABLE, reason="no capture"), False),
+    (health.alignment_health(health.REAPPLY_FAILED), False),
+    (health.alignment_health(health.REFERENCE_PRODUCER_DOWN), False),
+    (health.alignment_health(health.BRIDGE_FAILED), False),
+    (health.AlignmentHealth(""), False),
+    (health.AlignmentHealth("ready_but_unknown", action=health.ACTION_RECOMMISSION), False),
+])
+def test_echo_cancelling_is_true_only_where_the_chip_holds_a_delay(verdict, cancelling):
+    assert verdict.echo_cancelling is cancelling
+
+
 def test_from_env_reads_an_absent_record_as_no_verdict():
     assert health.AlignmentHealth.from_env({}) == health.AlignmentHealth("")
 
@@ -88,6 +108,7 @@ _LADDER_SNAPSHOTS = {
             "reason": "Chip-AEC runtime env is applied.",
             "action": "",
             "commission_recommended": False,
+            "echo_cancelling": True,
         },
     ),
     "disclosed_stale": (
@@ -101,6 +122,7 @@ _LADDER_SNAPSHOTS = {
                       "(xvf_serial, output_hardware_key)",
             "action": "Run sudo jasper-aec-commission",
             "commission_recommended": True,
+            "echo_cancelling": True,
         },
     ),
     "fault": (
@@ -112,6 +134,7 @@ _LADDER_SNAPSHOTS = {
             "action": "Inspect jasper-aec-init and jasper-outputd, then run the "
                       "reconciler",
             "commission_recommended": False,
+            "echo_cancelling": False,
         },
     ),
 }

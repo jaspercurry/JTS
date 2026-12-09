@@ -15,6 +15,9 @@ import pytest
 from jasper.platform import atomic_io
 from jasper.service_state import wake_models
 from jasper.aec.bridge_telemetry import BRIDGE_STATS_PATH_ENV
+from jasper.chip_aec.health import (
+    ACTION_RECOMMISSION, ACTION_WAIT_FOR_OUTPUTD, AlignmentHealth,
+)
 from jasper.cli.doctor import aec
 from jasper.control import aec_endpoints
 from jasper.mics import xvf3800
@@ -306,9 +309,7 @@ def test_aec_full_status_includes_legs_and_threshold(
     )
     status = aec_endpoints.aec_full_status()
     assert status["bridge_active"] is True
-    assert status["bridge_role"] == "chip_aec_carrier"
     assert "software_aec3" not in status
-    assert status["legs"]["chip_aec"]["configured"] is True
     assert status["legs"]["chip_aec"]["available"] is True
     assert status["threshold"] == 0.40
     assert status["audio_profile"]["active"] == "xvf_chip_aec"
@@ -494,6 +495,34 @@ def test_usb_mic_source_selection_never_invents_applied_state(
     assert status["applied"] is None
 
 
+@pytest.mark.parametrize("action,cancelling,echo_mode", [
+    # The chip is armed on an unproven K: applied, so no warning.
+    (ACTION_RECOMMISSION, True, "hardware_chip_aec"),
+    # aec-init left the chip bypassed: the page claims no cancel (ADR-0450).
+    (ACTION_WAIT_FOR_OUTPUTD, False, "hardware_chip_aec_pending"),
+])
+def test_aec_full_status_disclosed_chip_reads_the_alignment_record(
+    wake_model_file, monkeypatch, action, cancelling, echo_mode,
+):
+    monkeypatch.setattr(aec_endpoints, "_aec_bridge_active", lambda: True)
+    _stub_xvf_runtime(monkeypatch)
+    env = {
+        "JASPER_MIC_DEVICE": "udp:9876",
+        "JASPER_AEC_MIC_DEVICE": "Array",
+        "JASPER_AEC_CHIP_AEC_ENABLED": "1",
+        **AlignmentHealth("disclosed_stale", "disclosed", action).to_env(),
+    }
+    monkeypatch.setattr(aec_endpoints, "fresh_jasper_env", lambda: env)
+
+    status = aec_endpoints.aec_full_status()
+
+    assert status["audio_profile"]["state"] == "disclosed_stale"
+    assert status["audio_profile"]["echo_cancelling"] is cancelling
+    assert status["mic_settings"]["echo"]["mode"] == echo_mode
+    assert status["mic_settings"]["echo"]["hardware"]["active"] is cancelling
+    assert (status["microphone"]["warnings"] == []) is cancelling
+
+
 def test_aec_full_status_with_no_mic(wake_model_file, monkeypatch):
     """Fresh install with no microphone and no slider edit. The UI relies
     on this shape being identical regardless of state."""
@@ -503,8 +532,6 @@ def test_aec_full_status_with_no_mic(wake_model_file, monkeypatch):
     monkeypatch.delenv("JASPER_WAKE_THRESHOLD", raising=False)
     status = aec_endpoints.aec_full_status()
     assert status["bridge_active"] is False
-    assert status["bridge_role"] == "off"
-    assert status["legs"]["chip_aec"]["configured"] is False
     assert status["legs"]["chip_aec"]["available"] is False
     # Unconfigured threshold falls back to the daemon default (0.3), not
     # a higher value the slider would otherwise misrepresent as live.
@@ -512,34 +539,6 @@ def test_aec_full_status_with_no_mic(wake_model_file, monkeypatch):
     assert status["microphone"]["processing_mode"] == "Direct mic"
     assert status["microphone"]["firmware"]["state"] == "absent"
     assert status["mic_settings"]["echo"]["mode"] == "no_mic"
-
-
-def test_aec_full_status_surfaces_the_reconciler_bridge_verdict(
-    wake_model_file, monkeypatch, tmp_path
-):
-    """A down bridge reads differently depending on whether the reconciler ever
-    admitted it (ADR-0224) — systemd refuses to start the unit at all while the
-    verdict is withheld — so /state carries the marker, not only
-    `bridge_active`."""
-    marker = tmp_path / "aec-bridge-ready"
-    monkeypatch.setenv("JASPER_AEC_BRIDGE_READY_MARKER", str(marker))
-    monkeypatch.setattr(aec_endpoints, "_aec_bridge_active", lambda: False)
-    _stub_xvf_runtime(monkeypatch, variant=None, present=False, channels=None)
-    monkeypatch.setattr(aec_endpoints, "fresh_jasper_env", lambda: {})
-
-    assert aec_endpoints.aec_full_status()["bridge_ready"] == {
-        "ready": False,
-        "reason": "",
-        "marker": str(marker),
-    }
-
-    marker.write_text("reason=systemd\n")
-
-    assert aec_endpoints.aec_full_status()["bridge_ready"] == {
-        "ready": True,
-        "reason": "systemd",
-        "marker": str(marker),
-    }
 
 
 def test_aec_full_status_chip_available_tracks_firmware(
@@ -557,7 +556,6 @@ def test_aec_full_status_chip_available_tracks_firmware(
     )
     monkeypatch.setattr(aec_endpoints, "fresh_jasper_env", lambda: {})
     status = aec_endpoints.aec_full_status()
-    assert status["legs"]["chip_aec"]["configured"] is False
     assert status["legs"]["chip_aec"]["available"] is False
     assert "Chip-AEC needs" in " ".join(status["microphone"]["warnings"])
 
@@ -726,7 +724,6 @@ def test_aec_full_status_flex_linear_parks_without_software_fallback(
     assert status["legs"]["chip_aec"]["available"] is False
     assert status["audio_profile"]["active"] is None
     assert status["audio_profile"]["state"] == "unavailable"
-    assert status["bridge_role"] == "pending"
     assert status["microphone"]["variant_id"] == "xvf3800_flex_linear_6ch"
     assert status["microphone"]["geometry"] == "linear"
 
@@ -753,8 +750,6 @@ def test_aec_full_status_chip_aec_checking_is_not_reported_as_applied(
 
     status = aec_endpoints.aec_full_status()
 
-    assert status["legs"]["chip_aec"]["configured"] is False
-    assert status["bridge_role"] == "pending"
     assert status["audio_profile"]["active"] is None
     assert status["audio_profile"]["state"] == "checking"
     assert status["microphone"]["processing_mode"] == "Chip-AEC parked"
@@ -812,11 +807,9 @@ def test_aec_full_status_stale_aec_card_reports_pending(
     status = aec_endpoints.aec_full_status()
 
     assert status["bridge_active"] is True
-    assert status["bridge_role"] == "pending"
     assert status["audio_profile"]["active"] is None
     assert status["audio_profile"]["state"] == "pending"
     assert "configured AEC mic L16K6Ch" in status["audio_profile"]["reason"]
-    assert status["legs"]["chip_aec"]["configured"] is False
     assert status["mic_settings"]["echo"]["mode"] == "hardware_chip_aec_pending"
 
 

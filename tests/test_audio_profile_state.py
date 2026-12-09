@@ -58,6 +58,7 @@ _STATUS_CASES = {
             "active": "xvf_chip_aec",
             "state": "active", "reason": "Chip-AEC runtime env is applied.",
             "action": "", "commission_recommended": False,
+            "echo_cancelling": True,
         },
         "equals": {"microphone": {
             "processing_mode": "Chip-AEC",
@@ -254,6 +255,7 @@ def _chip_box(
             chip_enabled=True,
             chip_aec_alignment=AlignmentHealth(
                 alignment_status, "chip-AEC alignment lost its proof",
+                ACTION_RECOMMISSION if alignment_status == "disclosed_stale" else "",
             ),
         ),
         MicProbe(

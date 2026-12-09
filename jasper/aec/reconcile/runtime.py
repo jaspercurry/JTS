@@ -36,8 +36,7 @@ from jasper.voice.catalog import PROVIDER_IDS_MANIFEST_FILE
 
 VOICE_IRRELEVANT_ENV_KEYS = frozenset({
     "JASPER_XVF_DISPLAY_NAME", "JASPER_XVF_REASON",
-    "JASPER_AEC_CHIP_AEC_ALIGNMENT_STATUS",
-    "JASPER_AEC_CHIP_AEC_ALIGNMENT_REASON", "JASPER_AEC_CHIP_AEC_ALIGNMENT_ACTION",
+    "JASPER_AEC_CHIP_AEC_ALIGNMENT_REASON",
 })
 XVF_2CH_DISCLOSURE = "echo cancellation unavailable until DFU flash to 6-channel firmware"
 XVF_2CH_ACTION = "Re-flash the XVF to 6-channel firmware; docs/bringup.md 'XVF firmware: switch to 6-channel variant via DFU' has the procedure"

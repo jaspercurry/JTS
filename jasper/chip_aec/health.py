@@ -6,9 +6,10 @@
 
 `jasper-aec-init` resolves the banked K against the live chip-reference queue;
 this leaf turns that resolution into the single household-facing verdict —
-status, reason, action — that `deploy/bin/jasper-aec-reconcile`
-publishes as the `JASPER_AEC_CHIP_AEC_ALIGNMENT_*` record and
-`jasper.runtime_config.audio_profile_state` reads back into `/state`.
+status, reason, action — that the reconciler (`jasper.aec.reconcile.runtime`)
+publishes as the `JASPER_AEC_CHIP_AEC_ALIGNMENT_*` record.
+`AlignmentHealth.echo_cancelling` is the one answer to "is the chip
+cancelling echo"; `/aec`, the wake page and jasper-voice read it.
 
 `status` and `action` are matched on: the ladder branches on the status, and
 `action` is decoded against `ACTION_RECOMMISSION` so surfaces gate on a boolean
@@ -139,6 +140,21 @@ class AlignmentHealth:
     reason: str = ""
     action: str = ""
 
+    @property
+    def echo_cancelling(self) -> bool:
+        """The chip is cancelling echo on the wake path.
+
+        `ready`, or `disclosed_stale` asking for a commission: the chip is
+        armed on a K that is not proven for this box (ADR-0101, ADR-0450).
+        Every other disclosure leaves the chip bypassed (outputd not loaded)
+        or the mic direct (2-channel firmware, no beam plan).
+        """
+
+        return self.status == STATUS_READY or (
+            self.status == STATUS_DISCLOSED_STALE
+            and self.action == ACTION_RECOMMISSION
+        )
+
     def to_env(self) -> dict[str, str]:
         return {
             STATUS_KEY: self.status,
@@ -155,10 +171,10 @@ class AlignmentHealth:
     def from_env(cls, env: Mapping[str, str]) -> AlignmentHealth:
         """Read a published record back, leniently.
 
-        The writer is shell on a box this build may not have written, so an
-        unknown status travels rather than raising: `/state` reports what the
-        reconciler said.  An absent record reads as an empty status, which is
-        what the ladder already treats as "no verdict".
+        The record may predate this build, so an unknown status travels
+        rather than raising: `/aec` reports what the reconciler said.  An
+        absent record reads as an empty status, which is what the ladder
+        already treats as "no verdict".
         """
 
         return cls(
