@@ -47,6 +47,7 @@ from jasper.audio_control.assistant_volume import (
 )
 from jasper.identity.speaker_name import runtime_name as speaker_runtime_name
 from jasper.platform.log_event import log_event
+from jasper.playback_state import librespot_state
 from jasper.playback_state.music_sources import Source, VolumeMode, volume_mode
 from jasper.audio_control import volume_push_sources
 from jasper.audio_control.renderer import RendererClient, audible_source
@@ -57,7 +58,7 @@ from jasper.audio_control.volume_echo import (
 )
 from jasper.audio_control.volume_carrier import CamillaCarrier
 from jasper.audio_control.volume_measurement_gate import MeasurementGate
-from jasper.audio_resources.volume_owner import VolumeOwner
+from jasper.audio_resources.volume_owner import VolumeOwner, volume_owner as registered_volume_owner
 from jasper.audio_control.volume_scales import native_to_listening_level
 from jasper.audio_routes.volume_curve import (
     canonical_target_db,
@@ -966,7 +967,8 @@ def build_volume_coordinator(
 ) -> VolumeCoordinator:
     """The daemon-side assembly (mux, jasper-control): persisted level loaded,
     speaker name and context publisher wired, around the actuators whose
-    acquisition differs per process. One-shot readers build their own."""
+    acquisition differs per process. One-shot readers use
+    `load_one_shot_coordinator`."""
     coordinator = VolumeCoordinator(
         camilla=camilla,
         persistence=VolumePersistence(volume_state_path()),
@@ -975,6 +977,19 @@ def build_volume_coordinator(
         spotify_device_name=speaker_runtime_name(),
         volume_context_publisher=volume_context_publisher_for_runtime(os.environ),
         volume_owner=volume_owner,
+    )
+    coordinator.load_persisted_level()
+    return coordinator
+
+
+def load_one_shot_coordinator(camilla: "CamillaController") -> VolumeCoordinator:
+    """The one-shot reader assembly: persisted level loaded, the process's
+    registered fader owner, and no speaker name or context publisher."""
+    coordinator = VolumeCoordinator(
+        camilla=camilla,
+        persistence=VolumePersistence(volume_state_path()),
+        backend=RendererClient(librespot_state_path=librespot_state.configured_path()),
+        volume_owner=registered_volume_owner(),
     )
     coordinator.load_persisted_level()
     return coordinator

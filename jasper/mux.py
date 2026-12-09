@@ -120,7 +120,7 @@ from jasper.playback_state.source_state import (
     usbsink_direct_streaming,
 )
 from jasper.service_state.spotify_oauth import resolved_spotify_redirect_uri
-from jasper.service_state.spotify_router import build_router
+from jasper.service_state.spotify_router import Router, build_router_or_none
 from jasper.audio_control.volume_coordinator import build_volume_coordinator
 from jasper.audio_control.volume_observers import VolumeObserver
 from jasper.platform.logging_setup import configure_logging
@@ -143,6 +143,9 @@ FANIN_TEST_LEASE_SEC = 60.0
 
 
 ALERT_COALESCE_SEC = 0.05
+# Bound on each Spotify Web API step of a source-switch pause; past it the
+# librespot-restart fallback runs.
+SPOTIFY_PAUSE_TIMEOUT_SEC = 5.0
 # A transient unreadable probe must not synthesize stop/start flutter, but a
 # permanently dead adapter must not pin a vanished winner forever. Hold an
 # active last-known state for this bounded grace, then fail inactive until a
@@ -281,8 +284,7 @@ class Mux:
                 },
             )
         self._winner_age_ticks = 0
-        self._spotify_router: Any | None = None
-        self._spotify_router_built = False
+        self._spotify_router: Router | None = None
         # True while fan-in has been told to silence the USB lane. Cleared
         # before USB becomes the winner and once all other sources go idle, so
         # source selection and the lane mute cannot disagree.
@@ -1132,10 +1134,13 @@ class Mux:
     def _ensure_volume_coordinator(self) -> Any:
         if self._volume_coordinator is not None:
             return self._volume_coordinator
+        router = self._ensure_spotify_router()
         self._volume_coordinator = build_volume_coordinator(
             camilla=primary_controller(),
             backend=RendererClient(librespot_state_path=self._librespot_state_path),
-            spotify_router=self._ensure_spotify_router(),
+            # Only a router with accounts at build time: a later refresh of
+            # an empty one must not change how handoffs write Camilla.
+            spotify_router=router if router is not None and router.clients else None,
         )
         return self._volume_coordinator
 
@@ -1620,33 +1625,18 @@ class Mux:
     # librespot, through the same multi-account router the voice tools use.
     # ------------------------------------------------------------------
 
-    def _ensure_spotify_router(self) -> Any | None:
-        """Build the multi-account Spotify router on first use, or return the
-        cached one. None means Spotify env vars aren't set, so the Web API
-        pause path is unavailable."""
-        if self._spotify_router_built:
-            return self._spotify_router
-        self._spotify_router_built = True
-        client_id = os.environ.get("SPOTIFY_CLIENT_ID", "")
-        if not client_id:
-            logger.debug(
-                "spotify Web API: SPOTIFY_CLIENT_ID not set; "
-                "pause-via-Web-API disabled",
-            )
-            return None
-        try:
-            router = build_router(
-                client_id=client_id,
-                redirect_uri=resolved_spotify_redirect_uri(),
-            )
-            if not router.clients:
-                logger.debug("spotify Web API: no accounts authorized")
-                return None
-            self._spotify_router = router
-            return self._spotify_router
-        except Exception as e:  # noqa: BLE001
-            logger.warning("spotify Web API router build failed: %s", e)
-            return None
+    def _ensure_spotify_router(self) -> Router | None:
+        """The one Spotify router, built on first use. None means
+        SPOTIFY_CLIENT_ID is not set, so the Web API pause path is off."""
+        if self._spotify_router is None:
+            try:
+                self._spotify_router = build_router_or_none(
+                    client_id=os.environ.get("SPOTIFY_CLIENT_ID", ""),
+                    redirect_uri=resolved_spotify_redirect_uri(),
+                )
+            except Exception as e:  # noqa: BLE001
+                logger.warning("spotify Web API router build failed: %s", e)
+        return self._spotify_router
 
     async def _spotify_pause_via_web_api(self) -> bool:
         """Try every authorized account; pause whichever has the JTS device.
@@ -1661,6 +1651,13 @@ class Mux:
         router = self._ensure_spotify_router()
         if router is None:
             return False
+        try:
+            if not await asyncio.wait_for(
+                router.refresh_if_empty(), timeout=SPOTIFY_PAUSE_TIMEOUT_SEC,
+            ):
+                return False
+        except asyncio.TimeoutError:
+            return False
         device_name = speaker_runtime_name()
         matches = await router.devices_named(device_name)
         # is_active devices first (lowest-latency path); fall through to
@@ -1672,7 +1669,7 @@ class Mux:
                     asyncio.to_thread(
                         ac.sp.pause_playback, device_id=d.get("id"),
                     ),
-                    timeout=5.0,
+                    timeout=SPOTIFY_PAUSE_TIMEOUT_SEC,
                 )
                 logger.info(
                     "spotify pause via Web API: "
