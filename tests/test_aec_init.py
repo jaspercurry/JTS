@@ -7,6 +7,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -1076,6 +1077,14 @@ def test_settle_wait_fits_inside_the_calling_reconcilers_start_budget() -> None:
     # Real headroom for the rest of the reconciler (mic-profile and chip-AEC
     # policy subprocesses, env writes, outputd/bridge restarts).
     assert budget - (inner_worst + init_timeout) >= 60.0
+    # The installer runs the reconciler directly under its own bound.
+    install = (ROOT / "deploy" / "lib" / "install" / "systemd-units.sh").read_text(
+        encoding="utf-8"
+    )
+    (install_bound,) = re.findall(
+        r"install_run_bounded (\d+) -- /usr/local/sbin/jasper-aec-reconcile ", install
+    )
+    assert float(install_bound) > budget
 
 
 def test_a_parked_init_hands_the_box_to_the_reconciler() -> None:

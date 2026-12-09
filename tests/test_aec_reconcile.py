@@ -915,16 +915,17 @@ def test_a_six_channel_xvf_keeps_the_chip_lane_for_every_k_source(
         chip_aec_health.APPLIED,
         chip_aec_health.COMMISSION_REQUIRED,
         chip_aec_health.REAPPLY_FAILED,
+        None,  # the re-run was killed or never ran: no record
     ],
 )
 def test_the_init_rerun_the_bridge_pulls_in_decides_the_lane(
-    tmp_path: Path, rerun: str
+    tmp_path: Path, rerun: str | None
 ) -> None:
     # ADR-0450: init exits 3 (outputd env stale), the bridge restart re-runs it
     # through Wants=, and that run's record decides: chip lane or direct mic.
     env_file = _stage(tmp_path, "Array", profile="auto", channels=6)
     stale = alignment_health(chip_aec_health.OUTPUTD_ENV_STALE, selection="auto")
-    second = alignment_health(rerun, selection="auto")
+    second = alignment_health(rerun, selection="auto") if rerun else None
     fake = _systemctl_double(
         tmp_path,
         f"init-rerun-{rerun}-systemctl",
@@ -933,7 +934,7 @@ def test_the_init_rerun_the_bridge_pulls_in_decides_the_lane(
         f"  write_record {shlex.quote(stale.to_shell())}; exit 3\n"
         "fi\n"
         "if [[ \"$*\" == 'restart jasper-aec-bridge.service' ]]; then\n"
-        f"  write_record {shlex.quote(second.to_shell())}\n"
+        f"  {'write_record ' + shlex.quote(second.to_shell()) if second else ':'}\n"
         "fi\n",
     )
 
@@ -944,9 +945,9 @@ def test_the_init_rerun_the_bridge_pulls_in_decides_the_lane(
     assert result.returncode == 0, result.stderr
     values = parse_env_file(str(env_file))
     lines = _systemctl_log(tmp_path).splitlines()
-    assert VOICE_RESTART_CMD in lines
+    assert lines.count(VOICE_RESTART_CMD) == 1
     assert not _marker(tmp_path).exists()
-    if rerun != chip_aec_health.REAPPLY_FAILED:
+    if second and second.status != chip_aec_health.STATUS_FAULT:
         assert {key: values.get(key) for key in chip_aec_health.ENV_KEYS} == second.to_env()
         assert values["JASPER_AEC_CHIP_AEC_ENABLED"] == "1"
         assert values["JASPER_MIC_DEVICE"] == "udp:9876"

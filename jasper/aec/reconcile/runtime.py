@@ -377,6 +377,9 @@ class Reconcile:
             return
         if not published:
             self.alignment("applied")
+        if not init_ok:
+            # The re-run must publish its own record; no record is a fault.
+            _unlink(self.alignment_path)
         self.ready(True)
         if (not self.system("restart", "jasper-aec-bridge.service")
                 or not self.system("is-active", "--quiet", "jasper-aec-bridge.service")):
@@ -384,8 +387,8 @@ class Reconcile:
             return
         if not init_ok:
             # Publish what the init run the bridge pulled in decided.
-            self.init_alignment()
-            if self.values.get(STATUS_KEY) not in {STATUS_READY, STATUS_DISCLOSED_STALE}:
+            if (not self.init_alignment()
+                    or self.values.get(STATUS_KEY) not in {STATUS_READY, STATUS_DISCLOSED_STALE}):
                 self.fault("reapply_failed")
                 return
         self.restart_voice()
