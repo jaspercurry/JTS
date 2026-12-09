@@ -207,6 +207,8 @@ def install_profile_is_streambox() -> bool:
 # The household's per-source intent file is unreadable or malformed, so
 # nothing downstream of it can be judged.
 REASON_SOURCE_INTENT_INVALID = "source_intent_invalid"
+# The household turned this source off, and that was observed.
+REASON_SOURCE_OFF = "source_off"
 
 REASON_PARKED_BONDED_FOLLOWER = "parked_bonded_follower"
 

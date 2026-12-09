@@ -13,21 +13,14 @@ from typing import Any
 
 from ...accessories import status as accessory_status
 from ...control.bootloop_guard_state import snapshot as _bootloop_guard_snapshot
-from ...control.restart_broker import SELF_UNIT as _CONTROL_UNIT
 from ...control.system_supervisor import DEFAULT_REBOOT_STATE_PATH
 from jasper.platform.service_units import (
-    AEC_BRIDGE_SERVICE,
-    GROUPING_RECONCILE_SERVICE,
     JASPER_VOICE_SERVICE,
-    LIBRESPOT_SERVICE,
-    SHAIRPORT_SYNC_SERVICE,
     USB_HCD_RECOVER_UNIT,
-    unit_unstable,
 )
 from ...voice.input_presence import voice_parked_no_mic
 from ...voice.provider_state import read_active_provider_state
 from jasper.runtime import outputd_failure_reconcile_state
-from jasper.platform import source_intent_units
 from ._evidence import evidence
 from ._registry import doctor_check
 from ._shared import (
@@ -46,11 +39,6 @@ from ._shared import (
 # result (AGENTS.md: tests pin status + reason, never detail prose). A check
 # that genuinely observed nothing (systemctl/jasper-control unreachable)
 # reports "skipped" with a reason rather than "ok" — ADR-0233 rule 3.
-REASON_UNITS_FAILED_OR_UNSTABLE = "units_failed_or_unstable"
-REASON_UNITS_RESTARTED = "units_restarted"
-
-REASON_REQUIRED_UNIT_INACTIVE = "required_unit_inactive"
-
 REASON_ACCESSORY_BRIDGE_RESTART_LOOP = "accessory_bridge_restart_loop"
 REASON_ACCESSORY_MIC_NOT_READY = "accessory_mic_not_ready"
 REASON_ACCESSORY_MIC_NOT_ARMED = "accessory_mic_not_armed"
@@ -93,149 +81,6 @@ REASON_BOOTLOOP_GUARD_NOT_RUN = "bootloop_guard_not_run"
 REASON_BOOTLOOP_GUARD_RELOAD_FAILED = "bootloop_guard_reload_failed"
 REASON_BOOTLOOP_GUARD_ARMED = "bootloop_guard_armed"
 REASON_BOOTLOOP_GUARD_TRIPPED = "bootloop_guard_tripped"
-
-# A oneshot normally stays `activating` during its pass; its unit timeout
-# moves a stalled pass to `failed`.
-_ONESHOT_RUNTIME_STATE_UNITS = (
-    # A failed coupling-reconcile pass parks the unit in `failed` with the
-    # evidence only in `systemctl --failed` + the journal; tracking it here
-    # makes that doctor-visible.
-    source_intent_units.USB_COUPLING_UNIT,
-    # Same reasoning (#2802 item 3): a dead grouping or source-intent
-    # reconciler was doctor-invisible except indirectly, via USB combo
-    # consistency.
-    GROUPING_RECONCILE_SERVICE,
-    source_intent_units.RECONCILE_UNIT,
-)
-
-# NO audio-path unit: `service_state_failure` (jasper-fanin, jasper-camilla)
-# and check_outputd_failure_reconcile_park (jasper-outputd, park record and
-# all) own their runtime state, so one down unit is one fail row.
-_RUNTIME_STATE_UNITS = (
-    "nginx.service",
-    JASPER_VOICE_SERVICE,
-    AEC_BRIDGE_SERVICE,
-    _CONTROL_UNIT,
-    "jasper-input.service",
-    # A .path unit fails on a bad spec; check_required_units_active defers
-    # every non-`inactive` state to this row, so both must track it.
-    "jasper-accessory-reconcile.path",
-    "jasper-mux.service",
-    "nqptp.service",
-    SHAIRPORT_SYNC_SERVICE,
-    LIBRESPOT_SERVICE,
-    "bluealsa.service",
-    "bluealsa-aplay.service",
-    "bt-agent.service",
-    *_ONESHOT_RUNTIME_STATE_UNITS,
-)
-
-@doctor_check(core=True)
-def check_service_runtime_state() -> CheckResult:
-    """Judge the tracked units' runtime state: `failed`, or a non-oneshot
-    stuck in `activating`/`deactivating`, fails the row. A non-zero
-    `NRestarts` rides in the detail but is informational only — systemd
-    latches the counter until `reset-failed` or reboot, so it cannot be
-    acted on."""
-    states = evidence.unit_states()
-    if states is None:
-        return systemctl_unavailable_result("service runtime state")
-    failed: list[str] = []
-    restarted: list[str] = []
-    for unit in _RUNTIME_STATE_UNITS:
-        state = states.get(unit) or {}
-        active = str(state.get("active_state") or "")
-        sub = str(state.get("sub_state") or "")
-        result = str(state.get("result") or "")
-        try:
-            n_restarts = int(state.get("n_restarts") or 0)
-        except (TypeError, ValueError):
-            n_restarts = 0
-        if active == "failed":
-            failed.append(f"{unit} state=failed/{sub or '?'} result={result or '?'}")
-        elif unit_unstable(state) and unit not in _ONESHOT_RUNTIME_STATE_UNITS:
-            # A oneshot sits in `activating` for its whole normal run, so only
-            # its `failed` end-state is a finding.
-            failed.append(f"{unit} state={active}/{sub or '?'}")
-        if n_restarts > 0:
-            restarted.append(f"{unit} NRestarts={n_restarts}")
-    if failed:
-        detail = "failed or unstable units: " + ", ".join(failed)
-        if restarted:
-            detail += "; restarts: " + ", ".join(restarted)
-        return CheckResult(
-            "service runtime state", "fail", detail,
-            reason=REASON_UNITS_FAILED_OR_UNSTABLE,
-        )
-    if restarted:
-        return CheckResult(
-            "service runtime state", "ok",
-            "no failed or unstable units; restart counts non-zero (cumulative "
-            "since the last reset-failed or reboot, not a live fault): "
-            + ", ".join(restarted),
-            reason=REASON_UNITS_RESTARTED,
-        )
-    return CheckResult(
-        "service runtime state", "ok",
-        f"{len(_RUNTIME_STATE_UNITS)} tracked units have no failed state or restarts",
-    )
-
-
-# Units both install profiles install and enable, whose cleanly `inactive`
-# state no other row reports. One down unit is one row, so a unit whose own
-# check already names it stays out: nginx and jasper-control belong to
-# `web.check_management_surface`, and the audio-path daemons to
-# `service_state_failure`, `check_outputd_failure_reconcile_park`,
-# `renderers` and `check_voice_unit_running` below.
-_REQUIRED_ACTIVE_UNITS: tuple[str, ...] = (
-    "jasper-input.service",
-    # A `.path` unit reads `active` while it WAITS, so a stopped one is
-    # `inactive`, never `failed`.
-    "jasper-accessory-reconcile.path",
-    # `web.check_wizard_socket_start_limits` reads an `inactive` wizard
-    # socket as "not on this profile" and owns only their `failed` state,
-    # so a stopped listener is this row's. NOT jasper-system-web.socket:
-    # `web.check_management_surface` already probes through it.
-    "jasper-web.socket",
-)
-
-
-@doctor_check(core=True)
-def check_required_units_active() -> CheckResult:
-    """Every required unit is running.
-
-    The gap: ``check_service_runtime_state`` judges only ``failed`` and
-    stuck-mid-transition units, so a cleanly ``inactive`` one — stopped by
-    hand, never enabled, an install that did not finish — produced no row.
-    """
-    label = "required units active"
-    states = evidence.unit_states()
-    if states is None:
-        return systemctl_unavailable_result(label)
-    down: list[str] = []
-    for unit in _REQUIRED_ACTIVE_UNITS:
-        state = states.get(unit) or {}
-        active = str(state.get("active_state") or "unknown")
-        if active != "inactive":
-            continue
-        load_state = str(state.get("load_state") or "unknown")
-        down.append(
-            f"{unit} is {active}"
-            + (f"/{load_state}" if load_state != "loaded" else "")
-        )
-    if down:
-        return CheckResult(
-            label, "fail",
-            ", ".join(down)
-            + " — required and stopped. Run `systemctl status <unit>`; a "
-            "not-found unit means the install did not finish, so re-run "
-            "install.sh.",
-            reason=REASON_REQUIRED_UNIT_INACTIVE,
-        )
-    return CheckResult(
-        label, "ok",
-        f"{len(_REQUIRED_ACTIVE_UNITS)} required units are active",
-    )
 
 
 @doctor_check(core=True)
@@ -575,7 +420,7 @@ def check_outputd_failure_reconcile_park() -> CheckResult:
 
     Why a stop can park outputd for good: see
     deploy/bin/jasper-outputd-failure-reconcile. This check owns outputd's
-    runtime state (it is deliberately not in ``_RUNTIME_STATE_UNITS``), so one
+    runtime state (it is deliberately not in ``units.UNITS``), so one
     failed outputd is one fail row — including a stuck ``activating``/
     ``deactivating`` unit, which warns rather than fails: not yet silent, but
     not settled either.
