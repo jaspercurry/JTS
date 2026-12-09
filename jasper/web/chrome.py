@@ -4,9 +4,9 @@
 
 """Page-shell markup for the canonical design system.
 
-Reads only the build manifest (the asset cache-bust version) and the
-control-token file; never multiroom or other mutable app state — which is
-why `pair_banner_html` stays in `_common`.
+Reads only the build manifest (the asset cache-bust version); never
+multiroom or other mutable app state — which is why `pair_banner_html`
+stays in `_common`.
 """
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from typing import Any
 
 from jasper.platform.env_load import parse_env_file
 from jasper.playback_state.install_profile import BUILD_MANIFEST_FILE
-from ._common import control_token_meta_html, csrf_meta_html
+from ._common import csrf_meta_html
 
 
 def toggle_html(
@@ -243,7 +243,6 @@ def canonical_page(
     page_css: str = "",
     page_css_href: str = "",
     app_css_version: str = "",
-    control_token_meta: bool = True,
 ) -> bytes:
     """Wrap a body fragment in a full HTML document on the canonical design system.
 
@@ -263,21 +262,18 @@ def canonical_page(
 
     An install-time render passes `app_css_version` (the build SHA the run
     installs — /var/lib/jasper/build.txt still holds the PRIOR one while
-    install.sh runs) and `control_token_meta=False`: a page written to disk
-    for nginx has no privileged POST to ride the token, so it must not bake
-    the secret into a world-readable file.
+    install.sh runs).
 
     Returns bytes; send via `send_html_response()`."""
     version = html.escape(app_css_version or _asset_version())
     csrf = csrf_meta_html(csrf_token) if csrf_token else ""
-    ctl_token = control_token_meta_html() if control_token_meta else ""
     page_link = (
         f'<link rel="stylesheet" href="{html.escape(page_css_href)}?v={version}">'
         if page_css_href else ""
     )
     style = f"<style>{page_css}</style>" if page_css else ""
     head_extra = "\n".join(
-        part for part in (csrf, ctl_token, page_link, style) if part
+        part for part in (csrf, page_link, style) if part
     )
     return f"""<!doctype html>
 <html lang="en">

@@ -169,11 +169,9 @@ def _request(
 
     ``body`` is a dict serialized to JSON; ``data`` is a pre-encoded JSON
     body sent verbatim (the byte-forwarding path the web wizards' proxy
-    uses). Pass at most one. ``headers`` adds extra request headers — the
-    web wizards forward a browser-supplied ``X-JTS-Token`` through this path
-    so the control-token gate sees the operator's token (the wizards
-    proxy server-side, so the header can't ride the original fetch). It never
-    overrides ``Content-Type``.
+    uses). Pass at most one. ``headers`` adds extra request headers (the
+    household credential on a peer ``/grouping/set``). It never overrides
+    ``Content-Type``.
     """
     parts = urlsplit(base_url)
     conn = http.client.HTTPConnection(
@@ -194,7 +192,7 @@ def _request(
         if headers:
             for k, v in headers.items():
                 # Don't let a caller header clobber Content-Type for a
-                # JSON body; everything else (X-JTS-Token) is additive.
+                # JSON body; everything else is additive.
                 if k.lower() != "content-type":
                     req_headers[k] = v
         conn.request(method, path, body=payload, headers=req_headers)

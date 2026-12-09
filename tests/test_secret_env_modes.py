@@ -95,7 +95,6 @@ def test_install_widens_secret_env_on_upgrade():
         # test_google_creds::test_install_creates_google_dir_setgid. Likewise
         # spotify_credentials.env + home_assistant.env live in the group-`jasper-intsecrets`
         # compartment (voice/control/mux/web only), pinned by test_secrets_compartment_phase4b.
-        "control_token",
         "household_secret",
         # Non-secret state jasper-control also reads off disk for /state:
         "sound_profile.json",
@@ -154,8 +153,8 @@ def test_widen_control_secret_env_modes_skips_symlinks(tmp_path: Path):
     state_dir = tmp_path / "state"
     env_dir.mkdir()
     state_dir.mkdir()
-    regular = state_dir / "control_token"
-    regular.write_text("token\n")
+    regular = state_dir / "voice_provider.env"
+    regular.write_text("JASPER_VOICE_PROVIDER=gemini\n")
     outside = tmp_path / "outside_secret"
     outside.write_text("do-not-touch\n")
     link = state_dir / "household_secret"

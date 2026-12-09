@@ -512,9 +512,8 @@ def _save_bond(handler: BaseHTTPRequestHandler) -> None:
             logger, "household_credential.ensure_failed",
             error=str(exc), level=logging.WARNING,
         )
-    token = rooms_peers.request_control_token(handler)
     for slot, (addr, body), (ok, detail) in zip(
-        target_idx, targets, rooms_peers.fan_out_grouping(targets, known=known, token=token)
+        target_idx, targets, rooms_peers.fan_out_grouping(targets, known=known)
     ):
         results[slot] = {"addr": addr, "role": body["role"], "ok": ok, "detail": detail}
 
@@ -618,8 +617,7 @@ def _unbond(handler: BaseHTTPRequestHandler) -> None:
     # dissolves it.
     household = household_credential.current()
     fan_results = rooms_peers.fan_out_grouping(
-        targets, known=known, token=rooms_peers.request_control_token(handler),
-        household=household,
+        targets, known=known, household=household,
     )
     results = [
         {"addr": addr, "ok": ok, "detail": detail}
@@ -827,8 +825,7 @@ def _swap_channels(handler: BaseHTTPRequestHandler) -> None:
         ("", _body(grouping, swapped_self)),
         (peer_addr, _body(peer_grouping, swapped_peer)),
     ]
-    token = rooms_peers.request_control_token(handler)
-    fan_results = rooms_peers.fan_out_grouping(targets, known=known, token=token)
+    fan_results = rooms_peers.fan_out_grouping(targets, known=known)
     results = [
         {"addr": addr, "channel": body["channel"], "ok": ok, "detail": detail}
         for (addr, body), (ok, detail) in zip(targets, fan_results)
@@ -856,7 +853,7 @@ def _swap_channels(handler: BaseHTTPRequestHandler) -> None:
         rb_grouping = grouping if ok_idx == 0 else peer_grouping
         rb_channel = self_channel if ok_idx == 0 else peer_channel
         rb_ok, rb_detail = rooms_peers.post_grouping_to_member(
-            rb_addr, _body(rb_grouping, rb_channel), known, token=token,
+            rb_addr, _body(rb_grouping, rb_channel), known,
         )
         rolled_back = bool(rb_ok)
         log_event(
@@ -1079,7 +1076,6 @@ def _set_pair_balance(handler: BaseHTTPRequestHandler, parsed: dict) -> None:
     ]
     members.sort(key=lambda item: item[0] == "")  # peer first
 
-    token = rooms_peers.request_control_token(handler)
     results: list[dict] = []
     applied: list[tuple[str, dict, float]] = []
     rollbacks: list[dict] = []
@@ -1089,7 +1085,6 @@ def _set_pair_balance(handler: BaseHTTPRequestHandler, parsed: dict) -> None:
             addr,
             _grouping_body_with_trim(member_grouping, trim),
             known,
-            token=token,
         )
         results.append({
             "addr": addr,
@@ -1109,7 +1104,6 @@ def _set_pair_balance(handler: BaseHTTPRequestHandler, parsed: dict) -> None:
                 rb_addr,
                 _grouping_body_with_trim(rb_grouping, original_trim),
                 known,
-                token=token,
             )
             rollback = {
                 "addr": rb_addr,
