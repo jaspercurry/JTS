@@ -59,6 +59,8 @@ use std::sync::Arc;
 
 use jasper_resampler::{clamp_i32, AudioRing, RateController, SincTable, RADIUS_FRAMES};
 
+use crate::log_writer::LaneEvent;
+
 pub use decay::{
     CushionDecay, DecayFrozenReason, DecayParams, DecaySignals, LatencyMode, BUFFER_ADJUST_PPM,
 };
@@ -751,9 +753,10 @@ impl LaneResampler {
         self.publish_decay_gauges();
     }
 
-    pub fn tick_decay(&mut self, dll_l0_locked: bool) {
+    /// Advance the cushion decay one period; returns the refill edge to log.
+    pub fn tick_decay(&mut self, dll_l0_locked: bool) -> Option<LaneEvent> {
         if self.reopening {
-            return;
+            return None;
         }
         let was_refilling = self.decay.refilling();
         self.decay.tick(DecaySignals {
@@ -767,27 +770,26 @@ impl LaneResampler {
                 ),
         });
         self.publish_decay_gauges();
-        self.note_refill_edge(was_refilling);
+        self.note_refill_edge(was_refilling)
     }
 
-    fn note_refill_edge(&mut self, was_refilling: bool) {
+    fn note_refill_edge(&mut self, was_refilling: bool) -> Option<LaneEvent> {
         match (was_refilling, self.decay.refilling()) {
             (false, true) => {
                 self.refill_window_periods = 0;
-                log::info!(
-                    "event=fanin.decay_refill state=enter reason=not_l0 deficit_frames={}",
-                    (self.ceiling_fill_frames() as u64)
+                Some(LaneEvent::DecayRefillEnter {
+                    deficit_frames: (self.ceiling_fill_frames() as u64)
                         .saturating_sub(self.fill_frames.load(Ordering::Relaxed)),
-                );
+                })
             }
-            (true, false) => log::info!(
-                "event=fanin.decay_refill state=leave periods={}",
-                self.refill_window_periods,
-            ),
+            (true, false) => Some(LaneEvent::DecayRefillLeave {
+                periods: self.refill_window_periods,
+            }),
             (true, true) => {
-                self.refill_window_periods = self.refill_window_periods.saturating_add(1)
+                self.refill_window_periods = self.refill_window_periods.saturating_add(1);
+                None
             }
-            (false, false) => {}
+            (false, false) => None,
         }
     }
 

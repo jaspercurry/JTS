@@ -42,7 +42,9 @@ use crate::config::{
     MEASUREMENT_LANE, RING_SLOT_FRAMES, USB_DIRECT_LANE,
 };
 use crate::lane_resampler::{LaneResampler, LaneResamplerObservability};
-use crate::log_writer::{run_ring_stall_log_writer, FaninLogEvent, FANIN_LOG_CHANNEL_CAPACITY};
+use crate::log_writer::{
+    run_ring_stall_log_writer, FaninLogEvent, LaneEvent, LaneLog, FANIN_LOG_CHANNEL_CAPACITY,
+};
 use crate::tts::{TtsInput, TtsMixer};
 use crate::watchdog::Heartbeat;
 
@@ -519,6 +521,9 @@ pub struct Input {
     /// Silence is tracked before the selection gate and both windows are applied
     /// after it; inert on [`MEASUREMENT_LANE`].
     lane_fade: LaneFade,
+    /// This lane's sender into `fanin-ring-log`; `Mixer::new` sets it. The
+    /// mixer thread never writes a log line itself (ADR-0254).
+    log: Option<LaneLog>,
 }
 
 impl Mixer {
@@ -529,6 +534,22 @@ impl Mixer {
     pub fn new(config: &Config, tts: Option<TtsInput>) -> Result<Self> {
         let period_samples = (config.period_frames as usize) * (CHANNELS as usize);
 
+        // Ring-stall events are edge-triggered and rare, but when they DO fire
+        // it is because CamillaDSP is wedged — precisely when the mixer thread
+        // can least afford to allocate a String and write synchronously to
+        // journald's socket under CPUSchedulingPolicy=fifo. Hand the raw
+        // event to a dedicated thread instead. Lane edges and the TTS mixer
+        // thread share this SAME channel/thread (issue #4787).
+        let counters = RingCounters::new();
+        let (stall_log_tx, stall_log_rx) =
+            std::sync::mpsc::sync_channel::<FaninLogEvent>(FANIN_LOG_CHANNEL_CAPACITY);
+        let direct_device = config.usb_direct_device.clone();
+        let ring_stall_log_writer = std::thread::Builder::new()
+            .name("fanin-ring-log".into())
+            .stack_size(HELPER_STACK_BYTES)
+            .spawn(move || run_ring_stall_log_writer(stall_log_rx, direct_device))
+            .context("spawning fanin-ring-log thread")?;
+
         let mut inputs = Vec::with_capacity(INPUT_LANES.len());
         for (label, pcm_name) in INPUT_LANES {
             let source = planned_lane_source(config, pcm_name);
@@ -537,7 +558,7 @@ impl Mixer {
             } else {
                 None
             };
-            let input = match source {
+            let mut input = match source {
                 LaneSource::Direct => open_direct_input(label, config, resampler),
                 LaneSource::Disabled => disabled_input(label, config, resampler),
                 LaneSource::Lane => match open_input(pcm_name, label, config, resampler) {
@@ -560,6 +581,11 @@ impl Mixer {
                 config.input_buffer_frames,
                 input.lane_source().as_str(),
             );
+            input.log = Some(LaneLog {
+                label,
+                tx: stall_log_tx.clone(),
+                dropped: Arc::clone(&counters.stall_log_dropped),
+            });
             inputs.push(input);
         }
 
@@ -582,7 +608,6 @@ impl Mixer {
             .with_context(|| format!("opening fan-in→camilla SHM ring {}", config.ring_path))?;
         // NOTHING else is opened. The ring IS the program path: no ALSA playback
         // PCM is opened or fed (ADR-0100).
-        let counters = RingCounters::new();
         let period_ns = (config.period_frames as u64) * 1_000_000_000 / (config.sample_rate as u64);
         // The geometry this ring OBSERVABLY carries, read back from the header
         // the writer attached against — not echoed from config, so it is what
@@ -612,20 +637,6 @@ impl Mixer {
             clockless_paces: Arc::clone(&counters.clockless_paces),
             stall_log_dropped: Arc::clone(&counters.stall_log_dropped),
         };
-        // Ring-stall events are edge-triggered and rare, but when they DO fire
-        // it is because CamillaDSP is wedged — precisely when the mixer thread
-        // can least afford to allocate a String and write synchronously to
-        // journald's socket under CPUSchedulingPolicy=fifo. Hand the raw
-        // (`Copy`) event to a dedicated thread instead. The TTS mixer thread
-        // shares this SAME channel/thread for its own log events (issue
-        // #4787) — one clone of the sender, not a second writer thread.
-        let (stall_log_tx, stall_log_rx) =
-            std::sync::mpsc::sync_channel::<FaninLogEvent>(FANIN_LOG_CHANNEL_CAPACITY);
-        let ring_stall_log_writer = std::thread::Builder::new()
-            .name("fanin-ring-log".into())
-            .stack_size(HELPER_STACK_BYTES)
-            .spawn(move || run_ring_stall_log_writer(stall_log_rx))
-            .context("spawning fanin-ring-log thread")?;
         let tts_log_tx = stall_log_tx.clone();
         let output = RingOutput {
             writer,
@@ -857,15 +868,19 @@ impl Mixer {
                 .lane_fade
                 .observe(&input.read_buf[..active], self.period_frames);
             if woke {
-                info!("event=fanin.lane_wake_ramp label={}", input.label);
+                input.log(LaneEvent::WakeRamp);
             }
             // Advance the post-lock cushion decay one render period on this
             // lane's resampler. AFTER the render, so the tick sees this period's
             // fresh lock state, and independent of the selection gate below: the
             // held target is a property of the lane's clock reconciliation, not
             // of which source is passed to the sum.
-            if let Some(r) = input.resampler.as_mut() {
-                r.tick_decay(decay_l0);
+            if let Some(event) = input
+                .resampler
+                .as_mut()
+                .and_then(|r| r.tick_decay(decay_l0))
+            {
+                input.log(event);
             }
             // Selection AND mute gate, applied at the SUM only: the per-lane
             // telemetry above is already accounted, so a de-selected OR muted
@@ -957,6 +972,12 @@ impl Input {
     pub fn note_xrun(&self) -> u64 {
         self.last_xrun_ms.store(event_stamp_ms(), Ordering::Relaxed);
         self.xrun_count.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    fn log(&self, event: LaneEvent) {
+        if let Some(log) = &self.log {
+            log.send(event);
+        }
     }
 
     /// The lane's resampler observability handles for STATUS, or `None` when no
@@ -1266,17 +1287,13 @@ fn drain_input_excess(input: &mut Input, period_frames: usize) {
         .fetch_add(discarded_frames, Ordering::Relaxed);
     let events = input.catchup_events.fetch_add(1, Ordering::Relaxed) + 1;
     if events == 1 || events % CATCHUP_LOG_EVERY == 0 {
-        warn!(
-            "event=fanin.input.catchup label={} discarded_frames={} avail_frames={} \
-             target_frames={} events={} total_resync_frames={} \
-             (free-running lane drop-resync; not drop-free)",
-            input.label,
+        input.log(LaneEvent::Catchup {
             discarded_frames,
-            avail,
-            period_frames * (CATCHUP_TARGET_PERIODS as usize),
+            avail_frames: avail,
+            target_frames: period_frames * (CATCHUP_TARGET_PERIODS as usize),
             events,
-            input.catchup_resync_frames.load(Ordering::Relaxed),
-        );
+            total_resync_frames: input.catchup_resync_frames.load(Ordering::Relaxed),
+        });
     }
 }
 
@@ -1336,10 +1353,7 @@ fn read_input(input: &mut Input, requested_frames: usize) -> Result<usize> {
             PcmIoFate::Xrun => {
                 // Overrun: the renderer produced faster than we drained.
                 let count = input.note_xrun();
-                warn!(
-                    "event=fanin.xrun source=input label={} count={}",
-                    input.label, count,
-                );
+                input.log(LaneEvent::Xrun { count });
                 pcm.try_recover(e, true).context("recovering input xrun")?;
                 input.read_buf.fill(0);
                 Ok(0)

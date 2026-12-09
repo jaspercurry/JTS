@@ -426,10 +426,9 @@ pub(super) fn read_direct_and_render(input: &mut Input, period_frames: usize) ->
                         obs.present.store(false, Ordering::Relaxed);
                         obs.zero_avail_streak.store(0, Ordering::Relaxed);
                         obs.frames_flowed_since_open.store(false, Ordering::Relaxed);
-                        warn!(
-                            "event=fanin.usb_direct.absent device={} reason=runtime_loss (will retry ~every {} periods)",
-                            obs.device, DIRECT_REOPEN_RETRY_PERIODS,
-                        );
+                        input.log(LaneEvent::DirectAbsent {
+                            retry_periods: DIRECT_REOPEN_RETRY_PERIODS,
+                        });
                     }
                     direct = DirectCapture::Absent {
                         periods_until_retry: DIRECT_REOPEN_RETRY_PERIODS,
@@ -448,10 +447,10 @@ pub(super) fn read_direct_and_render(input: &mut Input, period_frames: usize) ->
                         obs.zero_avail_streak.store(0, Ordering::Relaxed);
                         obs.frames_flowed_since_open.store(false, Ordering::Relaxed);
                         let reopens = obs.reopens.fetch_add(1, Ordering::Relaxed) + 1;
-                        warn!(
-                            "event=fanin.usb_direct.reopen device={} reason=zombie_handle reopens={} (avail=0 for ~{} periods after frames flowed; gadget rebuilt underneath — closing + re-opening the capture)",
-                            obs.device, reopens, DIRECT_ZOMBIE_ZERO_AVAIL_PERIODS,
-                        );
+                        input.log(LaneEvent::DirectZombieReopen {
+                            reopens,
+                            zero_avail_periods: DIRECT_ZOMBIE_ZERO_AVAIL_PERIODS,
+                        });
                     }
                     direct = DirectCapture::Absent {
                         periods_until_retry: 0,
@@ -469,11 +468,9 @@ pub(super) fn read_direct_and_render(input: &mut Input, period_frames: usize) ->
                         obs.present.store(false, Ordering::Relaxed);
                         obs.zero_avail_streak.store(0, Ordering::Relaxed);
                         obs.frames_flowed_since_open.store(false, Ordering::Relaxed);
-                        let reopens = obs.card_gen_reopens.fetch_add(1, Ordering::Relaxed) + 1;
-                        warn!(
-                            "event=fanin.usb_direct.reopen device={} reason=card_generation card_gen_reopens={} (snd_pcm_status reported the open handle dead — ENODEV/Disconnected — while avail_update still returned Ok(0); gadget function rebuilt with no frames flowed — closing + re-opening the capture)",
-                            obs.device, reopens,
-                        );
+                        let card_gen_reopens =
+                            obs.card_gen_reopens.fetch_add(1, Ordering::Relaxed) + 1;
+                        input.log(LaneEvent::DirectCardGenerationReopen { card_gen_reopens });
                     }
                     direct = DirectCapture::Absent {
                         periods_until_retry: 0,
@@ -656,10 +653,9 @@ fn drain_direct_capture(
 }
 
 /// Record one drain-ENTRY avail sample into the lane's since-boot drain stats
-/// and, every [`DRAIN_STATS_LOG_EVERY`] drains, emit a rate-limited
-/// summary INFO line. Lock-free, allocation-free, syscall-free apart from the
-/// throttled log — safe on the hot path. A `None` `direct_obs` (never true on a
-/// direct lane) is a silent no-op.
+/// and, every [`DRAIN_STATS_LOG_EVERY`] drains, hand a summary to
+/// `fanin-ring-log`. A `None` `direct_obs` (never true on a direct lane) is a
+/// silent no-op.
 fn record_drain_entry(input: &Input, avail: i64) {
     let Some(obs) = &input.direct_obs else {
         return;
@@ -671,21 +667,12 @@ fn record_drain_entry(input: &Input, avail: i64) {
     if count % DRAIN_STATS_LOG_EVERY == 0 {
         let sum = stats.sum.load(Ordering::Relaxed);
         let max = stats.max.load(Ordering::Relaxed);
-        let mean = (sum as f64) / (count as f64);
-        info!(
-            "event=fanin.direct.drain_stats device={} drains={} mean_avail={:.1} max_avail={} \
-             hist=[{},{},{},{},{},{}] (frames; buckets [0,64,128,192,256,320,+))",
-            obs.device,
-            count,
-            mean,
-            max,
-            stats.hist[0].load(Ordering::Relaxed),
-            stats.hist[1].load(Ordering::Relaxed),
-            stats.hist[2].load(Ordering::Relaxed),
-            stats.hist[3].load(Ordering::Relaxed),
-            stats.hist[4].load(Ordering::Relaxed),
-            stats.hist[5].load(Ordering::Relaxed),
-        );
+        input.log(LaneEvent::DirectDrainStats {
+            drains: count,
+            mean_avail: (sum as f64) / (count as f64),
+            max_avail: max,
+            hist: std::array::from_fn(|i| stats.hist[i].load(Ordering::Relaxed)),
+        });
     }
 }
 
@@ -694,12 +681,9 @@ fn record_drain_entry(input: &Input, avail: i64) {
 /// Best-effort — a failed recover just leaves the PCM for the next period's
 /// `avail_update` to re-observe (which will classify a hard failure as a device
 /// loss).
-fn recover_direct_xrun(pcm: &PCM, input: &mut Input, error: alsa::Error, operation: &str) {
+fn recover_direct_xrun(pcm: &PCM, input: &mut Input, error: alsa::Error, op: &'static str) {
     let count = input.note_xrun();
-    warn!(
-        "event=fanin.xrun source=input label={} count={} op={} (usb_direct lane)",
-        input.label, count, operation,
-    );
+    input.log(LaneEvent::DirectXrun { count, op });
     if pcm.try_recover(error, true).is_ok() && pcm.state() != State::Running {
         let _ = pcm.start();
     }
@@ -837,13 +821,11 @@ fn adopt_open_outcome(outcome: DirectOpenOutcome, input: &mut Input) -> DirectCa
                 obs.buffer_frames
                     .store(negotiated_buffer as u64, Ordering::Relaxed);
                 let opens = obs.opens.fetch_add(1, Ordering::Relaxed) + 1;
-                info!(
-                    "event=fanin.usb_direct.present device={} buffer_frames={} opens={} retries={} (reopened)",
-                    obs.device,
-                    negotiated_buffer,
+                input.log(LaneEvent::DirectReopened {
+                    buffer_frames: negotiated_buffer,
                     opens,
-                    obs.retries.load(Ordering::Relaxed),
-                );
+                    retries: obs.retries.load(Ordering::Relaxed),
+                });
             }
             DirectCapture::Present(pcm)
         }

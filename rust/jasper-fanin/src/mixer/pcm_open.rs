@@ -110,6 +110,7 @@ pub(super) fn lane_input(
         muted: Arc::new(AtomicBool::new(false)),
         direct_obs: None,
         lane_fade: LaneFade::for_lane(label, sample_rate),
+        log: None,
     }
 }
 
