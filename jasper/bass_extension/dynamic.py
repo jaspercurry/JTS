@@ -41,8 +41,6 @@ _DETECTOR_FIELDS = {"detector_lowpass_hz", "compressor_threshold_dbfs"}
 REQUIRED_FIELDS = _DETECTOR_FIELDS | {"linkwitz_transform", "delta_highpass_hz"}
 OPTIONAL_FIELDS = {"compressor_factor", "compressor_attack_s", "compressor_release_s"}
 _FIELDS = REQUIRED_FIELDS | OPTIONAL_FIELDS
-# A stored section that still carries one of these needs a tune in the ADR-0359 form (ADR-0381).
-_ADR_0352_FIELDS = {"low_boost_db", "reference_level_db"}
 
 DYNAMIC_BASS_REFUSAL_REASONS = frozenset({"bass_descriptor_malformed"} | {f"bass_{name}_invalid" for name in _FIELDS})
 
@@ -135,9 +133,7 @@ def validate_dynamic_bass_descriptor(value: Any) -> dict[str, Any]:
         raise DynamicBassDescriptorError("dynamic_bass", "dynamic_bass must be an object")
     unknown = [str(name) for name in value if name not in _FIELDS]
     if unknown:
-        advice = ("; apply a tune whose bass section is linkwitz_transform with delta_highpass_hz (ADR-0359)"
-                  if unknown[0] in _ADR_0352_FIELDS else "")
-        raise DynamicBassDescriptorError(unknown[0], f"{unknown[0]} is not a bass section field{advice}")
+        raise DynamicBassDescriptorError(unknown[0], f"{unknown[0]} is not a bass section field")
     if missing := sorted(REQUIRED_FIELDS - set(value)):
         raise DynamicBassDescriptorError("dynamic_bass", f"dynamic_bass is missing {', '.join(missing)}")
     return DynamicBassDescriptor(**dict(value)).payload()

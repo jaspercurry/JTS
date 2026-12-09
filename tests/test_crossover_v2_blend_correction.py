@@ -338,7 +338,7 @@ def test_a_corrupt_applied_profile_reads_as_unknown_through_production(corrupt):
 
     from jasper.active_speaker.baseline_profile import profile_blend_correction
 
-    located = profile_blend_correction({"blend_correction": corrupt})
+    located = profile_blend_correction({"recomposition_snapshot": {"blend_correction": corrupt}})
     assert located is not None, "the structural reader lost the list entirely"
     assert len(located) == len(corrupt), (
         "the structural reader TRUNCATED a corrupt list into a shorter "
@@ -353,7 +353,7 @@ def test_the_production_reader_does_not_raise_on_any_corrupt_shape():
     from jasper.active_speaker.baseline_profile import profile_blend_correction
 
     for corrupt in [*_CORRUPT_PROFILE_SHAPES, "text", 7, {"a": 1}, None]:
-        located = profile_blend_correction({"blend_correction": corrupt})
+        located = profile_blend_correction({"recomposition_snapshot": {"blend_correction": corrupt}})
         resolved = (
             None if located is None
             else bc.blend_filters_from_mapping(list(located))
@@ -371,5 +371,5 @@ def test_a_well_formed_applied_profile_still_reads_through():
     from jasper.active_speaker.baseline_profile import profile_blend_correction
 
     good = [{"biquad_type": "Peaking", "freq": 1900.0, "q": 2.0, "gain": -2.5}]
-    located = profile_blend_correction({"blend_correction": good})
+    located = profile_blend_correction({"recomposition_snapshot": {"blend_correction": good}})
     assert bc.blend_filters_from_mapping(list(located)) == tuple(good)

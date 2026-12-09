@@ -62,7 +62,6 @@ def analysis_json(analysis: ProgramAnalysis) -> dict[str, Any]:
         "gcc_delay_us": (round(align.seed_delay_us if align.seed_delay_us is not None else align.delay_us, 3)
                          if align else None),
         "refinement_delta_us": round(align.delay_us - seed, 3) if align and seed is not None else None,
-        "trim_decision": None,
         "polarity": align.polarity if align else None,
         "alignment_objective": cand.alignment_objective if cand else None,
         **{key: getattr(cand, key, None) for key in (
@@ -77,7 +76,6 @@ def analysis_json(analysis: ProgramAnalysis) -> dict[str, Any]:
         "polarity_agrees_with_sum": (
             align.polarity_agrees_with_sum if align else None
         ),
-        "polarity_pinned": bool(cand.polarity_pinned) if cand else False,
         "left_anchor_lobe": bool(cand.left_anchor_lobe) if cand else None,
         "alignment_confidence": round(float(align.confidence), 4) if align else None,
         "parallax_us": align.parallax_us if align else None,

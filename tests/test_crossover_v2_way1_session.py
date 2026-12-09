@@ -33,9 +33,6 @@ from jasper.active_speaker.crossover_v2.intervention import DriverEvidence, fit_
 from jasper.active_speaker.crossover_v2.planning import analysis_json
 from jasper.active_speaker.linearization_fit import FitVocabulary
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverCandidate
-from jasper.active_speaker.crossover_v2.contracts import (
-    LINEARIZATION_OUTCOME_SINGLE_BRANCH,
-)
 from jasper.active_speaker.crossover_v2.journey import (
     PHASE_CHECK,
     PHASE_TIMING,
@@ -284,5 +281,4 @@ def _way1_candidate(conductor, analysis):
         source_preset=conductor.source_preset,
         role_attenuations_db={"full_range": 0.0},
         linearization={"full_range": fit.to_dict()},
-        linearization_outcome=LINEARIZATION_OUTCOME_SINGLE_BRANCH,
     )
