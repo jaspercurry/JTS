@@ -356,6 +356,42 @@ def test_classify_unregistered_usb_playback_card_as_generic_stereo(
     assert {issue["code"] for issue in state.issues} == blockers
 
 
+_APPLE_CARD = OutputCardFact(
+    card_id="A",
+    device_id=APPLE_USB_C_DONGLE_DEVICE_ID,
+    serial="DWH00000000000001",
+    usb_path="usb1/1-2",
+    busnum="1",
+    controller="xhci-hcd.0",
+    endpoint_sync="SYNC",
+)
+
+
+@pytest.mark.parametrize(
+    "registered",
+    [
+        [OutputCardFact(card_id="sndrpihifiberry", device_id=dac.HIFIBERRY_DAC8X_ID)],
+        [_APPLE_CARD],
+        [_APPLE_CARD, dataclasses.replace(
+            _APPLE_CARD, card_id="A_1", serial="DWH00000000000002", usb_path="usb1/1-1",
+        )],
+    ],
+    ids=["hat_dac", "apple_dongle", "dual_apple"],
+)
+def test_a_registered_dac_wins_over_an_unregistered_usb_card(
+    registered: list[OutputCardFact],
+) -> None:
+    alone = classify_output_cards(registered)
+    with_stranger = classify_output_cards([*registered, _UNKNOWN_USB_DAC])
+
+    assert (
+        with_stranger.status,
+        with_stranger.profile_id,
+        [issue["code"] for issue in with_stranger.issues],
+    ) == (alone.status, alone.profile_id, [issue["code"] for issue in alone.issues])
+    assert alone.profile_id != dac.GENERIC_USB_STEREO_ID
+
+
 def test_classify_more_than_two_apple_dacs_is_not_auto_promoted() -> None:
     state = classify_output_cards([
         OutputCardFact(card_id="A", device_id=APPLE_USB_C_DONGLE_DEVICE_ID),

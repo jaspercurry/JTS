@@ -253,6 +253,14 @@ class DacProfile:
             )
         if not self.outputd_sink.strip():
             raise ValueError(f"{self.id}: outputd_sink is required")
+        if (
+            not self.supported_card_matches
+            and not self.child_profile_ids
+            and self.id != GENERIC_USB_STEREO_ID
+        ):
+            raise ValueError(
+                f"{self.id}: supported_card_matches or child_profile_ids required"
+            )
         for pattern in self.supported_card_matches:
             re.compile(pattern, re.IGNORECASE)
         for pattern in self.eeprom_gated_card_matches:

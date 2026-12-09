@@ -382,7 +382,7 @@ def test_every_single_profile_label_matches_exactly_one_profile() -> None:
     single_ids = {
         profile.id
         for profile in dac.all_profiles()
-        if profile.kind == "single" and profile.supported_card_matches
+        if profile.kind == "single" and profile.id != GENERIC_USB_STEREO.id
     }
     assert set(_PROFILE_LABEL_SAMPLES) == single_ids, (
         "every single-kind profile needs label samples; missing "
