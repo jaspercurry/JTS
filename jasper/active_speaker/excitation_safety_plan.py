@@ -20,6 +20,7 @@ from jasper.audio_measurement.admission.excitation_admission import FrequencyBan
 from jasper.audio_measurement.room_boundary import AUDIO_BAND_TOP_HZ
 from jasper.platform.json_fields import finite_float
 from jasper.platform.log_event import log_event
+from jasper.platform.speaker_layout import measurement_target_id
 from jasper.audio_routes.output_topology import OutputTopology
 
 from .driver_protection import (
@@ -89,15 +90,20 @@ def excitation_refusals(
 
 def driver_excitation_limits(
     topology: OutputTopology, safety_profile: Mapping[str, Any], target_fingerprint: str,
+    *, target_id: str,
 ) -> tuple[FrequencyBand, float, float]:
-    """``(permitted band, cap dBFS, sweep duration limit s)`` for one driver
-    target on the proven-HP path (``program_admission=True``).
+    """``(permitted band, cap dBFS, sweep duration limit s)`` for the driver
+    target ``target_id`` (a measurement target id) on the proven-HP path
+    (``program_admission=True``).
 
     Refuses ``MEASUREMENT_INPUTS_INVALID`` for an unusable profile and
     ``TARGET_NOT_CURRENT`` for a target the profile or topology does not carry
-    exactly once; raises ``ValueError`` for a cap above 0 dBFS or a duration
-    limit that is not positive.
+    exactly once, or whose topology role and variant are not ``target_id``:
+    the role map is read apart from this topology. Raises ``ValueError`` for a
+    cap above 0 dBFS or a duration limit that is not positive.
     """
+    if not isinstance(topology, OutputTopology):
+        raise ExcitationSafetyPlanError("topology must be OutputTopology")
     if not isinstance(safety_profile, Mapping):
         raise ExcitationSafetyPlanError(
             ExcitationSafetyPlanRefusal.MEASUREMENT_INPUTS_INVALID.value
@@ -113,7 +119,10 @@ def driver_excitation_limits(
         target for target in active_driver_targets(topology)
         if target.get("target_fingerprint") == target_fingerprint
     ]
-    if len(current) != 1 or not current[0].get("target_id") or not current[0].get("role"):
+    if (
+        len(current) != 1 or not current[0].get("target_id") or not current[0].get("role")
+        or measurement_target_id(current[0]["role"], current[0].get("output_variant") or "primary") != target_id
+    ):
         raise ExcitationSafetyPlanError(
             ExcitationSafetyPlanRefusal.TARGET_NOT_CURRENT.value
         )

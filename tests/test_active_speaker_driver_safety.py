@@ -2305,7 +2305,7 @@ def test_apply_requires_only_the_floor_but_measurement_requires_its_inputs(missi
     profile = design_draft_view(draft)["driver_safety_profile"]
     tweeter = next(t for t in profile["targets"] if t["role"] == "tweeter")
     with pytest.raises(ExcitationSafetyPlanError) as refused_measurement:
-        driver_excitation_limits(topology, profile, tweeter["target_fingerprint"])
+        driver_excitation_limits(topology, profile, tweeter["target_fingerprint"], target_id="tweeter")
     assert refused_measurement.value.code == ExcitationSafetyPlanRefusal.MEASUREMENT_INPUTS_INVALID.value
     assert refused_measurement.value.detail["target_id"] == "mono:tweeter"
     assert refused_measurement.value.detail["code"] == "tweeter:" + missing.replace("_hz", "") + "_missing"

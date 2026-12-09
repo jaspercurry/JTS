@@ -333,6 +333,39 @@ def test_a_driver_segment_above_full_scale_never_reaches_the_cap_check(segment_c
         )
 
 
+@pytest.mark.parametrize("topology", [None, {}, "mono"])
+def test_a_wrong_typed_topology_refuses_every_driver_segment(topology):
+    _topology, profile, targets = _profile_and_targets()
+    adm = _admit(
+        _measure_program(SESSION_VOLUME_DB), topology=topology, safety_profile=profile,
+        role_targets=targets, session_volume_db=SESSION_VOLUME_DB,
+    )
+    assert ProgramAdmissionRefusal.SEGMENT_OUTSIDE_LIMITS in adm.refusals
+    assert not any(segment.execution_allowed for segment in adm.segments)
+
+
+@pytest.mark.parametrize("malform", [lambda fp: f" {fp}", str.upper])
+def test_a_malformed_role_target_fingerprint_never_reaches_admission(malform):
+    topology, profile, targets = _profile_and_targets()
+    with pytest.raises(ExcitationSafetyPlanError):
+        _admit(
+            _measure_program(SESSION_VOLUME_DB), topology=topology, safety_profile=profile,
+            role_targets={**targets, "tweeter": malform(targets["tweeter"])},
+            session_volume_db=SESSION_VOLUME_DB,
+        )
+
+
+def test_a_role_mapped_to_another_drivers_target_is_refused():
+    topology, profile, targets = _profile_and_targets()
+    adm = _admit(
+        _measure_program(SESSION_VOLUME_DB), topology=topology, safety_profile=profile,
+        role_targets={**targets, "tweeter": targets["woofer"]},
+        session_volume_db=SESSION_VOLUME_DB,
+    )
+    assert ProgramAdmissionRefusal.TARGET_NOT_MAPPED in adm.refusals
+    assert all(not segment.execution_allowed for segment in adm.segments if segment.role == "tweeter")
+
+
 def test_asymmetric_caps_woofer_reaches_reference_while_tweeter_lands_at_cap():
 
     topology, profile, targets = _profile_and_targets(

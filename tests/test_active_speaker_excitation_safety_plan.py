@@ -138,7 +138,7 @@ def test_the_gate_bounds_a_request_by_the_shared_duration_limit(monkeypatch):
         fingerprint = targets[role]["target_fingerprint"]
         shared = effective_sweep_duration_limit_s(profile, fingerprint)
         assert shared == 4.0
-        assert driver_excitation_limits(_topology, profile, fingerprint)[2] == shared
+        assert driver_excitation_limits(_topology, profile, fingerprint, target_id=role)[2] == shared
 
 
 def test_the_shared_duration_limit_refuses_an_unknown_target():
@@ -243,7 +243,7 @@ _DURATION = ExcitationSafetyPlanRefusal.REQUEST_OUTSIDE_DURATION.value
 def test_driver_refusals_name_each_binding_fact(band, peak, duration, expected):
     topology, profile, targets = _profile_and_targets()
     permitted, cap, limit = driver_excitation_limits(
-        topology, profile, targets["woofer"]["target_fingerprint"],
+        topology, profile, targets["woofer"]["target_fingerprint"], target_id="woofer",
     )
     assert (permitted.lower_hz, permitted.upper_hz, cap, limit) == (20.0, 20_000.0, -65.0, 4.0)
     failed, detail = excitation_refusals(
@@ -260,8 +260,26 @@ def test_driver_limits_refuse_a_target_the_topology_does_not_carry():
     with pytest.raises(ExcitationSafetyPlanError) as refused:
         driver_excitation_limits(
             mono_output_topology(mode="active_3_way"), profile, targets["tweeter"]["target_fingerprint"],
+            target_id="tweeter",
         )
     assert refused.value.code == ExcitationSafetyPlanRefusal.TARGET_NOT_CURRENT.value
+
+
+@pytest.mark.parametrize("patched, value", [
+    ("resolve_driver_excitation_ceilings", (FrequencyBand(20, 20_000), 0.1)),
+    ("resolve_driver_excitation_ceilings", (FrequencyBand(20, 20_000), float("nan"))),
+    ("effective_sweep_duration_limit_s", 0.0),
+])
+def test_driver_limits_raise_for_a_cap_above_full_scale_or_no_duration(monkeypatch, patched, value):
+    import jasper.active_speaker.excitation_safety_plan as plan
+
+    topology, profile, targets = _profile_and_targets()
+    monkeypatch.setattr(plan, patched, lambda *args, **kwargs: value)
+    with pytest.raises(ValueError) as raised:
+        driver_excitation_limits(
+            topology, profile, targets["woofer"]["target_fingerprint"], target_id="woofer",
+        )
+    assert not isinstance(raised.value, ExcitationSafetyPlanError)
 
 
 def test_the_level_ceiling_reports_where_its_number_came_from() -> None:

@@ -428,7 +428,7 @@ def _evaluate_program(
             # carries each driver's crossover filter (the tweeter's protective
             # HP included) by construction.
             permitted, cap, duration_limit = driver_excitation_limits(
-                topology, safety_profile, target_fingerprint,
+                topology, safety_profile, target_fingerprint, target_id=role,
             )
         except ExcitationSafetyPlanError as exc:
             reason = _map_safety_plan_error(exc)
