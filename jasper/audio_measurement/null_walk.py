@@ -203,43 +203,6 @@ class NullWalkSpec(FingerprintedRecord):
             )
         return coordinate
 
-    def fine_grid_index(self, relative_delay_us: Any) -> int:
-        """Return the exact aligned index for one bounded coordinate.
-
-        This is the non-allocating membership gate used by resumable host
-        schedulers. It deliberately does not relax the exhaustive runner's
-        separate 25-candidate budget.
-        """
-
-        relative = _finite(relative_delay_us, field="relative_delay_us")
-        raw_index = (relative - self.geometry_seed_us) / self.step_us
-        nearest = round(raw_index)
-        if not math.isclose(raw_index, nearest, rel_tol=0.0, abs_tol=1e-8):
-            raise NullWalkError("relative delay is outside the bounded fine grid")
-        index = int(nearest)
-        coordinate = self.fine_grid_coordinate(index)
-        if not math.isclose(relative, coordinate, rel_tol=0.0, abs_tol=1e-6):
-            raise NullWalkError("relative delay is outside the bounded fine grid")
-        return index
-
-    def dsp_candidate(self, relative_delay_us: Any) -> DelayCandidate:
-        """Map one signed grid coordinate to a non-negative DSP operation."""
-
-        index = self.fine_grid_index(relative_delay_us)
-        relative = self.fine_grid_coordinate(index)
-        target = None
-        if relative > 0.0:
-            target = self.positive_delay_target
-        elif relative < 0.0:
-            target = self.negative_delay_target
-        return DelayCandidate(
-            relative_delay_us=relative,
-            positive_delay_target=self.positive_delay_target,
-            negative_delay_target=self.negative_delay_target,
-            delay_target=target,
-            delay_us=abs(relative),
-        )
-
     def _core(self) -> dict[str, Any]:
         return {
             "schema_version": _SPEC_SCHEMA_VERSION,
@@ -255,59 +218,4 @@ class NullWalkSpec(FingerprintedRecord):
             "candidate_count": self.candidate_count,
             "fine_grid_index_min": self.fine_grid_index_min,
             "fine_grid_index_max": self.fine_grid_index_max,
-        }
-
-    @classmethod
-    def from_mapping(cls, raw: Any) -> NullWalkSpec:
-        """Strictly reconstruct the bounded schema-v2 spec projection."""
-
-        expected = {
-            "schema_version",
-            "kind",
-            "crossover_fc_hz",
-            "geometry_seed_us",
-            "positive_delay_target",
-            "negative_delay_target",
-            "half_period_us",
-            "lower_bound_us",
-            "upper_bound_us",
-            "step_us",
-            "candidate_count",
-            "fine_grid_index_min",
-            "fine_grid_index_max",
-            "fingerprint",
-        }
-        if not isinstance(raw, Mapping) or set(raw) != expected:
-            raise NullWalkError("null-walk spec fields are invalid")
-        if raw["schema_version"] != _SPEC_SCHEMA_VERSION or raw["kind"] != _SPEC_KIND:
-            raise NullWalkError("null-walk spec schema is unsupported")
-        result = cls(
-            crossover_fc_hz=raw["crossover_fc_hz"],
-            geometry_seed_us=raw["geometry_seed_us"],
-            positive_delay_target=raw["positive_delay_target"],
-            negative_delay_target=raw["negative_delay_target"],
-            step_us=raw["step_us"],
-        )
-        if _canonical_payload(dict(raw)) != _canonical_payload(result.to_dict()):
-            raise NullWalkError("null-walk spec is not the exact canonical grid")
-        return result
-
-
-@dataclass(frozen=True)
-class DelayCandidate:
-    """One executable relative-delay coordinate for a host DSP adapter."""
-
-    relative_delay_us: float
-    positive_delay_target: str
-    negative_delay_target: str
-    delay_target: str | None
-    delay_us: float
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "relative_delay_us": self.relative_delay_us,
-            "positive_delay_target": self.positive_delay_target,
-            "negative_delay_target": self.negative_delay_target,
-            "delay_target": self.delay_target,
-            "delay_us": self.delay_us,
         }

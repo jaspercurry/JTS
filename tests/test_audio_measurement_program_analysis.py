@@ -4027,8 +4027,7 @@ def test_measure_level_solve_falls_back_for_a_band_the_report_cannot_reach():
 
 
 def test_ambient_rows_in_band_skips_rows_it_cannot_read():
-    """`ambient_rows_in_band` is fed by more than one report producer (see
-    `snr_policy.unwrap_noise_report`'s legacy bare-band shape), so a row it
+    """`ambient_rows_in_band` reads banked report rows, so a row it
     cannot read must cost it that row's evidence — never raise inside CHECK's
     accept path."""
     rows = ambient_rows_in_band(

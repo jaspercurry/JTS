@@ -1126,8 +1126,7 @@ def check_grouping_household_credential() -> CheckResult:
     fail-safe-OPEN to any LAN caller until it re-pairs, and this is the only
     place that loss is visible. A solo speaker needs no credential (absence =
     not-yet-paired), so it reads ``ok``. Strictly secret-free — it reports only
-    whether the file is present, never reads or echoes the value (mirrors
-    ``check_control_token``)."""
+    whether the file is present, never reads or echoes the value."""
     from ...control import household_credential
     from ...multiroom.config import is_active_member
 

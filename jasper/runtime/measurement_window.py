@@ -21,7 +21,6 @@ from collections.abc import Callable, Mapping
 from contextlib import asynccontextmanager, suppress
 from typing import Any, AsyncIterator
 
-from jasper.control import control_token
 from jasper.control.measurement_hold import MEASUREMENT_HOLD_TTL_SEC
 from jasper.platform import wire
 from jasper.platform.control_client import AsyncControlClient
@@ -221,16 +220,10 @@ async def _measurement_hold_command(path: str, body: dict) -> tuple[int, dict]:
     """One POST to jasper-control's measurement-hold surface.
 
     Returns ``(status, decoded-body)``; transport failures propagate and the
-    callers own the policy. The control token is read from this box's own token
-    file and presented as ``X-JTS-Token``; ``current_token()`` returns ``""``
-    when the gate is off or the file is unreadable, and the header is omitted.
+    callers own the policy.
     """
-    headers: dict[str, str] = {}
-    token = control_token.current_token()
-    if token:
-        headers["X-JTS-Token"] = token
     client = AsyncControlClient(timeout=MEASUREMENT_HOLD_COMMAND_TIMEOUT_SEC)
-    response = await client.post(path, body, headers=headers or None)
+    response = await client.post(path, body)
     try:
         payload = response.json()
     except (ValueError, UnicodeDecodeError):

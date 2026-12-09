@@ -18,7 +18,6 @@ import socket
 import threading
 import time
 import uuid
-from http.server import BaseHTTPRequestHandler
 
 from ..identity import reader as identity
 from ..control import household_credential
@@ -231,33 +230,15 @@ def lan_target(addr: str, known: set[str] | None = None) -> str | None:
     return addr
 
 
-def request_control_token(handler: BaseHTTPRequestHandler) -> str | None:
-    """The browser-supplied X-JTS-Token to forward to each member, or None.
-
-    /sound/pair/ grouping mutations fan out SERVER-side to each member's
-    /grouping/set, so the browser's control token would be lost unless this
-    leader forwards it. RELAY ONLY — never inject this token from disk, or
-    the gate stops being real. A forwarded browser token authenticates
-    browser→own-speaker only; cross-device fan-out auth is the DISTINCT
-    household credential (``X-JTS-Household``), which
-    ``post_grouping_to_member`` does read from disk."""
-    token = handler.headers.get("X-JTS-Token")
-    return token or None
-
-
 def post_grouping_to_member(
     addr: str, body: dict, known: set[str] | None = None,
-    *, token: str | None = None, household: str | None = None,
+    *, household: str | None = None,
 ) -> tuple[bool, str]:
     """Configure ONE member by POSTing to its jasper-control /grouping/set.
 
     ``addr`` empty or one of this host's own addresses routes to loopback.
     SSRF guard via :func:`lan_target`; ``known`` is forwarded to it so a
     fan-out computes the self-address set once.
-
-    ``token`` is the browser-supplied control token relayed to each member.
-    A member mints its OWN control_token, so a relayed one authenticates the
-    browser→its-own-speaker call only, never a cross-device POST.
 
     Cross-device auth is the HOUSEHOLD CREDENTIAL (``X-JTS-Household``):
     ``household=`` when the caller pre-read it (the unbond path reads it ONCE
@@ -278,8 +259,6 @@ def post_grouping_to_member(
             return False, f"not an IP address: {addr!r}"
         return False, f"refusing non-LAN target {addr}"
     headers: dict[str, str] = {}
-    if token:
-        headers["X-JTS-Token"] = token
     cred = household if household is not None else household_credential.current()
     if cred:
         headers["X-JTS-Household"] = cred
@@ -295,10 +274,10 @@ def post_grouping_to_member(
     except ControlError as e:
         # A malformed or absent reply from one peer must not escape and crash
         # the fan-out batch.
-        return False, peer_detail(str(e), token or "", cred or "")
+        return False, peer_detail(str(e), cred or "")
     if resp.ok:
         return True, _grouping_set_success_detail(resp.status, resp.body)
-    detail = peer_detail(resp.body, token or "", cred or "")
+    detail = peer_detail(resp.body, cred or "")
     return False, f"HTTP {resp.status}: {detail}".strip()
 
 
@@ -347,16 +326,14 @@ def map_peers(fn, items):
 
 def fan_out_grouping(
     targets: list[tuple[str, dict]], *, known: set[str] | None = None,
-    token: str | None = None, household: str | None = None,
+    household: str | None = None,
 ) -> list[tuple[bool, str]]:
     """POST a grouping config to several members concurrently, ``(ok, detail)``
     results in INPUT order (the caller pairs them back positionally).
 
     The self-address set is computed ONCE here and shared across every
     member's SSRF guard (``known=``) rather than recomputed per pool thread;
-    callers that already hold it pass it in. ``token`` is the
-    browser-supplied control token forwarded to every member's /grouping/set
-    (None when the request carried no X-JTS-Token). ``household`` is the
+    callers that already hold it pass it in. ``household`` is the
     household credential (X-JTS-Household); pass it explicitly (read ONCE)
     when the fan-out also mutates the secret — the unbond clear — so a
     per-member live read can't race the clear, and leave it None for
@@ -365,7 +342,7 @@ def fan_out_grouping(
         known = self_addresses()
     return map_peers(
         lambda t: post_grouping_to_member(
-            t[0], t[1], known, token=token, household=household,
+            t[0], t[1], known, household=household,
         ),
         targets,
     )

@@ -278,10 +278,9 @@ def test_post_usb_mic_proxies_boolean_to_control(tmp_path, monkeypatch):
 
     monkeypatch.setattr(_common, "guard_mutating_request", lambda *_a: True)
 
-    def fake_proxy_post(path, *, control_base, timeout, body=b"", headers=None):
+    def fake_proxy_post(path, *, control_base, timeout, body=b""):
         captured["path"] = path
         captured["body"] = json.loads(body.decode())
-        captured["headers"] = headers
         return 200, b'{"usb_mic":{"enabled":true}}'
 
     monkeypatch.setattr(wake_setup, "proxy_post", fake_proxy_post)
@@ -296,21 +295,19 @@ def test_post_usb_mic_proxies_boolean_to_control(tmp_path, monkeypatch):
     assert captured == {
         "path": "/aec/usb-mic",
         "body": {"enabled": True},
-        "headers": None,
     }
     assert cap["status"] == 200
     assert b'"enabled":true' in cap["body"]
 
 
-def test_post_usb_mic_leg_proxies_choice_and_control_token(tmp_path, monkeypatch):
+def test_post_usb_mic_leg_proxies_choice(tmp_path, monkeypatch):
     _make_request.state_path = str(tmp_path / "wake_model.env")
     captured = {}
     monkeypatch.setattr(_common, "guard_mutating_request", lambda *_a: True)
 
-    def fake_proxy_post(path, *, control_base, timeout, body=b"", headers=None):
+    def fake_proxy_post(path, *, control_base, timeout, body=b""):
         captured["path"] = path
         captured["body"] = json.loads(body.decode())
-        captured["headers"] = headers
         return 200, b'{"usb_mic":{"source_selection":{"requested":"primary"}}}'
 
     monkeypatch.setattr(wake_setup, "proxy_post", fake_proxy_post)
@@ -318,30 +315,25 @@ def test_post_usb_mic_leg_proxies_choice_and_control_token(tmp_path, monkeypatch
         "POST",
         "/usb-mic-leg",
         body=b'{"leg":"primary"}',
-        headers={
-            "Content-Type": "application/json",
-            "X-JTS-Token": "control-token",
-        },
+        headers={"Content-Type": "application/json"},
     )
     h.do_POST()
 
     assert captured == {
         "path": "/aec/usb-mic-leg",
         "body": {"leg": "primary"},
-        "headers": {"X-JTS-Token": "control-token"},
     }
     assert cap["status"] == 200
     assert b'"requested":"primary"' in cap["body"]
 
 
-def test_post_commission_proxies_action_and_control_token(tmp_path, monkeypatch):
+def test_post_commission_proxies_action(tmp_path, monkeypatch):
     _make_request.state_path = str(tmp_path / "wake_model.env")
     captured = {}
     monkeypatch.setattr(_common, "guard_mutating_request", lambda *_a: True)
 
-    def fake_proxy_post(path, *, control_base, timeout, body=b"", headers=None):
+    def fake_proxy_post(path, *, control_base, timeout, body=b""):
         captured["path"] = path
-        captured["headers"] = headers
         return 200, b'{"commission":{"running":true}}'
 
     monkeypatch.setattr(wake_setup, "proxy_post", fake_proxy_post)
@@ -349,17 +341,11 @@ def test_post_commission_proxies_action_and_control_token(tmp_path, monkeypatch)
         "POST",
         "/commission",
         body=b"{}",
-        headers={
-            "Content-Type": "application/json",
-            "X-JTS-Token": "control-token",
-        },
+        headers={"Content-Type": "application/json"},
     )
     h.do_POST()
 
-    assert captured == {
-        "path": "/aec/commission",
-        "headers": {"X-JTS-Token": "control-token"},
-    }
+    assert captured == {"path": "/aec/commission"}
     assert cap["status"] == 200
     assert b'"running":true' in cap["body"]
 

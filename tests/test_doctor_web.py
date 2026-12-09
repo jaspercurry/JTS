@@ -19,7 +19,6 @@ from jasper.tools import tool_catalog_view
 from jasper.cli import doctor
 from jasper.cli.doctor import _evidence, _shared
 from jasper.cli.doctor import web as doctor_web
-from jasper.control import control_token
 from jasper.runtime.conversation_history import (
     CAPTURE_ENABLED_ENV,
     ConversationStore,
@@ -233,30 +232,6 @@ def test_camillagui_loopback_skips_when_ss_exits_nonzero(monkeypatch):
     result = doctor_web.check_camillagui_loopback()
     assert result.status == "skipped"
     assert result.reason == doctor_web.REASON_CAMILLAGUI_PROBE_FAILED
-
-
-# --------------------------------------------------------- control token
-
-
-@pytest.mark.parametrize("present", [False, True], ids=["disabled", "enabled"])
-def test_control_token_posture_is_ok_and_never_echoes_the_secret(
-    monkeypatch, tmp_path, present
-):
-    secret = "super-secret-token-value-xyz"
-    path = tmp_path / "control_token"
-    if present:
-        path.write_text(secret + "\n")
-    monkeypatch.setattr(control_token, "TOKEN_FILE", str(path))
-
-    r = doctor_web.check_control_token()
-
-    assert r.status == "ok"
-    assert r.reason == (
-        doctor_web.REASON_CONTROL_TOKEN_ENABLED if present
-        else doctor_web.REASON_CONTROL_TOKEN_DISABLED
-    )
-    assert secret not in r.detail
-    assert secret not in r.name
 
 
 # ----------------------------------------------------------- tool catalog

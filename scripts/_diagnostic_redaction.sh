@@ -29,7 +29,7 @@ JASPER_SECRET_ENV_NAME_RE='([A-Za-z_][A-Za-z0-9_]*(_API_KEY|_TOKEN|_SECRET|_PSK|
 # The one list of KEY=value config files a laptop/Pi bundle script may
 # collect. Only KEY=value files belong here: this redactor keys on names
 # (JASPER_SECRET_ENV_NAME_RE above), so a raw-value file with no such shape
-# — e.g. /var/lib/jasper/control_token, .../household_secret — cannot be
+# — e.g. /var/lib/jasper/household_secret — cannot be
 # scrubbed by it and must never be added.
 # shellcheck disable=SC2034  # consumed by the sourcing scripts, not here
 JASPER_SECRET_ENV_FILES=(
