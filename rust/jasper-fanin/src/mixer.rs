@@ -77,8 +77,8 @@ const CATCHUP_TARGET_PERIODS: i64 = 1;
 
 /// Per-input catch-up high-water, in WHOLE periods. A lane whose readable
 /// backlog exceeds this is treated as FREE-RUNNING relative to our DAC-paced
-/// drain (today only the USB lane: the host clock feeds it, while we read at
-/// the DAC rate) and bounded-resynced down to TARGET.
+/// drain and bounded-resynced down to TARGET. Only aloop lanes take this
+/// drain; the USB DIRECT lane is resampled to the DAC clock instead.
 ///
 /// The tuning constraint is two-sided, reasoned on ring OCCUPANCY (what
 /// `avail_update` reports on a capture PCM — frames readable), NOT inter-burst
@@ -491,7 +491,7 @@ pub struct Input {
     pub rms_dbfs_x100: Arc<AtomicI32>,
     /// Cumulative frames DISCARDED by the bounded catch-up resync on this
     /// lane (see `drain_input_excess`). Non-zero only on a free-running
-    /// lane (the USB host-clock lane); stays 0 forever on DAC-locked lanes.
+    /// lane; stays 0 forever on DAC-locked lanes.
     /// A growing value is the operator's "this lane is drifting and we are
     /// drop-resyncing it" signal — surfaced via STATUS, never escalated.
     pub catchup_resync_frames: Arc<AtomicU64>,
@@ -832,8 +832,8 @@ impl Mixer {
                 read_direct_and_render(input, period_frames)
             } else {
                 // Bounded catch-up resync BEFORE the period read, for EVERY lane
-                // regardless of selection. A free-running lane (the USB host-clock
-                // lane) backs its capture ring up past the high-water; discarding
+                // regardless of selection. A free-running lane backs its capture
+                // ring up past the high-water; discarding
                 // the excess down to one period here keeps the upstream producer
                 // from overflowing so back-pressure can reach the host. A
                 // DAC-locked lane sits at one period and this is a single

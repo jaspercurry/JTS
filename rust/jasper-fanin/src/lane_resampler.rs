@@ -817,7 +817,7 @@ pub enum RefillEdge {
     Leave { periods: u64 },
 }
 
-#[path = "latency.rs"]
+#[path = "decay.rs"]
 mod decay;
 
 #[cfg(test)]
@@ -1589,7 +1589,7 @@ mod tests {
             // same pause/reset at 172s -- against the real `LaneResampler` +
             // `HostClock` in a standalone macOS-buildable harness built from
             // this file's own alsa-free source (`lane_resampler.rs` +
-            // `latency.rs` need no ALSA; only the `jasper-fanin` binary's
+            // `decay.rs` need no ALSA; only the `jasper-fanin` binary's
             // other modules do): `probe_retries()==0`, `probe_result()==Pass`,
             // `ladder()==L0Locked`, `first_low==44` (< 150). Every other row
             // in this table was measured the same way and its expected value

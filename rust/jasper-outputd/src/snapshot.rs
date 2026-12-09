@@ -68,7 +68,7 @@ impl OutputdState {
             "eagain_count",
             self.content_eagain_count.load(Ordering::Relaxed),
         );
-        // Ring B honesty contract (latency/ring-proto-shm): under the shm_ring
+        // Ring B honesty contract: under the shm_ring
         // content source, outputd reads the post-DSP program from an n-slot SHM
         // ping-pong ring, NOT an ALSA capture PCM — so `content.buffer_frames`
         // above is a synthetic period-sized stand-in (neither sink opens a content
@@ -104,9 +104,9 @@ impl OutputdState {
     }
 
     pub(super) fn shm_ring_json(&self, buf: &mut String) {
-        // PROTOTYPE (latency/ring-proto-shm): SHM ping-pong ring reader health.
-        // enabled:false with no further fields when unconfigured (default-off,
-        // zero noise), full metrics when the flag armed it. `occupancy` is the
+        // SHM ping-pong ring reader health. enabled:false with no further
+        // fields when the shm ring is not the content source, full metrics
+        // when it is. `occupancy` is the
         // live W-R depth; empty_reads split startup vs steady like the local
         // pipe; writer_alive/pid/heartbeat_age surface the cross-process writer.
         buf.push_str(r#""shm_ring":{"#);

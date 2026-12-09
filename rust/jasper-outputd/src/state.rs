@@ -213,10 +213,9 @@ pub struct OutputdState {
     // ring's own health lives in the `shm_ring` block below and the return
     // lane's in `dac_content`.
     content_bridge_mode: String,
-    // PROTOTYPE (latency/ring-proto-shm): SHM ping-pong ring reader health.
-    // `shm_ring_path` is Some iff JASPER_OUTPUTD_CONTENT_BRIDGE=shm_ring; the
-    // block is enabled:false with no further fields otherwise (default-off,
-    // zero noise). Counters mirror jasper_ring::RingMetrics.
+    // SHM ping-pong ring reader health. `shm_ring_path` is Some iff the
+    // content source is the shm ring; the block is enabled:false with no
+    // further fields otherwise. Counters mirror jasper_ring::RingMetrics.
     shm_ring_path: Option<String>,
     shm_ring_slots: AtomicU64,
     shm_ring_slot_frames: AtomicU64,
@@ -414,7 +413,6 @@ impl OutputdState {
             content_buffer_frames: AtomicU64::new(config.period_frames as u64),
             dac_buffer_frames: AtomicU64::new(config.dac_buffer_frames as u64),
             content_bridge_mode: config.content_bridge_mode.as_str().to_string(),
-            // PROTOTYPE SHM ring reader health.
             shm_ring_path: config.shm_ring.clone(),
             shm_ring_slots: AtomicU64::new(
                 config
@@ -800,7 +798,7 @@ impl OutputdState {
             .store(metrics.fifo_periods, Ordering::Relaxed);
     }
 
-    /// PROTOTYPE (latency/ring-proto-shm): publish the SHM ring reader's
+    /// Publish the SHM ring reader's
     /// per-period metrics for `/state.shm_ring`. No-op cost when the ring is
     /// unconfigured (the caller only calls this in the ShmRing arm).
     pub fn mark_shm_ring(&self, metrics: RingMetrics) {
