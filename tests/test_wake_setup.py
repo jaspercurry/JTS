@@ -345,7 +345,6 @@ def test_index_html_renders_echo_and_advanced_fusion_controls():
     assert "Echo cancellation" in html
     assert 'id="profile-auto"' in html
     assert 'id="profile-xvf_chip_aec"' in html
-    assert 'id="profile-xvf_software_aec3"' in html
     assert 'id="profile-direct_mic"' in html
     assert 'id="firmware-update-card"' in html
     assert 'id="firmware-update-button"' in html

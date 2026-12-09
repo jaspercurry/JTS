@@ -123,27 +123,17 @@ def test_emit_sequence_pins_packets_and_stats_snapshot(
     stats.set_capture_stream(
         sample_rate_hz=16000, block_frames=320, input_latency_seconds=0.08,
     )
-    stats.set_leg_engine("dtln", enabled=True, loaded=True)
     stats.set_active_capture_plan(
-        wake_corpus_plan_id="plan-1",
-        expected_legs=("on", "raw0", "dtln"),
-        emitted_legs=["on", "raw0", "dtln"],
-        corpus_flags={"ref": True},
+        emitted_legs=["on", "raw0"],
         beam_plan={"plan_id": "xvf_square_fixed_150_210"},
-        ports={"on": 9876, "raw0": 9879, "dtln": 9878},
+        ports={"on": 9876, "raw0": 9879},
         mic_reference_identity={"ref_source": "outputd_udp"},
         usb_mic_source={"selection": "primary", "mode": "raw0", "leg": "raw0"},
-        mic_fingerprint="mic-a",
-        dac_reference_fingerprint="dac-a",
     )
     stats.set_usb_mic_effective_source(
         mode="chip_aec", leg="chip_aec_150", fallback_active=True,
     )
-    stats.mark_leg_unavailable("dtln", error="no onnx")
-    # Both profiles' windows: AEC3 carries its attenuation, chip AEC carries
-    # None because its beams are cancelled upstream of the bridge.
-    stats.record_rms_window(ref=1_200.4, mic=2_400.6, level_db=-24.1, chip=False)
-    stats.record_rms_window(ref=980.0, mic=2_900.0, level_db=None, chip=True)
+    stats.record_rms_window(ref=1_200.4, mic=2_400.6)
 
     path = tmp_path / "aec_bridge_stats.json"
     stats.write_snapshot(path)
@@ -165,37 +155,19 @@ def test_emit_sequence_pins_packets_and_stats_snapshot(
             "frames_processed": 10,
             "ref_starved_frames": 1,
             "usb_mic_source_fallback_frames": 0,
-            "queue_drops": {
-                "mic": 3, "chip": 0, "raw0": 0, "usb": 0, "ref": 0,
-            },
+            "queue_drops": {"mic": 3, "chip": 0, "raw0": 0, "ref": 0},
             "packets_sent_by_leg": {
-                "on": 1, "usb_host_mic": 10, "off": 0, "dtln": 0, "raw0": 0,
-                "ref": 0, "usb_raw": 0, "usb_webrtc": 0, "usb_dtln": 0,
-                "xvf_raw0_webrtc_aec3": 0, "xvf_raw0_dtln": 0,
-                "chip_aec_150": 0, "chip_aec_210": 0,
-                "aec3_variant_1": 0, "aec3_variant_2": 0, "aec3_variant_3": 0,
+                "on": 1, "usb_host_mic": 10, "off": 0, "dtln": 0,
+                "chip_aec_150": 0, "chip_aec_210": 0, "raw0": 0,
             },
             "udp_send_drops_by_leg": {
-                "on": 1, "off": 0, "dtln": 0, "raw0": 0, "ref": 0,
-                "usb_raw": 0, "usb_webrtc": 0, "usb_dtln": 0,
-                "xvf_raw0_webrtc_aec3": 0, "xvf_raw0_dtln": 0,
-                "chip_aec_150": 0, "chip_aec_210": 0,
-                "aec3_variant_1": 0, "aec3_variant_2": 0, "aec3_variant_3": 0,
+                "on": 1, "off": 0, "dtln": 0,
+                "chip_aec_150": 0, "chip_aec_210": 0, "raw0": 0,
             },
-        },
-        "leg_engines": {
-            "dtln": {"enabled": True, "loaded": False, "error": "no onnx"},
         },
         "rms": {
             "windows": [
-                {
-                    "ref": 1200, "mic": 2401, "level_db": -24.1,
-                    "chip": False, "monotonic_ms": 1234500,
-                },
-                {
-                    "ref": 980, "mic": 2900, "level_db": None,
-                    "chip": True, "monotonic_ms": 1234500,
-                },
+                {"ref": 1200, "mic": 2401, "monotonic_ms": 1234500},
             ],
         },
         "capture_stream": {
@@ -213,10 +185,7 @@ def test_emit_sequence_pins_packets_and_stats_snapshot(
             "process_age_ms": 0,
         },
         "active_capture_plan": {
-            "wake_corpus_plan_id": "plan-1",
-            "expected_legs": ["on", "raw0", "dtln"],
             "emitted_legs": ["on", "raw0"],
-            "enabled_corpus_flags": {"ref": True},
             "beam_plan": {"plan_id": "xvf_square_fixed_150_210"},
             "ports": {"on": 9876, "raw0": 9879},
             "mic_reference_identity": {"ref_source": "outputd_udp"},
@@ -226,10 +195,7 @@ def test_emit_sequence_pins_packets_and_stats_snapshot(
                 "leg": "chip_aec_150",
                 "fallback_active": True,
             },
-            "mic_fingerprint": "mic-a",
-            "dac_reference_fingerprint": "dac-a",
         },
-        "wake_corpus_plan_id": "plan-1",
         "emitted_legs": ["on", "raw0"],
     }
 
@@ -268,22 +234,6 @@ def test_timestamped_sequence_wraps_and_survives_a_refused_send(
     counters = stats.snapshot()["counters"]
     assert counters["udp_send_drops_by_leg"]["usb_host_mic"] == 1
     assert counters["packets_sent_by_leg"]["usb_host_mic"] == 2
-
-
-def test_leg_engine_status_reloads_and_clears_on_reset() -> None:
-    """`leg_engines` is the journal-independent surface jasper-doctor's
-    check_aec_bridge_dtln_engine reads to catch a silent DTLN load failure."""
-    stats = BridgeStats(IDENTITY)
-    stats.set_leg_engine("dtln", enabled=True, loaded=False, error="no onnx")
-    stats.set_leg_engine("dtln", enabled=True, loaded=True)
-
-    assert stats.snapshot()["leg_engines"] == {
-        "dtln": {"enabled": True, "loaded": True, "error": None},
-    }
-
-    stats.reset()
-
-    assert stats.snapshot()["leg_engines"] == {}
 
 
 def test_drop_log_debouncer_aggregates_one_second_windows():

@@ -4,10 +4,9 @@
 
 """`ReferenceFrameConverter` still emits the samples scipy used to emit.
 
-The bridge's far-end reference is what AEC3 subtracts from the mic. A gain,
-delay or band change here does not fail loudly — it quietly stops cancelling
-echo, and the box answers itself. This pins the whole conversion (stereo fold,
-resample, high-pass, gain, clip, int16 framing) against the `scipy.signal`
+The bridge reports the far-end reference's RMS beside the mic's, and doctor
+reads that pair to prove the reference path. This pins the conversion (stereo
+fold, resample, high-pass, clip, int16 framing) against the `scipy.signal`
 pipeline it replaced, and pins delivery-boundary continuity without scipy.
 """
 from __future__ import annotations
@@ -50,7 +49,7 @@ def _frames(batch) -> np.ndarray:
     ).astype(np.int64)
 
 
-def _scipy_pipeline(interleaved: np.ndarray, gain_db: float) -> np.ndarray:
+def _scipy_pipeline(interleaved: np.ndarray) -> np.ndarray:
     """The conversion exactly as it read before jasper.playback_state.dsp_numpy replaced it."""
     from scipy.signal import butter, resample_poly, sosfilt
 
@@ -59,29 +58,22 @@ def _scipy_pipeline(interleaved: np.ndarray, gain_db: float) -> np.ndarray:
     accum = (left + right) * 0.5
     sos = butter(2, HPF_HZ, btype="highpass", fs=SAMPLE_RATE, output="sos")
     zi = np.zeros((sos.shape[0], 2))
-    gain = 10.0 ** (gain_db / 20.0)
     frames = []
     while accum.size >= REF_BLOCK:
         chunk, accum = accum[:REF_BLOCK], accum[REF_BLOCK:]
         mono16 = resample_poly(chunk, up=1, down=3)
         mono16, zi = sosfilt(sos, mono16, zi=zi)
-        if gain != 1.0:
-            mono16 = mono16 * gain
         frames.append(np.clip(mono16, -32768, 32767).astype(np.int16))
     return np.concatenate(frames).astype(np.int64)
 
 
-@pytest.mark.parametrize("gain_db", [0.0, 12.0])
 @pytest.mark.parametrize("kind", ["programme", "square"])
-def test_reference_frames_match_the_scipy_pipeline(gain_db, kind):
+def test_reference_frames_match_the_scipy_pipeline(kind):
     pytest.importorskip("scipy.signal")
     interleaved = _interleaved(kind)
 
-    got = _frames(
-        ReferenceFrameConverter(ref_gain_db=gain_db, ref_hpf_hz=HPF_HZ)
-        .feed(interleaved)
-    )
-    want = _scipy_pipeline(interleaved, gain_db)
+    got = _frames(ReferenceFrameConverter(ref_hpf_hz=HPF_HZ).feed(interleaved))
+    want = _scipy_pipeline(interleaved)
 
     assert got.size == want.size
     # scipy resampled in float32 and this resamples in float64, so a handful
@@ -98,15 +90,13 @@ def test_reference_frames_are_continuous_across_delivery_boundaries(kind):
 
     Accumulator and high-pass state both have to survive a delivery that ends
     mid-block; a reset would stamp a filter transient into the reference every
-    packet, which AEC3 cannot subtract out of the mic.
+    packet.
     """
     interleaved = _interleaved(kind)
 
-    whole_batch = ReferenceFrameConverter(
-        ref_gain_db=0.0, ref_hpf_hz=HPF_HZ,
-    ).feed(interleaved)
+    whole_batch = ReferenceFrameConverter(ref_hpf_hz=HPF_HZ).feed(interleaved)
     whole = _frames(whole_batch)
-    split = ReferenceFrameConverter(ref_gain_db=0.0, ref_hpf_hz=HPF_HZ)
+    split = ReferenceFrameConverter(ref_hpf_hz=HPF_HZ)
     pieces = []
     step = 2 * REF_CHANNELS * 137
     for start in range(0, interleaved.size, step):
@@ -115,7 +105,6 @@ def test_reference_frames_are_continuous_across_delivery_boundaries(kind):
             pieces.append(_frames(batch))
 
     assert np.array_equal(np.concatenate(pieces), whole)
-    # AEC3 rejects a reference block that is not the mic's own length.
     assert all(len(f) == FRAME_SAMPLES * 2 for f in whole_batch.frames)
 
 
@@ -123,10 +112,7 @@ def test_reference_frames_report_clipping_without_wrapping():
     """A hot reference clamps at full scale; int16 wrap would invert it."""
     interleaved = _interleaved("square", blocks=3)
 
-    batch = (
-        ReferenceFrameConverter(ref_gain_db=6.0, ref_hpf_hz=HPF_HZ)
-        .feed(interleaved)
-    )
+    batch = ReferenceFrameConverter(ref_hpf_hz=HPF_HZ).feed(interleaved)
 
     samples = _frames(batch)
     assert batch.total_samples == samples.size

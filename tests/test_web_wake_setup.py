@@ -114,7 +114,6 @@ def test_render_has_echo_choices_and_advanced_fusion():
     for profile in (
         "auto",
         "xvf_chip_aec",
-        "xvf_software_aec3",
         "direct_mic",
     ):
         assert f'id="profile-{profile}"' in html
