@@ -13,8 +13,7 @@
 # service.
 #
 # Two complementary levers:
-#   1. build_sandbox_jobs <kb_per_job>  — RAM-aware `-j`. Generalizes the
-#      PR #899 webrtc point-fix.
+#   1. build_sandbox_jobs <kb_per_job>  — RAM-aware `-j`.
 #      Lower parallelism -> lower peak RAM -> lower OOM *probability*.
 #   2. run_contained_build <label> -- <cmd...>  — run the build inside a
 #      transient `systemd-run --scope` whose properties make it the

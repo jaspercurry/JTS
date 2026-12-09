@@ -715,8 +715,7 @@ in.
 The doctor also re-checks presence and hashes for JTS-staged opaque
 runtime model files that otherwise fail later with cryptic
 ONNX/runtime errors: required openWakeWord package assets, the active
-wake model when it is registry-pinned, and the configured DTLN-aec ONNX
-stages when DTLN is enabled.
+wake model when it is registry-pinned.
 
 `install.sh` runs the doctor at the end of every install, so
 nothing should be surprising here — this phase is just a sanity
@@ -735,8 +734,7 @@ fine, surface the exact fix when not):
   disclosed. State table:
   [Step 5](#step-5--bring-aec-online-reconcile-then-commission).
 - **AEC bridge service** — active whenever a mic profile needs its UDP
-  outputs. `ok` while it runs (a chip beam forwarded with WebRTC AEC3
-  bypassed) and under an explicit `JASPER_AEC_MODE` opt-out;
+  outputs. `ok` while it runs (a chip beam forwarded) and under an explicit `JASPER_AEC_MODE` opt-out;
   `warn` with no XVF plugged in, or one still on 2-channel firmware; `fail`
   only when AEC should be on and the bridge isn't (a real bug — the row
   names the commands).
@@ -815,8 +813,8 @@ fact that the chip is an XVF3800:
 | ReSpeaker Flex XVF3800 **LINEAR-4** | `respeaker_flex_usb_l16k6ch_v1.0.1.bin` from [`respeaker/reSpeaker_Flex`](https://github.com/respeaker/reSpeaker_Flex/tree/main/xmos_firmwares/usb) | `BLD_MSG=ua-io16-6ch-lin`, USB `2886:0022`, ALSA `L16K6Ch` |
 
 The square firmware's processed beams and direction estimate assume square
-geometry. Use the linear Flex blob on Flex LINEAR-4. Its software-AEC3
-fallback is implemented; it has no registered production chip beam plan.
+geometry. Use the linear Flex blob on Flex LINEAR-4. It has no registered
+production chip beam plan, so it runs direct with no echo cancel.
 
 Before using another firmware version, verify its geometry, channel mapping
 and control contract against [`jasper/mics/xvf3800.py`](../jasper/mics/xvf3800.py).
@@ -972,7 +970,7 @@ sudo /opt/jasper/.venv/bin/jasper-doctor | grep -E '(Audio profile|AEC bridge|XV
 
 Healthy box: every row "✓", with **Audio profile** reporting the chip-AEC
 profile (`xvf_chip_aec`) both requested and active, and **AEC bridge service**
-forwarding the chip beam with WebRTC AEC3 bypassed. Short of that, **Audio
+forwarding the chip beam. Short of that, **Audio
 profile** reads `warn` and carries the reconciler's own `reason=` and
 `action=`. Do what `action=` says, then re-read the rows:
 

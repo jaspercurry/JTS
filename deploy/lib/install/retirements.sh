@@ -32,6 +32,10 @@ JASPER_RETIRED_FILES=(
     "/var/lib/jasper/control_token"
     "/usr/local/lib/jasper/install"
     "/usr/local/sbin/jasper-contained-build"
+    "/opt/jasper/jasper_aec3"
+    "/opt/jasper/.cache/jasper_aec3.installed.fingerprint"
+    "/var/lib/jasper/dtln"
+    "/var/lib/jasper/aec3_sweep_variants.json"
     "/etc/systemd/system/jasper-enhanced-aec-install.service"
     "/etc/systemd/system/jasper-enhanced-aec-reconcile.path"
     "/etc/systemd/system/multi-user.target.wants/jasper-enhanced-aec-install.service"
@@ -42,7 +46,8 @@ JASPER_RETIRED_FILES=(
     "/var/lib/jasper-enhanced-aec"
     "/opt/jasper/.cache/enhanced-aec"
     "/opt/jasper/.cache/webrtc-aec3-v2"
-    /opt/jasper/.venv/lib/python3*/site-packages/jasper_aec3/_aec3_v2*.so
+    /opt/jasper/.venv/lib/python3*/site-packages/jasper_aec3
+    /opt/jasper/.venv/lib/python3*/site-packages/jasper_aec3-*.dist-info
 )
 
 # Units of earlier installs. Each is stopped and disabled before its file is

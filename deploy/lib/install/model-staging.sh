@@ -41,24 +41,6 @@ stage_wake_models() {
     fi
 }
 
-stage_dtln_models() {
-    ensure_state_dir
-    install -d -m 0755 -o root -g root /var/lib/jasper/dtln
-    if ! "${INSTALL_DIR}/.venv/bin/python" -m jasper.cli.model_downloads \
-            stage --registry dtln --optional \
-            --optional-timeout 30 --optional-retries 2; then
-        echo "  warning: one or more DTLN model downloads failed"
-        echo "  the bridge will fall back to dual-stream (AEC ON + AEC OFF only)"
-        echo "  re-run install.sh once you're online to retry the downloads, or"
-        echo "  fetch the two ONNX assets manually from the public release:"
-        echo "    base=https://github.com/jaspercurry/JTS/releases/download/dtln-models-v1"
-        echo "    sudo curl -fL \"\$base/dtln_aec_256_1.onnx\" -o /var/lib/jasper/dtln/dtln_aec_256_1.onnx"
-        echo "    sudo curl -fL \"\$base/dtln_aec_256_2.onnx\" -o /var/lib/jasper/dtln/dtln_aec_256_2.onnx"
-        echo "    # or: sudo gh release download dtln-models-v1 --repo jaspercurry/JTS --dir /var/lib/jasper/dtln"
-        echo "    sudo systemctl restart jasper-aec-bridge"
-    fi
-}
-
 seed_default_wake_model_env() {
     "${INSTALL_DIR}/.venv/bin/python" -m jasper.cli.model_downloads seed-wake-default || true
 }

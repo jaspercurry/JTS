@@ -1,32 +1,18 @@
 [Unit]
-Description=AEC bridge — carries XVF mic audio via software AEC3 or chip-AEC
-# Captures the far-end reference from outputd's UDP final-speaker
-# monitor and the near-end mic from the reconciler-selected XVF ALSA
-# card (`Array` for legacy square/circular firmware, `L16K6Ch` for
-# Flex LINEAR-4) channel 1 on 6-ch firmware. In opt-in chip-AEC mode,
-# the same outputd
-# reference also feeds the XVF USB-IN chip reference path and the
-# bridge forwards a chip ASR beam to
-# 127.0.0.1:JASPER_AEC_UDP_PORT (default 9876) instead of running
-# WebRTC AEC3.
+Description=AEC bridge — carries the XVF chip-AEC beam to jasper-voice
+# Captures the 6-ch XVF ALSA card (`Array` for legacy square/circular
+# firmware, `L16K6Ch` for Flex LINEAR-4) and forwards the chip's primary
+# echo-cancelled beam to 127.0.0.1:JASPER_AEC_UDP_PORT (default 9876). The
+# bridge runs no canceller: outputd feeds the XVF USB-IN chip reference, and
+# its UDP final-speaker monitor reaches the bridge for RMS telemetry only
+# (ADR-0450).
 #
 # The transport to jasper-voice is UDP localhost, not a second snd-aloop
-# card — see ADR-0102.
-#
-# Software engine: when chip-AEC is not armed, WebRTC AEC3 runs via the
-# jasper_aec3 pybind11 binding around Trixie's libwebrtc-audio-processing-1
-# v1.3-3. Tuning knobs (JASPER_AEC_REF_GAIN_DB, JASPER_AEC_MIC_GAIN_DB,
-# JASPER_AEC_AGC2) come from /etc/jasper/jasper.env.
-#
-# REPLACES the previous CamillaDSP-based bridge. The software fallback path is
-# WebRTC AEC3; the chip-AEC profile bypasses that engine while reusing this
-# service as the bridge from the chip beam into jasper-voice. See
-# jasper/cli/aec_bridge.py.
+# card — see ADR-0102. See jasper/cli/aec_bridge.py.
 After=jasper-fanin.service jasper-camilla.service jasper-outputd.service jasper-aec-init.service sound.target
 # `Wants=` so init runs whenever bridge starts (init is a one-shot
 # that applies XVF tuning; bridge depends on chip being initialised).
-# The dependency remains soft for explicit custom/software routes. The
-# ready marker below additionally requires the reconciler to have admitted
+# The ready marker below additionally requires the reconciler to have admitted
 # this bridge, so it fails closed.
 # Camilla is also a SOFT startup dependency. The current bridge reads
 # the XVF mic directly and consumes outputd's final-reference UDP stream
@@ -79,12 +65,9 @@ Slice=jts-mic.slice
 Type=notify
 WatchdogSec=30s
 TimeoutStopSec=5s
-# Pull JASPER_AEC_REF_GAIN_DB, JASPER_AEC_MIC_GAIN_DB, JASPER_AEC_AGC2
-# from the same env file jasper-voice uses. Leading `-` makes systemd
-# skip the file silently if it's absent (e.g. fresh install before
-# install.sh has run); the bridge defaults are conservative
-# (ref_gain=0 dB, mic_gain=0 dB, agc2=off) so a missing env file is
-# safe — but the production tuning values won't be applied.
+# Pull JASPER_AEC_MIC_GAIN_DB and the reconciler's device keys from the
+# same env file jasper-voice uses. Leading `-` makes systemd skip the file
+# silently if it's absent (e.g. fresh install before install.sh has run).
 EnvironmentFile=-/etc/jasper/jasper.env
 # The /assistant/wake/ computer-microphone controls own durable export intent and the
 # selected source leg. Load it after the system env so the household choice
@@ -101,8 +84,7 @@ Restart=on-failure
 # spend the StartLimitAction=reboot budget above, which ADR-0146 sized for
 # transients. Copies jasper-voice.service, and the split is the same:
 #   78 (EX_CONFIG)  — chip-AEC armed with no validated beam plan or no
-#                     JASPER_OUTPUTD_CHIP_REF_PCM; the opt-in corpus USB
-#                     leg naming a mic that is not plugged in.
+#                     JASPER_OUTPUTD_CHIP_REF_PCM.
 #   66 (EX_NOINPUT) — the wake mic itself would not open.
 # See ADR-0340 for silent microphone absence.
 SuccessExitStatus=66 78
@@ -113,14 +95,13 @@ IOSchedulingClass=realtime
 IOSchedulingPriority=4
 
 # AEC-bridge intentionally does NOT elect SCHED_FIFO:
-# CPUSchedulingPolicy=fifo + LimitRTTIME=200000 crash-loops the bridge — its
-# CPU-heavy startup (DTLN / WebRTC-AEC3 model load runs >200 ms) hits the
-# RTTIME hard limit while scheduled FIFO and gets SIGKILLed (status=9/KILL)
-# before it finishes starting. The bridge keeps its Nice=-10 + realtime IO
-# priority (above) and runs SCHED_OTHER as it always did. A future RT
-# election must set the policy on the steady-state audio thread
-# AFTER model load — not process-wide via systemd, which schedules the heavy
-# init under FIFO too. LimitRTPRIO=99 stays (harmless with no policy elected) so
+# CPUSchedulingPolicy=fifo + LimitRTTIME=200000 crash-loops a startup that
+# runs >200 ms: it hits the RTTIME hard limit while scheduled FIFO and gets
+# SIGKILLed (status=9/KILL) before it finishes starting. The bridge keeps its
+# Nice=-10 + realtime IO priority (above) and runs SCHED_OTHER. A future RT
+# election must set the policy on the steady-state audio thread after
+# startup — not process-wide via systemd, which schedules init under FIFO
+# too. LimitRTPRIO=99 stays (harmless with no policy elected) so
 # that future option needs no unit change.
 LimitRTPRIO=99
 LimitMEMLOCK=infinity

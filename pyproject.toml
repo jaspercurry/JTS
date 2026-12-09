@@ -201,10 +201,8 @@ constraint-dependencies = [
 
 [tool.setuptools.packages.find]
 # Limit to the `jasper` namespace and its subpackages — without the
-# trailing-dot pattern, setuptools' glob would also sweep up sibling
-# distributions whose names start with "jasper" (e.g. jasper_aec3,
-# our pybind11 binding for WebRTC AEC3 which lives at the repo root
-# and is installed as a separate package).
+# trailing-dot pattern, setuptools' glob would also sweep up any sibling
+# top-level directory whose name starts with "jasper".
 include = ["jasper", "jasper.*"]
 
 [tool.setuptools.package-data]
@@ -279,15 +277,6 @@ module = ["dbus_next", "dbus_next.*"]
 follow_imports = "skip"
 
 [[tool.mypy.overrides]]
-# The importable jasper_aec3 package is the pybind11 build's install
-# artifact; the repo path of the same name is that build's project
-# directory, which mypy resolves first and which exposes none of the
-# package's names. Treat it as an untyped boundary rather than annotating
-# around a resolution artifact.
-module = ["jasper_aec3"]
-follow_imports = "skip"
-
-[[tool.mypy.overrides]]
 # Keep type debt explicit; remove entries as local type fixes land.
 module = [
     "jasper.accessories.bridge",
@@ -302,7 +291,6 @@ module = [
     "jasper.active_speaker.runtime_contract",
     "jasper.active_speaker.staging",
     "jasper.active_speaker.startup_load",
-    "jasper.audio_routes.aec_sweep",
     "jasper.runtime_config.assistant_loudness",
     # peq: latent type debt kept on the baseline, not fixed inside a relocation.
     "jasper.audio_measurement.peq",
@@ -395,7 +383,7 @@ layers = [
   "service_state",
   "dsp_control",
   "audio_routes : route_latency",
-  "aec_engines : device_probe : mics : xvf",
+  "device_probe : mics : xvf",
   "playback_state",
   "audio_measurement : audio_resources : bass_extension",
   "identity : net",
@@ -466,7 +454,7 @@ type = "layers"
 containers = ["jasper.audio_routes"]
 exhaustive = true
 layers = [
-  "aec_sweep : audio_quality : audio_runtime_overrides : audio_validation_route : camilla_emit : camilla_stereo_prefix : usb_mic : volume_diagnostics",
+  "audio_quality : audio_runtime_overrides : audio_validation_route : camilla_emit : camilla_stereo_prefix : usb_mic : volume_diagnostics",
   "source_intent : volume_curve : output_topology_store",
   "output_topology",
   "output_topology_evaluation",

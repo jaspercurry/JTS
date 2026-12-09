@@ -79,7 +79,6 @@ install_deps() {
         libasound2-plugins \
         libsndfile1 curl ca-certificates rsync \
         dfu-util \
-        libwebrtc-audio-processing-dev \
         nginx-light \
         dnsmasq-base \
         rustc cargo
