@@ -2,12 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for GeminiLiveConnection / GeminiLiveTurn.
-
-These tests construct a real GeminiLiveConnection (no network calls — the
-genai.Client constructor is local) and exercise the response-dispatch
-pipeline with hand-built fake response objects matching the SDK's shape.
-"""
+"""Unit tests for GeminiLiveConnection / GeminiLiveTurn."""
 from __future__ import annotations
 
 import asyncio
@@ -62,10 +57,7 @@ async def _collect_chunks(turn):
 
 
 async def test_released_turn_reports_usage_under_the_shared_event(caplog):
-    """Gemini reports the turn the same way every other adapter does.
-
-    The base turn owns usage and transcript, so a provider that files no
-    usage event of its own is not a provider that goes unreported."""
+    """Gemini reports the turn the same way every other adapter does."""
     caplog.set_level(logging.INFO, logger="jasper.voice.gemini_session")
     conn = GeminiLiveConnection(api_key="fake", model="fake")
     turn = GeminiLiveTurn(conn, started_at=0.0)
@@ -123,8 +115,7 @@ async def test_goaway_mid_turn_with_ample_time_defers_reconnect():
     """A GoAway arriving while a turn is in flight, with time_left
     comfortably above the deferral threshold, must NOT tear the session
     down: it sets the pending flag and leaves the reconnect event clear
-    so the in-flight turn keeps running. The reconnect fires only once
-    the turn is released."""
+    so the in-flight turn keeps running."""
     import datetime
     conn = GeminiLiveConnection(api_key="fake", model="fake")
     turn = GeminiLiveTurn(conn, started_at=0.0)
@@ -197,16 +188,7 @@ async def test_goaway_mid_turn_with_unparseable_time_reconnects_immediately():
 
 
 def test_goaway_defer_threshold_covers_hard_recording_cap():
-    """Drift guard for GOAWAY_DEFER_MIN_TIME_LEFT_SEC.
-
-    Deferring a mid-turn GoAway is only safe if the deferred window can
-    actually contain a full turn — i.e. the threshold must be >= the
-    longest a turn can run, which is the daemon's hard recording cap.
-    If a future change raises voice_daemon.HARD_RECORDING_CAP_SEC above
-    the threshold, deferral would routinely overrun `time_left`; catch
-    that here rather than discovering it on a live 15-min session. (The
-    overrun is itself fail-safe — the WS drops and we reconnect — but the
-    threshold should still reflect the real bound it claims to cover.)"""
+    """Drift guard for GOAWAY_DEFER_MIN_TIME_LEFT_SEC."""
     from jasper.voice.push_to_talk import HARD_RECORDING_CAP_SEC
 
     assert GOAWAY_DEFER_MIN_TIME_LEFT_SEC >= HARD_RECORDING_CAP_SEC

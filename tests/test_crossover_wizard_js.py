@@ -2,38 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Run the crossover wizard's JS harnesses inside the pytest CI lane.
-
-``deploy/assets/correction/js/crossover/main.js`` (the v2 crossover
-measurement wizard's client) is JavaScript, exercised by a family of Node
-harnesses under ``tests/js/crossover_*_test.mjs`` — action-row authority, the
-applied chip, hidden polling, Start Over, Stop rendering, and (2026-07-24
-gauge fix) the candidate-review linearization/flatness disclosure. Scoped
-re-review (2026-07-24) found none of these ran in any automated lane: the CI
-``js`` job's explicit harness list omits the whole family, and
-``scripts/check-js-syntax.sh`` / pre-commit only ``node --check`` them (syntax
-only, no assertions executed) — an unexecuted test cannot catch the
-regression it was written for.
-
-Bridging them through pytest keeps them covered by the existing Python CI
-matrix with no extra CI-workflow wiring — the pytest lane already runs in
-CI via ``scripts/test-merge``.
-
-``_HARNESSES`` is discovered by glob, not a hardcoded list: a future
-``crossover_*_test.mjs`` file is picked up automatically, closing the exact
-gap that left this family unexecuted in the first place.
-
-**This bridge IS the CI coverage — verified, not assumed** (two-stage PR-T2
-review, 2026-07-29). The workflow's ``js`` job still runs seven explicit
-``node`` invocations and none of them is a crossover harness; what executes
-this family is ``scripts/test-merge``, which runs everything but the paid ``tests/voice_eval``. ``node`` is on
-``ubuntu-latest`` by default — the ``js`` job calls it with no
-``actions/setup-node`` step and passes — so :data:`_NODE` resolves there and
-these run rather than skip. Adding the family to the ``js`` job as well would
-duplicate that on a second, hand-maintained list: exactly the drift the glob
-above exists to prevent. The one hole that WAS real is closed below — a missing
-``node`` in CI now fails instead of skipping quietly.
-"""
+"""Run the crossover wizard's JS harnesses inside the pytest CI lane."""
 from __future__ import annotations
 
 import json

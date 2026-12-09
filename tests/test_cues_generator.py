@@ -252,8 +252,7 @@ def test_gemini_tts_default_model_is_3_1():
 def test_gemini_tts_retries_on_empty_content(monkeypatch):
     """Core fix: when `_attempt` raises `_RetryableTTSError` (the
     production failure mode, FinishReason.OTHER content=None), synthesise
-    loops and tries again. Three failures then a success → returns OK
-    with one logged retry warning per failure."""
+    loops and tries again."""
     from jasper.cues.generator import (
         GeminiTTSGenerator, TTSResult, _RetryableTTSError,
     )
@@ -409,9 +408,7 @@ def test_dynamic_text_path_includes_model_in_hash(tmp_path):
 
 def test_backend_model_reads_backend_else_legacy_default():
     """`backend_model` is the single derivation point for the cache-key
-    model. Backends expose `.model` (all three shipped generators);
-    None / model-less fakes fall back to the legacy GEMINI_TTS_MODEL
-    default so pre-existing Gemini-default hashes stay stable."""
+    model."""
     from jasper.cues.generator import (
         GEMINI_TTS_MODEL,
         GeminiTTSGenerator,

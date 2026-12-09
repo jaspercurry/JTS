@@ -5,10 +5,6 @@
 """Hardware-free tests for jasper.local_sources.status — the single owner of
 per-source availability/enabled/effective state and the enable-time
 precondition checks.
-
-All product probes (systemd, DBus/Bluetooth, USB hardware role, fan-in) are
-stubbed at the names ``status.py`` imports them under, so these tests exercise
-only the derivation logic, never real systemctl/DBus.
 """
 from __future__ import annotations
 

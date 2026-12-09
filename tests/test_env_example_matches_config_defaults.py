@@ -2,29 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Guard: .env.example literals must equal the jasper/config.py defaults.
-
-install.sh seeds /etc/jasper/jasper.env from .env.example on a fresh
-install and never re-syncs it; jasper.env is the FIRST EnvironmentFile
-systemd loads for the daemons, so any literal in .env.example permanently
-overrides the matching `Config` default on every existing Pi. A code
-default that diverges from .env.example therefore ships a lie: production
-runs the (frozen) .env.example value while code + docs claim the code one.
-
-Scope: the JASPER_* (and SPOTIFY_*) tunables that have BOTH a line in
-.env.example AND a real default in `Config.from_env`. EXCLUDED, because they
-legitimately have no safe code default (an empty / template value the
-operator or a wizard must fill in): API keys, the hostname, weather
-coordinates / location, transit station ids, and the provider selection
-(which isn't in .env.example at all). Daemon-owned knobs read elsewhere
-(JASPER_OUTPUTD_*, JASPER_CONTROL_*, ...) are out of scope here — they have
-no `Config` field to compare against.
-
-Defaults are read by constructing `Config.from_env()` under a cleaned
-environment (no JASPER_* / *_API_KEY set) rather than regex-parsing
-jasper/config.py, so the comparison tracks the value the daemon actually
-resolves at startup.
-"""
+"""Guard: .env.example literals must equal the jasper/config.py defaults."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -42,11 +20,7 @@ _TRUTHY = {"1", "true", "yes", "on", "enabled"}
 
 
 def _parse_env_example() -> dict[str, str]:
-    """Parse KEY=VALUE lines out of .env.example, ignoring comments/blanks.
-
-    Mirrors the parser in tests/test_config.py so both guards read the
-    template the same way.
-    """
+    """Parse KEY=VALUE lines out of .env.example, ignoring comments/blanks."""
     values: dict[str, str] = {}
     for raw in _ENV_EXAMPLE.read_text().splitlines():
         line = raw.strip()
@@ -121,8 +95,6 @@ _CLEARED = tuple(env for env, _attr, _kind in _CASES) + (
     "GEMINI_API_KEY",
     "OPENAI_API_KEY",
     "XAI_API_KEY",
-    "JASPER_TRANSIT_LAT",
-    "JASPER_TRANSIT_LON",
 )
 
 

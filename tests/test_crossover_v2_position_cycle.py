@@ -176,10 +176,6 @@ def _pose_bank(tmp_path: Path) -> Path:
 def test_the_design_axis_pair_is_the_mark_height_take_not_a_newer_raised_one(tmp_path):
     """A raised seat and a mark-height one share a bearing and are NOT the
     same pose.
-
-    "Latest attempt wins" walks the takes at a pose newest-first, so a bearing-
-    only key hands the newer raised take to the forward model and the delay
-    landscape as their design-axis basis — the wrong measurement, silently.
     """
     found = select_pose_curve_pair(
         _pose_bank(tmp_path), phases=(PHASE_LATERAL,), position_deg=0, roles=("woofer", "tweeter"),

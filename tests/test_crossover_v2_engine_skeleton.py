@@ -3,11 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The engine skeleton's externally observable behaviour.
-
-Three things can break here and each gets one pin at one altitude: ruling
-S12's surface is complete (ADR-0228);
-the two held lifetimes open once and give back everything they took; and MS-14
-refuses to BANK without ever refusing to play.
+See ADR-0228.
 """
 from __future__ import annotations
 
@@ -222,30 +218,14 @@ def _session(**overrides: Any) -> tuple[TuningSession, dict[str, Any]]:
     ],
 )
 def test_a_spec_outside_the_vocabulary_is_refused_at_construction(kwargs: dict):
-    """An out-of-vocabulary parameter fails at its own door.
-
-    The whole-degree cases are refused by ``PositionGeometry`` itself rather
-    than by a second copy of its rule here — the copy this replaces had already
-    drifted off it by a word.
-    """
+    """An out-of-vocabulary parameter fails at its own door."""
     with pytest.raises(ValueError):
         MeasureSpec(**kwargs)
 
 
 @pytest.mark.parametrize("elevation", [0, 7, -22])
 def test_a_manually_raised_pose_is_accepted_and_carries_its_elevation(elevation):
-    """The rig cannot swing in elevation; a person can, and the frame records it.
-
-    This replaces a refusal. ``PositionGeometry`` used to raise on any vertical
-    pose that named a number, on the reasoning that no bearing could have been
-    commanded — true of the ARM, and never true of the operator, who raises the
-    microphone by hand. The bearing stays ``None`` because none was commanded;
-    the elevation is the value that says where the pose actually was.
-
-    The automation seam keeps its own refusal, which is about a positioner
-    rather than about a pose — pinned by
-    ``test_crossover_v2_remote_tier`` over ``position_angle_deg``.
-    """
+    """The rig cannot swing in elevation; a person can, and the frame records it."""
     geometry = spatial.PositionGeometry(
         axis=POSITION_AXIS_VERTICAL, degrees=None,
         mark_distance_m=spatial.MARK_DISTANCE_M, vertical_deg=elevation,
@@ -298,15 +278,7 @@ async def test_open_installs_the_graph_once_and_claims_the_declared_level():
 
 
 async def test_measure_proves_the_graph_before_every_stimulus():
-    """MS-13/S6: the idempotent install IS the health check, per stimulus.
-
-    Between two stimuli the writer lock is released and arbitrary time
-    passes, so another DSP writer may have replaced the running graph; a
-    session that proved only at open would play every later stimulus through
-    whatever is standing. One install at open, one more per stimulus.
-    Mutation: removing the per-stimulus prove leaves installs at 1 and this
-    reds alone.
-    """
+    """MS-13/S6: the idempotent install IS the health check, per stimulus."""
     session, parts = _session()
 
     async with session:
@@ -318,13 +290,7 @@ async def test_measure_proves_the_graph_before_every_stimulus():
 
 
 async def test_the_record_carries_the_fingerprint_its_own_stimulus_proved():
-    """Provenance follows the prove, not the open.
-
-    A graph swapped between open and the stimulus is re-proven (put back or
-    re-named) by the per-stimulus install, and the record must name THAT
-    answer — a record carrying open()'s fingerprint would claim evidence
-    measured through a graph the stimulus never played.
-    """
+    """Provenance follows the prove, not the open."""
     session, parts = _session()
 
     async with session:
@@ -448,11 +414,7 @@ async def test_a_failing_volume_release_still_restores_the_graph():
 
 
 async def test_a_release_that_raised_is_tried_again_by_the_next_close():
-    """A slot whose release failed stays marked held, so the retry is real.
-
-    A stranded fader claim leaves the speaker at a measurement level nobody
-    chose; treating one failed attempt as done would make that permanent.
-    """
+    """A slot whose release failed stays marked held, so the retry is real."""
     volume = _Volume(release_raises=True)
     session, _ = _session(volume=volume)
     await session.open()
@@ -504,11 +466,6 @@ async def test_measure_refuses_a_session_that_was_never_opened():
 async def test_a_cancel_mid_walk_still_accounts_for_what_already_banked():
     """Every stimulus is a cancel point, so the accounting cannot wait for the
     walk to end.
-
-    A record written to the store but missing from ``banked_record_ids`` is
-    evidence on disk the session denies taking — a gap that would leave
-    anything counting on ``banked_record_ids`` one capture short of what the
-    speaker actually measured.
     """
     events: list[str] = []
     play = _PausingPlay(events=events, pause_before=2)
@@ -566,11 +523,7 @@ class _PausingPlay(_Play):
 
 @dataclass
 class _SlowVolume(_Volume):
-    """A claim whose calls stay in flight, each logged when it COMPLETES.
-
-    ``slow_acquire`` registers the claim BEFORE it yields, which is the state
-    that makes a cancelled acquire dangerous: the fader has already moved.
-    """
+    """A claim whose calls stay in flight, each logged when it COMPLETES."""
 
     events: list[str] = field(default_factory=list)
     releasing: asyncio.Event = field(default_factory=asyncio.Event)
@@ -604,15 +557,7 @@ class _LoggingGraph(_Graph):
 
 
 async def test_a_refused_volume_costs_zero_graph_operations():
-    """NB1 at the engine: the claim goes first, so a refusal installs nothing.
-
-    A volume that will not establish is not a volume anything may be admitted
-    against. Installing first would buy two CamillaDSP swaps — install and
-    restore — for a session that never plays a stimulus, and it is the shape
-    the wizard already refuses one frame up. This is the setup half of the
-    order ``_release_slots`` mirrors: acquire, then install; restore, then
-    release.
-    """
+    """NB1 at the engine: the claim goes first, so a refusal installs nothing."""
     graph = _Graph()
     session, _ = _session(graph=graph, volume=_Volume(acquire_raises=True))
 
@@ -631,19 +576,7 @@ async def test_a_refused_volume_costs_zero_graph_operations():
 
 
 async def test_a_close_cancelled_mid_release_still_gives_both_slots_back_in_order():
-    """A cancelling caller waits for the fader before it gets its cancel.
-
-    A bare ``await asyncio.shield(coro)`` detaches the give-back: the
-    cancellation reaches the caller while the slots are still being handed
-    over, the second release has not started, and the two end up out of the
-    order ``_release_slots`` promises.
-
-    **The order is graph-then-volume, and it flipped with W5-c1's setup
-    reorder.** ``open`` now takes the claim before installing the graph, so
-    reverse order of taking is the graph first — which is also the isolation
-    order, since the volume release lands a level the household can hear and a
-    graph put back after that would swap the pipeline underneath it.
-    """
+    """A cancelling caller waits for the fader before it gets its cancel."""
     events: list[str] = []
     volume = _SlowVolume(events=events)
     session, _ = _session(graph=_LoggingGraph(events=events), volume=volume)
@@ -666,13 +599,7 @@ async def test_a_close_cancelled_mid_release_still_gives_both_slots_back_in_orde
 
 
 async def test_a_cancelled_cleanup_after_a_failed_open_does_not_replace_the_cause():
-    """The hole the shield closes, and the reason it is part of the decision.
-
-    ``_attach_cleanup_failure`` catches ``Exception``, which is not a
-    ``CancelledError`` — so an unshielded give-back lets a cancellation out
-    over the very exception ``open`` is propagating, and the caller is told
-    the session was cancelled rather than that the fader was already held.
-    """
+    """The hole the shield closes, and the reason it is part of the decision."""
     events: list[str] = []
     volume = _SlowVolume(events=events, acquire_raises=True)
     session, _ = _session(graph=_LoggingGraph(events=events), volume=volume)
@@ -689,15 +616,7 @@ async def test_a_cancelled_cleanup_after_a_failed_open_does_not_replace_the_caus
 
 
 async def test_a_cancel_during_acquire_still_gives_the_half_taken_claim_back():
-    """The cancellation half of *an open that fails puts back what it took*.
-
-    ``open``'s guard catches ``BaseException`` because a ``CancelledError`` is
-    not an ``Exception``. Catching only ``Exception`` skips the give-back on
-    this path entirely: the acquire has already registered the claim, so the
-    fader stays at measurement level while both held-flags read ``False`` —
-    nothing a later ``close()`` could give back, on a session that reports
-    itself shut.
-    """
+    """The cancellation half of *an open that fails puts back what it took*."""
     events: list[str] = []
     volume = _SlowVolume(events=events, slow_acquire=True)
     session, _ = _session(graph=_LoggingGraph(events=events), volume=volume)
@@ -792,14 +711,7 @@ async def test_the_pose_prompt_reaches_both_the_transaction_and_the_record():
 
 
 async def test_a_banked_record_names_the_capture_the_transaction_wrote():
-    """Without this, an offline reader reads records that reach no audio.
-
-    A bundle-relative capture path is NOT derivable from anything else on the
-    record: ``bundles.capture_artifact_relpath`` appends a ``uuid4`` hex, so the
-    transaction that mints it before the write is the only party that can say
-    it. It comes off the play outcome for that reason, rather than being
-    re-derived here from an id that cannot produce it.
-    """
+    """Without this, an offline reader reads records that reach no audio."""
     minted = "captures/summed/s1_a01-9f2c.wav"
     session, parts = _session(play=_Play(wav_path=minted))
 
@@ -823,12 +735,7 @@ async def test_session_banks_the_injected_take_ids_and_cannot_reopen(calls):
 
 
 async def test_a_capture_that_placed_no_bytes_banks_an_empty_pointer():
-    """``""`` is a fact about the capture, never a refusal to bank it.
-
-    ``baseline_record_id``'s precedent, on the other pointer: a record whose
-    audio was never retained still grades, and a reader learns that from the
-    empty field rather than from the record's absence.
-    """
+    """``""`` is a fact about the capture, never a refusal to bank it."""
     session, parts = _session()
 
     async with session:
@@ -839,11 +746,7 @@ async def test_a_capture_that_placed_no_bytes_banks_an_empty_pointer():
 
 
 async def test_an_unproven_level_refuses_to_bank_but_never_to_play():
-    """MS-14 in the shape ruling S10 preserves.
-
-    The stimulus still plays and the session can still measure again; what the
-    unproven fader costs is the CLAIM, not the work.
-    """
+    """MS-14 in the shape ruling S10 preserves."""
     session, parts = _session(volume=_Volume(proven_db=None))
 
     async with session:
@@ -880,9 +783,6 @@ async def test_a_reading_that_disagrees_with_the_declared_level_is_not_proven():
     """G-5. ``prove()`` is contracted to return a reading only when it agrees;
     the session re-checks against the level it declared rather than trusting
     the answer, so the number banked and the number played are one number.
-
-    A drifted reading stamped into a record while the speaker played at another
-    is the 8.712 dB incident's exact shape.
     """
     drifted = _Volume(proven_db=-20.0 - (READBACK_TOLERANCE_DB * 10))
     session, parts = _session(volume=drifted)
@@ -975,14 +875,7 @@ async def test_a_stop_after_play_banks_what_played_and_still_stops(caplog, recor
 
 
 async def test_a_vertical_spec_plays_banks_and_labels_the_take_it_took():
-    """A hand-raised pose is measured and recorded.
-
-    The operator raises the microphone by hand, so the take is taken and
-    labelled with where it was taken from.
-
-    ``position_deg`` stays ``None`` because no bearing was commanded, and that
-    is what keeps a raised take out of every pooled bearing set downstream.
-    """
+    """A hand-raised pose is measured and recorded."""
     records = _Records()
     session, parts = _session(records=records)
 
@@ -1077,12 +970,7 @@ def test_the_confirm_tolerance_prove_is_specified_against_is_the_repos_one():
 
 
 def test_the_driver_role_words_are_the_presets_own():
-    """The cheap copy, pinned to the module that owns the roles.
-
-    The program graph is scoped to a 2-way preset, so its role set is exactly
-    that preset's — a third role appearing there without appearing here would
-    be a branch no measurement could name.
-    """
+    """The cheap copy, pinned to the module that owns the roles."""
     from jasper.active_speaker.profile import DRIVER_ROLES_BY_WAY
 
     assert DRIVER_ROLES == DRIVER_ROLES_BY_WAY[2]

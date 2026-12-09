@@ -166,12 +166,7 @@ def test_hat_eeprom_routes_the_shared_studio_name_into_the_record(
     monkeypatch,
     capsys,
 ) -> None:
-    """`python -m jasper.cli.output_hardware --write` is the record's one writer.
-
-    Both card-discovery paths must consult the same EEPROM, and the record has
-    to carry the evidence it routed on — `/state` and doctor read only what
-    this publishes (#2258).
-    """
+    """`python -m jasper.cli.output_hardware --write` is the record's one writer."""
     state_file = tmp_path / "output_hardware.json"
     monkeypatch.setenv("JASPER_OUTPUT_HARDWARE_STATE_PATH", str(state_file))
     monkeypatch.setattr(output_probe, "read_hat_eeprom", lambda: _STUDIO_HAT)

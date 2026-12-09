@@ -120,15 +120,7 @@ def test_the_stepper_reads_the_setup_and_the_live_run(status, screen, steps):
 
 def test_legacy_env_still_serves_v2_envelope(monkeypatch):
     """W5b retired the ``JASPER_CROSSOVER_FLOW`` selector and the legacy flow —
-    v2 is the only flow now. A box carrying a stale
-    ``JASPER_CROSSOVER_FLOW=legacy`` from before the selector was deleted must
-    still be served the v2 envelope, not crash or fall back to a deleted legacy
-    path. Nothing reads that variable any more, so setting it must be inert.
-
-    This used to run through a ``build_crossover_envelope`` compatibility
-    dispatcher. That dispatcher only forwarded to v2 and has been deleted; the
-    web flow's entry point is the logged wrapper below, so the contract is
-    pinned there instead."""
+    v2 is the only flow now."""
     from jasper.web.correction_crossover_flow import _build_envelope_logged
 
     monkeypatch.setenv("JASPER_CROSSOVER_FLOW", "legacy")
@@ -351,21 +343,7 @@ def test_every_registry_code_renders_without_error(code, template):
 
 
 def test_every_in_flow_action_the_envelope_mints_is_machine_actionable():
-    """One flow, N drivers: a decision must be performable without a browser.
-
-    The invariant, stated so it can be checked rather than intended: an action
-    whose ``href`` points back INTO this flow is a decision, and a decision has
-    to carry an ``endpoint`` a driver can POST. An action pointing at another
-    subsystem (``/sound/``, ``/sound/speaker/``) is a navigation and is
-    exempt — no endpoint here could perform it, and minting a fake one would be
-    worse than the link.
-
-    This is the shape #2641 was: ``review_decline``'s href was
-    ``/sound/speaker/crossover/`` — in-flow — with no endpoint, so it looked like
-    an exit and behaved like a reload. Every screen is swept rather than the
-    one that was reported, because the next instance of this bug will be on a
-    different screen.
-    """
+    """One flow, N drivers: a decision must be performable without a browser."""
     offenders: list[tuple[str, str]] = []
     for name, env in _every_screen_envelope().items():
         actions = [env.get("next_action"), *(env.get("alternate_actions") or [])]

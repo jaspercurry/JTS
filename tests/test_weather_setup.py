@@ -12,6 +12,8 @@ import urllib.parse
 import urllib.request
 from http.cookiejar import CookieJar
 
+import pytest
+
 from jasper.platform import env_file
 from jasper.transit import geocode as geocode_mod
 from jasper.web import _common, weather_setup
@@ -28,7 +30,6 @@ def test_apply_save_geocodes_and_writes_weather_location(monkeypatch):
     new, err = weather_setup._apply_save(
         {"location": "Tampa, FL", "units": "fahrenheit"},
         {},
-        transit_state={},
     )
     assert err is None
     assert new[weather_setup.LAT_ENV] == "27.951"
@@ -38,53 +39,25 @@ def test_apply_save_geocodes_and_writes_weather_location(monkeypatch):
     assert new[weather_setup.UNITS_ENV] == "fahrenheit"
 
 
-def test_apply_save_can_seed_from_transit_location_without_geocoding(monkeypatch):
-    def fail(*args, **kwargs):
-        raise AssertionError("empty weather save should not geocode")
+@pytest.mark.parametrize("lat,lon", [("40.758292", "-73.985324"), ("40", ""), ("bad", "0"), ("91", "0")])
+def test_manual_coordinates_bypass_geocoding(monkeypatch, lat, lon):
+    def fail(*a, **kw):
+        pytest.fail("manual coords should not call geocode")
 
     monkeypatch.setattr(geocode_mod, "geocode", fail)
-    transit_state = {
-        "JASPER_TRANSIT_LAT": "40.758",
-        "JASPER_TRANSIT_LON": "-73.985",
-        "JASPER_TRANSIT_DISPLAY_NAME": "Midtown, Manhattan",
-    }
+    current = {"foo": "preserved"}
     new, err = weather_setup._apply_save(
-        {"units": "celsius"},
-        {},
-        transit_state=transit_state,
+        {"manual_lat": lat, "manual_lon": lon, "location": "unused"}, current,
     )
-    assert err is None
-    assert new[weather_setup.LAT_ENV] == "40.758"
-    assert new[weather_setup.LON_ENV] == "-73.985"
-    assert new[weather_setup.DISPLAY_NAME_ENV] == "Midtown, Manhattan"
-
-
-def test_seed_transit_from_weather_only_when_transit_missing(tmp_path):
-    transit_path = tmp_path / "transit.env"
-    weather_state = {
-        weather_setup.LAT_ENV: "40.758",
-        weather_setup.LON_ENV: "-73.985",
-        weather_setup.DISPLAY_NAME_ENV: "Midtown, Manhattan",
-    }
-    assert weather_setup._seed_transit_from_weather_if_missing(
-        weather_state,
-        transit_path=str(transit_path),
-    ) is True
-    fields = env_file.read_env_file(str(transit_path))
-    assert fields["JASPER_TRANSIT_LAT"] == "40.758"
-    assert fields["JASPER_TRANSIT_LON"] == "-73.985"
-    assert fields["JASPER_TRANSIT_DISPLAY_NAME"] == "Midtown, Manhattan"
-
-    transit_path.write_text(
-        "JASPER_TRANSIT_LAT=1.000\n"
-        "JASPER_TRANSIT_LON=2.000\n"
-        "JASPER_TRANSIT_DISPLAY_NAME=Already set\n",
-    )
-    assert weather_setup._seed_transit_from_weather_if_missing(
-        weather_state,
-        transit_path=str(transit_path),
-    ) is False
-    assert env_file.read_env_file(str(transit_path))["JASPER_TRANSIT_LAT"] == "1.000"
+    if lat == "40.758292":
+        assert err is None
+        assert new[weather_setup.LAT_ENV] == "40.758"
+        assert new[weather_setup.LON_ENV] == "-73.985"
+        assert new[weather_setup.DISPLAY_NAME_ENV] == "Manual: 40.758, -73.985"
+        assert new["foo"] == "preserved"
+    else:
+        assert err is not None
+        assert new is current
 
 
 def test_weather_handler_save_writes_env_and_restarts(monkeypatch, tmp_path):
@@ -101,12 +74,7 @@ def test_weather_handler_save_writes_env_and_restarts(monkeypatch, tmp_path):
     )
 
     state_path = tmp_path / "weather.env"
-    transit_path = tmp_path / "transit.env"
-    srv = weather_setup.make_server(
-        ("127.0.0.1", 0),
-        state_path=str(state_path),
-        transit_path=str(transit_path),
-    )
+    srv = weather_setup.make_server(("127.0.0.1", 0), state_path=str(state_path))
     thread = threading.Thread(target=srv.serve_forever, daemon=True)
     thread.start()
     try:
@@ -135,4 +103,3 @@ def test_weather_handler_save_writes_env_and_restarts(monkeypatch, tmp_path):
     assert fields[weather_setup.DISPLAY_NAME_ENV] == "Paris, France"
     assert fields[weather_setup.UNITS_ENV] == "celsius"
     assert restart_calls == [1]
-    assert env_file.read_env_file(str(transit_path))["JASPER_TRANSIT_DISPLAY_NAME"] == "Paris, France"

@@ -1,5 +1,5 @@
 [Unit]
-Description=Reconcile microphone and AEC input-profile state
+Description=Reconcile microphone and chip-AEC state
 After=sound.target jasper-camilla.service
 Wants=sound.target jasper-camilla.service
 # See #4123.
@@ -19,7 +19,6 @@ Type=oneshot
 # tests/test_aec_init.py pins this against the inner bounds.
 TimeoutStartSec=210
 EnvironmentFile=-/etc/jasper/jasper.env
-EnvironmentFile=-/var/lib/jasper/aec_mode.env
 ExecStart=/usr/local/sbin/jasper-aec-reconcile --reason systemd
 StandardOutput=journal
 StandardError=journal

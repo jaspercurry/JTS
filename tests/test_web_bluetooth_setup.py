@@ -1004,13 +1004,7 @@ def test_dispatcher_submission_failure_closes_unowned_coroutine(monkeypatch):
 def test_slow_bluez_boot_defers_the_engine_instead_of_failing_the_daemon(
     monkeypatch, caplog,
 ):
-    """A bounded connect must not turn a slow BlueZ boot into a permanent 502.
-
-    jasper-bluetooth-web is Restart=on-failure with a start limit: raising out
-    of the bootstrap crash-loops the unit into start-limit-hit, which fails the
-    socket unit and serves 502 until a `reset-failed`. The daemon serves
-    degraded instead, and the next request that needs the bus reconnects.
-    """
+    """A bounded connect must not turn a slow BlueZ boot into a permanent 502."""
 
     class _HungBus:
         async def connect(self):
@@ -1074,12 +1068,7 @@ def test_slow_bluez_boot_defers_the_engine_instead_of_failing_the_daemon(
 def test_engine_bootstrap_defers_environment_failures_and_crashes_on_bugs(
     monkeypatch, caplog, start_error, deferred,
 ):
-    """Only an environment failure earns a degraded daemon.
-
-    A rejected EXTERNAL handshake and a refused socket are misconfiguration the
-    daemon cannot fix but the page can survive. A RuntimeError on this path is a
-    dead loop or a bug inside start(): it must crash, not serve degraded.
-    """
+    """Only an environment failure earns a degraded daemon."""
 
     async def _failing_start() -> None:
         raise start_error
@@ -1608,18 +1597,7 @@ def test_power_route_reports_success_when_only_a_SIBLING_source_failed(
     monkeypatch,
     tmp_path,
 ):
-    """#2175 — the toggle the household pressed reports ITS OWN outcome.
-
-    A reconcile pass converges all four sources and exits non-zero if any of
-    them failed. On a box whose USB gadget cannot compose, every pass fails in
-    the aggregate while Bluetooth reconciles fine. Turning Bluetooth on must
-    still answer 200 — a 502 here is what makes a household member press the
-    toggle again, which is how the incident reached fan-in's start limit.
-
-    The real request adjudicator runs (only the systemd kick and the file
-    locations are stubbed), so this exercises the target-scoped verdict rather
-    than a mock of it.
-    """
+    """#2175 — the toggle the household pressed reports ITS OWN outcome."""
 
     env_path = str(tmp_path / "intent.env")
     status_path = str(tmp_path / "status.json")
@@ -1844,11 +1822,7 @@ def test_get_state_is_not_on_while_pairing_agent_is_inactive(monkeypatch):
 
 
 def test_pairing_verdict_reads_only_units_the_snapshot_probes():
-    """``unit_active`` answers False for a unit outside the probed batch.
-
-    So an advertise unit outside the probed set would read as stopped and
-    disable pairing on every healthy speaker, with no other test failing.
-    """
+    """``unit_active`` answers False for a unit outside the probed batch."""
     assert set(
         bluetooth_setup._BLUETOOTH_LIFECYCLE.advertise_units
     ) <= set(bluetooth_setup._STATE_UNITS)

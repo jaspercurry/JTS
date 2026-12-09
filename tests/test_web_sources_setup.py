@@ -2,16 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Hardware-free tests for the /sources/ wizard page (sources_setup.py).
-
-Renders the page and drives the /state + /set handlers in-process. State
-derivation and enable-time preconditions live in
-``jasper.local_sources.status`` (see tests/test_local_sources_status.py);
-these tests pin only what this module itself owns: the page render, the
-route/CSRF/JSON-framing contract, and that /set defers to the shared
-coordinator (``jasper.local_sources.status`` + ``request_source_intent``)
-rather than re-implementing it.
-"""
+"""Hardware-free tests for the /sources/ wizard page (sources_setup.py)."""
 from __future__ import annotations
 
 import io

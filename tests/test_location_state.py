@@ -4,7 +4,31 @@
 
 import pytest
 
-from jasper.service_state.location_state import CoordinateError, SavedLocation, parse_manual_coordinates, round_coord
+from jasper.service_state.location_state import (
+    CoordinateError,
+    SavedLocation,
+    parse_home_location,
+    parse_manual_coordinates,
+    round_coord,
+)
+
+
+@pytest.mark.parametrize(
+    ("lat", "lon", "expected"),
+    [
+        ("40.758", "-73.985", SavedLocation(40.758, -73.985, "Midtown")),
+        ("", "-73.985", None),
+        ("bad", "0", None),
+        ("91", "0", None),
+    ],
+)
+def test_parse_home_location_reads_the_weather_keys(lat, lon, expected):
+    state = {
+        "JASPER_WEATHER_LAT": lat,
+        "JASPER_WEATHER_LON": lon,
+        "JASPER_WEATHER_DISPLAY_NAME": "Midtown",
+    }
+    assert parse_home_location(state) == expected
 
 
 def test_round_coord_three_decimals():

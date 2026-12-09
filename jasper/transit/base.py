@@ -7,8 +7,7 @@
 The wizard at `/assistant/transit/` and the provider modules under
 `jasper.transit.providers.` all agree on these shapes. New providers
 implement the `TransitProvider` Protocol (structural — no inheritance
-required) and are grouped into a `CityPack` in `jasper.transit.CITY_PACKS`
-(the flat `jasper.transit.REGISTRY` derives from the packs).
+required) and are listed in `jasper.transit.REGISTRY`.
 
 Design intent: keep this file as small as the contract. Anything
 provider-specific (CSV parsers, MTA API quirks) belongs in the

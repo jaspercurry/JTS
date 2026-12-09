@@ -610,8 +610,7 @@ def test_regenerate_after_model_change_writes_new_file_and_prunes(tmp_path):
     """Flipping the TTS model (JASPER_GEMINI_TTS_MODEL, or a provider
     default bump) must invalidate baked WAVs exactly like a hostname or
     voice change: next regenerate writes a new hash and prunes the old
-    one. Pre-fix the cache key used a constant model, so stale WAVs in
-    the old model's voice played forever."""
+    one."""
     from jasper.cues.generator import cue_path
 
     cue = find("spend_cap_reached")
@@ -696,12 +695,7 @@ def test_play_uses_fallback_cue_when_remedy_cue_is_not_baked(
     slug, fallback, tmp_path,
 ):
     """A remedy cue is baked through the provider whose outage it announces,
-    so until it exists the wake path must still say something.
-
-    The assets-missing row is the boot park: deploy/install.sh bakes cues in
-    its LAST full-profile step, so an install that aborted while staging
-    assets leaves the very cue that fault plays with no WAV. Without the
-    fallback that park is silent (non-negotiable 6)."""
+    so until it exists the wake path must still say something."""
     tts = FakeTts()
     mgr = AudioCueManager(
         sounds_dir=str(tmp_path), hostname="jts.local", voice="Aoede",

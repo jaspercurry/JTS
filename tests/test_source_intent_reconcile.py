@@ -254,13 +254,7 @@ def test_request_succeeds_when_target_did_but_sibling_failed(tmp_path, caplog):
 
 
 def test_sibling_failure_names_the_sibling_that_actually_failed(tmp_path, caplog):
-    """#2175 — the warning must name the FAILING source, not just the pressed one.
-
-    A Bluetooth toggle on a box whose USB gadget cannot compose reconciled
-    ``result=ok`` for Bluetooth while the pass exited non-zero for USB. The old
-    line carried only ``source=bluetooth`` and an opaque ``aggregate_error=rc=1``,
-    and was read as "the Bluetooth toggle failed" — the misreport this pins shut.
-    """
+    """#2175 — the warning must name the FAILING source, not just the pressed one."""
 
     env_path = str(tmp_path / "intent.env")
     status_path = str(tmp_path / "status.json")
@@ -332,11 +326,7 @@ def test_failed_siblings_never_names_the_requested_source():
 
 
 def test_failed_siblings_caps_each_reason_so_no_sibling_name_is_crowded_out():
-    """One verbose sibling must not truncate the NEXT sibling's name away.
-
-    The field's whole job is naming WHO failed, so the per-entry reason cap is
-    what keeps the last sibling's name inside the overall bound — capping only
-    the joined string would spend the budget on one reason."""
+    """One verbose sibling must not truncate the NEXT sibling's name away."""
 
     named = source_intent._failed_siblings(
         {
@@ -357,8 +347,7 @@ def test_failed_siblings_caps_each_reason_so_no_sibling_name_is_crowded_out():
 def test_sibling_failure_reports_null_when_no_source_can_be_named(tmp_path, caplog):
     """An aggregate failure with no failed source (an unpublishable status, a
     rejected intent key, a broker-level error) reports ``failed_siblings=null``
-    rather than inventing one. Untrusted keys in the status document are never
-    named — only declared sources are."""
+    rather than inventing one."""
 
     env_path = str(tmp_path / "intent.env")
     status_path = str(tmp_path / "status.json")

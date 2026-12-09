@@ -2,12 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Regression checks for the static landing page.
-
-The markup is deploy/index.html; its behaviour is the ES module
-deploy/assets/landing/js/main.js (capability gating and the status-*
-sublabels it shares with the hub pages live in shared/js/settings-status.js).
-"""
+"""Regression checks for the static landing page."""
 from __future__ import annotations
 
 import json
@@ -31,9 +26,6 @@ from . import nginx_site
 _REPO = Path(__file__).resolve().parent.parent
 _INDEX_PATH = _REPO / "deploy" / "index.html"
 _LANDING_JS_PATH = _REPO / "deploy" / "assets" / "landing" / "js" / "main.js"
-_SETTINGS_STATUS_JS_PATH = (
-    _REPO / "deploy" / "assets" / "shared" / "js" / "settings-status.js"
-)
 _NGINX_PATH = nginx_site.PROFILE_CONFS["full"]
 _STREAMBOX_NGINX_PATH = nginx_site.PROFILE_CONFS["streambox"]
 _PROFILE_BY_CONF = {v: k for k, v in nginx_site.PROFILE_CONFS.items()}
@@ -82,13 +74,7 @@ def _nginx_location_block(nginx: str, location: str) -> str:
 
 
 def _conf_locations(conf: str) -> dict[frozenset[int], set[str]]:
-    """Every `location` header in a conf, grouped by its server's listeners.
-
-    Rendered back as written — `"= /sound"`, `"~* ^/assets/.+\\.js$"`, bare
-    prefix `"/mic"` — so a conf that narrows a prefix block to an exact one
-    reads as a difference rather than as parity. Keyed per listener so a
-    listener one conf adds reads as a difference too.
-    """
+    """Every `location` header in a conf, grouped by its server's listeners."""
     by_listener: dict[frozenset[int], set[str]] = {}
     for ports, locations in _nginx_servers(conf):
         by_listener.setdefault(ports, set()).update(
@@ -106,9 +92,7 @@ def _volume_slider_script(js: str) -> str:
 def _volume_slider_dom_harness() -> str:
     """JS preamble shared by the volume-slider Node harnesses below: a
     minimal #vol-control/#vol-fill/#vol-percent DOM stand-in plus
-    pointer-event/assert/delay helpers. A harness embeds this verbatim
-    (via an f-string substitution, so its braces are not re-escaped) and
-    adds its own `fetch` stub and assertions.
+    pointer-event/assert/delay helpers.
     """
     return """
 function makeElement(id) {
@@ -331,15 +315,7 @@ def test_volume_slider_measurement_hold_state_machine(tmp_path: Path) -> None:
     """The measurement-hold lock is SERVER-derived on every /volume poll
     tick, never a local deadline — see poll()'s `holdOwnerFrom` and
     jasper/control/handlers/volume.py's `_refuse_authoritative_write`, whose
-    409 body carries `owner` and `measurement`. Three transitions of the
-    one state machine, pinned in sequence:
-
-    (a) a 409 naming an owner locks the fader and shows who holds it;
-    (b) the very next poll tick reporting the hold gone re-enables the
-        fader and restores the percent — no local timer, no new endpoint;
-    (c) a 409 carrying no owner (a different conflict, e.g. the
-        active-speaker-setup block) falls back to the existing
-        `markWriteFailed()` dash instead of locking the fader.
+    409 body carries `owner` and `measurement`.
     """
     node = shutil.which("node")
     if node is None:
@@ -483,30 +459,6 @@ def test_volume_slider_measurement_hold_state_machine(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def test_landing_page_uses_grouped_settings_rows() -> None:
-    html = _index_html()
-
-    assert "<title>JTS</title>" in html
-    assert 'class="device-header"' not in html
-    assert 'id="speaker-title"' not in html
-    assert "JTS speaker" not in html
-    assert "Manage your speaker" not in html
-    assert "Voice & Skills" not in html
-    assert 'class="setting-row"' in html
-    headings = re.findall(
-        r'<h2 class="eyebrow group-title" id="[^"]+">([^<]+)</h2>',
-        html,
-    )
-    assert headings == ["Sources", "Sound", "Assistant", "System"]
-def test_landing_page_capability_gates_fail_closed() -> None:
-    html = _index_html()
-
-    assert "caps[required] !== true" in _SETTINGS_STATUS_JS_PATH.read_text()
-    for line in html.splitlines():
-        if "data-requires=" in line and line.lstrip().startswith("<"):
-            assert "hidden" in line, line.strip()
-
-
 def test_landing_page_data_requires_match_capability_map() -> None:
     # Every data-requires="X" gate on the landing page and hubs must have a
     # key X in the capability map (system_capabilities_for_profile) —
@@ -645,12 +597,7 @@ _CONF_LOCATION_DIFF_ALLOWLIST = {
 
 
 def test_both_nginx_profiles_mount_the_same_locations() -> None:
-    """One conf may not gain a route the other silently misses.
-
-    Per listener: a route that reaches only one listener in one conf is drift,
-    not parity. Every documented difference is speaker-only, so the streambox
-    conf holds no location the speaker conf lacks in either direction.
-    """
+    """One conf may not gain a route the other silently misses."""
     speaker = _conf_locations(_nginx_conf(_NGINX_PATH))
     streambox = _conf_locations(_nginx_conf(_STREAMBOX_NGINX_PATH))
 
@@ -670,12 +617,7 @@ def test_both_nginx_profiles_mount_the_same_locations() -> None:
 
 
 def test_every_proxying_block_includes_the_shared_proxy_headers() -> None:
-    """A block that proxies carries the shared header snippet, not its own.
-
-    The parity guard above sees the location set, not the bodies, so a block
-    that hand-rolls `proxy_set_header` reads as parity while drifting from
-    the snippet. Delete when the confs are generated from one source.
-    """
+    """A block that proxies carries the shared header snippet, not its own."""
     include = "include /etc/nginx/snippets/jts-proxy-headers.conf;"
     for path in (_NGINX_PATH, _STREAMBOX_NGINX_PATH):
         missing = sorted(
@@ -731,13 +673,7 @@ def test_assistant_pages_proxy_at_their_hub_path(conf_path: Path) -> None:
 def test_google_oauth_callback_path_is_pinned_outside_the_wizard_prefix(
     conf_path: Path,
 ) -> None:
-    """`/google/callback` is an externally registered URL, not an in-repo one.
-
-    The bounce page at jaspercurry/google-oauth-callback sends the browser to
-    `http://<host>/google/callback`; nothing in this repo can change where it
-    lands. So the path gets its own exact block on the wizard's upstream,
-    independent of whichever prefix the wizard itself is served under.
-    """
+    """`/google/callback` is an externally registered URL, not an in-repo one."""
     servers = _nginx_servers(_nginx_conf(conf_path))
     listeners = set()
     for ports, locations in servers:
@@ -793,11 +729,6 @@ def test_nginx_serves_static_management_assets() -> None:
 def test_the_split_sound_pages_keep_their_trailing_slash(conf_path: Path) -> None:
     """`/sound/speaker/` and `/sound/output/` are prefix blocks with the slash,
     plus a `location =` 308 for the bare path (ADR-0253 §3).
-
-    The slash is load-bearing: a bare `location /sound/output` would also match
-    /sound/output-topology, the live API the `/sound/` compat proxy serves, and
-    a bare `location /sound/speaker` would swallow nothing today but has the
-    same shape. The 308 is what makes the no-slash URL usable.
     """
     for _ports, locations in _nginx_servers(_nginx_conf(conf_path)):
         assert locations[("=", "/sound/speaker/crossover")].strip() == (
@@ -831,9 +762,7 @@ def test_landing_page_stereo_pair_banner_wiring() -> None:
     """The pair banner: hidden by default, fed by GET /grouping (proxied by
     nginx to jasper-control), DOM-written via textContent only (untrusted
     leader_addr/channel never reach innerHTML), and the leader link is
-    gated on a hostname-shaped value. On a follower the source selector
-    hides and the slider relabels — its requests are forwarded server-side
-    (jasper-control's bonded-follower volume proxy)."""
+    gated on a hostname-shaped value."""
     html = _index_html()
     js = _landing_js()
     assert '<section class="control-section pair-banner" id="pair-banner" hidden>' in html

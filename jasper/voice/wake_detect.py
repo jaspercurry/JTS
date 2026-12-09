@@ -2,20 +2,14 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""jasper-voice's wake-leg fan-in: which leg heard the wake word.
+"""jasper-voice's wake detection on its one leg, the chip's cleaned beam.
 
-Owns the live per-leg detection state — the `LegRuntime` map, each leg's
-recent score, each detector's firing threshold, the shared OR-gate lock
-and refractory latch, the capture rings and the acoustic condition — and
-turns a scored frame into at most one `WakeFire`
-per user attempt.
-
-`WakeLoop` builds one at construction time, reads and writes its public
-attributes directly, and owns everything a fire leads to — the pre-roll
-freeze, the acquire buffer, peer arbitration, cues and the turn.
-
-The leg *vocabulary* (tokens, ports, kinds) lives in `jasper.playback_state.wake_legs`;
-this module is the runtime that consumes it.
+Owns the detector, its refractory latch, the capture ring and the acoustic
+condition, and turns a scored frame into at most one `WakeFire` per user
+attempt. `WakeLoop` builds one at construction time, reads and writes its
+public attributes directly, and owns everything a fire leads to — the
+pre-roll freeze, the acquire buffer, peer arbitration, cues and the turn.
+See ADR-0458.
 """
 
 from __future__ import annotations
@@ -26,7 +20,6 @@ import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
 
 from jasper.platform.log_event import log_event
 
@@ -34,35 +27,27 @@ from ..config import Config
 from jasper.runtime.mic_capture import MicCapture
 from jasper.playback_state.wake_condition_context import AMBIENT_FLOOR_DBFS, classify_condition
 from jasper.service_state.wake_events import CAPTURE_POST_SEC, CAPTURE_PRE_SEC
-from jasper.playback_state.wake_legs import LegSpec, wake_input_legs
-from .wake_telemetry import LEG_DB, LegFireScore
+from jasper.playback_state.wake_legs import LegSpec, by_token
 
 logger = logging.getLogger("jasper.voice_daemon")
 
 # Acoustic tail margin after the output owner has drained a turn.
 WAKE_REFRACTORY_SEC = 0.2
 
-# Per-leg score-freshness window. When a leg fires, another leg's most-
-# recent score counts toward `fired_legs` (and the per-leg log line) only
-# if it landed within this window — so a stream that stopped feeding (e.g.
-# the bridge died) surfaces as "none" rather than lying with a stale
-# score. 4x MicCapture's 80 ms frame period.
-WAKE_STALE_SCORE_SEC = 0.32
-
 # How often the WAKE loop recomputes the acoustic condition. Feeds the
 # wake-event `condition_class` and the /state `idle_rms_dbfs` +
 # `input_last_above_floor_at` columns — telemetry only, never the fire gate,
 # which compares only `detector.threshold` (score_frame below). Recomputing
-# ~1x/s rather than ~12x/s/leg keeps the ring-noise-floor cost off the
+# ~1x/s rather than ~12x/s keeps the ring-noise-floor cost off the
 # per-frame path; conditions — music starting, the room going quiet —
 # change on a human timescale, so ~1 s is ample.
 CONDITION_REFRESH_SEC = 1.0
 
-# Per-leg wake-telemetry capture-ring depth, in frames. Sized to the
+# Wake-telemetry capture-ring depth, in frames. Sized to the
 # (pre + post) capture window plus a safety margin: a 4 + 2 = 6 s window
 # with ~2 s slack for the post-fire collection window, so a snapshot
-# never runs off the end of the ring. One ring per leg is allocated at
-# the run() wiring site and handed to its LegRuntime.
+# never runs off the end of the ring. Allocated at the run() wiring site
+# and handed to the LegRuntime.
 CAPTURE_RING_FRAMES = int(
     ((CAPTURE_PRE_SEC + CAPTURE_POST_SEC) * MicCapture.OUTPUT_RATE
      / MicCapture.OUTPUT_FRAME_SAMPLES) + 25
@@ -115,7 +100,7 @@ def _ring_noise_floor_dbfs(ring, *, percentile: float = 25.0) -> float | None:
 
 def _snapshot_ring(ring: deque, n_frames: int) -> bytes | None:
     """Concatenate the last `n_frames` of the ring, or None when it is
-    empty (e.g. the AEC OFF leg in single-stream mode)."""
+    empty."""
     if not ring:
         return None
     # Fewer than n_frames early in startup, before the ring fills.
@@ -125,57 +110,16 @@ def _snapshot_ring(ring: deque, n_frames: int) -> bytes | None:
     return b"".join(f.tobytes() for f in frames)
 
 
-def _tail_frame_rms_dbfs(ring: "deque | None") -> float | None:
-    """RMS in dBFS of the most-recent frame in `ring`, or None when the
-    ring is empty or missing."""
-    if ring is None or not ring:
-        return None
-    return _frame_rms_dbfs(ring[-1])
-
-
 class LegRuntime:
-    """Live state for one wake-detection leg.
+    """The wake leg's mic, detector and capture ring."""
 
-    The set of legs is declared in `jasper.playback_state.wake_legs`; adding a leg is a
-    registry entry plus a config-driven construction in
-    `jasper.voice.daemon_main`.
-    """
+    __slots__ = ("spec", "mic", "detector", "capture_ring")
 
-    __slots__ = (
-        "spec", "mic", "detector", "capture_ring",
-        "shadow_vad", "recent_score", "recent_score_at",
-    )
-
-    def __init__(self, spec, mic, detector, capture_ring, shadow_vad=None):
+    def __init__(self, spec, mic, detector, capture_ring):
         self.spec = spec
         self.mic = mic
         self.detector = detector
         self.capture_ring = capture_ring
-        # Session-state shadow VAD — set only on the AEC-OFF leg. When
-        # present, the leg loop scores it during SESSION for telemetry
-        # (`_shadow_vad_score_raw`); other legs idle in SESSION.
-        self.shadow_vad = shadow_vad
-        # Most-recent raw wake score + the loop-clock time it was set.
-        # Read at fire time so the wake event carries every leg's recent
-        # peak, and to gate `fired_legs` on freshness.
-        self.recent_score = 0.0
-        self.recent_score_at = 0.0
-
-
-# Which Config field carries each wake leg's mic device string. Kept here, a
-# voice-daemon construction concern, rather than on the jasper.playback_state.wake_legs
-# registry, which stays a pure cross-process identity table. The token and
-# field name deliberately skew: the chip-direct leg's token is "off" but its
-# device var is cfg.mic_device_raw, the operator-facing "raw" vocabulary
-# (JASPER_MIC_DEVICE_RAW). The reconciler sets and clears these vars from the
-# JASPER_WAKE_LEG_* booleans; an empty string means the leg is not configured.
-_LEG_DEVICE_ATTR: dict[str, str] = {
-    "on": "mic_device",
-    "off": "mic_device_raw",
-    "dtln": "mic_device_dtln",
-    "chip_aec_150": "mic_device_chip_aec_150",
-    "chip_aec_210": "mic_device_chip_aec_210",
-}
 
 
 def configured_wake_legs(
@@ -183,14 +127,12 @@ def configured_wake_legs(
     *,
     wake_detection_supported: bool = True,
 ) -> list[tuple[LegSpec, str]]:
-    """Decide which wake legs to build and each one's device string.
+    """The wake leg to build — the chip's cleaned beam ("on") on
+    ``cfg.mic_device`` — or an empty plan.
 
     Pure (no I/O) so it is unit-testable; run() layers mic-open and
-    AsyncExitStack lifecycle on top. The "on" (primary chip beam) leg carries
-    session audio and the Tier-1 heartbeat and is normally always built; the
-    AEC reconciler owns making its device present, or parking voice. Optional
-    "off"/"dtln" legs are built only when their device var is non-empty, so
-    voice never opens a UDP listener nobody feeds.
+    AsyncExitStack lifecycle on top. The AEC reconciler owns making the
+    device present, or parking voice.
 
     Two things produce an empty plan — a box with real voice input (a paired
     remote's button) but no always-listening stream to detect wake on:
@@ -201,7 +143,7 @@ def configured_wake_legs(
     * ``jasper-aec-reconcile`` published "no local mic" while an accessory
       offers a manual source (ADR-0217).
 
-    Building the primary leg anyway would open a card that is not present,
+    Building the leg anyway would open a card that is not present,
     ``run()`` would re-raise ``InputDeviceUnavailable``, and the daemon would
     park before reaching the accessory sources (issue #2205).
 
@@ -223,22 +165,17 @@ def configured_wake_legs(
         return []
     if cfg.local_mic_present is False and cfg.manual_mic_sources:
         return []
-    legs: list[tuple[LegSpec, str]] = []
-    for spec in wake_input_legs():
-        device = getattr(cfg, _LEG_DEVICE_ATTR[spec.token])
-        if spec.token == "on" or device:
-            legs.append((spec, device))
-    return legs
+    return [(by_token("on"), cfg.mic_device)]
 
 
 @dataclass(frozen=True)
 class WakeFire:
     """One accepted wake, handed back to `WakeLoop` to turn into a turn.
 
-    `at_monotonic` is the fire instant, taken inside the OR-gate critical
-    section so the turn timeline's wake anchor is not skewed by the
-    telemetry work that follows it. `wake_event` is the `WakeTelemetry`
-    payload, absent when the caller asked for no event capture.
+    `at_monotonic` is the fire instant, taken before the telemetry work
+    that follows it so the turn timeline's wake anchor is not skewed.
+    `wake_event` is the `WakeTelemetry.on_fire` payload, absent when the
+    caller asked for no event capture.
     """
 
     at_monotonic: float
@@ -248,14 +185,8 @@ class WakeFire:
 
 
 class WakeLegs:
-    """The OR-gated wake-detection legs and the one fire they agree on.
-
-    Any leg crossing its threshold fires the wake event; a shared
-    refractory latch plus `fire_lock` guarantees one user attempt = one
-    wake event regardless of which leg(s) crossed first. Secondary legs
-    are wake-detection-only — `WakeLoop` keeps the primary "on" stream as
-    the canonical session audio source.
-    """
+    """The wake leg's detector, its refractory latch and its capture ring,
+    turned into at most one `WakeFire` per user attempt."""
 
     def __init__(
         self,
@@ -264,37 +195,15 @@ class WakeLegs:
         music_dbfs: Callable[[], float | None],
         mic_muted: Callable[[], bool],
     ) -> None:
-        # Wake-detection legs, keyed by jasper.playback_state.wake_legs token. Assembled
-        # by jasper.voice.daemon_main, which opens each leg's mic under the
-        # AsyncExitStack and builds its detector, capture ring and — for
-        # "off" — a session shadow VAD.
-        self.legs: dict[str, LegRuntime] = {
-            leg.spec.token: leg for leg in legs
-        }
-        # A configured leg without a LEG_DB telemetry mapping would raise an
-        # uncaught KeyError in the wake hot path, where telemetry must be
-        # fail-soft; fail at startup instead of at fire time.
-        _unmapped = [tok for tok in self.legs if tok not in LEG_DB]
-        if _unmapped:
-            raise RuntimeError(
-                f"wake legs missing a LEG_DB telemetry mapping: "
-                f"{sorted(_unmapped)} (add them to LEG_DB in "
-                "voice/wake_telemetry.py)"
-            )
-        # The "on" leg is absent on a push-to-talk-only speaker: no
-        # always-listening microphone, so `configured_wake_legs` planned no
-        # legs. Every read site reachable in that mode is None-tolerant, and
-        # the ring still gets a real deque so no reader special-cases it.
-        _on = self.legs.get("on")
+        # None on a push-to-talk-only speaker: no always-listening
+        # microphone, so `configured_wake_legs` planned no leg. Every read
+        # site reachable in that mode is None-tolerant, and the ring still
+        # gets a real deque so no reader special-cases it.
+        self.on: LegRuntime | None = legs[0] if legs else None
         self.capture_ring_on = (
-            _on.capture_ring if _on is not None
+            self.on.capture_ring if self.on is not None
             else deque(maxlen=CAPTURE_RING_FRAMES)
         )
-        # Shared OR-gate lock across the parallel leg loops. Held only for
-        # the critical section that sets refractory_until + reads the
-        # other legs' recent scores. Without this, two legs could race to
-        # fire the same wake event simultaneously.
-        self.fire_lock: asyncio.Lock = asyncio.Lock()
         self.condition_ctx = classify_condition(None, None)
         # Loop-clock timestamp of the last condition recompute; 0.0 forces
         # a refresh on the first WAKE frame.
@@ -313,29 +222,19 @@ class WakeLegs:
         self._mic_muted = mic_muted
 
     def reset_leg(self, source: str) -> None:
-        """No-op for a source that is not a wake leg (a push-to-talk
+        """No-op for a source that is not the wake leg (a push-to-talk
         mic), which shares the caller's gap path."""
-        rt = self.legs.get(source)
-        if rt is None:
+        if source != "on" or self.on is None:
             return
-        rt.detector.reset()
-        rt.recent_score = rt.recent_score_at = 0.0
-        if rt.capture_ring is not None:
-            rt.capture_ring.clear()
-        if rt.shadow_vad is not None:
-            rt.shadow_vad.reset()
+        self.on.detector.reset()
+        self.capture_ring_on.clear()
 
     def clear_rings(self) -> None:
-        for rt in self.legs.values():
-            if rt.capture_ring is not None:
-                rt.capture_ring.clear()
+        self.capture_ring_on.clear()
 
-    def snapshot(self, leg: str, n_frames: int) -> bytes | None:
-        """Snapshot the trailing wake-event window for one configured leg."""
-        runtime = self.legs.get(leg)
-        if runtime is None:
-            return None
-        return _snapshot_ring(runtime.capture_ring, n_frames)
+    def snapshot(self, n_frames: int) -> bytes | None:
+        """Snapshot the trailing wake-event window of the capture ring."""
+        return _snapshot_ring(self.capture_ring_on, n_frames)
 
     def refresh_condition(self, now_loop: float) -> None:
         """Refresh the acoustic condition at
@@ -362,27 +261,14 @@ class WakeLegs:
             # propagate out of the frame loop and stop wake detection.
             pass
 
-    async def score_frame(
+    def score_frame(
         self,
         frame,
         *,
-        leg: str = "on",
         capture_event: bool = False,
     ) -> WakeFire | None:
-        """Score one frame on the named leg. Legs:
-          - 'on'   → the primary leg (the session audio source)
-          - 'off'  → chip-direct raw mic (no AEC)
-          - 'dtln' → DTLN-aec output
-          - 'chip_aec_150' / 'chip_aec_210' → the XVF3800 hardware-AEC ASR
-                     beams (profile-selected and hardware-conditional)
-
-        Always tracks the leg's recent peak. If the threshold is crossed
-        AND this leg wins the OR-gate race against the other legs, returns
-        one `WakeFire` with ALL legs' recent scores attached; otherwise
-        None.
-
-        Refractory here plus the caller's acquiring gate ensure one user
-        attempt = one wake event, regardless of which leg(s) fire first."""
+        """Score one wake-leg frame: one `WakeFire` when the score crosses
+        the detector's threshold outside the refractory window, else None."""
         # Refractory early-out before scoring: the previous wake's TTS may
         # still be bleeding into the mic.
         now_loop = asyncio.get_event_loop().time()
@@ -393,104 +279,40 @@ class WakeLegs:
         # per-frame gate below never reads it — only detector.threshold does.
         self.refresh_condition(now_loop)
 
-        # Track the raw score regardless of threshold so another leg, when it
-        # fires, can pull this leg's most-recent peak into the wake event.
-        rt = self.legs.get(leg)
-        if rt is None:
-            return None  # unknown / unconfigured leg
-        detector = rt.detector
+        if self.on is None:
+            return None
+        detector = self.on.detector
         score = detector.score_frame(frame)
-        rt.recent_score = score
-        rt.recent_score_at = now_loop
-
         firing_threshold = detector.threshold
         if score < firing_threshold:
             return None
 
-        # Win the OR-gate race against the other legs' loops. The lock covers
-        # only the critical section; the rest of the wake flow runs unlocked so
-        # both loops stay responsive.
-        async with self.fire_lock:
-            if asyncio.get_event_loop().time() < self.refractory_until:
-                # The other leg won the race while we awaited the
-                # lock. Bow out — only one wake event per user attempt.
-                return None
-            # Win. Set refractory IMMEDIATELY so the other leg's next
-            # frame backs off cleanly. The caller extends it again once the
-            # fire has been served or refused.
-            self.refractory_until = now_loop + WAKE_REFRACTORY_SEC
-            fire_at_monotonic = time.monotonic()
-            # `fired_legs` is which leg(s) crossed threshold at fire time.
-            # A non-firing leg counts only if its most-recent score is
-            # FRESH (within WAKE_STALE_SCORE_SEC, so a stream that stopped
-            # feeding doesn't lie with a stale score) AND above that leg's
-            # own threshold. `trigger_kind` records the winner.
-            fired_set = {leg}
-            for _name, _other in self.legs.items():
-                if _name == leg:
-                    continue
-                if (now_loop - _other.recent_score_at) > WAKE_STALE_SCORE_SEC:
-                    continue
-                if _other.recent_score >= _other.detector.threshold:
-                    fired_set.add(_name)
-            fired_legs = ",".join(sorted(fired_set))
-
-        # Reset ALL detectors after a wake fires. openWakeWord's
-        # prediction smoothing keeps recent-activation state across
-        # calls; without resetting, the post-fire baseline stays
-        # elevated and music vocals or TTS-tail bleed can false-fire on
-        # the next listening window. Every leg was elevated by the same
-        # user utterance, so reset them all.
-        for _other in self.legs.values():
-            _other.detector.reset()
-
-        # Per-leg score summary for the log — ONLY the legs this install
-        # actually built, so a single-stream or non-chip-AEC install emits
-        # no fields for legs it isn't running. "none" means an ACTIVE leg
-        # whose last score is stale (its UDP stream dried up), distinct
-        # from an unconfigured leg, which is simply absent.
-        _score_fields: dict[str, Any] = {}
-        for _n, _lr in self.legs.items():
-            if _n != leg and (
-                _lr.recent_score_at == 0.0
-                or (now_loop - _lr.recent_score_at) > WAKE_STALE_SCORE_SEC
-            ):
-                _score_fields[f"score_{_n}"] = "none"
-            else:
-                _score_fields[f"score_{_n}"] = f"{_lr.recent_score:.2f}"
+        # The caller extends this again once the fire has been served or
+        # refused.
+        self.refractory_until = now_loop + WAKE_REFRACTORY_SEC
+        fire_at_monotonic = time.monotonic()
+        # openWakeWord's prediction smoothing keeps recent-activation state
+        # across calls; without a reset the post-fire baseline stays
+        # elevated and music vocals or TTS-tail bleed can false-fire on the
+        # next listening window.
+        detector.reset()
         log_event(
             logger,
             "wake.detected",
-            leg=leg,
-            **_score_fields,
+            leg="on",
+            score_on=f"{score:.2f}",
             threshold=f"{firing_threshold:.2f}",
-            fired=fired_legs,
         )
         # Marks the wake pipeline alive even if this attempt isn't served.
         self.last_wake_at = time.time()
 
+        rms_dbfs = _frame_rms_dbfs(frame)
         wake_event = None
         if capture_event:
             wake_event = dict(
-                leg=leg,
                 score=score,
-                now_loop=now_loop,
-                legs={
-                    _name: LegFireScore(
-                        score=_rt.recent_score,
-                        score_at=_rt.recent_score_at,
-                        # Instantaneous mic RMS at fire-time from the last
-                        # frame in this leg's capture ring — separates
-                        # low-energy FPs from real attempts in offline
-                        # review.
-                        mic_rms_dbfs=_tail_frame_rms_dbfs(
-                            _rt.capture_ring,
-                        ),
-                    )
-                    for _name, _rt in self.legs.items()
-                },
+                mic_rms_dbfs=rms_dbfs,
                 firing_threshold=firing_threshold,
-                fired_legs=fired_legs,
                 condition=self.condition_ctx,
                 mic_muted=self._mic_muted(),
             )
@@ -500,6 +322,6 @@ class WakeLegs:
             # Tertiary tiebreaker for the peering ranking function. SNR would
             # rank better but needs rolling-noise-floor state nothing tracks;
             # the ranker falls through to RMS when SNR is missing.
-            rms_dbfs=_frame_rms_dbfs(frame),
+            rms_dbfs=rms_dbfs,
             wake_event=wake_event,
         )

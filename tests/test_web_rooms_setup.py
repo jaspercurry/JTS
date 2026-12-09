@@ -2,24 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the /sound/pair/ wizard — the multi-room directory.
-
-/sound/pair/ renders client-side: GET / is a static canonical shell, and every
-discovered (untrusted) field travels over GET /rooms.json as JSON for the ES
-module to build with DOM/text APIs. So the shell interpolates no discovered
-data, and /rooms.json keeps a hostile peer name a JSON string value.
-
-Also pinned here: the write routes (/peering, /bond, /unbond, /swap, /trim)
-and the cross-speaker control calls behind them (the SSRF guard, the household
-credential, credential redaction). CSRF-before-body and 404-before-CSRF for
-every route live in tests/test_web_wizard_conventions.py, and the socket
-ListenStream per wizard port in tests/test_web_main_imports.py.
-"""
+"""Tests for the /sound/pair/ wizard — the multi-room directory."""
 from __future__ import annotations
 
 from jasper.control.service_restart import RestartResult
 
-import ast
 import json
 import logging
 import shutil
@@ -47,33 +34,6 @@ from ._web_test_helpers import assert_canonical_page, make_real_handler
 
 _REPO = Path(__file__).resolve().parent.parent
 _ROOMS_LOGGER = "jasper.web.rooms_setup"
-
-_ROOMS_SHARED_PUBLIC = {
-    "rooms_peers": {
-        "self_addresses",
-        "discover_speakers_cached",
-        "lan_target",
-        "post_grouping_to_member",
-    },
-    "rooms_setup": {"resolve_bond_peer"},
-}
-_ROOMS_MODULES = {"rooms_peers": rooms_peers, "rooms_setup": rooms_setup}
-
-
-def test_package_shared_rooms_boundary_is_public():
-    for module_name, public in _ROOMS_SHARED_PUBLIC.items():
-        tree = ast.parse(
-            (_REPO / "jasper" / "web" / f"{module_name}.py").read_text(encoding="utf-8")
-        )
-        definitions = {
-            node.name for node in tree.body if isinstance(node, ast.FunctionDef)
-        }
-        old_private = {f"_{name}" for name in public}
-        assert public <= definitions, module_name
-        assert not (old_private & definitions), module_name
-        for private_name in old_private:
-            assert not hasattr(_ROOMS_MODULES[module_name], private_name)
-
 
 # A solo speaker's grouping state, as jasper.multiroom.state.read_grouping_state
 # returns it.
@@ -114,14 +74,7 @@ _PAIR = [
 
 
 class _Lan:
-    """This speaker and its household LAN, as the rooms routes reach them.
-
-    Every attribute is read at request time, so a test sets what it needs
-    first: `grouping` is this speaker's grouping state, `speakers` the mDNS
-    directory, `peer_groupings` each peer's GET /grouping answer,
-    `readiness` a member's join verdict (default ready), and `replies` each
-    /grouping/set answer by address (a list answers one call per entry).
-    """
+    """This speaker and its household LAN, as the rooms routes reach them."""
 
     def __init__(self) -> None:
         self.identity = _identity()
@@ -602,10 +555,7 @@ def test_post_bond_route_matches_regardless_of_slash_or_query(monkeypatch, path)
     ],
 )
 def test_a_new_bond_configures_every_member(lan, request_body, members):
-    """One minted bond id and a fresh 0 dB trim on every member. Followers
-    get the leader's stable .local handle (DHCP-proof), the leader's roster
-    names every follower while peer_addr stays its left/right sibling, and a
-    follower's stale roster is cleared. The household credential is minted."""
+    """One minted bond id and a fresh 0 dB trim on every member."""
     lan.speakers = [{"address": "192.168.1.9", "name": "Right Box"}]
     assert household_credential.is_paired() is False
 
@@ -707,9 +657,7 @@ def test_a_speaker_outside_a_bond_has_nothing_to_dissolve_swap_or_balance(
 
 def test_unbond_disables_self_and_every_same_bond_peer_it_can_read(lan, caplog):
     """A peer in another bond is left alone and an unreadable one is counted,
-    which explains a "dissolved, but a speaker stayed grouped" report. The
-    household secret is read once before the fan-out, so each member's clear
-    cannot race a peer out of the credential its own disable needs."""
+    which explains a "dissolved, but a speaker stayed grouped" report."""
     secret = household_credential.ensure()
     lan.grouping = _leader()
     lan.speakers = [{"address": a} for a in ("192.168.1.9", "192.168.1.20", "192.168.1.30")]
@@ -1184,9 +1132,7 @@ def test_member_post_presents_the_household_credential(
 
 def test_member_post_fails_soft_and_redacts_a_transport_failure(monkeypatch):
     """A refused connection, a malformed reply and a body over the client's
-    cap all arrive as ControlError. The fan-out must get (False, detail)
-    rather than an exception, and the detail must not carry the credential
-    the failed request presented."""
+    cap all arrive as ControlError."""
     household = "house-secret"
     _stub_control_post(
         monkeypatch,

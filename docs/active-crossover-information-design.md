@@ -209,8 +209,7 @@ bounds, offset, and residuals. Missing coverage is not extrapolated silently.
 The result is magnitude evidence only. Do not synthesize usable inter-driver
 phase from the model, infer shared-clock timing, or call it an isolated natural
 driver response when the played electrical filters remain included. The
-[original research](research/2026-06-19-active-crossover-calibration/README.md)
-and sources below retain the scientific basis.
+sources below retain the scientific basis.
 
 ### Review, apply, and acoustic checks
 
@@ -276,8 +275,6 @@ the operator needs to take. A failed restore must not be presented as success.
 
 ## Research basis
 
-The internal research packet that motivated this design is
-[`docs/research/2026-06-19-active-crossover-calibration/`](research/2026-06-19-active-crossover-calibration/README.md).
 Primary technical references include Linkwitz's discussion of acoustic
 crossover behavior and polar response, AES work on noncoincident-driver phase
 and listening-window optimization, KLIPPEL transfer-function/directivity

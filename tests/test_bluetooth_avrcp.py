@@ -2,12 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""bluetooth.avrcp — the A2DP-sink probe and AVRCP control over BlueZ D-Bus.
-
-One ObjectManager read answers both "does a phone have an A2DP transport to
-us" (the mux source-state probe) and "which MediaPlayer1 to drive". The
-probe must fail soft: an unreachable bus is None, never a raise.
-"""
+"""bluetooth.avrcp — the A2DP-sink probe and AVRCP control over BlueZ D-Bus."""
 from __future__ import annotations
 
 import sys

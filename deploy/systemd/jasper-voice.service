@@ -121,8 +121,8 @@ EnvironmentFile=-/var/lib/jasper-secrets/google_routes.env
 # the leading `-` — daemon falls back to bundled "hey_jarvis" when
 # the file is missing. See jasper/service_state/wake_models.py for the registry.
 EnvironmentFile=-/var/lib/jasper/wake_model.env
-# Weather default location + units written by the wizard at
-# http://jts.local/assistant/weather/. Sourced AFTER /etc/jasper/jasper.env so
+# Home location (weather default and travel-time origin) + units written by
+# the wizard at http://jts.local/assistant/weather/. Sourced AFTER /etc/jasper/jasper.env so
 # wizard-written values win. Optional via leading `-`; with no default,
 # explicit-location weather questions still work.
 EnvironmentFile=-/var/lib/jasper/weather.env

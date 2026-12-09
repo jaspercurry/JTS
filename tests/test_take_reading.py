@@ -202,12 +202,7 @@ def test_a_bass_take_at_a_bearing_reads_the_window_its_program_reads(tmp_path):
 
 
 def _banked(store: Path, name: str, banked_at: str, sets: dict, probe: bool = False) -> Path:
-    """One banked round of bare-delta takes under its own session. A set is its
-    takes, ``(take_id, bearing[, run_id, second[, selected]])``, each record
-    banking its run and the second of the minute it was captured, or
-    :func:`_set`'s takes and capture-basis fields; a set named ``base…`` is
-    base, and a driver ``role`` set's takes keep that role's impulse beside
-    their summed one."""
+    """One banked round of bare-delta takes under its own session."""
     specs = {set_id: spec if isinstance(spec, tuple) else (spec, {}) for set_id, spec in sets.items()}
     rows = {set_id: [take + (None, 0, True)[len(take) - 2:] for take in takes] for set_id, (takes, _) in specs.items()}
     takes = [take for set_takes in rows.values() for take in set_takes]

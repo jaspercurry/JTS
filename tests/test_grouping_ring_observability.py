@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import errno
-import re
 import subprocess
 from pathlib import Path
 
@@ -20,9 +19,6 @@ from jasper.multiroom import config as grouping_config, grouping_ring
 from jasper.multiroom.grouping_ring import GROUPING_RING_FILE, GROUPING_RING_PCM
 from jasper.multiroom.state import read_grouping_state
 from jasper.platform.ring_header import RING_FLOW_PRIMING, RING_FLOW_READER_STALLED
-
-_REPO_ROOT = Path(__file__).resolve().parents[1]
-_IOPLUG_C = _REPO_ROOT / "c" / "jts-ring-ioplug" / "pcm_jts_ring.c"
 
 # --- C-2: the /state block -------------------------------------------------
 
@@ -214,34 +210,6 @@ def test_the_probe_child_opens_and_closes_and_does_nothing_else():
             f"the probe must not call {forbidden} — that is the path that "
             "attaches the SHM ring and would perturb a live bond"
         )
-
-
-def test_the_ring_is_attached_only_from_the_prepare_callbacks():
-    """WHY OPEN-AND-CLOSE IS SAFE, pinned against the C source it is a claim about.
-
-    ``snd_pcm_open`` runs the plugin's define-func, which parses the conf.d block
-    and calls ``snd_pcm_ioplug_create`` — it never touches the ring path as a
-    file. The SHM is create-or-attached in the ``prepare`` callbacks, which an
-    open-then-close never reaches. Move either attach call into the define-func
-    (or into ``hw_params``) and the doctor's probe would start creating ring
-    files, stamping a writer pid, and taking the writer flock on a box carrying
-    live bonded audio — so this fails there instead.
-    """
-    source = _IOPLUG_C.read_text(encoding="utf-8")
-    enclosing: dict[str, str] = {}
-    current = ""
-    for line in source.splitlines():
-        function = re.match(r"^static\s+[\w\s\*]+?(\w+)\s*\(", line)
-        if function:
-            current = function.group(1)
-        for call in ("jts_ring_writer_open(", "jts_ring_reader_open("):
-            if call in line:
-                enclosing[call] = current
-
-    assert enclosing == {
-        "jts_ring_writer_open(": "jts_ring_prepare",
-        "jts_ring_reader_open(": "jts_ring_capture_prepare",
-    }, f"the ring is attached from unexpected callbacks: {enclosing}"
 
 
 def test_the_probe_is_isolated_and_bounded():

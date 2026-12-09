@@ -77,7 +77,6 @@ REASON_AEC_CLOCK_OUTPUTD_INACTIVE = "aec_clock_outputd_inactive"
 REASON_AEC_CLOCK_STATUS_UNAVAILABLE = "aec_clock_status_unavailable"
 REASON_AEC_CLOCK_REFERENCE_OUTPUTS_MISSING = "aec_clock_reference_outputs_missing"
 REASON_AEC_CLOCK_CHIP_REF_NOT_CONFIGURED = "aec_clock_chip_ref_not_configured"
-REASON_AEC_CLOCK_BLOCK_ABSENT = "aec_clock_block_absent"
 REASON_AEC_CLOCK_CHIP_REF_UNAVAILABLE = "aec_clock_chip_ref_unavailable"
 REASON_AEC_CLOCK_UNTRUSTED = "aec_clock_untrusted"
 
@@ -934,8 +933,7 @@ def check_aec_clock_drift() -> CheckResult:
     diagnostic; no audio path depends on it.
 
       - skipped when outputd is disabled/inactive, STATUS is unreachable or
-        invalid, the chip reference is not configured, or the aec_clock block
-        is absent.
+        invalid, or the chip reference is not configured.
       - warn only when sro_estimator_status == "untrusted".
       - ok otherwise: coherent, compensable (a real steady offset, the expected
         state on independent-clock DACs like the HiFiBerry), and observing
@@ -1008,13 +1006,7 @@ def check_aec_clock_drift() -> CheckResult:
             f"retries={chip_ref_writer.get('retry_count')})",
             reason=REASON_AEC_CLOCK_CHIP_REF_UNAVAILABLE,
         )
-    aec_clock = reference_outputs.get("aec_clock")
-    if not isinstance(aec_clock, dict):
-        return CheckResult(
-            label, "skipped", "outputd build predates aec_clock observation",
-            reason=REASON_AEC_CLOCK_BLOCK_ABSENT,
-        )
-
+    aec_clock = reference_outputs.get("aec_clock") or {}
     verdict = aec_clock.get("verdict")
     status = aec_clock.get("sro_estimator_status")
     sro_ppm = aec_clock.get("chip_ref_sro_ppm")

@@ -176,15 +176,7 @@ def test_grouping_reconcile_failure_blocks_hardware_reconcile(
 def test_reconcile_reports_converging_when_the_wait_times_out_but_job_runs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A start that outlives trigger_reconcile's 15s wait is not a failure.
-
-    jasper-audio-hardware-reconcile measures 25.5-26s on a Pi Zero 2 W
-    (restart_broker.py), past the 15s budget manage_units is given here. When
-    that happens, systemd's own job is still running underneath the timed-out
-    client wait -- ActiveState reads "activating" -- and that must read as
-    still-converging, never as the needs_attention a real failure would be
-    (#3094).
-    """
+    """A start that outlives trigger_reconcile's 15s wait is not a failure."""
     monkeypatch.setattr(
         "jasper.control.restart_broker.manage_units",
         lambda unit, **_kwargs: {

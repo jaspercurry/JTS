@@ -7,19 +7,12 @@ from __future__ import annotations
 
 import time
 from pathlib import Path
-from jasper.runtime_config.audio_profile_state import (
-    AEC_MODE_AUTO,
-    normalize_aec_mode,
-    probe_xvf_mic,
-    resolve_audio_input_intent,
-)
 from ...config import Config, local_mic_present_from_env
 from jasper.platform.json_fields import sha256_file
 from jasper.service_state.openwakeword_guard import ensure_openwakeword_import_safe
 from ._evidence import evidence
 from ._registry import doctor_check
 from ._shared import CheckResult
-from .aec import doctor_aec_intent
 
 # Warn threshold: a box can sit idle overnight, so under a day is not stale.
 WAKE_RECENCY_STALE_SEC = 24 * 60 * 60  # seconds
@@ -33,12 +26,10 @@ REASON_ACTIVE_MODEL_MISSING = "active_model_missing"
 REASON_ACTIVE_MODEL_HASH_MISMATCH = "active_model_hash_mismatch"
 REASON_MODEL_CHECK_CRASHED = "model_check_crashed"
 
-REASON_WAKE_LEGS_PUSH_TO_TALK_ONLY = "wake_legs_push_to_talk_only"
-REASON_WAKE_LEGS_AEC_MODE_OFF = "wake_legs_aec_mode_off"
-REASON_WAKE_LEGS_INTENT_ONLY = "wake_legs_intent_only"
-REASON_WAKE_LEGS_MISSING = "wake_legs_not_armed"
-REASON_WAKE_LEGS_UNEXPECTED = "wake_legs_unexpected_armed"
-REASON_WAKE_LEGS_MATCH = "wake_legs_armed_matches_configured"
+REASON_WAKE_LEG_PUSH_TO_TALK_ONLY = "wake_leg_push_to_talk_only"
+REASON_WAKE_LEG_UNKNOWN = "wake_leg_unknown"
+REASON_WAKE_LEG_NOT_ARMED = "wake_leg_not_armed"
+REASON_WAKE_LEG_ARMED = "wake_leg_armed"
 
 REASON_WAKE_RECENCY_STALE = "wake_recency_stale"
 REASON_WAKE_RECENCY_FRESH = "wake_recency_fresh"
@@ -157,8 +148,8 @@ def _voice_state() -> "dict | None":
 def _voice_wake_legs_runtime() -> "set[str] | None":
     """Wake-leg tokens jasper-voice actually opened, from jasper-control's
     /state.voice.wake_legs. None when jasper-control is unreachable or the
-    field is absent (older daemon / voice down) — callers treat None as
-    "can't tell", not "no legs", and report configured intent instead."""
+    field is absent (voice down) — callers treat None as "can't tell", not
+    "no legs"."""
     voice = _voice_state()
     if voice is None:
         return None
@@ -180,7 +171,7 @@ def _push_to_talk_only_speaker() -> bool:
 
     Only an explicit "no local mic" counts. ``unknown`` (a custom
     ``JASPER_MIC_DEVICE`` the reconciler declines to resolve) and an absent
-    key mean the daemon still plans its primary leg, so an empty armed set
+    key mean the daemon still plans its wake leg, so an empty armed set
     there is a real fault and must still warn.
     """
     if local_mic_present_from_env() is not False:
@@ -189,131 +180,55 @@ def _push_to_talk_only_speaker() -> bool:
     # never os.environ, per jasper.audio_control.mic_presence. mic_presence() never raises.
     return evidence.mic_presence().accessory_present
 
-def _assess_wake_legs(
-    aec_mode: str, armed_runtime: "set[str] | None",
-    *, chip_aec: bool = False, chip_aec_150: bool = False,
-    chip_aec_210: bool = False, push_to_talk_only: bool = False,
+def _push_to_talk_only_skip(name: str) -> CheckResult:
+    return CheckResult(
+        name, "skipped",
+        "no local microphone and a push-to-talk accessory is paired; "
+        "jasper-voice arms no wake leg on this speaker and every turn is "
+        "opened by the remote's button",
+        reason=REASON_WAKE_LEG_PUSH_TO_TALK_ONLY,
+    )
+
+def _assess_wake_leg(
+    armed_runtime: "set[str] | None", *, push_to_talk_only: bool = False,
 ) -> CheckResult:
-    """Compare configured wake-leg intent against what jasper-voice actually
-    opened. Pure — the runtime set is passed in.
-
-    Maps the operator/config vocabulary to jasper.playback_state.wake_legs tokens: the
-    primary chip beam is "on", and the optional XVF3800 fixed hardware-AEC beam
-    detectors are "chip_aec_150" / "chip_aec_210". `armed_runtime` is None
-    when the daemon is unreachable, and then only configured intent is
-    reported. Without chip AEC the mic runs direct with no additive legs
-    (ADR-0450).
-
-    `push_to_talk_only` is that shape one step further: a speaker with no room
-    mic and a paired remote arms NO legs at all, so an empty armed set is the
-    design. Reported ahead of the AEC-mode skip because it describes the
-    speaker's permanent shape rather than a mode setting, and because the
-    alternative is a permanent yellow naming causes that cannot exist on that
-    box — `wake.leg_skipped` never fires for a leg never planned."""
-    hint = "Toggle at http://jts.local/assistant/wake/ (Wake detection card)."
+    """Whether jasper-voice armed its one wake leg, "on". Pure — the armed
+    set is passed in; None means the daemon is unreachable."""
     if push_to_talk_only:
-        return CheckResult(
-            "Wake legs", "skipped",
-            "no local microphone and a push-to-talk accessory is "
-            "paired; jasper-voice arms no wake legs on this speaker and "
-            "every turn is opened by the remote's button",
-            reason=REASON_WAKE_LEGS_PUSH_TO_TALK_ONLY,
-        )
-    if normalize_aec_mode(aec_mode) != AEC_MODE_AUTO:
-        return CheckResult(
-            "Wake legs", "skipped",
-            f"AEC mode is {aec_mode}; additive legs require AEC on",
-            reason=REASON_WAKE_LEGS_AEC_MODE_OFF,
-        )
-    if not chip_aec:
-        return CheckResult(
-            "Wake legs", "skipped",
-            "chip AEC is off; the mic runs direct with no additive legs",
-            reason=REASON_WAKE_LEGS_AEC_MODE_OFF,
-        )
-    configured = ["primary_chip_beam"]
-    expected = {"on"}
-    if chip_aec_150:
-        configured.append("chip_aec_150")
-        expected.add("chip_aec_150")
-    if chip_aec_210:
-        configured.append("chip_aec_210")
-        expected.add("chip_aec_210")
+        return _push_to_talk_only_skip("Wake leg")
     if armed_runtime is None:
         return CheckResult(
-            "Wake legs", "ok",
-            f"{len(configured)} leg(s) configured: "
-            f"{', '.join(configured)}. {hint}",
-            reason=REASON_WAKE_LEGS_INTENT_ONLY,
+            "Wake leg", "skipped",
+            "voice unreachable; can't tell whether the wake leg is armed",
+            reason=REASON_WAKE_LEG_UNKNOWN,
         )
-    missing = expected - armed_runtime
-    if missing:
+    if "on" not in armed_runtime:
         return CheckResult(
-            "Wake legs", "warn",
-            f"configured {sorted(expected)} but jasper-voice armed only "
-            f"{sorted(armed_runtime)}; {sorted(missing)} not running "
-            f"(bridge down, chip not on 6-ch firmware, or see `journalctl "
-            rf"-u jasper-voice | grep -E 'event=wake\.leg_(skipped|died)'`). "
-            f"{hint}",
-            reason=REASON_WAKE_LEGS_MISSING,
-        )
-    unexpected = armed_runtime - expected
-    if unexpected:
-        return CheckResult(
-            "Wake legs", "warn",
-            f"configured {sorted(expected)} but jasper-voice also armed "
-            f"unexpected wake legs {sorted(unexpected)}; this usually means "
-            f"stale runtime env or an old daemon is burning extra wake-word "
-            f"instances. {hint}",
-            reason=REASON_WAKE_LEGS_UNEXPECTED,
+            "Wake leg", "warn",
+            "jasper-voice is up but did not arm its wake leg; it cannot "
+            "hear the wake word",
+            reason=REASON_WAKE_LEG_NOT_ARMED,
         )
     return CheckResult(
-        "Wake legs", "ok",
-        f"{len(armed_runtime)} leg(s) armed: "
-        f"{', '.join(sorted(armed_runtime))}. {hint}",
-        reason=REASON_WAKE_LEGS_MATCH,
+        "Wake leg", "ok", "armed", reason=REASON_WAKE_LEG_ARMED,
     )
 
 @doctor_check()
-def check_wake_legs_configured() -> CheckResult:
-    """Reports which XVF3800 chip-AEC beam legs are armed beside the primary
-    beam; check_aec_bridge_running reports the bridge itself.
-
-    Cross-checks configured intent from aec_mode.env against what jasper-voice
-    currently has running: /state.voice.wake_legs is recomputed from the live
-    leg tasks, so a configured leg absent from it was either never armed or
-    has since died, and either way surfaces here rather than only in the
-    journal. Fail-soft: with jasper-control unreachable, reports intent alone.
-    Skips when AEC is disabled — leg booleans are meaningless without the
-    bridge emitting on the UDP ports they consume — and on a push-to-talk-only
-    speaker, which arms no legs by design."""
-    effective = resolve_audio_input_intent(
-        doctor_aec_intent(),
-        chip_available=probe_xvf_mic().chip_aec_supported,
-    )
-    # Only worth a control-plane round-trip when AEC (and thus the legs) is
-    # actually on; _assess_wake_legs skips otherwise.
-    armed_runtime = (
-        _voice_wake_legs_runtime()
-        if normalize_aec_mode(effective.mode) == AEC_MODE_AUTO
-        else None
-    )
-    return _assess_wake_legs(
-        effective.mode,
-        armed_runtime,
-        chip_aec=effective.chip_aec_enabled,
-        chip_aec_150=effective.chip_aec_150_enabled,
-        chip_aec_210=effective.chip_aec_210_enabled,
-        push_to_talk_only=_push_to_talk_only_speaker(),
+def check_wake_leg_armed() -> CheckResult:
+    """Reports whether jasper-voice armed its wake leg; check_aec_bridge_running
+    reports the bridge that feeds it. Skips on a push-to-talk-only speaker,
+    which arms no leg by design."""
+    push_to_talk_only = _push_to_talk_only_speaker()
+    return _assess_wake_leg(
+        None if push_to_talk_only else _voice_wake_legs_runtime(),
+        push_to_talk_only=push_to_talk_only,
     )
 
 @doctor_check()
 def check_wake_recency() -> CheckResult:
     """Warns after WAKE_RECENCY_STALE_SEC of silence; unreachable voice is not a false stale."""
     if _push_to_talk_only_speaker():
-        skip = _assess_wake_legs("auto", None, push_to_talk_only=True)
-        skip.name = "Wake recency"
-        return skip
+        return _push_to_talk_only_skip("Wake recency")
     voice = _voice_state()
     if voice is None or not voice.get("reachable"):
         return CheckResult(

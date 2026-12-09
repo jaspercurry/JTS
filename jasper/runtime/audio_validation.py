@@ -7,18 +7,14 @@
 from __future__ import annotations
 
 import os
-from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Any, Mapping
 
 from jasper.audio_resources import audio_validation_artifacts as artifacts
 from jasper.runtime_config.audio_profile_state import (
-    AEC_MODE_ENV,
     PROFILE_XVF_CHIP_AEC as CHIP_AEC_PROFILE,
     MicProbe,
     build_audio_profile_status,
-    intent_from_env,
-    normalize_aec_mode,
     probe_xvf_mic as _probe_xvf_mic,
     runtime_env_from_mapping,
 )
@@ -31,7 +27,6 @@ from jasper.platform.service_units import (
     JASPER_VOICE_SERVICE,
 )
 from jasper.audio_control.audio_validation_probes import (
-    read_mode_env,
     read_system_env,
     _mic_details,
     outputd_socket_path,
@@ -76,7 +71,6 @@ def build_chip_aec_readiness_artifact(
     now: datetime | None = None,
     profile: str = CHIP_AEC_PROFILE,
     system_env: Mapping[str, str] | None = None,
-    mode_env: Mapping[str, str] | None = None,
     mic_probe: MicProbe | None = None,
     service_states: Mapping[str, str] | None = None,
     outputd_status: Mapping[str, Any] | None = None,
@@ -92,7 +86,6 @@ def build_chip_aec_readiness_artifact(
     """
 
     now = datetime.now(timezone.utc) if now is None else now
-    mode_env = dict(mode_env) if mode_env is not None else read_mode_env()
     system_env = dict(system_env) if system_env is not None else read_system_env()
     mic_probe = mic_probe or _probe_xvf_mic()
     service_states = (
@@ -115,16 +108,10 @@ def build_chip_aec_readiness_artifact(
     if voice_wake_legs is None:
         voice_wake_legs = read_voice_wake_legs()
 
-    intent = replace(
-        intent_from_env(mode_env),
-        mode=normalize_aec_mode(mode_env.get(AEC_MODE_ENV, "")),
-        profile_selection=mode_env.get("JASPER_AUDIO_INPUT_PROFILE", ""),
-    )
     runtime = runtime_env_from_mapping(system_env, process_env=os.environ)
     chip_available = mic_probe.chip_aec_supported
     dac = _dac_details(system_env, outputd_status)
     profile_status = build_audio_profile_status(
-        intent,
         runtime,
         mic_probe,
         bridge_active=service_states.get(AEC_BRIDGE_SERVICE) == "active",
@@ -153,7 +140,7 @@ def build_chip_aec_readiness_artifact(
         "runtime_env": _runtime_env_check(runtime),
         "service_state": _service_state_check(service_states),
         "dac_reference": _dac_reference_check(outputd_status),
-        "wake_legs": _wake_legs_check(runtime, voice_wake_legs),
+        "wake_legs": _wake_legs_check(voice_wake_legs),
         "bridge_counters": _bridge_stats_check(bridge_stats, now),
     }
     status = _rollup_status(checks)
@@ -271,7 +258,6 @@ def build_chip_aec_hardware_validation_artifact(
     now: datetime | None = None,
     profile: str = CHIP_AEC_PROFILE,
     system_env: Mapping[str, str] | None = None,
-    mode_env: Mapping[str, str] | None = None,
     mic_probe: MicProbe | None = None,
     service_states: Mapping[str, str] | None = None,
     outputd_status: Mapping[str, Any] | None = None,
@@ -308,7 +294,6 @@ def build_chip_aec_hardware_validation_artifact(
         )
 
     now = datetime.now(timezone.utc) if now is None else now
-    mode_env = dict(mode_env) if mode_env is not None else read_mode_env()
     system_env = dict(system_env) if system_env is not None else read_system_env()
     outputd_status_samples = list(outputd_status_samples or [])
     bridge_stats_samples = list(bridge_stats_samples or [])
@@ -321,7 +306,6 @@ def build_chip_aec_hardware_validation_artifact(
         now=now,
         profile=profile,
         system_env=system_env,
-        mode_env=mode_env,
         mic_probe=mic_probe,
         service_states=service_states,
         outputd_status=outputd_status,

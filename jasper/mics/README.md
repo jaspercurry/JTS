@@ -23,9 +23,10 @@ and circular variants, each with 2- and 6-channel firmware.
   Any other microphone runs direct with no echo cancel (ADR-0450). The Pi Zero 2 W `streambox` profile excludes local wake/mic/AEC;
   a paired remote with a microphone enables push-to-talk assistant use.
 
-The bridge's capture lane is `MIC_CHANNEL_INDEX` (channel 1); it does not
-select raw mic 0. The separate raw0 leg uses channel 2. Channels 2–5 carry raw microphones, while channels 0/1 depend on
-the active chip profile. Channel count alone does not make firmware variants
+The bridge sends channel 0, the beam plan's first beam, as the voice beam.
+`MIC_CHANNEL_INDEX` (channel 1, the second beam) paces the bridge's loop.
+Channel 2 (raw mic 0) feeds the USB microphone's raw choice. Channels 2–5
+carry raw microphones, while channels 0/1 depend on the active chip profile. Channel count alone does not make firmware variants
 interchangeable. See [bringup.md](../../docs/bringup.md#xvf-firmware-switch-to-6-channel-variant-via-dfu)
 for flashing and commissioning.
 
@@ -36,11 +37,8 @@ for flashing and commissioning.
 - [`jasper.aec.bridge_capture`](../aec/bridge_capture.py) reads capture
   geometry; [`jasper.cli.aec_bridge`](../cli/aec_bridge.py) also consumes
   chip beam plans.
-- [`jasper.cli.xvf_profile`](../cli/xvf_profile.py) publishes the detected
-  profile as JSON or shell-safe env assignments, including supported card
-  names and mixer controls.
-- [`jasper-aec-reconcile`](../../deploy/bin/jasper-aec-reconcile) consumes
-  that CLI output to select capture, repair the mixer and arm chip AEC.
+- [`jasper.aec.reconcile`](../aec/reconcile/runtime.py) detects the profile,
+  publishes it as JSON, selects capture, repairs the mixer and arms chip AEC.
 
 ## Adding a microphone
 

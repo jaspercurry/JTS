@@ -143,7 +143,6 @@ pub fn assistant_profile_confidence_in_range(value: f32) -> bool {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum TtsCommand {
-    GainDb(f32),
     PrepareAssistant {
         provider: String,
         model: String,
@@ -185,7 +184,6 @@ impl TtsCommand {
 
 pub fn command_name(command: &TtsCommand) -> &'static str {
     match command {
-        TtsCommand::GainDb(_) => "gain",
         TtsCommand::PrepareAssistant { .. } => "prepare_assistant",
         TtsCommand::VolumeContext(_) => "volume_context",
         TtsCommand::ContentMeterPause => "content_meter_pause",
@@ -225,10 +223,6 @@ pub fn read_command<R: BufRead>(reader: &mut R) -> io::Result<Option<TtsCommand>
         "CONTENT_METER_PAUSE" => return Ok(Some(TtsCommand::ContentMeterPause)),
         "CONTENT_METER_RESUME" => return Ok(Some(TtsCommand::ContentMeterResume)),
         _ => {}
-    }
-    if let Some(rest) = line.strip_prefix("GAIN ") {
-        let gain = parse_required_f32(rest, "GAIN value")?;
-        return Ok(Some(TtsCommand::GainDb(gain)));
     }
     if let Some(rest) = line.strip_prefix("VOLUME_CONTEXT ") {
         return Ok(Some(TtsCommand::VolumeContext(parse_volume_context(
@@ -950,12 +944,11 @@ mod tests {
     #[test]
     fn parser_round_trips_the_fanin_corpus() {
         let cmds = parse_all(
-            b"GAIN -12.5\nAUDIO32 16\n\0\0\x01\0\0\0\x02\0\0\0\x03\0\0\0\x04\0PROGRAM_DUCK_ON\nFLUSH_SYNC\nPROGRAM_DUCK_OFF\n",
+            b"AUDIO32 16\n\0\0\x01\0\0\0\x02\0\0\0\x03\0\0\0\x04\0PROGRAM_DUCK_ON\nFLUSH_SYNC\nPROGRAM_DUCK_OFF\n",
         );
         assert_eq!(
             cmds,
             vec![
-                TtsCommand::GainDb(-12.5),
                 TtsCommand::AudioWide(vec![1 << 16, 2 << 16, 3 << 16, 4 << 16]),
                 TtsCommand::ProgramDuckOn,
                 TtsCommand::FlushSync,
@@ -1063,7 +1056,7 @@ mod tests {
 
     #[test]
     fn parser_rejects_oversized_command_lines_before_unbounded_growth() {
-        let line = format!("GAIN {}\n", "1".repeat(MAX_COMMAND_LINE_BYTES));
+        let line = format!("VOLUME_CONTEXT {}\n", "1".repeat(MAX_COMMAND_LINE_BYTES));
         let mut reader = Cursor::new(line.into_bytes());
         let error = read_command(&mut reader).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
@@ -1071,9 +1064,10 @@ mod tests {
     }
 
     #[test]
-    fn parser_rejects_non_finite_gain() {
+    fn parser_rejects_non_finite_loudness_target() {
         for value in ["NaN", "inf", "-inf"] {
-            let mut reader = Cursor::new(format!("GAIN {value}\n").into_bytes());
+            let mut reader =
+                Cursor::new(format!("PREPARE_ASSISTANT gemini m1 v1 {value}\n").into_bytes());
             let error = read_command(&mut reader).unwrap_err();
             assert_eq!(error.kind(), io::ErrorKind::InvalidData);
             assert!(error.to_string().contains("non-finite"), "{error}");
@@ -1135,7 +1129,6 @@ mod tests {
             TtsCommand::ProgramDuckOn,
             TtsCommand::SegmentEnd,
             TtsCommand::FlushSync,
-            TtsCommand::GainDb(-12.0),
         ] {
             assert!(!command.is_audio(), "{command:?} must not read as audio");
             assert_eq!(command.audio_frames(), 0);

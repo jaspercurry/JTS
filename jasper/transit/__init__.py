@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Modular transit-provider registry, grouped into toggleable city packs.
+"""Modular transit-provider registry.
 
 A "transit provider" is one source of stop + arrival data — NYC Subway,
 NYC Bus, Citi Bike today; future Berlin BVG, London TfL, etc. Each
@@ -18,23 +18,19 @@ requires:
     provider needs no `jasper/config.py` edit), and `make_tools(client)` →
     the LLM tools
 
-Providers are grouped into `CityPack`s — one household-facing on/off per
-city (`JASPER_TRANSIT_CITIES`, wizard-owned). The flat `REGISTRY` is
-DERIVED from `CITY_PACKS`, so the two never drift. The voice daemon calls
-`active_transit(env)` once: it walks the household's ENABLED packs, builds
-each provider's client, and collects tools — the daemon has ZERO
-per-provider knowledge. The wizard at `/assistant/transit/` iterates `REGISTRY` (or a
-pack) to discover which providers cover a user's geocoded coords.
+Enablement has one owner (ADR-0459): a configured provider is enabled, and
+the household turns transit off with its tool pack at `/tools/`
+(`jasper.tools.packs`). The voice daemon calls `active_transit(env)` once:
+it builds each configured provider's client and collects tools — the daemon
+has ZERO per-provider knowledge. The wizard at `/assistant/transit/`
+iterates `REGISTRY` to discover which providers cover a user's geocoded
+coords.
 
-**Adding transit — concretely.** Two shapes:
-  - a new *mode in an existing city* (e.g. NYC ferry): add a provider to
-    that `CityPack`'s `providers` tuple.
-  - a new *city* (e.g. Berlin): add one `CityPack` to `CITY_PACKS` plus
-    its provider module(s).
-Either way `REGISTRY`, the daemon wiring, and the city toggle update for
-free — the abstraction's whole point. The remaining edits are genuinely
-per-provider (bespoke UI + the live tool/client surface), not daemon
-plumbing. Each numbered item is one logical edit point:
+**Adding transit — concretely.** A new mode or a new city is a provider
+module plus its `REGISTRY` entry; a new city also gets its own tool pack.
+The remaining edits are genuinely per-provider (bespoke UI + the live
+tool/client surface), not daemon plumbing. Each numbered item is one
+logical edit point:
 
   1. Provider module: drop `jasper/transit/providers/<slug>.py`
      exposing a `PROVIDER` instance that satisfies `TransitProvider` —
@@ -43,15 +39,14 @@ plumbing. Each numbered item is one logical edit point:
      surface (`build_client`, `make_tools`, both lazy-importing their
      heavy deps so the socket-activated wizard process stays light).
      Mirror `nyc_subway.py` (keyless) or `nyc_bus.py` (credentialed).
-  2. City pack: add the provider to a `CityPack` in `CITY_PACKS` below
-     (new pack for a new city; append to an existing pack's `providers`
-     for a new mode). `REGISTRY` derives automatically.
+  2. Registry: append the provider to `REGISTRY` below (provider ids
+     must be unique; they key `by_id` and the wizard card dispatch).
   3. Wizard card dispatch: add an `elif p.id == "<slug>":` branch in
      `jasper.web.transit_page.index_html` (next to the existing
      `nyc_subway` / `nyc_bus` / `citibike` cases). The unknown-id
      fallback there renders a "no UI yet" placeholder so the page
      still works while a contributor wires the rest up.
-  4. Bespoke card renderer: write the `_<slug>_card_html(p, state)`
+  4. Bespoke card renderer: write the `_<slug>_card_html(p, state, coords)`
      function that item 3 dispatches to. There is no generic card —
      each provider's is hand-written (`_subway_card_html` has a
      direction radio, `_bus_card_html` has the locked-until-keyed
@@ -67,7 +62,7 @@ plumbing. Each numbered item is one logical edit point:
      arrival/status fetch. If it holds a connection pool, give it an
      `aclose()` — the daemon closes every built transit client on
      shutdown, duck-typed, so a pool is reclaimed with no daemon edit.
-Items 1+2 are the pure-data part the `REGISTRY`/`CityPack` abstraction
+Items 1+2 are the pure-data part the `REGISTRY` abstraction
 buys you (and items 1+2 are ALL the daemon needs — no `voice_daemon.py`
 edit). Items 3-6 are bespoke (UI cards + the per-provider tool/client
 surface): there's no clean way to fold them into deeper abstractions
@@ -94,120 +89,16 @@ from .providers import citibike as citibike_provider, nyc_bus, nyc_subway
 logger = logging.getLogger(__name__)
 
 
-# The household's enabled city packs, comma-separated pack ids. Wizard-owned
-# (written by /assistant/transit/); the daemon reads it via enabled_pack_ids. Lives in
-# exactly one place so the wizard, the daemon, and install.sh agree on the key.
-TRANSIT_CITIES_ENV = "JASPER_TRANSIT_CITIES"
-
-
-# A "city pack" bundles one city's transit providers behind a single
-# household-facing toggle. Adding a city is one CityPack entry here plus
-# its provider modules; the flat REGISTRY is DERIVED from the packs so
-# the two can never drift. The provider order within a pack is the
-# wizard display order (subway first — keyless, lowest friction; bus —
-# needs an API key; Citi Bike last — newest/nichest).
-@dataclass(frozen=True)
-class CityPack:
-    """A toggleable bundle of a city's transit providers."""
-
-    id: str  # short slug, e.g. "nyc"
-    label: str  # human label, e.g. "New York City"
-    providers: tuple[TransitProvider, ...]
-
-    def covers(self, lat: float, lon: float) -> bool:
-        """True if any provider in this pack covers (lat, lon). Used by the
-        wizard to *suggest* a pack after geocoding; the actual on/off is
-        always the household's explicit choice, never auto-applied."""
-        return any(p.bbox.includes(lat, lon) for p in self.providers)
-
-
-NYC_PACK = CityPack(
-    id="nyc",
-    label="New York City",
-    providers=(nyc_subway.PROVIDER, nyc_bus.PROVIDER, citibike_provider.PROVIDER),
+# Provider order is the wizard display order.
+REGISTRY: tuple[TransitProvider, ...] = (
+    nyc_subway.PROVIDER, nyc_bus.PROVIDER, citibike_provider.PROVIDER,
 )
-
-# Add a new city as one more CityPack. Keep existing packs in place so the
-# wizard layout is stable for current households.
-CITY_PACKS: tuple[CityPack, ...] = (NYC_PACK,)
-
-# Flat provider list, DERIVED from the packs (single source of truth). The
-# discovery layer — covering(), by_id(), all_env_keys(), the wizard cards —
-# keeps working over REGISTRY unchanged.
-def _derive_registry(packs: tuple[CityPack, ...]) -> tuple[TransitProvider, ...]:
-    """Flatten packs → providers, rejecting duplicate provider ids.
-
-    Provider id is the lookup key for by_id(), the wizard's card dispatch, and
-    the gating reverse-lookup — a duplicate would silently shadow (first-wins)
-    and misroute every one of those. Fail LOUD at import time on a developer
-    mistake, mirroring the DAC registry's dedupe guard, rather than shipping
-    a silent shadow."""
-    seen: set[str] = set()
-    out: list[TransitProvider] = []
-    for pack in packs:
-        for provider in pack.providers:
-            if provider.id in seen:
-                raise ValueError(
-                    f"duplicate transit provider id {provider.id!r}: provider "
-                    "ids must be unique across all city packs (they key by_id, "
-                    "the wizard card dispatch, and gating)."
-                )
-            seen.add(provider.id)
-            out.append(provider)
-    return tuple(out)
-
-
-REGISTRY: tuple[TransitProvider, ...] = _derive_registry(CITY_PACKS)
-
-
-def pack_for_provider(provider_id: str) -> CityPack | None:
-    """The city pack a provider belongs to ("nyc_subway" -> NYC_PACK).
-
-    Reverse of the pack→providers containment. The /assistant/transit/ wizard uses it
-    to gate a provider's card on its pack being enabled — a configured
-    provider in a disabled city shouldn't render an active card, since its
-    tools won't register at runtime."""
-    for pack in CITY_PACKS:
-        if any(p.id == provider_id for p in pack.providers):
-            return pack
-    return None
-
-
-def enabled_pack_ids(env: Mapping[str, str]) -> tuple[str, ...]:
-    """City packs the household has turned on, from JASPER_TRANSIT_CITIES
-    (comma-separated pack ids, written by the /assistant/transit/ wizard).
-
-    Absent vs present is the load-bearing distinction:
-
-      - **Key absent** (None) → ALL packs. An install predating the toggle
-        keeps its transit untouched. This is the non-breaking default; each
-        provider is still independently gated by its own config downstream
-        (a pack being "on" only makes its providers *eligible*; an
-        unconfigured provider produces no tool).
-      - **Key present** → exactly the listed packs, even if the value is
-        empty. An empty/whitespace value therefore means "no cities" — the
-        household explicitly turned everything off in the wizard (uncheck
-        all). Without this, unchecking all cities would round-trip through
-        an empty string and silently re-enable everything.
-
-    Unknown ids are ignored so a removed pack can't strand the setting."""
-    raw = env.get(TRANSIT_CITIES_ENV)
-    if raw is None:  # key absent entirely → legacy "all packs" default
-        return tuple(pack.id for pack in CITY_PACKS)
-    wanted = {tok.strip() for tok in raw.split(",") if tok.strip()}
-    return tuple(pack.id for pack in CITY_PACKS if pack.id in wanted)
-
-
-def enabled_packs(env: Mapping[str, str]) -> tuple[CityPack, ...]:
-    """The enabled CityPacks, in registry order (see enabled_pack_ids)."""
-    ids = set(enabled_pack_ids(env))
-    return tuple(pack for pack in CITY_PACKS if pack.id in ids)
 
 
 @dataclass(frozen=True)
 class ActiveTransit:
-    """The live transit surface for the household's enabled city packs —
-    what `active_transit` hands the voice daemon.
+    """The live transit surface — what `active_transit` hands the voice
+    daemon.
 
     A *managed result*: it owns the built clients and closes them via
     `aclose()`, so the daemon treats transit as one subsystem with a
@@ -219,6 +110,7 @@ class ActiveTransit:
     tools: list  # flat list to register on the tool registry
     configured: bool  # True iff ≥1 transit tool actually registered
     clients: list  # built clients, owned for lifecycle — close via aclose()
+    provider_ids: tuple[str, ...]  # providers whose client built
 
     async def aclose(self) -> None:
         """Close every built client that owns a resource (today only
@@ -239,16 +131,16 @@ class ActiveTransit:
 
 
 def active_transit(env: Mapping[str, str]) -> ActiveTransit:
-    """Build clients + collect voice tools for every provider in the
-    household's enabled city packs — the voice daemon's single entry point.
+    """Build clients + collect voice tools for every configured provider —
+    the voice daemon's single entry point.
 
     Takes only the env MAPPING (the daemon passes `os.environ`): each provider
     parses its OWN keys in `build_client(env)`, so this never needs the typed
     `Config` and adding a provider/city needs no `jasper/config.py` edit.
 
-    A pack being enabled only makes its providers *eligible*; each provider
-    still produces a client (and tools) only when its own config is set
-    (its `build_client` returns None otherwise). Returns an `ActiveTransit`:
+    A provider produces a client (and tools) only when its own config is
+    set (its `build_client` returns None otherwise). Returns an
+    `ActiveTransit`:
 
       - `.tools`: flat list to register on the tool registry.
       - `.configured`: True iff at least one transit TOOL actually
@@ -265,37 +157,41 @@ def active_transit(env: Mapping[str, str]) -> ActiveTransit:
     grows an `aclose` method and is closed for free)."""
     tools: list = []
     clients: list = []
-    for pack in enabled_packs(env):
-        for provider in pack.providers:
-            # Build each provider independently and behind a guard. The voice
-            # daemon calls this at startup BEFORE its main try/except, and
-            # make_tools() lazily imports each provider's tool factory — so a
-            # broken provider (ImportError in a tool module, a client
-            # constructor that raises) would otherwise propagate out of run()
-            # and crash the WHOLE daemon, taking weather/timers/smart-home down
-            # with it. Instead it degrades to "no tools for this provider",
-            # mirroring the HA/Google tool factories returning [] on failure.
-            pid = getattr(provider, "id", type(provider).__name__)
-            try:
-                client = provider.build_client(env)
-            except Exception:  # noqa: BLE001
-                logger.exception(
-                    "transit provider %s build_client failed; skipping it", pid,
-                )
-                continue
-            if client is None:
-                continue
-            # Track the client for cleanup before make_tools, so a pooled
-            # client whose make_tools then raises is still closed on shutdown.
-            clients.append(client)
-            try:
-                tools.extend(provider.make_tools(client))
-            except Exception:  # noqa: BLE001
-                logger.exception(
-                    "transit provider %s make_tools failed; skipping its tools",
-                    pid,
-                )
-    return ActiveTransit(tools=tools, configured=bool(tools), clients=clients)
+    provider_ids: list[str] = []
+    for provider in REGISTRY:
+        # Build each provider independently and behind a guard. The voice
+        # daemon calls this at startup BEFORE its main try/except, and
+        # make_tools() lazily imports each provider's tool factory — so a
+        # broken provider (ImportError in a tool module, a client
+        # constructor that raises) would otherwise propagate out of run()
+        # and crash the WHOLE daemon, taking weather/timers/smart-home down
+        # with it. Instead it degrades to "no tools for this provider",
+        # mirroring the HA/Google tool factories returning [] on failure.
+        pid = getattr(provider, "id", type(provider).__name__)
+        try:
+            client = provider.build_client(env)
+        except Exception:  # noqa: BLE001
+            logger.exception(
+                "transit provider %s build_client failed; skipping it", pid,
+            )
+            continue
+        if client is None:
+            continue
+        # Track the client for cleanup before make_tools, so a pooled
+        # client whose make_tools then raises is still closed on shutdown.
+        clients.append(client)
+        provider_ids.append(pid)
+        try:
+            tools.extend(provider.make_tools(client))
+        except Exception:  # noqa: BLE001
+            logger.exception(
+                "transit provider %s make_tools failed; skipping its tools",
+                pid,
+            )
+    return ActiveTransit(
+        tools=tools, configured=bool(tools), clients=clients,
+        provider_ids=tuple(provider_ids),
+    )
 
 
 def by_id(provider_id: str) -> TransitProvider | None:
@@ -331,22 +227,15 @@ def all_env_keys() -> tuple[str, ...]:
 __all__ = [
     "ActiveTransit",
     "BoundingBox",
-    "CITY_PACKS",
-    "CityPack",
     "CredentialSpec",
-    "NYC_PACK",
     "ProviderKind",
     "REGISTRY",
     "Stop",
-    "TRANSIT_CITIES_ENV",
     "TransitError",
     "TransitProvider",
     "active_transit",
     "all_env_keys",
     "by_id",
     "covering",
-    "enabled_pack_ids",
-    "enabled_packs",
     "haversine_miles",
-    "pack_for_provider",
 ]

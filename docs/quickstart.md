@@ -1,143 +1,100 @@
 # JTS QUICKSTART
 
-From "I just bought a Pi" to a working JTS speaker. Much of the wait is
-the speaker building software by itself; first-install duration varies
-substantially by Pi model.
+From "I just bought a Pi" to a working JTS speaker. This is the one install
+path. Much of the wait is the speaker building software by itself; the first
+install takes much longer on a Pi Zero 2 W than on a Pi 5.
 
 > [!TIP]
-> **Using Claude Code?** Skip this doc and just say *"set up a Pi"*
-> (or similar). Claude auto-invokes the [`/onboard-pi`](../.claude/commands/onboard-pi.md)
-> skill and walks you through every step interactively — Raspberry Pi
-> Imager, SD card flash, first boot, network discovery, install, and
-> the first setup pages. This QUICKSTART is the same flow in
-> human-readable form, for when you want to read it yourself.
+> **Using Claude Code?** Say *"set up a Pi"*. Claude loads the
+> [`/onboard-pi`](../.claude/commands/onboard-pi.md) skill and walks you
+> through these same steps one at a time.
 
 This guide supports two hardware paths:
 
-- **Full speaker:** Raspberry Pi 5 (2 GB recommended) plus the voice,
-  microphone, DAC, amplifier, and speaker hardware from
-  [README.md](../README.md#hardware).
-- **Streambox:** Raspberry Pi Zero 2 W, microSD card (16 GB+), an
-  appropriate 5 V supply, a supported output DAC, amplifier, speakers,
-  and the adapters/cables needed for the Pi's USB data port. It provides
-  local music streaming, DSP, grouping, and management without the local
-  voice/microphone brain.
+- **Full speaker:** Raspberry Pi 5 (2 GB recommended) plus the microphone,
+  DAC, amplifier and speaker hardware from [README.md](../README.md#hardware).
+- **Streambox:** Raspberry Pi Zero 2 W, a 5 V supply, a supported output DAC,
+  amplifier, speakers, and the adapters for the Pi's USB data port. It plays
+  music and does DSP, grouping and management, but has no local microphone.
 
-The installer detects the board on a fresh setup, persists the resolved
-`full` or `streambox` profile, and reports it in the completion banner. Do
-not set `JASPER_INSTALL_PROFILE` during ordinary onboarding.
+Both paths need a microSD card of 32 GB or more. The installer detects the
+board, saves the resolved `full` or `streambox` profile, and reports it when it
+finishes. Do not set `JASPER_INSTALL_PROFILE` yourself.
 
-You also need a laptop or desktop on your home Wi-Fi and a
-2.4 GHz Wi-Fi network the Pi can join. Put the Pi on the **same
-Wi-Fi network as your computer** during setup; the laptop talks to
-it by local hostname.
+You also need a laptop or desktop and a 2.4 GHz Wi-Fi network. Put the Pi on
+the **same Wi-Fi network as your computer**; the computer finds it by its
+local hostname.
 
----
+**Hostname.** The examples use `jts`, so the address is `jts.local`. If you
+pick another name in Imager (for example `kitchen`), use `kitchen.local`
+everywhere this guide says `jts.local`.
 
-## Before you start: two names to remember
+**Optional, and what costs money:**
 
-The recommended first hostname is `jts`. If you use that, the Pi's
-local network name will be:
-
-```sh
-jts.local
-```
-
-If you choose a different hostname in Raspberry Pi Imager, carry that
-name forward everywhere. For example, if you type `jts3`, then later
-commands and browser URLs use:
-
-```sh
-jts3.local
-```
-
-The examples below use `jts.local`. Substitute your own
-`<hostname>.local` if you picked something else.
-
----
-
-## Before you start: Raspberry Pi Imager
-
-Use **Raspberry Pi Imager 2.0.6 or later** from
-[raspberrypi.com/software](https://www.raspberrypi.com/software/).
-Check the installed version from **Raspberry Pi Imager -> About**.
-
-Older 2.0.x releases had a Trixie customization bug when public-key
-SSH was selected. The beginner path below uses password-based SSH
-instead, but installing the current Imager keeps the setup boring in
-the best way.
+- **Voice assistant:** you need an API key from Gemini, OpenAI or Grok. The
+  provider bills you for each conversation.
+- **Transit:** works only in New York City. Subway and Citi Bike need no key;
+  bus needs a free MTA BusTime key; Citi Bike also covers Jersey City and
+  Hoboken.
+- **Spotify voice control:** you need your own free Spotify developer app
+  (its Client ID).
 
 ---
 
 ## 1. Flash the Pi
 
-1. Insert a microSD card (16 GB+) into your computer.
-2. Open Raspberry Pi Imager and choose:
-   - **Device**: the Raspberry Pi model you actually have
-   - **OS**:
-     **Raspberry Pi OS -> Raspberry Pi OS (Other) -> Raspberry Pi OS Lite (64-bit)**
-   - **Storage**: your SD card
-3. Imager asks if you want to customise the OS. Choose **Edit
-   Settings** or **Yes**.
-4. Step through the customization screens:
-   - **Hostname**: type `jts` for your first speaker, or another
-     simple name like `jts3`, `kitchen`, or `bedroom`. If you pick
-     `jts3`, remember that the address later is `jts3.local`.
-   - **Localisation**: pick your **Capital city**, then confirm the
-     **Time zone** and **Keyboard layout** that Imager fills in.
-   - **User**: username `pi`, then choose and confirm a password.
-     Write this password down for the next step. The beginner path
-     assumes username `pi`; custom users via `--user` / `PI_USER` are
-     advanced and currently supported for onboarding/deploy only.
-     Passwordless sudo is optional for unattended deploys; if you leave
-     it off, the deploy script can prompt for the sudo password through
-     SSH when needed.
-   - **Wi-Fi**: select the same Wi-Fi network your computer is on.
-     Enter the Wi-Fi password. Leave hidden-network options alone
-     unless your network is actually hidden.
-   - **Remote Access / SSH**: turn SSH on and choose
-     **password authentication**. Public-key authentication is an
-     advanced option; you do not need it in Imager for the beginner
-     path.
-   - **Raspberry Pi Connect**: leave it off. JTS does not use it.
-   - **Interfaces & Features**: leave the defaults. JTS configures
-     the hardware features it needs during install.
-5. Save the settings and write the card.
-6. When Imager finishes, it usually auto-ejects the SD card. Physically
-   remove it from your computer and put it into the Pi.
+Use **Raspberry Pi Imager 2.0.6 or later** from
+[raspberrypi.com/software](https://www.raspberrypi.com/software/) (check
+**Raspberry Pi Imager -> About**). Older 2.0.x releases break OS customisation
+on Trixie when public-key SSH is selected.
 
-If you ever need to inspect the card's `bootfs` partition after Imager
-finishes, physically remove and reinsert the SD card into your computer.
-Auto-eject means the files may not be visible until you do.
+1. Insert the microSD card into your computer.
+2. In Imager choose:
+   - **Device**: the Raspberry Pi model you have
+   - **OS**: **Raspberry Pi OS -> Raspberry Pi OS (Other) -> Raspberry Pi OS
+     Lite (64-bit)**
+   - **Storage**: your SD card
+3. When Imager asks to customise the OS, choose **Edit Settings** or **Yes**.
+4. Fill in the customisation screens:
+   - **Hostname**: `jts`, or another simple name.
+   - **Localisation**: your **Capital city** (this also sets the Wi-Fi
+     country), then confirm **Time zone** and **Keyboard layout**.
+   - **User**: username `pi` and a password. Write the password down.
+     Other usernames are advanced (`--user` / `PI_USER`) and only
+     onboarding and deploy support them.
+   - **Wi-Fi**: the same network your computer is on, and its password.
+   - **Remote Access / SSH**: on, with **password authentication**.
+   - **Raspberry Pi Connect**: off. JTS does not use it.
+   - **Interfaces & Features**: leave the defaults.
+5. Save and write the card. Imager usually ejects it when done; remove it.
 
 ---
 
 ## 2. Boot the Pi
 
-1. Insert the SD card into the Pi.
-2. Connect the hardware for your path. For a full speaker, connect the
-   Apple USB-C dongle, ReSpeaker XVF3800, amp, and speakers; see
-   [docs/bringup.md](bringup.md) Phase 1. For a Streambox, connect its
-   supported output DAC, amplifier, and speakers; there is no ReSpeaker.
-3. Power on the Pi. It should join Wi-Fi and start SSH in 45-90
-   seconds.
-4. From your computer, check that it is reachable:
+1. Put the SD card into the Pi.
+2. Connect the hardware:
+   - **Full speaker:** the Apple USB-C dongle in a USB-A port, with its 3.5 mm
+     plug in the amplifier input (the dongle does not show up as a sound card
+     when its jack is empty); the ReSpeaker XVF3800 in another USB port; the
+     amplifier on its own supply; the speakers on the amplifier.
+   - **Streambox:** its output DAC, amplifier and speakers. No microphone.
+3. Power on the Pi. It joins Wi-Fi in 45-90 seconds (longer on the first
+   boot).
+4. From your computer:
 
    ```sh
    ping jts.local
    ```
 
-   If you chose `jts3` as the hostname, run `ping jts3.local`
-   instead. If it does not respond, jump to the
-   [failure ladder](#failure-ladder).
+   No answer after two minutes? See the [failure ladder](#failure-ladder).
 
 ---
 
 ## 3. Onboard
 
 Install [uv](https://docs.astral.sh/uv/) on your computer (the deploy
-exports the Python lock file with it). Then clone the repo and run the
-onboarder:
+exports the Python lock file with it). Then, on your computer:
 
 ```sh
 git clone https://github.com/jaspercurry/JTS.git
@@ -145,368 +102,138 @@ cd JTS
 bash scripts/onboard.sh jts.local --adopt
 ```
 
-Use the hostname you chose in Imager. For example:
-
-```sh
-bash scripts/onboard.sh jts3.local --adopt
-```
-
-`--adopt` is the normal beginner path. It asks for the Pi password
-once, installs your laptop's SSH key for future deploys, writes this
-checkout's local target files, then installs JTS.
-
-If the script says your computer does not have an SSH key yet, run
-the command it prints:
+`--adopt` asks for the Pi password once and installs your computer's SSH key
+for later deploys. If the script says you have no SSH key, run the command it
+prints:
 
 ```sh
 ssh-keygen -t ed25519 -C "$(whoami)@$(hostname -s)-jts"
 ```
 
-Then rerun the same onboard command with `--adopt`. You do **not**
-need to re-flash the SD card or paste this key into Raspberry Pi
-Imager.
+then run the same `onboard.sh` command again. You do not need to re-flash.
 
-The onboarder will:
+The onboarder:
 
-1. **probe** — verify the Pi is reachable on the local network
-2. **adopt** — ask for the Pi password once and install your laptop's
-   SSH key
-3. **persist** — write `~/.ssh/config`, `.env.local`, and
-   `CLAUDE.local.md` so this checkout remembers the chosen Pi. If you
-   connect by IP, it records the Pi's hostname separately so the
-   speaker identity does not become an IP address.
-4. **install** — copy the repo to the Pi's `$HOME/jts` staging directory
-   and run `deploy/install.sh`, with a sudo preflight before upload.
-   Passwordless sudo runs unattended; otherwise an interactive terminal
-   prompts through SSH. The Pi consumes the staged source tree and
-   pinned/hash-checked source archives; it does not need `git` for the
-   normal install path.
-5. **validate** — run `jasper-doctor` and show the result
+1. **probe** — checks that the Pi answers on the network
+2. **auth** — installs your SSH key (with `--adopt`)
+3. **persist** — writes `~/.ssh/config`, `.env.local` and `CLAUDE.local.md`
+   so this checkout remembers the Pi
+4. **install** — copies the repo to the Pi and runs `deploy/install.sh`. If
+   the Pi needs a sudo password, the script asks for it through SSH and does
+   not store it.
+5. **validate** — runs `jasper-doctor` and shows the result
 
-When it finishes, you'll see a banner with the next URLs to visit.
+At the end it prints the next pages to open.
 
-> [!NOTE]
-> Advanced SSH-key path: if you already know how to put your public
-> key into Raspberry Pi Imager, you can choose public-key SSH there
-> and run `bash scripts/onboard.sh jts.local` without `--adopt`.
-> For first-time setup, password SSH plus `--adopt` is simpler.
+To deploy a later change from this checkout, use
+`bash scripts/deploy-to-pi.sh`. It is the only deploy path.
 
 ---
 
 ## 4. Configure (one-time)
 
-The completion banner reports the Pi model and installed profile. Follow
-that result rather than inferring the profile again from the board model.
-
-Both profiles play music and provide DSP, grouping, management, and assistant
-setup pages. **Full** supports always-on wake detection with a local mic.
-**Streambox** supports push-to-talk conversations while a remote with a mic is
-paired; it has no always-on wake or local mic/AEC stack. See
-[ADR-0217](adr/0217-a-streambox-runs-the-assistant-only-while-a-mic-bearing-remote-is-paired.md).
-
-Visit these pages from the same Wi-Fi. Replace `jts.local` with your hostname.
+Open these pages from a device on the same Wi-Fi.
 
 - **`http://jts.local/sound/speaker/`** — required first. Choose mono or
-  stereo, then passive or active. Audio stays off until you save this layout.
-- **`http://jts.local/assistant/voice/`** — required for assistant use.
-  Pick a provider (Gemini / OpenAI / Grok) and paste an API key.
-- **`http://jts.local/assistant/transit/`** — optional. NYC subway / bus /
-  Citi Bike. Geocode your address; pick stops.
-- **`http://jts.local/sources/`** — choose and enable music sources.
+  stereo, then passive or active. Audio stays off until you save a layout.
+- **`http://jts.local/assistant/voice/`** — required for the assistant. Pick
+  Gemini, OpenAI or Grok and paste your API key (paid; see above).
+- **`http://jts.local/sources/`** — turn music sources on or off.
 - **`http://jts.local/sound/`** — sound and output hardware.
-- **`http://jts.local/sound/pair/`** — group speakers.
-- **`http://jts.local/spotify/`** — optional. Connect a Spotify
-  account so "play Taylor Swift" works without your phone.
-- **`http://jts.local/speaker/`** — optional. Rename the speaker as it
-  appears in AirPlay, Spotify Connect, Bluetooth, and USB Audio pickers.
-- **`http://jts.local/bluetooth/`** — optional. Open a five-minute
-  no-code pairing window for phones and Bluetooth accessories.
-- **`http://jts.local/system/`** — the dashboard. Status, mic-mute,
-  software version, Wi-Fi.
+- **`http://jts.local/assistant/weather/`** — optional. Set your home location
+  here.
+- **`http://jts.local/assistant/transit/`** — optional, New York City only.
+- **`http://jts.local/spotify/`** — optional. Paste the Client ID of your own
+  Spotify developer app, then sign in each account. The default sign-in mode
+  goes through a static page that the JTS project hosts on GitHub Pages; the
+  manual mode uses no outside page.
+- **`http://jts.local/sound/pair/`** — optional. Group speakers.
+- **`http://jts.local/speaker/`** — optional. Rename the speaker as it shows in
+  AirPlay, Spotify Connect, Bluetooth and USB Audio.
+- **`http://jts.local/bluetooth/`** — optional. Open a five-minute pairing
+  window for a phone.
+- **`http://jts.local/system/`** — the dashboard: status, mic mute, software
+  version, Wi-Fi.
 
-If the banner says audio is safely parked because no output DAC was
-detected, connect a supported DAC (the standard build uses the Apple USB-C →
-3.5mm dongle with its analog plug attached), then open `/sound/`. That hardware
-next step does not mean installation failed.
+**Full** speakers listen for a wake word with their own microphone.
+**Streambox** speakers have no wake word; the assistant works push-to-talk
+while a remote with a microphone is paired
+([ADR-0217](adr/0217-a-streambox-runs-the-assistant-only-while-a-mic-bearing-remote-is-paired.md)).
 
----
-
-## What you have now
-
-A speaker that:
-- Plays music from any device that supports AirPlay 2, Spotify
-  Connect, or Bluetooth A2DP.
-- Has every wizard URL persisted across reboots.
-
-Future Claude Code sessions in this checkout will automatically
-read `CLAUDE.local.md` and know which Pi you're targeting — no
-re-onboarding needed.
+If the banner says audio is parked because no output DAC was found, connect a
+supported DAC and open `/sound/`. The install did not fail.
 
 ---
 
-## Failure ladder
+## 5. Microphone echo cancel (full speaker)
 
-When something goes wrong, work down the symptom that matches what
-you actually observed.
+Echo cancel lets the speaker hear you while it plays music. It works on the
+ReSpeaker XVF3800 USB 4-Mic Array (the legacy square/circular board) as soon
+as it runs the 6-channel firmware, on a default delay. One alignment run then
+measures the delay for your DAC. A 2-channel XVF, a ReSpeaker Flex, or
+any other microphone also works, with no echo cancel ([ADR-0458](adr/0458-there-is-one-audio-input-path.md)).
 
-### "I can't reach `<hostname>.local`"
+1. Open `http://jts.local/assistant/wake/`. If the microphone firmware card
+   offers an update, start it. JTS downloads the hash-checked firmware for the
+   detected board and flashes it (about a minute). From a shell on the Pi the
+   same tool is `sudo /opt/jasper/.venv/bin/jasper-xvf-firmware-update`.
+2. On the same page, start the alignment. It plays audible sweeps for about
+   two minutes: keep the room quiet and nothing else playing. From a shell:
+   `sudo /opt/jasper/.venv/bin/jasper-aec-commission`.
+3. Check `http://jts.local/assistant/wake/detection.json`. When it worked:
+   `firmware_update.state` is `current`, `commission.state` is `passed`, and
+   `audio_profile.active` is `xvf_chip_aec`. A microphone with no echo cancel
+   shows `audio_profile.active` as `direct_mic`.
 
-1. **Use the hostname you chose.** If you typed `jts3` in Imager,
-   the address is `jts3.local`, not `jts.local`.
-2. **Same Wi-Fi.** Confirm your computer is on the same Wi-Fi network
-   you entered in Imager. Guest networks and phone hotspots often
-   block local-device discovery.
-3. **Wait two minutes.** The first boot can take longer than a normal
-   boot while Raspberry Pi OS expands the filesystem.
-4. **Pi Imager version.** Run **Raspberry Pi Imager -> About**. If it
-   is older than 2.0.6, upgrade Imager, re-flash, and try again.
-5. **Find the Pi's IP from your router.** Most home routers have an
-   admin page (often `http://192.168.1.1`) that lists connected
-   devices. Look for `jts`, `jts3`, or whatever hostname you set.
-   Re-run with the IP:
+Never send `SAVE_CONFIGURATION` to the XVF3800: it can brick the chip.
 
-   ```sh
-   bash scripts/onboard.sh 192.168.1.42 --adopt
-   ```
-
-   The script queries the Pi's hostname and records that as
-   `JASPER_HOSTNAME`. If you already know the intended speaker name,
-   make it explicit:
-
-   ```sh
-   bash scripts/onboard.sh 192.168.1.42 --adopt --speaker-hostname jts.local
-   ```
-
-6. **ARP scan for Pi MAC OUIs** from your computer:
-
-   ```sh
-   arp -a | grep -iE 'b8:27:eb|d8:3a:dd|dc:a6:32|2c:cf:67'
-   ```
-
-7. **USB-C gadget rescue** (Pi 5, when Wi-Fi has not come up at all):
-   - Power the Pi from the **GPIO 5V/GND header**, not the USB-C
-     port. The USB-C port has to be free for the data connection.
-   - Connect a **USB-A -> USB-C** cable from your computer to the Pi's
-     USB-C port. USB-C to USB-C cables hit an open kernel bug
-     ([raspberrypi/linux#6289](https://github.com/raspberrypi/linux/issues/6289))
-     and do not work reliably.
-   - On Apple Silicon Macs there is a known USB-PD interaction
-     ([raspberrypi/linux#6569](https://github.com/raspberrypi/linux/issues/6569))
-     that can break detection; try a Linux laptop if available.
-   - Pi appears at `10.12.194.1`:
-
-     ```sh
-     bash scripts/onboard.sh 10.12.194.1 --adopt
-     ```
-
-   **This isn't just a first-boot trick where gadget hardware is available.**
-   Once JTS is installed, the same USB-C port carries its own default-on
-   management network (independent of Raspberry Pi OS's rescue gadget and the
-   optional USB Audio Input source). A Zero-class product instead reserves its
-   single OTG data port for a USB output DAC unless a registered I²S DAC leaves
-   it free. On a gadget-capable product, plug a
-   laptop in at any time, any day, and `http://<JASPER_HOSTNAME>/`
-   (e.g. `http://jts.local/`) resolves over the speaker-derived private
-   `/30` even if the Pi has no Wi-Fi at all. Installed JTS deliberately has no
-   fleet-wide fixed IP fallback: `10.12.194.1` above belongs to the separate
-   Pi Imager rescue gadget (or a preserved legacy JTS migration).
-
-### "Onboarding says no SSH key was found"
-
-The beginner path still creates a laptop SSH key for future deploys;
-it just does that after the Pi is already on the network. Run:
-
-```sh
-ssh-keygen -t ed25519 -C "$(whoami)@$(hostname -s)-jts"
-```
-
-Then rerun:
-
-```sh
-bash scripts/onboard.sh jts.local --adopt
-```
-
-That runs `ssh-copy-id` once (you'll type the password) and then
-uses pubkey auth for everything after. If passwordless sudo is not
-enabled, the later deploy step prompts for the sudo password through
-an interactive SSH session; it is not stored.
-
-Use your chosen hostname in place of `jts.local`.
-
-### "Ping works but SSH or adoption fails"
-
-Check the basics first:
-
-1. The username in Imager should be `pi`.
-2. The password is the one you typed in Imager's User screen.
-3. SSH must be enabled in Imager with password authentication.
-
-Then rerun:
-
-```sh
-bash scripts/onboard.sh jts.local --adopt
-```
-
-If you chose public-key authentication in Imager instead, omit
-`--adopt`:
-
-```sh
-bash scripts/onboard.sh jts.local
-```
-
-### "Imager said it customized the OS but the Pi acts unconfigured"
-
-This usually means either the wrong SD card was written, the Pi joined
-a different network, or an older Imager build hit a customization bug.
-Use your router's connected-device list to look for either your chosen
-hostname or `raspberrypi`.
-
-If you find an IP, onboard with:
-
-```sh
-bash scripts/onboard.sh 192.168.1.42 --adopt
-```
-
-Because the hostname may still be `raspberrypi`, either pass the
-intended identity during onboarding:
-
-```sh
-bash scripts/onboard.sh 192.168.1.42 --adopt --speaker-hostname jts.local
-```
-
-or rename the Pi after onboarding:
-
-```sh
-ssh pi@192.168.1.42 'sudo hostnamectl set-hostname jts && sudo reboot'
-```
-
-After the reboot, substitute the hostname you chose, such as
-`jts.local` or `jts3.local`.
-
-### "deploy says non-interactive sudo failed"
-
-SSH worked, but the Pi user needs a password for sudo and the deploy
-is not attached to an interactive terminal. Nothing was rsynced yet.
-
-Run the same command from a terminal so it can prompt through SSH, or
-enable passwordless sudo deliberately for that user and rerun. JTS does
-not install broad sudoers rules for you.
-
-### "install.sh failed partway through"
-
-Re-run the same command. `install.sh` is idempotent — already-done
-steps are detected and skipped.
-
-If it keeps failing on the same step, pull the journal to see what
-went wrong:
-
-```sh
-bash scripts/fetch-pi-logs.sh
-ls logs/   # most recent journal is symlinked as *-latest.log
-```
-
-### "Onboarding succeeded but `jasper-doctor` shows warnings"
-
-Open `http://jts.local/system/` — or your chosen hostname's `/system/`
-page. The dashboard surfaces the same checks with more context and
-remediation links. Common warnings:
-
-- **XVF firmware is 2-channel** — software AEC stays off until you
-  DFU-flash 6-channel firmware. See
-  [docs/bringup.md "XVF firmware: switch to 6-channel variant via DFU"](bringup.md#xvf-firmware-switch-to-6-channel-variant-via-dfu).
-- **Voice provider not configured** — visit `/assistant/voice/` and paste an
-  API key.
-- **Apple USB-C dongle not detected** — check that headphones (or
-  the amp's input) are physically connected. The dongle is a smart
-  cable and refuses to enumerate as a USB audio class device unless
-  something is plugged into its analog jack.
+Then say **"Jarvis"**, wait for the chirp, and ask *"What time is it?"*. To
+pick another wake word, use the same page. The default Jarvis model is MIT
+licensed; the stock openWakeWord models are non-commercial
+([LICENSE-third-party.md](../LICENSE-third-party.md)).
 
 ---
 
 ## Multi-Pi households
 
-A second speaker is just a second checkout with its own `.env.local`.
-Worktrees work fine too.
+A second speaker is a second checkout with its own `.env.local`:
 
 ```sh
-# In a fresh terminal:
-cd ~/Code
 git clone https://github.com/jaspercurry/JTS.git JTS-kitchen
 cd JTS-kitchen
-bash scripts/onboard.sh jts2.local --adopt
+bash scripts/onboard.sh kitchen.local --adopt
 ```
 
-That checkout's `.env.local` will point at `jts2.local`. Switching
-between Pis is `cd` between the two checkouts. The `~/.ssh/config`
-aliases (`ssh jts`, `ssh jts2`) work from anywhere.
-
-If you'd rather keep a single checkout and flip the active target,
-use the `scripts/use` helper after both Pis have been onboarded at
-least once:
+Pick a hostname that no other speaker uses. To keep one checkout and switch
+its target after both speakers are onboarded:
 
 ```sh
-bash scripts/use jts2.local      # flip this checkout to jts2
-bash scripts/use jts.local       # flip back
+bash scripts/use kitchen.local
 ```
 
-That just rewrites `.env.local` and `CLAUDE.local.md` — no
-re-install, no SSH activity.
-
-Inside Claude Code, each checkout gets its own `CLAUDE.local.md`
-loaded into context automatically, so a Claude session in the
-kitchen checkout knows it targets `jts2.local`, and a session in
-the living-room checkout knows it targets `jts.local`.
+That rewrites `.env.local` and `CLAUDE.local.md` only.
 
 ---
 
 ## FAQ
 
-**Why password SSH in Imager?**
+**Where does state live?** On the Pi: `/etc/jasper/jasper.env` and the
+page-owned files under `/var/lib/jasper/`. On your computer: `.env.local` and
+`CLAUDE.local.md` in the checkout (both gitignored). `PI_HOST` is the SSH
+target; `JASPER_HOSTNAME` is the speaker's name. See [AGENTS.md](../AGENTS.md).
 
-It matches what a first-time Raspberry Pi Imager user sees: type a
-username, type a password, turn SSH on. The JTS onboarder then uses
-`--adopt` to install your laptop SSH key after the Pi boots. You type
-the password once; future deploys use the key.
+**Does this need Claude Code?** No. Every step is plain bash.
 
-Public-key SSH in Imager is still fine for advanced users who already
-know where their public key lives. It is no longer the beginner path.
+**How do I uninstall JTS?** There is no uninstall script. Re-flash the SD card.
 
-**What about passwordless sudo?**
-
-Do not worry about it during the beginner Imager flow. Use the normal
-Raspberry Pi OS user setup, keep the password you chose, and let the
-onboarding script tell you if the image needs anything unusual.
-
-**What about a custom JTS-branded OS image?**
-
-Not shipped yet. The supported path is still stock Raspberry Pi OS
-Lite + `install.sh`, while the release-artifact and optional-feature
-foundations are being built for a future fast-start image.
-
-**Does this work without Claude Code?**
-
-Yes. Every command above is plain bash. Claude Code just gives
-you a friendlier surface when something breaks (it can read the
-logs, explain the failure, suggest the next step). The shell
-script does the actual work.
-
-**Where does Pi-side state live?**
-
-`/etc/jasper/jasper.env` (operator-set), `/var/lib/jasper/*.env`
-(wizard-owned). The Pi-side single source of truth for "what
-hostname am I" is `JASPER_HOSTNAME`.
-
-**Where does laptop-side state live?**
-
-`.env.local` and `CLAUDE.local.md` in each repo checkout, both
-gitignored, both written by `scripts/onboard.sh`. `.env.local` records
-`PI_HOST` as the SSH target and `JASPER_HOSTNAME` as the speaker's
-hostname/cert identity, which may differ when you connect by IP. See
-[AGENTS.md](../AGENTS.md).
+**Where are USB audio input and Home Assistant?** In
+[docs/bringup.md](bringup.md).
 
 ---
 
-When something breaks that isn't in the failure ladder, the
-[docs/](.) directory has subsystem deep-dives. The full bringup
-walkthrough — including the XVF firmware DFU flash — is in
-[docs/bringup.md](bringup.md).
+## Failure ladder
+
+All troubleshooting lives in one place:
+[docs/bringup.md, Common failure modes](bringup.md#common-failure-modes). It
+starts with "I can't reach `<hostname>.local`" and the other install
+failures, then covers wake, voice and playback.

@@ -2,21 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the peering integration in jasper.voice_daemon.
-
-Covers:
-  - The `_frame_rms_dbfs` helper produces correct dBFS for known
-    input waveforms (a numeric correctness gate).
-  - `_arbitrate_acquire_drain`'s late-cancel gates: a mic mute or an
-    open measurement window between wake-frame dispatch and this task
-    starting aborts before arbitration, cleanly.
-
-PeeringClient's own arbitration and session-notice behavior (the
-WIN/LOSE fail-open guarantee) is covered by
-tests/test_peering_client.py. Full wake-handler integration is covered
-by the existing voice-daemon-on-Pi smoke tests; it depends on real
-openWakeWord + real audio I/O which can't run on CI.
-"""
+"""Tests for the peering integration in jasper.voice_daemon."""
 from __future__ import annotations
 
 import asyncio

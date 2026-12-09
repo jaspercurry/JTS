@@ -2,12 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The wire vocabulary is byte-identical to the literals it replaced.
-
-Every expected value below is the exact string the sender spelled before
-``jasper.platform.wire`` owned it, so a formatter change that would move a byte
-on the fan-in, mux or TTS socket fails here.
-"""
+"""The wire vocabulary is byte-identical to the literals it replaced."""
 from __future__ import annotations
 
 import re
@@ -54,8 +49,6 @@ _CONTEXT = EffectiveVolumeContext(
     (wire.TTS_CONTENT_METER_RESUME, "CONTENT_METER_RESUME"),
     (wire.tts_program_duck(True), "PROGRAM_DUCK_ON"),
     (wire.tts_program_duck(False), "PROGRAM_DUCK_OFF"),
-    (wire.tts_gain(-12.0), "GAIN -12.000"),
-    (wire.tts_gain(0.12345), "GAIN 0.123"),
     (wire.tts_audio(1920), "AUDIO32 1920"),
     (wire.tts_segment_start("speech", "item-7", None), "SEGMENT_START speech item-7"),
     (
@@ -118,7 +111,6 @@ def test_unmuted_volume_context_carries_the_zero_token():
     (wire.TTS_CONTENT_METER_RESUME, TTS_PROTOCOL_RS),
     (wire.tts_program_duck(True), TTS_PROTOCOL_RS),
     (wire.tts_program_duck(False), TTS_PROTOCOL_RS),
-    (wire.tts_gain(0.0), TTS_PROTOCOL_RS),
     (wire.tts_audio(0), TTS_PROTOCOL_RS),
     (wire.tts_segment_start("k", "i", None), TTS_PROTOCOL_RS),
     (wire.tts_volume_context(_CONTEXT), TTS_PROTOCOL_RS),

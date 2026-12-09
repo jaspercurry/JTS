@@ -3,22 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """MS-17's structural pin: the measurement engine does not know who moved the mic.
-
-MS-17 (ADR-0228) states the invariant and names this test as the thing that
-makes it operable rather than aspirational: the engine
-below the front-end seam imports nothing from the arm tooling and nothing from
-the web front end, so a third mover — phone-guided, or whatever comes next — is
-added with zero engine edits.
-
-Same family as ``tests/test_audio_measurement_boundary_ssot.py``'s
-``test_package_boundary_holds``: an AST walk, not a
-grep, so a deferred import inside a function body is caught exactly like a
-top-level one.
-
-``ENGINE_ROOTS`` is today's engine, not its final shape. The plan's waves move
-the analysis layer and the session graph into the engine; each wave that adds a
-package adds it here, in the same PR. A root that stops existing fails the
-liveness check below rather than silently narrowing the scan.
+See ADR-0228.
 """
 from __future__ import annotations
 
@@ -68,12 +53,7 @@ ARM_MODULES_THAT_MUST_EXIST: tuple[str, ...] = (
 
 
 def _imported_names(path: Path) -> list[tuple[int, str]]:
-    """Every module name this file imports, absolute and relative alike.
-
-    Relative imports are resolved against the file's own package so
-    ``from ..arm_walk import x`` is compared as ``jasper.active_speaker.arm_walk``
-    and cannot hide behind its dots.
-    """
+    """Every module name this file imports, absolute and relative alike."""
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     package = list(path.relative_to(REPO_ROOT).parts[:-1])
     names: list[tuple[int, str]] = []
@@ -124,13 +104,7 @@ def test_the_forbidden_vocabulary_still_names_real_modules():
 
 @pytest.mark.parametrize("root", ENGINE_ROOTS)
 def test_the_engine_imports_no_mover_and_no_front_end(root: str):
-    """MS-17: no analysis, gate, or record semantic may branch on mover identity.
-
-    An import is the first way that branch gets written, and it is the one a
-    reviewer misses. If this fails, the engine grew a dependency on WHO placed
-    the mic: move the caller above the seam and pass the answer in as
-    ``measure(position=...)``.
-    """
+    """MS-17: no analysis, gate, or record semantic may branch on mover identity."""
     engine = REPO_ROOT / root
     assert engine.is_dir(), f"{root} is not a directory — repoint ENGINE_ROOTS"
 

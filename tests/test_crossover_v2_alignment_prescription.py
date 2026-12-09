@@ -5,11 +5,6 @@
 """Covers the request gate (shape, provenance, and the one derivation of the
 bound), the analysis publish site, the single-owner claim end to end into the
 emitted graph and its proof, and the receipt's provenance.
-
-The numbers in the candidate-set tests are the series-2 diagnosis's,
-deliberately: the harness exists to measure those candidates, and a test
-written against placeholder values would not have caught that the ``0 µs``
-control candidate cannot be expressed as a prescription at all.
 """
 
 from __future__ import annotations
@@ -108,12 +103,7 @@ def _read(
 
 
 def _arm(arm_us: float, **overrides: object) -> dict:
-    """One candidate as the session POST body carries it.
-
-    The positional parameter is deliberately NOT called ``delay_us``: several
-    tests below override that very key, and a same-named parameter would make
-    those calls a ``TypeError`` instead of a mutation.
-    """
+    """One candidate as the session POST body carries it."""
     body = {
         "kind": ALIGNMENT_PRESCRIPTION_KIND,
         "artifact_schema_version": ALIGNMENT_PRESCRIPTION_SCHEMA_VERSION,
@@ -239,13 +229,7 @@ def test_a_way_one_speaker_refuses_the_door_rather_than_blaming_its_corner():
     ],
 )
 def test_the_reader_is_strict_about_shape(mutation, reason):
-    """A string ``float()`` would coerce is refused, and so is a bool.
-
-    ``isinstance(True, int)`` is ``True`` in Python and ``float(True)`` is
-    ``1.0``, so a delay of "true" microseconds would otherwise validate. The
-    string rule is :func:`blend_filters_from_mapping`'s: accepting one makes
-    the reader's strictness depend on the encoder's habits.
-    """
+    """A string ``float()`` would coerce is refused, and so is a bool."""
     with pytest.raises(AlignmentPrescriptionRefused) as excinfo:
         _read(_arm(-450.0, **mutation), fc_hz=FC_HZ)
     assert excinfo.value.reason == reason
@@ -268,13 +252,7 @@ def test_a_non_mapping_prescription_is_refused(raw):
     ],
 )
 def test_the_envelope_is_checked_before_any_content_field(mutation, reason):
-    """The version+kind envelope, on the established shape.
-
-    Mirrors :mod:`~jasper.active_speaker.crossover_v2.driver_prescription`'s
-    own gate: a document naming the wrong kind is malformed, and one naming a
-    version this build does not speak is its own, distinct refusal — sent to
-    the vocabulary rather than merged into the generic shape reason.
-    """
+    """The version+kind envelope, on the established shape."""
     with pytest.raises(AlignmentPrescriptionRefused) as excinfo:
         _read(_arm(-450.0, **mutation), fc_hz=FC_HZ)
     assert excinfo.value.reason == reason
@@ -323,11 +301,7 @@ def test_every_refusal_reason_is_in_the_closed_vocabulary():
     ("word", "sign"), [(POLARITY_KEEP, 1), (POLARITY_INVERT, -1)],
 )
 def test_a_pinned_basin_survives_the_gate_as_a_word_and_a_sign(word, sign):
-    """Both directions: the bug is symmetric, so the pin has to be.
-
-    The word is what a prescriber writes and what the receipt banks; the sign is
-    what the fit searches over. One record owns both so the two cannot drift.
-    """
+    """Both directions: the bug is symmetric, so the pin has to be."""
     prescription = _read(_arm(-450.0, polarity=word))
 
     assert prescription.polarity == word
@@ -359,14 +333,7 @@ def test_an_unpinned_prescription_is_the_automatic_path_for_the_polarity():
     ),
 )
 def test_an_unknown_basin_is_refused_by_name_never_ignored(value):
-    """A silently-dropped pin would leave the round measuring a re-rolled basin.
-
-    Under the candidate's name, which is the same class of dishonesty the
-    delay half of this gate exists to prevent — so it refuses, and refuses
-    with its OWN reason rather than the generic malformed one, because a
-    misspelled basin sends an operator to the vocabulary and not to the
-    shape.
-    """
+    """A silently-dropped pin would leave the round measuring a re-rolled basin."""
     with pytest.raises(AlignmentPrescriptionRefused) as excinfo:
         _read(_arm(-450.0, polarity=value))
 
@@ -375,14 +342,7 @@ def test_an_unknown_basin_is_refused_by_name_never_ignored(value):
 
 
 def test_the_pinnable_basins_are_exactly_the_ones_a_candidate_admits():
-    """One vocabulary, pinned as a contract rather than as two literals.
-
-    The gate and
-    :class:`~jasper.active_speaker.measured_crossover_candidate.MeasuredCrossoverAlignment`
-    read the two words from the same module, but nothing structural stops one
-    side from later admitting a third. A pin the candidate would refuse is a
-    round that dies ten minutes downstream instead of at the tap.
-    """
+    """One vocabulary, pinned as a contract rather than as two literals."""
     from jasper.active_speaker import measured_crossover_candidate as mcc
     from jasper.active_speaker.crossover_v2 import alignment_prescription as ap
 
@@ -390,20 +350,7 @@ def test_the_pinnable_basins_are_exactly_the_ones_a_candidate_admits():
 
 
 def test_the_presets_declared_window_is_asked_at_the_tap_not_ten_minutes_later():
-    """The one bound here that does not rest on a requester-supplied number.
-
-    ``crossover_v2_flow.alignment_delay_plausible`` has always screened the
-    committed delay against the preset's ``delay_range_ms`` — but downstream,
-    inside the MEASURE capture rungs, at a screen whose household copy asks the
-    user to move the microphone. On a prescribed candidate that is a lie
-    about a number the request could have been refused for immediately, so
-    the gate asks the same declaration at the tap under its own reason.
-
-    Pinned on BOTH shipped shapes, because the difference is the whole point:
-    ``bc_de250_dayton_e150he44_v1`` declares 0.05–0.3 ms (0–400 µs expanded)
-    and would refuse the two best candidates outright, while tonight's speaker
-    declares 0–1 ms (0–1100 µs) and admits every one.
-    """
+    """The one bound here that does not rest on a requester-supplied number."""
     horn_verdicts = {}
     for arm_us in ARMS_US:
         try:
@@ -438,8 +385,7 @@ def test_the_declared_window_refuses_and_the_lobe_discloses():
 def test_a_preset_that_declares_no_window_discloses_the_lobe():
     """``None`` is ``alignment_delay_search_bounds_us``'s own answer for a
     preset with no ``delay_range_ms``, and it means nothing to gate on — the
-    same posture ``alignment_delay_plausible`` takes. It must not read as a
-    zero-width window that refuses everything.
+    same posture ``alignment_delay_plausible`` takes.
     """
     assert _read(_arm(-450.0), declared_bounds_us=None) is not None
 
@@ -455,13 +401,7 @@ def test_no_prescription_reads_as_the_automatic_path():
 
 
 def test_the_receipt_carries_kind_and_schema_version():
-    """The envelope, on the established shape.
-
-    Mirrors :data:`~jasper.active_speaker.crossover_v2.driver_prescription.
-    DriverPrescription.to_dict`'s ``kind``/``artifact_schema_version`` pair —
-    the same fields, the same job: a reader handed this record can tell what
-    it is without guessing from its field names alone.
-    """
+    """The envelope, on the established shape."""
     prescription = _read(_arm(-450.0), fc_hz=FC_HZ)
     record = prescription.to_dict()
     assert record["kind"] == ALIGNMENT_PRESCRIPTION_KIND
@@ -481,8 +421,7 @@ def test_the_old_unprefixed_names_colliding_with_blend_prescription_are_gone():
     """This module's own members of the three-name collision with
     :mod:`.blend_prescription` — ``PRESCRIPTION_MALFORMED`` /
     ``PRESCRIPTION_PROVENANCE_MISSING`` / ``PRESCRIPTION_REFUSAL_REASONS``,
-    each renamed here to an ``ALIGNMENT_``-prefixed name. The bare names must
-    not still be attributes of this module.
+    each renamed here to an ``ALIGNMENT_``-prefixed name.
     """
     from jasper.active_speaker.crossover_v2 import alignment_prescription as ap
 
@@ -499,14 +438,7 @@ def test_the_old_unprefixed_names_colliding_with_blend_prescription_are_gone():
 
 
 def _analyzed():
-    """A REAL published :class:`ProgramAnalysis`.
-
-    Through ``analyze_program_capture`` rather than ``_build_candidate``: the
-    two-owner defect this pins lived at the PUBLISH site, one function further
-    out, so a test that stopped at the candidate could not see it. The branches
-    are inverted relative to each other, so correlation reads the seed as
-    inverted and the flat sum has a real disagreement available to it.
-    """
+    """A REAL published :class:`ProgramAnalysis`."""
     from jasper.audio_measurement.program import build_measure_program
     from jasper.audio_measurement.program_analysis import (
         MeasurementGeometry,
@@ -531,13 +463,7 @@ def _analyzed():
 
 
 def test_the_publish_site_carries_the_selections_answer_not_its_own():
-    """The two-owner defect, pinned where it actually lived.
-
-    ``_analyze_measure`` re-derived this cross-check against a single
-    objective while the selection used the widened rule. Asserted on the
-    published estimate, and against the candidate the same analysis carries, so
-    the two cannot drift apart again without this failing.
-    """
+    """The two-owner defect, pinned where it actually lived."""
     automatic = _analyzed()
     assert automatic.alignment.polarity_agrees_with_sum is not None
     assert (
@@ -547,20 +473,7 @@ def test_the_publish_site_carries_the_selections_answer_not_its_own():
 
 
 def test_a_rejected_ripple_polish_reaches_the_durable_candidate_evidence(monkeypatch):
-    """The disclosure's second hop, on the REAL analysis.
-
-    A rejected polish commits the band-average seed, so ``trim_db`` and
-    ``trim_band_average_db`` come out equal — byte-identical to an admitted
-    no-op polish and to the one-sided skip. ``ripple_polish_rejected_delta_db``
-    is the only field that separates the three, and it is only worth carrying
-    if it survives the freeze into ``analysis_json``, which is what the receipt
-    binds by fingerprint. Pinned here rather than in the unit test for the
-    guard because the unit test stops at the candidate.
-
-    **Mutation guard.** Dropping the key from ``analysis_json`` fails the last
-    assertion while the candidate one still passes — which is exactly the
-    silent half-wiring this pins against.
-    """
+    """The disclosure's second hop, on the REAL analysis."""
     from jasper.active_speaker.crossover_v2.planning import analysis_json
     from jasper.audio_measurement import program_analysis as _pa
 
@@ -588,12 +501,7 @@ def test_a_rejected_ripple_polish_reaches_the_durable_candidate_evidence(monkeyp
 
 
 def _candidate_for(delay_us: float) -> MeasuredCrossoverCandidate:
-    """A candidate whose alignment came from a prescribed delay.
-
-    Built through the production fold — ``alignment_to_candidate_fields`` — so
-    the sign convention under test is the shipped one rather than a restatement
-    of it here.
-    """
+    """A candidate whose alignment came from a prescribed delay."""
     estimate = AlignmentEstimate(
         delay_us=delay_us,
         raw_delay_us=delay_us,
@@ -619,13 +527,7 @@ def _candidate_for(delay_us: float) -> MeasuredCrossoverCandidate:
 
 
 def test_a_prescribed_delay_reaches_the_graph_as_the_one_delay_field():
-    """The single-owner claim, at the far end of the chain.
-
-    The prescription is folded by the SAME function every automatic round goes
-    through, lands on the candidate's one alignment value, and is emitted as
-    one Delay filter. A negative prescription delays the WOOFER — the sign is
-    destroyed and re-encoded as the role, which is the fold's whole contract.
-    """
+    """The single-owner claim, at the far end of the chain."""
     candidate = _candidate_for(-450.0)
     assert candidate.alignment.delay_us == 450.0
     assert candidate.alignment.delay_role == "woofer"
@@ -642,12 +544,7 @@ def test_a_prescribed_delay_reaches_the_graph_as_the_one_delay_field():
 
 
 def test_moving_the_prescription_moves_that_field_and_nothing_else():
-    """Mutation-pinned one-owner: two candidates, one changed line.
-
-    Two same-sign candidates differ only in magnitude, so if any SECOND place
-    in the emitted graph carried the delay this diff would be wider than one
-    line.
-    """
+    """Mutation-pinned one-owner: two candidates, one changed line."""
     a = compile_candidate_config(_candidate_for(-350.0), playback_device="hw:ActiveDAC")
     b = compile_candidate_config(_candidate_for(-450.0), playback_device="hw:ActiveDAC")
     changed = [
@@ -662,10 +559,6 @@ def test_a_prescribed_arm_is_proved_by_the_ordinary_derivation():
     """No bypass: the candidate goes through the same compile-and-prove every
     automatic candidate does, including the headroom recompute and the static
     delay binding proof.
-
-    Mutation-pinned in the direction that matters — tamper the emitted delay
-    and the proof refuses by its own code, so a candidate whose graph does not
-    carry the prescribed number cannot reach a speaker.
     """
     candidate = _candidate_for(-450.0)
     yaml_text = compile_candidate_config(candidate, playback_device="hw:ActiveDAC")
@@ -705,15 +598,7 @@ def test_the_receipt_names_what_its_timing_rests_on():
 
 @pytest.mark.parametrize("word", (POLARITY_KEEP, POLARITY_INVERT))
 def test_a_pinned_arms_receipt_banks_the_basin_in_the_operators_own_words(word):
-    """What the round ASKED for, in the vocabulary it was asked in.
-
-    The receipt is the surface a human reads a week later to know why a
-    configuration was kept, and "invert" is the word the bench notes and the
-    candidate's own alignment use. The analysis frame's ``inverted`` lives on
-    the journal line beside the other two polarity fields; the two frames meet
-    at exactly one translation, which
-    ``test_a_pinned_basin_survives_the_gate_as_a_word_and_a_sign`` owns.
-    """
+    """What the round ASKED for, in the vocabulary it was asked in."""
     prescription = _read(_arm(-450.0, polarity=word), fc_hz=FC_HZ)
     banked = prescription.to_dict()
 

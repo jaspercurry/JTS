@@ -2,27 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pure analysis of an excitation-program capture (crossover conductor W1).
-
-Synthetic-fixture round-trips for
-docs/historical/crossover-measurement-productization-design.md §5.6. A "capture" is
-composed by convolving each program channel with a distinct synthetic driver
-IR (a band-passed impulse at a known delay/amplitude/polarity), summing to
-mono, applying a known global offset + clock drift ε + additive noise, and —
-for the glitch case — deleting a run of samples. The analysis must recover:
-
-  - clock drift ε within ±2 ppm (two identical woofer sweeps at a known
-    scheduled separation, design §3.1);
-  - tweeter-vs-woofer relative delay within ±5 µs, with the documented sign
-    convention (positive delay_us ⇒ tweeter earlier ⇒ delay the tweeter);
-  - polarity (correlation sign, cross-checked against the flatter sum);
-  - branch trims within ±0.3 dB;
-  - a dropped-buffer glitch ⇒ ``glitch_detected`` (capture must be rejected);
-  - per-segment clip runs;
-  - the CHECK behavioral linearity verdict (an AGC-compressed pilot delta fails).
-
-Runtime is kept low with short (≥0.5 s) sweeps and 48 kHz mono buffers.
-"""
+"""Pure analysis of an excitation-program capture (crossover conductor W1)."""
 
 from __future__ import annotations
 
@@ -250,13 +230,7 @@ def _synthesize(
 
 
 def _transfers(sections_by_role):
-    """What the HOST hands the kernel: per-role ``freqs -> complex response``.
-
-    The kernel may not import ``jasper.active_speaker``
-    (``tests/test_audio_measurement_boundary_ssot.py``), so priors carry the evaluated
-    transfer rather than the sections behind it. This mirrors
-    ``crossover_v2_flow._role_transfers``.
-    """
+    """What the HOST hands the kernel: per-role ``freqs -> complex response``."""
     return {
         role: functools.partial(crossover_response_complex, sections=sections)
         for role, sections in sections_by_role.items()
@@ -323,10 +297,6 @@ def test_measure_round_trip_recovers_drift_delay_polarity_trims(polarity_amp, ex
 def test_configured_path_conditioning_accepts_both_inclusive_boundaries():
     """Both ±12 dB VALUE boundaries admit: P exactly ON the floor, C/P exactly
     ON the limit.
-
-    Says nothing about the required-bin mask's FREQUENCY edges — the name reads
-    as though it covers those too, and it does not. Those are
-    ``test_configured_path_required_mask_frequency_edges_are_inclusive``.
     """
     floor = 10.0 ** (-12.0 / 20.0)
     limit = 10.0 ** (12.0 / 20.0)
@@ -346,19 +316,7 @@ def test_configured_path_conditioning_accepts_both_inclusive_boundaries():
 
 @pytest.mark.parametrize("edge", ["lo", "hi"])
 def test_configured_path_required_mask_frequency_edges_are_inclusive(edge):
-    """A violation sitting exactly ON a band edge is inside the policy.
-
-    Pins ``required = (freqs >= lo_hz) & (freqs <= hi_hz)``. Both comparisons,
-    one parameter each, because either could be flipped on its own. Flip one to
-    exclusive and that edge bin silently stops being required, so the ±12 dB
-    conditioning policy stops binding there and the composition admits a shape
-    §4.2 says to refuse.
-
-    Distinct from ``..._accepts_both_inclusive_boundaries``, which is about the
-    ±12 dB VALUE boundaries, and from
-    ``test_conditioning_binds_on_candidate_required_bins_not_the_driven_band``,
-    which is about the mask's SCOPE. This one is only about its edges.
-    """
+    """A violation sitting exactly ON a band edge is inside the policy."""
     # The whole guard rests on the edge landing exactly ON an FFT bin: off-grid,
     # >= and > agree there and this test would stay green under the very flip it
     # exists to catch. So take the edges FROM the grid the kernel builds from
@@ -440,13 +398,7 @@ def test_configured_path_conditioning_refuses_without_clipping(case, message):
 
 
 def test_conditioning_binds_on_candidate_required_bins_not_the_driven_band():
-    """§4.2 scopes the policy to candidate-REQUIRED bins, and only those.
-
-    The driven band is a superset; over-refusing a frozen contract shows up as
-    hard stops (an analog LR4 |P| crosses -12 dB at 0.761*fc; #1654 pushes
-    sweep floors toward it — panel SF2). Both directions: no consumed bin may
-    be weakened.
-    """
+    """§4.2 scopes the policy to candidate-REQUIRED bins, and only those."""
     def priors(candidate_band):
         # P = HP4@1200, C = HP4@2400: |P| crosses the -12 dB floor at ~918 Hz.
         return dataclasses.replace(
@@ -548,23 +500,7 @@ _CHECKPOINT_PROTECTION = {
 
 
 def _checkpoint_driven_hz():
-    """Each role's swept band, derived the way a live session derives it.
-
-    Two stages, both real. ``resolve_driver_excitation_ceilings`` turns the
-    declaration into a permitted band — ``program_admission=True`` is the
-    conductor's own flag (``jasper.web.correction_crossover_v2``), since these
-    bands exist to serve the admission-gated CHECK/MEASURE programs. Then
-    ``build_measure_program`` intersects that with the MEASURE sweep window,
-    which is what puts the woofer at 150 Hz rather than its declared 60 Hz
-    analysis floor. The analysis reads a sweep SEGMENT's ``(f1, f2)``, so the
-    segments are what this returns — the peaks and durations are the module's
-    standard MEASURE fixture values and do not touch the bands.
-
-    Both of the tweeter's edges come from its declared HARD band rather than
-    its narrower measurement band: the upper since #1668, the lower since
-    #1654. Only the lower one is load-bearing below — every margin in these
-    tests is |P| at that edge.
-    """
+    """Each role's swept band, derived the way a live session derives it."""
     profile = {"targets": list(_CHECKPOINT_DECLARED_TARGETS.values())}
     roles = [
         RoleBand(
@@ -617,12 +553,7 @@ def _checkpoint_priors(fc_hz, protection):
 
 
 def test_the_live_checkpoint_declarations_compose():
-    """(a) + (b): both roles ADMIT, with the margins the ruling records.
-
-    Opens with the two facts everything below rests on: that the derivation
-    still lands on the bands jts3 was read to sweep, and that the protection
-    corner is still the class minimum it was declared against.
-    """
+    """(a) + (b): both roles ADMIT, with the margins the ruling records."""
     # THE tripwire. The right-hand side is what jts3 was read to sweep; the
     # left-hand side is derived from its declaration on every run. Move the
     # sweep-floor derivation and this line fails, naming both numbers.
@@ -690,8 +621,7 @@ def test_the_live_checkpoint_declarations_compose():
     # that analog value, and sags further as the floor rises: ON-GRID, 1.31052
     # at this 1600 Hz floor and 1.30859 at the 2000 Hz floor #1654 replaced.
     # Say which floor AND which basis: the same K solved CONTINUOUSLY at
-    # exactly 1600 Hz is 1.31053 (the figure the crossover-measurement-v2
-    # campaign record quotes), because the grid edge bin is 1602.54 Hz, not 1600.
+    # exactly 1600 Hz is 1.31053, because the grid edge bin is 1602.54 Hz, not 1600.
     # Both solved against the shipped response on the analysis grid: |P| at the
     # 1602.54 Hz edge bin hits the -12 dB floor at corner = 2100.15 Hz (it was
     # 2618.47 Hz before the sweep widened, which is why every row here moved).
@@ -717,12 +647,7 @@ def test_a_higher_declared_protection_corner_is_the_refusing_direction(
 
 
 def test_configured_path_refuses_a_segment_with_no_declared_band():
-    """No declared sweep band is MISSING EVIDENCE, not ill-conditioning.
-
-    No sweep bounds means no candidate-required bins to hold the §4.2 policy
-    over, so the seam refuses through the kernel's own undeclared-band
-    vocabulary — the two route to different household-facing outcomes.
-    """
+    """No declared sweep band is MISSING EVIDENCE, not ill-conditioning."""
     priors = _configured_path_priors(
         _transfers({"woofer": (CrossoverSection(300.0, 4, True),)}),
         _transfers({"woofer": (CrossoverSection(FC_HZ, 4, True),)}), tweeter_sign=1,
@@ -823,13 +748,7 @@ def test_channel_map_fails_on_swapped_channels():
     """Swapped driver wiring ⇒ each pilot window is noise-dominated (a driver
     fed fully out-of-band content produces essentially no linear output), so
     the pilot's energy is NOT concentrated in its declared band and channel-map
-    sanity fails.
-
-    The plants are double-convolved band-passes (~−88 dB stopband): a
-    single 4096-tap brick-wall mask leaks at ~−44 dB, which would leave a
-    coherent in-band ghost of the pilot ABOVE the noise floor — an artifact of
-    the fixture, not of a physical driver, which rolls off far deeper when fed
-    a fully disjoint band."""
+    sanity fails."""
     roles = [
         RoleBand("woofer", 0, FrequencyBand(150.0, 1200.0)),
         RoleBand("tweeter", 1, FrequencyBand(2500.0, 20000.0)),
@@ -912,15 +831,7 @@ SNR_DRIVE_BACKOFF_DB = -20.0
 
 
 def _check_measured_ambient(sigma: float, seed: int = 7) -> dict:
-    """CHECK's OWN ambient report, produced by the production analyzer.
-
-    Built by running a real CHECK capture through `analyze_program_capture`
-    rather than hand-shaping a dict. That distinction is the whole reason this
-    defect survived: `test_measure_uses_check_ambient_for_snr_verdicts` above
-    constructs the report by hand, so it never exercised the raw-dBFS shape
-    `_analyze_check` actually emits (`snr_policy.framed_ambient_band_report`,
-    which carries no `domain` key and therefore unwraps as "raw").
-    """
+    """CHECK's OWN ambient report, produced by the production analyzer."""
     chk = build_check_program(_roles(), ambient_s=4.0, pilot_duration_s=0.5)
     pcm = render_program_pcm(chk)
     mono = (
@@ -961,17 +872,7 @@ def _measure_snr_bands(ambient_report, *, drive_offset_db: float, sigma: float):
 
 
 def test_measure_snr_verdict_moves_with_the_measurement_level():
-    """A 20 dB quieter MEASURE into an unchanged room must read 20 dB worse.
-
-    THE regression for #1830. The verdict was revived by threading CHECK's
-    ambient report into MEASURE's priors, but the signal side stayed
-    `magnitude_band_levels` on the deconvolved transfer function — a quantity
-    the deconvolution makes invariant to the programmed drive by construction.
-    Subtracting a fixed dBFS room floor from an invariant leaves an invariant:
-    before this fix both drive levels below reported the SAME worst-band SNR
-    to 0.0 dB, so the instrument #1829 needed — "is the quieter per-driver
-    response still clear of the floor?" — was structurally unable to answer.
-    """
+    """A 20 dB quieter MEASURE into an unchanged room must read 20 dB worse."""
     sigma = 3e-4
     ambient = _check_measured_ambient(sigma)
 
@@ -999,22 +900,7 @@ def test_measure_snr_verdict_moves_with_the_measurement_level():
 
 
 def test_measure_backed_off_into_a_noisy_room_reports_insufficient():
-    """The behaviour change #1830 ships, stated as the household sees it.
-
-    One room, one pair of drivers, two MEASURE levels. The louder one clears
-    `DRIVER.snr_ok_db` in both bands the crossover decision reads; backing the
-    drive off by 20 dB — which is what #1829's SNR solve does when the room
-    allows it — puts both bands under `DRIVER.snr_warn_db`, and the shipped
-    magnitude verdict for that is `insufficient` (`snr_policy._band_verdict`).
-
-    So a session that passes today can begin disclosing `insufficient` after
-    this fix. That is the instrument working: before it, the quiet arm below
-    reported the loud arm's verdict, because the number never moved.
-
-    Asserts the overall verdict, not which band carries it — every relevant
-    band lands on the same verdict, so `worst_relevant`'s tie-break cannot
-    change the answer.
-    """
+    """The behaviour change #1830 ships, stated as the household sees it."""
     # Chosen so the loud arm clears `snr_ok_db` in both relevant bands and the
     # 20 dB back-off puts both under `snr_warn_db` — the verdict has to cross
     # BOTH thresholds for this to pin the grading rather than one edge of it.
@@ -1042,12 +928,6 @@ def test_measure_backed_off_into_a_noisy_room_reports_insufficient():
 def test_driver_snr_verdict_is_absent_rather_than_computed_across_domains():
     """Fail closed: a raw noise report with no raw capture to pair it against
     yields NO verdict, never a cross-domain one.
-
-    `driver_response`'s ambient argument is optional and its raw-capture
-    argument is too, so nothing but this rule stops the two sides of the
-    subtraction from drifting back apart. The deconvolved arm below is the
-    other half: a report that says it IS deconvolved still reads the transfer
-    function, which is the only domain pairing that was ever correct here.
     """
     ir = _band_impulse(200, 150.0, 6000.0, 1.0)
     raw_report = {"schema_version": 1, "bands": [
@@ -1085,12 +965,7 @@ def test_driver_snr_verdict_is_absent_rather_than_computed_across_domains():
 
 def test_diagnostic_summary_names_the_band_behind_each_driver_snr_pair():
     """#2613: `{role}_snr_db` and `{role}_snr_verdict` say how bad and how
-    trusted, never WHICH band. Fourteen consecutive rounds recorded
-    `tweeter_snr_db=-1.2 insufficient` and the limiting band had to be
-    re-derived from the crossover frequency and the declared driver bands
-    because no artifact carried it. `{role}_snr_band` is that band, read off
-    the same `worst_relevant` entry as the other two — checked here against
-    the real producer, not a hand-built double."""
+    trusted, never WHICH band."""
     ir = _band_impulse(200, 150.0, 6000.0, 1.0)
     ambient = {"schema_version": 1, "domain": "deconvolved", "bands": [
         {"band_id": "mid", "band_hz": [1000.0, 4000.0], "level_dbfs": -90.0},
@@ -1114,9 +989,7 @@ def test_diagnostic_summary_names_the_band_behind_each_driver_snr_pair():
 
 def test_diagnostic_summary_snr_band_is_none_not_a_stand_in_label():
     """`worst_band_verdict` filters candidates on band overlap and verdict
-    rank, never on identity, so it can select a band carrying no `band_id`.
-    The field then has to read `None` — a fabricated label or the string
-    "None" would be indistinguishable from a real band."""
+    rank, never on identity, so it can select a band carrying no `band_id`."""
     resp = program_analysis.DriverResponse(
         role="tweeter",
         freqs_hz=np.linspace(100.0, 20000.0, 64),
@@ -1192,11 +1065,6 @@ def test_raw_sweep_segment_clamps_instead_of_raising(
 ):
     """`_raw_sweep_segment` never raises, and never returns the WRONG samples,
     on a capture that cannot contain the segment.
-
-    The locator is what fails a truncated capture; the SNR verdict must not
-    turn that into an exception inside the analysis — nor quietly hand
-    `band_levels_dbfs` a slice of some other part of the recording, which
-    would produce a confident number about audio this sweep never played.
     """
     prog = build_measure_program(
         {"woofer": -11.0, "tweeter": -13.0}, _roles(),
@@ -1208,11 +1076,7 @@ def test_raw_sweep_segment_clamps_instead_of_raising(
 
 
 def test_raw_sweep_segment_returns_the_whole_scheduled_segment():
-    """The ordinary case: an in-bounds anchor yields exactly `segment.n_samples`.
-
-    Load-bearing beyond "no clamping happened" — it is what makes the
-    rectangular window's duty-cycle offset zero (see `_driver_snr_block`).
-    """
+    """The ordinary case: an in-bounds anchor yields exactly `segment.n_samples`."""
     prog = build_measure_program(
         {"woofer": -11.0, "tweeter": -13.0}, _roles(),
         sweep_durations={"woofer": 0.6, "tweeter": 0.5},
@@ -1245,11 +1109,7 @@ def test_measure_no_drift_delay_is_tight():
 def _build_old_shaped_measure_program():
     """Hand-built replica of the PRE-#1668 ``build_measure_program`` output:
     guard, sweep_w, gap_w_t, sweep_t, gap_t_w, sweep_w_rep, tail — the woofer
-    repeated once, the tweeter never repeated. The current composer can no
-    longer produce this asymmetric shape (it is symmetric by construction —
-    see ``program.build_measure_program``'s docstring), so era-tolerance
-    coverage for the NEW analysis reading an OLD-shaped program has to
-    construct it directly from the same primitives the old composer used.
+    repeated once, the tweeter never repeated.
     """
     woofer = RoleBand("woofer", 0, FrequencyBand(150.0, 6000.0))
     tweeter = RoleBand("tweeter", 1, FrequencyBand(300.0, 20000.0))
@@ -1415,14 +1275,7 @@ def test_clean_capture_is_not_flagged_as_glitch():
 
 
 def test_midcapture_splice_is_attributed_to_a_discontinuity_not_drift():
-    """The 2026-07-27 JTS3 hardware glitch (issue #1765), in fixture form.
-
-    A single +64-sample insertion between the first woofer sweep and the first
-    tweeter sweep. The capture must be rejected — but as a discrete timeline
-    STEP, not as clock drift: the reported epsilon is an artefact of the step
-    (the woofer pair straddles it, the tweeter pair does not) and stays well
-    inside ``MAX_DRIFT_PPM``, exactly as the real capture's 94.12 ppm did.
-    """
+    """The 2026-07-27 JTS3 hardware glitch (issue #1765), in fixture form."""
     prog = build_measure_program(
         {"woofer": -11.0, "tweeter": -13.0}, _roles(),
         sweep_durations={"woofer": 0.8, "tweeter": 0.6},
@@ -1465,12 +1318,7 @@ def test_midcapture_splice_is_attributed_to_a_discontinuity_not_drift():
 
 
 def _pre_d7_max_residual(prog, locations, epsilon):
-    """The residual statistic exactly as it was computed before D7.
-
-    Straight from `located_start` — the integer locate — rather than from
-    `_subsample_separation`. The global offset cancels in the per-role
-    demeaning, so it is not a parameter here.
-    """
+    """The residual statistic exactly as it was computed before D7."""
     groups: dict[str, list[float]] = {}
     for loc in locations:
         if loc.kind != KIND_SWEEP:
@@ -1488,21 +1336,7 @@ def _pre_d7_max_residual(prog, locations, epsilon):
 
 def test_integer_locate_lobe_hop_on_a_clean_capture_is_not_a_desync():
     """D7 — the guard must not fire below the resolution of its own estimator.
-
-    Eight physically-clean series-2 captures were rejected `residual_desync` at
-    a reported 2.00-3.13 samples — the band this test asserts into; the rest of
-    that forensic sits on `GLITCH_RESIDUAL_SAMPLES`, which owns it. This
-    reproduces the signature at the seam it came from: one clean capture, its
-    own locations, and a few samples of
-    integer-locate error injected on ONE occurrence. The AUDIO is untouched, so
-    the honest verdict is "no desync" — and the fixed guard, which measures the
-    occurrences against each other rather than against their located starts,
-    returns essentially the answer it gave before the injection: the reported
-    max moves by 1.166e-6 samples, against a threshold of 1.5. The tolerance is
-    1e-5 because the movement is fixture- and hop-size-dependent — sweeping the
-    injection over ±1..9 samples on either tweeter occurrence peaks at 1.65e-6,
-    so 1e-5 keeps ~6x headroom over that, with room left for FFT-backend
-    variation across CI's three Python versions and a different OS.
+    abs=1e-5 keeps about 6x headroom over the worst measured movement, 1.65e-6 samples.
     """
     prog = build_measure_program(
         {"woofer": -11.0, "tweeter": -13.0}, _roles(),
@@ -1565,14 +1399,7 @@ def test_integer_locate_lobe_hop_on_a_clean_capture_is_not_a_desync():
 def test_desync_guard_keeps_its_teeth_after_d7(
     after_segment, insert_samples, expect_rejected, expect_spread
 ):
-    """D7's other direction: a sharper instrument must not be a blunter gate.
-
-    A real timeline step is a real separation, so both estimators measure it —
-    pinned here by asserting the pre-D7 statistic and the shipped one agree on
-    every one of these captures. What D7 changed is the noise floor underneath
-    them, never the sensitivity; the measured before/after for that floor is
-    recorded on `GLITCH_RESIDUAL_SAMPLES` rather than restated here.
-    """
+    """D7's other direction: a sharper instrument must not be a blunter gate."""
     prog = build_measure_program(
         {"woofer": -11.0, "tweeter": -13.0}, _roles(),
         sweep_durations={"woofer": 0.8, "tweeter": 0.6},
@@ -1624,13 +1451,7 @@ def test_desync_guard_keeps_its_teeth_after_d7(
 def test_timeline_slip_gate_moves_the_floor_from_four_samples_to_two(
     insert_samples, expect_slip, expect_residual_desync
 ):
-    """The whole point of the sub-sample slip gate, as a before/after table.
-
-    Read the two columns together: ``timeline_slip`` is the new instrument and
-    ``residual_desync`` is the shipped one. The shipped one's behaviour is
-    IDENTICAL to what it was — that is the claim "nothing about the spread
-    guard was retuned", asserted rather than promised.
-    """
+    """The whole point of the sub-sample slip gate, as a before/after table."""
     prog = build_measure_program(
         {"woofer": -11.0, "tweeter": -13.0}, _roles(),
         sweep_durations={"woofer": 0.8, "tweeter": 0.6},
@@ -1735,18 +1556,7 @@ def test_unlocatable_sweeps_report_unresolved_not_a_fabricated_discontinuity(
     confidence, expect_unresolved,
 ):
     """#1839: `_locate_discontinuity` must not turn an untrustworthy sweep
-    location into a confident-looking number. Real incident (session
-    cap_-Us10xORVNlFa_dgi-sP7g): sweeps located at confidence 0.0298 against
-    production's 0.3 floor (``SWEEP_LOCATE_CONFIDENCE_FLOOR``), and
-    the pre-fix code still reported a fabricated
-    ``discontinuity_samples = -2090.5``.
-
-    Reuses the EXACT located sweeps the pinned splice fixture above
-    (``test_midcapture_splice_is_attributed_to_a_discontinuity_not_drift``)
-    resolves to a confident +64.00-sample step — only ``confidence`` is
-    overridden, isolating the new precondition from the fit math it guards.
-    Trusted, this input resolves +64.00 (that pinned test); untrusted, it
-    must report the sentinel instead of ANY number, right or wrong.
+    location into a confident-looking number.
     """
     prog = build_measure_program(
         {"woofer": -11.0, "tweeter": -13.0}, _roles(),
@@ -1792,9 +1602,7 @@ def test_discontinuity_unresolved_survives_the_durable_diagnostic_summary():
     """#1839 consumer audit: `analysis_diagnostic_summary` does ``float(...)``
     on ``discontinuity_samples`` (see the pinned-value test above, which
     exercises the numeric path) — it must degrade, not raise, when that field
-    holds ``DISCONTINUITY_UNRESOLVED`` instead of a number. This is the
-    "must never raise" operator-retention-sidecar path
-    (``analysis_diagnostic_summary``'s own docstring)."""
+    holds ``DISCONTINUITY_UNRESOLVED`` instead of a number."""
     drift = DriftEstimate(
         epsilon_ppm=0.0,
         max_residual_samples=0.0,
@@ -1812,11 +1620,7 @@ def test_discontinuity_unresolved_survives_the_durable_diagnostic_summary():
 def test_glitch_log_event_survives_an_unresolved_discontinuity(caplog):
     """#1839 consumer audit, second seam: the ``program_analysis.glitch``
     log_event rounds ``discontinuity_samples`` for display — it must not
-    raise when that value is the ``DISCONTINUITY_UNRESOLVED`` sentinel. A
-    genuinely noise-buried capture (not a hand-built fixture) drives
-    sweep-locate confidence low enough to trip BOTH the glitch verdict and
-    the new gate at once, matching the real incident's shape (mis-located
-    sweeps produced a residual that tripped ``glitch_detected``, #1838's D3).
+    raise when that value is the ``DISCONTINUITY_UNRESOLVED`` sentinel.
     """
     prog = build_measure_program(
         {"woofer": -11.0, "tweeter": -13.0}, _roles(),
@@ -1885,26 +1689,7 @@ def test_locator_robust_to_large_global_offset():
 
 
 def test_gcc_confidence_is_never_nan_even_for_a_silent_capture():
-    """Two NaN blocks, pinned — a downstream gate's equivalence rests on them.
-
-    ``gcc_phat``'s confidence flows into ``ProgramAnalysis.alignment.confidence``,
-    which MEASURE screens with ``alignment_confidence_ok`` (``crossover_v2_flow``:
-    ``confidence >= ALIGNMENT_CONFIDENCE_TRUST_FLOOR``). That phrasing and its
-    negation are only interchangeable while the value is a real number: ``NaN``
-    compares False both ways, so a NaN confidence would make the rung's sense
-    depend on which way it was written. Nothing downstream re-checks for NaN, so
-    the property has to hold HERE, and it does for two reasons this pins:
-
-    * :func:`_gcc_correlation` clamps the phase-transform magnitude
-      (``mag[mag < 1e-12] = 1e-12``), so a silent band cannot divide by zero and
-      seed the correlation with NaN;
-    * the confidence itself is ``max(0.0, (primary - secondary) / primary) if
-      primary > 0 else 0.0`` — the guard blocks 0/0 and the ``max`` blocks a
-      negative.
-
-    Silence is the input that reaches both: every bin is zero, so the clamp is
-    what the division sees and ``primary`` is what the guard rejects.
-    """
+    """Two NaN blocks, pinned — a downstream gate's equivalence rests on them."""
     silence = np.zeros(2048, dtype=np.float64)
 
     cc, m = _gcc_correlation(
@@ -2132,13 +1917,7 @@ def _fractional_band_impulse(
 
 @pytest.mark.parametrize("frac", [0.0, 0.2, 0.35, 0.5, 0.6, 0.8])
 def test_alignment_anchor_resolves_below_one_sample(frac):
-    """The inter-driver anchor is sub-sample, not integer-argmax (#1869).
-
-    A bare argmax quantises the anchor to 20.83 us at 48 kHz, enough to flip
-    ``delay_role`` between sessions on one speaker. Two synthetic band-limited
-    impulses a known FRACTIONAL distance apart: the argmax gap is wrong by up
-    to half a sample by construction, the shipped estimator is not.
-    """
+    """The inter-driver anchor is sub-sample, not integer-argmax (#1869)."""
     lo, hi = 800.0, 3200.0
     true_gap = 9.0 + frac
     woofer_ir = _fractional_band_impulse(400.0, lo, hi, 1.0)
@@ -2161,9 +1940,7 @@ def test_alignment_anchor_resolves_below_one_sample(frac):
 def test_gcc_local_peak_snap_stays_near_anchor_despite_taller_far_peak():
     """Wrong-peak regression (methodology §10, 2026-07-22): a TALLER correlation
     peak planted ~200 µs from the anchor must NOT steer the selector — the
-    radius-gated snap stays on the near-anchor local peak. Pins the bake-off's
-    'window-max is a stable wrong answer' finding: the global GCC peak lands on
-    the taller far feature, the ±(period/6) snap does not.
+    radius-gated snap stays on the near-anchor local peak.
     """
     fc_hz = 1600.0
     lo, hi = 800.0, 3200.0
@@ -2202,8 +1979,7 @@ def test_gcc_local_peak_snap_stays_near_anchor_despite_taller_far_peak():
 def test_gcc_local_peak_snap_heals_anchor_jitter():
     """Anchor-jitter healing (methodology §10, 2026-07-22): the integer argmax
     anchor is ±1–2 samples unstable on back-to-back captures; snapping both to
-    the SAME nearby correlation peak collapses that jitter. Pins the bake-off's
-    44.7→6.9 µs healing at the selector level.
+    the SAME nearby correlation peak collapses that jitter.
     """
     fc_hz = 1600.0
     lo, hi = 800.0, 3200.0
@@ -2283,13 +2059,7 @@ def test_build_candidate_banks_the_seed_it_scored(snapped):
 
 
 def test_build_candidate_anchor_overrides_wrong_periodic_gcc_lobe():
-    """A confident GCC peak on a neighboring comb lobe must not steer selection.
-
-    The aligner-owned anchor is 3 samples of physical branch delay (the measured
-    argmax gap minus its inter-sweep drift). The anchor is primary (methodology
-    §10, 2026-07-22); even when the GCC seed sits on a wrong comb lobe (-650 us)
-    and no snap was found, the bare anchor is selected — never the wrong GCC lobe.
-    """
+    """A confident GCC peak on a neighboring comb lobe must not steer selection."""
     woofer_ir = np.zeros(8192)
     tweeter_ir = np.zeros(8192)
     # Keep both peaks beyond IR_PRE_MS so the direct-arrival windows share the
@@ -2346,8 +2116,7 @@ def test_build_candidate_anchor_overrides_wrong_periodic_gcc_lobe():
 def _lr4_branches(fc_hz=2000.0, n_bins=4097, f_max_hz=24_000.0):
     """A complementary 4th-order Linkwitz-Riley pair — two cascaded 2nd-order
     Butterworths per branch — which sums FLAT in matched polarity and nulls at
-    the corner in reverse. The shape every 2-way crossover is trying to be, and
-    the shape the selector has to be able to tell apart.
+    the corner in reverse.
     """
     freqs = np.linspace(0.0, f_max_hz, n_bins)
     s = 1j * freqs / fc_hz
@@ -2366,15 +2135,7 @@ def _flat_branches(n_bins=4097, f_max_hz=24_000.0):
 
 
 def test_select_alignment_pair_keeps_the_seed_inside_the_flat_basin():
-    """The no-op control. When flatness cannot separate the candidates, the
-    committed pair is the SEED — correlation's own answer, byte-identical —
-    which is what keeps this change from perturbing captures it has nothing to
-    say about.
-
-    A matched-polarity LR4 pair at its own corner is already flat, so every
-    nearby pair of the same sign sums within the flat-minimum epsilon, the
-    regularization decides, and it decides for the seed.
-    """
+    """The no-op control."""
     freqs, W, T = _lr4_branches()
     seed_delay_us = 40.0
     selection = _select_alignment_pair(
@@ -2410,16 +2171,7 @@ def test_select_alignment_pair_overrides_a_correlation_sign_that_nulls():
 
 def test_select_alignment_pair_is_indifferent_to_a_uniform_cancellation():
     """A known and deliberate bound on the objective, pinned so nobody has to
-    rediscover it: RIPPLE IS A SHAPE METRIC. Two identical full-range branches
-    in reverse polarity cancel UNIFORMLY, and a uniformly-silent sum has zero
-    ripple — the flattest curve there is.
-
-    That degenerate pair is not a crossover (a real one hands complementary
-    filters to the two branches, so its reverse-polarity sum is a notch and not
-    a floor), and the fallback is the safe one: with both signs scoring equally
-    the flat-minimum regularization keeps the SEED, so on this input the
-    selector commits exactly what correlation alone would have. It cannot make
-    such a capture worse than the path it replaced.
+    rediscover it: RIPPLE IS A SHAPE METRIC.
     """
     freqs, W, T = _flat_branches()
     for seed_sign in (1, -1):
@@ -2434,19 +2186,7 @@ def test_select_alignment_pair_is_indifferent_to_a_uniform_cancellation():
 
 
 def test_select_alignment_pair_never_proposes_a_delay_past_the_declared_bound():
-    """The declared |delay| range bounds the SEARCH, not just the verdict.
-
-    A grid point outside it would be refused by the downstream plausibility
-    screen, taking the whole capture with it — so the search never offers one.
-    The seed is deliberately exempt: it is what the pre-#2598 path would have
-    applied anyway, and excluding it would hide the comparison.
-
-    The fixture puts the UNBOUNDED optimum outside the bound on purpose (#2607
-    review C3): a matched LR4 pair sums flattest time-aligned, so the anchor is
-    the global optimum, and the anchor here is four times the declared ceiling.
-    Delete the filter and the search commits 400 us — which is what makes this
-    a guard and not an assertion the fixture satisfies by accident.
-    """
+    """The declared |delay| range bounds the SEARCH, not just the verdict."""
     freqs, W, T = _lr4_branches()
     bound_us = 100.0
     unbounded_optimum_us = 400.0
@@ -2474,22 +2214,7 @@ def test_select_alignment_pair_bounds_its_grid_at_a_low_corner():
 
 
 def test_selector_scores_the_shipped_frame_without_declared_bounds():
-    """The objective must grade the curve the speaker EMITS, on every path.
-
-    The frame (`anchor_delay_us`) and the delay ESTIMATOR (anchor-primary vs
-    the bare GCC seed) are different questions, and the shipped model has
-    always gated its residual on the aligner's STATUS alone. While the selector
-    additionally required declared bounds, a preset without a
-    ``delay_range_ms`` made it score at residual 0 while the emitted model
-    carried ``committed − anchor`` — so the pair, polarity included, was chosen
-    on a curve nothing plays (#2607 review C1; the reviewer measured a 20.37 dB
-    penalty on a constructed case).
-
-    The invariant, stated so it cannot be satisfied by coincidence: the ripple
-    the selector reports for its commitment IS the ripple of the persisted
-    model curve. The seed's own ripple is asserted to differ, so the equality
-    is not two identical curves agreeing trivially.
-    """
+    """The objective must grade the curve the speaker EMITS, on every path."""
     fc_hz = 2000.0
     n_fft = 16_384
     freqs_full = np.fft.rfftfreq(n_fft, 1.0 / SR)
@@ -2555,17 +2280,7 @@ def test_a_commitment_inside_the_anchor_lobe_is_not_flagged():
 
 
 def test_select_alignment_pair_refuses_a_non_finite_score():
-    """A branch transfer function carrying NaN in-band produces no verdict.
-
-    ``_ripple_db`` is finite for any finite band, so this only happens on input
-    that is already broken — but the failure mode matters: NaN propagates
-    through the minimum, the flat-minimum comparison then rejects every pair,
-    and the selection would die on ``min()`` of an empty sequence deep inside
-    an analysis seam. The pre-#2598 code guarded exactly this before storing
-    its evidence pair; the guard has to live on the SELECTION path now that
-    flatness chooses (#2607 review nit). ``None`` here means the caller keeps
-    the correlation seed, with a WARNING naming the cause.
-    """
+    """A branch transfer function carrying NaN in-band produces no verdict."""
     freqs, W, T = _lr4_branches()
     W = W.copy()
     W[np.argmin(np.abs(freqs - 2000.0))] = np.nan
@@ -2580,9 +2295,6 @@ def test_retention_sidecar_carries_the_alignment_decision_record():
     """All three sinks or none: the retained capture's own sidecar has to say
     which objective committed the pair, what correlation answered, whether the
     two agreed, and whether the commitment left the anchor's comb lobe.
-
-    The sidecar is what a forensic reader opens months later beside the WAV; a
-    decision legible only in a live journal is not a record (#2598, #2607 S2).
     """
     prog = build_measure_program(
         {"woofer": -11.0, "tweeter": -13.0}, _roles(),
@@ -2624,12 +2336,7 @@ def test_select_alignment_pair_returns_none_without_a_scoring_band():
 
 
 def _refused_two_way_analysis(applied_alignment=None, *, ambient=None):
-    """A MEASURE analysis whose tweeter branch the ALIGNMENT law refuses.
-
-    The -48 dB row of the parametrization above — inside the 15 dB window
-    where the magnitude law passes and the alignment law does not — so the
-    refusal is produced by the production SNR policy rather than asserted.
-    """
+    """A MEASURE analysis whose tweeter branch the ALIGNMENT law refuses."""
     ambient = ambient or {
         "schema_version": 1,
         "bands": [
@@ -2667,10 +2374,6 @@ def test_diagnostic_summary_alignment_snr_trio_is_distinct_from_the_magnitude_on
     """#2640: the diagnostic summary publishes the ALIGNMENT-class SNR trio
     beside the pre-existing MAGNITUDE one, off the same ``driver_responses``
     entry, and the two trios are not just a copy of each other.
-
-    Reuses the ``-48 dB`` fixture two tests up: the magnitude law (25 dB) is
-    satisfied and the alignment law (35 dB, no ``reduced`` rung) is not, so
-    the two trios genuinely disagree here rather than coincidentally match.
     """
     res = _refused_two_way_analysis()
     tweeter = next(r for r in res.driver_responses if r.role == "tweeter")
@@ -2735,27 +2438,7 @@ _FLAT_AMBIENT = {
 def _band_limited_two_way(
     *, fc_hz, woofer_band, tweeter_band, tweeter_drive_db=-13.0,
 ):
-    """Analyze a two-way whose drivers are swept over THEIR OWN declared bands.
-
-    The repo's other MEASURE fixtures declare a 300 Hz tweeter, which is swept
-    across the whole nominal ``[Fc/2, Fc*2]`` window and so cannot express
-    #2613 at all. A shipped two-way does not look like that:
-    ``build_measure_program`` sweeps each driver over
-    ``_intersect_band(declared_band, 150 Hz, 23 kHz)``, so a compression
-    tweeter's sweep starts ABOVE ``Fc/2`` — jts3's at 1600 Hz against a
-    824.35 Hz window floor — leaving canonical SNR rows inside the nominal
-    window that its own stimulus never entered.
-
-    Whether a driver leaves such a row is per-branch geometry, not a rule:
-    jts3's woofer sweeps 150-4000 Hz and covers its whole window, which is why
-    it is this fixture's control rather than a second defect. The mirror case
-    (a woofer that DOES stop inside the window) needs its own bands, and the
-    test below supplies them.
-
-    Each branch's synthetic IR is band-limited to the same declared band, so
-    "no signal in that row" is a property of the STIMULUS plan, not an
-    artefact of an unrealistically narrow driver.
-    """
+    """Analyze a two-way whose drivers are swept over THEIR OWN declared bands."""
     prog = build_measure_program(
         {"woofer": -11.0, "tweeter": tweeter_drive_db},
         [
@@ -2789,13 +2472,7 @@ def _alignment_rows(response):
 
 
 def test_branch_snr_band_hz_clamps_the_window_to_the_stimulus_own_edges():
-    """``[Fc/ρ, Fc·ρ]`` ∩ the radiated band, whichever edge binds.
-
-    One branch, so the function cannot know which role it is holding: a
-    tweeter's low edge and a woofer's high edge both have to clamp through the
-    same call. The nominal band is preserved exactly when the stimulus spans
-    it, and when no bounds are declared at all.
-    """
+    """``[Fc/ρ, Fc·ρ]`` ∩ the radiated band, whichever edge binds."""
     # Tweeter shape: swept from above Fc/2, so `lo` clamps up.
     assert branch_snr_band_hz(1600.0, (1500.0, 20000.0)) == (1500.0, 3200.0)
     # Woofer shape: swept to below Fc*2, so `hi` clamps down.
@@ -2841,21 +2518,7 @@ def _alignment_block_for(fc_hz, radiated_band_hz, capture_dbfs):
 def test_branch_snr_band_hz_empty_window_can_still_return_a_real_verdict(
     fc_hz, radiated_band_hz, capture_dbfs, expected_verdict, expected_band,
 ):
-    """An empty window is NOT "no verdict" — the earlier claim here was false.
-
-    The first version of this test asserted ``unknown`` on ONE degenerate
-    geometry and the docstring generalized that into "an empty window can
-    never refuse". Both were wrong. ``worst_band_verdict``'s ``_band_overlaps``
-    tests ``row_hi > lo`` and ``row_lo < hi`` INDEPENDENTLY, so when the window
-    is inverted a row spanning the whole inverted interval satisfies both and
-    is enfranchised: ``Fc = 1000`` radiating ``[3000, 20000]`` gives the window
-    ``(3000, 2000)`` and returns a real ``mid`` verdict — ``ok`` clean,
-    ``insufficient`` buried. Only a window nothing spans yields ``unknown``.
-
-    Parametrized across the degenerate geometries rather than pinned to the
-    lucky one, so the FIRST row no longer stands in for a rule it does not
-    make. The property that IS universal is the next test's.
-    """
+    """An empty window is NOT "no verdict" — the earlier claim here was false."""
     (lo, hi), block = _alignment_block_for(fc_hz, radiated_band_hz, capture_dbfs)
     assert lo >= hi, "these geometries must produce an EMPTY window"
     assert block["verdict"] == expected_verdict
@@ -2864,19 +2527,7 @@ def test_branch_snr_band_hz_empty_window_can_still_return_a_real_verdict(
 
 
 def test_branch_snr_band_hz_never_admits_a_row_outside_the_radiated_band():
-    """The universal guarantee, empty windows included.
-
-    Admission needs ``row_hi > lo >= radiated_lo`` AND
-    ``row_lo < hi <= radiated_hi``, so every enfranchised row overlaps the
-    radiated band whether or not the window is empty. That — not "an empty
-    window returns unknown" — is what makes #2607's fail-safe unable to turn
-    on a row the stimulus never entered, and it is the whole point of the
-    clamp.
-
-    Swept rather than argued, over a grid that deliberately includes inverted
-    windows (a bare assertion on non-empty windows would miss the case the
-    false claim above was hiding in).
-    """
+    """The universal guarantee, empty windows included."""
     fc_values = [80.0, 250.0, 700.0, 1000.0, 1648.7, 2500.0, 6000.0, 9000.0]
     lo_edges = [20.0, 150.0, 1600.0, 3000.0, 8000.0]
     hi_edges = [500.0, 2000.0, 4000.0, 12000.0, 20000.0]
@@ -2909,11 +2560,7 @@ def test_branch_snr_band_hz_never_admits_a_row_outside_the_radiated_band():
 
 
 def test_measure_snr_verdict_ignores_a_row_the_tweeter_sweep_never_entered():
-    """An empty tweeter row stays reported but cannot decide alignment.
-
-    The woofer's magnitude window is the geometric control: its sweep spans
-    the whole nominal window. Alignment uses the pair's occupied overlap.
-    """
+    """An empty tweeter row stays reported but cannot decide alignment."""
     _prog, res = _band_limited_two_way(
         fc_hz=_JTS3_FC_HZ,
         woofer_band=_JTS3_WOOFER_BAND_HZ,
@@ -2952,17 +2599,7 @@ def test_measure_snr_verdict_ignores_a_row_the_tweeter_sweep_never_entered():
 
 
 def test_measure_snr_verdict_ignores_a_row_above_the_woofer_sweep():
-    """The woofer mirror: the same clamp, from the other edge.
-
-    A woofer declared to 4 kHz at Fc = 2.5 kHz leaves the ``treble`` row
-    (4-12 kHz) inside the nominal ``[1250, 5000]`` window with nothing in it:
-    the sweep stops exactly at that row's 4 kHz floor, so its coverage is
-    0 Hz — the same "row the stimulus never entered" shape as the tweeter's
-    ``transition``, arriving from above instead of below. Pinned because the
-    fix is stated for ONE branch that does not know its role, so both edges
-    must be exercised: a clamp written only for a tweeter would leave this
-    half broken.
-    """
+    """The woofer mirror: the same clamp, from the other edge."""
     _prog, res = _band_limited_two_way(
         fc_hz=2500.0, woofer_band=(150.0, 4000.0), tweeter_band=(1500.0, 20000.0),
     )
@@ -2988,16 +2625,7 @@ def test_measure_snr_verdict_ignores_a_row_above_the_woofer_sweep():
 def test_measure_snr_verdict_still_refuses_a_noisy_occupied_row(
     tweeter_drive_db, expected_magnitude_verdict,
 ):
-    """Scoping the window is not weakening the law.
-
-    jts3's own geometry again — the ``transition`` row is still empty and
-    still excluded — but the tweeter is driven so quietly that the OCCUPIED
-    ``mid`` row is itself buried. The 35 dB alignment threshold is unchanged,
-    the veto now comes from a row that carries real signal, and #2607's
-    declared-design fail-safe fires exactly as it should. A genuinely noisy
-    capture must still refuse; this is what stops the fix from reading as
-    "make the tweeter pass".
-    """
+    """Scoping the window is not weakening the law."""
     _prog, res = _band_limited_two_way(
         fc_hz=_JTS3_FC_HZ,
         woofer_band=_JTS3_WOOFER_BAND_HZ,
@@ -3036,17 +2664,7 @@ def _impulse_branches(*, woofer_idx=1000, gap_samples=_IMPULSE_GAP_SAMPLES, n=81
 
 
 def test_summed_model_residual_delay_us_is_applied_minus_anchor():
-    """The ONE derivation of the model's delay term, and its two boundaries.
-
-    ``anchor_delay_us`` is ``(D_w − D_t)`` in the signed candidate convention
-    (positive ⇒ tweeter EARLIER), so ``−anchor`` is the ``(D_t − D_w)`` the
-    argmax-referenced frame already removed and the residual is
-    ``applied − anchor``. AT the anchor it is exactly zero, which is what makes
-    the anchor the frame the branch pair is already in; a refused estimate
-    (no anchor) carries no delay term at all, matching
-    ``crossover_v2_flow.alignment_to_candidate_fields``, which applies no delay
-    for that same status.
-    """
+    """The ONE derivation of the model's delay term, and its two boundaries."""
     assert summed_model_residual_delay_us(120.0, 120.0) == 0.0
     assert summed_model_residual_delay_us(120.0, 180.0) == pytest.approx(60.0)
     assert summed_model_residual_delay_us(120.0, 60.0) == pytest.approx(-60.0)
@@ -3061,10 +2679,6 @@ def test_predicted_sum_carries_the_committed_delay_and_ripple_does_not():
     speaker will actually produce under the COMMITTED delay; the candidate's
     ``predicted_ripple_db`` deliberately stays on the independently-aligned
     instrument the G1 capture-quality threshold was calibrated against.
-
-    Both curves are rebuilt here from the same public primitives, so this pins
-    the exact residual (``committed − anchor``, i.e. ``snap_delta_us``) rather
-    than merely "something changed".
     """
     fc_hz = 2000.0
     woofer_ir, tweeter_ir = _impulse_branches()
@@ -3132,14 +2746,7 @@ def test_predicted_sum_carries_the_committed_delay_and_ripple_does_not():
 
 
 def test_zero_residual_predicted_sum_is_bit_identical_to_the_pre_r10b_model():
-    """The reduction that keeps every anchor-selected session unchanged.
-
-    When the snap is not taken the selection IS the anchor, the residual is
-    exactly ``0.0``, and the persisted curve must be bit-for-bit the
-    zero-residual sum this module built before R10b — not merely close. The
-    same reduction is what leaves an aligner-refused (no-anchor) analysis
-    untouched.
-    """
+    """The reduction that keeps every anchor-selected session unchanged."""
     fc_hz = 2000.0
     woofer_ir, tweeter_ir = _impulse_branches()
     n_fft = 16_384
@@ -3169,20 +2776,7 @@ def test_zero_residual_predicted_sum_is_bit_identical_to_the_pre_r10b_model():
 
 
 def test_committed_delay_model_tracks_the_real_applied_sum_better():
-    """The reason this is an improvement and not just a change.
-
-    The speaker will emit the two branches under the committed delay, in the
-    ORIGINAL physical time origin. Rebuild that sum from the raw IRs and score
-    both models against it on one mean-centred ruler: the applied model has to
-    be materially closer than a model of a delay no selection realizes.
-
-    The comparator is the SEED delay the flat-sum selector rejected (#2598) —
-    the pair the aligner's correlation snap would have committed before it.
-    Two ideal coincident impulses sum flattest time-aligned, so the selector
-    lands near the anchor and the zero-residual curve is no longer the wrong
-    model to contrast with; the rejected seed is, and it is also the more
-    interesting one, since it is what this speaker would have shipped.
-    """
+    """The reason this is an improvement and not just a change."""
     fc_hz = 2000.0
     woofer_ir, tweeter_ir = _impulse_branches()
     n_fft = 16_384
@@ -3465,18 +3059,7 @@ def test_parallax_is_subtracted():
 
 
 def _check_roles() -> list[RoleBand]:
-    """Disjoint bands for the CHECK fixtures below (Fix 1, W6.4).
-
-    Unlike ``_roles()``'s heavily-overlapping MEASURE-style bands (needed
-    elsewhere for Fc-overlap trim solving), the band-relative channel-map test
-    (`_channel_map_ok`) measures absolute dB rise rather than a total-energy
-    fraction, so a CROSS band immediately adjacent to a shared boundary now
-    also picks up the stimulus generator's own ~5 ms fade-in/out spectral
-    splatter (`synchronized_swept_sine`) — real, but concentrated within
-    about an octave of a chirp's own start/end frequency, same as a real
-    driver's transition band. Keeping these two bands clearly apart avoids
-    exercising that (real, but here irrelevant) edge effect.
-    """
+    """Disjoint bands for the CHECK fixtures below (Fix 1, W6.4)."""
     return [
         RoleBand("woofer", 0, FrequencyBand(150.0, 1200.0)),
         RoleBand("tweeter", 1, FrequencyBand(2500.0, 20000.0)),
@@ -3542,19 +3125,7 @@ def test_check_gain_plan_uses_peak_referenced_level_not_ambient_subtracted():
     ambient-subtracted `level_*_dbfs` (built for the linearity verdict)
     silently shifts the solved gain by however much ambient power was
     subtracted — moving `MeasurementPriors.target_capture_dbfs`'s documented
-    capture-PEAK target hotter than intended. `_solve_gain_plan` must read
-    the separate, non-ambient-subtracted `peak_*_dbfs` instead.
-
-    This fixture's flat targets land comfortably away from the ≥6 dB
-    digital-guard cap (confirmed below) — unlike
-    `test_check_gain_plan_targets_measure_window_with_guard`, whose gains
-    land exactly AT the cap either way, so a same-vs-swapped-consumer bug
-    would have been invisible there (the guard clamps away the divergence).
-
-    Read against `RoleGainSolve.flat_target_gain_db` since #1825: that field
-    IS ``min(target_capture_dbfs - k, GAIN_MAX_DIGITAL_PEAK_DBFS)``, the
-    quantity this test was written to pin, while `gain_db` is now that value
-    after the SNR solve backs it off. The `k`-consumer promise is unchanged.
+    capture-PEAK target hotter than intended.
     """
     prog = build_check_program(_check_roles(), ambient_s=2.0, pilot_duration_s=0.6)
     cap = _check_capture(prog)
@@ -3636,13 +3207,6 @@ def _rms_dbfs(samples: np.ndarray) -> float:
 def test_check_ambient_window_clips_on_a_late_capture_never_slides_onto_the_beeps():
     """#1818: a late-started capture yields a SHORTER window, not one that has
     walked forward onto the courtesy beeps.
-
-    Both halves matter. The window must be clipped (its length shrinks by
-    exactly the lost head), and what it measures must still be the room —
-    the -70 dBFS floor, not the -18 dBFS beep sitting immediately after the
-    window's scheduled end. Computing ``end`` from the clamped start instead
-    reads this same fixture ~40 dB hot, which poisons `clears_snr_floor` AND the
-    gain solve that reads the same report.
     """
     prog = _check_ambient_program()
     amb = prog.segment(AMBIENT_SEGMENT_ID)
@@ -3664,10 +3228,6 @@ def test_check_ambient_window_clips_on_a_late_capture_never_slides_onto_the_beep
 def test_check_ambient_window_is_unchanged_for_an_on_time_capture():
     """The #1818 fix is a no-op whenever the window's schedule position is
     non-negative — i.e. every ordinary capture, which leads the program.
-
-    Pinned by reconstructing the window from its own schedule position and
-    demanding bit equality of BOTH returned values, so a future edit to the
-    slicing cannot quietly move the ordinary path while fixing the late one.
     """
     prog = _check_ambient_program()
     amb = prog.segment(AMBIENT_SEGMENT_ID)
@@ -3692,11 +3252,6 @@ def test_check_ambient_min_usable_fraction_is_pinned_at_its_boundary(
 ):
     """`AMBIENT_MIN_USABLE_FRACTION` pinned AT its boundary, inclusive —
     CHECK's window now shares the pilot window's constant AND its policy.
-
-    Exactly the shape of the sibling assertion on `_pilot_ambient_samples`
-    (`test_crossover_v2_program_pilots.py`): the offset is supplied rather
-    than recovered by correlation, so "exactly at the fraction is KEPT, one
-    sample under is dropped" is an exact statement about the constant.
     """
     prog = _check_ambient_program()
     amb = prog.segment(AMBIENT_SEGMENT_ID)
@@ -3717,13 +3272,6 @@ def test_check_ambient_min_usable_fraction_is_pinned_at_its_boundary(
 def test_check_ambient_below_the_usable_fraction_degrades_to_disclosed_no_evidence():
     """Too little window left ⇒ the analysis says "no evidence" rather than
     estimating a floor from a couple of hundred samples.
-
-    The degradation is fail-closed and DISCLOSED on both consumers of the
-    report: `clears_snr_floor` refuses (a missing floor is not a passing floor),
-    and the gain solve reaches its `GAIN_BOUND_NO_AMBIENT_EVIDENCE` bound
-    rather than solving against a fabricated number. This is the honest
-    direction — the pre-#1818 code answered instead with a window that had
-    slid onto the beeps and the pilots.
     """
     prog = _check_ambient_program()
     amb = prog.segment(AMBIENT_SEGMENT_ID)
@@ -3782,11 +3330,7 @@ _SOLVE_BANDS = (
 
 
 def _ambient(**levels: float) -> dict[str, object]:
-    """An ambient report shaped like `snr_policy.framed_ambient_band_report`.
-
-    Any band not named defaults to -100 dBFS (effectively silent), so a
-    fixture states only the bands it cares about.
-    """
+    """An ambient report shaped like `snr_policy.framed_ambient_band_report`."""
     return {
         "schema_version": 1,
         "bands": [
@@ -3801,13 +3345,7 @@ def _ambient(**levels: float) -> dict[str, object]:
 
 
 def _solve_pilots(program, *, k_db: dict[str, float]) -> list[PilotObservation]:
-    """Pilots whose peak levels encode an exact per-role chain gain ``k``.
-
-    `_solve_gain_plan` recovers ``k = peak - segment.gain_db`` from each
-    pilot, so writing ``peak = gain_db + k`` inverts it exactly and lets a
-    fixture name the chain gain it wants to test (a real sensitive tweeter
-    behind a pad has a very different ``k`` from a woofer).
-    """
+    """Pilots whose peak levels encode an exact per-role chain gain ``k``."""
     pilots: list[PilotObservation] = []
     for role, k in k_db.items():
         lo_seg = program.segment(f"pilot_{role}_lo")
@@ -3970,18 +3508,7 @@ def test_snr_floor_ok_uses_readable_rows_overlapping_pilot_bands(report, expecte
 
 
 def test_measure_level_solve_refuses_a_degenerate_ambient_report(caplog):
-    """D2 (#1838): the capture floor winning is a REFUSAL, not a level.
-
-    A near-silent ambient report lets the SNR math propose an inaudible
-    sweep. `DRIVER.peak_too_low_dbfs` catches that — and until #1838 the
-    solve then SHIPPED the floor, which is exactly what killed session
-    cap_-Us10xORVNlFa_dgi-sP7g: both roles solved to a -45 dBFS capture
-    target, 34 dB below flat, and the guards that should have caught it
-    (pilot SNR, sweep locate) were computed from the same collapsed ambient
-    report and could not bound it by construction. Every arm resolving below
-    a level too faint to measure means the ambient evidence is not solvable,
-    so the honest answer is today's proven flat target plus a named reason.
-    """
+    """D2 (#1838): the capture floor winning is a REFUSAL, not a level."""
     with caplog.at_level(logging.WARNING, logger="jasper.audio_measurement.program_analysis"):
         plan = _solve(_ambient())  # every band at -100 dBFS
     for role in ("woofer", "tweeter"):
@@ -4002,13 +3529,7 @@ def test_measure_level_solve_refuses_a_degenerate_ambient_report(caplog):
 
 def test_measure_level_solve_reports_the_room_demand_even_when_it_is_refused():
     """`required_capture_dbfs` is the ROOM-SNR demand specifically, not the
-    capture peak finally aimed at. Pinned because the two diverge exactly when
-    another arm wins, and a reader of the disclosure event must not mistake
-    one for the other — `bound_by` is what says which number bound the level.
-
-    Since #1838 the demand is a quadruple, not a triple: ambient + required
-    SNR + the stimulus crest factor that converts a band-RMS demand into the
-    capture-PEAK units `k_db` and the flat target are expressed in.
+    capture peak finally aimed at.
     """
     # Near-silent room ⇒ the solve is refused, and the room demand it
     # rejected stays visible on the disclosure.
@@ -4026,13 +3547,7 @@ def test_measure_level_solve_reports_the_room_demand_even_when_it_is_refused():
 
 def test_measure_level_solve_respects_the_pilot_snr_floor():
     """Constraint 3: MEASURE opens on a two-level pilot pair, and the quiet
-    side sits the pair's delta below the sweep gain. Backing a driver off far
-    enough to sink its own pilots under `PILOT_MIN_SNR_DB` (issue #1816's
-    guard) would trade a loud capture for a failing one.
-
-    At the shipped 10 dB pilot delta the room-SNR requirement is the stricter
-    of the two, so this widens the pair to 30 dB to make the pilot floor bind
-    — pinning that the guard is live rather than accidentally satisfied.
+    side sits the pair's delta below the sweep gain.
     """
     ambient = _ambient(upper_bass=-62.0, transition=-64.0, mid=-70.0, treble=-78.0)
     shipped = _solve(ambient, pilot_levels_db=(-10.0, 0.0))
@@ -4088,36 +3603,7 @@ def test_measure_level_solve_without_fc_takes_the_conservative_requirement():
 
 
 def test_measure_level_solve_is_per_driver_on_the_jts3_shape():
-    """Regression anchor for the field report (JTS3, 2026-07-28).
-
-    The rig: a direct-driven B&C DE250 compression tweeter (108.5 dB/W behind
-    a 14.4 dB physical pad) beside a far less sensitive woofer, in a room
-    whose noise is LF-dominated as every room's is. Two independent things
-    then differ per driver, and the solve must honour both:
-
-      * ``k`` — the tweeter's chain gain is far higher, which the PRE-#1825
-        solve already handled (it aimed both at one capture peak);
-      * the ROOM in each driver's own band — which it did not. The tweeter is
-        measured from 2.5 kHz up, where this room is ~16 dB quieter than the
-        woofer's 150-1200 Hz span, so the tweeter genuinely needs less drive.
-
-    The asserted outcome is the MECHANISM (the tweeter gets the larger
-    reduction, because its band is quieter), not a specific dB figure. The
-    issue's "~11.5 dB hotter" reading came from `branch_level_match`'s
-    `level_w`/`level_t`, which are DECONVOLVED transfer-function levels —
-    `program.segment_stimulus` regenerates the reference at the segment's own
-    `gain_db` and `deconv.regularized_deconvolution_full`'s epsilon is
-    relative to ``|X|**2``, so the drive cancels mathematically exactly. That
-    11.5 dB is a sensitivity delta, not a drive delta, and cannot be this
-    change's acceptance target.
-
-    The ambient rows are the MEASURED jts3 room (#1838's forensics: Parseval
-    ground truth recomputed from the retained CHECK WAV of session
-    cap_-Us10xORVNlFa_dgi-sP7g, 2026-07-28 evening) rather than the
-    illustrative levels this fixture carried before. Same LF-dominated shape,
-    real numbers — and the room that broke the solve is the right room to
-    anchor the corrected one against.
-    """
+    """Regression anchor for the field report (JTS3, 2026-07-28)."""
     ambient = _ambient(
         sub_bass=-57.86, bass=-69.35, upper_bass=-68.13,
         transition=-71.24, mid=-81.51, treble=-90.99,
@@ -4143,20 +3629,6 @@ def test_measure_level_solve_is_per_driver_on_the_jts3_shape():
 def test_sweep_band_crest_factor_matches_the_rendered_sweep():
     """D6 (#1838): the crest law is measured against the real stimulus, not
     asserted.
-
-    `sweep_band_crest_factor_db` claims a swept sine's peak sits
-    ``3.01 + 10*log10(ln(f2/f1)/ln(hi/lo))`` dB above its RMS inside
-    ``[lo, hi]``. This renders both production MEASURE sweeps through
-    `program.segment_stimulus`'s own generator and measures that distance
-    directly, Parseval-style.
-
-    The measurement deliberately uses a RECTANGULAR window rather than
-    `snr_policy.band_levels_dbfs`. That estimator's DEFAULT Hann window is
-    correct for the stationary ambient it reads, but a sweep is non-stationary:
-    the window attenuates whichever frequencies happen to occur near the ends
-    of the capture, which on a 4 s woofer sweep misreports the band split by
-    tens of dB. Reading the crest through it would measure the window, not
-    the sweep.
     """
     from jasper.audio_measurement.sweep import synchronized_swept_sine
 
@@ -4204,12 +3676,6 @@ def test_measure_level_solve_lands_in_a_sane_regime_on_the_field_session():
     REAL inputs of session cap_-Us10xORVNlFa_dgi-sP7g (JTS3, 2026-07-28
     evening, build 790c10864) lands between this morning's flat levels and
     the levels the broken solve actually shipped.
-
-    What the session shipped: `band_levels_dbfs` reported that room 25-46 dB
-    quieter than it was, both roles hit the capture floor, and MEASURE played
-    33-34 dB below flat — inaudible to its own pilots and its own sweep
-    locator. This asserts the same room, read correctly, produces a REAL but
-    modest backoff instead, and that both roles stay well clear of the floor.
     """
     ambient = _ambient(  # Parseval ground truth from the retained CHECK WAV
         sub_bass=-57.86, bass=-69.35, upper_bass=-68.13,
@@ -4312,10 +3778,7 @@ def test_check_linearity_survives_strong_in_band_room_rumble():
 
 def test_check_linearity_survives_strong_out_of_band_room_rumble():
     """Same shape, rumble entirely OUTSIDE any declared pilot band (below the
-    woofer's own [150, 1200] Hz — infra-bass HVAC/traffic territory). A
-    full-band PEAK estimate has no notion of "band" at all, so out-of-band
-    energy corrupts it just as badly as in-band rumble; the new band-relative
-    estimate is untouched."""
+    woofer's own [150, 1200] Hz — infra-bass HVAC/traffic territory)."""
     prog, cap = _check_rumble_capture((40.0, 70.0, 110.0), 0.05, seed=22)
     res = analyze_program_capture(prog, cap, SR, priors=MeasurementPriors())
     assert res.linearity_ok is True
@@ -4395,18 +3858,6 @@ def test_check_buried_pilot_delta_routes_to_snr_floor_not_a_retake():
     (session cap_-Us10xORVNlFa_dgi-sP7g: -60.9 dB captured against a +10.0 dB
     programmed pilot delta -- a quiet pilot buried by room noise, not a
     mis-anchored window).
-
-    Rumble this heavy buries the woofer pilot and blows its captured delta past
-    `DELTA_IMPLAUSIBLE_GAP_DB`, so both rung-2 tells the ladder can read are on
-    the table here. The conductor's ruling: when the SNR floor already failed,
-    it -- not the retriable `anchor_ambiguous` -- is the honest, actionable
-    finding, because a retake in a quieter room is what actually cures a pilot
-    this buried. ``anchor_ambiguous`` is forced ``False`` to isolate
-    ``delta_implausible`` from the near-tie guard this fixture also trips,
-    the same isolation `test_the_impossible_delta_alone_turns_that_verdict_
-    into_a_retake` (`tests/test_audio_measurement_anchor_resolution.py`) uses
-    for the OTHER (mis-anchored, SNR-valid) shape, which still resolves to
-    ``anchor_ambiguous`` -- the split this test is the other half of.
     """
     prog, cap = _check_rumble_capture((300.0, 500.0, 800.0), 0.08, seed=23)
     res = analyze_program_capture(prog, cap, SR, priors=MeasurementPriors())
@@ -4423,14 +3874,7 @@ def test_check_buried_pilot_delta_routes_to_snr_floor_not_a_retake():
 
 
 def test_pilot_linearity_aggregate_is_tri_state():
-    """D7 (#1838): FAILURE wins, then UNKNOWN, then PASS.
-
-    Pinned directly because the reduction used to be ``all(...)``, and
-    Python folds ``None`` to False there — so the moment an unreadable pilot
-    started reporting ``None`` instead of ``True``, a plain ``all()`` would
-    have turned every unknown into a linearity FAILURE and produced exactly
-    the mic accusation the low-SNR routing exists to prevent.
-    """
+    """D7 (#1838): FAILURE wins, then UNKNOWN, then PASS."""
     def _pilot(role, linearity_ok):
         return PilotObservation(
             role=role, level_lo_dbfs=-30.0, level_hi_dbfs=-20.0,
@@ -4474,17 +3918,7 @@ def test_channel_map_survives_concurrent_room_rumble():
     plays alongside a strong, CONTINUOUS low-frequency room rumble present
     for the WHOLE capture — the leading ambient window AND every pilot
     window alike, not a burst timed to coincide with the tweeter pilot (a
-    real room's noise floor doesn't know when the tweeter is playing).
-
-    Under the OLD total-in-band-energy-FRACTION test (reimplemented inline
-    below, exactly as `_channel_map_ok` computed it pre-Fix-1), the rumble's
-    energy in the (unrelated) woofer band dominates the tweeter pilot
-    window's TOTAL spectral energy, driving the in-band fraction to ~0.12 —
-    comfortably under the old >0.5 threshold, so the old code would veto the
-    tweeter's channel-map verdict even though the tweeter played correctly.
-    This was the run-5 bug. The NEW band-relative test isn't fooled: the
-    rumble is equally present in the long ambient window, so it contributes
-    ~0 dB of CROSS rise regardless of which band it lives in."""
+    real room's noise floor doesn't know when the tweeter is playing)."""
     roles = _check_roles()
     chk = build_check_program(roles, ambient_s=1.0, pilot_duration_s=0.5)
     pcm = render_program_pcm(chk)
@@ -4525,18 +3959,7 @@ def test_channel_map_survives_concurrent_room_rumble():
 
 
 def test_channel_map_fails_when_one_driver_never_played():
-    """The realistic miswire — one driver plays, the other is silent.
-
-    This is the case that protects a household, and it is the one the
-    band-relative rise test was built for: the WORKING driver anchors
-    `locate_global_offset`, so every segment locates correctly and the ambient
-    window is real. The silent role's own band then shows ~0 dB of rise over
-    that ambient and fails TARGET, while the working role clears it by a wide
-    margin.
-
-    Pinned per-ROLE (not just on the session verdict) because a per-role
-    regression here is exactly what would let a miswired speaker commission.
-    """
+    """The realistic miswire — one driver plays, the other is silent."""
     roles = _check_roles()
     chk = build_check_program(roles, ambient_s=1.0, pilot_duration_s=0.5)
     pcm = render_program_pcm(chk)
@@ -4598,30 +4021,7 @@ def _isolation_pilot(
     cross_rise_db: float,
     seed: int,
 ) -> np.ndarray:
-    """A pilot window built to a COMMANDED pair of rises over ``ambient``.
-
-    Deliberately a two-band synthesis rather than a room simulation: this
-    block pins where the CROSS decision BOUNDARY sits, so the two rises have
-    to be dialled in exactly — including a NEGATIVE cross rise, which tonight's
-    quietest row carries (the room's cross band during that pilot sat below the
-    level the separate ambient window measured) and which no additive room
-    model can produce. End-to-end realism against a real room's continuous
-    noise already has its own fixtures — `test_channel_map_survives_concurrent_
-    room_rumble` and the miswire pair — and this does not replace them.
-
-    ``_deep_plant``'s doubled ~-88 dB stopband rather than a single mask, so
-    the own-band content's leak into the other band cannot move the commanded
-    cross rise; every caller re-reads both achieved rises out of the production
-    code and asserts them against the command, so a fixture that stopped being
-    honest fails loudly instead of quietly grading the wrong number.
-
-    ``_MASK_DELAY`` centres each mask in its own 4096-tap buffer. At delay 0
-    the brick-wall mask's symmetric sinc wraps to the END of the buffer and the
-    caller's ``[:n]`` truncation throws it away, which collapses the stopband
-    to about -8 dB — measured: a 73.1 dB target rise then produced a 64.6 dB
-    "cross" rise made entirely of its own leak. Every other fixture in this
-    file passes a non-zero delay for the same reason.
-    """
+    """A pilot window built to a COMMANDED pair of rises over ``ambient``."""
     own_band = (float(seg.f1_hz), float(seg.f2_hz))
     rng = np.random.default_rng(seed)
     out = np.zeros(seg.n_samples)
@@ -4688,13 +4088,6 @@ def test_channel_map_accepts_every_measured_session_level(
 ):
     """Every row of the hardware table passes — including the two the retired
     additive bound refused.
-
-    This is the regression, stated as the speaker experienced it: the SAME
-    healthy speaker measured at three session levels, whose cross rise walks
-    -0.79 -> 4.13 -> 7.27 dB (woofer) and 10.81 -> 15.23 dB (tweeter) purely
-    because the room floor stopped masking it. The isolation ratio barely
-    moves across the same span (44.1-60.9 dB), which is the whole claim: the
-    ratio is level-independent where the additive rise is not.
     """
     ok, target_rise, cross_rise = _isolation_case(
         role, target_rise_db, cross_rise_db, seed=821,
@@ -4713,33 +4106,7 @@ def test_channel_map_accepts_every_measured_session_level(
 
 
 def test_channel_map_refuses_abnormal_cross_band_energy():
-    """The two shapes the CROSS test exists to catch, at any level.
-
-    **This is not the mis-wire test, and an earlier version of this docstring
-    said it was.** Seven wiring shapes were run through this validator and the
-    cross rise stayed within ±0.4 dB on every one, because a wiring fault
-    changes which DRIVER radiates, not which BAND carries the energy — so
-    `_channel_map_ok`'s TARGET floor is what fires on a mis-wire, and the
-    realistically-rolled-off swap that clears the whole channel map is a
-    PRE-EXISTING gap (issue #2800), on `main` and on this branch alike. What
-    the CROSS half guards is abnormal cross-band ENERGY, and both fixtures
-    below are that:
-
-    * the degenerate case — one signal reaching BOTH bands at once, isolation
-      ~0. Kept because it is the fail-closed floor of this rung: whatever
-      produces it, energy in two bands at equal strength is not a driver
-      playing its own band, and the rung must refuse it.
-    * a heavy bleed at 10 dB of isolation, an order of magnitude below every
-      honest row on record.
-
-    Both are commanded with a CROSS rise well above `CHANNEL_MAP_TARGET_RISE_DB`,
-    so the ratio is actually judged (#2801), and both clear the TARGET floor
-    first — or the refusal would prove nothing about the CROSS half.
-
-    The third row is what the direct judging condition BUYS: negative isolation
-    at a target rise the retired proxy left unjudged, deferred one phase to the
-    SNR gates instead of refused here.
-    """
+    """The two shapes the CROSS test exists to catch, at any level."""
     floor = CHANNEL_MAP_TARGET_RISE_DB
 
     both_bands_ok, both_target, both_cross = _isolation_case("woofer", 50.0, 50.0, seed=901)
@@ -4772,27 +4139,6 @@ def test_channel_map_cross_test_never_eats_the_target_floor():
     """The CROSS half must not convert a quiet-but-correct capture into a
     rewire hard stop. Pinned because it DID, and shipping it would have been
     the very bug this metric was written to remove.
-
-    The mechanism, stated exactly: the CROSS test refuses when
-    ``target_rise - cross_rise < BOUND``, i.e. when
-    ``target_rise < BOUND + cross_rise``. So it does not merely sit beside the
-    TARGET floor — it RAISES the effective floor to
-    ``max(FLOOR, BOUND + cross_rise)``, eating the floor by ``cross_rise`` dB.
-    An earlier draft argued a bound at or below `CHANNEL_MAP_TARGET_RISE_DB`
-    was enough to prevent this; that argument only holds at ``cross_rise <= 0``
-    and is false in general.
-
-    The measured case, end to end: target 13.50 / cross 1.72 — both values
-    taken from this suite's own noisy-room fixture — gives isolation 11.78,
-    which under an ungated ratio refused as the NON-retriable
-    ``channel_map_mismatch`` where `main` refused it as the retriable
-    ``snr_floor``. A hard stop telling a household to open its speaker, on a
-    capture whose only real problem was that it was quiet (#2052/#2644).
-
-    The guard is the CROSS rise itself (#2801): the ratio is judged only once
-    ``cross_rise >= CHANNEL_MAP_TARGET_RISE_DB``, so a CROSS refusal is
-    self-justifying by construction — the WRONG band cleared the very bar we
-    demand of a driver that played. Nothing merely quiet can manufacture that.
     """
     floor = CHANNEL_MAP_TARGET_RISE_DB
     bound = CHANNEL_MAP_MIN_ISOLATION_DB
@@ -4816,16 +4162,7 @@ def test_channel_map_cross_test_never_eats_the_target_floor():
 
 
 def test_channel_map_isolation_boundary_is_inclusive_at_the_bound(monkeypatch):
-    """Isolation exactly AT the bound passes; one thousandth under it fails.
-
-    A DIRECT call with scripted band levels rather than a synthesized capture:
-    the boundary direction is a one-`<`-versus-`<=` decision, and a fixture
-    whose achieved rises carry ±0.5 dB of tolerance cannot pin it at all.
-
-    Inclusive-pass is deliberate and is the SAFE direction here: this rung
-    ends in a non-retriable hard stop that tells a household to open its
-    speaker, so a capture sitting exactly on the bar is given the bar.
-    """
+    """Isolation exactly AT the bound passes; one thousandth under it fails."""
     seg = build_check_program(
         _check_roles(), ambient_s=1.0, pilot_duration_s=0.5,
     ).segment("pilot_woofer_hi")
@@ -4866,11 +4203,6 @@ def test_channel_map_isolation_boundary_is_inclusive_at_the_bound(monkeypatch):
 def test_channel_map_isolation_is_one_definition_not_two():
     """`channel_map_isolation_db` is the SSOT for the metric, and it is
     ``None``-safe in the fail-closed direction.
-
-    Both the verdict and every reporting surface (the CHECK diag event, the
-    forensic analysis dump) read this one function, so the ratio an operator
-    sees beside a refusal is the ratio that caused it. A missing rise is "no
-    evidence" — `None`, never a number a caller could mistake for a pass.
     """
     assert channel_map_isolation_db(48.5, 4.13) == pytest.approx(44.37)
     assert channel_map_isolation_db(53.4, -0.79) == pytest.approx(54.19)
@@ -4888,14 +4220,7 @@ def test_channel_map_isolation_is_one_definition_not_two():
 
 
 def _deep_plant(delay: int, f_lo: float, f_hi: float, amp: float) -> np.ndarray:
-    """A synthetic driver IR with a ~-88 dB stopband.
-
-    Doubling `_band_impulse`'s ~-44 dB single-mask stopband, for the same
-    reason `test_channel_map_fails_on_swapped_channels` does it: at -44 dB a
-    driver fed fully out-of-band content still leaks a coherent in-band ghost
-    above the noise floor, which is a fixture artifact rather than anything a
-    physical driver does.
-    """
+    """A synthetic driver IR with a ~-88 dB stopband."""
     single = _band_impulse(delay, f_lo, f_hi, 1.0)
     return amp * fftconvolve(single, single)
 
@@ -4907,15 +4232,7 @@ def _degraded_check_capture(
     *,
     late_samples: int = 0,
 ):
-    """A CHECK capture whose ambient window is gone, so the fallback runs.
-
-    Two independent ways to lose the window, both reproduced by the callers:
-    starting the recording ``late_samples`` after the program (the #1818 shape
-    — below `AMBIENT_MIN_USABLE_FRACTION` of the scheduled window survives, so
-    `_ambient_from_capture` answers "no evidence"), or silencing the driver
-    that anchors offset recovery, which leaves the window's scheduled span
-    almost entirely before the capture began.
-    """
+    """A CHECK capture whose ambient window is gone, so the fallback runs."""
     roles = [
         RoleBand("woofer", 0, FrequencyBand(150.0, 1200.0)),
         RoleBand("tweeter", 1, FrequencyBand(2500.0, 20000.0)),
@@ -4937,22 +4254,7 @@ _LATE_SAMPLES = int(0.9 * SR) + 500
 
 
 def test_channel_map_fallback_pass_is_unknown_and_fail_is_a_finding():
-    """The no-ambient fallback is ONE-SIDED evidence, reported one-sided.
-
-    Direct unit coverage of `_channel_map_ok`'s fallback branch, because the
-    asymmetry IS the design and a symmetric rewrite in either direction is a
-    real regression:
-
-    * folding the FAIL to ``None`` too drops the only channel-map evidence a
-      capture with no ambient window still carries (pinned end-to-end by
-      `test_degraded_miswire_still_names_the_wiring_not_the_room`);
-    * leaving the PASS as ``True`` republishes the #2042 false pass (pinned by
-      `test_channel_map_fallback_never_passes_a_driver_that_never_played`).
-
-    Both rise numbers stay ``None`` on this path — there is no rise concept
-    without an ambient reference — so the tell that the fallback ran, rather
-    than the rise test, is unchanged.
-    """
+    """The no-ambient fallback is ONE-SIDED evidence, reported one-sided."""
     # The real scheduled segment, not a hand-built twin: its declared band IS
     # the fact under test, and a local copy is a second statement of it.
     chk = build_check_program(
@@ -4981,20 +4283,7 @@ def test_channel_map_fallback_pass_is_unknown_and_fail_is_a_finding():
 
 
 def test_channel_map_fallback_never_passes_a_driver_that_never_played():
-    """#2042's flagged false PASS, removed (issue #2052).
-
-    The realistic miswire — one driver silent — recorded so late that the
-    ambient window is unusable. The rise test cannot run, and the fallback's
-    fraction is cleared by the silent role's window of pure ROOM NOISE, because
-    a 2.5-20 kHz declared band holds most of broadband noise's energy. Before
-    #2052 that published ``channel_map_ok=True`` for a driver that produced
-    nothing at all.
-
-    What must hold: neither role claims a PASS, the session verdict is UNKNOWN
-    rather than a PASS, and — the `all()` trap — an unknown beside a pass is
-    NOT laundered into the ``channel_map_mismatch`` hard stop, which would tell
-    this household to open a speaker on evidence that was never taken.
-    """
+    """#2042's flagged false PASS, removed (issue #2052)."""
     chk, cap = _degraded_check_capture(
         _deep_plant(200, 150.0, 1200.0, 1.0), None, 5, late_samples=_LATE_SAMPLES,
     )
@@ -5010,21 +4299,7 @@ def test_channel_map_fallback_never_passes_a_driver_that_never_played():
 
 
 def test_degraded_miswire_still_names_the_wiring_not_the_room():
-    """The fallback's FAIL is the only wiring evidence a lost window leaves.
-
-    Both miswire shapes that destroy offset recovery outright — a swapped
-    pair, and a silent ANCHOR driver (`locate_global_offset` anchors on
-    ``pilot_woofer_lo``) — take the fallback with no ambient window at all.
-    Their surviving role misses its own declared band, so the fallback fails
-    and the session verdict stays an explicit ``False``, which
-    `capture_dispatch.assess` maps to ``channel_map_mismatch`` — a
-    wiring remedy for a wiring fault.
-
-    This is the half of #2052 that a blanket "unknown whenever the window is
-    gone" would have cost: measured on this branch, both shapes would have
-    dropped to ``None`` and left `capture_dispatch.assess` blaming the room. Refusal held either way; the
-    household's remedy did not.
-    """
+    """The fallback's FAIL is the only wiring evidence a lost window leaves."""
     woofer = _deep_plant(200, 150.0, 1200.0, 1.0)
     tweeter = _deep_plant(225, 2500.0, 20000.0, 0.8)
     for tag, (ch0, ch1, seed) in {
@@ -5038,20 +4313,7 @@ def test_degraded_miswire_still_names_the_wiring_not_the_room():
 
 
 def test_channel_map_aggregate_is_tri_state():
-    """The channel-map fold, pinned on the same table as ``linearity_ok``.
-
-    Both go through `_aggregate_tri_state_ok` — one fold, because "what does
-    unknown mean here" is one decision. FAILURE outranks UNKNOWN outranks
-    PASS: a role that genuinely landed in the wrong band must not be laundered
-    by an unreadable sibling, and a readable sibling must not upgrade an
-    unknown into "the map is right".
-
-    Pinned directly because the reduction was ``all(...)`` until #2052, and
-    Python folds ``None`` to False there — so the moment the fallback started
-    answering ``None``, a plain ``all()`` would have turned every unknown into
-    ``channel_map_mismatch``: a hard stop telling a household to rewire its
-    speaker, decided on evidence nobody took.
-    """
+    """The channel-map fold, pinned on the same table as ``linearity_ok``."""
     aggregate = program_analysis.check._aggregate_tri_state_ok
     assert aggregate([]) is None
     assert aggregate([True, True]) is True
@@ -5104,14 +4366,7 @@ def test_verify_summed_late_energy_retains_the_room_reflection():
 
 
 def test_verify_carries_no_capture_grid_flatness_claim():
-    """PR-5: a VERIFY analysis no longer answers "is the speaker flat".
-
-    The same fixture that used to prove flatness_tracking's independence from
-    ``predicted_sum`` now proves the field is gone entirely — a single
-    capture cannot support the claim, so ``ProgramAnalysis`` must not carry
-    a place to put one. ``verify_tracking`` (the claim a single capture CAN
-    support) is unaffected and still ``None`` here for its own reason: no
-    predicted_sum was supplied."""
+    """PR-5: a VERIFY analysis no longer answers "is the speaker flat"."""
     prog = build_verify_program(FC_HZ, sweep_s=1.5)
     pcm = render_program_pcm(prog)
     ir = _band_impulse(200, 150.0, 20000.0, 1.0, n=8192)
@@ -5179,8 +4434,7 @@ def test_a_verify_analysis_under_a_gate_exemption_keeps_the_room():
 def test_a_take_searches_for_a_reflection_as_far_as_the_declared_rooms_first_bounce(geometry, bound_ms, source):
     """A declared room's first bounce at 9 ms gates a take with no earlier
     reflection at 9 ms; with no room declared it gates at 7 ms, and a bounce
-    too early for the search to look still ends the window there. The gate
-    says which bound it searched to and where that came from (#3665 item 10)."""
+    too early for the search to look still ends the window there."""
     prog = build_verify_program(FC_HZ, sweep_band_hz=(20, 20000), sweep_s=1.5)
     ir = np.zeros(SR // 4)
     ir[200] = 0.5
@@ -5343,10 +4597,6 @@ def _self_prediction():
 def _with_frame(pred_freqs, pred_db, *, offset_db: float, tilt_db_per_octave: float):
     """A predicted curve moved by a known frame, so the analysis sees exactly
     ``offset_db``/``tilt_db_per_octave`` of MEASURED-minus-PREDICTED.
-
-    The frame is subtracted from the prediction rather than added to the
-    capture — the capture is the thing under test and must stay untouched. The
-    DC bin has no octave and is left alone (``log2(0)``).
     """
     freqs = np.asarray(pred_freqs, dtype=float)
     positive = freqs > 0.0
@@ -5356,14 +4606,7 @@ def _with_frame(pred_freqs, pred_db, *, offset_db: float, tilt_db_per_octave: fl
 
 
 def test_verify_discloses_the_frame_it_compared_across():
-    """Rung P1: every tracking record says what frame the two curves spanned.
-
-    Not a nice-to-have. VERIFY differences an ON-AXIS two-branch model against
-    an IN-ROOM gated measurement; on the 2026-07-29 corpus a single
-    −0.79 dB/octave tilt between those frames was 84 % of the flow's apparent
-    prediction error (first-principles panel W1). A record without the frame is
-    half a measurement.
-    """
+    """Rung P1: every tracking record says what frame the two curves spanned."""
     result = _verify_against(_self_prediction())
     tracking = result.verify_tracking
     assert tracking is not None
@@ -5388,13 +4631,7 @@ def test_verify_discloses_the_frame_it_compared_across():
 
 
 def _notched(pred_freqs, pred_db, *, center_hz: float, depth_db: float = 25.0):
-    """A deep modelled interference notch in the PREDICTED curve.
-
-    Narrow (a sixth-octave half-width) and deep enough to clear
-    ``VERIFY_NOTCH_EXCLUSION_DB``, so the flow's own gating comparator refuses
-    to grade those bins — which is exactly why the frame fit must refuse to
-    estimate from them.
-    """
+    """A deep modelled interference notch in the PREDICTED curve."""
     freqs = np.asarray(pred_freqs, dtype=float)
     notch = np.zeros_like(freqs)
     positive = freqs > 0.0
@@ -5408,28 +4645,7 @@ def _notched(pred_freqs, pred_db, *, center_hz: float, depth_db: float = 25.0):
 def test_excluding_notch_bins_from_the_fit_beats_fitting_the_whole_band(
     notch_at, center_hz,
 ):
-    """The bins the comparator refuses to GRADE must not estimate the FRAME.
-
-    Gate finding on PR #1987. The fit used to run over the whole
-    validity-floor-clamped band, INCLUDING the deep-predicted-notch bins
-    ``notch_excluded_tracking_error_db`` deliberately drops. Inside a modelled
-    notch the depth is hypersensitive to sub-dB branch differences (the W6.7
-    finding the exclusion exists for), so a straight line through one lets the
-    notch lever the slope — on the gate's own bench a −0.800 dB/octave frame
-    with a 25 dB edge notch came back **+0.226**, the wrong sign, and would
-    then have been "removed" from the residual as if it were instrument tilt.
-
-    **What is pinned is the DIRECTION, measured in-test against the very
-    construction it replaces — not a magnitude and not a sign.** Both are
-    tempting and both would be false pins: how far a surviving notch skirt can
-    still lever the slope depends on the skirt's WIDTH, which the exclusion
-    bounds only in DEPTH (12 dB). On this fixture the shipped fit still lands
-    +0.31 dB/oct at the band edge — better than the pre-fix +5.72 by 18×, and
-    still the wrong sign. Asserting sign recovery here would be asserting a
-    property the mask intersection does not have; asserting a tolerance would
-    be freezing an accident of this notch's shape. The honest, useful contract
-    is that trusting fewer bins is never worse than trusting all of them.
-    """
+    """The bins the comparator refuses to GRADE must not estimate the FRAME."""
     tilt = -0.800
     framed = _with_frame(
         *_self_prediction(), offset_db=0.0, tilt_db_per_octave=tilt,
@@ -5466,19 +4682,7 @@ def test_excluding_notch_bins_from_the_fit_beats_fitting_the_whole_band(
 
 
 def test_the_beside_grade_is_not_promised_to_be_smaller_than_the_raw_one():
-    """ "tilt-removed ≤ raw" is NOT a theorem and must never be asserted.
-
-    The two numbers are taken over different bin sets by different graders, and
-    removing a frame estimated on one set can legitimately raise a residual
-    measured on another — before the notch-exclusion fix, a 25 dB notch at band
-    centre did exactly that (tilt-removed max 4.85 dB vs raw 4.74 dB). What the
-    product promises is DISCLOSURE of both, not an ordering between them; a
-    test that pinned the ordering would be pinning a coincidence, and the next
-    corpus that broke it would look like a regression instead of a measurement.
-
-    So this pins the honest contract: both numbers are present and finite, and
-    nothing anywhere requires one to be smaller.
-    """
+    """ "tilt-removed ≤ raw" is NOT a theorem and must never be asserted."""
     pred_freqs, pred_db = _self_prediction()
     framed = _with_frame(pred_freqs, pred_db, offset_db=0.0, tilt_db_per_octave=-0.8)
     result = _verify_against(_notched(*framed, center_hz=FC_HZ))
@@ -5493,11 +4697,6 @@ def test_the_beside_grade_is_not_promised_to_be_smaller_than_the_raw_one():
 def test_an_injected_tilt_is_recovered_and_graded_beside_the_raw_residual():
     """The synthetic-tilt fixture: inject a KNOWN frame between two otherwise
     identical curves and watch the product path split it out.
-
-    The raw grade must SHOW the tilt (that is what an undisclosed frame does to
-    a comparison) and the tilt-removed grade must collapse to ~nothing (that is
-    what the disclosure buys). Both numbers ride the same record; neither
-    replaces the other.
     """
     offset_db, tilt_db_per_octave = 1.4, -0.8
     result = _verify_against(_with_frame(
@@ -5531,11 +4730,6 @@ def test_an_injected_tilt_is_recovered_and_graded_beside_the_raw_residual():
 def test_the_frame_disclosure_never_moves_the_raw_grade():
     """The MUST-NOT of rung P1, pinned: the gate reads the same number it read
     before a frame was ever fitted.
-
-    Recomputed independently from the very curves the analysis reduced
-    (``verify_tracking_curve``) with the shipped graders — so this fails if the
-    reported raw scalars are ever quietly taken over a frame-removed curve,
-    which is the exact regression the beside-grade could invite.
     """
     pred_freqs, tilted = _with_frame(
         *_self_prediction(), offset_db=2.0, tilt_db_per_octave=-0.9,
@@ -5637,11 +4831,7 @@ def test_verify_tracking_notch_exclusion_reduces_max_through_the_pipeline():
     interference notch, not a hand-drawn curve) compared against a predicted
     null of the same general shape but a slightly different exact
     frequency/depth (the "sub-dB/sub-degree branch difference" the run-7
-    architect's analysis names). The exact numeric OLD-fails/NEW-passes
-    contract is pinned directly against ``notch_excluded_tracking_error_db``
-    in test_audio_measurement_harmonics.py; this test only pins that the
-    pipeline actually WIRES the exclusion in (1/6-oct smoothing, the notch
-    boundary applied) and that it measurably shrinks the max here too."""
+    architect's analysis names)."""
     prog = build_verify_program(FC_HZ, sweep_s=1.5)
     pcm = render_program_pcm(prog)
     null_delay = int(round(SR / FC_HZ))
@@ -5731,8 +4921,7 @@ _DESK_BOUNCE = MeasurementGeometry(declared_first_bounce_s=0.70e-3)
 def _reflection_fixture(fc_hz: float, *, peak: int = 300, n: int = 8192):
     """Woofer branch with a genuine near reflection at +0.70 ms (standing in
     for the forensics' ~0.6-0.7 ms hardware desk bounce, declared as
-    :data:`_DESK_BOUNCE`); tweeter branch clean. Returns
-    ``(woofer_ir, tweeter_ir, n_fft)``."""
+    :data:`_DESK_BOUNCE`); tweeter branch clean."""
     woofer_ir = _reflection_branch(
         peak, 150.0, 6000.0, 1.0,
         reflection_delay_s=0.70e-3, reflection_amp=1.0, n=n,
@@ -5833,10 +5022,7 @@ def test_gating_consistent_candidate_removes_reflection_notch_end_to_end():
 
 def test_validity_floor_clamp_excludes_only_sub_floor_divergence():
     """Fix 1: the VERIFY tracking comparator drops bins below THIS capture's
-    own gate-derived validity floor. A predicted-sum divergence placed
-    entirely below that floor must not move the gated numbers (though it
-    still shows up in the raw ``*_full_band`` diagnostics); the identical
-    divergence placed above the floor must still fail the gate."""
+    own gate-derived validity floor."""
     fc_hz = 2000.0
     woofer_ir, tweeter_ir, n_fft = _reflection_fixture(fc_hz)
     alignment = AlignmentEstimate(
@@ -5904,12 +5090,7 @@ def test_validity_floor_clamp_excludes_only_sub_floor_divergence():
 def test_build_candidate_raises_when_validity_floor_consumes_whole_band():
     """If a branch's gate is tight enough that the clamped low
     edge reaches/exceeds the band's high edge, `solve_branch_trims`/`_ripple_db`
-    raise on the now-empty mask rather than silently computing over nothing.
-    This is deliberate: `jasper.web.correction_crossover_v2`'s existing
-    catch-all seam already classifies an analyze-time ValueError as
-    `internal_error` (its own comment names this exact case), so a
-    degenerate floor surfaces through that EXISTING signal instead of a new,
-    invented reason code."""
+    raise on the now-empty mask rather than silently computing over nothing."""
     fc_hz = 100.0  # hi = 200 Hz — easy for a close reflection's floor to exceed
     woofer_ir = _reflection_branch(
         300, 50.0, 500.0, 1.0,
@@ -5956,17 +5137,7 @@ def test_build_candidate_threads_overlap_band_into_trim_and_ripple(monkeypatch):
     """Fix 1, consumer wiring: `_build_candidate` must compute lo/hi via the
     SAME SSOT `overlap_band_hz` helper (clamped to the true driver-sweep
     bounds) and pass that band into the ripple calculation — not silently
-    keep computing its own unclamped [Fc/2, 2*Fc] locally. Spies on
-    `_ripple_db` (rather than asserting on DSP output numbers, which are
-    sensitive to windowing/gating details unrelated to this fix) to pin the
-    actual band value `_build_candidate` used.
-
-    #1667: the ripple-optimal trim solve calls `_ripple_db` once per
-    scanned candidate trim (plus once more for the final predicted-ripple
-    evidence), so this now asserts every recorded call used the expected
-    band rather than pinning an exact call count — the count is an
-    implementation detail of the scan width, the band is the SSOT
-    invariant this test actually protects."""
+    keep computing its own unclamped [Fc/2, 2*Fc] locally."""
     fc_hz = 2000.0
     woofer_ir = _band_impulse(300, 500.0, 6000.0, 1.0)
     tweeter_ir = _band_impulse(300, 300.0, 20000.0, 0.7)
@@ -6029,10 +5200,7 @@ def _lr_pair_irs(fc_hz: float, order: float, *, delay: int = 300, n: int = 8192)
     Linkwitz-Riley-shaped complementary lowpass/highpass split at ``fc_hz``
     (``order=4`` is a true LR4; smaller orders are a deliberately gentler
     slope, used to keep a fixture's band-average bias inside the sanity
-    guard's margin for the "wiring works" test below). Both branches share
-    the SAME linear-phase delay (a co-located pair, zero relative delay,
-    normal polarity) — only the magnitude differs, mirroring
-    `_band_impulse`'s own "shape a flat impulse spectrum" technique."""
+    guard's margin for the "wiring works" test below)."""
     freqs = np.fft.rfftfreq(n, 1.0 / SR)
     with np.errstate(divide="ignore"):
         ratio = np.where(freqs > 0, (freqs / fc_hz) ** order, 0.0)
@@ -6047,13 +5215,7 @@ def _lr_pair_irs(fc_hz: float, order: float, *, delay: int = 300, n: int = 8192)
 
 
 def _lr4_branch_magnitudes(fc_hz: float, freqs: np.ndarray, tweeter_gain_db: float = 0.0):
-    """A textbook LR4 complementary pair on ``freqs``, tweeter optionally hotter.
-
-    An LR crossover's defining property: the two branches sum to EXACTLY flat
-    magnitude at unity gain on both. So the analytically known level-match
-    answer is ``trim_t = -tweeter_gain_db`` — the ground truth every test in
-    this section measures its estimator against.
-    """
+    """A textbook LR4 complementary pair on ``freqs``, tweeter optionally hotter."""
     ratio4 = (freqs / fc_hz) ** 4
     return (
         1.0 / (1.0 + ratio4),
@@ -6077,17 +5239,7 @@ MIRRORED_HALVES_BIAS_DB = 0.54
 
 def test_one_sided_overlap_band_biases_the_level_match():
     """PR-L3 root cause, in closed form. Two EQUAL-sensitivity drivers behind
-    an ideal LR4 pair have a true level-match answer of exactly 0.0 dB. Read
-    over the one-sided ``[Fc, 2*Fc]`` band that ``overlap_band_hz`` produces
-    when the tweeter's sweep starts AT Fc, a band-power average reports the
-    tweeter ~10.6 dB hot — it is measuring the woofer's crossover skirt, not
-    its sensitivity. That number is the frame defect that put the archived
-    JTS3 tweeter trims 10.9-13.1 dB below the same analysis's own fit frame.
-
-    Widening back to the nominal symmetric ``[Fc/2, 2*Fc]`` band is NOT the
-    fix: it is still biased (a linear-frequency bin grid over a log-asymmetric
-    interval), and on real hardware it would average the tweeter over bins it
-    was never excited in. Reading each branch on its own side is."""
+    an ideal LR4 pair have a true level-match answer of exactly 0.0 dB."""
     fc_hz = 2000.0
     freqs = np.linspace(1.0, 24000.0, 262_144)
     W, T = _lr4_branch_magnitudes(fc_hz, freqs)
@@ -6125,9 +5277,7 @@ def test_solve_branch_trims_recovers_a_known_sensitivity_gap(tweeter_gain_db):
     """The estimator's contract: on an ideal LR4 pair, the solved tweeter trim
     is the negated sensitivity gap, to within the fixed
     ``MIRRORED_HALVES_BIAS_DB`` residual — and that residual is INDEPENDENT of
-    the gap, which is what makes it a frame property rather than a fudge.
-    10.8 dB is JTS3's real padded gap (25.2 dB datasheet, -14.4 dB L-pad);
-    25.2 dB is the bare gap the broken frame used to land on."""
+    the gap, which is what makes it a frame property rather than a fudge."""
     fc_hz = 2000.0
     freqs = np.linspace(1.0, 24000.0, 262_144)
     W, T = _lr4_branch_magnitudes(fc_hz, freqs, tweeter_gain_db=tweeter_gain_db)
@@ -6168,12 +5318,7 @@ def test_branch_level_bands_hz_are_mirrored_about_fc_and_clamped():
 def test_branch_level_bands_hz_refuse_a_branch_that_does_not_reach_fc():
     """The INNER edges are load-bearing too (PR-L3 review S2). The halves meet
     AT Fc, so the woofer's span must reach up to Fc and the tweeter's down to
-    it. Nothing ties a declared driver band to the chosen Fc, so a tweeter
-    swept from 2.5 kHz under a 2 kHz Fc is representable — and would put
-    500 Hz of never-excited deconvolution noise inside the tweeter's own half,
-    the exact failure this estimator exists to avoid. There is no level match
-    in that capture, so it raises into the ``internal_error`` seam rather than
-    shipping a guessed trim."""
+    it."""
     fc = 2000.0
     with pytest.raises(ValueError, match="tweeter span .* does not reach Fc"):
         branch_level_bands_hz(
@@ -6220,16 +5365,7 @@ def test_build_candidate_refuses_a_tweeter_swept_above_fc():
 
 
 def test_realized_level_match_tolerance_clears_the_measured_frame_noise():
-    """The tolerance's own floor argument, pinned rather than asserted in prose.
-
-    PR-L3 measured the level frame against the fit frame on all five archived
-    cdhorn MEASURE captures and they agreed to 1.30 dB worst case, on top of a
-    known +0.54 dB linear-bin systematic. A tolerance at or below that would
-    put a finding on honest sessions — a refusal on them, when this bound was
-    derived and the check still refused — and either way a bar the honest
-    spread crosses says nothing. This pins the margin that keeps it from doing
-    so.
-    """
+    """The tolerance's own floor argument, pinned rather than asserted in prose."""
     worst_measured_frame_disagreement_db = 1.30
     assert REALIZED_LEVEL_MATCH_TOLERANCE_DB > worst_measured_frame_disagreement_db
     assert REALIZED_LEVEL_MATCH_TOLERANCE_DB >= 2.0 * MIRRORED_HALVES_BIAS_DB
@@ -6245,24 +5381,7 @@ def test_realized_level_match_tolerance_clears_the_measured_frame_noise():
 
 def test_solve_ripple_optimal_trim_recovers_lr4_pair_from_a_biased_seed():
     """#1667 core regression, re-seated on the geometry where the ripple
-    polish still runs (PR-L3): a band that straddles Fc. A textbook LR4 pair
-    sums to EXACTLY flat magnitude at unity gain on both branches, so the
-    analytically known optimum is ``trim_t = 0.0`` dB, and the objective must
-    find it from a deliberately over-attenuating seed.
-
-    The seed is supplied explicitly rather than taken from
-    ``solve_branch_trims``, which no longer produces a badly biased one — the
-    -8 dB below is the shape of the bias the old shared-band call used to
-    hand it, kept so the objective itself stays verified against it.
-
-    The LR4 bowl near 0.0 dB is WIDE relative to
-    ``RIPPLE_TRIM_FLAT_MINIMUM_EPSILON_DB``, so flat-minimum regularization
-    (architect follow-up) legitimately pulls the DEFAULT-regularized result
-    back toward the seed — by design, trading a negligible amount of extra
-    ripple for session-to-session stability. This test therefore asserts on
-    RIPPLE (within epsilon of the sharp optimum), not on the regularized TRIM
-    value, and separately pins the SHARP (epsilon effectively disabled)
-    optimum at the exact analytic 0.0 dB truth."""
+    polish still runs (PR-L3): a band that straddles Fc."""
     fc_hz = 2000.0
     freqs = np.geomspace(200.0, 8000.0, 2000)
     W, T = _lr4_branch_magnitudes(fc_hz, freqs)
@@ -6303,8 +5422,7 @@ def test_solve_ripple_optimal_trim_ties_break_toward_seed():
     (flat) branch pair sums to a CONSTANT for every trim — no frequency-
     dependent magnitude on either side to create ripple — so every
     candidate in the scan window ties for minimum ripple (~0 exactly, an
-    epsilon-region spanning the ENTIRE window). The selection rule must
-    pick the seed itself, not drift to an arbitrary tied candidate."""
+    epsilon-region spanning the ENTIRE window)."""
     freqs = np.linspace(500.0, 4000.0, 256)
     W = np.full_like(freqs, 1.0)
     T = np.full_like(freqs, 0.5)
@@ -6323,19 +5441,7 @@ def test_solve_ripple_optimal_trim_prefers_near_seed_shallow_bowl_over_far_globa
     synthetic shallow bowl with TWO distinct, well-separated, comparably-low
     ripple minima -- built from a flat background region plus a second
     region whose T is ~180 degrees out of phase with W (a genuine magnitude
-    interference null). The null's OWN curve dips toward that
-    cancellation and recovers on the far side, crossing the background
-    region's level once on EACH side of the null -- exactly the
-    multi-minimum shape real hardware gets from imperfect time alignment/
-    comb-filtering, not a contrived edge case.
-
-    The FAR minimum (~+12.6 dB) has objectively LOWER ripple than the NEAR
-    one (~-2.3 dB, verified below to be the sharp/unregularized global
-    minimum on this exact scan), but both are comfortably within
-    ``RIPPLE_TRIM_FLAT_MINIMUM_EPSILON_DB`` of each other. The regularized
-    selection must prefer the NEAR one — closer to the band-average seed —
-    trading the far candidate's marginally better flatness for
-    session-to-session repeatability."""
+    interference null)."""
     n_bg, n_null = 200, 200
     freqs = np.linspace(1000.0, 3000.0, n_bg + n_null)
     W = np.empty(freqs.size, dtype=complex)
@@ -6386,13 +5492,7 @@ def test_solve_ripple_optimal_trim_never_exceeds_physical_attenuation_bounds():
     minimum: attenuating the only-varying branch toward silence is always
     'more flat' against a perfectly flat reference (nothing on the
     reference side to trade off against), so an unconstrained scan would
-    walk all the way to a physically invalid net-gain trim. The search must
-    clamp to [DRIVER_TRIM_MIN_DB, RIPPLE_TRIM_MAX_DB] and never return a
-    value outside it, regardless of which direction the (degenerate,
-    monotonic) objective wants to walk — this is the #1667 implementation
-    bug the search-window clamp fixes (a real 'MeasuredCrossoverCandidate
-    attenuation_out_of_range' failure was reproduced via this exact shape
-    before the clamp landed)."""
+    walk all the way to a physically invalid net-gain trim."""
     freqs = np.linspace(500.0, 4000.0, 256)
     W = np.full_like(freqs, 1.0)  # perfectly flat reference
     T = 1.0 + 0.3 * np.sin(2 * np.pi * (freqs - 500.0) / 700.0)  # a varying branch
@@ -6447,12 +5547,7 @@ def test_build_candidate_applies_ripple_optimal_trim_with_band_average_evidence(
     applied ``trim_db`` is the ripple-optimal solve, and
     ``trim_band_average_db`` preserves the band-average seed as evidence —
     both populated, and they differ whenever the ripple-optimal search
-    genuinely moves the trim. The woofer/reference branch is never touched
-    by the search, so its trim is identical in both mappings.
-
-    Straddling sweeps (PR-L3): the polish only runs where its band can see
-    both branches — the one-sided case is
-    ``test_build_candidate_skips_the_ripple_polish_on_a_one_sided_band``."""
+    genuinely moves the trim."""
     fc_hz = 2000.0
     woofer_ir, tweeter_ir = _lr_pair_irs(fc_hz, order=4)
     n_fft = n_fft_for(woofer_ir, tweeter_ir)
@@ -6480,14 +5575,7 @@ def test_build_candidate_skips_the_ripple_polish_on_a_one_sided_band(caplog):
     """PR-L3: on the real JTS3 geometry (tweeter swept from Fc) the shared
     ripple band clamps to ``[Fc, 2*Fc]``, where the woofer is 20+ dB down its
     skirt — the summed ripple is the tweeter's own and cannot express the
-    handoff LEVEL. Replayed on the archived 2026-07-25 run-5 MEASURE capture
-    the objective moved an unbiased -12.368 dB seed 7.9 dB back down; a
-    selector that cannot see the woofer must not set the woofer's handoff
-    level, so it is skipped (disclosed), not guarded.
-
-    The level match itself is unaffected by the one-sidedness — it reads each
-    branch on its own side — so this candidate's trim equals the straddling
-    fixture's seed."""
+    handoff LEVEL."""
     caplog.set_level(logging.INFO, logger="jasper.audio_measurement.program_analysis")
     fc_hz = 2000.0
     woofer_ir, tweeter_ir = _lr_pair_irs(fc_hz, order=4)
@@ -6509,9 +5597,7 @@ def test_build_candidate_logs_the_level_match_frame_ledger(caplog):
     """PR-L3 disclosure: every MEASURE analysis emits the level match's own
     inputs — both branch levels and the two bands they were read over — so a
     future frame defect is visible in the journal instead of only in a
-    re-derivation months later. Read beside the per-role ``target_level_db``
-    that ``correction.crossover_v2_linearization_giveback`` carries for the
-    same capture."""
+    re-derivation months later."""
     caplog.set_level(logging.INFO, logger="jasper.audio_measurement.program_analysis")
     fc_hz = 2000.0
     woofer_ir, tweeter_ir = _lr_pair_irs(fc_hz, order=4)
@@ -6548,33 +5634,7 @@ def test_the_sum_prediction_gates_each_branch_as_far_as_its_take(caplog, geometr
 def test_build_candidate_rejects_a_polish_the_level_gate_could_not_grade(
     caplog, monkeypatch, excursion_db,
 ):
-    """The coupling, and it is the whole point of the guard now.
-
-    A polish that moves the trim further than
-    ``REALIZED_LEVEL_MATCH_TOLERANCE_DB`` is rejected back to the band-average
-    seed, disclosed on the journal AND on the candidate. Both signs, because
-    the bound is on the magnitude and a one-sided guard would let the other
-    direction through.
-
-    **Why this bound and not a separate one.** The excursion passes straight
-    through to the committed pair as realized inter-driver level error, so a
-    polish admitted past the gate's tolerance produces a round that cannot be
-    graded as level-matched. The old bound was ``RIPPLE_TRIM_SANITY_MARGIN_DB``
-    (6.0 dB) — DOUBLE the tolerance — which left a 3.0-6.0 dB dead band of
-    admitted polishes that the realized-level gate was then guaranteed to
-    report against. On jts3 the polish landed 3.9 dB into that band.
-
-    **Mutation guard, and it is exact.** ``excursion_db = 4.0`` sits above 3.0
-    and below 6.0. Restoring a 6.0 dB bound admits it, so ``trim_db`` no longer
-    equals the seed and every assertion below fails. A bound anywhere in
-    (3.0, 4.0] would also fail the sibling case that admits at 2.5.
-
-    Driven by stubbing the solver rather than by a fixture. Before PR-L3 a
-    plain LR4 pair fired this guard on every run, because the SEED was the
-    broken thing; with an unbiased seed no physically plausible branch pair
-    moves the objective that far (verified across echo/comb fixtures during
-    PR-L3), so the honest way to keep the guard covered is to exercise the
-    guard, not to contrive physics that no longer happens."""
+    """The coupling, and it is the whole point of the guard now."""
     caplog.set_level(logging.WARNING, logger="jasper.audio_measurement.program_analysis")
     assert abs(excursion_db) > REALIZED_LEVEL_MATCH_TOLERANCE_DB
     fc_hz = 2000.0
@@ -6607,16 +5667,7 @@ def test_build_candidate_admits_a_polish_the_level_gate_can_grade(
     caplog, monkeypatch,
 ):
     """The other side of the coupled bound, and the half a one-sided test
-    would miss: a polish INSIDE the tolerance is applied, not rejected.
-
-    2.5 dB is above nothing in particular except the point — it is a real
-    excursion that the old 6.0 dB bound also admitted, so this asserts the
-    change narrowed the guard rather than closing it. The candidate's
-    rejection field stays ``None``, which is what lets a reader tell an
-    admitted polish from a discarded one.
-
-    **Mutation guard.** Lowering the bound below 2.5 dB rejects this and fails
-    the first two assertions."""
+    would miss: a polish INSIDE the tolerance is applied, not rejected."""
     caplog.set_level(logging.WARNING, logger="jasper.audio_measurement.program_analysis")
     excursion_db = 2.5
     assert abs(excursion_db) < REALIZED_LEVEL_MATCH_TOLERANCE_DB
@@ -6656,12 +5707,9 @@ def test_build_candidate_admits_a_polish_the_level_gate_can_grade(
 # function, which is what lets CHECK's gain plan drive the woofer and tweeter
 # at different digital levels without biasing the measurement.
 #
-# That invariance is load-bearing and, until this test, asserted only in prose
-# — canonically in docs/historical/crossover-measurement-v2-campaign-record.md gotcha #22, which
-# traced it while solving MEASURE's level per driver (#1825): the reading that
-# looked like a drive delta was a sensitivity delta, precisely because the
-# drive divides out. (docs/historical/linearization-campaign-2026-07.md:95-96 states the
-# same thing for the trim-vs-fit frame comparison.) Its consumer —
+# That invariance is load-bearing: solving MEASURE's level per driver (#1825),
+# the reading that looked like a drive delta was a sensitivity delta, precisely
+# because the drive divides out. Its consumer —
 # ``linearization_fit.fit_driver_linearization`` (reads ``DriverResponse``'s
 # own magnitude curve) — assumes it silently. Build the
 # reference at unit amplitude instead, or normalize the stimulus before
@@ -6685,14 +5733,7 @@ DRIVE_GAIN_INVARIANCE_TOL_DB = 0.01
 
 
 def _measure_analysis_at_gains(gain_plan, *, woofer_ir, tweeter_ir):
-    """Analyze one noise-free MEASURE capture rendered at ``gain_plan``.
-
-    Noise-free on purpose: drive-gain invariance is exact algebra, not a
-    statistical claim. Additive noise at a FIXED level does not scale with the
-    drive, so a quieter driver would genuinely measure worse — a real SNR
-    property of the capture, but one that would only put a noise floor under
-    the thing this pins.
-    """
+    """Analyze one noise-free MEASURE capture rendered at ``gain_plan``."""
     prog = build_measure_program(
         gain_plan, _roles(), sweep_durations={"woofer": 0.6, "tweeter": 0.5},
     )
@@ -6717,12 +5758,6 @@ def _sweep_t_peak_dbfs(result):
 def test_measure_analysis_is_invariant_to_the_programmed_drive_gain():
     """The same drivers measured twice, the tweeter driven 10 dB quieter the
     second time, must produce the same transfer functions and the same trims.
-
-    Both captures come from the SAME synthetic plants, so every difference
-    between the two analyses is attributable to the gain plan alone. What the
-    assertions cover is exactly what the shared level frame reads: the
-    candidate's ``trim_band_average_db`` seed and the applied ``trim_db``, plus
-    each ``DriverResponse.magnitude_db`` curve the fit reads.
     """
     woofer_ir = _band_impulse(200, 150.0, 6000.0, 1.0)
     tweeter_ir = _band_impulse(225, 300.0, 20000.0, 0.7)
@@ -6835,12 +5870,7 @@ CDHORN_RUN5_DRIVER_CLASS = {"woofer": "unknown", "tweeter": "compression_horn"}
 
 
 def _cdhorn_run5_analysis(monkeypatch):
-    """The archived run-5 MEASURE capture, analyzed era-exactly.
-
-    Extracted so the two corpus regressions below read ONE deconvolution
-    chain — the property tests/_flat_lin_corpus.py's docstring calls
-    load-bearing, applied to this module's own second reader.
-    """
+    """The archived run-5 MEASURE capture, analyzed era-exactly."""
     import glob
     import wave
 
@@ -6908,23 +5938,7 @@ def _cdhorn_run5_envelope(role, response):
 
 @requires_cdhorn
 def test_level_match_frame_agrees_with_the_fit_frame_on_the_jts3_corpus(monkeypatch):
-    """PR-L3 hardware regression, from the offline replay's own numbers.
-
-    On the archived 2026-07-25 JTS3 run-5 MEASURE capture the level match now
-    lands within ~1.1 dB of the SAME analysis's per-driver ``target_level_db``
-    frame — the frame the 2026-07-27 forensics independently validated to
-    0.17 dB against the spatial cloud. Before the fix the two disagreed by
-    13.06 dB, and the trim that shipped (-26.5 dB) left the measured summed
-    response 25.5 dB non-flat across 200 Hz - 16 kHz. Both frames are computed
-    from the same complex branch TFs, so this comparison is invariant to the
-    session's drive-gain plan (a wrong assumed gain scales a branch by a
-    constant and cancels in the difference).
-
-    Also pins the premise of the diagnosis: ``_aligned_branch_tf`` (the trim
-    path) and ``driver_response`` (the fit path) return byte-identical
-    transfer functions — the "reference mismatch between the two paths"
-    hypothesis was REFUTED, and no future change should quietly introduce
-    one."""
+    """PR-L3 hardware regression, from the offline replay's own numbers."""
     from jasper.active_speaker.linearization_fit import fit_driver_linearization
 
     analysis, program, capture, offset, calibration = _cdhorn_run5_analysis(monkeypatch)
@@ -7013,15 +6027,6 @@ def _r18_transfers():
 def _r18_system(*, dip_center_hz=None, dip_depth_db=0.0):
     """A SYNTHETIC applied system: an ideal LR4 pair, optionally with a
     realization suck-out injected at ``dip_center_hz``.
-
-    Synthetic and labelled as such — no number here is presented as the
-    2026-08-05 hardware measurement. What IS reproduced from that session is
-    the SHAPE of the blind spot: a defect centred below Fc, inside the
-    crossover region, below the old band's floor.
-
-    Returns ``(freqs, ir, system_db)``. The ideal pair sums FLAT by
-    construction (LR4 lowpass + highpass is allpass), so ``system_db`` carries
-    exactly the injected defect and the design target is exactly 0 dB.
     """
     n_fft = 8192
     freqs = np.fft.rfftfreq(n_fft, 1.0 / SR)
@@ -7050,12 +6055,7 @@ def _r18_capture(ir):
 
 
 def _r18_verify(*, dip_center_hz=None, dip_depth_db=0.0, with_target=True):
-    """Analyze one synthetic VERIFY capture of :func:`_r18_system`.
-
-    ``predicted_sum`` is the system's OWN response — the worst case for the
-    tracking comparator and exactly the shape #1868 is about: a model that
-    reproduces the defect, so tracking structurally cannot fail on it.
-    """
+    """Analyze one synthetic VERIFY capture of :func:`_r18_system`."""
     freqs, ir, system_db = _r18_system(
         dip_center_hz=dip_center_hz, dip_depth_db=dip_depth_db
     )
@@ -7100,13 +6100,7 @@ def test_verify_reuses_one_measured_smoothing_for_both_graders(monkeypatch):
 
 
 def test_crossover_region_band_reaches_below_the_tweeter_sweep_floor():
-    """The band widening, isolated (#1654's revival for #1868).
-
-    ``overlap_band_hz`` clamps UP to the tweeter's sweep floor because its
-    consumers read that branch ALONE. The summed capture does not, so its
-    honest region reaches the woofer's side of Fc — where a handoff null lands
-    when the tweeter is swept from Fc.
-    """
+    """The band widening, isolated (#1654's revival for #1868)."""
     old = overlap_band_hz(R18_FC_HZ, tweeter_sweep_lo_hz=R18_FC_HZ)
     assert old == R18_OLD_TRACKING_BAND_HZ
 
@@ -7118,13 +6112,7 @@ def test_crossover_region_band_reaches_below_the_tweeter_sweep_floor():
 
 
 def test_verify_absolute_grades_from_the_validity_floor_not_the_trusted_one():
-    """The verdict band's lower edge is this capture's ``1/T`` floor.
-
-    ``2.5/T`` is disclosed beside a verdict and never bounds one
-    (``gating.TRUSTED_FLOOR_MULTIPLIER``). A declared 0.9 ms bounce shortens the
-    gate until the floor — not ``Fc/2``, not the radiated band — is what binds
-    the lower edge, so the two floors would give visibly different bands.
-    """
+    """The verdict band's lower edge is this capture's ``1/T`` floor."""
     _freqs, ir, _db = _r18_system()
     echo_samples = int(round(0.9e-3 * SR))
     reflected = ir.copy()
@@ -7166,14 +6154,7 @@ def test_crossover_region_band_is_bounded_by_the_captures_own_evidence():
 
 
 def test_absolute_claim_sees_a_model_reproduced_dip_that_tracking_cannot():
-    """THE headline (#1868). One capture, two graders, opposite answers.
-
-    A synthetic 5 dB suck-out at 1700 Hz — inside the crossover region, below
-    the old tracking band's 2000 Hz floor — that the prediction reproduces
-    exactly. Tracking passes with two orders of magnitude to spare: the
-    defect is in BOTH curves and outside the band it grades. The absolute
-    claim grades against the candidate's own crossover instead, and reports it.
-    """
+    """THE headline (#1868). One capture, two graders, opposite answers."""
     result = _r18_verify(dip_center_hz=1700.0, dip_depth_db=5.0)
 
     tracking = result.verify_tracking
@@ -7191,12 +6172,7 @@ def test_absolute_claim_sees_a_model_reproduced_dip_that_tracking_cannot():
 
 
 def test_absolute_claim_needs_the_widened_band_to_see_that_dip():
-    """The widening is load-bearing, not decorative.
-
-    Re-grade the SAME capture against the SAME target over the OLD
-    [2000, 4000] band: a 1.7 kHz defect barely registers there. Revert the
-    widening and the headline test above stops failing.
-    """
+    """The widening is load-bearing, not decorative."""
     result = _r18_verify(dip_center_hz=1700.0, dip_depth_db=5.0)
     summed = result.summed_response
     target_db = np.zeros_like(summed.freqs_hz)  # ideal LR4 pair sums flat
@@ -7251,12 +6227,7 @@ def test_absolute_claim_refuses_an_untrusted_crossover_region():
 
 
 def test_absolute_target_carries_the_candidates_configured_polarity():
-    """The target is the candidate's own crossover INCLUDING region polarity.
-
-    Flip the tweeter's declared sign and the design target stops being flat, so
-    a correctly-summing measurement reads as a large deviation. A target that
-    dropped polarity would report the same number either way.
-    """
+    """The target is the candidate's own crossover INCLUDING region polarity."""
     _freqs, ir, _db = _r18_system()
     prog, cap = _r18_capture(ir)
 

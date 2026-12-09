@@ -2,39 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""One owner for the CamillaDSP statefile's ``config_path`` (issue #2848).
-
-``jasper.platform.paths.camilla_statefile`` owns the ``JASPER_CAMILLA_STATEFILE``
-override over the shipped default statefile path, and
-``jasper.active_speaker.environment`` the ``config_path:`` parse. Three private
-readers each held their own copy of all three facts —
-``jasper.cli.doctor.correction``'s
-``_parse_camilla_statefile_config_path`` / ``active_camilla_config_path``,
-``jasper.audio_control.audio_runtime_plan``'s ``_active_camilla_config_path_from_statefile``,
-and ``jasper.multiroom.leader_config``'s ``active_leader_pipe_path`` — so a box
-could be told three different things about which graph is loaded.
-
-Two shapes of test, because either alone is insufficient:
-
-- one fixture, every reader, ASSERTED EQUAL: catches a parser that drifts;
-- delegation pinning per reader: catches a private parser reintroduced beside
-  the canonical one, which the first test would not notice while the copy
-  happened to agree.
-
-Out of scope, and named so the floor is legible: ``jasper.fanin.converge``
-resolves the statefile PATH to pass as ``--statefile`` and never parses
-``config_path`` (it takes that path from this same owner). So are the FOUR shell
-parses, which cannot import Python — ``jasper-apply-airplay-mode``'s awk and the
-sed in ``jasper-camilla-pipe-guard`` and ``jasper-camilla-crossover-guard`` under
-``deploy/bin``, plus a fourth in ``deploy/lib/jasper-camilla-guard-common.sh``
-that both guards source. That last one is invisible to a grep for the env-var
-name, because it takes the statefile as ``$STATEFILE``.
-
-The shell side's ``JASPER_CAMILLA_STATEFILE`` DEFAULT has one owner too: the
-guard-family library sets it for every guard that sources it (the two above and
-``jasper-camilla-topology-gate``), which is why none of the three spells the
-path. ``jasper-apply-airplay-mode`` sources nothing and keeps its own.
-"""
+"""One owner for the CamillaDSP statefile's ``config_path`` (issue #2848)."""
 
 from __future__ import annotations
 
@@ -70,15 +38,7 @@ def _pipe_wired_config(tmp_path: Path) -> Path:
 def test_every_folded_reader_resolves_one_statefile_fixture_identically(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
-    """One statefile on disk; four readers; one answer.
-
-    The doctor helper (``active_camilla_config_path``, which ``doctor.active_speaker``,
-    ``doctor.audio_runtime_camilla``, and ``doctor.grouping`` import), the runtime plan,
-    the bonded-leader pipe probe, and the canonical reader all read the SAME
-    ``JASPER_CAMILLA_STATEFILE`` fixture here. Break the shared parse or the
-    shared override lookup and the one assertion below reports all four at once
-    — which is the point: before the fold these four could disagree.
-    """
+    """One statefile on disk; four readers; one answer."""
 
     from jasper.multiroom.snapfifo import SNAPFIFO
 
@@ -119,12 +79,7 @@ def test_every_folded_reader_resolves_one_statefile_fixture_identically(
 def test_doctor_delegates_to_the_canonical_reader(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A reintroduced private parser in the doctor would not observe this fake.
-
-    ``jasper.cli.doctor.correction`` imports both helpers at MODULE level, so
-    the patch target is the name in that module's own namespace — patching
-    their owners would not reach the already-bound names.
-    """
+    """A reintroduced private parser in the doctor would not observe this fake."""
 
     calls: list[str | Path | None] = []
 
@@ -151,12 +106,7 @@ def test_doctor_delegates_to_the_canonical_reader(
 def test_runtime_plan_delegates_to_the_canonical_reader(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
-    """The plan imports the reader lazily, so the patch target is ``environment``.
-
-    Pointing the fake at a file that exists but is NOT named by any statefile on
-    this machine proves the plan took the reader's answer: only the reader can
-    have produced this path.
-    """
+    """The plan imports the reader lazily, so the patch target is ``environment``."""
 
     config = tmp_path / "from-the-reader.yml"
     config.write_text("# only the canonical reader can name this file\n")
@@ -181,16 +131,7 @@ def test_runtime_plan_delegates_to_the_canonical_reader(
 def test_converge_passes_the_owner_resolved_statefile(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
-    """``--statefile`` and the check it guards must name ONE statefile.
-
-    ``converge._reemit_graph_at_ring`` never parses ``config_path``, but it does
-    have to name the statefile ``applied_profile_displacement`` reads. Both
-    resolve through ``jasper.platform.paths.camilla_statefile``, so an operator override
-    moves them together.
-
-    An empty override is no override: it names the shipped default, as the
-    shell guards' ``${JASPER_CAMILLA_STATEFILE:=...}`` does.
-    """
+    """``--statefile`` and the check it guards must name ONE statefile."""
 
     from jasper.fanin import converge
 
@@ -221,13 +162,7 @@ def test_converge_passes_the_owner_resolved_statefile(
 def test_leader_pipe_path_delegates_to_the_canonical_reader(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
-    """Same lazy-import patch target as the plan, and the ``None`` contract.
-
-    ``active_leader_pipe_path`` is total: the reader's ``None`` (unreadable or
-    ``config_path``-less statefile) must stay the degraded ``""`` the /state
-    grouping section and the doctor's ``leader pipe`` check expect, never an
-    exception.
-    """
+    """Same lazy-import patch target as the plan, and the ``None`` contract."""
 
     from jasper.multiroom.snapfifo import SNAPFIFO
 

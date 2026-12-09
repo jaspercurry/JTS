@@ -2,17 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""ENV_FILES must be a superset of EVERY unit's persistent EnvironmentFile=.
-
-A CLI that builds Config.from_env() via env_load (chiefly jasper-doctor, which
-checks subsystems owned by many daemons) must see the UNION of all daemons'
-config — not just one unit's. When ENV_FILES drifts behind, that CLI silently
-sees less config than the running system: jasper-doctor reported transit / HA /
-weather / peering / grouping / usbsink as "not configured" even when set,
-because those wizard env files were sourced by some unit but missing here.
-This guards against a new wizard env file (a future DAC/mic registry's, say)
-reintroducing the bug in any unit.
-"""
+"""ENV_FILES must be a superset of EVERY unit's persistent EnvironmentFile=."""
 from __future__ import annotations
 
 import re

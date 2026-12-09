@@ -2,16 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The active-leader's camilla#1 program-domain bake — emitter half.
-
-Covers the emitter for distributed-active Stage B. camilla#1 emits the PROGRAM
-domain only — Layer B room correction + Layer C preference EQ + program headroom
-— to a ``File`` sink writing the snapserver pipe, with ``enable_rate_adjust:
-false`` and NO Layer A (no ``2->N`` split, no per-driver crossover / delay /
-gain / limiter). The classifier-side keystone (the File-sink verifier exemption,
-the ALSA-sink-still-blocked negative, and emitter<->verifier independence) lives
-in ``test_active_speaker_runtime_contract.py``.
-"""
+"""The active-leader's camilla#1 program-domain bake — emitter half."""
 from __future__ import annotations
 
 import pytest

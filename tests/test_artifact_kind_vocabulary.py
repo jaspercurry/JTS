@@ -2,28 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The one artifact-``kind`` vocabulary: namespaced writes, tolerant reads.
-
-``ArtifactEntry.kind`` was opaque free text shared by three features writing
-into one flat space. This holds both halves of the rule
-:mod:`jasper.audio_measurement.bundles` now states:
-
-* a kind carries its owner (``jts_<owner>_<name>``);
-* a reader that meets an unknown kind degrades readably and never raises,
-  which is what makes tightening the write side safe without touching a
-  single bundle on disk.
-
-The reader half was already true by construction — no consumer branched on a
-kind value in a way that could raise. True by construction is not the same as
-true on purpose: nothing stopped the next reader from writing ``KINDS[kind]``.
-These tests are what makes it a contract.
-
-**Known bound:** the source scan walks ``jasper/`` only and reads ``kind=``
-literals only, so a manifest writer living outside that tree, or one passing a
-computed kind, is invisible to it. The runtime guard in
-:func:`validate_artifact_kind` is what covers a computed kind on a path this
-scan cannot see.
-"""
+"""The one artifact-``kind`` vocabulary: namespaced writes, tolerant reads."""
 
 from __future__ import annotations
 
@@ -96,11 +75,7 @@ def test_a_kind_must_be_a_non_empty_string(kind: object) -> None:
 
 
 def _kind_literals_written_under(package: Path) -> dict[str, str]:
-    """Every literal `kind=` a manifest writer is handed, by AST.
-
-    Static rather than runtime: a code path no test exercises would otherwise
-    ship an un-namespaced kind that the write-time guard never sees.
-    """
+    """Every literal `kind=` a manifest writer is handed, by AST."""
 
     found: dict[str, str] = {}
     for path in sorted(package.rglob("*.py")):

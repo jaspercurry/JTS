@@ -5,10 +5,6 @@
 """Tests for jasper.playback_state.mux_mode_persistence — the durable source-selection
 mode file that lets a household's manual source pin survive jasper-mux's
 Restart=always deploy/restart cycle.
-
-The contract is fail-open to Auto (None): any missing, unreadable,
-malformed, or unknown-source file resolves to "no pin" so mux degrades
-to latest-source-wins rather than getting stuck on a bogus source.
 """
 from __future__ import annotations
 

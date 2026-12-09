@@ -2,19 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Test-only CamillaDSP <-> jts_ring ALSA negotiation model.
-
-It models the source-derived geometry contract that the product ring emitter,
-the jts_ring ioplug, and CamillaDSP v4.1.3 must all satisfy without opening
-ALSA or touching /dev/shm. Production code does not import this model; the
-contract suite owns it next to the assertions it supports.
-
-The pinned device quantity is BYTES, not frames: the ioplug pins PERIOD_BYTES
-min==max, and the frame count that follows from it depends on the wire
-(``period_bytes / (channels * bytes_per_sample)``). The generic model covers
-both protocol formats, including stale narrow headers, and per-topology channel
-counts; an S16 stereo ring and an S32 eight-channel ring differ eightfold.
-"""
+"""Test-only CamillaDSP <-> jts_ring ALSA negotiation model."""
 
 from __future__ import annotations
 
@@ -59,15 +47,7 @@ _RING_BYTES_PER_SAMPLE = {
 
 @dataclass(frozen=True)
 class IoplugConstraints:
-    """The fixed jts_ring ioplug hardware-parameter space.
-
-    ``period_frames`` / ``periods`` / ``buffer_frames`` are the frame view;
-    ``sample_format`` and ``channels`` are the wire that turns it into the BYTE
-    quantity the ioplug actually pins. The byte properties are derived from that
-    one wire, so the two views cannot disagree — what the space CAN fail on is a
-    wire whose stride has no answer here (a format outside the ring's two, or a
-    non-positive channel count).
-    """
+    """The fixed jts_ring ioplug hardware-parameter space."""
 
     period_frames: int
     periods: int
@@ -77,11 +57,7 @@ class IoplugConstraints:
 
     @property
     def bytes_per_frame(self) -> int:
-        """Bytes per interleaved frame; 0 for a wire this model cannot size.
-
-        c/jts-ring-ioplug/pcm_jts_ring.c::frame_bytes —
-        ``jts_ring_bytes_per_sample(sample_format) * channels``.
-        """
+        """Bytes per interleaved frame; 0 for a wire this model cannot size."""
         if self.channels <= 0:
             return 0
         return _RING_BYTES_PER_SAMPLE.get(self.sample_format, 0) * self.channels
@@ -172,15 +148,7 @@ def negotiate(
     sample_format: str = RING_SAMPLE_FORMAT_NAMES[RING_SAMPLE_FORMAT_S16LE],
     channels: int = RING_A_CHANNELS,
 ) -> NegotiationOutcome:
-    """Model ALSA ``*_near`` negotiation against the jts_ring fixed space.
-
-    ``sample_format``/``channels`` share :func:`ioplug_constraints`'s fixed
-    narrow-baseline defaults, not the resolver's per-box answer — see that
-    function's docstring for why. Every caller in this suite that omits both is
-    exercising pure frame-count negotiation math (buffer/period frames, never
-    bytes), which is identical on either wire: see :attr:`IoplugConstraints.ok`
-    and the frame properties it depends on.
-    """
+    """Model ALSA ``*_near`` negotiation against the jts_ring fixed space."""
 
     constraints = ioplug_constraints(
         slot_frames=slot_frames,
@@ -213,26 +181,7 @@ def accept(
     chunk: int,
     target_level: int,
 ) -> tuple[bool, str]:
-    """Return whether CamillaDSP can run on the negotiated ring geometry.
-
-    Source-derived hard facts for CamillaDSP v4.1.3 (05e9cfc), threaded ALSA:
-    - src/alsa_backend/threaded_device.rs::open_pcm applies the buffer and period
-      managers, then sw params.
-    - threaded_buffermanager.rs::apply_avail_min sets capture/playback ALSA
-      avail_min to the negotiated period, not to chunksize.
-    - threaded_device.rs::AlsaCaptureDevice::start reads exactly one chunksize
-      per inner capture loop and the outer thread assembles exactly one
-      chunksize before forwarding it.
-    - threaded_device.rs::prime_playback_delay clamps target_level to the
-      negotiated playback buffer, so target_level is not a hard accept/reject
-      bound (the 8-slot/target-1536 deployed anchor depends on this).
-
-    The source does not contain an explicit "chunksize < buffer" guard. The
-    zero-headroom predicate below is the conservative interpretation of that
-    threaded read model, anchored by the rejected 2-slot/chunk-256 run. TODO:
-    an on-device sweep of chunk sizes between one slot and the full buffer would
-    refine whether the true margin must be one frame, one period, or larger.
-    """
+    """Return whether CamillaDSP can run on the negotiated ring geometry."""
 
     del target_level  # documented above; not a hard v4.1.3 threaded-ALSA bound.
 

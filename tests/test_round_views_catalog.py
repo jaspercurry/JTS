@@ -88,10 +88,7 @@ def _catalog(capsys, *argv: str) -> dict:
 
 def test_a_rounds_index_and_its_catalog_list_what_to_run_next_from_one_function(tmp_path, capsys):
     """The index names the catalog call, then each call the catalog fills from the round
-    alone. A call that needs another input keeps it as a placeholder, a one-set round's
-    call names its set and a view the bank publishes names the bank's file, the frequency
-    call reads the bank's view and leaves it as it is, and a call runs as given and files
-    what it names."""
+    alone."""
     root = bank_seat_round(tmp_path / "rounds 'quoted' $(x)")
     set_id = write_manifest(root, program="room")["sets"][0]["set_id"]
     packet_of(root)

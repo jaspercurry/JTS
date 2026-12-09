@@ -2,21 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Contract: the tuning CLIs speak ONE exit vocabulary, ``jasper/cli/_refusal.py``'s.
-
-Every tool in the runbook's tool menu (``scripts/generate-tuning-tool-menu.py``'s
-roster) takes ``EXIT_*`` from that module rather than numbering its own failures.
-A tool that re-declares a code drifts silently: the same number came to mean
-"refused" in one tool and "unreadable" in the next, which is what this pins shut.
-Who is exempt is ``_refusal.OWN_EXIT_VOCABULARY``'s to say, not this file's.
-
-The vocabulary is also what a tool PRINTS, and stdout is where it prints it:
-every roster tool driven to a refusal publishes ``failed()``'s document there
-and one sentence on stderr, and a success publishes the tool's answer -- one
-document, bounded, naming the artifact it wrote rather than inlining it. Both
-halves are asserted by calling each tool's own ``main``, because a shape only
-holds where the tools actually reach it.
-"""
+"""Contract: the tuning CLIs speak ONE exit vocabulary, ``jasper/cli/_refusal.py``'s."""
 from __future__ import annotations
 
 import ast
@@ -121,11 +107,7 @@ def test_no_tuning_cli_numbers_its_own_exits(module_name: str) -> None:
 
 @pytest.mark.parametrize("module_name", SHARED_RULE)
 def test_every_tuning_cli_exit_name_is_the_shared_constant(module_name: str) -> None:
-    """The names a tool exposes are ``_refusal``'s, with its values.
-
-    Paired with the AST test above, which is what makes this more than an
-    equality check: a module cannot satisfy both by re-typing the numbers.
-    """
+    """The names a tool exposes are ``_refusal``'s, with its values."""
 
     module = importlib.import_module(module_name)
     names = {name for name in vars(module) if name.startswith("EXIT_")}
@@ -563,12 +545,7 @@ _VIEW_RUN: dict[str, str | _ViewRun] = {
 
 
 def _numeric_arrays(node: Any) -> Iterator[list[Any]]:
-    """Every array carrying numbers in a document, at any depth.
-
-    ANY number makes an array one, not every: a curve with a null at an
-    excluded bin is the same curve, and a rule keyed on "all of them" would
-    let exactly the longest ones through.
-    """
+    """Every array carrying numbers in a document, at any depth."""
 
     if isinstance(node, Mapping):
         for value in node.values():

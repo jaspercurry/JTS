@@ -19,7 +19,6 @@ from enum import StrEnum
 class ModelStatus(StrEnum):
     TESTED = "tested"
     FALLBACK = "fallback"
-    EXPERIMENTAL = "experimental"
 
 
 class InterruptReconcile(StrEnum):
@@ -283,7 +282,7 @@ PROVIDERS: tuple[ProviderCatalogEntry, ...] = (
         model_env="JASPER_OPENAI_LIVE_MODEL",
         voice_env="JASPER_OPENAI_LIVE_VOICE",
         cost_hint="$0.05 / minute while connected, plus backend tokens",
-        models=(ModelOption("gpt-live-1", "GPT-Live-1", ModelStatus.EXPERIMENTAL, default=True),),
+        models=(ModelOption("gpt-live-1", "GPT-Live-1", ModelStatus.TESTED, default=True),),
         voices=(VoiceOption("marin", "marin", default=True),),
         interrupt_reconcile=InterruptReconcile.NATIVE_CONTINUOUS,
         runtime_imports=("jasper.voice.openai_live_session", "openai"),

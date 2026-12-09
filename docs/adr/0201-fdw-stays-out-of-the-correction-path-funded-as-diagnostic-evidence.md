@@ -8,7 +8,7 @@
 The master plan's "considered and deliberately not built" ledger rejected
 frequency-dependent windowing for v1 as "genuinely disputed in the field."
 Deep-research report 03
-([`research/2026-08-31-tuning-methodology-deep-research/03-gating-windowing-and-low-frequency-truth.md`](../research/2026-08-31-tuning-methodology-deep-research/03-gating-windowing-and-low-frequency-truth.md))
+(`research/2026-08-31-tuning-methodology-deep-research/03-gating-windowing-and-low-frequency-truth.md` (deleted from HEAD; see tag archive/docs-historical-research-2026-12-09))
 confirms the dispute is real and unresolved: REW's author holds that FDW
 and variable smoothing are "not equivalent" and that smoothing "provides
 better EQ targets"; Acourate/Audiolense build correction on FDW with a

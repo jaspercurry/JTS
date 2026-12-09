@@ -22,9 +22,9 @@ from jasper.service_state.location_state import (
     WEATHER_LAT_ENV,
     WEATHER_LON_ENV,
     WEATHER_UNITS_ENV,
-    parse_transit_location,
 )
 from .mics.xvf3800 import CHIP_AEC_ENABLED_ENV
+from .chip_aec.health import AlignmentHealth
 from .platform.status_socket import VOICE_CONTROL_SOCKET_PATH
 from jasper.runtime_config.assistant_loudness import (
     DEFAULT_PROFILE_PATH as DEFAULT_ASSISTANT_LOUDNESS_PROFILE_PATH,
@@ -161,18 +161,11 @@ def _env_mapping(name: str, default: str) -> MappingProxyType[str, str]:
 
 def _weather_defaults() -> tuple[str, float | None, float | None, str]:
     """``(location, lat, lon, display_name)`` for a weather question that names
-    no place. With neither weather coordinate set, the saved transit location
-    stands in (its display name too, when none is set); an unset display name
-    falls back to ``location``."""
+    no place; an unset display name falls back to ``location``."""
     location = _env(WEATHER_DEFAULT_LOCATION_ENV, "").strip()
     lat = _env_optional_float(WEATHER_LAT_ENV)
     lon = _env_optional_float(WEATHER_LON_ENV)
     display_name = _env(WEATHER_DISPLAY_NAME_ENV, "").strip()
-    if lat is None and lon is None:
-        transit = parse_transit_location(dict(os.environ))
-        if transit is not None:
-            lat, lon = transit.lat, transit.lon
-            display_name = display_name or transit.display_name
     return location, lat, lon, display_name or location
 
 
@@ -225,17 +218,12 @@ def _parse_wake_input_env() -> dict[str, Any]:
             "JASPER_MANUAL_MIC_SOURCES",
             "",
         ),
-        mic_device_raw=_env("JASPER_MIC_DEVICE_RAW", ""),
-        mic_device_dtln=_env("JASPER_MIC_DEVICE_DTLN", ""),
-        # Optional XVF3800 150°/210° ASR beams use UDP 9887/9888.
-        # The primary chip-AEC leg at :9876 does not imply these extra legs.
-        mic_device_chip_aec_150=_env("JASPER_MIC_DEVICE_CHIP_AEC_150", ""),
-        mic_device_chip_aec_210=_env("JASPER_MIC_DEVICE_CHIP_AEC_210", ""),
         aec_udp_port=_env_int("JASPER_AEC_UDP_PORT", DEFAULT_AEC_ON_PORT),
         aec_udp_host=_env("JASPER_AEC_UDP_HOST", DEFAULT_AEC_UDP_HOST),
         aec_chip_aec_enabled=env_bool(
             CHIP_AEC_ENABLED_ENV, False,
         ),
+        aec_echo_cancelling=AlignmentHealth.from_env(os.environ).echo_cancelling,
         # XVF3800 supports 16 kHz mono. UMIK-2 and other 44.1/48 kHz
         # devices need 48000/2; MicCapture downsamples to 16 kHz mono.
         mic_capture_rate=_env_int("JASPER_MIC_CAPTURE_RATE", 16000),
@@ -511,19 +499,12 @@ class Config:
     # jasper-aec-reconcile's published half of "is there usable voice input":
     # True/False when it resolved local-microphone presence, None when it
     # deliberately did not (a custom JASPER_MIC_DEVICE) or never ran. Only an
-    # explicit False lets the leg planner drop the primary wake leg — see
+    # explicit False lets the leg planner drop the wake leg — see
     # `configured_wake_legs`.
     local_mic_present: bool | None
     manual_mic_sources: MappingProxyType[str, str]
-    mic_device_raw: str
-    mic_device_dtln: str
-    # Optional XVF3800 extra chip-AEC wake detector legs (the fixed 150°/210°
-    # ASR beams the bridge may forward on UDP 9887/9888). Empty by default →
-    # the leg is not built; the AEC reconciler sets these only from the
-    # per-beam JASPER_WAKE_LEG_CHIP_AEC_150/_210 custom toggles.
-    mic_device_chip_aec_150: str
-    mic_device_chip_aec_210: str
     aec_chip_aec_enabled: bool
+    aec_echo_cancelling: bool
     aec_udp_port: int
     aec_udp_host: str
     mic_capture_rate: int
@@ -625,7 +606,7 @@ class Config:
     weather_default_display_name: str
     weather_units: str
 
-    # Transit (NYC subway / bus / Citi Bike, and future city packs) is NOT
+    # Transit (NYC subway / bus / Citi Bike) is NOT
     # a Config field: each provider under jasper.transit.providers parses its
     # OWN env keys in build_client(env), so adding a city/mode needs no edit
     # here. The doctor + voice-eval read the same env keys directly.

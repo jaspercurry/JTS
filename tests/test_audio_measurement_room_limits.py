@@ -2,13 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The room candidate's code-computed limits (ADR-0256).
-
-Pins the four claims a room prescription is checked against: the spread only
-ever REDUCES cut depth, the correction returns to flat over the third-octave
-below the ceiling, the cut floor and boost cap both carry that taper, and a
-boost is admitted only on spatial evidence.
-"""
+"""The room candidate's code-computed limits (ADR-0256)."""
 from __future__ import annotations
 
 import numpy as np
@@ -25,12 +19,7 @@ MID_TAPER_HZ = KNEE_HZ * 2.0 ** (room_limits.ROOM_TAPER_OCTAVES / 2.0)
 
 
 def _room_median() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """A 7-position cloud on a 1/12-octave grid, 20-400 Hz.
-
-    Four features, one per admission outcome: a 8 dB dip at 45 Hz five
-    positions agree on, a 14 dB null at 90 Hz, a 8 dB dip at 160 Hz only two
-    positions see, and a single-bin 6 dB notch at 250 Hz.
-    """
+    """A 7-position cloud on a 1/12-octave grid, 20-400 Hz."""
     freqs = 20.0 * 2.0 ** (np.arange(53) / 12.0)
     median = np.zeros_like(freqs)
     for centre_hz, depth_db in ((45.0, 8.0), (90.0, 14.0), (160.0, 8.0)):

@@ -6,13 +6,6 @@
 `jasper.fanin.tts_client.TtsStream` (the blocking socket writer) and
 `FakeTts` for `jasper.runtime.tts_playout.TtsPlayout`; `playout_over_fake_stream`
 builds a real `TtsPlayout` writing into a `FakeOutputdStream`.
-
-Both record every call; per-test behaviour comes from the constructor hooks
-(`on_write`, `on_drain`, `write_error`, …) rather than a subclass. Their
-shapes are pinned against the real classes by
-`test_the_shared_playout_fakes_track_the_real_surface` in
-tests/test_tts_playout.py — a fake that has drifted from the object it stands
-in for passes while the defect it should catch is present.
 """
 from __future__ import annotations
 
@@ -36,19 +29,13 @@ _DEFAULT_FLUSH_ACK = {
 
 
 class FakeOutputdStream:
-    """Capturing stand-in for the blocking socket adapter.
-
-    `on_write` runs inside `write` before the bytes are recorded, so a hook
-    that raises leaves the failed chunk out of `writes` exactly as a failed
-    socket send does.
-    """
+    """Capturing stand-in for the blocking socket adapter."""
 
     def __init__(self, *, on_write: Callable[[bytes], None] | None = None) -> None:
         self._on_write = on_write
         self._active_segment: tuple[str, str | None, object | None] | None = None
         self.closed = False
         self.poison_reason: str | None = None
-        self.gains: list[float] = []
         self.ducks: list[bool] = []
         self.prepares: list[tuple[str, str, str, float]] = []
         self.volume_contexts: list[object | None] = []
@@ -59,9 +46,6 @@ class FakeOutputdStream:
         self.write_attempts = 0
         self.writes: list[bytes] = []
         self.flush_acks: list[dict] = []
-
-    def set_gain_db(self, db: float) -> None:
-        self.gains.append(db)
 
     def drop_if_peer_closed(self) -> bool:
         return False
@@ -134,14 +118,13 @@ def playout_over_fake_stream(
     *,
     on_write: Callable[[bytes], None] | None = None,
     socket_path: str = "/tmp/outputd-test.sock",
-    gain_db: float = -8.0,
     drain_tail_sec: float = 0.0,
     **kwargs: Any,
 ) -> tuple[TtsPlayout, FakeOutputdStream]:
     """A real `TtsPlayout` wired to a `FakeOutputdStream`, bypassing
     `__aenter__` (no real socket); `kwargs` go to `TtsPlayout`."""
     playout = TtsPlayout(
-        socket_path=socket_path, gain_db=gain_db, drain_tail_sec=drain_tail_sec, **kwargs,
+        socket_path=socket_path, drain_tail_sec=drain_tail_sec, **kwargs,
     )
     stream = FakeOutputdStream(on_write=on_write)
     playout._stream = stream  # type: ignore[assignment]
@@ -151,10 +134,6 @@ def playout_over_fake_stream(
 class FakeTts:
     """Capturing stand-in for `TtsPlayout`: everything succeeds and drains
     instantly unless a constructor hook says otherwise.
-
-    `calls` is the method-name log in call order; pass `on_call` to append
-    into a list a test also feeds from its ducker or cue manager, which is
-    how the ordering between those collaborators gets asserted.
     """
 
     def __init__(

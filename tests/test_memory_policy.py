@@ -3,10 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The memory-pressure reader and the zram target it shares with the installer.
-
-``memory_policy`` is the one home for both facts (ADR-0233 rule 1): the
-system-metrics sampler and jasper-doctor read pressure through it, and the
-doctor's zram bound derives from the same percent the shell installer sizes to.
+See ADR-0233.
 """
 from __future__ import annotations
 

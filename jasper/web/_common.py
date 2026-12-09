@@ -32,10 +32,11 @@ instances, so the two read the same.
 
 Unknown paths 404 before any guard, never revealing CSRF state. `route_path`
 makes `/save`, `/save/` and `/save?x=1` one key; a prefix family such as
-`/layer/<name>` passes `resolve=`, a `path -> callable or None` hook that may
-only inspect the path string — no I/O, no state lookup — because it runs
+`/pair/<addr>/stream` passes `resolve=`, a `path -> callable or None` hook that
+may only inspect the path string — no I/O, no state lookup — because it runs
 ahead of every guard on a request that has proved nothing. Wear
-`@resolve_samples({"/layer/raw": _post_layer})` on that hook: the generic
+`@resolve_samples({"/pair/AA:BB:CC:DD:EE:FF/stream": _get_pair_stream})` on
+that hook: the generic
 route pins drive one sample path per prefix family exactly as they drive a
 table key, so a family that names no sample is pinned by nothing. A family
 shaped `prefix + <param> + suffix` is `prefix_route("/pair/", "/stream",
@@ -796,9 +797,10 @@ Runner = Callable[[Any, RouteFn, str], None]
 def resolve_samples(samples: RouteTable) -> Callable[[Resolver], Resolver]:
     """Name one concrete path per prefix family a `resolve=` hook answers.
 
-    `@resolve_samples({"/layer/raw": _post_layer})` stamps the mapping on the
-    hook the way `csrf_mode` rides on a guard wrapper: dispatch ignores it,
-    and the generic route pins read it so a `/layer/<name>` family is covered
+    `@resolve_samples({"/pair/AA:BB:CC:DD:EE:FF/stream": _get_pair_stream})`
+    stamps the mapping on the hook the way `csrf_mode` rides on a guard
+    wrapper: dispatch ignores it, and the generic route pins read it so a
+    `/pair/<addr>/stream` family is covered
     by the same 403 / 404 / malformed-body pins an exact table key gets.
     """
     def mark(hook: Resolver) -> Resolver:

@@ -52,10 +52,7 @@ def _stage(src: Path, dest: Path) -> None:
 # --------------------------------------------------------------------------
 def test_content_change_with_past_mtime_lands_newer_than_build_stamp(tmp_path):
     """The regression that shipped stale binaries: source content changes
-    but its preserved mtime predates the cache's last compile. Staged
-    with the shipped flags, the changed file must land with a CURRENT
-    mtime (newer than the fingerprint stamp) so cargo sees it dirty.
-    Under the old `rsync -a` this assertion fails."""
+    but its preserved mtime predates the cache's last compile."""
     src = tmp_path / "src-crate"
     cache = tmp_path / "cache"
     (src / "src").mkdir(parents=True)

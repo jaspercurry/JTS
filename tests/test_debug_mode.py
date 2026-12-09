@@ -2,12 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for jasper.audio_control.debug_mode — the runtime debug-logging SSOT.
-
-Covers the pure resolver, the auto-expiry semantics, the pure
-env-update computation the /debug endpoint uses, and the best-effort
-apply path that must never break daemon startup.
-"""
+"""Unit tests for jasper.audio_control.debug_mode — the runtime debug-logging SSOT."""
 from __future__ import annotations
 
 import io

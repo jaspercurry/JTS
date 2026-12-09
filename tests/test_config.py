@@ -29,13 +29,7 @@ def _parse_env_example():
 
 @pytest.fixture(autouse=True)
 def _default_voice_provider(monkeypatch):
-    """Set JASPER_VOICE_PROVIDER=gemini for every test in this module.
-
-    The Config no longer has an implicit "gemini" default — production
-    forces the wizard to write the value to
-    /var/lib/jasper/voice_provider.env. Tests that explicitly delenv
-    or setenv `JASPER_VOICE_PROVIDER` override this fixture, which is
-    what the "unset" assertion tests want."""
+    """Set JASPER_VOICE_PROVIDER=gemini for every test in this module."""
     monkeypatch.setenv("JASPER_VOICE_PROVIDER", "gemini")
 
 
@@ -54,8 +48,6 @@ def test_defaults_with_only_gemini_key(monkeypatch):
         "JASPER_DEFAULT_LOCATION", "JASPER_WEATHER_LAT",
         "JASPER_WEATHER_LON", "JASPER_WEATHER_DISPLAY_NAME",
         "JASPER_WEATHER_UNITS",
-        "JASPER_TRANSIT_LAT", "JASPER_TRANSIT_LON",
-        "JASPER_TRANSIT_DISPLAY_NAME",
         "JASPER_SUBWAY_STATION_ID", "JASPER_SUBWAY_DEFAULT_DIRECTION",
         "SPOTIFY_CLIENT_ID",
     ]:
@@ -116,7 +108,7 @@ def test_defaults_with_only_gemini_key(monkeypatch):
     assert cfg.weather_prompt_location == ""
     assert cfg.weather_units == "celsius"
     # Transit config is no longer on Config (each jasper.transit provider
-    # parses its own env keys); see tests/test_transit_citypacks.py.
+    # parses its own env keys).
     assert cfg.spotify_enabled is False
     for dead_field in (
         "camilla2_host",
@@ -207,14 +199,7 @@ def test_an_unusable_voice_provider_raises_the_setup_exception(
     provider, key, monkeypatch,
 ):
     """The type is the routing: `daemon_main.main()` catches
-    VoiceProviderNotConfigured, cues the voice-wizard park and exits 78. A
-    bare RuntimeError for any of these shapes would traceback to exit 1
-    instead, and jasper-voice.service climbs Restart=on-failure to
-    StartLimitAction=reboot with nothing spoken (non-negotiable 6).
-
-    A provider chosen with its key left blank is the same fact as no
-    provider — first-time setup did not finish — so it takes the wizard cue
-    rather than the generic diagnostics one."""
+    VoiceProviderNotConfigured, cues the voice-wizard park and exits 78."""
     if provider is None:
         monkeypatch.delenv("JASPER_VOICE_PROVIDER", raising=False)
     else:
@@ -263,34 +248,6 @@ def test_weather_default_coordinates_from_weather_env(monkeypatch):
     assert cfg.weather_default_display_name == "Midtown, Manhattan"
     assert cfg.weather_prompt_location == "Midtown, Manhattan"
     assert cfg.weather_units == "fahrenheit"
-
-
-@pytest.mark.parametrize("lat, lon, expected", [
-    ("40.76", "-73.99", (40.76, -73.99, "350 Fifth Avenue, Manhattan")),
-    ("nan", "-73.99", (None, None, "")),
-    ("40.76", "-181", (None, None, "")),
-], ids=["usable", "nan", "out_of_range"])
-def test_weather_default_falls_back_to_a_usable_transit_location(
-    monkeypatch, lat, lon, expected,
-):
-    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
-    for var in (
-        "JASPER_WEATHER_LAT", "JASPER_WEATHER_LON",
-        "JASPER_WEATHER_DISPLAY_NAME", "JASPER_DEFAULT_LOCATION",
-    ):
-        monkeypatch.delenv(var, raising=False)
-    monkeypatch.setenv("JASPER_TRANSIT_LAT", lat)
-    monkeypatch.setenv("JASPER_TRANSIT_LON", lon)
-    monkeypatch.setenv(
-        "JASPER_TRANSIT_DISPLAY_NAME",
-        "350 Fifth Avenue, Manhattan",
-    )
-    cfg = Config.from_env()
-    assert (
-        cfg.weather_default_lat,
-        cfg.weather_default_lon,
-        cfg.weather_default_display_name,
-    ) == expected
 
 
 def test_weather_coordinate_pair_must_be_complete(monkeypatch):
@@ -380,8 +337,7 @@ def test_tts_outputd_socket_env(monkeypatch):
 def test_spend_cap_safety_multiplier_below_one_raises(monkeypatch):
     """A safety multiplier < 1.0 would weaken the cap — reject it loudly
     at startup so a typo (or 0, which would otherwise silently disable
-    the breaker) surfaces instead of quietly degrading spend protection.
-    Disabling the cap is solely JASPER_DAILY_SPEND_CAP_USD=0's job."""
+    the breaker) surfaces instead of quietly degrading spend protection."""
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
     monkeypatch.setenv("JASPER_DAILY_SPEND_CAP_SAFETY_MULTIPLIER", "0")
     with pytest.raises(RuntimeError, match="SAFETY_MULTIPLIER"):
@@ -409,8 +365,7 @@ def test_wake_threshold_default_matches_env_example(monkeypatch):
     """install.sh seeds /etc/jasper/jasper.env from .env.example as the FIRST
     EnvironmentFile, so a code default that diverges from .env.example means
     production silently runs the .env.example value while code+docs claim the
-    code one. Guard the load-bearing wake threshold against that drift —
-    codify, don't memorise."""
+    code one."""
     for var in ["GEMINI_API_KEY", "JASPER_WAKE_THRESHOLD"]:
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
@@ -453,10 +408,7 @@ def test_secret_fields_excluded_from_repr(monkeypatch, render):
 
 
 def test_config_import_chain_does_not_require_httpx():
-    """Config and transit parser imports must not require httpx.
-
-    Run in a subprocess with httpx poisoned in sys.modules so an installed
-    copy cannot mask a module-level import."""
+    """Config and transit parser imports must not require httpx."""
     import subprocess
     import sys
 

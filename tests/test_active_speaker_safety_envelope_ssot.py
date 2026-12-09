@@ -2,19 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The commissioning SPL stop has ONE owner: the ``SafetyEnvelope`` default.
-
-Owner ruling 2026-08-23: the stop is 85 dB SPL — the dataclass's own default
-and the top of the 45-85 band ``SafetyEnvelope.validate`` already enforces.
-It is not a measurement claim about any driver pair.
-
-Why a tripwire and not just a constant: the live stop was never the default.
-Two staging construction sites restated ``max_commissioning_level_db_spl=80.0``
-and the bundled epique preset declared 80, so reading the dataclass gave the
-wrong answer about what the bench would actually refuse. That hid the real
-value and cost a bench night. This file pins both halves — no production site
-restates the stop, and every arm that resolves a preset yields the ruled 85.
-"""
+"""The commissioning SPL stop has ONE owner: the ``SafetyEnvelope`` default."""
 from __future__ import annotations
 
 import ast
@@ -48,17 +36,7 @@ _STOP_KWARG = "max_commissioning_level_db_spl"
 
 
 def _restating_sites(tree: ast.AST) -> list[int]:
-    """Line numbers of ``SafetyEnvelope(...)`` calls that could set the stop.
-
-    The explicit keyword is only the obvious route. Two more reach the same
-    field without naming it, so all three are flagged:
-
-    * ``max_commissioning_level_db_spl=`` — the plain restatement;
-    * ANY positional argument — field ORDER decides what a positional sets, so
-      a positional stop names nothing a grep or a reader could see, and no
-      site needs positional construction here;
-    * a ``**splat`` — its keys are not literals, so no AST scan can read them.
-    """
+    """Line numbers of ``SafetyEnvelope(...)`` calls that could set the stop."""
     lines: list[int] = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
@@ -92,27 +70,7 @@ def test_the_ruled_stop_is_the_dataclass_default(legacy: dict) -> None:
 
 
 def test_no_production_site_restates_the_commissioning_stop() -> None:
-    """No module under ``jasper/`` passes the stop to ``SafetyEnvelope(...)``.
-
-    Scope floor — what this actually scans, stated so nobody reads it as
-    broader than it is: every ``jasper/**/*.py`` file, AST-based (so prose
-    naming the kwarg does not count), matching the call by the literal name
-    ``SafetyEnvelope``.
-
-    Three things it deliberately does NOT cover, each for a reason:
-
-    * ``tests/`` — a test constructing an envelope with an explicit stop is
-      exercising ``validate``, which is legitimate;
-    * preset JSON data — a stored envelope declares its own stop, and
-      ``SafetyEnvelope.from_mapping`` is its reader (the bundled files are
-      covered by ``test_every_bundled_preset_declares_the_ruled_stop``);
-    * in-class construction spelled ``cls(...)`` rather than by name. That is
-      exactly ``from_mapping``, the deserializer, which MUST pass the field
-      because it is reading stored data — and which since the 2026-08-23
-      ruling defaults it from ``cls.max_commissioning_level_db_spl`` rather
-      than a literal of its own. A name-matched detector cannot see ``cls``;
-      an allowlist would only re-admit the one site it would flag.
-    """
+    """No module under ``jasper/`` passes the stop to ``SafetyEnvelope(...)``."""
     offenders: dict[str, list[int]] = {}
     for path in sorted(_JASPER.rglob("*.py")):
         try:
@@ -176,11 +134,7 @@ def test_passive_sub_preset_rides_the_ruled_stop() -> None:
 def test_capture_preset_bundled_fallback_arm_yields_the_ruled_stop(
     monkeypatch,
 ) -> None:
-    """Arm 3: no ready preview, so the bundled preset answers.
-
-    This is the arm jts3 resolves through today (its preview is stale), so it
-    is the one that decides what the bench actually refuses.
-    """
+    """Arm 3: no ready preview, so the bundled preset answers."""
     monkeypatch.delenv("JASPER_ACTIVE_SPEAKER_PRESET", raising=False)
     monkeypatch.setattr(
         commission_wiring, "resolve_commission_inputs", lambda: (None, None)
@@ -200,12 +154,7 @@ def test_capture_preset_bundled_fallback_arm_yields_the_ruled_stop(
 def test_capture_preset_explicit_arm_passes_its_presets_stop_through(
     monkeypatch,
 ) -> None:
-    """Arm 1 is a pass-through: it yields whatever preset it is handed.
-
-    Stated honestly rather than claimed as a guarantee — the explicit arm
-    cannot itself promise 85; it promises not to rewrite the stop. Handed the
-    bundled preset, it yields the ruled stop.
-    """
+    """Arm 1 is a pass-through: it yields whatever preset it is handed."""
     explicit = load_active_speaker_preset()
     monkeypatch.setattr(
         commission_wiring, "resolve_commission_inputs", lambda: (explicit, None)

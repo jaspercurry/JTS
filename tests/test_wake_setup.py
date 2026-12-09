@@ -2,22 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the wake-word picker wizard at /assistant/wake/.
-
-Two layers:
-  1. `jasper.service_state.wake_models` — registry sanity. Entries can't all be
-     bundled (we need at least one downloadable to install), the
-     default has to be in the registry, lookup helpers behave, and
-     availability tracks the staged model file.
-  2. `jasper.web.wake_setup` — a save `select_wake_model` refuses (the
-     registry is the allowlist; unavailable models can't be selected;
-     "__custom__" can't be persisted) writes nothing, plus HTML render
-     correctness (active row gets the active badge, unavailable rows
-     get disabled).
-
-The HTTP handler itself is exercised end-to-end via ThreadingHTTPServer
-on a random port to match `tests/test_voice_setup.py`.
-"""
+"""Tests for the wake-word picker wizard at /assistant/wake/."""
 from __future__ import annotations
 
 from jasper.control.service_restart import RestartResult
@@ -326,10 +311,7 @@ def test_index_html_marks_active_row(monkeypatch):
 
 
 def test_index_html_renders_custom_row_for_unknown_active(monkeypatch):
-    """Operator pointed JASPER_WAKE_MODEL at a hand-rolled .onnx. The
-    page must surface that as a Custom row so the household can see
-    the daemon's actual state, even if they can't pick it again from
-    the UI."""
+    """Operator pointed JASPER_WAKE_MODEL at a hand-rolled .onnx."""
     custom_path = "/home/pi/hand-rolled/custom_wake.onnx"
     monkeypatch.delenv("JASPER_WAKE_MODEL", raising=False)
     state = {"JASPER_WAKE_MODEL": custom_path}
@@ -338,30 +320,21 @@ def test_index_html_renders_custom_row_for_unknown_active(monkeypatch):
     assert custom_path in html
 
 
-def test_index_html_renders_echo_and_advanced_fusion_controls():
-    """The primary screen presents echo choices, while low-level wake
-    streams live under Advanced wake fusion."""
+def test_index_html_renders_echo_status_card():
+    """The echo card is read-only status plus the firmware and commission
+    actions."""
     html = wake_setup._index_html({}).decode()
     assert "Echo cancellation" in html
-    assert 'id="profile-auto"' in html
-    assert 'id="profile-xvf_chip_aec"' in html
-    assert 'id="profile-direct_mic"' in html
-    assert 'id="firmware-update-card"' in html
-    assert 'id="firmware-update-button"' in html
-    assert "Advanced wake fusion" in html
-    assert 'id="layer-aec"' not in html
-    assert 'id="layer-raw"' in html
-    assert 'id="layer-dtln"' in html
-    assert 'id="layer-chip_aec"' not in html
-    assert 'id="layer-chip_aec_150"' in html
-    assert 'id="layer-chip_aec_210"' in html
-    # Toggle classes are styled by the shared app.css switch rules.
-    assert 'class="toggle"' in html
-    # Each row exposes a status element for the poll loop to fill.
-    assert 'id="layer-status-raw"' in html
-    assert 'id="layer-status-dtln"' in html
-    assert 'id="layer-status-chip_aec_150"' in html
-    assert 'id="layer-status-chip_aec_210"' in html
+    for dom_id in (
+        "echo-status-title",
+        "echo-status-detail",
+        "echo-status-action",
+        "echo-commission-button",
+        "echo-commission-detail",
+        "firmware-update-card",
+        "firmware-update-button",
+    ):
+        assert f'id="{dom_id}"' in html
 
 
 def test_index_html_renders_microphone_status_card():
@@ -374,20 +347,10 @@ def test_index_html_renders_microphone_status_card():
         "mic-status-firmware",
         "mic-status-mode",
         "mic-status-session-source",
-        "mic-status-wake-legs",
         "mic-status-wake-word",
         "mic-status-warning",
     ):
         assert f'id="{dom_id}"' in html
-
-
-def test_index_html_chip_beam_controls_are_advanced_not_primary():
-    """Optional chip-beam scoring stays available without the legacy profile."""
-    html = wake_setup._index_html({}).decode()
-    assert "Extra chip beam 150" in html
-    assert "Extra chip beam 210" in html
-    assert "Legacy hardware AEC test intent" not in html
-    assert "Advanced wake fusion" in html
 
 
 def test_index_html_includes_sensitivity_slider():
@@ -487,10 +450,7 @@ def test_http_post_save_describes_the_restart_it_actually_got(
 
 def test_http_post_save_preserves_existing_threshold(running_server, monkeypatch):
     """Form save (model picker) and JSON POST /sensitivity write the
-    same wake_model.env. A model-save must preserve any
-    JASPER_WAKE_THRESHOLD the slider's /sensitivity handler previously
-    wrote into the file — otherwise picking a new model would silently
-    zap the user's sensitivity setting."""
+    same wake_model.env."""
     from ._web_test_helpers import post_with_csrf
     base, state_path = running_server
     _stage_bundled_asset(monkeypatch, Path(state_path).parent)
@@ -534,10 +494,8 @@ def test_http_post_save_refusal_writes_nothing(running_server, monkeypatch, mode
 
 
 # ---------- Mic/wake proxy routes ------------------------------------------
-# These cover the /detection.json poll plus the /layer/<name> and
-# /sensitivity POST routes that forward to jasper-control with the
-# wizard's user-facing vocabulary (leg name, sensitivity) rewritten to
-# jasper-control's internal vocabulary (/aec/{leg,threshold}).
+# These cover the /detection.json poll plus the JSON POST routes that
+# forward to jasper-control.
 
 
 @pytest.fixture
@@ -555,12 +513,6 @@ def fake_control():
             "mode": "auto",
             "bridge_active": True,
             "legs": {"raw": {"configured": True}, "dtln": {"configured": False}},
-            "threshold": 0.5,
-        },
-        "/aec/leg": {
-            "mode": "auto",
-            "bridge_active": True,
-            "legs": {"raw": {"configured": False}, "dtln": {"configured": True}},
             "threshold": 0.5,
         },
         "/aec/threshold": {"threshold": 0.42},
@@ -635,8 +587,8 @@ def fake_control():
 
 @pytest.fixture
 def wired_server(tmp_path: Path, fake_control):
-    """The /assistant/wake/ server pointed at the fake jasper-control so layer
-    + sensitivity POSTs flow through real handler logic and land
+    """The /assistant/wake/ server pointed at the fake jasper-control so the
+    JSON POSTs flow through real handler logic and land
     against assertable upstream calls."""
     base, received, responses = fake_control
     state_path = str(tmp_path / "wake_model.env")
@@ -690,7 +642,7 @@ class _TrackingReader(BytesIO):
         return super().read(size)
 
 
-def _invalid_layer_request(
+def _invalid_json_request(
     monkeypatch: pytest.MonkeyPatch,
     *,
     body: bytes,
@@ -701,7 +653,7 @@ def _invalid_layer_request(
         {"state_path": "unused", "control_base": "http://unused"},
     )
     handler = handler_cls.__new__(handler_cls)
-    handler.path = "/layer/raw"
+    handler.path = "/sensitivity"
     handler.headers = Message()
     handler.headers["Content-Length"] = str(content_length)
     handler.rfile = _TrackingReader(body, fail=read_fails)
@@ -718,7 +670,7 @@ def _invalid_layer_request(
     monkeypatch.setattr(_common, "guard_mutating_request", lambda *_a, **_k: True)
     monkeypatch.setattr(
         wake_setup,
-        "_apply_layer",
+        "_apply_sensitivity",
         lambda *_a, **_k: pytest.fail("invalid request must not reach control"),
     )
     return handler, captured
@@ -733,17 +685,17 @@ def _invalid_layer_request(
         (b"{}", 3, "incomplete body", [3]),
         (b"{}", "invalid", "invalid Content-Length", []),
         (b"{}", -1, "invalid body length", []),
-        (b"{}", wake_setup._LAYER_BODY_LIMIT + 1, "invalid body length", []),
+        (b"{}", wake_setup._JSON_BODY_LIMIT + 1, "invalid body length", []),
     ],
 )
-def test_layer_rejects_invalid_json_framing_without_control_side_effects(
+def test_json_post_rejects_invalid_framing_without_control_side_effects(
     monkeypatch,
     body,
     content_length,
     expected_error,
     expected_reads,
 ):
-    handler, captured = _invalid_layer_request(
+    handler, captured = _invalid_json_request(
         monkeypatch,
         body=body,
         content_length=content_length,
@@ -760,10 +712,10 @@ def test_layer_rejects_invalid_json_framing_without_control_side_effects(
     assert handler.rfile.read_calls == expected_reads
 
 
-def test_layer_request_body_oserror_remains_distinct_from_client_json_errors(
+def test_json_post_body_oserror_remains_distinct_from_client_json_errors(
     monkeypatch,
 ):
-    handler, captured = _invalid_layer_request(
+    handler, captured = _invalid_json_request(
         monkeypatch,
         body=b"{}",
         content_length=2,
@@ -784,40 +736,6 @@ def test_detection_json_proxies_aec(wired_server):
     assert payload["mode"] == "auto"
     assert payload["bridge_active"] is True
     assert ("GET", "/aec", None) in received
-
-
-def test_layer_raw_posts_aec_leg_with_body(wired_server):
-    """Leg toggles rewrite to /aec/leg with `{leg, enabled}` so
-    jasper-control's existing single-endpoint handler stays unchanged."""
-    base, received, _, _ = wired_server
-    status, body = _json_post_with_csrf(base, "/layer/raw", {"enabled": False})
-    assert status == 200
-    assert body["legs"]["raw"]["configured"] is False
-    posts = [r for r in received if r[0] == "POST"]
-    assert len(posts) == 1
-    method, path, parsed = posts[0]
-    assert path == "/aec/leg"
-    assert parsed == {"leg": "raw", "enabled": False}
-
-
-def test_layer_dtln_posts_aec_leg_with_body(wired_server):
-    base, received, _, _ = wired_server
-    _json_post_with_csrf(base, "/layer/dtln", {"enabled": True})
-    posts = [r for r in received if r[0] == "POST"]
-    assert any(
-        path == "/aec/leg" and parsed == {"leg": "dtln", "enabled": True}
-        for _, path, parsed in posts
-    )
-
-
-def test_layer_chip_aec_150_posts_aec_leg_with_body(wired_server):
-    base, received, _, _ = wired_server
-    _json_post_with_csrf(base, "/layer/chip_aec_150", {"enabled": True})
-    posts = [r for r in received if r[0] == "POST"]
-    assert any(
-        path == "/aec/leg" and parsed == {"leg": "chip_aec_150", "enabled": True}
-        for _, path, parsed in posts
-    )
 
 
 def test_usb_mic_posts_boolean_to_control(wired_server):
@@ -869,7 +787,7 @@ def test_sensitivity_posts_aec_threshold(wired_server):
 
 
 @pytest.mark.parametrize("with_csrf", [False, True])
-def test_unknown_layer_returns_404_before_csrf(wired_server, with_csrf):
+def test_unknown_route_returns_404_before_csrf(wired_server, with_csrf):
     """Unknown routes must not reveal whether the CSRF token was valid."""
     base, received, _, _ = wired_server
     headers = {"Content-Type": "application/json"}
@@ -883,7 +801,7 @@ def test_unknown_layer_returns_404_before_csrf(wired_server, with_csrf):
         )
         headers["X-CSRF-Token"] = session["token"]
     request = urllib.request.Request(
-        base + "/layer/garbage",
+        base + "/garbage",
         data=b'{"enabled":true}',
         method="POST",
         headers=headers,
@@ -899,11 +817,11 @@ def test_unknown_layer_returns_404_before_csrf(wired_server, with_csrf):
 @pytest.mark.parametrize(
     'path,payload,error',
     [
-        ('/layer/raw', {'enabled': 'yes'}, 'boolean'),
+        ('/usb-mic', {'enabled': 'yes'}, 'boolean'),
         ('/sensitivity', {'value': 'loud'}, 'number'),
         ('/sensitivity', {'value': 2.0}, 'between 0 and 1'),
     ],
-    ids=['non-boolean-leg', 'non-numeric-threshold', 'threshold-range'],
+    ids=['non-boolean-usb-mic', 'non-numeric-threshold', 'threshold-range'],
 )
 def test_invalid_control_value_is_rejected(wired_server, path, payload, error):
     base, _, _, _ = wired_server
@@ -912,12 +830,12 @@ def test_invalid_control_value_is_rejected(wired_server, path, payload, error):
     assert error in body["error"]
 
 
-def test_layer_requires_csrf(wired_server):
+def test_json_post_requires_csrf(wired_server):
     """JSON-bodied POSTs ride the X-CSRF-Token header; bare POSTs
     without a session must 403 before any upstream call is made."""
     base, received, _, _ = wired_server
     req = urllib.request.Request(
-        base + "/layer/raw", data=b'{"enabled":false}', method="POST",
+        base + "/sensitivity", data=b'{"value":0.5}', method="POST",
         headers={"Content-Type": "application/json"},
     )
     try:

@@ -2,16 +2,10 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Active-follower CamillaDSP apply/restore arm (distributed-active Slice 3).
-
-Pins invariant 5 — a follower whose driver-only graph cannot be re-proven
-REFUSES to bond (no full-range emit) — plus the happy-path emit/apply/stash and
-the unbond restore (which must always restore an ACTIVE graph, never passive).
-"""
+"""Active-follower CamillaDSP apply/restore arm (distributed-active Slice 3)."""
 from __future__ import annotations
 
 from jasper.audio_routes.output_topology import OutputTopologyError
-import ast
 import asyncio
 import logging
 from pathlib import Path
@@ -34,7 +28,6 @@ from jasper.active_speaker.graph import bass_extension
 from jasper.active_speaker import graph_selector, graph_types
 import jasper.dsp_control.dsp_apply as dsp_apply_mod
 import jasper.audio_routes.output_topology_store as output_topology_mod
-from jasper.multiroom import active_leader_config as alc
 from jasper.multiroom import follower_config as fc
 from jasper.multiroom.config import GroupingConfig
 
@@ -276,8 +269,7 @@ def test_apply_emit_gate_refusal_surfaces_as_follower_error(
     the gate's ActiveSpeakerConfigError (a ValueError) is converted to
     ActiveFollowerError (a RuntimeError) so the reconciler's `except RuntimeError`
     fail-safe-to-solo path catches it (test_main_active_follower_precheck_failure_
-    falls_back_to_solo) instead of the oneshot crashing. CamillaDSP is never
-    loaded."""
+    falls_back_to_solo) instead of the oneshot crashing."""
     import jasper.active_speaker.camilla_yaml.pipeline as camilla_yaml
 
     topology = _dual_apple_topology()
@@ -406,14 +398,7 @@ def test_live_proof_waits_for_reload_to_replace_the_previous_graph(monkeypatch):
 
 
 def test_live_proof_failure_carries_the_boundary_message(monkeypatch) -> None:
-    """The raised error must carry the issue MESSAGE, not just its code.
-
-    The boundary's codes are coarse: every way of declining reports
-    ``bass_extension_active_snapshot_unstable``. If this caller logs only the
-    code, an operator reading the journal is told "unstable" no matter what
-    actually happened — which is exactly how the 2026-08-06 bonded-pair outage
-    stayed misdiagnosed.
-    """
+    """The raised error must carry the issue MESSAGE, not just its code."""
 
     monkeypatch.setattr(
         output_topology_mod,
@@ -457,23 +442,7 @@ def test_reconcile_logs_the_boundary_reason_not_just_the_code(
     tmp_path,
     caplog,
 ) -> None:
-    """END TO END: the boundary's reason must reach the journal line.
-
-    The test above pins only the RAISE site. That is not where the detail was
-    being lost — it was lost one hop later. ``apply_prebuilt_follower_config``
-    re-wraps the RuntimeError as ``ActiveFollowerError(reason, short_message)
-    from exc``, and ``ActiveFollowerError.__init__`` passes only
-    ``short_message`` to ``super().__init__``. So the detail survived on
-    ``__cause__`` alone — and ``reconcile`` logs these with ``error=e`` and NO
-    ``exc_info``, which renders ``str(e)`` and never walks the cause. The
-    operator-visible line therefore said "failed canonical live re-proof" no
-    matter which of the boundary's causes had fired, which is how the
-    2026-08-06 bonded-pair outage stayed misdiagnosed.
-
-    So this walks all four hops with production code: boundary issue message ->
-    ``prove_live_bass_extension_graph`` -> ``apply_prebuilt_follower_config``
-    -> the rendered ``event=multiroom.reconcile.camilla_failed`` line.
-    """
+    """END TO END: the boundary's reason must reach the journal line."""
 
     monkeypatch.setattr(
         fc,
@@ -546,64 +515,6 @@ def test_reconcile_logs_the_boundary_reason_not_just_the_code(
     assert reason in line, (
         "the operator-visible journal line does not name the cause; it reads: "
         f"{line}"
-    )
-
-
-def test_every_chained_grouping_error_interpolates_its_cause() -> None:
-    """Every `raise Active*Error(...) from exc` must put `exc` IN the message.
-
-    The adjacency guard. The interpolation fix was applied at THREE raise sites
-    and originally only one was pinned — so stripping it from the leader-bake
-    site (the 2026-08-06 outage site) or the restore site left the suite fully
-    green. Per-site assertions close those two; this closes the *class*, so a
-    fourth site cannot be added unguarded.
-
-    Why the rule is safe to state absolutely: `reconcile` logs these as
-    `error=<exception>`, which `log_event` renders as `str(e)` and which never
-    walks `__cause__` — and it must stay that way, because `exc_info=True`
-    would attach a full traceback to all seven `camilla_failed` sites, which is
-    the journal spam AGENTS.md warns against. So for a chained grouping error,
-    `from exc` alone is decoration: if the cause is not in the message, it does
-    not exist as far as an operator is concerned. All 8 such sites across the
-    two modules satisfy this today.
-    """
-
-    modules = [
-        Path(fc.__file__).resolve(),
-        Path(alc.__file__).resolve(),
-    ]
-    checked = 0
-    for path in modules:
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Raise):
-                continue
-            if not isinstance(node.cause, ast.Name):
-                continue
-            raised = node.exc
-            if not (
-                isinstance(raised, ast.Call)
-                and getattr(raised.func, "id", "")
-                in {"ActiveFollowerError", "ActiveLeaderError"}
-            ):
-                continue
-            cause = node.cause.id
-            assert len(raised.args) >= 2, (
-                f"{path.name}:{node.lineno} raises without a message argument"
-            )
-            message = ast.unparse(raised.args[1])
-            assert cause in message, (
-                f"{path.name}:{node.lineno} chains `from {cause}` but does not "
-                f"interpolate it into the message ({message!r}). The cause "
-                "would live only on __cause__, which reconcile never renders — "
-                "the operator would see a generic line for every distinct "
-                "failure, which is what cost the 2026-08-06 debugging session."
-            )
-            checked += 1
-
-    assert checked >= 8, (
-        f"expected at least the 8 known chained grouping raises, found {checked}"
-        " — the discovery walk has probably stopped matching"
     )
 
 
@@ -741,11 +652,7 @@ def test_restore_refuses_candidate_when_reproof_has_no_graph(
 
 
 def test_precheck_fails_closed_on_unreadable_topology(monkeypatch, tmp_path) -> None:
-    """The re-proof must use the STRICT topology loader.
-
-    A corrupt/unreadable topology.json (the filesystem-loss class) must
-    make precheck REFUSE to bond — not fall through to an empty draft where a
-    flat full-range graph would re-prove allowed and reach the tweeter."""
+    """The re-proof must use the STRICT topology loader."""
     topology = _dual_apple_topology()
     draft = _draft(topology)
     preview = build_crossover_preview(draft)

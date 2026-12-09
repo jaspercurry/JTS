@@ -485,9 +485,8 @@ is its only reference source. There is no pre-DSP ALSA reference: the
 summed fan-in output reaches CamillaDSP over Ring A, which no diagnostic
 tap reads.
 
-- Production AEC consumes outputd's 48 kHz stereo speaker monitor over
-  UDP. That reference includes renderer/content, TTS/cues, fan-in
-  ducking/gain, CamillaDSP filters/crossover/protection, and outputd sink
+- The bridge consumes outputd's 48 kHz stereo speaker monitor over UDP.
+  That reference includes renderer/content, TTS/cues, fan-in ducking/gain, CamillaDSP filters/crossover/protection, and outputd sink
   selection. It is the final software/electrical reference; no software
   reference can include DAC, amp, driver, or room acoustics except through
   microphone observation.

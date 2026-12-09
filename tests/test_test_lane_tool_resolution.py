@@ -129,11 +129,7 @@ def test_lane_refuses_loudly_when_pytest_is_unresolvable(
 def test_test_fast_also_refuses_on_a_missing_ruff(
     lane_sandbox: tuple[Path, dict[str, str]],
 ) -> None:
-    """test-fast resolves two tools; the second must be guarded like the first.
-
-    Pointing ``$PYTEST`` at a real executable clears the first gate so the
-    failure attributable to ``ruff`` is the one observed.
-    """
+    """test-fast resolves two tools; the second must be guarded like the first."""
     repo, env = lane_sandbox
     result = _run(repo, {**env, "PYTEST": TRUE_BIN}, "test-fast")
 
@@ -147,25 +143,7 @@ def test_test_fast_also_refuses_on_a_missing_ruff(
 def test_lane_announces_the_resolved_interpreter_on_stderr(
     lane: str, lane_sandbox: tuple[Path, dict[str, str]]
 ) -> None:
-    """Provenance is announced, and stdout stays pure test output.
-
-    ``pytest`` is a RECORDING stand-in rather than ``true`` and its call log
-    is asserted on below -- issue #1910's gate review caught that, with only
-    a `true` stand-in and no ``$MYPY`` override, this test (and its sibling
-    below) had silently degraded into a resolution-only check for
-    ``test-merge``: the lane died at the mypy FATAL immediately after
-    announcing pytest, pytest itself never ran, and neither original
-    assertion here noticed because neither checked that it had. Recording the
-    call closes that gap.
-
-    The stderr assertion is on POSITION, not membership. A membership check
-    is vacuous for ``test-merge``: were the announcement misdirected to
-    stdout, the lane's ``exec`` would fail on a path that has the
-    announcement text glued to the front of it, and bash's own error echoes
-    that path back on stderr -- so ``"==> pytest: ..." in result.stderr``
-    still holds while nothing is announced. Pinning it as the first stderr
-    line kills that.
-    """
+    """Provenance is announced, and stdout stays pure test output."""
     repo, env = lane_sandbox
     calls = repo / "calls.jsonl"
     pytest_stub = _recording_stub(repo, "pytest", calls)
@@ -189,21 +167,7 @@ def test_lane_announces_the_resolved_interpreter_on_stderr(
 def test_lane_works_when_invoked_by_a_relative_path_from_a_subdirectory(
     lane: str, lane_sandbox: tuple[Path, dict[str, str]]
 ) -> None:
-    """The lanes are cwd-independent, and that must survive the `source`.
-
-    ``${BASH_SOURCE[0]}`` is caller-relative, so resolving the sibling resolver
-    *after* the ``cd`` to the repo root re-anchors ``../scripts`` against the
-    new cwd: ``cd tests && bash ../scripts/test-merge`` died with
-    ``../scripts/_test_lane.sh: No such file or directory`` -- and, because the
-    helper never loaded, with none of the FATAL wording that exists to make a
-    non-run unmissable. The lane dir is therefore captured before the ``cd``.
-
-    ``pytest`` is a RECORDING stand-in for the same #1910 gate-review reason
-    as its sibling test above: with no gate overrides, ``test-merge`` was
-    silently dying at a gate's FATAL right after the stderr announcement,
-    and neither original assertion here noticed that pytest never actually
-    ran.
-    """
+    """The lanes are cwd-independent, and that must survive the `source`."""
     repo, env = lane_sandbox
     (repo / "tests").mkdir()
     calls = repo / "calls.jsonl"
@@ -230,12 +194,7 @@ def test_lane_works_when_invoked_by_a_relative_path_from_a_subdirectory(
 def test_fatal_names_the_rejected_override_and_no_unsearched_path(
     lane: str, lane_sandbox: tuple[Path, dict[str, str]]
 ) -> None:
-    """An override short-circuits the search; the message must say so.
-
-    With ``$PYTEST`` set, ``./.venv`` and ``$PATH`` are never consulted --
-    listing them describes a search that did not happen, and it buries the one
-    fact that fixes the problem: the value that was rejected.
-    """
+    """An override short-circuits the search; the message must say so."""
     repo, env = lane_sandbox
     typo = str(repo / "no" / "such" / "pytest")
     result = _run(repo, {**env, "PYTEST": typo}, lane)
@@ -248,13 +207,7 @@ def test_fatal_names_the_rejected_override_and_no_unsearched_path(
 
 
 def test_fatal_block_survives_an_empty_path(tmp_path: Path) -> None:
-    """A mangled $PATH is the likeliest cause -- the message must outlive it.
-
-    The block was a ``cat`` heredoc, so it failed with ``cat: command not
-    found`` in exactly the case it is written for. ``printf`` is a bash
-    builtin and needs no $PATH at all. Sourced directly here (rather than
-    through a lane) because a lane's own ``cd`` needs ``git``.
-    """
+    """A mangled $PATH is the likeliest cause -- the message must outlive it."""
     shutil.copy2(_SCRIPTS / "_test_lane.sh", tmp_path / "_test_lane.sh")
     result = subprocess.run(
         [BASH, "-c", "source ./_test_lane.sh; resolve_lane_tool test-fast pytest PYTEST"],
@@ -273,11 +226,7 @@ def test_fatal_block_survives_an_empty_path(tmp_path: Path) -> None:
 def test_fatal_headline_survives_tail_truncation(
     lane_sandbox: tuple[Path, dict[str, str]],
 ) -> None:
-    """Operators pipe lanes through `| tail -N`; the last line must still warn.
-
-    Under `tail -3` the opening sentence is gone, so the block bookends itself
-    with the headline rather than trailing off into remediation prose.
-    """
+    """Operators pipe lanes through `| tail -N`; the last line must still warn."""
     repo, env = lane_sandbox
     last_line = _run(repo, env, "test-merge").stderr.rstrip("\n").splitlines()[-1]
 
@@ -381,14 +330,7 @@ def test_fast_lane_routes_internal_support_files_to_their_guards(
     test_contents: dict[str, str] | None,
     absent: tuple[str, ...],
 ) -> None:
-    """Support-file-only edits must select their dependent test contracts.
-
-    Driven through the lane with a recording stand-in for pytest rather than
-    asserting on the script's text: a string check would still pass if the
-    mapping were unreachable or pointed at paths that do not exist.
-    Everything (``absent`` files too) is committed first so ``changed_path``
-    is the only edit; ``absent`` entries must not end up selected.
-    """
+    """Support-file-only edits must select their dependent test contracts."""
 
     selected = fast_lane_selected_tests(
         tmp_path,
@@ -426,18 +368,7 @@ def test_fast_lane_routes_deploy_index_html_to_the_landing_bundle(
     """issue #1973: editing deploy/index.html must select the SAME
     registered landing-page bundle scripts/ci-classify.py's fast-landing CI
     lane runs -- not a hand-copied list in test-fast, so the two cannot
-    drift apart. This reproduces the original bug at HEAD on origin/main
-    (before the #1973 fix): deploy/index.html gave a green test-fast while
-    tests/test_landing_page_html.py sat red at the same tree, caught only by
-    running it explicitly. Verified failing on origin/main, passing here.
-
-    Wrinkle: LANDING_PYTEST_TARGETS' one function-scoped entry is a
-    `file::test_name` pytest node id. fast_lane_selected_tests's
-    changed_path/routed_tests plumbing creates each `routed_tests` entry AS
-    A FILE so test-fast's `[[ -f ... ]]` existence check can see it -- the
-    literal string with `::` in it is never a real path, so this stubs the
-    id's bare FILE half (alongside the other registered files) and asserts
-    the fully-qualified id separately against what got queued for pytest.
+    drift apart.
     """
     landing_test_files: tuple[str, ...] = _ci_classifier.LANDING_TEST_FILES
     landing_targets: tuple[str, ...] = _ci_classifier.LANDING_PYTEST_TARGETS
@@ -518,13 +449,7 @@ def test_fast_lane_propagates_routing_policy_failure_before_later_work(
 
 
 def _fake_pytest_script(path: Path, *, fail_argv_substring: str | None = None) -> None:
-    """Write a pytest stand-in that prints a real-looking ``-q`` summary line.
-
-    Always reports "3 passed" and exits 0, UNLESS ``fail_argv_substring`` is
-    given and appears in some argv element, in which case it reports a
-    failure and exits 1. This drives ``lane_extract_passed_count`` with
-    realistic input without needing an actual pytest run.
-    """
+    """Write a pytest stand-in that prints a real-looking ``-q`` summary line."""
     path.write_text(
         "#!/usr/bin/env python3\n"
         "import sys\n"
@@ -568,12 +493,7 @@ def test_lane_pipe_preserves_failures_in_a_conditional(
 def test_lane_prints_passed_sentinel_as_the_last_stdout_line_on_success(
     lane: str, lane_sandbox: tuple[Path, dict[str, str]]
 ) -> None:
-    """A clean run's last stdout line names the lane and a real passed count.
-
-    Not just silence a truncating caller could mistake for "nothing to
-    report" -- the count comes from actually parsing a phase's pytest
-    summary, not a hardcoded placeholder.
-    """
+    """A clean run's last stdout line names the lane and a real passed count."""
     repo, env = lane_sandbox
     stand_in = repo / "fake-pytest"
     _fake_pytest_script(stand_in)
@@ -598,13 +518,7 @@ def test_lane_prints_passed_sentinel_as_the_last_stdout_line_on_success(
 def test_lane_prints_failed_sentinel_as_the_last_stdout_line_on_a_real_failure(
     lane: str, lane_sandbox: tuple[Path, dict[str, str]]
 ) -> None:
-    """A failure inside a real phase must ALSO end with the FAILED sentinel.
-
-    Distinct from the FATAL/resolution-path tests below: this failure comes
-    from `set -e` aborting mid-script on a pytest invocation's own nonzero
-    exit, which the EXIT trap has to catch just as reliably as an explicit
-    early `exit`.
-    """
+    """A failure inside a real phase must ALSO end with the FAILED sentinel."""
     repo, env = lane_sandbox
     stand_in = repo / "fake-pytest"
     # test-fast's always-on guards phase is the one call site every run of
@@ -637,15 +551,7 @@ def test_lane_prints_failed_sentinel_as_the_last_stdout_line_on_a_real_failure(
 def test_lane_prints_failed_sentinel_as_the_last_stdout_line_when_unresolvable(
     lane: str, lane_sandbox: tuple[Path, dict[str, str]]
 ) -> None:
-    """Composes with the #1846 FATAL block: still ends in the same sentinel.
-
-    The FATAL block's own last line (asserted separately in
-    ``test_fatal_headline_survives_tail_truncation``) is already an
-    unambiguous failure on stderr. This is the SEPARATE, uniform promise:
-    every exit path -- including this one -- also ends with the same
-    ``==> <lane>: FAILED`` shape on stdout, so a caller can check for one
-    fixed string regardless of which exit path fired.
-    """
+    """Composes with the #1846 FATAL block: still ends in the same sentinel."""
     repo, env = lane_sandbox
     result = _run(repo, env, lane)
 
@@ -658,13 +564,7 @@ def test_lane_prints_failed_sentinel_as_the_last_stdout_line_when_unresolvable(
 def test_lane_verdict_sentinel_survives_tail_truncation_when_unresolvable(
     lane: str, lane_sandbox: tuple[Path, dict[str, str]]
 ) -> None:
-    """The scenario issue #1850 is actually about: `<lane> 2>&1 | tail -3`.
-
-    Stderr is merged into stdout via ``stderr=subprocess.STDOUT`` (an OS-level
-    merge preserving real interleaving) rather than concatenating separately
-    captured streams afterwards, so this matches what a real piped caller
-    would see.
-    """
+    """The scenario issue #1850 is actually about: `<lane> 2>&1 | tail -3`."""
     repo, env = lane_sandbox
     result = subprocess.run(
         [BASH, f"scripts/{lane}"],
@@ -698,18 +598,7 @@ _LANE_EXIT_DEADLINE_SEC = 30.0
 
 
 def _blocking_pytest_stub(repo: Path, marker: Path) -> Path:
-    """A pytest stand-in that reproduces the observed transcript, then blocks.
-
-    Writes ``marker`` only once it is genuinely running, so the caller can
-    wait on a fact rather than race the signal against process startup. The
-    progress dots are written WITHOUT a trailing newline and no summary line
-    is ever printed: that is what a real ``pytest -q`` looks like at 23% of
-    a run, and it is why the sentinel ends up glued to the dot line.
-
-    The sleep is bounded and the fallback exit is nonzero: if the signal
-    never arrives, this stand-in must not hand the lane a clean exit that
-    would make the test pass for the wrong reason.
-    """
+    """A pytest stand-in that reproduces the observed transcript, then blocks."""
     path = repo / "blocking-pytest"
     path.write_text(
         "#!/usr/bin/env python3\n"
@@ -728,12 +617,7 @@ def _blocking_pytest_stub(repo: Path, marker: Path) -> Path:
 
 
 def _kill_group(proc: "subprocess.Popen[str]", sig: int) -> None:
-    """Signal the whole process group, as a real Ctrl-C / job kill would.
-
-    Signalling only the lane's own pid would leave the pytest stand-in
-    running and would not reproduce the incident, in which the lane, its
-    child, and its ``tee`` all took the signal together.
-    """
+    """Signal the whole process group, as a real Ctrl-C / job kill would."""
     try:
         os.killpg(os.getpgid(proc.pid), sig)
     except (ProcessLookupError, PermissionError):  # already reaped
@@ -743,28 +627,7 @@ def _kill_group(proc: "subprocess.Popen[str]", sig: int) -> None:
 def test_lane_killed_by_a_signal_does_not_print_a_passed_shaped_verdict(
     lane_sandbox: tuple[Path, dict[str, str]],
 ) -> None:
-    """THE regression: a SIGTERM'd lane must not end in the success shape.
-
-    Observed 2026-08-15 against a real ``scripts/test-merge`` run killed at
-    ~23%::
-
-        .....................................scripts/test-merge: line 28: ...
-        ==> test-merge: 0 passed
-
-    ``0 passed`` is the success shape, and it is the worst possible output:
-    not obviously wrong, and it reads as "nothing to run". Root cause is
-    bash's own behaviour, not the lane's: for SIGTERM it runs the EXIT trap
-    with a stale zero in ``$?``. The lane's process status is honest
-    (asserted below); only the printed text lied. The per-signal picture,
-    and why that defeats a ``status >= 128`` check, is owned by
-    ``lane_emit_verdict`` in ``scripts/_test_lane.sh``.
-
-    Asserted loosely on WHICH interrupted shape appears, because what bash
-    leaves in ``$?`` for a signal-run EXIT trap is bash's business and may
-    differ by version: either interrupted wording is a correct outcome, and
-    neither is a verdict. What is asserted strictly is the promise -- never
-    a ``N passed`` tail.
-    """
+    """THE regression: a SIGTERM'd lane must not end in the success shape."""
     repo, env = lane_sandbox
     marker = repo / "pytest-started"
     proc = subprocess.Popen(
@@ -813,12 +676,7 @@ def test_lane_killed_by_a_signal_does_not_print_a_passed_shaped_verdict(
 
 
 def _emit_verdict(status: int, *, preamble: str = "") -> subprocess.CompletedProcess:
-    """Call ``lane_emit_verdict`` directly, under the lanes' own shell options.
-
-    ``set -euo pipefail`` matters: the function reads its two globals
-    defensively precisely because ``set -u`` is in force in a real lane, and
-    a test that dropped ``-u`` would not exercise that.
-    """
+    """Call ``lane_emit_verdict`` directly, under the lanes' own shell options."""
     script = (
         "set -euo pipefail\n"
         f"source {shlex.quote(str(_SCRIPTS / '_test_lane.sh'))}\n"
@@ -831,25 +689,7 @@ def _emit_verdict(status: int, *, preamble: str = "") -> subprocess.CompletedPro
 
 
 def test_lane_emit_verdict_names_the_signal_when_the_status_is_honest() -> None:
-    """When the status IS 128+N, say which signal -- and say it first.
-
-    Two assertions, because the branch ORDER has two competitors and the
-    first assertion alone leaves one of them untested.
-
-    The first sets the finished/summary globals to their most permissive
-    values, pinning signal-branch over the FAILED and ``N passed`` shapes.
-
-    The second is the one that pins signal-branch over the FINISH-MARKER
-    branch, by leaving ``_lane_finished`` unset -- and it has to exist
-    separately, because setting the marker true in the first case takes that
-    competitor out of the running entirely. This is production-reachable,
-    not a contrived state: a group-wide SIGINT is the measured case where
-    bash hands the trap an honest 128+N *mid-run*, so the status is 130 and
-    the finish marker is false at the same moment. Were the marker checked
-    first, that path would collapse to the wordless interrupted shape and
-    the signal number -- the only diagnostic the operator gets about WHY the
-    run stopped -- would be silently lost.
-    """
+    """When the status IS 128+N, say which signal -- and say it first."""
     result = _emit_verdict(
         143, preamble="_lane_finished=true\n_lane_summary_seen=1\n_lane_passed_total=7"
     )
@@ -871,19 +711,7 @@ def test_lane_emit_verdict_names_the_signal_when_the_status_is_honest() -> None:
 
 
 def test_lane_emit_verdict_refuses_a_verdict_when_the_lane_never_finished() -> None:
-    """A stale-zero status with real parsed passes still gets no verdict.
-
-    This is the isolation test for the load-bearing mechanism. Everything
-    except the finish marker says "success": the status is 0, a pytest
-    summary was parsed, and the running total is nonzero -- exactly the
-    state the 2026-08-15 trap was in, minus the count. Only the missing
-    ``_lane_finished`` can produce the right answer here.
-
-    ``_lane_finished`` is left entirely UNSET rather than set false, which
-    pins the fail-closed direction claimed in the helper's comment: a future
-    lane that forgets to set it prints INTERRUPTED, never a false pass. It
-    also proves the defensive read survives ``set -u``.
-    """
+    """A stale-zero status with real parsed passes still gets no verdict."""
     result = _emit_verdict(0, preamble="_lane_summary_seen=1\n_lane_passed_total=7")
 
     assert result.returncode == 0, result
@@ -895,16 +723,7 @@ def test_lane_emit_verdict_refuses_a_verdict_when_the_lane_never_finished() -> N
 def test_lane_that_parsed_no_pytest_summary_says_so_instead_of_zero_passed(
     lane: str, lane_sandbox: tuple[Path, dict[str, str]]
 ) -> None:
-    """A completed run that never saw a pytest summary must not say "0 passed".
-
-    ``0 passed`` is indistinguishable from the signal-death shape this
-    section exists for, and from a lane whose pytest never really reported.
-    The exit status is deliberately unchanged -- this run is a clean exit 0,
-    it just has nothing to claim, so the honesty is entirely in the text.
-
-    The stand-in exits 0 while printing nothing at all, which is what a
-    pytest replaced by a recording stub (or by ``true``) looks like.
-    """
+    """A completed run that never saw a pytest summary must not say "0 passed"."""
     repo, env = lane_sandbox
     stand_in = repo / "silent-pytest"
     stand_in.write_text(
@@ -1051,17 +870,7 @@ def test_fast_lane_coalesces_targets_after_policy_and_prunes_stale_failures(
 def test_test_merge_also_refuses_on_a_missing_mypy(
     lane_sandbox: tuple[Path, dict[str, str]],
 ) -> None:
-    """test-merge resolves three tools; mypy must be guarded like pytest.
-
-    Mirrors ``test_test_fast_also_refuses_on_a_missing_ruff`` for the tool
-    this PR adds. Pointing ``$PYTEST`` at a real executable clears the first
-    gate so the failure attributable to ``mypy`` is the one observed -- this
-    also pins that pytest is resolved before mypy, so an entirely bare
-    sandbox (no overrides at all) still reports the pre-existing "pytest
-    unresolvable" FATAL via the parametrized
-    ``test_lane_refuses_loudly_when_pytest_is_unresolvable`` above, unchanged
-    by this addition.
-    """
+    """test-merge resolves three tools; mypy must be guarded like pytest."""
     repo, env = lane_sandbox
     result = _run(repo, {**env, "PYTEST": TRUE_BIN}, "test-merge")
 
@@ -1076,12 +885,7 @@ def test_test_merge_also_refuses_on_a_missing_mypy(
 
 
 def _recording_stub(repo: Path, name: str, calls_path: Path, *, exit_code: int = 0) -> Path:
-    """A stand-in executable that appends ``name`` to ``calls_path`` and exits.
-
-    Prints a real-looking ``-q`` summary line so a stand-in used as the
-    ``$PYTEST`` override does not break ``lane_extract_passed_count`` if a
-    caller happens to pipe it through ``lane_pipe_pytest``.
-    """
+    """A stand-in executable that appends ``name`` to ``calls_path`` and exits."""
     path = repo / f"recording-{name}"
     path.write_text(
         "#!/usr/bin/env python3\n"
@@ -1101,13 +905,7 @@ def _recording_stub(repo: Path, name: str, calls_path: Path, *, exit_code: int =
 def test_test_merge_runs_its_gates_before_pytest(
     lane_sandbox: tuple[Path, dict[str, str]],
 ) -> None:
-    """Both gates run, and they run strictly before the pytest phase.
-
-    Issue #1910: no local lane ran mypy at all. This is the positive-path
-    ordering proof -- every tool is a recording stand-in, and the call order
-    written to the log is the real ordering claim, not a string search over
-    the script's source (which would still pass if a call were dead code).
-    """
+    """Both gates run, and they run strictly before the pytest phase."""
     repo, env = lane_sandbox
     calls = repo / "calls.jsonl"
     mypy_stub = _recording_stub(repo, "mypy", calls)
@@ -1137,16 +935,7 @@ def test_test_merge_runs_its_gates_before_pytest(
 def test_test_merge_gate_failure_stops_before_pytest_and_fails_the_lane(
     failing_gate: str, lane_sandbox: tuple[Path, dict[str, str]]
 ) -> None:
-    """A failed gate must fail the #1850 sentinel AND never reach pytest.
-
-    The merge lane runs each gate invocation unguarded under `set -e`, so a
-    nonzero exit aborts the script immediately -- pytest must never even
-    start, and the EXIT trap must still print the lane's FAILED sentinel as
-    the true last stdout line, exactly composing with #1850's machinery
-    rather than needing its own verdict path. Parametrized over the gates
-    because an `|| true` on either invocation is invisible from the other's
-    case.
-    """
+    """A failed gate must fail the #1850 sentinel AND never reach pytest."""
     repo, env = lane_sandbox
     calls = repo / "calls.jsonl"
     pytest_stub = _recording_stub(repo, "pytest", calls)
@@ -1196,20 +985,7 @@ def test_fast_lane_routes_deploy_bin_scripts_to_their_tests(
     routed_tests: tuple[str, ...],
     expected: str,
 ) -> None:
-    """A deploy/bin shell script must select the tests that exercise it.
-
-    These scripts are reached through subprocess, so the jasper/*.py arms
-    cannot route them and before this arm a change under deploy/bin selected
-    nothing at all. The three cases pin the arm's three ways of finding a
-    test: `jasper-camilla-recover` has a test named after it,
-    `jasper-apply-airplay-mode` has none and is covered by
-    tests/test_airplay_render.py instead (whose 18 macOS-only failures
-    reached main green through this gap), and `jasper-aec-reconcile` has a
-    named test PLUS a sibling glob match that the named-only check used to
-    miss. The `grep` case's stub carries the script's name so the sandbox
-    reproduces how the real tree pins it -- by literal reference, not by
-    filename.
-    """
+    """A deploy/bin shell script must select the tests that exercise it."""
     selected = fast_lane_selected_tests(
         tmp_path,
         changed_path=f"deploy/bin/{script}",

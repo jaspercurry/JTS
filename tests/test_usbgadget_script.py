@@ -2,22 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Hermetic subprocess tests for the composite USB gadget scripts.
-
-deploy/usbsink/jasper-usbgadget-{up,down,wanted} are pure-bash policy scripts.
-They are driven here against a TEMP ConfigFS tree + fake UDC dir + an injected
-canonical audio-allowed probe — exactly the seams the scripts expose via env
-(JASPER_CONFIGFS_ROOT / JASPER_UDC_CLASS_DIR /
-JASPER_USBGADGET_AUDIO_ALLOWED_CMD / JASPER_CPUINFO_FILE). No real ConfigFS,
-libcomposite, or systemd — mirrors tests/test_wifi_guardian_script.py.
-
-Each test asserts on:
-  1. the structured `event=usb_gadget.<outcome>` line in stderr;
-  2. the ConfigFS tree the script wrote (which functions were linked);
-  3. the exit code (0 = composed/bound, 1 = ExecCondition "skip").
-
-The truth table (JASPER_USB_NETWORK x audio-intent) is exercised row by row.
-"""
+"""Hermetic subprocess tests for the composite USB gadget scripts."""
 from __future__ import annotations
 
 import hashlib
@@ -155,10 +140,7 @@ def _gadget_dir(configfs: Path) -> Path:
 
 def _linked(configfs: Path, fn: str) -> bool:
     """True iff `fn` is symlinked into configs/c.1 (i.e. the function is
-    composed onto the gadget). The script uses the kernel-doc idiom
-    ``ln -s functions/<fn> configs/c.1/`` whose relative target only resolves
-    inside real ConfigFS, so we check the LINK's presence (lexists), not that
-    its target resolves."""
+    composed onto the gadget)."""
     return os.path.lexists(_gadget_dir(configfs) / "configs" / "c.1" / fn)
 
 
@@ -448,11 +430,7 @@ def test_up_idempotent_when_already_bound(tmp_path):
 
 def test_up_rebuilds_a_bound_descriptor_whose_composition_drifted(tmp_path):
     """Bound is not converged. A bound descriptor carrying the WRONG function
-    set takes the teardown-and-rebuild branch, not the idempotent fast path.
-
-    Only the DECISION is asserted here: the rebuild's ``mkdir`` needs the real
-    ConfigFS teardown to have completed, which a plain-file temp tree cannot do
-    (see test_down_tears_down_both_functions)."""
+    set takes the teardown-and-rebuild branch, not the idempotent fast path."""
     proc1, cfg = _run(UP, tmp_path, network="enabled", audio_intent=FALSE)
     assert proc1.returncode == 0, proc1.stderr
     assert not _linked(cfg, "uac2.usb0")
@@ -483,9 +461,7 @@ def _systemctl_shim(
     tears_down: Path | None = None,
 ) -> tuple[Path, Path]:
     """A fake systemctl that logs its argv, injected through the converger's
-    documented JASPER_USBGADGET_SYSTEMCTL seam. ``tears_down`` models the unit's
-    ExecStop actually removing the descriptor, which a restart against an
-    already-inactive unit does NOT do."""
+    documented JASPER_USBGADGET_SYSTEMCTL seam."""
     log = tmp_path / "systemctl.log"
     shim = tmp_path / "systemctl-shim"
     teardown = (
@@ -595,9 +571,7 @@ def test_converge_reads_the_kill_switch_from_the_env_file_it_did_not_inherit(
 ):
     """#3194 round 2 (B1): the kill switch reaches the gadget UNIT through its
     EnvironmentFile=, but the converger runs from install.sh and from
-    jasper-usbmic-apply, neither of which loads it. If the converger could not
-    see it, a kill-switched box would compute desired network=1 against a live
-    network=0 forever — every deploy and every mic toggle a rebuild."""
+    jasper-usbmic-apply, neither of which loads it."""
     env_file = _jasper_env(
         tmp_path / "env",
         "# JASPER_USB_NETWORK=enabled\nJASPER_USB_NETWORK=disabled\n",
@@ -625,9 +599,7 @@ def test_converge_reads_the_kill_switch_from_the_env_file_it_did_not_inherit(
 
 def test_env_file_kill_switch_is_read_the_way_the_python_parser_reads_it(tmp_path):
     """One key, parsed as jasper.platform.env_file.parse_env_mapping parses it: comments
-    skipped, quotes stripped, surrounding whitespace trimmed, last wins. An
-    inherited assignment still beats the file, and an unreadable or keyless file
-    falls back to the default-on network rather than dropping it."""
+    skipped, quotes stripped, surrounding whitespace trimmed, last wins."""
     cases = [
         ("JASPER_USB_NETWORK=disabled\n", 0),
         ('JASPER_USB_NETWORK="disabled"\n', 0),
@@ -865,14 +837,7 @@ def test_wanted_skips_when_hardware_transport_is_unavailable(tmp_path):
 
 def test_usb_audio_requires_canonical_authority_plus_readiness_mirror():
     """Canonical authority is the ONE audio probe, defined once.
-
-    It used to be written out in both gadget-up and gadget-wanted, and a third
-    time in the installer. It now lives only in the shared truth table every
-    consumer sources, so the copies cannot drift.
-
-    The readiness-mirror and direct-lane probes that once sat beside it are
-    gone (ADR-0191): derived state is disclosed, never composed on. Their env
-    names are asserted absent, so re-adding either gate fails here.
+    See ADR-0191.
     """
 
     audio_marker_path = marker_path(Source.USBSINK.value)
@@ -1112,10 +1077,7 @@ def test_bring_up_stops_probing_the_resolver_once_the_reconciler_has_spoken(
     tmp_path: Path,
 ):
     """jasper-usbgadget-wanted and jasper-usbgadget-up each answer the same
-    hardware question, once per bring-up. The reconciler's marker answers both
-    without an interpreter; an absent marker still falls back to the resolver,
-    because reading absence as `unavailable` would strand a deploy riding
-    ncm.usb0."""
+    hardware question, once per bring-up."""
     calls = tmp_path / "probe.log"
     probe = tmp_path / "hardware-probe"
     _write_python_shim(
@@ -1162,14 +1124,7 @@ _FAKE_STOCK_MODULE = (
 
 
 def _write_python_shim(path: Path, body: str) -> None:
-    """A fake PATH executable, in Python to sidestep shell-quoting entirely.
-    Used for depmod/lsmod/stat, none of which exist (or behave GNU-style) on
-    a macOS dev sandbox, and none of which a hermetic test should invoke for
-    real even on Linux (depmod/lsmod would read the actual running kernel).
-
-    The shebang names this interpreter by absolute path, never `env python3`,
-    so a shim dir may also carry a counting `python3` without the shims
-    recursing through it."""
+    """A fake PATH executable, in Python to sidestep shell-quoting entirely."""
     path.write_text(f"#!{sys.executable}\n{body}", encoding="utf-8")
     path.chmod(0o755)
 
@@ -1182,17 +1137,7 @@ def _fake_modules_tree(
     dep_style: str = "relative",
     preexisting_override: bool = False,
 ) -> dict[str, Path]:
-    """A temp /lib/modules/<kver> tree for the name-patch script.
-
-    ``indexed`` picks which usb_f_uac2.ko modules.dep names. That file -- not
-    the presence of a .ko under updates/ -- is what request_module() follows
-    when gadget-up creates the uac2 function, so it decides whether publishing
-    the override is enough for the very next bring-up to load it.
-
-    ``dep_style`` writes the entry in either dialect depmod may emit. The
-    script must recognise both: reading an indexed override as un-indexed is
-    only a wasted rebuild, but it would also mean the completion marker is
-    never promoted and doctor warns forever."""
+    """A temp /lib/modules/<kver> tree for the name-patch script."""
     kver = os.uname().release
     modules_root = tmp_path / "modules"
     moddir = modules_root / kver
@@ -1233,11 +1178,7 @@ def _name_patch_env(
     depmod_rc: int = 0,
     inflate_override_size: bool = False,
 ) -> dict:
-    """PATH shims + env for a hermetic name-patch run.
-
-    Returns the env plus the sentinels the assertions read: whether the depmod
-    stand-in was ever executed, what the script asked systemctl to do, and how
-    many interpreters it started."""
+    """PATH shims + env for a hermetic name-patch run."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
     depmod_ran = tmp_path / "depmod-ran"
@@ -1324,22 +1265,7 @@ def test_publish_phase_never_runs_depmod_on_the_gadget_start_path(
     expect_event: str,
 ) -> None:
     """#2176: depmod alone measures 10.3 s on a Pi Zero 2 W, over 2x
-    jasper-usbgadget.service's 5 s TimeoutStartSec. The publish phase -- which
-    IS that unit's ExecStartPre -- must therefore never invoke depmod on any
-    of its three exit paths; it hands the rebuild to
-    jasper-usbsink-name-index.service instead.
-
-    All three paths are pinned because the script header states the invariant
-    for all three. The depmod stand-in writes its sentinel file as the FIRST
-    thing it does, before it sleeps -- so "the sentinel is absent after the
-    process exits" is a complete, timing-independent proof that depmod was
-    never reached, on any host under any load. (A prior version of this test
-    additionally asserted a wall-clock bound on the whole subprocess as a
-    second, "independent" check of the same invariant; it was strictly
-    weaker -- a contended CI host can blow a fixed wall-clock bound on
-    ordinary subprocess/scheduling overhead having nothing to do with
-    depmod, which is exactly what made #2443 flaky -- so it added false
-    failures without adding coverage and was dropped.)"""
+    jasper-usbgadget.service's 5 s TimeoutStartSec."""
     tree = _fake_modules_tree(
         tmp_path, stock_body=stock_body, indexed=True, preexisting_override=True
     )
@@ -1381,12 +1307,7 @@ def test_publish_phase_never_runs_depmod_on_the_gadget_start_path(
 def test_publish_withholds_the_marker_when_the_override_is_not_indexed(
     tmp_path: Path,
 ) -> None:
-    """Honesty guard. modprobe follows modules.dep, not the filesystem. When
-    updates/ is NOT yet in the index (first enable, first boot after a kernel
-    update) gadget-up autoloads the STOCK module for this session, so arming
-    the completion marker would make jasper-doctor report `ok` while the host
-    shows 'Playback Inactive'. Publish must decline to promise convergence in
-    that case, leaving doctor on its honest `warn`."""
+    """Honesty guard. modprobe follows modules.dep, not the filesystem."""
     tree = _fake_modules_tree(tmp_path, indexed=False)
     shims = _name_patch_env(
         tmp_path, tree["modules_root"], depmod_sleep=_SLOW_DEPMOD_SEC
@@ -1412,11 +1333,7 @@ def test_publish_arms_the_marker_when_the_override_is_already_indexed(
 ) -> None:
     """The rename case: modules.dep already names updates/usb_f_uac2.ko, so
     the gadget-up milliseconds after this ExecStartPre loads exactly the bytes
-    just published. Convergence is genuine, so the marker is armed.
-
-    Run over both modules.dep path dialects: this repo has no Linux host to
-    confirm which one the Pi's depmod emits, so the script recognises both
-    rather than asserting one."""
+    just published. Convergence is genuine, so the marker is armed."""
     tree = _fake_modules_tree(tmp_path, indexed=True, dep_style=dep_style)
     shims = _name_patch_env(
         tmp_path, tree["modules_root"], depmod_sleep=_SLOW_DEPMOD_SEC
@@ -1444,12 +1361,7 @@ def test_steady_state_publish_reads_the_name_and_then_does_nothing(
     """The unchanged boot: an override whose marker already describes the
     desired kernel/name/stock triple costs no rebuild and no index kick, and
     the name in that marker is read here, which pins that the shell reader is
-    what fills it in.
-
-    "No interpreter" is asserted the only way this script can prove it: the
-    patcher it would otherwise run is invoked by absolute path, so the counting
-    shim on PATH cannot see it — an untouched override plus an unkicked index
-    unit is what says it never ran."""
+    what fills it in."""
     tree = _fake_modules_tree(tmp_path, indexed=True, preexisting_override=True)
     shims = _name_patch_env(tmp_path, tree["modules_root"])
     name_file = tmp_path / "speaker_name.env"
@@ -1529,8 +1441,7 @@ def test_failure_path_reindexes_a_dangling_index_with_no_override_left(
 ) -> None:
     """Self-heal: when modules.dep still names updates/usb_f_uac2.ko but a
     previous pass already deleted that file, modprobe fails and gadget-up
-    (set -euo pipefail) takes the USB management network down with it. A later
-    failed pass must re-index to repair that, even with no override on disk."""
+    (set -euo pipefail) takes the USB management network down with it."""
     tree = _fake_modules_tree(
         tmp_path,
         stock_body=b"\x7fELF nothing patchable in here",
@@ -1585,10 +1496,7 @@ def test_wanted_canonical_off_dominates_stale_enabled_mirror(tmp_path):
 
 def test_down_tears_down_both_functions(tmp_path):
     """Compose both functions, then down unbinds + removes BOTH function
-    symlinks generically (uac2 + ncm). The final ``rmdir`` of the gadget dir
-    only fully succeeds on real ConfigFS (its attribute files are magic and
-    vanish with the function dir); on a plain-file temp tree the symlink
-    removal + unbind is the testable teardown, so we assert those."""
+    symlinks generically (uac2 + ncm)."""
     up, cfg = _run(UP, tmp_path, network="enabled", audio_intent=TRUE, audio_gate=TRUE)
     assert up.returncode == 0
     assert _linked(cfg, "ncm.usb0") and _linked(cfg, "uac2.usb0")

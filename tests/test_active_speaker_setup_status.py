@@ -132,17 +132,7 @@ def _candidate(
 def test_active_config_path_from_statefile_reads_through_canonical_reader(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Ticket 2.11: setup_status must delegate, not keep a second parser.
-
-    Before the fold, ``active_config_path_from_statefile`` held its own copy
-    of the ``JASPER_CAMILLA_STATEFILE`` env-var name, default statefile path,
-    and ``config_path:`` regex. This monkeypatches
-    ``read_camilla_statefile_config_path`` under the name ``setup_status``
-    imports it as, then asserts both the passed-through argument and the
-    passed-through return value -- pinning the delegation: a reintroduced
-    private parser would never call this patched name, so it would not
-    observe the fake return value and this test would fail.
-    """
+    """Ticket 2.11: setup_status must delegate, not keep a second parser."""
 
     calls: list[str | Path | None] = []
 
@@ -161,14 +151,7 @@ def test_active_config_path_from_statefile_reads_through_canonical_reader(
 def test_active_config_path_from_statefile_none_becomes_empty_string(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The canonical reader's ``None`` (not-found) folds to this wrapper's ``""``.
-
-    Preserves ``active_config_path_from_statefile``'s pre-fold ``str`` return
-    contract (empty-string sentinel, never ``None``) so its one caller inside
-    :func:`jasper.active_speaker.setup_status.read_active_speaker_setup_status`
-    (``if not config_path`` / ``config_path or ""`` / ``config_path or None``)
-    needed no change.
-    """
+    """The canonical reader's ``None`` (not-found) folds to this wrapper's ``""``."""
 
     monkeypatch.setattr(
         setup_mod, "read_camilla_statefile_config_path", lambda path=None: None
@@ -181,9 +164,7 @@ def test_state_says_when_the_staging_candidate_is_the_applied_one(
     tmp_path: Path, monkeypatch
 ) -> None:
     """The agreeing case: `matches_applied` is a real comparison, not a field
-    that is always False. Without it a reader still has to diff two
-    differently-shaped blocks to learn whether they are looking at one answer
-    or two."""
+    that is always False."""
     status = setup_mod.read_active_speaker_setup_status(
         active_config_path=str(tmp_path / "absent.yml"),
         baseline_state_path=tmp_path / "absent_baseline.json",

@@ -33,20 +33,6 @@ def test_doc_map_valid():
     assert any(subsystem.id == "docs-governance" for subsystem in subsystems)
 
 
-def test_historical_docs_are_never_canonical_routes():
-    docs_impact = load_docs_impact()
-    subsystems = docs_impact.load_map(ROOT / "docs" / "doc-map.toml")
-
-    historical = sorted(
-        str(path.relative_to(ROOT))
-        for path in (ROOT / "docs" / "historical").glob("*.md")
-    )
-    assert historical, "docs/historical/ is empty — archive layout moved?"
-    for doc in historical:
-        assert all(doc not in subsystem.docs for subsystem in subsystems), doc
-        assert docs_impact.impact_report(subsystems, (doc,)) == [], doc
-
-
 def test_voice_file_routes_to_voice_docs():
     docs_impact = load_docs_impact()
     subsystems = docs_impact.load_map(ROOT / "docs" / "doc-map.toml")
@@ -71,9 +57,7 @@ def test_vad_file_routes_to_voice_and_vad_docs():
 def test_state_aggregate_routes_to_state_surface_docs():
     """The /state.resilience producer must route to the resilience subsystem's
     mapped docs. /state.audio (volume_policy, sound profile) also lives here,
-    so the path intentionally maps to volume as well. Pins the routing
-    intent: the stale-glob guard only catches a rename, not a re-route of
-    this path to the wrong subsystem."""
+    so the path intentionally maps to volume as well."""
 
     docs_impact = load_docs_impact()
     subsystems = docs_impact.load_map(ROOT / "docs" / "doc-map.toml")
@@ -126,9 +110,7 @@ def test_install_script_routes_to_deploy_docs():
 def test_doc_map_code_globs_match_at_least_one_tracked_file():
     """Stale-glob guard: a moved/renamed file leaves a code glob in
     doc-map.toml matching nothing, which silently un-routes the mapped
-    docs. Every code glob must match at least one git-tracked file, using
-    the same fnmatch semantics scripts/docs-impact.py applies to changed
-    paths."""
+    docs."""
     docs_impact = load_docs_impact()
     subsystems = docs_impact.load_map(ROOT / "docs" / "doc-map.toml")
     tracked = subprocess.run(

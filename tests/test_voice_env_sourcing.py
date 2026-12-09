@@ -2,27 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""jasper-voice must source every wizard env file whose keys its Config reads.
-
-The daemon-side mirror of ``test_env_load_mirrors_unit.py`` (which guards the
-CLI/doctor side). ``jasper-voice`` is the only daemon that builds the full typed
-``Config.from_env()`` from ``os.environ``, so if a wizard writes a key Config
-reads but ``jasper-voice.service`` does not source that file, the value is
-silently pinned to its default. That was the peering bug: ``JASPER_PEERING``
-(``peering.env``) never reached jasper-voice, so ``peering_enabled`` was always
-False regardless of what the peering env file contained (fixed in #565).
-
-This DERIVES the check instead of hand-writing one assertion per file.
-``test_weather_plumbing.py`` / ``test_sound_plumbing.py`` /
-``test_peering_plumbing.py`` are three near-identical copies of "assert this
-file is sourced by this unit" — a shape that only ever catches the bug already
-found. Here: every ``/var/lib/jasper/*.env`` referenced by ANY unit must be
-sourced by ``jasper-voice.service`` OR listed in ``VOICE_DOES_NOT_READ`` with
-the daemon that consumes it instead. Adding a new wizard env file forces that
-decision at test time rather than in production. (The per-file plumbing tests
-stay — they each also assert a non-voice contract: weather's web unit + nginx,
-peering's control unit, etc.)
-"""
+"""jasper-voice must source every wizard env file whose keys its Config reads."""
 from __future__ import annotations
 
 import re
@@ -39,9 +19,6 @@ VOICE_UNIT = UNIT_DIR / "jasper-voice.service"
 # reconciler (which voice DOES source). The value names who actually reads the
 # file — keep it accurate, and the staleness test below keeps you honest.
 VOICE_DOES_NOT_READ: dict[str, str] = {
-    "/var/lib/jasper/aec_mode.env":
-        "profile/leg intent read by jasper-aec-reconcile, which resolves "
-        "JASPER_MIC_DEVICE* into jasper.env (which voice sources)",
     "/var/lib/jasper/fanin.env":
         "JASPER_FANIN_* read by jasper-mux and the Rust jasper-fanin",
     "/var/lib/jasper/grouping-outputd.env":
@@ -57,11 +34,7 @@ VOICE_DOES_NOT_READ: dict[str, str] = {
 
 
 def _sourced_state_env_files(unit_text: str) -> set[str]:
-    """The ``/var/lib/jasper/*.env`` paths a unit sources via EnvironmentFile=.
-
-    The leading ``-`` (optional-file marker) is stripped. Only wizard state
-    files under /var/lib/jasper are in scope — /etc/jasper/jasper.env and
-    /run/* runtime files are not wizard-owned config."""
+    """The ``/var/lib/jasper/*.env`` paths a unit sources via EnvironmentFile=."""
     out: set[str] = set()
     for line in unit_text.splitlines():
         m = re.match(r"^EnvironmentFile=-?(.+)$", line.strip())

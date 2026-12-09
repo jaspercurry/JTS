@@ -2,24 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Shared helpers for web wizard tests.
-
-Server-teardown timing note, because this is the module the affected tests
-already import: `tests/conftest.py` rebinds the DEFAULT `poll_interval` of
-`socketserver.BaseServer.serve_forever` from the stdlib's 0.5 s to 0.01 s.
-Nothing at the `threading.Thread(target=server.serve_forever)` call sites
-hints at that, so if you are ever puzzled by how fast (or, after a revert,
-how slow) a `server.shutdown()` returns, that shim is the thread to pull.
-Production is unaffected — `tests/` is not in the distribution.
-
-The wizards now require a CSRF token on every mutating POST
-(double-submit cookie pattern: token in `jts_csrf` cookie plus either a
-matching `csrf_token` form field or `X-CSRF-Token` header). These
-helpers handle the GET-then-POST handshake so each test can stay focused
-on what it's actually verifying.
-
-``make_real_handler`` drives real wizard methods without opening a socket.
-"""
+"""Shared helpers for web wizard tests."""
 from __future__ import annotations
 
 import hmac
@@ -120,11 +103,7 @@ def make_real_handler(
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """Block redirect following so callers can assert on the 303 status.
-
-    Used as a build_opener handler to surface the redirect response as an
-    HTTPError(303) instead of transparently chasing it (which would hit
-    GET / and we'd lose the test signal)."""
+    """Block redirect following so callers can assert on the 303 status."""
 
     def http_error_303(self, req, fp, code, msg, headers):  # noqa: ARG002
         raise urllib.error.HTTPError(req.full_url, code, msg, headers, fp)
@@ -133,12 +112,6 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 def make_csrf_session(base_url: str, page_path: str = "/") -> dict:
     """Hit `page_path` on `base_url` to mint a CSRF cookie, return the
     pieces needed for a subsequent POST.
-
-    Returns a dict with:
-      jar:   the CookieJar that received the Set-Cookie (pass back into
-             post_with_csrf so the cookie travels on the POST)
-      token: the CSRF token value (urldecoded if needed) to include in
-             the form's csrf_token field
     """
     jar = http.cookiejar.CookieJar()
     opener = urllib.request.build_opener(
@@ -167,11 +140,7 @@ def post_with_csrf(
     expect_status: int = 303,
 ):
     """POST a form to `path` with the CSRF cookie + token already in
-    place. If `session` is omitted we mint one via a GET to `path` first.
-
-    Asserts the response status matches `expect_status` (303 by default
-    — the wizards reply 303 SEE_OTHER on successful save). Returns the
-    cookie jar so the caller can chain follow-up requests."""
+    place. If `session` is omitted we mint one via a GET to `path` first."""
     if session is None:
         # Default: GET the same path's "container" page to mint the
         # token. Strip trailing /save (or similar) → land on /.
@@ -213,11 +182,7 @@ def request_with_csrf(
     session: dict | None = None,
     expect_status: int = 200,
 ):
-    """POST arbitrary bytes with the CSRF cookie + X-CSRF-Token header.
-
-    Useful for JSON endpoints and non-form uploads such as audio/wav.
-    Returns the urllib response object for 2xx statuses, or the HTTPError
-    object when `expect_status` is an error code."""
+    """POST arbitrary bytes with the CSRF cookie + X-CSRF-Token header."""
     if session is None:
         session = make_csrf_session(base_url, page_path="/")
     req = urllib.request.Request(
@@ -268,8 +233,7 @@ def json_post_with_csrf(
 def assert_canonical_page(html: str) -> None:
     """A wizard page rendered through ``chrome.canonical_page`` +
     ``canonical_header``: doctype, the cache-busted shared stylesheet link,
-    and the shared ``.app-header`` top bar. Callers keep asserting their own
-    page-specific markers (title, page CSS, body content) alongside this.
+    and the shared ``.app-header`` top bar.
     """
     assert html.startswith("<!doctype html>")
     assert "/assets/app.css?v=" in html
@@ -298,11 +262,7 @@ _SOUND_PAGE_JS_SIBLINGS = frozenset({"eq-math.js"})
 
 
 def sound_page_js() -> str:
-    """The /sound/ page's own JavaScript, concatenated in filename order.
-
-    The page is one program split across concern modules, so a pin on what it
-    does — or must not do — reads all of them, not just the entry module.
-    """
+    """The /sound/ page's own JavaScript, concatenated in filename order."""
     return "\n".join(
         path.read_text(encoding="utf-8")
         for path in sorted(_SOUND_JS_DIR.glob("*.js"))

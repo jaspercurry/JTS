@@ -2,14 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for jasper.active_speaker.flat_spec_views.
-
-Every numeric expectation here is either hand-computed in the test from the
-formula in the module's docstring, or a structural invariant. The band counts
-and edges the fixtures use are the 2026-08-18 jts3 arm-run's real ones
-(1121 / 4096 / 5462 bins over 357.14-2000 / 2000-8000 / 8000-16000 Hz), but
-no test reads the corpus, so none of them is gated on it being present.
-"""
+"""Tests for jasper.active_speaker.flat_spec_views."""
 from __future__ import annotations
 
 import json
@@ -42,13 +35,7 @@ def _report(
     excluded: int = 0,
     intervals: tuple[tuple[float, float], ...] = (),
 ) -> FlatSpecReport:
-    """A report carrying the corpus geometry and the given per-band RMS values.
-
-    ``None`` for a band's RMS makes it unevaluable — the shape a band left with
-    no non-excluded bin produces. ``intervals`` are the report's published
-    exclusion spans, which the per-position views re-apply to each member
-    curve.
-    """
+    """A report carrying the corpus geometry and the given per-band RMS values."""
     bands = tuple(
         BandResult(
             f_lo_hz=f_lo,
@@ -87,13 +74,7 @@ def _flat_curve(grid: np.ndarray, level_db: float = -24.0) -> np.ndarray:
 
 
 def _hand_power_mean_db(values_db: np.ndarray) -> float:
-    """``10*log10(mean(10**(dB/10)))``, re-implemented fresh in this file.
-
-    Never the module's own helper: the point is to catch a regression to the
-    linear-dB-mean-vs-power-mean trap this repo has shipped at least three
-    times, and a test calling the implementation it is checking would catch
-    nothing. Same reason `tests/test_flat_spec.py` carries its own copy.
-    """
+    """``10*log10(mean(10**(dB/10)))``, re-implemented fresh in this file."""
     total = 0.0
     for value in values_db:
         total += 10.0 ** (float(value) / 10.0)
@@ -266,16 +247,6 @@ def test_the_directivity_split_adds_back_up() -> None:
 def test_the_reference_is_a_power_mean_across_positions_not_a_db_average() -> None:
     """Two on-axis positions at UNEQUAL levels, which is the only case that
     can tell the two means apart.
-
-    Energy-averaging −30 and −20 dB lands at −22.596 dB, pulled toward the
-    louder one, because that one carries ten times the power. Averaging the
-    dB numbers lands at −25.0, halfway. Every fixture whose reference
-    positions sit at the same level makes those identical, which is how a
-    plain-average regression hides.
-
-    The asymmetry is the signature: against a power-mean reference the two
-    positions' offsets are −7.40 and +2.60 dB and do NOT cancel; against a
-    dB-average one they would be exactly ∓5.
     """
     grid = _log_grid()
     positions = (
@@ -303,11 +274,6 @@ def test_the_reference_is_a_power_mean_across_positions_not_a_db_average() -> No
 def test_the_level_offset_is_a_power_mean_across_frequency_not_a_db_average() -> None:
     """A position whose level swings inside the band, which is the only case
     that can tell those two apart along the frequency axis.
-
-    A curve alternating between −40 and −20 dB averages to −30 dB as dB
-    numbers, and to about −23 dB as energy — the loud bins dominate. So a
-    position that a dB average calls "level with on-axis" is really some
-    7 dB hotter, and every flat fixture reports the same number either way.
     """
     grid = _log_grid()
     swinging = np.where(np.arange(len(grid)) % 2 == 0, -40.0, -20.0)

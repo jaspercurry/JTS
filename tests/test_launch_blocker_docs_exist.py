@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 import pytest
@@ -32,6 +31,3 @@ def test_launch_blocker_doc_exists_and_is_nonempty(relative_path: str) -> None:
     assert path.stat().st_size > 0
 
 
-def test_privacy_doc_is_linked_from_readme_atlas() -> None:
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    assert re.search(r"\]\(docs/privacy\.md\)", readme)

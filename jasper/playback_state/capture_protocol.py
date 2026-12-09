@@ -34,7 +34,7 @@ class CaptureSpecError(ValueError):
 class CapturePlanEntry:
     """One capture's identity and copy inside a heterogeneous v3 plan.
 
-    Wave 3 (crossover-measurement-productization-design.md §5.7) extends the
+    Wave 3 extends the
     session-spanning ``CapturePlan`` from "N repeats of ONE spec" to N
     captures that may each be a DIFFERENT kind of measurement (e.g. a
     session-model CHECK -> MEASURE -> VERIFY sequence) inside the SAME

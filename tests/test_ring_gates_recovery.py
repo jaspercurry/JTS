@@ -2,17 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The ring's wire gates, and the geometry heals the convergence runs.
-
-Two questions a box has to answer before its graph can attach to the ring:
-
-* can the INSTALLED ioplug parse the wire this box resolves? (a stale ``.so``
-  beside new daemons — the build degrades to a WARN, so this is the ordinary
-  shape of a bad deploy, not an exotic one);
-* does every declaring end state the SAME wire?
-
-The reconciler also repairs geometry-mismatched on-disk ring files.
-"""
+"""The ring's wire gates, and the geometry heals the convergence runs."""
 
 from __future__ import annotations
 
@@ -62,12 +52,7 @@ def _ring_assets_present(monkeypatch):
 
 
 def _wide_wire(monkeypatch):
-    """Resolve a wire that renders a conf.d field a pre-ring-v2 ioplug refuses.
-
-    Since the resolver's default went wide this is what an isolated env already
-    answers; it stays explicit so these tests state the wire they are about
-    rather than inheriting it.
-    """
+    """Resolve a wire that renders a conf.d field a pre-ring-v2 ioplug refuses."""
     import jasper.dsp_control.fanin_coupling as fc
 
     monkeypatch.setattr(
@@ -83,26 +68,14 @@ def _wide_wire(monkeypatch):
 
 
 def _real_caps_record_compare(monkeypatch):
-    """Undo ``force_ring_gates_pass``'s stub of the ioplug RECORD compare.
-
-    That helper stubs ``ring_ioplug_wire_supported`` so the spine tests are not
-    refused by a gate that went live when the ring wire's default widened. A
-    test whose SUBJECT is that refusal has to put the real predicate back, or it
-    would assert against its own stub.
-    """
+    """Undo ``force_ring_gates_pass``'s stub of the ioplug RECORD compare."""
     import jasper.audio_control.ring_assets as ra
 
     monkeypatch.setattr(ra, "ring_ioplug_wire_supported", _REAL_WIRE_SUPPORTED)
 
 
 def _armed_env(tmp_path):
-    """The env pair a box already converged onto the ring carries.
-
-    outputd.env must hold the COMPLETE reconciler-owned ring key set, not just
-    the bridge: a pass that would still move any of them counts as a change and
-    takes the ordered spine rather than the no-bounce path. Deriving it from
-    ``_outputd_actions`` keeps the fixture honest as that set grows.
-    """
+    """The env pair a box already converged onto the ring carries."""
     import jasper.fanin.coupling_reconcile as cr
 
     fanin_env = _write(tmp_path / "fanin.env", "")
@@ -119,17 +92,7 @@ def _armed_env(tmp_path):
 
 def test_caps_gate_is_live_on_an_undeclared_box(monkeypatch, tmp_path):
     """THE FLIP'S FLEET CONSEQUENCE, at the gate that acts on it.
-
-    An undeclared box resolves the wide wire, which differs from the ioplug's
-    compiled-in conf.d default, so its conf.d carries a `format` line and this
-    gate performs a real record compare on every pass. A box whose last deploy
-    took the ioplug-build WARN is REFUSED here — a roleful box's content lane
-    parks (ADR-0178) — instead of arming into a CamillaDSP that cannot open
-    the ring.
-
-    The wire is NOT stubbed here: it is resolved from the (isolated, empty) env
-    chain exactly as a real undeclared box resolves it, so this fails if the
-    resolver's default is ever moved back without moving this pin.
+    See ADR-0178.
     """
     import jasper.audio_control.ring_assets as ra
 
@@ -234,21 +197,7 @@ def test_wire_gate_names_the_end_that_disagrees(
 
 
 def test_wire_gate_compares_outputd_only_once_armed(monkeypatch):
-    """THE PR-1 DEFECT, structurally prevented.
-
-    ``JASPER_OUTPUTD_CONTENT_FORMAT`` is written by the audio-hardware
-    reconciler, not by this one, so a not-yet-armed box's value is simply
-    whatever that reconciler last rendered — not yet proven to match THIS
-    arm. Comparing it at preflight would refuse the arm on every box in the
-    fleet — the exact shape of the defect this gate's history records. Same
-    file, two verdicts, decided by whether the box is already armed.
-
-    The stale token is ``S16_LE`` now — since the ring wire's resolver
-    defaults wide, an unreconciled box's leftover narrow declaration is what a
-    reconciled box must be refused for. The unreconciled half of the test is
-    what proves the verdict is decided by whether the reconciler has written
-    outputd.env and not by the token.
-    """
+    """THE PR-1 DEFECT, structurally prevented."""
     import jasper.audio_control.ring_assets as ra
 
     monkeypatch.setattr(ra, "RING_CONF_D", str(SHIPPED_RING_CONF_D))
@@ -267,21 +216,7 @@ def test_wire_gate_compares_outputd_only_once_armed(monkeypatch):
 
 
 def test_wire_gate_reads_an_absent_outputd_key_as_the_daemon_default(monkeypatch):
-    """An unset ``JASPER_OUTPUTD_CONTENT_FORMAT`` DECLARES ``S16_LE``.
-
-    That is outputd's own compiled-in fallback
-    (``rust/jasper-outputd/src/config.rs``), not an unknown, and reading absence
-    as a DECLARATION rather than as indeterminate is the property this pins.
-
-    WHAT THE DECLARATION NOW MEANS. While the ring wire was narrow by default,
-    that fallback happened to agree with the resolved wire and an armed box with
-    no key written passed. Since the resolver defaults WIDE it disagrees — and
-    the refusal is correct, not a false alarm: outputd really would read S16
-    slots out of an S32 ring. The remedy is the hardware reconciler, which is
-    that key's single writer and re-derives it from the coupling on every pass.
-    The positive control below is what keeps this a test of the COMPARISON
-    rather than of "absence always refuses".
-    """
+    """An unset ``JASPER_OUTPUTD_CONTENT_FORMAT`` DECLARES ``S16_LE``."""
     import jasper.audio_control.ring_assets as ra
 
     monkeypatch.setattr(ra, "RING_CONF_D", str(SHIPPED_RING_CONF_D))
@@ -332,15 +267,7 @@ def test_wire_gate_refuses_a_conf_d_that_is_present_but_unreadable(
 def test_wire_gate_refuses_an_indeterminate_channel_count_like_an_indeterminate_format(
     monkeypatch, tmp_path
 ):
-    """SYMMETRY. The two axes must treat "cannot be read" the same way.
-
-    The reachable shape is a PRESENT conf.d whose block declares ``channels``
-    twice with different values — ``ring_conf_channels`` answers None for
-    exactly that torn file. The format axis already refused such a block; the
-    channels axis passed it silently, so a box could arm on a channel count
-    nothing had actually agreed. Note the format here is single and CORRECT, so
-    the refusal can only be coming from the channels axis.
-    """
+    """SYMMETRY. The two axes must treat "cannot be read" the same way."""
     import jasper.audio_control.ring_assets as ra
 
     torn = tmp_path / "torn.conf"
@@ -366,13 +293,7 @@ def test_wire_gate_refuses_an_indeterminate_channel_count_like_an_indeterminate_
 def test_wire_gate_does_not_invent_a_channels_refusal_for_ends_that_state_none(
     monkeypatch,
 ):
-    """The CONTROL for the symmetry above: two ends legitimately say nothing.
-
-    ``CamillaDSP emitted stanzas`` carries a format and no channel count — the
-    coupling's kwargs simply have none — and an ABSENT conf.d states nothing on
-    either axis while the asset gate owns that refusal. Neither may be reported
-    as indeterminate, or the shipped fleet fails a gate it has always passed.
-    """
+    """The CONTROL for the symmetry above: two ends legitimately say nothing."""
     import jasper.audio_control.ring_assets as ra
 
     monkeypatch.setattr(ra, "RING_CONF_D", str(SHIPPED_RING_CONF_D))
@@ -400,12 +321,7 @@ def test_wire_gate_passes_on_the_shipped_wire(monkeypatch):
 
 
 def _mono_two_way_topology():
-    """The jts3 shape: a roleful mono 2-way on a single coherent 8-ch DAC.
-
-    Built from the suite's shared fixture rather than re-declared here, so the
-    active-ring width this gate is held to is the same one every other
-    active-speaker test means by "the bench box".
-    """
+    """The jts3 shape: a roleful mono 2-way on a single coherent 8-ch DAC."""
     from tests.active_speaker_fixtures import mono_output_topology
 
     return mono_output_topology()
@@ -436,22 +352,6 @@ def test_wire_gate_refuses_the_jts3_graph_shear_and_names_the_graph_end(
 ):
     """THE DEFECT-B SHAPE: the loaded ACTIVE-ring graph declares a wire the
     resolver does not, while every env end agrees.
-
-    HISTORY (unchanged, and the reason this test exists). On jts3 (2026-08-11,
-    ``captures/r7b-jts3-arm2-20260811T132227Z`` files 12 and 13) the resolver
-    said ``S16_LE`` and the graph said ``S32_LE``; the box returned ``(True,
-    'all declaring ends state one ring wire (S16_LE, Ring A 2ch, Ring B 2ch)')``
-    — the gate proved two of the three ends that mattered and reported three, so
-    step 3 would have attached CamillaDSP to the ring at ``S32_LE`` against an
-    ioplug opening at its ``S16_LE`` default.
-
-    THE TOKENS ARE SWAPPED HERE, the shape is not. Since the ring wire's
-    resolver defaults WIDE, a graph declaring ``S32_LE`` now AGREES and would
-    shear nothing; the stale narrow graph is the live shape — which is exactly
-    what a box carries after this flip until its boot graph is re-emitted,
-    because a roleful graph's capture and playback formats are baked when it is
-    EMITTED. So this is no longer only archaeology: it is the refusal a
-    not-yet-re-emitted box meets, and it must name the file to fix.
     """
     import jasper.audio_control.ring_assets as ra
     from jasper.dsp_control.fanin_coupling import (
@@ -503,17 +403,7 @@ def test_wire_gate_refuses_the_jts3_graph_shear_and_names_the_graph_end(
 def test_wire_gate_refuses_a_graph_whose_active_width_is_not_the_resolved_one(
     monkeypatch, tmp_path
 ):
-    """The CHANNELS axis of the same end, held to the ACTIVE ring's width.
-
-    The active ring's width is a THIRD number — not Ring A's stereo program and
-    not Ring B's — so a graph declaring 4 post-crossover outputs on a box whose
-    topology drives 2 must be refused against ``ring_active_channels``, never
-    quietly compared to a stereo 2 that happens to match.
-
-    The graph's FORMAT is the resolved (wide) one on purpose, so the channels
-    axis is the only thing that disagrees — a graph that also sheared on format
-    would be refused either way and prove nothing about this axis.
-    """
+    """The CHANNELS axis of the same end, held to the ACTIVE ring's width."""
     import jasper.audio_control.ring_assets as ra
     from jasper.dsp_control.fanin_coupling import (
         RING_ACTIVE_PLAYBACK_DEVICE,
@@ -545,14 +435,7 @@ def test_wire_gate_refuses_a_graph_whose_active_width_is_not_the_resolved_one(
 
 
 def _three_way_topology():
-    """A roleful mono 3-WAY: the one shape where the ring widths disagree.
-
-    Ring B resolves 2 (a roleful box has no stereo ring, so the wire falls back
-    to the shipped stereo declaration) while the ACTIVE ring resolves 3. Every
-    other fixture in this campaign is a 2-way, where both are 2 — so every pin
-    written on one of those passes just as well against code that reads the
-    wrong ring's width. This is the fixture that can tell them apart.
-    """
+    """A roleful mono 3-WAY: the one shape where the ring widths disagree."""
     from tests.active_speaker_fixtures import mono_output_topology
 
     return mono_output_topology(mode="active_3_way")
@@ -571,19 +454,7 @@ def _stage_graph(monkeypatch, tmp_path, text):
 def test_wire_gate_holds_the_active_ring_to_its_OWN_width_not_ring_bs(
     monkeypatch, tmp_path
 ):
-    """THE ONE COINCIDENCE THIS CAMPAIGN KEEPS RESTING ON: active width == 2.
-
-    ``_wire_channels_for_ring`` must answer ``ring_active_channels`` for the
-    ACTIVE ring, never ``ring_b_channels``. On every 2-way fixture in this suite
-    those are both 2, so a mutation swapping them survives the entire file — it
-    did survive 306 tests when the resilience lens ran it. A 3-way box is where
-    they separate: Ring B resolves 2 (a roleful box has no stereo ring), the
-    active ring resolves 3.
-
-    Both directions, because either alone is satisfiable by the wrong constant:
-    the CORRECT graph (3 outputs) must be accepted, and a graph declaring Ring
-    B's 2 must be REFUSED.
-    """
+    """THE ONE COINCIDENCE THIS CAMPAIGN KEEPS RESTING ON: active width == 2."""
     import jasper.audio_control.ring_assets as ra
     from jasper.dsp_control.fanin_coupling import (
         RING_ACTIVE_PLAYBACK_DEVICE,
@@ -633,13 +504,7 @@ def test_wire_gate_holds_the_active_ring_to_its_OWN_width_not_ring_bs(
 
 
 def test_wire_gate_holds_a_non_ring_graph_to_nothing(monkeypatch, tmp_path):
-    """The dormancy control for the graph end.
-
-    A loaded graph on the ALSA active lane declares S32_LE for a transport that
-    is not the ring. Holding it to the ring's wire would refuse the arm on every
-    box that has not run step 1 yet — the PR-1 defect shape, re-introduced from
-    the other side.
-    """
+    """The dormancy control for the graph end."""
     import jasper.audio_control.ring_assets as ra
 
     monkeypatch.setattr(ra, "RING_CONF_D", str(SHIPPED_RING_CONF_D))
@@ -664,12 +529,7 @@ def test_wire_gate_holds_a_non_ring_graph_to_nothing(monkeypatch, tmp_path):
 
 
 def test_wire_gate_says_so_when_it_could_not_read_the_graph(monkeypatch, tmp_path):
-    """An unreadable graph costs the MESSAGE its claim, never the arm its verdict.
-
-    A fresh box has no statefile at all, so refusing here would refuse the
-    unattended pass on every new speaker. What must not happen is the gate
-    reporting agreement it never checked — which is defect B in one sentence.
-    """
+    """An unreadable graph costs the MESSAGE its claim, never the arm its verdict."""
     import jasper.audio_control.ring_assets as ra
 
     monkeypatch.setattr(ra, "RING_CONF_D", str(SHIPPED_RING_CONF_D))
@@ -688,11 +548,7 @@ def test_wire_gate_says_so_when_it_could_not_read_the_graph(monkeypatch, tmp_pat
 
 
 def test_topology_read_fails_soft_when_its_module_will_not_import(monkeypatch):
-    """An unimportable ``jasper.audio_routes.output_topology`` answers ``None``, not a raise.
-
-    The read defers that module, so the import is one more thing that can fail
-    at call time; the exception type it raises with lives in the same module.
-    """
+    """An unimportable ``jasper.audio_routes.output_topology`` answers ``None``, not a raise."""
     import sys
 
     from jasper.fanin import ring_readiness as rr

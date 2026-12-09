@@ -14,27 +14,15 @@ here.
 from __future__ import annotations
 
 from jasper.audio_control.volume_carrier import CamillaCarrier
-from jasper.audio_resources.volume_owner import install_volume_owner, volume_owner
-from jasper.service_state.volume_persistence import VolumePersistence, configured_path as volume_state_path
+from jasper.audio_resources.volume_owner import install_volume_owner
 
 
 async def env_canonical_target_db() -> float:
     """Read current household intent through the active source coordinator."""
-    from jasper.playback_state import librespot_state  # lazy: import cost, the actuator graph loads only when a swap releases its duck
     from jasper.audio_control.camilla import primary_controller  # lazy: test patch boundary (tests/test_volume_coordinator.py)
-    from jasper.audio_control.renderer import RendererClient  # lazy: import cost, the actuator graph loads only when a swap releases its duck
-    from jasper.audio_control.volume_coordinator import VolumeCoordinator  # lazy: import cost, the actuator graph loads only when a swap releases its duck
+    from jasper.audio_control.volume_coordinator import load_one_shot_coordinator  # lazy: import cost, the actuator graph loads only when a swap releases its duck
 
-    coord = VolumeCoordinator(
-        camilla=primary_controller(),
-        persistence=VolumePersistence(volume_state_path()),
-        backend=RendererClient(
-            librespot_state_path=librespot_state.configured_path(),
-        ),
-        volume_owner=volume_owner(),
-    )
-    coord.load_persisted_level()
-    return await coord.get_camilla_target_db()
+    return await load_one_shot_coordinator(primary_controller()).get_camilla_target_db()
 
 
 def install_env_canonical_target_provider() -> None:

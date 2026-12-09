@@ -2,26 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the /assistant/ha/ wizard.
-
-What's exercised:
-  - URL normalization (scheme/port defaulting, trailing-slash/api-suffix
-    stripping)
-  - Three-state rendering (none / partial / connected) driven by the
-    env file content
-  - End-to-end handler round-trips for /save (state-1 URL-only,
-    state-2 full submit), /reset, /disconnect
-  - Recent-URLs persistence (push-to-front, dedupe, cap at 3)
-  - mocked verify() success + failure paths drive the right state file
-    transitions
-  - JSON endpoint shapes (/discover, /verify)
-
-Most tests mock HA by monkeypatching verify_sync; the agent-picker pin
-(`test_verify_endpoint_lists_conversation_agents`) instead runs the real
-verify path against an httpx.MockTransport standing in for HA. The mDNS
-scanner returns [] in tests (no real LAN browse). `restart_voice_daemon`
-is patched so we don't shell out to systemctl.
-"""
+"""Tests for the /assistant/ha/ wizard."""
 from __future__ import annotations
 
 from jasper.control.service_restart import RestartResult
@@ -297,11 +278,7 @@ def _get(url: str) -> tuple[int, str]:
 
 
 def _post(url: str, form: dict) -> tuple[int, str, str | None]:
-    """Returns (status, body, location_header).
-
-    Mints the CSRF cookie via a GET to the wizard root, attaches it to
-    the POST, and adds the csrf_token form field. Unknown POST routes
-    still 404 (route check fires before CSRF check)."""
+    """Returns (status, body, location_header)."""
     import http.cookiejar
     from ._web_test_helpers import CSRF_COOKIE_NAME, CSRF_FORM_FIELD
 
@@ -410,8 +387,7 @@ def test_save_full_round_trip_writes_env_and_restarts(wizard_server):
 def test_verify_ssl_env_var_constant_matches_module():
     """The wizard re-exports ENV_* constants from jasper.service_state.home_assistant
     rather than defining its own — that's the staff-review fix for
-    env-var-string duplication. Confirm the re-export holds and the
-    new VERIFY_SSL constant is in the chain."""
+    env-var-string duplication."""
     assert ha_setup.ENV_URL == ha_mod.ENV_URL == "JASPER_HA_URL"
     assert ha_setup.ENV_TOKEN == ha_mod.ENV_TOKEN == "JASPER_HA_TOKEN"
     assert ha_setup.ENV_AGENT_ID == ha_mod.ENV_AGENT_ID == "JASPER_HA_AGENT_ID"
@@ -431,13 +407,7 @@ def test_verify_ssl_stays_on_unless_the_state_says_false(value, expected):
 def test_save_persists_verify_ssl_off_when_user_accepts_self_signed(wizard_server):
     """The 'Accept a self-signed certificate' checkbox in state 2 is
     named `accept_self_signed`, NOT `verify_ssl`, so its checked state
-    matches the user's intent.
-
-    CHECKED = 'yes, I accept a self-signed cert' = relax TLS
-    verification = JASPER_HA_VERIFY_SSL=0 in the env file.
-
-    Form sends `accept_self_signed=on` + the hidden marker
-    `accept_self_signed_present=1`."""
+    matches the user's intent."""
     base_url, state_path, _ = wizard_server
     _post(f"{base_url}/save", {
         "url": "https://homeassistant.local:8123",
@@ -630,10 +600,6 @@ def test_discover_endpoint_returns_json_list(wizard_server, monkeypatch):
 def test_verify_endpoint_lists_conversation_agents(wizard_server, monkeypatch):
     """POST /verify reads URL+token from the env file (not the request
     body) and returns the conversation agents the picker renders.
-
-    The only test that runs the real verify path end to end: HA is a
-    MockTransport, so a regression in the entity filter or the
-    friendly_name fallback fails here instead of shipping green.
     """
     bodies = {
         "/api/": {"message": "API running."},
@@ -730,9 +696,7 @@ def test_ready_endpoint_returns_no_when_unconfigured(wizard_server):
 def test_state_connected_html_masks_token(wizard_server):
     """The connected-state UI must NEVER render the full token into
     the page body. mask_secret() shows prefix…suffix only for the
-    operator's display. Regressing this means a
-    browser extension / screenshot / save-page-as can exfiltrate the
-    token without the user doing anything; tight invariant."""
+    operator's display."""
     base_url, _, _ = wizard_server
     _post(f"{base_url}/save", {
         "url": "homeassistant.local",

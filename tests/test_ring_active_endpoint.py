@@ -2,15 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Ring v2 R7b — the ACTIVE ring's citizenship contracts.
-
-The rung's structural claim is that a roleful box's post-crossover ring is told
-apart from the full-range stereo ring by its NAME and by an endpoint MARKER,
-never by its width — because on the first box this serves (jts3, a 2-way) both
-rings are 2 channels and no width test can separate them. Everything here pins
-some half of that claim, plus the inertness bar: no box changes behaviour until
-an operator explicitly arms one.
-"""
+"""Ring v2 R7b — the ACTIVE ring's citizenship contracts."""
 
 from __future__ import annotations
 
@@ -291,14 +283,7 @@ def _mono_two_way_preset():
 
 
 def test_the_active_ring_name_does_not_contain_the_stereo_rings_name():
-    """The spelling that makes the whole design work, pinned in both directions.
-
-    ``forbidden_playback_token`` is a case-insensitive SUBSTRING test and the
-    STEREO ring is a forbidden active-playback token. This name was chosen so
-    that test separates the two rings: had it been spelled
-    ``jts_ring_playback_active`` — the equally natural word order — every active
-    emit targeting it would self-block, and the rung would silently not work.
-    """
+    """The spelling that makes the whole design work, pinned in both directions."""
     assert RING_PLAYBACK_DEVICE not in RING_ACTIVE_PLAYBACK_DEVICE
     # And the near-miss that WOULD have self-blocked, so the reason is visible.
     assert RING_PLAYBACK_DEVICE in "jts_ring_playback_active"
@@ -315,20 +300,7 @@ def test_the_active_ring_name_does_not_contain_the_stereo_rings_name():
 
 
 def test_forbidden_active_playback_tokens_is_a_walking_class_guard():
-    """EVERY forbidden token vs EVERY legitimate active device, walked.
-
-    A per-token assertion cannot see a new token that overlaps a legitimate
-    device, nor a new device that a standing token happens to match. Walking the
-    cross-product is what makes "half-guarded" impossible here: adding either
-    side re-runs the whole matrix.
-
-    The device side is DERIVED from ``OUTPUTD_LEGAL_ENDPOINT_DEVICES`` — the
-    registry that decides what outputd will accept — not restated as a local
-    tuple. A local literal only walks the devices this test file happens to know
-    about, so a poisoned or extended registry is invisible to it: mutation-
-    proven, by adding the forbidden stereo ring to that registry and watching a
-    literal-driven version stay green.
-    """
+    """EVERY forbidden token vs EVERY legitimate active device, walked."""
     legitimate = tuple(sorted(OUTPUTD_LEGAL_ENDPOINT_DEVICES))
     assert legitimate, "the legal-endpoint registry is empty"
     assert FORBIDDEN_ACTIVE_PLAYBACK_TOKENS, "guard is empty"
@@ -397,13 +369,7 @@ def test_the_endpoint_marker_key_is_spelled_identically_in_both_languages():
     ],
 )
 def test_armed_vocabulary_matches_rust_env_bool(raw, expected):
-    """"Armed" must mean the same thing in Python and in the daemon.
-
-    The Rust reader accepts exactly ``1|true|yes|on`` case-insensitively after a
-    trim. A Python reader that accepted more would arm a box the daemon then
-    refuses; one that accepted less would report a box unarmed while it runs
-    armed. Both are the same class of bug — two answers for one fact.
-    """
+    """"Armed" must mean the same thing in Python and in the daemon."""
     assert (
         ring_active_endpoint_armed({OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR: raw})
         is expected
@@ -433,15 +399,7 @@ ROLEFUL_CASES = [
 def test_a_roleful_topology_resolves_an_active_width_and_no_ring_b_width(
     layout, mode, width
 ):
-    """THE SPLIT, and why it is two functions rather than one widened one.
-
-    ``ring_channels_for_topology`` answers for Ring B and its answer is stamped
-    into the ``pcm.jts_ring_playback`` conf.d block. Had it been widened to
-    return the ACTIVE width for a roleful box, that width would land in the
-    STEREO block — and on the 2-way row below, where the active width is also 2,
-    the corruption is numerically invisible. So the roleful answer stays ``None``
-    there and lives in its own function.
-    """
+    """THE SPLIT, and why it is two functions rather than one widened one."""
     topo = _active_topology(layout, mode)
     assert ring_channels_for_topology(topo) is None
     assert active_ring_channels_for_topology(topo) == width
@@ -538,13 +496,7 @@ def test_a_non_member_device_is_rejected_as_an_outputd_endpoint(device):
 
 
 def test_the_accepted_device_rides_the_decision_so_the_marker_derives_from_it():
-    """One classification, two answers — never two classifications.
-
-    The reconciler writes the width AND the endpoint marker. Deriving the marker
-    from a SECOND read of the graph is how the two would come to describe
-    different graphs (a re-emit landing between the reads is enough). The
-    decision therefore reports which endpoint it accepted.
-    """
+    """One classification, two answers — never two classifications."""
     from jasper.dsp_control.outputd_active_lane import OutputdActiveLaneDecision
 
     decision = OutputdActiveLaneDecision(
@@ -608,15 +560,7 @@ def test_runtime_env_writes_both_lane_keys_from_the_accepted_endpoint(
 
 
 def test_the_active_shape_is_selected_by_the_marker_not_by_the_observed_device():
-    """E4's discriminator, pinned where it would be tempting to use the device.
-
-    Selecting the shape from ``camilla_playback_device`` would make
-    ``transport_coherence_report``' playback comparison VACUOUS: it would derive
-    the expectation from the value it is checking, so a graph pointed at the
-    wrong ring would define itself correct. The marker is an independent fact
-    written by a different owner, which is what gives the comparison something to
-    disagree with.
-    """
+    """E4's discriminator, pinned where it would be tempting to use the device."""
     from jasper.dsp_control.fanin_coupling import COUPLING_SHM_RING, TRANSPORT_SHM_RING_ACTIVE
     from jasper.audio_control.transport_coherence import transport_topology_for_coupling
 
@@ -637,15 +581,7 @@ def test_the_active_shape_is_selected_by_the_marker_not_by_the_observed_device()
 
 
 def test_every_declared_transport_shape_is_reachable_and_vice_versa():
-    """Exhaustiveness, both directions — a shape nobody produces is a dead arm.
-
-    E4 chose NAMED shapes over threading a device value precisely so consumers
-    can match exhaustively and fail loud on one nobody handled. That argument is
-    only worth anything if the declared set and the produced set are the same
-    set: a declared-but-unreachable shape is a branch no test can ever cover,
-    and a reachable-but-undeclared one is the unhandled case the design claims
-    cannot exist.
-    """
+    """Exhaustiveness, both directions — a shape nobody produces is a dead arm."""
     from jasper.dsp_control.fanin_coupling import TRANSPORT_SHAPES
     from jasper.audio_control.transport_coherence import transport_topology_for_coupling
 
@@ -670,23 +606,7 @@ def test_every_declared_transport_shape_is_reachable_and_vice_versa():
 
 
 def test_a_ring_device_under_an_off_ring_plan_is_reported_not_ignored():
-    """Both rings have NO outputd capture pairing, and the absence is meaningful.
-
-    outputd reads a ring FILE, so no ring PCM has a paired snd-aloop capture, and
-    a Camilla graph naming one while outputd's bridge says otherwise writes a
-    ring nobody reads. Before the membership fix this fell through to silence.
-
-    The two rings get OPPOSITE dispositions, and the split is the whole point:
-
-    - ``jts_ring_playback`` under an OFF-RING bridge stays a hard ERROR. No
-      ladder creates that pairing — it is a forbidden token for every active
-      emitter — so a graph naming it is a half-flipped box with no documented
-      next step.
-    - ``jts_ring_active_playback`` with no armed marker is a NOTE. It is the
-      mid-arm waypoint the documented ladder's step 1 creates on purpose;
-      reporting it as an error deadlocked the ladder on jts3 (2026-08-11,
-      exit 78).
-    """
+    """Both rings have NO outputd capture pairing, and the absence is meaningful."""
     from jasper.audio_control.transport_coherence import transport_coherence_report
 
     stereo = transport_coherence_report(
@@ -726,11 +646,7 @@ def test_a_ring_device_under_an_off_ring_plan_is_reported_not_ignored():
 
 
 def test_the_active_ring_is_a_recognized_output_endpoint():
-    """An unrecognized endpoint degrades every consumer to "coherence unknown".
-
-    That is the D5 permanent-red-line shape: a healthy box looking unverifiable
-    forever rather than failing loudly once.
-    """
+    """An unrecognized endpoint degrades every consumer to "coherence unknown"."""
     from jasper.audio_control.audio_runtime_plan import output_endpoint_evidence_from_statefiles
 
     def _statefile(tmp, config_path):
@@ -793,12 +709,7 @@ def _no_applied_profile_and_no_anchor(monkeypatch, tmp_path):
 def test_the_roleful_gate_admits_a_passive_box_and_refuses_a_roleful_one(
     monkeypatch, tmp_path
 ):
-    """The fail-closed DEFAULT, both polarities.
-
-    Not-roleful is admitted exactly as before the narrowing. Roleful with
-    neither proven arm is still refused — that is N8, and the refusal names a
-    RUNNABLE remediation rather than leaving the operator with a verdict.
-    """
+    """The fail-closed DEFAULT, both polarities."""
     from jasper.fanin import ring_readiness
 
     _no_applied_profile_and_no_anchor(monkeypatch, tmp_path)
@@ -834,25 +745,7 @@ def test_the_roleful_gate_fails_closed_on_an_unreadable_topology(monkeypatch):
 
 
 def _steps_one_and_two_box(monkeypatch, tmp_path):
-    """Stage a roleful box that has completed ladder steps 1 and 2, NOT step 3.
-
-    Every state here comes from the REAL writers' artifacts rather than a
-    synthetic gate flag:
-
-    * **step 1** (``baseline-reemit --endpoint ring``) leaves the box's
-      published all-muted anchor loaded AT the ring endpoint — the graph, the
-      statefile and the staged record are real files, via ``_stage_box``;
-    * **step 2** (``jasper-audio-hardware-reconcile``) writes outputd's endpoint
-      marker into ``outputd.env`` and renders the conf.d block at this box's
-      resolved active width (4 for the composite);
-    * **step 3** (``jasper-fanin-coupling-reconcile shm_ring``) is the ONLY
-      writer of the operator-choice marker, and it is exactly what has not run.
-
-    ``force_ring_gates_pass`` covers the infrastructure gates (asset presence,
-    geometry, the ioplug provenance record a dev host has no way to satisfy). It
-    does NOT stub the roleful gate, the topology gate, or the endpoint proof —
-    the three this test is actually about — so the chain stays non-vacuous.
-    """
+    """Stage a roleful box that has completed ladder steps 1 and 2, NOT step 3."""
     import jasper.audio_control.ring_assets as ra
     from tests.test_composite_ring_arm_enabling import _composite_active_2way
     from tests.test_fanin_coupling_reconcile import force_ring_gates_pass
@@ -938,11 +831,7 @@ def test_arm_one_admits_an_applied_baseline_that_still_matches_the_hardware(
 def test_arm_one_refuses_a_baseline_whose_fingerprint_no_longer_matches(
     monkeypatch, tmp_path
 ):
-    """A real DAC swap: the record is applied, the hardware moved under it.
-
-    The gate falls through to the fail-closed default and NAMES the emitter's
-    own blocker code, so the refusal says which fact failed.
-    """
+    """A real DAC swap: the record is applied, the hardware moved under it."""
     from jasper.fanin import ring_readiness
 
     topology = _active_topology("mono", "active_2_way")
@@ -979,14 +868,7 @@ def test_arm_one_refuses_a_baseline_whose_fingerprint_no_longer_matches(
 def test_arm_two_admits_only_the_terminally_muted_anchor(
     monkeypatch, tmp_path, mute_gains_db, expected_ok, detail_contains
 ):
-    """Arm 2, both polarities — and why it cannot be ``ring_endpoint_anchor_converged``.
-
-    The anchor is staged at the ALSA endpoint a roleful box plays BEFORE it is
-    armed. Endpoint and wire are what an arm CHANGES, so an identity question
-    that included them would refuse every box this arm exists to admit — the
-    anchor's whole safety claim is instead the MUTE, and one live output
-    withdraws it.
-    """
+    """Arm 2, both polarities — and why it cannot be ``ring_endpoint_anchor_converged``."""
     from jasper.fanin import ring_readiness
     from tests.test_composite_ring_arm_enabling import _composite_active_2way
     from tests.test_ring_anchor_arm_acceptance import _graph_yaml, _stage_box
@@ -1019,15 +901,7 @@ def test_arm_two_admits_only_the_terminally_muted_anchor(
 def test_the_roleful_gate_refuses_a_corrupt_applied_record_with_a_remedy(
     monkeypatch, tmp_path
 ):
-    """A corrupt applied record refuses LOCALLY, with the runnable arm named.
-
-    ``_load_saved_state`` catches ``FileNotFoundError``/``OSError``/
-    ``JSONDecodeError`` and returns ``None``, but a non-UTF-8 byte — the
-    documented SD-card / power-cut truncation — raises ``UnicodeDecodeError``
-    (a ``ValueError``) straight past it. ``resolve_auto_decision``'s backstop
-    would fail closed on that anyway, but its sentence carries NO remediation.
-    Caught in the gate so every refusal keeps the same shape.
-    """
+    """A corrupt applied record refuses LOCALLY, with the runnable arm named."""
     import jasper.active_speaker.baseline_profile as bp
     from jasper.fanin import ring_readiness
 
@@ -1052,19 +926,7 @@ def test_the_roleful_gate_refuses_a_corrupt_applied_record_with_a_remedy(
 
 
 def test_the_roleful_gate_does_not_ask_the_divergence_question(monkeypatch, tmp_path):
-    """SCOPE PIN: ``applied_profile_displacement`` is phase 0c's, not this gate's.
-
-    The convergence design places applied-record DIVERGENCE at phase 0c (N5) and
-    arm 1 at the fingerprint compare only. Pulling the displacement read forward
-    into this gate would move a P7 decision into a P6 predicate, so a spy proves
-    it is never consulted.
-
-    ALL THREE outcomes are driven, and the third is why this reads the way it
-    does: an earlier version set an absent statefile in every config, so
-    ``graph.note`` was always set and ARM 2'S BRANCH NEVER RAN — a displacement
-    read placed there would have passed the spy. The anchor config below is what
-    makes the guard cover the branch it claims to.
-    """
+    """SCOPE PIN: ``applied_profile_displacement`` is phase 0c's, not this gate's."""
     import jasper.active_speaker.baseline_profile as bp
     from jasper.fanin import ring_readiness
     from tests.test_composite_ring_arm_enabling import _composite_active_2way
@@ -1138,18 +1000,7 @@ def _point_all_ring_files_at(monkeypatch, tmp_path):
 def test_the_stale_active_ring_file_is_deleted_like_the_other_two(
     tmp_path, monkeypatch
 ):
-    """BEHAVIOURAL, not a source scan — the active file must actually be cleared.
-
-    A stale ``active-content.ring`` is a create-or-attach fault for the writer,
-    exactly as a stale Ring A is. It is also the file most able to go stale on
-    its own: a re-commission that moves a 2-way to a 3-way changes ONLY the
-    active ring's width, so nothing else on the box looks different.
-
-    Deliberately mutated on the CHANNELS axis, because that is the axis this rung
-    added for this file and the one whose absence a format-only test could not
-    see. The other two files are coherent here, so this also proves the guard
-    does not simply delete everything.
-    """
+    """BEHAVIOURAL, not a source scan — the active file must actually be cleared."""
     import jasper.fanin.coupling_reconcile as cr
     from jasper.dsp_control.fanin_coupling import DEFAULT_FANIN_RING_SLOTS
     paths = _point_all_ring_files_at(monkeypatch, tmp_path)
@@ -1188,21 +1039,7 @@ def test_the_stale_active_ring_file_is_deleted_like_the_other_two(
 
 
 def test_the_shipped_conf_d_declares_the_active_block_wide_but_its_channels_at_the_ioplug_default():
-    """The third block ships STATIC, split across its two geometry axes.
-
-    CHANNELS is still OMITTED exactly as in the other two blocks, so it
-    declares the ioplug's own default (2) — a box with no active ring never
-    has to render this block, and that omission is what lets
-    ``render_ring_conf_wire`` only ever SUBSTITUTE inside an existing block,
-    never append one to a file every ALSA client parses.
-
-    FORMAT is no longer omitted. Since the ring-wire default flip, an omitted
-    key would declare the C ioplug's compiled-in S16_LE — the OPPOSITE of what
-    every OTHER ring end resolves on an undeclared box — so all three blocks,
-    this one included, now spell ``format S32_LE`` explicitly (see the conf.d's
-    own "WIRE FORMAT" header comment). The literal is still fixed rather than
-    per-box rendered, so the block stays exactly as STATIC as the channels axis.
-    """
+    """The third block ships STATIC, split across its two geometry axes."""
     conf = RING_CONF.read_text(encoding="utf-8")
     body = conf.split(f"pcm.{RING_ACTIVE_PLAYBACK_DEVICE} {{", 1)[1].split("}", 1)[0]
     assert "format S32_LE" in body
@@ -1218,15 +1055,7 @@ def test_the_shipped_conf_d_declares_the_active_block_wide_but_its_channels_at_t
 
 
 def test_a_fourth_ring_block_must_render_or_fail_loud(monkeypatch, tmp_path):
-    """The renderer WALKS ``RING_CONF_PCMS`` — proven by adding a fourth entry.
-
-    The per-block channels loop used to be its own literal tuple beside that
-    constant, so the two were free to disagree: a fourth ring added to
-    RING_CONF_PCMS would ship a conf.d block the renderer silently never touched,
-    and the ioplug would attach it at whatever the shipped default said. Neither
-    outcome is acceptable, so the loop is driven by the constant and an entry
-    with no declared width raises.
-    """
+    """The renderer WALKS ``RING_CONF_PCMS`` — proven by adding a fourth entry."""
     from jasper.audio_control import ring_assets as ra
     from jasper.dsp_control.fanin_coupling import RingWire
 
@@ -1255,15 +1084,7 @@ def test_a_fourth_ring_block_must_render_or_fail_loud(monkeypatch, tmp_path):
 
 
 def test_the_ring_doctor_checks_are_still_registered():
-    """The checks this rung edits must remain REGISTERED doctor checks.
-
-    Caught for real during this fix round: a plain helper added immediately
-    above ``check_fanin_coupling`` landed BETWEEN its ``@doctor_check``
-    decorator and the function, so the decorator registered the helper and the
-    coupling check silently left the doctor. Every direct-call test still
-    passed, because they call the function, not the registry. This asserts the
-    registry.
-    """
+    """The checks this rung edits must remain REGISTERED doctor checks."""
     from jasper.cli.doctor import (
         audio_runtime_fanin,
         audio_runtime_ring,
@@ -1290,12 +1111,7 @@ def test_the_ring_doctor_checks_are_still_registered():
 
 
 def test_the_matching_floor_ok_still_names_the_roleful_reason(monkeypatch, tmp_path):
-    """jts3's ACTUAL post-R7a case: the floor MATCHES and the box still cannot ring.
-
-    Now that the DAC8X declares a 128-frame floor, jts3 reaches this check's
-    happy path — "period_frames matches" — while remaining unable to ring, for
-    the one reason the floor says nothing about.
-    """
+    """jts3's ACTUAL post-R7a case: the floor MATCHES and the box still cannot ring."""
     from jasper.audio_hardware.dac import latency_floor_for
     from jasper.cli.doctor import audio_runtime_ring
     from jasper.dsp_control.fanin_coupling import RING_SLOT_FRAMES
@@ -1330,10 +1146,6 @@ def test_the_coupling_warn_names_the_recovery_ladder_and_never_the_forbidden_rin
     """Safety N1: a roleful box with a CLEARED marker must not be told to expect
     the stereo ring — its emitters refuse that device by name — and the warn must
     name the command that finishes the arm.
-
-    Severity stays ``warn`` deliberately: under the arm ladder this is a
-    mid-procedure transient (graph moved, marker not yet re-derived), not a
-    landing state.
     """
     from jasper.cli.doctor import audio_runtime_fanin
     from jasper.cli.doctor._evidence import evidence
@@ -1372,15 +1184,7 @@ def test_the_coupling_warn_on_an_armed_box_names_the_forward_ladder_not_a_rollba
     monkeypatch,
 ):
     """An ARMED roleful box on the RETIRED endpoint is sent forward, never back.
-
-    This is the state every box commissioned before #2534 is in once its marker
-    arms: the loaded graph still spells ``outputd_active_content_playback``. The
-    warn must name the one ladder that converges.
-
-    It used to pin a ROLLBACK route instead, whose destination no longer exists
-    (ADR-0100). What survives, and what this asserts, is that the ARMED branch
-    still WARNs and still hands over a ladder an operator can actually run —
-    the branch has no other test.
+    See ADR-0100.
     """
     from jasper.cli.doctor import audio_runtime_fanin
     from jasper.cli.doctor._evidence import evidence
@@ -1420,12 +1224,7 @@ def test_the_coupling_warn_on_an_armed_box_names_the_forward_ladder_not_a_rollba
 
 
 def _emitter_required_kwargs(emit):
-    """The non-default arguments each emitter needs beyond preset+playback_device.
-
-    Derived from the signature rather than hard-coded per emitter, so a new
-    required argument surfaces as a KeyError here instead of silently dropping
-    that emitter out of the byte-identity loop.
-    """
+    """The non-default arguments each emitter needs beyond preset+playback_device."""
     import inspect
 
     extras = {
@@ -1447,19 +1246,7 @@ def _emitter_required_kwargs(emit):
 
 
 def test_the_emitters_default_to_todays_literals_byte_for_byte():
-    """Q6's inertness claim, proven by EMISSION IDENTITY rather than argued.
-
-    ``queuelimit``/``enable_rate_adjust`` became parameters so an active-ring
-    sink can take 1/false. Every other emit must be unchanged — so emit with the
-    defaults and with the old literals passed explicitly, and require the bytes
-    to be identical.
-
-    ALL FIVE parameterized emitters, not a sample. Two of them were looped here
-    and the other three were verified by hand once; a spot-check is not a
-    standing guard, and the whole point of the claim is that the set is
-    complete. The sixth (parked) emitter is excluded because it never took the
-    parameters — pinned separately below.
-    """
+    """Q6's inertness claim, proven by EMISSION IDENTITY rather than argued."""
     preset = _mono_two_way_preset()
     emitters = (
         active_camilla_yaml.emit_active_speaker_startup_config,
@@ -1500,12 +1287,7 @@ def test_the_emitters_default_to_todays_literals_byte_for_byte():
 
 
 def test_the_parked_emitter_takes_its_queue_from_its_governing_device():
-    """The deliberate exclusion, pinned so it reads as a choice, not an omission.
-
-    It names no queue of its own; its ``/dev/null`` File sink is clockless, so
-    its Ring A capture governs and hands it the ring's queue with the rest of
-    the certified pairing.
-    """
+    """The deliberate exclusion, pinned so it reads as a choice, not an omission."""
     import inspect
 
     import yaml
@@ -1542,13 +1324,7 @@ def test_the_ring_geometry_reaches_the_emitted_yaml():
 
 
 def test_an_active_ring_emit_refuses_a_width_the_ring_cannot_carry(monkeypatch):
-    """The emitter-side twin of the endpoint width bound.
-
-    A width outside the ring's accept-set is not a config that fails later — the
-    ioplug's attach compares the channel count field-by-field, so it CRASHES the
-    ring instead of refusing it. Refusing at emit means the thing that caused the
-    shear reports it.
-    """
+    """The emitter-side twin of the endpoint width bound."""
     from jasper.active_speaker.profile import ActiveSpeakerConfigError
 
     with pytest.raises(ActiveSpeakerConfigError, match="active-ring playback"):
@@ -1605,16 +1381,7 @@ def test_the_width_refusal_actually_fires_through_an_emitter(monkeypatch):
 
 
 def test_the_flat_lane_is_refused_on_a_roleful_box_so_its_ring_kwargs_cannot_stomp():
-    """Why ``capture_kwargs_for_coupling`` may keep answering STEREO-only.
-
-    Those kwargs feed the FLAT program emitter and are merged LAST by
-    ``apply_capture_precedence``, so anything they name overwrites what the
-    caller resolved — handing a roleful box the full-range STEREO ring would be
-    a genuine stomp. The reason it cannot happen is structural, not ordering:
-    the flat program lane is refused outright on a roleful topology, because a
-    full-range graph on a crossover box would reach a protected tweeter. This
-    pins that refusal, since it is the load-bearing half of the argument.
-    """
+    """Why ``capture_kwargs_for_coupling`` may keep answering STEREO-only."""
     from jasper.sound.flat_verifier import flat_program_graph_blocked_reason
     from jasper.dsp_control.fanin_coupling import capture_kwargs_for_coupling
 
@@ -1637,18 +1404,7 @@ def test_the_flat_lane_is_refused_on_a_roleful_box_so_its_ring_kwargs_cannot_sto
 def test_resolve_output_layout_answers_the_ring_without_reading_the_marker(
     monkeypatch,
 ):
-    """The single chooser, and it no longer branches on the endpoint marker.
-
-    #2285 P2 renamed this from ``..._keeps_the_alsa_lane_until_the_marker_is_set``
-    — a title the change falsifies outright, since nothing keeps the ALSA lane
-    any more. What it pinned was the branch that made this chooser a FIXED
-    POINT: the marker derives from the loaded graph and the graph's device
-    derived from the marker, so no automated pass could move a box between
-    transports. Deleting that branch is what makes the roleful path convergent,
-    and the successor property is that the marker is not consulted AT ALL —
-    driven from both stub values, because a chooser still reading it would
-    answer the retired lane in the first half.
-    """
+    """The single chooser, and it no longer branches on the endpoint marker."""
 
     topo = _active_topology("mono", "active_2_way")
 
@@ -1815,31 +1571,7 @@ def _crossover_v2_program_site(
     *,
     playback_device=RING_ACTIVE_PLAYBACK_DEVICE,
 ):
-    """Drive the session measurement graph's CHECK/MEASURE emit — issue #2450.
-
-    Stage 1 of the crossover-v2 flow (the isolated per-driver sweeps that BUILD
-    the crossover) is the ONLY phase group that emits its own graph: the summed
-    phases play into the box's already-active production graph,
-    where no independently-specified capture lane exists to mismatch. So this
-    site's sink was marker-aware (``resolve_active_playback_device``) while its
-    capture lane, wire format and latency geometry took the emitter's ALSA-lane
-    defaults — playback=ring meeting capture=tap, the fifth instance of the
-    subset-forwarding class and the one that reached the DoD box.
-
-    **The guard follows the site rather than dying with it**, twice now. Wave 6b
-    moved the emit out of the per-stimulus body into the session's one
-    measurement graph; the door PR moved it again, out of the web host's closure
-    and into ``active_speaker.measurement_emit``, where every measurement door
-    reaches the SAME one. There is exactly one forwarding
-    site left, so this drives it directly — no host, no transport, no
-    monkeypatching of either. MS-1's blast radius is unchanged and still the
-    widest of the seven: a half-derived device block poisons every stimulus of
-    every session that emits through here.
-
-    ``playback_device`` is overridable ONLY so a caller can drive the SAME site
-    at the ALSA active lane as a control; a ring-specific claim proven without
-    one is a claim about the site, not about the ring.
-    """
+    """Drive the session measurement graph's CHECK/MEASURE emit — issue #2450."""
     from jasper.active_speaker.measurement_emit import (
         MeasurementGraphProfile,
         emit_measurement_graph,
@@ -1875,27 +1607,7 @@ def _crossover_v2_program_graph(topology, **kwargs) -> str:
 def test_the_crossover_v2_program_graph_follows_the_arm_in_both_directions(
     tmp_path, monkeypatch
 ):
-    """Issue #2450: Stage 1's graph names BOTH ends of the transport it rides.
-
-    The trap this closes is quiet by construction. On an armed box fan-in writes
-    Ring A and stops feeding the snd-aloop tap, so a graph whose sink is the ring
-    while its source is ``plug:jasper_capture`` captures a device nobody writes:
-    the excitation WAV reaches the speaker (``correction_play_device`` is
-    ring-aware) and CamillaDSP passes digital silence, with every daemon healthy
-    and every existing gate satisfied — the capture-channel check compares 2 == 2
-    and the arm's width gate only holds ring-NAMED lanes to the wire.
-
-    BOTH branches of ``active_emit_devices``, because either half alone is a
-    weaker claim than it reads as: ring-only would pass for a site that
-    hard-codes the ring lane, and non-ring-only would pass for the defect
-    itself.
-
-    #2285 P2: the second half used to be reached by an UNARMED box, which is
-    what its "inertness" framing meant. Nothing resolves the snd-aloop lane on
-    its own any more — the ring is the one legal endpoint — so it is now reached
-    only by an explicit lab/CI override, and what it still proves is that a
-    NON-RING sink gets the emitter's own defaults untouched.
-    """
+    """Issue #2450: Stage 1's graph names BOTH ends of the transport it rides."""
     from tests.active_speaker_fixtures import mono_output_topology
 
     topology = mono_output_topology()
@@ -2009,21 +1721,7 @@ def test_every_emit_devices_field_reaches_the_emitter(tmp_path, monkeypatch):
 
 
 def _derived_marker(graph_yaml, topology, *, cap=8):
-    """Run the REAL marker derivation: graph bytes -> classification -> device.
-
-    This is the chain ``jasper-audio-hardware-reconcile`` runs — it classifies
-    the graph the statefile points at and turns the ACCEPTED endpoint device
-    into ``JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT``. Returning the device (not a
-    bool) keeps the shell's positive-equality mapping visible to the caller,
-    which is the half that must never become a negation.
-
-    ``evidence_source="desired"`` is the in-memory twin of the reconciler's
-    ``persisted_boot`` read: same classifier, same authority checks, sourced
-    from bytes instead of from the statefile — which is what lets this walk the
-    sequence without staging a live box. It is also the exact call
-    ``baseline-reemit`` re-proves with, so the graph this test derives a marker
-    from is the graph that command would have agreed to write.
-    """
+    """Run the REAL marker derivation: graph bytes -> classification -> device."""
     from jasper.active_speaker.graph.bass_extension import classify_bass_extension_graph
 
     graph = classify_bass_extension_graph(
@@ -2053,19 +1751,7 @@ def _outputd_env(
 
 
 def test_the_arm_sequence_completes_from_an_unarmed_roleful_box(monkeypatch):
-    """ARM, walked from the state a real box is in: marker ABSENT.
-
-    #2285 P2 inverted this test's opening. It used to EXECUTE the fixed point
-    the panel proved — with no marker the chooser answered the ALSA lane, a
-    re-emit reproduced it, and the marker derived absent again, three iterations
-    with no movement, so nothing but an explicit ``--endpoint`` could arm a box.
-    Deleting the chooser's marker branch dissolved that loop, so the same three
-    iterations are kept and run to the OPPOSITE conclusion: they CONVERGE. The
-    loop is the evidence either way; only its verdict moved.
-
-    ``--endpoint ring`` then remains the explicit rung, and the rest of the
-    ladder follows it.
-    """
+    """ARM, walked from the state a real box is in: marker ABSENT."""
     from jasper.cli.active_speaker import _baseline_reemit_endpoint
 
     topology = _active_topology("mono", "active_2_way")
@@ -2141,17 +1827,7 @@ def _coherence_errors(*, capture, playback, outputd_env=None):
 def test_the_capture_device_comparison_names_the_quiet_trap_not_every_graph():
     """DEFENSE IN DEPTH for the quiet trap: a ring plan whose graph still sources
     the snd-aloop tap is named, not silently accepted.
-
-    The trap is quiet precisely because the axes that DO get compared cannot see
-    it: the plan compares capture CHANNELS and Ring A is stereo exactly like the
-    snd-aloop tap, and the arm's width gate only holds ring-NAMED lanes to the
-    wire, so a tap capture is not-inspected rather than refused. Only the DEVICE
-    comparison catches it.
-
-    The MIRROR of this — a non-ring plan whose graph captures Ring A — is no
-    longer a contradiction and no longer checked: under ADR-0100 fan-in serves
-    Ring A or parks, so a Ring A capture is the correct half whatever the
-    persisted token says.
+    See ADR-0100.
     """
     armed_env = {
         "JASPER_OUTPUTD_CONTENT_BRIDGE": "shm_ring",
@@ -2207,13 +1883,7 @@ def _run_validate_outputd_env(
     content_bridge: str | None = None,
     dac_id: str = "hifiberry_dac8x",
 ) -> tuple[int, str]:
-    """Run the REAL validator the audio-hardware reconciler runs.
-
-    ``validate_outputd_env_stage`` calls exactly this function over these six
-    paths. It is the layer the ladder walks above do NOT touch — they call the
-    emit and the marker derivation directly — which is why they passed while
-    the real ladder deadlocked at step 2 on jts3.
-    """
+    """Run the REAL validator the audio-hardware reconciler runs."""
     from jasper.audio_control.audio_runtime_plan import validate_outputd_env
 
     graph = tmp_path / "graph.yml"
@@ -2242,33 +1912,7 @@ def _run_validate_outputd_env(
 def test_the_convergence_walk_clears_the_validator_the_reconciler_actually_runs(
     tmp_path, capsys, monkeypatch
 ):
-    """The missing layer: the walk goes THROUGH `validate_outputd_env`.
-
-    The four walks above drive the emit, marker-derivation, and coupling layers
-    and all passed — while the real ladder deadlocked on jts3 (2026-08-11) at
-    step 2 with exit 78, ``preserved=1``, detail ``post-DSP route has no
-    registered outputd capture for Camilla playback jts_ring_active_playback``
-    (``captures/r7b-jts3-arm-20260811T111338Z``, file 15). None of them called
-    the validator, so none could see it.
-
-    Both waypoint states run here, because the marker does NOT change which
-    branch the validator takes — the transport plan is chosen from the persisted
-    COUPLING, which is still loopback until step 3:
-
-      ARM-1  graph names the active ring, marker ABSENT   (after step 1)
-      ARM-2  graph names the active ring, marker = "1"    (after step 2)
-
-    Both must validate CLEAN, or the ladder cannot advance.
-
-    THE SECOND MISSING LAYER (2026-08-11, attempt 2). Clearing the validator is
-    not the whole of step 3: ``ring_edge_width_ready`` is the preflight that runs
-    inside the coupling reconciler, and on jts3 it returned READY over a graph
-    declaring ``S32_LE`` against a resolver answering ``S16_LE``
-    (``captures/r7b-jts3-arm2-20260811T132227Z``, file 13). This walk now asserts
-    both halves of that rung — that step 1 emits the RESOLVED wire, and that the
-    gate inspects the emitted graph rather than reporting agreement it never
-    checked.
-    """
+    """The missing layer: the walk goes THROUGH `validate_outputd_env`."""
     from jasper.cli.active_speaker import _baseline_reemit_endpoint
     from jasper.fanin.ring_readiness import (
         LoadedCamillaGraph,
@@ -2350,13 +1994,7 @@ def test_the_convergence_walk_clears_the_validator_the_reconciler_actually_runs(
 def test_the_stereo_ring_under_an_off_ring_plan_still_fails_the_validator(
     tmp_path, capsys
 ):
-    """The loaded gun keeps its refusal, through the SAME entry point.
-
-    Softening the ACTIVE ring must not soften ``jts_ring_playback``. That device
-    carries a full-range stereo program an active emitter may never target, no
-    ladder produces it, and there is no next step that makes it coherent — so a
-    graph naming it while outputd's bridge is off the ring stays a hard refusal.
-    """
+    """The loaded gun keeps its refusal, through the SAME entry point."""
     stereo_ring_graph = (
         "devices:\n"
         "  samplerate: 48000\n"
@@ -2386,14 +2024,7 @@ def test_the_stereo_ring_under_an_off_ring_plan_still_fails_the_validator(
 def test_an_armed_marker_over_a_graph_off_the_active_ring_fails(
     tmp_path, monkeypatch
 ):
-    """A marker armed over a graph that is not on the active ring is refused.
-
-    That is not a rung of any ladder: a first arm loads the roleful graph BEFORE
-    the marker is derived from it, so a marker armed over a graph that plays the
-    full-range stereo ring means nothing is writing the ring outputd would be
-    pointed at. The device comparison returns an ERROR, and the reconciler
-    refuses.
-    """
+    """A marker armed over a graph that is not on the active ring is refused."""
     stereo_ring_graph = (
         "devices:\n"
         "  samplerate: 48000\n"
@@ -2427,13 +2058,7 @@ def test_an_armed_marker_over_a_graph_off_the_active_ring_fails(
 
 
 def _reemit_harness(monkeypatch, tmp_path, *, classification=None, yaml_text="graph: 1\n"):
-    """Stage `baseline-reemit` around a real on-disk artifact + statefile.
-
-    The recompose and the classifier are stubbed — they have their own tests, and
-    what this command owns is WHERE the bytes land and WHAT it refuses to write.
-    Everything the command itself decides (destination, atomicity, repoint,
-    refusal) runs for real.
-    """
+    """Stage `baseline-reemit` around a real on-disk artifact + statefile."""
     from jasper.cli import active_speaker as cli
 
     artifact = tmp_path / "configs" / "active_speaker_baseline_candidate_abc.yml"
@@ -2490,18 +2115,7 @@ def _assert_baseline_untouched(h) -> None:
 
 
 def test_the_retired_aloop_endpoint_is_refused_by_the_parser_itself(capsys):
-    """#2285 P2's ONE negative guard for the retired ``--endpoint aloop``.
-
-    Nine ``baseline-reemit`` tests used to carry a matched ``["ring", "aloop"]``
-    parametrize, so the rollback direction was re-proved nine times. It is now
-    refused once, and refused EARLY — ``choices=("ring",)`` means argparse
-    rejects it before any of that machinery runs, which is why exit 2 (argparse
-    usage error) rather than the command's own 1 is the assertion that matters:
-    a 1 would mean the command accepted the flag and then failed somewhere.
-
-    The parser is driven through ``main`` rather than ``build_parser`` because
-    ``main`` is what an operator and every remediation string invoke.
-    """
+    """#2285 P2's ONE negative guard for the retired ``--endpoint aloop``."""
     from jasper.cli.active_speaker import main
 
     with pytest.raises(SystemExit) as excinfo:
@@ -2520,19 +2134,7 @@ def test_the_retired_aloop_endpoint_is_refused_by_the_parser_itself(capsys):
 
 
 def test_an_unrecognised_explicit_endpoint_raises_rather_than_auto_resolving():
-    """DEFENCE IN DEPTH behind the parser: the resolver refuses what it cannot name.
-
-    ``_baseline_reemit_endpoint`` returns ``(device, provenance)``, and an
-    endpoint string it does not recognise must NOT fall through to the
-    auto-resolver. Falling through would answer the ring anyway and report the
-    provenance as AUTO — so a caller asking for a retired endpoint would be told
-    it got what it asked for, on a transport it did not choose. The wrong answer
-    is silent by construction, which is why a raise rather than a log.
-
-    ``choices=("ring",)`` is the only entry point today, so this guards the
-    NEXT one: a wizard, a script, or a follow-up command calling the resolver
-    directly has no parser in front of it.
-    """
+    """DEFENCE IN DEPTH behind the parser: the resolver refuses what it cannot name."""
     from jasper.cli.active_speaker import _baseline_reemit_endpoint
 
     topology = _active_topology("mono", "active_2_way")
@@ -2562,13 +2164,7 @@ def test_an_unrecognised_explicit_endpoint_raises_rather_than_auto_resolving():
 def test_baseline_reemit_writes_the_live_artifact_and_repoints_the_statefile(
     monkeypatch, tmp_path
 ):
-    """The command that four surfaces said completed the arm now actually does.
-
-    It wrote NOTHING by default before this round — no --out meant "emit and
-    report" — so every claim that re-emitting closes the stale-artifact gap was
-    false. The resolved device is asserted, not just the write: a mode that
-    silently fell back to the auto answer would reintroduce the fixed point.
-    """
+    """The command that four surfaces said completed the arm now actually does."""
     from jasper.cli.active_speaker import main
 
     h = _reemit_harness(monkeypatch, tmp_path)
@@ -2586,12 +2182,7 @@ def test_baseline_reemit_writes_the_live_artifact_and_repoints_the_statefile(
 
 
 def test_baseline_reemit_refusal_writes_nothing_at_all(monkeypatch, tmp_path):
-    """A graph that fails the re-proof must not reach disk — artifact OR statefile.
-
-    This is the whole reason the classification runs before the write rather than
-    after it: a half-written arm leaves the box pointing at a graph the runtime
-    contract rejects, which is strictly worse than not arming.
-    """
+    """A graph that fails the re-proof must not reach disk — artifact OR statefile."""
     from jasper.cli.active_speaker import main
 
     h = _reemit_harness(monkeypatch, tmp_path, classification="unsafe")
@@ -2605,11 +2196,7 @@ def test_baseline_reemit_refusal_writes_nothing_at_all(monkeypatch, tmp_path):
 
 
 def test_baseline_reemit_out_is_preview_only(monkeypatch, tmp_path):
-    """--out keeps its inspection semantics and is NAMED as preview.
-
-    It must not touch the live artifact or the statefile — an operator reaching
-    for a preview is not asking to arm the box.
-    """
+    """--out keeps its inspection semantics and is NAMED as preview."""
     from jasper.cli.active_speaker import main
 
     h = _reemit_harness(monkeypatch, tmp_path)
@@ -2626,13 +2213,7 @@ def test_baseline_reemit_out_is_preview_only(monkeypatch, tmp_path):
 
 
 def test_baseline_reemit_publishes_atomically(monkeypatch, tmp_path):
-    """The module's own convention: publish through atomic_io, never write_text.
-
-    A torn artifact is a graph CamillaDSP can fail to load on its next restart,
-    which on a roleful box is a silent speaker. The previous --out path used a
-    bare ``write_text`` against a module family that atomically publishes
-    everywhere else.
-    """
+    """The module's own convention: publish through atomic_io, never write_text."""
     from jasper.cli.active_speaker import main
 
     h = _reemit_harness(monkeypatch, tmp_path)
@@ -2681,13 +2262,7 @@ def _anchor_reemit_harness(
     decision_status=None,
     reproof=None,
 ):
-    """Stage `baseline-reemit` on a box whose boot graph is the startup anchor.
-
-    Real staging, real classification, real publish. The safe-graph decision is
-    the one thing stubbed: it reads a box's whole persisted evidence set, has its
-    own tests, and what THIS command owns is which class it accepts and what it
-    does about it.
-    """
+    """Stage `baseline-reemit` on a box whose boot graph is the startup anchor."""
     from jasper.active_speaker.graph_types import (
         GRAPH_ALL_MUTED_ACTIVE_STARTUP,
         GRAPH_DRIVER_DOMAIN_BASELINE,
@@ -2829,12 +2404,7 @@ def _assert_anchor_untouched(h) -> None:
 def test_reemit_staged_startup_anchor_reports_facts_and_prints_nothing(
     monkeypatch, tmp_path, capsys
 ):
-    """The engine hands back a report; the operator text is the CLI's (row 7.4).
-
-    Asserted on the report's own fields rather than on printed lines, because a
-    pin on the text would put the surface concern back into the engine that
-    this boundary took out of it.
-    """
+    """The engine hands back a report; the operator text is the CLI's (row 7.4)."""
     from jasper.active_speaker.graph_types import GRAPH_ALL_MUTED_ACTIVE_STARTUP
     from jasper.active_speaker.startup_load import reemit_staged_startup_anchor
 
@@ -2861,19 +2431,7 @@ def test_reemit_staged_startup_anchor_reports_facts_and_prints_nothing(
 def test_baseline_reemit_restages_the_startup_anchor_at_the_ring(
     monkeypatch, tmp_path
 ):
-    """A mid-commission box gets step 1.
-
-    BOTH device halves are asserted, because the whole failure mode this ladder
-    step exists to prevent is a graph that moves its sink and leaves its source
-    behind — a ring sink over the snd-aloop tap is silence with every daemon
-    reporting healthy.
-
-    #2285 P2 dropped the ``aloop`` half of this parametrize (and the
-    ``..._at_both_endpoints`` name it justified). It re-proved the rollback
-    direction to the same depth as the arm; that direction is retired, and the
-    parser now refuses it once, in
-    ``test_the_retired_aloop_endpoint_is_refused_by_the_parser_itself``.
-    """
+    """A mid-commission box gets step 1."""
     from jasper.cli.active_speaker import main
 
     h = _anchor_reemit_harness(monkeypatch, tmp_path)
@@ -2904,14 +2462,7 @@ def test_baseline_reemit_restages_the_startup_anchor_at_the_ring(
 def test_baseline_reemit_prefers_the_applied_baseline_over_the_anchor(
     monkeypatch, tmp_path
 ):
-    """Precedence: a commissioned box behaves EXACTLY as it did before.
-
-    jts3 has an applied baseline and is the box this ladder was proven on. If the
-    anchor path could win there, this change would have silently re-pointed a
-    commissioned speaker at a freshly-staged all-muted graph — a working speaker
-    going quiet. So the applied path must win, and the anchor must be left
-    untouched on disk.
-    """
+    """Precedence: a commissioned box behaves EXACTLY as it did before."""
     from jasper.cli.active_speaker import main
 
     anchor = _anchor_reemit_harness(monkeypatch, tmp_path)
@@ -2933,13 +2484,7 @@ def test_baseline_reemit_prefers_the_applied_baseline_over_the_anchor(
 def test_baseline_reemit_refuses_a_box_on_neither_accepted_graph(
     monkeypatch, tmp_path
 ):
-    """Neither class -> refuse by NAME, write nothing, and say what to do.
-
-    A parked box has no roleful boot graph to move, so re-staging one would be
-    inventing a commissioning state the operator never reached. The refusal names
-    what was found and both accepted classes, so an operator is never left
-    guessing which of the two this box was supposed to be.
-    """
+    """Neither class -> refuse by NAME, write nothing, and say what to do."""
     from jasper.cli.active_speaker import main
 
     h = _anchor_reemit_harness(monkeypatch, tmp_path, decision_status="parked")
@@ -2962,12 +2507,7 @@ def test_baseline_reemit_refuses_a_box_on_neither_accepted_graph(
 def test_baseline_reemit_out_is_preview_only_for_the_anchor(
     monkeypatch, tmp_path
 ):
-    """--out keeps its inspection semantics on the anchor path too.
-
-    An operator reaching for a preview is not asking to arm the box, and on this
-    path "the live artifact" is three things — the graph, the staged metadata
-    that locates it, and the statefile — so all three are checked.
-    """
+    """--out keeps its inspection semantics on the anchor path too."""
     from jasper.cli.active_speaker import main
 
     h = _anchor_reemit_harness(monkeypatch, tmp_path)
@@ -2984,12 +2524,7 @@ def test_baseline_reemit_out_is_preview_only_for_the_anchor(
 
 
 def test_baseline_reemit_help_names_both_accepted_graph_classes():
-    """The command's own --help states what it accepts, so prose cannot drift.
-
-    The classification tokens are read from the runtime contract rather than
-    typed here: a help string naming a class the contract has renamed is exactly
-    the drift this pins against.
-    """
+    """The command's own --help states what it accepts, so prose cannot drift."""
     from jasper.active_speaker.graph_types import (
         GRAPH_ALL_MUTED_ACTIVE_STARTUP,
     )
@@ -3008,19 +2543,7 @@ def test_baseline_reemit_help_names_both_accepted_graph_classes():
 def test_baseline_reemit_anchor_refusal_writes_nothing_at_all(
     monkeypatch, tmp_path
 ):
-    """A re-staged anchor that fails the re-proof must not reach disk.
-
-    This is the fail-closure that matters most on this path, and it is STRICTER
-    than the applied path's equivalent for a structural reason: the anchor lives
-    at a FIXED path, so overwriting it IS moving the box's boot graph — there is
-    no separate pointer to withhold. A half-written arm would leave a
-    mid-commission speaker booting from a graph the runtime contract rejects,
-    which is worse than not arming at all.
-
-    All three live surfaces are checked, because "wrote nothing" on this path
-    means three files: the graph, the staged metadata that LOCATES it, and the
-    statefile.
-    """
+    """A re-staged anchor that fails the re-proof must not reach disk."""
     from jasper.cli.active_speaker import main
 
     h = _anchor_reemit_harness(monkeypatch, tmp_path, reproof="unsafe")
@@ -3043,27 +2566,7 @@ def test_baseline_reemit_anchor_refusal_writes_nothing_at_all(
 def test_baseline_reemit_refuses_a_preserved_non_anchor_graph(
     monkeypatch, tmp_path, decision_status, expected_class
 ):
-    """The CLASSIFICATION discriminator, not the status — pinned (review C-SF1).
-
-    `startup_anchor_from_decision` deliberately checks the classification and
-    not just `decision.status`, because `preserve_current` is ALSO how an
-    approved runtime graph and a driver-domain baseline are preserved. Its
-    docstring says so; nothing tested it, and a status-only variant passed the
-    whole suite.
-
-    The box this protects is reachable, not hypothetical: a roleful box whose
-    loaded graph classifies `approved_active_runtime` while its
-    `active_speaker_baseline_profile.json` is missing or unreadable. `is_baseline`
-    is derived from the graph's own `# Source:` marker, with no dependence on
-    that state file — so `applied` is falsy, this path is entered, and the
-    selector answers `preserve_current` + `approved_active_runtime`. Without the
-    discriminator the command would re-stage an all-muted anchor over a
-    COMMISSIONED speaker and repoint its boot statefile at it: silence at the
-    next CamillaDSP restart.
-
-    #2285 P2 dropped the second endpoint. The guard sits before any endpoint is
-    used, so the rollback direction only ever re-entered it by the same door.
-    """
+    """The CLASSIFICATION discriminator, not the status — pinned (review C-SF1)."""
     from jasper.cli.active_speaker import main
 
     h = _anchor_reemit_harness(
@@ -3087,18 +2590,7 @@ def test_baseline_reemit_refuses_a_preserved_non_anchor_graph(
 def test_baseline_reemit_published_evidence_names_no_temp_proof_dir(
     monkeypatch, tmp_path
 ):
-    """Published staged evidence must not name the deleted proof directory.
-
-    The anchor is proved in a `TemporaryDirectory` that is gone by the time the
-    metadata lands, and `validate_camilla_config` records the file it was handed
-    in BOTH `path` and (when the camilladsp binary exists) `argv`. Publishing
-    those verbatim writes evidence pointing at a path that cannot exist.
-
-    Nothing reads those two fields today — `_staged_candidate_ready` takes only
-    `status` — so this is evidence honesty rather than behaviour. It is pinned
-    because published evidence is exactly what a later reader trusts without
-    re-deriving, and because the publish block's comment claims it.
-    """
+    """Published staged evidence must not name the deleted proof directory."""
     import json as _json
 
     from jasper.active_speaker import staging as staging_mod
@@ -3142,15 +2634,7 @@ def test_baseline_reemit_published_evidence_names_no_temp_proof_dir(
 
 
 def test_baseline_reemit_publishes_the_anchor_pair_durably(monkeypatch, tmp_path):
-    """BOTH halves of the anchor pair are fsynced, not just the graph.
-
-    The graph is written `durable=True` because it is the box's next boot graph.
-    Its staged metadata is what LOCATES that graph — the runtime contract follows
-    `config.path` — so a power cut that keeps the durable half and loses the
-    non-durable one leaves the box off its anchor. It parks silent and still
-    takes deploys, so this is availability rather than safety, but the two halves
-    should survive together and the fix is one kwarg.
-    """
+    """BOTH halves of the anchor pair are fsynced, not just the graph."""
     from jasper.platform import atomic_io
     from jasper.cli.active_speaker import main
 
@@ -3187,13 +2671,7 @@ def test_baseline_reemit_publishes_the_anchor_pair_durably(monkeypatch, tmp_path
 
 
 def _probe_anchor_lock(lock_path) -> bool:
-    """True when some open file description already holds ``lock_path``.
-
-    A second descriptor on the same file is a faithful probe even inside the
-    writer's own process — flock(2): "If a process uses open(2) ... to obtain
-    more than one file descriptor for the same file, these file descriptors are
-    treated independently by flock()."
-    """
+    """True when some open file description already holds ``lock_path``."""
     import fcntl
     import os
 
@@ -3212,20 +2690,7 @@ def _probe_anchor_lock(lock_path) -> bool:
 def test_baseline_reemit_publishes_the_anchor_pair_under_one_lock(
     monkeypatch, tmp_path
 ):
-    """The publish holds the pair's shared lock across BOTH halves (#2518).
-
-    This command is the SECOND writer of the anchor pair; the first is
-    `stage_protected_startup_config`, which every /sound/ route reaches. Neither
-    publishes both halves in one filesystem operation, so a hold covering only
-    one of them still leaves the window where one graph's metadata lands over
-    another's bytes — and #2285's convergence design would invoke this command
-    unattended, making the other racer a machine rather than only a human.
-
-    Two claims, because either alone is insufficient: the lock is HELD at each
-    write, and it is the SAME file the stager derives for this pair. A publish
-    that dutifully locked a file nobody else takes would pass the first claim
-    and serialize nothing.
-    """
+    """The publish holds the pair's shared lock across BOTH halves (#2518)."""
     from jasper.platform import atomic_io
     from jasper.active_speaker import staging as staging_mod
     from jasper.cli.active_speaker import main
@@ -3264,15 +2729,7 @@ def test_baseline_reemit_publishes_the_anchor_pair_under_one_lock(
 def test_baseline_reemit_refuses_a_held_anchor_and_publishes_nothing(
     monkeypatch, tmp_path
 ):
-    """A contended publish waits a BOUNDED time, then writes nothing at all.
-
-    Deploys and operator ladder steps invoke this command, and #2285's
-    convergence design would invoke it unattended, so an open-ended wait would
-    hang the caller rather than fail it. The refusal keeps the command's
-    existing "a refusal writes nothing" contract: the outgoing anchor, its
-    metadata, and the statefile are all left exactly as they were, so a retry
-    starts from an intact box.
-    """
+    """A contended publish waits a BOUNDED time, then writes nothing at all."""
     import fcntl
     import os
     import time

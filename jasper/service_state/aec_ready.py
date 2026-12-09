@@ -6,10 +6,9 @@
 
 ``jasper-aec-reconcile`` is the single *writer* and
 ``jasper-aec-bridge.service`` gates on the marker's existence; ADR-0224 owns
-the why. Status surfaces (the ``/aec`` endpoint's ``bridge_ready``,
-``jasper-doctor``'s AEC bridge row) read it here so an absent verdict is
-diagnosable as "no reconcile pass has admitted the bridge" rather than as an
-unexplained dead unit.
+the why. ``jasper-doctor``'s AEC bridge row reads it here so an absent
+verdict is diagnosable as "no reconcile pass has admitted the bridge" rather
+than as an unexplained dead unit.
 
 The path literal is duplicated in ``deploy/bin/jasper-aec-reconcile`` and that
 unit; the agreement is pinned by ``tests/test_aec_bridge_systemd.py``.
@@ -44,14 +43,6 @@ class AecBridgeReady:
 
     ready: bool
     reason: str = ""
-
-    def as_dict(self) -> dict[str, object]:
-        """JSON-friendly projection for ``/state`` and other API surfaces."""
-        return {
-            "ready": self.ready,
-            "reason": self.reason,
-            "marker": aec_bridge_ready_marker_path(),
-        }
 
 
 def read_aec_bridge_ready() -> AecBridgeReady:

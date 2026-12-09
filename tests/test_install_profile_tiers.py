@@ -2,29 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Install-profile guardrails after the endpoint tier was removed.
-
-There are exactly TWO install profiles — ``full`` and ``streambox``.
-"Endpoint behaviour" is now the multiroom follower runtime role.
-
-These tests pin:
-
-1. ``normalize_install_profile`` passes full/streambox through and refuses
-   anything else, in BOTH Python and the bash mirror in deploy/install.sh.
-2. An explicit profile resolves against the persisted marker, and a
-   conversion is logged.
-3. ``main()`` and ``--dry-run`` iterate one ``INSTALL_STEPS`` table: the
-   plan renders exactly the steps the run executes, each profile reaches
-   its own tier functions, the required orderings hold, and a failing
-   step aborts the install with a journal record naming it.
-4. install.sh has NO endpoint install functions, and the deleted endpoint
-   artifacts do not exist.
-5. A bonded follower parks the brain (cross-referenced with the multiroom
-   reconcile tests).
-
-The Zero-2-W -> streambox default and low-memory cargo build coverage is
-preserved here.
-"""
+"""Install-profile guardrails after the endpoint tier was removed."""
 from __future__ import annotations
 
 import os
@@ -89,12 +67,7 @@ _KEEP_REAL = (
 def _run_main(
     profile: str, *, extra: str = ""
 ) -> subprocess.CompletedProcess[str]:
-    """Run main() for `profile` with every install step neutered.
-
-    `logger` is a shell function here, so the loop's journal line lands on
-    stdout while the real EXIT trap runs; the /run/jasper-install markers are
-    redirected at their own seam so no run can touch the host's.
-    """
+    """Run main() for `profile` with every install step neutered."""
     script = "\n".join(
         [
             f"source {shlex.quote(str(INSTALL_SH))}",
@@ -455,11 +428,7 @@ def test_required_step_order_holds_on_both_profiles(profile):
 def test_audio_cues_is_baked_before_the_unit_install_can_restart_jasper_voice():
     """`jasper-aec-reconcile` (inside `install_systemd_units`) can restart an
     unconfigured jasper-voice; its no-provider park needs a cue WAV already
-    on disk, or the park fires into silence with no retry (issue #4814).
-    `audio_cues` must land after `jasper` (which puts jasper-cues on PATH)
-    and before `systemd_units`. Full-profile only — a separate assertion
-    from `_REQUIRED_ORDER`, since `audio_cues` doesn't run on streambox and
-    `_REQUIRED_ORDER` is checked on both profiles."""
+    on disk, or the park fires into silence with no retry (issue #4814)."""
     steps = _executed("full")[0]
     assert (
         steps.index("jasper") < steps.index("audio_cues") < steps.index("systemd_units")
@@ -577,14 +546,7 @@ def _installer_function_body(name: str) -> str:
 
 
 def test_usbmic_relay_is_enabled_on_the_full_profile_only():
-    """The relay's enable is a full-profile step, not part of the shared gadget.
-
-    Its [Install] wants links and its ExecCondition all name
-    jasper-aec-bridge.service, which the streambox profile parks — enabling it
-    there plants a .wants link on a parked unit for a relay that can never pass
-    its own condition (#4139). enable_usbgadget is shared by both profiles, so
-    the enable cannot live inside it.
-    """
+    """The relay's enable is a full-profile step, not part of the shared gadget."""
     assert "jasper-usbmic" not in _installer_function_body("enable_usbgadget")
     assert "enable_usbmic_relay" in _installer_function_body("install_systemd_units")
     for streambox_entry in (
@@ -598,24 +560,13 @@ def test_usbmic_relay_is_enabled_on_the_full_profile_only():
 
 
 def test_streambox_keeps_hid_accessory_bridge():
-    """A volume remote is renderer-side, not a voice-brain feature.
-
-    jasper-input translates HID key events into jasper-control HTTP calls and
-    jasper-control runs on both profiles, so parking it as a brain surface
-    silently costs a streambox its paired remote's buttons.
-    """
+    """A volume remote is renderer-side, not a voice-brain feature."""
     parking = _installer_function_body("park_streambox_brain_units")
     assert "jasper-input.service" not in parking
 
 
 def test_hid_accessory_unit_files_actually_install(tmp_path):
-    """Run the shared installer for real; assert the files land.
-
-    `systemctl enable` on a unit whose file was never written exits 1, and
-    install.sh runs under `set -euo pipefail`, so a missing file aborts the
-    install partway. A box carrying the file from an earlier FULL install
-    passes regardless -- which is exactly how the gap shipped unnoticed.
-    """
+    """Run the shared installer for real; assert the files land."""
     systemd_dir = tmp_path / "systemd"
     systemd_dir.mkdir()
     result = run_bash(
@@ -645,16 +596,7 @@ def test_hid_accessory_unit_files_actually_install(tmp_path):
 
 
 def test_streambox_install_and_runtime_cover_the_accessory_bridge():
-    """Both halves, because either alone still leaves a broken box.
-
-    Structural rather than executed: install_streambox_systemd_units writes
-    outside SYSTEMD_DIR (/usr/local/lib/jasper), so it cannot run
-    unprivileged in a test the way the helper above can.
-
-    Enabling without starting is its own failure: enable only arms the unit
-    for the NEXT boot, while deploy health checks THIS one, so every
-    streambox deploy would report a missing bridge until someone rebooted.
-    """
+    """Both halves, because either alone still leaves a broken box."""
     install_path = _installer_function_body("_stage_streambox_unit_files")
     assert "install_hid_accessory_unit_files" in install_path
 
@@ -667,11 +609,7 @@ def test_streambox_install_and_runtime_cover_the_accessory_bridge():
 
 
 def test_streambox_keeps_coupling_auto_for_usb_direct_capture():
-    """Fan-in coupling is data-plane ownership, not a voice-brain feature.
-
-    Streambox supports USB Audio Input through the same direct fan-in lane, so
-    full->streambox conversion must preserve coupling-auto.
-    """
+    """Fan-in coupling is data-plane ownership, not a voice-brain feature."""
     text = installer_text()
     parking = text.split("park_streambox_brain_units() {", 1)[1].split("\n}", 1)[0]
     assert "jasper-fanin-coupling-auto.service" not in parking
@@ -805,14 +743,7 @@ def test_follower_role_plan_hands_sources_to_canonical_owner():
 
 
 def test_voice_unit_file_actually_installs(tmp_path: Path):
-    """Run the streambox installer's voice helper for real; assert it lands.
-
-    The accessory reconciler issues `systemctl start jasper-voice.service`
-    when a mic-bearing remote pairs. That exits 1 on a box whose unit file
-    was never written, and a streambox converted from a full install carries
-    the file from the earlier profile -- which is exactly how a fresh-box
-    gap ships unnoticed.
-    """
+    """Run the streambox installer's voice helper for real; assert it lands."""
     systemd_dir = tmp_path / "systemd"
     systemd_dir.mkdir()
     result = run_bash(
@@ -838,14 +769,7 @@ def test_voice_unit_file_actually_installs(tmp_path: Path):
 
 def test_streambox_stages_the_voice_unit_without_boot_enabling_it():
     """Staged, never enabled: the reconciler owns when the assistant runs.
-
-    Structural rather than executed for the same reason as the accessory
-    bridge above: install_streambox_systemd_units writes outside SYSTEMD_DIR
-    and start_streambox_runtime_units drives /opt and /usr/local binaries,
-    so neither can run unprivileged.
-
-    Boot-enabling would leave a remote-less streambox running an assistant
-    it has no microphone for, which is the state ADR-0217 exists to prevent.
+    See ADR-0217.
     """
     install_path = _installer_function_body("_stage_streambox_unit_files")
     assert "install_voice_unit_files" in install_path
@@ -855,14 +779,7 @@ def test_streambox_stages_the_voice_unit_without_boot_enabling_it():
 
 
 def test_streambox_parking_clears_the_stale_voice_input_marker(tmp_path: Path):
-    """Parking the marker's writer must also drop the marker.
-
-    jasper-voice.service carries
-    ConditionPathExists=!/var/lib/jasper/voice-input-absent and only
-    jasper-aec-reconcile -- parked here -- ever removes it. Left behind, every
-    start the accessory reconciler issues for a paired mic remote
-    condition-fails silently: the unit reports success and nothing runs.
-    """
+    """Parking the marker's writer must also drop the marker."""
     state_dir = tmp_path / "state"
     state_dir.mkdir()
     marker = state_dir / "voice-input-absent"

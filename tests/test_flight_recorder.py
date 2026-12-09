@@ -2,13 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for jasper.runtime.flight_recorder — the Tier C log flight recorder.
-
-Exercises the ring buffer, the auto-flush-on-WARNING + explicit-dump
-paths (writing a tagged burst to a stream), and install()'s logging
-surgery (logger DEBUG / console INFO / ring attached / toggle applied),
-all without touching real journald or signals.
-"""
+"""Tests for jasper.runtime.flight_recorder — the Tier C log flight recorder."""
 from __future__ import annotations
 
 import io
@@ -64,12 +58,7 @@ def test_an_auto_flush_writes_only_the_lines_added_since_the_last_flush(
     monkeypatch,
 ):
     """The ring outlives its own dumps now, so the volume bound that emptying
-    it used to give has to come from the cursor instead. The cursor is global
-    across flushes, so a dump a minute after another carries only the lines
-    that arrived between them. Keying it per signature gives nothing: at
-    ~1151 lines/h every line in a 1000-line ring is newer than any one
-    signature's floor, and a signature dumping for the first time has no
-    cursor at all (#4122)."""
+    it used to give has to come from the cursor instead."""
     s = io.StringIO()
     ring = fr.RingFlushHandler(fr.DEFAULT_CAPACITY, s)
     now = [1_000.0]
@@ -89,9 +78,7 @@ def test_an_auto_flush_writes_only_the_lines_added_since_the_last_flush(
 
 def test_an_explicit_dump_replays_the_ring_and_still_advances_the_cursor():
     """"Flag that" and SIGUSR1 ask for the window around the moment, which
-    includes lines an automatic dump already carried. What follows one is
-    new, so the next automatic dump starts after it rather than repeating
-    it."""
+    includes lines an automatic dump already carried."""
     s = io.StringIO()
     ring = fr.RingFlushHandler(10, s)
     ring.emit(_rec(logging.DEBUG, "ctx"))
@@ -163,11 +150,7 @@ def test_auto_flush_floor_keys_log_event_on_the_event_name():
 
 
 def test_a_log_wrapper_keeps_its_callers_keys_distinct(tmp_path):
-    """`ConversationStore._warn` logs on behalf of eight call sites. The floor
-    keys on the record's file:line, so without `stacklevel=2` inside the
-    wrapper every one of them collapses into ONE key and every dump after the
-    first is suppressed. Driven through the real wrapper, not a stand-in.
-    """
+    """`ConversationStore._warn` logs on behalf of eight call sites."""
     s = io.StringIO()
     ring = fr.RingFlushHandler(10, s)
     store = ConversationStore(str(tmp_path / "conversations.db"))
@@ -186,9 +169,7 @@ def test_a_log_wrapper_keeps_its_callers_keys_distinct(tmp_path):
 
 def test_auto_flush_floor_survives_redaction_flattening():
     """The redacting filter rewrites `record.msg` to the rendered, redacted
-    line, which differs per call. The floor keys on the record's call site,
-    which the rewrite cannot move — otherwise one chronic
-    credential-carrying warning dumps the whole ring on every call.
+    line, which differs per call.
     """
     s = io.StringIO()
     ring = fr.RingFlushHandler(10, s)

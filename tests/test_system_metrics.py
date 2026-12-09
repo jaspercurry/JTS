@@ -2,13 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for jasper.control.system_metrics.
-
-Stdlib-only; runs anywhere with a /proc filesystem (i.e. Linux CI).
-The /proc readers handle missing/malformed files gracefully so a
-test on macOS still imports the module — the readers just return
-zeros. Sample-loop tests don't actually run the thread.
-"""
+"""Tests for jasper.control.system_metrics."""
 from __future__ import annotations
 
 import json
@@ -712,9 +706,7 @@ def test_sampler_sleep_never_drops_below_the_floor(
 
 def test_tick_services_partial_read_skipped(tmp_path) -> None:
     """A cgroup whose cpu.stat AND memory.current are both unreadable
-    (race with teardown) should be silently skipped. A cgroup with one
-    of the two readable still surfaces (partial visibility is better
-    than dropping the row)."""
+    (race with teardown) should be silently skipped."""
     slice_dir = _make_fake_slice(str(tmp_path), {
         # Empty dir — listdir sees it, but both reads fail.
         "jasper-empty.service": {},
@@ -784,8 +776,7 @@ def test_tick_services_hides_inactive_zero_restart_unit(tmp_path) -> None:
 def _write_proc_stat(path, per_core: list[tuple[int, int, int, int, int]]) -> None:
     """Write a fake /proc/stat with `per_core` entries. Each entry is
     (user, nice, system, idle, iowait) — the five fields _read_per_core_jiffies
-    cares about. Pads the remaining columns with zeros so the file
-    parses cleanly."""
+    cares about."""
     lines = ["cpu 0 0 0 0 0 0 0 0 0 0\n"]  # aggregate, ignored by reader
     for i, (user, nice, system, idle, iowait) in enumerate(per_core):
         lines.append(

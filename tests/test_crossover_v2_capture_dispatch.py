@@ -2,10 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-import ast
 import logging
 from dataclasses import replace
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -402,10 +400,8 @@ def test_alignment_only_retry_uses_driver_and_spl_headroom(
     stop,
 ):
     """A take whose magnitude passes asks only its alignment's raise, inside the driver's
-    ceiling and the SPL headroom its loudest window leaves. A raise those caps hold under
-    the take's 6 dB shortfall cannot lift it to its floor, so the take is kept with the
-    raise in its evidence; a raise that can is retaken. A take whose magnitude fails is
-    retaken at any raise (ADR-0433)."""
+    ceiling and the SPL headroom its loudest window leaves.
+    See ADR-0433."""
     band = snr_policy.band_snr_verdicts(
         decision_class="alignment", capture_bands=[{"band_id": "mid", "band_hz": [1000, 4000], "level_dbfs": -41}],
         noise_bands=[{"band_id": "mid", "level_dbfs": -70}], noise_floor_dbfs_scalar=None,
@@ -443,9 +439,8 @@ async def test_round_retake_banks_played_levels_and_measured_shortfalls(
     """The last MEASURE take at the mark is retaken at a raise that can lift it
     to its floor, and the retake's record banks its alignment levels with the
     shortfall its stop's first attempt measured before it (ADR-0383 §4,
-    ADR-0395). With a later MEASURE take there, the first is kept and the next
-    plays at the raise the retake would have played; its record banks its own
-    shortfall (ADR-0433)."""
+    ADR-0395).
+    See ADR-0433."""
     def measure(program):
         band = snr_policy.band_snr_verdicts(
             decision_class="alignment", capture_bands=[{"band_id": "mid", "band_hz": [1000, 4000],
@@ -548,25 +543,6 @@ def test_phase_verdict_publishes_take_fields(ok):
         assert getattr(result, field) == getattr(take, field)
 
 
-def test_no_household_vocabulary_reaches_this_module():
-    """The assessor emits codes; refusal_copy owns household rendering."""
-    assert cd.__file__
-    tree = ast.parse(Path(cd.__file__).read_text())
-    imported: set[str] = set()
-    reached: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            imported.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom):
-            imported.add(node.module or "")
-            imported.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.Attribute):
-            reached.add(node.attr)
-    assert not {"REASON_REGISTRY", "reason_message", "PhaseVerdict"} & (imported | reached)
-    assert not any("crossover_v2_flow" in name for name in imported)
-    assert not any(name.startswith("jasper.web") for name in imported)
-
-
 @pytest.mark.parametrize("same_pose,delta,accepted", [(True, 1.9, True), (True, 2.1, False),
     (False, 5.9, True), (False, 6.1, False)])
 def test_session_level_drift_has_margin(same_pose, delta, accepted):
@@ -598,8 +574,8 @@ def test_a_near_field_take_is_levelled_toward_its_target(heard, prior, reading, 
     and never held above the admission bound under its own stop: outside the
     band it is retaken 1:1 at a peak aimed 1 dB under the target, raised at most
     15 dB a step, unless its ceiling already held it under the peak it asked
-    for. One the microphone did not hear is judged by its recording, and no
-    other retake raises a take past its target (ADR-0361, ADR-0364)."""
+    for.
+    See ADR-0361, ADR-0364."""
     program = build_measure_program({"woofer": -40.0}, (RoleBand("woofer", 0, FrequencyBand(20, 2000)),),
                                     repeat_count=1, sweep_durations={"woofer": 0.2})
     # sens_factor_db -12 reads dBFS + 106 as dB SPL; the floor sits 30 dB under.

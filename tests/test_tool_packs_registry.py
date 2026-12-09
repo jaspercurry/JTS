@@ -5,15 +5,6 @@
 """Tests for the TOOL_PACKS walk: `register_packs` must produce the
 declared tool set, in the declared order, with gating, user-disable
 filtering, and per-pack fault isolation all behaving as documented.
-
-The hard invariant: same tool NAMES, descriptions, parameters, providers,
-timeouts, AND the same registration ORDER (models over-rely on tool
-ordering) — pinned by PACK_ORDER and EXPECTED_TOOL_NAMES in
-tests/_tool_pack_contract.py.
-
-All factories build closures and capture deps lazily — none invoke the
-deps at build time — so passing sentinel/None deps builds tools whose
-schemas are identical regardless of dep values.
 """
 from __future__ import annotations
 
@@ -189,10 +180,7 @@ def test_real_weather_pack_uses_explicit_tool_boundary_end_to_end():
 
 def test_custom_capability_pack_registers_explicit_tool_boundary():
     """A contributor/no-code-style pack can hand the registry a built
-    ToolDefinition + ToolExecutor instead of a decorated Python function.
-
-    This pins the source-neutral boundary: the pack is the copyable unit, and
-    runtime still flows through ToolRegistry + dispatch_tool."""
+    ToolDefinition + ToolExecutor instead of a decorated Python function."""
     class RecordingExecutor:
         def __init__(self):
             self.calls = []
@@ -247,9 +235,7 @@ def test_custom_capability_pack_registers_explicit_tool_boundary():
 
 def test_register_packs_records_internal_pack_for_catalog_metadata():
     """The live registry keeps a tool -> internal pack index for catalog-only
-    display metadata. It is not a runtime dispatch surface, but it lets the
-    catalog map tools back to their category/display pack without hardcoding
-    per-tool names."""
+    display metadata."""
     reg = ToolRegistry()
     register_packs(
         reg,
@@ -294,16 +280,7 @@ def test_disabled_catalog_pack_removes_all_child_tools():
 
 
 def test_real_build_registry_wrapper_produces_full_set():
-    """Pin the PRODUCTION entry point, not just the pack walk.
-
-    Every other test in this file builds `ToolDeps` directly, so none of
-    them can catch a future field-swap in `_build_registry`'s 14-param ->
-    ToolDeps mapping (e.g. `weather=renderer`, or dropping
-    `transit_tools` from the bundle) — the walk would still pass.
-    Call the real wrapper with gate-satisfying sentinels and assert the
-    full ordered shipped set. `spotify_router` is a truthy sentinel so
-    `_build_router(cfg)` is never reached; `cfg` only needs the string
-    fields the bundle reads."""
+    """Pin the PRODUCTION entry point, not just the pack walk."""
     from jasper.voice.daemon_main import _build_registry
 
     cfg = types.SimpleNamespace(
@@ -329,15 +306,7 @@ def test_real_build_registry_wrapper_produces_full_set():
 
 
 def test_load_bearing_gates_drop_their_tools_when_unsatisfied():
-    """The lifted inline gates are load-bearing:
-
-    - timer's factory does NOT self-gate on None, so the pack gate must
-      drop it (else tools register against a None scheduler).
-    - calendar/gmail need ≥1 linked account (stricter than the factory's
-      own `clients is None`), else the model sees dead tools.
-
-    With a minimal deps bundle (no scheduler, no accounts) the walk must
-    register ZERO timer/calendar/gmail tools."""
+    """The lifted inline gates are load-bearing:"""
     minimal = minimal_tool_deps()
 
     walk_reg = ToolRegistry()
@@ -421,9 +390,7 @@ def test_default_disabled_is_fail_safe(monkeypatch):
 
 def test_broken_pack_is_isolated_other_packs_still_register():
     """Fault isolation: a pack whose `build` raises is skipped and
-    logged; every other pack still registers. One broken tool module
-    must not crash the daemon — mirrors transit.active_transit's
-    per-provider guard."""
+    logged; every other pack still registers."""
     def _boom(_d):
         raise RuntimeError("simulated import/factory failure")
 
@@ -456,13 +423,7 @@ def test_broken_pack_is_isolated_other_packs_still_register():
 
 
 def test_registration_failure_rolls_back_partial_pack_and_continues():
-    """Fault isolation covers both build and registration.
-
-    A contributor pack can return explicit Tool objects now. If one item
-    registers and a later item is malformed, the pack must not leave a
-    half-registered tool behind or erase a same-named tool from an earlier
-    pack.
-    """
+    """Fault isolation covers both build and registration."""
     class StaticExecutor:
         def __init__(self, value: str):
             self.value = value
@@ -673,8 +634,7 @@ def test_register_packs_isolates_raising_gate_and_continues():
 def test_outcome_tool_count_reflects_user_disabled_removals():
     """A user-disabled tool is removed from the registry, so its pack's
     tool_count drops accordingly and the pack still reports "registered"
-    (a user choice is not a build failure). Pins the docstring invariant
-    sum(tool_count) == len(registry.tools) under the disable feature."""
+    (a user choice is not a build failure)."""
     deps = full_tool_deps()
     reg = ToolRegistry()
     # get_weather is the sole tool in the "weather" pack.
@@ -717,13 +677,7 @@ def test_content_bearing_tools_pin_log_redaction():
     """Privacy invariant the byte-identical manifest gate does NOT cover:
     `to_manifest_entry()` omits `log_payload`/`log_args`, so a regression that
     started logging an email body or a close-to-verbatim "unlock the front
-    door" utterance at INFO would slip through the equality comparison. Pin the
-    redaction set explicitly instead. `log_payload=False` redacts the tool
-        RESULT preview; `log_args=False` redacts the call ARGS — the home-control
-        and travel tools redact both because their args/results carry private
-        user requests near-verbatim.
-    Asserting the exact set catches drift in BOTH directions: a content tool
-    silently losing redaction, or an unrelated tool unexpectedly gaining it."""
+    door" utterance at INFO would slip through the equality comparison."""
     reg = ToolRegistry()
     register_packs(
         reg, full_tool_deps(), disabled=frozenset(), disabled_packs=frozenset(),

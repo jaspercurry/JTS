@@ -548,9 +548,7 @@ class WakeEventStore:
         event_id: str,
         *,
         max_silero_aec: float | None = None,
-        max_silero_raw: float | None = None,
         silero_aec_armed_at_ms: int | None = None,
-        silero_raw_armed_at_ms: int | None = None,
         endpointer: str | None = None,
         transcript_nonempty: bool | None = None,
         music_playing_at_turn: bool | None = None,
@@ -560,9 +558,7 @@ class WakeEventStore:
             """
             UPDATE wake_events SET
                 max_silero_aec = COALESCE(?, max_silero_aec),
-                max_silero_raw = COALESCE(?, max_silero_raw),
                 silero_aec_armed_at_ms = COALESCE(?, silero_aec_armed_at_ms),
-                silero_raw_armed_at_ms = COALESCE(?, silero_raw_armed_at_ms),
                 endpointer = COALESCE(?, endpointer),
                 transcript_nonempty = COALESCE(?, transcript_nonempty),
                 music_playing_at_turn = COALESCE(?, music_playing_at_turn),
@@ -570,8 +566,7 @@ class WakeEventStore:
             WHERE event_id = ?
             """,
             (
-                max_silero_aec, max_silero_raw,
-                silero_aec_armed_at_ms, silero_raw_armed_at_ms,
+                max_silero_aec, silero_aec_armed_at_ms,
                 endpointer,
                 int(transcript_nonempty) if transcript_nonempty is not None else None,
                 int(music_playing_at_turn) if music_playing_at_turn is not None else None,

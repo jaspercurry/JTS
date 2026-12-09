@@ -48,6 +48,7 @@ class _SpyTurn:
         self.send_audio_calls = 0
         self.speech_run_marks = 0
         self.sent: list[bytes] = []
+        self.armed: list = []
 
     def audio_chunks_pending(self) -> int:
         return self._chunks_pending
@@ -55,8 +56,11 @@ class _SpyTurn:
     def mark_user_speech_run(self) -> None:
         self.speech_run_marks += 1
 
-    def request_local_interrupt(self) -> None:
+    def request_local_interrupt(self, on_settled=None) -> None:
         self.local_interrupt_calls += 1
+        if on_settled is not None:
+            self.armed.append(on_settled)
+            return
         self._interrupted = True
         self._interrupt_event.set()
 
@@ -261,28 +265,57 @@ def test_continuous_barge_in_uses_capture_time(monkeypatch):
     assert wl._turns.turn.local_interrupt_calls == 1
 
 
-@pytest.mark.parametrize("owns_interruption", [False, True])
-def test_continuous_barge_in_flushes_only_when_the_host_owns_interruption(
-    caplog, owns_interruption,
-):
-    """A provider that stops itself on the user's voice must not be flushed
-    by the host: local detection scores the assistant's own echo too, and the
-    flush chops the reply mid-word. One that does not stop itself keeps the
-    flush AND becomes observable — the continuous path used to interrupt with
-    no event and no counter at all."""
+@pytest.mark.parametrize("owns_interruption, settle", [
+    (False, None), (True, None), (True, "confirmed"), (True, "expired"),
+])
+def test_continuous_barge_in_on_a_live_turn_counts_only_a_confirm(caplog, owns_interruption, settle):
+    """A provider that stops itself on the user's voice is only armed by the
+    host's detector, which also scores the assistant's echo: it counts as a
+    barge-in once the turn confirms, never on the arm alone. One that does
+    not stop itself is flushed and counted at once."""
     wl = _continuous_loop(owns_interruption=owns_interruption)
     turn = wl._turns.turn
 
     with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
         asyncio.run(_drive_sustained_speech(wl))
+        if settle is not None:
+            (on_settled,) = turn.armed
+            confirmed = settle == "confirmed"
+            on_settled(
+                action=settle, order="local_first", window_ms=1500, output_quiet_ms=0,
+                arm_to_confirm_ms=300 if confirmed else None, pending_ms=120 if confirmed else None,
+                held_audible_ms=90 if confirmed else None,
+            )
 
-    expected = 0 if owns_interruption else 1
-    assert turn.local_interrupt_calls == expected
+    counted = int(not owns_interruption or settle == "confirmed")
+    assert turn.local_interrupt_calls == 1
     assert turn._interrupt_event.is_set() is (not owns_interruption)
-    assert wl.session_status()["barge_in_count_session"] == expected
-    assert len(event_records(caplog, "barge.detected")) == expected
+    assert wl.session_status()["barge_in_count_session"] == counted
+    assert len(event_records(caplog, "barge.detected")) == counted
+    talkovers = event_records(caplog, "barge.live_talkover")
+    assert len(talkovers) == int(settle is not None)
+    if settle is not None:
+        fields = event_fields(caplog, "barge.live_talkover")
+        assert int(fields.pop("speech_run_ms")) >= 200
+        assert fields == {
+            "action": settle, "order": "local_first", "silero": "0.90",
+            "arm_to_confirm_ms": "300" if confirmed else "null",
+            "held_ms": "120" if confirmed else "null",
+            "held_audible_ms": "90" if confirmed else "null",
+            "output_quiet_ms": "0", "window_ms": "1500",
+        }
     # Either way the user's audio keeps reaching the provider.
     assert turn.send_audio_calls == 2
+
+
+@pytest.mark.parametrize("active, ref_ok", [(False, True), (True, False)])
+def test_live_talkover_never_arms_without_barge_in_or_reference(active, ref_ok):
+    wl = _continuous_loop(owns_interruption=True, ref_ok=ref_ok)
+    wl._turns.barge_in_active = active
+
+    asyncio.run(_drive_sustained_speech(wl))
+
+    assert wl._turns.turn.local_interrupt_calls == 0
 
 
 def test_continuous_barge_in_reports_the_same_fields_as_the_playback_path(caplog):
@@ -405,6 +438,7 @@ def test_barge_in_requires_processing_on_the_selected_stream(
     monkeypatch.setenv("JASPER_AEC_UDP_PORT", port)
     monkeypatch.delenv("JASPER_AEC_UDP_HOST", raising=False)
     monkeypatch.setenv("JASPER_AEC_CHIP_AEC_ENABLED", str(int(chip)))
+    monkeypatch.setenv("JASPER_AEC_CHIP_AEC_ALIGNMENT_STATUS", "ready")
     path = tmp_path / "voice_provider.env"
     path.write_text("JASPER_BARGE_IN_OPENAI=1\n")
     monkeypatch.setenv("JASPER_VOICE_PROVIDER_FILE", str(path))

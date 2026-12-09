@@ -549,7 +549,7 @@ def test_a_round_answers_with_the_packet_its_bank_stored(tmp_path, monkeypatch, 
     """A round banked beside it later moves what a rebuild would read, so
     nothing rebuilds a banked round's packet (ADR-0371): one whose packet.json
     holds no evidence refuses by that key (ADR-0383), and so does one another
-    packet schema wrote (#2902). ``status`` reads the code into each gap."""
+    packet schema wrote (#2902)."""
     session, state = _live_session(tmp_path)
     banked = bank_round(session, campaign_root=tmp_path / "campaigns", state_path=state)
     path = banked.path / "packet.json"

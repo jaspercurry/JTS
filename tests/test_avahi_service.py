@@ -2,38 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for jasper.net.avahi_service — the ONE Avahi *.service renderer.
-
-This is the shared render+guard+atomic-write body that both
-``jasper/net/control_advert.py`` (``_jasper-control._tcp``, free-form name)
-and ``jasper/peering/avahi.py`` (``_jasper-peer._udp``, mDNS-safe
-metadata) route through. The per-caller wrappers have their own suites
-(tests/test_control_advert.py, tests/test_peering_avahi.py); this file
-pins the extracted primitive directly so a refactor of either caller
-can't silently change the shared contract.
-
-The contract:
-
-  - ``render_service`` fills the ``substitutions`` tokens (FULL ``__..__``
-    tokens) into the template and atomic-writes a 0644 file. It returns a
-    3-state ``RenderResult`` (``WROTE`` / ``UNCHANGED`` / ``FAILED``), NOT
-    a bool — the distinction WROTE-vs-UNCHANGED lets a caller act only on
-    a real on-disk change without re-reading the output file to diff.
-  - ``escape=True`` runs each value through ``xml.sax.saxutils.escape``
-    first, so a hostile value (``& < > "``) stays WELL-FORMED XML and
-    round-trips out of the parsed element unchanged. This is the
-    load-bearing safety property — a botched escape would make Avahi
-    reject the whole ``<service-group>``.
-  - A leftover ``__FOO__`` placeholder (caller missed a substitution)
-    is refused: returns ``FAILED``, writes nothing.
-  - Idempotence: a byte-stable render returns ``UNCHANGED`` and skips the
-    write entirely (asserted via a write counter so a long-lived advert
-    never tears down + re-adds its service-group).
-  - Every failure path is FAIL-SOFT and NEVER raises: a missing template
-    returns ``FAILED``; an OSError on write returns ``FAILED``.
-
-Renders into ``tmp_path`` so we never touch real /etc/avahi/services.
-"""
+"""Unit tests for jasper.net.avahi_service — the ONE Avahi *.service renderer."""
 from __future__ import annotations
 
 import xml.etree.ElementTree as ET
@@ -251,9 +220,7 @@ def test_stray_placeholder_introduced_by_template_drift(template, tmp_path):
 def test_idempotent_render_skips_write(template, tmp_path, monkeypatch):
     """A second byte-identical render returns ``UNCHANGED`` and does NOT
     rewrite the file. Asserted via the canonical writer call count so the
-    guard is exact, not mtime-precision-dependent. Critical for long-lived
-    adverts: a needless rewrite tears down + re-adds the service-group,
-    opening a discovery gap."""
+    guard is exact, not mtime-precision-dependent."""
     out = tmp_path / "rendered.service"
     subs = {"__SPEAKER_NAME__": "Stable", "__ROOM__": "Den"}
 

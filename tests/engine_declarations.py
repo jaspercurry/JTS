@@ -2,35 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""What a test says the speaker IS, before it says anything about measuring it.
-
-The twin's first module, and the cheapest one: a two-way speaker's declarations
-as plain values.
-
-**It imports nothing.** Not the engine, not ``numpy``, not another test module.
-That is the whole point of it being its own file: a test that needs to name the
-crossover corner or the session level should not pay ~1,100 imported modules to
-do it, which is the same lesson wave 1a's review learned about
-``measure_spec``'s vocabulary. :mod:`tests.engine_twin` is where the engine
-arrives; this is where the numbers live.
-
-**It owns its own preset, deliberately.** ``crossover_v2_fixtures`` reaches into
-``tests/test_active_speaker_profile.py`` for ``_two_way_preset``, which makes a
-1,948-line fixture library depend on a 493-line test file that is itself
-imported by 39 others. The twin does not inherit that edge: a declaration a test
-needs is declared here, in the file whose job is declarations.
-
-**These are a FIXTURE's numbers, not the speaker's.** They are internally
-consistent and nothing more — a tweeter whose floor sits under the corner, a
-session level under the hearing clamp. Nothing here is a claim about any real
-driver, and no production default should be read off it.
-
-**The numbers match ``crossover_v2_fixtures``'s where they are arbitrary** —
-the corner, the level, the caps, the role bands. Not tidiness: a wave-2 or
-wave-3 rewrite that swaps the fixture for the twin should not also have to
-re-derive every expectation it asserts, and a changed constant would make every
-one of those diffs look like a behaviour change.
-"""
+"""What a test says the speaker IS, before it says anything about measuring it."""
 
 from __future__ import annotations
 

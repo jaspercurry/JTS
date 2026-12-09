@@ -13,8 +13,6 @@ import threading
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-import pytest
-
 from jasper.aec import bridge_capture
 from jasper.aec.bridge_capture import FRAME_SAMPLES, SAMPLE_RATE
 from jasper.aec.bridge_telemetry import BridgeStats
@@ -52,13 +50,11 @@ def test_mic_thread_logs_negotiated_input_latency(monkeypatch):
     stub_sounddevice(monkeypatch, SimpleNamespace(InputStream=input_stream))
     event = MagicMock()
     monkeypatch.setattr(bridge_capture, "log_event", event)
-    stats = BridgeStats(IDENTITY)
 
     bridge_capture.mic_thread(
         MagicMock(),
         mic_device="test-mic",
-        capture_latency="",
-        stats=stats,
+        stats=BridgeStats(IDENTITY),
         shutdown=_stopped(),
     )
 
@@ -75,42 +71,7 @@ def test_mic_thread_logs_negotiated_input_latency(monkeypatch):
         bridge_capture.logger,
         "aec.mic_stream_latency",
         latency_s=0.025,
-        requested_latency="default",
         samplerate=15_990,
         blocksize=319,
     )
-    assert stats.snapshot()["capture_stream"] == {
-        "sample_rate_hz": 15_990,
-        "block_frames": 319,
-        "input_latency_seconds": 0.025,
-        "input_latency_frames": 400,
-    }
-
-
-@pytest.mark.parametrize(
-    ("configured", "expected"),
-    [("low", "low"), ("0.04", 0.04)],
-)
-def test_mic_thread_passes_configured_capture_latency(
-    monkeypatch,
-    configured,
-    expected,
-):
-    stream = SimpleNamespace(
-        latency=0.02,
-        samplerate=SAMPLE_RATE,
-        blocksize=FRAME_SAMPLES,
-    )
-    input_stream = _input_stream(stream)
-    stub_sounddevice(monkeypatch, SimpleNamespace(InputStream=input_stream))
-
-    bridge_capture.mic_thread(
-        MagicMock(),
-        mic_device="test-mic",
-        capture_latency=configured,
-        stats=BridgeStats(IDENTITY),
-        shutdown=_stopped(),
-    )
-
-    assert input_stream.call_args.kwargs["latency"] == expected
 

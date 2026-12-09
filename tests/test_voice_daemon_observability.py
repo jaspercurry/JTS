@@ -33,10 +33,6 @@ def test_wake_ready_detail_says_disabled_when_no_leg_is_planned() -> None:
     """The startup line must not name a wake model on a speaker that built
     no detector at all — an operator reading `wake=jarvis_v2` on a
     push-to-talk-only box would chase a wake problem that does not exist.
-
-    The exact string is the operator's evidence: the owed #2205 hardware run
-    greps the journal for it, so it is pinned here rather than left to drift
-    inside run()'s log call.
     """
     from jasper.voice.daemon_main import _wake_ready_detail
 
@@ -45,14 +41,7 @@ def test_wake_ready_detail_says_disabled_when_no_leg_is_planned() -> None:
 
 
 def test_require_usable_input_raises_when_nothing_opened() -> None:
-    """A daemon with no wake leg AND no manual mic is permanently deaf.
-
-    Reachable since #2205: a no-room-mic speaker plans zero legs, and the
-    manual-mic loop SKIPS a source it cannot open rather than raising. Without
-    this guard the daemon would log "ready", keep patting its watchdog on the
-    keepalive tick, and never hear anything — a speaker that looks healthy and
-    is not. It must park the same clean way a primary mic-open failure does.
-    """
+    """A daemon with no wake leg AND no manual mic is permanently deaf."""
     import pytest
 
     from jasper.runtime.mic_capture import InputDeviceUnavailable
@@ -84,12 +73,7 @@ def test_require_usable_input_accepts_either_input_alone() -> None:
 
 
 def _arm_turn(wl, *, wake: bool) -> None:
-    """Park `wl` mid-turn with a freshly anchored timeline.
-
-    `wake` picks which anchor the turn gets, the same way `_begin_turn` does:
-    the wake fire that opened it, or nothing — a turn no wake opened
-    (push-to-talk, remote) anchors on itself.
-    """
+    """Park `wl` mid-turn with a freshly anchored timeline."""
     import time
 
     from jasper.voice.turn_lifecycle import State
@@ -120,8 +104,7 @@ def _timeline_loop(*, wake: bool):
 async def test_wake_turn_timeline_carries_every_stage_in_order(caplog):
     """The ruler the rest of the loop is tuned against: one line per turn
     whose deltas all count from the wake fire, in the order the stages
-    happen. Without the ordering pin a stage anchored on the wrong clock
-    still logs a plausible-looking number."""
+    happen."""
     import logging
 
     from tests._log_events import event_fields
@@ -186,8 +169,7 @@ async def test_manual_turn_anchors_on_itself_and_omits_absent_stages(caplog):
 async def test_a_wake_that_opened_no_turn_does_not_anchor_a_later_one(caplog):
     """A wake can fire and never open a turn — late cancel, lost peer
     arbitration, spend cap, paused connection all return before
-    `_begin_turn`. The stamp it leaves behind must not become the anchor of
-    the next press, which would publish a multi-minute turn."""
+    `_begin_turn`."""
     import logging
     import time
 
@@ -388,43 +370,55 @@ def _wake_loop_with_legs(*tokens):
     ])
 
 
-def test_session_status_reports_armed_legs_triple():
-    """session_status surfaces the actually-armed leg tokens (runtime
-    truth, in jasper.playback_state.wake_legs order) so a startup leg-skip is visible in
-    /state.voice — /aec only shows configured intent from aec_mode.env."""
-    wl = _wake_loop_with_legs("on", "off", "dtln")
-    assert wl.session_status()["wake_legs"] == ["on", "off", "dtln"]
+@pytest.mark.parametrize(("tokens", "armed"), [(("on",), ["on"]), ((), [])])
+def test_session_status_reports_the_armed_wake_leg(tokens, armed):
+    """/state.voice.wake_legs is what the daemon opened: the one "on" leg,
+    or nothing on a push-to-talk-only speaker. jasper-doctor's `Wake leg`
+    row reads it."""
+    wl = _wake_loop_with_legs(*tokens)
+    assert wl.session_status()["wake_legs"] == armed
 
 
-def test_session_status_reports_only_armed_legs_when_optional_absent():
-    """Dual-stream (no DTLN leg) reports exactly the armed legs — the
-    field reflects what the daemon opened, not what was configured."""
-    wl = _wake_loop_with_legs("on", "off")
-    assert wl.session_status()["wake_legs"] == ["on", "off"]
+async def test_wake_leg_death_ends_run_so_the_unit_restarts():
+    """The wake leg is run()'s own loop, not a supervised task: when its
+    frames raise, run() raises the same error, the process exits non-zero and
+    jasper-voice.service `Restart=` revives it."""
+
+    class _DeadMic:
+        async def frames(self):
+            raise OSError("capture died")
+            yield None
+
+    wl = _wake_loop_with_legs("on")
+    wl._heartbeat = None
+    wl._mic = _DeadMic()
+    with pytest.raises(OSError):
+        await asyncio.wait_for(wl.run(), timeout=2.0)
 
 
 @pytest.mark.parametrize(
     "case",
     ["raises", "returns_while_running", "returns_while_stopping", "cancelled"],
 )
-async def test_leg_task_dead_matches_leg_died_log(case, caplog):
-    """`_leg_task_dead` is the single predicate behind both `wake_legs_dead`
-    and the `wake.leg_died` log line — the two must never disagree. Covers
-    every way a leg's task can finish: an unhandled exception (dead, logged),
-    returning while still running with no exception (a dead mic — dead,
-    logged), returning because `_stop_event` was set (the leg loop's own
-    shutdown path — not a death, not logged), and external cancellation
-    (also not a death, not logged). The "on" leg (driven inline by run(),
-    not by a task) stays reported as armed throughout."""
+async def test_manual_mic_task_death_logs_leg_died(case, caplog):
+    """`_leg_task_dead` decides when a push-to-talk source's task counts as
+    dead, and `wake.leg_died` reports it."""
     import logging
+    from unittest.mock import MagicMock
 
+    from jasper.voice.wake_detect import LegRuntime
+    from jasper.playback_state.wake_legs import by_token
     from tests._log_events import event_fields, event_records
+    from tests._manual_mics import remote_mic
 
     caplog.set_level(logging.INFO, logger="jasper.voice_daemon")
-    wl = _wake_loop_with_legs("on", "off")
+    wl = wake_loop_for_tests(
+        legs=[LegRuntime(by_token("on"), MagicMock(), MagicMock(), None)],
+        manual_mics=[remote_mic()],
+    )
     wl._heartbeat = None
 
-    async def _off_leg_loop(_leg_name: str) -> None:
+    async def _manual_loop(_source_id: str) -> None:
         if case == "raises":
             raise RuntimeError("boom")
         if case == "returns_while_stopping":
@@ -435,7 +429,7 @@ async def test_leg_task_dead_matches_leg_died_log(case, caplog):
             await asyncio.Event().wait()
         # returns_while_running: fall through and return immediately.
 
-    wl._wake_leg_loop = _off_leg_loop
+    wl._manual_mic_loop = _manual_loop
 
     class _IdleMic:
         async def frames(self):
@@ -458,44 +452,40 @@ async def test_leg_task_dead_matches_leg_died_log(case, caplog):
     run_task = asyncio.create_task(wl.run())
     try:
         for _ in range(200):
-            if "off" in wl._leg_tasks:
+            if wl._manual_tasks:
                 break
             await asyncio.sleep(0)
         else:
-            pytest.fail("the 'off' leg task was never created")
-        off_task = wl._leg_tasks["off"]
+            pytest.fail("the manual-mic task was never created")
+        manual_task = wl._manual_tasks[0]
 
         if case == "cancelled":
-            off_task.cancel()
+            manual_task.cancel()
         elif case == "returns_while_stopping":
             wl._stop_event.set()
 
         for _ in range(200):
-            if off_task.done():
+            if manual_task.done():
                 break
             await asyncio.sleep(0)
         else:
-            pytest.fail("the 'off' leg task never completed")
+            pytest.fail("the manual-mic task never completed")
         # The done-callback fires via call_soon, one tick after the task
         # itself transitions to done — a few extra yields make sure it ran.
         for _ in range(10):
             await asyncio.sleep(0)
 
-        status = wl.session_status()
         died = event_records(caplog, "wake.leg_died")
-        assert "off" not in status["wake_legs"]
-        assert "on" in status["wake_legs"]
+        assert wl.session_status()["wake_legs"] == ["on"]
 
         if case in ("raises", "returns_while_running"):
-            assert status["wake_legs_dead"] == ["off"]
             fields = event_fields(caplog, "wake.leg_died")
-            assert fields["leg"] == "off"
+            assert fields["leg"] == "wiim_remote_2"
             assert fields["exc_type"] == (
                 "RuntimeError" if case == "raises" else "none"
             )
             assert died[0].levelno == logging.WARNING
         else:
-            assert status["wake_legs_dead"] == []
             assert died == []
     finally:
         wl._stop_event.set()
@@ -505,8 +495,7 @@ async def test_leg_task_dead_matches_leg_died_log(case, caplog):
 def test_session_status_surfaces_tool_pack_outcomes():
     """session_status surfaces the per-pack tool-registration outcomes so a
     pack that silently failed to build (event=tool_pack.build_failed) is
-    visible in /state.voice + jasper-doctor, not only the journal. The
-    field is opaque passthrough — whatever outcomes_to_state produced."""
+    visible in /state.voice + jasper-doctor, not only the journal."""
     wl = _wake_loop_with_legs("on")
     packs = [
         {"name": "audio", "status": "registered", "tool_count": 5,

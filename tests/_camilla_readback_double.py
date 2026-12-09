@@ -2,59 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""A CamillaDSP double that default-fills its readback the way the real DSP does.
-
-**Why this module exists.** CamillaDSP never echoes the config file back. Both
-``GetConfig`` (the running-graph readback behind
-:meth:`jasper.audio_control.camilla.CamillaController.get_active_config_raw`) and
-``ReadConfig`` (the canonicalizer behind
-:meth:`jasper.audio_control.camilla.CamillaController.normalize_config_raw`) return
-CamillaDSP's OWN serialization, in which every key the file leaves out is
-present and explicit. JTS's emitters leave those keys out.
-
-A fake that echoes the file hides that asymmetry completely — and it did. Every
-test of the live-graph boundary in
-:func:`jasper.active_speaker.graph.bass_extension.classify_active_bass_extension_graph`
-used an echoing fake, so the boundary looked proven while on real hardware it
-compared JTS-authored text against a default-filled readback and refused
-everything it was asked to prove. That gate silently blocked commissioning,
-correction, bass extension and both grouping roles until the 2026-08-06 bonded
-pair went quiet and it was traced back. This module exists so a fake cannot be
-politer than the DSP again.
-
-**Provenance.** The default set below is transcribed from a real capture:
-CamillaDSP 4.1.3 on jts5, 2026-08-06, ``GetConfig`` against a JTS-emitted
-active-speaker baseline, which added 36 distinct key paths the file omitted
-(counting each list entry once; 49 if every list entry is counted separately —
-the fixture pair in ``tests/fixtures/camilla_readback/`` is the actual evidence,
-and the number depends on how you count).
-
-**What it models, and what it does not.** It models the one property the
-boundary depends on: CamillaDSP returns a normalized *superset* of the file, so
-raw-file text and readback text never compare equal. It is deliberately NOT a
-byte-exact replica of any one CamillaDSP version's schema — pinning that here
-would make this a second source of truth for someone else's config format, and
-it would rot at the next upgrade. Tests that need byte-exact CamillaDSP
-behaviour need the real binary on the Pi, not this.
-
-**The bound on what these tests prove — read before trusting a green run.**
-``camilla_canonicalize`` (``ReadConfig``) and ``camilla_readback``
-(``GetConfig``) are the SAME function here, and the committed fixture pair
-captures ``GetConfig`` only. So every test using this double *assumes*
-``ReadConfig(f) ≡ GetConfig(running f)`` — it does not demonstrate it, and no
-committed fixture does either. That equality is the premise the whole
-canonicalize seam rests on: if the two ever diverge, the boundary compares two
-different normalizations and refuses a graph that is in fact correct.
-
-The evidence for it is a read-only hardware probe, not a test: jts.local,
-CamillaDSP 4.1.3, 2026-08-05, which measured ``ReadConfig``'s output *exactly
-equal* to ``GetConfig``'s readback for identical content — recorded in
-``docs/historical/crossover-measurement-v2-campaign-record.md``
-("So CamillaDSP canonicalizes for us"). One box, one version, one day. Re-measure it rather than assume it after
-a CamillaDSP upgrade; a fixture pair capturing ``ReadConfig`` alongside
-``GetConfig`` would turn the premise into a pin, and is worth capturing on the
-next hardware pass.
-"""
+"""A CamillaDSP double that default-fills its readback the way the real DSP does."""
 
 from __future__ import annotations
 
@@ -107,11 +55,7 @@ def _fill(target: Any, defaults: dict[str, Any]) -> None:
 
 
 def camilla_default_filled(text: str) -> str:
-    """Return ``text`` as CamillaDSP itself would serialize it.
-
-    Parses, adds the keys CamillaDSP fills in, and re-serializes — which also
-    drops comments and normalizes quoting, exactly as the real readback does.
-    """
+    """Return ``text`` as CamillaDSP itself would serialize it."""
 
     parsed = yaml.safe_load(text)
     if not isinstance(parsed, dict):

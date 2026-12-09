@@ -2,15 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The seam between the conductor and ``crossover_v2.admission`` (#2291 5a-vi).
-
-The claims this slice makes that nothing else asserted. Each one is a property
-of the SPLIT — what the decision is allowed to know, and what the conductor
-must still do — so each is written against the production entry point
-(``authorize_begin``) rather than against the pure function, which is where a
-wiring mistake would actually show up.
-
-"""
+"""The seam between the conductor and ``crossover_v2.admission`` (#2291 5a-vi)."""
 
 import pytest
 
@@ -37,15 +29,7 @@ UNMAPPED_EVENT = "correction.crossover_v2_begin_decision_kind_unmapped"
 
 
 def test_an_overspent_meter_still_raises_the_flows_own_error(monkeypatch):
-    """The ledger's refusal reaches callers as ``CrossoverV2FlowError``.
-
-    ``SlotAttempts.spend`` raises a module-local ``AttemptOverspendError``
-    now that the ledger is pure — it has no business knowing the flow's error
-    type — and the conductor translates at the one call site. The path is defensive
-    (the decision checks ``can_retry`` first, so a truthful decision never
-    reaches an exhausted meter), which is why it takes a poisoned decision to
-    reach it, and why nothing else would notice the translation going missing.
-    """
+    """The ledger's refusal reaches callers as ``CrossoverV2FlowError``."""
     fakes = FakeSeams()
     c = _conductor(fakes)
     _run_phase(c, 1, 1)
@@ -63,15 +47,7 @@ def test_an_overspent_meter_still_raises_the_flows_own_error(monkeypatch):
 
 
 def test_every_begin_decision_kind_is_handled(caplog):
-    """The catch-all must not answer for a kind nobody wired.
-
-    ``DECISION_KINDS`` is the module's own enumeration; ``authorize_begin``
-    gives each an arm. The assertion is the JOURNAL, not the verdict: an
-    unmapped kind also produces a refusal, so "some refusal happened" would
-    pass for exactly the case this exists to catch — the wrong-property class
-    the round-wiring suite documents. Its sibling below proves the event does
-    fire for a kind with no arm, so this guard cannot be vacuous.
-    """
+    """The catch-all must not answer for a kind nobody wired."""
     c = _conductor(FakeSeams())
     c._slot_attempts[c._slot_of_index(1)] = admission.SlotAttempts(admitted=1)
 
@@ -93,13 +69,7 @@ def test_every_begin_decision_kind_is_handled(caplog):
 
 
 def test_an_unrecognised_begin_decision_kind_refuses_rather_than_admits(caplog):
-    """The other half: the fallback exists, it shouts, and it does not admit.
-
-    Reached with a kind no released ``assess_begin`` returns — the shape of the
-    future defect. On a BEGIN gate the silent direction is the dangerous one:
-    falling through starts a capture and charges a try nobody decided to spend.
-    So this asserts the DIRECTION as well as the noise — no arm and no charge.
-    """
+    """The other half: the fallback exists, it shouts, and it does not admit."""
     c = _conductor(FakeSeams())
     slot = c._slot_of_index(1)
     c._slot_attempts[slot] = admission.SlotAttempts(admitted=1)
@@ -121,12 +91,7 @@ def test_an_unrecognised_begin_decision_kind_refuses_rather_than_admits(caplog):
 
 
 def test_the_declared_kinds_are_the_ones_assess_begin_can_return():
-    """``DECISION_KINDS`` is a declaration, and a declaration can go stale.
-
-    Every kind the decision actually produces is driven out of it here, so a
-    kind that stops being reachable — or one returned but never declared —
-    shows up as a set difference rather than as a begin nobody wired an arm for.
-    """
+    """``DECISION_KINDS`` is a declaration, and a declaration can go stale."""
     spent = admission.SlotAttempts(
         admitted=1 + admission.MAX_EXTRA_ATTEMPTS_PER_POSITION,
         by_household=admission.MAX_EXTRA_ATTEMPTS_PER_POSITION,

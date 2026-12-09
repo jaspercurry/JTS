@@ -366,9 +366,7 @@ def test_reboot_once_is_exactly_one_out_transfer_without_readback() -> None:
 def test_control_timeout_stays_under_systemd_unit_start_default() -> None:
     """jasper-aec-init is a boot-blocking Type=oneshot with no
     TimeoutStartSec override, so systemd's ~90 s DefaultTimeoutStartSec
-    bounds unit start. A single wedged control transfer must not outlast
-    that (the old 100 s default could). Keep a comfortable margin — these
-    are millisecond-scale vendor control transfers, not DFU flashes."""
+    bounds unit start."""
     systemd_default_start_ms = 90_000
     assert xvf_host.DEFAULT_TIMEOUT_MS < systemd_default_start_ms
     # Margin: at least ~2× headroom below the systemd ceiling.

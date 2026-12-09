@@ -2,29 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for jasper.net.mdns — the ONE one-shot mDNS-SD browse primitive.
-
-``browse_once`` is the shared, fail-soft browse+resolve+parse moved out of
-``rooms_peers._discover_speakers``. These tests are strictly hardware-free:
-they never stand up a real multicast listener. Two seams are exercised:
-
-  1. **Fail-soft.** If zeroconf is unavailable (the lazy import inside
-     ``_browse`` raises) OR ``asyncio.run`` blows up, ``browse_once``
-     returns ``[]`` — never raises. The page above it must render an empty
-     directory, not 500.
-
-  2. **Parse mapping.** With a *fake* ``zeroconf`` injected into
-     ``sys.modules`` (so the lazy ``from zeroconf import ...`` inside
-     ``_browse`` resolves to fakes), a fake ``AsyncServiceInfo`` maps to a
-     ``DiscoveredService`` with the right name / server / addresses / port /
-     TXT — and the documented per-entry skips (failed resolve,
-     address-less instance) drop that entry without failing the browse.
-
-The fake ``AsyncServiceBrowser`` drives the handler synchronously at
-construction (via ``loop.call_soon_threadsafe``, matching how real zeroconf
-hops onto the loop thread), so a ``timeout=0`` browse still "sees" the
-seeded instances without any wall-clock wait.
-"""
+"""Unit tests for jasper.net.mdns — the ONE one-shot mDNS-SD browse primitive."""
 from __future__ import annotations
 
 import sys
@@ -43,12 +21,7 @@ from jasper.net.mdns import DiscoveredService, browse_once
 
 
 class _FakeInfo:
-    """Stand-in for zeroconf.asyncio.AsyncServiceInfo.
-
-    Seeded per instance name with the resolve outcome the test wants:
-    ``ok`` (async_request return), ``server``, ``port``, ``addresses``
-    (what parsed_scoped_addresses returns), and ``properties`` (raw bytes
-    TXT, exactly as python-zeroconf hands them over)."""
+    """Stand-in for zeroconf.asyncio.AsyncServiceInfo."""
 
     def __init__(self, type_, name):  # noqa: ANN001
         self._type = type_
@@ -83,12 +56,7 @@ class _FakeAsyncZeroconf:
 
 
 class _FakeAsyncServiceBrowser:
-    """Drives the handler for each seeded name at construction.
-
-    Real zeroconf calls the handler from its own thread; ``_browse`` hops
-    onto the loop via ``loop.call_soon_threadsafe``. We mirror that: schedule
-    one ``Added`` callback per seeded name so a ``timeout=0`` browse collects
-    them when the loop next runs."""
+    """Drives the handler for each seeded name at construction."""
 
     def __init__(self, zc, types_, handlers=None):  # noqa: ANN001
         import asyncio
@@ -127,9 +95,7 @@ _T = 0.02
 
 def _install_fake_zeroconf(monkeypatch, *, names, resolve):
     """Inject a fake ``zeroconf`` + ``zeroconf.asyncio`` into sys.modules so
-    the lazy import inside ``_browse`` resolves to our fakes. ``names`` is the
-    list of instance names the browser "discovers"; ``resolve`` maps each name
-    to its resolve spec (ok/server/port/addresses/properties)."""
+    the lazy import inside ``_browse`` resolves to our fakes."""
     global _RESOLVE_MAP, _BROWSE_NAMES
     _RESOLVE_MAP = dict(resolve)
     _BROWSE_NAMES = list(names)

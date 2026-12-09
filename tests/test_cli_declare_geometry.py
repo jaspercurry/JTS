@@ -2,14 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""``jasper-declare-geometry``: unit handling and refusal exit codes.
-
-The math itself is pinned in ``tests/test_audio_measurement_geometry.py``;
-these tests are the CLI seam -- inches convert to exact meters, exactly one
-unit per field is enforced by argparse, and a validation refusal from
-:class:`~jasper.audio_measurement.measurement_geometry.DeclaredGeometry`
-surfaces as a non-zero exit code with nothing written.
-"""
+"""``jasper-declare-geometry``: unit handling and refusal exit codes."""
 from __future__ import annotations
 
 import json

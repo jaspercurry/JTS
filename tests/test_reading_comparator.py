@@ -2,27 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""``scripts/compare-readings.py`` graded on the three #2062 drift classes.
-
-PR #2062 (issue #2045) is the incident the tool was built for, and it named
-its own three classes. The demonstration below is one synthetic case per
-class, wired so the correct answer is known before the tool runs:
-
-* a **pinned reading that moved beyond its tolerance** - the class a lane
-  already catches (12 tests went red);
-* a **reading a tolerance absorbed** - the 1.8 kHz dip depth, which landed
-  inside ``approx(5.19, abs=0.05)`` with 0.0041 dB to spare and so stayed
-  green on a stale number;
-* a **prose home** restating a value that no longer matches its code home -
-  seven such homes drifted, three pinned by nothing at all.
-
-The fixtures use the incident's own figures because they exercise the
-renderings that matter: 1777.8 Hz is quoted in prose as "1778", and 5.1441 dB
-is quoted as "5.14".
-
-Every sentence the script's module docstring states about its behaviour is
-pinned here.
-"""
+"""``scripts/compare-readings.py`` graded on the three #2062 drift classes."""
 
 from __future__ import annotations
 
@@ -40,11 +20,7 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 
 def _load_comparator():
-    """``scripts/compare-readings.py`` as a module.
-
-    It is a script rather than a package module (laptop-side, never shipped to
-    the Pi) and its filename is not an identifier, so it is loaded by path.
-    """
+    """``scripts/compare-readings.py`` as a module."""
 
     name = "_compare_readings"
     if name in sys.modules:
@@ -134,11 +110,7 @@ def test_a_move_with_no_declared_tolerance_is_moved_not_absorbed() -> None:
 
 
 def test_an_identical_reading_is_unchanged_and_a_non_numeric_flip_is_moved() -> None:
-    """Exact equality at full precision, and strings compare too.
-
-    ``floor_source`` is a string reading in the incident; it flipped from
-    ``measured_reflection`` to ``search_span_bound``.
-    """
+    """Exact equality at full precision, and strings compare too."""
 
     results = _by_name(
         _compare(
@@ -164,12 +136,7 @@ def test_an_identical_reading_is_unchanged_and_a_non_numeric_flip_is_moved() -> 
 
 
 def test_a_bool_flipping_to_a_number_is_a_change_not_a_silence() -> None:
-    """`True == 1.0` in Python, so plain equality would call this unchanged.
-
-    A type flip is a real change, and this tool's thesis is that silence is
-    the enemy. `_same` is what enforces it - excluding bool from `_is_number`
-    only nulls the delta, and never touched the status.
-    """
+    """`True == 1.0` in Python, so plain equality would call this unchanged."""
 
     # The premise, stated rather than implied. `operator.eq` is the `==` this
     # is a claim about, so it says so without a literal `== True` comparison.
@@ -189,12 +156,7 @@ def test_a_bool_flipping_to_a_number_is_a_change_not_a_silence() -> None:
 
 
 def test_an_int_that_becomes_a_float_is_not_a_flip() -> None:
-    """5 and 5.0 are the same reading.
-
-    Deliberately NOT reported: a dump script that starts calling `float()` is
-    not a measurement change, and flagging it would be the noise this tool
-    spends its credibility on avoiding.
-    """
+    """5 and 5.0 are the same reading."""
 
     results = _by_name(_compare({"n_bins": 5}, {"n_bins": 5.0}))
     assert results["n_bins"].status == comparator.UNCHANGED
@@ -216,11 +178,7 @@ def test_a_float_that_differs_below_display_precision_still_moves() -> None:
 
 
 def test_a_tolerance_absorbed_move_is_reported_with_its_headroom() -> None:
-    """The #2062 failure was silence here, so absorbed is a reported class.
-
-    0.0041 dB of headroom is the whole finding: the pin passed, and the next
-    honest re-read would have tipped it red as a phantom regression.
-    """
+    """The #2062 failure was silence here, so absorbed is a reported class."""
 
     results = _by_name(
         _compare(
@@ -240,14 +198,7 @@ def test_a_tolerance_absorbed_move_is_reported_with_its_headroom() -> None:
 
 
 def test_the_tolerance_comparison_is_inclusive_like_pytest_approx() -> None:
-    """A move equal to the tolerance is absorbed, not moved.
-
-    Values chosen to be exactly representable, because at the boundary it is
-    float arithmetic that decides - ``1.0 -> 1.05`` against ``abs=0.05``
-    gives a delta of 0.050000000000000044 and moves. ``pytest.approx`` has
-    the same property, which is the point: this agrees with the pins it is
-    reasoning about rather than with the decimal they appear to say.
-    """
+    """A move equal to the tolerance is absorbed, not moved."""
 
     results = _by_name(
         _compare({"x": 1.0}, {"x": {"value": 1.5, "tolerance": 0.5}}),
@@ -283,11 +234,7 @@ def test_the_absorbed_reading_is_visible_in_the_report_not_only_the_data() -> No
 
 
 def test_every_section_prints_even_when_it_is_empty() -> None:
-    """The reader must be able to see that the tool looked and found nothing.
-
-    Two reports, so every section is asserted at zero in one of them: an
-    unchanged-only run empties MOVED, and a moved-only run empties the rest.
-    """
+    """The reader must be able to see that the tool looked and found nothing."""
 
     unchanged_only = comparator.render_report(_compare({"x": 1.0}, {"x": 1.0}))
     assert "MOVED (0)" in unchanged_only
@@ -311,12 +258,7 @@ def test_every_section_prints_even_when_it_is_empty() -> None:
 def test_a_prose_home_still_carrying_the_superseded_value_is_reported(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The class nothing catches: a constant's rationale quoting a stale number.
-
-    Both homes here restate the same fact at DIFFERENT precision - a docstring
-    at two decimals and a table at four - which is why the scan renders the
-    before value at several decimal places rather than one.
-    """
+    """The class nothing catches: a constant's rationale quoting a stale number."""
 
     module = tmp_path / "interference_nulls.py"
     module.write_text(
@@ -367,12 +309,7 @@ def test_a_prose_home_still_carrying_the_superseded_value_is_reported(
 def test_the_prose_scan_runs_on_absorbed_readings_too(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Classes 2 and 3 compounded is exactly the #2062 case.
-
-    The depth above was absorbed by its tolerance AND restated in prose. If
-    the scan only ran for MOVED readings, the incident's own sharpest finding
-    would still be invisible.
-    """
+    """Classes 2 and 3 compounded is exactly the #2062 case."""
 
     home = tmp_path / "rationale.py"
     home.write_text("# refused at 5.19 dB\n", encoding="utf-8")
@@ -397,12 +334,7 @@ def test_the_prose_scan_runs_on_absorbed_readings_too(
 def test_a_prose_home_that_already_reads_correctly_is_not_flagged(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A rendering that is also a rendering of the after value is skipped.
-
-    The mechanism, so it is not mistaken for luck: both values round to
-    "1778" at 0 places, so that rendering is dropped before the scan, while
-    "1777.8" is not a rendering of the after value and would still be found.
-    """
+    """A rendering that is also a rendering of the after value is skipped."""
 
     home = tmp_path / "doc.txt"
     home.write_text("the group floor is 1778 Hz\n", encoding="utf-8")
@@ -435,14 +367,7 @@ def test_an_already_correct_home_is_not_demoted_into_the_hand_check(
     tmp_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Nothing to search for and nothing to find are different verdicts.
-
-    An int before value has exactly one rendering, and when the after value
-    rounds to it the home already reads correctly - `1778` IS right for
-    1777.7777777777778. Folding that into the hand-check bucket would demand
-    a human open a file with nothing to find, and would print a reason that
-    is false: "1778" is four characters, not too short to search for.
-    """
+    """Nothing to search for and nothing to find are different verdicts."""
 
     home = tmp_path / "home.py"
     home.write_text(f"FLOOR_HZ = {before}\n", encoding="utf-8")
@@ -461,13 +386,7 @@ def test_an_already_correct_home_is_not_demoted_into_the_hand_check(
 def test_a_home_the_scan_could_not_look_inside_is_reported_not_silent(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """#2062 class 3, reintroduced by the instrument built to end it.
-
-    A rung count of 12 has no rendering worth searching for, so the file is
-    never opened. Printing that as PROSE HOMES (0) would say "scanned, clean"
-    about a file carrying the superseded value on the same line as its
-    rationale - the exact silence this tool exists to break.
-    """
+    """#2062 class 3, reintroduced by the instrument built to end it."""
 
     home = tmp_path / "home.py"
     home.write_text(
@@ -507,17 +426,7 @@ def test_any_reading_with_nothing_to_search_for_lands_in_the_hand_check(
     tmp_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The same route as a short int, for the other shapes JSON can carry.
-
-    Deliberately NOT a claim about which shapes those are. A `null` is
-    natural in a measurement dump - a reading not measured this run - and a
-    census of the rest would be an unpinned completeness claim in a tool
-    whose subject is exactly that kind of prose.
-
-    The before dump uses the record form throughout because a bare dict is
-    read as a record: `{"x": {"a": 1}}` is a record missing its 'value', not
-    a dict-valued reading. `{"x": {"value": {"a": 1}}}` is how you say that.
-    """
+    """The same route as a short int, for the other shapes JSON can carry."""
 
     home = tmp_path / "home.py"
     home.write_text("MODE = 'ab'\n", encoding="utf-8")
@@ -550,13 +459,7 @@ def test_a_float_never_lands_in_the_hand_check_bucket() -> None:
 
 
 def test_a_rendering_that_rounded_away_its_last_digit_is_dropped() -> None:
-    """0.029 at one decimal place is "0.0" - three characters, no information.
-
-    This band is where the corpus lives: #2062 quotes rung deltas of -0.029
-    and -0.004, and its own headroom is 0.0041 dB. Length alone does not
-    catch it, and neither filter subsumes the other - "5" keeps a significant
-    digit and only the length rule rejects it.
-    """
+    """0.029 at one decimal place is "0.0" - three characters, no information."""
 
     assert f"{0.029:.1f}" == "0.0", "premise: the collapse is real"
     rendered = comparator.renderings(0.029)
@@ -653,15 +556,7 @@ def test_homes_resolve_relative_to_the_working_directory(
 
 
 def test_renderings_cover_the_decimal_places_this_repo_quotes() -> None:
-    """The two shapes this floor is actually written in must both match.
-
-    Not hypothetical: on `main` the S0 floor is written "1778" in
-    `jasper/audio_measurement/gating.py` and "1777.8" in
-    `jasper/active_speaker/crossover_v2_flow.py`. Full precision too, since a
-    test pin carries the repr. How MANY files carry each shape is deliberately
-    not stated - it would be a second unpinned copy of a count, in a tool
-    whose whole subject is that kind of drift.
-    """
+    """The two shapes this floor is actually written in must both match."""
 
     rendered = comparator.renderings(FLOOR_BEFORE)
     assert "1778" in rendered
@@ -699,11 +594,7 @@ def test_a_numeric_rendering_does_not_match_inside_a_longer_number(
 def test_one_hit_per_line_at_the_most_specific_rendering(
     tmp_path: pathlib.Path
 ) -> None:
-    """One site is one finding, not one per rendering that happens to match.
-
-    Line 2 is the case that discriminates: a table row quoting the same
-    reading rounded AND exact, where both "1778" and "1777.7778" match.
-    """
+    """One site is one finding, not one per rendering that happens to match."""
 
     home = tmp_path / "prose.txt"
     home.write_text(

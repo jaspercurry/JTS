@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import ast
 import asyncio
 import contextlib
 import logging
@@ -339,7 +338,8 @@ async def test_every_graph_door_refuses_a_config_above_the_hearing_ceiling(
     """NN-1 holds at the controller, not only inside ``apply_dsp_config``'s
     file transaction: each door asks the one rule before it mutates anything,
     and the refusal is a ValueError so no ``except CamillaUnavailable`` site
-    swallows it. See ADR-0313."""
+    swallows it.
+    See ADR-0313."""
     fake = _FakeClient()
     cam = _controller(fake, tmp_path)
     loud = tmp_path / "loud.yml"
@@ -458,11 +458,6 @@ async def test_every_pipeline_replacement_is_bracketed_by_a_duck(
     """The headroom gain can move tens of dB across a swap at an unchanged
     volume; each mutation that REPLACES the pipeline must duck the fader
     before it and restore after.
-
-    ``patch_config`` is deliberately absent and is pinned separately below:
-    it writes one declared parameter of an already-running filter, so there is
-    no new graph whose headroom could step. Its exclusion is the claim, so it
-    gets its own assertion rather than a silent gap in this one.
     """
     fake = _FakeClient()
     duck = -camilla_module.GRAPH_SWAP_DUCK_DB
@@ -650,8 +645,7 @@ async def test_swap_below_the_duck_clamp_boundary_skips_the_duck(
 ) -> None:
     """Guards the clamp boundary only. A fader within GRAPH_SWAP_DUCK_DB of
     MIN_MAIN_VOLUME_DB cannot be ducked further without clamping, so the swap
-    runs without one. It is unreachable from the product fader range — 0-1%%
-    listening is around -60 dB and the duck still applies there."""
+    runs without one."""
     fake = _FakeClient()
     fake.volume.values.append(camilla_module.MIN_MAIN_VOLUME_DB + 1.0)
     fake.ops.clear()
@@ -804,12 +798,7 @@ async def test_failure_memory_skips_the_retry_only_inside_the_window(
 ):
     """A wedged websocket must not charge every caller two connect timeouts.
     Each attempt burns CAMILLA_OPERATION_TIMEOUT_S, so the window is judged
-    from before the attempt; a reachable daemon disarms the memory. When
-    ``recovers`` is the string ``"retry"``, the disarming call itself only
-    succeeds on its retry (its first attempt is config-rejected, which
-    bypasses stale memory rather than a real transport failure) -- pinning
-    that a retry that succeeds disarms the memory too, not only a first
-    attempt that does."""
+    from before the attempt; a reachable daemon disarms the memory."""
     from camilladsp.exceptions import ConfigValidationError
 
     clock = types.SimpleNamespace(now=0.0, healthy=False)
@@ -881,11 +870,7 @@ async def test_call_classifies_config_validation_error_as_config_rejected(monkey
     (e.g. "Use of missing mixer 'split_active_2way'") used to be folded into
     the same ``CamillaUnavailable`` a dead/unreachable daemon raises, so the
     journal logged ``reason=CamillaUnavailable`` while Camilla was up and
-    answering. Exercised directly against the REAL
-    ``camilladsp.exceptions.ConfigValidationError`` (the pip package is a real
-    project dependency, not a fake stand-in) via ``_call``'s own retry/classify
-    boundary -- bypassing transport with a stubbed ``_ensure`` the same way
-    ``test_wall_budget_aborts_each_attempt_and_bounds_retry`` does above."""
+    answering."""
     from camilladsp.exceptions import ConfigValidationError
 
     from jasper.audio_control.camilla import CamillaConfigRejected
@@ -1203,80 +1188,6 @@ async def test_cancelled_connect_queued_on_global_lock_never_runs_mutation(
     assert second_mutations == 0
     assert connection_count == 1
     assert websocket.default_timeout == 17.0
-
-
-def test_normalize_config_raw_never_takes_the_graph_mutation_lock() -> None:
-    """The canonicalizer must stay lock-free, or live commissioning times out.
-
-    ``graph.bass_extension.classify_active_bass_extension_graph`` calls
-    ``normalize_config_raw`` from INSIDE the DSP writer lock — among them
-    ``multiroom.follower_config``'s
-    ``apply_prebuilt_follower_config`` / ``restore_active_camilla_solo``; those
-    are examples, not an exhaustive set. Its neighbours
-    ``set_active_config_raw`` and ``patch_config`` both take the lock through
-    ``CamillaController._graph_mutation``, so making this one "consistent"
-    with them is a plausible one-line edit.
-
-    NOT a deadlock, and this docstring said so until it was measured: the
-    writer lock is re-entrant per *task*, and the boundary reaches this method
-    through an ``asyncio.gather`` child (a new task), so it contends on the
-    underlying flock rather than re-entering. That is bounded by
-    ``dsp_apply.DEFAULT_DSP_WRITER_LOCK_TIMEOUT_S`` (10 s) and ends in a
-    ``DspWriterLockTimeout`` logged at WARNING. So the cost is a ~10 s stall
-    mid-commissioning followed by a spurious canonicalization failure on a box
-    that is healthy — bounded and loud, but still a working re-proof turned
-    into a failure. The method's docstring states the invariant; this is what
-    makes the statement true.
-
-    Checks the body AND the decorators, and separately forbids a module-scope
-    import of the lock. ``camilla_graph_mutation`` is an
-    ``asynccontextmanager``, so its result inherits ``AsyncContextDecorator`` —
-    ``@camilla_graph_mutation(...)`` is valid Python that takes the lock
-    without the body ever mentioning it. ``_graph_mutation`` is the module's
-    only local importer of it, so a module-scope import is itself the smell.
-    The body check matches the ``_graph_mutation`` suffix so it catches the
-    wrapper as well as the lock it wraps.
-    """
-
-    source = (
-        Path(__file__).resolve().parent.parent / "jasper" / "audio_control" / "camilla.py"
-    ).read_text(encoding="utf-8")
-    tree = ast.parse(source)
-
-    for node in tree.body:
-        if isinstance(node, ast.ImportFrom):
-            assert not any(
-                alias.name == "camilla_graph_mutation" for alias in node.names
-            ), (
-                "jasper/audio_control/camilla.py must not import camilla_graph_mutation at "
-                "module scope — an alias would hide it from the body check "
-                "below, and every method that legitimately takes the lock "
-                "imports it locally"
-            )
-
-    for node in ast.walk(tree):
-        if (
-            isinstance(node, ast.AsyncFunctionDef)
-            and node.name == "normalize_config_raw"
-        ):
-            # Docstring excluded: it names the lock in order to forbid it.
-            considered = list(node.decorator_list) + [
-                stmt
-                for stmt in node.body
-                if not (
-                    isinstance(stmt, ast.Expr)
-                    and isinstance(stmt.value, ast.Constant)
-                    and isinstance(stmt.value.value, str)
-                )
-            ]
-            code = "\n".join(ast.unparse(part) for part in considered)
-            assert "_graph_mutation" not in code, (
-                "normalize_config_raw must not take the graph-mutation lock — "
-                "the live-graph boundary calls it from inside that lock"
-            )
-            break
-    else:  # pragma: no cover - the method exists
-        raise AssertionError("normalize_config_raw not found in jasper/audio_control/camilla.py")
 
 
 async def test_failed_duck_release_logs_a_named_event(

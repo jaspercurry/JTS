@@ -2,20 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Decision-class + band-specific SNR gate (P1b).
-
-Pins the split SNR policy from "Level control and SNR" in
-docs/active-crossover-information-design.md:
-
-  - :data:`CROSSOVER_SNR_BANDS_HZ`'s first four rows are :data:`SNR_BANDS_HZ`,
-    the one room table, so the room and crossover tables cannot drift apart
-    (pinned in ``test_audio_measurement_boundary_ssot.py``).
-  - :func:`band_snr_verdicts` — magnitude/trim tiers at 25/20 dB (reusing
-    ``QualityModel.snr_ok_db``/``snr_warn_db``), the stricter 35 dB alignment
-    tier that rejects scalar-only evidence, and the worst-RELEVANT-band
-    partial-pass rule (a bad octave outside the window a decision depends on
-    must not veto it).
-"""
+"""Decision-class + band-specific SNR gate (P1b)."""
 from __future__ import annotations
 
 import math
@@ -68,18 +55,6 @@ def test_band_levels_dbfs_reports_true_band_power():
     """D1 (#1838): a band's ``level_dbfs`` is what a band-pass + RMS meter
     reads, in real dBFS — the defect that made the #1829 level solve read the
     room 18-39 dB too quiet.
-
-    Two independent known-power fixtures, both closed-form:
-
-    * a -20 dBFS sine parked mid-band reads -20 dBFS in its own band;
-    * white noise of known variance reads its exact band share,
-      ``level = 20*log10(sigma) + 10*log10(bandwidth / nyquist)``.
-
-    The pre-fix estimator (``sqrt(mean(power[mask])) / x.size``) returned a
-    per-BIN mean instead, low by ``7.27 + 10*log10(n_bins)``: -62.8 for the
-    sine and -111 for every one of the noise bands, saturating the evidence
-    flat. Tolerances are tight on purpose — this is arithmetic with a right
-    answer, not a heuristic.
     """
     # 1) Pure tone, well inside `mid` (2 kHz, clear of both band edges so no
     #    Hann skirt leaks across into `transition`).
@@ -118,10 +93,7 @@ def test_band_levels_dbfs_reports_true_band_power():
 def test_band_levels_dbfs_is_independent_of_capture_length():
     """The pre-fix estimator was not a stable statistic: because its per-bin
     mean diluted with ``n_bins``, the SAME stationary noise read -111.4 /
-    -114.4 / -117.1 dBFS over 1 / 2 / 4 s. That is why the SNR ratio only
-    cancelled when both sides shared a window length — and room correction's
-    ``capture_band_snr`` compares a full sweep capture against a separately
-    recorded, differently-sized noise WAV. Band power is length-invariant.
+    -114.4 / -117.1 dBFS over 1 / 2 / 4 s.
     """
     rng = np.random.default_rng(4242)
     # One wide band, so the reading is dominated by the scaling under test
@@ -142,14 +114,7 @@ def test_band_levels_dbfs_is_independent_of_capture_length():
 
 
 def _room_correction_sweep() -> tuple[np.ndarray, float, float, float]:
-    """Room correction's own sweep shape, rendered through the real generator.
-
-    ``correction/session.py``'s ``SessionConfig`` defaults: 20 Hz-20 kHz,
-    ~10 s @ 48 kHz. Returns ``(stimulus, peak_dbfs, f1, f2)`` — peak measured
-    directly off the rendered signal (not assumed from ``amplitude_dbfs``),
-    matching ``test_sweep_band_crest_factor_matches_the_rendered_sweep``'s
-    own rigor.
-    """
+    """Room correction's own sweep shape, rendered through the real generator."""
     f1, f2 = 20.0, 20000.0
     stimulus, _ = sweep.synchronized_swept_sine(
         f1=f1, f2=f2, duration_approx_s=10.0,
@@ -165,25 +130,6 @@ def test_band_levels_dbfs_rectangular_window_matches_the_sweep_law():
     matches the closed-form dwell-time law within a tight tolerance — on
     room correction's OWN sweep shape and OWN four bands, both "near the
     edge" and "mid-sweep".
-
-    ``sweep_band_crest_factor_db`` is the analytical peak-to-band-RMS law
-    for an exponential sweep, already validated to within 0.03-0.7 dB
-    against a RECTANGULAR-window measurement of the identical generator
-    (``test_sweep_band_crest_factor_matches_the_rendered_sweep`` in
-    ``tests/test_audio_measurement_program_analysis.py`` — see that test's
-    own docstring for why rectangular, not Hann, is the correct window for
-    a non-stationary sweep). This test applies the SAME check to
-    ``band_levels_dbfs(..., window="rectangular")`` directly, on room
-    correction's four capture-quality bands rather than a driver's SNR
-    solve bands.
-
-    ``sub_bass`` (20-80 Hz) sits at the very START of this low-to-high
-    sweep — the edge Hann attenuates hardest, and where the reported
-    #1847 bias was largest (~-10 dB). ``transition`` (350-1000 Hz) sits
-    ``ln(1000/20)/ln(20000/20) ≈ 57%`` into the sweep's duration — close to
-    Hann's PEAK gain, where the reported bias flipped positive (+4.0 dB).
-    One sweep therefore already exercises both regimes without a second
-    fixture.
     """
     stimulus, peak_dbfs, f1, f2 = _room_correction_sweep()
     levels = {
@@ -200,12 +146,7 @@ def test_band_levels_dbfs_rectangular_window_matches_the_sweep_law():
 
 
 def test_band_levels_dbfs_hann_default_still_biases_a_sweep():
-    """Contrast guard: the DEFAULT window is unchanged. A caller that does
-    not opt into ``window="rectangular"`` still sees #1847's bias on a
-    sweep — proving the fix is genuinely opt-in (the stationary-ambient
-    callers of this function are untouched) and that the reported bias is
-    real and reproducible on demand, not an artifact of one session's log.
-    """
+    """Contrast guard: the DEFAULT window is unchanged."""
     stimulus, peak_dbfs, f1, f2 = _room_correction_sweep()
     predicted_sub_bass = peak_dbfs - sweep_band_crest_factor_db(
         (f1, f2), (20.0, 80.0)
@@ -231,15 +172,7 @@ def test_band_levels_dbfs_rejects_an_unknown_window():
 
 
 def test_band_snr_verdicts_are_unchanged_by_the_band_power_rescale():
-    """The ratio consumers' cancellation, SHOWN rather than assumed (#1838).
-
-    ``band_snr_verdicts`` subtracts a noise level from a capture level. The
-    D1 rescale adds the SAME per-band offset to both sides whenever both are
-    measured over equal-length windows, so every ``estimated_snr_db`` and
-    every verdict must be byte-identical to what the pre-fix estimator
-    produced. This replays the pre-fix math locally (the deleted expression,
-    kept here as the reference) and asserts the verdict block matches.
-    """
+    """The ratio consumers' cancellation, SHOWN rather than assumed (#1838)."""
     rng = np.random.default_rng(770)
     capture = rng.normal(0.0, 0.05, SR)
     noise = rng.normal(0.0, 0.0008, SR)
@@ -553,11 +486,7 @@ def test_worst_band_verdict_none_when_nothing_covered():
 
 
 def test_worst_band_verdict_breaks_equal_verdict_ties_on_lowest_snr():
-    """Issue #2026's reproduction: all-`ok` sweep bands, 17 dB apart.
-
-    Table order would return `sweep_low` at 55 dB; the band that actually
-    limits the measurement is `sweep_high` at 38 dB.
-    """
+    """Issue #2026's reproduction: all-`ok` sweep bands, 17 dB apart."""
     bands = [
         {"band_id": "sweep_low", "band_hz": [800.0, 1269.9],
          "estimated_snr_db": 55.0, "verdict": "ok"},
@@ -572,11 +501,7 @@ def test_worst_band_verdict_breaks_equal_verdict_ties_on_lowest_snr():
 
 
 def test_worst_band_verdict_lowest_snr_wins_regardless_of_table_order():
-    """The pick is by value, not position — reversing the table cannot move it.
-
-    Guards the run-to-run instability reported on #2026, where which third
-    landed first changed the reported SNR by ~5 dB on noise seed alone.
-    """
+    """The pick is by value, not position — reversing the table cannot move it."""
     bands = [
         {"band_id": "sweep_low", "band_hz": [800.0, 1269.9],
          "estimated_snr_db": 38.0, "verdict": "ok"},
@@ -592,11 +517,7 @@ def test_worst_band_verdict_lowest_snr_wins_regardless_of_table_order():
 
 
 def test_worst_band_verdict_rank_still_dominates_snr():
-    """No-change guard on the REFUSAL path.
-
-    An `insufficient` band wins over every `ok` sibling even when its SNR is
-    the HIGHEST in the window, and even when it is last in table order.
-    """
+    """No-change guard on the REFUSAL path."""
     bands = [
         {"band_id": "sweep_low", "band_hz": [800.0, 1269.9],
          "estimated_snr_db": 5.0, "verdict": "ok"},
@@ -657,18 +578,7 @@ def test_band_snr_verdicts_worst_relevant_is_the_lowest_snr_ok_band():
 
 
 def test_magnitude_worst_relevant_is_the_lowest_of_equal_insufficient_bands():
-    """The LIVE magnitude route, which is where the tie-break actually bites.
-
-    ``program_analysis.response.driver_response`` uses :func:`band_snr_verdicts` with
-    ``decision_class="magnitude"``. A noisy room can put every band in the
-    driver's window at the same ``insufficient`` verdict — the exact shape
-    ``jasper.web.correction_crossover_backend``'s completion-time correction
-    reads (its own comment cites hardware run 19: 16.3 / 13.4 / 7.8 dB).
-
-    `worst_relevant` there is not a display value: the backend subtracts it
-    from the solver's requirement to size a level shortfall, so grading against
-    the first band in table order UNDERSTATES it and solves too quiet.
-    """
+    """The LIVE magnitude route, which is where the tie-break actually bites."""
     capture_bands = [
         {"band_id": "sub_bass", "band_hz": [20.0, 80.0], "level_dbfs": -30.0},
         {"band_id": "bass", "band_hz": [80.0, 160.0], "level_dbfs": -30.0},

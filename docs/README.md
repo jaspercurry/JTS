@@ -53,15 +53,10 @@ capture is a separate experiment.
 [ADR-0304](adr/0304-the-bass-level-axis-is-fixed-level-windows.md) records the
 level-axis decision and JTS3 research bounds.
 
-## Plans, research, and history
+## Plans and research
 
 [PLAN.md](../PLAN.md) owns current ordering. Other files named `plan`,
 `proposal`, `research`, `review`, or `audit` are inputs or records, not current
 operating references unless a current document says otherwise.
 
-- [Research material](research/)
 - [PipeWire low-latency research](RESEARCH-pipewire-low-latency.md)
-- [Historical records](historical/)
-
-Historical files preserve evidence and provenance. They do not describe the
-current repository or deployed speaker.

@@ -2,13 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""``jasper-audition``: what the door puts on each stream.
-
-The engine's own behaviour is ``tests/test_active_speaker_audition.py``'s. What
-is pinned here is only the CLI's contract: one JSON document on stdout, the
-refusal shape ``jasper/cli/_refusal.py`` owns, and the exit code agreeing with
-the ``status`` word that document carries.
-"""
+"""``jasper-audition``: what the door puts on each stream."""
 
 from __future__ import annotations
 

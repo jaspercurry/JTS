@@ -23,14 +23,7 @@ dtoverlay=hifiberry-dac8x
 
 
 def test_studio_dac8x_overlay_is_recognized_as_a_registered_i2s_hat() -> None:
-    """A Studio-configured box must not read as "no I2S HAT present" (#2250).
-
-    This parser intersects config.txt against the `dtoverlay` each registered
-    profile declares, and USB port-role resolution consumes the result. While
-    the Studio profile declared the BASE board's `hifiberry-dac8x`, a box
-    correctly running the Studio's own overlay matched nothing here and looked
-    like a speaker with no audio HAT at all.
-    """
+    """A Studio-configured box must not read as "no I2S HAT present" (#2250)."""
     content = "[all]\ndtoverlay=hifiberry-studio-dac8x\n"
 
     assert configured_i2s_overlays(content) == ("hifiberry-studio-dac8x",)

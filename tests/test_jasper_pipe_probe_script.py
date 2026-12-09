@@ -2,16 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Behavior pins for scripts/jasper-pipe-probe.
-
-Most cases go through the real CLI (subprocess + `analyze --json`), not an
-importlib direct-load: the script has no .py suffix, and
-importlib.util.spec_from_file_location returns None for an unrecognized
-suffix without an explicit loader. A few cases (record pairing/reassembly,
-click-sample location, SSH ControlPath construction) have no CLI surface
-at all -- they are exercised via a direct module load instead, see
-_load_module().
-"""
+"""Behavior pins for scripts/jasper-pipe-probe."""
 from __future__ import annotations
 
 import importlib.machinery
@@ -36,13 +27,7 @@ RATE = 48_000
 
 
 def _load_module():
-    """Direct import for reassemble_records(), which has no CLI surface.
-    Needs an explicit loader (the script's missing .py suffix defeats
-    spec_from_file_location's own suffix-based loader guess) AND
-    registration in sys.modules BEFORE exec_module runs: the script's
-    dataclasses combine with `from __future__ import annotations` (PEP
-    563 string annotations), and dataclass's own type resolution reads
-    `sys.modules[cls.__module__]` while the class body executes."""
+    """Direct import for reassemble_records(), which has no CLI surface."""
     loader = importlib.machinery.SourceFileLoader("jasper_pipe_probe", str(SCRIPT))
     spec = importlib.util.spec_from_file_location("jasper_pipe_probe", str(SCRIPT), loader=loader)
     assert spec is not None and spec.loader is not None
@@ -309,10 +294,7 @@ def _frame(payload: bytes, *, proto: int = 17, dport: int = 9891, frag: int = 0)
 def test_the_sniffers_jasper_imports_resolve_with_only_the_stdlib() -> None:
     """The sniffer runs under the box's system python3 -- no venv, nothing
     but PYTHONPATH=/opt/jasper -- so every module it imports has to be
-    stdlib-only. `-I -S` drops PYTHONPATH, the user site AND site-packages,
-    leaving only the stdlib plus the repo root inserted here, so a jasper
-    module that grows a third-party dependency fails here rather than on the
-    box, mid-capture, as a PERIOD_BYTES_ERROR nobody can read."""
+    stdlib-only."""
     imports = [
         line for line in jasper_pipe_probe.SNIFFER_SOURCE.splitlines()
         if line.startswith("from jasper")
@@ -332,8 +314,7 @@ def test_the_sniffer_kill_pattern_cannot_match_the_shell_that_runs_it() -> None:
     """`pkill -f` matches whole command lines, and the shell running cleanup
     carries the sniffer's path in its own argv -- so a bare-path pattern
     SIGTERMs that shell and the `rm -f` after it never runs, leaking a
-    root-owned multi-MB capture on the Pi every run. Anchoring to the
-    interpreter keeps the kill by-exact-path without matching itself."""
+    root-owned multi-MB capture on the Pi every run."""
     session = "abc12345"
     pattern = re.compile(jasper_pipe_probe.sniffer_kill_pattern(session))
     sniffer = jasper_pipe_probe.remote_sniffer_path(session)
@@ -352,8 +333,7 @@ def test_a_box_on_another_commit_is_refused_before_the_sniffer_runs(
 ) -> None:
     """The sniffer imports its parse from the BOX's /opt/jasper, so an
     install on another commit can read :9891 by another rule than this side
-    reassembles by. That is refused under its own exit code -- not
-    argparse's 2, not the blind-instrument 3 -- and nothing is written."""
+    reassembles by."""
     monkeypatch.setattr(jasper_pipe_probe, "resolve_target", lambda host: ("box", "pi"))
     monkeypatch.setattr(
         jasper_pipe_probe, "ssh_run",
@@ -377,12 +357,7 @@ def test_a_box_on_another_commit_is_refused_before_the_sniffer_runs(
 
 def test_the_sniffer_streams_payloads_while_tallying_the_rest() -> None:
     """#3509 item 1's evidence claim: the manifest's rejected_by_header is
-    produced by the sniffer running over real frames, not asserted anywhere.
-    Drives the shipped source's own loop -- so this also pins that the string
-    still compiles and its imports resolve. What each key SAYS belongs to
-    ref9891_pcap.classify_frame and is pinned there; what is pinned here is
-    that payloads stream out one by one while rejects accumulate per key,
-    and that traffic which never claimed the port does neither."""
+    produced by the sniffer running over real frames, not asserted anywhere."""
     sniffer: dict = {}
     exec(compile(jasper_pipe_probe.SNIFFER_SOURCE, "sniffer", "exec"), sniffer)
     good = bytes(_PERIOD)
@@ -526,9 +501,7 @@ def test_an_all_zero_capture_is_distinguishable_from_a_quiet_one() -> None:
 def test_locate_click_sample_finds_prominent_click_over_near_silence() -> None:
     """The tap sits after master volume (commonly ~-15 dB) and the
     crossover, so a healthy click can arrive at only a few hundred LSB out
-    of 32768 -- well under a full-scale-relative absolute threshold. A
-    ~1%-FS click over a near-silent background must still be located at
-    its exact sample."""
+    of 32768 -- well under a full-scale-relative absolute threshold."""
     n = RATE  # 1 s
     rng = np.random.default_rng(7)
     background = rng.integers(-3, 4, size=n)  # bounded: max magnitude 3 LSB
@@ -593,14 +566,7 @@ def test_locate_click_sample_rejects_peak_before_min_index() -> None:
 
 def test_ssh_control_path_stays_short_regardless_of_tmpdir(monkeypatch: pytest.MonkeyPatch) -> None:
     """ControlPath must not depend on TMPDIR: macOS's default TMPDIR is a
-    deep per-user path, and AF_UNIX sun_path caps at ~104 bytes. Reload the
-    module under a deliberately deep TMPDIR and confirm the constructed
-    path does not embed TMPDIR, and stays short enough to survive %C's own
-    EXPANSION, not just as written: %C is unexpanded here (ssh expands it,
-    not us) and replaces its own 2 literal characters with a 40-hex-char
-    SHA1 digest at connect time, so expanded_length = len(control_path) +
-    38. To keep the EXPANDED path under the ~104-byte sun_path cap, the
-    unexpanded string must stay under 104 - 38 = 66."""
+    deep per-user path, and AF_UNIX sun_path caps at ~104 bytes."""
     deep_tmpdir = "/private/var/folders/" + "x" * 40 + "/T/" + "y" * 40
     monkeypatch.setenv("TMPDIR", deep_tmpdir)
     monkeypatch.setattr(tempfile, "tempdir", None)  # force TMPDIR to be re-read, not cached

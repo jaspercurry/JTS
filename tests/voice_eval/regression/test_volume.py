@@ -5,37 +5,6 @@
 """Volume regression scenarios — pins the LLM-visible contract for the
 five volume tools (`get_volume`, `set_volume`, `adjust_volume`, `mute`,
 `unmute`) backed by `jasper.tools.audio.make_audio_tools`.
-
-Each scenario follows the same three-assertion shape as
-`test_subway.py`:
-
-  1. Trajectory: the model called the expected tool.
-  2. Outcome: the tool returned the expected fields.
-  3. Reality: the coordinator's persisted state matches what the tool
-     reported (read back via the side-channel handle, no extra paid
-     call).
-
-============================================================
-SIDE-EFFECT + COST NOTICE — read carefully before running
-============================================================
-These scenarios CHANGE THE SPEAKER VOLUME. The harness wires up the
-real source-aware `VolumeCoordinator`, so when the model calls
-`set_volume(20)` the speaker's actual output level moves. Each
-scenario **captures the prior listening level and restores it in a
-`finally`**, so a clean run leaves the speaker where it started — but
-a crash mid-turn could leave it altered. Skip via
-`JASPER_VOICE_EVAL_SKIP_PLAYBACK=1` when the household is using the
-speaker (volume is a speaker side-effect, same gate as playback).
-
-The coordinator drives CamillaDSP over a websocket, so these
-scenarios only do anything useful where CamillaDSP is reachable (the
-Pi). On a laptop the tools register but the coordinator can't reach
-Camilla; collection still works.
-
-Plus the usual paid LLM API cost per turn. PASS_K = 3 turns per
-scenario function. DO NOT loop or increase PASS_K without explicit
-human approval and confirmation that changing the volume is OK.
-============================================================
 """
 from __future__ import annotations
 
@@ -49,9 +18,7 @@ PASS_K = 3
 
 def _coordinator(harness):
     """The harness's VolumeCoordinator, or skip if registry wiring
-    regressed. Mirrors test_timer's `_reset_scheduler` side-channel
-    pattern — the coordinator is exposed via `test_state` so a
-    scenario can read+restore the level without a second paid call."""
+    regressed."""
     coord = harness.test_state.get("volume_coordinator")
     if coord is None:
         pytest.skip(
@@ -65,16 +32,7 @@ def _coordinator(harness):
 async def test_set_volume_absolute(harness, trial: int) -> None:
     """Asks 'set the volume to 20 percent' — the model should call
     `set_volume` with `percent=20` and the coordinator should apply
-    (close to) 20%.
-
-    The headline failure modes this catches:
-      - model answers conversationally without calling a tool
-        ('Okay, volume set to twenty') while nothing actually moves;
-      - model calls `adjust_volume` instead (relative) for an
-        absolute request;
-      - tool applies a wildly different level than requested.
-
-    Restores the prior level in a `finally`."""
+    (close to) 20%."""
     if _playback_skip():
         pytest.skip(
             "voice-eval: JASPER_VOICE_EVAL_SKIP_PLAYBACK=1 set — "
@@ -138,10 +96,7 @@ async def test_set_volume_absolute(harness, trial: int) -> None:
 async def test_adjust_volume_relative(harness, trial: int) -> None:
     """Asks 'turn it down a little' — the model should call
     `adjust_volume` with a small NEGATIVE delta (the tool docstring
-    maps 'a little' → ±5), not `set_volume`.
-
-    Catches: relative request misrouted to the absolute tool, or a
-    positive delta for a 'down' request (direction inversion)."""
+    maps 'a little' → ±5), not `set_volume`."""
     if _playback_skip():
         pytest.skip(
             "voice-eval: JASPER_VOICE_EVAL_SKIP_PLAYBACK=1 set — "
@@ -210,11 +165,7 @@ async def test_adjust_volume_relative(harness, trial: int) -> None:
 async def test_get_volume_reports_current_level(harness, trial: int) -> None:
     """Asks 'what's the volume?' — the model should call `get_volume`
     (and NOT change anything), and the reported percent should match
-    the level we seeded.
-
-    Catches: model answering a query by guessing instead of calling
-    the tool, and the loudest failure mode — the model speaking a
-    number that doesn't match what the tool returned."""
+    the level we seeded."""
     if _playback_skip():
         pytest.skip(
             "voice-eval: JASPER_VOICE_EVAL_SKIP_PLAYBACK=1 set — "
@@ -282,10 +233,7 @@ async def test_get_volume_reports_current_level(harness, trial: int) -> None:
 async def test_mute_then_unmute_round_trips_level(harness, trial: int) -> None:
     """Two turns: 'mute the speaker' then 'unmute'. The model must
     call `mute` then `unmute`, and unmute must restore the pre-mute
-    level (the coordinator's documented behaviour).
-
-    Catches: mute/unmute misrouted to set_volume(0)/set_volume(N),
-    and the unmute path losing the pre-mute level."""
+    level (the coordinator's documented behaviour)."""
     if _playback_skip():
         pytest.skip(
             "voice-eval: JASPER_VOICE_EVAL_SKIP_PLAYBACK=1 set — "

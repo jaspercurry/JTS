@@ -30,11 +30,9 @@ from .doctor_test_support import _fresh_cfg
     ("subway", {}, {}, "ok", "subway_not_configured"),
     ("subway", {"JASPER_SUBWAY_STATION_ID": "R31"}, {}, "ok", "subway_configured"),
     ("subway", {"JASPER_SUBWAY_STATION_ID": "unknown"}, {}, "warn", "subway_station_unknown"),
-    ("subway", {"JASPER_TRANSIT_CITIES": "", "JASPER_SUBWAY_STATION_ID": "R31"}, {}, "ok", "subway_not_configured"),
     ("bus", {}, {}, "ok", "bus_not_configured"),
     ("bus", {"JASPER_BUS_STOPS": "MTA_100001|4 Av"}, {}, "warn", "bus_key_missing"),
     ("bus", {"JASPER_BUS_STOPS": "MTA_100001|4 Av", "JASPER_MTA_BUSTIME_KEY": "test-bustime-key"}, {}, "ok", "bus_configured"),
-    ("bus", {"JASPER_TRANSIT_CITIES": "", "JASPER_BUS_STOPS": "MTA_100001"}, {}, "ok", "bus_not_configured"),
     ("weather", {}, {}, "ok", "weather_no_default"),
     ("weather", {}, {"weather_default_location": "Brooklyn"}, "ok", "weather_configured"),
     ("weather", {}, {"weather_default_lat": 40.7, "weather_default_lon": -74.0}, "ok", "weather_configured"),
@@ -647,14 +645,14 @@ def test_doctor_distinguishes_disabled_storage_from_missing_status(monkeypatch, 
 
 _ROUTES_VARS = (
     "GOOGLE_ROUTES_API_KEY",
-    "JASPER_TRANSIT_LAT",
-    "JASPER_TRANSIT_LON",
-    "JASPER_TRANSIT_DISPLAY_NAME",
+    "JASPER_WEATHER_LAT",
+    "JASPER_WEATHER_LON",
+    "JASPER_WEATHER_DISPLAY_NAME",
     "JASPER_TRAVEL_DEFAULT_MODE",
     "JASPER_HOSTNAME",
 )
 
-_ORIGIN = {"JASPER_TRANSIT_LAT": "40.758", "JASPER_TRANSIT_LON": "-73.985"}
+_ORIGIN = {"JASPER_WEATHER_LAT": "40.758", "JASPER_WEATHER_LON": "-73.985"}
 
 
 def _routes_cfg(monkeypatch, **vars_) -> Config:

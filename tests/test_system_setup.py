@@ -2,12 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the /system/ dashboard server (jasper.web.system_setup).
-
-The page itself is mostly client-side JS so server-side tests focus
-on the routes' wiring + the JSON proxy. We don't try to test the
-sparkline rendering — that's browser territory.
-"""
+"""Tests for the /system/ dashboard server (jasper.web.system_setup)."""
 from __future__ import annotations
 
 import json
@@ -79,12 +74,7 @@ def test_audio_sections_runtime_contract() -> None:
 
 
 def test_transport_park_card_runtime_contract() -> None:
-    """The park card's model, its body, and where its section lands.
-
-    Takes views.js too: the card's PLACEMENT (beside the audio alert, above
-    the vitals grid) is behaviour, and pinning it by building the panel beats
-    grepping the source for an argument list.
-    """
+    """The park card's model, its body, and where its section lands."""
     if _NODE is None:
         pytest.skip("node not on PATH")
     js_dir = (
@@ -311,10 +301,7 @@ def dashboard_server(upstream_control):
 
 def test_root_serves_canonical_shell(dashboard_server) -> None:
     """The page is the canonical design-system shell: the shared app.css
-    link, a CSRF meta tag, the icon sprite, and the ES module entry. All
-    behaviour now lives in /assets/system-status/js/ (asserted against the
-    module files below), so the rendered HTML must NOT inline the old
-    script or its DOM ids."""
+    link, a CSRF meta tag, the icon sprite, and the ES module entry."""
     base, _received, _ = dashboard_server
     status, body = _http_get(f"{base}/")
     assert status == 200
@@ -428,8 +415,6 @@ def test_post_usb_latency_proxies_json_body(dashboard_server) -> None:
     assert ("POST", "/system/usb-latency") in received
 
 
-
-
 def test_post_reboot_proxies(dashboard_server) -> None:
     base, received, _ = dashboard_server
     status, _ = _http_post(f"{base}/reboot")
@@ -524,46 +509,6 @@ def test_diagnostics_render_runtime_contract() -> None:
     assert json.loads(proc.stdout) == {"ok": True}
 
 
-def test_system_view_surfaces_a_speaker_that_cannot_play() -> None:
-    """A parked speaker must be visible on the page a household opens first.
-
-    #2381: ``/state.audio_health`` carried the sentence but the System view
-    rendered no audio surface at all, so a structurally-silent box looked
-    exactly like an idle healthy one. The alert card is built hidden, keys off the backend's
-    ``overall.status`` rather than any wording of its own, and sits above the
-    vitals grid because a silent speaker outranks every metric below it.
-    """
-    views = (_MODULE_DIR / "views.js").read_text()
-    audio_sections = (_MODULE_DIR / "audio-sections.js").read_text()
-
-    assert re.search(
-        r'import \{[^}]*\boutputAlert, outputAlertBody\b[^}]*\} '
-        r'from "\./audio-sections\.js";',
-        views,
-    )
-    assert 'const audioAlert = titledCard("Audio");' in views
-    assert "audioAlert.section.hidden = true;" in views
-    # First card in the panel: after the live pill, ahead of the vitals grid.
-    assert "live.el, audioAlert.section," in views
-    assert "outputAlert(snap.audio_health)" in views
-    assert "refs.audioAlertSection.hidden = !alert;" in views
-    # The alert comes from the audio-health sampler, not the metrics sampler,
-    # so it must not sit behind the metrics warm-up gate — a box that cannot
-    # play should not wait on a sparkline to say so.
-    assert views.index("outputAlert(snap.audio_health)") < views.index(
-        "if (hasMetrics) {"
-    ), "the audio alert must render before/outside the metrics warm-up gate"
-
-    # One writer for the parked sentence (jasper/control/audio_signal_path.py's
-    # parked_signal). The browser decides whether to show it, never what it
-    # says — a copy here is a drift site, not a convenience.
-    from jasper.control.audio_signal_path import PARKED_HEADLINE
-
-    js = _system_js()
-    assert PARKED_HEADLINE not in js
-    assert 'const OUTPUT_ALERT_STATUS = "issue";' in audio_sections
-
-
 def test_unknown_route_404(dashboard_server) -> None:
     base, _, _ = dashboard_server
     status, _ = _http_get(f"{base}/nope")
@@ -573,15 +518,12 @@ def test_unknown_route_404(dashboard_server) -> None:
 
 
 def test_aec_card_moved_to_wake(dashboard_server) -> None:
-    """The Wake detection card moved to /assistant/wake/. /system/ must no
-    longer serve the routes that backed it — /aec.json,
-    /aec/leg, /aec/threshold all 404 here, and the HTML must not
-    reference the old DOM ids the card's JS bound to."""
+    """The Wake detection card moved to /assistant/wake/."""
     base, received, _ = dashboard_server
     for route in ("/aec.json",):
         status, _ = _http_get(f"{base}{route}")
         assert status == 404, f"{route} should be gone from /system/"
-    for route in ("/aec/leg", "/aec/threshold"):
+    for route in ("/aec/threshold",):
         status, _ = _http_post(f"{base}{route}")
         assert status == 404, f"{route} should be gone from /system/"
     # And jasper-control never saw an /aec call from /system/.

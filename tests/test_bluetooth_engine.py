@@ -267,11 +267,7 @@ def _engine(reasons: list[str]) -> BluetoothEngine:
 
 
 def _default_reconcile_engine() -> BluetoothEngine:
-    """Deliberately constructed with NO ``accessory_reconcile=``.
-
-    That is the wiring jasper-web actually ships, and the only way a default
-    swapped for a stub fails here rather than only on hardware.
-    """
+    """Deliberately constructed with NO ``accessory_reconcile=``."""
     return _wire_fakes(BluetoothEngine())
 
 
@@ -420,11 +416,7 @@ async def test_an_unwritable_request_keeps_the_device_action_successful(
 
 @pytest.mark.parametrize("bond_succeeds", (True, False))
 async def test_trust_follows_the_bond(bond_succeeds: bool):
-    """Trust is granted only once BlueZ has actually bonded the device.
-
-    Why a trusted-but-unbonded device is stranded:
-    `NoCodeAgent._trust_device`.
-    """
+    """Trust is granted only once BlueZ has actually bonded the device."""
     engine = _engine([])
     bus = engine._bus
     assert isinstance(bus, _FakeBus)
@@ -454,13 +446,7 @@ async def test_pair_raises_the_bondable_flag_and_restores_it(
     monkeypatch,
     already_pairable: bool,
 ):
-    """BlueZ reads Pairable when it builds the pairing request.
-
-    Left low it sends "No bonding": the pair succeeds, no long-term key is
-    stored, and the bond dies on the next disconnect. Restored afterwards so
-    a pair does not leave the speaker admitting inbound pairings -- unless it
-    was already open, which is the user's own pairing window.
-    """
+    """BlueZ reads Pairable when it builds the pairing request."""
     calls: list[bool] = []
 
     async def fake_state(_adapter=None):
@@ -486,12 +472,7 @@ async def test_pair_raises_the_bondable_flag_and_restores_it(
 async def test_pair_leaves_an_open_pairing_window_alone_when_it_cannot_read_it(
     monkeypatch,
 ):
-    """An unreadable adapter is not the same answer as "was off".
-
-    Restoring on a failed pre-read lowers Pairable under a window the user
-    opened, leaving Discoverable=yes with Pairable=no -- a state the floor
-    watch never heals, because it only closes a window that is still pairable.
-    """
+    """An unreadable adapter is not the same answer as "was off"."""
     calls: list[bool] = []
 
     async def failing_state(_adapter=None):
@@ -608,13 +589,7 @@ async def test_engine_start_bounds_a_hung_connect_and_arms_recovery(monkeypatch)
 
 
 async def test_engine_start_arms_recovery_when_the_bus_socket_is_absent(monkeypatch):
-    """The dominant boot failure raises in the constructor, not in connect().
-
-    dbus-next opens the unix socket in `MessageBus.__init__`, so an absent or
-    refused system bus never reaches `connect()`. If that raise escapes the
-    guarded block, `_bus_recovery_required` stays False and the lazy recovery
-    no-ops for the life of the process while POST /scan still answers ok.
-    """
+    """The dominant boot failure raises in the constructor, not in connect()."""
 
     def _refused(**_kwargs):
         raise ConnectionRefusedError("system bus socket refused")
@@ -633,11 +608,7 @@ async def test_engine_start_arms_recovery_when_the_bus_socket_is_absent(monkeypa
 
 
 async def test_bus_recovery_restarts_an_observer_that_never_completed_init():
-    """A deferred bootstrap must not strand the live device list forever.
-
-    `observer.start()` is only otherwise called from `engine.start()`, so
-    without this the device list stays empty until the daemon restarts.
-    """
+    """A deferred bootstrap must not strand the live device list forever."""
 
     adapter = _FakeAdapter()
     engine = _scan_engine(adapter)

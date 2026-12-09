@@ -2,21 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for jasper.multiroom.state.read_grouping_state.
-
-The state reader is the fresh-read SSOT projection consumed by
-jasper-control's /state aggregator. These tests assert it (a) never reads
-os.environ, (b) re-reads the file on every call so a wizard save shows up
-immediately, (c) returns a JSON-able dict mirroring GroupingConfig, and
-(d) is total — a missing/malformed file resolves to the disabled snapshot
-without raising.
-
-Mirrors the house style in tests/test_multiroom_config.py: tmp_path-written
-env file, no network/subprocess, plain asserts. Runtime-health tests inject
-a fake unit-state reader (``unit_state_reader=``) so they never shell out to
-``systemctl`` and stay deterministic; the pure ``derive_grouping_runtime`` is
-tested directly with synthetic unit states.
-"""
+"""Unit tests for jasper.multiroom.state.read_grouping_state."""
 from __future__ import annotations
 
 import pytest
@@ -469,9 +455,7 @@ def test_enabled_valid_probes_the_planned_units(tmp_path):
 
 def _healthy_stream(name=None):
     """A snapserver registry where this leader's client is connected,
-    bound to our stream, audible — the all-clear stream probe. The
-    client name defaults to THIS machine's hostname because the derive's
-    own-client check compares against socket.gethostname()."""
+    bound to our stream, audible — the all-clear stream probe."""
     import socket
 
     name = name or socket.gethostname().strip()
@@ -544,10 +528,7 @@ def test_leader_tap_empty_is_degraded(tmp_path):
 def test_leader_without_injected_reader_is_degraded(tmp_path, monkeypatch):
     """PRODUCTION default: tap_path_reader falls back to
     active_leader_pipe_path (Increment 5 — the ACTIVE CamillaDSP config
-    scanned for the pipe sink). With no pipe-wired config on this
-    machine the leader honestly reads degraded, never a false-green
-    "streaming". Pin the statefile to a missing path so a dev machine
-    with real CamillaDSP state can't flip the result."""
+    scanned for the pipe sink)."""
     monkeypatch.setenv(
         "JASPER_CAMILLA_STATEFILE", str(tmp_path / "no-statefile.yml"),
     )
@@ -674,9 +655,7 @@ def test_real_reader_bounds_its_probe_and_stays_failsoft(monkeypatch):
 def test_grouping_response_parse_roundtrip():
     """parse(build(x)) == x. This is the guard that keeps jasper-control (the
     producer) and the /rooms /unbond consumer from drifting — both go through
-    these paired functions sharing GROUPING_RESPONSE_KEY. The C4 regression
-    (2026-06-09) was exactly this contract drifting: the producer nested under
-    a 'grouping' key while the consumer read bond_id at the top level."""
+    these paired functions sharing GROUPING_RESPONSE_KEY."""
     snap = {
         "enabled": True, "role": "follower", "channel": "right",
         "bond_id": "bond-1", "leader_addr": "jts.local",
@@ -706,11 +685,7 @@ def test_parse_grouping_response_unknown_cases_are_none():
 
 
 def test_parse_grouping_readiness_unknown_cases_are_none():
-    """Readiness requires an explicit bool verdict + string detail.
-
-    Missing/malformed data is unknown so bond preflight cannot accidentally
-    treat an old, partial, or corrupt peer response as permission to mutate.
-    """
+    """Readiness requires an explicit bool verdict + string detail."""
     assert parse_grouping_readiness({}) is None
     assert parse_grouping_readiness({GROUPING_READINESS_KEY: None}) is None
     assert parse_grouping_readiness({

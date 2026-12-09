@@ -16,7 +16,7 @@ from jasper.cli.doctor import _evidence, _shared, renderers
 from jasper.cli.doctor.renderers import _classify_mux_mode
 from jasper.playback_state.music_sources import MUSIC_SOURCES
 
-from .doctor_test_support import _fresh_cfg, _grouping_cfg, _make_unit_states_fake
+from .doctor_test_support import _fresh_cfg, _grouping_cfg
 
 
 def _seed_unit_states(**by_unit):
@@ -1007,11 +1007,9 @@ def test_renderer_checks_read_parked_on_bonded_follower(monkeypatch):
         ),
     )
     checks = [
-        lambda: renderers.check_librespot_running(None),
+        renderers.check_librespot_binary,
         renderers.check_shairport_sync_ap2,
-        renderers.check_nqptp_running,
-        renderers.check_jasper_mux,
-        renderers.check_bluealsa,
+        renderers.check_bluetooth_radio,
     ]
     for check in checks:
         r = check()
@@ -1029,7 +1027,7 @@ def test_renderer_checks_probe_normally_when_solo(monkeypatch):
         lambda *a, **k: _grouping_cfg(enabled=False),
     )
     monkeypatch.setattr(renderers.os.path, "isfile", lambda p: False)
-    r = renderers.check_librespot_running(None)
+    r = renderers.check_librespot_binary()
     assert r.status == "fail"  # binary missing probes through, no skip
 
 
@@ -1059,39 +1057,25 @@ def test_renderer_checks_treat_household_source_off_as_healthy(monkeypatch):
     )
 
     checks = (
-        lambda: renderers.check_librespot_running(None),
+        renderers.check_librespot_binary,
         renderers.check_shairport_sync_ap2,
-        renderers.check_bluealsa,
+        renderers.check_bluetooth_radio,
         renderers.check_bluetooth_pairing_policy,
     )
     for check in checks:
         result = check()
         assert result.status == "ok", result
-        assert result.reason == renderers.REASON_SOURCE_OFF
+        assert result.reason == _shared.REASON_SOURCE_OFF
 
 
 def test_renderer_check_fails_when_household_off_runtime_is_active(monkeypatch):
     monkeypatch.setattr(renderers, "parked_follower_result", lambda _label: None)
     monkeypatch.setattr(renderers, "source_intent_enabled", lambda source: False)
     _seed_unit_states(**{"librespot.service": {"active_state": "active"}})
-    result = renderers.check_librespot_running(None)
+    result = renderers.check_librespot_binary()
 
     assert result.status == "fail"
     assert result.reason == renderers.REASON_SOURCE_OFF_DRIFT
-
-
-def test_jasper_mux_skips_without_systemctl(monkeypatch):
-    """ADR-0233 rule 3: unreachable evidence (no systemctl) is `skipped`,
-    never `fail` — nothing was observed, so there is nothing to fail."""
-    monkeypatch.setattr(renderers, "parked_follower_result", lambda _label: None)
-    monkeypatch.setattr(
-        _evidence, "read_unit_states", _make_unit_states_fake(unavailable=True),
-    )
-    result = renderers.check_jasper_mux()
-
-    assert (result.status, result.reason) == (
-        "skipped", _shared.REASON_SYSTEMCTL_UNAVAILABLE,
-    )
 
 
 def test_renderer_check_fails_loud_on_invalid_source_intent(monkeypatch):
@@ -1101,7 +1085,7 @@ def test_renderer_check_fails_loud_on_invalid_source_intent(monkeypatch):
         raise RuntimeError("bad source intent")
 
     monkeypatch.setattr(renderers, "source_intent_enabled", invalid)
-    result = renderers.check_bluealsa()
+    result = renderers.check_bluetooth_radio()
 
     assert result.status == "fail"
     assert result.reason == renderers.REASON_SOURCE_INTENT_INVALID
@@ -1129,13 +1113,13 @@ def test_bluealsa_desired_on_fails_when_radio_is_blocked_or_powered_off(
         ),
     )
 
-    result = renderers.check_bluealsa()
+    result = renderers.check_bluetooth_radio()
 
     assert result.status == "fail"
     assert result.reason == renderers.REASON_BLUETOOTH_RADIO_NOT_READY
 
 
-def test_bluealsa_desired_on_proves_radio_and_units(monkeypatch):
+def test_bluetooth_desired_on_proves_the_radio(monkeypatch):
     from jasper.bluetooth.rfkill import BluetoothRfkillState
 
     monkeypatch.setattr(renderers, "parked_follower_result", lambda _label: None)
@@ -1145,16 +1129,12 @@ def test_bluealsa_desired_on_proves_radio_and_units(monkeypatch):
         "read_bluetooth_rfkill_state",
         lambda: BluetoothRfkillState(True, False, False),
     )
-    _seed_unit_states(**{
-        "bluealsa.service": {"active_state": "active"},
-        "bluealsa-aplay.service": {"active_state": "active"},
-    })
     monkeypatch.setattr(
         renderers, "run",
         lambda cmd: SimpleNamespace(returncode=0, stdout="Powered: yes\n", stderr=""),
     )
 
-    result = renderers.check_bluealsa()
+    result = renderers.check_bluetooth_radio()
 
     assert result.status == "ok"
     assert result.reason == ""
@@ -1169,7 +1149,7 @@ def test_bluealsa_desired_on_fails_when_rfkill_is_unreadable(monkeypatch):
 
     monkeypatch.setattr(renderers, "read_bluetooth_rfkill_state", unreadable_rfkill)
 
-    result = renderers.check_bluealsa()
+    result = renderers.check_bluetooth_radio()
 
     assert result.status == "fail"
     assert result.reason == renderers.REASON_BLUETOOTH_RADIO_UNVERIFIABLE
