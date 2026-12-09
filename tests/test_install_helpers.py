@@ -608,7 +608,7 @@ def test_persist_install_profile_does_not_rechmod_an_existing_state_dir(tmp_path
     assert stat.S_IMODE(state_dir.stat().st_mode) == 0o770
 
 
-#: A checkout the streambox rsync ships, and the manifest pip resolves from it.
+#: A checkout the streambox rsync ships, and its manifest.
 _CHECKOUT_FILES = ("jasper/__init__.py", "README.md", "docs/guide.md")
 _MANIFEST = (
     "[project]\n"
@@ -619,10 +619,6 @@ _MANIFEST = (
     "[project.optional-dependencies]\n"
     'streambox = ["jts-streambox-dep==1.0"]\n'
 )
-#: Base dependencies, no streambox extra: what a drifted extras name or a future
-#: `dynamic` looks like to the reader. Installing only the base and publishing
-#: would leave the box on new source with no runtime dependencies.
-_MANIFEST_WITHOUT_THE_EXTRA = _MANIFEST[: _MANIFEST.index("\n[project.opt")] + "\n"
 #: The top-level names the streambox install owns under INSTALL_DIR.
 _LIVE_ENTRIES = ("README.md", "docs", "jasper", "pyproject.toml")
 
@@ -699,8 +695,8 @@ def _run_install_streambox_jasper(
             source.write_text("new source\n", encoding="utf-8")
         (paths["repo"] / "pyproject.toml").write_text(checkout, encoding="utf-8")
         (paths["repo"] / "deploy").mkdir()
-        (paths["repo"] / "deploy/constraints-pi.pins").write_text(
-            "jts-base-dep==1.0\n", encoding="utf-8"
+        (paths["repo"] / "deploy/.requirements-streambox.txt").write_text(
+            "jts-base-dep==1.0 --hash=sha256:00\n", encoding="utf-8"
         )
         # The live tree this deploy is replacing, and a file the checkout no
         # longer ships (so the publish has a deletion to carry through).
@@ -848,7 +844,7 @@ def test_streambox_env_refresh_writes_the_profile_through_the_shared_lib(tmp_pat
 @pytest.mark.parametrize(
     "scenario",
     ["published", "orphaned_done_tree", "dependency_install_fails",
-     "manifest_declares_nothing", "publish_interrupted_early",
+     "publish_interrupted_early",
      "publish_interrupted_late", "repair_fails"],
 )
 def test_the_live_source_tree_changes_only_on_a_finished_install(
@@ -863,11 +859,6 @@ def test_the_live_source_tree_changes_only_on_a_finished_install(
     was still parked or already swapped."""
     result, paths = _run_install_streambox_jasper(
         tmp_path,
-        checkout=(
-            _MANIFEST_WITHOUT_THE_EXTRA
-            if scenario == "manifest_declares_nothing"
-            else _MANIFEST
-        ),
         pip_rc=1 if scenario == "dependency_install_fails" else 0,
         failed_staged_entries={
             "publish_interrupted_early": ("README.md",),
@@ -882,9 +873,9 @@ def test_the_live_source_tree_changes_only_on_a_finished_install(
         if paths["pip_calls"].exists()
         else ""
     )
-    constraints = paths["repo"] / "deploy/constraints-pi.pins"
-    editable = f"-c {constraints} --no-deps -e {install_dir}[streambox]"
-    staged_requirements = f"-c {constraints} -r {paths['staging']}/.deps.txt"
+    requirements = paths["repo"] / "deploy/.requirements-streambox.txt"
+    editable = f"--no-deps -e {install_dir}[streambox]"
+    staged_requirements = f"--require-hashes --no-deps -r {requirements}"
 
     if scenario in ("published", "orphaned_done_tree"):
         assert result.returncode == 0, result.stdout + result.stderr
@@ -917,68 +908,6 @@ def test_the_live_source_tree_changes_only_on_a_finished_install(
     assert not paths["staging"].exists()
     for name in (*_CHECKOUT_FILES, "pyproject.toml", "jasper/sentinel.py"):
         assert install_dir.joinpath(name).read_text(encoding="utf-8") == "old\n"
-    # A manifest that does not declare the extra never reaches pip at all.
-    reached_pip = f"install {staged_requirements}" in pip_calls
-    assert reached_pip is (scenario != "manifest_declares_nothing")
-
-
-#: Declared, and empty: what a retired extra or a mid-edit manifest looks like.
-#: Without the reader's guard this prints the base dependencies and exits 0,
-#: where a name the manifest does not declare at all fails on the lookup.
-_MANIFEST_WITH_AN_EMPTY_EXTRA = (
-    _MANIFEST_WITHOUT_THE_EXTRA + "[project.optional-dependencies]\nstreambox = []\n"
-)
-
-
-@pytest.mark.parametrize(
-    "extra, manifest, resolves",
-    [
-        pytest.param("full", None, True, id="full"),
-        pytest.param("streambox", None, True, id="streambox"),
-        pytest.param("fulll", None, False, id="undeclared-extra"),
-        pytest.param(
-            "streambox", _MANIFEST_WITH_AN_EMPTY_EXTRA, False, id="empty-extra"
-        ),
-    ],
-)
-def test_the_staged_manifest_reader_resolves_the_repo_extras(
-    tmp_path: Path, extra: str, manifest: str | None, resolves: bool
-):
-    """Each profile spells its extras name twice — the staged read and the
-    editable install — and the editable install no longer resolves anything.
-    A name the manifest does not declare must fail the deploy rather than
-    install the base dependencies and publish on top of them."""
-    install_dir = tmp_path / "opt/jasper"
-    staging = install_dir / ".staging"
-    (install_dir / ".venv/bin").mkdir(parents=True)
-    staging.mkdir()
-    if manifest is None:
-        shutil.copy(REPO_ROOT / "pyproject.toml", staging / "pyproject.toml")
-    else:
-        staging.joinpath("pyproject.toml").write_text(manifest, encoding="utf-8")
-    (install_dir / ".venv/bin/python").symlink_to(sys.executable)
-    pip = install_dir / ".venv/bin/pip"
-    pip.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
-    pip.chmod(0o755)
-
-    result = run_bash(
-        [
-            "-c",
-            " && ".join(
-                [
-                    f"source {shlex.quote(str(_INSTALL_SH))} >/dev/null",
-                    f"INSTALL_DIR={shlex.quote(str(install_dir))}",
-                    f"install_staged_dependencies {extra}",
-                ]
-            ),
-        ],
-        timeout=30,
-    )
-
-    assert (result.returncode == 0) is resolves, result.stderr
-    if resolves:
-        specs = staging.joinpath(".deps.txt").read_text(encoding="utf-8")
-        assert len(specs.splitlines()) >= 10
 
 
 def test_a_failed_publish_rename_never_deletes_the_staging_tree(tmp_path: Path):
@@ -1872,59 +1801,33 @@ def test_require_build_user_fails_fast_with_remediation(tmp_path):
     assert "before any packages or services were modified" in result.stderr
 
 
-# ----------------------------------------------------------------------
-# Pi-generated pip constraints (deploy/constraints-pi.pins)
-# ----------------------------------------------------------------------
-
-_GENERATE_CONSTRAINTS_SH = (
-    Path(__file__).parent.parent / "scripts" / "generate-pi-constraints.sh"
-)
-
-
-def _run_constraints_helper(repo_dir: Path) -> str:
-    """Source install.sh with REPO_DIR overridden; return the helper's
-    stdout (the constraints path, or empty when absent)."""
-    script = (
-        f"source {shlex.quote(str(_INSTALL_SH))} >/dev/null && "
-        f"REPO_DIR={shlex.quote(str(repo_dir))} && "
-        "jasper_pip_constraints_file"
-    )
+@pytest.mark.parametrize("exported", [True, False])
+def test_install_stops_without_the_exported_requirements(tmp_path, exported):
+    """A direct install.sh run with no uv.lock export from deploy-to-pi.sh
+    stops before any mutation; there is no open-range fallback."""
+    (tmp_path / "deploy").mkdir()
+    if exported:
+        (tmp_path / "deploy/.requirements-full.txt").write_text("", encoding="utf-8")
     result = run_bash(
-        ["-c", script],
+        [
+            "-c",
+            f"source {shlex.quote(str(_INSTALL_SH))} >/dev/null && "
+            f"REPO_DIR={shlex.quote(str(tmp_path))} && "
+            "require_python_requirements full",
+        ],
         timeout=5,
     )
-    assert result.returncode == 0, result.stderr
-    return result.stdout.strip()
+    assert (result.returncode == 0) is exported
 
 
-def test_install_and_generate_scripts_parse():
-    """bash -n over install.sh, every lib it sources and the constraints
-    generator."""
-    for path in (
-        _INSTALL_SH,
-        *sorted(_INSTALL_LIB_DIR.glob("*.sh")),
-        _GENERATE_CONSTRAINTS_SH,
-    ):
+def test_install_scripts_parse():
+    """bash -n over install.sh and every lib it sources."""
+    for path in (_INSTALL_SH, *sorted(_INSTALL_LIB_DIR.glob("*.sh"))):
         result = run_bash(
             ["-n", str(path)],
             timeout=5,
         )
         assert result.returncode == 0, f"{path}: {result.stderr}"
-
-
-def test_pip_constraints_file_absent_is_graceful_noop(tmp_path):
-    """No deploy/constraints-pi.pins → empty output, rc 0 — installs run
-    open-range exactly as before the feature existed."""
-    (tmp_path / "deploy").mkdir()
-    assert _run_constraints_helper(tmp_path) == ""
-
-
-def test_pip_constraints_file_present_is_echoed(tmp_path):
-    deploy = tmp_path / "deploy"
-    deploy.mkdir()
-    constraints = deploy / "constraints-pi.pins"
-    constraints.write_text("httpx==0.28.1\n", encoding="utf-8")
-    assert _run_constraints_helper(tmp_path) == str(constraints)
 
 
 # ----------------------------------------------------------------------

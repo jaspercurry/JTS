@@ -135,7 +135,9 @@ Auto-eject means the files may not be visible until you do.
 
 ## 3. Onboard
 
-Clone the repo and run the onboarder from your computer:
+Install [uv](https://docs.astral.sh/uv/) on your computer (the deploy
+exports the Python lock file with it). Then clone the repo and run the
+onboarder:
 
 ```sh
 git clone https://github.com/jaspercurry/JTS.git

@@ -70,3 +70,5 @@ CLAUDE.local.md
 # the stable A/B baseline for AEC engine + wake-word model swaps.
 # User-specific audio; never ship to the repo.
 reference-conditions/
+# scripts/deploy-to-pi.sh exports these from uv.lock on every deploy.
+deploy/.requirements-*.txt
