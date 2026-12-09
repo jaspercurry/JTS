@@ -86,8 +86,8 @@ detect_hardware_tier() {
 }
 
 # True when the detected/injected arch is a 64-bit ARM target JTS ships
-# prebuilt binaries for (CamillaDSP aarch64, librespot arm64 .deb,
-# CamillaGUI aarch64). 32-bit Pi OS (armv7l/armhf) — an easy Imager
+# prebuilt binaries for (CamillaDSP aarch64, librespot arm64 .deb).
+# 32-bit Pi OS (armv7l/armhf) — an easy Imager
 # mis-pick on a Zero 2 W, which is arm64-capable but often imaged 32-bit
 # — has no prebuilt path and fails deep in a fetch today.
 _hardware_tier_arch_supported() {
@@ -117,14 +117,14 @@ hardware_tier_preflight() {
     arch="${JASPER_HW_ARCH:-$(uname -m 2>/dev/null || echo unknown)}"
     if _is_truthy "${JASPER_ALLOW_UNSUPPORTED_ARCH:-0}"; then
         echo "  WARN: unsupported architecture '${arch}'; JASPER_ALLOW_UNSUPPORTED_ARCH=1 set —" >&2
-        echo "  proceeding, but the prebuilt CamillaDSP/librespot/CamillaGUI fetches will likely fail" >&2
+        echo "  proceeding, but the prebuilt CamillaDSP/librespot fetches will likely fail" >&2
         return 0
     fi
     cat >&2 <<EOF
 ERROR: unsupported architecture '${arch}'.
 
 JTS ships prebuilt 64-bit ARM binaries (CamillaDSP aarch64, librespot
-arm64, CamillaGUI aarch64) and is supported only on 64-bit Raspberry Pi
+arm64) and is supported only on 64-bit Raspberry Pi
 OS (Trixie). Re-flash with the 64-bit image, or set
 JASPER_ALLOW_UNSUPPORTED_ARCH=1 to attempt the install anyway (expect
 the prebuilt fetches to fail).

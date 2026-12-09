@@ -55,17 +55,6 @@ sha256 = "c8d860c68723d78aea3d3eef0861bfbd01aa2f52d81c768c4e359ccabf42cbb5"
 verification = "sha256sum -c in deploy/install.sh; JTS release asset bytes verified against upstream commit archive"
 
 [[artifact]]
-id = "camillagui-aarch64"
-kind = "release-archive"
-consumer = "deploy/lib/install/dsp-runtime.sh: install_camillagui"
-url = "https://github.com/HEnquist/camillagui-backend/releases/download/v${CAMILLAGUI_VERSION}/${bundle}"
-resolved_url = "https://github.com/HEnquist/camillagui-backend/releases/download/v4.1.0/bundle_linux_aarch64.tar.gz"
-version = "4.1.0"
-arch = "aarch64"
-sha256 = "9a5415b44dda58478f18de9fd572edf092f659fd5e45cbe8086ff5648dc089d7"
-verification = "sha256sum -c in deploy/install.sh"
-
-[[artifact]]
 id = "pycamilladsp"
 kind = "python-source-archive"
 consumer = "pyproject.toml"

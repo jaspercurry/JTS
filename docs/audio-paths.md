@@ -283,7 +283,6 @@ introduces no second mixer, second output device or new volume model.
 | Source slider (iPhone, Spotify Connect, BT phone, host USB) | Renderer-side, before the fan-in lane | yes | no |
 | Source amplitude (PCM data) | The WAV / TTS PCM buffer | yes | yes |
 | Assistant loudness matcher (auto) | jasper-fanin + provider profiles | n/a | yes |
-| CamillaGUI (expert door) | Third-party GUI on loopback `127.0.0.1:5005`, reached over an ssh tunnel | yes | yes |
 | Apple dongle Headphone | Hardware mixer | (pinned 100%) | (pinned 100%) |
 | TPA3255 amp | Physical knob | yes | yes |
 
@@ -302,9 +301,6 @@ Notes:
   attenuation happens, logs its own
   transitions as `event=fanin.program_duck`, and takes the depth from
   `JASPER_FANIN_TTS_PROGRAM_DUCK_DB` (cues: `JASPER_FANIN_TTS_CUE_DUCK_DB`).
-- CamillaGUI is an operator escape hatch, not part of the product path: it can
-  live-apply a config that raises `devices.volume_limit` past the 0 dB hearing
-  ceiling. [SECURITY.md](../SECURITY.md) owns that boundary and the remedy.
 - `listening_level` is the canonical user-facing volume in the
   VolumeCoordinator. It maps to `main_volume` for IDLE, AirPlay, and
   USB; for Spotify and BT, `main_volume` stays pinned at 0 dB and

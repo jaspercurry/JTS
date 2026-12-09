@@ -260,7 +260,6 @@ INSTALL_STEPS=(
     # After nginx_site: a failed nginx -t restores the previous site conf,
     # which may still include the :443 server and need its cert files.
     "retired_tls|both|retire_tls_leftovers|remove the private CA, server cert and :443 config earlier releases made"
-    "camillagui|full|install_camillagui|install the socket-activated CamillaGUI backend"
     "control_env_modes|both|widen_control_secret_env_modes|widen the config/state files jasper-control reads"
     # ADR-0172: the manifest is the LAST mutation, so reaching it proves every
     # row above succeeded under set -e. The doctor row after it is read-only.

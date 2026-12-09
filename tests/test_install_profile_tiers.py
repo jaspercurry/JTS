@@ -263,7 +263,6 @@ _FULL_TIER_FNS = (
     "install_jasper",
     "install_systemd_units",
     "install_nginx_site",
-    "install_camillagui",
     "regenerate_audio_cues",
 )
 _STREAMBOX_TIER_FNS = (
@@ -319,7 +318,7 @@ _ON_EVERY_PROFILE = (
     "build_manifest",
     "doctor",
 )
-_FULL_ONLY_STEPS = ("camillagui", "audio_cues")
+_FULL_ONLY_STEPS = ("audio_cues",)
 
 #: (earlier, later) orderings the install depends on, each with the failure
 #: it prevents.

@@ -52,6 +52,14 @@ JASPER_RETIRED_FILES=(
     "/opt/jasper/.cache/enhanced-aec"
     "/opt/jasper/.cache/webrtc-aec3-v2"
     "/var/lib/jasper/wifi_guardian.env"
+    "/etc/systemd/system/camillagui.socket"
+    "/etc/systemd/system/camillagui.service"
+    "/etc/systemd/system/camillagui-proxy.service"
+    "/etc/systemd/system/sockets.target.wants/camillagui.socket"
+    "/opt/camillagui"
+    "/etc/camillagui"
+    "/var/lib/camillagui"
+    "/var/log/camillagui.log"
     /opt/jasper/.venv/lib/python3*/site-packages/jasper_aec3
     /opt/jasper/.venv/lib/python3*/site-packages/jasper_aec3-*.dist-info
 )
@@ -68,6 +76,9 @@ JASPER_RETIRED_UNITS=(
     "jasper-enhanced-aec-install.service"
     "jasper-journal-review.timer"
     "jasper-journal-review.service"
+    "camillagui.socket"
+    "camillagui-proxy.service"
+    "camillagui.service"
 )
 
 retire_leftovers() {

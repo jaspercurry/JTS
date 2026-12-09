@@ -758,8 +758,6 @@ code = [
   "deploy/rpi-swap/**",
   "deploy/sysctl/**",
   "deploy/tmpfiles/**",
-  "deploy/systemd/camillagui*.service",
-  "deploy/systemd/camillagui.socket",
   "deploy/systemd/jasper-camilla.service",
   "deploy/systemd/jasper-control.service",
   "deploy/systemd/jasper-dac-init.service",

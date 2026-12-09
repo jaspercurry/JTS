@@ -1129,8 +1129,7 @@ park_streambox_brain_units() {
     local brain_unit
     for brain_unit in \
         jasper-voice.service jasper-aec-bridge.service jasper-aec-init.service \
-        jasper-aec-reconcile.service jasper-usbmic.service \
-        camillagui.socket camillagui.service camillagui-proxy.service; do
+        jasper-aec-reconcile.service jasper-usbmic.service; do
         systemctl disable --now "${brain_unit}" >/dev/null 2>&1 || true
     done
     # Both markers' only writer (jasper-aec-reconcile) is parked above, so

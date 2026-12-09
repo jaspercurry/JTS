@@ -3298,7 +3298,7 @@ def test_every_retired_unit_file_has_its_unit_stopped_first():
         Path(row).name
         for row in files.splitlines()
         if row.startswith("/etc/systemd/system/")
-        and row.endswith((".service", ".path", ".timer"))
+        and row.endswith((".service", ".path", ".timer", ".socket"))
     }
     assert unit_files
     assert unit_files == set(units.splitlines())
