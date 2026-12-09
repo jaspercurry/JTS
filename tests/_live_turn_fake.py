@@ -30,16 +30,21 @@ class RecordingMeter:
     """A billable-activity meter that records its marks in order."""
 
     def __init__(self) -> None:
-        self.marks: list[str] = []
+        self.marks: list[object] = []
 
     def mark_started(self) -> None:
         self.marks.append("started")
 
-    def mark_ended(self) -> None:
-        self.marks.append("ended")
+    def mark_ended(self, *, seconds: float | None = None) -> None:
+        self.marks.append(("ended", seconds))
 
 
 class FakeLiveTurn:
+    owns_interruption = False
+    continuous_input = False
+    backend_pending = False
+    backend_completed_at = 0.0
+
     def __init__(
         self,
         user_text: str | None = None,

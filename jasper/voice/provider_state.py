@@ -378,10 +378,12 @@ def barge_in_env_key(provider: str) -> str:
 
 
 def resolve_barge_in_enabled(provider: str, env: Mapping[str, str]) -> bool:
-    """Resolve the saved toggle; unset or an unknown provider reads off."""
-    if provider_by_id(provider) is None:
+    """Resolve the saved toggle, or the adapter's declared default."""
+    entry = provider_by_id(provider)
+    if entry is None:
         return False
-    return parse_bool_value(env.get(barge_in_env_key(provider), "")) is True
+    raw = env.get(barge_in_env_key(provider), "true" if entry.barge_in_default else "")
+    return parse_bool_value(raw) is True
 
 
 # read_barge_in_enabled runs once per turn-open on jasper-voice's event
