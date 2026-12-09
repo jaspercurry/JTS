@@ -15,10 +15,7 @@
 
 use crate::lane_resampler::LatencyMode;
 use anyhow::Result;
-use jasper_env::{
-    env_f32, env_f32_fallback, env_str, env_u32, env_u32_fallback, env_u32_positive_or_bail,
-    env_u64,
-};
+use jasper_env::{env_f32, env_f32_fallback, env_str, env_u32, env_u32_positive_or_bail, env_u64};
 
 use jasper_tts_protocol::{flush::DEFAULT_MAX_PENDING_FRAMES, loudness::AssistantLoudnessConfig};
 
@@ -37,8 +34,8 @@ pub use jasper_ring::RING_SLOT_FRAMES;
 /// out-of-range => error on BOTH sides, never a silent clamp).
 pub use jasper_ring::{MAX_N_SLOTS as RING_SLOTS_MAX, MIN_N_SLOTS as RING_SLOTS_MIN};
 
-/// Compile-time render geometry: the defaults `JASPER_FANIN_PERIOD_FRAMES` and
-/// `JASPER_FANIN_SAMPLE_RATE` resolve to. Named because the mixer's
+/// Compile-time render geometry: the fixed sample rate and the default
+/// `JASPER_FANIN_PERIOD_FRAMES` resolves to. Named because the mixer's
 /// period-counted cadences convert their millisecond intent at this geometry
 /// ([`periods_for_ms`]) — an operator override drifts them in wall time.
 pub(crate) const DEFAULT_PERIOD_FRAMES: u32 = 256;
@@ -353,14 +350,10 @@ impl Config {
 }
 
 fn parse_capture_geometry() -> Result<(u32, u32, u32)> {
-    let sample_rate = env_u32_positive_or_bail("JASPER_FANIN_SAMPLE_RATE", DEFAULT_SAMPLE_RATE)?;
+    let sample_rate = DEFAULT_SAMPLE_RATE;
     let period_frames =
         env_u32_positive_or_bail("JASPER_FANIN_PERIOD_FRAMES", DEFAULT_PERIOD_FRAMES)?;
-    let input_buffer_frames = env_u32_fallback(
-        "JASPER_FANIN_INPUT_BUFFER_FRAMES",
-        "JASPER_FANIN_BUFFER_FRAMES",
-        4096,
-    )?;
+    let input_buffer_frames = env_u32("JASPER_FANIN_INPUT_BUFFER_FRAMES", 4096)?;
 
     let min_buffer_frames = period_frames.saturating_mul(2);
     if input_buffer_frames < min_buffer_frames {
@@ -687,9 +680,7 @@ mod tests {
     fn from_env_uses_documented_defaults() {
         with_env(
             &[
-                ("JASPER_FANIN_SAMPLE_RATE", None),
                 ("JASPER_FANIN_PERIOD_FRAMES", None),
-                ("JASPER_FANIN_BUFFER_FRAMES", None),
                 ("JASPER_FANIN_INPUT_BUFFER_FRAMES", None),
                 ("JASPER_FANIN_TTS_SOCKET", None),
                 ("JASPER_FANIN_TTS_MAX_PENDING_FRAMES", None),
@@ -758,14 +749,12 @@ mod tests {
 
     #[test]
     fn zero_dimension_fails_the_parse_not_divide_by_zero() {
-        // `sample_rate` and `period_frames` are divided by with no runtime guard
-        // in release builds, so a valid-but-zero value must never construct a
-        // Config. It parks the unit instead of panic-aborting into a crash loop.
+        // `period_frames` is divided by with no runtime guard in release
+        // builds, so a valid-but-zero value must never construct a Config. It
+        // parks the unit instead of panic-aborting into a crash loop.
         for (key, raw) in [
             ("JASPER_FANIN_PERIOD_FRAMES", "0"),
-            ("JASPER_FANIN_SAMPLE_RATE", "0"),
             ("JASPER_FANIN_PERIOD_FRAMES", "  0 "),
-            ("JASPER_FANIN_SAMPLE_RATE", "00"),
         ] {
             with_env(&[(key, Some(raw))], || {
                 Config::from_env().expect_err("a zero dimension must fail the parse");
@@ -780,10 +769,6 @@ mod tests {
         with_env(&[("JASPER_FANIN_PERIOD_FRAMES", Some("512"))], || {
             let cfg = Config::from_env().expect("parses");
             assert_eq!(cfg.period_frames, 512);
-        });
-        with_env(&[("JASPER_FANIN_SAMPLE_RATE", Some("44100"))], || {
-            let cfg = Config::from_env().expect("parses");
-            assert_eq!(cfg.sample_rate, 44_100);
         });
     }
 
@@ -1015,31 +1000,11 @@ mod tests {
     #[test]
     fn assistant_loudness_keys_read_fanin_spelling_then_outputd_fallback() {
         type Read = fn(&AssistantLoudnessConfig) -> f32;
-        let pairs: [(&str, &str, Read); 6] = [
-            (
-                "JASPER_FANIN_ASSISTANT_OFFSET_LU",
-                "JASPER_OUTPUTD_ASSISTANT_OFFSET_LU",
-                |c| c.assistant_offset_lu,
-            ),
+        let pairs: [(&str, &str, Read); 2] = [
             (
                 "JASPER_FANIN_ASSISTANT_MAX_PEAK_DBFS",
                 "JASPER_OUTPUTD_ASSISTANT_MAX_PEAK_DBFS",
                 |c| c.max_peak_dbfs,
-            ),
-            (
-                "JASPER_FANIN_ASSISTANT_FALLBACK_SOURCE_LUFS",
-                "JASPER_OUTPUTD_ASSISTANT_FALLBACK_SOURCE_LUFS",
-                |c| c.fallback_source_lufs,
-            ),
-            (
-                "JASPER_FANIN_ASSISTANT_FALLBACK_SOURCE_PEAK_DBFS",
-                "JASPER_OUTPUTD_ASSISTANT_FALLBACK_SOURCE_PEAK_DBFS",
-                |c| c.fallback_source_peak_dbfs,
-            ),
-            (
-                "JASPER_FANIN_ASSISTANT_DEFAULT_TTS_ENVELOPE_LUFS",
-                "JASPER_OUTPUTD_ASSISTANT_DEFAULT_SILENCE_TARGET_LUFS",
-                |c| c.default_tts_envelope_lufs,
             ),
             (
                 "JASPER_FANIN_CONTENT_SILENCE_LUFS",
@@ -1342,20 +1307,6 @@ mod tests {
     }
 
     #[test]
-    fn legacy_buffer_env_var_still_sets_input_buffer() {
-        with_env(
-            &[
-                ("JASPER_FANIN_BUFFER_FRAMES", Some("2048")),
-                ("JASPER_FANIN_INPUT_BUFFER_FRAMES", None),
-            ],
-            || {
-                let cfg = Config::from_env().expect("legacy env must parse");
-                assert_eq!(cfg.input_buffer_frames, 2048);
-            },
-        );
-    }
-
-    #[test]
     fn ring_defaults_parse() {
         with_env(
             &[
@@ -1430,13 +1381,12 @@ mod tests {
     #[test]
     fn every_config_rejection_parks_the_unit() {
         for vars in [
-            vec![("JASPER_FANIN_SAMPLE_RATE", Some("not-a-number"))],
+            vec![("JASPER_FANIN_PERIOD_FRAMES", Some("not-a-number"))],
             vec![("JASPER_FANIN_PERIOD_FRAMES", Some("0"))],
-            vec![("JASPER_FANIN_SAMPLE_RATE", Some("0"))],
             vec![("JASPER_FANIN_HOST_CLOCK_PROBE_PPM", Some("1200"))],
             vec![("JASPER_FANIN_USB_DIRECT_PERIOD_FRAMES", Some("1025"))],
             vec![("JASPER_FANIN_TTS_PROGRAM_DUCK_DB", Some("3.0"))],
-            vec![("JASPER_OUTPUTD_ASSISTANT_OFFSET_LU", Some("invalid"))],
+            vec![("JASPER_FANIN_ASSISTANT_OFFSET_LU", Some("invalid"))],
             vec![
                 ("JASPER_FANIN_PERIOD_FRAMES", Some("512")),
                 ("JASPER_FANIN_INPUT_BUFFER_FRAMES", Some("512")),

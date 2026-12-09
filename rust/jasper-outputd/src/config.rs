@@ -195,7 +195,6 @@ pub struct Config {
     /// changes NO outputd behavior — the writer keys off `chip_ref_pcm` — and
     /// only lets `/state` self-describe why the writer is running.
     pub chip_ref_observe: bool,
-    pub chip_ref_tee_path: Option<String>,
     pub reference_udp_target: Option<String>,
     pub control_socket_path: Option<String>,
     /// Bonded-member return ring, armed by `jasper-grouping-reconcile`
@@ -255,7 +254,7 @@ pub struct Config {
 impl Config {
     pub fn from_env() -> Result<Self> {
         let backend = parse_backend()?;
-        let sample_rate = parse_sample_rate()?;
+        let sample_rate = SAMPLE_RATE;
         let sink_mode = parse_sink_mode()?;
         let period_frames =
             env_u32_positive_or_bail("JASPER_OUTPUTD_PERIOD_FRAMES", DEFAULT_PERIOD_FRAMES)?;
@@ -315,7 +314,7 @@ impl Config {
             active_lane,
             sink_mode,
         )?;
-        let config = Self {
+        Ok(Self {
             backend,
             sink_mode,
             content_channels,
@@ -335,7 +334,6 @@ impl Config {
             chip_ref_period_frames,
             chip_ref_buffer_frames,
             chip_ref_observe: env_bool("JASPER_OUTPUTD_CHIP_REF_OBSERVE", false)?,
-            chip_ref_tee_path: env_optional("JASPER_OUTPUTD_CHIP_REF_TEE_PATH"),
             reference_udp_target: env_optional("JASPER_OUTPUTD_REFERENCE_UDP_TARGET"),
             control_socket_path: env_optional("JASPER_OUTPUTD_CONTROL_SOCKET"),
             dac_content_ring,
@@ -347,11 +345,7 @@ impl Config {
             assistant_loudness: AssistantLoudnessConfig::from_env()?,
             active_lane,
             ring_active_endpoint,
-        };
-        if config.chip_ref_tee_path.is_some() && config.chip_ref_pcm.is_none() {
-            anyhow::bail!("JASPER_OUTPUTD_CHIP_REF_TEE_PATH requires JASPER_OUTPUTD_CHIP_REF_PCM");
-        }
-        Ok(config)
+        })
     }
 }
 
@@ -371,18 +365,6 @@ fn parse_backend() -> Result<BackendMode> {
         }
     };
     Ok(backend)
-}
-
-fn parse_sample_rate() -> Result<u32> {
-    let sample_rate = env_u32_positive_or_bail("JASPER_OUTPUTD_SAMPLE_RATE", SAMPLE_RATE)?;
-    if sample_rate != SAMPLE_RATE {
-        anyhow::bail!(
-            "JASPER_OUTPUTD_SAMPLE_RATE={} is unsupported; outputd core is fixed at {} Hz",
-            sample_rate,
-            SAMPLE_RATE
-        );
-    }
-    Ok(sample_rate)
 }
 
 fn parse_sink_mode() -> Result<SinkMode> {
@@ -447,7 +429,7 @@ fn parse_chip_ref_geometry(sample_rate: u32) -> Result<(u32, u32, u32)> {
     )?;
     if sample_rate % chip_ref_sample_rate != 0 {
         anyhow::bail!(
-            "JASPER_OUTPUTD_CHIP_REF_SAMPLE_RATE={} must divide JASPER_OUTPUTD_SAMPLE_RATE={} for exact chip-reference downsampling",
+            "JASPER_OUTPUTD_CHIP_REF_SAMPLE_RATE={} must divide the {} Hz core rate for exact chip-reference downsampling",
             chip_ref_sample_rate,
             sample_rate
         );
@@ -889,7 +871,6 @@ mod tests {
             assert_eq!(cfg.chip_ref_buffer_frames, DEFAULT_CHIP_REF_BUFFER_FRAMES);
             assert!(cfg.chip_ref_pcm.is_none());
             assert!(!cfg.chip_ref_observe);
-            assert!(cfg.chip_ref_tee_path.is_none());
             assert!(cfg.reference_udp_target.is_none());
             assert!(cfg.control_socket_path.is_none());
             // The solo contract: the round-trip lane is off.
@@ -1316,10 +1297,6 @@ mod tests {
                 ("JASPER_OUTPUTD_CHIP_REF_BUFFER_FRAMES", Some("1280")),
                 ("JASPER_OUTPUTD_CHIP_REF_OBSERVE", Some("1")),
                 (
-                    "JASPER_OUTPUTD_CHIP_REF_TEE_PATH",
-                    Some("/tmp/outputd-chip-ref.s16le"),
-                ),
-                (
                     "JASPER_OUTPUTD_REFERENCE_UDP_TARGET",
                     Some("127.0.0.1:9891"),
                 ),
@@ -1336,29 +1313,7 @@ mod tests {
                 assert_eq!(cfg.chip_ref_period_frames, 320);
                 assert_eq!(cfg.chip_ref_buffer_frames, 1280);
                 assert!(cfg.chip_ref_observe);
-                assert_eq!(
-                    cfg.chip_ref_tee_path.as_deref(),
-                    Some("/tmp/outputd-chip-ref.s16le")
-                );
                 assert_eq!(cfg.reference_udp_target.as_deref(), Some("127.0.0.1:9891"));
-            },
-        );
-    }
-
-    #[test]
-    fn chip_ref_tee_requires_chip_ref_pcm() {
-        with_env(
-            &[
-                ("JASPER_OUTPUTD_CHIP_REF_PCM", None),
-                (
-                    "JASPER_OUTPUTD_CHIP_REF_TEE_PATH",
-                    Some("/tmp/outputd-chip-ref.s16le"),
-                ),
-            ],
-            || {
-                let err = Config::from_env().unwrap_err().to_string();
-                assert!(err.contains("JASPER_OUTPUTD_CHIP_REF_TEE_PATH"), "{err}");
-                assert!(err.contains("JASPER_OUTPUTD_CHIP_REF_PCM"), "{err}");
             },
         );
     }
