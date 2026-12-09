@@ -17,8 +17,6 @@ from jasper.web import correction_crossover_flow as flow
 _JOURNEY_ENVS = {
     "JASPER_ACTIVE_SPEAKER_STAGED_METADATA_PATH": "staged.json",
     "JASPER_ACTIVE_SPEAKER_PATH_SAFETY_EVIDENCE": "path-safety.json",
-    "JASPER_ACTIVE_SPEAKER_COMMISSION_LOAD_STATE": "commission-load.json",
-    "JASPER_ACTIVE_SPEAKER_COMMISSION_RAMP_STATE": "commission-ramp.json",
 }
 _KEPT_ENVS = {
     "JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE": "design.json",
@@ -43,8 +41,6 @@ def test_reset_measurement_journey_clears_journey_keeps_driver_and_applied_state
 
     assert result["status"] == "cleared"
     assert sorted(result["cleared_ids"]) == [
-        "commission_load",
-        "commission_ramp",
         "path_safety",
         "staged_config",
     ]
@@ -70,13 +66,13 @@ def test_reset_measurement_journey_reports_actual_outcome_not_static_intent(
     as a full green clear (adversarial-review N1)."""
     _seed(monkeypatch, tmp_path)
     # Remove one journey file before the reset so it is already absent.
-    (tmp_path / _JOURNEY_ENVS["JASPER_ACTIVE_SPEAKER_COMMISSION_RAMP_STATE"]).unlink()
+    (tmp_path / _JOURNEY_ENVS["JASPER_ACTIVE_SPEAKER_PATH_SAFETY_EVIDENCE"]).unlink()
 
     result = backend.reset_measurement_journey()
 
     assert result["status"] == "cleared"  # already-absent is not an error
-    assert "commission_ramp" not in result["cleared_ids"]
-    assert result["missing_ids"] == ["commission_ramp"]
+    assert "path_safety" not in result["cleared_ids"]
+    assert result["missing_ids"] == ["path_safety"]
     assert result["error_ids"] == []
 
 
@@ -89,8 +85,8 @@ def test_handle_reset_returns_fresh_envelope_with_honest_reset_summary(
         "reset_measurement_journey",
         lambda: {
             "status": "partial",
-            "cleared_ids": ["commission_load"],
-            "missing_ids": ["staged_config"],
+            "cleared_ids": ["staged_config"],
+            "missing_ids": [],
             "error_ids": ["path_safety"],
             "kept_ids": ["design_draft", "baseline_profile", "startup_load"],
         },
@@ -114,8 +110,8 @@ def test_handle_reset_returns_fresh_envelope_with_honest_reset_summary(
     # and the errored file — the page branches on status != "cleared".
     assert payload["reset"] == {
         "status": "partial",
-        "cleared": ["commission_load"],
-        "missing": ["staged_config"],
+        "cleared": ["staged_config"],
+        "missing": [],
         "errors": ["path_safety"],
         "kept": ["design_draft", "baseline_profile", "startup_load"],
     }

@@ -37,11 +37,6 @@ from jasper.active_speaker import playback_route
 from jasper.active_speaker.crossover_v2 import conductor_context
 from jasper.active_speaker.crossover_v2.refusal_copy import CrossoverV2Refused
 from jasper.active_speaker.measurement import active_driver_targets
-from jasper.active_speaker.calibration_level import (
-    load_calibration_level_state,
-    update_calibration_level_state,
-)
-from jasper.active_speaker.safe_playback import load_safe_playback_state
 from jasper.active_speaker.commissioning_coordinator import build_commissioning_view
 from jasper.active_speaker.design_draft import declared_driver_spacing_m, load_design_draft
 from jasper.active_speaker.design_inputs import resolve_design_inputs
@@ -196,13 +191,6 @@ def _no_privileged_unit_actions(monkeypatch, tmp_path: Path):
         "jasper.control.restart_broker.manage_units",
         fake_manage_units,
     )
-    # Topology saves now stop the active-speaker safety session before parking.
-    # Keep that real state transition inside each test's isolated writable
-    # directory, as the deployed route does through its configured state path.
-    monkeypatch.setenv(
-        "JASPER_ACTIVE_SPEAKER_SAFE_PLAYBACK_STATE",
-        str(tmp_path / "safe_playback.json"),
-    )
     monkeypatch.setenv(
         "JASPER_OUTPUT_TOPOLOGY_PATH",
         str(tmp_path / "output_topology.json"),
@@ -220,17 +208,6 @@ def _event_record(caplog, event: str):
     parsed = parse_event(record.getMessage())
     assert parsed is not None
     return record, parsed[1]
-
-
-def _stub_audio_stops(monkeypatch, stops: list[str] | None = None) -> list[str]:
-    recorded = [] if stops is None else stops
-
-    def stop_safe() -> dict:
-        recorded.append("safe")
-        return {"status": "idle"}
-
-    monkeypatch.setattr(sound_active_speaker, "_active_speaker_stop_payload", stop_safe)
-    return recorded
 
 
 def _follower_post_status(base: str, path: str, session: dict) -> int:
@@ -1028,95 +1005,6 @@ def test_i2s_hat_save_reuses_start_only_reconcile_broker(monkeypatch):
     assert failed == {"ok": False, "error": "broker unavailable"}
 
 
-def test_active_speaker_stop_and_level_payloads_are_no_audio(
-    monkeypatch,
-    tmp_path: Path,
-):
-    monkeypatch.setenv(
-        "JASPER_ACTIVE_SPEAKER_SAFE_PLAYBACK_STATE",
-        str(tmp_path / "safe-playback.json"),
-    )
-    monkeypatch.setenv(
-        "JASPER_ACTIVE_SPEAKER_CALIBRATION_LEVEL_STATE",
-        str(tmp_path / "calibration-level.json"),
-    )
-    environment = {
-        "status": "pass",
-        "load_gate": "ready",
-        "ok_to_load_active_config": True,
-        "camilla_config": {
-            "classification": "active_startup_candidate",
-            "path": "/tmp/active.yml",
-        },
-        "safe_playback": {
-            "status": "not_implemented",
-            "playback_allowed": False,
-        },
-        "issues": [],
-    }
-
-    from jasper.active_speaker.safe_playback import arm_safe_playback_session
-
-    armed = arm_safe_playback_session(environment)
-    guarded = update_calibration_level_state(
-        action="set", requested_level_dbfs=-55, run_id=armed["session_id"],
-    )
-    status = load_safe_playback_state()
-    stopped = sound_active_speaker._active_speaker_stop_payload()
-    stopped_level = load_calibration_level_state()
-
-    assert armed["status"] == "armed"
-    assert armed["playback_allowed"] is False
-    assert guarded["test_signal"]["requested_level_dbfs"] == -70.0
-    assert guarded["issues"][0]["code"] == "upward_step_limited"
-    assert status["status"] == "armed"
-    assert stopped["status"] == "stopped"
-    assert stopped["playback"]["status"] == "stopped"
-    assert stopped["session_id"] == armed["session_id"]
-    assert stopped["calibration_level"]["test_signal"]["requested_level_dbfs"] == -80.0
-    assert stopped_level["test_signal"]["requested_level_dbfs"] == -80.0
-
-
-def test_active_speaker_stop_payload_survives_level_reset_failure(
-    monkeypatch,
-    tmp_path: Path,
-):
-    from jasper.active_speaker import calibration_level as level_mod
-
-    monkeypatch.setenv(
-        "JASPER_ACTIVE_SPEAKER_SAFE_PLAYBACK_STATE",
-        str(tmp_path / "safe-playback.json"),
-    )
-    environment = {
-        "status": "pass",
-        "load_gate": "ready",
-        "ok_to_load_active_config": True,
-        "camilla_config": {
-            "classification": "active_startup_candidate",
-            "path": "/tmp/active.yml",
-        },
-        "safe_playback": {
-            "status": "not_implemented",
-            "playback_allowed": False,
-        },
-        "issues": [],
-    }
-
-    def fail_reset(*args, **kwargs):
-        raise OSError("state path is unavailable")
-
-    from jasper.active_speaker.safe_playback import arm_safe_playback_session
-
-    arm_safe_playback_session(environment)
-    monkeypatch.setattr(level_mod, "update_calibration_level_state", fail_reset)
-
-    stopped = sound_active_speaker._active_speaker_stop_payload()
-
-    assert stopped["status"] == "stopped"
-    assert stopped["playback"]["status"] == "stopped"
-    assert stopped["calibration_level"]["status"] == "reset_failed"
-
-
 def _active_speaker_mono_topology_payload(
     *,
     card_id: str | None = "DAC8",
@@ -1188,13 +1076,10 @@ _ACTIVE_SPEAKER_STATE_FILENAMES = {
     "JASPER_OUTPUT_TOPOLOGY_PATH": "output_topology.json",
     "JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE": "design_draft.json",
     "JASPER_ACTIVE_SPEAKER_TONE_ARTIFACT_DIR": "tone-artifacts",
-    "JASPER_ACTIVE_SPEAKER_SAFE_PLAYBACK_STATE": "safe-playback.json",
     "JASPER_ACTIVE_SPEAKER_STAGED_CONFIG_PATH": "active_staged.yml",
     "JASPER_ACTIVE_SPEAKER_STAGED_METADATA_PATH": "active_staged.json",
     "JASPER_ACTIVE_SPEAKER_PATH_SAFETY_EVIDENCE": "path_safety.json",
     "JASPER_ACTIVE_SPEAKER_STARTUP_LOAD_STATE": "startup_load.json",
-    "JASPER_ACTIVE_SPEAKER_COMMISSION_LOAD_STATE": "commission_load.json",
-    "JASPER_ACTIVE_SPEAKER_COMMISSION_RAMP_STATE": "commission_ramp.json",
     "JASPER_ACTIVE_SPEAKER_BASELINE_PROFILE_STATE": "baseline_profile.json",
     "JASPER_ACTIVE_SPEAKER_BASELINE_CONFIG_PATH": "active_speaker_baseline.yml",
 }
@@ -1608,7 +1493,6 @@ def test_topology_save_kicks_hardware_and_grouping_reconcile(
     monkeypatch.setattr(
         "jasper.control.restart_broker.manage_units", fake_manage_units
     )
-    _stub_audio_stops(monkeypatch)
 
     saved = sound_active_speaker._save_output_topology_payload(
         _innomaker_topology_payload(active=False)
@@ -1653,7 +1537,6 @@ def _stub_reconcile(monkeypatch, result: dict) -> None:
 def test_a_topology_mutation_reports_the_reconcile_verdict_without_leaking_it(
     monkeypatch, tmp_path: Path, mutation, reconcile, status,
 ):
-    _stub_audio_stops(monkeypatch)
     if mutation == "save":
         def mutate():
             return sound_active_speaker._save_output_topology_payload(
@@ -1693,7 +1576,6 @@ def test_topology_save_parks_before_replacing_saved_layout(
         park_and_commit,
     )
     _stub_reconcile(monkeypatch, {"ok": True})
-    _stub_audio_stops(monkeypatch)
 
     saved = sound_active_speaker._save_output_topology_payload(
         _innomaker_topology_payload(active=False)
@@ -1721,7 +1603,6 @@ def test_topology_resave_converges_without_parking(monkeypatch, tmp_path, caplog
         "jasper.active_speaker.runtime_convergence.park_and_commit_topology",
         park_and_commit_topology,
     )
-    _stub_audio_stops(monkeypatch)
     _stub_reconcile(monkeypatch, {"ok": True})
     caplog.set_level(logging.INFO, logger=sound_active_speaker.logger.name)
 
@@ -1783,7 +1664,6 @@ def test_topology_save_does_not_restore_old_graph_for_a_post_write_read_failure(
         "_output_topology_payload",
         lambda: {"output_topology": {"status": "valid"}},
     )
-    _stub_audio_stops(monkeypatch)
 
     sound_active_speaker._save_output_topology_payload(
         _innomaker_topology_payload(active=False)
@@ -1795,12 +1675,7 @@ def test_topology_save_does_not_restore_old_graph_for_a_post_write_read_failure(
     assert load_output_topology(path).name != "Old layout"
 
 
-def test_topology_save_refuses_invalid_input_before_stopping_or_parking(monkeypatch):
-    monkeypatch.setattr(
-        sound_active_speaker,
-        "_active_speaker_stop_payload",
-        lambda: pytest.fail("invalid input must not stop audio"),
-    )
+def test_topology_save_refuses_invalid_input_before_parking(monkeypatch):
     monkeypatch.setattr(
         "jasper.active_speaker.runtime_convergence.park_and_commit_topology",
         lambda *_args, **_kwargs: pytest.fail("invalid input must not park audio"),
@@ -1808,21 +1683,6 @@ def test_topology_save_refuses_invalid_input_before_stopping_or_parking(monkeypa
 
     with pytest.raises(OutputTopologyError):
         sound_active_speaker._save_output_topology_payload({"name": "not a topology"})
-
-
-def test_topology_save_stops_audio_sessions_before_parking(monkeypatch):
-    events = _stub_audio_stops(monkeypatch)
-
-    monkeypatch.setattr(
-        "jasper.active_speaker.runtime_convergence.park_and_commit_topology",
-        lambda _topology, commit, **_kwargs: (
-            events.append("park") or _RuntimeMutation(commit())
-            if events == ["safe"]
-            else pytest.fail(f"expected all active audio sessions stopped first: {events}")
-        ),
-    )
-
-    sound_active_speaker._save_output_topology_payload(_innomaker_topology_payload(active=False))
 
 
 @pytest.mark.parametrize(
@@ -2413,7 +2273,6 @@ def test_reset_adopts_hardware_read_after_parking(monkeypatch):
         "jasper.active_speaker.runtime_convergence.park_and_commit_topology",
         park_and_commit,
     )
-    _stub_audio_stops(monkeypatch)
     monkeypatch.setattr(
         "jasper.active_speaker.reset.clear_active_speaker_setup_state", checked_clear,
     )
@@ -2433,7 +2292,6 @@ def test_reset_after_a_normal_save_clears_the_layout(
     monkeypatch.setenv(
         "JASPER_ACTIVE_SPEAKER_STAGED_CONFIG_PATH", str(tmp_path / "staged.yml")
     )
-    _stub_audio_stops(monkeypatch)
     monkeypatch.setattr(
         "jasper.active_speaker.reset.clear_active_speaker_setup_state",
         lambda: {"status": "cleared", "removed": []},
@@ -2454,8 +2312,6 @@ _RESET_UNLINKED_STATE_ENVS = (
     "JASPER_ACTIVE_SPEAKER_STAGED_METADATA_PATH",
     "JASPER_ACTIVE_SPEAKER_PATH_SAFETY_EVIDENCE",
     "JASPER_ACTIVE_SPEAKER_STARTUP_LOAD_STATE",
-    "JASPER_ACTIVE_SPEAKER_COMMISSION_LOAD_STATE",
-    "JASPER_ACTIVE_SPEAKER_COMMISSION_RAMP_STATE",
     "JASPER_ACTIVE_SPEAKER_BASELINE_PROFILE_STATE",
 )
 
@@ -2478,7 +2334,7 @@ def _stale_setup_state(
     for path in written:
         path.write_text('{"stale": true}\n', encoding="utf-8")
 
-    events = _stub_audio_stops(monkeypatch)
+    events: list[str] = []
 
     def stop_outputd(*_units, **_kwargs):
         events.append("outputd-stop")
@@ -2504,7 +2360,7 @@ def test_reset_stops_audio_before_it_unlinks_setup_state(monkeypatch, tmp_path: 
 
     payload = sound_active_speaker._reset_output_topology_payload({})
 
-    assert events == ["safe", "outputd-stop", "clear"]
+    assert events == ["outputd-stop", "clear"]
     assert payload["reset"]["status"] == "reset"
     assert [path for path in paths if path.exists()] == []
 
@@ -2515,7 +2371,7 @@ def test_reset_unlinks_nothing_when_the_audio_stop_fails(monkeypatch, tmp_path: 
     with pytest.raises(RuntimeError):
         sound_active_speaker._reset_output_topology_payload({})
 
-    assert events == ["safe", "outputd-stop"]
+    assert events == ["outputd-stop"]
     assert all(path.exists() for path in paths)
 
 
@@ -2547,7 +2403,6 @@ def test_reset_cleanup_failure_keeps_new_topology_and_does_not_restore_old_graph
         fail_cleanup,
     )
     _stub_reconcile(monkeypatch, {"ok": True})
-    _stub_audio_stops(monkeypatch)
 
     payload = sound_active_speaker._reset_output_topology_payload({})
 
@@ -2580,16 +2435,13 @@ BASELINE_CONFIG_PATH = "/var/lib/camilladsp/configs/active_speaker_baseline.yml"
 
 
 def _stub_baseline_apply(monkeypatch, *, applied_profile: bool = True):
-    """Stub the graph apply and collect finish cleanup/source restoration."""
+    """Stub the graph apply and collect its calls and source restoration."""
 
     apply_calls: list[dict] = []
     mux_commands: list[str] = []
 
     async def fake_apply_candidate(candidate=None, **kwargs):
         apply_calls.append(kwargs)
-        callback = kwargs.get("on_candidate_verified")
-        if callback is not None:
-            await callback()
         applied = {
             "status": "applied",
             "apply": {"result": "success", "active_config_path": BASELINE_CONFIG_PATH},
@@ -2650,72 +2502,15 @@ async def test_active_speaker_baseline_apply_converges_route_before_source_auto(
         assert payload["issues"][-1]["code"] == "output_route_not_ready"
 
 
-async def test_active_speaker_finish_proof_refusal_skips_cleanup(monkeypatch):
-    seen = {}
-
-    async def refuse_after_locked_refresh(**kwargs):
-        seen.update(kwargs)
-        return {
-            "status": "blocked",
-            "profile": {"candidate_fingerprint": "newer-candidate"},
-            "apply": None,
-            "issues": [
-                {"code": "baseline_graph_safety_proof_failed"}
-            ],
-        }
-
-    monkeypatch.setattr(
-        sound_active_speaker,
-        "_active_speaker_baseline_profile_apply_payload",
-        refuse_after_locked_refresh,
-    )
+async def test_active_speaker_finish_validates_the_graph_before_loading(monkeypatch):
+    apply_calls, _ = _stub_baseline_apply(monkeypatch)
 
     payload = await sound_active_speaker._active_speaker_finish_commissioning_payload(
-        camilla_factory=lambda: pytest.fail("refused apply must not open CamillaDSP"),
-    )
-
-    assert callable(seen["on_candidate_verified"])
-    assert payload["status"] == "blocked"
-    assert payload["commissioning_cleanup"] == {"status": "not_attempted"}
-
-
-async def test_active_speaker_finish_commissioning_clears_pending_ramp(
-    monkeypatch,
-    tmp_path: Path,
-):
-    from jasper.active_speaker.commission_ramp import (
-        _ramp_base_state,
-        _record_ramp_state,
-        load_ramp_state,
-        ramp_state_path,
-    )
-
-    for name, filename in (
-        ("JASPER_ACTIVE_SPEAKER_COMMISSION_RAMP_STATE", "ramp.json"),
-        ("JASPER_ACTIVE_SPEAKER_COMMISSION_LOAD_STATE", "commission-load.json"),
-        ("JASPER_ACTIVE_SPEAKER_SAFE_PLAYBACK_STATE", "safe-playback.json"),
-    ):
-        monkeypatch.setenv(name, str(tmp_path / filename))
-    _record_ramp_state({
-        **_ramp_base_state(ramp_state_path()),
-        "speaker_group_id": "main",
-        "confirmed_roles": ["woofer"],
-        "pending": {
-            "role": "tweeter",
-            "gain_db": -20.0,
-            "playback_id": "late-auto-ramp-step",
-        },
-        "last_action": "late_step",
-    })
-    _stub_baseline_apply(monkeypatch)
-
-    payload = await sound_active_speaker._active_speaker_finish_commissioning_payload(
-        camilla_factory=lambda: FakeCamilla("/tmp/prior.yml"),
+        candidate=object(), camilla_factory=lambda: FakeCamilla("/tmp/prior.yml"),
     )
 
     assert payload["status"] == "applied"
-    assert payload["commissioning_cleanup"]["ramp"]["status"] == "aborted"
-    assert load_ramp_state()["pending"] is None
+    assert [call["validate_before_load"] for call in apply_calls] == [True]
 
 
 @pytest.fixture(scope="module")

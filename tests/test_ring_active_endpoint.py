@@ -2724,7 +2724,6 @@ def _anchor_reemit_harness(
     applied=None,
     decision_status=None,
     reproof=None,
-    commission_loaded=False,
 ):
     """Stage `baseline-reemit` on a box whose boot graph is the startup anchor.
 
@@ -2795,19 +2794,6 @@ def _anchor_reemit_harness(
 
     monkeypatch.setattr(staging_mod, "staged_config_path", _staged_config_path)
     monkeypatch.setattr(staging_mod, "staged_metadata_path", _staged_metadata_path)
-
-    # Commission-load state is stubbed in BOTH directions on purpose: the live
-    # default path would otherwise decide this test's outcome from whatever the
-    # dev machine happens to have on disk.
-    def _commission_load_state(*_args, **_kwargs):
-        return (
-            {"status": "loaded", "target": "mono/tweeter",
-             "candidate_config_path": "/var/lib/camilladsp/configs/commissioning.yml"}
-            if commission_loaded
-            else {}
-        )
-    monkeypatch.setattr(startup_load, "load_commission_load_state", _commission_load_state)
-    monkeypatch.setattr(cli, "load_commission_load_state", _commission_load_state)
 
     # (safe-graph status, classification, which slot carries it). The last two
     # are the DISCRIMINATOR cases: `preserve_current` is also how an approved
@@ -2889,9 +2875,9 @@ def test_reemit_staged_startup_anchor_reports_facts_and_prints_nothing(
 ):
     """The engine hands back a report; the operator text is the CLI's (row 7.4).
 
-    Asserted on the report's own fields rather than on printed lines, in both
-    directions — a re-emit and a refusal — because a pin on the text would put
-    the surface concern back into the engine that this boundary took out of it.
+    Asserted on the report's own fields rather than on printed lines, because a
+    pin on the text would put the surface concern back into the engine that
+    this boundary took out of it.
     """
     from jasper.active_speaker.graph_types import GRAPH_ALL_MUTED_ACTIVE_STARTUP
     from jasper.active_speaker.startup_load import reemit_staged_startup_anchor
@@ -2911,17 +2897,6 @@ def test_reemit_staged_startup_anchor_reports_facts_and_prints_nothing(
     ), done
     assert done.preview is False and done.statefile_written is True, done
     assert done.byte_count == len(h.live_config.read_text(encoding="utf-8")), done
-
-    refused = _anchor_reemit_harness(monkeypatch, tmp_path, commission_loaded=True)
-    stopped = reemit_staged_startup_anchor(
-        refused.topology,
-        device=RING_ACTIVE_PLAYBACK_DEVICE,
-        source="explicit_endpoint_ring",
-        statefile=refused.statefile,
-    )
-    assert stopped.reason == "commission_load_active", stopped
-    assert stopped.active_target == "mono/tweeter", stopped
-    assert stopped.written_path is None and stopped.byte_count == 0, stopped
 
     captured = capsys.readouterr()
     assert (captured.out, captured.err) == ("", ""), captured
@@ -3153,61 +3128,6 @@ def test_baseline_reemit_refuses_a_preserved_non_anchor_graph(
     _assert_anchor_untouched(h)
 
 
-def test_baseline_reemit_refuses_while_a_commission_load_is_active(
-    monkeypatch, tmp_path
-):
-    """Single-flight against a live commission load (review H-N1).
-
-    The path this command publishes over is not only the boot graph — it is the
-    universal RE-MUTE anchor of the audible commissioning flow. Four controls
-    reload exactly it, and one of them is the operator's own by-ear stop during a
-    Stage-5 ramp (`commission-ramp ack --outcome too_loud`). Re-pointing that
-    file at a different endpoint while a driver is armed at level moves the stop
-    button while it is the thing standing between a driver and a bad load.
-
-    So this refuses, exactly as `_cmd_commission_load` already refuses for the
-    same shared artifact, and the refusal is checked to write nothing.
-    """
-    from jasper.cli.active_speaker import main
-
-    h = _anchor_reemit_harness(monkeypatch, tmp_path, commission_loaded=True)
-    out = io.StringIO()
-    with contextlib.redirect_stdout(out):
-        code = main([
-            "baseline-reemit",
-            "--endpoint", "ring",
-            "--statefile", str(h.statefile),
-        ])
-    text = out.getvalue()
-
-    assert code == 1
-    assert "commission-rollback" in text, text
-    _assert_anchor_untouched(h)
-
-
-def test_baseline_reemit_force_overrides_the_commission_load_refusal(
-    monkeypatch, tmp_path
-):
-    """`--force` is the documented escape hatch, and it actually passes.
-
-    Same escape the sibling refusal offers. Asserted because a guard whose
-    override does not work is a guard an operator cannot get past in the one
-    situation they need to.
-    """
-    from jasper.cli.active_speaker import main
-
-    h = _anchor_reemit_harness(monkeypatch, tmp_path, commission_loaded=True)
-    code = main([
-        "baseline-reemit",
-        "--endpoint", "ring",
-        "--force",
-        "--statefile", str(h.statefile),
-    ])
-    assert code == 0
-    assert h.live_config.read_text(encoding="utf-8") != "stale: true\n"
-    assert f"config_path: {h.live_config}" in h.statefile.read_text(encoding="utf-8")
-
-
 def test_baseline_reemit_published_evidence_names_no_temp_proof_dir(
     monkeypatch, tmp_path
 ):
@@ -3432,47 +3352,3 @@ def test_baseline_reemit_refuses_a_held_anchor_and_publishes_nothing(
     assert waited < 20.0, waited
     # The outgoing pair AND the statefile survive untouched.
     _assert_anchor_untouched(h)
-
-
-def test_anchor_and_driver_commission_refusals_use_DISTINCT_reason_strings(
-    monkeypatch, tmp_path
-):
-    """The two single-flight refusals are machine-readable and NOT the same token.
-
-    `baseline-reemit` answers `commission_load_active`; its sibling
-    `commission-load` answers `commission_load_already_active`. They refuse for
-    related reasons over the same shared artifact, which is exactly why a caller
-    parsing `--json` has to be able to tell them apart: one says "an anchor
-    re-emit was refused", the other says "a second driver arm was refused", and
-    the remedies differ.
-
-    Pinned APART rather than together — asserting only that each is non-empty,
-    or that both contain "commission_load", would let a future tidy-up collapse
-    them into one token and silently merge two distinct outcomes.
-    """
-    import json as _json
-
-    from jasper.cli.active_speaker import main
-
-    h = _anchor_reemit_harness(monkeypatch, tmp_path, commission_loaded=True)
-    out = io.StringIO()
-    with contextlib.redirect_stdout(out):
-        code = main([
-            "baseline-reemit",
-            "--endpoint", "ring",
-            "--json",
-            "--statefile", str(h.statefile),
-        ])
-    assert code == 1
-    payload = _json.loads(out.getvalue())
-    assert payload["status"] == "refused", payload
-    assert payload["reason"] == "commission_load_active", payload
-    sibling_out = io.StringIO()
-    with contextlib.redirect_stdout(sibling_out):
-        sibling_code = main(["commission-load", "--group", "mono", "--role", "tweeter", "--json"])
-    sibling = _json.loads(sibling_out.getvalue())
-    assert sibling_code == 1
-    assert sibling["reason"] == "commission_load_already_active", sibling
-    assert payload["reason"] != sibling["reason"]
-    # The refusal is actionable as DATA too, not only as prose.
-    assert payload["active_target"] == "mono/tweeter", payload

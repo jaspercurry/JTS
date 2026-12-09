@@ -2400,8 +2400,6 @@ def test_v2_session_start_ensures_preview_and_survives_start_over_then_reapply(
     for env_name in (
         "JASPER_ACTIVE_SPEAKER_STAGED_METADATA_PATH",
         "JASPER_ACTIVE_SPEAKER_PATH_SAFETY_EVIDENCE",
-        "JASPER_ACTIVE_SPEAKER_COMMISSION_LOAD_STATE",
-        "JASPER_ACTIVE_SPEAKER_COMMISSION_RAMP_STATE",
     ):
         monkeypatch.setenv(env_name, str(tmp_path / f"{env_name.lower()}.json"))
     monkeypatch.setattr(reset_flow, "handle_status", lambda *, capture=None: ({}, 200))

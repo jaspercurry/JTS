@@ -35,11 +35,8 @@ nothing checks it against pyproject's `console_scripts` or the `ExecStart`
 lines under `deploy/`, so it asserts only that the daemons LISTED register —
 never that the list is every daemon that swaps. The frozen set below does not
 close that gap either: it catches a mutator call appearing in a NEW module, but
-a new CALLER of an already-frozen module is invisible to it. Both misses have
-happened here — `jasper-active-speaker` swaps through
-`commission_wiring.commission_load_config`, a module already in the frozen set,
-and was found by review rather than by either guard. Adding a provenance check
-is the tightening these two tables still want.
+a new CALLER of an already-frozen module is invisible to it. Adding a
+provenance check is the tightening these two tables still want.
 """
 from __future__ import annotations
 
@@ -79,11 +76,6 @@ _ENTRY_POINTS = {
     # `jasper-fanin-coupling-reconcile` — `reconcile_current_dsp` reloads the
     # profile config (jasper/sound/runtime.py).
     "jasper/fanin/coupling_reconcile.py": "main",
-    # `jasper-active-speaker` — commissioning applies the candidate graph
-    # inline. Its mutator call lives in `commission_wiring.py`, so the frozen
-    # set below sees nothing new when a caller like this one is added; only
-    # this table catches it.
-    "jasper/cli/active_speaker.py": "main",
     # `jasper-aec-commission` — an OWNER-reason row rather than a graph-swap
     # one, and the one that shows why the reason matters: it swaps nothing,
     # but its `prepare_volume`/`restore_volume` pair writes the fader through
