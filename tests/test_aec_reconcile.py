@@ -83,8 +83,6 @@ def _unit_command_indices(
     ]
 
 
-
-
 def _env_assignments(path: Path) -> dict[str, str]:
     return dict(
         line.split("=", 1)

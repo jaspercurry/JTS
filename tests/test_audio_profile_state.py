@@ -6,53 +6,27 @@ import pytest
 
 from jasper.chip_aec.health import ACTION_RECOMMISSION, AlignmentHealth
 from jasper.runtime_config.audio_profile_state import (
-    AecIntent,
     MicProbe,
-    PROFILE_AUTO,
-    PROFILE_CUSTOM,
     RuntimeAecEnv,
     build_audio_profile_status,
-    infer_audio_input_profile,
-    intent_from_env,
-    profile_env_updates,
-    resolve_audio_input_intent,
     runtime_env_from_mapping,
 )
-from jasper.cli.doctor import aec as doctor_aec
 
 
 def test_runtime_env_from_mapping_prefers_fresh_env_file_over_process_env():
     runtime = runtime_env_from_mapping(
         {"JASPER_AEC_CHIP_AEC_ENABLED": "1"},
-        process_env={
-            "JASPER_AEC_CHIP_AEC_ENABLED": "0",
-            "JASPER_MIC_DEVICE_CHIP_AEC_150": "udp:9887",
-        },
+        process_env={"JASPER_AEC_CHIP_AEC_ENABLED": "0"},
     )
 
     assert runtime.chip_enabled is True
-    assert runtime.chip_aec_150_device == "udp:9887"
 
 
-_CHIP_INTENT = AecIntent(mode="auto", chip_aec_enabled=True)
-_EXTRA_BEAMS_INTENT = AecIntent(
-    mode="auto",
-    chip_aec_enabled=True,
-    chip_aec_150_enabled=True,
-    chip_aec_210_enabled=True,
-)
 _READY = AlignmentHealth("ready")
 _READY_CHIP_RUNTIME = RuntimeAecEnv(
     primary_device="udp:9876",
     chip_enabled=True,
     chip_aec_alignment=_READY,
-)
-_EXTRA_BEAMS_RUNTIME = RuntimeAecEnv(
-    primary_device="udp:9876",
-    chip_enabled=True,
-    chip_aec_alignment=_READY,
-    chip_aec_150_device="udp:9887",
-    chip_aec_210_device="udp:9888",
 )
 _MANAGED_XVF = MicProbe(xvf_present=True, capture_channels=6, recommended_channels=6)
 _MISMATCHED_XVF = MicProbe(
@@ -64,6 +38,9 @@ _MISMATCHED_XVF = MicProbe(
     geometry="square",
     chip_beam_plan="xvf_square_fixed_150_210",
 )
+_NO_MIC = MicProbe(xvf_present=False, capture_channels=None)
+
+
 def _disclosed_runtime(**kwargs) -> RuntimeAecEnv:
     return RuntimeAecEnv(
         chip_aec_alignment=AlignmentHealth(
@@ -77,200 +54,131 @@ def _disclosed_runtime(**kwargs) -> RuntimeAecEnv:
 
 _STATUS_CASES = {
     "chip-aec-active": {
-                "exact_profile": {
-                    "selection": "xvf_chip_aec", "requested": "xvf_chip_aec",
-                    "active": "xvf_chip_aec",
-                    "state": "active", "reason": "Chip-AEC runtime env is applied.",
-                    "validation_profile": "xvf_chip_aec", "action": "",
-                    "commission_recommended": False,
-                },
-                "equals": {"microphone": {
-                    "processing_mode": "Chip-AEC",
-                    "wake_legs": ["Primary chip beam"], "warnings": [],
-                }},
-    },
-    "runtime-publishes-extra-wake-beams": {
-                "intent": _EXTRA_BEAMS_INTENT, "runtime": _EXTRA_BEAMS_RUNTIME,
-                "equals": {"microphone": {"wake_legs": [
-                    "Primary chip beam", "Chip AEC 150", "Chip AEC 210",
-                ]}},
-    },
-    "intent-alone-does-not-publish-extra-wake-beams": {
-                "intent": _EXTRA_BEAMS_INTENT,
-                "equals": {"microphone": {"wake_legs": ["Primary chip beam"]}},
+        "exact_profile": {
+            "active": "xvf_chip_aec",
+            "state": "active", "reason": "Chip-AEC runtime env is applied.",
+            "action": "", "commission_recommended": False,
+        },
+        "equals": {"microphone": {
+            "processing_mode": "Chip-AEC",
+            "wake_legs": ["Primary chip beam"], "warnings": [],
+        }},
     },
     "managed-xvf-fault-parks": {
-                "runtime": RuntimeAecEnv(
-                    primary_device="udp:9876", chip_enabled=False,
-                    chip_aec_alignment=AlignmentHealth(
-                        "fault",
-                        "chip-AEC bridge failed after alignment reapply",
-                        "Inspect jasper-aec-bridge, then run the reconciler",
-                    ),
-                ),
-                "equals": {
-                    "audio_profile": {
-                        "requested": "xvf_chip_aec", "active": None,
-                        "state": "fault", "action": (
-                            "Inspect jasper-aec-bridge, then run the reconciler"
-                        ),
-                    },
-                    "microphone": {"processing_mode": "Chip-AEC parked"},
-                },
+        "runtime": RuntimeAecEnv(
+            primary_device="udp:9876", chip_enabled=False,
+            chip_aec_alignment=AlignmentHealth(
+                "fault",
+                "chip-AEC bridge failed after alignment reapply",
+                "Inspect jasper-aec-bridge, then run the reconciler",
+            ),
+        ),
+        "equals": {
+            "audio_profile": {
+                "active": None, "state": "fault",
+                "action": "Inspect jasper-aec-bridge, then run the reconciler",
+            },
+            "microphone": {"processing_mode": "Chip-AEC parked"},
+        },
     },
     "managed-xvf-fault-runs-the-direct-mic": {
-                # ADR-0450: a chip fault with the mic present goes direct.
-                "runtime": RuntimeAecEnv(
-                    primary_device="Array", aec_device="Array", chip_enabled=False,
-                    chip_aec_alignment=AlignmentHealth("fault", "bridge failed", "x"),
-                ),
-                "bridge_active": False,
-                "equals": {
-                    "audio_profile": {"state": "fault", "active": "direct_mic"},
-                    "microphone": {
-                        "processing_mode": "Direct mic", "wake_legs": ["Direct mic"],
-                    },
-                },
+        # ADR-0450: a chip fault with the mic present goes direct.
+        "runtime": RuntimeAecEnv(
+            primary_device="Array", aec_device="Array", chip_enabled=False,
+            chip_aec_alignment=AlignmentHealth("fault", "bridge failed", "x"),
+        ),
+        "bridge_active": False,
+        "equals": {
+            "audio_profile": {"state": "fault", "active": "direct_mic"},
+            "microphone": {
+                "processing_mode": "Direct mic", "wake_legs": ["Direct mic"],
+            },
+        },
     },
     "saved-aec-card-is-stale": {
-                "intent": AecIntent(mode="auto", profile_selection="xvf_chip_aec"),
-                "runtime": RuntimeAecEnv(
-                    primary_device="udp:9876", aec_device="L16K6Ch",
-                    chip_enabled=False,
-                ),
-                "mic": _MISMATCHED_XVF, "bridge_active": False,
-                "equals": {"audio_profile": {"state": "waiting_bridge"}},
-                "contains": {
-                    ("audio_profile", "reason"): (
-                        "configured AEC mic L16K6Ch", "detected XVF card Array",
-                    ),
-                    ("microphone", "warnings"): (
-                        "Configured AEC mic L16K6Ch", "detected XVF card Array",
-                        "run the reconciler",
-                    ),
-                },
+        "runtime": RuntimeAecEnv(
+            primary_device="udp:9876", aec_device="L16K6Ch", chip_enabled=False,
+        ),
+        "mic": _MISMATCHED_XVF, "bridge_active": False,
+        "equals": {"audio_profile": {"state": "waiting_bridge"}},
+        "contains": {
+            ("audio_profile", "reason"): (
+                "configured AEC mic L16K6Ch", "detected XVF card Array",
+            ),
+            ("microphone", "warnings"): (
+                "Configured AEC mic L16K6Ch", "detected XVF card Array",
+                "run the reconciler",
+            ),
+        },
     },
     "detected-aec-card-must-match": {
-                "intent": AecIntent(mode="auto", profile_selection="xvf_chip_aec"),
-                "runtime": RuntimeAecEnv(
-                    primary_device="udp:9876", aec_device="L16K6Ch",
-                    chip_enabled=True, chip_aec_alignment=_READY,
-                    chip_aec_150_device="udp:9887", chip_aec_210_device="udp:9888",
-                ),
-                "mic": _MISMATCHED_XVF,
-                "equals": {
-                    "audio_profile": {"active": None, "state": "pending"},
-                    "microphone": {
-                        "processing_mode": "Chip-AEC pending", "wake_legs": [],
-                    },
-                },
-                "contains": {("microphone", "warnings"): (
-                    "Configured AEC mic L16K6Ch",
-                )},
+        "runtime": RuntimeAecEnv(
+            primary_device="udp:9876", aec_device="L16K6Ch",
+            chip_enabled=True, chip_aec_alignment=_READY,
+        ),
+        "mic": _MISMATCHED_XVF,
+        "equals": {
+            "audio_profile": {"active": None, "state": "pending"},
+            "microphone": {"processing_mode": "Chip-AEC pending", "wake_legs": []},
+        },
+        "contains": {("microphone", "warnings"): ("Configured AEC mic L16K6Ch",)},
     },
-    "custom-without-chip-leg-runs-the-direct-mic": {
-                # ADR-0450: no chip leg means no echo cancel, not a software one.
-                "intent": AecIntent(mode="auto", raw_enabled=True, dtln_enabled=True),
-                "runtime": RuntimeAecEnv(primary_device="Array", aec_device="Array"),
-                "bridge_active": False,
-                "equals": {
-                    "audio_profile": {
-                        "requested": "direct_mic", "selection": "custom",
-                        "active": "direct_mic", "state": "disabled",
-                    },
-                    "microphone": {"wake_legs": ["Direct mic"]},
-                },
-    },
-    "disabled-mode-is-direct-mic": {
-                "intent": AecIntent(mode="disabled"),
-                "runtime": RuntimeAecEnv(
-                    primary_device="USB PnP Sound Device", aec_device="Array",
-                ),
-                "mic": MicProbe(xvf_present=False, capture_channels=None),
-                "bridge_active": False, "chip_available": False,
-                "equals": {
-                    "audio_profile": {
-                        "requested": "direct_mic", "selection": "direct_mic",
-                        "active": "direct_mic", "state": "disabled",
-                    },
-                    "microphone": {
-                        "detected": True, "name": "Direct mic (USB PnP Sound Device)",
-                    },
-                },
+    "another-mic-is-the-direct-mic": {
+        "runtime": RuntimeAecEnv(
+            primary_device="USB PnP Sound Device", aec_device="Array",
+        ),
+        "mic": _NO_MIC, "bridge_active": False, "chip_available": False,
+        "equals": {
+            "audio_profile": {"active": "direct_mic", "state": "disabled"},
+            "microphone": {
+                "detected": True, "name": "Direct mic (USB PnP Sound Device)",
+            },
+        },
     },
     "disclosed-managed-xvf-reports-live-engine": {
-                "intent": AecIntent(mode="auto", profile_selection="auto"),
-                "runtime": RuntimeAecEnv(
-                    primary_device="udp:9876", chip_enabled=True,
-                    chip_aec_alignment=AlignmentHealth(
-                        "disclosed_stale",
-                        "output DAC has no codified chip-AEC calibration",
-                        "Run sudo jasper-aec-commission",
-                    ),
-                ),
-                "equals": {
-                    "audio_profile": {
-                        "state": "disclosed_stale", "active": "xvf_chip_aec",
-                        "reason": "output DAC has no codified chip-AEC calibration",
-                        "action": "Run sudo jasper-aec-commission",
-                    },
-                    "microphone": {"processing_mode": "Chip-AEC"},
-                },
-                "truthy": (("microphone", "wake_legs"),),
+        "runtime": _disclosed_runtime(primary_device="udp:9876", chip_enabled=True),
+        "equals": {
+            "audio_profile": {
+                "state": "disclosed_stale", "active": "xvf_chip_aec",
+                "reason": "output DAC has no codified chip-AEC calibration",
+                "action": "Run sudo jasper-aec-commission",
+            },
+            "microphone": {"processing_mode": "Chip-AEC"},
+        },
+        "truthy": (("microphone", "wake_legs"),),
     },
     "disclosed-two-channel-xvf-reports-direct-mic": {
-                "intent": AecIntent(mode="auto", profile_selection="auto"),
-                "runtime": RuntimeAecEnv(
-                    primary_device="Array", chip_enabled=False,
-                    chip_aec_alignment=AlignmentHealth(
-                        "disclosed_stale",
-                        "echo cancellation unavailable until DFU flash to "
-                        "6-channel firmware",
-                        "Re-flash the XVF to 6-channel firmware",
-                    ),
-                ),
-                "mic": MicProbe(
-                    xvf_present=True, capture_channels=2, recommended_channels=6,
-                ),
-                "bridge_active": False, "chip_available": False,
-                "equals": {
-                    "audio_profile": {"state": "disclosed_stale", "active": "direct_mic"},
-                    "microphone": {"wake_legs": ["Direct mic"]},
-                },
-                "contains": {("audio_profile", "reason"): ("DFU flash",)},
-    },
-    "custom-chip-leg-runs": {
-                "intent": AecIntent(
-                    mode="auto", chip_aec_enabled=True, profile_selection="custom",
-                ),
-                "equals": {
-                    "audio_profile": {"active": "xvf_chip_aec"},
-                    "microphone": {"processing_mode": "Chip-AEC"},
-                },
+        "runtime": RuntimeAecEnv(
+            primary_device="Array", chip_enabled=False,
+            chip_aec_alignment=AlignmentHealth(
+                "disclosed_stale",
+                "echo cancellation unavailable until DFU flash to 6-channel firmware",
+                "Re-flash the XVF to 6-channel firmware",
+            ),
+        ),
+        "mic": MicProbe(xvf_present=True, capture_channels=2, recommended_channels=6),
+        "bridge_active": False, "chip_available": False,
+        "equals": {
+            "audio_profile": {"state": "disclosed_stale", "active": "direct_mic"},
+            "microphone": {"wake_legs": ["Direct mic"]},
+        },
+        "contains": {("audio_profile", "reason"): ("DFU flash",)},
     },
     "recommission-action-is-recommended": {
-        "intent": AecIntent(
-            mode="auto", chip_aec_enabled=True, profile_selection="xvf_chip_aec",
-        ),
         "runtime": RuntimeAecEnv(
             primary_device="udp:9876", chip_enabled=True,
             chip_aec_alignment=AlignmentHealth(
-                "disclosed_stale",
-                "proof no longer describes this box",
+                "disclosed_stale", "proof no longer describes this box",
                 ACTION_RECOMMISSION,
             ),
         ),
         "equals": {"audio_profile": {"commission_recommended": True}},
     },
     "other-action-is-not-recommended": {
-        "intent": AecIntent(
-            mode="auto", chip_aec_enabled=True, profile_selection="xvf_chip_aec",
-        ),
         "runtime": RuntimeAecEnv(
             primary_device="udp:9876", chip_enabled=True,
             chip_aec_alignment=AlignmentHealth(
-                "disclosed_stale",
-                "proof no longer describes this box",
+                "disclosed_stale", "proof no longer describes this box",
                 "Wait for jasper-outputd to restart, then run the reconciler",
             ),
         ),
@@ -281,71 +189,24 @@ _STATUS_CASES = {
         },
         "not_equals": {("audio_profile", "action"): ""},
     },
-    "leftover-alignment-on-mic-less-auto": {
-        "intent": AecIntent(mode="auto", profile_selection="auto"),
+    "leftover-alignment-on-a-mic-less-box": {
         "runtime": _disclosed_runtime(),
-        "mic": MicProbe(xvf_present=False, capture_channels=None),
-        "bridge_active": False, "chip_available": False,
-        # ADR-0450: auto with no chip AEC is the direct mic, not a leftover verdict.
+        "mic": _NO_MIC, "bridge_active": False, "chip_available": False,
+        # ADR-0450: no chip AEC is the direct mic, not a leftover verdict.
         "equals": {"audio_profile": {"state": "disabled", "active": "direct_mic"}},
     },
-    "leftover-alignment-on-aec-off": {
-        "intent": AecIntent(mode="off", profile_selection="direct_mic"),
+    "leftover-alignment-on-another-mic": {
         "runtime": _disclosed_runtime(primary_device="hw:CARD=Device"),
-        "mic": MicProbe(
-            xvf_present=False, capture_channels=2, recommended_channels=6,
-        ),
+        "mic": MicProbe(xvf_present=False, capture_channels=2, recommended_channels=6),
         "bridge_active": False, "chip_available": False,
         "equals": {"audio_profile": {"state": "disabled"}},
     },
-    "leftover-alignment-on-direct-custom": {
-        "intent": AecIntent(
-            mode="auto", raw_enabled=True, profile_selection="custom",
-        ),
-        "runtime": _disclosed_runtime(primary_device="Array", aec_device="Array"),
-        "bridge_active": False,
-        "equals": {"audio_profile": {
-            "state": "disabled", "active": "direct_mic",
-        }},
-    },
     "disclosed-managed-box-with-bridge-down": {
-        "intent": AecIntent(mode="auto", profile_selection="auto"),
         "runtime": _disclosed_runtime(primary_device="udp:9876"),
         "bridge_active": False,
         "equals": {
             "audio_profile": {"state": "waiting_bridge", "active": None},
             "microphone": {"wake_legs": []},
-        },
-    },
-    "disclosed-custom-box-with-no-capture-device": {
-        "intent": AecIntent(
-            mode="auto", chip_aec_enabled=True, profile_selection="custom",
-        ),
-        "runtime": _disclosed_runtime(),
-        "mic": MicProbe(xvf_present=False, capture_channels=None),
-        "bridge_active": False, "chip_available": False,
-        "equals": {
-            "audio_profile": {"state": "waiting_bridge", "active": None},
-            "microphone": {"wake_legs": []},
-        },
-    },
-    "chip-engine-stamps-the-profile-it-runs": {
-        "intent": AecIntent(
-            mode="auto", raw_enabled=True, profile_selection="custom",
-        ),
-        "runtime": RuntimeAecEnv(
-            primary_device="udp:9876", aec_device="XVF3800",
-            chip_enabled=True, chip_aec_alignment=_READY,
-        ),
-        "mic": MicProbe(
-            xvf_present=True, capture_channels=6, recommended_channels=6,
-            alsa_card_name="XVF3800",
-        ),
-        "equals": {
-            "audio_profile": {"active": "xvf_chip_aec"},
-            "microphone": {
-                "processing_mode": "Chip-AEC", "wake_legs": ["Primary chip beam"],
-            },
         },
     },
 }
@@ -354,7 +215,6 @@ _STATUS_CASES = {
 @pytest.mark.parametrize("case", _STATUS_CASES.values(), ids=_STATUS_CASES)
 def test_audio_profile_status_decision_table(case: dict) -> None:
     status = build_audio_profile_status(
-        case.get("intent", _CHIP_INTENT),
         case.get("runtime", _READY_CHIP_RUNTIME),
         case.get("mic", _MANAGED_XVF),
         bridge_active=case.get("bridge_active", True),
@@ -372,115 +232,13 @@ def test_audio_profile_status_decision_table(case: dict) -> None:
                 assert actual == expected
     for (section, key), unexpected in case.get("not_equals", {}).items():
         assert status[section][key] != unexpected
-    for check in ("contains", "excludes"):
-        for (section, key), fragments in case.get(check, {}).items():
-            value = status[section][key]
-            text = " ".join(value) if isinstance(value, list) else value
-            for fragment in fragments:
-                assert (fragment in text) is (check == "contains")
+    for (section, key), fragments in case.get("contains", {}).items():
+        value = status[section][key]
+        text = " ".join(value) if isinstance(value, list) else value
+        for fragment in fragments:
+            assert fragment in text
     for section, key in case.get("truthy", ()):
         assert status[section][key]
-
-
-@pytest.mark.parametrize(
-    ("input_intent", "chip_available", "mode", "chip_aec_enabled"),
-    [
-        pytest.param(
-            AecIntent(profile_selection="auto", raw_enabled=True),
-            True, "auto", True, id="chip-available",
-        ),
-        # ADR-0450: auto never resolves to software AEC3.
-        pytest.param(
-            AecIntent(profile_selection="auto", chip_aec_enabled=True),
-            False, "disabled", False, id="chip-unavailable",
-        ),
-    ],
-)
-def test_auto_profile_resolves_by_chip_availability(
-    input_intent: AecIntent,
-    chip_available: bool,
-    mode: str,
-    chip_aec_enabled: bool,
-) -> None:
-    intent = resolve_audio_input_intent(input_intent, chip_available=chip_available)
-
-    assert intent.mode == mode
-    assert intent.raw_enabled is False
-    assert intent.dtln_enabled is False
-    assert intent.chip_aec_enabled is chip_aec_enabled
-    assert intent.chip_aec_150_enabled is False
-    assert intent.chip_aec_210_enabled is False
-
-
-def test_profile_env_updates_stamp_rollback_safe_legacy_keys():
-    assert profile_env_updates("xvf_chip_aec") == {
-        "JASPER_AUDIO_INPUT_PROFILE": "xvf_chip_aec",
-        "JASPER_AEC_MODE": "auto",
-        "JASPER_WAKE_LEG_RAW": "0",
-        "JASPER_WAKE_LEG_DTLN": "0",
-        "JASPER_WAKE_LEG_CHIP_AEC": "1",
-        "JASPER_WAKE_LEG_CHIP_AEC_150": "0",
-        "JASPER_WAKE_LEG_CHIP_AEC_210": "0",
-    }
-    assert profile_env_updates("auto")["JASPER_WAKE_LEG_CHIP_AEC"] == "0"
-
-
-@pytest.mark.parametrize(
-    ("selection", "stamp", "state", "action"),
-    [
-        # The reconciler writes the record only on managed selections and never
-        # clears it on a custom profile, so what a hand-armed custom box holds
-        # is a leftover: stamped for the managed selection that wrote it, or
-        # predating the stamp entirely. Neither may hand this box a verdict.
-        ("custom", "xvf_chip_aec", "active", ""),
-        ("custom", "", "active", ""),
-        # The selection the record was written for still classifies, and a
-        # legacy record answers for the managed selections that alone could
-        # have written it.
-        ("xvf_chip_aec", "xvf_chip_aec", "disclosed_stale", "Run sudo jasper-aec-commission"),
-        ("xvf_chip_aec", "", "disclosed_stale", "Run sudo jasper-aec-commission"),
-    ],
-)
-def test_an_alignment_record_classifies_only_the_selection_it_was_written_for(
-    selection: str, stamp: str, state: str, action: str,
-) -> None:
-    """One owner for the rule, and it is the stamp (issue #3073 item 1).
-
-    The engine half is the kill-test: dropping a leftover verdict must not
-    cost the box the chip beam it is demonstrably running.
-    """
-    status = build_audio_profile_status(
-        AecIntent(
-            mode="auto",
-            chip_aec_enabled=True,
-            chip_aec_210_enabled=True,
-            profile_selection=selection,
-        ),
-        RuntimeAecEnv(
-            primary_device="udp:9876",
-            chip_enabled=True,
-            chip_aec_210_device="udp:9888",
-            chip_aec_alignment=AlignmentHealth(
-                "disclosed_stale",
-                "output DAC has no codified chip-AEC calibration",
-                "Run sudo jasper-aec-commission",
-                stamp,
-            ),
-        ),
-        MicProbe(xvf_present=True, capture_channels=6, recommended_channels=6),
-        bridge_active=True,
-        chip_available=True,
-    )
-
-    profile = status["audio_profile"]
-    assert profile["state"] == state
-    assert profile["action"] == action
-    assert profile["commission_recommended"] is (
-        action == ACTION_RECOMMISSION
-    )
-    assert profile["active"] == "xvf_chip_aec"
-    assert status["microphone"]["processing_mode"] == "Chip-AEC"
-    assert status["microphone"]["wake_legs"] == ["Primary chip beam", "Chip AEC 210"]
 
 
 def _chip_box(
@@ -490,7 +248,6 @@ def _chip_box(
     chip_available: bool = True,
 ) -> dict:
     return build_audio_profile_status(
-        AecIntent(mode="auto", profile_selection="xvf_chip_aec"),
         RuntimeAecEnv(
             primary_device="udp:9876",
             aec_device=aec_device,
@@ -511,27 +268,15 @@ def _chip_box(
 
 
 @pytest.mark.parametrize(
-    ("alignment_status", "aligned_state", "mismatched_active", "mismatched_state",
-     "mismatched_mode"),
-    [
-        ("ready", "active", None, "pending", "Chip-AEC pending"),
-        ("disclosed_stale", "disclosed_stale", None, "pending", "Chip-AEC pending"),
-    ],
+    ("alignment_status", "aligned_state"),
+    [("ready", "active"), ("disclosed_stale", "disclosed_stale")],
 )
 def test_a_mic_the_bridge_is_not_using_stops_every_arm_claiming_its_chip_beam(
-    alignment_status,
-    aligned_state,
-    mismatched_active,
-    mismatched_state,
-    mismatched_mode,
+    alignment_status, aligned_state,
 ):
-    """One resolver answers which engine carries wake, so no arm can dissent.
-
-    A configured AEC mic that is not the detected XVF card means what arrives
-    cannot be this chip's beam. The ready arm already refused it while the
-    disclosed arm named chip-AEC from the same facts (issue #3073 item 2), so
-    one box answered two ways depending only on which arm reported.
-    """
+    """One resolver answers which engine carries wake, so no arm can dissent:
+    a configured AEC mic that is not the detected XVF card cannot be this
+    chip's beam (issue #3073 item 2)."""
     aligned = _chip_box(aec_device="XVF3800", alignment_status=alignment_status)
     mismatched = _chip_box(aec_device="OtherCard", alignment_status=alignment_status)
 
@@ -539,16 +284,14 @@ def test_a_mic_the_bridge_is_not_using_stops_every_arm_claiming_its_chip_beam(
     assert aligned["audio_profile"]["state"] == aligned_state
     assert aligned["microphone"]["processing_mode"] == "Chip-AEC"
 
-    assert mismatched["audio_profile"]["active"] == mismatched_active
-    assert mismatched["audio_profile"]["state"] == mismatched_state
-    assert mismatched["microphone"]["processing_mode"] == mismatched_mode
+    assert mismatched["audio_profile"]["active"] is None
+    assert mismatched["audio_profile"]["state"] == "pending"
+    assert mismatched["microphone"]["processing_mode"] == "Chip-AEC pending"
 
 
 def test_the_ready_arm_claims_no_chip_beam_it_was_never_allowed_to_arm():
-    """Every live fact says chip: the leg is enabled, the bridge is up on the
-    carrier and the mic matches. Only the beam plan says this box may not arm
-    chip-AEC, and `active` follows it.
-    """
+    """Every live fact says chip, but the beam plan says this box may not arm
+    chip-AEC, and `active` follows it."""
     status = _chip_box(
         aec_device="XVF3800",
         alignment_status="ready",
@@ -559,81 +302,3 @@ def test_the_ready_arm_claims_no_chip_beam_it_was_never_allowed_to_arm():
     assert status["audio_profile"]["state"] == "unavailable"
     assert status["microphone"]["processing_mode"] == "Chip-AEC pending"
     assert status["microphone"]["wake_legs"] == []
-
-
-# ---------------------------------------------------------------------------
-# intent_from_env — the one WAKE_LEG_DEFAULTS reader; the doctor used to
-# hand-retype it and silently drop chip_aec_150/210.
-# ---------------------------------------------------------------------------
-
-
-_WAKE_LEG_ENV_CASES = {
-    "every_key_set_non_default": (
-        {
-            "JASPER_WAKE_LEG_RAW": "0",
-            "JASPER_WAKE_LEG_DTLN": "1",
-            "JASPER_WAKE_LEG_CHIP_AEC": "1",
-            "JASPER_WAKE_LEG_CHIP_AEC_150": "1",
-            "JASPER_WAKE_LEG_CHIP_AEC_210": "1",
-        },
-        AecIntent(
-            raw_enabled=False,
-            dtln_enabled=True,
-            chip_aec_enabled=True,
-            chip_aec_150_enabled=True,
-            chip_aec_210_enabled=True,
-        ),
-        PROFILE_CUSTOM,
-    ),
-    "every_key_absent_falls_back_to_build_defaults": (
-        {},
-        AecIntent(),
-        PROFILE_AUTO,
-    ),
-    # ADR-0101/review gap: a pre-profile file with only a per-beam leg armed.
-    # A reader that drops chip_aec_150/210 sees raw-on/chip-off and infers
-    # auto instead of custom — exactly the drift the lossy copy
-    # in doctor.doctor_aec_intent produced before it consumed intent_from_env.
-    "chip_aec_150_leg_alone_pre_profile": (
-        {"JASPER_WAKE_LEG_CHIP_AEC_150": "1"},
-        AecIntent(chip_aec_150_enabled=True),
-        PROFILE_CUSTOM,
-    ),
-}
-
-
-@pytest.mark.parametrize(
-    ("values", "expected", "expected_profile"),
-    _WAKE_LEG_ENV_CASES.values(),
-    ids=_WAKE_LEG_ENV_CASES.keys(),
-)
-def test_intent_from_env_matches_field_by_field_and_reaches_every_consumer(
-    monkeypatch, tmp_path, values, expected, expected_profile,
-):
-    result = intent_from_env(values)
-
-    assert (
-        result.raw_enabled,
-        result.dtln_enabled,
-        result.chip_aec_enabled,
-        result.chip_aec_150_enabled,
-        result.chip_aec_210_enabled,
-    ) == (
-        expected.raw_enabled,
-        expected.dtln_enabled,
-        expected.chip_aec_enabled,
-        expected.chip_aec_150_enabled,
-        expected.chip_aec_210_enabled,
-    )
-    assert infer_audio_input_profile(result) == expected_profile
-
-    mode_path = tmp_path / "aec_mode.env"
-    mode_path.write_text(
-        "".join(f"{key}={value}\n" for key, value in values.items()),
-    )
-
-    monkeypatch.setattr(doctor_aec, "DEFAULT_AEC_MODE_PATH", mode_path)
-    doctor_intent = doctor_aec.doctor_aec_intent()
-    assert doctor_intent.chip_aec_150_enabled == expected.chip_aec_150_enabled
-    assert doctor_intent.chip_aec_210_enabled == expected.chip_aec_210_enabled
-    assert doctor_aec._doctor_audio_input_selection() == expected_profile

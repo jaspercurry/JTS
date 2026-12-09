@@ -81,15 +81,6 @@ def test_batched_probe_spawns_once_and_falls_back_on_an_unresolved_unit(monkeypa
 
 
 @pytest.fixture
-def aec_mode_file(tmp_path: Path, monkeypatch):
-    """Redirect AEC_MODE_FILE at a tmp path so the helpers don't
-    touch the real /var/lib/jasper/aec_mode.env."""
-    path = tmp_path / "aec_mode.env"
-    monkeypatch.setattr(aec_endpoints, "AEC_MODE_FILE", str(path))
-    return path
-
-
-@pytest.fixture
 def wake_model_file(tmp_path: Path, monkeypatch):
     path = tmp_path / "wake_model.env"
     monkeypatch.setattr(aec_endpoints, "_WAKE_MODEL_FILE", str(path))
@@ -117,89 +108,6 @@ def _stub_xvf_runtime(
             reason="test profile",
         ),
     )
-
-
-# ---------- _read_aec_state ------------------------------------------------
-
-
-def test_read_aec_state_defaults_when_file_missing(aec_mode_file):
-    """Pre-reconciler-seed state: file doesn't exist yet. Helpers
-    must return the documented defaults (matches install.sh +
-    bash reconciler seeds — see test_aec_reconcile.py)."""
-    assert not aec_mode_file.exists()
-    state = aec_endpoints._read_aec_state()
-    assert state == {
-        "mode": "auto",
-        "leg_raw": True,
-        "leg_dtln": False,
-        "leg_chip_aec": False,
-        "leg_chip_aec_150": False,
-        "leg_chip_aec_210": False,
-        "profile": "auto",
-    }
-
-
-def test_read_aec_state_parses_all_leg_keys(aec_mode_file):
-    aec_mode_file.write_text(
-        "JASPER_AEC_MODE=disabled\n"
-        "JASPER_WAKE_LEG_RAW=0\n"
-        "JASPER_WAKE_LEG_DTLN=1\n"
-        "JASPER_WAKE_LEG_CHIP_AEC=1\n"
-        "JASPER_WAKE_LEG_CHIP_AEC_150=1\n"
-        "JASPER_WAKE_LEG_CHIP_AEC_210=0\n"
-        "JASPER_AUDIO_INPUT_PROFILE=custom\n"
-    )
-    state = aec_endpoints._read_aec_state()
-    assert state == {
-        "mode": "disabled",
-        "leg_raw": False,
-        "leg_dtln": True,
-        "leg_chip_aec": True,
-        "leg_chip_aec_150": True,
-        "leg_chip_aec_210": False,
-        "profile": "custom",
-    }
-
-
-def test_read_aec_state_chip_aec_defaults_off_when_absent(aec_mode_file):
-    """Pre-chip-AEC deploys lack JASPER_WAKE_LEG_CHIP_AEC; the helper
-    surfaces the default (off) so the /assistant/wake/ UI doesn't show a stale or
-    accidentally-on chip toggle before the reconciler appends the key."""
-    aec_mode_file.write_text(
-        "JASPER_AEC_MODE=auto\n"
-        "JASPER_WAKE_LEG_RAW=1\n"
-        "JASPER_WAKE_LEG_DTLN=0\n"
-    )
-    assert aec_endpoints._read_aec_state()["leg_chip_aec"] is False
-    assert aec_endpoints._read_aec_state()["profile"] == "auto"
-
-
-def test_read_aec_state_partial_file_uses_defaults_for_missing(aec_mode_file):
-    """Pre-leg-toggle deploys have only JASPER_AEC_MODE in the file.
-    The helper must surface defaults for absent leg keys — otherwise
-    the /system UI would show stale "off" for raw until the
-    reconciler's next ensure_mode_file appends the keys."""
-    aec_mode_file.write_text("JASPER_AEC_MODE=auto\n")
-    state = aec_endpoints._read_aec_state()
-    assert state["mode"] == "auto"
-    assert state["leg_raw"] is True   # default
-    assert state["leg_dtln"] is False  # default
-    assert state["profile"] == "auto"
-
-
-def test_read_aec_state_ignores_comments_and_blanks(aec_mode_file):
-    aec_mode_file.write_text(
-        "# operator notes\n"
-        "\n"
-        "JASPER_AEC_MODE=auto\n"
-        "  # JASPER_WAKE_LEG_RAW=1  ← commented out\n"
-        "JASPER_WAKE_LEG_DTLN=1\n"
-    )
-    state = aec_endpoints._read_aec_state()
-    assert state["mode"] == "auto"
-    assert state["leg_raw"] is True   # default (commented line ignored)
-    assert state["leg_dtln"] is True
-    assert state["profile"] == "custom"
 
 
 def test_wake_model_and_threshold_interleaved_writers_preserve_both_keys(
@@ -341,27 +249,16 @@ def test_read_wake_threshold_default_matches_daemon_config(wake_model_file, monk
     "probe_fails", [False, True], ids=["healthy_probe", "failed_probe"],
 )
 def test_audio_profile_status_answers_the_same_on_doctor_and_aec(
-    aec_mode_file, wake_model_file, monkeypatch, probe_fails,
+    wake_model_file, monkeypatch, probe_fails,
 ):
     """ADR-0233 rule 1: one mic probe and one classifier behind both surfaces,
     so a box cannot report one profile on /aec and another in jasper-doctor —
-    including when the probe fails and both take the same fallback.
-
-    The chip-AEC DAC gate stays each surface's own resolution (/aec folds mic
-    availability into it), so only its verdict is compared."""
-    aec_mode_file.write_text(
-        "JASPER_AEC_MODE=auto\n"
-        "JASPER_WAKE_LEG_RAW=1\n"
-        "JASPER_WAKE_LEG_CHIP_AEC=1\n"
-        "JASPER_AUDIO_INPUT_PROFILE=xvf_chip_aec\n"
-    )
-    monkeypatch.setattr(aec, "DEFAULT_AEC_MODE_PATH", aec_mode_file)
+    including when the probe fails and both take the same fallback."""
     env = {
         "JASPER_MIC_DEVICE": "udp:9876",
         "JASPER_AEC_MIC_DEVICE": "Array",
         "JASPER_AEC_CHIP_AEC_ENABLED": "1",
         "JASPER_AEC_CHIP_AEC_ALIGNMENT_STATUS": "ready",
-        "JASPER_MIC_DEVICE_CHIP_AEC_150": "udp:9887",
         "JASPER_AUDIO_DAC_ID": "hifiberry_dac8x",
     }
     monkeypatch.setattr(aec_endpoints, "fresh_jasper_env", lambda: env)
@@ -383,23 +280,16 @@ def test_audio_profile_status_answers_the_same_on_doctor_and_aec(
     assert endpoint["audio_profile"] == from_doctor["audio_profile"]
 
 
-
 def test_aec_full_status_includes_legs_and_threshold(
-    aec_mode_file, wake_model_file, monkeypatch,
+    wake_model_file, monkeypatch,
 ):
     """The /assistant/wake/ microphone settings view polls this every 3s. All
     fields must be present in the response shape so the JS doesn't
     have to null-check across deploy boundaries."""
-    aec_mode_file.write_text(
-        "JASPER_AEC_MODE=auto\n"
-        "JASPER_WAKE_LEG_RAW=1\n"
-        "JASPER_WAKE_LEG_DTLN=1\n"
-    )
     wake_model_file.write_text("JASPER_WAKE_THRESHOLD=0.40\n")
     # Stub the systemctl call — we don't want this unit test to
     # depend on a live jasper-aec-bridge.service.
-    # A custom profile with no chip leg runs the mic direct (ADR-0450).
-    monkeypatch.setattr(aec_endpoints, "_aec_bridge_active", lambda: False)
+    monkeypatch.setattr(aec_endpoints, "_aec_bridge_active", lambda: True)
     # Stub the mic profile probe so the chip leg's `available` flag is
     # deterministic off-device (no /proc/asound/Array here).
     _stub_xvf_runtime(monkeypatch)
@@ -407,31 +297,29 @@ def test_aec_full_status_includes_legs_and_threshold(
         aec_endpoints,
         "fresh_jasper_env",
         lambda: {
-            "JASPER_MIC_DEVICE": "Array",
+            "JASPER_MIC_DEVICE": "udp:9876",
             "JASPER_AEC_MIC_DEVICE": "Array",
+            "JASPER_AEC_CHIP_AEC_ENABLED": "1",
+            "JASPER_AEC_CHIP_AEC_ALIGNMENT_STATUS": "ready",
             "JASPER_AUDIO_DAC_ID": "apple_usb_c_dongle",
         },
     )
     status = aec_endpoints.aec_full_status()
-    assert status["mode"] == "disabled"
-    assert status["bridge_active"] is False
-    assert status["bridge_role"] == "off"
+    assert status["bridge_active"] is True
+    assert status["bridge_role"] == "chip_aec_carrier"
     assert "software_aec3" not in status
-    assert status["raw_intent"]["leg_raw"] is True
-    assert status["raw_intent"]["leg_dtln"] is True
-    assert status["legs"]["chip_aec"]["configured"] is False
+    assert status["legs"]["chip_aec"]["configured"] is True
     assert status["legs"]["chip_aec"]["available"] is True
     assert status["threshold"] == 0.40
-    assert status["audio_profile"]["requested"] == "direct_mic"
-    assert status["audio_profile"]["active"] == "direct_mic"
-    assert status["audio_profile"]["state"] == "disabled"
+    assert status["audio_profile"]["active"] == "xvf_chip_aec"
+    assert status["audio_profile"]["state"] == "active"
     assert status["mic_settings"]["schema_version"] == 1
-    assert status["mic_settings"]["echo"]["mode"] == "direct_mic"
+    assert status["mic_settings"]["echo"]["mode"] == "hardware_chip_aec"
     assert status["mic_settings"]["mic"]["kind"] == "xvf3800"
     assert status["microphone"]["detected"] is True
     assert status["microphone"]["firmware"]["state"] == "ok"
-    assert status["microphone"]["processing_mode"] == "Direct mic"
-    assert status["microphone"]["wake_legs"] == ["Direct mic"]
+    assert status["microphone"]["processing_mode"] == "Chip-AEC"
+    assert status["microphone"]["wake_legs"] == ["Primary chip beam"]
     assert status["wake_word"]["label"]
     assert status["usb_mic"]["source_selection"]["requested"] == "primary"
     assert status["usb_mic"]["source_selection"]["applied"] is None
@@ -606,31 +494,18 @@ def test_usb_mic_source_selection_never_invents_applied_state(
     assert status["applied"] is None
 
 
-def test_aec_full_status_with_disabled_aec(aec_mode_file, wake_model_file, monkeypatch):
-    """Fresh install with no slider edit and no AEC enable yet. The
-    UI relies on this shape being identical regardless of state so
-    the row-disable logic can key off `mode`."""
-    aec_mode_file.write_text(
-        "JASPER_AEC_MODE=disabled\n"
-        "JASPER_WAKE_LEG_RAW=1\n"
-        "JASPER_WAKE_LEG_DTLN=0\n"
-    )
+def test_aec_full_status_with_no_mic(wake_model_file, monkeypatch):
+    """Fresh install with no microphone and no slider edit. The UI relies
+    on this shape being identical regardless of state."""
     monkeypatch.setattr(aec_endpoints, "_aec_bridge_active", lambda: False)
     _stub_xvf_runtime(monkeypatch, variant=None, present=False, channels=None)
     monkeypatch.setattr(aec_endpoints, "fresh_jasper_env", lambda: {})
     monkeypatch.delenv("JASPER_WAKE_THRESHOLD", raising=False)
     status = aec_endpoints.aec_full_status()
-    assert status["mode"] == "disabled"
-    assert status["profile"] == "direct_mic"
     assert status["bridge_active"] is False
     assert status["bridge_role"] == "off"
-    assert status["legs"]["raw"]["configured"] is False
-    assert status["legs"]["raw"]["available"] is False
-    assert status["legs"]["dtln"]["configured"] is False
-    assert status["legs"]["dtln"]["available"] is False
     assert status["legs"]["chip_aec"]["configured"] is False
     assert status["legs"]["chip_aec"]["available"] is False
-    assert status["raw_intent"]["leg_raw"] is True
     # Unconfigured threshold falls back to the daemon default (0.3), not
     # a higher value the slider would otherwise misrepresent as live.
     assert status["threshold"] == 0.3
@@ -640,7 +515,7 @@ def test_aec_full_status_with_disabled_aec(aec_mode_file, wake_model_file, monke
 
 
 def test_aec_full_status_surfaces_the_reconciler_bridge_verdict(
-    aec_mode_file, wake_model_file, monkeypatch, tmp_path
+    wake_model_file, monkeypatch, tmp_path
 ):
     """A down bridge reads differently depending on whether the reconciler ever
     admitted it (ADR-0224) — systemd refuses to start the unit at all while the
@@ -668,15 +543,10 @@ def test_aec_full_status_surfaces_the_reconciler_bridge_verdict(
 
 
 def test_aec_full_status_chip_available_tracks_firmware(
-    aec_mode_file, wake_model_file, monkeypatch,
+    wake_model_file, monkeypatch,
 ):
     """The chip-AEC leg's `available` flag mirrors the detected mic beam
-    plan, so the /assistant/wake/ toggle can grey out on unsupported firmware or
-    geometry. Configured state is independent of available."""
-    aec_mode_file.write_text(
-        "JASPER_AEC_MODE=auto\n"
-        "JASPER_WAKE_LEG_CHIP_AEC=1\n"
-    )
+    plan. Configured state is independent of available."""
     monkeypatch.setattr(aec_endpoints, "_aec_bridge_active", lambda: True)
     monkeypatch.delenv("JASPER_WAKE_THRESHOLD", raising=False)
     _stub_xvf_runtime(
@@ -687,9 +557,6 @@ def test_aec_full_status_chip_available_tracks_firmware(
     )
     monkeypatch.setattr(aec_endpoints, "fresh_jasper_env", lambda: {})
     status = aec_endpoints.aec_full_status()
-    # Applied leg state reflects reconciler output; raw_intent preserves
-    # the operator's unavailable chip request.
-    assert status["raw_intent"]["leg_chip_aec"] is True
     assert status["legs"]["chip_aec"]["configured"] is False
     assert status["legs"]["chip_aec"]["available"] is False
     assert "Chip-AEC needs" in " ".join(status["microphone"]["warnings"])
@@ -725,13 +592,7 @@ def _unvalidated_beam_plan_runtime_profile() -> xvf3800.RuntimeProfile:
     )
 
 
-def _aec_endpoints_chip_aec_status(monkeypatch, aec_mode_file) -> dict:
-    aec_mode_file.write_text(
-        "JASPER_AUDIO_INPUT_PROFILE=auto\n"
-        "JASPER_AEC_MODE=auto\n"
-        "JASPER_WAKE_LEG_RAW=1\n"
-        "JASPER_WAKE_LEG_CHIP_AEC=1\n"
-    )
+def _aec_endpoints_chip_aec_status(monkeypatch) -> dict:
     monkeypatch.setattr(aec_endpoints, "_aec_bridge_active", lambda: True)
     monkeypatch.setattr(
         aec_endpoints,
@@ -746,12 +607,7 @@ def _aec_endpoints_chip_aec_status(monkeypatch, aec_mode_file) -> dict:
     return aec_endpoints.aec_full_status()
 
 
-def _doctor_chip_aec_status(monkeypatch, aec_mode_file) -> dict:
-    monkeypatch.setattr(
-        aec,
-        "_aec_mode_env",
-        lambda: {"JASPER_AEC_MODE": "auto", "JASPER_WAKE_LEG_CHIP_AEC": "1"},
-    )
+def _doctor_chip_aec_status(monkeypatch) -> dict:
     return aec._audio_profile_status_for_doctor(
         bridge_active=True,
         env={"JASPER_AUDIO_DAC_ID": "apple_usb_c_dongle"},
@@ -762,7 +618,7 @@ def _doctor_chip_aec_status(monkeypatch, aec_mode_file) -> dict:
     "build_status", [_aec_endpoints_chip_aec_status, _doctor_chip_aec_status],
 )
 def test_chip_aec_unavailable_for_unvalidated_beam_plan(
-    aec_mode_file, wake_model_file, monkeypatch, build_status,
+    wake_model_file, monkeypatch, build_status,
 ):
     """A registered-but-unvalidated beam plan reads as chip-AEC NOT
     available from both /aec and the doctor row. Both consumers now read
@@ -774,7 +630,7 @@ def test_chip_aec_unavailable_for_unvalidated_beam_plan(
         lambda: _unvalidated_beam_plan_runtime_profile(),
     )
 
-    status = build_status(monkeypatch, aec_mode_file)
+    status = build_status(monkeypatch)
 
     profile = status["audio_profile"]
     assert profile["active"] is None
@@ -782,18 +638,11 @@ def test_chip_aec_unavailable_for_unvalidated_beam_plan(
 
 
 def test_aec_full_status_commission_carries_last_run_verdict(
-    aec_mode_file, wake_model_file, monkeypatch, tmp_path,
+    wake_model_file, monkeypatch, tmp_path,
 ):
     """`commission` pairs the live-job probe with the persisted last-run
     outcome, so a failed audible run is visible on the page with its reason
     instead of dying in the journal."""
-    aec_mode_file.write_text(
-        "JASPER_AUDIO_INPUT_PROFILE=auto\n"
-        "JASPER_AEC_MODE=auto\n"
-        "JASPER_WAKE_LEG_RAW=1\n"
-        "JASPER_WAKE_LEG_DTLN=0\n"
-        "JASPER_WAKE_LEG_CHIP_AEC=0\n"
-    )
     monkeypatch.setattr(aec_endpoints, "_aec_bridge_active", lambda: False)
     monkeypatch.setattr(aec_endpoints, "unit_active", lambda unit: False)
     _stub_xvf_runtime(monkeypatch)
@@ -820,15 +669,8 @@ def test_aec_full_status_commission_carries_last_run_verdict(
 
 
 def test_aec_full_status_surfaces_required_xvf_firmware_update(
-    aec_mode_file, wake_model_file, monkeypatch,
+    wake_model_file, monkeypatch,
 ):
-    aec_mode_file.write_text(
-        "JASPER_AUDIO_INPUT_PROFILE=auto\n"
-        "JASPER_AEC_MODE=auto\n"
-        "JASPER_WAKE_LEG_RAW=1\n"
-        "JASPER_WAKE_LEG_DTLN=0\n"
-        "JASPER_WAKE_LEG_CHIP_AEC=0\n"
-    )
     monkeypatch.setattr(aec_endpoints, "_aec_bridge_active", lambda: False)
     monkeypatch.setattr(aec_endpoints, "unit_active", lambda unit: False)
     monkeypatch.setattr(aec_endpoints, "_read_xvf_firmware_update_state", lambda: {})
@@ -858,58 +700,9 @@ def test_aec_full_status_surfaces_required_xvf_firmware_update(
     )
 
 
-def test_aec_full_status_auto_profile_resolves_chip_when_available(
-    aec_mode_file, wake_model_file, monkeypatch,
+def test_aec_full_status_flex_linear_parks_without_software_fallback(
+    wake_model_file, monkeypatch,
 ):
-    aec_mode_file.write_text(
-        "JASPER_AUDIO_INPUT_PROFILE=auto\n"
-        "JASPER_AEC_MODE=auto\n"
-        "JASPER_WAKE_LEG_RAW=1\n"
-        "JASPER_WAKE_LEG_DTLN=0\n"
-        "JASPER_WAKE_LEG_CHIP_AEC=0\n"
-    )
-    monkeypatch.setattr(aec_endpoints, "_aec_bridge_active", lambda: True)
-    monkeypatch.delenv("JASPER_WAKE_THRESHOLD", raising=False)
-    _stub_xvf_runtime(monkeypatch)
-    monkeypatch.setattr(
-        aec_endpoints,
-        "fresh_jasper_env",
-        lambda: {
-            "JASPER_MIC_DEVICE": "udp:9876",
-            "JASPER_AEC_MIC_DEVICE": "Array",
-            "JASPER_AUDIO_DAC_ID": "apple_usb_c_dongle",
-            "JASPER_AEC_CHIP_AEC_ENABLED": "1",
-            "JASPER_AEC_CHIP_AEC_ALIGNMENT_STATUS": "ready",
-        },
-    )
-
-    status = aec_endpoints.aec_full_status()
-
-    assert status["profile"] == "auto"
-    assert status["bridge_role"] == "chip_aec_carrier"
-    assert status["legs"]["raw"]["configured"] is False
-    assert status["legs"]["chip_aec"]["configured"] is True
-    assert status["legs"]["chip_aec_150"]["configured"] is False
-    assert status["legs"]["chip_aec_150"]["active"] is False
-    assert status["legs"]["chip_aec_210"]["configured"] is False
-    assert status["legs"]["chip_aec_210"]["active"] is False
-    assert status["raw_intent"]["leg_raw"] is True
-    assert status["audio_profile"]["selection"] == "auto"
-    assert status["audio_profile"]["requested"] == "xvf_chip_aec"
-    assert status["audio_profile"]["validation_profile"] == "xvf_chip_aec"
-    assert status["mic_settings"]["echo"]["mode"] == "hardware_chip_aec"
-
-
-def test_aec_full_status_flex_linear_auto_parks_without_software_fallback(
-    aec_mode_file, wake_model_file, monkeypatch,
-):
-    aec_mode_file.write_text(
-        "JASPER_AUDIO_INPUT_PROFILE=auto\n"
-        "JASPER_AEC_MODE=auto\n"
-        "JASPER_WAKE_LEG_RAW=1\n"
-        "JASPER_WAKE_LEG_DTLN=0\n"
-        "JASPER_WAKE_LEG_CHIP_AEC=0\n"
-    )
     monkeypatch.setattr(aec_endpoints, "_aec_bridge_active", lambda: True)
     monkeypatch.delenv("JASPER_WAKE_THRESHOLD", raising=False)
     _stub_xvf_runtime(monkeypatch, variant=xvf3800.VARIANT_FLEX_LINEAR_6CH)
@@ -919,7 +712,6 @@ def test_aec_full_status_flex_linear_auto_parks_without_software_fallback(
         lambda: {
             "JASPER_MIC_DEVICE": "udp:9876",
             "JASPER_AEC_MIC_DEVICE": "L16K6Ch",
-            "JASPER_MIC_DEVICE_RAW": "udp:9877",
             "JASPER_XVF_VARIANT": "xvf3800_flex_linear_6ch",
             "JASPER_XVF_GEOMETRY": "linear",
             "JASPER_XVF_CHIP_AEC_SUPPORTED": "0",
@@ -932,7 +724,6 @@ def test_aec_full_status_flex_linear_auto_parks_without_software_fallback(
     status = aec_endpoints.aec_full_status()
 
     assert status["legs"]["chip_aec"]["available"] is False
-    assert status["audio_profile"]["requested"] == "xvf_chip_aec"
     assert status["audio_profile"]["active"] is None
     assert status["audio_profile"]["state"] == "unavailable"
     assert status["bridge_role"] == "pending"
@@ -940,14 +731,10 @@ def test_aec_full_status_flex_linear_auto_parks_without_software_fallback(
     assert status["microphone"]["geometry"] == "linear"
 
 
-def test_aec_full_status_chip_aec_request_never_reports_stale_software_fallback(
-    aec_mode_file, wake_model_file, monkeypatch,
+def test_aec_full_status_chip_aec_checking_is_not_reported_as_applied(
+    wake_model_file, monkeypatch,
 ):
-    """The status card must not present intent as applied runtime truth."""
-    aec_mode_file.write_text(
-        "JASPER_AEC_MODE=auto\n"
-        "JASPER_WAKE_LEG_CHIP_AEC=1\n"
-    )
+    """The status card must not present a pending chip as applied runtime truth."""
     monkeypatch.setattr(aec_endpoints, "_aec_bridge_active", lambda: True)
     monkeypatch.delenv("JASPER_WAKE_THRESHOLD", raising=False)
     _stub_xvf_runtime(monkeypatch)
@@ -959,22 +746,15 @@ def test_aec_full_status_chip_aec_request_never_reports_stale_software_fallback(
             "JASPER_AEC_MIC_DEVICE": "Array",
             "JASPER_AUDIO_DAC_ID": "apple_usb_c_dongle",
             "JASPER_AEC_CHIP_AEC_ENABLED": "0",
-            "JASPER_MIC_DEVICE_RAW": "udp:9877",
             "JASPER_AEC_CHIP_AEC_ALIGNMENT_STATUS": "checking",
             "JASPER_AEC_CHIP_AEC_ALIGNMENT_REASON": "validating alignment",
-            "JASPER_MIC_DEVICE_CHIP_AEC_150": "",
-            "JASPER_MIC_DEVICE_CHIP_AEC_210": "",
         },
     )
 
     status = aec_endpoints.aec_full_status()
 
-    assert status["raw_intent"]["leg_chip_aec"] is True
     assert status["legs"]["chip_aec"]["configured"] is False
-    assert status["legs"]["raw"]["configured"] is False
     assert status["bridge_role"] == "pending"
-    assert status["audio_profile"]["selection"] == "xvf_chip_aec"
-    assert status["audio_profile"]["requested"] == "xvf_chip_aec"
     assert status["audio_profile"]["active"] is None
     assert status["audio_profile"]["state"] == "checking"
     assert status["microphone"]["processing_mode"] == "Chip-AEC parked"
@@ -983,15 +763,8 @@ def test_aec_full_status_chip_aec_request_never_reports_stale_software_fallback(
 
 
 def test_aec_full_status_names_stale_saved_aec_card(
-    aec_mode_file, wake_model_file, monkeypatch,
+    wake_model_file, monkeypatch,
 ):
-    aec_mode_file.write_text(
-        "JASPER_AUDIO_INPUT_PROFILE=xvf_chip_aec\n"
-        "JASPER_AEC_MODE=auto\n"
-        "JASPER_WAKE_LEG_RAW=0\n"
-        "JASPER_WAKE_LEG_DTLN=0\n"
-        "JASPER_WAKE_LEG_CHIP_AEC=1\n"
-    )
     monkeypatch.setattr(aec_endpoints, "_aec_bridge_active", lambda: False)
     monkeypatch.delenv("JASPER_WAKE_THRESHOLD", raising=False)
     _stub_xvf_runtime(monkeypatch)
@@ -1016,19 +789,12 @@ def test_aec_full_status_names_stale_saved_aec_card(
 
 
 def test_aec_full_status_stale_aec_card_reports_pending(
-    aec_mode_file, wake_model_file, monkeypatch,
+    wake_model_file, monkeypatch,
 ):
     """The bridge service can briefly remain active while the reconciler is
     correcting a mic-card change. `/aec` must surface that as pending instead
     of treating "bridge process is up" as an active echo canceller.
     """
-    aec_mode_file.write_text(
-        "JASPER_AUDIO_INPUT_PROFILE=xvf_chip_aec\n"
-        "JASPER_AEC_MODE=auto\n"
-        "JASPER_WAKE_LEG_RAW=0\n"
-        "JASPER_WAKE_LEG_DTLN=0\n"
-        "JASPER_WAKE_LEG_CHIP_AEC=1\n"
-    )
     monkeypatch.setattr(aec_endpoints, "_aec_bridge_active", lambda: True)
     monkeypatch.delenv("JASPER_WAKE_THRESHOLD", raising=False)
     _stub_xvf_runtime(monkeypatch)
@@ -1038,7 +804,6 @@ def test_aec_full_status_stale_aec_card_reports_pending(
         lambda: {
             "JASPER_MIC_DEVICE": "udp:9876",
             "JASPER_AEC_MIC_DEVICE": "L16K6Ch",
-            "JASPER_MIC_DEVICE_RAW": "udp:9877",
             "JASPER_AUDIO_DAC_ID": "apple_usb_c_dongle",
             "JASPER_AEC_CHIP_AEC_ENABLED": "0",
         },
@@ -1051,19 +816,13 @@ def test_aec_full_status_stale_aec_card_reports_pending(
     assert status["audio_profile"]["active"] is None
     assert status["audio_profile"]["state"] == "pending"
     assert "configured AEC mic L16K6Ch" in status["audio_profile"]["reason"]
-    assert status["legs"]["raw"]["configured"] is False
-    assert status["legs"]["dtln"]["configured"] is False
     assert status["legs"]["chip_aec"]["configured"] is False
     assert status["mic_settings"]["echo"]["mode"] == "hardware_chip_aec_pending"
 
 
 def test_aec_full_status_chip_aec_applied_requires_runtime_env(
-    aec_mode_file, wake_model_file, monkeypatch,
+    wake_model_file, monkeypatch,
 ):
-    aec_mode_file.write_text(
-        "JASPER_AEC_MODE=auto\n"
-        "JASPER_WAKE_LEG_CHIP_AEC=1\n"
-    )
     monkeypatch.setattr(aec_endpoints, "_aec_bridge_active", lambda: True)
     monkeypatch.delenv("JASPER_WAKE_THRESHOLD", raising=False)
     _stub_xvf_runtime(monkeypatch)
@@ -1076,8 +835,6 @@ def test_aec_full_status_chip_aec_applied_requires_runtime_env(
             "JASPER_AUDIO_DAC_ID": "apple_usb_c_dongle",
             "JASPER_AEC_CHIP_AEC_ENABLED": "1",
             "JASPER_AEC_CHIP_AEC_ALIGNMENT_STATUS": "ready",
-            "JASPER_MIC_DEVICE_CHIP_AEC_150": "udp:9887",
-            "JASPER_MIC_DEVICE_CHIP_AEC_210": "udp:9888",
         },
     )
 
@@ -1089,11 +846,10 @@ def test_aec_full_status_chip_aec_applied_requires_runtime_env(
 
 
 def test_aec_full_status_survives_firmware_probe_error(
-    aec_mode_file, wake_model_file, monkeypatch,
+    wake_model_file, monkeypatch,
 ):
     """A failing firmware probe must never 500 the status GET the /assistant/wake/
     page polls every 3 s — it degrades to available=False."""
-    aec_mode_file.write_text("JASPER_AEC_MODE=auto\n")
     monkeypatch.setattr(aec_endpoints, "_aec_bridge_active", lambda: False)
     monkeypatch.delenv("JASPER_WAKE_THRESHOLD", raising=False)
 
