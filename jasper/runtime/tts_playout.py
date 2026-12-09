@@ -436,8 +436,8 @@ class TtsPlayout:
     ) -> bool:
         """Send un-gained 48 kHz stereo PCM to the TTS IPC owner.
 
-        Gain is sent as metadata and enforced by fan-in's final mix
-        clamp. Drain accounting mirrors TtsPlayout.write so the voice
+        The TTS IPC owner decides the gain from segment loudness metadata
+        and enforces its final mix clamp. Drain accounting mirrors TtsPlayout.write so the voice
         daemon's turn-ending contract stays identical.
 
         ``pcm`` is 24 kHz mono: provider input is S16, while generated earcons
@@ -457,6 +457,9 @@ class TtsPlayout:
                 )
                 self._closed_stream_warned = True
             return False
+        # A peer restart mid-segment leaves no setup verb to hit EPIPE first,
+        # so AUDIO32 would; drop the dead stream here so it reconnects.
+        self._stream.drop_if_peer_closed()
         stream = await self._current_stream()
         if stream is None:
             return False

@@ -412,7 +412,7 @@ impl TtsBridge {
                     let id = match self.open_segment {
                         Some(id) => id,
                         None => {
-                            // Legacy GAIN+AUDIO32 path (cues): open an
+                            // AUDIO32 with no open segment: open an
                             // implicit Assistant segment until the next
                             // boundary (SEGMENT_START / flush).
                             let id = core.start_assistant_segment(None, SegmentKind::Assistant);

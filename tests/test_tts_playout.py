@@ -1185,6 +1185,28 @@ async def test_outputd_transport_reconnects_after_closed_socket(monkeypatch):
     assert replacement.writes
 
 
+async def test_a_peer_closed_mid_segment_does_not_lose_the_next_chunk(monkeypatch):
+    """Same item id means no setup verb is due, so nothing but AUDIO32 would
+    reach the dead socket; the next chunk must go to a new stream."""
+    monkeypatch.setattr(tts_mod, "upsample_2x", lambda arr: arr)
+    p = TtsPlayout(socket_path="/tmp/outputd-test.sock", drain_tail_sec=0.0)
+    parent, child = socket.socketpair()
+    p._stream = client_mod.TtsStream(parent)  # type: ignore[assignment]
+    replacement = FakeOutputdStream()
+
+    async def fake_connect():
+        return replacement
+
+    monkeypatch.setattr(p, "_connect_stream", fake_connect)
+    mono = np.array([1, 2], dtype=np.int16).tobytes()
+    assert await p.write_segment(mono, provider_item_id="msg_abc123")
+    child.close()
+
+    assert await p.write_segment(mono, provider_item_id="msg_abc123")
+    assert p._stream is replacement
+    assert replacement.writes
+
+
 async def test_outputd_transport_reconnects_and_retries_after_broken_pipe(
     monkeypatch,
 ):
