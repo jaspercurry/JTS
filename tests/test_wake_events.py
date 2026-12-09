@@ -638,34 +638,6 @@ async def test_begin_event_null_debug_columns_when_omitted(store: WakeEventStore
     assert row["mic_rms_dbfs_off"] is None
 
 
-async def test_begin_event_persists_chip_aec_score_columns(store: WakeEventStore):
-    """Chip-AEC promotion: the per-beam score/offset/RMS values round-trip
-    through begin_event into their own columns — the path voice_daemon's
-    LEG_DB drives when a chip beam fires or corroborates."""
-    await store.begin_event(
-        event_id="evt-chip", trigger_kind="fire_chip_aec_150",
-        peak_score_aec_on=0.2, peak_score_aec_off=None,
-        threshold=0.5, wake_model="jarvis_v2.onnx",
-        fired_legs="chip_aec_150",
-        peak_score_chip_aec_150=0.79,
-        peak_offset_ms_chip_aec_150=-12,
-        mic_rms_dbfs_chip_aec_150=-19.5,
-        peak_score_chip_aec_210=0.41,
-        peak_offset_ms_chip_aec_210=-30,
-        mic_rms_dbfs_chip_aec_210=-21.0,
-    )
-    row = await store.get_event("evt-chip")
-    assert row is not None
-    assert row["trigger_kind"] == "fire_chip_aec_150"
-    assert row["fired_legs"] == "chip_aec_150"
-    assert row["peak_score_chip_aec_150"] == pytest.approx(0.79)
-    assert row["peak_offset_ms_chip_aec_150"] == -12
-    assert row["mic_rms_dbfs_chip_aec_150"] == pytest.approx(-19.5)
-    assert row["peak_score_chip_aec_210"] == pytest.approx(0.41)
-    assert row["peak_offset_ms_chip_aec_210"] == -30
-    assert row["mic_rms_dbfs_chip_aec_210"] == pytest.approx(-21.0)
-
-
 async def test_begin_event_chip_aec_columns_default_null(store: WakeEventStore):
     """Every non-chip install (the default) omits the chip kwargs; the six
     columns store NULL cleanly — byte-identical telemetry to pre-promotion."""

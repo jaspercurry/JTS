@@ -80,12 +80,13 @@ async def test_fire_and_forget_shutdown_cancels_and_awaits_tasks():
     assert wl._fire_and_forget == set()
 
 
-async def test_run_shutdown_stops_wake_legs_before_sweeping_fire_and_forget():
-    wl = wake_loop_for_tests()
+async def test_run_shutdown_stops_manual_mics_before_sweeping_fire_and_forget():
+    from ._manual_mics import remote_mic
+
+    wl = wake_loop_for_tests(manual_mics=[remote_mic()])
     wl._fire_and_forget = set()
     wl._heartbeat = None
     wl._turns.state = State.WAKE
-    wl._wake_legs.legs = {"on": object(), "off": object()}
     wl._stop_event = asyncio.Event()
     wl._stop_event.set()
 
@@ -98,7 +99,7 @@ async def test_run_shutdown_stops_wake_legs_before_sweeping_fire_and_forget():
     async def _late_shutdown_task() -> None:
         await asyncio.Event().wait()
 
-    async def _wake_leg_loop(_leg_name: str) -> None:
+    async def _manual_mic_loop(_source_id: str) -> None:
         try:
             await asyncio.Event().wait()
         finally:
@@ -107,7 +108,7 @@ async def test_run_shutdown_stops_wake_legs_before_sweeping_fire_and_forget():
                 name="late-shutdown",
             )
 
-    wl._wake_leg_loop = _wake_leg_loop
+    wl._manual_mic_loop = _manual_mic_loop
 
     try:
         await wl.run()
@@ -412,11 +413,8 @@ def test_capture_gap_resets_wake_history_and_reports_input_age():
     from jasper.audio_control.audio_buffer import InputFrame
 
     wl = wake_loop_for_tests()
-    rt = wl._wake_legs.legs["on"]
+    rt = wl._wake_legs.on
     rt.detector.reset = Mock()
-    rt.shadow_vad = SimpleNamespace(reset=Mock())
-    rt.recent_score = 1.0
-    rt.recent_score_at = time.monotonic()
     rt.capture_ring.append(b"old")
     wl._pre_roll.append(b"old")
     wl._turns.input.speech.run_started_at = time.monotonic()
@@ -430,8 +428,6 @@ def test_capture_gap_resets_wake_history_and_reports_input_age():
 
     assert gap
     rt.detector.reset.assert_called_once()
-    rt.shadow_vad.reset.assert_called_once()
-    assert rt.recent_score == 0.0
     assert not rt.capture_ring and not wl._pre_roll
     assert wl._turns.input.speech.run_started_at == 0.0
     assert not wl._turns.input.speech.signalled

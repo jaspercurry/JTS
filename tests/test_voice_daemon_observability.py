@@ -388,43 +388,61 @@ def _wake_loop_with_legs(*tokens):
     ])
 
 
-def test_session_status_reports_armed_legs_triple():
-    """session_status surfaces the actually-armed leg tokens (runtime
-    truth, in jasper.playback_state.wake_legs order) so a startup leg-skip is visible in
-    /state.voice."""
-    wl = _wake_loop_with_legs("on", "off", "dtln")
-    assert wl.session_status()["wake_legs"] == ["on", "off", "dtln"]
+@pytest.mark.parametrize(("tokens", "armed"), [(("on",), ["on"]), ((), [])])
+def test_session_status_reports_the_armed_wake_leg(tokens, armed):
+    """/state.voice.wake_legs is what the daemon opened: the one "on" leg,
+    or nothing on a push-to-talk-only speaker. jasper-doctor's `Wake leg`
+    row reads it."""
+    wl = _wake_loop_with_legs(*tokens)
+    assert wl.session_status()["wake_legs"] == armed
 
 
-def test_session_status_reports_only_armed_legs_when_optional_absent():
-    """Dual-stream (no DTLN leg) reports exactly the armed legs — the
-    field reflects what the daemon opened, not what was configured."""
-    wl = _wake_loop_with_legs("on", "off")
-    assert wl.session_status()["wake_legs"] == ["on", "off"]
+async def test_wake_leg_death_ends_run_so_the_unit_restarts():
+    """The wake leg is run()'s own loop, not a supervised task: when its
+    frames raise, run() raises the same error, the process exits non-zero and
+    jasper-voice.service `Restart=` revives it. Swallowing it would leave a
+    daemon that pats nothing and hears nothing (rule 6)."""
+
+    class _DeadMic:
+        async def frames(self):
+            raise OSError("capture died")
+            yield None
+
+    wl = _wake_loop_with_legs("on")
+    wl._heartbeat = None
+    wl._mic = _DeadMic()
+    with pytest.raises(OSError):
+        await asyncio.wait_for(wl.run(), timeout=2.0)
 
 
 @pytest.mark.parametrize(
     "case",
     ["raises", "returns_while_running", "returns_while_stopping", "cancelled"],
 )
-async def test_leg_task_dead_matches_leg_died_log(case, caplog):
-    """`_leg_task_dead` is the single predicate behind both `wake_legs_dead`
-    and the `wake.leg_died` log line — the two must never disagree. Covers
-    every way a leg's task can finish: an unhandled exception (dead, logged),
-    returning while still running with no exception (a dead mic — dead,
-    logged), returning because `_stop_event` was set (the leg loop's own
-    shutdown path — not a death, not logged), and external cancellation
-    (also not a death, not logged). The "on" leg (driven inline by run(),
-    not by a task) stays reported as armed throughout."""
+async def test_manual_mic_task_death_logs_leg_died(case, caplog):
+    """`_leg_task_dead` decides when a push-to-talk source's task counts as
+    dead, and `wake.leg_died` reports it. Covers every way the task can
+    finish: an unhandled exception (dead, logged), returning while still
+    running with no exception (a dead mic — dead, logged), returning because
+    `_stop_event` was set (the loop's own shutdown path — not a death, not
+    logged), and external cancellation (also not a death, not logged). The
+    "on" leg (driven inline by run(), not by a task) stays armed throughout."""
     import logging
+    from unittest.mock import MagicMock
 
+    from jasper.voice.wake_detect import LegRuntime
+    from jasper.playback_state.wake_legs import by_token
     from tests._log_events import event_fields, event_records
+    from tests._manual_mics import remote_mic
 
     caplog.set_level(logging.INFO, logger="jasper.voice_daemon")
-    wl = _wake_loop_with_legs("on", "off")
+    wl = wake_loop_for_tests(
+        legs=[LegRuntime(by_token("on"), MagicMock(), MagicMock(), None)],
+        manual_mics=[remote_mic()],
+    )
     wl._heartbeat = None
 
-    async def _off_leg_loop(_leg_name: str) -> None:
+    async def _manual_loop(_source_id: str) -> None:
         if case == "raises":
             raise RuntimeError("boom")
         if case == "returns_while_stopping":
@@ -435,7 +453,7 @@ async def test_leg_task_dead_matches_leg_died_log(case, caplog):
             await asyncio.Event().wait()
         # returns_while_running: fall through and return immediately.
 
-    wl._wake_leg_loop = _off_leg_loop
+    wl._manual_mic_loop = _manual_loop
 
     class _IdleMic:
         async def frames(self):
@@ -458,44 +476,40 @@ async def test_leg_task_dead_matches_leg_died_log(case, caplog):
     run_task = asyncio.create_task(wl.run())
     try:
         for _ in range(200):
-            if "off" in wl._leg_tasks:
+            if wl._manual_tasks:
                 break
             await asyncio.sleep(0)
         else:
-            pytest.fail("the 'off' leg task was never created")
-        off_task = wl._leg_tasks["off"]
+            pytest.fail("the manual-mic task was never created")
+        manual_task = wl._manual_tasks[0]
 
         if case == "cancelled":
-            off_task.cancel()
+            manual_task.cancel()
         elif case == "returns_while_stopping":
             wl._stop_event.set()
 
         for _ in range(200):
-            if off_task.done():
+            if manual_task.done():
                 break
             await asyncio.sleep(0)
         else:
-            pytest.fail("the 'off' leg task never completed")
+            pytest.fail("the manual-mic task never completed")
         # The done-callback fires via call_soon, one tick after the task
         # itself transitions to done — a few extra yields make sure it ran.
         for _ in range(10):
             await asyncio.sleep(0)
 
-        status = wl.session_status()
         died = event_records(caplog, "wake.leg_died")
-        assert "off" not in status["wake_legs"]
-        assert "on" in status["wake_legs"]
+        assert wl.session_status()["wake_legs"] == ["on"]
 
         if case in ("raises", "returns_while_running"):
-            assert status["wake_legs_dead"] == ["off"]
             fields = event_fields(caplog, "wake.leg_died")
-            assert fields["leg"] == "off"
+            assert fields["leg"] == "wiim_remote_2"
             assert fields["exc_type"] == (
                 "RuntimeError" if case == "raises" else "none"
             )
             assert died[0].levelno == logging.WARNING
         else:
-            assert status["wake_legs_dead"] == []
             assert died == []
     finally:
         wl._stop_event.set()

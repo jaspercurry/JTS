@@ -20,8 +20,6 @@ def _cfg(**overrides):
     values = {
         "voice_provider": "openai",
         "mic_device": "Array",
-        "mic_device_chip_aec_150": "",
-        "mic_device_chip_aec_210": "",
         "aec_chip_aec_enabled": False,
         "openai_noise_reduction": "auto",
     }

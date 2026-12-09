@@ -17,7 +17,6 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections import deque
-from types import SimpleNamespace
 
 import pytest
 
@@ -35,24 +34,19 @@ def _wake_loop_for_mute(tmp_path):
     wl._turns.state = State.WAKE
     wl._pre_roll = deque([b"pre1", b"pre2"], maxlen=8)
     wl._acquire_buffer.append(b"acq")
-    on_ring = deque([b"on1", b"on2"], maxlen=8)
-    off_ring = deque([b"off1"], maxlen=8)
-    wl._wake_legs.legs = {
-        "on": SimpleNamespace(capture_ring=on_ring, mic=None),
-        "off": SimpleNamespace(capture_ring=off_ring, mic=None),
-        "dtln": SimpleNamespace(capture_ring=None, mic=None),  # leg without a ring
-    }
+    on_ring = wl._wake_legs.capture_ring_on
+    on_ring.extend([b"on1", b"on2"])
     wl._cfg.mic_mute_state_path = str(tmp_path / "mic_mute.env")
 
     async def _noop_click(going_on: bool) -> None:
         return None
 
     wl._play_mute_click = _noop_click
-    return wl, on_ring, off_ring
+    return wl, on_ring
 
 
-async def test_mute_clears_pre_roll_and_capture_rings(tmp_path) -> None:
-    wl, on_ring, off_ring = _wake_loop_for_mute(tmp_path)
+async def test_mute_clears_pre_roll_and_capture_ring(tmp_path) -> None:
+    wl, on_ring = _wake_loop_for_mute(tmp_path)
 
     assert await wl.mute_mic() == "ok"
 
@@ -60,13 +54,12 @@ async def test_mute_clears_pre_roll_and_capture_rings(tmp_path) -> None:
     assert len(wl._pre_roll) == 0
     assert len(wl._acquire_buffer) == 0
     assert len(on_ring) == 0
-    assert len(off_ring) == 0
     # Persisted for the next restart.
     assert "JASPER_MIC_MUTED=1" in (tmp_path / "mic_mute.env").read_text()
 
 
 async def test_mute_idempotent_second_call_is_noop(tmp_path) -> None:
-    wl, on_ring, _ = _wake_loop_for_mute(tmp_path)
+    wl, on_ring = _wake_loop_for_mute(tmp_path)
     await wl.mute_mic()
     # Frames that leak in while muted (e.g. a race with the mic loop)
     # are not the concern of the second call — it must just return ok.
@@ -85,7 +78,7 @@ async def test_session_status_nulls_idle_level_fields_while_mic_not_feeding(
     refresh" — reports the idle-level fields as None rather than a stale
     frozen value under either gate. last_wake_at is daemon-lifetime and
     is never nulled by either."""
-    wl, _, _ = _wake_loop_for_mute(tmp_path)
+    wl, _ = _wake_loop_for_mute(tmp_path)
     wl._wake_legs.idle_rms_dbfs = -40.0
     wl._wake_legs.input_last_above_floor_at = 123.0
     wl._wake_legs.last_wake_at = 456.0
