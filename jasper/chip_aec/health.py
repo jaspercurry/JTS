@@ -51,6 +51,7 @@ ACTION_INSPECT_ALIGNMENT = (
 )
 ACTION_INSPECT_OUTPUTD = "Inspect jasper-outputd, then run the reconciler"
 ACTION_INSPECT_BRIDGE = "Inspect jasper-aec-bridge, then run the reconciler"
+ACTION_RECONNECT_XVF = "Reconnect the managed XVF3800 microphone"
 ACTION_CONNECT_SUPPORTED_XVF = "Connect a supported XVF microphone"
 
 REASON_APPLIED = "commissioned alignment applied and verified"
@@ -71,12 +72,13 @@ REASON_BRIDGE_FAILED = (
     "with no echo cancel"
 )
 REASON_VALIDATING = "validating commissioned alignment"
+REASON_XVF_ABSENT = "managed XVF is not present"
 
 # What one alignment pass resolved.  APPLIED means the chip is holding a banked
 # K; COMMISSION_REQUIRED means it is armed on the default SYS_DELAY (ADR-0450);
 # OUTPUTD_ENV_STALE/REAPPLY_FAILED are jasper-aec-init's exits, and the rest are
 # what the reconciler sees around a pass: the faults on either side of it, the
-# transient while it runs, an unusable managed XVF, and the no-echo-
+# transient while it runs, an absent or unusable managed XVF, and the no-echo-
 # cancel disclosure whose detail it measured itself.
 APPLIED = "applied"
 COMMISSION_REQUIRED = "commission_required"
@@ -85,6 +87,7 @@ REAPPLY_FAILED = "reapply_failed"
 REFERENCE_PRODUCER_DOWN = "reference_producer_down"
 BRIDGE_FAILED = "bridge_failed"
 CHECKING = "checking"
+XVF_ABSENT = "xvf_absent"
 XVF_UNUSABLE = "xvf_unusable"
 DISCLOSED = "disclosed"
 
@@ -102,6 +105,7 @@ _DISPOSITIONS = {
     ),
     BRIDGE_FAILED: (STATUS_FAULT, REASON_BRIDGE_FAILED, ACTION_INSPECT_BRIDGE),
     CHECKING: (STATUS_CHECKING, REASON_VALIDATING, ""),
+    XVF_ABSENT: (STATUS_UNAVAILABLE, REASON_XVF_ABSENT, ACTION_RECONNECT_XVF),
     XVF_UNUSABLE: (STATUS_UNAVAILABLE, None, ACTION_CONNECT_SUPPORTED_XVF),
     DISCLOSED: (STATUS_DISCLOSED_STALE, None, None),
 }

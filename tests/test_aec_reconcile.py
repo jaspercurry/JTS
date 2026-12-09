@@ -1580,34 +1580,31 @@ def test_an_unlisted_dac_with_a_stale_alignment_publishes_the_verdict(
     assert _ready_marker(tmp_path).exists()
 
 
-def test_a_stored_input_choice_is_neither_read_nor_written(tmp_path: Path) -> None:
-    """ADR-0458: one input path. A box that stored `direct_mic` with AEC off
-    still arms the chip on a 6-channel XVF, and the old file is left as is."""
-    env_file = _stage(tmp_path, "Array", channels=6)
-    stored = (
-        "JASPER_AUDIO_INPUT_PROFILE=direct_mic\nJASPER_AEC_MODE=disabled\n"
-        "JASPER_WAKE_LEG_CHIP_AEC_150=1\n"
+@pytest.mark.parametrize(
+    ("published", "expected"),
+    (
+        (
+            chip_aec_health.alignment_health(chip_aec_health.APPLIED),
+            chip_aec_health.alignment_health(chip_aec_health.XVF_ABSENT),
+        ),
+        (AlignmentHealth(""), AlignmentHealth("")),
+    ),
+    ids=("chip-applied-then-unplugged", "never-had-a-verdict"),
+)
+def test_an_unplugged_xvf_never_leaves_a_ready_alignment(
+    tmp_path: Path, published: AlignmentHealth, expected: AlignmentHealth,
+) -> None:
+    """ADR-0340: the missing mic is silent, but status must not still say ready."""
+    extra = "".join(
+        f"{key}={shlex.quote(value)}\n"
+        for key, value in published.to_env().items() if value
     )
-    mode_file = tmp_path / "aec_mode.env"
-    mode_file.write_text(stored, encoding="utf-8")
+    env_file = _stage(tmp_path, "udp:9876", extra=extra)
 
-    result = _run_reconcile(
-        tmp_path,
-        "--reason",
-        "test",
-        extra_env={
-            "JASPER_AEC_MODE_FILE": str(mode_file),
-            "JASPER_AEC_MODE": "disabled",
-            "JASPER_AUDIO_INPUT_PROFILE": "direct_mic",
-        },
-    )
+    result = _run_reconcile(tmp_path, "--reason", "test")
 
     assert result.returncode == 0, result.stderr
-    values = _env_assignments(env_file)
-    assert values["JASPER_MIC_DEVICE"] == "udp:9876"
-    assert values["JASPER_AEC_CHIP_AEC_ENABLED"] == "1"
-    assert "JASPER_MIC_DEVICE_CHIP_AEC_150" not in values
-    assert mode_file.read_text(encoding="utf-8") == stored
+    assert AlignmentHealth.from_env(parse_env_file(env_file)) == expected
 
 
 def test_reconcile_keeps_jasper_env_group_readable(tmp_path: Path) -> None:

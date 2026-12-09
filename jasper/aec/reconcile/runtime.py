@@ -435,6 +435,10 @@ class Reconcile:
         self.publish({"JASPER_AEC_MIC_DEVICE": self.aec_mic})
         managed = mic is None or mic.present
         chip_available = bool(mic and mic.chip_aec_supported and mic.chip_beam_plan_id)
+        # A box that once published a verdict must not keep a stale `ready`
+        # once its XVF is gone; a box that never had one stays without (ADR-0340).
+        if mic and not mic.present and self.values.get(STATUS_KEY):
+            self.alignment("xvf_absent")
         if "JASPER_GROUPING_VOICE_PARK=1" in (self.group_text or "").splitlines():
             self.system("disable", "--now", "jasper-voice.service")
             self.reset("jasper-voice.service")
