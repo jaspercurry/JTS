@@ -369,12 +369,7 @@ def test_check_camilla_ring_chunk_ok_at_capacity(
 def test_check_camilla_ring_chunk_fails_a_target_over_camillas_ceiling(
     monkeypatch, tmp_path
 ):
-    """The state jts4 actually landed in: chunk fits the ring, box still dead.
-
-    256/4096 passes the ring-capacity half and is still refused by CamillaDSP
-    (ceiling is chunk x (queuelimit + 4) = 2048), so the box crash-loops with
-    the ring half of this check green.
-    """
+    """The state jts4 actually landed in: chunk fits the ring, box still dead."""
     _stage_ring_config(
         tmp_path, monkeypatch, 256, extra="  queuelimit: 4\n  target_level: 4096\n",
     )
@@ -388,12 +383,7 @@ def test_check_camilla_ring_chunk_fails_a_target_over_camillas_ceiling(
 def test_check_camilla_ring_chunk_warns_on_a_target_over_the_ring_capacity(
     monkeypatch, tmp_path
 ):
-    """A target the whole ring cannot hold is a fill the graph never reaches.
-
-    The shape a pre-ring-geometry config on disk carries: a DAC floor's 1536
-    against a 256-frame Ring B. It clears CamillaDSP's own chunk x
-    (queuelimit+4) ceiling, so only the transport bound catches it.
-    """
+    """A target the whole ring cannot hold is a fill the graph never reaches."""
     from jasper.dsp_control.fanin_coupling import RING_PLAYBACK_DEVICE, ring_capacity_frames
 
     capacity = ring_capacity_frames(RING_PLAYBACK_DEVICE)
@@ -534,12 +524,7 @@ def test_audio_runtime_plan_doctor_warns_on_shadowed_knob(monkeypatch):
 def test_audio_runtime_plan_doctor_reports_policy_and_emitted_apart(
     monkeypatch, tmp_path
 ):
-    """The line carries BOTH numbers, and a difference is not a finding.
-
-    Reporting policy alone printed a chunk no config on the box carried while
-    jts4 crash-looped on 1024. The difference is expected on a clamped box and
-    on the ACTIVE ring; the `camilla ring chunk` check owns the failure.
-    """
+    """The line carries BOTH numbers, and a difference is not a finding."""
     config = tmp_path / "sound_current.yml"
     config.write_text(
         "devices:\n"
@@ -569,11 +554,7 @@ def test_audio_runtime_plan_doctor_reports_policy_and_emitted_apart(
 
 
 def test_audio_runtime_plan_doctor_passes_a_ring_armed_bonded_box(monkeypatch):
-    """A bonded box on the one transport is not an unsupported route.
-
-    Nothing refuses a grouping route mode any more: the only rule that did
-    needed the legacy FIFO round-trip spelling, which no writer emits.
-    """
+    """A bonded box on the one transport is not an unsupported route."""
     plan = audio_runtime_plan.build_audio_runtime_plan(
         outputd_env={"JASPER_OUTPUTD_CONTENT_BRIDGE": "shm_ring"},
         route_mode="active_leader",
@@ -859,11 +840,7 @@ def test_playback_format_fails_on_a_deliberately_wide_file_sink_config(
 
 
 def test_expected_playback_format_names_one_owner_per_lane(monkeypatch, tmp_path):
-    """WHICH constant owns the width, lane by lane.
-
-    The check reports one mismatch reason for all three lanes, so the lane
-    split is pinned here, on the resolver whose whole output is that pair.
-    """
+    """WHICH constant owns the width, lane by lane."""
     from jasper.dsp_control.camilla_config_contract import DEFAULT_PIPE_SINK_FORMAT
     from jasper.dsp_control.fanin_coupling import (
         DEFAULT_PLAYBACK_FORMAT,
@@ -890,24 +867,7 @@ def test_expected_playback_format_names_one_owner_per_lane(monkeypatch, tmp_path
 
 def test_no_doctor_remedy_names_a_coupling_the_cli_rejects():
     """THE CLASS, not the three instances below.
-
-    Eight of the audio_runtime_camilla module's remedies named
-    `jasper-fanin-coupling-reconcile loopback` — a coupling ADR-0100 removed
-    from the CLI's `choices`, so an operator who copied one got `exit 2` and an
-    argparse error instead of a fix. A dead remedy is worse than no remedy: it
-    spends the reader's trust in the rest of the line.
-
-    EVERY DOCTOR MODULE, not just this one's subject: an operator copies a line
-    out of `jasper-doctor` without knowing which module printed it, so the class
-    is only closed when the whole package is judged.
-
-    DERIVED FROM THE PRINTED TEXT, never from a list here: every word the doctor
-    prints after this command name is judged, and the verdict is the
-    reconciler's OWN argparse. Deriving the candidates from a coupling
-    vocabulary instead stopped judging the retired token the day that token was
-    deleted — exactly when a stale remedy naming it would be hardest to see. The
-    rule that makes this safe is one the doctor already keeps: the word after
-    this command name is always its ARGUMENT, never English prose.
+    See ADR-0100.
     """
     import re
     from pathlib import Path

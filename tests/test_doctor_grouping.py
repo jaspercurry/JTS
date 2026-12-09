@@ -36,10 +36,7 @@ _FOLLOWER = dict(
 
 
 def _patch_grouping(monkeypatch, cfg, *, unit_states=None):
-    """Stub the grouping check's IO. ``unit_states`` maps a unit name to its
-    ``systemctl is-active`` word; unlisted units default to "inactive" — the
-    plan carries the dumb-follower park/restore intents, so positional stdout
-    lines are brittle against the unit list growing."""
+    """Stub the grouping check's IO."""
     import jasper.multiroom.config as mr_config
 
     overrides = {u: {"active_state": s} for u, s in (unit_states or {}).items()}
@@ -543,9 +540,7 @@ def test_check_grouping_tts_lane_warns_when_the_authority_is_unreadable(
     monkeypatch, tmp_path
 ):
     """An unreadable grouping-voice.env must not fail soft into the inline env:
-    that reprints the #2387 false green. A path that raises OSError on read
-    stands in for the deployed case (mode 600 root, doctor as jasper-control)
-    without depending on the test user's privileges."""
+    that reprints the #2387 false green."""
     unreadable = tmp_path / "grouping-voice.env"
     unreadable.mkdir()
 

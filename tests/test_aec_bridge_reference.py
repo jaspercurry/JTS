@@ -2,14 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pins for `jasper.aec.bridge_reference`.
-
-The far-end reference feeds the bridge's RMS telemetry. These pin the
-transport around the conversion — the queue publish that must drop rather
-than block when the AEC loop falls behind, and the clip and frame-age
-accounting it feeds. The conversion itself is pinned in
-`test_aec_reference_converter.py`.
-"""
+"""Pins for `jasper.aec.bridge_reference`."""
 from __future__ import annotations
 
 import logging

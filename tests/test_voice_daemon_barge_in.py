@@ -1,19 +1,4 @@
-"""In-session barge-in detection (the provider-agnostic spine, PR-2).
-
-These pin the felt behaviour without hardware: while the assistant is
-speaking (``_input_ended`` set), a sustained run of speech on the
-AEC-cleaned mic leg flushes local TTS via the turn's interrupt event.
-
-The safety contract under test:
-
-  * DEFAULT OFF => byte-identical to the old "drop the mic during
-    playback" behaviour: no VAD scoring, no interrupt, no audio forward.
-  * Flag ON => synthetic high-Silero frames trip ``request_local_interrupt``
-    once a sustained run accumulates, and only then.
-  * Self-interrupt guard: barge-in requested on a profile with no AEC
-    reference (direct_mic) hard-disables for the turn and WARNs once,
-    rather than self-trip on un-cancelled TTS bleed.
-"""
+"""In-session barge-in detection (the provider-agnostic spine, PR-2)."""
 from __future__ import annotations
 
 import asyncio
@@ -271,8 +256,7 @@ def test_continuous_barge_in_uses_capture_time(monkeypatch):
 def test_continuous_barge_in_on_a_live_turn_counts_only_a_confirm(caplog, owns_interruption, settle):
     """A provider that stops itself on the user's voice is only armed by the
     host's detector, which also scores the assistant's echo: it counts as a
-    barge-in once the turn confirms, never on the arm alone. One that does
-    not stop itself is flushed and counted at once."""
+    barge-in once the turn confirms, never on the arm alone."""
     wl = _continuous_loop(owns_interruption=owns_interruption)
     turn = wl._turns.turn
 
@@ -341,9 +325,7 @@ def test_unreferenced_speech_reaches_a_turn_that_owns_interruption(
     owns_interruption,
 ):
     """On a profile with no AEC reference the host substitutes digital
-    silence so its own endpointer cannot score the echo. A turn whose
-    provider owns interruption has no other stop path, so it gets the real
-    room audio instead — otherwise the answer cannot be interrupted at all."""
+    silence so its own endpointer cannot score the echo."""
     wl = _continuous_loop(owns_interruption=owns_interruption, ref_ok=False)
     frame = silent_frame()
     frame[:8] = 1000

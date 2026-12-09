@@ -2,24 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Hardware-free behaviour tests for the secret-compartment posture check.
-
-The check runs as root on the Pi (so it can't use os.access — that reads
-everything) and reasons about each compartment member's / non-member's identity
-vs the dir + each secret file's mode. These tests exercise the pure,
-identity-parameterized core with tmp files and synthetic identities — no
-systemctl, no real jasper users:
-
-- the headline two-sided contract: a 0640 group-`<compartment>` secret that a
-  member shares the group of PASSES; the same file widened to o+r (world) or to a
-  group a NON-member holds FAILS over-exposure; a 0600 file a member can't read
-  WARNs availability;
-- FAIL (over-exposure / confidentiality) outranks WARN (under-availability);
-- the dir contract: 2770 correct-group PASSES, missing setgid / wrong group WARNs,
-  a world/non-member-traversable dir FAILS;
-- absent compartment → ok (not configured); the decorated checks stay total
-  (never raise) off the Pi.
-"""
+"""Hardware-free behaviour tests for the secret-compartment posture check."""
 from __future__ import annotations
 
 import grp
@@ -343,13 +326,7 @@ def _user(unit_file: Path) -> str:
 
 
 def _effective_compartment_groups_by_user() -> dict[str, set[str]]:
-    """Compartment groups a Unix user effectively carries.
-
-    Install-time ``usermod -aG`` grants supplementary groups to the Unix user,
-    so a second unit running as that same user can read the compartment even if
-    its unit file does not repeat ``SupplementaryGroups=``. The manifest must
-    model that effective identity, not only each unit's local directives.
-    """
+    """Compartment groups a Unix user effectively carries."""
 
     out: dict[str, set[str]] = {}
     for rel in _TIER_A_UNIT_FILE.values():
@@ -399,10 +376,6 @@ def test_compartment_groups_are_created_by_install():
 def test_members_mirror_the_units_supplementary_groups():
     """Each compartment's members == the Tier-A units whose effective identity
     carries that compartment group.
-
-    The drift catch: revoke a group from a user/unit, grant one, or add a unit
-    that shares a secret-bearing Unix user, and this fails until COMPARTMENTS
-    matches.
     """
     for comp in COMPARTMENTS:
         from_units = {
@@ -428,11 +401,6 @@ def test_members_are_real_tier_a_units():
 def test_no_unit_joins_a_compartment_group_without_membership():
     """Scan every deploy unit: any unit with effective access to a compartment
     group MUST be a declared member.
-
-    Catches both direct ``SupplementaryGroups=`` edits and a new non-root daemon
-    running as a secret-bearing Unix user without updating COMPARTMENTS (which
-    would leave it out of the availability set AND mis-classified as a leak
-    target).
     """
     members_by_group = {c.group: set(c.member_units) for c in COMPARTMENTS}
     offenders: list[str] = []
@@ -495,8 +463,7 @@ def test_audited_paths_follow_the_env_overrides(
     """The Spotify and Google registry/cache paths are env-overridable, so the
     audit must stat the files the box actually uses — a registry written under
     an override lands outside the setgid compartment dir, exactly the exposure
-    this check exists to catch. A resolver's output is one literal path, never
-    a glob pattern."""
+    this check exists to catch."""
     overridden = {}
     for var, name in overrides.items():
         overridden[var] = str(tmp_path / name)
@@ -528,9 +495,7 @@ def test_audited_paths_follow_the_env_overrides(
 
 def test_member_units_are_non_root():
     """A compartment member that runs as root would make the availability check
-    vacuous (root reads everything). The Tier-A members are all non-root; the
-    streambox jasper-web-as-root variant self-skips at runtime, but the canonical
-    unit pinned here is the non-root one."""
+    vacuous (root reads everything)."""
     for comp in COMPARTMENTS:
         for unit in comp.member_units:
             user = _user(ROOT / _TIER_A_UNIT_FILE[unit])

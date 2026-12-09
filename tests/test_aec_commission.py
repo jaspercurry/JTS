@@ -1091,13 +1091,7 @@ def test_sandboxed_unit_keeps_the_reconciler_leg_env_path_writable() -> None:
 def _stateful_camilladsp(
     monkeypatch, *, level_db: float, freeze_readback: bool = False
 ) -> dict[str, float]:
-    """Install a fake `camilladsp` whose main volume remembers what was set.
-
-    Returned so a test can read what actually LANDED at the fake hardware —
-    the clamped value, when a caller asks above the ceiling.
-    ``freeze_readback`` pins what `main_volume` reports regardless of writes,
-    which is how a readback that never agrees is simulated.
-    """
+    """Install a fake `camilladsp` whose main volume remembers what was set."""
     state = {"db": level_db}
     client = types.SimpleNamespace(
         volume=types.SimpleNamespace(
@@ -1139,10 +1133,6 @@ def test_commissioning_volume_round_trips_through_the_camilla_helper(
 ) -> None:
     """`prepare_volume` ducks to the measurement level and hands back the
     household level; `restore_volume` puts that level back.
-
-    Driven through the real `camilla.declare_main_volume_db` /
-    `read_main_volume_db`, so this covers the helpers' move out of the retired
-    `jasper-aec-tune` as well as the round trip.
     """
     state = _stateful_camilladsp(monkeypatch, level_db=-18.0)
     io = _commissioning_io(monkeypatch)
@@ -1173,13 +1163,7 @@ def test_a_commissioning_volume_above_the_ceiling_lands_clamped_and_refuses(
 
 
 def test_a_non_finite_commissioning_fader_value_is_refused(monkeypatch) -> None:
-    """No commissioning capture may start against a fader nobody can name.
-
-    All three of the helpers' refusals, which is one behaviour at one
-    altitude: the READ that comes back non-finite, the REQUEST that is
-    non-finite, and the READBACK that stays non-finite after a write. Each
-    raises rather than letting a run proceed at an unknown level.
-    """
+    """No commissioning capture may start against a fader nobody can name."""
     from jasper.audio_control.camilla import (
         CamillaVolumeError,
         declare_main_volume_db,

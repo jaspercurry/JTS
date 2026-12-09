@@ -62,10 +62,7 @@ def test_a_hand_written_usbid_is_normalised(tmp_path: Path) -> None:
 def test_an_undecodable_usbid_only_unclassifies_its_own_card(
     tmp_path: Path,
 ) -> None:
-    """One card's unreadable id decides nothing about another's. Non-UTF-8
-    bytes in a usbid used to abort the whole run, which turned classification
-    off for every card asked about — and the instrument in that same pass then
-    read as an ordinary voice mic."""
+    """One card's unreadable id decides nothing about another's."""
     _write_usb_card(tmp_path, "UMIK2", UMIK2_USB_ID, channels=1)
     _write_card(tmp_path, card="SPARE", channels=2)
     (tmp_path / "asound" / "SPARE" / "usbid").write_bytes(b"\xff\xfe\n")

@@ -3,9 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Unit tests for the jasper-doctor audio domain.
-
-Every assertion pins ``status`` and ``reason`` — never ``detail`` prose
-(ADR-0233 rule 3). ``audio.REASON_*`` is the closed vocabulary.
+See ADR-0233.
 """
 
 import shutil

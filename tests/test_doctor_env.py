@@ -80,9 +80,7 @@ def test_read_env_file_state_reports_unreadable(monkeypatch, tmp_path: Path):
 def test_load_env_files_wizard_overrides_operator(monkeypatch, tmp_path: Path):
     """`/var/lib/jasper/voice_provider.env` (wizard) must override
     `/etc/jasper/jasper.env` (operator) — same precedence as the
-    systemd unit's `EnvironmentFile=` ordering. Verified via the
-    explicit-paths form of `load_env_files` so test fixtures don't
-    have to monkeypatch a module-level constant."""
+    systemd unit's `EnvironmentFile=` ordering."""
     from jasper.platform.env_load import load_env_files
 
     operator = tmp_path / "jasper.env"

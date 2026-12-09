@@ -65,11 +65,7 @@ def test_json_mode_streambox_tier_does_not_require_voice_provider(
     monkeypatch,
     capsys,
 ):
-    """Streambox doctor must not build full voice Config before filtering.
-
-    A freshly imaged streambox has no JASPER_VOICE_PROVIDER by design; it
-    should still report its health instead of failing at Config construction.
-    """
+    """Streambox doctor must not build full voice Config before filtering."""
     monkeypatch.setattr(_cli, "_load_env_files", lambda: None)
     monkeypatch.setattr(_cli, "read_install_profile", lambda: "streambox")
     monkeypatch.setattr(
@@ -444,12 +440,7 @@ def _summary_line(results, capsys) -> tuple[int, str]:
 
 
 def test_summary_never_calls_a_silent_speaker_non_critical(capsys):
-    """#2471: the household hears nothing — that is not "non-critical".
-
-    The severity rides the WORDS. The colour and the exit code keep their one
-    meaning (a parked box is silent, not broken, and must stay deployable per
-    #2145), so this pins the wording, not a new exit status.
-    """
+    """#2471: the household hears nothing — that is not "non-critical"."""
 
     exit_code, line = _summary_line(
         [
@@ -514,16 +505,7 @@ def test_summary_stays_green_when_nothing_is_wrong(capsys):
 
 
 def test_a_silent_failure_alone_does_not_count_itself_among_the_warnings(capsys):
-    """The `fail` half of the contract, which was unpinned and wrong.
-
-    No check sets the flag on a `fail` today, but `speaker_silent` exists to be
-    extended, and `check_active_speaker_runtime_graph`'s own `fail` branches
-    ("statefile points at missing config", "Camilla graph is unsafe...") are
-    plausible next members. Before this, that reachable state printed
-    "1 failed, 0 warning(s), 1 of them: the speaker is silent" — one of zero.
-
-    The silence LEADS the line now, so it has no "them" to be counted out of.
-    """
+    """The `fail` half of the contract, which was unpinned and wrong."""
 
     exit_code, line = _summary_line(
         [
@@ -543,12 +525,7 @@ def test_a_silent_failure_alone_does_not_count_itself_among_the_warnings(capsys)
 
 
 def test_a_silent_failure_does_not_pin_its_silence_on_a_cosmetic_warning(capsys):
-    """The misattribution cell: the silence belongs to the FAIL, not the warn.
-
-    The old wording spliced ", 1 of them: the speaker is silent" into a
-    sentence whose "them" was the warning count, so this exact input read as
-    though the missing transit key had silenced the speaker.
-    """
+    """The misattribution cell: the silence belongs to the FAIL, not the warn."""
 
     exit_code, line = _summary_line(
         [
@@ -592,10 +569,7 @@ def test_render_puts_the_verdict_above_the_table_sorted_worst_first(capsys):
 
 def test_an_ok_result_cannot_claim_the_speaker_is_silent():
     """`speaker_silent` is warn/fail-only, enforced at construction.
-
-    A check returning `ok` while asserting silence contradicts itself. The
-    contract rejects the row rather than leaving every consumer to re-filter
-    on status (ADR-0233 rule 3)."""
+    See ADR-0233."""
     with pytest.raises(ValueError):
         CheckResult("graph", "ok", "legal", speaker_silent=True)
     with pytest.raises(ValueError):
@@ -810,9 +784,7 @@ def test_only_voice_on_streambox_yields_skipped_rows_not_an_empty_run(
 ):
     """voice is a real, valid module — --only voice must still produce
     voice's rows on a streambox with no accessory paired, every one
-    `skipped`, never a silent zero-row run. Reason codes differ per check;
-    which gets which is pinned in test_doctor_voice.py and
-    test_streambox_doctor_skips_voice_brain_but_keeps_local_audio_checks."""
+    `skipped`, never a silent zero-row run."""
     # run_async() itself calls evidence.reset(), so a pre-seeded memo will
     # not survive to when the checks run — patch the underlying readers.
     monkeypatch.setattr(_harness, "read_install_profile", lambda: "streambox")

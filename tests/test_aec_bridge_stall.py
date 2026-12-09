@@ -2,28 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for jasper-aec-bridge stall-recovery.
-
-The bridge's mic input is a PortAudio `InputStream` that is opened
-once at startup and runs until process exit. When the underlying
-ALSA capture PCM enters an unrecoverable state (typically a USB
-underrun on the XVF chip's UAC2 capture endpoint), PortAudio
-silently stops invoking the registered callback — no exception,
-no error code, no recovery hook. The bridge sits there, draining
-nothing onto its mic queue.
-
-Without stall detection, `_aec_loop` would log a per-second
-    warning forever, never sending fresh UDP mic frames, and the
-    wake-word detector reading udp:9876 would stay deaf. This was
-hit in production on 2026-05-11: ~10 minutes of silent failure,
-"Hey Jarvis" got no response, no audible cue.
-
-These tests pin the contract:
-  - Threshold breach → `BridgeStalled` raised → process exits 1
-    → systemd `Restart=on-failure` revives with a fresh stream.
-  - Successful frame resets the counter (so a brief 1-2 s ALSA
-    stutter doesn't flap the daemon).
-"""
+"""Unit tests for jasper-aec-bridge stall-recovery."""
 from __future__ import annotations
 
 from dataclasses import replace
@@ -80,9 +59,6 @@ class _ScriptedMicQ:
     """Mic-queue stub driven by a list of (Empty | bytes) items.
     When the script is exhausted, sets `_shutdown` and raises Empty
     so the loop exits cleanly (no BridgeStalled needed).
-
-    Looks up the bridge module's `_shutdown` at call time (not at
-    import) so `_aec_loop` and this queue always share the live Event.
     """
 
     def __init__(self, script):
@@ -110,13 +86,7 @@ class _ScriptedMicQ:
 
 @pytest.fixture(autouse=True)
 def _reset_shutdown_and_stub_sd(monkeypatch):
-    """Each test gets a clean `_shutdown` and stubbed PortAudio bindings.
-
-    `_shutdown` is cleared through both the module attribute and this file's
-    imported alias, because the loop's own check goes through the module-dict
-    lookup. The `sounddevice` stub lands in `sys.modules`, which is what the
-    device validators' function-local import reads.
-    """
+    """Each test gets a clean `_shutdown` and stubbed PortAudio bindings."""
     aec_bridge._shutdown.clear()
     _shutdown.clear()
     stub_sounddevice(monkeypatch)
@@ -283,9 +253,7 @@ def test_chip_rms_window_reports_the_raw_capture_level(
     quiet_loop, caplog, raw0_supplied,
 ):
     """The chip beams are already cancelled, so doctor's near-end gate needs
-    the uncancelled capture channel. A window that drained no raw0 frames
-    publishes the capture lane rather than zero, so the gate never reads a
-    silent mic."""
+    the uncancelled capture channel."""
     # `last_log` starts at 0.0, so the first frame closes a window: each
     # level below is the RMS of exactly one constant-amplitude frame.
     near, raw0 = 800, 2_900
@@ -437,12 +405,7 @@ _MIC_DEVICE = "test-array"
 
 
 def _arm_main(monkeypatch, tmp_path, *, mic_ok=True):
-    """Env + PortAudio stub that carry `main()` to the guard under test.
-
-    Every toggle main() branches on is pinned here, so a shape below names
-    only the one it flips and the caller's ambient environment cannot decide
-    which guard fires.
-    """
+    """Env + PortAudio stub that carry `main()` to the guard under test."""
     monkeypatch.setenv(
         "JASPER_AEC_BRIDGE_STATS_PATH", str(tmp_path / "aec_bridge_stats.json")
     )
@@ -545,11 +508,7 @@ def test_a_park_cue_that_cannot_play_still_parks_on_the_same_code(
 def test_a_stalled_loop_still_exits_1_so_systemd_restarts_the_bridge(
     monkeypatch, tmp_path
 ):
-    """The contrast the park codes rest on.
-
-    A stall is transient — a fresh process usually reopens the mic fine — so
-    it must stay outside SuccessExitStatus and keep feeding Restart=on-failure.
-    """
+    """The contrast the park codes rest on."""
     _arm_main(monkeypatch, tmp_path)
     monkeypatch.setattr(aec_bridge, "Heartbeat", lambda **kw: MagicMock())
     for name in ("outputd_ref_udp_thread", "mic_thread", "_bridge_stats_writer"):
@@ -576,7 +535,7 @@ def test_starvation_watchdog_flags_sustained_slow_drip(caplog):
     """A mic delivering ~1 frame every 15 s (far below the per-window floor)
     trips the watchdog after max_starved_windows windows — the failure mode
     the consecutive-empty counter never catches, because each trickle resets
-    it. The buildup is logged before the restart (observability)."""
+    it."""
     wd = aec_bridge._MicStarvationWatchdog(
         window_sec=10.0, min_frames_per_window=10, max_starved_windows=3,
     )

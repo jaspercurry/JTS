@@ -211,9 +211,7 @@ def _patch_unreachable_status(monkeypatch):
 
 def test_one_doctor_pass_opens_the_fanin_status_socket_once(monkeypatch):
     """Every fan-in STATUS consumer in this module shares ONE read.
-
-    The four checks below used to open ``/run/jasper-fanin/control.sock`` once
-    each per run; the evidence cache is what makes that one (ADR-0233 rule 4).
+    See ADR-0233.
     """
     opens: list[str] = []
 
@@ -524,12 +522,7 @@ _OPEN_STATUS = (
 
 
 def _make_card(tmp_path: Path, open_subs: dict[str, list[int]] | None = None) -> Path:
-    """Build a synthetic /proc/asound tree with an snd-aloop card.
-
-    ``open_subs`` maps a pcm dir (``pcm0p``/``pcm1c``/…) to the substream
-    indices that should read as open; every other substream reads ``closed``,
-    exactly as the kernel prints it.
-    """
+    """Build a synthetic /proc/asound tree with an snd-aloop card."""
     open_subs = open_subs or {}
     root = tmp_path / "asound"
     card = root / audio_runtime_fanin._ALOOP_CARD_ID
@@ -598,16 +591,7 @@ def test_positive_control_foreign_substream_warns(
     proc_root, tmp_path, pcm_dir, pair
 ):
     """POSITIVE CONTROL — a deliberately-opened foreign substream trips it.
-
-    Pairs 3, 5, 6 and 7 are the foreign ones: pair 3 has neither a writer nor
-    a reader since the USB lane went direct-or-nothing, pair 5's PCM
-    definitions are gone, and ADR-0100 deleted pairs 6 and 7's when the passive
-    content lane and the summed music output both moved to SHM rings. A holder
-    on any of them has resurrected a deleted lane — a rolled-back binary or a
-    stale asoundrc — which is the regression this guard exists to catch, and
-    which read as `ok` for as long as those pairs stayed in the registered set.
-    Parametrised across all four PCM directions so a walker that only scanned
-    the playback side would fail this.
+    See ADR-0100.
     """
     proc_root(_make_card(tmp_path, {pcm_dir: [pair]}))
     result = audio_runtime_fanin.check_aloop_registered_substreams()
@@ -616,11 +600,7 @@ def test_positive_control_foreign_substream_warns(
 
 
 def test_offender_owner_line_names_the_pid():
-    """The offender line the row carries names the holder.
-
-    Asserted on the owner helper, whose whole output IS that string; the
-    check's own verdict is pinned on status + reason above.
-    """
+    """The offender line the row carries names the holder."""
     assert audio_runtime_fanin._aloop_substream_owner(_OPEN_STATUS).startswith("pid=4242")
     assert audio_runtime_fanin._aloop_substream_owner("state: RUNNING\n") == ""
 
@@ -646,12 +626,7 @@ def test_many_unregistered_substreams_warn(proc_root, tmp_path, monkeypatch):
 
 
 def test_unreadable_proc_is_skipped(proc_root, tmp_path):
-    """'I could not look' is `skipped` — nothing was observed (ADR-0233).
-
-    Every status path is made a DIRECTORY, so read_text raises IsADirectoryError
-    (an OSError) without needing permission games that behave differently under
-    root in CI.
-    """
+    """'I could not look' is `skipped` — nothing was observed (ADR-0233)."""
     root = tmp_path / "asound"
     card = root / audio_runtime_fanin._ALOOP_CARD_ID
     for pcm_dir in audio_runtime_fanin._ALOOP_PCM_DIRS:
@@ -727,13 +702,7 @@ def test_derived_set_matches_the_expected_allocation():
 
 @pytest.mark.parametrize("pair", _EXPECTED_REGISTERED_PAIRS)
 def test_every_registered_pair_open_is_ok(proc_root, tmp_path, pair):
-    """THE PER-ROW GUARD.
-
-    One case per registered pair, each opening that pair and requiring `ok`.
-    Dropping a pair from its owning constant makes that pair unregistered, and
-    this test then FAILs it — which is the whole point: an unregistered pair
-    that a real box holds open is a red doctor on healthy hardware.
-    """
+    """THE PER-ROW GUARD."""
     proc_root(_make_card(tmp_path, {"pcm0p": [pair], "pcm1c": [pair]}))
     result = audio_runtime_fanin.check_aloop_registered_substreams()
     assert result.status == "ok", f"pair {pair} open read as {result.detail}"
@@ -809,10 +778,7 @@ _BONDED_LEADER_CFG = _ALSA_CFG.replace(
 
 def _run_check(monkeypatch, *, cfg_text, tmp_path):
     """Put a loaded CamillaDSP config in front of ``check_fanin_coupling``.
-
-    NO persisted coupling and NO outputd env: since ADR-0100 the check reads
-    neither. Passing one here would let a test claim a gate the production check
-    does not have.
+    See ADR-0100.
     """
     cfg = tmp_path / "sound_current.yml"
     cfg.write_text(cfg_text)
@@ -826,40 +792,20 @@ def _run_check(monkeypatch, *, cfg_text, tmp_path):
 def test_a_graph_that_is_not_the_ring_graph_warns_with_the_ring_remedy(
     monkeypatch, tmp_path, cfg_text
 ):
-    """Every non-ring graph shape is one fault with one remedy.
-
-    The three used to split across an intent-keyed ladder (a File-sink branch, a
-    RawFile crash-loop precursor, a plain-Alsa "clean loopback box" that read
-    OK). Under one transport they are the same state — the loaded graph is not
-    this box's ring graph — and the remedy names the only transport there is.
-    """
+    """Every non-ring graph shape is one fault with one remedy."""
     res = _run_check(monkeypatch, cfg_text=cfg_text, tmp_path=tmp_path)
     assert res.status == "warn"
     assert res.reason == audio_runtime_fanin.REASON_COUPLING_GRAPH_NOT_RING
 
 
 def test_a_bonded_leader_feeding_the_snapcast_pipe_is_ok(monkeypatch, tmp_path):
-    """THE FALSE WARN this endpoint restores.
-
-    A bonded leader's camilla#1 captures Ring A and plays into the Snapcast
-    pipe; it reaches no local ring at all, by design. Comparing the playback
-    axis anyway read `(missing)` against a ring name and warned the box that is
-    feeding the whole group.
-
-    Its CONTROL is `_ALSA_CFG` in the parametrized warn above: the same sink
-    with a capture that reverted off the ring still warns, so what is accepted
-    here is the ENDPOINT and not any File sink.
-    """
+    """THE FALSE WARN this endpoint restores."""
     res = _run_check(monkeypatch, cfg_text=_BONDED_LEADER_CFG, tmp_path=tmp_path)
     assert res.status == "ok"
 
 
 def test_a_non_snapcast_file_sink_is_not_that_endpoint(monkeypatch, tmp_path):
-    """A stale LOCAL pipe is a real fault — the filename is what tells them apart.
-
-    Without comparing it, "playback is a File sink" would exempt every stale
-    pipe the removed transport left behind.
-    """
+    """A stale LOCAL pipe is a real fault — the filename is what tells them apart."""
     cfg_text = _BONDED_LEADER_CFG.replace(
         "/run/jasper-snapserver/snapfifo", "/run/jasper-outputd/content.pipe"
     )
@@ -993,17 +939,7 @@ def test_a_roleful_box_with_a_clear_marker_is_its_own_state(
     ],
 )
 def test_an_unreadable_topology_fails_soft_to_not_roleful(monkeypatch, tmp_path, exc):
-    """The documented direction, pinned — an unreadable topology asserts NOTHING.
-
-    ``requires_roleful_graph`` only ever SOFTENS a message or adds an
-    eligibility sentence; it gates nothing, and every caller that acts on
-    rolefulness reads the fail-CLOSED loaders instead. So its ``except`` arm must
-    return False: a box whose topology cannot be read must keep the generic
-    wording rather than be told, on no evidence, that it is an active-crossover
-    box whose ring needs a proven graph before it can be armed. Failing soft to
-    True would print a
-    remediation ladder at every box with a torn topology file.
-    """
+    """The documented direction, pinned — an unreadable topology asserts NOTHING."""
 
     def _raise(*_a, **_kw):
         raise exc
@@ -1014,12 +950,7 @@ def test_an_unreadable_topology_fails_soft_to_not_roleful(monkeypatch, tmp_path,
 
 
 def test_a_roleful_topology_is_reported_roleful(monkeypatch, tmp_path):
-    """The other direction, so the fail-soft pin cannot be satisfied by a stub.
-
-    Without this, ``return False`` unconditionally would pass the test above and
-    the helper would be pinned to a constant. This runs the real classifier over
-    a real roleful topology.
-    """
+    """The other direction, so the fail-soft pin cannot be satisfied by a stub."""
     from tests.active_speaker_fixtures import _active_topology
 
     topology = _active_topology("mono", "active_2_way")

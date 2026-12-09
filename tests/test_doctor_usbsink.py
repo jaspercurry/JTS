@@ -2,13 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for the jasper-doctor usbsink domain.
-
-The checks are hardware-side (systemctl, /proc/asound, ConfigFS, /lib/modules)
-so the helpers and reads are monkeypatched; Pi-side smoke testing happens via
-jasper-doctor itself. Each check is pinned by its verdict plus the token the
-operator acts on (the missing function, the intent reason, the stale marker).
-"""
+"""Unit tests for the jasper-doctor usbsink domain."""
 from __future__ import annotations
 
 import json
