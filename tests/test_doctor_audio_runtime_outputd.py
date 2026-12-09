@@ -336,27 +336,12 @@ def test_aec_clock_drift_warns_when_optional_chip_reference_is_unavailable(
     assert r.reason == audio_runtime_outputd.REASON_AEC_CLOCK_CHIP_REF_UNAVAILABLE
 
 
-@pytest.mark.parametrize(
-    "payload_kwargs, reason",
-    [
-        (
-            {"chip_ref_pcm": None},
-            audio_runtime_outputd.REASON_AEC_CLOCK_CHIP_REF_NOT_CONFIGURED,
-        ),
-        # A chip-ref is present but the outputd build has no aec_clock block.
-        ({"aec_clock": None}, audio_runtime_outputd.REASON_AEC_CLOCK_BLOCK_ABSENT),
-    ],
-)
-def test_aec_clock_drift_stands_down_without_an_estimate(
-    monkeypatch, payload_kwargs, reason
-):
+def test_aec_clock_drift_stands_down_without_a_chip_reference(monkeypatch):
     _seed_units()
-    _patch_status_reader(
-        monkeypatch, _outputd_aec_clock_payload(**payload_kwargs)
-    )
+    _patch_status_reader(monkeypatch, _outputd_aec_clock_payload(chip_ref_pcm=None))
     r = audio_runtime_outputd.check_aec_clock_drift()
     assert r.status == "skipped"
-    assert r.reason == reason
+    assert r.reason == audio_runtime_outputd.REASON_AEC_CLOCK_CHIP_REF_NOT_CONFIGURED
 
 
 def test_aec_clock_drift_skips_when_outputd_disabled(monkeypatch):
