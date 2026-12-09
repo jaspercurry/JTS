@@ -172,8 +172,9 @@ class AlignmentHealth:
         """Read a published record back, leniently.
 
         The record may predate this build, so an unknown status travels
-        rather than raising: `/aec` reports what the reconciler said.  An absent record reads as an empty status, which is
-        what the ladder already treats as "no verdict".
+        rather than raising: `/aec` reports what the reconciler said.  An
+        absent record reads as an empty status, which is what the ladder
+        already treats as "no verdict".
         """
 
         return cls(

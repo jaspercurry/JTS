@@ -6,9 +6,9 @@
 
 ``jasper-aec-reconcile`` is the single *writer* and
 ``jasper-aec-bridge.service`` gates on the marker's existence; ADR-0224 owns
-the why. ``jasper-doctor``'s AEC bridge row reads it here so an absent verdict is
-diagnosable as "no reconcile pass has admitted the bridge" rather than as an
-unexplained dead unit.
+the why. ``jasper-doctor``'s AEC bridge row reads it here so an absent
+verdict is diagnosable as "no reconcile pass has admitted the bridge" rather
+than as an unexplained dead unit.
 
 The path literal is duplicated in ``deploy/bin/jasper-aec-reconcile`` and that
 unit; the agreement is pinned by ``tests/test_aec_bridge_systemd.py``.
