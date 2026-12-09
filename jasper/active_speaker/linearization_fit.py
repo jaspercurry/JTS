@@ -1028,6 +1028,9 @@ def _lift_stage(
     # Boost designer's band is the LIFT band, so a centre can never land
     # where this driver has handed off.
     band_idx = np.flatnonzero(wanted_mask)
+    if band_idx[0] == band_idx[-1]:
+        # One bin has no width for ``design_peq`` to fit a bell in.
+        return tuple(reduced)
     f_low = float(grid_hz[band_idx[0]])
     f_high = float(grid_hz[band_idx[-1]])
     peqs = design_peq(
