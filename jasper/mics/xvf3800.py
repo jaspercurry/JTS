@@ -48,14 +48,13 @@ ALSA_CARD_NAMES = (
 )
 
 # The reconciler-owned env keys that name this mic: which ALSA card the AEC
-# bridge captures, whether its on-chip AEC runs (production and corpus), and
+# bridge captures, whether its on-chip AEC runs, and
 # which chip-AEC leg is primary. Single-sourced here so every Python reader
 # spells them the way `deploy/bin/jasper-aec-reconcile` writes them (bash
 # stays literal — that script is the cross-language edge;
 # tests/test_xvf3800_profile.py pins the two sides together).
 AEC_MIC_DEVICE_ENV = "JASPER_AEC_MIC_DEVICE"
 CHIP_AEC_ENABLED_ENV = "JASPER_AEC_CHIP_AEC_ENABLED"
-CORPUS_CHIP_AEC_ENABLED_ENV = "JASPER_AEC_CORPUS_CHIP_AEC_ENABLED"
 CHIP_AEC_PRIMARY_LEG_ENV = "JASPER_AEC_CHIP_AEC_PRIMARY_LEG"
 
 
@@ -274,18 +273,6 @@ CHIP_AEC_REFERENCE_PERIOD_FRAMES = 128
 CHIP_AEC_REFERENCE_BUFFER_FRAMES = 256
 CHIP_AEC_REFERENCE_TRANSFORM = "stereo_mean_boxcar_decimate_dual_mono_v1"
 
-CHIP_AEC_BYPASS_PROFILE_COMMANDS: tuple[tuple[str, list[int | float]], ...] = (
-    ("SHF_BYPASS", [1]),
-    ("AEC_ASROUTONOFF", [0]),
-    ("AEC_FIXEDBEAMSONOFF", [0]),
-    ("AEC_FIXEDBEAMSGATING", [0]),
-    ("AEC_AECEMPHASISONOFF", [0]),
-    ("AEC_FAR_EXTGAIN", [0.0]),
-    ("AUDIO_MGR_OP_L", [8, 0]),
-    ("AUDIO_MGR_OP_R", [8, 0]),
-)
-
-
 def chip_aec_profile_commands(
     plan: ChipBeamPlan,
     *,
@@ -352,8 +339,8 @@ CHIP_BEAM_PLANS: dict[str, ChipBeamPlan] = {
 }
 
 
-# Recognized USB firmware variants. The 6-ch variants add
-# the raw-mic capture channels needed by the software AEC bridge.
+# Recognized USB firmware variants. Only the 6-ch variants carry the chip
+# AEC beams and raw-mic channels the AEC bridge captures.
 VARIANT_2CH = FirmwareVariant(
     variant_id="xvf3800_legacy_square_2ch",
     display_name="Legacy square/circular XVF3800 USB 2-channel",
@@ -664,25 +651,6 @@ def firmware_update_target_for_profile(
     return None
 
 
-def recommended_firmware_target(variant_id: str) -> FirmwareUpdateTarget | None:
-    """The 6-channel firmware THIS board family runs, from either side of it.
-
-    Unlike :func:`firmware_update_target_for_profile`, which answers "what may
-    this board be flashed to next" and therefore only matches the 2-channel
-    side, this matches an already-flashed 6-channel variant too — the question a
-    recording's provenance asks. ``None`` for a board the registry does not
-    know, whose provenance is then reported as unknown rather than as the
-    legacy square build's (#4361).
-    """
-
-    if not variant_id:
-        return None
-    for target in FIRMWARE_UPDATE_TARGETS:
-        if variant_id in target.from_variant_ids or variant_id == target.to_variant_id:
-            return target
-    return None
-
-
 def firmware_update_status(
     profile: RuntimeProfile | None = None,
     *,
@@ -792,10 +760,7 @@ def chip_beam_plan_from_env(env: Mapping[str, str]) -> ChipBeamPlan | None:
         variant is not None and chip_beam_plan_for_variant(variant) is None
     ):
         return None
-    if any(
-        parse_bool_value(env.get(name))
-        for name in (CHIP_AEC_ENABLED_ENV, CORPUS_CHIP_AEC_ENABLED_ENV)
-    ):
+    if parse_bool_value(env.get(CHIP_AEC_ENABLED_ENV)):
         return SQUARE_FIXED_150_210_PLAN
     return None
 
@@ -885,7 +850,7 @@ def capture_channels() -> int | None:
     has Playback first (Channels: 2 for the XVF chip's playback
     endpoint) then Capture (Channels: 6 on 6-ch firmware).
     `grep Channels:` returns the Playback value, not Capture —
-    reading the wrong one silently disables software AEC."""
+    reading the wrong one silently disables chip AEC."""
     return capture_channels_for_card(alsa_card_name())
 
 

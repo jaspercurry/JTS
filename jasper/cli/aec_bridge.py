@@ -4,58 +4,22 @@
 
 """AEC bridge — `jasper-aec-bridge` (Python).
 
-Feeds jasper-voice's UDP mic legs from the XVF3800 capture stream, with
-outputd's final speaker monitor as the far-end reference. Two modes:
+Feeds jasper-voice's UDP mic legs from the XVF3800 capture stream. The bridge
+runs no echo canceller: outputd routes the final speaker buffer into the
+XVF3800 USB-IN reference, the chip cancels, and the bridge forwards the
+chip's selected primary beam on the `on` leg, emitting the extra fixed
+150°/210° ASR beams only when the reconciler publishes their runtime device
+env vars (ADR-0450).
 
-- Default (software AEC): WebRTC AEC3 via the `jasper_aec3` pybind11
-  binding, near-end = the XVF capture channel `MIC_CHANNEL_INDEX` names,
-  far-end = the downsampled speaker reference. Costs ~3-8% of one Pi 5
-  core.
-- Chip AEC (`JASPER_AEC_CHIP_AEC_ENABLED=1`): no WebRTC engine is
-  instantiated. outputd routes the final speaker buffer into the XVF3800
-  USB-IN reference; the bridge captures the chip's fixed 150°/210° ASR
-  beams and forwards the selected primary beam on the `on` leg, emitting
-  the extra beams only when the reconciler publishes their runtime device
-  env vars. The wake-corpus recorder uses the same chip profile under its
-  corpus-only flag.
+XVF3800 channel map (6-ch firmware): with `SHF_BYPASS=0` channels 0/1 are
+the chip's fixed 150°/210° ASR beams; with `SHF_BYPASS=1` (aec-init's bypass
+after a deferred or failed bring-up) they are raw-ish lanes. Channels 2-5
+bypass every chip DSP stage: no BF, NS, AGC, HPF, not even MIC_GAIN.
 
-XVF3800 channel map (6-ch firmware): channels 0/1 are the chip's processed
-lanes with `SHF_BYPASS=0` — in chip-AEC mode the fixed 150°/210° ASR beams —
-and raw-ish lanes with `SHF_BYPASS=1`, the default production state set by
-jasper-aec-init. Channels 2-5 bypass every chip DSP stage: no BF, NS, AGC,
-HPF, not even MIC_GAIN. The canonical voice-assistant capture is channel 0/1.
-
-Topology:
-
-    outputd UDP final-speaker monitor (48k stereo speaker reference)
-       │  reference signal (what the speaker is being asked to play)
-       ▼
-    [downsample 48→16k, L+R summed to mono, HPF at 125 Hz]         16k mono ref
-       │
-       │      hw:<XVF card>,0 ch 1 (16k mono, chip clock)
-       │  default production mic: raw-ish channel 1, chip AEC disabled
-       │       │
-       ▼       ├──────────────────────────────────────────────────┐
-    WebRTC AEC3 (default) OR chip beam passthrough (chip mode)     │
-       │  AEC'd mono mic                                          │  chip-direct mic (pre-AEC3)
-       ▼                                                          ▼
-    UDP 127.0.0.1:JASPER_AEC_UDP_PORT (default 9876)      UDP 127.0.0.1:JASPER_AEC_UDP_PORT_RAW
-       │  one packet per 1280 samples (80 ms, matches             │  (default 9877)
-       │  MicCapture frame size; the USB host-mic leg              │  same packet shape
-       │  emits one 320-sample / 20 ms frame)                     │
-       ▼                                                          ▼
-    jasper-voice's UdpMicCapture (binds 9876)             jasper-voice's second
-                                                          UdpMicCapture (binds 9877)
-                                                          for dual-stream wake-word
-                                                          detection.
-
-Every leg's token and UDP port is owned by `jasper.playback_state.wake_legs`. Why UDP
-rather than an snd-aloop card: see `UdpMicCapture` in jasper/runtime/mic_capture.py.
-
-Reference and mic run on independent clock domains — outputd's DAC-paced
-sender against the XVF chip's USB UAC2 clock — and will drift. AEC3's delay
-estimator tolerates bounded drift; nothing here resamples to compensate, and
-`JASPER_AEC_STREAM_DELAY_MS` is only a starting hint for that estimator.
+Every leg's token and UDP port is owned by `jasper.playback_state.wake_legs`.
+Why UDP rather than an snd-aloop card: see `UdpMicCapture` in
+jasper/runtime/mic_capture.py. outputd's final speaker monitor arrives on
+UDP as well; the bridge only reports its RMS beside the mic's.
 """
 from __future__ import annotations
 
@@ -75,25 +39,14 @@ from typing import Optional
 
 import numpy as np
 
-from jasper.audio_routes.aec_sweep import (
-    AEC3_SWEEP_SOURCE_USB,
-)
 from jasper.platform.watchdog import Heartbeat
 from jasper.platform.log_event import log_event
-from jasper.aec.bridge_engines import (
-    Aec3Engine,
-    FRAME_SAMPLES,
-    SAMPLE_RATE,
-    # `_aec_loop` and `main` resolve the engine selector through this alias,
-    # so it — not `bridge_engines.select_engine` — is what a test patches
-    # to reach the loop.
-    select_engine as _select_engine,
-)
 from jasper.aec.bridge_capture import (
+    FRAME_SAMPLES,
     MIC_CHANNEL_INDEX,
     MIC_CHANNELS,
+    SAMPLE_RATE,
     mic_thread,
-    usb_mic_thread,
 )
 from jasper.aec.bridge_config import (
     BridgeConfig,
@@ -101,11 +54,9 @@ from jasper.aec.bridge_config import (
     OUTPUTD_REF_UDP_HOST,
     OUTPUTD_REF_UDP_PORT,
     REF_SOURCE,
-    UsbMicUnavailable,
     leg_default_port,
     resolve_usb_mic_source,
     validate_mic_device,
-    validate_usb_mic_device,
 )
 from jasper.aec.bridge_reference import (
     REF_RATE,
@@ -126,7 +77,6 @@ from jasper.aec.bridge_telemetry import (
     add_loop_emitter,
     logger,
 )
-from jasper.aec.bridge_corpus_lanes import CorpusLanes, build_corpus_lanes
 from jasper.audio_routes.usb_mic import USB_MIC_RAW_XVF_LEG
 from ..mics import xvf3800 as _mic_profile
 from jasper.platform.logging_setup import configure_logging
@@ -254,10 +204,10 @@ class _MicStarvationWatchdog:
 def _open_production_legs(
     emitters: dict[str, LegEmitter],
     config: BridgeConfig,
-    chip_aec_qs: Optional[dict[str, Queue]],
-    chip_beam_plan: _mic_profile.ChipBeamPlan | None,
-) -> tuple[LegEmitter, LegEmitter | None, LegEmitter, LegEmitter, dict[str, LegEmitter]]:
-    """Open the on, usb_host_mic, off, raw0 and chip-beam legs into `emitters`.
+    chip_aec_qs: dict[str, Queue],
+    chip_beam_plan: _mic_profile.ChipBeamPlan,
+) -> tuple[LegEmitter, LegEmitter | None, LegEmitter, dict[str, LegEmitter]]:
+    """Open the on, usb_host_mic, raw0 and chip-beam legs into `emitters`.
 
     UDP output: localhost, non-blocking sendto. `sendto` never blocks on
     `lo` at this rate (~256 kbps), so the main thread can always observe
@@ -283,35 +233,28 @@ def _open_production_legs(
         if config.emit_usb_host_mic
         else None
     )
-    # Chip-direct mic (pre-AEC3) and truly-raw mic 0 ("off" / "raw0" legs),
-    # batched and packetized identically to the primary AEC ON stream. Each
-    # leg gets its own socket so a sendto failure on one cannot affect the
-    # others.
-    raw_emitter = add_emitter("off", config.out_port_raw)
     raw0_emitter = add_emitter("raw0", config.out_port_raw0)
+    chip_aec_ports = {
+        "chip_aec_150": config.out_port_chip_aec_150,
+        "chip_aec_210": config.out_port_chip_aec_210,
+    }
+    chip_aec_enabled = {
+        "chip_aec_150": config.emit_chip_aec_150,
+        "chip_aec_210": config.emit_chip_aec_210,
+    }
     chip_aec_emitters: dict[str, LegEmitter] = {}
-    if chip_aec_qs and chip_beam_plan:
-        chip_aec_ports = {
-            "chip_aec_150": config.out_port_chip_aec_150,
-            "chip_aec_210": config.out_port_chip_aec_210,
-        }
-        chip_aec_enabled = {
-            "chip_aec_150": config.emit_chip_aec_150,
-            "chip_aec_210": config.emit_chip_aec_210,
-        }
-        for beam in chip_beam_plan.legs:
-            if not chip_aec_enabled.get(beam.token, False):
-                continue
-            port = chip_aec_ports.get(beam.token, leg_default_port(beam.token))
-            chip_aec_emitters[beam.token] = add_emitter(beam.token, port)
-    return on_emitter, usb_host_mic_emitter, raw_emitter, raw0_emitter, chip_aec_emitters
+    for beam in chip_beam_plan.legs:
+        if beam.token not in chip_aec_qs or not chip_aec_enabled.get(beam.token, False):
+            continue
+        port = chip_aec_ports.get(beam.token, leg_default_port(beam.token))
+        chip_aec_emitters[beam.token] = add_emitter(beam.token, port)
+    return on_emitter, usb_host_mic_emitter, raw0_emitter, chip_aec_emitters
 
 
 def _publish_capture_plan(
-    config: BridgeConfig, emitters: dict[str, LegEmitter], lanes: CorpusLanes, *,
-    usb_mic_source: dict[str, object], chip_beam_plan: _mic_profile.ChipBeamPlan | None,
+    config: BridgeConfig, emitters: dict[str, LegEmitter], *,
+    usb_mic_source: dict[str, object], chip_beam_plan: _mic_profile.ChipBeamPlan,
     chip_aec_emitters: dict[str, LegEmitter], chip_aec_primary_leg: str,
-    production_chip_aec_enabled: bool, emit_ref: bool, usb_corpus: bool,
 ) -> None:
     """Publish the opened legs to the stats snapshot, then log `udp outputs`."""
     output_parts = [f"aec={config.out_host}:{config.out_port}"]
@@ -323,61 +266,16 @@ def _publish_capture_plan(
             "usb_host_mic_source="
             f"{usb_mic_source['mode']}:{usb_mic_source['leg']}"
         )
-    if production_chip_aec_enabled:
-        output_parts.append(f"aec_source={chip_aec_primary_leg}")
-    else:
-        output_parts.append(f"raw={config.out_host}:{config.out_port_raw}")
+    output_parts.append(f"aec_source={chip_aec_primary_leg}")
     output_parts.append(f"raw0={config.out_host}:{config.out_port_raw0}")
-    if lanes.dtln_engine is not None:
-        output_parts.append(f"dtln={config.out_host}:{config.out_port_dtln}")
-    if chip_beam_plan:
-        for beam in chip_beam_plan.legs:
-            if beam.token in chip_aec_emitters:
-                port = leg_default_port(beam.token)
-                output_parts.append(f"{beam.token}={config.out_host}:{port}")
-    if lanes.xvf_raw0_engine is not None:
-        output_parts.append(
-            "xvf_raw0_webrtc_aec3="
-            f"{config.out_host}:{config.out_port_xvf_raw0_webrtc_aec3}"
-        )
-    if lanes.xvf_raw0_dtln_engine is not None:
-        output_parts.append(
-            f"xvf_raw0_dtln={config.out_host}:{config.out_port_xvf_raw0_dtln}"
-        )
-    if emit_ref:
-        output_parts.append(f"ref={config.out_host}:{config.out_port_ref}")
-    if usb_corpus:
-        output_parts.append(
-            f"usb_raw={config.out_host}:{config.out_port_usb_raw}"
-        )
-        output_parts.append(
-            f"usb_webrtc={config.out_host}:{config.out_port_usb_webrtc}"
-        )
-    if lanes.usb_dtln_engine is not None:
-        output_parts.append(
-            f"usb_dtln={config.out_host}:{config.out_port_usb_dtln}"
-        )
-    for path in lanes.aec3_sweep_paths:
-        output_parts.append(
-            f"{path.variant.leg}="
-            f"{config.out_host}:{config.out_port_aec3_sweep[path.variant.leg]}"
-        )
+    for beam in chip_beam_plan.legs:
+        if beam.token in chip_aec_emitters:
+            port = leg_default_port(beam.token)
+            output_parts.append(f"{beam.token}={config.out_host}:{port}")
     _bridge_stats.set_active_capture_plan(
-        wake_corpus_plan_id=config.wake_corpus_plan_id,
-        expected_legs=config.wake_corpus_expected_legs,
         emitted_legs=sorted(emitters.keys()),
-        corpus_flags={
-            "ref": emit_ref,
-            "usb": usb_corpus,
-            "usb_dtln": lanes.usb_dtln_engine is not None,
-            "chip_aec": bool(chip_aec_emitters),
-            "aec3_sweep": bool(lanes.aec3_sweep_paths),
-            "xvf_raw0_webrtc_aec3": lanes.xvf_raw0_webrtc_emitter is not None,
-            "xvf_raw0_dtln": lanes.xvf_raw0_dtln_emitter is not None,
-            "production_chip_aec": production_chip_aec_enabled,
-        },
         beam_plan={
-            "plan_id": chip_beam_plan.plan_id if chip_beam_plan else "",
+            "plan_id": chip_beam_plan.plan_id,
             "primary_leg": chip_aec_primary_leg,
             "emitted_chip_legs": sorted(chip_aec_emitters.keys()),
         },
@@ -390,12 +288,8 @@ def _publish_capture_plan(
             "outputd_ref_udp": (
                 f"{config.outputd_ref_udp_host}:{config.outputd_ref_udp_port}"
             ),
-            "usb_mic_device": config.usb_mic_device,
-            "aec3_sweep_input_source": config.aec3_sweep_input_source,
         },
         usb_mic_source=usb_mic_source,
-        mic_fingerprint=config.wake_corpus_mic_fingerprint,
-        dac_reference_fingerprint=config.wake_corpus_dac_fingerprint,
     )
     logger.info(
         "udp outputs: %s frame=%d samples (%d bytes)",
@@ -404,7 +298,7 @@ def _publish_capture_plan(
 
 
 def _open_debug_wavs(debug_dir: str) -> tuple[wave.Wave_write, ...] | None:
-    """Open the mic, pre-gain AEC output and reference WAVs; see `_aec_loop`."""
+    """Open the capture-lane, pre-gain primary-beam and reference WAVs."""
     if not debug_dir:
         return None
     try:
@@ -469,14 +363,8 @@ def _next_reference(ref_q: Queue, last_ref_bytes: bytes, window: _RmsWindow) -> 
     """Consume exactly ONE ref frame in arrival order, else carry the last forward.
 
     The reference arrives in bursts while the mic delivers smoothly at the
-    20 ms cadence, so a burst is consumed one frame per iteration and at
-    worst 1 frame in 3 is a 20 ms-stale carry-forward — within AEC3's
-    delay-estimator tolerance.
-
-    Do NOT drain to the newest frame: that discards half the real
-    reference and leaves every other frame either zeroed (25 Hz envelope
-    artefact, no filter convergence) or a byte-duplicate of its
-    predecessor (50 Hz artefact, audible as buzzing).
+    20 ms cadence, so a burst is consumed one frame per iteration. Do NOT
+    drain to the newest frame: that discards half the real reference.
     """
     try:
         return ref_q.get_nowait()
@@ -491,8 +379,7 @@ def _drain_raw0(raw0_q: Optional[Queue], raw0_emitter: LegEmitter) -> bytes:
 
     Drained independently of mic_q so a backlog on one cannot stall the
     other. The same PortAudio callback feeds both queues, so there is
-    nominally one new raw0 frame per iteration; a gap is simply skipped —
-    nothing time-aligns this stream to the AEC engine.
+    nominally one new raw0 frame per iteration; a gap is simply skipped.
     """
     raw0_bytes = b""
     if raw0_q is not None:
@@ -506,19 +393,18 @@ def _drain_raw0(raw0_q: Optional[Queue], raw0_emitter: LegEmitter) -> bytes:
 
 
 def _drain_chip_beams(
-    chip_aec_qs: Optional[dict[str, Queue]], chip_aec_emitters: dict[str, LegEmitter],
+    chip_aec_qs: dict[str, Queue], chip_aec_emitters: dict[str, LegEmitter],
 ) -> dict[str, bytes]:
     """Take at most one frame per chip beam; emit the beams that have a leg."""
     chip_frames: dict[str, bytes] = {}
-    if chip_aec_qs:
-        for leg, q in chip_aec_qs.items():
-            try:
-                chip_bytes = q.get_nowait()
-            except Empty:
-                continue
-            chip_frames[leg] = chip_bytes
-            if emitter := chip_aec_emitters.get(leg):
-                emitter.emit(chip_bytes)
+    for leg, q in chip_aec_qs.items():
+        try:
+            chip_bytes = q.get_nowait()
+        except Empty:
+            continue
+        chip_frames[leg] = chip_bytes
+        if emitter := chip_aec_emitters.get(leg):
+            emitter.emit(chip_bytes)
     return chip_frames
 
 
@@ -547,13 +433,12 @@ class _UsbHostMicLeg:
 
     def __init__(
         self, source: dict[str, object], emitter: LegEmitter | None, *,
-        production_chip_aec_enabled: bool, chip_aec_primary_leg: str,
+        chip_aec_primary_leg: str,
     ) -> None:
         self._emitter = emitter
         self._mode = str(source["mode"])
         self._selected_leg = str(source["leg"])
         self._planned_fallback = bool(source["fallback_active"])
-        self._chip = production_chip_aec_enabled
         self._primary_leg = chip_aec_primary_leg
         self._raw0_missing_log = DropLogDebouncer()
         self._leg_missing_log = DropLogDebouncer()
@@ -578,11 +463,7 @@ class _UsbHostMicLeg:
                         frames=drops, window_sec=f"{window_sec:.1f}",
                         level=logging.WARNING,
                     )
-        if (
-            self._chip
-            and self._selected_leg != self._primary_leg
-            and self._selected_leg != USB_MIC_RAW_XVF_LEG
-        ):
+        elif self._selected_leg != self._primary_leg:
             selected_frame = chip_frames.get(self._selected_leg, b"")
             if selected_frame:
                 self._frame = selected_frame
@@ -634,12 +515,10 @@ class _RmsWindow:
     Publishing writes the `rms over` journal line and the stats snapshot's
     RMS window. The window also counts post-gain output clipping (the
     reference pre-clip stage keeps its own pair in `bridge_reference`) and
-    `ref_starved_frames`, the polls that found `ref_q` empty: above roughly
-    2 Hz, carry-forward is doing more work than expected.
+    `ref_starved_frames`, the polls that found `ref_q` empty.
     """
 
-    def __init__(self, *, chip: bool, chip_primary_leg: str) -> None:
-        self._chip = chip
+    def __init__(self, *, chip_primary_leg: str) -> None:
         self._chip_primary_leg = chip_primary_leg
         self._last_log = 0.0
         self._frames = 0
@@ -654,8 +533,7 @@ class _RmsWindow:
     def add(
         self, mic_bytes: bytes, ref_bytes: bytes, aec_bytes: bytes, raw0_bytes: bytes,
     ) -> None:
-        """`aec_bytes` is pre-gain: "attenuation" must reflect what the AEC
-        accomplished, not how much the post-gain stage amplified the residual."""
+        """`aec_bytes` is the pre-gain primary beam."""
         mic_arr = np.frombuffer(mic_bytes, dtype=np.int16).astype(np.float32)
         ref_arr = np.frombuffer(ref_bytes, dtype=np.int16).astype(np.float32)
         aec_arr = np.frombuffer(aec_bytes, dtype=np.int16).astype(np.float32)
@@ -685,43 +563,29 @@ class _RmsWindow:
             )
             raw0_token = "" if raw0_rms is None else " raw0=%.0f" % raw0_rms
             if mic_rms > 1.0:
-                attn_db = 20.0 * math.log10(max(aec_rms, 1.0) / mic_rms)
+                level_delta_db = 20.0 * math.log10(max(aec_rms, 1.0) / mic_rms)
             else:
-                attn_db = 0.0
+                level_delta_db = 0.0
             ref_clip_pct = ref_clip_percent()
             out_clip_pct = (
                 100.0 * self.out_clipped_samples / self.out_total_samples
                 if self.out_total_samples else 0.0
             )
-            if self._chip:
-                logger.info(
-                    "chip_aec rms over %.1fs: ref=%.0f near=%s:%.0f "
-                    "primary=%s:%.0f level_delta=%.1f dB%s "
-                    "(frames=%d ref_q=%d mic_q=%d ref_starve=%d "
-                    "ref_clip=%.2f%% out_clip=%.2f%%)",
-                    self._frames * FRAME_SAMPLES / SAMPLE_RATE,
-                    ref_rms, "chip_aec_210", mic_rms,
-                    self._chip_primary_leg, aec_rms, attn_db, raw0_token,
-                    frames_processed, ref_q.qsize(), mic_q.qsize(),
-                    self.ref_starved_frames,
-                    ref_clip_pct, out_clip_pct,
-                )
-            else:
-                logger.info(
-                    "rms over %.1fs: ref=%.0f mic=%.0f aec=%.0f → "
-                    "attenuation=%.1f dB (frames=%d ref_q=%d mic_q=%d "
-                    "ref_starve=%d ref_clip=%.2f%% out_clip=%.2f%%)",
-                    self._frames * FRAME_SAMPLES / SAMPLE_RATE,
-                    ref_rms, mic_rms, aec_rms, attn_db,
-                    frames_processed, ref_q.qsize(), mic_q.qsize(),
-                    self.ref_starved_frames,
-                    ref_clip_pct, out_clip_pct,
-                )
+            logger.info(
+                "chip_aec rms over %.1fs: ref=%.0f near=%s:%.0f "
+                "primary=%s:%.0f level_delta=%.1f dB%s "
+                "(frames=%d ref_q=%d mic_q=%d ref_starve=%d "
+                "ref_clip=%.2f%% out_clip=%.2f%%)",
+                self._frames * FRAME_SAMPLES / SAMPLE_RATE,
+                ref_rms, "chip_aec_210", mic_rms,
+                self._chip_primary_leg, aec_rms, level_delta_db, raw0_token,
+                frames_processed, ref_q.qsize(), mic_q.qsize(),
+                self.ref_starved_frames,
+                ref_clip_pct, out_clip_pct,
+            )
             _bridge_stats.record_rms_window(
                 ref=ref_rms,
-                mic=raw0_rms if self._chip and raw0_rms is not None else mic_rms,
-                level_db=None if self._chip else attn_db,
-                chip=self._chip,
+                mic=raw0_rms if raw0_rms is not None else mic_rms,
             )
         self._last_log = now
         self._frames = 0
@@ -734,70 +598,51 @@ class _RmsWindow:
 
 
 def _aec_loop(
-    ref_q: Queue, mic_q: Queue, engine: Optional[Aec3Engine],
+    ref_q: Queue, mic_q: Queue,
     heartbeat: Optional[Heartbeat] = None,
     raw0_q: Optional[Queue] = None,
     chip_aec_qs: Optional[dict[str, Queue]] = None,
     chip_beam_plan: _mic_profile.ChipBeamPlan | None = None,
-    production_chip_aec_enabled: bool = False,
     chip_aec_primary_leg: str = "chip_aec_150",
-    emit_ref: bool = False,
-    usb_raw_q: Optional[Queue] = None,
-    xvf_raw0_webrtc_enabled: bool = False,
-    xvf_raw0_dtln_enabled: bool = False,
     config: BridgeConfig | None = None,
 ) -> None:
-    """Drain mic/ref queues, run the selected AEC path, and emit UDP legs.
+    """Drain the mic/ref queues and forward the chip's primary beam.
 
     Each iteration consumes one mic frame and one reference frame in arrival
-    order. An empty reference queue carries the last real reference frame
-    forward rather than injecting silence, which keeps AEC3's adaptive filter
-    fed through bursty reference delivery. Primary, raw, corpus, chip-AEC and
-    optional-engine outputs are packetized into per-leg UDP streams.
+    order; the mic queue paces the loop and feeds both stall watchdogs. The
+    primary beam goes out on the `on` leg after the post gain; a missing
+    primary frame skips the iteration.
 
-    With `JASPER_AEC_DEBUG_RECORD_DIR` set, the engine's input mic stream,
-    its pre-gain output and the reference are also written to WAV files there
-    for offline ERLE analysis.
+    With `JASPER_AEC_DEBUG_RECORD_DIR` set, the capture lane, the pre-gain
+    primary beam and the reference are also written to WAV files there.
     """
     config = config or BridgeConfig.from_env()
+    chip_beam_plan = chip_beam_plan or config.chip_beam_plan
+    if chip_beam_plan is None:
+        raise ValueError("the AEC bridge needs a validated chip beam plan")
+    chip_aec_qs = chip_aec_qs or {}
     mic_gain_lin = 10.0 ** (config.mic_gain_db / 20.0)
     stall_restart_sec = config.stall_restart_sec
     consecutive_empty_sec = 0
     drip_watchdog = _MicStarvationWatchdog(
         max_starved_windows=config.stall_drip_max_windows,
     )
-    usb_mic_choice_plan = chip_beam_plan or config.chip_beam_plan
     usb_mic_source = resolve_usb_mic_source(
         config.usb_mic_leg,
-        plan=usb_mic_choice_plan,
-        production_chip_aec_enabled=production_chip_aec_enabled,
+        plan=chip_beam_plan,
         chip_aec_primary_leg=chip_aec_primary_leg,
     )
     emitters: dict[str, LegEmitter] = {}
-    on_emitter, usb_host_mic_emitter, raw_emitter, raw0_emitter, chip_aec_emitters = (
+    on_emitter, usb_host_mic_emitter, raw0_emitter, chip_aec_emitters = (
         _open_production_legs(emitters, config, chip_aec_qs, chip_beam_plan)
     )
-    lanes = build_corpus_lanes(
-        emitters,
-        _bridge_stats,
-        config,
-        select_engine=_select_engine,
-        xvf_raw0_webrtc_enabled=xvf_raw0_webrtc_enabled,
-        xvf_raw0_dtln_enabled=xvf_raw0_dtln_enabled,
-        emit_ref=emit_ref,
-        production_chip_aec_enabled=production_chip_aec_enabled,
-        usb_raw_q=usb_raw_q,
-    )
     _publish_capture_plan(
-        config, emitters, lanes, usb_mic_source=usb_mic_source,
+        config, emitters, usb_mic_source=usb_mic_source,
         chip_beam_plan=chip_beam_plan, chip_aec_emitters=chip_aec_emitters,
         chip_aec_primary_leg=chip_aec_primary_leg,
-        production_chip_aec_enabled=production_chip_aec_enabled,
-        emit_ref=emit_ref, usb_corpus=usb_raw_q is not None,
     )
     usb_host_mic = _UsbHostMicLeg(
         usb_mic_source, usb_host_mic_emitter,
-        production_chip_aec_enabled=production_chip_aec_enabled,
         chip_aec_primary_leg=chip_aec_primary_leg,
     )
     # Cold-start value for ref carry-forward, used only until the first real
@@ -806,9 +651,7 @@ def _aec_loop(
     last_ref_bytes = np.zeros(FRAME_SAMPLES, dtype=np.int16).tobytes()
     frames_processed = 0
     chip_primary_missing_log = DropLogDebouncer()
-    window = _RmsWindow(
-        chip=production_chip_aec_enabled, chip_primary_leg=chip_aec_primary_leg,
-    )
+    window = _RmsWindow(chip_primary_leg=chip_aec_primary_leg)
     debug_wavs = _open_debug_wavs(config.debug_record_dir)
 
     try:
@@ -831,44 +674,21 @@ def _aec_loop(
                 continue
 
             ref_bytes = last_ref_bytes = _next_reference(ref_q, last_ref_bytes, window)
-            lanes.emit_reference(ref_bytes)
-
-            # Emit the chip-direct mic BEFORE running the AEC engine, so the
-            # "AEC OFF" leg carries the same bytes AEC3 is about to receive
-            # as near-end input.
-            if not production_chip_aec_enabled:
-                raw_emitter.emit(mic_bytes)
-
             raw0_bytes = _drain_raw0(raw0_q, raw0_emitter)
-            if raw0_bytes:
-                lanes.process_raw0(raw0_bytes, ref_bytes)
             chip_frames = _drain_chip_beams(chip_aec_qs, chip_aec_emitters)
-            if production_chip_aec_enabled:
-                clean_aec_only = _chip_primary_frame(
-                    chip_frames, chip_aec_primary_leg, chip_primary_missing_log,
-                )
-                if not clean_aec_only:
-                    continue
-            else:
-                assert engine is not None  # main() sets it unless chip-AEC
-                clean_aec_only = engine.process(mic_bytes, ref_bytes)
+            primary = _chip_primary_frame(
+                chip_frames, chip_aec_primary_leg, chip_primary_missing_log,
+            )
+            if not primary:
+                continue
             usb_host_mic.select(raw0_bytes, chip_frames)
 
-            lanes.process_frame(
-                mic_bytes, ref_bytes, usb_raw_q,
-                sweep_source=config.aec3_sweep_input_source,
-                emitters=emitters, stats=_bridge_stats,
-            )
-
-            # Written here, sample-aligned, so the WAVs hold exactly what the
-            # bridge measured for its "attenuation" log and what the AEC
-            # emitted before the post-gain stage.
             if debug_wavs is not None and not _write_debug_wavs(
-                debug_wavs, mic_bytes, clean_aec_only, ref_bytes,
+                debug_wavs, mic_bytes, primary, ref_bytes,
             ):
                 debug_wavs = None
             clean, clipped_samples, total_samples = _apply_mic_output_gain(
-                clean_aec_only,
+                primary,
                 mic_gain_lin,
             )
             window.out_clipped_samples += clipped_samples
@@ -879,12 +699,11 @@ def _aec_loop(
             _bridge_stats.inc("frames_processed")
             if heartbeat is not None:
                 heartbeat.bump()
-            window.add(mic_bytes, ref_bytes, clean_aec_only, raw0_bytes)
+            window.add(mic_bytes, ref_bytes, primary, raw0_bytes)
             window.publish_if_due(frames_processed, ref_q, mic_q)
     finally:
         for emitter in emitters.values():
             emitter.close()
-        lanes.close_engines()
         for wav in debug_wavs or ():
             with suppress(OSError):
                 wav.close()
@@ -923,91 +742,45 @@ def main() -> int:
     # jasper/runtime/flight_recorder.py.
     from jasper.runtime import flight_recorder
     flight_recorder.install("aec")
-    config = BridgeConfig.from_env(log_sweep=True, logger_=logger)
+    config = BridgeConfig.from_env(logger_=logger)
     reference_endpoint = (
         f"{config.outputd_ref_udp_host}:{config.outputd_ref_udp_port}"
     )
     _bridge_stats.reset(
-        config.aec3_sweep_variants,
         reference_source=REF_SOURCE,
         reference_endpoint=reference_endpoint,
     )
     _bridge_stats.write_snapshot(config.bridge_stats_path)
-    chip_aec_enabled = config.corpus_chip_aec_enabled or config.production_chip_aec_enabled
-    chip_beam_plan = config.chip_beam_plan if chip_aec_enabled else None
-    if chip_aec_enabled and chip_beam_plan is None:
+    chip_beam_plan = config.chip_beam_plan
+    if chip_beam_plan is None:
         return _park(
             os.EX_CONFIG,
             "no_validated_chip_beam_plan",
             "chip-AEC requested but no validated chip beam plan is active "
             f"(variant={config.mic_variant} geometry={config.mic_geometry})",
         )
-    raw_out_detail = (
-        "disabled-chip-aec-mode"
-        if config.production_chip_aec_enabled
-        else f"udp://{config.out_host}:{config.out_port_raw}"
-    )
     logger.info(
         "starting: ref=%s@%d mic=%s@%d ch=%d->ch%d "
-        "aec_out=udp://%s:%d raw_out=%s @%d "
-        "corpus_ref=%s corpus_usb=%s corpus_usb_dtln=%s "
-        "corpus_aec3_sweep=%s corpus_aec3_sweep_source=%s "
-        "corpus_chip_aec=%s production_chip_aec=%s "
-        "chip_beam_plan=%s chip_aec_primary=%s corpus_xvf_raw0_webrtc=%s "
-        "corpus_xvf_raw0_dtln=%s",
+        "aec_out=udp://%s:%d @%d chip_beam_plan=%s chip_aec_primary=%s",
         f"udp:{config.outputd_ref_udp_port}",
         REF_RATE, config.mic_device, SAMPLE_RATE,
         MIC_CHANNELS, MIC_CHANNEL_INDEX,
-        config.out_host, config.out_port, raw_out_detail, OUT_RATE,
-        "on" if config.corpus_ref_enabled else "off",
-        "on" if config.corpus_usb_enabled else "off",
-        "on" if config.corpus_usb_dtln_enabled else "off",
-        "on" if config.corpus_aec3_sweep_enabled else "off",
-        config.aec3_sweep_input_source,
-        "on" if config.corpus_chip_aec_enabled else "off",
-        "on" if config.production_chip_aec_enabled else "off",
-        chip_beam_plan.plan_id if chip_beam_plan else "none",
+        config.out_host, config.out_port, OUT_RATE,
+        chip_beam_plan.plan_id,
         config.chip_aec_primary_leg,
-        "on" if config.corpus_xvf_raw0_webrtc_enabled else "off",
-        "on" if config.corpus_xvf_raw0_dtln_enabled else "off",
     )
-    if config.production_chip_aec_enabled and not config.chip_reference_pcm:
+    if not config.chip_reference_pcm:
         return _park(
             os.EX_CONFIG,
             "chip_aec_without_chip_reference",
-            "JASPER_AEC_CHIP_AEC_ENABLED=1 requires "
-            "JASPER_OUTPUTD_CHIP_REF_PCM so outputd feeds XVF USB-IN",
-        )
-    if config.corpus_usb_dtln_enabled and not config.corpus_usb_enabled:
-        logger.warning(
-            "JASPER_AEC_CORPUS_USB_DTLN_ENABLED=1 is ignored unless "
-            "JASPER_AEC_CORPUS_USB_ENABLED=1 also starts the USB mic capture",
-        )
-    if (
-        config.corpus_aec3_sweep_enabled
-        and config.aec3_sweep_input_source == AEC3_SWEEP_SOURCE_USB
-        and not config.corpus_usb_enabled
-    ):
-        logger.warning(
-            "JASPER_AEC_CORPUS_AEC3_SWEEP_SOURCE=usb is ignored unless "
-            "JASPER_AEC_CORPUS_USB_ENABLED=1 also starts the USB mic capture",
+            "the chip-AEC carrier requires JASPER_OUTPUTD_CHIP_REF_PCM so "
+            "outputd feeds XVF USB-IN",
         )
 
     try:
         validate_mic_device(config)
     except MicDeviceUnavailable as e:
         return _park(os.EX_NOINPUT, "mic_device_unavailable", str(e))
-    if config.corpus_usb_enabled:
-        try:
-            validate_usb_mic_device(config)
-        except UsbMicUnavailable as e:
-            # NOT EX_NOINPUT: this is the opt-in wake-corpus capture leg
-            # (JASPER_AEC_CORPUS_USB_ENABLED, written by
-            # jasper/wake_corpus/capture_plan.py), not the wake mic. The
-            # fault is an env flag naming hardware that is not plugged in.
-            return _park(os.EX_CONFIG, "corpus_usb_mic_unavailable", str(e))
-
-    engine = None if config.production_chip_aec_enabled else _select_engine()
 
     def on_signal(signum, _frame):
         logger.info("received signal %d, shutting down", signum)
@@ -1018,15 +791,11 @@ def main() -> int:
     ref_q: Queue[bytes] = Queue(maxsize=QUEUE_MAXSIZE)
     mic_q: Queue[bytes] = Queue(maxsize=QUEUE_MAXSIZE)
     # Filled by the same mic callback that fills mic_q, drained
-    # independently by the AEC loop for the "raw0" leg.
+    # independently by the loop for the "raw0" leg.
     raw0_q: Queue[bytes] = Queue(maxsize=QUEUE_MAXSIZE)
-    chip_aec_qs: dict[str, Queue[bytes]] | None = (
-        {beam.token: Queue(maxsize=QUEUE_MAXSIZE) for beam in chip_beam_plan.legs}
-        if chip_aec_enabled else None
-    )
-    usb_q: Queue[bytes] | None = (
-        Queue(maxsize=QUEUE_MAXSIZE) if config.corpus_usb_enabled else None
-    )
+    chip_aec_qs: dict[str, Queue[bytes]] = {
+        beam.token: Queue(maxsize=QUEUE_MAXSIZE) for beam in chip_beam_plan.legs
+    }
 
     ref_t = threading.Thread(
         target=outputd_ref_udp_thread,
@@ -1050,24 +819,8 @@ def main() -> int:
         },
         daemon=True,
     )
-    usb_t = (
-        threading.Thread(
-            target=usb_mic_thread,
-            args=(usb_q,),
-            kwargs={
-                "usb_mic_device": config.usb_mic_device,
-                "usb_mic_rate": config.usb_mic_rate,
-                "stats": _bridge_stats,
-                "shutdown": _shutdown,
-            },
-            daemon=True,
-        )
-        if usb_q is not None else None
-    )
     ref_t.start()
     mic_t.start()
-    if usb_t is not None:
-        usb_t.start()
     stats_t = threading.Thread(
         target=_bridge_stats_writer,
         args=(config.bridge_stats_path,),
@@ -1088,17 +841,11 @@ def main() -> int:
         _aec_loop(
             ref_q,
             mic_q,
-            engine,
             heartbeat=heartbeat,
             raw0_q=raw0_q,
             chip_aec_qs=chip_aec_qs,
             chip_beam_plan=chip_beam_plan,
-            production_chip_aec_enabled=config.production_chip_aec_enabled,
             chip_aec_primary_leg=config.chip_aec_primary_leg,
-            emit_ref=config.corpus_ref_enabled,
-            usb_raw_q=usb_q,
-            xvf_raw0_webrtc_enabled=config.corpus_xvf_raw0_webrtc_enabled,
-            xvf_raw0_dtln_enabled=config.corpus_xvf_raw0_dtln_enabled,
             config=config,
         )
     except BridgeStalled as e:
@@ -1111,13 +858,9 @@ def main() -> int:
         return 1
     finally:
         heartbeat.stop()
-        if engine is not None:
-            engine.close()
         _bridge_stats.write_snapshot(config.bridge_stats_path)
         ref_t.join(timeout=2)
         mic_t.join(timeout=2)
-        if usb_t is not None:
-            usb_t.join(timeout=2)
         stats_t.join(timeout=1)
     return 0
 

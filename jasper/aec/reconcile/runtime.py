@@ -126,7 +126,6 @@ class Reconcile:
         def seeds(text: str):
             values = parse_env_mapping(text)
             defaults = {key: str(int(default)) for _, key, default in WAKE_LEG_DEFAULTS}
-            defaults["JASPER_AEC_CHIP_REF_OBSERVE"] = "0"
             if self.mode_path.exists():
                 intent = replace(intent_from_env(values), mode=values.get("JASPER_AEC_MODE", ""))
                 defaults["JASPER_AUDIO_INPUT_PROFILE"] = infer_audio_input_profile(intent)
@@ -237,28 +236,24 @@ class Reconcile:
             self.outputd_restart_needed = False
         return success or not strict
 
-    def write_legs(self, bridge: str, raw: bool = False, dtln: bool = False,
-                   chip: bool = False, chip150: bool = False, chip210: bool = False) -> None:
+    def write_legs(self, bridge: str, chip150: bool = False, chip210: bool = False) -> None:
+        # The bridge only ever runs as the chip-AEC carrier (ADR-0450).
         running = bridge == "1"
-        reference = bridge == "reference"
-        chip = (running and chip) or reference
-        software = running and not chip
+        chip = running or bridge == "reference"
         port = self.values.get("JASPER_AEC_OUTPUTD_REF_UDP_PORT") or str(OUTPUTD_REF_UDP_PORT)
-        observed = software and self.observe_ref and bool(self.chip_ref_pcm)
         updates = {
-            "JASPER_MIC_DEVICE_RAW": f"udp:{self.values.get('JASPER_AEC_UDP_PORT_RAW') or '9877'}" if software and raw else "",
-            "JASPER_MIC_DEVICE_DTLN": f"udp:{self.values.get('JASPER_AEC_UDP_PORT_DTLN') or '9878'}" if software and dtln else "",
-            "JASPER_AEC_DTLN_ENABLED": str(int(software and dtln)),
-            "JASPER_MIC_DEVICE_CHIP_AEC_150": f"udp:{self.values.get('JASPER_AEC_UDP_PORT_CHIP_AEC_150') or '9887'}" if running and chip and chip150 else "",
-            "JASPER_MIC_DEVICE_CHIP_AEC_210": f"udp:{self.values.get('JASPER_AEC_UDP_PORT_CHIP_AEC_210') or '9888'}" if running and chip and chip210 else "",
+            "JASPER_MIC_DEVICE_RAW": "",
+            "JASPER_MIC_DEVICE_DTLN": "",
+            "JASPER_MIC_DEVICE_CHIP_AEC_150": f"udp:{self.values.get('JASPER_AEC_UDP_PORT_CHIP_AEC_150') or '9887'}" if running and chip150 else "",
+            "JASPER_MIC_DEVICE_CHIP_AEC_210": f"udp:{self.values.get('JASPER_AEC_UDP_PORT_CHIP_AEC_210') or '9888'}" if running and chip210 else "",
             "JASPER_AEC_CHIP_AEC_ENABLED": str(int(chip)),
             "JASPER_AEC_OUTPUTD_REF_UDP_HOST": "127.0.0.1",
             "JASPER_AEC_OUTPUTD_REF_UDP_PORT": port,
         }
         output = {
-            "JASPER_OUTPUTD_CHIP_REF_PCM": self.chip_ref_pcm if chip or observed else "",
+            "JASPER_OUTPUTD_CHIP_REF_PCM": self.chip_ref_pcm if chip else "",
             "JASPER_OUTPUTD_REFERENCE_UDP_TARGET": f"127.0.0.1:{port}" if running else "",
-            "JASPER_OUTPUTD_CHIP_REF_OBSERVE": str(int(observed)),
+            "JASPER_OUTPUTD_CHIP_REF_OBSERVE": "0",
         }
         timing = {
             "JASPER_OUTPUTD_CHIP_REF_SAMPLE_RATE": str(xvf3800.CHIP_AEC_REFERENCE_SAMPLE_RATE_HZ),
@@ -270,8 +265,6 @@ class Reconcile:
             if self.values.get(key, "") != value:
                 self.outputd_restart_needed = True
         self.publish(updates | output | timing)
-        if observed:
-            self.log("chip-ref observe mode: arming chip-ref writer for drift measurement; mic path stays software AEC3")
 
     def stop_aec(self) -> None:
         if self.system("is-active", "--quiet", "jasper-aec-bridge.service"):
@@ -356,7 +349,7 @@ class Reconcile:
         self.mark_absent("chip_aec_validating", "validating commissioned chip-AEC alignment")
         self.system("stop", "jasper-voice.service", "jasper-aec-bridge.service")
         self.reset("jasper-voice.service", "jasper-aec-bridge.service")
-        self.write_legs("1", chip=True)
+        self.write_legs("1")
         if not self.outputd_restart(strict=True):
             self.fault("reference_producer_down")
             return
@@ -444,10 +437,8 @@ class Reconcile:
         self.profile = normalize_audio_input_profile(raw_profile)
         self.values["JASPER_AUDIO_INPUT_PROFILE"] = self.profile
         self.mode = normalize_aec_mode(self.values.get("JASPER_AEC_MODE", "auto"))
-        self.observe_ref = parse_bool_value(self.values.get("JASPER_AEC_CHIP_REF_OBSERVE", "0"), False)
         self.legs = [parse_bool_value(self.values.get(key) or str(int(default)), default) for _, key, default in WAKE_LEG_DEFAULTS]
-        normalized = {"JASPER_AEC_MODE": self.mode,
-                      "JASPER_AEC_CHIP_REF_OBSERVE": str(int(self.observe_ref))}
+        normalized = {"JASPER_AEC_MODE": self.mode}
         normalized.update({key: str(int(leg)) for (_, key, _), leg in zip(WAKE_LEG_DEFAULTS, self.legs)})
         for key, value in normalized.items():
             raw = self.values.get(key, "")
@@ -524,10 +515,10 @@ class Reconcile:
             self.clear_absent()
             self.stop_aec()
             return 0
-        if self.mode != "disabled" and self.aec_ready():
+        if self.mode != "disabled" and self.aec_ready() and self.legs[2]:
             self.repair_mixer()
             self.publish({"JASPER_MIC_DEVICE": self.udp_device})
-            self.write_legs("1", *self.legs)
+            self.write_legs("1", chip150=self.legs[3], chip210=self.legs[4])
             self.outputd_restart()
             if self.aec_skip():
                 self.ready(True)
@@ -542,7 +533,7 @@ class Reconcile:
         if self.present_mic:
             changed = self.current_mic != self.present_mic
             self.publish({"JASPER_MIC_DEVICE": self.present_mic})
-            reason = "aec_disabled" if self.mode == "disabled" else "not_6_channel"
+            reason = "aec_disabled" if self.mode == "disabled" else "no_chip_aec" if self.aec_ready() else "not_6_channel"
             self.log(f"event=aec_reconcile.direct_mic_selected reason={reason} mic={self.present_mic} changed={int(changed)}")
             self.restart_voice()
         else:

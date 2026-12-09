@@ -28,14 +28,12 @@ from jasper.chip_aec import shipped as shipped_alignment
 from jasper.audio_routes import output_hardware
 from jasper.platform.atomic_io import atomic_write_text
 from jasper.audio_hardware import dac as dac_registry
-from jasper.config import env_bool
 from jasper.runtime_config.audio_profile_state import (
     AEC_MODE_FILE_ENV,
     PROFILE_CUSTOM,
     normalize_audio_input_profile,
 )
 from jasper.platform.env_load import parse_env_file, DEFAULT_AEC_MODE_PATH
-from jasper.mics.xvf3800 import CHIP_AEC_ENABLED_ENV, CORPUS_CHIP_AEC_ENABLED_ENV
 
 # The declaration outputd loads through `EnvironmentFile=` (its runtime output
 # contract: sink, backend, active width, final-edge format). Imported, never
@@ -66,8 +64,7 @@ from jasper.platform.service_units import OUTPUTD_SERVICE
 logger = logging.getLogger("jasper.aec_init")
 # Where this run publishes its `jasper.chip_aec.health` verdict, as the shell
 # assignments jasper-aec-reconcile evals and copies into /etc/jasper/jasper.env.
-# Absent means this run reached no verdict (a bypass/corpus run, or one killed
-# before its `finally` — a SIGKILL, an OOM kill, an unmet `Requires=`). The
+# Absent means this run reached no verdict (one killed before its `finally` — a SIGKILL, an OOM kill, an unmet `Requires=`). The
 # reconciler clears it before every restart and pairs absence with the exit
 # status: a zero exit without a record is a fully applied alignment, a non-zero
 # one is a fault.
@@ -916,12 +913,6 @@ def _safe_bypass(dev) -> None:
         pass
 
 
-def apply_bypass_profile(dev, *, card: str) -> None:
-    for name, values in xvf3800.CHIP_AEC_BYPASS_PROFILE_COMMANDS:
-        write_required(dev, name, values)
-    set_uac_unity(card)
-
-
 def _find_device(xvf_host):
     for _ in range(10):
         device = xvf_host.find()
@@ -1087,14 +1078,6 @@ def publish_alignment_record(
 
 def main() -> int:
     configure_logging()
-    corpus = env_bool(CORPUS_CHIP_AEC_ENABLED_ENV)
-    mode = (
-        "corpus"
-        if corpus
-        else "chip_aec"
-        if env_bool(CHIP_AEC_ENABLED_ENV)
-        else "lab_bypass"
-    )
     dev = None
     selection = alignment_selection()
     record: chip_aec_health.AlignmentHealth | None = None
@@ -1103,65 +1086,45 @@ def main() -> int:
 
         dev = _find_device(xvf_host)
         card = xvf3800.alsa_card_name()
-        if mode == "chip_aec":
-            plan = xvf3800.chip_beam_plan_from_env(os.environ)
-            if plan is None:
-                raise ChipInitError(
-                    "detected XVF has no validated production beam plan"
-                )
-            banked = resolve_banked_alignment(dev, plan, card=card)
-            apply_profile(dev, plan, banked.sys_delay, card=card)
-            if banked.k_samples is None:
-                record = chip_aec_health.alignment_health(
-                    chip_aec_health.COMMISSION_REQUIRED, selection=selection
-                )
-            else:
-                record = chip_aec_health.alignment_health(
-                    chip_aec_health.APPLIED,
-                    selection=selection,
-                    shipped_label=banked.shipped_label,
-                    identity_diff=banked.identity_diff,
-                )
-            disclosure = (
-                "" if record.status == chip_aec_health.STATUS_READY
-                else banked.default_reason or record.reason
+        plan = xvf3800.chip_beam_plan_from_env(os.environ)
+        if plan is None:
+            raise ChipInitError(
+                "detected XVF has no validated production beam plan"
             )
-            queue_fields = {
-                "queue_median": median_samples(banked.queue),
-                "queue_spread": max(banked.queue) - min(banked.queue),
-                "queue_samples": len(banked.queue),
-            } if banked.queue else {}
-            log_event(
-                logger,
-                "chip_aec_init.result",
-                level=logging.WARNING if disclosure else logging.INFO,
-                outcome=record.status,
-                sys_delay=banked.sys_delay,
-                commissioned_sys_delay=banked.commissioned_sys_delay,
-                k_samples=banked.k_samples,
-                **queue_fields,
-                **({"reason": disclosure} if disclosure else {}),
-                **({"action": "run jasper-aec-commission"} if banked.k_samples is None else {}),
-            )
-        elif mode == "corpus":
-            plan = xvf3800.chip_beam_plan_from_env(os.environ)
-            if plan is None:
-                raise ChipInitError(
-                    "detected XVF has no validated lab beam plan"
-                )
-            delay = int(os.environ.get("JASPER_AEC_CORPUS_CHIP_SYS_DELAY", "12"))
-            apply_profile(dev, plan, delay, card=card)
-            log_event(
-                logger,
-                "chip_aec_init.result",
-                outcome="ready",
-                mode="corpus",
-                sys_delay=delay,
+        banked = resolve_banked_alignment(dev, plan, card=card)
+        apply_profile(dev, plan, banked.sys_delay, card=card)
+        if banked.k_samples is None:
+            record = chip_aec_health.alignment_health(
+                chip_aec_health.COMMISSION_REQUIRED, selection=selection
             )
         else:
-            # Only explicit custom/lab routing reaches this path.
-            apply_bypass_profile(dev, card=card)
-            log_event(logger, "chip_aec_init.result", outcome="bypassed", mode=mode)
+            record = chip_aec_health.alignment_health(
+                chip_aec_health.APPLIED,
+                selection=selection,
+                shipped_label=banked.shipped_label,
+                identity_diff=banked.identity_diff,
+            )
+        disclosure = (
+            "" if record.status == chip_aec_health.STATUS_READY
+            else banked.default_reason or record.reason
+        )
+        queue_fields = {
+            "queue_median": median_samples(banked.queue),
+            "queue_spread": max(banked.queue) - min(banked.queue),
+            "queue_samples": len(banked.queue),
+        } if banked.queue else {}
+        log_event(
+            logger,
+            "chip_aec_init.result",
+            level=logging.WARNING if disclosure else logging.INFO,
+            outcome=record.status,
+            sys_delay=banked.sys_delay,
+            commissioned_sys_delay=banked.commissioned_sys_delay,
+            k_samples=banked.k_samples,
+            **queue_fields,
+            **({"reason": disclosure} if disclosure else {}),
+            **({"action": "run jasper-aec-commission"} if banked.k_samples is None else {}),
+        )
         return 0
     except OutputdEnvStale as exc:
         # Distinct from a fault: nothing is broken, the output declaration just
@@ -1192,9 +1155,7 @@ def main() -> int:
         )
         return 1
     finally:
-        # Only a chip-AEC pass reaches a verdict; a corpus/bypass run clears the
-        # record rather than leaving the previous pass's standing.
-        publish_alignment_record(record if mode == "chip_aec" else None)
+        publish_alignment_record(record)
         if dev is not None:
             try:
                 if hasattr(dev, "close"):

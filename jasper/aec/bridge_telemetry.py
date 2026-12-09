@@ -22,7 +22,6 @@ import threading
 import time
 from typing import Any
 
-from jasper.audio_routes.aec_sweep import Aec3SweepVariant, DEFAULT_AEC3_SWEEP_VARIANTS
 from jasper.platform.atomic_io import atomic_write_text, read_json_mapping
 from jasper.platform.log_event import log_event
 from jasper.playback_state import wake_legs
@@ -36,10 +35,9 @@ from jasper.audio_routes.usb_mic import (
 # jasper-aec-bridge's output, where log tooling already looks for them.
 logger = logging.getLogger("jasper.aec_bridge")
 
-# Voice consumes 1280-sample (80 ms) chunks. Aggregating four 320-sample AEC
-# frames into one UDP packet keeps the bridge↔voice contract symmetric with
-# MicCapture's frame size and holds the packet rate at ~12.5 pps. The AEC
-# engine still works on 320-sample windows internally.
+# Voice consumes 1280-sample (80 ms) chunks. Aggregating four 320-sample
+# capture frames into one UDP packet keeps the bridge↔voice contract symmetric
+# with MicCapture's frame size and holds the packet rate at ~12.5 pps.
 OUT_FRAME_SAMPLES = 1280
 OUT_FRAME_BYTES = OUT_FRAME_SAMPLES * 2  # int16
 BRIDGE_STATS_PATH = Path("/run/jasper/aec_bridge_stats.json")
@@ -79,29 +77,17 @@ class StatsIdentity:
     reference_endpoint: str
 
 
-def _zero_leg_counters(
-    aec3_sweep_variants: tuple[Aec3SweepVariant, ...] = (
-        DEFAULT_AEC3_SWEEP_VARIANTS
-    ),
-) -> dict[str, int]:
-    """A fresh per-leg counter dict zeroed for every emit leg: each
-    jasper.playback_state.wake_legs token plus the dynamic AEC3-sweep variant legs.
-
-    Keyed off the registry so the bridge's UDP emit tokens and the wake-event
-    corpus columns stay in lockstep.
-    """
-    counters = {spec.token: 0 for spec in wake_legs.REGISTRY}
-    counters.update({variant.leg: 0 for variant in aec3_sweep_variants})
-    return counters
+def _zero_leg_counters() -> dict[str, int]:
+    """A fresh per-leg counter dict zeroed for every
+    jasper.playback_state.wake_legs token."""
+    return {spec.token: 0 for spec in wake_legs.REGISTRY}
 
 
 class BridgeStats:
     """Low-cost monotonic counters for capture provenance.
 
-    The wake-corpus recorder snapshots this JSON file at clip start/stop and
-    stores counter deltas in clip metadata. Counters are monotonic for the
-    lifetime of one bridge process; the PID + start epoch let consumers
-    reject deltas that span a restart.
+    Counters are monotonic for the lifetime of one bridge process; the PID +
+    start epoch let consumers reject deltas that span a restart.
     """
 
     def __init__(self, identity: StatsIdentity) -> None:
@@ -112,9 +98,6 @@ class BridgeStats:
 
     def reset(
         self,
-        aec3_sweep_variants: tuple[Aec3SweepVariant, ...] = (
-            DEFAULT_AEC3_SWEEP_VARIANTS
-        ),
         *,
         reference_source: str | None = None,
         reference_endpoint: str | None = None,
@@ -122,7 +105,6 @@ class BridgeStats:
         with self._lock:
             self._started_epoch_sec = time.time()
             self._started_monotonic = time.monotonic()
-            self._leg_engines: dict[str, dict[str, object]] = {}
             self._active_capture_plan: dict[str, object] = {}
             self._capture_stream: dict[str, object] = {}
             self._reference_source = (
@@ -150,11 +132,10 @@ class BridgeStats:
                     "mic": 0,
                     "chip": 0,
                     "raw0": 0,
-                    "usb": 0,
                     "ref": 0,
                 },
-                "udp_send_drops_by_leg": _zero_leg_counters(aec3_sweep_variants),
-                "packets_sent_by_leg": _zero_leg_counters(aec3_sweep_variants),
+                "udp_send_drops_by_leg": _zero_leg_counters(),
+                "packets_sent_by_leg": _zero_leg_counters(),
             }
 
     def record_reference_frames(self, count: int) -> None:
@@ -179,22 +160,17 @@ class BridgeStats:
         *,
         ref: float,
         mic: float,
-        level_db: float | None,
-        chip: bool,
     ) -> None:
         """Publish one finished RMS window, the near-end evidence
         jasper-doctor's `check_aec_bridge_output_health` assesses.
 
-        `mic` is the least-cancelled near-end level the running profile
-        offers: the AEC3 capture lane, or the chip's raw mic-0 channel.
-        `level_db` is AEC3 attenuation, None under chip AEC.
+        `mic` is the least-cancelled near-end level: the chip's raw mic-0
+        channel when the window drained one, else the capture lane.
         """
 
         window: dict[str, object] = {
             "ref": round(ref),
             "mic": round(mic),
-            "level_db": level_db,
-            "chip": chip,
             "monotonic_ms": max(0, int(time.monotonic() * 1000)),
         }
         with self._lock:
@@ -219,53 +195,22 @@ class BridgeStats:
                 ),
             }
 
-    def set_leg_engine(
-        self,
-        leg: str,
-        *,
-        enabled: bool,
-        loaded: bool,
-        error: str | None = None,
-    ) -> None:
-        """Record an optional engine leg's current runtime availability.
-
-        Gives the bridge-stats file a journal-independent answer to "is this
-        leg actually running?" across both initialization and later inference
-        failures; jasper-doctor's `check_aec_bridge_dtln_engine` reads it.
-        """
-        with self._lock:
-            self._leg_engines[leg] = {
-                "enabled": enabled,
-                "loaded": loaded,
-                "error": error,
-            }
-
     def set_active_capture_plan(
         self,
         *,
-        wake_corpus_plan_id: str,
-        expected_legs: tuple[str, ...],
         emitted_legs: list[str],
-        corpus_flags: dict[str, object],
         beam_plan: dict[str, object],
         ports: dict[str, int],
         mic_reference_identity: dict[str, object],
         usb_mic_source: dict[str, object] | None = None,
-        mic_fingerprint: str = "",
-        dac_reference_fingerprint: str = "",
     ) -> None:
         with self._lock:
             self._active_capture_plan = {
-                "wake_corpus_plan_id": wake_corpus_plan_id,
-                "expected_legs": list(expected_legs),
                 "emitted_legs": list(emitted_legs),
-                "enabled_corpus_flags": dict(corpus_flags),
                 "beam_plan": dict(beam_plan),
                 "ports": dict(ports),
                 "mic_reference_identity": dict(mic_reference_identity),
                 "usb_mic_source": dict(usb_mic_source or {}),
-                "mic_fingerprint": mic_fingerprint,
-                "dac_reference_fingerprint": dac_reference_fingerprint,
             }
 
     def set_usb_mic_effective_source(
@@ -284,29 +229,6 @@ class BridgeStats:
             source["leg"] = leg
             source["fallback_active"] = fallback_active
 
-    def mark_leg_unavailable(self, leg: str, *, error: str) -> None:
-        """Atomically withdraw a failed runtime leg from live bridge truth.
-
-        Keep ``expected_legs`` intact so capture-plan validation reports the
-        promised leg as missing, while ``emitted_legs`` and ``ports`` describe
-        only outputs the bridge can still feed.
-        """
-        with self._lock:
-            self._leg_engines[leg] = {
-                "enabled": True,
-                "loaded": False,
-                "error": error,
-            }
-            emitted = self._active_capture_plan["emitted_legs"]
-            assert isinstance(emitted, list)  # set_active_capture_plan seeds it
-            self._active_capture_plan["emitted_legs"] = [
-                emitted_leg for emitted_leg in emitted
-                if emitted_leg != leg
-            ]
-            ports = self._active_capture_plan["ports"]
-            assert isinstance(ports, dict)  # set_active_capture_plan seeds it
-            ports.pop(leg, None)
-
     def inc(self, key: str, amount: int = 1) -> None:
         with self._lock:
             self._counters[key] = self._counters.get(key, 0) + amount
@@ -323,7 +245,6 @@ class BridgeStats:
                 group: dict(values)
                 for group, values in self._grouped_counters.items()
             })
-            leg_engines = json.loads(json.dumps(self._leg_engines))
             active_capture_plan = json.loads(json.dumps(self._active_capture_plan))
             capture_stream = json.loads(json.dumps(self._capture_stream))
             rms_windows = list(self._rms_windows)
@@ -353,7 +274,6 @@ class BridgeStats:
             "frame_samples": self._identity.frame_samples,
             "out_frame_samples": OUT_FRAME_SAMPLES,
             "counters": counters,
-            "leg_engines": leg_engines,
             "capture_stream": capture_stream,
             "rms": {"windows": rms_windows},
             "reference_input": {
@@ -368,9 +288,6 @@ class BridgeStats:
                 ),
             },
             "active_capture_plan": active_capture_plan,
-            "wake_corpus_plan_id": active_capture_plan.get(
-                "wake_corpus_plan_id", "",
-            ),
             "emitted_legs": active_capture_plan.get("emitted_legs", []),
         }
 

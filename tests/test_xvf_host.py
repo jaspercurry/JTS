@@ -147,10 +147,7 @@ def _caller_command_literals(relpath: str) -> set[str]:
 def _profile_writes() -> tuple[tuple[str, list[int | float]], ...]:
     from jasper.mics import xvf3800
 
-    return (
-        *xvf3800.chip_aec_profile_commands(xvf3800.SQUARE_FIXED_150_210_PLAN),
-        *xvf3800.CHIP_AEC_BYPASS_PROFILE_COMMANDS,
-    )
+    return xvf3800.chip_aec_profile_commands(xvf3800.SQUARE_FIXED_150_210_PLAN)
 
 
 def test_find_auto_discovers_legacy_and_flex_runtime_pids(monkeypatch) -> None:
