@@ -47,7 +47,8 @@ from jasper.active_speaker.design_draft import design_draft_view
 from jasper.active_speaker.measurement_bass import BASS_BANDS_HZ
 from jasper.active_speaker.measurement_programs import programs_for_topology
 from jasper.active_speaker.rear_seed import REAR_SEED_GEOMETRY_UNDECLARED
-from jasper.active_speaker.round_packet import banked_evidence, store_banked_evidence
+from jasper.active_speaker.round_packet import banked_evidence
+from tests.crossover_v2_banked_round import store_banked_evidence
 from jasper.audio_measurement import room_limits as limits
 from jasper.bass_extension import dynamic
 from jasper.dsp_control.camilla_config_contract import DEFAULT_SAMPLE_RATE

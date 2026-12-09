@@ -15,9 +15,6 @@ FLAT_EVENT_NAMES: tuple[str, ...] = (
     "active_speaker_program_bake_config_written",
     "active_speaker_program_config_written",
     "active_speaker_startup_config_written",
-    "correction_bundle_dependency_ignored",
-    "correction_bundle_manifest_entry_dropped",
-    "correction_bundle_manifest_reset",
     "correction_calibration_lookup",
 )
 

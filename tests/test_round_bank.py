@@ -32,10 +32,7 @@ from jasper.active_speaker.crossover_v2.evidence_packet import EVIDENCE_KEY, EVI
 from jasper.cli import crossover_prescriber
 from jasper.cli.round_views import main as round_views_main
 from jasper.active_speaker.round_bookkeeping import run_bookkeeping
-from jasper.active_speaker.crossover_v2.position_cycle import (
-    POSITION_CYCLE_FILENAME,
-    take_artifact_path,
-)
+from jasper.active_speaker.crossover_v2.position_cycle import take_artifact_path
 from jasper.active_speaker.crossover_v2.record_index import measurement_documents
 from jasper.audio_measurement.evidence_reasons import (
     CAPTURE_UNREADABLE_SIDECAR, TAKE_CURVES_NOT_BANKED, EvidenceUnavailable, unavailable,
@@ -130,43 +127,9 @@ def test_banked_tree_is_the_one_round_views_reads(tmp_path, present, absent, mis
         assert (banked.path / name).is_file() is (name not in missing)
 
 
-def test_the_banked_round_carries_its_own_pose_index(tmp_path):
-    session_dir, state_path = _live_session(tmp_path)
-
-    banked = bank_round(
-        session_dir,
-        campaign_root=tmp_path / "campaigns",
-        state_path=state_path,
-        **_ssot(tmp_path, present=False),
-    )
-
-    document = json.loads((banked.path / POSITION_CYCLE_FILENAME).read_text())
-    assert [(take["position_deg"], take["vertical_deg"], take["take_id"]) for take in document["takes"]] == [
-        (7, 0, "lateral_03_a01")]
-    assert POSITION_CYCLE_FILENAME not in banked.provenance["missing"]
-
-
-def test_a_round_with_no_walk_to_index_is_banked_without_one(tmp_path):
-    session_dir, state_path = _live_session(tmp_path)
-    for take in session_dir.rglob("positions/lateral_*.json"):
-        take.unlink()
-
-    banked = bank_round(
-        session_dir,
-        campaign_root=tmp_path / "campaigns",
-        state_path=state_path,
-        **_ssot(tmp_path, present=False),
-    )
-
-    assert POSITION_CYCLE_FILENAME in banked.provenance["missing"]
-    assert not (banked.path / POSITION_CYCLE_FILENAME).exists()
-    assert (banked.path / "provenance.json").is_file()
-    assert round_inputs(banked.path).session_dir.name == session_dir.name
-
-
 def test_a_take_banked_before_its_pose_kind_is_named_and_the_round_still_banks(tmp_path):
-    """The pose index and the stored evidence are best-effort: each names the
-    field the take lacks, and neither unwinds the round (#2902)."""
+    """The stored evidence is best-effort: it names the field the take lacks,
+    and does not unwind the round (#2902)."""
     session_dir, state_path = _live_session(tmp_path)
     take = next(session_dir.rglob("positions/lateral_*.json"))
     take.write_text(json.dumps({key: value for key, value in json.loads(take.read_text()).items() if key != "pose_kind"}))
@@ -179,7 +142,6 @@ def test_a_take_banked_before_its_pose_kind_is_named_and_the_round_still_banks(t
     )
 
     packet = json.loads((banked.path / "packet.json").read_text())
-    assert POSITION_CYCLE_FILENAME in banked.provenance["missing"]
     assert [(row["reason"], row["detail"]["field"]) for row in packet["unavailable"]
             if row["artifact"] == "evidence"] == [(TAKE_CURVES_NOT_BANKED, "pose_kind")]
 

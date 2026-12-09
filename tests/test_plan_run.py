@@ -515,11 +515,6 @@ def test_run_never_applies_a_tune(monkeypatch, action):
     apply.assert_not_called()
 
 
-def test_request_fingerprint_tracks_the_stated_plan():
-    assert plan_run.request_fingerprint(_walk([0, 20])) == plan_run.request_fingerprint(_walk([0, 20]))
-    assert plan_run.request_fingerprint(_walk([0, 20])) != plan_run.request_fingerprint(_walk([0, 21]))
-
-
 def test_run_allocates_unique_take_ids_across_engine_instances(tmp_path):
     from pathlib import Path
     from jasper.active_speaker.bundles import open_bundle

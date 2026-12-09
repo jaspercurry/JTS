@@ -206,9 +206,7 @@ class BankedRecordStore:
         if _measure_kind(payload) is not None and payload.get("wav_path"):
             record_artifact(
                 self.evidence.bundle_dir, artifact.relative_path,
-                kind=POSITION_EVIDENCE_KIND, sensitivity="derived",
-                recomputable=False, generated_by=__name__,
-                dependencies=(str(payload["wav_path"]),),
+                kind=POSITION_EVIDENCE_KIND, dependencies=(str(payload["wav_path"]),),
             )
         if route.verify is not None:
             # The PAYLOAD, not the record it came from: a route's verify asks

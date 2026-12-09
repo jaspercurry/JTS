@@ -198,8 +198,6 @@ class RunManifest:
     incumbent: Mapping[str, Any] = field(default_factory=lambda: {"speaker": None, "room": None, "bass": None})
     preset: str = ""
     layout: str = ""
-    request_fingerprint: str = ""
-    asked: dict[str, Any] = field(default_factory=dict)
     level: dict[str, Any] = field(default_factory=dict)
     planned: list[dict[str, Any]] = field(default_factory=list)
     specs: dict[int, MeasureSpec] = field(default_factory=dict, repr=False)
@@ -377,8 +375,8 @@ class RunManifest:
         chosen = set(self._chosen.values())
         return {
             "kind": RUN_MANIFEST_KIND, "schema_version": 5, "run_id": self.run_id,
-            "preset": self.preset, "layout": self.layout, "request_fingerprint": self.request_fingerprint,
-            "asked": self.asked, "calibration": dict(self.calibration), "incumbent": dict(self.incumbent),
+            "preset": self.preset, "layout": self.layout,
+            "calibration": dict(self.calibration), "incumbent": dict(self.incumbent),
             "level": self.level,
             "honoured": {"spl_monitor": self.spl_monitor, "mic_moves": self.mic_moves,
                          "stops_planned": self.stops_planned, "takes_measured": self.takes_measured,

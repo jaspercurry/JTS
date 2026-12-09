@@ -26,10 +26,7 @@ from jasper.platform.route_health import (
 from jasper.platform.json_fields import utc_now_iso
 from .playback_transaction import PlaybackInterrupted
 
-from jasper.active_speaker.bundles import (
-    CAPTURE_KIND_SEQUENTIAL, capture_artifact_relpath, register_capture,
-)
-from jasper.audio_measurement.bundles import read_artifact_manifest
+from jasper.active_speaker.bundles import capture_artifact_relpath, register_capture
 from jasper.active_speaker.profile import ramp_bound_db_spl
 from jasper.audio_measurement.program import ExcitationProgram, is_level_probe, take_stimulus_id
 from jasper.audio_measurement.wired_capture import (
@@ -56,7 +53,7 @@ def _capture_stopped(
 
 
 def place_wired_answer(
-    bundle_dir: Path, answer: WiredCaptureAnswer, *, phase: str, group: str,
+    bundle_dir: Path, answer: WiredCaptureAnswer, *, group: str,
 ) -> WiredCaptureAnswer:
     """Place and register raw bytes once; later analysis uses this exact path."""
     if answer.wav_path:
@@ -65,18 +62,10 @@ def place_wired_answer(
     path = bundle_dir / relative
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(answer.wav)
-    entry = register_capture(
-        bundle_dir, relative_path=relative,
-        kind=CAPTURE_KIND_SEQUENTIAL if phase in ("check", "measure", "lateral") else "summed",
-        payload={"speaker_group_id": group, "phase": phase, "measurement_status": "captured"},
-    )
+    entry = register_capture(bundle_dir, relative_path=relative)
     if entry is None:
         raise StimulusCaptureError("the raw capture could not be registered")
-    digest = next(
-        row["sha256"] for row in read_artifact_manifest(bundle_dir)["artifacts"]
-        if row["path"] == relative
-    )
-    return replace(answer, wav_path=relative, wav_sha256=digest)
+    return replace(answer, wav_path=relative, wav_sha256=entry["sha256"])
 
 
 @dataclass(frozen=True)
@@ -241,7 +230,7 @@ class WiredStimulusCapture:
         if playback_path is not None:
             integrity["playback_path"] = playback_path
         answer = replace(answer, capture_integrity={**(answer.capture_integrity or {}), **integrity})
-        return place_wired_answer(self.bundle_dir, answer, phase=phase, group=phase)
+        return place_wired_answer(self.bundle_dir, answer, group=phase)
 
     def take_answer(self) -> WiredCaptureAnswer | None:
         return self._pending.pop() if self._pending else None

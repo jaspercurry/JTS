@@ -5,9 +5,8 @@
 """Bank one live commissioning session into the on-box campaign home, and
 catalog the rounds banked there.
 
-The same tree ``scripts/bank-crossover-round.sh`` assembles on a laptop, built
-on the box itself so a round outlives session retention (#3498, #2882). It is
-the tree
+Built on the box itself so a round outlives session retention (#3498, #2882).
+It is the tree
 :func:`~jasper.active_speaker.crossover_v2.round_views.load_banked_round`
 reads, plus the bookkeeping views the round-view table declares::
 
@@ -18,14 +17,10 @@ reads, plus the bookkeeping views the round-view table declares::
       applied-profile.json       applied baseline profile SSOT (optional)
       repeat-floor.json          measured repeat floor SSOT (optional)
       declared-geometry.json     declared rig geometry SSOT (optional)
-      position_cycle.json        which take was measured at which pose,
-                                 derived here from the bundle (optional)
       provenance.json            when it was banked, off which build
 
-``provenance.json``'s key set is owned here: ``banked_at_utc`` is spelled and
-formatted as ``scripts/bank-crossover-round.sh`` writes it, and each path adds
-only what it alone knows. Nothing here evicts — the campaign store is
-operator-pruned.
+``provenance.json``'s key set is owned here. Nothing here evicts — the
+campaign store is operator-pruned.
 
 A banked round's id is its directory name in the campaign store, the name
 :func:`bank_round` gave it. The catalog (:func:`list_rounds`,
@@ -165,29 +160,6 @@ def _link_or_copy(source: str, destination: str) -> None:
         shutil.copy2(source, destination)
 
 
-def _index_poses(target: Path) -> list[str]:
-    """Derive the banked round's pose index into ``target``.
-
-    Returns what the round did NOT get, for ``provenance.json``'s ``missing``.
-    Best-effort, and deliberately so: a round that ran no lateral walk has
-    nothing to index, and neither that nor a filesystem that would not take one
-    more file un-measures the round. Both are named absent instead — which is
-    why nothing here reaches the caller's cleanup, whose job is to unwind a
-    half-assembled round.
-    """
-    from .crossover_v2.position_cycle import (  # lazy: keep bank constants cheap
-        POSITION_CYCLE_FILENAME,
-        PositionCycleError,
-        write_position_cycle,
-    )
-
-    try:
-        write_position_cycle(target)
-    except (PositionCycleError, EvidenceUnavailable, OSError):
-        return [POSITION_CYCLE_FILENAME]
-    return []
-
-
 def _bookkeeping(
     target: Path, bundle: Path, view_runner: Callable[..., dict[str, Any]] | None,
 ) -> tuple[str | None, list[dict[str, Any]]]:
@@ -257,17 +229,12 @@ def bank_round(
     and the installed build's SHA (``None`` with ``git_absent`` when the box
     records none).
 
-    The pose index is derived from the bundle just banked (:func:`_index_poses`)
-    rather than left to whoever reads the round next, so a banked round answers
-    "which take is which pose" without a second tool.
-
     Raises :class:`RoundBankError` with ``reason`` :data:`REASON_NOT_A_BUNDLE`,
     :data:`REASON_SESSION_UNFINISHED` (banking an ``open``/``proposal_ready``
     session would claim its round id mid-flight, and an id is never re-banked)
     or :data:`REASON_ALREADY_BANKED` — a banked round is never overwritten. An
-    SSOT document that was absent, and a pose index that could not be derived,
-    are both named in ``provenance.json``'s ``missing``: a partially banked
-    round is a normal thing to read.
+    SSOT document that was absent is named in ``provenance.json``'s
+    ``missing``: a partially banked round is a normal thing to read.
 
     A filesystem failure is not a refusal: the :class:`OSError` propagates, so
     the CLI exits on its filesystem-failure code rather than telling the
@@ -323,7 +290,6 @@ def bank_round(
                 shutil.copy2(source, target / name)
             else:
                 missing.append(name)
-        missing += _index_poses(target)
         manifest, views = _bookkeeping(
             target, target / "bundle" / session_dir.name, view_runner,
         )

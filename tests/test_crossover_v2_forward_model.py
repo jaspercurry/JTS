@@ -55,7 +55,7 @@ from tests.test_audio_measurement_program_analysis import (
 from tests.test_crossover_v2_tuning_scope import _trial_candidate
 from tests.test_rear_output_foundation import _rear_pair
 from jasper.active_speaker.candidate_bank import find_banked_candidate
-from jasper.active_speaker.round_packet import store_banked_evidence
+from tests.crossover_v2_banked_round import store_banked_evidence
 from jasper.active_speaker.crossover_v2.prescription_document import judge_prescription_document
 from jasper.active_speaker.crossover_v2.round_inputs import round_inputs
 from tests.test_crossover_v2_candidate_republish import _publish
