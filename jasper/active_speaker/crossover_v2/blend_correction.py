@@ -22,30 +22,24 @@ __all__ = [
 ]
 
 
-# --------------------------------------------------------------------------- #
-# bounds — every one derived, none chosen by taste
-# --------------------------------------------------------------------------- #
-
 #: How many Peaking cuts one blend correction may carry. Two, because the
-#: evidence here does not support fine sculpting: one mono sweep per position,
-#: an honesty mask that removes bins inside the very window being corrected, and
-#: a null detector that is uncalibrated in this band (#2600 item 1).
+#: evidence does not support fine sculpting: one mono sweep per position, an
+#: honesty mask that removes bins inside the very window being corrected, and
+#: a null detector that is uncalibrated in this band.
 BLEND_MAX_FILTERS = 2
 
 #: Q of a blend cut. A deliberate tightening against the fit engine's own
-#: ``Q ≤ 8`` peaking ceiling, and 2.0 is the Q every peaking filter the
-#: series-1 fits emitted actually used, so the shape is one the loop has
-#: already realized on hardware. A cut wider than its defect over-corrects the
-#: shoulders, which is the skirt damage both prescribed rounds were rolled back
-#: on.
+#: ``Q <= 8`` peaking ceiling; 2.0 is the Q every series-1 peaking filter
+#: actually used, so the loop has already realized the shape on hardware. A cut
+#: wider than its defect over-corrects the shoulders (the skirt damage that
+#: rolled back both prescribed rounds).
 BLEND_FILTER_Q = 2.0
 
-#: Per-filter cut ceiling, dB — a deterministic solver's emission bound, and
-#: nothing else's: a PRESCRIBED cut has no depth ceiling (ADR-0207). Derived
-#: rather than chosen: the woofer's acknowledged ``measured_excess_db`` inside
-#: the blind zone was 2.09–2.26 dB across series-1 rounds r1/r2/r4
-#: (1291.4–2077.2 Hz), and this model's measured tracking error on jts3 is
-#: 0.5 dB, so 2.26 + 0.5 = 2.76, rounded to 3.0.
+#: Per-filter cut ceiling, dB: a deterministic solver's emission bound and
+#: nothing else's (a PRESCRIBED cut has no depth ceiling, ADR-0207). Derived:
+#: the woofer's ``measured_excess_db`` inside the blind zone was 2.09-2.26 dB
+#: across series-1 rounds (1291.4-2077.2 Hz) and this model's measured tracking
+#: error on jts3 is 0.5 dB, so 2.26 + 0.5 = 2.76, rounded to 3.0.
 BLEND_MAX_FILTER_CUT_DB = 3.0
 
 #: The smallest cut worth emitting, dB — this model's own measured tracking
@@ -53,10 +47,6 @@ BLEND_MAX_FILTER_CUT_DB = 3.0
 #: what the hardware realizes cannot be honestly claimed.
 BLEND_MIN_CUT_DB = 0.5
 
-
-# --------------------------------------------------------------------------- #
-# reading a persisted correction back
-# --------------------------------------------------------------------------- #
 
 
 def blend_filters_from_mapping(raw: Any) -> tuple[dict[str, Any], ...] | None:

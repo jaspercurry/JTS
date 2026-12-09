@@ -46,23 +46,18 @@ def read_lateral_take(path: Path) -> dict[str, Any] | None:
     """One banked ``positions/{take_id}.json`` as a lateral take, or ``None``.
 
     ``None`` for everything that is not one, and the four ways that happens are
-    deliberately indistinguishable to the caller: unreadable, not a JSON
-    object, not a position-evidence record at all, or a CLOUD position. The
-    last is the ordinary case rather than an error — both groups bank into
-    the same directory, and this reader wants one of them.
+    indistinguishable to the caller: unreadable, not a JSON object, not a
+    position-evidence record, or a CLOUD position (the ordinary case: both
+    groups bank into the same directory).
 
-    **The rule is phase, not bearing presence** — a banked cloud position also
-    stamps ``position_deg``, so a cloud seat would pass a bearing-shaped filter
-    too. What separates them is what they ARE: a lateral pose is a per-driver
-    measurement, a cloud seat is a summed sweep judged by gating and ripple.
-    Filtering on :data:`~.journey.PHASE_LATERAL` says that directly.
+    The rule is phase, not bearing presence: a banked cloud position also
+    stamps ``position_deg``. A lateral pose is a per-driver measurement, a
+    cloud seat is a summed sweep judged by gating and ripple, so this filters
+    on :data:`~.journey.PHASE_LATERAL`.
 
     One corrupt sidecar must not cost a reader the takes that are fine, so
-    nothing here raises; what is MISSING is decided by the caller, from what
-    came back.
-
-    The accept rule of
-    :func:`~.evidence_packet.build_crossover_evidence_packet`'s
+    nothing here raises; what is MISSING is decided by the caller. The accept
+    rule of :func:`~.evidence_packet.build_crossover_evidence_packet`'s
     ``lateral_poses`` block.
 
     Returns the record narrowed to :data:`_TAKE_FIELDS`, as banked.
@@ -133,7 +128,7 @@ def take_curve(
     for :data:`OWN_WINDOW`); ``None`` when it banked none for it, as a take
     whose analysis failed banks none (ADR-0383). A record that banked neither,
     or none for a ``required`` role, refuses by that field, naming the role and
-    window (#2902)."""
+    window."""
     window = _named(record, role, window)
     curve = next((curve for curve in record.get("curves") or ()
                   if curve.get("role") == role and curve.get("window") == window), None)
@@ -147,7 +142,7 @@ def take_curve(
 def curve_band(record: Mapping[str, Any], curve: Mapping[str, Any]) -> TrustedBand:
     """The band ``record`` banked on ``curve``, its window's own (ADR-0366
     §3). A curve banked without one refuses by that field, naming the take,
-    role and window (#2902)."""
+    role and window."""
     band = curve.get("trusted_band")
     if not isinstance(band, Mapping):
         raise EvidenceUnavailable(TAKE_CURVES_NOT_BANKED, {
@@ -163,13 +158,10 @@ def parse_curve_magnitude(
 
     The shared step under every consumer of
     :func:`~.spatial.pose_curve_record`'s banked shape (ruling S3):
-    ``freqs_hz`` and ``magnitude_db`` as equal-length float arrays with
-    finite frequencies, and ``band_hz`` as an ordered ``(lo, hi)`` — falling
-    back to the grid extent when the curve declares none. ``None`` when the
-    mapping cannot supply that subset. A consumer's stricter requirement
-    (phase, a role check, raising instead of skipping) layers on top; this is
-    the one place "what a banked magnitude curve means" is decided, so the
-    delay-landscape reader and the feature classifier cannot drift apart on it.
+    ``freqs_hz`` and ``magnitude_db`` as equal-length float arrays with finite
+    frequencies, and ``band_hz`` as an ordered ``(lo, hi)``, falling back to
+    the grid extent when the curve declares none. ``None`` when the mapping
+    cannot supply that subset. A consumer's stricter requirement layers on top.
     """
     try:
         freqs = np.asarray([float(hz) for hz in curve["freqs_hz"]], dtype=float)
@@ -263,18 +255,13 @@ def parse_curve_complex(
     """One banked curve's complex transfer, reconstructed exactly, or ``None``.
 
     :func:`parse_curve_magnitude` plus the phase half of ruling S3's banked
-    pair, which is the inverse of :func:`~.spatial.pose_curve_record`'s
-    serialization: ``10 ** (magnitude_db / 20) * exp(1j * radians(phase_deg))``.
-    The one place a banked curve becomes a transfer function, so the delay
-    landscape and the forward model cannot drift apart on what "the banked
-    curve" means.
-
-    ``None`` on everything :func:`parse_curve_magnitude` rejects, plus a curve
-    carrying no ``phase_deg`` or one whose phase disagrees in length with the
-    grid. A consumer that wants a raise, or a role check, layers it on top.
+    pair, the inverse of :func:`~.spatial.pose_curve_record`'s serialization:
+    ``10 ** (magnitude_db / 20) * exp(1j * radians(phase_deg))``. ``None`` on
+    everything :func:`parse_curve_magnitude` rejects, plus a curve carrying no
+    ``phase_deg`` or one whose phase disagrees in length with the grid.
 
     Phase is banked WRAPPED to (-180, 180]; a consumer needing a continuous
-    phase unwraps it itself, since the branch choice is the consumer's.
+    phase unwraps it itself.
     """
     parsed = parse_curve_magnitude(curve)
     if parsed is None:

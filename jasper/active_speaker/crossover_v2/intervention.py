@@ -73,9 +73,8 @@ class NonFiniteTrimError(PlannerError):
 
 
 # Minimum paired in-capture occurrences (primary + repeats) per driver before
-# the linearization path is trusted at all. A POLICY floor — what linearization
-# requires — deliberately not imported from the MEASURE program's own default
-# repeat count, which it happens to equal today.
+# the linearization path is trusted at all. A POLICY floor, deliberately not
+# imported from the MEASURE program's own default repeat count.
 LINEARIZATION_MIN_PAIRED_OCCURRENCES = 3
 
 
@@ -94,19 +93,15 @@ def compose_sigma_db(
     crossover pair. Refuses :data:`REASON_FIT_TOO_FEW_SWEEPS` when EITHER
     driver has fewer than :data:`LINEARIZATION_MIN_PAIRED_OCCURRENCES`
     occurrences (primary + repeats): an under-repeated sibling voids the pair's
-    trust even if ``own`` alone has plenty, and the fit has no repeatability to
-    correct from (ADR-0435). Raises :class:`PlannerInputError` for a tier
-    outside the closed set.
+    trust (ADR-0435). Raises :class:`PlannerInputError` for a tier outside the
+    closed set.
 
     Otherwise computes ``own``'s live σ(f) and floors it at the tier's own
-    tolerable value: ``sigma_eff = max(sigma_tolerable(tier), live)``.
-
-    That floor is BEHAVIORALLY INERT at its current value.
-    ``repeatability_limit``'s formula is
-    ``D_cap * min(1, sigma_tolerable / max(sigma, eps))``, which for any
-    ``live <= sigma_tolerable`` already saturates at ``D_cap``. It exists as a
-    seam for a policy that sets the floor HIGHER than ``sigma_tolerable``; do
-    not assume it currently does more than the paired-N gate above.
+    tolerable value: ``sigma_eff = max(sigma_tolerable(tier), live)``. That
+    floor is BEHAVIORALLY INERT at its current value:
+    ``repeatability_limit`` is ``D_cap * min(1, sigma_tolerable / max(sigma,
+    eps))``, which already saturates at ``D_cap`` for ``live <=
+    sigma_tolerable``. It is a seam for a policy that sets the floor HIGHER.
     """
     occurrences = {response.role: 1 + len(response.repeat_responses) for response in (own, sibling)}
     if min(occurrences.values()) < LINEARIZATION_MIN_PAIRED_OCCURRENCES:
