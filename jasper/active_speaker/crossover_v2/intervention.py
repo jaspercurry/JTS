@@ -30,7 +30,6 @@ from ..linearization_fit import (
     FitVocabulary,
     LinearizationFit,
     complex_correction_response,
-    core_level_band_hz,
     fit_driver_linearization,
 )
 from ..profile import CrossoverRegion
@@ -225,8 +224,6 @@ def resolve_trims_after_fit(
 class BranchFits:
     envelopes: Mapping[str, EnvelopeCurve]
     fits: Mapping[str, LinearizationFit]
-    radiating_bands_hz: Mapping[str, tuple[float, float]]
-    core_bands_hz: Mapping[str, tuple[float, float] | None]
 
 
 def fit_branches(
@@ -257,7 +254,6 @@ def fit_branches(
             band_spread=role_cloud.band_spread if role_cloud else None,
             n_positions=role_cloud.n_positions if role_cloud else None,
         )
-    core = {role: core_level_band_hz(envelopes[role], radiating_band_hz=radiating[role]) for role in responses}
     fits = {
         driver.role: fit_driver_linearization(
             driver.response, envelopes[driver.role],
@@ -268,6 +264,6 @@ def fit_branches(
         )
         for driver in drivers
     }
-    return BranchFits(envelopes, fits, radiating, core)
+    return BranchFits(envelopes, fits)
 
 

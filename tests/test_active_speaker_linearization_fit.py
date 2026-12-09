@@ -57,7 +57,6 @@ from jasper.active_speaker.linearization_fit import (
     _shelf_stage,
     _solve_band_mask,
     complex_correction_response,
-    core_level_band_hz,
     fit_driver_linearization,
     linearization_filters_by_role,
     reduce_cuts_for_lift,
@@ -1542,12 +1541,16 @@ def test_when_every_boost_is_aimed_the_lift_is_empty():
     nothing left to emit.
     """
     resp, envelope = _dip_response(depth_db=8.0, center_hz=1500.0)
+    unbounded = fit_driver_linearization(
+        resp, envelope, vocabulary=FitVocabulary(allow_boost=True),
+    )
     refused = fit_driver_linearization(
         resp, envelope,
         vocabulary=FitVocabulary(
             allow_boost=True, boost_excluded_bands_hz=((1300.0, 1700.0),),
         ),
     )
+    assert any(f.gain > 0.0 for f in unbounded.filters)
     assert all(f.gain <= 0.0 for f in refused.filters)
 
     # The cut side is untouched: the envelope still allows real depth across
@@ -2385,8 +2388,7 @@ def test_an_empty_radiating_band_falls_back_instead_of_refusing_every_bin():
     """A mid squeezed between two crossovers closer together than their own
     edges honestly has no radiating band, and ``radiating_band_hz`` says so by
     returning ``lo > hi``. Narrowing to nothing would refuse that driver every
-    bin; the pre-#2523 band is a better answer, and it is the same fallback
-    ``_core_level_mask`` takes for the same input."""
+    bin; the pre-#2523 band is a better answer."""
     grid_hz = np.geomspace(100.0, 20_000.0, 400)
     everything = np.ones_like(grid_hz, dtype=bool)
     assert _solve_band_mask(grid_hz, everything, (4000.0, 1000.0)) is everything
@@ -2613,80 +2615,6 @@ def test_a_demand_straddling_the_solve_band_edge_is_corrected_from_inside_it():
     assert all(f.freq <= solve_top_hz for f in fit.filters)
     # No filter runs away trying to reach the half of the bell it cannot see.
     assert all(f.gain >= -PER_FILTER_CUT_CAP_DB for f in fit.filters)
-
-
-# --------------------------------------------------------------------------- #
-# #1929 — the core band runs over the RADIATING band
-# --------------------------------------------------------------------------- #
-
-
-def test_an_inverted_radiating_band_falls_back_to_the_core_mask():
-    """A three-way mid squeezed between two crossovers closer together than
-    their own edges honestly has NO radiating band (``radiating_band_hz``
-    returns ``lo > hi``). Its core band is still the whole core mask, as before
-    #1929, rather than the role dropping out.
-    """
-    squeezed = (
-        CrossoverSection(fc_hz=2000.0, order=4, highpass=True),
-        CrossoverSection(fc_hz=2200.0, order=4, highpass=False),
-    )
-    band = radiating_band_hz(squeezed)
-    assert band[0] > band[1], "the fixture must have an empty band to mean anything"
-
-    resp = _driver_response(
-        "midrange", crossover_response_db(_NATIVE_FREQS_HZ, squeezed),
-    )
-    envelope = _envelope("midrange", resp, excited_band_hz=(500.0, 8000.0))
-    assert core_level_band_hz(envelope, radiating_band_hz=band) == core_level_band_hz(
-        envelope
-    )
-
-
-def _sub_floor_tweeter(fc_hz: float, order: int = 2):
-    """A flat tweeter behind a HIGH crossover, declared 300 Hz-20 kHz at
-    reference tier with the production-default ``driver_class`` — the shape
-    whose radiating band lands at or past its own core mask's top edge.
-    """
-    sections = (CrossoverSection(fc_hz=fc_hz, order=order, highpass=True),)
-    resp = _driver_response(
-        "tweeter", crossover_response_db(_NATIVE_FREQS_HZ, sections),
-    )
-    envelope = _envelope("tweeter", resp, excited_band_hz=(300.0, 20000.0))
-    return resp, envelope, radiating_band_hz(sections)
-
-
-def test_the_disclosed_band_is_the_one_the_median_actually_used():
-    """#1929 observability, at the seam. Two things must be disclosable, and
-    :func:`core_level_band_hz` is the one place that decides both:
-
-    * a sub-floor bound that was WIDENED — the span used is wider than the
-      bound and still sits on the radiating side;
-    * an EMPTY intersection that fell back — the span used is the whole core
-      mask, and saying so is the difference between a reader reaching for the
-      right lever and the wrong one.
-    """
-    # Widened: the bound was too narrow, so the span used starts BELOW it —
-    # but nowhere near the bottom of the core mask.
-    resp, envelope, band = _sub_floor_tweeter(7500.0)
-    widened = core_level_band_hz(envelope, radiating_band_hz=band)
-    whole_mask = core_level_band_hz(envelope)
-    assert widened is not None and whole_mask is not None
-    assert widened[0] < band[0]
-    assert widened != whole_mask
-    assert widened[0] > whole_mask[0] * 4.0
-    assert math.log2(widened[1] / widened[0]) == pytest.approx(1 / 3, abs=0.05)
-
-    # Empty: nothing to widen toward, so the whole mask is used — and reported.
-    _r, empty_env, empty_band = _sub_floor_tweeter(7600.0)
-    assert core_level_band_hz(
-        empty_env, radiating_band_hz=empty_band,
-    ) == core_level_band_hz(empty_env)
-
-    # Ordinary tweeter: the bound is used as-is, and that is what is disclosed.
-    _r, ordinary_env, ordinary_band = _sub_floor_tweeter(2000.0, order=4)
-    ordinary = core_level_band_hz(ordinary_env, radiating_band_hz=ordinary_band)
-    assert ordinary is not None and ordinary[0] >= ordinary_band[0]
-    assert ordinary != core_level_band_hz(ordinary_env)
 
 
 # --------------------------------------------------------------------------- #

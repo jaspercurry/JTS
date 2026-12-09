@@ -426,74 +426,6 @@ def _core_or_fallback_mask(
     return core if core.any() else envelope_mask
 
 
-#: Narrowest span, in octaves, a core-level MEDIAN may be read over (#1929).
-#: This fit ladder-smooths at 1/6 octave below 4 kHz, so a third of an
-#: octave is two smoothing kernels — the narrowest span where "the median"
-#: is a statistic rather than one smoothed point (~8 bins on the production
-#: grid). Protects against a DISCONTINUITY: measured on a flat tweeter, a
-#: raw intersection swung 16.55 dB across 25 Hz of crossover frequency
-#: against a 3.0 dB gate tolerance. A sub-floor intersection is WIDENED to
-#: this width (downward from its top edge, upward from the core's bottom
-#: bin if that runs out of room) rather than discarded to the whole-mask
-#: fallback, which would move the cliff into ordinary two-way territory.
-#: :func:`core_level_band_hz` discloses the two cases that still take the
-#: whole mask: an EMPTY intersection, and a core mask narrower than the floor.
-_MIN_LEVEL_BAND_OCTAVES: float = 1.0 / 3.0
-
-
-def _spans_floor(lo_hz: float, hi_hz: float) -> bool:
-    """Is ``[lo_hz, hi_hz]`` at least :data:`_MIN_LEVEL_BAND_OCTAVES` wide?"""
-    return lo_hz > 0.0 and math.log2(hi_hz / lo_hz) >= _MIN_LEVEL_BAND_OCTAVES
-
-
-def _core_level_mask(
-    envelope: EnvelopeCurve,
-    envelope_mask: np.ndarray,
-    radiating_band_hz: tuple[float, float] | None,
-) -> np.ndarray:
-    """The bins a core-level median runs over: the core mask, narrowed to
-    ``radiating_band_hz``, widened back to :data:`_MIN_LEVEL_BAND_OCTAVES`
-    if that narrowing left less band than a median can be taken over. An
-    EMPTY intersection falls back to the whole core mask (a three-way mid
-    squeezed between two crossovers has no radiating band);
-    :func:`core_level_band_hz` discloses when this happened.
-    """
-    core = _core_or_fallback_mask(envelope, envelope_mask)
-    if radiating_band_hz is None:
-        return core
-    lo_hz, hi_hz = radiating_band_hz
-    grid_hz = envelope.freqs_hz
-    narrowed = core & (grid_hz >= lo_hz) & (grid_hz <= hi_hz)
-    if not narrowed.any():
-        return core
-    used = grid_hz[narrowed]
-    lo_used, hi_used = float(used[0]), float(used[-1])
-    if _spans_floor(lo_used, hi_used):
-        return narrowed
-
-    # Sub-floor. Widening runs on the core mask's OWN bins, each edge
-    # snapped OUTWARD to the first bin reaching the floor width.
-    core_idx = np.flatnonzero(core)
-    core_freqs = grid_hz[core_idx]
-    span = 2.0 ** _MIN_LEVEL_BAND_OCTAVES
-
-    # DOWN from this intersection's own top edge first (the tweeter case).
-    top = int(np.searchsorted(core_freqs, hi_used, side="right")) - 1
-    bottom = int(np.searchsorted(core_freqs, hi_used / span, side="right")) - 1
-    if bottom < 0:
-        # Downward room exhausted (the woofer case) — make the deficit up
-        # UPWARD from the core's own bottom bin.
-        bottom = 0
-        top = int(np.searchsorted(core_freqs, core_freqs[0] * span, side="left"))
-        if top >= core_freqs.size:
-            # Neither direction has room: core mask narrower than the floor.
-            return core
-
-    widened = np.zeros_like(core)
-    widened[core_idx[bottom:top + 1]] = True
-    return widened
-
-
 def _target_and_plateau_db(
     smoothed_db: np.ndarray, level_mask: np.ndarray,
 ) -> tuple[float, float]:
@@ -503,25 +435,6 @@ def _target_and_plateau_db(
     """
     band = smoothed_db[level_mask]
     return float(np.median(band)), float(np.max(band))
-
-
-def core_level_band_hz(
-    envelope: EnvelopeCurve, *,
-    radiating_band_hz: tuple[float, float] | None = None,
-) -> tuple[float, float] | None:
-    """The span a core-level median ACTUALLY runs over — ``None`` when the
-    envelope allows correction nowhere. Lets a caller disclose the realized
-    band rather than the bound it asked for; a difference wider than a bin
-    means :func:`_core_level_mask`'s width floor fired, a sub-bin one is grid
-    quantization.
-    """
-    envelope_mask = envelope.allowed_depth_db > _ENVELOPE_NONZERO_EPS_DB
-    if not envelope_mask.any():
-        return None
-    used = envelope.freqs_hz[
-        _core_level_mask(envelope, envelope_mask, radiating_band_hz)
-    ]
-    return (float(used[0]), float(used[-1]))
 
 
 def _adaptive_band_trim(
@@ -581,8 +494,7 @@ def _solve_band_mask(
     ``design_peq`` will chase). Widened because masking at the -3 dB edge
     refuses cuts twice measured as genuine work; the margin is the same
     half octave ``BranchTarget.gain_band_hz`` widens by. ``None`` or an
-    EMPTY intersection narrows nothing (same fallback as
-    :func:`_core_level_mask`).
+    EMPTY intersection narrows nothing.
     """
     if radiating_band_hz is None:
         return band_mask
@@ -1067,14 +979,15 @@ def _lift_stage(
 
     Three bounds, applied in order: the stopband-gain guard (#1968,
     structural — a REALIZED-response check over the WHOLE grid, since a
-    bell's skirts reach past its own radiating edge, refused as
-    ``"stopband_gain"``); the measured-target bound (#2599, per filter,
-    against ``target_curve_db − measured_db`` — see
+    bell's skirts reach past its own radiating edge, refusing the whole
+    cascade); the measured-target bound (#2599, per filter, against
+    ``target_curve_db − measured_db`` — see
     :func:`_boost_evidence_verdicts`); the boost-evidence bound (#1967, per
     filter, dropping boosts overlapping a contradicted band — see
-    :func:`_boost_exclusion_verdicts`). Adds no boost when no slots remain, ``design_peq`` cannot realize the residue, the
-    realized lift overshoots the envelope's allowance or puts gain in the
-    stopband, or every boost is refused.
+    :func:`_boost_exclusion_verdicts`). Adds no boost when no slots remain,
+    ``design_peq`` cannot realize the residue, the realized lift overshoots
+    the envelope's allowance or puts gain in the stopband, or every boost is
+    refused.
     """
     if not vocabulary.allow_boost:
         return tuple(filters)
