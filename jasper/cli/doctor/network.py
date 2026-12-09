@@ -234,7 +234,7 @@ def check_wifi_guardian() -> CheckResult:
     The guardian (deploy/bin/jasper-wifi-guardian, run at boot via
     jasper-wifi-guardian.service) recreates a lost
     /etc/NetworkManager/system-connections/*.nmconnection from the
-    wizard-owned stash at /var/lib/jasper/wifi_guardian.env. If the
+    wizard-owned stash at /var/lib/jasper-secrets/wifi_guardian.env. If the
     stash is missing or stale, the recovery contract is broken — even
     though WiFi is currently working. This check surfaces that drift.
 

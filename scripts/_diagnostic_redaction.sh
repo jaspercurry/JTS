@@ -41,7 +41,7 @@ JASPER_SECRET_ENV_FILES=(
     /var/lib/jasper-intsecrets/spotify_credentials.env
     /var/lib/jasper-intsecrets/home_assistant.env
     /var/lib/jasper/transit.env
-    /var/lib/jasper/wifi_guardian.env
+    /var/lib/jasper-secrets/wifi_guardian.env
 )
 
 redact_jasper_diagnostics() {

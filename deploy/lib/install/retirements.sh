@@ -47,6 +47,7 @@ JASPER_RETIRED_FILES=(
     "/var/lib/jasper-enhanced-aec"
     "/opt/jasper/.cache/enhanced-aec"
     "/opt/jasper/.cache/webrtc-aec3-v2"
+    "/var/lib/jasper/wifi_guardian.env"
     /opt/jasper/.venv/lib/python3*/site-packages/jasper_aec3/_aec3_v2*.so
 )
 

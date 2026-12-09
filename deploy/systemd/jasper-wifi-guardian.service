@@ -1,5 +1,5 @@
 [Unit]
-Description=Recreate lost Wi-Fi profile from /var/lib/jasper/wifi_guardian.env
+Description=Recreate lost Wi-Fi profile from /var/lib/jasper-secrets/wifi_guardian.env
 # Run after NetworkManager finishes its own connect attempt. If NM
 # successfully restored the profile from /etc/NetworkManager/system-
 # connections/ on its own, the guardian no-ops (Case 1: steady_state).
@@ -9,7 +9,7 @@ Wants=NetworkManager.service
 # Silently skip on fresh installs where the wizard hasn't saved yet —
 # no stash to recover from. The wizard creates the file on its first
 # successful connect; from then on the guardian arms itself.
-ConditionPathExists=/var/lib/jasper/wifi_guardian.env
+ConditionPathExists=/var/lib/jasper-secrets/wifi_guardian.env
 
 [Service]
 Type=oneshot

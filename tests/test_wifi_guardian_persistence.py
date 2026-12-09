@@ -38,7 +38,7 @@ def _path(tmp_path: Path) -> Path:
 
 
 def test_default_path_constant():
-    assert DEFAULT_PATH == "/var/lib/jasper/wifi_guardian.env"
+    assert DEFAULT_PATH == "/var/lib/jasper-secrets/wifi_guardian.env"
 
 
 def test_read_missing_returns_none(tmp_path):

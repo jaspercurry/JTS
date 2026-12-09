@@ -41,7 +41,7 @@ from pathlib import Path
 from jasper.platform.atomic_io import atomic_write_text
 
 logger = logging.getLogger(__name__)
-DEFAULT_PATH = "/var/lib/jasper/wifi_guardian.env"
+DEFAULT_PATH = "/var/lib/jasper-secrets/wifi_guardian.env"
 _KEY_SSID = "JASPER_WIFI_SSID"
 _KEY_PSK = "JASPER_WIFI_PSK"
 _KEY_MGMT = "JASPER_WIFI_KEY_MGMT"

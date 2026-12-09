@@ -11,8 +11,8 @@ producing "attempt to write a readonly database". UMask=0007 fixes NEW files;
 this heal fixes the EXISTING ones on upgrade.
 
 The critical safety property pinned here: it is an ALLOWLIST, so it widens the
-shared DBs to group-writable but must NEVER touch wifi_guardian.env (mode 0600,
-the WiFi PSK) — a blanket `chmod -R g+w` would have leaked the PSK to the group.
+shared DBs to group-writable but must NEVER touch an owner-only file it does
+not name — a blanket `chmod -R g+w` would widen it to the group.
 
 CI has no root and no `jasper` group, so `getent`/`chgrp` are stubbed; the real
 `chmod` runs against tmp files so the resulting modes are asserted directly.
@@ -190,17 +190,17 @@ def test_a_later_creator_does_not_re_mode_what_the_heal_repaired(tmp_path):
     assert _mode(wake_events) == 0o770
 
 
-def test_heal_never_touches_the_wifi_psk(tmp_path):
-    """The PSK stash (wifi_guardian.env, 0600) must stay root-only — the heal is
-    an allowlist precisely so a blanket chmod cannot leak it to the group."""
-    psk = _mk(tmp_path / "wifi_guardian.env", 0o600)
+def test_heal_never_widens_an_unlisted_owner_only_file(tmp_path):
+    """The heal is an allowlist, so a blanket chmod cannot widen an owner-only
+    file it does not name."""
+    owner_only = _mk(tmp_path / "unlisted.env", 0o600)
     # A shared DB present too, so the heal actually does its work this run.
     usage = _mk(tmp_path / "usage.db", 0o644)
 
     _run_heal(tmp_path)
 
     assert _mode(usage) == 0o660  # healed
-    assert _mode(psk) == 0o600  # PSK untouched — no group bits added
+    assert _mode(owner_only) == 0o600
 
 
 def test_heal_is_noop_on_fresh_install(tmp_path):
