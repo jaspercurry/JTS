@@ -33,6 +33,11 @@ logger = logging.getLogger("jasper.audio_validation")
 _SERVICE_PROBE_TIMEOUT_SEC = 2.0
 
 
+def _env_path(name: str, default: Path) -> Path:
+    raw = os.environ.get(name, "").strip()
+    return Path(raw) if raw else default
+
+
 def read_system_env(path: Path | None = None) -> dict[str, str]:
     return parse_env_file(str(path) if path else env_file_path())
 
