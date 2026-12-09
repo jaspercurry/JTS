@@ -200,7 +200,7 @@ deploy/            install.sh + lib/install/, systemd units, nginx confs,
                      ALSA/CamillaDSP templates, web assets (app.css)
 scripts/           Laptop-side operator tools (deploy, logs, diagnostics)
 tests/             Hardware-free pytest suite; voice_eval/ makes paid calls
-docs/              Operator manuals, ADRs, designs, research archive
+docs/              Operator manuals, ADRs, designs
 logs/              Landing directory fetch-pi-logs.sh writes into (gitignored)
 LICENSES/          Apache-2.0 plus vendored third-party license texts
 .claude/           Repo-scoped Claude Code commands (onboard-pi, reviews)
@@ -219,7 +219,7 @@ LICENSES/          Apache-2.0 plus vendored third-party license texts
 - [docs/web-ia.md](docs/web-ia.md) — place a management page and reuse its
   shared primitives.
 - [docs/README.md](docs/README.md) — find current references, decisions, plans,
-  research, and historical records.
+  and research.
 - [.github/CONTRIBUTING.md](.github/CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) — change the
   repository safely.
 

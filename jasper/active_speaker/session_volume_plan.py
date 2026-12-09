@@ -4,12 +4,11 @@
 
 """Session-scoped fixed measurement volume for the crossover session.
 
-The v2 crossover measurement flow
-(docs/historical/crossover-measurement-productization-design.md §5.5)
-replaces the per-step ramp/lock machinery with ONE fixed measurement volume
+The v2 crossover measurement flow replaces the per-step ramp/lock machinery
+with ONE fixed measurement volume
 held for the whole session: snapshot the household volume on open, set the
 fixed measurement volume, restore it exactly once on close/abandon. Per-driver level differences live in
-the program's per-segment digital gains (§5.5), not in re-leveling the speaker.
+the program's per-segment digital gains, not in re-leveling the speaker.
 
 This module owns that plan. It reuses the fail-closed latch pattern the
 pre-v2 per-step leveler established — durable intent written BEFORE the

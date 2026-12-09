@@ -86,7 +86,7 @@ decisions through that region. The mechanism already ships — every capture's
 analysis carries a gated validity floor (`validity_floor_hz`, computed by
 `_gate_floor_hz` in `program_analysis.py`) — and jts3's reflection-free
 window (~7 ms, per the room caveat in
-[`historical/crossover-measurement-reproducibility-plan.md`](../historical/crossover-measurement-reproducibility-plan.md))
+`historical/crossover-measurement-reproducibility-plan.md` (deleted from HEAD; see tag archive/docs-historical-research-2026-12-09))
 puts that floor at roughly 140–150 Hz. Consequence: the campaign's trusted
 range is bounded **below** by the gate floor, not by near-field's absence —
 only sub-gate-floor frequencies still wait for near-field's revival. The

@@ -7,7 +7,7 @@
   [2026-10-02 measurement audit](../audits/2026-10-02-measurement-program.md): angles change no
   filter. Each take is fitted alone, and the position spread over a round's design poses is
   report-only. The position-variance classifier (`feature_position_variance`, from
-  [research 07](../research/2026-07-29-attribution/07-reanalysis-position-variance.md)) labelled
+  research 07 (`docs/research/2026-07-29-attribution/07-reanalysis-position-variance.md`, deleted from HEAD; see tag archive/docs-historical-research-2026-12-09)) labelled
   each proposed filter after the fit and changed nothing. The two exclusion seams,
   `CloudFitTerms.excluded_bands_hz` and `FitVocabulary.boost_excluded_bands_hz`, lost their
   producer with the Gen A cloud pipeline (`9e733917c`, `4d5353536`). Owner decision 6 of

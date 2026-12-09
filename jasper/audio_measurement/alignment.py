@@ -281,8 +281,7 @@ def _gcc_local_peak_snap(
     correlation MAGNITUDE whose BIN lies within the radius (the parabolic refine
     may nudge the returned lag up to one upsampled bin past it), or ``None``
     when the radius holds none (the caller then keeps the bare anchor).
-    Ianniello's gated correlator
-    (docs/crossover-measurement-reproducibility-plan.md §10): the anchor owns
+    Ianniello's gated correlator: the anchor owns
     comb-lobe selection, so this refines inside one λ/6 lobe instead of
     trusting the global correlation peak.
     """

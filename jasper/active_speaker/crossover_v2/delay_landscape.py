@@ -29,15 +29,13 @@ REFUSAL_SHOULDER_RUN_UP = "shoulder_run_up_too_short"
 #: Phase-overlay corridor. Convention layered on the summation math below, not
 #: a derived bound: van Veen's "555" mnemonic, whose mathematically clean
 #: +5 dB point sits at ~55 deg and whose 60 deg is the rounded, easily
-#: visualized tolerance (research 04,
-#: docs/research/2026-08-31-tuning-methodology-deep-research/
-#: 04-structure-alignment-and-automation-prior-art.md).
+#: visualized tolerance.
 PHASE_OVERLAY_TIGHT_DEG = 60.0
 
 #: The summation table's OWN additive boundary, not convention: at
 #: |dphi| = 120 deg two equal-level branches sum to exactly 0 dB, and past
 #: it the sum falls below one branch alone (McCarthy, "Sound Systems:
-#: Design and Optimization", Summation; same research citation as above).
+#: Design and Optimization", Summation).
 PHASE_OVERLAY_ADDITIVE_DEG = 120.0
 
 
