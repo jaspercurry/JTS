@@ -36,8 +36,9 @@ value it wrote within ECHO_WINDOW_SEC is ignored as its own echo.
 
 jasper-mux runs the one observer (ADR-0455). Mux performs every source
 handoff itself (ADR-0150), so the observer only reads sliders and runs the
-reconciler. Mux never receives MEASURE_PAUSE: jasper-control's measurement
-hold is its measurement signal.
+reconciler. Mux never receives MEASURE_PAUSE: its own test-lane lease raises
+the coordinator's measurement gate, and jasper-control's measurement hold is
+the backstop.
 
 """
 from __future__ import annotations

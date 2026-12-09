@@ -269,14 +269,7 @@ class VolumeCoordinator:
     # Public API — initialize / boot
     # ------------------------------------------------------------------
 
-    async def initialize(
-        self,
-        *,
-        stale_after_sec: float = REGRESS_AFTER_SEC,
-        safe_low_pct: int = REGRESS_SAFE_LOW_PCT,
-        safe_high_pct: int = REGRESS_SAFE_HIGH_PCT,
-        first_boot_default_pct: int = FIRST_BOOT_DEFAULT_PCT,
-    ) -> tuple[int, str]:
+    async def initialize(self) -> tuple[int, str]:
         """Read persistence, compute the boot listening_level (with
         idle-reset / safety regression), apply it. Returns the
         (target_level, reason) for logging.
@@ -294,10 +287,10 @@ class VolumeCoordinator:
         record = self._persistence.load()
         target_level, reason = regress_listening_level_if_stale(
             record,
-            stale_after_sec=stale_after_sec,
-            safe_low_pct=safe_low_pct,
-            safe_high_pct=safe_high_pct,
-            first_boot_default_pct=first_boot_default_pct,
+            stale_after_sec=REGRESS_AFTER_SEC,
+            safe_low_pct=REGRESS_SAFE_LOW_PCT,
+            safe_high_pct=REGRESS_SAFE_HIGH_PCT,
+            first_boot_default_pct=FIRST_BOOT_DEFAULT_PCT,
         )
         async with self._mutation():
             self._level = target_level

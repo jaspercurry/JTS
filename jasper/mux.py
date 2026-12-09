@@ -866,6 +866,7 @@ class Mux:
             self._test_fanin_label = label
             self._test_fanin_owner = owner
             self._test_fanin_expires_at = time.monotonic() + FANIN_TEST_LEASE_SEC
+            await self._note_test_lane(True)
             try:
                 await self._fanin_select_label(label, reason="test_select")
             except (OSError, asyncio.TimeoutError, RuntimeError, ValueError) as exc:
@@ -892,9 +893,16 @@ class Mux:
                         self._test_fanin_label = None
                         self._test_fanin_owner = None
                         self._test_fanin_expires_at = None
+                        await self._note_test_lane(False)
                 return {"error": f"could not select the test source gate: {exc}"}
         log_event(logger, "source.test_select", label=label, owner=owner)
         return self._status_payload(self._state.playing)
+
+    async def _note_test_lane(self, held: bool) -> None:
+        """A held test lane is a measurement's fader: the reconciler and the
+        slider observer stand down in both directions, as MEASURE_PAUSE makes
+        voice's do. Each renewal re-arms it (ADR-0455)."""
+        await self._ensure_volume_coordinator().note_measurement_active(held)
 
     async def _restore_normal_fanin_gate(self, *, reason: str) -> None:
         """Strictly restore the current household source gate."""
@@ -940,6 +948,7 @@ class Mux:
             self._test_fanin_label = None
             self._test_fanin_owner = None
             self._test_fanin_expires_at = None
+            await self._note_test_lane(False)
         log_event(
             logger,
             "source.test_release",

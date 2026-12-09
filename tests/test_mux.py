@@ -38,6 +38,7 @@ from jasper.audio_control.volume_handoff import SourceHandoff
 from jasper.service_state.volume_persistence import VolumePersistence
 
 from ._async_wait import wait_signalled
+from .volume_coordinator_fixtures import _coord, _real_coord, pushes as pushes
 from ._log_events import event_field_maps, event_fields, event_records
 from .fake_clock_fixtures import FakeClock
 
@@ -53,6 +54,7 @@ class _FakeVolumeCoordinator:
         self.next_result = "ok"
         self.finalize_result = True
         self.on_handoff_lease_exit = None
+        self.measurement: list[bool] = []
 
     @asynccontextmanager
     async def source_handoff_operation(self):
@@ -93,6 +95,9 @@ class _FakeVolumeCoordinator:
 
     async def maybe_reconcile_camilla(self, source=None):
         return None
+
+    async def note_measurement_active(self, active):
+        self.measurement.append(active)
 
 
 def _handoff(source: Source) -> list[str]:
@@ -1295,6 +1300,54 @@ async def test_run_restores_the_level_once_then_starts_the_one_observer(
     assert lifecycle == [
         "observer", "initialize", "observer_start", "startup", "observer_stop",
     ]
+
+
+def _test_lane_mux(tmp_path, monkeypatch, coordinator) -> Mux:
+    """A mux over a real coordinator, with jasper-control's hold free."""
+    monkeypatch.setattr(mux_module, "fanin_command", AsyncMock(return_value={}))
+    monkeypatch.setattr(
+        "jasper.platform.control_client.get_measurement",
+        lambda **_: {"active": False},
+    )
+    return _new_mux(tmp_path, coordinator)
+
+
+@pytest.mark.parametrize(
+    "current_db", [percent_to_db(70) - 25.0, 0.0], ids=["raise", "lowering"],
+)
+async def test_a_held_test_lane_stops_the_reconciler_until_released(
+    tmp_path, monkeypatch, current_db,
+):
+    """The test lane is mandatory for every measurement window; the fader
+    hold is fail-soft. So the lane alone stands the reconciler down, in both
+    directions, and convergence resumes on release (ADR-0455)."""
+    coord, cam, _ = _real_coord(
+        tmp_path, active={}, db=current_db, level=70, mark_user_change=True,
+    )
+    mux = _test_lane_mux(tmp_path, monkeypatch, coord)
+    await mux.select_test_fanin_label("correction", "correction-measurement")
+
+    await coord.maybe_reconcile_camilla(source=Source.IDLE)
+    assert cam.set_calls == []
+
+    await mux.release_test_fanin_label("correction-measurement")
+    await coord.maybe_reconcile_camilla(source=Source.IDLE)
+    assert cam.set_calls == [pytest.approx(percent_to_db(70))]
+
+
+async def test_a_held_test_lane_holds_back_a_nonzero_slider_reading(
+    tmp_path, monkeypatch, pushes,
+):
+    coord, _cam, _ = _coord(tmp_path, selected="spotify", level=60, db=-20.0)
+    mux = _test_lane_mux(tmp_path, monkeypatch, coord)
+    await mux.select_test_fanin_label("correction", "correction-measurement")
+
+    assert not await coord.observe_source_volume(S, 40)
+    assert coord.get_listening_level() == 60
+
+    await mux.release_test_fanin_label("correction-measurement")
+    assert await coord.observe_source_volume(S, 40)
+    assert coord.get_listening_level() == 40
 
 
 # --- The fan-in gate's idle latch and failure episode ----------------------

@@ -24,26 +24,33 @@
   3. The voice-session gate (`note_voice_session`) goes. It came from a May 2026 incident in which
      the Camilla `Ducker` restored additively on top of a mid-session write; that ducker is gone
      and fan-in ducks program audio inside fan-in (ADR-0376).
-  4. Mux gets no MEASURE_PAUSE, so jasper-control's measurement hold is its measurement signal:
+  4. Mux gets no MEASURE_PAUSE. Its own test-lane lease stands in for it: `TEST_SELECT` raises the
+     coordinator's measurement gate and `TEST_RELEASE` (or the lease's expiry) lowers it, so while
+     the lane is held the reconciler writes in neither direction and no non-zero slider reading
+     lands. Every measurement window must take that lease; jasper-control's measurement hold is
+     fail-soft and is the backstop:
      - `held` (a measurement owns the fader, with its SPL stop and its own restore): the
        reconciler writes in neither direction, the boot restore defers, and the observer forwards
-       no non-zero slider reading. This is what MEASURE_PAUSE did for the voice-side observer.
+       no non-zero slider reading.
      - `unreadable` (jasper-control cannot be asked): a raise waits, a lowering does not. An
        automatic lowering is never blocked because a daemon is down.
-  5. A user's own change (volume key, page slider, voice command) goes through the coordinator's
-     level doors, which never read the hold.
+  5. The hold rules above are the reconciler's and the observer's. A user's level change does not
+     land during a measurement: jasper-control answers 409 to a non-mute level write while the
+     hold is `held`, and voice commands are paused by MEASURE_PAUSE. Mute always lands.
   6. The four `JASPER_VOLUME_REGRESS_*` / `JASPER_VOLUME_FIRST_BOOT_DEFAULT_PCT` knobs go; the
      restore uses the `volume_persistence` defaults.
 - **Consequences:**
   - A voiceless box now follows the phone slider, repairs drift, restores its level at boot, and
     hands Camilla the listening level when Spotify or Bluetooth stops.
-  - The fader is not corrected while a measurement holds it. The `/sound` volume-floor reconcile
+  - The fader is not corrected while a measurement holds the test lane or the hold. The `/sound` volume-floor reconcile
     (`sound_profile_apply`) uses the same reconciler, so it also waits on a held hold in both
     directions; a deferred floor lands on mux's next tick.
   - While jasper-control cannot be read, the fader is lowered but not raised.
   - A Spotify or Bluetooth slider move during a held measurement is recorded once the hold ends.
     The renderer applies it itself at once; only `listening_level` waits.
   - Reconciler writes during a voice session now land; nothing in the session writes Camilla.
+  - The boot restore, with its unchanged stale-level rule, now runs at each mux start, not at
+    each voice start.
   - Deploy window: old voice with new mux runs two reconcilers for a few seconds. Both write the
     same household level under the shared cross-process volume lease, one after the other. New
     voice with old mux runs none for a few seconds; mux handoffs still run.

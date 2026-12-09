@@ -116,8 +116,9 @@ class VolumeReconciler:
 
         Gates (all must pass for a write to land):
 
-        1. No correction measurement is active in this process — the
-           measurement's ramp owns camilla, and a write would clobber it.
+        1. No correction measurement is active in this process (voice's
+           MEASURE_PAUSE, mux's test lane) — the measurement's ramp owns
+           camilla, and a write would clobber it.
         2. Active source is camilla-as-master (idle / AirPlay / USBSINK).
            On push-mode sources camilla is pinned at 0 dB by design and
            listening_level lives on the source's own slider.
@@ -128,11 +129,10 @@ class VolumeReconciler:
            holds the graph-mutation lock (ADR-0213, ADR-0368). It defers a
            mute correction too: an unmute mid-swap is the loud write the
            graph-swap bracket exists to prevent (`_defer_for_dsp_writer`).
-        5. jasper-control's measurement hold, the only measurement signal
-           jasper-mux receives: while it is ``held`` no write lands in either
-           direction; while it is ``unreadable`` a write that makes the
-           speaker louder waits and a quieter one does not
-           (`_defer_for_measurement_hold`, ADR-0455).
+        5. jasper-control's measurement hold, the backstop to gate 1: while
+           it is ``held`` no write lands in either direction; while it is
+           ``unreadable`` a write that makes the speaker louder waits and a
+           quieter one does not (`_defer_for_measurement_hold`, ADR-0455).
 
         A write failure is non-fatal: WARN on the episode's first, then the
         observer keeps ticking (`volume.reconcile_write_failed`).
