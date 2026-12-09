@@ -63,6 +63,9 @@ def _outputd_reference_status(
     }
 
 
+_TRUSTED = ("outputd_udp", "127.0.0.1:9891")
+
+
 def _silent_ref_entries(count: int = 8) -> list[dict]:
     """Mic loud acoustically throughout, ref silent throughout: the PR #75
     dsnoop rate-lock signature, and the regression this check exists for."""
@@ -98,7 +101,11 @@ def _healthy_entries(count: int = 8) -> list[dict]:
             aec.REASON_BRIDGE_OUTPUT_CHIP_ONLY,
         ),
         (_healthy_entries(), "ok", aec.REASON_BRIDGE_OUTPUT_CHIP_ONLY),
-        (_silent_ref_entries(), "fail", aec.REASON_BRIDGE_OUTPUT_REF_SILENT),
+        (
+            _silent_ref_entries(),
+            "fail",
+            aec.REASON_BRIDGE_OUTPUT_REF_SILENT_TARGET_UNKNOWN,
+        ),
         # Exactly one healthy_ref window flips the silent-ref pattern from fail
         # to ok: if the ref chain proved itself once, it is trusted.
         (
@@ -120,7 +127,9 @@ def _healthy_entries(count: int = 8) -> list[dict]:
          "one-healthy-window", "below-alarm"],
 )
 def test_assess_aec_bridge_output_verdicts(entries, status, reason):
-    r = aec._assess_aec_bridge_output(_windows(entries))
+    r = aec._assess_aec_bridge_output(
+        _windows(entries), trusted_reference_identity=_TRUSTED,
+    )
 
     assert r.status == status
     assert r.reason == reason
@@ -136,7 +145,8 @@ def test_assess_aec_output_silent_ref_with_a_healthy_window_names_the_cause():
                 _window(ref=800, mic=2_400),
                 _window(ref=1_100, mic=2_800),
             ]
-        )
+        ),
+        trusted_reference_identity=_TRUSTED,
     )
 
     assert r.status == "ok"
@@ -156,47 +166,43 @@ def test_assess_aec_output_relaxes_only_on_positive_idle_evidence(
     The guard relaxes only on positive evidence of an idle loopback, never on
     uncertainty."""
     r = aec._assess_aec_bridge_output(
-        _windows(_silent_ref_entries()), music_chain_active=music_chain_active
+        _windows(_silent_ref_entries()),
+        music_chain_active=music_chain_active,
+        trusted_reference_identity=_TRUSTED,
     )
 
     assert r.status == status
     assert r.reason == (
         aec.REASON_BRIDGE_OUTPUT_REF_SILENT_NO_MUSIC
         if status == "ok"
-        else aec.REASON_BRIDGE_OUTPUT_REF_SILENT
+        else aec.REASON_BRIDGE_OUTPUT_REF_SILENT_TARGET_UNKNOWN
     )
 
 
-_TRUSTED = ("outputd_udp", "127.0.0.1:9891")
-
-
 @pytest.mark.parametrize(
-    "identity, outputd_status, reason",
+    "outputd_status, reason",
     [
-        (None, None, "REASON_BRIDGE_OUTPUT_REF_SILENT"),
         (
-            _TRUSTED,
             _outputd_reference_status(error_count=3),
             "REASON_BRIDGE_OUTPUT_REF_SILENT_UNCONFIRMED",
         ),
         # Publisher and receiver disagree: both hops need reconciling.
         (
-            _TRUSTED,
             _outputd_reference_status(
                 target="127.0.0.1:9999", active=False, error_count=4
             ),
             "REASON_BRIDGE_OUTPUT_REF_SILENT_ENDPOINT_MISMATCH",
         ),
-        (_TRUSTED, None, "REASON_BRIDGE_OUTPUT_REF_SILENT_TARGET_UNKNOWN"),
+        (None, "REASON_BRIDGE_OUTPUT_REF_SILENT_TARGET_UNKNOWN"),
     ],
-    ids=["no-identity", "outputd-udp", "endpoint-mismatch", "no-outputd-status"],
+    ids=["outputd-udp", "endpoint-mismatch", "no-outputd-status"],
 )
 def test_assess_aec_output_remediation_names_only_a_hop_it_can_prove(
-    identity, outputd_status, reason
+    outputd_status, reason
 ):
     result = aec._assess_aec_bridge_output(
         _windows(_silent_ref_entries()),
-        trusted_reference_identity=identity,
+        trusted_reference_identity=_TRUSTED,
         outputd_status=outputd_status,
     )
 

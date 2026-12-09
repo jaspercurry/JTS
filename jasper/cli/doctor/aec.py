@@ -92,9 +92,8 @@ REASON_REF_RECEIVER_CURRENT = "ref_receiver_current"
 # `_assess_aec_bridge_output` + `check_aec_bridge_output_health`'s own branches.
 REASON_BRIDGE_OUTPUT_BRIDGE_NOT_RUNNING = "bridge_output_bridge_not_running"
 REASON_BRIDGE_OUTPUT_REF_SILENT_NO_MUSIC = "bridge_output_ref_silent_no_music"
-# The four `_aec_reference_failure_remediation` localization outcomes: which
+# The three `_aec_reference_failure_remediation` localization outcomes: which
 # hop the remediation could name, each pointing at a different fix.
-REASON_BRIDGE_OUTPUT_REF_SILENT = "bridge_output_ref_silent"
 REASON_BRIDGE_OUTPUT_REF_SILENT_TARGET_UNKNOWN = (
     "bridge_output_ref_silent_target_unknown"
 )
@@ -782,7 +781,7 @@ def _assess_aec_bridge_output(
     windows: list[_RmsWindow],
     music_chain_active: bool | None = None,
     *,
-    trusted_reference_identity: tuple[str, str | None] | None = None,
+    trusted_reference_identity: tuple[str, str | None],
     outputd_status: dict | None = None,
 ) -> CheckResult:
     """Pure-function assessment of the RMS windows the bridge published.
@@ -862,8 +861,8 @@ def _assess_aec_bridge_output(
             "AEC bridge output", "fail",
             f"{silent_ref_count} recent windows show mic>{_AEC_MIC_MUSIC_THRESHOLD} "
             f"RMS with ref<{_AEC_REF_SILENT_THRESHOLD} RMS and zero windows show "
-            f"ref signal — the bridge is not receiving the speaker monitor "
-            f"while the mic captures audio. " + remediation_text,
+            f"ref signal — the bridge receives speaker-monitor frames, but "
+            f"they are silent while the mic captures audio. " + remediation_text,
             reason=remediation_reason,
         )
 
@@ -1038,27 +1037,14 @@ def _read_outputd_status_for_aec_reference() -> dict | None:
 def _aec_reference_failure_remediation(
     *,
     outputd_status: dict | None,
-    trusted_reference_identity: tuple[str, str | None] | None = None,
+    trusted_reference_identity: tuple[str, str | None],
 ) -> tuple[str, str]:
     """Return (advice text, reason) for the silent-reference FAIL row.
 
     The reason names which hop the localization could prove broken — each
     points at a different corrective action (restart outputd, reconcile both
-    ends, or restart the bridge to rebind its receiver), so it is distinct
-    from the generic REASON_BRIDGE_OUTPUT_REF_SILENT fallback used when no
-    hop can be named at all.
+    ends, or restart the bridge to rebind its receiver).
     """
-    if trusted_reference_identity is None:
-        return (
-            "Runtime reference provenance is unavailable, malformed, stale, "
-            "or unknown, so doctor cannot safely name the failed hop. Inspect "
-            "a fresh /run/jasper/aec_bridge_stats.json to identify ref_source, "
-            "then inspect that producer; run `sudo systemctl start "
-            "jasper-aec-reconcile` and restart jasper-aec-bridge before "
-            "re-running doctor with program audio.",
-            REASON_BRIDGE_OUTPUT_REF_SILENT,
-        )
-
     source, bridge_endpoint = trusted_reference_identity
     references = (
         outputd_status.get("reference_outputs")

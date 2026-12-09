@@ -165,12 +165,10 @@ class BridgeStats:
     def set_active_capture_plan(
         self,
         *,
-        mic_reference_identity: dict[str, object],
         usb_mic_source: dict[str, object] | None = None,
     ) -> None:
         with self._lock:
             self._active_capture_plan = {
-                "mic_reference_identity": dict(mic_reference_identity),
                 "usb_mic_source": dict(usb_mic_source or {}),
             }
 

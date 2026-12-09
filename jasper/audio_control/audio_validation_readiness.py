@@ -123,7 +123,6 @@ def _runtime_env_check(runtime: Any) -> dict[str, artifacts.JsonValue]:
         "primary_device": getattr(runtime, "primary_device", ""),
         "aec_device": getattr(runtime, "aec_device", ""),
         "chip_enabled": getattr(runtime, "chip_enabled", False),
-        "chip_primary_leg": getattr(runtime, "chip_primary_leg", ""),
     }
     if observed["chip_enabled"] and str(observed["primary_device"]).startswith("udp:"):
         return _check(
