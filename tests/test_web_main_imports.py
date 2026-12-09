@@ -118,7 +118,7 @@ def test_wizard_availability_follows_the_capability_not_the_profile(
     } == expected
 
 
-def test_streambox_socket_and_nginx_name_one_port_set():
+def test_streambox_nginx_routes_every_non_wake_wizard_port():
     from jasper.playback_state.install_profile import Capability
     from jasper.web import __main__ as web_main
 
@@ -129,21 +129,12 @@ def test_streambox_socket_and_nginx_name_one_port_set():
     }
     wizard_ports = {spec.default_port for spec in web_main.WIZARD_SPECS}
 
-    socket_text = (_REPO / "deploy" / "systemd" / "jasper-web-streambox.socket").read_text()
-    listen_ports = {
-        int(m.group(1))
-        for m in re.finditer(r"^ListenStream=127\.0\.0\.1:(\d+)$", socket_text, re.M)
-    }
-    assert listen_ports == wizard_ports - wake_ports
-
-    assert not (listen_ports & wake_ports)
-
     nginx_text = nginx_site.conf_text("streambox")
     nginx_ports = {
         int(m.group(1))
         for m in re.finditer(r"proxy_pass http://127\.0\.0\.1:(\d+)", nginx_text)
     }
-    assert nginx_ports & wizard_ports == listen_ports
+    assert nginx_ports & wizard_ports == wizard_ports - wake_ports
 
 
 def test_invalid_web_profile_fails_closed():

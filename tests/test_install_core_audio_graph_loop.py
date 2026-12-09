@@ -1515,23 +1515,21 @@ def test_a_streambox_stages_a_subset_of_the_full_unit_generation(tmp_path):
     } <= streambox & full
 
 
-@pytest.mark.parametrize("web_source", ["jasper-web", "jasper-web-streambox"])
-def test_shared_web_units_and_recovery_dropins_install_exact_files(tmp_path, web_source):
+def test_shared_web_units_and_recovery_dropins_install_exact_files(tmp_path):
     result = subprocess.run(
         ["bash", "-c", f'''set -euo pipefail
 REPO_DIR="{ROOT}"
 SYSTEMD_DIR="{tmp_path}"
 source "{FRAGMENT}"
-install_web_unit_files {web_source}
+install_web_unit_files
 install_audio_slice_and_dropins
 '''], capture_output=True, text=True, timeout=10,
     )
     assert result.returncode == 0, result.stderr
     for unit in _WIZARD_UNITS:
-        source = web_source if unit == "jasper-web" else unit
         for extension in ("service", "socket"):
             assert (tmp_path / f"{unit}.{extension}").read_bytes() == (
-                ROOT / "deploy" / "systemd" / f"{source}.{extension}"
+                ROOT / "deploy" / "systemd" / f"{unit}.{extension}"
             ).read_bytes()
     for relative in ("jts-audio.slice", "ssh.service.d/oom-protection.conf",
                      "nginx.service.d/jts-recovery.conf"):

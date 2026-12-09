@@ -290,11 +290,7 @@ def test_start_limited_wizard_socket_fails_with_its_own_remedy(monkeypatch, unit
 
 @pytest.mark.parametrize("unit", _WIZARDS)
 def test_absent_wizard_unit_is_ok(monkeypatch, unit):
-    """A wizard the profile does not install is not a finding.
-
-    A streambox installs no jasper-chat-web, and takes its jasper-web pair
-    from deploy/systemd/jasper-web-streambox.* under the jasper-web name.
-    """
+    """A wizard the profile does not install is not a finding."""
     monkeypatch.setattr(
         _evidence, "read_unit_states", _socket_states({unit: _NOT_INSTALLED}),
     )
@@ -383,15 +379,10 @@ def test_swept_units_match_the_installers_wizard_family():
 
 
 def test_every_shipped_wizard_socket_is_swept():
-    """And a wizard socket shipped in deploy/systemd/ cannot skip the sweep either.
-
-    Named exemption: deploy/systemd/jasper-web-streambox.socket is installed AS
-    jasper-web.socket (install_web_unit_files), so it has no runtime
-    unit name of its own and is covered by the jasper-web entry.
-    """
+    """And a wizard socket shipped in deploy/systemd/ cannot skip the sweep either."""
     shipped = {p.stem for p in (ROOT / "deploy" / "systemd").glob("jasper-*.socket")}
 
-    assert shipped - {"jasper-web-streambox"} == set(doctor_web.WIZARD_UNITS)
+    assert shipped == set(doctor_web.WIZARD_UNITS)
 
 
 # -------------------------------------------------------------- registry
