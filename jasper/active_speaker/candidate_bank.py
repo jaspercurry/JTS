@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Read exact candidate references, discover candidates, or publish authored tunes.
+"""Read candidate references, discover candidates, or publish authored tunes.
 
 Candidate integrity belongs to MeasuredCrossoverCandidate.from_mapping.
 """
@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping
 
 from jasper.active_speaker import state_paths
+from jasper.platform.id_prefix import ID_AMBIGUOUS, ambiguity, ids_named
 from jasper.platform.log_event import log_event
 
 logger = logging.getLogger(__name__)
@@ -235,9 +236,10 @@ def load_candidate_artifact(path: Path) -> Any | None:
 def find_banked_candidate(
     fingerprint: str, *, root: Path | None = None
 ) -> BankedCandidate:
-    """The one banked candidate with this fingerprint, or a typed refusal:
-    ``fingerprint_required`` or ``not_found`` (no artifact both matches and
-    verifies).
+    """The one banked candidate with this fingerprint or a unique start of one
+    (:func:`~jasper.platform.id_prefix.ids_named`), or a typed refusal:
+    ``fingerprint_required``, ``not_found`` (no artifact both matches and
+    verifies) or :data:`~jasper.platform.id_prefix.ID_AMBIGUOUS`.
 
     Copies that carry the same fingerprint are the same candidate, not an
     ambiguity: the fingerprint hashes every field
@@ -258,7 +260,7 @@ def find_banked_candidate(
         None,
     )
 
-    matches: list[BankedCandidate] = []
+    started: dict[str, list[BankedCandidate]] = {}
     examined = unverified = 0
     for path in _iter_candidate_paths(bank_root):
         rows = _verified_candidates([path])
@@ -266,12 +268,20 @@ def find_banked_candidate(
             unverified += 1
             continue
         examined += 1
-        if rows[0].fingerprint == wanted:
-            matches.append(rows[0])
-    if not matches:
+        if rows[0].fingerprint.startswith(wanted):
+            started.setdefault(rows[0].fingerprint, []).append(rows[0])
+    named = ids_named(wanted, started)
+    if len(named) > 1:
+        shown = ambiguity(named)
+        raise CandidateBankRefusal(
+            ID_AMBIGUOUS, f"{wanted} starts {len(named)} banked candidate fingerprints: {', '.join(shown['matches'])}",
+            evidence=shown,
+        )
+    if not named:
         raise CandidateBankRefusal(
             "not_found", f"no banked candidate matches ({examined} examined; {unverified} unverified)",
         )
+    matches = started[named[0]]
 
     campaign_copies = [m for m in matches if campaign_root is not None and m.path.is_relative_to(campaign_root)]
     found = (campaign_copies or matches)[-1]

@@ -635,6 +635,7 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
         "not_root": "This tool runs only as root.",
     },
     ("name_value", "Name a value the tool accepts"): {
+        "id_ambiguous": "The id is the start of more than one id; type more of it, or one of the listed ids.",
         "measurement_driver_not_offered": "The preset cannot play that driver alone here.",
         "measurement_layout_not_offered": "The preset does not offer that layout.",
         "measurement_poses_name_a_layout": "The poses name a layout: pass it as --layout.",

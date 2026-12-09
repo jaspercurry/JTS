@@ -21,6 +21,7 @@ from jasper.active_speaker.round_bank import (
     show_round,
 )
 from jasper.cli import round_views
+from jasper.platform.id_prefix import ID_AMBIGUOUS
 from jasper.platform.json_fields import parse_utc_iso
 from tests.crossover_v2_banked_round import bank_measure_round, bank_seat_round, bank_verify_round
 from tests.test_active_speaker_commissioning_coordinator import _applied_anchor
@@ -97,6 +98,25 @@ def test_a_ref_naming_no_round_or_two_is_refused(campaign, tmp_path, monkeypatch
         resolve_round(ref)
 
     assert refused.value.reason == reason
+
+
+@pytest.mark.parametrize("ref,named,matches", [
+    ("abcd1234", "abcd1234ef01", None),
+    ("abcd1234ef01", "abcd1234ef01", None),
+    ("abcd", None, ["abcd1234ef01", "abcd5678ef01"]),
+    ("abc", None, None),
+])
+def test_a_round_id_resolves_by_a_unique_start(campaign, ref, named, matches):
+    for round_id in ("abcd1234ef01", "abcd5678ef01"):
+        (campaign / round_id / "bundle").mkdir(parents=True)
+
+    if named is not None:
+        assert resolve_round(ref) == campaign / named
+        return
+    with pytest.raises(RoundBankError) as refused:
+        resolve_round(ref)
+    assert (refused.value.reason, refused.value.evidence) == (
+        (ID_AMBIGUOUS, {"matches": matches, "match_count": 2}) if matches else (REASON_ROUND_NOT_FOUND, {}))
 
 
 def test_show_names_the_takes_every_view_accepts(campaign):
