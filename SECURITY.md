@@ -27,7 +27,7 @@ above rather than filing sensitive details in a public issue.
 Include:
 - the affected commit or approximate date of the checkout;
 - which surface is affected (`jasper-control`, a web wizard, deploy
-  scripts, diagnostics bundle, wake-event corpus, etc.);
+  scripts, diagnostics bundle, wake-event telemetry, etc.);
 - the impact and reproduction steps, with secrets redacted;
 - whether physical access, LAN access, or internet access is required.
 
@@ -75,9 +75,11 @@ over plain HTTP on the LAN. nginx serves the whole management UI over
 HTTP. Do setup from a trusted network. A guest VLAN,
 rogue access point, or hostile device on the same Wi-Fi can observe or
 send LAN traffic unless the network itself isolates it. Server-side,
-secrets are kept in root-owned files where possible, usually mode
-`0600` or group-readable `0640` when sibling non-root daemons must share
-them. A secret goes in but never comes back out: wizard pages show a
+secrets live in root-owned compartment directories
+(`/var/lib/jasper-secrets/`, `/var/lib/jasper-intsecrets/`, mode `2770`)
+that only the daemons in each group can enter. Files inside are mode
+`0600`, or group-readable `0640` when sibling daemons must share them.
+A secret goes in but never comes back out: wizard pages show a
 stored secret masked, and no wizard route returns its value.
 
 Bluetooth pairing uses Just Works auto-accept, but only inside an
@@ -103,6 +105,8 @@ peering gossip could reuse that same household secret.
 Diagnostic scripts redact environment-style secret assignments in their
 log/config snapshots before writing logs or bundles to disk. Wake-event
 audio stays local to the speaker unless an operator explicitly exports it.
+What the speaker sends to outside services, including the OAuth bounce
+pages, is listed in [docs/privacy.md](docs/privacy.md).
 
 ## Out of Scope
 
