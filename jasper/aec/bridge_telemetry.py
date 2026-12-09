@@ -4,9 +4,9 @@
 
 """AEC bridge telemetry — the UDP leg emitters and the bridge stats file.
 
-The capture geometry and reference endpoint the snapshot republishes belong
-to the bridge, so they arrive as a `StatsIdentity`, and each emitter carries
-the `BridgeStats` it counts into rather than reaching for a module global.
+The reference endpoint the snapshot republishes belongs to the bridge, so it
+arrives as a `StatsIdentity`, and each emitter carries the `BridgeStats` it
+counts into rather than reaching for a module global.
 """
 from __future__ import annotations
 
@@ -24,7 +24,6 @@ from typing import Any
 
 from jasper.platform.atomic_io import atomic_write_text, read_json_mapping
 from jasper.platform.log_event import log_event
-from jasper.playback_state import wake_legs
 from jasper.audio_routes.usb_mic import (
     USB_MIC_HEADER_STRUCT,
     USB_MIC_PACKET_MAGIC,
@@ -71,29 +70,19 @@ class StatsIdentity:
     live configuration.
     """
 
-    sample_rate_hz: int
-    frame_samples: int
     reference_source: str
     reference_endpoint: str
-
-
-def _zero_leg_counters() -> dict[str, int]:
-    """A fresh per-leg counter dict zeroed for every
-    jasper.playback_state.wake_legs token."""
-    return {spec.token: 0 for spec in wake_legs.REGISTRY}
 
 
 class BridgeStats:
     """Low-cost monotonic counters for capture provenance.
 
-    Counters are monotonic for the lifetime of one bridge process; the PID +
-    start epoch let consumers reject deltas that span a restart.
+    Counters are monotonic for the lifetime of one bridge process.
     """
 
     def __init__(self, identity: StatsIdentity) -> None:
         self._identity = identity
         self._lock = threading.Lock()
-        self._started_epoch_sec = time.time()
         self.reset()
 
     def reset(
@@ -103,10 +92,8 @@ class BridgeStats:
         reference_endpoint: str | None = None,
     ) -> None:
         with self._lock:
-            self._started_epoch_sec = time.time()
             self._started_monotonic = time.monotonic()
             self._active_capture_plan: dict[str, object] = {}
-            self._capture_stream: dict[str, object] = {}
             self._reference_source = (
                 self._identity.reference_source
                 if reference_source is None
@@ -125,7 +112,6 @@ class BridgeStats:
             self._counters: dict[str, int] = {
                 "frames_processed": 0,
                 "ref_starved_frames": 0,
-                "usb_mic_source_fallback_frames": 0,
             }
             self._grouped_counters: dict[str, dict[str, int]] = {
                 "queue_drops": {
@@ -134,8 +120,8 @@ class BridgeStats:
                     "raw0": 0,
                     "ref": 0,
                 },
-                "udp_send_drops_by_leg": _zero_leg_counters(),
-                "packets_sent_by_leg": _zero_leg_counters(),
+                "udp_send_drops_by_leg": {},
+                "packets_sent_by_leg": {},
             }
 
     def record_reference_frames(self, count: int) -> None:
@@ -176,39 +162,14 @@ class BridgeStats:
         with self._lock:
             self._rms_windows.append(window)
 
-    def set_capture_stream(
-        self,
-        *,
-        sample_rate_hz: int,
-        block_frames: int,
-        input_latency_seconds: float,
-    ) -> None:
-        """Publish the PortAudio geometry negotiated by the live XVF stream."""
-
-        with self._lock:
-            self._capture_stream = {
-                "sample_rate_hz": sample_rate_hz,
-                "block_frames": block_frames,
-                "input_latency_seconds": input_latency_seconds,
-                "input_latency_frames": round(
-                    input_latency_seconds * sample_rate_hz
-                ),
-            }
-
     def set_active_capture_plan(
         self,
         *,
-        emitted_legs: list[str],
-        beam_plan: dict[str, object],
-        ports: dict[str, int],
         mic_reference_identity: dict[str, object],
         usb_mic_source: dict[str, object] | None = None,
     ) -> None:
         with self._lock:
             self._active_capture_plan = {
-                "emitted_legs": list(emitted_legs),
-                "beam_plan": dict(beam_plan),
-                "ports": dict(ports),
                 "mic_reference_identity": dict(mic_reference_identity),
                 "usb_mic_source": dict(usb_mic_source or {}),
             }
@@ -246,13 +207,11 @@ class BridgeStats:
                 for group, values in self._grouped_counters.items()
             })
             active_capture_plan = json.loads(json.dumps(self._active_capture_plan))
-            capture_stream = json.loads(json.dumps(self._capture_stream))
             rms_windows = list(self._rms_windows)
             reference_source = self._reference_source
             reference_endpoint = self._reference_endpoint
             reference_frames_enqueued = self._reference_frames_enqueued
             reference_last_frame_monotonic = self._reference_last_frame_monotonic
-            started = self._started_epoch_sec
             started_monotonic = self._started_monotonic
             now_monotonic = time.monotonic()
         last_frame_age_ms = (
@@ -267,14 +226,8 @@ class BridgeStats:
         )
         return {
             "schema_version": BRIDGE_STATS_SCHEMA_VERSION,
-            "pid": os.getpid(),
-            "started_epoch_sec": started,
             "updated_epoch_sec": time.time(),
-            "sample_rate_hz": self._identity.sample_rate_hz,
-            "frame_samples": self._identity.frame_samples,
-            "out_frame_samples": OUT_FRAME_SAMPLES,
             "counters": counters,
-            "capture_stream": capture_stream,
             "rms": {"windows": rms_windows},
             "reference_input": {
                 "source": reference_source,
@@ -288,7 +241,6 @@ class BridgeStats:
                 ),
             },
             "active_capture_plan": active_capture_plan,
-            "emitted_legs": active_capture_plan.get("emitted_legs", []),
         }
 
     def write_snapshot(self, path: Path = BRIDGE_STATS_PATH) -> None:
@@ -438,8 +390,7 @@ def add_loop_emitter(
 ) -> LegEmitter:
     """Open one leg's UDP socket and register it under `leg` in `emitters`.
 
-    Insertion order is the operator-visible leg order: the stats snapshot's
-    `ports` map and the bridge's shutdown close order both read this dict.
+    Insertion order is the bridge's shutdown close order.
     """
     emitter = emitter_cls(
         sock=socket.socket(socket.AF_INET, socket.SOCK_DGRAM),

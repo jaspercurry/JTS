@@ -27,9 +27,7 @@ class TurnInputState:
     ended: bool = False
     manual_frames: int = 0
     max_silero_aec: float = 0.0
-    max_silero_raw: float = 0.0
     silero_aec_armed_at_ms: int | None = None
-    silero_raw_armed_at_ms: int | None = None
     speech: SpeechActivity = field(default_factory=SpeechActivity)
 
     def reset_gap(self) -> None:

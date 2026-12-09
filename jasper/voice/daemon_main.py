@@ -70,7 +70,7 @@ from jasper.service_state.usage import (
     pricing_for_model,
 )
 from jasper.runtime_config.usage_writer import VoiceUsageStore
-from jasper.service_state.vad import SpeechVAD, SpeechVADSetupError
+from jasper.service_state.vad import SpeechVADSetupError
 from ..voice import control_socket as control_socket_mod
 from ..voice.assistant_output import FanInDucker
 from ..voice.input_policy import (
@@ -830,15 +830,13 @@ async def _open_wake_legs(
     transport) to UdpMicCapture and anything else (`Array` chip-direct, a
     `hw:` USB mic) to the PortAudio MicCapture.
 
-    Resilience asymmetry: the primary "on" (chip beam) leg carries session audio
-    plus the Tier-1 heartbeat, so a mic-open failure there is fatal-but-CLEAN
-    — re-raised as `InputDeviceUnavailable` so `main()` parks the unit rather
-    than crash-loop toward StartLimitAction=reboot. It is the backstop for
-    what the AEC reconciler's marker gate cannot pre-empt (custom mic,
+    The one leg ("on") carries session audio plus the Tier-1 heartbeat, so a
+    mic-open failure is fatal-but-CLEAN — re-raised as
+    `InputDeviceUnavailable` so `main()` parks the unit rather than
+    crash-loop toward StartLimitAction=reboot. It is the backstop for what
+    the AEC reconciler's marker gate cannot pre-empt (custom mic,
     present-but-unopenable, first boot); recovery is udev →
-    jasper-aec-reconcile → restart_voice. Optional "off"/"dtln" legs are
-    best-effort: the failure is logged and that leg skipped so the speaker
-    keeps waking on the healthy ones.
+    jasper-aec-reconcile → restart_voice.
     """
     legs: list[LegRuntime] = []
     for spec, device in planned_wake_legs:
@@ -853,22 +851,7 @@ async def _open_wake_legs(
                 ),
             )
         except Exception as exc:  # noqa: BLE001
-            if spec.token == "on":
-                raise InputDeviceUnavailable(str(device), exc) from exc
-            log_event(
-                logger,
-                "wake.leg_skipped",
-                leg=spec.token,
-                device=device,
-                reason="mic_open_failed",
-                err=str(exc),
-                level=logging.WARNING,
-            )
-            continue
-        # openWakeWord's Model carries per-instance prediction state, so each
-        # leg gets its own detector — same model file + threshold, only the
-        # input stream differs. The "off" leg also gets a session shadow VAD
-        # (telemetry only; see _shadow_vad_score_raw).
+            raise InputDeviceUnavailable(str(device), exc) from exc
         legs.append(LegRuntime(
             spec,
             leg_mic,
@@ -876,7 +859,6 @@ async def _open_wake_legs(
                 cfg.wake_model, threshold=cfg.wake_threshold,
             ),
             deque(maxlen=CAPTURE_RING_FRAMES),
-            shadow_vad=SpeechVAD() if spec.token == "off" else None,
         ))
     return legs
 

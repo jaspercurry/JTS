@@ -12,7 +12,7 @@ reconciler events, watchdog timeouts on a silent hang. So "I muted
 the mic this morning" becomes "the mic is hot again by lunch" with
 no user-visible event. Mute is a privacy promise; we keep it.
 
-File format mirrors aec_mode.env / wake_model.env (env-var style):
+File format mirrors wake_model.env (env-var style):
 
     JASPER_MIC_MUTED=1
 
