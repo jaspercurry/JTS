@@ -25,6 +25,7 @@ import urllib.parse
 import pytest
 
 from jasper.platform import atomic_io
+from jasper.service_state.location_state import parse_home_location
 from jasper.web import transit_page, transit_setup
 from jasper.web._common import RESTART_CLAUSE, RestartOutcome
 
@@ -36,16 +37,18 @@ TOKEN = "x" * 43
 
 # ---- Coords fixtures ------------------------------------------------------
 # Midtown Manhattan is inside the NYC bbox (subway + bus + Citi Bike cards render);
-# London is outside every provider's bbox (no-coverage card).
+# London is outside every provider's bbox (no-coverage card). `_render` reads
+# the home location from these weather keys, as the handler reads weather.env.
 NYC_STATE = {
-    "JASPER_TRANSIT_LAT": "40.76",
-    "JASPER_TRANSIT_LON": "-73.99",
-    "JASPER_TRANSIT_DISPLAY_NAME": "Midtown, Manhattan",
+    "JASPER_WEATHER_LAT": "40.76",
+    "JASPER_WEATHER_LON": "-73.99",
+    "JASPER_WEATHER_DISPLAY_NAME": "Midtown, Manhattan",
 }
+NYC_COORDS = (40.76, -73.99)
 LONDON_STATE = {
-    "JASPER_TRANSIT_LAT": "51.5",
-    "JASPER_TRANSIT_LON": "-0.1",
-    "JASPER_TRANSIT_DISPLAY_NAME": "London",
+    "JASPER_WEATHER_LAT": "51.5",
+    "JASPER_WEATHER_LON": "-0.1",
+    "JASPER_WEATHER_DISPLAY_NAME": "London",
 }
 
 
@@ -70,6 +73,7 @@ def _render(
     return transit_setup.index_html(
         state,
         TOKEN,
+        home=parse_home_location(state),
         routes_state=routes_state,
         status_msg=flash,
         back_href=back_href,
@@ -116,39 +120,29 @@ def test_transit_page_loads_es_module_not_inline_script():
 # ---- Forms keep CSRF + their POST actions ---------------------------------
 
 
-def test_geocode_form_carries_csrf_field():
-    out = _render({})  # cold state shows the address form
-    assert 'action="geocode"' in out
-    assert 'method="post"' in out
-    # csrf_field_html renders a hidden input named csrf_token.
-    assert 'name="csrf_token"' in out
-    assert 'value="' + TOKEN + '"' in out
-
-
 def test_save_and_clear_forms_carry_csrf(stub_gbfs):
     out = _render(NYC_STATE)
     assert 'action="save" id="save-form"' in out
     assert 'action="clear" id="clear-form"' in out
     # Both POST forms include the hidden CSRF field.
     assert out.count('name="csrf_token"') >= 2
+    assert 'value="' + TOKEN + '"' in out
 
 
-def test_forms_use_canonical_field_and_button_vocabulary():
-    out = _render({})
+def test_forms_use_canonical_field_and_button_vocabulary(stub_gbfs):
+    out = _render(NYC_STATE)
     assert 'class="field"' in out
-    assert 'class="form-actions"' in out
     assert 'class="btn btn--primary"' in out
 
 
 # ---- Provider cards + conditional logic preserved ------------------------
 
 
-def test_cold_state_shows_only_address_input():
+def test_no_home_location_shows_only_weather_page_link():
     out = _render({})
-    assert "Where you are" in out
-    assert 'name="address"' in out
-    # No provider cards before coords.
+    assert f'href="{transit_page.HOME_LOCATION_HREF}"' in out
     assert "provider-card" not in out
+    assert "<form" not in out
 
 
 def test_with_coords_renders_subway_card_and_locked_bus_card(stub_gbfs):
@@ -225,12 +219,11 @@ def test_outside_coverage_shows_no_coverage_card():
     assert "NYC Subway" not in out
 
 
-def test_advanced_section_present_in_every_state(stub_gbfs):
-    for state in ({}, NYC_STATE, LONDON_STATE):
+def test_advanced_stop_overrides_present_with_a_home_location(stub_gbfs):
+    for state in (NYC_STATE, LONDON_STATE):
         out = _render(state)
-        assert 'class="disclosure advanced-coords"' in out
-        # Manual lat/lon override form still posts to geocode.
-        assert 'name="manual_lat"' in out
+        assert 'class="disclosure advanced-stops"' in out
+        assert 'name="nyc_subway_stop"' in out
 
 
 def test_flash_renders_canonical_banner():
@@ -240,8 +233,8 @@ def test_flash_renders_canonical_banner():
     assert "banner--ok" in _render({}, flash="Saved. Voice daemon restarting.")
     assert "banner--ok" in _render({}, flash="Cleared transit settings. Voice restarting.")
     assert "banner--danger" in _render({}, flash="MTA BusTime rejected that key (probe failed).")
-    # A neutral flash (e.g. the geocode "Found location: …") -> info banner.
-    assert "banner--info" in _render({}, flash="Found location: Midtown")
+    # A neutral flash -> info banner.
+    assert "banner--info" in _render({}, flash="Default travel mode must be transit, drive, walk, or bicycle.")
     # No flash → no banner element.
     assert 'class="banner' not in _render({})
 
@@ -416,8 +409,8 @@ def _fake_bus_provider(exc: Exception) -> SimpleNamespace:
 
 def test_bus_card_scrubs_key_from_error_banner():
     provider = _fake_bus_provider(RuntimeError(f"boom {_LEAKY_URL}"))
-    state = {**NYC_STATE, "JASPER_MTA_BUSTIME_KEY": _SECRET_KEY}
-    html_out = transit_page._bus_card_html(provider, state)
+    state = {"JASPER_MTA_BUSTIME_KEY": _SECRET_KEY}
+    html_out = transit_page._bus_card_html(provider, state, NYC_COORDS)
     assert _SECRET_KEY not in html_out
     assert html.escape(transit_page.redact_secrets(_LEAKY_URL)) in html_out
 
@@ -438,9 +431,9 @@ def _assert_one_scrubbed_warning(caplog, logger_name: str) -> None:
 
 def test_bus_card_scrubs_key_from_log(caplog):
     provider = _fake_bus_provider(RuntimeError(f"boom {_LEAKY_URL}"))
-    state = {**NYC_STATE, "JASPER_MTA_BUSTIME_KEY": _SECRET_KEY}
+    state = {"JASPER_MTA_BUSTIME_KEY": _SECRET_KEY}
     with caplog.at_level("WARNING"):
-        transit_page._bus_card_html(provider, state)
+        transit_page._bus_card_html(provider, state, NYC_COORDS)
     _assert_one_scrubbed_warning(caplog, transit_page.logger.name)
 
 
@@ -465,6 +458,6 @@ def test_citibike_card_scrubs_url_from_error_banner(monkeypatch):
         credentials=[],
         find_stops_near=_raise,
     )
-    html_out = transit_page._citibike_card_html(provider, NYC_STATE)
+    html_out = transit_page._citibike_card_html(provider, {}, NYC_COORDS)
     assert _SECRET_KEY not in html_out
     assert html.escape(transit_page.redact_secrets(_LEAKY_URL)) in html_out

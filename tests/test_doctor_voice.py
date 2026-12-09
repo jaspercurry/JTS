@@ -645,14 +645,14 @@ def test_doctor_distinguishes_disabled_storage_from_missing_status(monkeypatch, 
 
 _ROUTES_VARS = (
     "GOOGLE_ROUTES_API_KEY",
-    "JASPER_TRANSIT_LAT",
-    "JASPER_TRANSIT_LON",
-    "JASPER_TRANSIT_DISPLAY_NAME",
+    "JASPER_WEATHER_LAT",
+    "JASPER_WEATHER_LON",
+    "JASPER_WEATHER_DISPLAY_NAME",
     "JASPER_TRAVEL_DEFAULT_MODE",
     "JASPER_HOSTNAME",
 )
 
-_ORIGIN = {"JASPER_TRANSIT_LAT": "40.758", "JASPER_TRANSIT_LON": "-73.985"}
+_ORIGIN = {"JASPER_WEATHER_LAT": "40.758", "JASPER_WEATHER_LON": "-73.985"}
 
 
 def _routes_cfg(monkeypatch, **vars_) -> Config:

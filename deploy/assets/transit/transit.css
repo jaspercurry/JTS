@@ -5,7 +5,7 @@
    jasper/web/transit_page.py, on top of the shared /assets/app.css. Only
    visuals app.css does NOT already provide live here: the stop/station picker
    rows, the bus-stop cluster headings, the locked-bus-card callout, the
-   geocode result panel, and the no-coverage card. Everything else (cards,
+   home location panel, and the no-coverage card. Everything else (cards,
    fields, buttons, badges, the flash banner, the e-bike toggle) reuses the
    canonical primitives.
 
