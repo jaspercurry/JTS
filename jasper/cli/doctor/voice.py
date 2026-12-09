@@ -12,7 +12,6 @@ from pathlib import Path
 from ...transit.bus import parse_bus_stops
 from ...config import Config
 from jasper.platform.env_load import parse_bool_value
-from ...transit import enabled_pack_ids
 from ...transit._mta_stations import stations_by_id
 from ...voice.catalog import (
     PROVIDER_IDS_MANIFEST_FILE,
@@ -636,7 +635,7 @@ def check_pricing() -> CheckResult:
 @doctor_check(label="Subway", needs_cfg=True)
 def check_subway(cfg: Config) -> CheckResult:
     station_id = os.environ.get("JASPER_SUBWAY_STATION_ID", "")
-    if "nyc" not in enabled_pack_ids(os.environ) or not station_id:
+    if not station_id:
         return CheckResult(
             "Subway", "ok", "not configured", reason=REASON_SUBWAY_NOT_CONFIGURED,
         )
@@ -656,7 +655,7 @@ def check_subway(cfg: Config) -> CheckResult:
 @doctor_check(label="Bus", needs_cfg=True)
 def check_bus(cfg: Config) -> CheckResult:
     stops = parse_bus_stops(os.environ.get("JASPER_BUS_STOPS", ""))
-    if "nyc" not in enabled_pack_ids(os.environ) or not stops:
+    if not stops:
         return CheckResult(
             "Bus", "ok", "not configured", reason=REASON_BUS_NOT_CONFIGURED,
         )

@@ -843,63 +843,6 @@ def _advanced_section_html(state: dict[str, str], csrf_token: str) -> str:
 </details>"""
 
 
-def _cities_section_html(
-    state: dict[str, str], csrf_token: str, coords: tuple[float, float],
-) -> str:
-    """City-pack on/off toggles — the master switch for each city's transit.
-
-    Shows every pack that either COVERS the user's coordinates or is
-    currently ENABLED (so a pack enabled elsewhere can still be turned off).
-    Returns "" when there is nothing to show. A pack being on only makes its
-    providers *eligible*; the provider cards below render only for enabled
-    packs, so this is where a household turns a whole city on or off.
-
-    A covering-but-disabled pack surfaces an "available here" hint — the
-    geocode-driven nudge to turn the detected city on. With a single pack
-    (NYC today) this is one toggle; it scales to one row per future city.
-    """
-    lat, lon = coords
-    enabled_ids = set(transit.enabled_pack_ids(state))
-    rows: list[str] = []
-    for pack in transit.CITY_PACKS:
-        covers = pack.covers(lat, lon)
-        is_on = pack.id in enabled_ids
-        if not covers and not is_on:
-            continue  # irrelevant here and already off — nothing to toggle
-        if covers and is_on:
-            meta = "covers your location"
-        elif covers and not is_on:
-            meta = "available at your location — turn on to use"
-        else:  # on but not covering — surfaced so it can be turned off
-            meta = "not near your saved location"
-        checked = " checked" if is_on else ""
-        rows.append(f"""
-<div class="toggle-row">
-  <span class="toggle-row__text">
-    <span class="name">{html.escape(pack.label)}</span>
-    <span class="meta">{meta}</span>
-  </span>
-  <label class="toggle">
-    <input type="checkbox" name="city_{pack.id}" form="cities-form"{checked}>
-    <span class="track"></span>
-  </label>
-</div>""")
-    if not rows:
-        return ""
-    return f"""
-<form method="post" action="cities" id="cities-form">
-  {csrf_field_html(csrf_token) if csrf_token else ''}
-  <section class="info-card">
-    <p class="eyebrow">Transit cities</p>
-    <p class="form-hint">Turn a city's transit on or off. Only enabled cities answer voice questions and show their settings below.</p>
-    {''.join(rows)}
-    <div class="save-row">
-      <button type="submit" class="btn btn--primary">Save cities and restart voice</button>
-    </div>
-  </section>
-</form>"""
-
-
 def index_html(
     state: dict[str, str],
     csrf_token: str = "",
@@ -923,9 +866,6 @@ def index_html(
 
     providers_covering = transit.covering(*coords)
     if not providers_covering:
-        # No provider covers these coords. Still render the cities section so
-        # a pack enabled elsewhere (e.g. NYC left on after a move) can be
-        # turned off; it returns "" when there's nothing to toggle.
         save_form = f"""
 <form method="post" action="save" id="save-form">
   {csrf_field_html(csrf_token) if csrf_token else ''}
@@ -940,7 +880,6 @@ def index_html(
         body = f"""
 <p class="form-hint">Configure travel and transit settings.</p>
 {_address_section_html(state, csrf_token)}
-{_cities_section_html(state, csrf_token, coords)}
 {save_form}
 {_no_coverage_html()}
 {_advanced_section_html(state, csrf_token)}"""
@@ -957,15 +896,8 @@ def index_html(
     # fallback below keeps the page rendering while the contributor
     # wires up theirs. See jasper/transit/__init__.py for the full
     # contribution checklist.
-    enabled_ids = set(transit.enabled_pack_ids(state))
     cards: list[str] = [_travel_routes_card_html(state, routes_state)]
     for p in providers_covering:
-        pack = transit.pack_for_provider(p.id)
-        if pack is not None and pack.id not in enabled_ids:
-            # Covering, but its city is toggled off — gate the card out so
-            # the page is honest (a visible card means its tools register).
-            # The cities section above carries the toggle to turn it back on.
-            continue
         if p.id == "nyc_subway":
             cards.append(_subway_card_html(p, state))
         elif p.id == "nyc_bus":
@@ -982,13 +914,7 @@ def index_html(
   <p class="provider-card__blurb">This provider is in the registry but doesn't have a wizard card yet. Add one to <code>jasper/web/transit_page.py</code>.</p>
 </section>""")
 
-    # The provider-pick save-form only renders when an enabled city has
-    # covering providers. If every covering city is toggled off, `cards` is
-    # empty and the cities section above already explains why there are no
-    # settings to configure.
-    save_form = ""
-    if cards:
-        save_form = f"""
+    save_form = f"""
 <form method="post" action="save" id="save-form">
   {csrf_field_html(csrf_token) if csrf_token else ''}
   <p class="eyebrow">Travel and transit options</p>
@@ -1007,8 +933,6 @@ def index_html(
 <p class="form-hint">Configure travel-time directions plus NYC subway and bus settings.</p>
 
 {_address_section_html(state, csrf_token)}
-
-{_cities_section_html(state, csrf_token, coords)}
 
 {save_form}
 

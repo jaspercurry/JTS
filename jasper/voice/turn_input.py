@@ -11,7 +11,6 @@ from .push_to_talk import HARD_RECORDING_CAP_SEC
 from .speech_activity import (
     END_OF_UTTERANCE_SILENCE_SEC,
     END_OF_UTTERANCE_SPEECH_THRESHOLD,
-    SPEECH_RUN_PEAK_MIN,
     SpeechActivity,
 )
 
@@ -92,10 +91,3 @@ class TurnInputState:
             return False
         self.speech.signalled = True
         return True
-
-    def shadow_frame(self, score: float, now: float) -> int | None:
-        self.max_silero_raw = max(self.max_silero_raw, score)
-        if self.silero_raw_armed_at_ms is None and score >= SPEECH_RUN_PEAK_MIN:
-            self.silero_raw_armed_at_ms = int((now - self.started_at) * 1000)
-            return self.silero_raw_armed_at_ms
-        return None

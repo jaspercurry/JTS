@@ -203,9 +203,9 @@ def teardown_trace(monkeypatch, tmp_path) -> _Trace:
     patch("WeatherClient", lambda *a, **k: _resource(
         trace, "weather", "aclose", is_async=True,
     ))
-    monkeypatch.setattr(daemon_main.transit, "enabled_pack_ids", lambda _e: [])
     monkeypatch.setattr(daemon_main.transit, "active_transit", lambda _e: _resource(
         trace, "transit", "aclose", is_async=True, tools=[], configured=False,
+        provider_ids=(),
     ))
     patch("build_ha_client", lambda _cfg: _resource(
         trace, "ha", "aclose", is_async=True, url="http://ha", agent_id="",
