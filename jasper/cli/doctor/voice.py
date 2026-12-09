@@ -761,7 +761,10 @@ def check_google_routes(cfg: Config) -> CheckResult:
         )
     problems: list[str] = []
     if not status.origin_present:
-        problems.append("saved speaker location is missing")
+        problems.append(
+            "home location is missing (set it at "
+            f"http://{cfg.hostname}/assistant/weather/)",
+        )
     if not status.api_key_present:
         problems.append("GOOGLE_ROUTES_API_KEY is missing")
     if problems:

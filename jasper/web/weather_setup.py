@@ -23,7 +23,7 @@ from __future__ import annotations
 import functools
 import html
 import logging
-import os
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from jasper.control.service_restart import restart_voice_daemon
@@ -46,7 +46,13 @@ from ._common import (
     send_see_other,
     value_for_env as _value_for,
 )
-from .chrome import canonical_banner, canonical_header, canonical_page, return_to_href
+from .chrome import (
+    canonical_banner,
+    canonical_header,
+    canonical_page,
+    return_to_href,
+    safe_back_href,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +65,7 @@ DEFAULT_LOCATION_ENV = location_state.WEATHER_DEFAULT_LOCATION_ENV
 UNITS_ENV = location_state.WEATHER_UNITS_ENV
 
 VALID_UNITS = {"celsius", "fahrenheit"}
+DEFAULT_BACK_HREF = "/assistant/"
 
 
 def _owned_env_keys() -> set[str]:
@@ -78,12 +85,6 @@ def _load_state(path: str = WEATHER_ENV_PATH) -> dict[str, str]:
 def _units(state: dict[str, str]) -> str:
     value = _value_for(state, UNITS_ENV, "celsius").strip().lower()
     return value if value in VALID_UNITS else "celsius"
-
-
-def _weather_location(state: dict[str, str]) -> location_state.SavedLocation | None:
-    return location_state.parse_home_location(
-        state,
-    ) or location_state.parse_home_location(dict(os.environ))
 
 
 def _location_from_address(address: str) -> tuple[location_state.SavedLocation | None, str | None]:
@@ -119,7 +120,7 @@ def _apply_save(
         if err is not None:
             return current, err
     if loc is None:
-        loc = _weather_location(current)
+        loc = location_state.parse_home_location(current)
 
     new = dict(current)
     for key in _owned_env_keys():
@@ -139,7 +140,7 @@ WEATHER_PAGE_CSS_HREF = "/assets/weather/weather.css"
 
 
 def _current_location_html(weather_state: dict[str, str]) -> str:
-    loc = _weather_location(weather_state)
+    loc = location_state.parse_home_location(weather_state)
     if loc is not None:
         display = loc.display_name or "(saved location)"
         return f"""
@@ -181,10 +182,14 @@ def _index_html(
     csrf_token: str,
     *,
     status_msg: str = "",
-    back_href: str = "/assistant/",
+    back_href: str = DEFAULT_BACK_HREF,
     submitted: dict[str, str] | None = None,
 ) -> bytes:
     csrf = csrf_field_html(csrf_token)
+    return_to_field = (
+        f'<input type="hidden" name="return_to" value="{html.escape(back_href, quote=True)}">'
+        if back_href != DEFAULT_BACK_HREF else ""
+    )
     current_html = _current_location_html(weather_state)
     sub = submitted or {}
     # A restored manual coordinate takes precedence over the address field,
@@ -213,6 +218,7 @@ def _index_html(
 
     <form method="post" action="./save">
       {csrf}
+      {return_to_field}
       <div class="field">
         <label for="location">Location</label>
         <input id="location" name="location" type="text"
@@ -286,7 +292,7 @@ def _make_handler(cfg: dict[str, str]) -> type[BaseHTTPRequestHandler]:
             _load_state(cfg["state_path"]),
             ctx["csrf_token"],
             status_msg=ctx["flash"],
-            back_href=return_to_href(handler.path, default="/assistant/"),
+            back_href=return_to_href(handler.path, default=DEFAULT_BACK_HREF),
         ))
 
     @form_guarded
@@ -294,7 +300,10 @@ def _make_handler(cfg: dict[str, str]) -> type[BaseHTTPRequestHandler]:
         handler: BaseHTTPRequestHandler, form: dict[str, str],
     ) -> None:
         current = _load_state(cfg["state_path"])
-        page = functools.partial(_index_html, current, submitted=form)
+        back = safe_back_href(form.get("return_to"), default=DEFAULT_BACK_HREF)
+        page = functools.partial(
+            _index_html, current, submitted=form, back_href=back,
+        )
         new, err = _apply_save(form, current)
         if err is not None:
             send_rejected_form(handler, page, flash=err)
@@ -323,7 +332,10 @@ def _make_handler(cfg: dict[str, str]) -> type[BaseHTTPRequestHandler]:
         clause = RESTART_CLAUSE[restart_voice_daemon().outcome]
         # No coords in the log — they're the household's home location.
         log_event(logger, "weather.save", client=handler.address_string())
-        send_see_other(handler, "./", flash=f"Saved.{clause}")
+        location = "./"
+        if back != DEFAULT_BACK_HREF:
+            location += "?" + urllib.parse.urlencode({"return_to": back})
+        send_see_other(handler, location, flash=f"Saved.{clause}")
 
     @form_guarded
     def _post_clear(

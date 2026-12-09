@@ -37,6 +37,7 @@ from jasper.web._common import RESTART_CLAUSE, RestartOutcome
 from ._web_test_helpers import (
     assert_canonical_page,
     make_csrf_session,
+    make_real_handler,
     post_with_csrf,
     request_with_csrf,
 )
@@ -228,6 +229,27 @@ def test_post_save_manual_coords_writes_and_redirects(live_server):
     assert saved[weather_setup.LAT_ENV] == "40.700"
     assert saved[weather_setup.LON_ENV] == "-74.000"
     assert saved[weather_setup.UNITS_ENV] == "celsius"
+
+
+@pytest.mark.parametrize(("return_to", "location"), [
+    ("/assistant/transit/", "./?return_to=%2Fassistant%2Ftransit%2F"),
+    ("//evil.example", "./"),
+    ("https://evil.example", "./"),
+    ("/\\evil.example", "./"),
+    ("/assistant/\r\nX-Evil: 1", "./"),
+])
+def test_post_save_keeps_only_a_safe_return_to(tmp_path, monkeypatch, return_to, location):
+    monkeypatch.setattr(weather_setup, "restart_voice_daemon", lambda: RestartResult(RestartOutcome.RAN))
+    token = "z" * 64
+    body = urllib.parse.urlencode({
+        "csrf_token": token, "manual_lat": "40.700", "manual_lon": "-74.000",
+        "units": "celsius", "return_to": return_to,
+    }).encode()
+    handler_cls = weather_setup._make_handler({"state_path": str(tmp_path / "weather.env")})
+    h, _ = make_real_handler(handler_cls, "/save", body=body, headers={"Cookie": "jts_csrf=" + token})
+    h.do_POST()
+    assert h.status == 303
+    assert h.header_values("Location") == [location]
 
 
 def test_post_clear_redirects(live_server):
