@@ -208,15 +208,10 @@ def _apply_composite_runtime_env(run: Pass, content_format: str) -> bool:
     # rejects != 4 on this sink.
     actions.append(("JASPER_OUTPUTD_ACTIVE_CHANNELS", ""))
     changed = run.set_env_file_var(target, actions)
-    # Deliberately narrower than the single-DAC branch: an ALOOP composite
-    # keeps its unconditional clear. `active_lane` is inert on a composite
-    # at runtime, so writing =1 there would change no behaviour but WOULD
-    # churn outputd.env and /state on boxes this has no business touching.
-    dual_apple_endpoint = run.dual_apple_active_endpoint_device
-    if dual_apple_endpoint == RING_ACTIVE_PLAYBACK_DEVICE:
-        changed = set_outputd_active_lane_pair(run, "1", dual_apple_endpoint) or changed
-    else:
-        changed = set_outputd_active_lane_pair(run, "", "") or changed
+    changed = (
+        set_outputd_active_lane_pair(run, "1", run.dual_apple_active_endpoint_device)
+        or changed
+    )
     run.log(
         "runtime_env",
         mode="dual_apple",

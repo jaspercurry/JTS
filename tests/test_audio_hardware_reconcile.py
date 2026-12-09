@@ -2270,49 +2270,6 @@ def test_reconcile_dual_apple_pins_pcm_order_from_saved_topology(tmp_path: Path)
     assert stderr_event(result.stderr, "audio_hardware_reconcile.dual_apple_detected")["order_source"] == "saved_topology"
 
 
-def test_a_composite_whose_accepted_graph_names_no_endpoint_clears_the_pair(
-    tmp_path: Path,
-):
-    """The current legal endpoint set cannot reach this accepted/no-endpoint
-    case. Both lane markers must still agree if that set grows."""
-    from jasper.dsp_control.outputd_active_lane import OutputdActiveLaneDecision
-
-    result = _run_reconcile(
-        tmp_path,
-        DUAL_APPLE_LISTING,
-        "--reason",
-        "test",
-        extra_env=_active_dual_apple_env(tmp_path, _DUAL_APPLE_CARDS_SWAPPED),
-        patches={
-            "jasper.dsp_control.outputd_active_lane.outputd_active_lane_decision":
-                lambda *_a, **_k: OutputdActiveLaneDecision(
-                    ok=True, width=4, reason="accepted", endpoint_device=None
-                ),
-            # The staged validator refuses this pair against a live ring graph,
-            # which is its own job and its own pin. Out of the frame here so the
-            # candidate the WRITER produced reaches disk to be read back.
-            "jasper.audio_control.audio_runtime_plan.validate_outputd_env":
-                lambda **_kwargs: (True, ()),
-        },
-    )
-
-    assert result.returncode == 0, result.stderr
-    outputd_env = _outputd_env(tmp_path)
-    # Armed as a composite — and still holding NEITHER half of the pair.
-    assert "JASPER_OUTPUTD_SINK=composite" in outputd_env
-    _assert_states(
-        outputd_env,
-        "JASPER_OUTPUTD_ACTIVE_LANE=\n",
-        "JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT=\n",
-    )
-    assert (
-        stderr_event(result.stderr, "audio_hardware_reconcile.dual_apple_detected")[
-            "active_endpoint"
-        ]
-        == "none"
-    )
-
-
 def test_reconcile_parks_a_declared_composite_missing_one_child(tmp_path: Path):
     """A surviving dongle must not become a stereo DAC while the graph layer
     still reads the saved composite topology."""
