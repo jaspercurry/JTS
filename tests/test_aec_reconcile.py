@@ -2836,7 +2836,7 @@ def test_runtime_readers_and_restart_filter_keys_are_all_published(tmp_path: Pat
     _stage(tmp_path, "Array", channels=6)
     result = _run_reconcile(tmp_path)
     assert result.returncode == 0, result.stderr
-    expected = VOICE_IRRELEVANT_ENV_KEYS | {
+    expected = VOICE_IRRELEVANT_ENV_KEYS | set(chip_aec_health.ENV_KEYS) | {
         xvf3800.AEC_MIC_DEVICE_ENV, xvf3800.CHIP_AEC_ENABLED_ENV,
         OUTPUTD_REF_UDP_HOST_ENV, OUTPUTD_REF_UDP_PORT_ENV,
     }

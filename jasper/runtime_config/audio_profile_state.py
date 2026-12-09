@@ -38,16 +38,6 @@ PROFILE_DIRECT_MIC = "direct_mic"
 
 
 @dataclass(frozen=True)
-class AecIntent:
-    """Read only by the uncalled `doctor_aec_intent` in jasper/cli/doctor/aec.py."""
-
-    mode: str = "auto"
-    chip_aec_enabled: bool = False
-    chip_aec_150_enabled: bool = False
-    chip_aec_210_enabled: bool = False
-
-
-@dataclass(frozen=True)
 class RuntimeAecEnv:
     """Reconciler-applied runtime env read from `/etc/jasper/jasper.env`."""
 
