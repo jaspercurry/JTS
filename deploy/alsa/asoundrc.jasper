@@ -20,7 +20,7 @@ defaults.pcm.rate_converter "__RATE_CONVERTER__"
 #
 # Location: /etc/asound.conf (NOT /root/.asoundrc). The system-wide
 # location is required so non-root renderer users (shairport-sync as
-# `shairport-sync`, librespot as `pi`) can resolve the user-space PCM
+# `shairport-sync`, librespot as `librespot`) can resolve the user-space PCM
 # names defined below. A per-user `~/.asoundrc` is mode 0600 by default
 # and only root can read root's — which broke AirPlay and Spotify
 # Connect when PR #214 switched the renderers to user-space PCM names

@@ -354,7 +354,7 @@ def test_renderer_resolvable_all_ok(monkeypatch):
         "_systemd_unit_user",
         lambda unit: ({
             "shairport-sync.service": "shairport-sync",
-            "librespot.service": "pi",
+            "librespot.service": "librespot",
             "bluealsa-aplay.service": None,  # root
         }[unit], "loaded"),
     )
@@ -374,7 +374,7 @@ def test_renderer_resolvable_all_ok(monkeypatch):
     ] == [
         ("shairport-sync", "shairport-sync", "shairport_substream",
          renderers.PROBE_RESOLVED),
-        ("librespot", "pi", "librespot_substream", renderers.PROBE_RESOLVED),
+        ("librespot", "librespot", "librespot_substream", renderers.PROBE_RESOLVED),
         ("bluealsa-aplay", "root", "bluealsa_substream",
          renderers.PROBE_RESOLVED),
     ]
@@ -554,7 +554,7 @@ def test_probe_verdict_and_check_status(
         renderers, "_renderer_device_librespot", lambda: device
     )
     monkeypatch.setattr(
-        renderers, "_systemd_unit_user", lambda unit: ("pi", "loaded")
+        renderers, "_systemd_unit_user", lambda unit: ("librespot", "loaded")
     )
     monkeypatch.setattr(
         renderers, "_resolve_systemd_env_vars", lambda dev, unit: dev
@@ -665,7 +665,7 @@ def test_one_unparseable_block_does_not_widen_into_a_roster_wide_none(monkeypatc
     })
     per_unit = {
         "shairport-sync.service": "shairport-sync",
-        "librespot.service": "pi",
+        "librespot.service": "librespot",
         "bluealsa-aplay.service": "",  # genuinely root
     }
     batched: list[tuple[str, ...]] = []
@@ -681,7 +681,7 @@ def test_one_unparseable_block_does_not_widen_into_a_roster_wide_none(monkeypatc
         renderers._systemd_unit_user(unit) for unit in renderers._RENDERER_UNITS
     ] == [
         ("shairport-sync", "loaded"),
-        ("pi", "loaded"),
+        ("librespot", "loaded"),
         (None, "loaded"),
     ]
     # The batch stays the fast path: it is attempted once (memoized), and only
@@ -708,7 +708,7 @@ def test_renderer_resolvable_catches_pr214_regression(monkeypatch):
         "_systemd_unit_user",
         lambda unit: ({
             "shairport-sync.service": "shairport-sync",
-            "librespot.service": "pi",
+            "librespot.service": "librespot",
             "bluealsa-aplay.service": None,
         }[unit], "loaded"),
     )
@@ -829,7 +829,7 @@ def test_renderer_resolvable_expands_systemd_env_vars(monkeypatch):
         "_systemd_unit_user",
         lambda unit: ({
             "shairport-sync.service": "shairport-sync",
-            "librespot.service": "pi",
+            "librespot.service": "librespot",
             "bluealsa-aplay.service": None,
         }[unit], "loaded"),
     )

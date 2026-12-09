@@ -123,7 +123,7 @@ build_install_rust_daemon() {
         echo "  ${name}: low-memory Rust build profile active ($(rust_build_memtotal_kb) kB RAM; ${cargo_env[*]})"
     fi
 
-    # Contain the sudo -> pi -> cargo -> rustc subtree: cargo manages its
+    # Contain the sudo -> build user -> cargo -> rustc subtree: cargo manages its
     # own -j (CARGO_BUILD_JOBS via the low-memory profile above), but the
     # LTO link step can still spike RAM; the scope makes an OOM kill this
     # build, never a live daemon. cargo_env stays inside the command so

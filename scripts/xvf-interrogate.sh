@@ -339,9 +339,9 @@ echo
 
 # --- 9. XVF firmware artifacts on disk ---
 echo "----- 9. XVF firmware binaries on disk -----"
-find /home/pi /opt/jasper /usr/local -name 'respeaker_xvf3800_*' 2>/dev/null | head -10
+find /home /opt/jasper /usr/local -name 'respeaker_xvf3800_*' 2>/dev/null | head -10
 echo "MD5 of any 6-ch firmware found:"
-find /home/pi /opt/jasper /usr/local -name 'respeaker_xvf3800_*6chl*' 2>/dev/null \
+find /home /opt/jasper /usr/local -name 'respeaker_xvf3800_*6chl*' 2>/dev/null \
     | xargs -r md5sum 2>/dev/null
 echo
 

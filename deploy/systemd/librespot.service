@@ -19,7 +19,7 @@ Type=simple
 # contract finite and shorter than its client wait.
 TimeoutStartSec=2s
 TimeoutStopSec=5s
-User=pi
+User=librespot
 Group=audio
 # Spotify Connect display name. Sourced from /etc/jasper/jasper.env if
 # JASPER_SPEAKER_NAME is the one user-facing display name shown by
@@ -40,7 +40,8 @@ EnvironmentFile=-/var/lib/jasper/speaker_name.env
 # Spotify activity.
 RuntimeDirectory=librespot
 RuntimeDirectoryMode=0755
-# CacheDirectory creates /var/cache/librespot/ owned by pi:audio.
+# CacheDirectory creates /var/cache/librespot/ owned by librespot:audio
+# (systemd re-owns an existing tree to User=/Group= at start).
 # Used by --system-cache below for credential persistence — without
 # this, librespot runs in pure zeroconf mode and is invisible to the
 # Spotify Web API's `devices()` list until a phone manually claims it

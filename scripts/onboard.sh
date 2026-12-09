@@ -32,9 +32,7 @@
 #   bash scripts/onboard.sh --help
 #
 # User boundary: the beginner/fresh-appliance path is username `pi`.
-# --user / PI_USER is advanced and currently supported for onboarding
-# and deploy only; some diagnostics/operator scripts still assume `pi`
-# or `/home/pi`.
+# --user / PI_USER is the SSH login the laptop scripts use.
 #
 # Advanced CI / headless mode: for fully unattended re-imaging,
 # pre-populate the Pi's ~/.ssh/authorized_keys via Pi Imager's pubkey

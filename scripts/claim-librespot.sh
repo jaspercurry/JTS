@@ -34,7 +34,7 @@
 #
 # Target: PI_HOST / JASPER_HOSTNAME, else this checkout's .env.local
 # (scripts/_lib.sh; it refuses rather than guess a speaker). PI_USER
-# defaults to pi, OAUTH_PORT to 8091. Override via env if needed.
+# is the SSH login (scripts/_lib.sh), OAUTH_PORT defaults to 8091. Override via env if needed.
 
 set -euo pipefail
 
@@ -98,7 +98,7 @@ echo "==> Starting librespot in OAuth mode (background, logging to ${CLAIM_LOG})
 # --backend pipe + --device /dev/null + --disable-discovery: a quiet
 # OAuth-only librespot that won't compete with anything for audio or
 # advertise itself on the LAN during the brief auth window.
-ssh_pi "sudo -u pi -g audio bash -c '
+ssh_pi "sudo -u librespot -g audio bash -c '
     nohup /usr/bin/librespot \
         --enable-oauth \
         --oauth-port ${OAUTH_PORT} \
