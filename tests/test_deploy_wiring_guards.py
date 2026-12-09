@@ -456,7 +456,7 @@ _NON_PORTABLE_SPELLINGS = (
             r"|\b(?:declare|local|typeset)\s+-[A-Za-z]*A"
         ),
         "a `while IFS= read -r` loop, or parallel indexed arrays with a "
-        "linear scan (deploy/bin/jasper-headphone-monitor)",
+        "linear scan",
     ),
 )
 
@@ -519,10 +519,6 @@ _INSTALL_MARKER_GATE = "!/run/jasper-install/in_progress"
 # that stops being async-activated has to leave this list too.
 _UNGATED_ASYNC_UNITS = {
     "jasper-identity-reconcile.service": "pure bash; no /opt/jasper reference",
-    "jasper-dongle-recover.service": "its two reconciler legs are gated, but it also "
-                                     "starts jasper-camilla and jasper-outputd — "
-                                     "pre-existing mid-install exposure #4123 does "
-                                     "not address",
     "jasper-wifi-recover.service": "bash recovery that must keep running during a "
                                    "long install; its Python branch self-gates on "
                                    "the marker instead",

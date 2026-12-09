@@ -166,7 +166,6 @@ class Pass:
         self.ring_conf_d = env.get("JASPER_RING_CONF_D") or ""
 
         self.apple_dongle_present = False
-        self.apple_dongle_service_card = hardware.APPLE_SERVICE_CARD_AUTO
         self.dongle_card = "A"
         self.output_dac_card = "A"
         self.output_dac_id = "unknown"
@@ -331,7 +330,6 @@ class Pass:
         print(render_shell_assignments({
             "DONGLE_CARD": self.dongle_card,
             "APPLE_DONGLE_PRESENT": "1" if self.apple_dongle_present else "0",
-            "APPLE_DONGLE_SERVICE_CARD": self.apple_dongle_service_card,
             "OUTPUT_DAC_CARD": self.output_dac_card,
             "OUTPUT_DAC_ID": self.output_dac_id,
             "OUTPUT_DAC_RECOGNIZED": "1" if self.output_dac_recognized else "0",

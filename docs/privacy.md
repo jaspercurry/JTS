@@ -48,11 +48,6 @@ Audio troubleshooting history lives in
 at 20 incident records. Its allowlisted health evidence contains no audio,
 speech transcripts, or track metadata.
 
-Opt-in USB gadget forensics is also local-only and contains no audio or
-application content. Its RAM timeline records controller, interrupt, and USB
-network counters; deliberate captures retain only a bounded tail plus the
-gadget's technical state.
-
 System logs stay in journald on the speaker unless an operator exports them,
 for example with `scripts/fetch-pi-logs.sh`. OpenAI transcript events log
 metadata such as character counts, not transcript text; that keeps both normal

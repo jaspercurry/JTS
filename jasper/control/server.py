@@ -132,7 +132,6 @@ _POST_ROUTES: dict[str, tuple[str, Capability | None]] = {
     ),
     "/aec/commission": ("_post_aec_commission", Capability.WAKE_DETECTION),
     "/debug": ("_post_debug", None),
-    "/usb-forensics": ("_post_usb_forensics", None),
     "/system/audio-quality": ("_post_system_audio_quality", None),
     "/system/usb-latency": ("_post_system_usb_latency", None),
     "/measurement/hold": ("_post_measurement_hold", None),

@@ -8,10 +8,8 @@
 and its auto-clear backstop, then waits — bounded by
 `MEASUREMENT_INFLIGHT_DRAIN_SEC` and the aggregate setup budget — for the
 episode that was already playing (issue #1898). A drain that runs out keeps
-`result=ok` and adds `drained=false`: an OLD coordinator, which branches on
-`result` alone and awaits the reply with `VOICE_MEASURE_PAUSE_TIMEOUT_SEC`,
-can meet a NEW daemon mid-deploy and must still renew and send
-MEASURE_RESUME.
+the pause armed and replies `result=ok, drained=false`; the coordinator
+refuses to capture and still sends MEASURE_RESUME.
 
 The drain is only as good as episode ownership, so the cancellation pins for
 cues, mute clicks and turn begins live here too: an episode is released only
@@ -42,7 +40,6 @@ from jasper.cues import AudioCueManager
 from jasper.cues.registry import find
 from jasper.runtime.measurement_window import (
     MEASUREMENT_LEASE_REFRESH_SEC,
-    MEASUREMENT_LEASE_RETRY_SEC,
     VOICE_MEASURE_PAUSE_TIMEOUT_SEC,
     _voice_uds_command,
 )
@@ -376,7 +373,7 @@ async def test_pause_reply_waits_inside_the_drain_for_the_inflight_episode(
     every #1786 entry point and the mic-frame gate) and the crash backstop
     are all armed BEFORE the drain, so nothing new can start and a crash
     mid-drain still self-heals. The drain waits the episode out and never
-    revokes it — a wake-blocking cue already speaking finishes — and an OLD
+    revokes it — a wake-blocking cue already speaking finishes — and the
     coordinator's read timeout outlasts the held reply."""
     caplog.set_level(logging.INFO, logger="jasper.voice_daemon")
     gate = _SpyGate()
@@ -417,8 +414,7 @@ async def test_drain_timeout_stays_ok_inside_one_setup_budget(
     drain_bound: float,
 ) -> None:
     """Volume guard, meter and drain share one budget, and a drain that runs
-    out is additive `drained=false` evidence: an OLD coordinator sees only
-    `result=ok`, so it still renews and sends MEASURE_RESUME."""
+    out leaves the pause armed with `drained=false` until MEASURE_RESUME."""
     clock = FakeClock()
     monkeypatch.setattr(measurement_hold_mod, "measurement_monotonic", clock.monotonic)
 
@@ -804,13 +800,10 @@ async def test_renewal_timeout_releases_lock_for_auto_clear(monkeypatch, caplog)
 
 
 def test_aggregate_pause_budget_fits_under_coordinator_read_timeout() -> None:
-    """OLD coordinator + NEW daemon: install.sh restarts jasper-voice and
-    jasper-web at different points of a deploy, so a coordinator pinned to
-    the timeout it shipped with can be awaiting a daemon that holds the reply
-    through a drain. A coordinator that gives up believes voice was never
-    paused, skips MEASURE_RESUME, and leaves the speaker gated until the
-    auto-clear — so the budget fits under that timeout with room for
-    connect/write/scheduling on a loaded Pi."""
+    """The coordinator awaits the reply with VOICE_MEASURE_PAUSE_TIMEOUT_SEC
+    while the daemon may hold it through a drain. A coordinator that gives up
+    refuses a measurement voice could have held, so the budget fits under that
+    timeout with room for connect/write/scheduling on a loaded Pi."""
     assert MEASUREMENT_PAUSE_REPLY_MARGIN_SEC > 0
     assert (
         MEASUREMENT_PAUSE_TOTAL_TIMEOUT_SEC
@@ -834,15 +827,11 @@ def test_lease_refresh_fits_under_the_daemon_measurement_auto_clear() -> None:
     window it has not heard about in MEASUREMENT_AUTOCLEAR_SEC. Invert that
     and a healthy sweep un-gates itself mid-capture.
 
-    The budget is a whole failed-renewal cycle: the failed attempt waits up to
-    VOICE_MEASURE_PAUSE_TIMEOUT_SEC before the loop switches to the retry
-    interval, and the retry waits that long again (`_refresh_voice_lease` in
-    measurement_window.py)."""
-    assert 0 < MEASUREMENT_LEASE_REFRESH_SEC < MEASUREMENT_AUTOCLEAR_SEC
+    A renewal may wait up to VOICE_MEASURE_PAUSE_TIMEOUT_SEC before it lands
+    or aborts the window (`_refresh_voice_lease` in measurement_window.py)."""
+    assert 0 < MEASUREMENT_LEASE_REFRESH_SEC
     assert (
-        MEASUREMENT_LEASE_REFRESH_SEC
-        + 2 * VOICE_MEASURE_PAUSE_TIMEOUT_SEC
-        + MEASUREMENT_LEASE_RETRY_SEC
+        MEASUREMENT_LEASE_REFRESH_SEC + VOICE_MEASURE_PAUSE_TIMEOUT_SEC
         < MEASUREMENT_AUTOCLEAR_SEC
     )
 

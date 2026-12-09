@@ -463,11 +463,6 @@ def normalise_driver_research(
         "kind": DRIVER_RESEARCH_KIND,
         "drivers": drivers,
         "crossover_candidates": candidates,
-        "human_review": {
-            "must_verify_wiring": True,
-            "must_start_quiet": True,
-            "needs_measurement_before_final": True,
-        },
     }
     return result
 
@@ -592,16 +587,6 @@ def normalise_operator_inputs(raw: Any) -> dict[str, Any]:
     return out
 
 
-def _topology_roles(topology: OutputTopology) -> list[str]:
-    roles: list[str] = []
-    for group in topology.speaker_groups:
-        for channel in group.channels:
-            if channel.role not in roles:
-                roles.append(channel.role)
-    order = {"full_range": 0, "woofer": 1, "mid": 2, "tweeter": 3, "subwoofer": 4}
-    return sorted(roles, key=lambda role: order.get(role, 99))
-
-
 def _candidate_roles(candidates: list[dict[str, Any]]) -> set[frozenset[str]]:
     out: set[frozenset[str]] = set()
     for candidate in candidates:
@@ -620,117 +605,35 @@ def _active_crossover_pairs(topology: OutputTopology) -> list[tuple[str, str]]:
     return pairs
 
 
-def _required_driver_info_roles(topology: OutputTopology) -> list[str]:
-    pairs = _active_crossover_pairs(topology)
-    if not pairs:
-        return _topology_roles(topology)
-    roles: list[str] = []
-    for pair in pairs:
-        for role in pair:
-            if role not in roles:
-                roles.append(role)
-    order = {"full_range": 0, "woofer": 1, "mid": 2, "tweeter": 3}
-    return sorted(roles, key=lambda role: order.get(role, 99))
-
-
 def _summary(
     topology: OutputTopology,
     driver_research: dict[str, Any] | None,
     manual_settings: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    topology_roles = _topology_roles(topology)
-    required_roles = _required_driver_info_roles(topology)
-    required_targets = driver_research_targets(topology)
-    required_target_ids = [str(target["target_id"]) for target in required_targets]
-    target_role = {
-        str(target["target_id"]): str(target["role"]) for target in required_targets
-    }
-    role_target_ids: dict[str, list[str]] = {}
-    for target_id, role in target_role.items():
-        role_target_ids.setdefault(role, []).append(target_id)
+    required_target_ids = [str(target["target_id"]) for target in driver_research_targets(topology)]
 
     def resolved_target_ids(drivers: list[dict[str, Any]]) -> set[str]:
-        return {str(driver["target_id"]) for driver in drivers if driver.get("target_id") in target_role}
+        return {str(driver["target_id"]) for driver in drivers
+                if driver.get("target_id") in required_target_ids}
 
-    research_roles = []
-    if driver_research:
-        for driver in driver_research.get("drivers", []):
-            role = driver.get("role")
-            if role and role not in research_roles:
-                research_roles.append(role)
-    candidates = (
-        driver_research.get("crossover_candidates", []) if driver_research else []
-    )
-    manual_drivers = manual_settings.get("drivers", []) if manual_settings else []
-    manual_candidates = (
-        manual_settings.get("crossover_candidates", []) if manual_settings else []
-    )
     research_drivers = driver_research.get("drivers", []) if driver_research else []
-    research_target_ids = resolved_target_ids(research_drivers)
-    manual_target_ids = resolved_target_ids(manual_drivers)
-    combined_target_ids = research_target_ids | manual_target_ids
-    manual_roles = []
-    for driver in manual_drivers:
-        role = driver.get("role")
-        if role and role not in manual_roles:
-            manual_roles.append(role)
-    combined_candidate_roles = _candidate_roles(candidates) | _candidate_roles(
-        manual_candidates
-    )
-    missing_candidate_pairs = [
-        list(pair)
-        for pair in _active_crossover_pairs(topology)
-        if frozenset(pair) not in combined_candidate_roles
-    ]
+    candidates = driver_research.get("crossover_candidates", []) if driver_research else []
+    manual_drivers = manual_settings.get("drivers", []) if manual_settings else []
+    manual_candidates = manual_settings.get("crossover_candidates", []) if manual_settings else []
+    combined_target_ids = resolved_target_ids(research_drivers) | resolved_target_ids(manual_drivers)
+    combined_candidate_roles = _candidate_roles(candidates) | _candidate_roles(manual_candidates)
     return {
-        "speaker_group_count": len(topology.speaker_groups),
-        "topology_roles": topology_roles,
-        "required_driver_info_roles": required_roles,
-        "required_driver_target_ids": required_target_ids,
-        "driver_count": len(driver_research.get("drivers", []))
-        if driver_research
-        else 0,
-        "research_roles": research_roles,
-        "missing_research_roles": [
-            role for role in required_roles if role not in research_roles
-        ],
-        "missing_research_target_ids": [
-            target_id
-            for target_id in required_target_ids
-            if target_id not in research_target_ids
-        ],
-        "extra_research_roles": [
-            role for role in research_roles if role not in topology_roles
-        ],
+        "driver_count": len(research_drivers),
         "crossover_candidate_count": len(candidates),
         "manual_driver_count": len(manual_drivers),
         "manual_crossover_candidate_count": len(manual_candidates),
-        "manual_roles": manual_roles,
-        "manual_target_ids": sorted(manual_target_ids),
         "missing_driver_info_target_ids": [
-            target_id
-            for target_id in required_target_ids
-            if target_id not in combined_target_ids
+            target_id for target_id in required_target_ids if target_id not in combined_target_ids
         ],
-        "missing_driver_info_roles": [
-            role
-            for role in required_roles
-            if any(
-                target_id not in combined_target_ids
-                for target_id in role_target_ids.get(role, [])
-            )
+        "missing_crossover_candidate_pairs": [
+            list(pair) for pair in _active_crossover_pairs(topology)
+            if frozenset(pair) not in combined_candidate_roles
         ],
-        "missing_crossover_candidate_pairs": missing_candidate_pairs,
-        "candidate_frequencies_hz": [
-            candidate.get("frequency_hz")
-            for candidate in [*candidates, *manual_candidates]
-            if candidate.get("frequency_hz") is not None
-        ],
-        "warning_count": sum(
-            len(candidate.get("warnings", []))
-            for candidate in [*candidates, *manual_candidates]
-            if isinstance(candidate, Mapping)
-        ),
     }
 
 
@@ -830,20 +733,6 @@ def build_design_draft(
         "driver_research": research,
         "manual_settings": manual,
         "summary": summary,
-        "permissions": {
-            "may_explain": True,
-            "may_recommend_research_or_measurement": True,
-            "may_suggest_bounded_crossover_starting_points": True,
-            "may_not_apply_filters": True,
-            "may_not_load_camilla": True,
-            "may_not_emit_audio": True,
-        },
-        "safety": {
-            "no_audio": True,
-            "loads_camilla": False,
-            "applies_filters": False,
-            "requires_human_review": True,
-        },
         "issues": issues,
         "next_step": (
             "Resolve output-map blockers before using this draft."

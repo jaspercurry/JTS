@@ -900,11 +900,13 @@ def _steps_one_and_two_box(monkeypatch, tmp_path):
 
 
 def _applied_profile_for(topology, *, fingerprint: str | None = None):
+    from tests.active_speaker_fixtures import bank_applied_fixture
     from tests.test_active_speaker_audition import _applied_profile
 
     applied = _applied_profile(topology)
     if fingerprint is not None:
         applied["recomposition_snapshot"]["preset"]["drivers"]["woofer"]["model"] = fingerprint
+    bank_applied_fixture(applied)
     return applied
 
 

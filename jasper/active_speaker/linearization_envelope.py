@@ -28,16 +28,14 @@ if TYPE_CHECKING:
 class ReasonCode(StrEnum):
     """Per-bin honesty-guard vocabulary — why a bin's allowed depth is what
     it is. Wider than what this module produces:
-    ``LIMITED_BY_VERIFY_DIVERGENCE`` is reserved (nothing emits it yet) and
-    ``BEYOND_MEASUREMENT_CONFIDENCE`` is emitted by the FIT layer — both
-    live here so every persisted reason code reads against one enum.
+    ``BEYOND_MEASUREMENT_CONFIDENCE`` is emitted by the FIT layer and lives
+    here so every persisted reason code reads against one enum.
     """
 
     FITTED = "envelope_fitted"
     LIMITED_BY_MIC_TIER = "envelope_limited_by_mic_tier"
     LIMITED_BY_REPEATABILITY = "envelope_limited_by_repeatability"
     LIMITED_BY_SPATIAL_EXCLUSION = "envelope_limited_by_spatial_exclusion"
-    LIMITED_BY_VERIFY_DIVERGENCE = "envelope_limited_by_verify_divergence"
     BEYOND_MEASUREMENT_CONFIDENCE = "envelope_beyond_measurement_confidence"
     OUT_OF_BAND = "envelope_out_of_band"
 

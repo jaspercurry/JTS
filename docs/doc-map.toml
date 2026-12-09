@@ -149,7 +149,6 @@ code = [
   "deploy/camilladsp/**",
   "deploy/bin/jasper-audio-hardware-reconcile",
   "deploy/bin/jasper-dac-init",
-  "deploy/bin/jasper-headphone-monitor",
   "deploy/udev/99-jasper-audio-hardware-reconcile.rules",
   "deploy/udev/99-jasper-apple-dongle.rules",
   "deploy/shairport-sync.conf.template",
@@ -753,7 +752,6 @@ code = [
   "jasper/control/ha_status_cache.py",
   "jasper/control/shairport_supervisor.py",
   "jasper/control/airplay_health.py",
-  "jasper/control/camilla_rate_storm.py",
   "jasper/control/camilla_health.py",
   "jasper/control/fanin_view.py",
   "jasper/control/audio_*.py",
@@ -773,8 +771,6 @@ code = [
   "deploy/systemd/jasper-dac-init.service",
   "deploy/systemd/jasper-audio-hardware-reconcile.service",
   "deploy/systemd/jasper-bootloop-guard.service",
-  "deploy/systemd/jasper-dongle-recover.service",
-  "deploy/systemd/jasper-headphone-monitor.service",
   "deploy/systemd/jasper-input.service",
   "deploy/systemd/jts-audio.slice",
   "deploy/systemd/jts-mic.slice",
@@ -783,7 +779,6 @@ code = [
   "deploy/bin/jasper-audio-hardware-reconcile",
   "deploy/bin/jasper-bootloop-guard",
   "deploy/bin/jasper-dac-init",
-  "deploy/bin/jasper-headphone-monitor",
   "deploy/udev/99-jasper-audio-hardware-reconcile.rules",
 ]
 docs = [

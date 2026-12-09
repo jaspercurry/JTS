@@ -50,7 +50,6 @@ from .. import debug_control
 from .. import restart_broker
 from .. import state_aggregate
 from .. import transport_eligibility
-from .. import usb_gadget_forensics
 from . import peering as _peering
 from ._base import ControlHandlerMixin, logger
 
@@ -455,9 +454,6 @@ class SystemRoutes(ControlHandlerMixin):
                 "speaker name", state_aggregate.speaker_name_section,
             ),
             "home_assistant": ha_status,
-            "usb_gadget_forensics": _safe(
-                "usb gadget forensics", usb_gadget_forensics.snapshot,
-            ),
         }
         self._send_json(payload)
 
@@ -562,38 +558,6 @@ class SystemRoutes(ControlHandlerMixin):
             client=self.address_string(),
         )
         self._send_json(debug_control.snapshot(), status=202)
-        return
-
-    def _post_usb_forensics(self) -> None:
-        body = self._read_json()
-        action = str(body.get("action") or "")
-        try:
-            if action == "set_enabled":
-                if not isinstance(body.get("enabled"), bool):
-                    self._send_json(
-                        {"error": "enabled must be a boolean"},
-                        status=400,
-                    )
-                    return
-                result = usb_gadget_forensics.set_enabled(body["enabled"])
-            else:
-                result = usb_gadget_forensics.request(action)
-        except ValueError as e:
-            self._send_json({"error": str(e)}, status=409)
-            return
-        except OSError as e:
-            self._send_json(
-                {"error": f"USB forensics request failed: {e}"},
-                status=502,
-            )
-            return
-        log_event(
-            logger,
-            "usb_gadget.forensics_request",
-            action=action,
-            client=self.address_string(),
-        )
-        self._send_json(result, status=202 if action != "set_enabled" else 200)
         return
 
     def _post_system_audio_quality(self) -> None:

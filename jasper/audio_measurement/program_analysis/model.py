@@ -257,14 +257,6 @@ GAIN_BOUND_NO_AMBIENT_EVIDENCE = "no_ambient_evidence"  # disclosed fallback
 # Every SNR arm resolved below `DRIVER.peak_too_low_dbfs`: a disclosed
 # refusal to solve, never a shipped level — see `_solve_role_gain`.
 GAIN_BOUND_DEGENERATE_AMBIENT = "degenerate_ambient"
-GAIN_BOUNDS = frozenset({
-    GAIN_BOUND_FLAT_TARGET,
-    GAIN_BOUND_ROOM_SNR,
-    GAIN_BOUND_PILOT_SNR,
-    GAIN_BOUND_CAPTURE_FLOOR,
-    GAIN_BOUND_NO_AMBIENT_EVIDENCE,
-    GAIN_BOUND_DEGENERATE_AMBIENT,
-})
 
 # Behavioral linearity tolerance, dB (design §3.4). Measured band-relative +
 # ambient-compensated (`_pilot_observations`), never full-band peak: LF room
@@ -718,9 +710,6 @@ class CrossoverCandidate:
     #: Carried from :attr:`AlignmentPairSelection.polarity_agrees_with_sum`.
     #: ``None`` means no flat sum ever answered it.
     polarity_agrees_with_sum: bool | None = None
-    #: Always ``False``: no analysis takes a request's polarity pin. The
-    #: analysis JSON and the evidence packet still carry the field.
-    polarity_pinned: bool = False
     #: The ripple polish's SIGNED trim excursion, dB, when REJECTED; ``None``
     #: when nothing was thrown away. Distinguishes a rejected polish from an
     #: admitted no-op and a one-sided skip (all three share
@@ -813,9 +802,7 @@ class RoleGainSolve:
     a DIFFERENT arm won, so on ``GAIN_BOUND_PILOT_SNR`` or
     ``GAIN_BOUND_DEGENERATE_AMBIENT`` ``required_capture_dbfs`` is the room
     demand that arm overrode, not the capture peak aimed at. All four are
-    ``None`` on the no-evidence fallback — a missing number is never a zero —
-    and ``crest_factor_db`` is additionally ``None`` on a solve persisted
-    before the demand carried a crest term at all.
+    ``None`` on the no-evidence fallback — a missing number is never a zero.
     """
 
     role: str
@@ -867,9 +854,7 @@ class GainPlan:
     """Solved MEASURE digital gains (design §5.2).
 
     ``role_solves`` carries the per-role derivation behind ``gain_db`` — see
-    :class:`RoleGainSolve`. Empty for a construction site that predates the
-    field; a consumer must read that as "no derivation published", never as "no
-    reduction happened".
+    :class:`RoleGainSolve`.
     """
 
     gain_db: Mapping[str, float]

@@ -618,7 +618,7 @@ def test_pasted_reply_and_edited_visible_value_both_survive_save(tmp_path: Path)
     assert load_design_draft(tmp_path / "draft.json") == draft
 
 
-def test_computed_profile_uses_visible_values_and_never_authorizes_audio() -> None:
+def test_computed_profile_uses_visible_values() -> None:
     topology = mono_output_topology(card_id=None)
     request = build_driver_research_context(
         topology,
@@ -640,7 +640,6 @@ def test_computed_profile_uses_visible_values_and_never_authorizes_audio() -> No
     assert profile["authority"] == "operator_visible_values"
     assert profile["targets"][1]["hard_excitation_band_hz"] == [5000.0, 22000.0]
     assert "thermal compression limit not published" in profile["targets"][1]["unknowns"]
-    assert draft["permissions"]["may_not_emit_audio"] is True
 
 
 def test_missing_floor_and_duration_are_computed_issues() -> None:
