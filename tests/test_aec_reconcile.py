@@ -16,7 +16,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from jasper.playback_state import wake_legs
+from jasper.service_state.wake_ports import DEFAULT_AEC_ON_PORT
 from jasper.service_state.aec_ready import read_aec_bridge_ready
 from jasper.aec.reconcile.runtime import VOICE_IRRELEVANT_ENV_KEYS
 from jasper.aec.reconcile import runtime as reconcile_runtime
@@ -1930,7 +1930,7 @@ def test_chip_aec_sets_the_carrier_and_the_reference_producer(tmp_path: Path) ->
     assert "JASPER_OUTPUTD_CHIP_REF_SAMPLE_RATE=16000" in body
     assert "JASPER_OUTPUTD_CHIP_REF_PERIOD_FRAMES=128" in body
     assert "JASPER_OUTPUTD_CHIP_REF_BUFFER_FRAMES=256" in body
-    assert f"JASPER_MIC_DEVICE=udp:{wake_legs.by_token('on').udp_port}" in body
+    assert f"JASPER_MIC_DEVICE=udp:{DEFAULT_AEC_ON_PORT}" in body
     commands = _systemctl_log(tmp_path)
     assert "restart jasper-outputd.service" in commands
 
