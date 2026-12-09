@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Keystone safety net for the LOCAL subwoofer + bass-management feature.
-"""
+"""Keystone safety net for the LOCAL subwoofer + bass-management feature."""
 
 from __future__ import annotations
 
@@ -77,8 +76,7 @@ def _stereo_topology(
     subwoofer: bool = True,
     sub_crossover_fc_hz: float | None = None,
 ) -> OutputTopology:
-    """Stereo mains on the bench DAC8x, with an optional local sub.
-    """
+    """Stereo mains on the bench DAC8x, with an optional local sub."""
 
     roles = ["woofer", "tweeter"] if mode == "active_2_way" else ["full_range"]
     width = len(roles)

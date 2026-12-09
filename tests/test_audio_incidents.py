@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""IssueTracker, IncidentStore and SessionRollup (jasper.control.audio_incidents).
-"""
+"""IssueTracker, IncidentStore and SessionRollup (jasper.control.audio_incidents)."""
 
 from __future__ import annotations
 

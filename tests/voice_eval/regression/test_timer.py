@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Paid timer scenarios share the harness's scheduler.
-"""
+"""Paid timer scenarios share the harness's scheduler."""
 from __future__ import annotations
 
 import pytest

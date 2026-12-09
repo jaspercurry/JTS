@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Hardware-free coverage for deploy/bin/jasper-camilla-topology-gate.
-"""
+"""Hardware-free coverage for deploy/bin/jasper-camilla-topology-gate."""
 from __future__ import annotations
 
 import subprocess

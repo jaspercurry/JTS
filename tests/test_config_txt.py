@@ -23,8 +23,7 @@ dtoverlay=hifiberry-dac8x
 
 
 def test_studio_dac8x_overlay_is_recognized_as_a_registered_i2s_hat() -> None:
-    """A Studio-configured box must not read as "no I2S HAT present" (#2250).
-    """
+    """A Studio-configured box must not read as "no I2S HAT present" (#2250)."""
     content = "[all]\ndtoverlay=hifiberry-studio-dac8x\n"
 
     assert configured_i2s_overlays(content) == ("hifiberry-studio-dac8x",)

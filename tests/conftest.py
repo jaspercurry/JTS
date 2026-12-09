@@ -118,8 +118,7 @@ def _serve_forever_with_fast_shutdown(
     self: socketserver.BaseServer,
     poll_interval: float = SERVER_POLL_INTERVAL_SEC,
 ) -> None:
-    """socketserver.BaseServer.serve_forever with a test-suite default.
-    """
+    """socketserver.BaseServer.serve_forever with a test-suite default."""
     return _stdlib_serve_forever(self, poll_interval)
 
 
@@ -163,8 +162,7 @@ def _reset_doctor_evidence():
 
 @pytest.fixture(autouse=True)
 def _isolate_environ():
-    """Snapshot os.environ before each test, restore after.
-    """
+    """Snapshot os.environ before each test, restore after."""
     saved = os.environ.copy()
     try:
         yield
@@ -196,8 +194,7 @@ _HOST_STATE_FILES = (
 
 @pytest.fixture(autouse=True)
 def _isolate_host_state_paths(tmp_path_factory, monkeypatch):
-    """One absent per-test path per host-state file the product reads.
-    """
+    """One absent per-test path per host-state file the product reads."""
     root = tmp_path_factory.getbasetemp() / "host-state"
     root.mkdir(exist_ok=True)
     scratch = root / str(next(_host_state_dirs))
@@ -208,8 +205,7 @@ def _isolate_host_state_paths(tmp_path_factory, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _isolate_canonical_target_provider():
-    """Reset the process-global canonical main_volume target around each test.
-    """
+    """Reset the process-global canonical main_volume target around each test."""
     from jasper.audio_control import camilla
 
     saved = camilla._canonical_target_db_provider
@@ -222,8 +218,7 @@ def _isolate_canonical_target_provider():
 
 @pytest.fixture(autouse=True)
 def _isolate_process_volume_owner():
-    """Reset the process-global fader owner around each test.
-    """
+    """Reset the process-global fader owner around each test."""
     from jasper.audio_resources import volume_owner
 
     saved = volume_owner.volume_owner()
@@ -247,8 +242,7 @@ def _isolate_jasper_logger_level():
 
 @pytest.fixture(autouse=True)
 def _isolate_root_logger_filters():
-    """Undo any filter a test's real ``main()`` left on a root handler.
-    """
+    """Undo any filter a test's real ``main()`` left on a root handler."""
     snapshot = [(h, h.filters[:]) for h in logging.getLogger().handlers]
     try:
         yield
@@ -258,8 +252,7 @@ def _isolate_root_logger_filters():
 
 
 def seat_process_volume_owner(monkeypatch, set_fader_db, get_fader_db) -> None:
-    """Seat a real ``VolumeOwner`` over one (set, get) fader pair.
-    """
+    """Seat a real ``VolumeOwner`` over one (set, get) fader pair."""
     import jasper.audio_resources.volume_owner as volume_owner_module
 
     monkeypatch.setattr(
@@ -283,8 +276,7 @@ def owner_door(set_fader_db, get_fader_db):
 
 @pytest.fixture
 def a_process_with_a_volume_owner(monkeypatch):
-    """Stand up the precondition every crossover-v2 session has in production.
-    """
+    """Stand up the precondition every crossover-v2 session has in production."""
     fader = {"db": -20.0}
 
     async def _set(db: float) -> bool:
@@ -299,8 +291,7 @@ def a_process_with_a_volume_owner(monkeypatch):
 
 @pytest.fixture
 def no_real_pi_paths(tmp_path, monkeypatch):
-    """Point ``round_inputs``' three on-Pi SSOT defaults at absent temp files.
-    """
+    """Point ``round_inputs``' three on-Pi SSOT defaults at absent temp files."""
     from jasper.active_speaker.crossover_v2 import round_inputs
 
     for name in (

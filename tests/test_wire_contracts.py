@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Cross-language / cross-process wire-contract guards.
-"""
+"""Cross-language / cross-process wire-contract guards."""
 from __future__ import annotations
 
 import ast
@@ -57,8 +56,7 @@ _RUST_EMIT_RE = re.compile(
 
 
 def _rust_fn_bodies(src: str) -> dict[str, str]:
-    """Every `fn` body in rustfmt'd source, keyed by name.
-    """
+    """Every `fn` body in rustfmt'd source, keyed by name."""
     bodies: dict[str, str] = {}
     lines = src.splitlines()
     for match in _RUST_FN_RE.finditer(src):
@@ -235,8 +233,7 @@ def _dotted_name(node: ast.AST) -> str | None:
 
 
 def _resolve_read(node: ast.AST, env: dict[str, tuple[str, ...]]) -> tuple[str, ...] | None:
-    """The `(root, key, key, ...)` an expression reads, or None.
-    """
+    """The `(root, key, key, ...)` an expression reads, or None."""
     if isinstance(node, ast.Name):
         return env.get(node.id, (node.id,))
     if isinstance(node, ast.Attribute):
@@ -280,8 +277,7 @@ def _record_reads(node: ast.AST, env: dict, out: set[tuple[str, ...]]) -> None:
 
 
 def _walk_reads(node: ast.AST, env: dict, out: set[tuple[str, ...]]) -> None:
-    """Collect every resolvable read, tracking `name = <read>` aliases.
-    """
+    """Collect every resolvable read, tracking `name = <read>` aliases."""
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
         inner = dict(env)
         args = node.args
@@ -423,8 +419,7 @@ def test_status_path_exceptions_stay_accurate():
 
 
 def test_aec_init_reads_the_chip_ref_sample_ring_outputd_publishes():
-    """The chip-ref writer's per-write observation ring (#2253).
-    """
+    """The chip-ref writer's per-write observation ring (#2253)."""
     writes = _reference_writes({
         RECENT_WRITES_KEY: [
             {
@@ -699,8 +694,7 @@ async def test_state_carries_its_schema_version(monkeypatch, tmp_path):
 
 
 async def test_state_opens_no_secret_compartment(monkeypatch, tmp_path):
-    """No /state section reads a secrets compartment (ADR-0270).
-    """
+    """No /state section reads a secrets compartment (ADR-0270)."""
     import builtins
     from pathlib import Path
 
@@ -764,8 +758,7 @@ def _payload_key_names(payload: object) -> set[str]:
 
 
 def _system_snapshot_payload() -> dict:
-    """Run the real /system/snapshot builder with its samplers absent.
-    """
+    """Run the real /system/snapshot builder with its samplers absent."""
     from jasper.control.handlers.system import SystemRoutes
 
     class _Probe(SystemRoutes):
@@ -849,8 +842,7 @@ _HEALTH_SAMPLED_AT = 1000.0
 
 
 def test_dashboard_audio_health_keys_exist_in_normalized_sampler():
-    """Every name the Audio view reads must survive producer → payload.
-    """
+    """Every name the Audio view reads must survive producer → payload."""
     from jasper.control.audio_health import compose_audio_health
     from jasper.control.audio_incidents import IssueTracker, SessionRollup, issue_row
 
@@ -923,8 +915,7 @@ def _js_property_accesses(js: str) -> set[str]:
 
 
 def test_dashboard_transport_park_keys_exist_in_park_snapshot():
-    """Every name the park card reads must survive the park reader → payload.
-    """
+    """Every name the park card reads must survive the park reader → payload."""
     from jasper.control import transport_eligibility
 
     js = _js_property_accesses(_system_status_js_text())

@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Shared test doubles for jasper.multiroom.reconcile's test suite.
-"""
+"""Shared test doubles for jasper.multiroom.reconcile's test suite."""
 
 from __future__ import annotations
 

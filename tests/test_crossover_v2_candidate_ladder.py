@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Contract: the config ladder at one held pose reduces to honest scalars.
-"""
+"""Contract: the config ladder at one held pose reduces to honest scalars."""
 
 from __future__ import annotations
 
@@ -102,8 +101,7 @@ def test_candidate_rows_keep_each_declared_pose(tmp_path, layout, source):
 
 
 def test_the_ladder_pairs_the_configs_one_pose_played_and_locates_the_gap(tmp_path):
-    """Two configs at one bearing, differing at exactly ONE bin.
-    """
+    """Two configs at one bearing, differing at exactly ONE bin."""
     round_dir = tmp_path / "r1"
     session_dir = round_dir / "bundle" / "sess1"
     grid = np.array([500.0, 1000.0, 2000.0, 4000.0, 8000.0])
@@ -243,8 +241,7 @@ def test_explicit_base_graph_remains_in_the_candidate_comparison(tmp_path):
 
 
 def test_the_ladder_compares_only_the_span_both_configs_actually_measured(tmp_path):
-    """A config swept over less than its neighbour is compared over the OVERLAP.
-    """
+    """A config swept over less than its neighbour is compared over the OVERLAP."""
     round_dir = tmp_path / "r1"
     session_dir = round_dir / "bundle" / "sess1"
     wide = np.array([200.0, 1000.0, 4000.0, 12000.0])
@@ -299,8 +296,7 @@ def test_a_cancellation_bin_costs_its_own_bin_and_not_the_round(tmp_path):
 
 
 def test_the_ladder_refuses_a_round_no_pose_of_which_played_two_configs(tmp_path):
-    """One config at a pose is a REPEAT, and ``repeat`` is what measures those.
-    """
+    """One config at a pose is a REPEAT, and ``repeat`` is what measures those."""
     with pytest.raises(EvidenceUnavailable) as refusal:
         _ladder(bank_measure_round(tmp_path))
 

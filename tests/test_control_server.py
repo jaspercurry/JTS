@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Core control-server tests: dispatch, request guards, and lifecycle.
-"""
+"""Core control-server tests: dispatch, request guards, and lifecycle."""
 
 from __future__ import annotations
 
@@ -977,8 +976,7 @@ def _pair_household(monkeypatch, tmp_path, secret="hh-secret-value"):
 
 
 def _unpair_household(monkeypatch, tmp_path):
-    """Point household_credential at an absent file (NOT yet paired).
-    """
+    """Point household_credential at an absent file (NOT yet paired)."""
     import jasper.control.household_credential as hc
 
     monkeypatch.setattr(hc, "SECRET_FILE", str(tmp_path / "absent_household"))

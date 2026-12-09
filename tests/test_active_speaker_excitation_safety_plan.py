@@ -125,8 +125,7 @@ def _tweeter_target(profile, targets) -> dict:
 
 
 def test_the_gate_bounds_a_request_by_the_shared_duration_limit(monkeypatch):
-    """One owner for ``min(declared, code-side)`` (#2921).
-    """
+    """One owner for ``min(declared, code-side)`` (#2921)."""
     _topology, profile, targets = _profile_and_targets()
     for role in ("woofer", "tweeter"):
         fingerprint = targets[role]["target_fingerprint"]
@@ -159,8 +158,7 @@ def test_the_shared_duration_limit_refuses_an_undeclared_duration():
 
 
 def test_the_protection_slope_reader_returns_the_published_number_not_the_derived_one():
-    """The un-fusing (2026-08-23 owner ruling).
-    """
+    """The un-fusing (2026-08-23 owner ruling)."""
     topology, profile, targets = _profile_and_targets(
         tweeter_published_slope_db_per_octave=12.0,
     )
@@ -305,8 +303,7 @@ def test_the_level_ceiling_reports_where_its_number_came_from() -> None:
 
 
 def test_an_undeclared_peak_delegates_the_hf_ceiling_on_the_proven_hp_path() -> None:
-    """Absence reaches the derivation, end to end through the real resolver.
-    """
+    """Absence reaches the derivation, end to end through the real resolver."""
     _topology, profile, targets = _profile_and_targets(
         woofer_peak=-8, tweeter_peak=None, sensitivities=_JTS3_SENSITIVITIES,
     )
@@ -328,8 +325,7 @@ def test_an_undeclared_peak_delegates_the_hf_ceiling_on_the_proven_hp_path() -> 
 
 
 def test_a_declared_peak_louder_than_the_class_default_is_not_clamped() -> None:
-    """The clamp that went with the save-time refusal (2026-08-23).
-    """
+    """The clamp that went with the save-time refusal (2026-08-23)."""
     _topology, profile, targets = _profile_and_targets(
         woofer_peak=-8, tweeter_peak=-50, sensitivities=_JTS3_SENSITIVITIES,
     )

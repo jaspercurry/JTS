@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the mic-presence single-source-of-truth reader.
-"""
+"""Tests for the mic-presence single-source-of-truth reader."""
 from __future__ import annotations
 
 import json
@@ -179,8 +178,7 @@ def test_marker_present_corrupt_json_never_raises(paths: tuple[Path, Path]) -> N
 def test_accessory_only_box_does_not_claim_a_present_microphone(
     paths: tuple[Path, Path], tmp_path: Path,
 ) -> None:
-    """The no-local-mic + paired-remote box must not read as a plain mic box.
-    """
+    """The no-local-mic + paired-remote box must not read as a plain mic box."""
     _, marker = paths
     assert not marker.exists()
     (tmp_path / "accessory-mics.env").write_text(

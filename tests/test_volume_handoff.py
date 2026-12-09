@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Handoff transaction tests against its concrete carrier I/O boundary.
-"""
+"""Handoff transaction tests against its concrete carrier I/O boundary."""
 from __future__ import annotations
 
 import logging

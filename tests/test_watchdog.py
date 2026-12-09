@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for `jasper.platform.watchdog.Heartbeat`.
-"""
+"""Unit tests for `jasper.platform.watchdog.Heartbeat`."""
 from __future__ import annotations
 
 import logging

@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the /spotify/ wizard after its migration to the canonical look.
-"""
+"""Tests for the /spotify/ wizard after its migration to the canonical look."""
 from __future__ import annotations
 
 from jasper.control.service_restart import RestartResult
@@ -233,8 +232,7 @@ def test_playlist_section_add_form_has_no_inline_js():
 
 
 class _Request:
-    """A real Handler instance wired to a synthetic request.
-    """
+    """A real Handler instance wired to a synthetic request."""
 
     def __init__(self, handler_cls, path: str, body: bytes = b"",
                  cookies: str = "") -> None:

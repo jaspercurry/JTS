@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Hardware-free tests for the /assistant/wake/ wizard (jasper.web.wake_setup).
-"""
+"""Hardware-free tests for the /assistant/wake/ wizard (jasper.web.wake_setup)."""
 from __future__ import annotations
 
 from jasper.control.service_restart import RestartResult

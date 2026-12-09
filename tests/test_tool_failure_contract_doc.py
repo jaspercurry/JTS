@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pins the documented JTS tool upstream-failure contract.
-"""
+"""Pins the documented JTS tool upstream-failure contract."""
 from __future__ import annotations
 
 

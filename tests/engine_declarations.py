@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""What a test says the speaker IS, before it says anything about measuring it.
-"""
+"""What a test says the speaker IS, before it says anything about measuring it."""
 
 from __future__ import annotations
 

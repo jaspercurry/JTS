@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Program playback orchestration.
-"""
+"""Program playback orchestration."""
 from __future__ import annotations
 
 import asyncio

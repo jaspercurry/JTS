@@ -61,8 +61,7 @@ def _sampler(
     *, fanin_probe=None, camilla_probe=None,
     time_fn=time.time, **kwargs,
 ) -> AirPlayHealthSampler:
-    """Build a sampler isolated from live Pi maintenance markers.
-    """
+    """Build a sampler isolated from live Pi maintenance markers."""
     kwargs.setdefault("maintenance_suppress_path", None)
     kwargs.setdefault("warmup_sec", 0.0)
     kwargs.setdefault("connect_grace_sec", 0.0)

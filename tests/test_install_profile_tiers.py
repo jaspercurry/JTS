@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Install-profile guardrails after the endpoint tier was removed.
-"""
+"""Install-profile guardrails after the endpoint tier was removed."""
 from __future__ import annotations
 
 import os
@@ -68,8 +67,7 @@ _KEEP_REAL = (
 def _run_main(
     profile: str, *, extra: str = ""
 ) -> subprocess.CompletedProcess[str]:
-    """Run main() for `profile` with every install step neutered.
-    """
+    """Run main() for `profile` with every install step neutered."""
     script = "\n".join(
         [
             f"source {shlex.quote(str(INSTALL_SH))}",
@@ -548,8 +546,7 @@ def _installer_function_body(name: str) -> str:
 
 
 def test_usbmic_relay_is_enabled_on_the_full_profile_only():
-    """The relay's enable is a full-profile step, not part of the shared gadget.
-    """
+    """The relay's enable is a full-profile step, not part of the shared gadget."""
     assert "jasper-usbmic" not in _installer_function_body("enable_usbgadget")
     assert "enable_usbmic_relay" in _installer_function_body("install_systemd_units")
     for streambox_entry in (
@@ -563,15 +560,13 @@ def test_usbmic_relay_is_enabled_on_the_full_profile_only():
 
 
 def test_streambox_keeps_hid_accessory_bridge():
-    """A volume remote is renderer-side, not a voice-brain feature.
-    """
+    """A volume remote is renderer-side, not a voice-brain feature."""
     parking = _installer_function_body("park_streambox_brain_units")
     assert "jasper-input.service" not in parking
 
 
 def test_hid_accessory_unit_files_actually_install(tmp_path):
-    """Run the shared installer for real; assert the files land.
-    """
+    """Run the shared installer for real; assert the files land."""
     systemd_dir = tmp_path / "systemd"
     systemd_dir.mkdir()
     result = run_bash(
@@ -601,8 +596,7 @@ def test_hid_accessory_unit_files_actually_install(tmp_path):
 
 
 def test_streambox_install_and_runtime_cover_the_accessory_bridge():
-    """Both halves, because either alone still leaves a broken box.
-    """
+    """Both halves, because either alone still leaves a broken box."""
     install_path = _installer_function_body("_stage_streambox_unit_files")
     assert "install_hid_accessory_unit_files" in install_path
 
@@ -615,8 +609,7 @@ def test_streambox_install_and_runtime_cover_the_accessory_bridge():
 
 
 def test_streambox_keeps_coupling_auto_for_usb_direct_capture():
-    """Fan-in coupling is data-plane ownership, not a voice-brain feature.
-    """
+    """Fan-in coupling is data-plane ownership, not a voice-brain feature."""
     text = installer_text()
     parking = text.split("park_streambox_brain_units() {", 1)[1].split("\n}", 1)[0]
     assert "jasper-fanin-coupling-auto.service" not in parking
@@ -750,8 +743,7 @@ def test_follower_role_plan_hands_sources_to_canonical_owner():
 
 
 def test_voice_unit_file_actually_installs(tmp_path: Path):
-    """Run the streambox installer's voice helper for real; assert it lands.
-    """
+    """Run the streambox installer's voice helper for real; assert it lands."""
     systemd_dir = tmp_path / "systemd"
     systemd_dir.mkdir()
     result = run_bash(
@@ -787,8 +779,7 @@ def test_streambox_stages_the_voice_unit_without_boot_enabling_it():
 
 
 def test_streambox_parking_clears_the_stale_voice_input_marker(tmp_path: Path):
-    """Parking the marker's writer must also drop the marker.
-    """
+    """Parking the marker's writer must also drop the marker."""
     state_dir = tmp_path / "state"
     state_dir.mkdir()
     marker = state_dir / "voice-input-absent"

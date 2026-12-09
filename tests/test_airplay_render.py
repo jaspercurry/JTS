@@ -25,8 +25,7 @@ NO_OUTPUTD_ENV = object()
 
 
 def _outputd_env(dac_buffer_frames: int = 3072) -> str:
-    """Production-shape outputd env fixture.
-    """
+    """Production-shape outputd env fixture."""
     return f"JASPER_OUTPUTD_DAC_BUFFER_FRAMES={dac_buffer_frames}\n"
 
 
@@ -255,8 +254,7 @@ def test_airplay_renderer_missing_target_level_matches_camilla_default(tmp_path:
 
 
 def test_airplay_default_dac_buffer_matches_the_runtime_plan(tmp_path: Path):
-    """The packaged DAC-buffer default has ONE owner and a pin to prove it.
-    """
+    """The packaged DAC-buffer default has ONE owner and a pin to prove it."""
     import re
 
     match = re.search(
@@ -329,8 +327,7 @@ def test_airplay_renderer_prefers_live_outputd_dac_delay(tmp_path: Path):
 
 
 def test_airplay_renderer_adds_no_content_bridge_term(tmp_path: Path):
-    """The offset is Ring A + CamillaDSP + Ring B + DAC only.
-    """
+    """The offset is Ring A + CamillaDSP + Ring B + DAC only."""
     camilla = """
         devices:
           samplerate: 48000

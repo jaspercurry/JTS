@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for jasper.audio_control.renderer.RendererClient.
-"""
+"""Tests for jasper.audio_control.renderer.RendererClient."""
 from __future__ import annotations
 
 import asyncio

@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Issue #2291 Phase 0 — preserved-behavior pins for candidate serialization.
-"""
+"""Issue #2291 Phase 0 — preserved-behavior pins for candidate serialization."""
 
 from __future__ import annotations
 
@@ -48,8 +47,7 @@ def _candidate(
 
 
 def _fully_populated() -> MeasuredCrossoverCandidate:
-    """The shape a real session emits: every optional field carries data.
-    """
+    """The shape a real session emits: every optional field carries data."""
 
     return _candidate(
         alignment=MeasuredCrossoverAlignment(
@@ -79,8 +77,7 @@ def _fully_populated() -> MeasuredCrossoverCandidate:
 
 
 def test_the_fingerprint_moves_when_the_candidates_crossover_section_moves():
-    """#2291's headline identity claim, at the candidate boundary.
-    """
+    """#2291's headline identity claim, at the candidate boundary."""
 
     selected = _candidate(_preset(fc_hz=JTS3_SELECTED_FC_HZ))
     configured = _candidate(_preset(fc_hz=JTS3_CONFIGURED_FC_HZ))
@@ -117,8 +114,7 @@ def test_the_fingerprint_moves_when_the_candidates_crossover_section_moves():
 def test_the_fingerprint_moves_when_any_other_committed_section_field_moves(
     region_change: dict[str, object],
 ):
-    """``fc_hz`` is not a special case — the whole section is committed.
-    """
+    """``fc_hz`` is not a special case — the whole section is committed."""
 
     base = _candidate()
     changed = _candidate(_preset(**region_change))
@@ -131,8 +127,7 @@ def test_the_fingerprint_moves_when_any_other_committed_section_field_moves(
 
 
 def test_a_fully_populated_candidate_round_trips_through_from_mapping():
-    """Every optional field carries data at once, not one at a time.
-    """
+    """Every optional field carries data at once, not one at a time."""
 
     candidate = _fully_populated()
 
@@ -152,8 +147,7 @@ def test_a_fully_populated_candidate_round_trips_through_from_mapping():
 
 
 def test_a_fully_populated_candidate_round_trips_through_real_json_text():
-    """The live apply path's own boundary: ``json.dumps`` → ``json.loads``.
-    """
+    """The live apply path's own boundary: ``json.dumps`` → ``json.loads``."""
 
     candidate = _fully_populated()
 
@@ -170,8 +164,7 @@ def test_a_fully_populated_candidate_round_trips_through_real_json_text():
 
 
 def test_a_three_way_candidates_two_sections_both_survive_the_round_trip():
-    """"Crossover sections", plural — the case the fixtures never build.
-    """
+    """"Crossover sections", plural — the case the fixtures never build."""
 
     preset = ActiveSpeakerPreset.from_mapping(copy.deepcopy(_three_way_preset()))
     assert len(preset.crossover_regions) == 2, "the fixture must be multi-section"

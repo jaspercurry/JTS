@@ -127,8 +127,7 @@ async def test_zero_leg_run_ticks_the_heartbeat_without_a_primary_mic(
 
 
 async def test_zero_leg_run_ends_an_in_flight_turn_on_stop(monkeypatch):
-    """SIGTERM mid-hold must still tear the turn down.
-    """
+    """SIGTERM mid-hold must still tear the turn down."""
     import asyncio
 
     from jasper.voice.turn_lifecycle import State

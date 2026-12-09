@@ -62,8 +62,7 @@ def _cloud_record(**overrides):
 
 
 def test_a_position_take_id_is_qualified_by_the_attempt():
-    """A geometry retake reuses its position id, so the id alone is not a take.
-    """
+    """A geometry retake reuses its position id, so the id alone is not a take."""
     record = _cloud_record()
 
     assert record["take_id"] == "cloud_measure_03_a07"
@@ -71,8 +70,7 @@ def test_a_position_take_id_is_qualified_by_the_attempt():
 
 
 def test_every_take_builder_states_one_identity_under_one_vocabulary():
-    """The common core, asserted as a SET rather than key by key.
-    """
+    """The common core, asserted as a SET rather than key by key."""
     core = {"phase", "index", "attempt", "take_id", "run_id", "wav_sha256"}
     cloud = _cloud_record()
     pose = _pose_record()
@@ -130,8 +128,7 @@ def _entry_record(**overrides):
 
 
 def _phase_record(**overrides):
-    """One retained unprompted-phase take (CHECK / MEASURE / VERIFY).
-    """
+    """One retained unprompted-phase take (CHECK / MEASURE / VERIFY)."""
     fields = {
         "phase": PHASE_VERIFY, "index": 3, "attempt": 1, "run_id": "sess",
         "graph_fingerprint": "fp", "captured_at": "2026-08-11T00:00:00Z",
@@ -141,8 +138,7 @@ def _phase_record(**overrides):
 
 
 def test_every_retained_take_kind_states_when_it_was_captured():
-    """``captured_at`` on every builder, not on some of them.
-    """
+    """``captured_at`` on every builder, not on some of them."""
     for record in (
         _cloud_record(), _pose_record(), _entry_record(), _phase_record(),
     ):
@@ -150,8 +146,7 @@ def test_every_retained_take_kind_states_when_it_was_captured():
 
 
 def test_two_walks_at_one_pose_are_told_apart_by_the_applied_candidate():
-    """The pose identity cannot separate them; the graph fingerprint can.
-    """
+    """The pose identity cannot separate them; the graph fingerprint can."""
     before = _pose_record(graph_fingerprint="fp-entry")
     after = _pose_record(graph_fingerprint="fp-candidate")
 
@@ -181,8 +176,7 @@ _ENGINE_RECORD_FIELDS = (
     "builder", [_cloud_record, _pose_record, _entry_record, _phase_record],
 )
 def test_every_take_builder_carries_the_whole_engine_record(builder):
-    """All of them, on all four — parametrized, because it is one question.
-    """
+    """All of them, on all four — parametrized, because it is one question."""
     record = builder()
 
     assert set(_ENGINE_RECORD_FIELDS) <= set(record)
@@ -217,8 +211,7 @@ _STATED_CLAIM = TakeClaim(
 def test_a_stated_claim_reaches_the_record_it_was_stated_for(
     builder, engine_field, stated,
 ):
-    """Each of the five CARRIES, rather than merely appearing.
-    """
+    """Each of the five CARRIES, rather than merely appearing."""
     record = builder(claim=_STATED_CLAIM)
 
     assert record[engine_field] == stated
@@ -228,8 +221,7 @@ def test_a_stated_claim_reaches_the_record_it_was_stated_for(
     "builder", [_cloud_record, _pose_record, _entry_record, _phase_record],
 )
 def test_a_take_record_does_not_overwrite_the_envelopes_document_type(builder):
-    """A retained take is published INSIDE an envelope, and it splats in last.
-    """
+    """A retained take is published INSIDE an envelope, and it splats in last."""
     record = builder()
 
     # The key itself, not just the surviving value: an emission that wrote the
@@ -252,8 +244,7 @@ def test_take_kind_is_the_declared_capture_kind(builder, kind):
     "builder", [_cloud_record, _pose_record, _entry_record, _phase_record],
 )
 def test_a_take_carries_the_path_of_the_capture_it_was_reduced_from(builder):
-    """The pointer, round-tripped — what makes offline analysis reachable.
-    """
+    """The pointer, round-tripped — what makes offline analysis reachable."""
     minted = "captures/summed/cloud_measure_03_a07-9f2c.wav"
 
     record = builder(claim=TakeClaim(wav_path=minted))
@@ -265,8 +256,7 @@ def test_a_take_carries_the_path_of_the_capture_it_was_reduced_from(builder):
 
 
 def test_a_banked_pose_curve_reconstructs_the_complex_transfer_function():
-    """Ruling S3's whole point, as arithmetic: PHASE survives the bank.
-    """
+    """Ruling S3's whole point, as arithmetic: PHASE survives the bank."""
     import numpy as np
 
     freqs = np.array([100.0, 1000.0, 5000.0, 12000.0])
@@ -290,8 +280,7 @@ def test_a_banked_pose_curve_reconstructs_the_complex_transfer_function():
 
 
 def test_a_banked_pose_curve_floors_a_deep_null_instead_of_banking_minus_infinity():
-    """A bin that cancelled to exactly zero is not JSON as ``-inf``.
-    """
+    """A bin that cancelled to exactly zero is not JSON as ``-inf``."""
     import numpy as np
 
     record = pose_curve.pose_curve_record(
@@ -339,8 +328,7 @@ def test_the_pose_record_banks_one_curve_per_driver_it_measured():
 def test_a_pose_records_the_elevation_it_was_GIVEN_on_the_horizontal_axis(
     vertical_deg,
 ):
-    """A COMPOUND pose states both numbers, and the axis word does not move.
-    """
+    """A COMPOUND pose states both numbers, and the axis word does not move."""
     record = _pose_record(vertical_deg=vertical_deg)
 
     assert record["vertical_deg"] == vertical_deg
@@ -403,8 +391,7 @@ def _response(role: str, freqs, tf):
 
 
 def _analysis_of_shape(shape: str):
-    """One analysis of each shape ``program_analysis`` produces, plus its program.
-    """
+    """One analysis of each shape ``program_analysis`` produces, plus its program."""
     import numpy as np
 
     freqs = np.geomspace(20.0, 20000.0, 512)
@@ -552,8 +539,7 @@ _A_BANKED_CURVE = {
 
 @pytest.mark.parametrize("builder", ["cloud", "entry", "phase"])
 def test_the_carry_adds_curves_and_changes_nothing_else(builder):
-    """Additive at the builder: one key, and every other field untouched.
-    """
+    """Additive at the builder: one key, and every other field untouched."""
     build = {
         "cloud": _cloud_record, "entry": _entry_record, "phase": _phase_record,
     }[builder]
@@ -580,8 +566,7 @@ def test_the_carry_adds_curves_and_changes_nothing_else(builder):
 def test_a_take_states_which_phase_composition_its_curves_carry(
     analysis_phase, composed, protection_emitted, stamped,
 ):
-    """docs/tuning-methodology.md §4 step 1's question, answered by the record.
-    """
+    """docs/tuning-methodology.md §4 step 1's question, answered by the record."""
     record = _phase_record(
         phase=analysis_phase,
         claim=TakeClaim(
@@ -599,8 +584,7 @@ def test_a_take_states_which_phase_composition_its_curves_carry(
 
 
 def test_the_storage_seam_names_the_take_the_record_names():
-    """One index convention, minted ONCE — by the builder, read by the seam.
-    """
+    """One index convention, minted ONCE — by the builder, read by the seam."""
     import asyncio
 
     from tests.engine_twin import retained_take_writer
@@ -630,8 +614,7 @@ def test_the_storage_seam_names_the_take_the_record_names():
 
 
 def test_a_timing_take_id_carries_index_and_attempt():
-    """The same rule on the phase that is NOT a group member.
-    """
+    """The same rule on the phase that is NOT a group member."""
     record = _entry_record(index=9, attempt=2)
 
     assert record["take_id"] == "timing_09_a02"

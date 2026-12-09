@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""P8b item 1 (sub-items 1b-1f): the composite becomes ring-ARMABLE.
-"""
+"""P8b item 1 (sub-items 1b-1f): the composite becomes ring-ARMABLE."""
 
 from __future__ import annotations
 
@@ -70,8 +69,7 @@ def _active_group(kind: str, start: int) -> dict:
 
 
 def _composite_topology(groups: list[dict], *, routing: dict | None = None) -> OutputTopology:
-    """A saved dual-Apple composite: 4 outputs, child A owns 0/1, child B 2/3.
-    """
+    """A saved dual-Apple composite: 4 outputs, child A owns 0/1, child B 2/3."""
     return OutputTopology.from_mapping({
         "artifact_schema_version": 1,
         "kind": OUTPUT_TOPOLOGY_KIND,
@@ -109,8 +107,7 @@ def _composite_topology(groups: list[dict], *, routing: dict | None = None) -> O
 
 
 def _composite_active_2way() -> OutputTopology:
-    """The real shape: left = woofer 0 / tweeter 1, right = woofer 2 / tweeter 3.
-    """
+    """The real shape: left = woofer 0 / tweeter 1, right = woofer 2 / tweeter 3."""
     return _composite_topology([_active_group("left", 0), _active_group("right", 2)])
 
 
@@ -151,8 +148,7 @@ def test_the_composite_width_comes_from_flat_contiguous_indices():
 
 
 def test_composite_still_refuses_duplicate_indices():
-    """The duplicate refusal is REUSED by the composite arm, not relaxed.
-    """
+    """The duplicate refusal is REUSED by the composite arm, not relaxed."""
     left = _active_group("left", 0)
     right = _active_group("right", 0)  # collides with left on 0 and 1
     right["id"] = "right"
@@ -163,8 +159,7 @@ def test_composite_still_refuses_duplicate_indices():
 
 
 def test_composite_still_refuses_non_contiguous_indices():
-    """The contiguity refusal is likewise reused.
-    """
+    """The contiguity refusal is likewise reused."""
     mono = {
         "id": "mono",
         "label": "Mono speaker",
@@ -188,8 +183,7 @@ def test_composite_still_refuses_non_contiguous_indices():
 
 
 def test_the_ring_b_boundary_is_asserted_not_assumed():
-    """THE BOUNDARY the design names as the forbidden one-liner.
-    """
+    """THE BOUNDARY the design names as the forbidden one-liner."""
     topology = _composite_active_2way()
     assert active_ring_channels_for_topology(topology) == 4
     assert ring_channels_for_topology(topology) is None
@@ -232,8 +226,7 @@ def _stereo_topology() -> OutputTopology:
 
 
 def _composite_passive_stereo() -> OutputTopology:
-    """A PASSIVE stereo composite: L on child A's output 0, R on child B's 2.
-    """
+    """A PASSIVE stereo composite: L on child A's output 0, R on child B's 2."""
     return _composite_topology([
         {
             "id": "left",
@@ -253,8 +246,7 @@ def _composite_passive_stereo() -> OutputTopology:
 
 
 def test_a_passive_composite_still_resolves_no_ring_at_all():
-    """Widening the ACTIVE function must not give a PASSIVE composite a ring.
-    """
+    """Widening the ACTIVE function must not give a PASSIVE composite a ring."""
     passive = _composite_passive_stereo()
     assert active_ring_channels_for_topology(passive) is None
     assert ring_channels_for_topology(passive) is None
@@ -264,8 +256,7 @@ def test_a_passive_composite_still_resolves_no_ring_at_all():
 
 
 def test_composite_floor_period_equals_ring_slot_with_its_reason():
-    """The period pin, WITH the reason, so it fails if either number moves.
-    """
+    """The period pin, WITH the reason, so it fails if either number moves."""
     from jasper.audio_hardware.dac import latency_floor_for
     from jasper.dsp_control.fanin_coupling import RING_SLOT_FRAMES
 
@@ -366,8 +357,7 @@ def test_active_emit_devices_needs_no_composite_change():
 def test_the_unattended_pass_refuses_a_composite_carrying_neither_proven_arm(
     monkeypatch, tmp_path
 ):
-    """D5's rule, mechanically: landing 1b-1e ENABLES arming and ARMS NOTHING.
-    """
+    """D5's rule, mechanically: landing 1b-1e ENABLES arming and ARMS NOTHING."""
     from jasper.fanin import converge, ring_readiness
 
     gate_names = [name for name, _ in converge._ring_gates()]
@@ -394,8 +384,7 @@ def test_the_unattended_pass_refuses_a_composite_carrying_neither_proven_arm(
 
 
 def _flat_program_dests(yaml_text: str) -> dict[int, int]:
-    """Which PROGRAM channel each mixer dest carries, off the emitted YAML.
-    """
+    """Which PROGRAM channel each mixer dest carries, off the emitted YAML."""
     payload = yaml.safe_load(yaml_text)
     carried: dict[int, int] = {}
     for entry in payload["mixers"]["master_gain"]["mapping"]:
@@ -409,8 +398,7 @@ def _flat_program_dests(yaml_text: str) -> dict[int, int]:
 
 
 def test_a_wide_composite_graph_puts_one_program_channel_on_each_child():
-    """THE headline pin: L on child A's output, R on child B's — not 0 and 1.
-    """
+    """THE headline pin: L on child A's output, R on child B's — not 0 and 1."""
     topology = _composite_passive_stereo()
     text = emit_flat_outputd_cutover_config(topology=topology, width=4)
 
@@ -418,8 +406,7 @@ def test_a_wide_composite_graph_puts_one_program_channel_on_each_child():
 
 
 def test_a_wide_composite_graph_terminally_mutes_the_outputs_between():
-    """The dead dests are 1 and 3 — BETWEEN the program's two, not after them.
-    """
+    """The dead dests are 1 and 3 — BETWEEN the program's two, not after them."""
     topology = _composite_passive_stereo()
     text = emit_flat_outputd_cutover_config(topology=topology, width=4)
 
@@ -427,8 +414,7 @@ def test_a_wide_composite_graph_terminally_mutes_the_outputs_between():
 
 
 def test_the_wide_composite_graph_corrects_both_program_channels():
-    """Each program-carrying dest keeps its OWN chain, in the right ORIENTATION.
-    """
+    """Each program-carrying dest keeps its OWN chain, in the right ORIENTATION."""
     topology = _composite_passive_stereo()
     # Through the PLAN, not hand-written kwargs: the routing under test is the
     # topology's own answer. Only the asymmetric profile is supplied here, which
@@ -467,8 +453,7 @@ def test_the_wide_composite_graph_corrects_both_program_channels():
 
 
 def test_the_checker_refuses_the_identity_shape_on_a_composite():
-    """The pre-PR shape — program on 0 and 1, mutes on 2 and 3 — is REFUSED.
-    """
+    """The pre-PR shape — program on 0 and 1, mutes on 2 and 3 — is REFUSED."""
     topology = _composite_passive_stereo()
     wrong = emit_sound_config(
         SoundProfile(enabled=False), width=4, muted_outputs=(2, 3)
@@ -483,8 +468,7 @@ def test_the_checker_refuses_the_identity_shape_on_a_composite():
 
 
 def test_the_checker_admits_the_mapped_shape_on_a_composite():
-    """The BOUNDARY for the test above: the mapped graph is allowed.
-    """
+    """The BOUNDARY for the test above: the mapped graph is allowed."""
     topology = _composite_passive_stereo()
     text = emit_flat_outputd_cutover_config(topology=topology, width=4)
 
@@ -492,8 +476,7 @@ def test_the_checker_admits_the_mapped_shape_on_a_composite():
 
 
 def test_a_wide_graph_whose_mapping_is_undecided_is_refused_by_name():
-    """An UNDECIDED mapping plus a wide graph is a typed refusal, not a count.
-    """
+    """An UNDECIDED mapping plus a wide graph is a typed refusal, not a count."""
     lopsided = _composite_topology([
         {
             "id": "left", "label": "Left", "kind": "left",
@@ -522,8 +505,7 @@ def test_a_wide_graph_whose_mapping_is_undecided_is_refused_by_name():
 
 
 def test_a_declared_output_that_receives_no_program_is_refused():
-    """#3219's inherited hole: a wide graph that renders CLEAN and plays SILENT.
-    """
+    """#3219's inherited hole: a wide graph that renders CLEAN and plays SILENT."""
     mono_past_program = OutputTopology.from_mapping({
         "artifact_schema_version": 1,
         "kind": OUTPUT_TOPOLOGY_KIND,
@@ -563,8 +545,7 @@ def test_a_declared_output_that_receives_no_program_is_refused():
 
 @pytest.mark.parametrize("width", [2, 4])
 def test_the_narrow_composite_answer_is_unchanged(width: int):
-    """At the PROGRAM's own width nothing moves — the pre-existing rule stands.
-    """
+    """At the PROGRAM's own width nothing moves — the pre-existing rule stands."""
     topology = _composite_passive_stereo()
     contract = classify_output_contract(topology)
     resolved = flat_graph_program_dest_map(topology, contract, width=width)
@@ -574,8 +555,7 @@ def test_the_narrow_composite_answer_is_unchanged(width: int):
 
 
 def test_a_non_composite_box_still_maps_by_index():
-    """The identity answer is reported as ABSENCE, so stereo emits unchanged.
-    """
+    """The identity answer is reported as ABSENCE, so stereo emits unchanged."""
     stereo = _stereo_topology()
     contract = classify_output_contract(stereo)
 

@@ -219,8 +219,7 @@ def _layer_a_binding(topology, applied, text: str) -> dict:
 async def test_the_layer_a_binding_judges_crossover_never_the_transport(
     applied_box, mutation, status,
 ):
-    """Arming a box is not crossover drift and must not block room correction.
-    """
+    """Arming a box is not crossover drift and must not block room correction."""
     topology, applied = applied_box
     ring_graph = _graph_for(topology, applied, RING_ACTIVE_PLAYBACK_DEVICE)
     text = ring_graph
@@ -408,8 +407,7 @@ async def test_boot_anchor_derives_the_ring_device_block(
 async def test_the_derived_device_block_is_byte_identical_off_the_ring(
     commissioning_box, tmp_path, monkeypatch, device,
 ):
-    """Off the ring the derived block reproduces the PRE-CHANGE bytes exactly.
-    """
+    """Off the ring the derived block reproduces the PRE-CHANGE bytes exactly."""
     from jasper.active_speaker.camilla_yaml import emit_active_speaker_commissioning_config
     from jasper.active_speaker.camilla_yaml.devices import ActiveEmitDevices
 
@@ -441,8 +439,7 @@ async def test_the_derived_device_block_is_byte_identical_off_the_ring(
 
 
 def _leaf_paths(node, prefix: str = "") -> dict[str, Any]:
-    """Flatten a parsed YAML document to ``{dotted.path: scalar}``.
-    """
+    """Flatten a parsed YAML document to ``{dotted.path: scalar}``."""
     out: dict[str, Any] = {}
     if isinstance(node, dict):
         for key, value in node.items():

@@ -250,8 +250,7 @@ def test_heal_widens_grouping_lock_and_regroups_baseline(tmp_path):
 
 
 def test_heal_refuses_a_symlinked_grouping_lock_without_mutating_target(tmp_path):
-    """The lock heal must not follow a symlink.
-    """
+    """The lock heal must not follow a symlink."""
     target = _mk(tmp_path / "root-owned-secret", 0o600)
     (tmp_path / ".grouping.env.lock").symlink_to(target)
     script = (
@@ -269,8 +268,7 @@ def test_heal_refuses_a_symlinked_grouping_lock_without_mutating_target(tmp_path
 
 
 def test_heal_refuses_a_hardlinked_grouping_lock_without_mutating_target(tmp_path):
-    """The hardlink variant O_NOFOLLOW cannot catch.
-    """
+    """The hardlink variant O_NOFOLLOW cannot catch."""
     target = _mk(tmp_path / "root-owned-secret", 0o600)
     os.link(target, tmp_path / ".grouping.env.lock")
     script = (

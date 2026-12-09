@@ -103,8 +103,7 @@ def _read(
 
 
 def _arm(arm_us: float, **overrides: object) -> dict:
-    """One candidate as the session POST body carries it.
-    """
+    """One candidate as the session POST body carries it."""
     body = {
         "kind": ALIGNMENT_PRESCRIPTION_KIND,
         "artifact_schema_version": ALIGNMENT_PRESCRIPTION_SCHEMA_VERSION,
@@ -230,8 +229,7 @@ def test_a_way_one_speaker_refuses_the_door_rather_than_blaming_its_corner():
     ],
 )
 def test_the_reader_is_strict_about_shape(mutation, reason):
-    """A string ``float()`` would coerce is refused, and so is a bool.
-    """
+    """A string ``float()`` would coerce is refused, and so is a bool."""
     with pytest.raises(AlignmentPrescriptionRefused) as excinfo:
         _read(_arm(-450.0, **mutation), fc_hz=FC_HZ)
     assert excinfo.value.reason == reason
@@ -254,8 +252,7 @@ def test_a_non_mapping_prescription_is_refused(raw):
     ],
 )
 def test_the_envelope_is_checked_before_any_content_field(mutation, reason):
-    """The version+kind envelope, on the established shape.
-    """
+    """The version+kind envelope, on the established shape."""
     with pytest.raises(AlignmentPrescriptionRefused) as excinfo:
         _read(_arm(-450.0, **mutation), fc_hz=FC_HZ)
     assert excinfo.value.reason == reason
@@ -304,8 +301,7 @@ def test_every_refusal_reason_is_in_the_closed_vocabulary():
     ("word", "sign"), [(POLARITY_KEEP, 1), (POLARITY_INVERT, -1)],
 )
 def test_a_pinned_basin_survives_the_gate_as_a_word_and_a_sign(word, sign):
-    """Both directions: the bug is symmetric, so the pin has to be.
-    """
+    """Both directions: the bug is symmetric, so the pin has to be."""
     prescription = _read(_arm(-450.0, polarity=word))
 
     assert prescription.polarity == word
@@ -337,8 +333,7 @@ def test_an_unpinned_prescription_is_the_automatic_path_for_the_polarity():
     ),
 )
 def test_an_unknown_basin_is_refused_by_name_never_ignored(value):
-    """A silently-dropped pin would leave the round measuring a re-rolled basin.
-    """
+    """A silently-dropped pin would leave the round measuring a re-rolled basin."""
     with pytest.raises(AlignmentPrescriptionRefused) as excinfo:
         _read(_arm(-450.0, polarity=value))
 
@@ -347,8 +342,7 @@ def test_an_unknown_basin_is_refused_by_name_never_ignored(value):
 
 
 def test_the_pinnable_basins_are_exactly_the_ones_a_candidate_admits():
-    """One vocabulary, pinned as a contract rather than as two literals.
-    """
+    """One vocabulary, pinned as a contract rather than as two literals."""
     from jasper.active_speaker import measured_crossover_candidate as mcc
     from jasper.active_speaker.crossover_v2 import alignment_prescription as ap
 
@@ -356,8 +350,7 @@ def test_the_pinnable_basins_are_exactly_the_ones_a_candidate_admits():
 
 
 def test_the_presets_declared_window_is_asked_at_the_tap_not_ten_minutes_later():
-    """The one bound here that does not rest on a requester-supplied number.
-    """
+    """The one bound here that does not rest on a requester-supplied number."""
     horn_verdicts = {}
     for arm_us in ARMS_US:
         try:
@@ -408,8 +401,7 @@ def test_no_prescription_reads_as_the_automatic_path():
 
 
 def test_the_receipt_carries_kind_and_schema_version():
-    """The envelope, on the established shape.
-    """
+    """The envelope, on the established shape."""
     prescription = _read(_arm(-450.0), fc_hz=FC_HZ)
     record = prescription.to_dict()
     assert record["kind"] == ALIGNMENT_PRESCRIPTION_KIND
@@ -446,8 +438,7 @@ def test_the_old_unprefixed_names_colliding_with_blend_prescription_are_gone():
 
 
 def _analyzed():
-    """A REAL published :class:`ProgramAnalysis`.
-    """
+    """A REAL published :class:`ProgramAnalysis`."""
     from jasper.audio_measurement.program import build_measure_program
     from jasper.audio_measurement.program_analysis import (
         MeasurementGeometry,
@@ -472,8 +463,7 @@ def _analyzed():
 
 
 def test_the_publish_site_carries_the_selections_answer_not_its_own():
-    """The two-owner defect, pinned where it actually lived.
-    """
+    """The two-owner defect, pinned where it actually lived."""
     automatic = _analyzed()
     assert automatic.alignment.polarity_agrees_with_sum is not None
     assert (
@@ -483,8 +473,7 @@ def test_the_publish_site_carries_the_selections_answer_not_its_own():
 
 
 def test_a_rejected_ripple_polish_reaches_the_durable_candidate_evidence(monkeypatch):
-    """The disclosure's second hop, on the REAL analysis.
-    """
+    """The disclosure's second hop, on the REAL analysis."""
     from jasper.active_speaker.crossover_v2.planning import analysis_json
     from jasper.audio_measurement import program_analysis as _pa
 
@@ -512,8 +501,7 @@ def test_a_rejected_ripple_polish_reaches_the_durable_candidate_evidence(monkeyp
 
 
 def _candidate_for(delay_us: float) -> MeasuredCrossoverCandidate:
-    """A candidate whose alignment came from a prescribed delay.
-    """
+    """A candidate whose alignment came from a prescribed delay."""
     estimate = AlignmentEstimate(
         delay_us=delay_us,
         raw_delay_us=delay_us,
@@ -539,8 +527,7 @@ def _candidate_for(delay_us: float) -> MeasuredCrossoverCandidate:
 
 
 def test_a_prescribed_delay_reaches_the_graph_as_the_one_delay_field():
-    """The single-owner claim, at the far end of the chain.
-    """
+    """The single-owner claim, at the far end of the chain."""
     candidate = _candidate_for(-450.0)
     assert candidate.alignment.delay_us == 450.0
     assert candidate.alignment.delay_role == "woofer"
@@ -557,8 +544,7 @@ def test_a_prescribed_delay_reaches_the_graph_as_the_one_delay_field():
 
 
 def test_moving_the_prescription_moves_that_field_and_nothing_else():
-    """Mutation-pinned one-owner: two candidates, one changed line.
-    """
+    """Mutation-pinned one-owner: two candidates, one changed line."""
     a = compile_candidate_config(_candidate_for(-350.0), playback_device="hw:ActiveDAC")
     b = compile_candidate_config(_candidate_for(-450.0), playback_device="hw:ActiveDAC")
     changed = [
@@ -612,8 +598,7 @@ def test_the_receipt_names_what_its_timing_rests_on():
 
 @pytest.mark.parametrize("word", (POLARITY_KEEP, POLARITY_INVERT))
 def test_a_pinned_arms_receipt_banks_the_basin_in_the_operators_own_words(word):
-    """What the round ASKED for, in the vocabulary it was asked in.
-    """
+    """What the round ASKED for, in the vocabulary it was asked in."""
     prescription = _read(_arm(-450.0, polarity=word), fc_hz=FC_HZ)
     banked = prescription.to_dict()
 

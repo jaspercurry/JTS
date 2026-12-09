@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the /assistant/ha/ wizard.
-"""
+"""Tests for the /assistant/ha/ wizard."""
 from __future__ import annotations
 
 from jasper.control.service_restart import RestartResult

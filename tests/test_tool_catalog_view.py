@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""jasper.tools.tool_catalog_view — the light read/overlay side of the catalog.
-"""
+"""jasper.tools.tool_catalog_view — the light read/overlay side of the catalog."""
 from __future__ import annotations
 
 import json

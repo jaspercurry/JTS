@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Combo-mode USB liveness primitives.
-"""
+"""Combo-mode USB liveness primitives."""
 from __future__ import annotations
 
 from jasper.playback_state.source_state import (

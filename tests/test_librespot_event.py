@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""End-to-end pin for the librespot --onevent hook.
-"""
+"""End-to-end pin for the librespot --onevent hook."""
 from __future__ import annotations
 
 import stat
@@ -51,8 +50,7 @@ def _fire(state: Path, env: dict[str, str]) -> None:
 
 
 async def test_session_events_merge_into_reader_state(tmp_path):
-    """Every event leaves a complete, world-readable state file.
-    """
+    """Every event leaves a complete, world-readable state file."""
     state = tmp_path / "run" / "librespot" / "state.env"
     expected: dict[str, object] = {}
 

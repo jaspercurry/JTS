@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Contract tests for the privileged restart broker.
-"""
+"""Contract tests for the privileged restart broker."""
 from __future__ import annotations
 
 import json
@@ -362,8 +361,7 @@ def _watch_broker_handler_activity(monkeypatch):
 
 
 class _TransientBrokerConnectRetryWarning(UserWarning):
-    """Emitted once per transient-connection retry (see comment above).
-    """
+    """Emitted once per transient-connection retry (see comment above)."""
 
 
 def _transient_broker_cause(exc: BaseException) -> BaseException | None:
@@ -382,8 +380,7 @@ def _transient_broker_cause(exc: BaseException) -> BaseException | None:
 
 
 def _retry_transient_broker_io(call):
-    """Run `call`, retrying only a transient connection failure.
-    """
+    """Run `call`, retrying only a transient connection failure."""
     last_exc: BaseException | None = None
     for attempt in range(_BROKER_CONNECT_RETRIES + 1):
         before = dict(_HANDLER_ACTIVITY)
@@ -424,8 +421,7 @@ def _request_restart_retrying_transient_failures(*args, **kwargs):
 
 
 def _forbid_silent_direct_fallback(monkeypatch):
-    """Make `manage_units`' root fallback impossible to take silently.
-    """
+    """Make `manage_units`' root fallback impossible to take silently."""
 
     def direct_is_forbidden(verb, units, **kwargs):
         pending = sys.exc_info()[1]
@@ -1020,8 +1016,7 @@ def test_direct_fallback_guard_fails_loudly_without_a_pending_failure(monkeypatc
 
 
 def _send_late(monkeypatch, answered):
-    """Make request_restart's sendall land AFTER the peer has answered.
-    """
+    """Make request_restart's sendall land AFTER the peer has answered."""
     class LateSendingSocket(socket.socket):
         def sendall(self, data, *args, **kwargs):
             assert answered.wait(5), "peer never answered; ordering not forced"
@@ -1045,8 +1040,7 @@ def _send_late(monkeypatch, answered):
 
 
 def test_a_reply_already_delivered_survives_a_failed_send(tmp_path, monkeypatch):
-    """A failed sendall must not discard an answer the peer already wrote.
-    """
+    """A failed sendall must not discard an answer the peer already wrote."""
     monkeypatch.chdir(tmp_path)  # AF_UNIX sun_path is ~104 chars on macOS
     sock_path = "denied.sock"
     listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -1158,8 +1152,7 @@ def test_a_denied_peer_receives_its_rejection_not_a_broken_pipe(
 
 @requires_peercred
 def test_a_handler_that_ran_without_crashing_does_not_block_the_retry(broker):
-    """The `crashed` half of the conjunction is load-bearing on its own.
-    """
+    """The `crashed` half of the conjunction is load-bearing on its own."""
     sock_path, _calls, _ = broker
     attempts = {"n": 0}
 
@@ -1397,8 +1390,7 @@ def test_root_fallback_uses_same_narrow_timeout_exception(tmp_path, monkeypatch)
 
 
 def test_camilla_start_exemption_mirrors_its_callers_derived_bound():
-    """The broker must not silently truncate the bound its caller derived.
-    """
+    """The broker must not silently truncate the bound its caller derived."""
     assert (
         restart_broker._EXTENDED_EXEC_TIMEOUT_CEILING_SEC[
             (restart_broker._CAMILLA_UNIT, "start")
@@ -1541,8 +1533,7 @@ def test_default_socket_path_is_resolved_at_call_time(call, tmp_path, monkeypatc
 def test_root_fallback_refuses_what_the_broker_would_refuse(
     tmp_path, monkeypatch, caplog, verb, unit,
 ):
-    """The broker's request validation must hold on the fallback path too.
-    """
+    """The broker's request validation must hold on the fallback path too."""
     monkeypatch.setattr(
         restart_broker, "DEFAULT_SOCKET_PATH", str(tmp_path / "absent.sock"),
     )
@@ -1600,8 +1591,7 @@ def test_operation_ceiling_preserves_reconciler_budgets(
 def test_reset_then_manage_runs_the_action_whatever_the_reset_did(
     monkeypatch, reset_ok,
 ):
-    """The single owner of "clear the budget, then act anyway".
-    """
+    """The single owner of "clear the budget, then act anyway"."""
     calls: list[tuple[str, str, bool, float]] = []
 
     def fake_manage(*units, verb="restart", reason="", no_block=True, timeout=5.0):

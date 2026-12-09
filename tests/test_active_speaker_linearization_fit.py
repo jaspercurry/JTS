@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for jasper.active_speaker.linearization_fit (#1668 PR-C).
-"""
+"""Tests for jasper.active_speaker.linearization_fit (#1668 PR-C)."""
 from __future__ import annotations
 
 from collections import Counter
@@ -462,8 +461,7 @@ def test_complex_correction_response_carries_minimum_phase():
 
 
 def test_complex_correction_response_phase_sensitivity_two_branch_sum():
-    """#1667 regression — the exact failure shape.
-    """
+    """#1667 regression — the exact failure shape."""
     from jasper.audio_measurement.analysis import notch_excluded_tracking_error_db
     from jasper.audio_measurement.program_analysis.model import VERIFY_NOTCH_EXCLUSION_DB
     from jasper.audio_measurement.program_analysis.response import predicted_branch_sum
@@ -612,8 +610,7 @@ def test_reported_residual_grades_the_realized_biquad_not_the_lorentzian():
 
 
 def test_every_stage_combination_reports_the_realized_cascades_residual():
-    """The R10b rule holds for every path through the fit, not one fixture.
-    """
+    """The R10b rule holds for every path through the fit, not one fixture."""
     fixtures = (
         ("woofer", (150.0, 4000.0), _bell(_NATIVE_FREQS_HZ, 1000.0, 8.0, 0.15)),
         ("woofer", (150.0, 4000.0),
@@ -1362,8 +1359,7 @@ def test_skirt_spill_into_an_excluded_band_is_kept():
 
 
 def test_a_boost_aimed_at_an_excluded_band_is_dropped_and_its_sibling_kept():
-    """The per-filter decision, with a control in the same fit.
-    """
+    """The per-filter decision, with a control in the same fit."""
     resp, envelope = _multi_dip_response(
         ((700.0, 12.0, 0.16), (2400.0, 10.0, 0.20)),
     )
@@ -1412,8 +1408,7 @@ def test_when_every_boost_is_aimed_the_lift_is_empty():
 
 
 def test_the_action_region_depends_on_q_alone_not_on_how_big_the_boost_is():
-    """Why a RATIO is well-behaved where an absolute threshold was not.
-    """
+    """Why a RATIO is well-behaved where an absolute threshold was not."""
     grid = DEFAULT_ENVELOPE_GRID_HZ
 
     def action_region_octaves(q, gain_db):
@@ -1552,8 +1547,7 @@ def test_a_band_off_the_grid_decides_nothing():
 
 
 def test_the_drop_criterion_is_relative_to_each_filter_s_own_peak():
-    """The criterion itself, isolated from the fit.
-    """
+    """The criterion itself, isolated from the fit."""
     grid = DEFAULT_ENVELOPE_GRID_HZ
     small_centred = LinearizationFilter(
         biquad_type="Peaking", freq=950.0, q=2.0, gain=1.0,
@@ -2007,8 +2001,7 @@ def test_an_unbounded_fit_is_byte_identical_to_before_the_bound_existed():
 
 
 def test_the_bound_does_not_move_the_target_level_or_the_give_back():
-    """Scoped to the SHAPE question.
-    """
+    """Scoped to the SHAPE question."""
     resp, envelope, sections = _crossed_over_woofer()
     unbounded = fit_driver_linearization(
         resp, envelope, vocabulary=FitVocabulary(allow_boost=True),
@@ -2367,8 +2360,7 @@ def test_a_boost_into_a_genuine_measured_deficit_still_ships():
 
 
 def test_the_measured_target_bound_reads_the_measurement_not_the_working_curve():
-    """The distinction the whole bound rests on, isolated.
-    """
+    """The distinction the whole bound rests on, isolated."""
     grid_hz = np.asarray(DEFAULT_ENVELOPE_GRID_HZ, dtype=np.float64)
     band_mask = (grid_hz >= 200.0) & (grid_hz <= 1000.0)
     target_db = np.zeros_like(grid_hz)
@@ -2395,8 +2387,7 @@ def test_the_measured_target_bound_reads_the_measurement_not_the_working_curve()
 
 
 def test_a_filter_centre_is_a_grid_bin_not_a_measurement():
-    """Why 434.0168 Hz reproduced across rounds 2 and 3, pinned.
-    """
+    """Why 434.0168 Hz reproduced across rounds 2 and 3, pinned."""
     grid_hz = np.asarray(DEFAULT_ENVELOPE_GRID_HZ, dtype=np.float64)
     closed_form = 150.0 * (20000.0 / 150.0) ** (np.arange(176) / 175.0)
     assert grid_hz == pytest.approx(closed_form, rel=1e-12)

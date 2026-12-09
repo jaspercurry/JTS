@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for deploy/bin/jasper-wifi-recover.
-"""
+"""Tests for deploy/bin/jasper-wifi-recover."""
 from __future__ import annotations
 
 import os

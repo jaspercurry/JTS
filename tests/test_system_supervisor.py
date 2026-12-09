@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for jasper.control.system_supervisor (T5.2).
-"""
+"""Unit tests for jasper.control.system_supervisor (T5.2)."""
 from __future__ import annotations
 
 import asyncio
@@ -315,8 +314,7 @@ async def test_sshd_port_zero_env_disables_only_sshd_probe(caplog):
 
 
 def test_control_health_overload_response_counts_as_alive():
-    """429 from jasper-control's admission gate is alive-but-shedding.
-    """
+    """429 from jasper-control's admission gate is alive-but-shedding."""
     assert _control_health_response_alive(b"HTTP/1.1 200 OK\r\n") is True
     assert (
         _control_health_response_alive(

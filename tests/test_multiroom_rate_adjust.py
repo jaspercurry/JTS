@@ -183,8 +183,7 @@ def test_doctor_parser_reads_devices_enable_rate_adjust():
 
 
 def _stub_active_box(monkeypatch, active: bool):
-    """Drive `is_active_speaker_box`'s answer without touching a topology file.
-    """
+    """Drive `is_active_speaker_box`'s answer without touching a topology file."""
     import jasper.multiroom.grouping_env as ge
 
     monkeypatch.setattr(ge, "is_active_speaker_box", lambda: active)
@@ -212,8 +211,7 @@ def test_doctor_check_skips_when_no_local_camilla_is_in_the_chain(monkeypatch):
 
 
 def test_doctor_check_covers_the_active_follower(monkeypatch, tmp_path):
-    """The widening: inv-5 is not leader-only.
-    """
+    """The widening: inv-5 is not leader-only."""
     import jasper.cli.doctor.correction as corrmod
     import jasper.multiroom.config as cfgmod
     from jasper.cli.doctor.grouping import check_grouping_rate_adjust
@@ -839,8 +837,7 @@ def test_tts_lane_check_bonded_skips_when_outputd_env_is_unreadable(
 
 
 def test_tts_lane_check_uses_systemd_resolved_voice_socket(monkeypatch, tmp_path):
-    """The voice file can look correct while a later unit directive wins.
-    """
+    """The voice file can look correct while a later unit directive wins."""
     from jasper.multiroom.grouping_env import outputd_grouping_env
     cfg = _cfg(enabled=True, role="leader", channel="left", bond_id="b")
     r = _tts_lane_check(

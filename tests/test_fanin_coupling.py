@@ -112,8 +112,7 @@ def test_ring_kwargs_emit_ring_capture_device_s32le():
 
 
 def test_capture_kwargs_are_the_ring():
-    """THE PIN for ADR-0100's capture seam: the answer is UNCONDITIONAL.
-    """
+    """THE PIN for ADR-0100's capture seam: the answer is UNCONDITIONAL."""
     from jasper.dsp_control import fanin_coupling
 
     assert fanin_coupling.capture_kwargs_for_coupling() == {
@@ -128,8 +127,7 @@ def test_capture_kwargs_are_the_ring():
 
 
 def test_outputd_bridge_is_ring_truth_table_matches_the_daemon():
-    """The absence answer, pinned against the daemon it has to agree with.
-    """
+    """The absence answer, pinned against the daemon it has to agree with."""
     from jasper.dsp_control.fanin_coupling import outputd_bridge_is_ring
 
     # Undeclared, in all three shapes a caller can hand over.
@@ -162,8 +160,7 @@ def test_outputd_bridge_is_ring_truth_table_matches_the_daemon():
     ],
 )
 def test_the_central_ring_predicate_reads_both_keys(env, expected):
-    """The bridge key alone stopped answering this once the marker SELECTED.
-    """
+    """The bridge key alone stopped answering this once the marker SELECTED."""
     from jasper.dsp_control.fanin_coupling import outputd_content_is_central_ring
 
     assert outputd_content_is_central_ring(env) is expected
@@ -180,8 +177,7 @@ def test_the_central_ring_predicate_reads_both_keys(env, expected):
     ],
 )
 def test_served_and_contradicted_split_every_marker_armed_box(bridge, served):
-    """OUTPUTD'S ACCEPTANCE, MIRRORED KEY FOR KEY.
-    """
+    """OUTPUTD'S ACCEPTANCE, MIRRORED KEY FOR KEY."""
     from jasper.dsp_control.fanin_coupling import (
         dac_content_marker_contradicted,
         dac_content_ring_served,
@@ -210,8 +206,7 @@ def test_the_marker_predicate_reads_the_key_the_ring_module_owns():
 
 
 def test_outputd_bridge_ring_aliases_match_the_rust_accept_set():
-    """Drift pin: a Rust arm this predicate does not know reads as NOT the ring.
-    """
+    """Drift pin: a Rust arm this predicate does not know reads as NOT the ring."""
     from pathlib import Path
     import re
 
@@ -287,8 +282,7 @@ def test_resolve_ring_wire_is_the_same_wide_wire_on_every_topology():
 
 
 def test_resolve_ring_wire_reads_ring_b_channels_from_the_topology(monkeypatch):
-    """The Ring B channel axis is genuinely wired to the topology resolver.
-    """
+    """The Ring B channel axis is genuinely wired to the topology resolver."""
     import jasper.active_speaker.output_contract as oc
     from jasper.dsp_control.fanin_coupling import RING_A_CHANNELS, resolve_ring_wire
     from tests.active_speaker_fixtures import _full_range_stereo
@@ -317,8 +311,7 @@ def test_resolve_ring_wire_falls_back_to_the_shipped_width_for_no_ring_topology(
 
 
 def test_ring_wire_formats_are_exactly_the_two_the_ioplug_accepts():
-    """The Python vocabulary must be the C parser's, token for token.
-    """
+    """The Python vocabulary must be the C parser's, token for token."""
     from pathlib import Path
 
     from jasper.platform.ring_header import RING_SAMPLE_FORMAT_NAMES

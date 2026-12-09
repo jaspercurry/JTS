@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the UAC2 gadget device-name byte patcher.
-"""
+"""Tests for the UAC2 gadget device-name byte patcher."""
 
 import importlib.util
 from pathlib import Path

@@ -29,8 +29,7 @@ from .audio_health_fixtures import (
 
 
 def test_a_deaf_output_never_displaces_the_cause_that_produced_it() -> None:
-    """Every upstream stall empties the ring, so `output_deaf` co-occurs.
-    """
+    """Every upstream stall empties the ring, so `output_deaf` co-occurs."""
     stalled_airplay = _airplay()
     stalled_airplay["current"]["fanin"]["watchdog"]["last_progress_age_ms"] = 60_000
     stalled = compose_audio_health(
@@ -266,8 +265,7 @@ def _household_shapes() -> dict[str, dict]:
 
 @pytest.mark.parametrize("shape", sorted(_household_shapes()))
 def test_every_household_sentence_stays_out_of_operator_register(shape: str) -> None:
-    """#2472: no sentence on the household's audio card names JTS's internals.
-    """
+    """#2472: no sentence on the household's audio card names JTS's internals."""
     offenders = {
         where: text
         for where, text in _household_messages(_household_shapes()[shape])
@@ -279,8 +277,7 @@ def test_every_household_sentence_stays_out_of_operator_register(shape: str) -> 
 
 
 def test_the_household_shapes_cover_every_signal_path_code() -> None:
-    """The sweep above is only worth its keep if it reaches every shape.
-    """
+    """The sweep above is only worth its keep if it reaches every shape."""
     swept = {
         snapshot["signal_path"]["code"]
         for snapshot in _household_shapes().values()
@@ -293,8 +290,7 @@ def test_the_household_shapes_cover_every_signal_path_code() -> None:
 
 
 def _every_incident_row() -> list[dict]:
-    """Every row `state_issues` can raise, over all of its branches.
-    """
+    """Every row `state_issues` can raise, over all of its branches."""
     failed = {
         "load_state": "loaded", "active_state": "failed", "result": "exit-code",
     }
@@ -343,8 +339,7 @@ def _every_incident_row() -> list[dict]:
 
 
 def test_every_incident_row_stays_out_of_operator_register() -> None:
-    """#2472, for the incident rows: the same bar as the sentences above.
-    """
+    """#2472, for the incident rows: the same bar as the sentences above."""
     rows = _every_incident_row()
     offenders = {
         row["key"]: text

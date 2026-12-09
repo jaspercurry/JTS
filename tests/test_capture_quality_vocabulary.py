@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""One vocabulary per question, and no second declaration of one.
-"""
+"""One vocabulary per question, and no second declaration of one."""
 from __future__ import annotations
 
 import ast
@@ -28,20 +27,17 @@ _CANONICAL_SETS = {
 
 
 def test_the_no_evidence_slot_is_not_a_trust_level() -> None:
-    """"We did not measure this" is not a low reading.
-    """
+    """"We did not measure this" is not a low reading."""
     assert TRUST_UNAVAILABLE not in _TRUST_WORDS
 
 
 def test_the_no_evidence_slot_keeps_its_published_spelling() -> None:
-    """``TRUST_UNAVAILABLE``'s VALUE is a wire contract, not an internal name.
-    """
+    """``TRUST_UNAVAILABLE``'s VALUE is a wire contract, not an internal name."""
     assert TRUST_UNAVAILABLE == "unavailable"
 
 
 def _literal_word_sets(tree: ast.AST) -> list[frozenset[str]]:
-    """Every ``Literal["a", "b", ...]`` in one module, as its member set.
-    """
+    """Every ``Literal["a", "b", ...]`` in one module, as its member set."""
     out: list[frozenset[str]] = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.Subscript):
@@ -66,8 +62,7 @@ def _literal_word_sets(tree: ast.AST) -> list[frozenset[str]]:
 
 
 def test_no_module_redeclares_a_canonical_word_set() -> None:
-    """Only quality_model may DECLARE these words; everyone else imports them.
-    """
+    """Only quality_model may DECLARE these words; everyone else imports them."""
     owner = "jasper/audio_measurement/quality_model.py"
     offenders: dict[str, list[str]] = {}
     for path in sorted(_JASPER.rglob("*.py")):
@@ -101,8 +96,7 @@ def test_an_unknown_confidence_is_kept_verbatim() -> None:
 
 
 def test_the_snr_refusal_rank_is_deliberately_a_different_vocabulary() -> None:
-    """``snr_policy``'s rank must NOT be folded into :data:`TrustLevel`.
-    """
+    """``snr_policy``'s rank must NOT be folded into :data:`TrustLevel`."""
     rank_words = set(snr_policy._VERDICT_RANK)
     assert rank_words.isdisjoint(_TRUST_WORDS), (
         "the SNR refusal rank started sharing words with the trust vocabulary "

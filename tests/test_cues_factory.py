@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Catalog ↔ cue-TTS-factory completeness contract.
-"""
+"""Catalog ↔ cue-TTS-factory completeness contract."""
 from __future__ import annotations
 
 import asyncio
@@ -23,8 +22,7 @@ from tests._playout import FakeTts
 
 
 def _cfg_for(active_id: str) -> SimpleNamespace:
-    """A Config stand-in with only the active provider's key set.
-    """
+    """A Config stand-in with only the active provider's key set."""
     attrs: dict[str, str] = {"voice_provider": active_id}
     for provider in PROVIDERS:
         slug = provider.id.replace("-", "_")

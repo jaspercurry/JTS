@@ -230,8 +230,7 @@ def test_classifier_preserves_typed_conditioning_slug():
 
 
 def test_the_two_conditioning_branches_name_two_different_levers():
-    """#1820 again: a refusal must not send the household to a dead control.
-    """
+    """#1820 again: a refusal must not send the household to a dead control."""
     from jasper.audio_measurement.program_analysis import ConfiguredPathConditioningError
     from jasper.audio_measurement.program_analysis.model import (
         ILL_CONDITIONED_PROTECTION_DEEMBEDDING,
@@ -291,8 +290,7 @@ def _profile(topology, *, saved_at: str = "2026-07-28T12:00:00Z"):
 
 @pytest.fixture()
 def session_open(monkeypatch, tmp_path):
-    """Drive the REAL session-open path with real driver-safety evaluation.
-    """
+    """Drive the REAL session-open path with real driver-safety evaluation."""
     from jasper.active_speaker import preflight_live
     from tests.test_preflight import ready_facts
     monkeypatch.setattr(v2state, "_state_path", lambda: tmp_path / "v2_state.json")

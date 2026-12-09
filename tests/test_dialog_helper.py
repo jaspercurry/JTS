@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Resolve-path contract coverage for the <dialog> confirm/alert helper.
-"""
+"""Resolve-path contract coverage for the <dialog> confirm/alert helper."""
 import json
 import shutil
 import subprocess

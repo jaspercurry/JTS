@@ -62,8 +62,7 @@ def test_read_ring_header_reads_valid_geometry(tmp_path):
 
 
 def test_read_ring_header_reads_every_declared_geometry_field(tmp_path):
-    """All six fields round-trip, at DISTINCT values.
-    """
+    """All six fields round-trip, at DISTINCT values."""
     ring = tmp_path / "wide.ring"
     _write_ring_header(
         ring,
@@ -101,8 +100,7 @@ def test_read_ring_header_invalid_when_absent_short_or_magicless(tmp_path):
 
 
 def test_read_ring_header_refuses_a_version_these_offsets_do_not_describe(tmp_path):
-    """A magic-matching header at another layout version vouches for nothing.
-    """
+    """A magic-matching header at another layout version vouches for nothing."""
     ring = tmp_path / "future.ring"
     _write_ring_header(ring, version=7, period=999, n_slots=9)
     header = ring_header.read_ring_header(str(ring))
@@ -210,8 +208,7 @@ def _ring_file(
 
 
 def test_the_liveness_window_is_the_rings_own_number():
-    """SINGLE SOURCE OF TRUTH, across a language boundary.
-    """
+    """SINGLE SOURCE OF TRUTH, across a language boundary."""
     assert ring_header.RING_LIVENESS_TIMEOUT_NS == ring_abi()["writer_liveness_timeout_ns"]
 
 
@@ -251,8 +248,7 @@ def test_both_ends_live_is_silent(tmp_path):
 
 
 def test_an_idle_ring_is_not_a_stall(tmp_path):
-    """THE LOAD-BEARING NEGATIVE. A ring nobody is writing is idle, not stalled.
-    """
+    """THE LOAD-BEARING NEGATIVE. A ring nobody is writing is idle, not stalled."""
     verdict = ring_stall_verdict(
         _ring_file(tmp_path, writer_hb=STALE, reader_hb=STALE), now_ns=NOW
     )
@@ -278,8 +274,7 @@ def test_an_absent_or_torn_ring_is_not_judged(tmp_path):
 
 
 def test_a_heartbeat_from_the_future_clamps_instead_of_alarming(tmp_path):
-    """Saturating subtraction, mirroring the C ``reader_is_live`` comment.
-    """
+    """Saturating subtraction, mirroring the C ``reader_is_live`` comment."""
     verdict = ring_stall_verdict(
         _ring_file(tmp_path, writer_hb=NOW + 1_000_000, reader_hb=NOW + 1_000_000),
         now_ns=NOW,
@@ -295,8 +290,7 @@ def test_a_heartbeat_from_the_future_clamps_instead_of_alarming(tmp_path):
 @pytest.mark.parametrize("write_seq", [0, 4096, 2**40])
 @pytest.mark.parametrize("read_seq", [0, 1, 4096, 2**40])
 def test_the_alarm_survives_the_read_seq_inversion(tmp_path, read_seq, write_seq):
-    """THE D1 RULING. ``read_seq`` must not enter the verdict at ANY value.
-    """
+    """THE D1 RULING. ``read_seq`` must not enter the verdict at ANY value."""
     path = _ring_file(
         tmp_path,
         writer_hb=FRESH,
@@ -337,8 +331,7 @@ def _header(
     writer_hb: int = 0,
     reader_hb: int = 0,
 ) -> bytes:
-    """A 128-byte v1 ring header, built through the module's own offsets.
-    """
+    """A 128-byte v1 ring header, built through the module's own offsets."""
     head = bytearray(128)
     struct.pack_into("<I", head, ring_header._RING_OFF_MAGIC, magic)
     struct.pack_into("<I", head, ring_header._RING_OFF_VERSION, version)
@@ -449,8 +442,7 @@ def test_a_short_file_is_unreadable(tmp_path):
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root bypasses the DAC read check")
 def test_a_ring_this_process_cannot_read_says_so(tmp_path):
-    """The vantage question, and why it is not folded into ``absent``.
-    """
+    """The vantage question, and why it is not folded into ``absent``."""
     path = _ring(tmp_path, writer_pid=1, writer_hb=_FRESH)
     os.chmod(path, 0o000)
     try:
@@ -481,8 +473,7 @@ def test_a_ring_nobody_is_writing_is_idle(tmp_path, writer_hb, why):
 
 
 def test_the_startup_window_is_derived_from_the_ioplugs_own_liveness_window(tmp_path):
-    """The priming grace is not a number chosen here.
-    """
+    """The priming grace is not a number chosen here."""
     assert _PRIMING_BUDGET == 750
 
     at_the_edge = _state(
@@ -502,8 +493,7 @@ def test_the_startup_window_is_derived_from_the_ioplugs_own_liveness_window(tmp_
 
 
 def test_a_cleanly_closed_reader_is_a_stall_the_instant_it_closes(tmp_path):
-    """THE PID CLAUSE, and the bug it exists to prevent.
-    """
+    """THE PID CLAUSE, and the bug it exists to prevent."""
     flow = _state(
         _ring(
             tmp_path,

@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The ARM direction accepts a converged ring-endpoint startup anchor.
-"""
+"""The ARM direction accepts a converged ring-endpoint startup anchor."""
 
 from __future__ import annotations
 
@@ -55,8 +54,7 @@ def _graph_yaml(
     mute_gains_db: "dict[int, float] | None" = None,
     bypassed: bool = False,
 ) -> str:
-    """A roleful boot graph, in the shape the readers actually parse.
-    """
+    """A roleful boot graph, in the shape the readers actually parse."""
     from jasper.active_speaker.camilla_names import STARTUP_MUTE_GAIN_DB
     from jasper.active_speaker.camilla_names import output_commission_mute_name
 
@@ -197,8 +195,7 @@ def test_a_coherent_ring_endpoint_anchor_is_proved_converged(tmp_path, monkeypat
 
 
 def test_the_arm_camilla_step_converges_on_that_anchor(tmp_path, monkeypatch):
-    """The step 3 that failed on jts.local now converges, with its OWN detail.
-    """
+    """The step 3 that failed on jts.local now converges, with its OWN detail."""
     from jasper.fanin import coupling_reconcile as cr
 
     _stage_box(
@@ -267,8 +264,7 @@ def test_an_ordinary_arm_carries_no_detail(tmp_path, _arm_spine_ready):
 def test_the_converged_arm_says_so_on_the_operator_stdout_line(
     tmp_path, monkeypatch, capsys
 ):
-    """OBSERVABILITY, at the surface the operator actually reads.
-    """
+    """OBSERVABILITY, at the surface the operator actually reads."""
     from jasper.fanin.coupling_reconcile import CouplingResult
     from jasper.fanin import coupling_reconcile as cr
 
@@ -296,8 +292,7 @@ def test_the_converged_arm_says_so_on_the_operator_stdout_line(
 def test_the_daemon_reported_path_wins_over_a_diverged_statefile(
     tmp_path, monkeypatch
 ):
-    """THE FAIL-OPEN WINDOW THIS CLOSES.
-    """
+    """THE FAIL-OPEN WINDOW THIS CLOSES."""
     _stage_box(
         tmp_path,
         monkeypatch,
@@ -456,8 +451,7 @@ def _append_boost_filter(text: str) -> str:
 
 
 def test_a_gain_appended_after_the_mutes_is_refused(tmp_path, monkeypatch):
-    """ATTACK 1 of the three the repo already records.
-    """
+    """ATTACK 1 of the three the repo already records."""
     text = _append_boost_filter(
         _graph_yaml(
             capture_device=RING_CAPTURE_DEVICE,
@@ -517,8 +511,7 @@ def test_a_dither_step_after_the_mutes_is_refused(tmp_path, monkeypatch):
 
 
 def test_the_real_emitted_anchor_passes_terminality(tmp_path):
-    """THE COUNTER-RISK, checked rather than assumed.
-    """
+    """THE COUNTER-RISK, checked rather than assumed."""
     import yaml as yaml_lib
 
     from jasper.active_speaker.camilla_names import STARTUP_MUTE_GAIN_DB
@@ -777,8 +770,7 @@ def _anchor_log_records(caplog):
 
 
 def test_the_journal_records_both_acceptance_outcomes(tmp_path, monkeypatch, caplog):
-    """THE SURFACE AN OPERATOR GREPS ON A PI, pinned.
-    """
+    """THE SURFACE AN OPERATOR GREPS ON A PI, pinned."""
     import logging
 
     from jasper.fanin import coupling_reconcile as cr

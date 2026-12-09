@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the shared CamillaDSP emission primitives.
-"""
+"""Tests for the shared CamillaDSP emission primitives."""
 from __future__ import annotations
 
 import math

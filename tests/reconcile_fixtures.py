@@ -12,8 +12,7 @@ from pathlib import Path
 def fake_systemctl(
     tmp_path: Path, *, name: str = "systemctl", witness: str | None = None
 ) -> tuple[Path, Path]:
-    """Create a successful ``systemctl`` stand-in that records its argv.
-    """
+    """Create a successful ``systemctl`` stand-in that records its argv."""
     log = tmp_path / f"{name}.log"
     executable = tmp_path / name
     probe = (

@@ -58,8 +58,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_plan_reports_the_emitted_geometry_the_config_declares(tmp_path):
-    """POLICY and EMITTED are two facts, and the plan reports both.
-    """
+    """POLICY and EMITTED are two facts, and the plan reports both."""
     config = tmp_path / "sound_current.yml"
     config.write_text(
         "devices:\n"
@@ -272,8 +271,7 @@ def test_system_plan_warns_and_uses_process_route_when_base_env_unreadable(
     monkeypatch,
     tmp_path: Path,
 ):
-    """jasper-control must not silently downgrade /state on EACCES.
-    """
+    """jasper-control must not silently downgrade /state on EACCES."""
 
     def fake_read(path: str) -> EnvFileState:
         if path == "base.env":
@@ -305,8 +303,7 @@ def test_system_plan_warns_and_uses_process_route_when_base_env_unreadable(
 
 
 def test_the_system_plan_reads_both_of_outputds_env_layers(tmp_path):
-    """The planner sees a bonded member's marker, which lives in the SECOND file.
-    """
+    """The planner sees a bonded member's marker, which lives in the SECOND file."""
     outputd_env = tmp_path / "outputd.env"
     outputd_env.write_text("", encoding="utf-8")
     grouping_env = tmp_path / "grouping-outputd.env"
@@ -500,8 +497,7 @@ def test_capture_precedence_applies_shm_ring_when_no_stronger_topology():
 
 
 def test_capture_precedence_grouped_sink_keeps_the_capture_half_only():
-    """A grouped pipe SINK owns playback — and ONLY playback.
-    """
+    """A grouped pipe SINK owns playback — and ONLY playback."""
     coupling = {
         "capture_device": "jts_ring_capture",
         "capture_format": "S32LE",
@@ -525,8 +521,7 @@ def test_capture_precedence_grouped_sink_keeps_the_capture_half_only():
 
 
 def test_capture_half_is_one_owner_shared_by_both_sink_owning_callers():
-    """`capture_half` is the single answer to "which keys are the capture half".
-    """
+    """`capture_half` is the single answer to "which keys are the capture half"."""
     from jasper.dsp_control.fanin_coupling import CAPTURE_HALF_KEYS, capture_half
 
     full = capture_kwargs_for_coupling()
@@ -624,8 +619,7 @@ def _t5_decision(cfg, active_endpoint: bool, flat_output_allowed: bool):
 
 
 def test_t5_cells_are_reachable():
-    """Guard the table itself: every row must be a state the system can be in.
-    """
+    """Guard the table itself: every row must be a state the system can be in."""
     from jasper.active_speaker import output_contract as oc
     from jasper.multiroom.config import is_active_member
 
@@ -664,8 +658,7 @@ def test_t5_cells_are_reachable():
 
 
 def test_the_lane_arms_on_exactly_the_dumb_member_cells():
-    """Exactly the two DUMB-member rows arm; the other eight clear.
-    """
+    """Exactly the two DUMB-member rows arm; the other eight clear."""
     from jasper.dsp_control.fanin_coupling import dac_content_lane_marker_armed
     from jasper.multiroom.dac_content_ring import DAC_CONTENT_RING_PERIOD_FRAMES
     from jasper.multiroom.grouping_env import outputd_grouping_env
@@ -715,8 +708,7 @@ def test_each_unarmed_member_cell_names_which_condition_refused_it():
 
 
 def test_an_off_ring_box_still_publishes_ring_a_and_no_post_dsp_hop():
-    """ADR-0100: the fan-in -> CamillaDSP hop does not branch.
-    """
+    """ADR-0100: the fan-in -> CamillaDSP hop does not branch."""
     topology = transport_topology_for_coupling(
         outputd_env={"JASPER_OUTPUTD_CONTENT_BRIDGE": "direct"}
     ).to_dict()
@@ -1034,8 +1026,7 @@ def test_transport_coherence_shm_ring_format_axis_is_quiet_with_no_outputd_evide
 def test_transport_coherence_shm_ring_flags_a_ring_end_that_declares_another_wire(
     monkeypatch,
 ):
-    """The axis can still fail (the doctor-can-fail / mutation rule).
-    """
+    """The axis can still fail (the doctor-can-fail / mutation rule)."""
     import jasper.dsp_control.fanin_coupling as coupling
 
     monkeypatch.setattr(
@@ -1063,8 +1054,7 @@ def test_transport_coherence_shm_ring_flags_a_ring_end_that_declares_another_wir
 
 
 def test_removed_adaptive_buffer_keys_are_read_by_nothing():
-    """The deleted adaptive-shrink keys must be INERT, not merely unused here.
-    """
+    """The deleted adaptive-shrink keys must be INERT, not merely unused here."""
     removed = ("JASPER_FANIN_ADAPTIVE_BUFFER", "JASPER_FANIN_ADAPTIVE_SHRUNK_FRAMES")
     roots = (ROOT / "jasper", ROOT / "rust", ROOT / "deploy")
     offenders: list[str] = []
@@ -1101,8 +1091,7 @@ def test_removed_adaptive_buffer_keys_are_read_by_nothing():
 
 
 def test_shm_ring_transport_reports_the_resolved_wire_not_a_literal(monkeypatch):
-    """/state names the geometry the ring is built to.
-    """
+    """/state names the geometry the ring is built to."""
     import jasper.dsp_control.fanin_coupling as fc
 
     monkeypatch.setattr(
@@ -1212,8 +1201,7 @@ _MARKER_ARMED_ENV = {"JASPER_OUTPUTD_DAC_CONTENT_LANE": "1"}
 
 
 def test_a_bonded_member_resolves_its_own_shape_and_declares_no_ring_b():
-    """A DUMB bonded member is a shape of its own, not the off-ring one.
-    """
+    """A DUMB bonded member is a shape of its own, not the off-ring one."""
     from jasper.multiroom.dac_content_ring import (
         DAC_CONTENT_RING_FILE,
         DAC_CONTENT_RING_PCM,
@@ -1238,8 +1226,7 @@ def test_a_bonded_member_resolves_its_own_shape_and_declares_no_ring_b():
 
 
 def test_a_bonded_member_keeps_ring_a_checked_and_claims_no_post_dsp_pair():
-    """The coherence report's branch for the bonded shape.
-    """
+    """The coherence report's branch for the bonded shape."""
     from jasper.dsp_control.fanin_coupling import RING_CAPTURE_DEVICE
 
     healthy = transport_coherence.transport_coherence_report(
@@ -1272,8 +1259,7 @@ _CONTRADICTED_ENV = {
 
 
 def test_the_marker_beside_a_declared_bridge_is_a_coherence_error():
-    """The pair outputd bails EX_CONFIG on must reach a caller that refuses.
-    """
+    """The pair outputd bails EX_CONFIG on must reach a caller that refuses."""
     report = transport_coherence.transport_coherence_report(
         outputd_env=_CONTRADICTED_ENV
     )
@@ -1292,8 +1278,7 @@ def test_the_marker_beside_a_declared_bridge_is_a_coherence_error():
 
 
 def test_the_low_latency_route_names_the_bond_not_a_bridge_to_set():
-    """A bonded member has no CENTRAL ring, so the measured pair is unavailable.
-    """
+    """A bonded member has no CENTRAL ring, so the measured pair is unavailable."""
     plan = audio_plan.build_audio_runtime_plan(
         base_env={audio_settings.AUDIO_ROUTE_PROFILE_KEY: ROUTE_USB_LOW_LATENCY_48K},
         grouping_outputd_env={"JASPER_OUTPUTD_DAC_CONTENT_LANE": "1"},
@@ -1311,8 +1296,7 @@ def test_the_low_latency_route_names_the_bond_not_a_bridge_to_set():
 
 @pytest.mark.parametrize("marker", ["", "1"], ids=["stereo", "active"])
 def test_an_undeclared_bridge_under_a_ring_plan_is_coherent(marker):
-    """THE CONTROL for the guard above, and the defect it was inverted on.
-    """
+    """THE CONTROL for the guard above, and the defect it was inverted on."""
     report = transport_coherence.transport_coherence_report(
         outputd_env={
             "JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT": marker,
@@ -1328,8 +1312,7 @@ def test_an_undeclared_bridge_under_a_ring_plan_is_coherent(marker):
 
 
 def test_a_shared_topology_reader_reads_once_and_changes_no_verdict(monkeypatch):
-    """The pass-scoped saved-topology reader is an optimization, not a verdict.
-    """
+    """The pass-scoped saved-topology reader is an optimization, not a verdict."""
     import jasper.fanin.ring_readiness as rh
 
     outputd_env = {

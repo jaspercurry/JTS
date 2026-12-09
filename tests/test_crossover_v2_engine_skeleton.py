@@ -218,16 +218,14 @@ def _session(**overrides: Any) -> tuple[TuningSession, dict[str, Any]]:
     ],
 )
 def test_a_spec_outside_the_vocabulary_is_refused_at_construction(kwargs: dict):
-    """An out-of-vocabulary parameter fails at its own door.
-    """
+    """An out-of-vocabulary parameter fails at its own door."""
     with pytest.raises(ValueError):
         MeasureSpec(**kwargs)
 
 
 @pytest.mark.parametrize("elevation", [0, 7, -22])
 def test_a_manually_raised_pose_is_accepted_and_carries_its_elevation(elevation):
-    """The rig cannot swing in elevation; a person can, and the frame records it.
-    """
+    """The rig cannot swing in elevation; a person can, and the frame records it."""
     geometry = spatial.PositionGeometry(
         axis=POSITION_AXIS_VERTICAL, degrees=None,
         mark_distance_m=spatial.MARK_DISTANCE_M, vertical_deg=elevation,
@@ -280,8 +278,7 @@ async def test_open_installs_the_graph_once_and_claims_the_declared_level():
 
 
 async def test_measure_proves_the_graph_before_every_stimulus():
-    """MS-13/S6: the idempotent install IS the health check, per stimulus.
-    """
+    """MS-13/S6: the idempotent install IS the health check, per stimulus."""
     session, parts = _session()
 
     async with session:
@@ -293,8 +290,7 @@ async def test_measure_proves_the_graph_before_every_stimulus():
 
 
 async def test_the_record_carries_the_fingerprint_its_own_stimulus_proved():
-    """Provenance follows the prove, not the open.
-    """
+    """Provenance follows the prove, not the open."""
     session, parts = _session()
 
     async with session:
@@ -418,8 +414,7 @@ async def test_a_failing_volume_release_still_restores_the_graph():
 
 
 async def test_a_release_that_raised_is_tried_again_by_the_next_close():
-    """A slot whose release failed stays marked held, so the retry is real.
-    """
+    """A slot whose release failed stays marked held, so the retry is real."""
     volume = _Volume(release_raises=True)
     session, _ = _session(volume=volume)
     await session.open()
@@ -528,8 +523,7 @@ class _PausingPlay(_Play):
 
 @dataclass
 class _SlowVolume(_Volume):
-    """A claim whose calls stay in flight, each logged when it COMPLETES.
-    """
+    """A claim whose calls stay in flight, each logged when it COMPLETES."""
 
     events: list[str] = field(default_factory=list)
     releasing: asyncio.Event = field(default_factory=asyncio.Event)
@@ -563,8 +557,7 @@ class _LoggingGraph(_Graph):
 
 
 async def test_a_refused_volume_costs_zero_graph_operations():
-    """NB1 at the engine: the claim goes first, so a refusal installs nothing.
-    """
+    """NB1 at the engine: the claim goes first, so a refusal installs nothing."""
     graph = _Graph()
     session, _ = _session(graph=graph, volume=_Volume(acquire_raises=True))
 
@@ -583,8 +576,7 @@ async def test_a_refused_volume_costs_zero_graph_operations():
 
 
 async def test_a_close_cancelled_mid_release_still_gives_both_slots_back_in_order():
-    """A cancelling caller waits for the fader before it gets its cancel.
-    """
+    """A cancelling caller waits for the fader before it gets its cancel."""
     events: list[str] = []
     volume = _SlowVolume(events=events)
     session, _ = _session(graph=_LoggingGraph(events=events), volume=volume)
@@ -607,8 +599,7 @@ async def test_a_close_cancelled_mid_release_still_gives_both_slots_back_in_orde
 
 
 async def test_a_cancelled_cleanup_after_a_failed_open_does_not_replace_the_cause():
-    """The hole the shield closes, and the reason it is part of the decision.
-    """
+    """The hole the shield closes, and the reason it is part of the decision."""
     events: list[str] = []
     volume = _SlowVolume(events=events, acquire_raises=True)
     session, _ = _session(graph=_LoggingGraph(events=events), volume=volume)
@@ -625,8 +616,7 @@ async def test_a_cancelled_cleanup_after_a_failed_open_does_not_replace_the_caus
 
 
 async def test_a_cancel_during_acquire_still_gives_the_half_taken_claim_back():
-    """The cancellation half of *an open that fails puts back what it took*.
-    """
+    """The cancellation half of *an open that fails puts back what it took*."""
     events: list[str] = []
     volume = _SlowVolume(events=events, slow_acquire=True)
     session, _ = _session(graph=_LoggingGraph(events=events), volume=volume)
@@ -721,8 +711,7 @@ async def test_the_pose_prompt_reaches_both_the_transaction_and_the_record():
 
 
 async def test_a_banked_record_names_the_capture_the_transaction_wrote():
-    """Without this, an offline reader reads records that reach no audio.
-    """
+    """Without this, an offline reader reads records that reach no audio."""
     minted = "captures/summed/s1_a01-9f2c.wav"
     session, parts = _session(play=_Play(wav_path=minted))
 
@@ -746,8 +735,7 @@ async def test_session_banks_the_injected_take_ids_and_cannot_reopen(calls):
 
 
 async def test_a_capture_that_placed_no_bytes_banks_an_empty_pointer():
-    """``""`` is a fact about the capture, never a refusal to bank it.
-    """
+    """``""`` is a fact about the capture, never a refusal to bank it."""
     session, parts = _session()
 
     async with session:
@@ -758,8 +746,7 @@ async def test_a_capture_that_placed_no_bytes_banks_an_empty_pointer():
 
 
 async def test_an_unproven_level_refuses_to_bank_but_never_to_play():
-    """MS-14 in the shape ruling S10 preserves.
-    """
+    """MS-14 in the shape ruling S10 preserves."""
     session, parts = _session(volume=_Volume(proven_db=None))
 
     async with session:
@@ -888,8 +875,7 @@ async def test_a_stop_after_play_banks_what_played_and_still_stops(caplog, recor
 
 
 async def test_a_vertical_spec_plays_banks_and_labels_the_take_it_took():
-    """A hand-raised pose is measured and recorded.
-    """
+    """A hand-raised pose is measured and recorded."""
     records = _Records()
     session, parts = _session(records=records)
 
@@ -984,8 +970,7 @@ def test_the_confirm_tolerance_prove_is_specified_against_is_the_repos_one():
 
 
 def test_the_driver_role_words_are_the_presets_own():
-    """The cheap copy, pinned to the module that owns the roles.
-    """
+    """The cheap copy, pinned to the module that owns the roles."""
     from jasper.active_speaker.profile import DRIVER_ROLES_BY_WAY
 
     assert DRIVER_ROLES == DRIVER_ROLES_BY_WAY[2]

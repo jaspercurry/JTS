@@ -221,8 +221,7 @@ def test_absent_mic_capture_failure_logs_one_warning_not_a_cascade(monkeypatch, 
 
 
 async def test_mic_callback_downsamples_a_48k_card_without_scipy(monkeypatch):
-    """The decimating mic path resamples on `jasper.playback_state.dsp_numpy`.
-    """
+    """The decimating mic path resamples on `jasper.playback_state.dsp_numpy`."""
     monkeypatch.setitem(sys.modules, "scipy", None)
     monkeypatch.setitem(sys.modules, "scipy.signal", None)
     cap = mic_capture.MicCapture(

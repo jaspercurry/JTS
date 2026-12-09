@@ -159,8 +159,7 @@ def test_reads_are_bounded_and_detect_tamper_truncation_and_missing(
 def test_non_artifact_reads_are_bounded_at_the_wider_ceiling(
     tmp_path: Path,
 ) -> None:
-    """A read outside ``evidence/v1/artifacts/`` is capped at 32 MiB, not 5 MiB.
-    """
+    """A read outside ``evidence/v1/artifacts/`` is capped at 32 MiB, not 5 MiB."""
     store = _open_store(tmp_path)
     relative_path = "summed/take.wav"
     payload = b"a" * (MAX_EVIDENCE_ARTIFACT_BYTES + 1)

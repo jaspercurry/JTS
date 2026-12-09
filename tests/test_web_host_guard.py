@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Host/Origin guard on the shared wizard mutating chokepoint.
-"""
+"""Host/Origin guard on the shared wizard mutating chokepoint."""
 from __future__ import annotations
 
 from email.message import Message

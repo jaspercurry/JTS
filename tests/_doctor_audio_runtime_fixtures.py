@@ -20,8 +20,7 @@ _AUDIO_UNITS = (
 
 
 def _seed_units(*, enabled="enabled", active="active"):
-    """Seed the run's ONE ``systemctl show`` (ADR-0233 rule 4).
-    """
+    """Seed the run's ONE ``systemctl show`` (ADR-0233 rule 4)."""
     evidence.seed(
         "units",
         {

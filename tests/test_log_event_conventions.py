@@ -83,8 +83,7 @@ ALLOWLIST: dict[str, set[str]] = dict(DEFERRED_ACTIVE_ZONE)
 
 
 class _Event(NamedTuple):
-    """One emitted event name.
-    """
+    """One emitted event name."""
 
     name: str
     partial: bool
@@ -95,8 +94,7 @@ class _Event(NamedTuple):
 
 
 class _Scan(NamedTuple):
-    """One file's AST pass.
-    """
+    """One file's AST pass."""
 
     violations: tuple[tuple[int, str], ...]
     events: tuple[_Event, ...]
@@ -105,8 +103,7 @@ class _Scan(NamedTuple):
 
 
 def _literal_head(arg: ast.expr) -> tuple[str, bool] | None:
-    """``(leading literal text, truncated)`` of a string/f-string arg, else None.
-    """
+    """``(leading literal text, truncated)`` of a string/f-string arg, else None."""
     if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
         return arg.value, False
     if isinstance(arg, ast.JoinedStr) and arg.values:
@@ -123,8 +120,7 @@ def _event_name(prefix: str) -> str:
 
 
 def _message_arg(node: ast.Call) -> ast.expr | None:
-    """The message-string arg of a logging call, or None if not a logging call.
-    """
+    """The message-string arg of a logging call, or None if not a logging call."""
     func = node.func
     if not isinstance(func, ast.Attribute):
         return None
@@ -178,8 +174,7 @@ def _rendered_events(arg: ast.expr, rel_path: str) -> list[_Event]:
 
 
 def _scan(path: Path) -> _Scan:
-    """Walk one file once: hand-written event= violations AND the vocabulary.
-    """
+    """Walk one file once: hand-written event= violations AND the vocabulary."""
     rel_path = _rel(path)
     source = path.read_text(encoding="utf-8")
     tree = ast.parse(source, filename=str(path))
@@ -302,8 +297,7 @@ def test_no_unmigrated_event_logger_calls():
 
 
 def test_allowlist_is_not_stale():
-    """Each ALLOWLIST entry must still have a matching hand-written event= line.
-    """
+    """Each ALLOWLIST entry must still have a matching hand-written event= line."""
     violations = _all_violations()
     stale: list[str] = []
     for rel_path, exempt in ALLOWLIST.items():
@@ -358,8 +352,7 @@ def test_sound_setup_migration_has_no_exemption_or_backdoor_prefix():
 
 
 def test_event_names_are_domain_action():
-    """Every emitted name is `domain.action`, bar the frozen flat set.
-    """
+    """Every emitted name is `domain.action`, bar the frozen flat set."""
     offending = sorted(
         f"{event.path}:{event.lineno}  {event.name}"
         for event in _events()

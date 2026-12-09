@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""What survives of the pure-planner suite, over the banked 2026-08-10 jts3 inputs.
-"""
+"""What survives of the pure-planner suite, over the banked 2026-08-10 jts3 inputs."""
 from __future__ import annotations
 
 from dataclasses import replace
@@ -37,8 +36,7 @@ def _sections_at(fc_hz: float) -> dict[str, tuple[Any, ...]]:
 
 
 def test_a_context_cannot_be_built_from_sections_naming_two_corners():
-    """The 2026-08-10 shape, refused at construction rather than planned.
-    """
+    """The 2026-08-10 shape, refused at construction rather than planned."""
     from jasper.active_speaker.crossover_v2.contracts import (
         CandidateFcDisagreementError,
     )

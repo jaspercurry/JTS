@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-r"""XSS regression guard for the /assistant/tools/ catalog renderer.
-"""
+r"""XSS regression guard for the /assistant/tools/ catalog renderer."""
 import json
 import shutil
 import subprocess

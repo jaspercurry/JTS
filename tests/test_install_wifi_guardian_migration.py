@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Test the install.sh `migrate_wifi_guardian` shell helper.
-"""
+"""Test the install.sh `migrate_wifi_guardian` shell helper."""
 from __future__ import annotations
 
 import os

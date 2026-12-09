@@ -52,8 +52,7 @@ class _SilentVad:
 
 
 def _session_loop(*, manual: bool, elapsed: float = 1.0, idle_timeout: int = 20):
-    """A WakeLoop parked mid-turn with input still open.
-    """
+    """A WakeLoop parked mid-turn with input still open."""
     from jasper.voice.turn_lifecycle import State
 
     wl = wake_loop_for_tests()

@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Hermetic subprocess tests for the composite USB gadget scripts.
-"""
+"""Hermetic subprocess tests for the composite USB gadget scripts."""
 from __future__ import annotations
 
 import hashlib

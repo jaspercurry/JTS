@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Config-shape tests for the fan-in audio topology.
-"""
+"""Config-shape tests for the fan-in audio topology."""
 from __future__ import annotations
 
 import re
@@ -87,8 +86,7 @@ def test_asoundrc_declares_the_private_renderer_substreams():
 
 
 def test_asoundrc_declares_no_snd_aloop_central_hop():
-    """ADR-0100: the SHM ring is fan-in's ONLY publish path.
-    """
+    """ADR-0100: the SHM ring is fan-in's ONLY publish path."""
     rc = _non_comment((REPO / "deploy" / "alsa" / "asoundrc.jasper").read_text())
     # Positive control FIRST: the assertions below are ABSENCES, so an empty or
     # comment-only read would satisfy all of them vacuously. Proving the reader
@@ -149,8 +147,7 @@ def test_renderer_units_soft_depend_on_fanin():
 
 
 def test_shairport_orders_after_outputd_for_live_latency_offset():
-    """AirPlay's rendered offset should usually see outputd STATUS at boot.
-    """
+    """AirPlay's rendered offset should usually see outputd STATUS at boot."""
     text = (REPO / "deploy" / "systemd" / "shairport-sync.service").read_text()
     assert "jasper-outputd.service" in _line_value(text, "After")
     assert "jasper-outputd.service" in _line_value(text, "Wants")

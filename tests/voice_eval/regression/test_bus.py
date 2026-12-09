@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Bus regression scenarios.
-"""
+"""Bus regression scenarios."""
 from __future__ import annotations
 
 import os

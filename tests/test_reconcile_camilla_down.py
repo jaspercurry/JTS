@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The deploy reconcile converges when CamillaDSP is already down (#2664).
-"""
+"""The deploy reconcile converges when CamillaDSP is already down (#2664)."""
 
 from __future__ import annotations
 
@@ -44,8 +43,7 @@ STALE_PLAYBACK_FORMAT = "S16_LE"
 
 
 class _DownCamilla:
-    """CamillaDSP with nobody listening: every call refuses the connection.
-    """
+    """CamillaDSP with nobody listening: every call refuses the connection."""
 
     def __init__(self) -> None:
         self.calls = 0
@@ -63,8 +61,7 @@ class _DownCamilla:
 
 
 def _stale_sound_current(config_dir: Path) -> Path:
-    """A JTS-generated graph at the PRE-flip wire width.
-    """
+    """A JTS-generated graph at the PRE-flip wire width."""
 
     path = config_dir / "sound_current.yml"
     path.write_text(
@@ -170,8 +167,7 @@ def _roleful_box(tmp_path: Path, monkeypatch):
 async def test_the_jts4_deploy_converges_instead_of_aborting(
     tmp_path: Path, monkeypatch, caplog,
 ):
-    """THE REGRESSION PIN (#2664): camilla down + stale-width statefile.
-    """
+    """THE REGRESSION PIN (#2664): camilla down + stale-width statefile."""
 
     stale, config_dir, statefile = _flat_streambox(tmp_path, monkeypatch)
     assert STALE_PLAYBACK_FORMAT in stale.read_text(encoding="utf-8")
@@ -208,8 +204,7 @@ async def test_the_jts4_deploy_converges_instead_of_aborting(
 async def test_a_roleful_box_never_falls_back_to_the_flat_cutover(
     tmp_path: Path, monkeypatch,
 ):
-    """THE HEARING-SAFETY PIN: the fallback moves transport, never selection.
-    """
+    """THE HEARING-SAFETY PIN: the fallback moves transport, never selection."""
 
     candidate, config_dir, statefile = _roleful_box(tmp_path, monkeypatch)
 
@@ -240,8 +235,7 @@ async def test_a_roleful_box_never_falls_back_to_the_flat_cutover(
 async def test_a_live_camilla_that_rejects_a_config_is_not_treated_as_down(
     tmp_path: Path, monkeypatch,
 ):
-    """``CamillaConfigRejected`` subclasses ``CamillaUnavailable`` — on purpose.
-    """
+    """``CamillaConfigRejected`` subclasses ``CamillaUnavailable`` — on purpose."""
 
     stale, config_dir, statefile = _flat_streambox(tmp_path, monkeypatch)
     before = statefile.read_bytes()
@@ -272,8 +266,7 @@ async def test_a_live_camilla_that_rejects_a_config_is_not_treated_as_down(
 async def test_a_live_camilla_still_reconciles_over_the_websocket(
     tmp_path: Path, monkeypatch,
 ):
-    """The control: an ordinary deploy is unchanged by any of this.
-    """
+    """The control: an ordinary deploy is unchanged by any of this."""
 
     stale, config_dir, statefile = _flat_streambox(tmp_path, monkeypatch)
 

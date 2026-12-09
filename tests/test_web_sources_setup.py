@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Hardware-free tests for the /sources/ wizard page (sources_setup.py).
-"""
+"""Hardware-free tests for the /sources/ wizard page (sources_setup.py)."""
 from __future__ import annotations
 
 import io

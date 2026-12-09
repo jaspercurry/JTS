@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""MEASURE_PAUSE's in-flight drain, and the output-episode ownership it trusts.
-"""
+"""MEASURE_PAUSE's in-flight drain, and the output-episode ownership it trusts."""
 from __future__ import annotations
 
 import asyncio
@@ -78,8 +77,7 @@ class _Hold:
 
 
 class _SpyGate(AssistantOutputGate):
-    """The real gate, observable: drain entry, admission resumes, releases.
-    """
+    """The real gate, observable: drain entry, admission resumes, releases."""
 
     def __init__(self, *, hold_drain: bool = False) -> None:
         super().__init__()
@@ -214,8 +212,7 @@ class _SpeakingCues(SpyCues):
 
 
 class _RemoteDuck:
-    """Fan-in's PROGRAM_DUCK verb on a worker thread, as the socket write runs.
-    """
+    """Fan-in's PROGRAM_DUCK verb on a worker thread, as the socket write runs."""
 
     def __init__(self, on_outcome: str, *, hold: bool = True) -> None:
         self._loop = asyncio.get_running_loop()

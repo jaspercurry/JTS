@@ -1,8 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Jasper Curry
 # SPDX-License-Identifier: Apache-2.0
 
-"""W5a endpoint binding: the v2 host, its status projection, and the conductor.
-"""
+"""W5a endpoint binding: the v2 host, its status projection, and the conductor."""
 
 from __future__ import annotations
 
@@ -95,8 +94,7 @@ def _bg_run_async(coro, *, timeout=None):
 
 
 def _own_the_fader(monkeypatch, cam) -> None:
-    """Seat a real ``VolumeOwner`` over ``cam`` for the drain paths.
-    """
+    """Seat a real ``VolumeOwner`` over ``cam`` for the drain paths."""
     seat_process_volume_owner(
         monkeypatch,
         lambda db: cam.set_volume_db(db, best_effort=True),
@@ -130,8 +128,7 @@ def _live_measurement_session(
     *,
     ceiling_s: float = 10.0,
 ):
-    """A plan holding a LIVE rank-1 claim over a real owner, as a drain finds it.
-    """
+    """A plan holding a LIVE rank-1 claim over a real owner, as a drain finds it."""
     from jasper.active_speaker.crossover_v2.volume_claim import (
         MeasurementVolumeClaim,
         OwnerVolumeDoor,
@@ -182,8 +179,7 @@ def _apply(raw, run_async, camilla_factory, *, status=None):
 def test_position_retention_survives_a_retake_through_the_real_evidence_store(
     tmp_path,
 ):
-    """The retention seam against the REAL, write-once store — not a lambda.
-    """
+    """The retention seam against the REAL, write-once store — not a lambda."""
     from jasper.active_speaker.bundles import open_bundle
     from jasper.active_speaker.commissioning_evidence_store import (
         CommissioningEvidenceStore,
@@ -396,8 +392,7 @@ def _rearm_conductor(session_id: str, *, index_phase_map: dict) -> Any:
 
 
 def test_a_persisted_state_write_drops_the_retired_fc_selection():
-    """``fc_selection`` is versioned-ABSENT, not versioned-null (ticket 2.4).
-    """
+    """``fc_selection`` is versioned-ABSENT, not versioned-null (ticket 2.4)."""
     legacy = {
         "verdict": "recommend_alternative", "configured_hz": 2000.0,
         "recommended_hz": 1750.0, "margin_db": 1.4, "evaluated": 6,
@@ -516,8 +511,7 @@ def test_prepare_refuses_unrepresentable_confirmed_protection_before_bundle(
 
 
 def test_save_v2_state_refuses_a_non_finite_number_and_writes_nothing():
-    """#2839: the writer fails, not the packet.
-    """
+    """#2839: the writer fails, not the packet."""
     v2state.save_v2_state({"session_id": "cap_ok"})
     good = v2state.load_v2_state()
 
@@ -610,8 +604,7 @@ def test_production_analyze_threads_geometry_and_resolved_calibration(monkeypatc
 
 
 def test_production_analyze_threads_the_pages_frame_report(monkeypatch):
-    """#2094: this seam is the ONLY place both halves of the frame ledger exist.
-    """
+    """#2094: this seam is the ONLY place both halves of the frame ledger exist."""
     from jasper.audio_measurement import program_analysis as pa_mod
     from jasper.audio_measurement.program import build_verify_program
     from jasper.audio_measurement.program_analysis import (
@@ -1075,8 +1068,7 @@ def test_the_status_block_is_the_stored_failure_and_the_recovery_flag():
 
 
 def _linearization_summary(linearization=None, *, analysis=None):
-    """``_candidate_summary`` of a measured candidate — the projection itself.
-    """
+    """``_candidate_summary`` of a measured candidate — the projection itself."""
     from jasper.active_speaker.measured_crossover_candidate import (
         MeasuredCrossoverCandidate,
     )
@@ -1289,8 +1281,7 @@ def test_a_raising_ceiling_drain_still_reports_the_expired_ceiling(monkeypatch):
 
 
 def test_recover_on_a_deferral_reports_no_recovery(monkeypatch):
-    """Arm 3 of G2: a deferral is not a recovery, and must not be sold as one.
-    """
+    """Arm 3 of G2: a deferral is not a recovery, and must not be sold as one."""
     _plan, cam, _claim, _clock = _live_measurement_session(monkeypatch)
 
     succeeded, recovery = v2volume.recover_session_volume(_bg_run_async, lambda: cam)
@@ -1475,8 +1466,7 @@ def _run6_measured_candidate(preset):
 
 
 def _emitted_crossover_filters(cam) -> dict[str, tuple[float, int]]:
-    """``{Linkwitz-Riley filter type: (freq, order)}`` from the graph that LOADED.
-    """
+    """``{Linkwitz-Riley filter type: (freq, order)}`` from the graph that LOADED."""
     import yaml
 
     config = yaml.safe_load(Path(cam.path).read_text())
@@ -1491,8 +1481,7 @@ def _emitted_crossover_filters(cam) -> dict[str, tuple[float, int]]:
 
 
 def _apply_issue_ids(payload) -> set[str]:
-    """Every issue id an apply payload names, in either shape it names them.
-    """
+    """Every issue id an apply payload names, in either shape it names them."""
     named = [payload.get("issue")] + list(payload.get("issues") or [])
     return {
         str(item.get("id") or item.get("code") or "")
@@ -1504,8 +1493,7 @@ def _apply_issue_ids(payload) -> set[str]:
 def _seed_alternative_apply(
     monkeypatch, tmp_path, *, selected_hz=2750.0, selected_order=None,
 ):
-    """A configured draft plus the exact alternative candidate under review.
-    """
+    """A configured draft plus the exact alternative candidate under review."""
     from jasper.active_speaker.design_draft import build_design_draft
     from tests.test_active_speaker_baseline_profile import _draft
 
@@ -1686,8 +1674,7 @@ def test_a_persisted_fc_selection_no_longer_decides_what_sound_is_told(
 def test_a_slope_only_change_reaches_the_declaration_and_leaves_fc_alone(
     monkeypatch, tmp_path,
 ):
-    """A candidate measured at a different SLOPE moves ``/sound`` too.
-    """
+    """A candidate measured at a different SLOPE moves ``/sound`` too."""
     from jasper.active_speaker.design_draft import load_design_draft
 
     # Same corner, half the slope: order 2 is 12 dB/octave, against the 24
@@ -1780,8 +1767,7 @@ def _open_session_volume_plan(*, household_db: float, measurement_db: float = -2
 def test_apply_declares_its_level_move_and_never_touches_the_volume(
     monkeypatch, tmp_path,
 ):
-    """#1811, through the REAL apply seam.
-    """
+    """#1811, through the REAL apply seam."""
     _topology, preset = _seed_baseline_apply_environment(monkeypatch, tmp_path)
     candidate = _boosting_candidate(preset, boost_db=6.0)
     plan = _open_session_volume_plan(household_db=-6.0)
@@ -2297,8 +2283,7 @@ def test_apply_refuses_a_banked_candidate_after_pruning(monkeypatch, tmp_path):
 
 
 def test_the_ceiling_defers_under_a_live_claim_and_offers_no_recovery(monkeypatch):
-    """B1 at the host: the wall-clock ceiling fires on a LIVE session.
-    """
+    """B1 at the host: the wall-clock ceiling fires on a LIVE session."""
     plan, cam, _claim, clock = _live_measurement_session(monkeypatch)
     clock[0] += 3600.0  # walked away, well past the ceiling
     writes_before = cam.vol

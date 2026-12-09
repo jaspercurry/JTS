@@ -179,8 +179,7 @@ def _patch_topology(monkeypatch, topology: OutputTopology) -> None:
 
 
 def _passive_status(topology: OutputTopology) -> dict[str, Any]:
-    """A subless passive box's status, from the PRODUCTION derivation.
-    """
+    """A subless passive box's status, from the PRODUCTION derivation."""
     from jasper.active_speaker import measurement
 
     summed = measurement.active_summed_targets(topology)
@@ -287,8 +286,7 @@ def test_resolves_real_playback_device_from_a_verified_topology(monkeypatch):
 def test_a_stale_baseline_topology_opens_the_session_and_says_so(
     monkeypatch, caplog,
 ):
-    """Wave 7j: the topology-staleness block becomes a disclosure.
-    """
+    """Wave 7j: the topology-staleness block becomes a disclosure."""
     from jasper.active_speaker._common import BASELINE_TOPOLOGY_CHANGED
 
     topo = _topology(HIFIBERRY_DAC8X.id, 8, card_id="DAC8")

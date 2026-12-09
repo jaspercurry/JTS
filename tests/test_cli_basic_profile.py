@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""``jasper-basic-profile``: the machine surface on the basic-profile door.
-"""
+"""``jasper-basic-profile``: the machine surface on the basic-profile door."""
 from __future__ import annotations
 
 import json

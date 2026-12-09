@@ -260,8 +260,7 @@ async def test_device_observer_start_bounds_a_hung_connect(monkeypatch) -> None:
 
 
 async def test_device_observer_start_bounds_a_silent_bluez(monkeypatch) -> None:
-    """A bluetoothd that owns org.bluez but never answers must not hang start().
-    """
+    """A bluetoothd that owns org.bluez but never answers must not hang start()."""
 
     class _SilentObjectManager:
         async def call_get_managed_objects(self):

@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The CI routing policy: the fail-closed lane predicate and its registries.
-"""
+"""The CI routing policy: the fail-closed lane predicate and its registries."""
 
 from __future__ import annotations
 
@@ -399,8 +398,7 @@ def test_docs_bundle_registers_every_discoverable_doc_reading_test() -> None:
 
 
 def test_hand_registered_readers_are_exactly_what_discovery_cannot_see() -> None:
-    """Set EQUALITY, both directions, so neither side can rot silently.
-    """
+    """Set EQUALITY, both directions, so neither side can rot silently."""
 
     discovered = set(_scan(_reads_a_document, _DOC_READ_CALLS))
     registered = set(ci_classifier.DOCS_TEST_FILES)
@@ -540,8 +538,7 @@ def test_every_workflow_run_script_parses() -> None:
 
 
 def test_every_workflow_cancels_superseded_pull_request_runs() -> None:
-    """A superseded run must not keep occupying a finite runner slot.
-    """
+    """A superseded run must not keep occupying a finite runner slot."""
 
     workflows = sorted(
         path

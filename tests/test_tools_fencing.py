@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for the untrusted-content fencing seam.
-"""
+"""Unit tests for the untrusted-content fencing seam."""
 from __future__ import annotations
 
 from jasper.tools import (

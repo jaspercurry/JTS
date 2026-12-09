@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""bluetooth.avrcp — the A2DP-sink probe and AVRCP control over BlueZ D-Bus.
-"""
+"""bluetooth.avrcp — the A2DP-sink probe and AVRCP control over BlueZ D-Bus."""
 from __future__ import annotations
 
 import sys

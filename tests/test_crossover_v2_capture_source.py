@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The capture-source seam's contract (#2662, decision 13).
-"""
+"""The capture-source seam's contract (#2662, decision 13)."""
 from __future__ import annotations
 
 from jasper.web import correction_crossover_v2_evidence as v2evidence
@@ -42,8 +41,7 @@ class _WiredShapedAnswer:
 
 
 def test_the_wired_providers_shipped_answer_satisfies_the_contract():
-    """``WiredCaptureAnswer`` IS a ``CaptureAnswer`` as it stands.
-    """
+    """``WiredCaptureAnswer`` IS a ``CaptureAnswer`` as it stands."""
     assert isinstance(WiredCaptureAnswer(wav=b""), CaptureAnswer)
     assert isinstance(_WiredShapedAnswer(wav=b""), CaptureAnswer)
 
@@ -51,8 +49,7 @@ def test_the_wired_providers_shipped_answer_satisfies_the_contract():
 def test_a_contract_only_answer_satisfies_the_production_analyze_seam(
     monkeypatch,
 ):
-    """The analyze seam reads NOTHING beyond the contract's four attributes.
-    """
+    """The analyze seam reads NOTHING beyond the contract's four attributes."""
     from jasper.audio_measurement import program_analysis as pa_mod
     from jasper.audio_measurement.program import build_verify_program
     from jasper.audio_measurement.program_analysis import (
@@ -103,8 +100,7 @@ def test_a_contract_only_answer_satisfies_the_production_analyze_seam(
 
 
 def test_the_integrity_counter_keys_are_the_ledgers_real_read_set():
-    """The contract's tuple is what ``reconcile_capture_frames`` actually reads.
-    """
+    """The contract's tuple is what ``reconcile_capture_frames`` actually reads."""
     report = {
         key: index + 1 for index, key in enumerate(INTEGRITY_COUNTER_KEYS)
     }

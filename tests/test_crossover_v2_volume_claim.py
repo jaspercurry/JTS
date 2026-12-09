@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The volume seam filled: what the adapter owes that the owner does not.
-"""
+"""The volume seam filled: what the adapter owes that the owner does not."""
 
 from __future__ import annotations
 
@@ -57,8 +56,7 @@ async def _owner(fader: _Fader) -> VolumeOwner:
 
 
 async def test_a_release_after_an_acquire_that_raised_gives_nothing_back():
-    """The seam calls release on the failure path unconditionally.
-    """
+    """The seam calls release on the failure path unconditionally."""
     fader = _Fader()
     owner = await _owner(fader)
     fader.accept = False
@@ -89,8 +87,7 @@ async def test_a_second_release_is_a_no_op_and_hands_back_no_stale_handle():
 
 
 async def test_a_preempted_claim_proves_as_none_rather_than_its_own_level():
-    """Rank 1 is shared and rank 2 outranks it, mid-walk.
-    """
+    """Rank 1 is shared and rank 2 outranks it, mid-walk."""
     fader = _Fader()
     owner = await _owner(fader)
     claim = MeasurementVolumeClaim(owner)
@@ -117,8 +114,7 @@ async def test_a_claim_proves_its_level_while_it_is_the_one_in_effect():
 
 
 async def test_a_real_session_drives_the_adapter_through_the_seam():
-    """The seam is satisfied by SHAPE, so the proof is the call working.
-    """
+    """The seam is satisfied by SHAPE, so the proof is the call working."""
     fader = _Fader()
     owner = await _owner(fader)
     fakes = FakeSeams().replace(volume=MeasurementVolumeClaim(owner))
@@ -144,8 +140,7 @@ def _owner_over(fader: _Fader) -> VolumeOwner:
 
 
 async def test_a_second_acquire_at_the_same_level_is_the_claim_it_already_holds():
-    """Two callers, one session, one claim — and no conflict with itself.
-    """
+    """Two callers, one session, one claim — and no conflict with itself."""
     fader = _Fader(HOUSEHOLD_DB)
     claim = MeasurementVolumeClaim(_owner_over(fader))
 
@@ -157,8 +152,7 @@ async def test_a_second_acquire_at_the_same_level_is_the_claim_it_already_holds(
 
 
 async def test_a_second_acquire_at_a_DIFFERENT_level_is_refused():
-    """One declared level per session. A quiet re-level would hide the defect.
-    """
+    """One declared level per session. A quiet re-level would hide the defect."""
     fader = _Fader(HOUSEHOLD_DB)
     claim = MeasurementVolumeClaim(_owner_over(fader))
     await claim.acquire(MEASUREMENT_DB)
@@ -170,8 +164,7 @@ async def test_a_second_acquire_at_a_DIFFERENT_level_is_refused():
 
 
 async def test_another_holders_same_kind_claim_still_conflicts():
-    """The rule stays sharp for the holders it is actually about.
-    """
+    """The rule stays sharp for the holders it is actually about."""
     fader = _Fader(HOUSEHOLD_DB)
     owner = _owner_over(fader)
     await owner.acquire_level(ClaimKind.SESSION_MEASUREMENT, -9.0)
@@ -193,8 +186,7 @@ async def test_another_holders_same_kind_claim_still_conflicts():
 async def test_the_door_separates_a_conflict_from_an_unconfirmed_write(
     case, expected_reason, caplog,
 ):
-    """F2's honest surfacing: a reasoned refusal, never a bare failure.
-    """
+    """F2's honest surfacing: a reasoned refusal, never a bare failure."""
     fader = _Fader(HOUSEHOLD_DB)
     owner = _owner_over(fader)
     if case == "conflict":
@@ -224,8 +216,7 @@ async def test_a_door_with_no_claim_cannot_establish_and_says_so():
 
 
 async def test_the_doors_restore_refuses_a_declaration_the_fader_did_not_take():
-    """THE C3 RULING, at the door: declare_ok AND the fader actually landed.
-    """
+    """THE C3 RULING, at the door: declare_ok AND the fader actually landed."""
     fader = _Fader(HOUSEHOLD_DB)
     owner = _owner_over(fader)
     await owner.declare_household_level_db(HOUSEHOLD_DB)
@@ -245,8 +236,7 @@ async def test_the_doors_restore_refuses_a_declaration_the_fader_did_not_take():
 
 
 async def test_the_ladder_stops_on_a_deferral_and_leaves_the_exact_level_standing():
-    """B1+B2, as one pin: ONE surviving owner, a real live claim, no clobber.
-    """
+    """B1+B2, as one pin: ONE surviving owner, a real live claim, no clobber."""
     from jasper.active_speaker.session_volume_plan import (
         SessionVolumeOpenResult,
         SessionVolumePlan,

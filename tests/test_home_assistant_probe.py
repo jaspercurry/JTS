@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for jasper.service_state.home_assistant.probe_status and the doctor check.
-"""
+"""Tests for jasper.service_state.home_assistant.probe_status and the doctor check."""
 from __future__ import annotations
 
 

@@ -729,15 +729,13 @@ async def test_a_matching_digest_still_loads(tmp_path: Path):
 
 
 def test_same_config_file_never_raises_on_a_path_it_cannot_resolve(tmp_path: Path):
-    """The claim its docstring makes, and the reason it is load-bearing (#2537).
-    """
+    """The claim its docstring makes, and the reason it is load-bearing (#2537)."""
     assert same_config_file("/tmp/a\x00b.yml", "/tmp/a\x00b.yml") is True
     assert same_config_file("/tmp/a\x00b.yml", "/tmp/other.yml") is False
 
 
 def test_same_config_file_resolves_rather_than_string_compares(tmp_path: Path):
-    """One file, two spellings — the whole reason this is not ``==``.
-    """
+    """One file, two spellings — the whole reason this is not ``==``."""
     real = tmp_path / "config.yml"
     real.write_text("devices: {}\n", encoding="utf-8")
     link = tmp_path / "link.yml"
@@ -877,8 +875,7 @@ async def test_a_candidate_refused_before_load_is_put_back_in_place(
 async def test_a_rejected_apply_keeps_the_graph_it_emitted_when_not_in_place(
     tmp_path: Path,
 ):
-    """A rejected candidate that is not the running graph stays on disk.
-    """
+    """A rejected candidate that is not the running graph stays on disk."""
 
     cfg = tmp_path / "candidate.yml"
     cfg.write_text("---\nstale: true\n")
@@ -914,8 +911,7 @@ async def test_a_rejected_apply_keeps_the_graph_it_emitted_when_not_in_place(
 
 
 async def test_a_cancelled_in_place_apply_puts_the_candidate_back(tmp_path: Path):
-    """The FILE goes back; the box is deliberately not reloaded onto it.
-    """
+    """The FILE goes back; the box is deliberately not reloaded onto it."""
 
     cfg = tmp_path / "candidate.yml"
     cfg.write_text("---\nrunning: true\n")
@@ -989,8 +985,7 @@ async def test_a_cancelled_persist_keeps_the_graph_that_already_proved_itself(
 async def test_a_cancelled_apply_never_loads_a_candidate_it_was_not_running(
     tmp_path: Path,
 ):
-    """The recovery reload is in-place only.
-    """
+    """The recovery reload is in-place only."""
 
     cfg = tmp_path / "candidate.yml"
     cfg.write_text("---\nstale: true\n")

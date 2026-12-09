@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Node-driven behaviour pins for the shared front-end modules.
-"""
+"""Node-driven behaviour pins for the shared front-end modules."""
 from __future__ import annotations
 
 import json

@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for jasper.net.mdns — the ONE one-shot mDNS-SD browse primitive.
-"""
+"""Unit tests for jasper.net.mdns — the ONE one-shot mDNS-SD browse primitive."""
 from __future__ import annotations
 
 import sys

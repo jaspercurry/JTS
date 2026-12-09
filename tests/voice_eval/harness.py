@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Paid voice scenarios using production input, capture, usage and playback.
-"""
+"""Paid voice scenarios using production input, capture, usage and playback."""
 from __future__ import annotations
 
 import asyncio
@@ -106,8 +105,7 @@ def _build_test_registry(
     *,
     test_state: "dict[str, object] | None" = None,
 ) -> ToolRegistry:
-    """Build production tool packs with handles for assertions and cleanup.
-    """
+    """Build production tool packs with handles for assertions and cleanup."""
     registry = ToolRegistry()
     # Shared untrusted-content monitor, exactly as the daemon wires it. The
     # gmail/calendar tools stamp it; the home_assistant consequential-action
@@ -578,8 +576,7 @@ class VoiceEvalHarness:
 
     @staticmethod
     def extract_time_from_text(text: str):
-        """Parse the first HH:MM-shaped time, with an optional AM/PM suffix.
-        """
+        """Parse the first HH:MM-shaped time, with an optional AM/PM suffix."""
         m = re.search(
             r"\b(\d{1,2}):(\d{2})(?:\s*([ap])\.?\s*m\.?)?\b",
             (text or "").lower(),

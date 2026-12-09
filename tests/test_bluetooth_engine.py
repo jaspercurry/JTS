@@ -267,8 +267,7 @@ def _engine(reasons: list[str]) -> BluetoothEngine:
 
 
 def _default_reconcile_engine() -> BluetoothEngine:
-    """Deliberately constructed with NO ``accessory_reconcile=``.
-    """
+    """Deliberately constructed with NO ``accessory_reconcile=``."""
     return _wire_fakes(BluetoothEngine())
 
 
@@ -417,8 +416,7 @@ async def test_an_unwritable_request_keeps_the_device_action_successful(
 
 @pytest.mark.parametrize("bond_succeeds", (True, False))
 async def test_trust_follows_the_bond(bond_succeeds: bool):
-    """Trust is granted only once BlueZ has actually bonded the device.
-    """
+    """Trust is granted only once BlueZ has actually bonded the device."""
     engine = _engine([])
     bus = engine._bus
     assert isinstance(bus, _FakeBus)
@@ -448,8 +446,7 @@ async def test_pair_raises_the_bondable_flag_and_restores_it(
     monkeypatch,
     already_pairable: bool,
 ):
-    """BlueZ reads Pairable when it builds the pairing request.
-    """
+    """BlueZ reads Pairable when it builds the pairing request."""
     calls: list[bool] = []
 
     async def fake_state(_adapter=None):
@@ -475,8 +472,7 @@ async def test_pair_raises_the_bondable_flag_and_restores_it(
 async def test_pair_leaves_an_open_pairing_window_alone_when_it_cannot_read_it(
     monkeypatch,
 ):
-    """An unreadable adapter is not the same answer as "was off".
-    """
+    """An unreadable adapter is not the same answer as "was off"."""
     calls: list[bool] = []
 
     async def failing_state(_adapter=None):
@@ -593,8 +589,7 @@ async def test_engine_start_bounds_a_hung_connect_and_arms_recovery(monkeypatch)
 
 
 async def test_engine_start_arms_recovery_when_the_bus_socket_is_absent(monkeypatch):
-    """The dominant boot failure raises in the constructor, not in connect().
-    """
+    """The dominant boot failure raises in the constructor, not in connect()."""
 
     def _refused(**_kwargs):
         raise ConnectionRefusedError("system bus socket refused")
@@ -613,8 +608,7 @@ async def test_engine_start_arms_recovery_when_the_bus_socket_is_absent(monkeypa
 
 
 async def test_bus_recovery_restarts_an_observer_that_never_completed_init():
-    """A deferred bootstrap must not strand the live device list forever.
-    """
+    """A deferred bootstrap must not strand the live device list forever."""
 
     adapter = _FakeAdapter()
     engine = _scan_engine(adapter)

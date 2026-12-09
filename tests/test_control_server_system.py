@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Route tests for ``jasper.control.handlers.system``.
-"""
+"""Route tests for ``jasper.control.handlers.system``."""
 
 from __future__ import annotations
 
@@ -53,8 +52,7 @@ _IMPORTED_FIXTURES = (
 
 @pytest.fixture
 def diagnostics_snapshot(monkeypatch, tmp_path):
-    """Point /system/diagnostics at a private snapshot with no run in flight.
-    """
+    """Point /system/diagnostics at a private snapshot with no run in flight."""
     import jasper.control.handlers.system as system_routes
 
     path = tmp_path / "doctor-result.json"
@@ -101,8 +99,7 @@ _DOCTOR_START = ("start", ["jasper-doctor-json.service"], 5.0, True)
 def test_diagnostics_serves_the_cached_oneshot_and_runs_no_doctor(
     server_with_coordinator, monkeypatch, diagnostics_snapshot,
 ):
-    """A fresh snapshot is served verbatim and nothing runs the doctor here.
-    """
+    """A fresh snapshot is served verbatim and nothing runs the doctor here."""
     from jasper.cli import doctor as doctor_mod
     from jasper.cli.doctor import _harness as doctor_harness
     from jasper.control.handlers import system as system_routes
@@ -782,8 +779,7 @@ def test_state_wire_key_set_is_the_pinned_set(
 async def test_state_section_read_past_the_deadline_reports_unavailable(
     monkeypatch, tmp_path,
 ):
-    """One deadline bounds the whole payload, not just the daemon fan-out.
-    """
+    """One deadline bounds the whole payload, not just the daemon fan-out."""
     from tests.test_wire_contracts import _state_payload
 
     released = threading.Event()
@@ -1126,8 +1122,7 @@ def test_state_audio_metrics_sanitize_non_finite_values(
 def test_state_audio_metrics_publish_every_playback_channel(
     server_with_coordinator, monkeypatch, tmp_path,
 ):
-    """#2668: a 4-output active-crossover box must publish four levels.
-    """
+    """#2668: a 4-output active-crossover box must publish four levels."""
     import jasper.audio_control.camilla as camilla_mod
 
     base, _ = server_with_coordinator

@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Contracts for the DAC-content return ring platform (#3118, PR-1).
-"""
+"""Contracts for the DAC-content return ring platform (#3118, PR-1)."""
 
 from __future__ import annotations
 
@@ -60,8 +59,7 @@ def _read(path: Path) -> str:
 
 
 def _rust_production_half(path: Path) -> str:
-    """A Rust source with its ``#[cfg(test)]`` module cut off.
-    """
+    """A Rust source with its ``#[cfg(test)]`` module cut off."""
     return re.split(
         r"^#\[cfg\(test\)\]", _read(path), maxsplit=1, flags=re.MULTILINE
     )[0]
@@ -71,8 +69,7 @@ def _rust_production_half(path: Path) -> str:
 
 
 def test_the_dac_content_confd_declares_exactly_one_pcm_and_it_is_the_return_ring():
-    """One file, one block, and its name is the one Python hands consumers.
-    """
+    """One file, one block, and its name is the one Python hands consumers."""
     conf = _read(_DAC_CONTENT_CONF)
     declared = re.findall(r"^\s*pcm\.([A-Za-z0-9_]+)\s*\{", conf, re.MULTILINE)
     assert declared == [DAC_CONTENT_RING_PCM], (
@@ -84,8 +81,7 @@ def test_the_dac_content_confd_declares_exactly_one_pcm_and_it_is_the_return_rin
 
 
 def test_the_dac_content_confd_is_structurally_one_block_and_nothing_else():
-    """Catches MALFORMATION and the ALIAS form, which key names cannot.
-    """
+    """Catches MALFORMATION and the ALIAS form, which key names cannot."""
     stripped = _strip_conf_comments(_read(_DAC_CONTENT_CONF))
     assert stripped.count('"') % 2 == 0, (
         f"{_DAC_CONTENT_CONF.name} has an odd number of double quotes — an "
@@ -110,8 +106,7 @@ def test_the_dac_content_confd_is_structurally_one_block_and_nothing_else():
 
 
 def test_the_dac_content_confd_uses_only_keys_the_ioplug_accepts():
-    """Every key in the block is one the C parser handles, derived from the C.
-    """
+    """Every key in the block is one the C parser handles, derived from the C."""
     accepted = set(re.findall(r'strcmp\(id,\s*"([A-Za-z0-9_]+)"\)', _read(_IOPLUG_C)))
     assert {
         "path",
@@ -143,8 +138,7 @@ def test_the_dac_content_confd_uses_only_keys_the_ioplug_accepts():
 
 
 def test_the_dac_content_ring_geometry_is_inside_the_plugins_bounds():
-    """``n_slots`` and the slot BYTE size are range-checked by the C at open.
-    """
+    """``n_slots`` and the slot BYTE size are range-checked by the C at open."""
     header = _read(_IOPLUG_H)
     min_slots = _c_define("JTS_RING_MIN_SLOTS", header)
     max_slots = _c_define("JTS_RING_MAX_SLOTS", header)
@@ -179,8 +173,7 @@ def test_the_dac_content_ring_geometry_is_inside_the_plugins_bounds():
 
 
 def _confd_field(key: str) -> str:
-    """The single value the DAC-content block declares for ``key``.
-    """
+    """The single value the DAC-content block declares for ``key``."""
 
     readers = {
         "period_frames": lambda: ring_conf.ring_conf_period_frames(
@@ -214,8 +207,7 @@ def _confd_field(key: str) -> str:
     ],
 )
 def test_the_confd_block_and_the_python_constants_agree(key, constant):
-    """The ALSA file and :mod:`jasper.multiroom.dac_content_ring` are one fact.
-    """
+    """The ALSA file and :mod:`jasper.multiroom.dac_content_ring` are one fact."""
     assert _confd_field(key) == str(constant), (
         f"{_DAC_CONTENT_CONF.name}'s `{key}` and dac_content_ring.py disagree: "
         f"conf.d={_confd_field(key)!r} vs constant={constant!r}"
@@ -223,8 +215,7 @@ def test_the_confd_block_and_the_python_constants_agree(key, constant):
 
 
 def test_the_dac_content_ring_slot_is_the_boxs_ring_slot():
-    """SLOT == READER PERIOD, and that period is the box's ring slot (#3656).
-    """
+    """SLOT == READER PERIOD, and that period is the box's ring slot (#3656)."""
     assert DAC_CONTENT_RING_PERIOD_FRAMES == RING_SLOT_FRAMES
 
     from jasper.audio_hardware.dac import all_profiles
@@ -251,8 +242,7 @@ def test_the_dac_content_ring_slot_is_the_boxs_ring_slot():
 def test_the_reader_side_rust_constants_agree_with_the_python_ones(
     rust_const, rust_type, constant
 ):
-    """The THIRD declarer the module docstring names: outputd's Rust config.
-    """
+    """The THIRD declarer the module docstring names: outputd's Rust config."""
     literal = f'"{constant}"' if rust_type == "&str" else str(constant)
     needle = f"pub const {rust_const}: {rust_type} = {literal};"
     assert _rust_declares_line(_OUTPUTD_CONFIG_RS, needle), (
@@ -263,8 +253,7 @@ def test_the_reader_side_rust_constants_agree_with_the_python_ones(
 
 
 def test_the_reader_side_period_is_read_from_the_shared_crate_not_respelled():
-    """The PERIOD, unlike the path and the depth, is not spelled per daemon.
-    """
+    """The PERIOD, unlike the path and the depth, is not spelled per daemon."""
     needle = "pub const DAC_CONTENT_RING_PERIOD_FRAMES: u32 = jasper_ring::RING_SLOT_FRAMES;"
     assert _rust_declares_line(_OUTPUTD_CONFIG_RS, needle), (
         f"{_OUTPUTD_CONFIG_RS.name} must spell `{needle}` as a declaration — the "
@@ -277,8 +266,7 @@ def test_the_reader_side_period_is_read_from_the_shared_crate_not_respelled():
 
 
 def test_the_rust_ring_arm_opens_the_wire_python_and_the_confd_declare():
-    """FORMAT and CHANNELS, pinned where the reader actually spells them.
-    """
+    """FORMAT and CHANNELS, pinned where the reader actually spells them."""
     calls = re.findall(
         r"ShmRingSource::new\(\s*[^,]+,\s*[^,]+,\s*(\d+),\s*SampleFormat::(\w+)\s*,",
         _rust_production_half(_OUTPUTD_DAC_CONTENT_RS),
@@ -303,8 +291,7 @@ def test_the_rust_ring_arm_opens_the_wire_python_and_the_confd_declare():
 
 
 def test_the_ring_readers_rate_is_the_one_rate_this_box_runs():
-    """The RATE axis — the only one no declarer but the reader carries.
-    """
+    """The RATE axis — the only one no declarer but the reader carries."""
     assert RING_ABI["rate_hz"] == _RING_RATE_HZ, (
         f"the ring ABI carries {RING_ABI['rate_hz']} Hz where this file's "
         f"timing claims are computed at {_RING_RATE_HZ} Hz"
@@ -312,8 +299,7 @@ def test_the_ring_readers_rate_is_the_one_rate_this_box_runs():
 
 
 def test_the_dac_content_ring_asks_to_be_paced():
-    """``pace_nominal 1``, for the same reason the grouping ring declares it.
-    """
+    """``pace_nominal 1``, for the same reason the grouping ring declares it."""
     conf = _read(_DAC_CONTENT_CONF)
     body = conf[conf.index("{") + 1 : conf.rindex("}")]
     assert re.search(r"^\s*pace_nominal\s+1\s*$", body, re.MULTILINE), (
@@ -333,8 +319,7 @@ def test_the_confd_path_key_is_the_ring_file_python_names():
 
 
 def test_the_installer_ships_the_dac_content_confd():
-    """Placed by the same helper as its three siblings, at the same mode.
-    """
+    """Placed by the same helper as its three siblings, at the same mode."""
     platform = _read(_RING_PLATFORM_SH)
     assert "63-jts-ring-dac-content.conf" in platform
     assert re.search(

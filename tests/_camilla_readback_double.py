@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""A CamillaDSP double that default-fills its readback the way the real DSP does.
-"""
+"""A CamillaDSP double that default-fills its readback the way the real DSP does."""
 
 from __future__ import annotations
 
@@ -56,8 +55,7 @@ def _fill(target: Any, defaults: dict[str, Any]) -> None:
 
 
 def camilla_default_filled(text: str) -> str:
-    """Return ``text`` as CamillaDSP itself would serialize it.
-    """
+    """Return ``text`` as CamillaDSP itself would serialize it."""
 
     parsed = yaml.safe_load(text)
     if not isinstance(parsed, dict):

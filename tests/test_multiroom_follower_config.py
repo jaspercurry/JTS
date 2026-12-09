@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Active-follower CamillaDSP apply/restore arm (distributed-active Slice 3).
-"""
+"""Active-follower CamillaDSP apply/restore arm (distributed-active Slice 3)."""
 from __future__ import annotations
 
 from jasper.audio_routes.output_topology import OutputTopologyError
@@ -399,8 +398,7 @@ def test_live_proof_waits_for_reload_to_replace_the_previous_graph(monkeypatch):
 
 
 def test_live_proof_failure_carries_the_boundary_message(monkeypatch) -> None:
-    """The raised error must carry the issue MESSAGE, not just its code.
-    """
+    """The raised error must carry the issue MESSAGE, not just its code."""
 
     monkeypatch.setattr(
         output_topology_mod,
@@ -444,8 +442,7 @@ def test_reconcile_logs_the_boundary_reason_not_just_the_code(
     tmp_path,
     caplog,
 ) -> None:
-    """END TO END: the boundary's reason must reach the journal line.
-    """
+    """END TO END: the boundary's reason must reach the journal line."""
 
     monkeypatch.setattr(
         fc,

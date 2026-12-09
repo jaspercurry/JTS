@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The rear comparison a finished ``rear`` round carries in its packet.
-"""
+"""The rear comparison a finished ``rear`` round carries in its packet."""
 
 from __future__ import annotations
 

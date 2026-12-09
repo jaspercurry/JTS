@@ -254,8 +254,7 @@ def test_request_succeeds_when_target_did_but_sibling_failed(tmp_path, caplog):
 
 
 def test_sibling_failure_names_the_sibling_that_actually_failed(tmp_path, caplog):
-    """#2175 — the warning must name the FAILING source, not just the pressed one.
-    """
+    """#2175 — the warning must name the FAILING source, not just the pressed one."""
 
     env_path = str(tmp_path / "intent.env")
     status_path = str(tmp_path / "status.json")

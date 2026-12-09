@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Handler-level tests for the /assistant/tools/ catalog wizard.
-"""
+"""Handler-level tests for the /assistant/tools/ catalog wizard."""
 from __future__ import annotations
 
 from jasper.control import service_restart

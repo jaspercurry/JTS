@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Ring-B eligibility of the saved topology's output contract.
-"""
+"""Ring-B eligibility of the saved topology's output contract."""
 
 from __future__ import annotations
 
@@ -51,8 +50,7 @@ def test_active_topologies_do_not_support_ring():
 
 
 def test_stereo_ring_eligibility_implies_flat_dac_permission():
-    """A Ring-B width exists only where a flat program may reach the DAC.
-    """
+    """A Ring-B width exists only where a flat program may reach the DAC."""
     shapes = [
         _topology([]),
         _full_range_stereo(),
@@ -97,8 +95,7 @@ def test_ring_channels_for_topology_answers_the_eligibility_table():
 
 
 def test_roleful_topology_has_no_ring_width_despite_a_declared_active_lane():
-    """An active-crossover box is ineligible, not "eligible at N channels".
-    """
+    """An active-crossover box is ineligible, not "eligible at N channels"."""
     active = _active_topology("stereo", "active_2_way")
     assert ring_channels_for_topology(active) is None
 
@@ -114,8 +111,7 @@ def test_roleful_topology_has_no_ring_width_despite_a_declared_active_lane():
 
 
 def _apple_dongle_shipped_default() -> OutputTopology:
-    """The out-of-box shipped-default Apple USB-C dongle topology.
-    """
+    """The out-of-box shipped-default Apple USB-C dongle topology."""
     return OutputTopology.from_mapping(
         {
             "artifact_schema_version": 1,
@@ -152,8 +148,7 @@ def _apple_dongle_shipped_default() -> OutputTopology:
 
 
 def _apple_dongle_with_stale_subwoofer() -> OutputTopology:
-    """A plain Apple dongle box carrying a STALE subwoofer speaker_group.
-    """
+    """A plain Apple dongle box carrying a STALE subwoofer speaker_group."""
     return OutputTopology.from_mapping(
         {
             "artifact_schema_version": 1,

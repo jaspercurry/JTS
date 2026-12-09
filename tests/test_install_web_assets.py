@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""install_web_assets (deploy/lib/install/web-assets.sh).
-"""
+"""install_web_assets (deploy/lib/install/web-assets.sh)."""
 from __future__ import annotations
 
 import stat
@@ -194,8 +193,7 @@ def _comm_expresses_utf8_collation_bug(lang: str) -> bool:
 
 
 def test_prune_survives_ambient_utf8_locale(tmp_path: Path):
-    """comm must diff under its own C collation, not the caller's locale.
-    """
+    """comm must diff under its own C collation, not the caller's locale."""
     for lang in ("en_GB.UTF-8", "en_US.UTF-8"):
         if _comm_expresses_utf8_collation_bug(lang):
             break
@@ -221,8 +219,7 @@ def test_manifest_name_parity_between_installer_and_doctor():
 
 
 def test_manifest_lands_atomically_and_orphaned_temps_are_swept(tmp_path: Path):
-    """The manifest is temp-written next to itself and renamed into place.
-    """
+    """The manifest is temp-written next to itself and renamed into place."""
     repo = _fake_repo(tmp_path)
     web_root = tmp_path / "web"
     assets = web_root / "assets"
@@ -242,8 +239,7 @@ def test_manifest_lands_atomically_and_orphaned_temps_are_swept(tmp_path: Path):
 
 
 def test_every_repo_asset_matches_the_copy_shape():
-    """Every file under deploy/assets/ must be copyable by the function.
-    """
+    """Every file under deploy/assets/ must be copyable by the function."""
     offenders: list[str] = []
     for path in sorted(ASSETS_DIR.rglob("*")):
         if path.is_dir():
@@ -268,8 +264,7 @@ def test_every_repo_asset_matches_the_copy_shape():
 
 
 def test_real_repo_assets_round_trip_through_doctor(monkeypatch, tmp_path: Path):
-    """Installer writes, doctor reads — against the real asset tree.
-    """
+    """Installer writes, doctor reads — against the real asset tree."""
     from jasper.cli.doctor import web as doctor_web
 
     web_root = tmp_path / "web"

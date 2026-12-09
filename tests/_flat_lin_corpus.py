@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Shared root, skip gate and sweep anchors for the cdhorn capture corpus.
-"""
+"""Shared root, skip gate and sweep anchors for the cdhorn capture corpus."""
 from __future__ import annotations
 
 import os

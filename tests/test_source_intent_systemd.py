@@ -127,8 +127,7 @@ def test_source_intent_reconcile_is_bounded_without_bluez_ordering_cycle() -> No
 
 
 def test_max_failed_reset_transitions_matches_local_source_registry() -> None:
-    """jasper.platform.source_intent_units freezes this count to stay stdlib-only.
-    """
+    """jasper.platform.source_intent_units freezes this count to stay stdlib-only."""
     live = sum(
         1 if lifecycle.source == Source.USBSINK else len(lifecycle.runtime_units)
         for lifecycle in local_source_lifecycles()
@@ -299,8 +298,7 @@ def _never_stays_complete(name: str) -> bool:
 
 
 def test_dependencies_that_never_stay_complete_are_inside_the_client_bound() -> None:
-    """A pulled dependency that is never still complete is paid for every start.
-    """
+    """A pulled dependency that is never still complete is paid for every start."""
 
     requeued: dict[str, dict[str, float]] = {}
     for unit, path in SOURCE_UNIT_FILES.items():
@@ -325,8 +323,7 @@ def test_dependencies_that_never_stay_complete_are_inside_the_client_bound() -> 
 
 
 def test_gadget_dependency_mirror_matches_the_units_it_pulls_and_orders() -> None:
-    """The gadget budgets its whole pulled+ordered set, not just the oneshot.
-    """
+    """The gadget budgets its whole pulled+ordered set, not just the oneshot."""
 
     gadget = "jasper-usbgadget.service"
     modelled = units._USB_GADGET_START_DEPENDENCY_SEC
@@ -339,8 +336,7 @@ def test_gadget_dependency_mirror_matches_the_units_it_pulls_and_orders() -> Non
 
 
 def test_gadget_phase_model_matches_its_shipped_command_count() -> None:
-    """A command added to the gadget re-derives its bound instead of eroding it.
-    """
+    """A command added to the gadget re-derives its bound instead of eroding it."""
 
     start_keys = ("ExecCondition", "ExecStartPre", "ExecStart", "ExecStartPost")
     stop_keys = ("ExecStop", "ExecStopPost")
@@ -382,8 +378,7 @@ def test_gadget_phase_model_matches_its_shipped_command_count() -> None:
 
 
 def test_owner_client_bounds_mirror_their_shipped_unit_ceilings() -> None:
-    """An owner client must outlast the whole oneshot activation it joins.
-    """
+    """An owner client must outlast the whole oneshot activation it joins."""
 
     for unit, client in units._OWNER_UNIT_ACTION_TIMEOUT_SEC.items():
         text = (ROOT / "deploy/systemd" / unit).read_text(encoding="utf-8")

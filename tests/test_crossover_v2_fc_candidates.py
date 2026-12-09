@@ -65,8 +65,7 @@ def test_every_bound_has_a_named_reason(fc, floor, ceiling, expected):
 
 
 def test_only_a_declared_hard_band_can_refuse_a_corner():
-    """#2870's whole content, pinned as a property rather than a table.
-    """
+    """#2870's whole content, pinned as a property rather than a table."""
     for fc in range(int(JTS3_HF_FLOOR_HZ), int(JTS3_WOOFER_CEILING_HZ) + 1, 50):
         assert _fc_rejection(
             float(fc), JTS3_HF_FLOOR_HZ, JTS3_WOOFER_CEILING_HZ,
@@ -81,8 +80,7 @@ def test_only_a_declared_hard_band_can_refuse_a_corner():
 
 
 def test_the_refusal_vocabulary_is_exactly_the_two_damage_stops():
-    """The retired code is gone from the vocabulary, not merely unreachable.
-    """
+    """The retired code is gone from the vocabulary, not merely unreachable."""
     from jasper.active_speaker.crossover_v2 import corner_admissibility
 
     assert not hasattr(corner_admissibility, "FC_REJECT_OUTSIDE_SEARCH_BAND")

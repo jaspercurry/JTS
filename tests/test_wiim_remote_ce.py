@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Contract tests for the WiiM Remote 2 BLE connection-event reservation.
-"""
+"""Contract tests for the WiiM Remote 2 BLE connection-event reservation."""
 from __future__ import annotations
 
 import inspect
@@ -92,8 +91,7 @@ def _comment_block_above(assignment: str) -> str:
 
 
 def test_supervision_timeout_pending_measurement_marker_is_a_tripwire():
-    """The supervision timeout is the one forced parameter we have NOT verified.
-    """
+    """The supervision timeout is the one forced parameter we have NOT verified."""
     block = _comment_block_above("SUPERVISION_TIMEOUT = ")
     assert "PENDING HARDWARE MEASUREMENT" in block, (
         "the PENDING HARDWARE MEASUREMENT marker was removed from the comment "
@@ -391,8 +389,7 @@ def test_confirm_target_requires_handle_address_and_le_link_to_all_agree():
 
 
 def test_apply_reservation_sends_nothing_when_the_handle_changed_owner(monkeypatch):
-    """The TOCTOU guard, at the only place it can be enforced.
-    """
+    """The TOCTOU guard, at the only place it can be enforced."""
     sock = _FakeSocket([_update_complete(0x00, 0x0040)])
     monkeypatch.setattr(ce, "_hci_socket", lambda: sock)
     # By send time the handle belongs to somebody else.
@@ -460,8 +457,7 @@ def test_run_reads_bluez_before_enumerating_connections(monkeypatch):
 
 
 def test_apply_reservation_reports_a_failed_confirm_enumeration_honestly(monkeypatch):
-    """The confirm-time ioctl is not the send path.
-    """
+    """The confirm-time ioctl is not the send path."""
     sock = _FakeSocket([_update_complete(0x00, 0x0040)])
     monkeypatch.setattr(ce, "_hci_socket", lambda: sock)
 

@@ -343,8 +343,7 @@ def test_every_registry_code_renders_without_error(code, template):
 
 
 def test_every_in_flow_action_the_envelope_mints_is_machine_actionable():
-    """One flow, N drivers: a decision must be performable without a browser.
-    """
+    """One flow, N drivers: a decision must be performable without a browser."""
     offenders: list[tuple[str, str]] = []
     for name, env in _every_screen_envelope().items():
         actions = [env.get("next_action"), *(env.get("alternate_actions") or [])]

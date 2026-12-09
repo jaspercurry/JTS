@@ -39,8 +39,7 @@ def test_configured_path_matches_legacy_through_analyzer_and_fitter(
     monkeypatch,
     identity_protection,
 ):
-    """One shared H makes neutral M*C/P and legacy H*C equivalent end to end.
-    """
+    """One shared H makes neutral M*C/P and legacy H*C equivalent end to end."""
     configured = {
         "woofer": (CrossoverSection(FC_HZ, 4, False),),
         "tweeter": (CrossoverSection(FC_HZ, 4, True),),

@@ -108,8 +108,7 @@ def test_default_preamp_is_inert_so_boosts_boost():
 
 
 def test_a_configured_trim_applies_even_on_a_flat_profile():
-    """The dropped promise, pinned in the direction it now runs.
-    """
+    """The dropped promise, pinned in the direction it now runs."""
     yaml = emit_sound_config(
         SoundProfile(enabled=True, curve_id="flat"), output_trim_db=6.0
     )
@@ -123,8 +122,7 @@ def _legacy_correction_config_text(
     *,
     peqs_right: list[PeqFilter] | None = None,
 ) -> str:
-    """Minimal historical correction-emitter shape for parser compatibility.
-    """
+    """Minimal historical correction-emitter shape for parser compatibility."""
     lines = ["---", "filters:"]
     for prefix, filters in (("peq_", peqs), ("peq_r", peqs_right or [])):
         for i, peq in enumerate(filters, start=1):
@@ -651,8 +649,7 @@ def _stereo_topology():
 
 
 def _room_prefix(yaml_text: str, channel: int = 0) -> list[str]:
-    """The chain's ROOM segment: everything before the preference frame.
-    """
+    """The chain's ROOM segment: everything before the preference frame."""
     names = _pipeline_names(yaml_text, channel)
     inner = names.split("[", 1)[1].rsplit("]", 1)[0]
     chain = [n.strip() for n in inner.split(",")]
@@ -722,8 +719,7 @@ def _unconfigured_draft():
 
 
 def _composite_mono_topology():
-    """A mono cabinet on a dual-Apple composite sink.
-    """
+    """A mono cabinet on a dual-Apple composite sink."""
     from jasper.audio_routes.output_topology import OutputTopology
 
     return OutputTopology.from_mapping({
@@ -778,8 +774,7 @@ def _channel_filter_names(doc, channel: int) -> list[str]:
 def test_master_gain_folds_both_program_channels_only_onto_a_declared_mono_output(
     make_topology, fold_output
 ):
-    """One full-range speaker on a 2-channel amp must hear the WHOLE program.
-    """
+    """One full-range speaker on a 2-channel amp must hear the WHOLE program."""
     import yaml as yaml_lib
 
     from jasper.active_speaker.camilla_names import output_commission_mute_name
@@ -822,8 +817,7 @@ def test_master_gain_folds_both_program_channels_only_onto_a_declared_mono_outpu
 
 
 def test_mono_fold_is_refused_when_it_would_leave_an_output_live():
-    """The fold and the complement mute are two halves of one answer.
-    """
+    """The fold and the complement mute are two halves of one answer."""
     from jasper.sound.camilla_yaml import FLAT_GRAPH_WIDTH
 
     # Fold with no mute at all: channel 1 stays live on an undeclared output.
@@ -840,8 +834,7 @@ def test_mono_fold_is_refused_when_it_would_leave_an_output_live():
 
 
 def test_composite_sink_is_never_index_muted():
-    """A dual-Apple composite puts L on output 0 and R on output 2.
-    """
+    """A dual-Apple composite puts L on output 0 and R on output 2."""
     from jasper.audio_routes.output_topology import OutputTopology
     from jasper.sound.camilla_yaml import emit_flat_outputd_cutover_config
 
@@ -877,8 +870,7 @@ def test_composite_sink_is_never_index_muted():
 
 
 def test_out_of_width_assignment_is_never_index_muted():
-    """A claim on output 5 proves the graph is not addressing outputs by index.
-    """
+    """A claim on output 5 proves the graph is not addressing outputs by index."""
     from jasper.audio_routes.output_topology import OutputTopology
     from jasper.sound.camilla_yaml import emit_flat_outputd_cutover_config
 
@@ -932,8 +924,7 @@ def test_muted_outputs_none_and_empty_are_byte_identical_to_default():
 
 
 def test_muted_outputs_leaves_the_CLAIMED_channel_byte_identical():
-    """Muting one channel must not perturb the other's chain.
-    """
+    """Muting one channel must not perturb the other's chain."""
     profile = SoundProfile(enabled=False)
     baseline = emit_sound_config(profile)
     width_matched = emit_sound_config(profile, muted_outputs=[1])
@@ -967,8 +958,7 @@ def test_every_width_this_emitter_uses_is_one_the_ring_accepts():
 
 @pytest.mark.parametrize("width", [2, 3, 4, 8])
 def test_width_moves_the_outputs_and_never_the_program(width):
-    """A wide graph gains OUTPUTS; the program it carries stays stereo.
-    """
+    """A wide graph gains OUTPUTS; the program it carries stays stereo."""
     import yaml as yaml_lib
 
     from jasper.sound.camilla_yaml import FLAT_PROGRAM_WIDTH
@@ -999,8 +989,7 @@ def test_width_moves_the_outputs_and_never_the_program(width):
 def test_a_wide_graph_carries_the_program_and_mutes_every_other_output(
     fold_output,
 ):
-    """Width 4: the program reaches its declared dests, the rest are silent.
-    """
+    """Width 4: the program reaches its declared dests, the rest are silent."""
     import yaml as yaml_lib
 
     from jasper.active_speaker.camilla_names import STARTUP_MUTE_GAIN_DB
@@ -1298,8 +1287,7 @@ def test_production_call_shape_missing_topology_renders_the_golden(
 def test_production_call_shape_corrupt_topology_renders_the_golden_without_raising(
     tmp_path, monkeypatch
 ):
-    """A corrupt topology must not take the RENDER down.
-    """
+    """A corrupt topology must not take the RENDER down."""
     from jasper.sound.camilla_yaml import emit_flat_outputd_cutover_config
 
     artifact = tmp_path / "output_topology.json"

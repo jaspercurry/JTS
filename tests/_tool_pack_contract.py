@@ -82,8 +82,7 @@ def transit_tool_stubs() -> list[Any]:
 
 
 def full_tool_deps(**overrides: Any) -> ToolDeps:
-    """Gate-satisfying sentinel deps for the complete shipped registry.
-    """
+    """Gate-satisfying sentinel deps for the complete shipped registry."""
     deps = _sentinel_tool_deps()
     return replace(deps, **overrides) if overrides else deps
 
@@ -169,8 +168,7 @@ def assert_capability_pack_contract(
     expected_timeouts: Mapping[str, float],
     expected_risk_flags: Mapping[str, dict[str, bool]],
 ) -> None:
-    """Checklist for the source-neutral pack boundary.
-    """
+    """Checklist for the source-neutral pack boundary."""
     assert pack.name == expected_pack_name
     assert pack.category == expected_category
     assert pack.catalog_pack is not None

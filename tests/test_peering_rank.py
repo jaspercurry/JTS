@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for jasper.peering.rank.
-"""
+"""Unit tests for jasper.peering.rank."""
 from __future__ import annotations
 
 import pytest

@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Paid voice fixtures share one connection and one session event loop.
-"""
+"""Paid voice fixtures share one connection and one session event loop."""
 from __future__ import annotations
 
 import os
@@ -19,8 +18,7 @@ VOICE_EVAL_TIMEOUT_S = 900
 
 
 def pytest_collection_modifyitems(items) -> None:
-    """Pin paid tests to the loop that owns the connection tasks.
-    """
+    """Pin paid tests to the loop that owns the connection tasks."""
     suite_dir = os.path.dirname(os.path.abspath(__file__))
     for item in items:
         if str(item.fspath).startswith(suite_dir):

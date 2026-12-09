@@ -152,8 +152,7 @@ def test_tracking_error_is_level_offset_invariant():
 
 
 def test_the_notch_excluded_gate_is_level_offset_invariant_too():
-    """The VERIFY gate itself, not just its sibling (#1811).
-    """
+    """The VERIFY gate itself, not just its sibling (#1811)."""
     freqs = np.geomspace(1_000.0, 16_000.0, 300)
     predicted = -3.0 * np.log2(freqs / 4_000.0)
     ripple = 0.4 * np.sin(np.log(freqs))
@@ -297,8 +296,7 @@ def _notched_prediction(freqs, *, center_hz, depth_db=25.0, width_oct=1.0 / 12.0
 
 
 def test_the_mask_is_the_bin_set_the_notch_excluded_comparator_grades():
-    """One owner for the bin choice, pinned by identity, not by inspection.
-    """
+    """One owner for the bin choice, pinned by identity, not by inspection."""
     freqs = np.geomspace(500.0, 8000.0, 3000)
     band = (800.0, 6000.0)
     predicted_db = _notched_prediction(freqs, center_hz=2000.0)

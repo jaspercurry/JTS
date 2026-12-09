@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for jasper.multiroom.reconcile.
-"""
+"""Unit tests for jasper.multiroom.reconcile."""
 
 from __future__ import annotations
 
@@ -2972,8 +2971,7 @@ def _refuse_follower_bond(monkeypatch):
 def test_the_period_gate_reads_what_outputd_loads_not_what_policy_intends(
     tmp_path, monkeypatch, base_env, outputd_env, expect_armed,
 ):
-    """THE GATE'S INPUT IS THE DAEMON'S, layer for layer.
-    """
+    """THE GATE'S INPUT IS THE DAEMON'S, layer for layer."""
     from jasper.audio_control.audio_runtime_plan import outputd_period_frames_as_loaded
     from jasper.multiroom.dac_content_ring import dac_content_ring_servable
 
@@ -3004,8 +3002,7 @@ def test_the_period_gate_reads_what_outputd_loads_not_what_policy_intends(
 def test_the_merged_env_outputd_starts_with_never_pairs_marker_and_bridge(
     tmp_path, monkeypatch, armed,
 ):
-    """THE SHAPE OUTPUTD ACTUALLY BOOTS ON, through both env layers.
-    """
+    """THE SHAPE OUTPUTD ACTUALLY BOOTS ON, through both env layers."""
     from jasper.platform.env_load import outputd_reconciled_env
     from jasper.dsp_control.fanin_coupling import OUTPUTD_CONTENT_BRIDGE_ENV_VAR
 
@@ -3044,8 +3041,7 @@ def test_the_merged_env_outputd_starts_with_never_pairs_marker_and_bridge(
 def test_every_dac_profile_arms_the_return_ring_exactly_when_its_period_fits(
     profile_id,
 ):
-    """THE DAC-PROFILE x MARKER MATRIX (#3656).
-    """
+    """THE DAC-PROFILE x MARKER MATRIX (#3656)."""
 
     from jasper.multiroom.grouping_env import outputd_grouping_env
 

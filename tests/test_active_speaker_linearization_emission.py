@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Layer-1a driver-linearization EMISSION (#1668 PR-D).
-"""
+"""Layer-1a driver-linearization EMISSION (#1668 PR-D)."""
 
 from __future__ import annotations
 
@@ -236,8 +235,7 @@ def test_linearization_taper_gets_its_own_name_and_definition():
 
 
 def test_baseline_write_logs_the_shelf_realization(tmp_path, caplog):
-    """The write-time event dates the PR-L2 emission change per speaker.
-    """
+    """The write-time event dates the PR-L2 emission change per speaker."""
     preset = _preset()
     out = tmp_path / "baseline.yml"
     with caplog.at_level("INFO", logger="jasper.active_speaker.camilla_yaml"):
@@ -454,8 +452,7 @@ def test_the_boost_charge_is_a_step_function_not_a_proportional_one(
 
 
 def test_a_prescribable_boost_reproves_against_the_graph_it_emitted():
-    """The runtime contract re-derives the chain peak off the graph TEXT.
-    """
+    """The runtime contract re-derives the chain peak off the graph TEXT."""
     topology = _active_topology("mono", "active_2_way")
     text = emit_active_speaker_baseline_config(
         _preset(), playback_device=ACTIVE_PCM,

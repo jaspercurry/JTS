@@ -216,8 +216,7 @@ def test_env_write_failure_aborts_before_daemon_ops(tmp_path, monkeypatch):
 
 
 def test_outputd_env_write_waits_out_a_concurrent_bash_holder(tmp_path):
-    """ADR-0235 G8: the per-file lock closes the cross-language race.
-    """
+    """ADR-0235 G8: the per-file lock closes the cross-language race."""
     outputd_env = _write(tmp_path / "outputd.env", "SEED=1\n")
 
     with spawn_lock_holder(outputd_env, hold_seconds=0.5, write_back="HOLDER=1\n"):
@@ -233,8 +232,7 @@ def test_outputd_env_write_waits_out_a_concurrent_bash_holder(tmp_path):
 
 
 def test_outputd_env_write_gives_up_after_the_bound_wait(tmp_path, monkeypatch):
-    """A lock held past the bound raises rather than blocking forever.
-    """
+    """A lock held past the bound raises rather than blocking forever."""
     from jasper.platform import atomic_io
     from jasper.fanin import coupling_reconcile as cr
 
@@ -340,8 +338,7 @@ def test_production_confirm_uses_nonforcing_camilla_fast_path(monkeypatch):
 
 
 def _rung_over_a_real_camilla_down_reconcile(box, tmp_path, monkeypatch, **rung_kwargs):
-    """Run the REAL reconcile on a REAL camilla-down box, into the REAL rung.
-    """
+    """Run the REAL reconcile on a REAL camilla-down box, into the REAL rung."""
 
     from jasper.sound.profile import SoundProfile, save_profile
     from jasper.sound.runtime import reconcile_current_dsp as real_reconcile
@@ -379,8 +376,7 @@ def _rung_over_a_real_camilla_down_reconcile(box, tmp_path, monkeypatch, **rung_
 def test_a_camilla_down_reconcile_never_satisfies_the_camilla_rung(
     box_name, reason, force, tmp_path, monkeypatch
 ):
-    """THE BLOCKER PIN: this rung's contract is "re-emit AND LOAD".
-    """
+    """THE BLOCKER PIN: this rung's contract is "re-emit AND LOAD"."""
 
     from tests.test_reconcile_camilla_down import _flat_streambox, _roleful_box
 
@@ -405,8 +401,7 @@ def test_a_camilla_down_reconcile_never_satisfies_the_camilla_rung(
 def test_the_camilla_rung_answers_a_down_daemon_the_same_way_it_used_to(
     tmp_path, monkeypatch
 ):
-    """The pre-#2664 control for the guard above.
-    """
+    """The pre-#2664 control for the guard above."""
 
     from jasper.audio_control.camilla import CamillaUnavailable
     from jasper.fanin import coupling_reconcile as cr
@@ -488,8 +483,7 @@ def _staged_anchor_skip(transport: str) -> dict:
 def test_the_camilla_rung_will_not_claim_a_converged_anchor_off_the_statefile(
     monkeypatch,
 ):
-    """The consequence next door: ``transport`` gates the arm ladder's acceptance.
-    """
+    """The consequence next door: ``transport`` gates the arm ladder's acceptance."""
 
     ok, detail = _arm_reconcile_returning(
         monkeypatch, _staged_anchor_skip("statefile")
@@ -498,8 +492,7 @@ def test_the_camilla_rung_will_not_claim_a_converged_anchor_off_the_statefile(
 
 
 def test_the_camilla_rung_still_accepts_the_anchor_over_the_websocket(monkeypatch):
-    """The positive control for the guard above.
-    """
+    """The positive control for the guard above."""
 
     from jasper.fanin.coupling_reconcile import CAMILLA_ANCHOR_CONVERGED_DETAIL
 
@@ -725,14 +718,12 @@ def test_cli_entry_lock_contention_stops_before_the_verb(
 
 @pytest.fixture
 def _ring_assets_present(monkeypatch):
-    """Fixture wrapper over :func:`force_ring_gates_pass`.
-    """
+    """Fixture wrapper over :func:`force_ring_gates_pass`."""
     force_ring_gates_pass(monkeypatch)
 
 
 def force_ring_gates_pass(monkeypatch):
-    """Force the shm_ring activation gates to pass (assets + wire capability).
-    """
+    """Force the shm_ring activation gates to pass (assets + wire capability)."""
     import jasper.audio_control.ring_assets as ra
     import jasper.fanin.coupling_reconcile as cr
 
@@ -864,8 +855,7 @@ def _ring_conf(
 def test_arm_converges_the_content_format_before_any_restart(
     tmp_path, _ring_assets_present
 ):
-    """jts4's first-arm reboot, pinned as an ORDER.
-    """
+    """jts4's first-arm reboot, pinned as an ORDER."""
     fanin_env = _write(tmp_path / "fanin.env", "")
     outputd_env = _write(tmp_path / "outputd.env", "")
     calls, ro, rf, rc = _recorder()
@@ -895,8 +885,7 @@ def test_arm_converges_the_content_format_before_any_restart(
 def test_converge_refuses_the_spine_when_the_content_format_converge_fails(
     tmp_path, _ring_assets_present
 ):
-    """Fail-CLOSED: no converge, no spine — and specifically, no outputd restart.
-    """
+    """Fail-CLOSED: no converge, no spine — and specifically, no outputd restart."""
     fanin_env = _write(tmp_path / "fanin.env", "")
     outputd_env = _write(tmp_path / "outputd.env", "")
     calls, ro, rf, rc = _recorder()
@@ -1034,8 +1023,7 @@ def test_convergence_deletes_a_stale_on_disk_ring_before_the_spine(tmp_path, mon
 
 
 def _coherent_shm_ring_outputd_text(*, period_frames: int = 128) -> str:
-    """outputd.env text already at the coherent shm_ring set (Ring B bridge).
-    """
+    """outputd.env text already at the coherent shm_ring set (Ring B bridge)."""
     from jasper.dsp_control.fanin_coupling import (
         DEFAULT_OUTPUTD_RING_PATH,
         OUTPUTD_CONTENT_BRIDGE_ENV_VAR,
@@ -1155,8 +1143,7 @@ def _unit_directives(name: str) -> list[tuple[str, str]]:
 
 
 def test_camilla_start_requeues_the_hardware_reconciler_by_construction():
-    """The dependency that dominates the start bound is structural, not a fluke.
-    """
+    """The dependency that dominates the start bound is structural, not a fluke."""
     import jasper.fanin.coupling_reconcile as cr
 
     camilla = _unit_directives("jasper-camilla.service")
@@ -1196,8 +1183,7 @@ def test_camilla_start_bound_matches_its_enumerated_terms():
 
 
 def test_camilla_dependency_path_follows_the_shipped_ordering_edges():
-    """The dependency term is the critical path, and the edges decide it.
-    """
+    """The dependency term is the critical path, and the edges decide it."""
     import jasper.fanin.coupling_reconcile as cr
 
     camilla = _unit_directives("jasper-camilla.service")
@@ -1348,8 +1334,7 @@ def test_camilla_stop_keeps_its_bound_because_a_stop_pulls_nothing(monkeypatch):
 
 
 def test_coupling_auto_unit_ceiling_matches_the_derived_enumeration():
-    """The shipped ceiling is the enumeration plus its stated headroom.
-    """
+    """The shipped ceiling is the enumeration plus its stated headroom."""
     assert units.COUPLING_AUTO_TIMEOUT_START_SEC == (
         units.COUPLING_AUTO_ENUMERATED_WORST_SEC + units._COUPLING_AUTO_CEILING_HEADROOM_SEC
     )
@@ -1376,8 +1361,7 @@ def test_coupling_auto_enumeration_carries_the_camilla_resume():
 
 
 def test_coupling_auto_ceiling_is_sized_for_a_live_broker():
-    """The broker-dead figure is disclosed, never an input to the ceiling.
-    """
+    """The broker-dead figure is disclosed, never an input to the ceiling."""
     assert units.COUPLING_AUTO_BROKER_DEAD_WORST_SEC > (
         units.COUPLING_AUTO_ENUMERATED_WORST_SEC
     )
@@ -1547,8 +1531,7 @@ def test_camilla_stop_start_are_broker_authorized():
 
 
 class _FakeSystemd:
-    """The slice of PID 1 this defect lives in: a per-unit start rate limit.
-    """
+    """The slice of PID 1 this defect lives in: a per-unit start rate limit."""
 
     def __init__(self, unit: str, *, burst: int) -> None:
         self.unit = unit
@@ -1604,8 +1587,7 @@ def test_repeated_config_applies_never_reach_fanin_start_limit_reboot(monkeypatc
 
 
 def test_fake_systemd_models_start_limit_escalation():
-    """POSITIVE CONTROL for the fixture, NOT evidence about production code.
-    """
+    """POSITIVE CONTROL for the fixture, NOT evidence about production code."""
     import jasper.fanin.coupling_reconcile as cr
 
     burst, _action = _fanin_start_limit()

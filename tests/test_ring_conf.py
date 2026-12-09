@@ -130,8 +130,7 @@ def _shipped_conf_copy(tmp_path):
 
 
 def _drifted_conf_copy(tmp_path, period_frames=1024):
-    """The shipped conf.d with its period drifted off the transport slot.
-    """
+    """The shipped conf.d with its period drifted off the transport slot."""
     conf = _shipped_conf_copy(tmp_path)
     conf.write_text(
         conf.read_text(encoding="utf-8").replace(
@@ -348,8 +347,7 @@ def test_shipped_conf_spells_format_and_declares_channels_by_omission(tmp_path):
 
 
 def test_conf_defaults_match_the_c_ioplug():
-    """The absent-key meaning is the ioplug's, not ours to choose.
-    """
+    """The absent-key meaning is the ioplug's, not ours to choose."""
     c_src = (
         Path(__file__).resolve().parents[1]
         / "c" / "jts-ring-ioplug" / "pcm_jts_ring.c"
@@ -361,8 +359,7 @@ def test_conf_defaults_match_the_c_ioplug():
 
 
 def test_render_leaves_the_shipped_conf_byte_identical_for_every_ring_topology():
-    """INERTNESS BAR. No topology the resolver serves moves a shipped conf.d.
-    """
+    """INERTNESS BAR. No topology the resolver serves moves a shipped conf.d."""
     import shutil
     import tempfile
 
@@ -392,8 +389,7 @@ def test_render_leaves_the_shipped_conf_byte_identical_for_every_ring_topology()
 
 
 def test_render_writes_only_the_axes_that_leave_the_ioplug_default(tmp_path):
-    """A wide, N-channel wire lands as explicit keys — and only where it differs.
-    """
+    """A wide, N-channel wire lands as explicit keys — and only where it differs."""
     conf = _shipped_conf_copy(tmp_path)
     before = conf.read_text(encoding="utf-8")
 
@@ -423,8 +419,7 @@ def test_render_writes_only_the_axes_that_leave_the_ioplug_default(tmp_path):
 
 
 def test_render_writes_the_active_block_only_for_a_roleful_wire(tmp_path):
-    """The ACTIVE block moves iff the wire resolves an active width.
-    """
+    """The ACTIVE block moves iff the wire resolves an active width."""
     conf = _shipped_conf_copy(tmp_path)
     shipped = conf.read_text(encoding="utf-8")
 
@@ -461,8 +456,7 @@ def test_render_writes_the_active_block_only_for_a_roleful_wire(tmp_path):
 
 
 def test_render_tolerates_a_missing_active_block_only_with_nothing_to_write(tmp_path):
-    """A pre-active conf.d renders when the active width is the default, raises otherwise.
-    """
+    """A pre-active conf.d renders when the active width is the default, raises otherwise."""
     conf = _shipped_conf_copy(tmp_path)
     text = conf.read_text(encoding="utf-8")
     start = text.index(f"pcm.{ring_conf.RING_ACTIVE_CONF_PCM} {{")
@@ -519,8 +513,7 @@ def test_render_is_idempotent_on_a_wide_wire(tmp_path):
 
 
 def test_render_converges_a_wide_conf_back_to_the_narrow_wire(tmp_path):
-    """Rollback: a box rendered wide must converge exactly when the wire narrows.
-    """
+    """Rollback: a box rendered wide must converge exactly when the wire narrows."""
     conf = _shipped_conf_copy(tmp_path)
     ring_conf.render_ring_conf_wire(
         _shipped_wire(sample_format="S32_LE", ring_b_channels=6), conf_d=str(conf)
@@ -545,8 +538,7 @@ def test_render_converges_a_wide_conf_back_to_the_narrow_wire(tmp_path):
 
 
 def test_block_parsers_survive_a_nested_brace_block(tmp_path):
-    """A `hint { ... }` inside a PCM block must not truncate the body.
-    """
+    """A `hint { ... }` inside a PCM block must not truncate the body."""
     conf = tmp_path / "60-jts-ring.conf"
     conf.write_text(NESTED_BLOCK_CONF, encoding="utf-8")
 

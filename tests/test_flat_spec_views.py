@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for jasper.active_speaker.flat_spec_views.
-"""
+"""Tests for jasper.active_speaker.flat_spec_views."""
 from __future__ import annotations
 
 import json
@@ -36,8 +35,7 @@ def _report(
     excluded: int = 0,
     intervals: tuple[tuple[float, float], ...] = (),
 ) -> FlatSpecReport:
-    """A report carrying the corpus geometry and the given per-band RMS values.
-    """
+    """A report carrying the corpus geometry and the given per-band RMS values."""
     bands = tuple(
         BandResult(
             f_lo_hz=f_lo,
@@ -76,8 +74,7 @@ def _flat_curve(grid: np.ndarray, level_db: float = -24.0) -> np.ndarray:
 
 
 def _hand_power_mean_db(values_db: np.ndarray) -> float:
-    """``10*log10(mean(10**(dB/10)))``, re-implemented fresh in this file.
-    """
+    """``10*log10(mean(10**(dB/10)))``, re-implemented fresh in this file."""
     total = 0.0
     for value in values_db:
         total += 10.0 ** (float(value) / 10.0)

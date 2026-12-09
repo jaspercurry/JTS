@@ -172,8 +172,7 @@ def _commit_topology_runtime(_topology, commit, **_kwargs):
 
 @pytest.fixture(autouse=True)
 def _no_privileged_unit_actions(monkeypatch, tmp_path: Path):
-    """Keep the suite from asking systemd to start units.
-    """
+    """Keep the suite from asking systemd to start units."""
     def fake_manage_units(*units, **_kwargs):
         if units == ("jasper-outputd.service",):
             return {"ok": True}
@@ -251,8 +250,7 @@ def _preamp_gain(config_text: str) -> float:
 def _configure_passive_layout_for_eq(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
-    """Give EQ tests a safe, explicit nonzero speaker layout.
-    """
+    """Give EQ tests a safe, explicit nonzero speaker layout."""
 
     topology_path = tmp_path / "output_topology.json"
     monkeypatch.setenv("JASPER_OUTPUT_TOPOLOGY_PATH", str(topology_path))
@@ -401,8 +399,7 @@ def _writer_lock_held(tmp_path: Path) -> Callable[[], bool | None]:
 
 
 class _WitnessCamilla(_FakeCamilla):
-    """Notes, at every fader and mute write, whether the writer lock is held.
-    """
+    """Notes, at every fader and mute write, whether the writer lock is held."""
 
     def __init__(
         self, held: Callable[[], bool | None], *, breaks: str = "",
@@ -1076,8 +1073,7 @@ def _passive_stereo_with_sub_topology_payload(
     *,
     crossover_fc_hz: float | None = None,
 ) -> dict:
-    """Passive stereo mains + one local subwoofer on the next contiguous output.
-    """
+    """Passive stereo mains + one local subwoofer on the next contiguous output."""
 
     sub_channel: dict = {
         "role": "subwoofer",
@@ -1153,8 +1149,7 @@ INNOMAKER_DEVICE_LABEL = "InnoMaker HiFi AMP Pro"
 
 
 def _innomaker_topology_payload(*, active: bool, subwoofer: bool = False) -> dict:
-    """A save posted against the two-output InnoMaker HiFi AMP Pro.
-    """
+    """A save posted against the two-output InnoMaker HiFi AMP Pro."""
 
     if subwoofer:
         groups = [
@@ -1258,8 +1253,7 @@ def _innomaker_topology_payload(*, active: bool, subwoofer: bool = False) -> dic
 
 
 def _no_lane_topology_payload(*, active: bool, subwoofer: bool = False) -> dict:
-    """The same roleful shapes, posted against a DAC that declares NO lane.
-    """
+    """The same roleful shapes, posted against a DAC that declares NO lane."""
 
     payload = _innomaker_topology_payload(active=active, subwoofer=subwoofer)
     payload["name"] = PASSIVE_ONLY_DAC_LABEL
@@ -1691,8 +1685,7 @@ def test_output_topology_payload_does_not_take_mutation_lock(monkeypatch):
 
 
 def test_output_topology_payload_serializes_with_populated_hardware_state():
-    """A populated output-hardware state file must not 502 the route.
-    """
+    """A populated output-hardware state file must not 502 the route."""
     card = OutputCardFact(
         card_id="A",
         pcm="hw:A,0",
@@ -1760,8 +1753,7 @@ def _declared_candidate_box(
     slope_db_per_octave: int | None = 24,
     operator_inputs: dict | None = None,
 ) -> list[int]:
-    """Save one declared woofer/tweeter candidate at 5500 Hz, revision 1.
-    """
+    """Save one declared woofer/tweeter candidate at 5500 Hz, revision 1."""
     from tests.test_active_speaker_driver_safety import _manual_settings
 
     topology = mono_output_topology(card_id=None)
@@ -2019,8 +2011,7 @@ def test_sound_output_topology_payload_uses_observed_dual_apple_hardware_state()
 def test_a_saved_dual_apple_pair_blocks_its_clock_on_the_hardware_it_observes(
     observed, observed_profile_id, observed_output_count, issue,
 ):
-    """The saved 4-channel shape survives; the composite clock does not.
-    """
+    """The saved 4-channel shape survives; the composite clock does not."""
     _observe_apple_cards(LEFT_APPLE_SERIAL, RIGHT_APPLE_SERIAL)
     sound_active_speaker._save_output_topology_payload(_dual_apple_stereo_topology_raw())
     _observe_apple_cards(*observed)
@@ -2061,8 +2052,7 @@ def test_sound_output_topology_save_accepts_measured_dual_apple_hardware():
 
 
 def test_sound_output_topology_save_accepts_a_cross_child_speaker_group(tmp_path: Path):
-    """The save door persists a layout its own evaluation warns about.
-    """
+    """The save door persists a layout its own evaluation warns about."""
 
     path = tmp_path / "output_topology.json"
     _observe_apple_cards(LEFT_APPLE_SERIAL, RIGHT_APPLE_SERIAL)
@@ -3012,8 +3002,7 @@ def test_concurrent_profile_and_settings_apply_converge_in_both_orders(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    """Profile and Settings Apply linearize one complete Sound transaction.
-    """
+    """Profile and Settings Apply linearize one complete Sound transaction."""
 
     settings_path = tmp_path / "sound_settings.json"
     profile_path = tmp_path / "sound_profile.json"
@@ -3272,8 +3261,7 @@ async def test_audition_volume_floor_holds_updates_and_restores_on_stop(floor_to
 
 
 async def test_audition_volume_floor_update_survives_a_withdrawn_owner(floor_tone):
-    """An owner withdrawn mid-audition degrades the update, it does not fail it.
-    """
+    """An owner withdrawn mid-audition degrades the update, it does not fail it."""
     fake = _owned(_FakeCamilla(db=-18.0))
 
     await _play(floor_tone, fake)
@@ -3706,8 +3694,7 @@ async def test_apply_settings_warns_but_keeps_settings_on_reapply_failure(
 async def test_apply_settings_returns_the_typed_refusal_not_a_prose_warning(
     tmp_path: Path, monkeypatch
 ):
-    """A graph that cannot host EQ is a typed outcome on /settings too.
-    """
+    """A graph that cannot host EQ is a typed outcome on /settings too."""
     _configure_passive_layout_for_eq(monkeypatch, tmp_path)
     monkeypatch.setenv("JASPER_DSP_APPLY_STATE_PATH", str(tmp_path / "dsp.json"))
     settings_path = tmp_path / "sound_settings.json"
@@ -3803,8 +3790,7 @@ def _one_band(**band) -> SoundProfile:
 async def test_a_live_edit_writes_parameters_and_never_swaps_the_pipeline(
     tmp_path: Path, monkeypatch, edited,
 ):
-    """The whole point: a drag must not reach the ducked swap path.
-    """
+    """The whole point: a drag must not reach the ducked swap path."""
     config_dir, fake = _eq_box(monkeypatch, tmp_path, epoch="epoch-1")
     await _live(fake, _one_band(), config_dir)
     swaps_after_install = len(fake.active_raw_values)
@@ -3820,8 +3806,7 @@ async def test_a_live_edit_writes_parameters_and_never_swaps_the_pipeline(
 async def test_the_live_trim_is_frozen_so_an_edit_cannot_step_the_level(
     tmp_path: Path, monkeypatch,
 ):
-    """Match-loudness must not move the trim mid-edit.
-    """
+    """Match-loudness must not move the trim mid-edit."""
     config_dir, fake = _eq_box(monkeypatch, tmp_path, epoch="epoch-1")
     (tmp_path / "settings.json").write_text('{"match_loudness": true}')
     # Saved intent is flat, so the frozen trim is whatever flat earns...
@@ -3969,8 +3954,7 @@ def _program_bake_member_kwargs(monkeypatch) -> None:
 async def test_apply_profile_blocks_a_carrier_that_cannot_host_eq(
     tmp_path: Path, monkeypatch, basename, yaml_factory, reason_code, prepare,
 ):
-    """A graph preference EQ cannot ride refuses by NAME and changes nothing.
-    """
+    """A graph preference EQ cannot ride refuses by NAME and changes nothing."""
     monkeypatch.setenv("JASPER_DSP_APPLY_STATE_PATH", str(tmp_path / "dsp.json"))
     config_dir = tmp_path / "configs"
     config_dir.mkdir()
@@ -4164,8 +4148,7 @@ def test_tuning_handoff_follows_the_pages_applied_record(monkeypatch, review_rea
 def test_tuning_handoff_prompt_binds_this_speaker_and_carries_no_credential(
     monkeypatch, program_id, has_applied,
 ):
-    """Hostname-derived, revision-stamped, and closed against credentials.
-    """
+    """Hostname-derived, revision-stamped, and closed against credentials."""
     from jasper.active_speaker import tuning_handoff
     from jasper.identity.reader import DEFAULT_HOSTNAME
 

@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Google Routes travel-time regression scenarios.
-"""
+"""Google Routes travel-time regression scenarios."""
 from __future__ import annotations
 
 import os

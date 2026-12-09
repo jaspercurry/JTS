@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""jasper.tools.tool_state — wizard-owned SSOT for tool UI state.
-"""
+"""jasper.tools.tool_state — wizard-owned SSOT for tool UI state."""
 from __future__ import annotations
 
 import os

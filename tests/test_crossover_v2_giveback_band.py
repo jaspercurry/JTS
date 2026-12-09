@@ -1,5 +1,4 @@
-"""The trim give-back is measured in the band the verdict grades.
-"""
+"""The trim give-back is measured in the band the verdict grades."""
 
 from __future__ import annotations
 
@@ -42,8 +41,7 @@ def _flat(freqs: np.ndarray, level_db: float) -> np.ndarray:
 def _shelf(
     freqs: np.ndarray, *, corner_hz: float, depth_db: float,
 ) -> np.ndarray:
-    """A cut of ``depth_db`` applied only ABOVE ``corner_hz``.
-    """
+    """A cut of ``depth_db`` applied only ABOVE ``corner_hz``."""
     gain = np.ones(freqs.size)
     gain[freqs > corner_hz] = 10.0 ** (-abs(depth_db) / 20.0)
     return gain.astype(complex)
@@ -75,8 +73,7 @@ def _level_band_giveback_db(
     w_after: np.ndarray,
     t_after: np.ndarray,
 ) -> dict[str, float]:
-    """The NEW rule's give-back, through the production estimator.
-    """
+    """The NEW rule's give-back, through the production estimator."""
     _rw, _rt, level_w_before, level_t_before = solve_branch_trims(
         freqs, w_before, t_before, FC_HZ,
         woofer_span_hz=WOOFER_SPAN_HZ, tweeter_span_hz=TWEETER_SPAN_HZ,
@@ -120,8 +117,7 @@ def _realized_error_db(
 
 
 def _horn_case() -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """A hot horn tweeter whose correction lives ABOVE the graded span.
-    """
+    """A hot horn tweeter whose correction lives ABOVE the graded span."""
     freqs = _grid()
     W = _flat(freqs, 0.0)
     T = _flat(freqs, TWEETER_EXCESS_DB)
@@ -137,8 +133,7 @@ def _horn_case() -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.nda
 
 
 def test_the_committed_pair_lands_level_when_the_giveback_shares_the_verdicts_band():
-    """The invariant, stated as the outcome it exists to produce.
-    """
+    """The invariant, stated as the outcome it exists to produce."""
     freqs, W, T, w_lin, t_lin = _horn_case()
     raw = _raw_trim_db(freqs, W, T)
     giveback = _level_band_giveback_db(freqs, W, T, w_lin, t_lin)
@@ -152,8 +147,7 @@ def test_the_committed_pair_lands_level_when_the_giveback_shares_the_verdicts_ba
 
 
 def test_a_correction_outside_the_graded_band_cannot_move_the_committed_pair():
-    """THE DEFECT, pinned so it cannot come back through this route.
-    """
+    """THE DEFECT, pinned so it cannot come back through this route."""
     freqs, W, T, w_lin, t_lin = _horn_case()
     raw = _raw_trim_db(freqs, W, T)
 
@@ -194,8 +188,7 @@ def test_a_correction_outside_the_graded_band_cannot_move_the_committed_pair():
 
 
 def test_a_correction_inside_the_graded_band_is_still_given_back():
-    """THE PURPOSE, pinned so the fix cannot be "make the give-back zero".
-    """
+    """THE PURPOSE, pinned so the fix cannot be "make the give-back zero"."""
     freqs = _grid()
     W = _flat(freqs, 0.0)
     T = _flat(freqs, TWEETER_EXCESS_DB)
@@ -220,8 +213,7 @@ def test_a_correction_inside_the_graded_band_is_still_given_back():
 
 
 def test_the_giveback_carries_no_cross_branch_coupling():
-    """The woofer's own correction must not move the tweeter's committed trim.
-    """
+    """The woofer's own correction must not move the tweeter's committed trim."""
     freqs = _grid()
     W = _flat(freqs, 0.0)
     T = _flat(freqs, TWEETER_EXCESS_DB)
@@ -243,8 +235,7 @@ def test_the_giveback_carries_no_cross_branch_coupling():
 
 
 def test_the_fix_can_commit_a_HOTTER_trim_and_that_is_still_correct():
-    """The direction claim, made reproducible instead of asserted.
-    """
+    """The direction claim, made reproducible instead of asserted."""
     freqs = _grid()
     W = _flat(freqs, 0.0)
     T = _flat(freqs, TWEETER_EXCESS_DB)
@@ -305,8 +296,7 @@ def test_the_fix_can_commit_a_HOTTER_trim_and_that_is_still_correct():
     ],
 )
 def test_a_polished_base_passes_its_delta_straight_through(polish_delta_db):
-    """The give-back cannot repair a base it was not calibrated to.
-    """
+    """The give-back cannot repair a base it was not calibrated to."""
     freqs, W, T, w_lin, t_lin = _horn_case()
     band_average = _raw_trim_db(freqs, W, T)
     giveback = _level_band_giveback_db(freqs, W, T, w_lin, t_lin)
@@ -349,8 +339,7 @@ def test_a_polished_base_passes_its_delta_straight_through(polish_delta_db):
 
 
 def test_the_identity_is_the_two_role_difference_not_the_tweeters_term_alone():
-    """``realized == polish_t − polish_w``, pinned as the difference it is.
-    """
+    """``realized == polish_t − polish_w``, pinned as the difference it is."""
     freqs, W, T, w_lin, t_lin = _horn_case()
     band_average = _raw_trim_db(freqs, W, T)
     giveback = _level_band_giveback_db(freqs, W, T, w_lin, t_lin)
@@ -406,8 +395,7 @@ JTS3_RUNS = (
 def test_the_banked_runs_anchor_is_exactly_raw_plus_the_giveback_differential(
     label, raw_t, gb_w, gb_t, anchored_t,
 ):
-    """The decomposition that identified the defect, pinned on real data.
-    """
+    """The decomposition that identified the defect, pinned on real data."""
     committed, shift = anchor_trims(
         roles=(WOOFER, TWEETER),
         anchor_base_db={WOOFER: 0.0, TWEETER: raw_t},
@@ -429,8 +417,7 @@ def test_the_banked_runs_anchor_is_exactly_raw_plus_the_giveback_differential(
 
 
 def test_the_anchor_wandered_further_than_the_measurement_it_was_built_from():
-    """Why the fix is a stability fix as well as a level fix.
-    """
+    """Why the fix is a stability fix as well as a level fix."""
     raw_spread = max(r[1] for r in JTS3_RUNS) - min(r[1] for r in JTS3_RUNS)
     anchored_spread = max(r[4] for r in JTS3_RUNS) - min(r[4] for r in JTS3_RUNS)
 

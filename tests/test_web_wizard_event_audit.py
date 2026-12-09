@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Conventions guard: a wizard handler that restarts a daemon must emit `event=`.
-"""
+"""Conventions guard: a wizard handler that restarts a daemon must emit `event=`."""
 from __future__ import annotations
 
 import ast

@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The wire vocabulary is byte-identical to the literals it replaced.
-"""
+"""The wire vocabulary is byte-identical to the literals it replaced."""
 from __future__ import annotations
 
 import re

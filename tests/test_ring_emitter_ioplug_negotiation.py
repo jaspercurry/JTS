@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Emitter-config <-> ring-ioplug <-> CamillaDSP negotiation contract.
-"""
+"""Emitter-config <-> ring-ioplug <-> CamillaDSP negotiation contract."""
 
 from __future__ import annotations
 
@@ -58,14 +57,12 @@ def _ioplug_default_period_frames() -> int:
 
 
 def _rust_declares_line(path: Path, line: str) -> bool:
-    """Does ``path`` spell ``line`` as a WHOLE top-level line?
-    """
+    """Does ``path`` spell ``line`` as a WHOLE top-level line?"""
     return line in path.read_text(encoding="utf-8").splitlines()
 
 
 def _rust_ring_slot_frames() -> int:
-    """The slot the crate BOTH daemons link declares, off the generated ABI.
-    """
+    """The slot the crate BOTH daemons link declares, off the generated ABI."""
     return ring_abi()["ring_slot_frames"]
 
 
@@ -94,8 +91,7 @@ def test_ioplug_constraint_space_derives_from_product_constants():
 
 
 def test_ioplug_pinned_period_bytes_scale_with_the_wire_not_only_the_frames():
-    """The pinned quantity is BYTES, so the wire is a factor in it.
-    """
+    """The pinned quantity is BYTES, so the wire is a factor in it."""
 
     narrow = ioplug_constraints()
     wide = ioplug_constraints(sample_format=RING_SAMPLE_FORMAT_NAMES[RING_SAMPLE_FORMAT_S32LE])
@@ -127,8 +123,7 @@ def test_ioplug_pinned_period_bytes_scale_with_the_wire_not_only_the_frames():
 
 
 def test_ioplug_space_refuses_a_wire_it_cannot_size():
-    """A format outside the ring's two has no PERIOD_BYTES, so the space is not ok.
-    """
+    """A format outside the ring's two has no PERIOD_BYTES, so the space is not ok."""
 
     unsizeable = ioplug_constraints(sample_format="S24_3LE")
 
@@ -143,8 +138,7 @@ def test_ioplug_space_refuses_a_wire_it_cannot_size():
 
 
 def test_camilla_request_is_documented_but_negotiated_outcome_is_fixed():
-    """CamillaDSP's request formula is not what drives the asserted outcome.
-    """
+    """CamillaDSP's request formula is not what drives the asserted outcome."""
 
     outcome = negotiate(chunksize=RING_CAMILLA_CHUNKSIZE)
 
@@ -215,8 +209,7 @@ def test_camilladsp_ioplug_acceptance_hardware_anchors(
     accepted: bool,
     reason_fragment: str,
 ) -> None:
-    """Validate the source-derived model against the three on-hardware anchors.
-    """
+    """Validate the source-derived model against the three on-hardware anchors."""
 
     assert CAMILLADSP_TAG == "v4.1.3"
     assert CAMILLADSP_COMMIT == "05e9cfc"

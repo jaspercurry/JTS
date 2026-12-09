@@ -334,8 +334,7 @@ def test_minidsp_requests_carry_a_non_default_user_agent():
 
 
 def test_minidsp_umik2_candidates_try_scripts_endpoints_first():
-    """The 2026-07-15 bug: every /images/umik... candidate 404s for UMIK-2.
-    """
+    """The 2026-07-15 bug: every /images/umik... candidate 404s for UMIK-2."""
     urls = vendor._minidsp_candidate_urls(
         "umik-2", "810-1234", orientation="unknown",
     )
@@ -792,8 +791,7 @@ def test_vendor_fetched_umik_is_stored_as_the_negated_response(tmp_path: Path):
 
 
 def test_vendor_fetched_dayton_is_also_stored_as_a_response_curve(tmp_path: Path):
-    """Scope decision, recorded as a test: Dayton is on the same convention.
-    """
+    """Scope decision, recorded as a test: Dayton is on the same convention."""
     def fake_open(req, timeout):
         return b"20 -1\n1000 0\n20000 2\n"
 
@@ -807,15 +805,13 @@ def test_vendor_fetched_dayton_is_also_stored_as_a_response_curve(tmp_path: Path
 
 
 def test_supported_models_declare_a_sign_convention():
-    """Every registry entry states its vendor's convention explicitly.
-    """
+    """Every registry entry states its vendor's convention explicitly."""
     for key, spec in calibration.SUPPORTED_MODELS.items():
         assert spec.get("sign_convention") in ("correction", "response"), key
 
 
 def test_no_repo_caller_leaves_the_calibration_sign_convention_implicit():
-    """Call-site audit: nobody inherits the parser's bare default.
-    """
+    """Call-site audit: nobody inherits the parser's bare default."""
     import ast
 
     repo = Path(__file__).resolve().parents[1]

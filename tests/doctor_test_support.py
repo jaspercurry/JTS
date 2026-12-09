@@ -80,8 +80,7 @@ def _own_group() -> str:
 
 
 def _pretend_group_is_jasper(monkeypatch):
-    """CI has no `jasper` group; resolve every gid to it.
-    """
+    """CI has no `jasper` group; resolve every gid to it."""
     import grp
     import types
 

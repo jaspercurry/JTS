@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""jasper-fanin STATUS interpretation predicates (`jasper.fanin.status`).
-"""
+"""jasper-fanin STATUS interpretation predicates (`jasper.fanin.status`)."""
 from __future__ import annotations
 
 import pytest

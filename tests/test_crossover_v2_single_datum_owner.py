@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""#2609 — one measurement owns the level datum, and no threshold arbitrates it.
-"""
+"""#2609 — one measurement owns the level datum, and no threshold arbitrates it."""
 
 from __future__ import annotations
 
@@ -71,8 +70,7 @@ def _anchor(**overrides):
 
 
 def test_anchor_trims_takes_no_tolerance_and_no_disagreement():
-    """The three arbitration parameters are gone from the signature.
-    """
+    """The three arbitration parameters are gone from the signature."""
     params = set(inspect.signature(iv.anchor_trims).parameters)
     assert params == {"roles", "anchor_base_db", "giveback_db"}
     for gone in ("tolerance_db", "disagreement_db", "has_frame",
@@ -97,8 +95,7 @@ def test_the_anchor_is_base_plus_giveback_and_nothing_else():
 
 
 def test_the_fixture_reproduces_the_incidents_own_committed_trim():
-    """The deleted rule, replayed on these terms, gives back its own -7.043.
-    """
+    """The deleted rule, replayed on these terms, gives back its own -7.043."""
     unnormalized = {
         role: _TRIM_BAND_AVERAGE_DB[role] + _GIVEBACK_DB[role] for role in _ROLES
     }
@@ -111,8 +108,7 @@ def test_the_fixture_reproduces_the_incidents_own_committed_trim():
 
 
 def test_the_incident_round_commits_the_measured_tweeter_trim():
-    """The 2026-08-16 shortfall round, replayed: the anchor lands near -10.8.
-    """
+    """The 2026-08-16 shortfall round, replayed: the anchor lands near -10.8."""
     anchored, _ = _anchor()
     assert anchored["tweeter"] == pytest.approx(
         _MEASURED_TWEETER_DB, abs=_INCIDENT_TOLERANCE_DB
@@ -150,8 +146,7 @@ def test_the_move_the_migration_removes_is_the_owners_stated_plus_3_79_db():
     ],
 )
 def test_no_committed_trim_is_ever_a_boost(giveback):
-    """Every returned trim is <= 0. The hearing-safety invariant, unchanged.
-    """
+    """Every returned trim is <= 0. The hearing-safety invariant, unchanged."""
     anchored, shift = _anchor(giveback_db=giveback)
     assert shift >= 0.0
     for role, value in anchored.items():
@@ -203,8 +198,7 @@ def test_the_trim_search_step_meets_the_setting_precision():
 
 
 def test_the_summed_owner_plumbing_is_gone_not_dormant():
-    """The deletion test, as a test.
-    """
+    """The deletion test, as a test."""
     from jasper.audio_measurement import program_analysis
 
     assert not hasattr(program_analysis, "summed_level_reference_db")

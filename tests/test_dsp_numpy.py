@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Numeric-equivalence pins for jasper.playback_state.dsp_numpy.
-"""
+"""Numeric-equivalence pins for jasper.playback_state.dsp_numpy."""
 from __future__ import annotations
 
 import numpy as np
@@ -101,8 +100,7 @@ def test_resample_poly_output_length(up, down, n, expected):
 
 @pytest.mark.parametrize(("up", "down"), [(1, 3), (2, 1), (3, 2)])
 def test_resample_poly_holds_dc_gain(up, down):
-    """Unity passband: resampling must not shift the AEC reference's level.
-    """
+    """Unity passband: resampling must not shift the AEC reference's level."""
     out = resample_poly(np.full(2_400, 1_000.0), up, down)
 
     interior = out[64:-64]
@@ -200,8 +198,7 @@ def test_sosfilt_agrees_with_scipy_to_float_rounding(signal):
 
 
 def test_sosfilt_carries_state_across_chunk_boundaries():
-    """Filtering in chunks must equal filtering the stream whole.
-    """
+    """Filtering in chunks must equal filtering the stream whole."""
     sos = butter2_highpass_sos(125.0, MIC_RATE)
     source = _speechlike(1_280, MIC_RATE)
     zi = np.zeros((sos.shape[0], 2))

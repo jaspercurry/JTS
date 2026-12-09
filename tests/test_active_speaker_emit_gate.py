@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""L0 graph-safety emit gate: no active-speaker graph ships an unprotected tweeter.
-"""
+"""L0 graph-safety emit gate: no active-speaker graph ships an unprotected tweeter."""
 
 from __future__ import annotations
 
@@ -79,8 +78,7 @@ def _one_way_stereo_preset() -> ActiveSpeakerPreset:
 
 
 def _hp_stripping(original: Callable[..., list[str]]) -> Callable[..., list[str]]:
-    """Wrap a chain builder so the tweeter chain loses its high-pass filter(s).
-    """
+    """Wrap a chain builder so the tweeter chain loses its high-pass filter(s)."""
 
     def _stripped(
         preset: ActiveSpeakerPreset, role: str, *args, **kwargs

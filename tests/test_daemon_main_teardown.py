@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""`jasper.voice.daemon_main.run()` tears every resource down in reverse.
-"""
+"""`jasper.voice.daemon_main.run()` tears every resource down in reverse."""
 from __future__ import annotations
 
 import asyncio
@@ -71,8 +70,7 @@ async def _traced_cm(trace: _Trace, name: str, **attrs):
 
 
 class _FakeControlSocket:
-    """`asyncio.AbstractServer`'s close surface, traced.
-    """
+    """`asyncio.AbstractServer`'s close surface, traced."""
 
     def __init__(self, trace: _Trace) -> None:
         self._trace = trace
@@ -319,8 +317,7 @@ async def _run_daemon_once(trace: _Trace) -> None:
 
 
 async def test_every_resource_exits_in_reverse_of_entry(teardown_trace) -> None:
-    """The whole daemon lifetime is one stack, so teardown is a mirror.
-    """
+    """The whole daemon lifetime is one stack, so teardown is a mirror."""
     await _run_daemon_once(teardown_trace)
 
     entered = teardown_trace.entered()

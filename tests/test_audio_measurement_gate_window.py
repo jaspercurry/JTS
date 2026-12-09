@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The gate window's SHAPE, pinned independently of who applies it.
-"""
+"""The gate window's SHAPE, pinned independently of who applies it."""
 
 from __future__ import annotations
 
@@ -22,8 +21,7 @@ RATE = 48_000
 def _synthetic_ir(
     *, peak_idx: int = 480, reflection_idx: int = 720, length: int = 4800
 ) -> np.ndarray:
-    """Direct arrival, a baffle-scale early copy, a reflection, and a tail.
-    """
+    """Direct arrival, a baffle-scale early copy, a reflection, and a tail."""
     ir = np.zeros(length, dtype=np.float32)
     ir[peak_idx] = 1.0
     ir[peak_idx + 12] = 0.35
@@ -98,8 +96,7 @@ def test_gate_impulse_response_applies_exactly_the_factory_window() -> None:
 
 
 def test_gated_spectrum_of_a_known_ir_is_pinned() -> None:
-    """A regression pin on the numbers, not only on the shape.
-    """
+    """A regression pin on the numbers, not only on the shape."""
     ir = _synthetic_ir()
     gated, fragment = gate_impulse_response(ir, RATE)
     spectrum = np.fft.rfft(gated.astype(np.float64), n=1 << 16)

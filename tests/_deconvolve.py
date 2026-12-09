@@ -28,8 +28,7 @@ def deconvolve(
     epsilon_relative: float = DEFAULT_EPSILON_RELATIVE,
     max_capture_seconds: float | None = None,
 ) -> np.ndarray:
-    """Recover h(t) from y(t) ≈ (h * x)(t) via regularized FFT.
-    """
+    """Recover h(t) from y(t) ≈ (h * x)(t) via regularized FFT."""
     full_ir = regularized_deconvolution_full(
         captured,
         sweep,

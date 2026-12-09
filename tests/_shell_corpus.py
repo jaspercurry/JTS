@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The shell corpus the static drift guards scan.
-"""
+"""The shell corpus the static drift guards scan."""
 from __future__ import annotations
 
 import re

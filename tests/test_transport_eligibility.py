@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""ADR-0178: the four named parks of the one-audio-transport rule.
-"""
+"""ADR-0178: the four named parks of the one-audio-transport rule."""
 
 from __future__ import annotations
 
@@ -46,8 +45,7 @@ _ARMED = {OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR: "1"}
 
 
 def _stereo_plus_subwoofer() -> OutputTopology:
-    """Passive stereo mains plus a subwoofer: roleful, but NOT active-crossover.
-    """
+    """Passive stereo mains plus a subwoofer: roleful, but NOT active-crossover."""
     from tests.active_speaker_fixtures import _topology
 
     return _topology(
@@ -102,8 +100,7 @@ def _left_only() -> OutputTopology:
 
 
 def _mono_awaiting_its_output() -> OutputTopology:
-    """A mono layout that still resolves NO ring — the class's live trigger.
-    """
+    """A mono layout that still resolves NO ring — the class's live trigger."""
     from tests.active_speaker_fixtures import _topology
 
     return _topology(
@@ -121,8 +118,7 @@ def _mono_awaiting_its_output() -> OutputTopology:
 
 
 def _composite_subwoofer_only() -> OutputTopology:
-    """A ROLEFUL composite whose ACTIVE ring width does not resolve.
-    """
+    """A ROLEFUL composite whose ACTIVE ring width does not resolve."""
     return _composite_topology(
         [
             {
@@ -138,8 +134,7 @@ def _composite_subwoofer_only() -> OutputTopology:
 
 
 def _composite_stereo_plus_subwoofer() -> OutputTopology:
-    """The ADR-0189 exception: a COMPOSITE sink whose ACTIVE width resolves.
-    """
+    """The ADR-0189 exception: a COMPOSITE sink whose ACTIVE width resolves."""
     return _composite_topology(
         [
             {
@@ -331,8 +326,7 @@ def test_converged_active_endpoint_does_not_park():
     ],
 )
 def test_a_marker_armed_member_is_served_and_does_not_park(env):
-    """THE CUTOVER, from the park's side: a marker-armed member PLAYS.
-    """
+    """THE CUTOVER, from the park's side: a marker-armed member PLAYS."""
     assert transport_eligibility.snapshot(_full_range_stereo(), env)["status"] == "ok"
 
 
@@ -364,8 +358,7 @@ def test_an_unarmed_lane_does_not_park(env):
 
 
 def test_the_grouped_park_reads_the_key_the_ring_module_owns():
-    """The classifier and the ring identity must name ONE key.
-    """
+    """The classifier and the ring identity must name ONE key."""
     from jasper.dsp_control.fanin_coupling import DAC_CONTENT_LANE_ENV
 
     assert DAC_CONTENT_LANE_ENV == _LANE_ENV
@@ -579,8 +572,7 @@ def test_an_unproven_endpoint_reaches_no_household_surface():
 
 
 def _loaded_graph(monkeypatch, *, note="", converged=True, detail="elsewhere"):
-    """Stand in for the loaded CamillaDSP graph the refusal signal reads.
-    """
+    """Stand in for the loaded CamillaDSP graph the refusal signal reads."""
     from jasper.fanin import ring_readiness
 
     reads: list[object] = []
@@ -743,8 +735,7 @@ def test_the_refusal_signal_reads_no_graph_off_its_own_gate(
 def test_an_armed_endpoint_under_no_active_modes_discloses_off_composite(
     monkeypatch, topology, env, armed_without_modes, expected_reason
 ):
-    """ADR-0189: the fourth combination stops reporting the greenest verdict.
-    """
+    """ADR-0189: the fourth combination stops reporting the greenest verdict."""
     from jasper.cli.doctor.audio_runtime_ring import check_ring_transport_park
 
     state = transport_eligibility.snapshot(topology, env)
@@ -784,8 +775,7 @@ def test_the_two_endpoint_signals_are_never_both_true():
     ],
 )
 def test_the_doctor_names_a_converge_refusal(monkeypatch, refusal, expected_reason):
-    """Parity with the ADR-0184 seam's branch beside it.
-    """
+    """Parity with the ADR-0184 seam's branch beside it."""
     from jasper.cli.doctor.audio_runtime_ring import check_ring_transport_park
 
     state = {
@@ -925,8 +915,7 @@ def test_a_live_park_takes_the_household_headline():
 def test_a_live_park_says_which_shape_parked_the_box(
     topology, env, park_class, issue, remedy
 ):
-    """Owner ruling 2026-08-27: a real message, not one canned sentence.
-    """
+    """Owner ruling 2026-08-27: a real message, not one canned sentence."""
     state = transport_eligibility.snapshot(topology, env)
     rows = {
         row["key"]: row
@@ -960,8 +949,7 @@ def test_each_park_class_gets_its_own_household_sentence():
 
 
 def test_an_unnamed_park_class_keeps_the_canned_sentence():
-    """A fifth class the classifier grows before the message table does.
-    """
+    """A fifth class the classifier grows before the message table does."""
     state = {
         "status": "parked",
         "parked": True,

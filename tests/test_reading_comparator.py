@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""``scripts/compare-readings.py`` graded on the three #2062 drift classes.
-"""
+"""``scripts/compare-readings.py`` graded on the three #2062 drift classes."""
 
 from __future__ import annotations
 
@@ -21,8 +20,7 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 
 def _load_comparator():
-    """``scripts/compare-readings.py`` as a module.
-    """
+    """``scripts/compare-readings.py`` as a module."""
 
     name = "_compare_readings"
     if name in sys.modules:
@@ -112,8 +110,7 @@ def test_a_move_with_no_declared_tolerance_is_moved_not_absorbed() -> None:
 
 
 def test_an_identical_reading_is_unchanged_and_a_non_numeric_flip_is_moved() -> None:
-    """Exact equality at full precision, and strings compare too.
-    """
+    """Exact equality at full precision, and strings compare too."""
 
     results = _by_name(
         _compare(
@@ -139,8 +136,7 @@ def test_an_identical_reading_is_unchanged_and_a_non_numeric_flip_is_moved() -> 
 
 
 def test_a_bool_flipping_to_a_number_is_a_change_not_a_silence() -> None:
-    """`True == 1.0` in Python, so plain equality would call this unchanged.
-    """
+    """`True == 1.0` in Python, so plain equality would call this unchanged."""
 
     # The premise, stated rather than implied. `operator.eq` is the `==` this
     # is a claim about, so it says so without a literal `== True` comparison.
@@ -160,8 +156,7 @@ def test_a_bool_flipping_to_a_number_is_a_change_not_a_silence() -> None:
 
 
 def test_an_int_that_becomes_a_float_is_not_a_flip() -> None:
-    """5 and 5.0 are the same reading.
-    """
+    """5 and 5.0 are the same reading."""
 
     results = _by_name(_compare({"n_bins": 5}, {"n_bins": 5.0}))
     assert results["n_bins"].status == comparator.UNCHANGED
@@ -183,8 +178,7 @@ def test_a_float_that_differs_below_display_precision_still_moves() -> None:
 
 
 def test_a_tolerance_absorbed_move_is_reported_with_its_headroom() -> None:
-    """The #2062 failure was silence here, so absorbed is a reported class.
-    """
+    """The #2062 failure was silence here, so absorbed is a reported class."""
 
     results = _by_name(
         _compare(
@@ -204,8 +198,7 @@ def test_a_tolerance_absorbed_move_is_reported_with_its_headroom() -> None:
 
 
 def test_the_tolerance_comparison_is_inclusive_like_pytest_approx() -> None:
-    """A move equal to the tolerance is absorbed, not moved.
-    """
+    """A move equal to the tolerance is absorbed, not moved."""
 
     results = _by_name(
         _compare({"x": 1.0}, {"x": {"value": 1.5, "tolerance": 0.5}}),
@@ -241,8 +234,7 @@ def test_the_absorbed_reading_is_visible_in_the_report_not_only_the_data() -> No
 
 
 def test_every_section_prints_even_when_it_is_empty() -> None:
-    """The reader must be able to see that the tool looked and found nothing.
-    """
+    """The reader must be able to see that the tool looked and found nothing."""
 
     unchanged_only = comparator.render_report(_compare({"x": 1.0}, {"x": 1.0}))
     assert "MOVED (0)" in unchanged_only
@@ -266,8 +258,7 @@ def test_every_section_prints_even_when_it_is_empty() -> None:
 def test_a_prose_home_still_carrying_the_superseded_value_is_reported(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The class nothing catches: a constant's rationale quoting a stale number.
-    """
+    """The class nothing catches: a constant's rationale quoting a stale number."""
 
     module = tmp_path / "interference_nulls.py"
     module.write_text(
@@ -318,8 +309,7 @@ def test_a_prose_home_still_carrying_the_superseded_value_is_reported(
 def test_the_prose_scan_runs_on_absorbed_readings_too(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Classes 2 and 3 compounded is exactly the #2062 case.
-    """
+    """Classes 2 and 3 compounded is exactly the #2062 case."""
 
     home = tmp_path / "rationale.py"
     home.write_text("# refused at 5.19 dB\n", encoding="utf-8")
@@ -344,8 +334,7 @@ def test_the_prose_scan_runs_on_absorbed_readings_too(
 def test_a_prose_home_that_already_reads_correctly_is_not_flagged(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A rendering that is also a rendering of the after value is skipped.
-    """
+    """A rendering that is also a rendering of the after value is skipped."""
 
     home = tmp_path / "doc.txt"
     home.write_text("the group floor is 1778 Hz\n", encoding="utf-8")
@@ -378,8 +367,7 @@ def test_an_already_correct_home_is_not_demoted_into_the_hand_check(
     tmp_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Nothing to search for and nothing to find are different verdicts.
-    """
+    """Nothing to search for and nothing to find are different verdicts."""
 
     home = tmp_path / "home.py"
     home.write_text(f"FLOOR_HZ = {before}\n", encoding="utf-8")
@@ -398,8 +386,7 @@ def test_an_already_correct_home_is_not_demoted_into_the_hand_check(
 def test_a_home_the_scan_could_not_look_inside_is_reported_not_silent(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """#2062 class 3, reintroduced by the instrument built to end it.
-    """
+    """#2062 class 3, reintroduced by the instrument built to end it."""
 
     home = tmp_path / "home.py"
     home.write_text(
@@ -439,8 +426,7 @@ def test_any_reading_with_nothing_to_search_for_lands_in_the_hand_check(
     tmp_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The same route as a short int, for the other shapes JSON can carry.
-    """
+    """The same route as a short int, for the other shapes JSON can carry."""
 
     home = tmp_path / "home.py"
     home.write_text("MODE = 'ab'\n", encoding="utf-8")
@@ -473,8 +459,7 @@ def test_a_float_never_lands_in_the_hand_check_bucket() -> None:
 
 
 def test_a_rendering_that_rounded_away_its_last_digit_is_dropped() -> None:
-    """0.029 at one decimal place is "0.0" - three characters, no information.
-    """
+    """0.029 at one decimal place is "0.0" - three characters, no information."""
 
     assert f"{0.029:.1f}" == "0.0", "premise: the collapse is real"
     rendered = comparator.renderings(0.029)
@@ -571,8 +556,7 @@ def test_homes_resolve_relative_to_the_working_directory(
 
 
 def test_renderings_cover_the_decimal_places_this_repo_quotes() -> None:
-    """The two shapes this floor is actually written in must both match.
-    """
+    """The two shapes this floor is actually written in must both match."""
 
     rendered = comparator.renderings(FLOOR_BEFORE)
     assert "1778" in rendered
@@ -610,8 +594,7 @@ def test_a_numeric_rendering_does_not_match_inside_a_longer_number(
 def test_one_hit_per_line_at_the_most_specific_rendering(
     tmp_path: pathlib.Path
 ) -> None:
-    """One site is one finding, not one per rendering that happens to match.
-    """
+    """One site is one finding, not one per rendering that happens to match."""
 
     home = tmp_path / "prose.txt"
     home.write_text(

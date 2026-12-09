@@ -1,5 +1,4 @@
-"""Incident replay: the alignment that committed a commanded null (issue #2598).
-"""
+"""Incident replay: the alignment that committed a commanded null (issue #2598)."""
 
 from __future__ import annotations
 
@@ -77,8 +76,7 @@ SR = 48_000
 
 
 def _declared_branches(n_bins: int = 8193, f_max_hz: float = 24_000.0):
-    """``(freqs, W, T)`` for the preset's DECLARED crossover at the banked corner.
-    """
+    """``(freqs, W, T)`` for the preset's DECLARED crossover at the banked corner."""
     region = SimpleNamespace(
         fc_hz=REGION["fc_hz"],
         order=REGION["order"],
@@ -147,8 +145,7 @@ def test_the_fixture_is_the_incident_as_banked():
 
 
 def test_the_declared_design_model_reproduces_the_incident_at_scale():
-    """The substitution this module rests on, stated at the precision it has.
-    """
+    """The substitution this module rests on, stated at the precision it has."""
     freqs, W, T = _declared_branches()
     lo, hi = SESSION_CONTEXT["crossover_region_hz"]
     band = (freqs >= lo) & (freqs <= hi)
@@ -171,8 +168,7 @@ def test_the_declared_design_model_reproduces_the_incident_at_scale():
 
 
 def test_the_committed_pair_is_a_commanded_null():
-    """The defect, in one comparison: same branches, same delay, one sign.
-    """
+    """The defect, in one comparison: same branches, same delay, one sign."""
     freqs, W, T = _declared_branches()
     lo, hi = SESSION_CONTEXT["crossover_region_hz"]
     band = (freqs >= lo) & (freqs <= hi)

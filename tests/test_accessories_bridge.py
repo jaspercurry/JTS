@@ -516,8 +516,7 @@ async def test_read_device_hold_action_releases_on_disconnect(monkeypatch):
 async def test_read_device_ignores_kernel_autorepeat_during_host_repeat(
     monkeypatch,
 ):
-    """Host-side repeat owns held coalesced keys after the press edge.
-    """
+    """Host-side repeat owns held coalesced keys after the press edge."""
     monkeypatch.setattr(bridge_mod, "COALESCE_WINDOW_SEC", 0.01)
     calls: List[tuple[str, str, Optional[dict]]] = []
 

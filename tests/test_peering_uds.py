@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Integration tests for jasper.peering.uds.
-"""
+"""Integration tests for jasper.peering.uds."""
 from __future__ import annotations
 
 import asyncio

@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Route tests for ``jasper.control.handlers.volume``.
-"""
+"""Route tests for ``jasper.control.handlers.volume``."""
 
 from __future__ import annotations
 

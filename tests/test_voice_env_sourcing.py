@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""jasper-voice must source every wizard env file whose keys its Config reads.
-"""
+"""jasper-voice must source every wizard env file whose keys its Config reads."""
 from __future__ import annotations
 
 import re

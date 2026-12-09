@@ -253,8 +253,7 @@ def test_long_inflight_request_cannot_trigger_idle_exit() -> None:
 
 
 def test_hold_defers_the_idle_exit_while_background_work_runs() -> None:
-    """A hold keeps the process alive across work that serves no request.
-    """
+    """A hold keeps the process alive across work that serves no request."""
     tracker = _systemd.IdleShutdownTracker(idle_threshold_sec=1.0)
 
     with tracker.hold("measurement-session"):
@@ -268,8 +267,7 @@ def test_hold_defers_the_idle_exit_while_background_work_runs() -> None:
 
 
 def test_releasing_a_hold_re_arms_the_ordinary_idle_exit() -> None:
-    """Release restores normal expiry AND begins a fresh idle interval.
-    """
+    """Release restores normal expiry AND begins a fresh idle interval."""
     tracker = _systemd.IdleShutdownTracker(idle_threshold_sec=1.0)
     with tracker.hold("measurement-session"):
         with tracker._lock:
@@ -291,8 +289,7 @@ def test_releasing_a_hold_re_arms_the_ordinary_idle_exit() -> None:
 
 
 def test_hold_is_released_when_the_body_raises() -> None:
-    """A failing session must not leave the wizard immortal.
-    """
+    """A failing session must not leave the wizard immortal."""
     tracker = _systemd.IdleShutdownTracker(idle_threshold_sec=1.0)
 
     with pytest.raises(RuntimeError, match="capture died"):
@@ -366,8 +363,7 @@ def test_a_hold_may_be_taken_on_one_thread_and_released_on_another() -> None:
 
 
 def test_the_leak_bound_keeps_its_margin_over_the_longest_legitimate_hold() -> None:
-    """Contract: HOLD_LEAK_WARN_AFTER_SEC >= 2x the longest session a wizard sizes for.
-    """
+    """Contract: HOLD_LEAK_WARN_AFTER_SEC >= 2x the longest session a wizard sizes for."""
     from jasper.active_speaker import session_volume_plan
 
     assert _systemd.HOLD_LEAK_WARN_AFTER_SEC >= (
@@ -379,8 +375,7 @@ def test_the_leak_bound_keeps_its_margin_over_the_longest_legitimate_hold() -> N
 
 
 def test_no_hold_holds_nothing_and_matches_the_real_seam() -> None:
-    """The explicit opt-out: same signature as ``hold``, no effect on the exit.
-    """
+    """The explicit opt-out: same signature as ``hold``, no effect on the exit."""
     tracker = _systemd.IdleShutdownTracker(idle_threshold_sec=1.0)
     with tracker._lock:
         tracker._last_request = time.monotonic() - 600
@@ -401,8 +396,7 @@ def test_no_hold_holds_nothing_and_matches_the_real_seam() -> None:
 def test_two_holds_under_one_label_survive_until_the_last_release(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Sessions can overlap under one label, so the label is refcounted.
-    """
+    """Sessions can overlap under one label, so the label is refcounted."""
     tracker = _systemd.IdleShutdownTracker(idle_threshold_sec=1.0)
     log = logging.getLogger("jasper.platform.systemd")
 
@@ -430,8 +424,7 @@ def test_two_holds_under_one_label_survive_until_the_last_release(
 def test_a_long_busy_stretch_escalates_the_deferred_line_to_warning(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """A hold outstanding past the leak bound is a WARNING, not routine INFO.
-    """
+    """A hold outstanding past the leak bound is a WARNING, not routine INFO."""
     log = logging.getLogger("jasper.platform.systemd")
     tracker = _systemd.IdleShutdownTracker(idle_threshold_sec=1.0)
     monkeypatch.setattr(_systemd, "HOLD_LEAK_WARN_AFTER_SEC", 30.0)
@@ -480,8 +473,7 @@ def test_a_long_busy_stretch_escalates_the_deferred_line_to_warning(
 
 
 def test_busy_stretch_spans_requests_and_holds_without_a_gap() -> None:
-    """One stretch, one epoch: overlapping tokens never restart the clock.
-    """
+    """One stretch, one epoch: overlapping tokens never restart the clock."""
     tracker = _systemd.IdleShutdownTracker(idle_threshold_sec=1.0)
 
     tracker.request_started()
@@ -500,8 +492,7 @@ def test_busy_stretch_spans_requests_and_holds_without_a_gap() -> None:
 def test_deferred_idle_exit_is_logged_and_rate_limited(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """A held-open idle exit is visible, but costs at most one line per window.
-    """
+    """A held-open idle exit is visible, but costs at most one line per window."""
     tracker = _systemd.IdleShutdownTracker(
         idle_threshold_sec=0.0, watchdog_period_sec=0.001,
     )
@@ -628,8 +619,7 @@ def _listener() -> socket.socket:
 
 
 def test_drain_ends_a_connection_on_an_unserved_port() -> None:
-    """A connect to a drained listener ends at once and leaves no backlog.
-    """
+    """A connect to a drained listener ends at once and leaves no backlog."""
     listener = _listener()
     port = listener.getsockname()[1]
     try:
@@ -664,8 +654,7 @@ def test_drain_is_a_noop_without_unserved_listeners() -> None:
 def test_main_drains_exactly_the_ports_no_granted_wizard_claimed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """main() hands the drain every inherited fd its granted specs skipped.
-    """
+    """main() hands the drain every inherited fd its granted specs skipped."""
     import dataclasses
 
     from jasper.audio_control import volume_process

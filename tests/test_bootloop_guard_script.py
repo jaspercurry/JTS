@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for deploy/bin/jasper-bootloop-guard (audit C1).
-"""
+"""Tests for deploy/bin/jasper-bootloop-guard (audit C1)."""
 from __future__ import annotations
 
 import json

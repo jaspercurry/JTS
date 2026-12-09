@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""#2291 Phase 5a-iii: what the analyzer is told, and what it is deliberately not.
-"""
+"""#2291 Phase 5a-iii: what the analyzer is told, and what it is deliberately not."""
 
 from __future__ import annotations
 
@@ -32,8 +31,7 @@ PROTECTION = sections_by_role(PRESET.crossover_regions)
 
 
 def test_a_lateral_pose_is_analyzed_as_M_and_keeps_the_room_floor():
-    """§4.2's composition is per-candidate and offline; a pose must not bake it.
-    """
+    """§4.2's composition is per-candidate and offline; a pose must not bake it."""
     got = priors.lateral_priors(fc_hz=FC_HZ, ambient_report={"floor_db": -70.0})
 
     assert got.configured_crossover_response_by_role is None
@@ -45,8 +43,7 @@ def test_a_lateral_pose_is_analyzed_as_M_and_keeps_the_room_floor():
 
 
 def test_check_is_told_the_corner_and_nothing_else():
-    """Withholding Fc is not neutral — the solve would go LOUDER without it.
-    """
+    """Withholding Fc is not neutral — the solve would go LOUDER without it."""
     got = priors.check_priors(fc_hz=FC_HZ)
 
     assert got.crossover_fc_hz == FC_HZ
@@ -59,8 +56,7 @@ def test_check_is_told_the_corner_and_nothing_else():
 
 
 def test_the_required_band_covers_both_declarations_without_widening():
-    """A superset of radiating ∪ overlap, and no wider than the wider edge.
-    """
+    """A superset of radiating ∪ overlap, and no wider than the wider edge."""
     sections = sections_by_role(PRESET.crossover_regions)
     overlap_lo, overlap_hi = overlap_band_hz(float(FC_HZ))
 
@@ -101,8 +97,7 @@ def test_measure_priors_asks_the_owner_rather_than_re_spelling_it():
 
 
 def test_role_transfers_hands_over_callables_never_sections():
-    """The kernel may not import this package, so it gets behaviour, not data.
-    """
+    """The kernel may not import this package, so it gets behaviour, not data."""
     import numpy as np
 
     got = priors.role_transfers(PROTECTION)
@@ -138,8 +133,7 @@ def _wired_conductor(**kwargs):
 
 
 def test_measure_is_handed_the_room_floor_and_the_declared_delay_bounds():
-    """CHECK's ambient report and the preset's delay range both reach MEASURE.
-    """
+    """CHECK's ambient report and the preset's delay range both reach MEASURE."""
     from jasper.active_speaker.crossover_v2.alignment_prescription import (  # lazy: avoid measurement-stack import cost on unused paths
         alignment_delay_search_bounds_us,
     )
@@ -160,8 +154,7 @@ def test_measure_is_handed_the_room_floor_and_the_declared_delay_bounds():
 
 
 def shadowed_methods(source: str) -> dict[str, list[str]]:
-    """Class name → the method names a LATER definition silently shadows.
-    """
+    """Class name → the method names a LATER definition silently shadows."""
     import ast
 
     duplicates: dict[str, list[str]] = {}
@@ -212,8 +205,7 @@ class CrossoverV2Session:
 
 
 def test_no_class_in_the_flow_defines_a_method_twice():
-    """A shadowed method is a silent extraction failure, and it happened here.
-    """
+    """A shadowed method is a silent extraction failure, and it happened here."""
     from pathlib import Path
 
     module = (
@@ -229,16 +221,14 @@ def test_no_class_in_the_flow_defines_a_method_twice():
 
 
 def test_the_guard_finds_the_defect_it_exists_for():
-    """The positive control, on the REAL shape and through the REAL predicate.
-    """
+    """The positive control, on the REAL shape and through the REAL predicate."""
     assert shadowed_methods(SHADOW_PROBE) == {
         "CrossoverV2Session": ["_check_priors"]
     }
 
 
 def test_the_guard_does_not_cry_wolf_on_a_property_setter():
-    """The other direction, which is what stops the guard from being deleted.
-    """
+    """The other direction, which is what stops the guard from being deleted."""
     legitimate = '''\
 class C:
     @property

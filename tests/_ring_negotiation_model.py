@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Test-only CamillaDSP <-> jts_ring ALSA negotiation model.
-"""
+"""Test-only CamillaDSP <-> jts_ring ALSA negotiation model."""
 
 from __future__ import annotations
 
@@ -48,8 +47,7 @@ _RING_BYTES_PER_SAMPLE = {
 
 @dataclass(frozen=True)
 class IoplugConstraints:
-    """The fixed jts_ring ioplug hardware-parameter space.
-    """
+    """The fixed jts_ring ioplug hardware-parameter space."""
 
     period_frames: int
     periods: int
@@ -59,8 +57,7 @@ class IoplugConstraints:
 
     @property
     def bytes_per_frame(self) -> int:
-        """Bytes per interleaved frame; 0 for a wire this model cannot size.
-        """
+        """Bytes per interleaved frame; 0 for a wire this model cannot size."""
         if self.channels <= 0:
             return 0
         return _RING_BYTES_PER_SAMPLE.get(self.sample_format, 0) * self.channels
@@ -151,8 +148,7 @@ def negotiate(
     sample_format: str = RING_SAMPLE_FORMAT_NAMES[RING_SAMPLE_FORMAT_S16LE],
     channels: int = RING_A_CHANNELS,
 ) -> NegotiationOutcome:
-    """Model ALSA ``*_near`` negotiation against the jts_ring fixed space.
-    """
+    """Model ALSA ``*_near`` negotiation against the jts_ring fixed space."""
 
     constraints = ioplug_constraints(
         slot_frames=slot_frames,
@@ -185,8 +181,7 @@ def accept(
     chunk: int,
     target_level: int,
 ) -> tuple[bool, str]:
-    """Return whether CamillaDSP can run on the negotiated ring geometry.
-    """
+    """Return whether CamillaDSP can run on the negotiated ring geometry."""
 
     del target_level  # documented above; not a hard v4.1.3 threaded-ALSA bound.
 

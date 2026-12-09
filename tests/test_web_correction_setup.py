@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Hardware-free tests for the measurement daemon's pages and dispatch.
-"""
+"""Hardware-free tests for the measurement daemon's pages and dispatch."""
 from __future__ import annotations
 
 from jasper.active_speaker.crossover_v2 import refusal_copy
@@ -274,8 +273,7 @@ def test_crossover_v2_refusal_is_logged_not_silent(monkeypatch, caplog):
 def test_flow_error_reaching_the_500_arm_is_copy_not_a_programmer_string(
     monkeypatch,
 ):
-    """#1833 leak 1.
-    """
+    """#1833 leak 1."""
     from jasper.active_speaker.crossover_v2.refusal_copy import (
         REASON_PROGRAM_UNPLAYABLE,
         REASON_REGISTRY,
@@ -328,8 +326,7 @@ def test_the_500_arm_still_reports_unmapped_failures_verbatim(monkeypatch):
 def test_coded_refusal_carries_its_resolution_action_in_the_400_body(
     monkeypatch, caplog,
 ):
-    """Issues #1820/#1821 review, S1.
-    """
+    """Issues #1820/#1821 review, S1."""
     from jasper.active_speaker.crossover_v2.refusal_copy import (
         REASON_PROGRAM_MEASUREMENT_INPUTS_INVALID,
         REASON_REGISTRY,
@@ -454,8 +451,7 @@ def test_an_apply_400_is_always_recorded_fault_as_error_refusal_as_warning(
         return _handler
 
     def _levels(event: str) -> list[str]:
-        """Levels of THIS arm's records for ``event``.
-        """
+        """Levels of THIS arm's records for ``event``."""
         return [r.levelname for r in event_records(caplog, event)]
 
     # The fault half: a bare ValueError, exactly what json's non-finite
@@ -540,8 +536,7 @@ def test_service_start_recovers_volume_before_program_graph(monkeypatch):
 def test_program_graph_startup_recovery_is_exact_and_fail_closed(
     monkeypatch, tmp_path, caplog,
 ):
-    """A fresh process converges a REAL abandoned program graph to its anchor.
-    """
+    """A fresh process converges a REAL abandoned program graph to its anchor."""
     import asyncio
     from contextlib import asynccontextmanager
     from jasper.active_speaker.camilla_yaml import (
@@ -713,8 +708,7 @@ def test_failed_graph_restore_serves_in_recovery_and_refuses_other_doors(monkeyp
 def test_service_start_restores_the_fader_a_killed_run_left(
     monkeypatch, tmp_path, caplog, crashed, hold, restored_to, results,
 ):
-    """A kill skips the run's ``finally``; the next start restores the level.
-    """
+    """A kill skips the run's ``finally``; the next start restores the level."""
     import asyncio
 
     from jasper.active_speaker import session_volume_plan as volume_plan

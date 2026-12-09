@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The install-time render of the static landing page and the area hubs.
-"""
+"""The install-time render of the static landing page and the area hubs."""
 from __future__ import annotations
 
 import re

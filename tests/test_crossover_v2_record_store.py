@@ -74,8 +74,7 @@ def _take(
     position_deg: int | None = 0,
     attempt: int = 1,
 ) -> dict[str, Any]:
-    """One capture record, as the engine banks one.
-    """
+    """One capture record, as the engine banks one."""
     return {
         "run_id": "engine-session",
         "kind": kind,
@@ -125,16 +124,14 @@ _EVIDENCE_BLOCKS = {
 
 
 async def test_a_take_with_no_evidence_blocks_stays_exactly_as_bankable(real_store):
-    """Additive, not required: a record from before the carry still banks.
-    """
+    """Additive, not required: a record from before the carry still banks."""
     record_id = await real_store.bank(_take())
 
     assert not set(_banked_file(real_store, record_id)) & set(_EVIDENCE_BLOCKS)
 
 
 async def test_a_banked_block_is_in_the_file_and_still_indexes(real_store):
-    """The two things only the REAL store can be asked about the blocks.
-    """
+    """The two things only the REAL store can be asked about the blocks."""
     from jasper.active_speaker.crossover_v2.record_index import (
         bundle_measurements,
     )
@@ -149,8 +146,7 @@ async def test_a_banked_block_is_in_the_file_and_still_indexes(real_store):
 
 
 def _measure_analysis(*, floors_hz: tuple[float, ...]):
-    """One role's MEASURE analysis, and the program that declares its band.
-    """
+    """One role's MEASURE analysis, and the program that declares its band."""
     import numpy as np
 
     from jasper.audio_measurement.program import KIND_SWEEP
@@ -180,8 +176,7 @@ def _measure_analysis(*, floors_hz: tuple[float, ...]):
 
 
 async def test_a_measure_takes_fit_inputs_reach_the_bytes_on_disk(real_store):
-    """The two inputs a re-fit needs, banked with the curve they belong to.
-    """
+    """The two inputs a re-fit needs, banked with the curve they belong to."""
     analysis, program = _measure_analysis(floors_hz=(142.5, 160.0, 175.0))
 
     record_id = await real_store.bank({
@@ -199,8 +194,7 @@ async def test_a_measure_takes_fit_inputs_reach_the_bytes_on_disk(real_store):
 
 
 async def test_a_banked_walk_returns_a_usable_id_for_every_take(real_store):
-    """The acceptance pin: bank a walk, and every id resolves to its own file.
-    """
+    """The acceptance pin: bank a walk, and every id resolves to its own file."""
     ids = [
         await real_store.bank(_take(position_deg=degrees))
         for degrees in (0, 30)
@@ -223,8 +217,7 @@ async def test_a_banked_walk_returns_a_usable_id_for_every_take(real_store):
 
 
 async def test_the_banked_kind_is_the_readers_discriminator(real_store):
-    """P5: the file names the artifact kind ``position_cycle`` accepts.
-    """
+    """P5: the file names the artifact kind ``position_cycle`` accepts."""
     record_id = await real_store.bank(_take())
 
     banked = _banked_file(real_store, record_id)
@@ -256,8 +249,7 @@ async def test_different_bytes_at_one_path_refuse(real_store):
 
 
 async def test_the_record_lands_under_the_capture_id(real_store):
-    """P7: the directory keys on the CAPTURE session, not the record's own.
-    """
+    """P7: the directory keys on the CAPTURE session, not the record's own."""
     record_id = await real_store.bank(_take())
 
     assert record_id.startswith(f"crossover_v2/{CAPTURE}/positions/")
@@ -283,8 +275,7 @@ def _candidate() -> MeasuredCrossoverCandidate:
 
 
 def _fold_records() -> list[tuple[str, dict[str, Any], str]]:
-    """All three routes: the two publishers' kinds plus the position take.
-    """
+    """All three routes: the two publishers' kinds plus the position take."""
     return [
         ("position", _take(), f"positions/{_take()['take_id']}.json"),
         (
@@ -303,8 +294,7 @@ def _fold_records() -> list[tuple[str, dict[str, Any], str]]:
 async def test_a_folded_kind_lands_where_its_reader_looks(
     real_store, record, filename,
 ):
-    """Every folded kind lands at the shipped publisher's path.
-    """
+    """Every folded kind lands at the shipped publisher's path."""
     record_id = await real_store.bank(record)
 
     assert record_id == f"crossover_v2/{CAPTURE}/{filename}"
@@ -326,8 +316,7 @@ async def test_a_banked_candidate_is_where_candidate_bank_globs(real_store):
 
 
 async def test_a_builder_shaped_record_routes_on_its_measure_kind(real_store):
-    """B1: the measurement kind arrives under either spelling.
-    """
+    """B1: the measurement kind arrives under either spelling."""
     record = {**_take(), "measure_kind": MEASURE_KIND_BASELINE}
     del record["kind"]
 
@@ -340,8 +329,7 @@ async def test_a_builder_shaped_record_routes_on_its_measure_kind(real_store):
 
 
 async def test_a_take_whose_measure_kind_is_unresolved_still_banks(real_store):
-    """An UNRESOLVED measurement kind is a value, not a missing key.
-    """
+    """An UNRESOLVED measurement kind is a value, not a missing key."""
     record = {**_take(), "measure_kind": ""}
     del record["kind"]
 
@@ -354,22 +342,19 @@ async def test_a_take_whose_measure_kind_is_unresolved_still_banks(real_store):
 
 
 async def test_a_candidate_that_changed_on_readback_refuses(real_store):
-    """F4: the apply path's tamper check, carried into the store.
-    """
+    """F4: the apply path's tamper check, carried into the store."""
     with pytest.raises(MeasuredCrossoverCandidateError):
         await real_store.bank({**_candidate().to_dict(), "fingerprint": "not-mine"})
 
 
 async def test_a_record_carrying_a_store_owned_key_refuses(real_store):
-    """F2: the strip is only exact while the store is the sole author.
-    """
+    """F2: the strip is only exact while the store is the sole author."""
     with pytest.raises(ValueError, match="must not carry"):
         await real_store.bank({**_take(), "capture_session_id": "someone-else"})
 
 
 async def test_a_take_without_an_id_is_refused(real_store):
-    """The bank-id ruling: every banked record carries its own ``take_id``.
-    """
+    """The bank-id ruling: every banked record carries its own ``take_id``."""
     record = _take()
     del record["take_id"]
 

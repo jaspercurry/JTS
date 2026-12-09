@@ -439,8 +439,7 @@ def test_auto_malformed_usb_intent_disarms_stale_combo_then_fails(
     monkeypatch,
     caplog,
 ):
-    """Invalid canonical USB intent must not abort before the safe disarm.
-    """
+    """Invalid canonical USB intent must not abort before the safe disarm."""
 
     fanin = tmp_path / "fanin.env"
     outputd = tmp_path / "outputd.env"

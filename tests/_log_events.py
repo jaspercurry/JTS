@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Read `jasper.platform.log_event` lines back as the fields a journal consumer parses.
-"""
+"""Read `jasper.platform.log_event` lines back as the fields a journal consumer parses."""
 from __future__ import annotations
 
 import logging
@@ -147,8 +146,7 @@ def event_fields(
 def event_field_maps(
     caplog: pytest.LogCaptureFixture, event: str, **where: str
 ) -> list[dict[str, str]]:
-    """Field maps of every record named ``event``, in emission order.
-    """
+    """Field maps of every record named ``event``, in emission order."""
     maps: list[dict[str, str]] = []
     for record in event_records(caplog, event):
         parsed = parse_event(record.getMessage())

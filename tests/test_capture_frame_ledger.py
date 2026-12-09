@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""End-to-end frame accounting for the capture chain (issue #2094).
-"""
+"""End-to-end frame accounting for the capture chain (issue #2094)."""
 from __future__ import annotations
 
 import json
@@ -90,8 +89,7 @@ def _measure_program():
 
 
 def _excise(cap: np.ndarray, at: int, samples: int) -> np.ndarray:
-    """Remove ``samples`` frames — the 2026-08-03 loss shape.
-    """
+    """Remove ``samples`` frames — the 2026-08-03 loss shape."""
     return np.concatenate([cap[:at], cap[at + samples:]])
 
 
@@ -125,8 +123,7 @@ def _analyze(program, capture, report=None):
 
 
 def test_the_analyzer_alone_cannot_see_one_lost_render_quantum():
-    """THE WITNESS for what #2094 fixes, and a permanent bound.
-    """
+    """THE WITNESS for what #2094 fixes, and a permanent bound."""
     prog = _verify_program()
     sweep = prog.segment("sweep_verify")
     lossy = _excise(
@@ -387,8 +384,7 @@ def test_a_measure_capture_carries_the_ledger_too():
 
 
 def test_a_measure_capture_is_reported_but_not_refused_by_the_ledger():
-    """The stated boundary.
-    """
+    """The stated boundary."""
     prog = _measure_program()
     cap = _synthesize(prog)
     res = analyze_program_capture(

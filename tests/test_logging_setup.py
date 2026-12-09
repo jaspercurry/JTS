@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The journal is redacted by construction (:mod:`jasper.platform.logging_setup`).
-"""
+"""The journal is redacted by construction (:mod:`jasper.platform.logging_setup`)."""
 from __future__ import annotations
 
 import ast
@@ -58,8 +57,7 @@ def test_json_events_remain_parseable_after_redaction(monkeypatch, capsys, field
 )
 @pytest.mark.parametrize("lazy_arg", [False, True])
 def test_a_secret_never_reaches_the_stream(capsys, template, secret, lazy_arg):
-    """Both record shapes redact: a pre-built message, and ``msg % args``.
-    """
+    """Both record shapes redact: a pre-built message, and ``msg % args``."""
     with bare_root_logger():
         configure_logging()
         logger = logging.getLogger("jasper.x")
@@ -113,8 +111,7 @@ def test_a_scrub_failure_fails_closed_for_the_traceback_too(monkeypatch, capsys)
 
 
 def test_a_logger_outside_jasper_is_redacted_too(capsys):
-    """The filter is on the handler, not on the ``jasper`` logger.
-    """
+    """The filter is on the handler, not on the ``jasper`` logger."""
     with bare_root_logger():
         configure_logging()
         logging.getLogger("httpx").warning(
@@ -127,8 +124,7 @@ def test_a_logger_outside_jasper_is_redacted_too(capsys):
 
 
 def test_a_record_is_redacted_once(monkeypatch):
-    """One pass per record, not one per filtered handler.
-    """
+    """One pass per record, not one per filtered handler."""
     passes = []
     real = logging_setup.redact_secrets
     monkeypatch.setattr(
@@ -310,8 +306,7 @@ def _installs_its_own_handler(tree: ast.AST) -> bool:
 
 
 def test_configure_logging_is_the_only_logging_bootstrap():
-    """No process may reach the journal around the redacting filter.
-    """
+    """No process may reach the journal around the redacting filter."""
     offenders = {
         path.relative_to(_REPO).as_posix()
         for directory in ("jasper", "scripts", "deploy")

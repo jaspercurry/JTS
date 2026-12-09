@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for jasper.service_state.wake_events.WakeEventStore.
-"""
+"""Unit tests for jasper.service_state.wake_events.WakeEventStore."""
 from __future__ import annotations
 
 import asyncio
@@ -304,8 +303,7 @@ async def test_update_stage_full_funnel(store: WakeEventStore):
 async def test_tool_stages_preserve_bounded_turn_summary(
     store: WakeEventStore,
 ):
-    """The bounded schema keeps first-call identity and first completion.
-    """
+    """The bounded schema keeps first-call identity and first completion."""
     await store.begin_event(
         event_id="evt-multi-tool", trigger_kind="fire_aec_on",
         peak_score_aec_on=0.9, peak_score_aec_off=None,

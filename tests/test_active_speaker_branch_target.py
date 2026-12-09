@@ -67,8 +67,7 @@ def _bell(center_hz: float, height_db: float, width_oct: float) -> np.ndarray:
 
 
 def test_a_branch_with_no_committed_crossover_has_no_target():
-    """No committed region -> ``None``, never a flat stand-in.
-    """
+    """No committed region -> ``None``, never a flat stand-in."""
     assert branch_target((), _FREQS_HZ) is None
 
 
@@ -342,8 +341,7 @@ def _realized_db(filters, grid_hz):
 
 
 def test_the_guard_is_load_bearing_a_boost_skirt_does_reach_the_stopband():
-    """**This is the test that would FAIL on the pre-R10a fit.**
-    """
+    """**This is the test that would FAIL on the pre-R10a fit.**"""
     grid_hz, target, band_mask, unguarded = _run_lift(guarded=False)
     assert unguarded, "the fixture must emit a boost to mean anything"
 
@@ -432,8 +430,7 @@ def test_contribution_weighting_shrinks_a_low_contribution_deficit():
 
 
 def test_the_shelf_slope_gate_reads_the_crossover_not_the_driver():
-    """The shelf stage's own instance of #1817, pinned to the numbers.
-    """
+    """The shelf stage's own instance of #1817, pinned to the numbers."""
     grid_hz = np.geomspace(150.0, 20_000.0, 512)
     measured_db = crossover_response_db(grid_hz, _HIGHPASS)
     level_mask = (grid_hz >= radiating_band_hz(_HIGHPASS)[0]) & (grid_hz <= 18_000.0)

@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Contract for the single owner of the openWakeWord import guard.
-"""
+"""Contract for the single owner of the openWakeWord import guard."""
 from __future__ import annotations
 
 import logging
@@ -63,8 +62,7 @@ def test_guard_is_idempotent_and_quiet(
 def test_guard_warns_when_openwakeword_was_already_imported(
     clean_verifier_slot: None, caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """A late guard cannot recover the saving, so it must not be silent.
-    """
+    """A late guard cannot recover the saving, so it must not be silent."""
     real = types.ModuleType(_VERIFIER)  # stands in for the *real* module
     sys.modules[_VERIFIER] = real
 

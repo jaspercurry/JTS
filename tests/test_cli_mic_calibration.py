@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""``jasper-mic-calibration`` — the door that registers the household mic.
-"""
+"""``jasper-mic-calibration`` — the door that registers the household mic."""
 from __future__ import annotations
 
 import io

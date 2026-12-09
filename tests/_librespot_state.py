@@ -2,16 +2,14 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Write a librespot state fixture in the --onevent hook's file contract.
-"""
+"""Write a librespot state fixture in the --onevent hook's file contract."""
 from __future__ import annotations
 
 from pathlib import Path
 
 
 def write_librespot_state(path: str | Path, **keys: object) -> Path:
-    """Write ``keys`` as the hook's ``KEY=value`` lines; returns ``path``.
-    """
+    """Write ``keys`` as the hook's ``KEY=value`` lines; returns ``path``."""
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text("".join(

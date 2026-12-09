@@ -17,8 +17,7 @@ def frames_bytes(values):
 
 
 class FakePcm:
-    """Deterministic capture PCM: a scripted sequence of read results.
-    """
+    """Deterministic capture PCM: a scripted sequence of read results."""
 
     def __init__(self, script, *, idle_frames=64):
         self._script = list(script)

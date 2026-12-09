@@ -43,8 +43,7 @@ def _seam_reach_through_sites() -> list[str]:
 
 
 def test_no_front_end_reaches_through_the_engine_seams():
-    """Wave 2's enforcement pin, landing now that a front end exists.
-    """
+    """Wave 2's enforcement pin, landing now that a front end exists."""
     offenders = _seam_reach_through_sites()
 
     assert not offenders, (
@@ -54,8 +53,7 @@ def test_no_front_end_reaches_through_the_engine_seams():
 
 
 def test_the_seam_reach_through_scan_detects_the_shape_it_guards():
-    """Anti-vacuity: a guard that cannot see its subject reports silence.
-    """
+    """Anti-vacuity: a guard that cannot see its subject reports silence."""
     tree = ast.parse("session.seams.records.bank(record)\n")
     hits = [
         node for node in ast.walk(tree)

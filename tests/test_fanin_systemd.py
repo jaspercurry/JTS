@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Lock down the jasper-fanin.service systemd unit shape.
-"""
+"""Lock down the jasper-fanin.service systemd unit shape."""
 from __future__ import annotations
 
 import re
@@ -204,8 +203,7 @@ _EXEC_KEYS = (
 
 
 def _shipped_unit_files() -> list[Path]:
-    """Every shipped systemd unit + drop-in the installer lays down.
-    """
+    """Every shipped systemd unit + drop-in the installer lays down."""
     systemd = REPO / "deploy"
     units = sorted(systemd.rglob("*.service"))
     dropins = sorted(systemd.rglob("*.service.d/*.conf"))

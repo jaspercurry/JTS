@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Paid Spotify scenarios can change live playback and the queue.
-"""
+"""Paid Spotify scenarios can change live playback and the queue."""
 from __future__ import annotations
 
 import pytest
@@ -65,8 +64,7 @@ async def test_queue_track_routes_to_spotify_queue(
 
 @pytest.mark.parametrize("trial", range(PASS_K))
 async def test_play_owned_playlist_covers(harness, trial: int) -> None:
-    """Resolve and play the household's Covers playlist.
-    """
+    """Resolve and play the household's Covers playlist."""
     if _playback_skip():
         pytest.skip(
             "voice-eval: JASPER_VOICE_EVAL_SKIP_PLAYBACK=1 set — "
@@ -131,8 +129,7 @@ async def test_play_owned_playlist_covers(harness, trial: int) -> None:
 async def test_play_new_artist_song_routes_to_latest_by_artist(
     harness, trial: int,
 ) -> None:
-    """Route the artist's latest-release request to spotify_play_latest_by_artist.
-    """
+    """Route the artist's latest-release request to spotify_play_latest_by_artist."""
     if _playback_skip():
         pytest.skip(
             "voice-eval: JASPER_VOICE_EVAL_SKIP_PLAYBACK=1 set — "

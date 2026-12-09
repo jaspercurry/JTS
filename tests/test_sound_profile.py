@@ -434,8 +434,7 @@ def test_a_neutral_band_holds_a_slot_but_does_not_count_as_doing_anything():
     ],
 )
 def test_bypass_keeps_each_bands_type_unless_it_is_gainless(biquad_type, patchable):
-    """A shelf at 0 dB is an identity, so bypass must not retype it.
-    """
+    """A shelf at 0 dB is an identity, so bypass must not retype it."""
     kwargs = dict(biquad_type=biquad_type, freq_hz=100.0, q=1.0)
     on = SoundProfile(enabled=True, parametric_bands=(
         ParametricBand(gain_db=4.0, **kwargs),
@@ -461,8 +460,7 @@ def test_bypass_keeps_each_bands_type_unless_it_is_gainless(biquad_type, patchab
 
 @pytest.mark.parametrize("curve_id", ["flat", "harman", "bk"])
 def test_bypass_keeps_the_frame_and_only_moves_values(curve_id):
-    """Bypass is spelled as values, including for a curve preset.
-    """
+    """Bypass is spelled as values, including for a curve preset."""
     on = SoundProfile(enabled=True, curve_id=curve_id)
     bypassed = SoundProfile(enabled=False, curve_id=curve_id)
 

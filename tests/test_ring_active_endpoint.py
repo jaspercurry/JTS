@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Ring v2 R7b — the ACTIVE ring's citizenship contracts.
-"""
+"""Ring v2 R7b — the ACTIVE ring's citizenship contracts."""
 
 from __future__ import annotations
 
@@ -284,8 +283,7 @@ def _mono_two_way_preset():
 
 
 def test_the_active_ring_name_does_not_contain_the_stereo_rings_name():
-    """The spelling that makes the whole design work, pinned in both directions.
-    """
+    """The spelling that makes the whole design work, pinned in both directions."""
     assert RING_PLAYBACK_DEVICE not in RING_ACTIVE_PLAYBACK_DEVICE
     # And the near-miss that WOULD have self-blocked, so the reason is visible.
     assert RING_PLAYBACK_DEVICE in "jts_ring_playback_active"
@@ -302,8 +300,7 @@ def test_the_active_ring_name_does_not_contain_the_stereo_rings_name():
 
 
 def test_forbidden_active_playback_tokens_is_a_walking_class_guard():
-    """EVERY forbidden token vs EVERY legitimate active device, walked.
-    """
+    """EVERY forbidden token vs EVERY legitimate active device, walked."""
     legitimate = tuple(sorted(OUTPUTD_LEGAL_ENDPOINT_DEVICES))
     assert legitimate, "the legal-endpoint registry is empty"
     assert FORBIDDEN_ACTIVE_PLAYBACK_TOKENS, "guard is empty"
@@ -372,8 +369,7 @@ def test_the_endpoint_marker_key_is_spelled_identically_in_both_languages():
     ],
 )
 def test_armed_vocabulary_matches_rust_env_bool(raw, expected):
-    """"Armed" must mean the same thing in Python and in the daemon.
-    """
+    """"Armed" must mean the same thing in Python and in the daemon."""
     assert (
         ring_active_endpoint_armed({OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR: raw})
         is expected
@@ -403,8 +399,7 @@ ROLEFUL_CASES = [
 def test_a_roleful_topology_resolves_an_active_width_and_no_ring_b_width(
     layout, mode, width
 ):
-    """THE SPLIT, and why it is two functions rather than one widened one.
-    """
+    """THE SPLIT, and why it is two functions rather than one widened one."""
     topo = _active_topology(layout, mode)
     assert ring_channels_for_topology(topo) is None
     assert active_ring_channels_for_topology(topo) == width
@@ -501,8 +496,7 @@ def test_a_non_member_device_is_rejected_as_an_outputd_endpoint(device):
 
 
 def test_the_accepted_device_rides_the_decision_so_the_marker_derives_from_it():
-    """One classification, two answers — never two classifications.
-    """
+    """One classification, two answers — never two classifications."""
     from jasper.dsp_control.outputd_active_lane import OutputdActiveLaneDecision
 
     decision = OutputdActiveLaneDecision(
@@ -566,8 +560,7 @@ def test_runtime_env_writes_both_lane_keys_from_the_accepted_endpoint(
 
 
 def test_the_active_shape_is_selected_by_the_marker_not_by_the_observed_device():
-    """E4's discriminator, pinned where it would be tempting to use the device.
-    """
+    """E4's discriminator, pinned where it would be tempting to use the device."""
     from jasper.dsp_control.fanin_coupling import COUPLING_SHM_RING, TRANSPORT_SHM_RING_ACTIVE
     from jasper.audio_control.transport_coherence import transport_topology_for_coupling
 
@@ -588,8 +581,7 @@ def test_the_active_shape_is_selected_by_the_marker_not_by_the_observed_device()
 
 
 def test_every_declared_transport_shape_is_reachable_and_vice_versa():
-    """Exhaustiveness, both directions — a shape nobody produces is a dead arm.
-    """
+    """Exhaustiveness, both directions — a shape nobody produces is a dead arm."""
     from jasper.dsp_control.fanin_coupling import TRANSPORT_SHAPES
     from jasper.audio_control.transport_coherence import transport_topology_for_coupling
 
@@ -614,8 +606,7 @@ def test_every_declared_transport_shape_is_reachable_and_vice_versa():
 
 
 def test_a_ring_device_under_an_off_ring_plan_is_reported_not_ignored():
-    """Both rings have NO outputd capture pairing, and the absence is meaningful.
-    """
+    """Both rings have NO outputd capture pairing, and the absence is meaningful."""
     from jasper.audio_control.transport_coherence import transport_coherence_report
 
     stereo = transport_coherence_report(
@@ -655,8 +646,7 @@ def test_a_ring_device_under_an_off_ring_plan_is_reported_not_ignored():
 
 
 def test_the_active_ring_is_a_recognized_output_endpoint():
-    """An unrecognized endpoint degrades every consumer to "coherence unknown".
-    """
+    """An unrecognized endpoint degrades every consumer to "coherence unknown"."""
     from jasper.audio_control.audio_runtime_plan import output_endpoint_evidence_from_statefiles
 
     def _statefile(tmp, config_path):
@@ -719,8 +709,7 @@ def _no_applied_profile_and_no_anchor(monkeypatch, tmp_path):
 def test_the_roleful_gate_admits_a_passive_box_and_refuses_a_roleful_one(
     monkeypatch, tmp_path
 ):
-    """The fail-closed DEFAULT, both polarities.
-    """
+    """The fail-closed DEFAULT, both polarities."""
     from jasper.fanin import ring_readiness
 
     _no_applied_profile_and_no_anchor(monkeypatch, tmp_path)
@@ -756,8 +745,7 @@ def test_the_roleful_gate_fails_closed_on_an_unreadable_topology(monkeypatch):
 
 
 def _steps_one_and_two_box(monkeypatch, tmp_path):
-    """Stage a roleful box that has completed ladder steps 1 and 2, NOT step 3.
-    """
+    """Stage a roleful box that has completed ladder steps 1 and 2, NOT step 3."""
     import jasper.audio_control.ring_assets as ra
     from tests.test_composite_ring_arm_enabling import _composite_active_2way
     from tests.test_fanin_coupling_reconcile import force_ring_gates_pass
@@ -843,8 +831,7 @@ def test_arm_one_admits_an_applied_baseline_that_still_matches_the_hardware(
 def test_arm_one_refuses_a_baseline_whose_fingerprint_no_longer_matches(
     monkeypatch, tmp_path
 ):
-    """A real DAC swap: the record is applied, the hardware moved under it.
-    """
+    """A real DAC swap: the record is applied, the hardware moved under it."""
     from jasper.fanin import ring_readiness
 
     topology = _active_topology("mono", "active_2_way")
@@ -881,8 +868,7 @@ def test_arm_one_refuses_a_baseline_whose_fingerprint_no_longer_matches(
 def test_arm_two_admits_only_the_terminally_muted_anchor(
     monkeypatch, tmp_path, mute_gains_db, expected_ok, detail_contains
 ):
-    """Arm 2, both polarities — and why it cannot be ``ring_endpoint_anchor_converged``.
-    """
+    """Arm 2, both polarities — and why it cannot be ``ring_endpoint_anchor_converged``."""
     from jasper.fanin import ring_readiness
     from tests.test_composite_ring_arm_enabling import _composite_active_2way
     from tests.test_ring_anchor_arm_acceptance import _graph_yaml, _stage_box
@@ -915,8 +901,7 @@ def test_arm_two_admits_only_the_terminally_muted_anchor(
 def test_the_roleful_gate_refuses_a_corrupt_applied_record_with_a_remedy(
     monkeypatch, tmp_path
 ):
-    """A corrupt applied record refuses LOCALLY, with the runnable arm named.
-    """
+    """A corrupt applied record refuses LOCALLY, with the runnable arm named."""
     import jasper.active_speaker.baseline_profile as bp
     from jasper.fanin import ring_readiness
 
@@ -941,8 +926,7 @@ def test_the_roleful_gate_refuses_a_corrupt_applied_record_with_a_remedy(
 
 
 def test_the_roleful_gate_does_not_ask_the_divergence_question(monkeypatch, tmp_path):
-    """SCOPE PIN: ``applied_profile_displacement`` is phase 0c's, not this gate's.
-    """
+    """SCOPE PIN: ``applied_profile_displacement`` is phase 0c's, not this gate's."""
     import jasper.active_speaker.baseline_profile as bp
     from jasper.fanin import ring_readiness
     from tests.test_composite_ring_arm_enabling import _composite_active_2way
@@ -1016,8 +1000,7 @@ def _point_all_ring_files_at(monkeypatch, tmp_path):
 def test_the_stale_active_ring_file_is_deleted_like_the_other_two(
     tmp_path, monkeypatch
 ):
-    """BEHAVIOURAL, not a source scan — the active file must actually be cleared.
-    """
+    """BEHAVIOURAL, not a source scan — the active file must actually be cleared."""
     import jasper.fanin.coupling_reconcile as cr
     from jasper.dsp_control.fanin_coupling import DEFAULT_FANIN_RING_SLOTS
     paths = _point_all_ring_files_at(monkeypatch, tmp_path)
@@ -1056,8 +1039,7 @@ def test_the_stale_active_ring_file_is_deleted_like_the_other_two(
 
 
 def test_the_shipped_conf_d_declares_the_active_block_wide_but_its_channels_at_the_ioplug_default():
-    """The third block ships STATIC, split across its two geometry axes.
-    """
+    """The third block ships STATIC, split across its two geometry axes."""
     conf = RING_CONF.read_text(encoding="utf-8")
     body = conf.split(f"pcm.{RING_ACTIVE_PLAYBACK_DEVICE} {{", 1)[1].split("}", 1)[0]
     assert "format S32_LE" in body
@@ -1073,8 +1055,7 @@ def test_the_shipped_conf_d_declares_the_active_block_wide_but_its_channels_at_t
 
 
 def test_a_fourth_ring_block_must_render_or_fail_loud(monkeypatch, tmp_path):
-    """The renderer WALKS ``RING_CONF_PCMS`` — proven by adding a fourth entry.
-    """
+    """The renderer WALKS ``RING_CONF_PCMS`` — proven by adding a fourth entry."""
     from jasper.audio_control import ring_assets as ra
     from jasper.dsp_control.fanin_coupling import RingWire
 
@@ -1103,8 +1084,7 @@ def test_a_fourth_ring_block_must_render_or_fail_loud(monkeypatch, tmp_path):
 
 
 def test_the_ring_doctor_checks_are_still_registered():
-    """The checks this rung edits must remain REGISTERED doctor checks.
-    """
+    """The checks this rung edits must remain REGISTERED doctor checks."""
     from jasper.cli.doctor import (
         audio_runtime_fanin,
         audio_runtime_ring,
@@ -1131,8 +1111,7 @@ def test_the_ring_doctor_checks_are_still_registered():
 
 
 def test_the_matching_floor_ok_still_names_the_roleful_reason(monkeypatch, tmp_path):
-    """jts3's ACTUAL post-R7a case: the floor MATCHES and the box still cannot ring.
-    """
+    """jts3's ACTUAL post-R7a case: the floor MATCHES and the box still cannot ring."""
     from jasper.audio_hardware.dac import latency_floor_for
     from jasper.cli.doctor import audio_runtime_ring
     from jasper.dsp_control.fanin_coupling import RING_SLOT_FRAMES
@@ -1245,8 +1224,7 @@ def test_the_coupling_warn_on_an_armed_box_names_the_forward_ladder_not_a_rollba
 
 
 def _emitter_required_kwargs(emit):
-    """The non-default arguments each emitter needs beyond preset+playback_device.
-    """
+    """The non-default arguments each emitter needs beyond preset+playback_device."""
     import inspect
 
     extras = {
@@ -1268,8 +1246,7 @@ def _emitter_required_kwargs(emit):
 
 
 def test_the_emitters_default_to_todays_literals_byte_for_byte():
-    """Q6's inertness claim, proven by EMISSION IDENTITY rather than argued.
-    """
+    """Q6's inertness claim, proven by EMISSION IDENTITY rather than argued."""
     preset = _mono_two_way_preset()
     emitters = (
         active_camilla_yaml.emit_active_speaker_startup_config,
@@ -1310,8 +1287,7 @@ def test_the_emitters_default_to_todays_literals_byte_for_byte():
 
 
 def test_the_parked_emitter_takes_its_queue_from_its_governing_device():
-    """The deliberate exclusion, pinned so it reads as a choice, not an omission.
-    """
+    """The deliberate exclusion, pinned so it reads as a choice, not an omission."""
     import inspect
 
     import yaml
@@ -1348,8 +1324,7 @@ def test_the_ring_geometry_reaches_the_emitted_yaml():
 
 
 def test_an_active_ring_emit_refuses_a_width_the_ring_cannot_carry(monkeypatch):
-    """The emitter-side twin of the endpoint width bound.
-    """
+    """The emitter-side twin of the endpoint width bound."""
     from jasper.active_speaker.profile import ActiveSpeakerConfigError
 
     with pytest.raises(ActiveSpeakerConfigError, match="active-ring playback"):
@@ -1406,8 +1381,7 @@ def test_the_width_refusal_actually_fires_through_an_emitter(monkeypatch):
 
 
 def test_the_flat_lane_is_refused_on_a_roleful_box_so_its_ring_kwargs_cannot_stomp():
-    """Why ``capture_kwargs_for_coupling`` may keep answering STEREO-only.
-    """
+    """Why ``capture_kwargs_for_coupling`` may keep answering STEREO-only."""
     from jasper.sound.flat_verifier import flat_program_graph_blocked_reason
     from jasper.dsp_control.fanin_coupling import capture_kwargs_for_coupling
 
@@ -1430,8 +1404,7 @@ def test_the_flat_lane_is_refused_on_a_roleful_box_so_its_ring_kwargs_cannot_sto
 def test_resolve_output_layout_answers_the_ring_without_reading_the_marker(
     monkeypatch,
 ):
-    """The single chooser, and it no longer branches on the endpoint marker.
-    """
+    """The single chooser, and it no longer branches on the endpoint marker."""
 
     topo = _active_topology("mono", "active_2_way")
 
@@ -1598,8 +1571,7 @@ def _crossover_v2_program_site(
     *,
     playback_device=RING_ACTIVE_PLAYBACK_DEVICE,
 ):
-    """Drive the session measurement graph's CHECK/MEASURE emit — issue #2450.
-    """
+    """Drive the session measurement graph's CHECK/MEASURE emit — issue #2450."""
     from jasper.active_speaker.measurement_emit import (
         MeasurementGraphProfile,
         emit_measurement_graph,
@@ -1635,8 +1607,7 @@ def _crossover_v2_program_graph(topology, **kwargs) -> str:
 def test_the_crossover_v2_program_graph_follows_the_arm_in_both_directions(
     tmp_path, monkeypatch
 ):
-    """Issue #2450: Stage 1's graph names BOTH ends of the transport it rides.
-    """
+    """Issue #2450: Stage 1's graph names BOTH ends of the transport it rides."""
     from tests.active_speaker_fixtures import mono_output_topology
 
     topology = mono_output_topology()
@@ -1750,8 +1721,7 @@ def test_every_emit_devices_field_reaches_the_emitter(tmp_path, monkeypatch):
 
 
 def _derived_marker(graph_yaml, topology, *, cap=8):
-    """Run the REAL marker derivation: graph bytes -> classification -> device.
-    """
+    """Run the REAL marker derivation: graph bytes -> classification -> device."""
     from jasper.active_speaker.graph.bass_extension import classify_bass_extension_graph
 
     graph = classify_bass_extension_graph(
@@ -1781,8 +1751,7 @@ def _outputd_env(
 
 
 def test_the_arm_sequence_completes_from_an_unarmed_roleful_box(monkeypatch):
-    """ARM, walked from the state a real box is in: marker ABSENT.
-    """
+    """ARM, walked from the state a real box is in: marker ABSENT."""
     from jasper.cli.active_speaker import _baseline_reemit_endpoint
 
     topology = _active_topology("mono", "active_2_way")
@@ -1914,8 +1883,7 @@ def _run_validate_outputd_env(
     content_bridge: str | None = None,
     dac_id: str = "hifiberry_dac8x",
 ) -> tuple[int, str]:
-    """Run the REAL validator the audio-hardware reconciler runs.
-    """
+    """Run the REAL validator the audio-hardware reconciler runs."""
     from jasper.audio_control.audio_runtime_plan import validate_outputd_env
 
     graph = tmp_path / "graph.yml"
@@ -1944,8 +1912,7 @@ def _run_validate_outputd_env(
 def test_the_convergence_walk_clears_the_validator_the_reconciler_actually_runs(
     tmp_path, capsys, monkeypatch
 ):
-    """The missing layer: the walk goes THROUGH `validate_outputd_env`.
-    """
+    """The missing layer: the walk goes THROUGH `validate_outputd_env`."""
     from jasper.cli.active_speaker import _baseline_reemit_endpoint
     from jasper.fanin.ring_readiness import (
         LoadedCamillaGraph,
@@ -2027,8 +1994,7 @@ def test_the_convergence_walk_clears_the_validator_the_reconciler_actually_runs(
 def test_the_stereo_ring_under_an_off_ring_plan_still_fails_the_validator(
     tmp_path, capsys
 ):
-    """The loaded gun keeps its refusal, through the SAME entry point.
-    """
+    """The loaded gun keeps its refusal, through the SAME entry point."""
     stereo_ring_graph = (
         "devices:\n"
         "  samplerate: 48000\n"
@@ -2058,8 +2024,7 @@ def test_the_stereo_ring_under_an_off_ring_plan_still_fails_the_validator(
 def test_an_armed_marker_over_a_graph_off_the_active_ring_fails(
     tmp_path, monkeypatch
 ):
-    """A marker armed over a graph that is not on the active ring is refused.
-    """
+    """A marker armed over a graph that is not on the active ring is refused."""
     stereo_ring_graph = (
         "devices:\n"
         "  samplerate: 48000\n"
@@ -2093,8 +2058,7 @@ def test_an_armed_marker_over_a_graph_off_the_active_ring_fails(
 
 
 def _reemit_harness(monkeypatch, tmp_path, *, classification=None, yaml_text="graph: 1\n"):
-    """Stage `baseline-reemit` around a real on-disk artifact + statefile.
-    """
+    """Stage `baseline-reemit` around a real on-disk artifact + statefile."""
     from jasper.cli import active_speaker as cli
 
     artifact = tmp_path / "configs" / "active_speaker_baseline_candidate_abc.yml"
@@ -2151,8 +2115,7 @@ def _assert_baseline_untouched(h) -> None:
 
 
 def test_the_retired_aloop_endpoint_is_refused_by_the_parser_itself(capsys):
-    """#2285 P2's ONE negative guard for the retired ``--endpoint aloop``.
-    """
+    """#2285 P2's ONE negative guard for the retired ``--endpoint aloop``."""
     from jasper.cli.active_speaker import main
 
     with pytest.raises(SystemExit) as excinfo:
@@ -2171,8 +2134,7 @@ def test_the_retired_aloop_endpoint_is_refused_by_the_parser_itself(capsys):
 
 
 def test_an_unrecognised_explicit_endpoint_raises_rather_than_auto_resolving():
-    """DEFENCE IN DEPTH behind the parser: the resolver refuses what it cannot name.
-    """
+    """DEFENCE IN DEPTH behind the parser: the resolver refuses what it cannot name."""
     from jasper.cli.active_speaker import _baseline_reemit_endpoint
 
     topology = _active_topology("mono", "active_2_way")
@@ -2202,8 +2164,7 @@ def test_an_unrecognised_explicit_endpoint_raises_rather_than_auto_resolving():
 def test_baseline_reemit_writes_the_live_artifact_and_repoints_the_statefile(
     monkeypatch, tmp_path
 ):
-    """The command that four surfaces said completed the arm now actually does.
-    """
+    """The command that four surfaces said completed the arm now actually does."""
     from jasper.cli.active_speaker import main
 
     h = _reemit_harness(monkeypatch, tmp_path)
@@ -2221,8 +2182,7 @@ def test_baseline_reemit_writes_the_live_artifact_and_repoints_the_statefile(
 
 
 def test_baseline_reemit_refusal_writes_nothing_at_all(monkeypatch, tmp_path):
-    """A graph that fails the re-proof must not reach disk — artifact OR statefile.
-    """
+    """A graph that fails the re-proof must not reach disk — artifact OR statefile."""
     from jasper.cli.active_speaker import main
 
     h = _reemit_harness(monkeypatch, tmp_path, classification="unsafe")
@@ -2236,8 +2196,7 @@ def test_baseline_reemit_refusal_writes_nothing_at_all(monkeypatch, tmp_path):
 
 
 def test_baseline_reemit_out_is_preview_only(monkeypatch, tmp_path):
-    """--out keeps its inspection semantics and is NAMED as preview.
-    """
+    """--out keeps its inspection semantics and is NAMED as preview."""
     from jasper.cli.active_speaker import main
 
     h = _reemit_harness(monkeypatch, tmp_path)
@@ -2254,8 +2213,7 @@ def test_baseline_reemit_out_is_preview_only(monkeypatch, tmp_path):
 
 
 def test_baseline_reemit_publishes_atomically(monkeypatch, tmp_path):
-    """The module's own convention: publish through atomic_io, never write_text.
-    """
+    """The module's own convention: publish through atomic_io, never write_text."""
     from jasper.cli.active_speaker import main
 
     h = _reemit_harness(monkeypatch, tmp_path)
@@ -2304,8 +2262,7 @@ def _anchor_reemit_harness(
     decision_status=None,
     reproof=None,
 ):
-    """Stage `baseline-reemit` on a box whose boot graph is the startup anchor.
-    """
+    """Stage `baseline-reemit` on a box whose boot graph is the startup anchor."""
     from jasper.active_speaker.graph_types import (
         GRAPH_ALL_MUTED_ACTIVE_STARTUP,
         GRAPH_DRIVER_DOMAIN_BASELINE,
@@ -2447,8 +2404,7 @@ def _assert_anchor_untouched(h) -> None:
 def test_reemit_staged_startup_anchor_reports_facts_and_prints_nothing(
     monkeypatch, tmp_path, capsys
 ):
-    """The engine hands back a report; the operator text is the CLI's (row 7.4).
-    """
+    """The engine hands back a report; the operator text is the CLI's (row 7.4)."""
     from jasper.active_speaker.graph_types import GRAPH_ALL_MUTED_ACTIVE_STARTUP
     from jasper.active_speaker.startup_load import reemit_staged_startup_anchor
 
@@ -2475,8 +2431,7 @@ def test_reemit_staged_startup_anchor_reports_facts_and_prints_nothing(
 def test_baseline_reemit_restages_the_startup_anchor_at_the_ring(
     monkeypatch, tmp_path
 ):
-    """A mid-commission box gets step 1.
-    """
+    """A mid-commission box gets step 1."""
     from jasper.cli.active_speaker import main
 
     h = _anchor_reemit_harness(monkeypatch, tmp_path)
@@ -2507,8 +2462,7 @@ def test_baseline_reemit_restages_the_startup_anchor_at_the_ring(
 def test_baseline_reemit_prefers_the_applied_baseline_over_the_anchor(
     monkeypatch, tmp_path
 ):
-    """Precedence: a commissioned box behaves EXACTLY as it did before.
-    """
+    """Precedence: a commissioned box behaves EXACTLY as it did before."""
     from jasper.cli.active_speaker import main
 
     anchor = _anchor_reemit_harness(monkeypatch, tmp_path)
@@ -2530,8 +2484,7 @@ def test_baseline_reemit_prefers_the_applied_baseline_over_the_anchor(
 def test_baseline_reemit_refuses_a_box_on_neither_accepted_graph(
     monkeypatch, tmp_path
 ):
-    """Neither class -> refuse by NAME, write nothing, and say what to do.
-    """
+    """Neither class -> refuse by NAME, write nothing, and say what to do."""
     from jasper.cli.active_speaker import main
 
     h = _anchor_reemit_harness(monkeypatch, tmp_path, decision_status="parked")
@@ -2554,8 +2507,7 @@ def test_baseline_reemit_refuses_a_box_on_neither_accepted_graph(
 def test_baseline_reemit_out_is_preview_only_for_the_anchor(
     monkeypatch, tmp_path
 ):
-    """--out keeps its inspection semantics on the anchor path too.
-    """
+    """--out keeps its inspection semantics on the anchor path too."""
     from jasper.cli.active_speaker import main
 
     h = _anchor_reemit_harness(monkeypatch, tmp_path)
@@ -2572,8 +2524,7 @@ def test_baseline_reemit_out_is_preview_only_for_the_anchor(
 
 
 def test_baseline_reemit_help_names_both_accepted_graph_classes():
-    """The command's own --help states what it accepts, so prose cannot drift.
-    """
+    """The command's own --help states what it accepts, so prose cannot drift."""
     from jasper.active_speaker.graph_types import (
         GRAPH_ALL_MUTED_ACTIVE_STARTUP,
     )
@@ -2592,8 +2543,7 @@ def test_baseline_reemit_help_names_both_accepted_graph_classes():
 def test_baseline_reemit_anchor_refusal_writes_nothing_at_all(
     monkeypatch, tmp_path
 ):
-    """A re-staged anchor that fails the re-proof must not reach disk.
-    """
+    """A re-staged anchor that fails the re-proof must not reach disk."""
     from jasper.cli.active_speaker import main
 
     h = _anchor_reemit_harness(monkeypatch, tmp_path, reproof="unsafe")
@@ -2616,8 +2566,7 @@ def test_baseline_reemit_anchor_refusal_writes_nothing_at_all(
 def test_baseline_reemit_refuses_a_preserved_non_anchor_graph(
     monkeypatch, tmp_path, decision_status, expected_class
 ):
-    """The CLASSIFICATION discriminator, not the status — pinned (review C-SF1).
-    """
+    """The CLASSIFICATION discriminator, not the status — pinned (review C-SF1)."""
     from jasper.cli.active_speaker import main
 
     h = _anchor_reemit_harness(
@@ -2641,8 +2590,7 @@ def test_baseline_reemit_refuses_a_preserved_non_anchor_graph(
 def test_baseline_reemit_published_evidence_names_no_temp_proof_dir(
     monkeypatch, tmp_path
 ):
-    """Published staged evidence must not name the deleted proof directory.
-    """
+    """Published staged evidence must not name the deleted proof directory."""
     import json as _json
 
     from jasper.active_speaker import staging as staging_mod
@@ -2686,8 +2634,7 @@ def test_baseline_reemit_published_evidence_names_no_temp_proof_dir(
 
 
 def test_baseline_reemit_publishes_the_anchor_pair_durably(monkeypatch, tmp_path):
-    """BOTH halves of the anchor pair are fsynced, not just the graph.
-    """
+    """BOTH halves of the anchor pair are fsynced, not just the graph."""
     from jasper.platform import atomic_io
     from jasper.cli.active_speaker import main
 
@@ -2724,8 +2671,7 @@ def test_baseline_reemit_publishes_the_anchor_pair_durably(monkeypatch, tmp_path
 
 
 def _probe_anchor_lock(lock_path) -> bool:
-    """True when some open file description already holds ``lock_path``.
-    """
+    """True when some open file description already holds ``lock_path``."""
     import fcntl
     import os
 
@@ -2744,8 +2690,7 @@ def _probe_anchor_lock(lock_path) -> bool:
 def test_baseline_reemit_publishes_the_anchor_pair_under_one_lock(
     monkeypatch, tmp_path
 ):
-    """The publish holds the pair's shared lock across BOTH halves (#2518).
-    """
+    """The publish holds the pair's shared lock across BOTH halves (#2518)."""
     from jasper.platform import atomic_io
     from jasper.active_speaker import staging as staging_mod
     from jasper.cli.active_speaker import main
@@ -2784,8 +2729,7 @@ def test_baseline_reemit_publishes_the_anchor_pair_under_one_lock(
 def test_baseline_reemit_refuses_a_held_anchor_and_publishes_nothing(
     monkeypatch, tmp_path
 ):
-    """A contended publish waits a BOUNDED time, then writes nothing at all.
-    """
+    """A contended publish waits a BOUNDED time, then writes nothing at all."""
     import fcntl
     import os
     import time

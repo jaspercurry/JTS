@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for jasper.web._common helpers.
-"""
+"""Tests for jasper.web._common helpers."""
 from __future__ import annotations
 from jasper.control import service_restart
 

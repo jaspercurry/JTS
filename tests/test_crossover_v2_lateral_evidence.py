@@ -1,5 +1,4 @@
-"""R16 — the lateral-evidence producer (crossover-linearization plan §4.4).
-"""
+"""R16 — the lateral-evidence producer (crossover-linearization plan §4.4)."""
 
 from __future__ import annotations
 
@@ -71,8 +70,7 @@ def test_an_inline_summed_lateral_entry_states_its_bearing():
 
 
 def test_a_pose_is_analyzed_neutrally_while_the_anchor_is_composed():
-    """§4.2's composition is per-candidate, so it is the consumer's step.
-    """
+    """§4.2's composition is per-candidate, so it is the consumer's step."""
     fakes = FakeSeams()
     # A protected-neutral session's anchor really is composed, and MEASURE now
     # builds its candidate right there — so the fake has to say so or the fitter
@@ -121,8 +119,7 @@ def test_a_pose_is_analyzed_neutrally_while_the_anchor_is_composed():
 
 
 def _empty_axis_response(role: str):
-    """A driver response the analyzer could emit and the resampler cannot take.
-    """
+    """A driver response the analyzer could emit and the resampler cannot take."""
     return DriverResponse(
         role=role,
         freqs_hz=np.asarray([], dtype=float),

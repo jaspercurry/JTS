@@ -553,8 +553,7 @@ def test_check_courtesy_prelude_layout_and_gains():
 
 
 def test_measure_courtesy_prelude_leads_the_program_and_shifts_the_rest():
-    """A MEASURE program with pilots opens on the beeps (issue #1812).
-    """
+    """A MEASURE program with pilots opens on the beeps (issue #1812)."""
     kwargs = dict(
         sweep_durations={"woofer": 0.6, "tweeter": 0.5},
         leading_pilot_gains_db=(-21.0, -11.0),
@@ -666,8 +665,7 @@ def _prelude_programs() -> dict[str, ExcitationProgram]:
     "phase", ["check", "measure", "verify", "measure_no_pilots"],
 )
 def test_the_beeps_are_followed_by_the_settle_and_nothing_else(phase):
-    """The §2.5 acceptance criterion, DERIVED from the composed schedule.
-    """
+    """The §2.5 acceptance criterion, DERIVED from the composed schedule."""
     prog = _prelude_programs()[phase]
     beep_end = max(
         s.start_sample + s.n_samples
@@ -698,8 +696,7 @@ def test_the_beeps_are_followed_by_the_settle_and_nothing_else(phase):
     "phase", ["check", "measure", "verify", "measure_no_pilots"],
 )
 def test_no_audible_content_precedes_the_first_courtesy_beep(phase):
-    """Issue #1812's missing pin — the rule the §2.5 move violated.
-    """
+    """Issue #1812's missing pin — the rule the §2.5 move violated."""
     prog = _prelude_programs()[phase]
     beeps = [s for s in prog.segments if s.kind == KIND_COURTESY_TONE]
     assert beeps, "every program in this fixture carries a prelude"
@@ -715,8 +712,7 @@ def test_no_audible_content_precedes_the_first_courtesy_beep(phase):
 
 @pytest.mark.parametrize("phase", ["measure", "verify"])
 def test_pilot_pair_is_preceded_by_the_ambient_window(phase):
-    """Issue #1810: the window that makes the pilot SNR guard live.
-    """
+    """Issue #1810: the window that makes the pilot SNR guard live."""
     prog = _prelude_programs()[phase]
     ambient = prog.segment(AMBIENT_SEGMENT_ID)
     assert ambient.kind == KIND_SILENCE
@@ -889,14 +885,12 @@ def test_write_program_wav_with_courtesy_prelude(tmp_path):
 
 
 def _phase_names(module) -> set[str]:
-    """Every module-level name carrying the word PHASE.
-    """
+    """Every module-level name carrying the word PHASE."""
     return {name for name in vars(module) if "PHASE" in name}
 
 
 def test_program_phase_names_stay_disjoint_from_journey_phase_names():
-    """The two PHASE families must never spell a name the same way again.
-    """
+    """The two PHASE families must never spell a name the same way again."""
     from jasper.active_speaker.crossover_v2 import journey
     from jasper.audio_measurement import program
 
@@ -912,8 +906,7 @@ def test_program_phase_names_stay_disjoint_from_journey_phase_names():
 
 
 def test_program_and_journey_phase_values_stay_identical():
-    """The two families share three VALUES on purpose — neither may change.
-    """
+    """The two families share three VALUES on purpose — neither may change."""
     from jasper.active_speaker.crossover_v2 import journey
     from jasper.audio_measurement import program
 

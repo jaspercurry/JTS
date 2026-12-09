@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Regression: TTS IPC writes must pace to the owner's pending budget.
-"""
+"""Regression: TTS IPC writes must pace to the owner's pending budget."""
 from __future__ import annotations
 
 import time

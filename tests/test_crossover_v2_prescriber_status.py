@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Three properties are pinned here, and they fail in different ways:
-"""
+"""Three properties are pinned here, and they fail in different ways:"""
 
 from __future__ import annotations
 
@@ -255,8 +254,7 @@ def test_an_empty_incumbent_is_not_a_missing_one(tmp_path, capsys):
 
 
 def test_the_packet_discloses_the_trim_the_round_re_solved(tmp_path, capsys):
-    """F-5: the automatic per-driver trim re-solves every round, unannounced.
-    """
+    """F-5: the automatic per-driver trim re-solves every round, unannounced."""
     session, state_path = _bundle(
         tmp_path,
         state={"candidate": {"trims_db": {"tweeter": -2.105}, "trims_pinned": {}}},
@@ -282,8 +280,7 @@ def test_the_packet_discloses_the_trim_the_round_re_solved(tmp_path, capsys):
 
 
 def test_the_status_reads_the_builder_the_doors_read(tmp_path, capsys, monkeypatch):
-    """R11 structurally: move the builder, and the status moves with it.
-    """
+    """R11 structurally: move the builder, and the status moves with it."""
     session, _ = _speaker_dirs(tmp_path)
     monkeypatch.setattr(
         cli,
@@ -463,8 +460,7 @@ def test_a_bank_input_the_currency_check_cannot_read_is_a_gap_with_a_registered_
 def test_each_state_comes_from_the_named_reader_its_gate_uses(
     tmp_path, capsys, monkeypatch, reader, replacement, section, expected
 ):
-    """The packet owns its layout; this verb asks it through the named readers.
-    """
+    """The packet owns its layout; this verb asks it through the named readers."""
     session, _ = _speaker_dirs(tmp_path, draft=_draft(), classification=_classification())
     monkeypatch.setattr(cli, reader, replacement)
 
@@ -482,8 +478,7 @@ def test_each_state_comes_from_the_named_reader_its_gate_uses(
 def test_every_printed_url_follows_the_configured_hostname(
     tmp_path, capsys, monkeypatch, hostname
 ):
-    """Product invariant 7. A hard-coded name sends its reader to another box.
-    """
+    """Product invariant 7. A hard-coded name sends its reader to another box."""
     monkeypatch.setenv("JASPER_HOSTNAME", hostname)
     session, _ = _speaker_dirs(tmp_path)
 
@@ -499,8 +494,7 @@ def test_every_printed_url_follows_the_configured_hostname(
 def test_a_speaker_with_no_declaration_is_handed_the_page_that_makes_one(
     tmp_path, capsys, monkeypatch
 ):
-    """Every human handoff point, not just the one that runs rounds.
-    """
+    """Every human handoff point, not just the one that runs rounds."""
     monkeypatch.setenv("JASPER_HOSTNAME", "jts5.local")
     session, _ = _speaker_dirs(tmp_path, classification=_classification())
 
@@ -522,8 +516,7 @@ def test_the_handoff_url_survives_an_unset_hostname(tmp_path, capsys, monkeypatc
 
 
 def test_the_handoff_page_is_the_one_the_household_actually_opens():
-    """The path printed here is the path the nav manifest links to.
-    """
+    """The path printed here is the path the nav manifest links to."""
     from jasper.web.nav import entry
 
     assert entry(cli.CROSSOVER_PAGE_PATH).label == "Active speaker"
@@ -533,8 +526,7 @@ def test_the_handoff_page_is_the_one_the_household_actually_opens():
     "path", [cli.CROSSOVER_PAGE_PATH, cli.SPEAKER_SETUP_PAGE_PATH]
 )
 def test_every_path_this_tool_prints_is_a_route_nginx_serves(path):
-    """A URL an operator cannot open is worse than no URL at all.
-    """
+    """A URL an operator cannot open is worse than no URL at all."""
     conf = nginx_site.conf_text("full")
 
     assert f"location {path} {{" in conf
@@ -814,8 +806,7 @@ _STATUS_DOCUMENT_KEYS = {
 
 
 def test_the_cli_json_is_the_status_document_under_the_envelope(tmp_path, capsys):
-    """The value door W3-b will call agrees with the print door on shape.
-    """
+    """The value door W3-b will call agrees with the print door on shape."""
     session, draft = _speaker_dirs(
         tmp_path, draft=_draft(), classification=_classification()
     )

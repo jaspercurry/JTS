@@ -41,8 +41,7 @@ from .audio_health_fixtures import (
 # already detected it for doctor; these pin that /state stops calling it ready.
 
 def test_transport_coherence_error_is_not_disguised_as_audio_is_ready() -> None:
-    """A structurally-mute box must not report the idle "Audio is ready" line.
-    """
+    """A structurally-mute box must not report the idle "Audio is ready" line."""
     health = _compose(transport={
         "coherence_errors": [_ROUTE_DISCONNECTED],
         "capability_gap": None,
@@ -141,8 +140,7 @@ def test_specific_incident_outranks_or_replaces_the_coherence_park(
 
 
 def test_parked_status_is_the_value_the_dashboard_alerts_on() -> None:
-    """The household's parked surface is keyed to this status string.
-    """
+    """The household's parked surface is keyed to this status string."""
     from pathlib import Path
 
     health = _compose(transport={
@@ -182,8 +180,7 @@ def test_parked_detail_names_the_dac_that_cannot_drive_an_active_layout(
 
 
 def test_live_output_failure_keeps_priority_over_the_parked_reason() -> None:
-    """A concrete live failure outranks the standing structural reason.
-    """
+    """A concrete live failure outranks the standing structural reason."""
     health = _compose(
         outputd=_outputd(progress_age_ms=30_000),
         transport={
@@ -425,8 +422,7 @@ def test_camilla_state_shapes_the_signal_path(
 
 
 def test_stopped_camilla_outranks_the_deafness_it_causes() -> None:
-    """The stopped DSP is the ring writer, so `output_deaf` is its symptom.
-    """
+    """The stopped DSP is the ring writer, so `output_deaf` is its symptom."""
     health = _compose_camilla(
         _CAMILLA_CLEAN_STOP, outputd=_outputd(content_deaf=True)
     )
@@ -435,8 +431,7 @@ def test_stopped_camilla_outranks_the_deafness_it_causes() -> None:
 
 
 def test_a_park_outranks_the_deafness_it_causes() -> None:
-    """A parked lane IS a lane with no producer, so it reads deaf by design.
-    """
+    """A parked lane IS a lane with no producer, so it reads deaf by design."""
     for park in _live_parks():
         health = compose_audio_health(
             airplay=_airplay(),
@@ -475,8 +470,7 @@ def test_stopped_camilla_outranks_a_source_that_looks_like_it_is_playing() -> No
 
 
 def test_a_live_path_failure_still_outranks_a_stopped_camilla() -> None:
-    """Deference, not precedence: the override only claims a clean path.
-    """
+    """Deference, not precedence: the override only claims a clean path."""
     health = _compose_camilla(
         _CAMILLA_CLEAN_STOP,
         outputd=_outputd(progress_age_ms=audio_signal_path.OUTPUTD_STALE_MS + 1),

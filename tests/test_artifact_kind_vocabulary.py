@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The one artifact-``kind`` vocabulary: namespaced writes, tolerant reads.
-"""
+"""The one artifact-``kind`` vocabulary: namespaced writes, tolerant reads."""
 
 from __future__ import annotations
 
@@ -76,8 +75,7 @@ def test_a_kind_must_be_a_non_empty_string(kind: object) -> None:
 
 
 def _kind_literals_written_under(package: Path) -> dict[str, str]:
-    """Every literal `kind=` a manifest writer is handed, by AST.
-    """
+    """Every literal `kind=` a manifest writer is handed, by AST."""
 
     found: dict[str, str] = {}
     for path in sorted(package.rglob("*.py")):

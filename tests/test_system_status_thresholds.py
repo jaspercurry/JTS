@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Threshold invariants for the /system/ dashboard status colours.
-"""
+"""Threshold invariants for the /system/ dashboard status colours."""
 from __future__ import annotations
 
 import json
@@ -27,8 +26,7 @@ FORMAT_JS = SYSTEM_JS / "format.js"
 
 
 def _psi_bounds() -> tuple[float, float]:
-    """The dashboard's ``(warn, danger)`` PSI bounds, read from the JS itself.
-    """
+    """The dashboard's ``(warn, danger)`` PSI bounds, read from the JS itself."""
     found = re.search(
         r"toneForPercent\(psi,\s*([\d.]+),\s*([\d.]+)\)", FORMAT_JS.read_text()
     )

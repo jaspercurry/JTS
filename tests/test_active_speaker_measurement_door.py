@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The kernel path an operator door rides: what it takes, and what it gives back.
-"""
+"""The kernel path an operator door rides: what it takes, and what it gives back."""
 
 from __future__ import annotations
 
@@ -127,8 +126,7 @@ async def _door(tmp_path, cam, **overrides: Any):
 async def test_the_door_installs_a_measurement_graph_and_puts_the_entry_back(
     tmp_path, box,
 ):
-    """The whole point: the speaker is held, then left exactly as it was found.
-    """
+    """The whole point: the speaker is held, then left exactly as it was found."""
     async with _door(tmp_path, box) as door:
         assert door.graph_fingerprint
         assert box.loaded, "no measurement graph reached the DSP"
@@ -273,8 +271,7 @@ async def test_every_give_back_step_runs_and_the_first_failure_surfaces(tmp_path
 
 
 async def test_the_interlock_refuses_before_anything_is_taken(tmp_path, box):
-    """A live measurement elsewhere: refused, with nothing touched.
-    """
+    """A live measurement elsewhere: refused, with nothing touched."""
     busy = "another measurement holds the speaker"
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(
@@ -294,8 +291,7 @@ async def test_the_interlock_refuses_before_anything_is_taken(tmp_path, box):
 async def test_a_process_with_no_fader_owner_refuses_rather_than_minting_one(
     tmp_path, box,
 ):
-    """No owner is a WIRING defect, and the door says so instead of writing.
-    """
+    """No owner is a WIRING defect, and the door says so instead of writing."""
     install_volume_owner(None)
 
     with pytest.raises(MeasurementDoorRefused) as caught:
@@ -307,8 +303,7 @@ async def test_a_process_with_no_fader_owner_refuses_rather_than_minting_one(
 
 
 async def test_a_cancel_inside_the_open_leaves_no_durable_record(tmp_path, box):
-    """B1: ``plan.open`` persists BEFORE it writes, so a cancel there must drain.
-    """
+    """B1: ``plan.open`` persists BEFORE it writes, so a cancel there must drain."""
     reached = asyncio.Event()
     release = asyncio.Event()
     real_set = box.set_volume_db
@@ -340,8 +335,7 @@ async def test_a_cancel_inside_the_open_leaves_no_durable_record(tmp_path, box):
 async def test_a_stale_record_from_a_crashed_run_does_not_lock_the_door(
     tmp_path, box,
 ):
-    """N5: a crashed run's leftover is drained, not treated as a live session.
-    """
+    """N5: a crashed run's leftover is drained, not treated as a live session."""
     state_path = tmp_path / VOLUME_STATE
     crashed = SessionVolumePlan(
         state_path=state_path, wall_clock_ceiling_s=1.0, clock=lambda: 0.0,

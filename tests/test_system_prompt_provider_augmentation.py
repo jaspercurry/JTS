@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Contract tests for per-provider SYSTEM_INSTRUCTION augmentation.
-"""
+"""Contract tests for per-provider SYSTEM_INSTRUCTION augmentation."""
 
 
 def _build(**kw):

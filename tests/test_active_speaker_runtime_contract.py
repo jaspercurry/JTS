@@ -1367,8 +1367,7 @@ async def test_live_boundary_propagates_reader_cancellation(tmp_path: Path) -> N
 async def test_live_boundary_propagates_canonicalizer_cancellation(
     tmp_path: Path,
 ) -> None:
-    """A cancelled canonicalizer must cancel, not be swallowed into a refusal.
-    """
+    """A cancelled canonicalizer must cancel, not be swallowed into a refusal."""
 
     topology = _active_topology("mono", "active_2_way")
     authority = _persisted_boundary(
@@ -1450,8 +1449,7 @@ def _mono_flat_yaml(
     fold: int | None = None,
     fold_sources: list[tuple[int, float]] | None = None,
 ) -> str:
-    """A flat 2-channel graph, optionally hard-muting one channel.
-    """
+    """A flat 2-channel graph, optionally hard-muting one channel."""
     chains = {0: ["flat"], 1: ["flat"]}
     filters = [
         "  flat:",
@@ -1557,8 +1555,7 @@ def test_full_range_mono_allows_flat_cutover_with_unclaimed_channel_muted(
 def test_rendered_mono_cutover_passes_the_statefile_guard_end_to_end(
     tmp_path: Path,
 ) -> None:
-    """The field case, emitter through checker (jts4, 2026-08-06).
-    """
+    """The field case, emitter through checker (jts4, 2026-08-06)."""
     from jasper.sound.camilla_yaml import emit_flat_outputd_cutover_config
 
     topology = _full_range_mono_on(0)
@@ -1690,8 +1687,7 @@ def test_stereo_flat_graph_verdict_is_untouched_by_the_fold_proof() -> None:
 
 
 def test_bonded_leader_pipe_config_on_a_mono_box_stays_exempt() -> None:
-    """Bonding must not trip the fold demand.
-    """
+    """Bonding must not trip the fold demand."""
     from jasper.multiroom.snapfifo import SNAPFIFO
     from jasper.sound.camilla_yaml import emit_sound_config
 
@@ -1707,8 +1703,7 @@ def test_bonded_leader_pipe_config_on_a_mono_box_stays_exempt() -> None:
 
 
 def test_mute_that_is_not_terminal_does_not_count_as_muted() -> None:
-    """A Gain after the mute in the same step re-amplifies it.
-    """
+    """A Gain after the mute in the same step re-amplifies it."""
     graph = classify_camilla_graph(
         topology=_full_range_mono_on(0),
         text=_mono_flat_yaml(muted=1, terminal=False),
@@ -1724,8 +1719,7 @@ def test_mute_that_is_not_terminal_does_not_count_as_muted() -> None:
 # unexercised while appearing to cover it — every value renders to `True`.
 @pytest.mark.parametrize("flag", [True, "true", "'true'", "'True'"])
 def test_bypassed_step_does_not_count_as_muted(flag: object) -> None:
-    """``bypassed: true`` forges the mute proof unless it is read.
-    """
+    """``bypassed: true`` forges the mute proof unless it is read."""
     muted = _mono_flat_yaml(muted=1)
     # Bypass the mute's own step (the forgery), and — since the guard is
     # deliberately wholesale — an unrelated step as well.
@@ -1751,8 +1745,7 @@ def test_bypassed_step_does_not_count_as_muted(flag: object) -> None:
 
 
 def test_step_after_the_mute_does_not_count_as_muted() -> None:
-    """A later pipeline step touching the channel can undo the mute.
-    """
+    """A later pipeline step touching the channel can undo the mute."""
     muted = _mono_flat_yaml(muted=1)
     for suffix in (
         "  - type: Mixer\n    name: reinject\n",
@@ -1781,8 +1774,7 @@ def test_a_hard_mute_never_makes_a_flat_graph_legal_for_a_roleful_topology() -> 
 
 
 def _dual_apple_mono_topology(output_index: int) -> OutputTopology:
-    """Composite (dual-Apple) MONO, claiming an output INSIDE the graph width.
-    """
+    """Composite (dual-Apple) MONO, claiming an output INSIDE the graph width."""
     return OutputTopology.from_mapping({
         "artifact_schema_version": 1,
         "kind": OUTPUT_TOPOLOGY_KIND,
@@ -2106,8 +2098,7 @@ def test_cd_horn_positive_gain_at_taper_slot_fails_closed() -> None:
 
 
 def _under_charged_boosted_baseline() -> str:
-    """A boosted baseline whose ``active_baseline_headroom`` is 3 dB short.
-    """
+    """A boosted baseline whose ``active_baseline_headroom`` is 3 dB short."""
     text = _cd_linearized_baseline({"tweeter": [_cd_peak(6245.0, 3.0)]})
     payload = yaml.safe_load(text)
     params = payload["filters"]["active_baseline_headroom"]["parameters"]
@@ -2131,8 +2122,7 @@ def test_the_headroom_refusal_names_the_numbers_not_the_chain_order(caplog) -> N
 def test_a_graph_that_stops_proving_its_headroom_blocks_instead_of_silencing(
     tmp_path: Path,
 ) -> None:
-    """**SF-1, the migration's load-bearing behaviour.**
-    """
+    """**SF-1, the migration's load-bearing behaviour.**"""
     topology = _active_topology("mono", "active_2_way")
     current = tmp_path / "active_speaker_baseline.yml"
     current.write_text(_under_charged_boosted_baseline(), encoding="utf-8")
@@ -2889,8 +2879,7 @@ def test_baseline_without_preference_eq_is_byte_identical() -> None:
 
 
 def test_an_all_flat_profile_still_emits_the_byte_identical_baseline() -> None:
-    """The durable path drops neutral bands — at the CALLER, not in the emitter.
-    """
+    """The durable path drops neutral bands — at the CALLER, not in the emitter."""
     from jasper.sound.profile import ParametricBand, SoundProfile, build_sound_filters
 
     flat = SoundProfile(
@@ -2904,8 +2893,7 @@ def test_an_all_flat_profile_still_emits_the_byte_identical_baseline() -> None:
 
 
 def test_the_emitter_emits_the_bands_it_is_given() -> None:
-    """The LIVE draft depends on this: a neutral slot must survive to the graph.
-    """
+    """The LIVE draft depends on this: a neutral slot must survive to the graph."""
     near_zero = (
         FilterSpec(name="pref_noop", biquad_type="Peaking", freq=1000.0, gain=0.0, q=1.0),
     )
@@ -3719,8 +3707,7 @@ def test_program_bake_not_selectable_as_solo_graph(tmp_path: Path) -> None:
 
 
 def _innomaker_active_2way() -> OutputTopology:
-    """The jts5 shape from #2135: mono active 2-way on the InnoMaker.
-    """
+    """The jts5 shape from #2135: mono active 2-way on the InnoMaker."""
     return OutputTopology.from_mapping({
         "artifact_schema_version": 1,
         "kind": OUTPUT_TOPOLOGY_KIND,
@@ -3798,8 +3785,7 @@ def test_parked_graph_mutes_every_output_and_never_touches_a_dac(
 
 
 def _reserialise_parked(text: str, payload: dict) -> str:
-    """Re-serialise a mutated parked payload KEEPING the `# Source:` header.
-    """
+    """Re-serialise a mutated parked payload KEEPING the `# Source:` header."""
     header = text.split("\ndevices:", 1)[0]
     return header + "\n" + yaml.safe_dump(payload, sort_keys=False)
 
@@ -3891,8 +3877,7 @@ def test_parked_emitter_gate_refuses_before_the_graph_leaves_the_emitter() -> No
 def test_parked_statefile_write_reproves_and_survives_volume_and_restart(
     tmp_path: Path,
 ) -> None:
-    """Invariant: the mute is STRUCTURAL — in the config, not in the statefile.
-    """
+    """Invariant: the mute is STRUCTURAL — in the config, not in the statefile."""
     topology = _active_topology("mono", "active_2_way")
     parked_path = tmp_path / "active_speaker_parked.yml"
     statefile = tmp_path / "outputd-statefile.yml"
@@ -3956,8 +3941,7 @@ def test_parked_write_refuses_a_config_camilladsp_rejects(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    """An unloadable parked graph degrades back to BLOCKED, never to a crash loop.
-    """
+    """An unloadable parked graph degrades back to BLOCKED, never to a crash loop."""
     from jasper.dsp_control.dsp_apply import CamillaConfigValidationResult, ValidationStatus
     import jasper.dsp_control.dsp_apply as dsp_apply_mod
 
@@ -3995,8 +3979,7 @@ def test_parked_write_refuses_a_config_camilladsp_rejects(
 def test_staged_startup_graph_supersedes_parked_with_no_operator_action(
     tmp_path: Path,
 ) -> None:
-    """Recovery handoff: parked never shadows a staged graph.
-    """
+    """Recovery handoff: parked never shadows a staged graph."""
     topology = _active_topology("mono", "active_2_way")
     parked_path = tmp_path / "active_speaker_parked.yml"
     statefile = tmp_path / "outputd-statefile.yml"
@@ -4055,8 +4038,7 @@ def test_passive_topology_still_takes_the_flat_cutover_not_parked(
 def test_unsafe_staged_graph_still_blocks_and_is_never_parked_over(
     tmp_path: Path,
 ) -> None:
-    """Decision matrix row 4 is unchanged: an UNSAFE staged graph still blocks.
-    """
+    """Decision matrix row 4 is unchanged: an UNSAFE staged graph still blocks."""
     topology = _active_topology("mono", "active_2_way")
     staged_path = tmp_path / "active_speaker_staged_startup.yml"
     # A guarded-commissioning graph (tweeter audible) is legal only for a live
@@ -4189,8 +4171,7 @@ def test_parked_verifier_admits_nothing_after_the_mutes(
     mutate,
     code: str,
 ) -> None:
-    """F3: the pipeline must be EXHAUSTIVELY the parked shape.
-    """
+    """F3: the pipeline must be EXHAUSTIVELY the parked shape."""
     topology = _active_topology("mono", "active_2_way")
     text, base = build_parked_muted_graph(topology)
     assert base.allowed is True
@@ -4209,8 +4190,7 @@ def test_parked_decision_emits_no_event_until_something_is_written(
     tmp_path: Path,
     caplog,
 ) -> None:
-    """n1: read-only callers must not log `decision=parked_muted`.
-    """
+    """n1: read-only callers must not log `decision=parked_muted`."""
     import logging
 
     topology = _active_topology("mono", "active_2_way")
@@ -4241,8 +4221,7 @@ def test_parked_materialise_is_a_noop_when_the_bytes_already_match(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    """n2: no new inode and no `camilladsp --check` subprocess in steady state.
-    """
+    """n2: no new inode and no `camilladsp --check` subprocess in steady state."""
     import jasper.dsp_control.dsp_apply as dsp_apply_mod
 
     topology = _active_topology("mono", "active_2_way")
@@ -4300,8 +4279,7 @@ def _topology_with_unmuted_tweeter() -> OutputTopology:
 def test_parked_path_reports_each_topology_issue_exactly_once(
     tmp_path: Path,
 ) -> None:
-    """n5, re-aimed by #2145: report the blocker ONCE, on the path now taken.
-    """
+    """n5, re-aimed by #2145: report the blocker ONCE, on the path now taken."""
     broken = _topology_with_unmuted_tweeter()
     decision = safe_graph_for_current_topology(
         broken,
@@ -4331,8 +4309,7 @@ def test_blocked_path_still_dedupes_topology_issues_when_parking_fails(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The blocked branch's dedupe survives #2145 on the path that still reaches it.
-    """
+    """The blocked branch's dedupe survives #2145 on the path that still reaches it."""
     from jasper.active_speaker import camilla_yaml
 
     real_emit = camilla_yaml.emit_active_speaker_parked_config
@@ -4372,8 +4349,7 @@ def test_blocked_path_still_dedupes_topology_issues_when_parking_fails(
 def test_blocker_bearing_roleful_draft_parks_instead_of_blocking(
     tmp_path: Path,
 ) -> None:
-    """#2145 row 2: a savable mid-edit draft no longer aborts every deploy.
-    """
+    """#2145 row 2: a savable mid-edit draft no longer aborts every deploy."""
     topology = _active_topology("mono", "active_2_way")
     draft = replace(
         topology,
@@ -4417,8 +4393,7 @@ def test_blocker_bearing_roleful_draft_parks_instead_of_blocking(
 
 
 def test_parked_exemption_is_scoped_to_the_parked_verdict(tmp_path: Path) -> None:
-    """#2145 rows 3+4: every other graph class still refuses a topology blocker.
-    """
+    """#2145 rows 3+4: every other graph class still refuses a topology blocker."""
     broken = _topology_with_unmuted_tweeter()
 
     flat = classify_camilla_graph(topology=broken, text=_flat_yaml())
@@ -4444,8 +4419,7 @@ def test_parked_exemption_is_scoped_to_the_parked_verdict(tmp_path: Path) -> Non
 def test_parked_exemption_still_refuses_the_graphs_own_blockers(
     tmp_path: Path,
 ) -> None:
-    """#2145: only TOPOLOGY issues are exempt; the graph's own text still gates.
-    """
+    """#2145: only TOPOLOGY issues are exempt; the graph's own text still gates."""
     text, clean = build_parked_muted_graph(_active_topology("mono", "active_2_way"))
     assert clean.allowed is True
     assert text is not None
@@ -4471,8 +4445,7 @@ def test_parked_exemption_still_refuses_the_graphs_own_blockers(
 def test_parked_graph_claiming_the_marker_but_failing_its_proof_is_refused(
     tmp_path: Path,
 ) -> None:
-    """#2145: the exemption keys on the PROOF, never on the claimed source marker.
-    """
+    """#2145: the exemption keys on the PROOF, never on the claimed source marker."""
     text, _clean = build_parked_muted_graph(_active_topology("mono", "active_2_way"))
     assert text is not None
     # Tampered as TEXT, not via a yaml round-trip: the source marker is a
@@ -4503,8 +4476,7 @@ def test_blocker_bearing_box_actually_writes_the_parked_statefile(
     tmp_path: Path,
     caplog,
 ) -> None:
-    """#2145 end to end: the write-time re-proof clears too, and it logs.
-    """
+    """#2145 end to end: the write-time re-proof clears too, and it logs."""
     import logging
 
     draft = _topology_with_unmuted_tweeter()
@@ -4555,8 +4527,7 @@ _ALLOWED_CANONICALIZERS = frozenset({
 
 
 def test_every_boundary_call_site_canonicalizes_through_camilladsp() -> None:
-    """No caller may pass an identity canonicalizer.
-    """
+    """No caller may pass an identity canonicalizer."""
 
     repo_root = Path(__file__).resolve().parent.parent
     call_sites: list[tuple[str, str]] = []
@@ -4667,8 +4638,7 @@ def _perturbed(value: object) -> object:
 
 
 def test_graph_fingerprint_notices_every_dropped_key() -> None:
-    """Deleting ANY key from a real CamillaDSP readback changes the digest.
-    """
+    """Deleting ANY key from a real CamillaDSP readback changes the digest."""
 
     text = _READBACK_FIXTURE.read_text(encoding="utf-8")
     parsed = yaml.safe_load(text)
@@ -4698,8 +4668,7 @@ def test_graph_fingerprint_notices_every_dropped_key() -> None:
 
 
 def test_graph_fingerprint_notices_every_changed_leaf() -> None:
-    """Changing ANY leaf value in a real readback changes the digest.
-    """
+    """Changing ANY leaf value in a real readback changes the digest."""
 
     text = _READBACK_FIXTURE.read_text(encoding="utf-8")
     parsed = yaml.safe_load(text)
@@ -4740,8 +4709,7 @@ async def test_live_boundary_refuses_a_lone_bypassed_divergence(
     bypass_the_running_graph: bool,
     expected_allowed: bool,
 ) -> None:
-    """One bypassed pipeline step is enough to make the boundary refuse.
-    """
+    """One bypassed pipeline step is enough to make the boundary refuse."""
 
     topology = _active_topology("mono", "active_2_way")
     text = _active_baseline_yaml("mono", 2)
@@ -4808,8 +4776,7 @@ def test_applied_baseline_is_selected_without_channel_identity(
 def test_a_proved_statefile_is_stamped_with_the_topology_behind_it(
     tmp_path: Path,
 ) -> None:
-    """The statefile half of jasper-camilla's startup gate (#4416 R8).
-    """
+    """The statefile half of jasper-camilla's startup gate (#4416 R8)."""
 
     topology = _active_topology("mono", "active_2_way")
     parked_path = tmp_path / "active_speaker_parked.yml"
@@ -4843,8 +4810,7 @@ def test_a_proved_statefile_is_stamped_with_the_topology_behind_it(
 def test_a_statefile_write_that_fails_leaves_the_old_proof_in_place(
     tmp_path: Path,
 ) -> None:
-    """The stamp certifies a pointer that EXISTS, so it lands after the write.
-    """
+    """The stamp certifies a pointer that EXISTS, so it lands after the write."""
 
     first = _active_topology("mono", "active_2_way")
     moved = _active_topology("mono", "active_3_way")

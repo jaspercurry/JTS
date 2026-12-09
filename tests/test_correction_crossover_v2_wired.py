@@ -356,8 +356,7 @@ def _capture_half(tmp_path, *, factory=None, script=None):
 
 @pytest.mark.parametrize("watched", [False, True])
 async def test_the_capture_half_records_across_the_play_and_places_the_bytes(tmp_path, watched):
-    """One transaction, one answer: the path names bytes that exist.
-    """
+    """One transaction, one answer: the path names bytes that exist."""
     order: list[str] = []
     half = _capture_half(tmp_path, script=[
         (RATE // 2, [(2 ** 26, 0)] * (RATE // 2)), (1024, [(2 ** 27, 0)] * 1024),
@@ -385,8 +384,7 @@ async def test_the_capture_half_records_across_the_play_and_places_the_bytes(tmp
 async def test_a_recorder_that_will_not_roll_refuses_before_any_excitation(
     tmp_path,
 ):
-    """`StimulusCaptureError` BEFORE the play, so nothing was emitted.
-    """
+    """`StimulusCaptureError` BEFORE the play, so nothing was emitted."""
     played: list[str] = []
 
     def _dead_factory(rate, budget_s):
@@ -442,8 +440,7 @@ async def test_the_plays_own_failure_reaches_the_transaction_unchanged(
 async def test_a_capture_that_cannot_be_placed_says_so_after_the_play(
     tmp_path,
 ):
-    """The other side of the play: the room heard it and the bytes were lost.
-    """
+    """The other side of the play: the room heard it and the bytes were lost."""
     played: list[str] = []
     # A bundle root that is a FILE: the capture's own `mkdir` then raises where
     # a full disk would, without needing one.

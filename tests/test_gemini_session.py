@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for GeminiLiveConnection / GeminiLiveTurn.
-"""
+"""Unit tests for GeminiLiveConnection / GeminiLiveTurn."""
 from __future__ import annotations
 
 import asyncio

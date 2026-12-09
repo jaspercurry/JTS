@@ -141,8 +141,7 @@ def test_apple_dongle_capability_reads_width_two_outputd_active_lane() -> None:
 
 
 def test_innomaker_capability_reads_the_width_two_active_ring() -> None:
-    """The InnoMaker resolves the SAME width-2 active lane as the Apple dongle.
-    """
+    """The InnoMaker resolves the SAME width-2 active lane as the Apple dongle."""
     topo = _topology(
         INNOMAKER_HIFI_AMP_PRO.id,
         2,
@@ -342,8 +341,7 @@ def _left_topology() -> OutputTopology:
 
 
 def test_active_playback_route_capability_resolves_dac8x_to_the_active_ring() -> None:
-    """#2285 P2 renamed this off ``..._resolves_dac8x_active_lane``.
-    """
+    """#2285 P2 renamed this off ``..._resolves_dac8x_active_lane``."""
     topology = _left_topology()
 
     capability = active_playback_route_capability(topology)

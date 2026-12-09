@@ -404,8 +404,7 @@ async def test_turn_episode_is_taken_when_no_measurement_opens():
 async def test_a_daemon_with_no_usable_hold_starts_listening(
     monkeypatch, caplog, hold, reason,
 ):
-    """Every fail-open startup leaves wake alive AND says so.
-    """
+    """Every fail-open startup leaves wake alive AND says so."""
     wl = wake_loop_for_tests()
     monkeypatch.setattr(
         "jasper.voice.measurement_hold.read_measurement_hold", lambda: hold,
@@ -496,8 +495,7 @@ async def test_a_restart_inside_a_hold_adopts_it_before_anything_can_speak(
 async def test_an_adopted_backstop_is_clipped_to_the_lease_that_is_left(
     monkeypatch, expires_in_s: float, backstop_s: float,
 ):
-    """A hold adopted at startup auto-clears with its OWN lease, not 120 s.
-    """
+    """A hold adopted at startup auto-clears with its OWN lease, not 120 s."""
     import jasper.voice.measurement_hold as measurement_hold_mod
 
     slept: list[float] = []
@@ -533,8 +531,7 @@ async def test_an_adopted_backstop_is_clipped_to_the_lease_that_is_left(
 
 
 async def test_an_adopted_renewal_keeps_the_full_backstop(monkeypatch):
-    """The lease clip bounds only the OPENING transition, never a renewal.
-    """
+    """The lease clip bounds only the OPENING transition, never a renewal."""
     import jasper.voice.measurement_hold as measurement_hold_mod
 
     slept: list[float] = []
@@ -580,8 +577,7 @@ async def test_an_adopted_renewal_keeps_the_full_backstop(monkeypatch):
 async def test_a_window_restores_the_mute_choice_the_user_holds_at_release(
     monkeypatch, tmp_path, muted_before: bool,
 ):
-    """Wake comes back to the USER's mute choice, including one made mid-sweep.
-    """
+    """Wake comes back to the USER's mute choice, including one made mid-sweep."""
     writes: list[bool] = []
 
     def spy_write(path: str, muted: bool) -> None:

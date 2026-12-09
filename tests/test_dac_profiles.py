@@ -142,8 +142,7 @@ def test_hifiberry_dac8x_base_and_studio_share_one_set_of_values() -> None:
 
 
 def test_hifiberry_studio_match_hints_do_not_overlap_base_dac8x() -> None:
-    """A real Studio board must never be classified as the base DAC8x (#2250).
-    """
+    """A real Studio board must never be classified as the base DAC8x (#2250)."""
     base_labels = (
         "snd_rpi_hifiberry_dac8x",
         " 2 [sndrpihifiberry]: RPi-simple - snd_rpi_hifiberry_dac8x"
@@ -181,8 +180,7 @@ def test_hifiberry_studio_match_hints_do_not_overlap_base_dac8x() -> None:
 
 
 def test_studio_dac8x_pro_parks_rather_than_borrowing_the_studio_profile() -> None:
-    """The PRO is a different board and must not inherit this row (#2250).
-    """
+    """The PRO is a different board and must not inherit this row (#2250)."""
     for label in (
         "HiFiBerry Studio DAC8x Pro",
         " 3 [HiFiBerryStudio]: HifiberryStudio - HiFiBerry Studio DAC8x Pro"
@@ -340,8 +338,7 @@ _PROFILE_LABEL_SAMPLES: dict[str, tuple[str, ...]] = {
 
 
 def test_every_single_profile_label_matches_exactly_one_profile() -> None:
-    """No ALSA label may be claimed by two single-kind profiles.
-    """
+    """No ALSA label may be claimed by two single-kind profiles."""
     single_ids = {
         profile.id
         for profile in dac.all_profiles()
@@ -594,8 +591,7 @@ def test_innomaker_declares_the_jts4_outputd_floor() -> None:
 
 
 def test_innomaker_floor_period_is_what_makes_the_ring_reachable() -> None:
-    """The 128 is not cosmetic: it is the whole ring-eligibility fact.
-    """
+    """The 128 is not cosmetic: it is the whole ring-eligibility fact."""
     from jasper.dsp_control.fanin_coupling import RING_SLOT_FRAMES
 
     floor = dac.latency_floor_for(INNOMAKER_HIFI_AMP_PRO_ID)
@@ -633,8 +629,7 @@ def test_final_edge_format_is_declared_and_within_allowed_set() -> None:
 
 
 def _rust_env_match_literals(anchor: str, env_name: str) -> list[str]:
-    """The string literals of one outputd ``match env_str(...)`` arm block.
-    """
+    """The string literals of one outputd ``match env_str(...)`` arm block."""
     config_rs = (ROOT / "rust" / "jasper-outputd" / "src" / "config.rs").read_text(
         encoding="utf-8"
     )
@@ -650,8 +645,7 @@ def _rust_env_match_literals(anchor: str, env_name: str) -> list[str]:
 
 
 def _rust_dac_format_arms() -> set[str]:
-    """The values outputd's own parse accepts for ``JASPER_OUTPUTD_DAC_FORMAT``.
-    """
+    """The values outputd's own parse accepts for ``JASPER_OUTPUTD_DAC_FORMAT``."""
     literals = _rust_env_match_literals(
         'let declared_dac_format = match env_str("JASPER_OUTPUTD_DAC_FORMAT", "").trim() {',
         "JASPER_OUTPUTD_DAC_FORMAT",
@@ -758,8 +752,7 @@ def test_final_edge_format_matches_known_hardware() -> None:
 
 
 def test_a_composite_never_declares_a_width_its_transport_refuses() -> None:
-    """No composite may declare ``S24_3LE``: the paired sink cannot drive it.
-    """
+    """No composite may declare ``S24_3LE``: the paired sink cannot drive it."""
     composites = [p for p in dac.all_profiles() if p.kind == "composite"]
     # Non-vacuity: a registry with no composite profile would satisfy the loop
     # below by never running it.
@@ -774,8 +767,7 @@ def test_a_composite_never_declares_a_width_its_transport_refuses() -> None:
 
 
 def test_a_composite_may_diverge_from_its_child_only_at_that_capability_gap() -> None:
-    """The single/composite split model, asserted where it actually bites.
-    """
+    """The single/composite split model, asserted where it actually bites."""
     diverging: list[tuple[str, str, str, str]] = []
     for profile in dac.all_profiles():
         if profile.kind != "composite":

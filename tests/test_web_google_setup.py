@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Hardware-free tests for the migrated /assistant/google/ wizard.
-"""
+"""Hardware-free tests for the migrated /assistant/google/ wizard."""
 from __future__ import annotations
 
 from jasper.control.service_restart import RestartResult

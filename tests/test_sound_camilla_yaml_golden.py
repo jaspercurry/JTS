@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Byte-identity golden for ``emit_sound_config``.
-"""
+"""Byte-identity golden for ``emit_sound_config``."""
 
 from __future__ import annotations
 

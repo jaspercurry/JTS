@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The active-leader's camilla#1 program-domain bake — emitter half.
-"""
+"""The active-leader's camilla#1 program-domain bake — emitter half."""
 from __future__ import annotations
 
 import pytest

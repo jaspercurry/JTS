@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Shared audio-health payload builders and a fake AirPlay sampler.
-"""
+"""Shared audio-health payload builders and a fake AirPlay sampler."""
 
 from __future__ import annotations
 
@@ -289,8 +288,7 @@ def _compose_camilla(
     warmup: bool = False,
     outputd: dict | None = None,
 ) -> dict:
-    """Compose health with only CamillaDSP's systemd state varying.
-    """
+    """Compose health with only CamillaDSP's systemd state varying."""
     return compose_audio_health(
         airplay=_airplay(selected=selected, warmup=warmup),
         outputd=outputd if outputd is not None else _outputd(),
@@ -306,8 +304,7 @@ def _compose_camilla(
 
 
 def _live_parks() -> tuple[dict, ...]:
-    """One `transport_park` verdict per park class (#3120).
-    """
+    """One `transport_park` verdict per park class (#3120)."""
     from jasper.control import transport_eligibility as transport_park_reader
     from tests.test_transport_eligibility import _PARK_CASES
 

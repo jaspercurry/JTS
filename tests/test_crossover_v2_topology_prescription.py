@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The explicit, admissibility-gated, provenance-carrying crossover pin.
-"""
+"""The explicit, admissibility-gated, provenance-carrying crossover pin."""
 
 from __future__ import annotations
 
@@ -67,8 +66,7 @@ ARTIFACTS = ("armloop-first-drive-2026-08/offline-fc-search",)
 
 
 def _pin(corner_hz: float, /, **overrides: object) -> dict:
-    """One candidate as the session POST body carries it.
-    """
+    """One candidate as the session POST body carries it."""
     body: dict = {
         "kind": TOPOLOGY_PRESCRIPTION_KIND,
         "artifact_schema_version": TOPOLOGY_PRESCRIPTION_SCHEMA_VERSION,
@@ -118,8 +116,7 @@ def test_an_unknown_field_is_refused_rather_than_ignored():
 
 
 def test_polarity_is_refused_here_because_the_alignment_door_owns_it():
-    """The one-field-one-owner rule, made a refusal rather than a convention.
-    """
+    """The one-field-one-owner rule, made a refusal rather than a convention."""
     with pytest.raises(TopologyPrescriptionRefused) as excinfo:
         _read(_pin(2400.0, polarity="invert"))
     assert excinfo.value.reason == TOPOLOGY_MALFORMED
@@ -133,8 +130,7 @@ def test_a_prescription_must_be_a_mapping():
 
 
 def test_the_receipt_carries_kind_and_schema_version():
-    """The envelope, on the established shape.
-    """
+    """The envelope, on the established shape."""
     pinned = _read(_pin(2400.0))
     assert pinned is not None
     record = pinned.to_dict()
@@ -152,8 +148,7 @@ def test_the_receipt_carries_kind_and_schema_version():
     ],
 )
 def test_the_envelope_is_checked_before_any_content_field(mutation, reason):
-    """The version+kind envelope, on the established shape.
-    """
+    """The version+kind envelope, on the established shape."""
     with pytest.raises(TopologyPrescriptionRefused) as excinfo:
         _read(_pin(2400.0, **mutation))
     assert excinfo.value.reason == reason
@@ -255,8 +250,7 @@ def test_a_corner_above_the_lower_drivers_ceiling_is_refused():
 
 
 def test_the_corner_the_invented_search_band_used_to_refuse_is_admitted():
-    """#2870's acceptance case, on jts3's own declared bands.
-    """
+    """#2870's acceptance case, on jts3's own declared bands."""
     pinned = _read(_pin(2600.0))
     assert pinned is not None and pinned.fc_hz == 2600.0
     # And the receipt records the two bounds it actually cleared, so a reader
@@ -266,8 +260,7 @@ def test_the_corner_the_invented_search_band_used_to_refuse_is_admitted():
 
 
 def test_the_gate_has_no_third_frequency_bound_left():
-    """The deletion, pinned at the gate rather than only at the predicate.
-    """
+    """The deletion, pinned at the gate rather than only at the predicate."""
     for corner_hz in (1600.0, 1800.0, 2400.0, 2600.0, 3000.0, 4000.0):
         assert _read(_pin(corner_hz)) is not None, corner_hz
     with pytest.raises(TypeError):
@@ -279,8 +272,7 @@ def test_the_gate_has_no_third_frequency_bound_left():
     2499.9, 2500.0, 2500.1, 2600.0, 3999.9, 4000.0, 4000.1, 5000.0,
 ])
 def test_a_pin_and_a_declared_corner_are_admissible_on_identical_terms(corner_hz):
-    """The single-owner proof, and the reason the gate imports a private name.
-    """
+    """The single-owner proof, and the reason the gate imports a private name."""
     expected = _fc_rejection(
         corner_hz, DECLARED_FLOOR_HZ, LOWER_CEILING_HZ,
     )
@@ -309,8 +301,7 @@ def test_a_corner_exactly_at_a_declared_edge_is_legal(corner_hz):
 
 
 def test_an_order_below_the_declared_slope_is_refused_with_both_numbers():
-    """C3's receipt.
-    """
+    """C3's receipt."""
     with pytest.raises(TopologyPrescriptionRefused) as excinfo:
         _read(_pin(2400.0, order=2))
     assert excinfo.value.reason == TOPOLOGY_SLOPE_BELOW_DECLARED_REQUIREMENT
@@ -353,8 +344,7 @@ def test_the_frequency_bounds_are_answered_before_the_slope():
 
 
 def test_the_de250_admits_order_2_because_its_maker_publishes_12():
-    """The 2026-08-23 owner ruling, at jts3's real driver.
-    """
+    """The 2026-08-23 owner ruling, at jts3's real driver."""
     pinned = _read(
         _pin(2400.0, order=2),
         minimum_slope_db_per_octave=DE250_PUBLISHED_SLOPE,
@@ -366,8 +356,7 @@ def test_the_de250_admits_order_2_because_its_maker_publishes_12():
 
 
 def test_the_de250s_declared_corner_still_refuses_a_pin_below_it():
-    """The half of the envelope that DOES name a damage mechanism is untouched.
-    """
+    """The half of the envelope that DOES name a damage mechanism is untouched."""
     for order in (2, 4):
         with pytest.raises(TopologyPrescriptionRefused) as excinfo:
             _read(
@@ -378,8 +367,7 @@ def test_the_de250s_declared_corner_still_refuses_a_pin_below_it():
 
 
 def test_a_published_slope_above_the_recommendation_still_refuses_order_2():
-    """The declaration is the authority in BOTH directions.
-    """
+    """The declaration is the authority in BOTH directions."""
     with pytest.raises(TopologyPrescriptionRefused) as excinfo:
         _read(_pin(2400.0, order=2), minimum_slope_db_per_octave=24.0)
     assert excinfo.value.reason == TOPOLOGY_SLOPE_BELOW_DECLARED_REQUIREMENT
@@ -399,8 +387,7 @@ def test_the_refusal_says_published_not_declared_minimum():
 
 
 def test_an_admitted_shallow_pin_discloses_the_commissioning_recommendation():
-    """Disclose-and-recommend, on the receipt rather than only on /sound/.
-    """
+    """Disclose-and-recommend, on the receipt rather than only on /sound/."""
     pinned = _read(
         _pin(2400.0, order=2),
         minimum_slope_db_per_octave=DE250_PUBLISHED_SLOPE,
@@ -429,8 +416,7 @@ def test_the_recommendation_is_disclosed_even_when_nothing_was_published():
 
 
 def test_the_slope_relation_matches_the_one_confirmed_protection_uses():
-    """``order * 6`` has one meaning in this repository.
-    """
+    """``order * 6`` has one meaning in this repository."""
     for order in sorted(SUPPORTED_LR_ORDERS):
         pinned = _read(_pin(2400.0, order=order), minimum_slope_db_per_octave=None)
         assert pinned is not None
@@ -575,8 +561,7 @@ def test_the_response_format_advertises_exactly_the_refusals_that_exist():
 
 
 def test_the_request_gate_still_refuses_a_freshly_authored_retired_field():
-    """#2870 deleted ``checked_against_search_band_hz``.
-    """
+    """#2870 deleted ``checked_against_search_band_hz``."""
     with pytest.raises(TopologyPrescriptionRefused) as excinfo:
         _read(_pin(2400.0, checked_against_search_band_hz=[1600.0, 2500.0]))
     assert excinfo.value.reason == TOPOLOGY_MALFORMED
@@ -620,8 +605,7 @@ def test_a_pinned_order_reaches_both_branches_filters():
 
 
 def test_the_recornered_region_id_is_spelled_the_way_apply_recompiles_it():
-    """The contract with a module this one may not import.
-    """
+    """The contract with a module this one may not import."""
     import dataclasses
 
     @dataclasses.dataclass(frozen=True)
@@ -694,16 +678,14 @@ def test_the_pre_registered_tournament_arms_run_on_jts3s_own_declarations(
 
 
 def test_the_order_2_candidate_is_refused_for_its_slope_now_its_corner_is_legal():
-    """C3, whose second refusal used to be hidden behind its corner.
-    """
+    """C3, whose second refusal used to be hidden behind its corner."""
     with pytest.raises(TopologyPrescriptionRefused) as excinfo:
         _read(_pin(4000.0, order=2))
     assert excinfo.value.reason == TOPOLOGY_SLOPE_BELOW_DECLARED_REQUIREMENT
 
 
 def test_a_candidates_topology_is_read_off_its_own_preset():
-    """The household surface reports what the CANDIDATE crosses at.
-    """
+    """The household surface reports what the CANDIDATE crosses at."""
     import dataclasses
 
     @dataclasses.dataclass(frozen=True)
@@ -769,8 +751,7 @@ def test_a_candidate_whose_order_is_unreadable_names_no_corner(order):
 
 
 def test_applying_no_pin_returns_the_very_same_preset():
-    """The automatic path must not rebuild its own crossover regions.
-    """
+    """The automatic path must not rebuild its own crossover regions."""
     preset = SimpleNamespace(crossover_regions=())
     assert apply_topology_pin(None, preset=preset, fc_hz=INCUMBENT_HZ) == (
         preset, INCUMBENT_HZ,
@@ -811,8 +792,7 @@ def test_applying_a_pin_moves_the_preset_and_the_corner_together():
 
 
 def test_the_announced_capture_program_follows_the_corner_it_is_built_at():
-    """WHY a pinned round's capture plan must be built at the pinned corner.
-    """
+    """WHY a pinned round's capture plan must be built at the pinned corner."""
     from jasper.audio_measurement.program import (
         VERIFY_F_LO_HZ,
         VERIFY_PILOT_F_HI_HZ,

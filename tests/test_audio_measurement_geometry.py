@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Operator-declared rig geometry: first-bounce timing, validation, persistence.
-"""
+"""Operator-declared rig geometry: first-bounce timing, validation, persistence."""
 from __future__ import annotations
 
 import cmath
@@ -50,8 +49,7 @@ _CABINET = {"cabinet_back_wall_m": 0.2, "cabinet_depth_m": 0.3}
     pytest.param({"side_wall_m": 1.4}, _FLOOR_IMAGE, 750.8, id="far_side_wall_floor"),
 ])
 def test_the_earliest_declared_bounce_sets_the_floor(placement, image_m, floor_hz):
-    """jts3-like heights (speaker 0.9 m, microphone 1.0 m) at 1 m; ADR-0427.
-    """
+    """jts3-like heights (speaker 0.9 m, microphone 1.0 m) at 1 m; ADR-0427."""
     toe = math.radians(placement.get("toe_in_degrees", 0.0))
     speaker, mic = (0.0, 0.0, 0.9), (math.sin(toe), math.cos(toe), 1.0)
     expected_s = (math.dist(image_m, mic) - math.dist(speaker, mic)) / DEFAULT_SOUND_SPEED_M_S
@@ -175,8 +173,7 @@ _ROOM = {"speaker_height_m": 0.9, "mic_height_m": 1.0, "distance_m": 1.05}
 def test_the_dict_round_trip_is_exact_and_refuses_what_is_not_a_length(
     override, refused_field,
 ):
-    """``to_dict``/``from_dict`` are the ONE banked shape (#3498).
-    """
+    """``to_dict``/``from_dict`` are the ONE banked shape (#3498)."""
     room = {**_ROOM, **override}
     if refused_field:
         with pytest.raises(GeometryFieldError) as exc:
@@ -238,8 +235,7 @@ def test_save_load_round_trip_without_ceiling(tmp_path):
 
 
 def test_the_boundary_prior_states_the_image_source_sum_for_a_declared_wall():
-    """A 0.85 m front wall, against the image source itself.
-    """
+    """A 0.85 m front wall, against the image source itself."""
     distance_m, speed = 0.85, DEFAULT_SOUND_SPEED_M_S
     grid_hz = [20.0, speed / (4.0 * distance_m), speed / (2.0 * distance_m)]
 
@@ -305,8 +301,7 @@ def test_load_of_a_missing_file_raises_file_not_found(tmp_path):
 def test_the_first_bounce_is_timed_at_the_captures_own_distance(
     distance_m, expected_distance_m
 ):
-    """The heights are the rig's and the distance is the capture's.
-    """
+    """The heights are the rig's and the distance is the capture's."""
     geometry = DeclaredGeometry(
         speaker_height_m=0.84, mic_height_m=0.5, distance_m=1.2,
     )
@@ -330,8 +325,7 @@ def test_the_first_bounce_is_timed_at_the_captures_own_distance(
     ],
 )
 def test_a_stated_distance_that_is_not_a_length_is_refused(distance_m):
-    """Only ``None`` means "use the declared distance".
-    """
+    """Only ``None`` means "use the declared distance"."""
     geometry = DeclaredGeometry(
         speaker_height_m=0.84, mic_height_m=0.5, distance_m=1.2,
     )
@@ -353,8 +347,7 @@ def test_evaluating_at_a_distance_does_not_mutate_the_declared_record():
 
 
 def test_a_closer_capture_has_a_lower_room_floor():
-    """The physical direction, pinned as an inequality rather than a number.
-    """
+    """The physical direction, pinned as an inequality rather than a number."""
     geometry = DeclaredGeometry(
         speaker_height_m=0.84, mic_height_m=0.84, distance_m=1.0,
     )
@@ -394,8 +387,7 @@ def test_a_stored_declaration_with_front_wall_m_refuses_by_that_field(tmp_path):
     ],
 )
 def test_a_malformed_declaration_raises_rather_than_reading_as_absent(tmp_path, text):
-    """A file that exists and does not parse is a defect in the single writer.
-    """
+    """A file that exists and does not parse is a defect in the single writer."""
     path = tmp_path / "measurement_geometry.json"
     path.write_text(text, encoding="utf-8")
 

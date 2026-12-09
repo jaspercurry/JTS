@@ -38,8 +38,7 @@ def write_recording_pytest(path: Path) -> Path:
 
 
 def lane_env(pytest_path: Path, calls_path: Path) -> dict[str, str]:
-    """Env for a scripts/test-fast run using the recording pytest above.
-    """
+    """Env for a scripts/test-fast run using the recording pytest above."""
 
     return {
         **os.environ,
@@ -81,8 +80,7 @@ def fast_lane_selected_tests(
     routed_tests: tuple[str, ...],
     test_contents: dict[str, str] | None = None,
 ) -> set[str]:
-    """Runs scripts/test-fast in a scratch repo with `changed_path` edited.
-    """
+    """Runs scripts/test-fast in a scratch repo with `changed_path` edited."""
 
     repo = scratch_lane_repo(tmp_path)
     for relative in (changed_path, *routed_tests):

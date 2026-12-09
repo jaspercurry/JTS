@@ -116,8 +116,7 @@ def _sound_devices(**kwargs) -> dict:
     ids=["ring-playback", "ring-capture-file-sink", "alsa-sink"],
 )
 def test_a_ring_end_takes_the_whole_certified_geometry(monkeypatch, kwargs, expected):
-    """The four fields move TOGETHER, decided by the graph's governing device.
-    """
+    """The four fields move TOGETHER, decided by the graph's governing device."""
     monkeypatch.delenv("JASPER_CAMILLA_CHUNKSIZE", raising=False)
     monkeypatch.delenv("JASPER_CAMILLA_TARGET_LEVEL", raising=False)
 
@@ -166,8 +165,7 @@ def test_the_operator_knobs_cannot_reach_a_ring_end(monkeypatch):
 
 
 def test_fresh_flat_outputd_cutover_takes_the_ring_geometry(monkeypatch, tmp_path):
-    """The flat boot graph passes the certified pairing EXPLICITLY.
-    """
+    """The flat boot graph passes the certified pairing EXPLICITLY."""
     monkeypatch.setenv("JASPER_CAMILLA_CHUNKSIZE", "1024")
     monkeypatch.setenv("JASPER_CAMILLA_TARGET_LEVEL", "4096")
 

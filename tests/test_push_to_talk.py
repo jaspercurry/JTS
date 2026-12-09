@@ -110,8 +110,7 @@ def test_at_the_shipped_default_the_hold_cap_beats_the_idle_watchdog():
 
 
 def test_hard_recording_cap_alone_would_lose_the_race():
-    """Why the cap is derived rather than just HARD_RECORDING_CAP_SEC.
-    """
+    """Why the cap is derived rather than just HARD_RECORDING_CAP_SEC."""
     from jasper.voice.push_to_talk import HARD_RECORDING_CAP_SEC
 
     assert HARD_RECORDING_CAP_SEC > _shipped_idle_timeout_default()

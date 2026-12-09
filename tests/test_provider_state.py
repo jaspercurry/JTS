@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the shared active-voice-provider SSOT reader.
-"""
+"""Tests for the shared active-voice-provider SSOT reader."""
 from __future__ import annotations
 
 import textwrap

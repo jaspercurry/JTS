@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the /speaker/ wizard after its migration to the canonical look.
-"""
+"""Tests for the /speaker/ wizard after its migration to the canonical look."""
 
 from __future__ import annotations
 

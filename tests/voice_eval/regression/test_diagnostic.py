@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Diagnostic-tool regression scenario — `flag_recent_issue`.
-"""
+"""Diagnostic-tool regression scenario — `flag_recent_issue`."""
 from __future__ import annotations
 
 import uuid

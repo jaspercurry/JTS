@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The play seam filled: every stage is OBSERVED, and one is disclosed.
-"""
+"""The play seam filled: every stage is OBSERVED, and one is disclosed."""
 
 from __future__ import annotations
 
@@ -123,8 +122,7 @@ CAPTURE_RELPATH = "summed/summed_measure_deadbeef.wav"
 
 
 class _Capture:
-    """The host's recording half: rolls across the play, or fails on cue.
-    """
+    """The host's recording half: rolls across the play, or fails on cue."""
 
     def __init__(
         self,
@@ -326,8 +324,7 @@ async def test_guarded_capture_drains_playback_before_returning(tmp_path, stop):
 async def test_the_program_family_and_the_emission_family_stay_apart(
     raised, expected_incident,
 ):
-    """Two incidents because the two classify differently at the host.
-    """
+    """Two incidents because the two classify differently at the host."""
     seams = _Seams(play_raises=raised)
 
     outcome = await _run(_transaction(seams=seams))
@@ -338,8 +335,7 @@ async def test_the_program_family_and_the_emission_family_stay_apart(
 
 
 async def test_a_box_that_was_never_ready_says_so_in_the_incident():
-    """The disclosed gap, arm one of two: no rung exists below ``ready``.
-    """
+    """The disclosed gap, arm one of two: no rung exists below ``ready``."""
     seams = _Seams()
 
     outcome = await _run(_transaction(_Plan(ready=False), seams))
@@ -351,8 +347,7 @@ async def test_a_box_that_was_never_ready_says_so_in_the_incident():
 
 
 async def test_a_host_that_cannot_compose_a_program_is_an_incident_not_a_raise():
-    """A transaction that raised would strand the session and lose the walk.
-    """
+    """A transaction that raised would strand the session and lose the walk."""
     outcome = await _run(_transaction(compose_raises=True))
 
     assert outcome.stage_reached == STAGE_READY
@@ -361,8 +356,7 @@ async def test_a_host_that_cannot_compose_a_program_is_an_incident_not_a_raise()
 
 
 async def test_the_wav_path_is_the_capture_halfs_and_never_the_stimulus():
-    """``play_program``'s result names the sweep that was EMITTED.
-    """
+    """``play_program``'s result names the sweep that was EMITTED."""
     capture = _Capture()
 
     outcome = await _run(_transaction(capture=capture))
@@ -375,8 +369,7 @@ async def test_the_wav_path_is_the_capture_halfs_and_never_the_stimulus():
 
 
 async def test_the_recorder_rolls_before_the_stimulus_and_stops_after_it():
-    """The pre-roll guarantee, and the reason this is ONE transaction.
-    """
+    """The pre-roll guarantee, and the reason this is ONE transaction."""
     order: list[str] = []
     seams = _Seams()
     inner_play_wav = seams._play_wav
@@ -411,8 +404,7 @@ async def test_a_played_stimulus_with_no_evidence_never_returns_a_silent_path():
 
 
 async def test_a_recorder_that_never_rolled_means_the_stimulus_never_played():
-    """The capture half arms BEFORE the play, so its early fault is below-ready.
-    """
+    """The capture half arms BEFORE the play, so its early fault is below-ready."""
     seams = _Seams()
 
     outcome = await _run(
@@ -426,8 +418,7 @@ async def test_a_recorder_that_never_rolled_means_the_stimulus_never_played():
 
 
 async def test_a_capture_lost_after_the_stimulus_still_reports_it_played():
-    """The same code on the other side of the play, told apart by the STAGE.
-    """
+    """The same code on the other side of the play, told apart by the STAGE."""
     seams = _Seams()
 
     outcome = await _run(
@@ -442,8 +433,7 @@ async def test_a_capture_lost_after_the_stimulus_still_reports_it_played():
 
 
 async def test_a_play_failure_under_a_bound_capture_is_still_a_play_failure():
-    """The capture half lets the play's own exception through unchanged.
-    """
+    """The capture half lets the play's own exception through unchanged."""
     seams = _Seams(admitted=False)
     capture = _Capture()
 
@@ -478,8 +468,7 @@ async def test_the_transaction_never_raises_for_a_measurement_problem(refusal: b
 
 
 async def test_a_programming_error_still_raises_rather_than_becoming_an_incident():
-    """The seam's other half: an exception remains correct for a bug.
-    """
+    """The seam's other half: an exception remains correct for a bug."""
     seams = _Seams(play_raises=TypeError("play_wav() got an unexpected kwarg"))
 
     with pytest.raises(TypeError):
@@ -487,8 +476,7 @@ async def test_a_programming_error_still_raises_rather_than_becoming_an_incident
 
 
 async def test_a_cancel_reaches_the_caller_rather_than_becoming_an_incident():
-    """The join's inheritance: `measure` is cancellable at every stimulus.
-    """
+    """The join's inheritance: `measure` is cancellable at every stimulus."""
     seams = _Seams(play_raises=asyncio.CancelledError())
 
     with pytest.raises(asyncio.CancelledError):
@@ -496,8 +484,7 @@ async def test_a_cancel_reaches_the_caller_rather_than_becoming_an_incident():
 
 
 async def test_an_async_compose_is_awaited_rather_than_passed_through():
-    """The shape PRODUCTION uses, which the pins above did not drive.
-    """
+    """The shape PRODUCTION uses, which the pins above did not drive."""
     seams = _Seams()
 
     async def _compose(**_kwargs: Any) -> ProgramForStimulus:

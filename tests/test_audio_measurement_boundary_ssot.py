@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Contract: one owner for the room band edge (issue #1787, RC1).
-"""
+"""Contract: one owner for the room band edge (issue #1787, RC1)."""
 from __future__ import annotations
 
 import ast
@@ -19,8 +18,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def _imported_module(path: Path, node: ast.ImportFrom) -> str:
-    """The absolute dotted name an ``ImportFrom`` names, relative ones included.
-    """
+    """The absolute dotted name an ``ImportFrom`` names, relative ones included."""
     if node.level == 0:
         return node.module or ""
     package = path.relative_to(REPO_ROOT).with_suffix("").parts[:-1]
@@ -86,8 +84,7 @@ def _upward_imports(
     ],
 )
 def test_upward_import_forms(tmp_path, monkeypatch, source, offender_count, uses_allowlist):
-    """The scanner's own form coverage, on a synthetic package.
-    """
+    """The scanner's own form coverage, on a synthetic package."""
     relative = "jasper/probe/leaf.py"
     path = tmp_path / relative
     path.parent.mkdir(parents=True)
@@ -108,8 +105,7 @@ def test_upward_import_forms(tmp_path, monkeypatch, source, offender_count, uses
 
 
 def test_clamp_bounds_and_spec_edge_are_the_ssots_values():
-    """Co-ownership (plan D3 requirement 2).
-    """
+    """Co-ownership (plan D3 requirement 2)."""
     assert room_boundary.GATED_SPEC_LOWER_EDGE_HZ == 250.0
     assert room_boundary.ROOM_BOUNDARY_DEFAULT_HZ == 350.0
     assert room_boundary.ROOM_BOUNDARY_MIN_HZ == 250.0
@@ -146,8 +142,7 @@ PACKAGE_BOUNDARIES: tuple[tuple[str, tuple[tuple[str, ...], ...], str], ...] = (
     ids=[row[0] for row in PACKAGE_BOUNDARIES],
 )
 def test_package_boundary_holds(package, forbidden, why):
-    """The invariant the SSOT's placement rests on (room_boundary's docstring).
-    """
+    """The invariant the SSOT's placement rests on (room_boundary's docstring)."""
     offenders, used = _upward_imports(package, forbidden)
     assert not offenders, (
         f"{package} must not import "
@@ -169,8 +164,7 @@ def test_package_boundary_holds(package, forbidden, why):
 
 
 def test_crossover_v2_imports_no_web_front_end():
-    """The other half of the truth layer's membership.
-    """
+    """The other half of the truth layer's membership."""
     offenders, _used = _upward_imports(
         "jasper/active_speaker/crossover_v2", (("jasper", "web"),)
     )
@@ -182,8 +176,7 @@ def test_crossover_v2_imports_no_web_front_end():
 
 
 def test_the_documented_relation_between_the_two_edges_holds():
-    """The room ceiling may never be clamped below the gated spec's edge.
-    """
+    """The room ceiling may never be clamped below the gated spec's edge."""
     assert room_boundary.ROOM_BOUNDARY_MIN_HZ >= room_boundary.GATED_SPEC_LOWER_EDGE_HZ
     assert room_boundary.ROOM_BOUNDARY_MAX_HZ > room_boundary.ROOM_BOUNDARY_MIN_HZ
     assert (
@@ -206,8 +199,7 @@ def test_every_routed_site_resolves_to_the_ssot_today():
 
 
 def test_snr_band_tables_keep_their_static_edge():
-    """TRAP GUARD (plan: "the one that must NOT move").
-    """
+    """TRAP GUARD (plan: "the one that must NOT move")."""
     assert snr_policy.SNR_BANDS_HZ == (
         ("sub_bass", 20.0, 80.0),
         ("bass", 80.0, 160.0),

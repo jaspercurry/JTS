@@ -113,8 +113,7 @@ async def test_observer_tick_resolves_active_source_once(
 
 
 async def test_reconcile_revalidates_after_cross_daemon_volume_change(tmp_path):
-    """A stale preflight cannot overwrite a newer user command.
-    """
+    """A stale preflight cannot overwrite a newer user command."""
     path = str(tmp_path / "speaker_volume.json")
     observer_persistence = VolumePersistence(path)
     observer_persistence.save_listening_level(60, mark_user_change=True)
@@ -175,8 +174,7 @@ async def test_reconcile_repairs_zero_percent_mute_drift(tmp_path):
 
 
 async def test_reconcile_preserves_toggle_mute_restore_level(tmp_path):
-    """Toggle mute persists the restore level separately from audible 0%.
-    """
+    """Toggle mute persists the restore level separately from audible 0%."""
     coord, cam, persistence = _real_coord(
         tmp_path, active={}, db=percent_to_db(0), level=59, mark_user_change=True,
     )
@@ -233,8 +231,7 @@ async def test_the_reconciler_stands_down_behind_each_gate(tmp_path, active, gat
 async def test_the_reconciler_tick_clears_a_stranded_measurement_flag(
     tmp_path, monkeypatch, caplog,
 ):
-    """Same bound, applied on the tick's OWN clock.
-    """
+    """Same bound, applied on the tick's OWN clock."""
     now = [0.0]
     monkeypatch.setattr(voice_measurement, "measurement_monotonic", lambda: now[0])
     coord, cam, _ = _real_coord(

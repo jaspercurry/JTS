@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Build a fully-shaped `WakeLoop` without opening hardware.
-"""
+"""Build a fully-shaped `WakeLoop` without opening hardware."""
 from __future__ import annotations
 
 import asyncio

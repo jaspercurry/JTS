@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Canonical-design-system tests for the migrated /assistant/weather/ wizard.
-"""
+"""Canonical-design-system tests for the migrated /assistant/weather/ wizard."""
 from __future__ import annotations
 
 from jasper.control.service_restart import RestartResult

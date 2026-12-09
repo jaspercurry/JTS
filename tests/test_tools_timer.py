@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for `jasper.tools.timer.make_timer_tools`.
-"""
+"""Unit tests for `jasper.tools.timer.make_timer_tools`."""
 from __future__ import annotations
 
 from contextlib import closing

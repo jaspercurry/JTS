@@ -66,8 +66,7 @@ def _record_broker(
 
 @pytest.fixture(autouse=True)
 def _isolate_household_secret(monkeypatch, tmp_path):
-    """Point household_credential at a throwaway path for every test here.
-    """
+    """Point household_credential at a throwaway path for every test here."""
     import jasper.control.household_credential as hc
     monkeypatch.setattr(hc, "SECRET_FILE", str(tmp_path / "household_secret"))
 

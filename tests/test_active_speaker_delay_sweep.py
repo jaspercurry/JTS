@@ -213,8 +213,7 @@ def test_a_lateral_pose_answers_when_the_caller_asks_for_one(
 def test_the_proposal_echoes_the_composition_its_take_was_banked_under(
     tmp_path, capsys,
 ) -> None:
-    """docs/tuning-methodology.md §4 step 1, stated by the tool.
-    """
+    """docs/tuning-methodology.md §4 step 1, stated by the tool."""
 
     curves = [_curve("woofer", arrival_us=200.0), _curve("tweeter")]
     stated = _bank(

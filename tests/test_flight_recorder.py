@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for jasper.runtime.flight_recorder — the Tier C log flight recorder.
-"""
+"""Tests for jasper.runtime.flight_recorder — the Tier C log flight recorder."""
 from __future__ import annotations
 
 import io
@@ -151,8 +150,7 @@ def test_auto_flush_floor_keys_log_event_on_the_event_name():
 
 
 def test_a_log_wrapper_keeps_its_callers_keys_distinct(tmp_path):
-    """`ConversationStore._warn` logs on behalf of eight call sites.
-    """
+    """`ConversationStore._warn` logs on behalf of eight call sites."""
     s = io.StringIO()
     ring = fr.RingFlushHandler(10, s)
     store = ConversationStore(str(tmp_path / "conversations.db"))

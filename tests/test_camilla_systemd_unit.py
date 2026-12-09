@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pin the jasper-camilla.service systemd unit invariants.
-"""
+"""Pin the jasper-camilla.service systemd unit invariants."""
 from __future__ import annotations
 
 from pathlib import Path

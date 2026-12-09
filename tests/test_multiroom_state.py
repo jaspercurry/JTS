@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for jasper.multiroom.state.read_grouping_state.
-"""
+"""Unit tests for jasper.multiroom.state.read_grouping_state."""
 from __future__ import annotations
 
 import pytest
@@ -686,8 +685,7 @@ def test_parse_grouping_response_unknown_cases_are_none():
 
 
 def test_parse_grouping_readiness_unknown_cases_are_none():
-    """Readiness requires an explicit bool verdict + string detail.
-    """
+    """Readiness requires an explicit bool verdict + string detail."""
     assert parse_grouping_readiness({}) is None
     assert parse_grouping_readiness({GROUPING_READINESS_KEY: None}) is None
     assert parse_grouping_readiness({

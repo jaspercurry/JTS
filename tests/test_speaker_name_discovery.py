@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""find_bluetooth_conflicts must stay bounded even if BlueZ never answers.
-"""
+"""find_bluetooth_conflicts must stay bounded even if BlueZ never answers."""
 
 from __future__ import annotations
 

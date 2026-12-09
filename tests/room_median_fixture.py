@@ -62,8 +62,7 @@ def median_document(
     ceiling_source: str = "applied_candidate",
     n_positions: int = N_POSITIONS,
 ) -> dict[str, Any]:
-    """That document around ANY curve, for a suite whose median is its own.
-    """
+    """That document around ANY curve, for a suite whose median is its own."""
     bins = len(freqs_hz)
     fan = np.where(np.arange(bins) % 2 == 0, 1.0, -1.0)
     support = spatial_support(n_positions)

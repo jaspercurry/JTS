@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The tuning truth layer imports nothing from the product runtime.
-"""
+"""The tuning truth layer imports nothing from the product runtime."""
 
 from __future__ import annotations
 
@@ -71,8 +70,7 @@ def _import_nodes(
     *,
     deferred: bool,
 ) -> Iterator[ast.Import | ast.ImportFrom]:
-    """Import statements in ``body``; ``deferred`` also enters function bodies.
-    """
+    """Import statements in ``body``; ``deferred`` also enters function bodies."""
 
     for node in body:
         if isinstance(node, (ast.Import, ast.ImportFrom)):
@@ -194,8 +192,7 @@ def test_the_truth_layer_never_imports_the_runtime(module):
 
 
 def _bound_names(path: Path) -> set[str] | None:
-    """Every name ``path``'s module scope binds; ``None`` if it cannot be read.
-    """
+    """Every name ``path``'s module scope binds; ``None`` if it cannot be read."""
 
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     names: set[str] = set()
@@ -218,8 +215,7 @@ def _bound_names(path: Path) -> set[str] | None:
 
 @pytest.mark.parametrize("path", ACTIVE_SPEAKER_SOURCES, ids=_dotted)
 def test_every_jasper_import_resolves(path):
-    """A def moved between modules leaves imports naming its old home.
-    """
+    """A def moved between modules leaves imports naming its old home."""
 
     package = _dotted(path)
     if path.name != "__init__.py":

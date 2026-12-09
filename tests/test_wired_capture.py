@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The wired capture engine's promises (#2662 W2b).
-"""
+"""The wired capture engine's promises (#2662 W2b)."""
 from __future__ import annotations
 
 import asyncio
@@ -1059,8 +1058,7 @@ def _umik2() -> WiredMicDevice:
     ids=["stored", "unresolvable", "no-record"],
 )
 def test_the_answer_carries_a_stored_calibration_reference_or_none(hint, expected):
-    """The seam's reference shape, and the two ways there is none.
-    """
+    """The seam's reference shape, and the two ways there is none."""
     assert setup_from_hint(hint) == expected
     answer = mint_wired_answer(
         _record([(32, [(7, 3)] * 32)]),

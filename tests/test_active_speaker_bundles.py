@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the active-speaker commissioning bundle (jasper/active_speaker/bundles.py).
-"""
+"""Tests for the active-speaker commissioning bundle (jasper/active_speaker/bundles.py)."""
 
 from __future__ import annotations
 

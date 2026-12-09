@@ -132,8 +132,7 @@ def _candidate(
 def test_active_config_path_from_statefile_reads_through_canonical_reader(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Ticket 2.11: setup_status must delegate, not keep a second parser.
-    """
+    """Ticket 2.11: setup_status must delegate, not keep a second parser."""
 
     calls: list[str | Path | None] = []
 
@@ -152,8 +151,7 @@ def test_active_config_path_from_statefile_reads_through_canonical_reader(
 def test_active_config_path_from_statefile_none_becomes_empty_string(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The canonical reader's ``None`` (not-found) folds to this wrapper's ``""``.
-    """
+    """The canonical reader's ``None`` (not-found) folds to this wrapper's ``""``."""
 
     monkeypatch.setattr(
         setup_mod, "read_camilla_statefile_config_path", lambda path=None: None

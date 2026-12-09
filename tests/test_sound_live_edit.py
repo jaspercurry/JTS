@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The one rule that decides whether a live EQ edit fades the speaker.
-"""
+"""The one rule that decides whether a live EQ edit fades the speaker."""
 
 from __future__ import annotations
 
@@ -168,8 +167,7 @@ def test_only_a_swap_ducks(method, expected_duck):
 
 
 class _RecordingCamilla(FakeCamilla):
-    """A ``FakeCamilla`` already running ``running`` before the first write.
-    """
+    """A ``FakeCamilla`` already running ``running`` before the first write."""
 
     def __init__(self, current_path: str, running: str, confirm_path=None) -> None:
         super().__init__(current_path)
@@ -283,8 +281,7 @@ async def test_a_save_that_moves_a_broadband_trim_is_written_in_place(
 
 
 async def test_a_save_onto_a_different_file_keeps_its_duck(tmp_path, monkeypatch):
-    """Only a rewrite of the RUNNING file can be quiet.
-    """
+    """Only a rewrite of the RUNNING file can be quiet."""
     current = _running_at(tmp_path)
     cam = _RecordingCamilla(str(current), RUNNING)
 
@@ -295,8 +292,7 @@ async def test_a_save_onto_a_different_file_keeps_its_duck(tmp_path, monkeypatch
 
 
 async def test_a_controller_without_the_raw_api_keeps_its_duck(tmp_path, monkeypatch):
-    """The statefile transport cannot be asked the question, so it is not.
-    """
+    """The statefile transport cannot be asked the question, so it is not."""
 
     class _FileOnlyCamilla(_RecordingCamilla):
         def __getattribute__(self, name):
@@ -314,8 +310,7 @@ async def test_a_controller_without_the_raw_api_keeps_its_duck(tmp_path, monkeyp
 
 
 async def test_a_rollback_never_reuses_the_quiet_write(tmp_path, monkeypatch):
-    """``apply_dsp_config`` reuses ``load_config`` to roll back; that loads a file.
-    """
+    """``apply_dsp_config`` reuses ``load_config`` to roll back; that loads a file."""
     from jasper.dsp_control.dsp_apply import DspApplyError
 
     current = _running_at(tmp_path)

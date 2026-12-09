@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The read-side ``systemctl`` probe owner's semantics matrix.
-"""
+"""The read-side ``systemctl`` probe owner's semantics matrix."""
 from __future__ import annotations
 
 import asyncio

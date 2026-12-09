@@ -71,8 +71,7 @@ def test_connect_new_rolls_back_on_failure(monkeypatch):
 
 
 def test_connect_new_reactivates_same_profile_on_failure(monkeypatch):
-    """A failed reconnect can leave the already-active profile deactivated.
-    """
+    """A failed reconnect can leave the already-active profile deactivated."""
     calls = []
     monkeypatch.setattr(
         wifi,

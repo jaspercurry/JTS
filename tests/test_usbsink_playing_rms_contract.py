@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Guard for the USB audio-level threshold — now DISPLAY-ONLY.
-"""
+"""Guard for the USB audio-level threshold — now DISPLAY-ONLY."""
 from __future__ import annotations
 
 from jasper import mux

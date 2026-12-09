@@ -53,8 +53,7 @@ ARM_MODULES_THAT_MUST_EXIST: tuple[str, ...] = (
 
 
 def _imported_names(path: Path) -> list[tuple[int, str]]:
-    """Every module name this file imports, absolute and relative alike.
-    """
+    """Every module name this file imports, absolute and relative alike."""
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     package = list(path.relative_to(REPO_ROOT).parts[:-1])
     names: list[tuple[int, str]] = []
@@ -105,8 +104,7 @@ def test_the_forbidden_vocabulary_still_names_real_modules():
 
 @pytest.mark.parametrize("root", ENGINE_ROOTS)
 def test_the_engine_imports_no_mover_and_no_front_end(root: str):
-    """MS-17: no analysis, gate, or record semantic may branch on mover identity.
-    """
+    """MS-17: no analysis, gate, or record semantic may branch on mover identity."""
     engine = REPO_ROOT / root
     assert engine.is_dir(), f"{root} is not a directory — repoint ENGINE_ROOTS"
 

@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The remote commission tier — Full's walk, driven by an external positioner.
-"""
+"""The remote commission tier — Full's walk, driven by an external positioner."""
 
 from __future__ import annotations
 
@@ -198,8 +197,7 @@ def test_a_hold_whose_driver_never_answers_expires_loudly():
 
 
 def test_a_walk_that_outlives_its_ceiling_is_named_rather_than_left_generic():
-    """The CUMULATIVE bound, named (issue #2506).
-    """
+    """The CUMULATIVE bound, named (issue #2506)."""
     now = {"t": 0.0}
     gate = PositionGate(clock=lambda: now["t"])
     entry = _entry(-7, POSITION_ROLE_ONAX)
@@ -221,8 +219,7 @@ def test_a_walk_that_outlives_its_ceiling_is_named_rather_than_left_generic():
 
 
 def test_the_modal_ceiling_death_announces_no_hold_it_is_about_to_refuse(caplog):
-    """The shape a real slow-driver run actually dies in.
-    """
+    """The shape a real slow-driver run actually dies in."""
     logger_name = "jasper.active_speaker.crossover_v2.position_gate"
     # POSITIVE CONTROL FIRST. ``position_pending`` is an INFO line, so a
     # WARNING-level capture would swallow it and the absence assertion below
@@ -262,8 +259,7 @@ def test_a_stalled_driver_keeps_its_own_name_when_both_bounds_are_past():
 
 
 def test_the_ceiling_latch_leaves_an_already_released_begin_alone():
-    """The latch ends a HOLD; it is not a second admission check.
-    """
+    """The latch ends a HOLD; it is not a second admission check."""
     gate = PositionGate()
     entry = _entry(0)
     with pytest.raises(CaptureBeginDeferred):
@@ -336,8 +332,7 @@ _MOVER_WORDS = ("positioner", "positioners", "driver", "drivers", "arm", "arms")
 
 
 def test_the_gates_three_refusals_name_neither_mover():
-    """The invariant three comments assert and nothing pinned.
-    """
+    """The invariant three comments assert and nothing pinned."""
 
     pattern = re.compile(r"\b(" + "|".join(_MOVER_WORDS) + r")\b", re.IGNORECASE)
     for code in (POSITION_HOLD_EXPIRED_CODE, POSITION_TARGET_MISSING_CODE, SESSION_CEILING_EXPIRED_CODE):
@@ -394,8 +389,7 @@ _GOLDEN_REMOTE_PLAN_BYTES = {
 
 
 def _opened_conductor(monkeypatch, v2host, prepared):
-    """Run a prepared session's real ``_open`` and hand back its conductor.
-    """
+    """Run a prepared session's real ``_open`` and hand back its conductor."""
     captured: dict = {}
 
     def _builder(conductor, **_kwargs):
@@ -496,8 +490,7 @@ def test_a_finished_session_stops_advertising_its_hold():
 
 
 def test_the_ceiling_detector_reaches_the_live_gate_and_only_when_it_fires():
-    """The wiring behind the cumulative name (issue #2506).
-    """
+    """The wiring behind the cumulative name (issue #2506)."""
     gate = PositionGate()
     quiet = SimpleNamespace(enforce_session_volume_ceiling_if_stale=lambda *_: False)
     stale = SimpleNamespace(enforce_session_volume_ceiling_if_stale=lambda *_: True)
@@ -518,8 +511,7 @@ def test_the_ceiling_detector_reaches_the_live_gate_and_only_when_it_fires():
 
 
 def test_an_abandoned_hold_stops_being_the_advertised_position():
-    """A hold whose begin nobody is running any more must not be published.
-    """
+    """A hold whose begin nobody is running any more must not be published."""
     gate = PositionGate()
     with pytest.raises(CaptureBeginDeferred):
         gate.gate(2, 2, _entry(22, POSITION_ROLE_OFFAX))
@@ -550,8 +542,7 @@ def test_the_release_route_admits_the_pending_capture():
 
 @contextmanager
 def _serving():
-    """The REAL wizard server on a loopback port, plus a valid CSRF pair.
-    """
+    """The REAL wizard server on a loopback port, plus a valid CSRF pair."""
     from jasper.web import (
         correction_setup,
     )

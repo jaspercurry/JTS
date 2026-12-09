@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the Spotify-account setup wizard's PKCE flow plumbing.
-"""
+"""Tests for the Spotify-account setup wizard's PKCE flow plumbing."""
 from __future__ import annotations
 
 from unittest.mock import MagicMock, patch

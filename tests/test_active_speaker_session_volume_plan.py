@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Session-scoped fixed measurement volume + fail-closed latch (Wave 2 C).
-"""
+"""Session-scoped fixed measurement volume + fail-closed latch (Wave 2 C)."""
 from __future__ import annotations
 
 import asyncio
@@ -123,8 +122,7 @@ class FakeVolume:
 def test_the_hf_ceiling_moves_with_its_ANCHOR_contract_shape(
     caplog, woofer_peak, expected_woofer_cap, expected_tweeter_cap, anchor
 ):
-    """The derived tweeter cap is a delta from the WOOFER's own cap.
-    """
+    """The derived tweeter cap is a delta from the WOOFER's own cap."""
     profile, targets = _profile_and_targets(
         woofer_peak=woofer_peak, tweeter_peak=None, sensitivities={"woofer": 90.0, "tweeter": 100.8},
     )
@@ -369,8 +367,7 @@ DOOR_FACTORIES = [pytest.param(lambda vol: owner_door(vol.set, vol.get), id="own
 
 @pytest.mark.parametrize("door_factory", DOOR_FACTORIES)
 def test_establish_is_true_only_when_the_fader_confirms(door_factory):
-    """The open verb answers readback, never "the setter was called".
-    """
+    """The open verb answers readback, never "the setter was called"."""
     confirms = FakeVolume(initial=-6.0)
     drifts = FakeVolume(initial=-6.0, confirm_targets=set())
     establish = "establish_measurement_level_db"
@@ -382,8 +379,7 @@ def test_establish_is_true_only_when_the_fader_confirms(door_factory):
 def test_restore_lands_or_fails_but_never_reports_an_unwritten_level(
     door_factory,
 ):
-    """The drain verb answers readback too — and has a THIRD answer.
-    """
+    """The drain verb answers readback too — and has a THIRD answer."""
     confirms = FakeVolume(initial=-6.0)
     drifts = FakeVolume(initial=-6.0, confirm_targets=set())
     restore = "restore_household_level_db"
@@ -399,8 +395,7 @@ def test_restore_lands_or_fails_but_never_reports_an_unwritten_level(
 def test_the_door_reads_the_household_level_the_fader_actually_carries(
     door_factory,
 ):
-    """The snapshot is a reading, not a declaration.
-    """
+    """The snapshot is a reading, not a declaration."""
     vol = FakeVolume(initial=-6.0)
     assert asyncio.run(door_factory(vol).read_household_level_db()) == -6.0
 
@@ -409,8 +404,7 @@ def test_the_door_reads_the_household_level_the_fader_actually_carries(
 def test_a_door_that_cannot_confirm_either_candidate_latches_unresolved(
     tmp_path, door_factory,
 ):
-    """The ladder rides the door: exact, then emergency, then the latch.
-    """
+    """The ladder rides the door: exact, then emergency, then the latch."""
     opener = FakeVolume(initial=-6.0, confirm_targets={-12.0})
     plan = SessionVolumePlan(state_path=tmp_path / "sv.json")
     assert asyncio.run(

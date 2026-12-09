@@ -176,8 +176,7 @@ def test_grouping_reconcile_failure_blocks_hardware_reconcile(
 def test_reconcile_reports_converging_when_the_wait_times_out_but_job_runs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A start that outlives trigger_reconcile's 15s wait is not a failure.
-    """
+    """A start that outlives trigger_reconcile's 15s wait is not a failure."""
     monkeypatch.setattr(
         "jasper.control.restart_broker.manage_units",
         lambda unit, **_kwargs: {

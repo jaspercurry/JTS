@@ -46,8 +46,7 @@ def _scalar_smooth_fractional_octave(freqs, magnitude_db, fraction=48):
 
 
 def _golden_pipeline():
-    """Fully deterministic sweep → synthetic room → deconv → FR → smooth.
-    """
+    """Fully deterministic sweep → synthetic room → deconv → FR → smooth."""
     sig, meta = sweep.synchronized_swept_sine(
         f1=50.0,
         f2=18000.0,

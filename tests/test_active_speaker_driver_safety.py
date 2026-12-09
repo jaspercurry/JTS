@@ -346,8 +346,7 @@ def test_prompt_projects_driver_identity_installation_and_build_notes() -> None:
 
 
 def test_prompt_states_the_crossover_vocabulary_the_saver_accepts() -> None:
-    """The ask and the refusal read the same sets.
-    """
+    """The ask and the refusal read the same sets."""
     from jasper.active_speaker.declaration_vocabulary import (
         supported_declaration_filter_types,
         supported_declaration_slopes_db_per_octave,
@@ -668,8 +667,7 @@ def test_v2_result_rejects_invalid_shapes(patch, code):
 
 
 def test_a_typed_protection_value_the_derivation_replaced_is_disclosed() -> None:
-    """"Derived" alone hid the case that costs the operator something.
-    """
+    """"Derived" alone hid the case that costs the operator something."""
 
     topology = mono_output_topology(card_id=None)
     manual = deepcopy(_manual_settings())
@@ -696,8 +694,7 @@ def test_a_typed_protection_value_the_derivation_replaced_is_disclosed() -> None
 
 
 def test_an_untouched_typed_high_pass_discloses_no_replacement() -> None:
-    """The control: the disclosure is a signal, not a line on every save.
-    """
+    """The control: the disclosure is a signal, not a line on every save."""
 
     topology = mono_output_topology(card_id=None)
     profile = compute_driver_safety_profile(
@@ -709,8 +706,7 @@ def test_an_untouched_typed_high_pass_discloses_no_replacement() -> None:
 
 
 def _de250_manual() -> dict:
-    """``_manual_settings`` with the tweeter declaring B&C's real DE250 pair.
-    """
+    """``_manual_settings`` with the tweeter declaring B&C's real DE250 pair."""
 
     manual = deepcopy(_manual_settings())
     tweeter = manual["drivers"][1]
@@ -727,8 +723,7 @@ def _de250_manual() -> dict:
 
 def test_a_computed_target_carries_the_declared_pair_beside_its_projections(
 ) -> None:
-    """The un-fusing (#2897). Two slopes, both on the record, distinguishable.
-    """
+    """The un-fusing (#2897). Two slopes, both on the record, distinguishable."""
 
     topology = mono_output_topology(card_id=None)
     profile = compute_driver_safety_profile(
@@ -943,8 +938,7 @@ def test_code_policy_refuses_unsafe_peak_and_highpass() -> None:
 
 def test_an_implausible_low_limit_refuses_the_research_reply_and_warns_the_typist(
 ) -> None:
-    """#2874's author split, both arms, on the same number.
-    """
+    """#2874's author split, both arms, on the same number."""
 
     topology = mono_output_topology(card_id=None)
     request = build_driver_research_context(topology, _operator_inputs())
@@ -1309,8 +1303,7 @@ _TWEETER_STYLE_FLOORS = [
 
 
 def test_tweeter_style_floor_mirror_covers_every_registered_style() -> None:
-    """The mirror above must not silently omit a style the policy registers.
-    """
+    """The mirror above must not silently omit a style the policy registers."""
 
     from jasper.active_speaker.driver_protection import _STYLE_HIGH_PASS_HZ
 
@@ -1327,8 +1320,7 @@ def test_prompt_result_shape_template_is_storable_not_gate_refused(
     style: str,
     expected_floor: float,
 ) -> None:
-    """The template taught shapes the gate then refused (#2186 leg 1).
-    """
+    """The template taught shapes the gate then refused (#2186 leg 1)."""
 
     prompt = _mono_prompt(style)
     driver = _prompt_json_example(prompt)["drivers"][0]
@@ -1396,8 +1388,7 @@ def test_prompt_result_shape_template_is_storable_not_gate_refused(
 
 
 def test_prompt_asks_for_a_best_estimate_declared_with_a_source() -> None:
-    """The ask ranks its own answers instead of stonewalling on null.
-    """
+    """The ask ranks its own answers instead of stonewalling on null."""
 
     prompt = _mono_prompt()
 
@@ -1440,8 +1431,7 @@ def test_prompt_asks_for_a_best_estimate_declared_with_a_source() -> None:
 
 
 def test_prompt_template_provenance_is_a_subset_of_what_the_parser_accepts() -> None:
-    """ask ⊂ accept: every key the template teaches must normalise.
-    """
+    """ask ⊂ accept: every key the template teaches must normalise."""
 
     from jasper.active_speaker.driver_safety import _normalise_field_provenance
 
@@ -1557,8 +1547,7 @@ def test_protection_policy_view_reads_policy_never_restates_it(
     style: str,
     expected_floor: float,
 ) -> None:
-    """The page's policy echo is derived, per target, from the one owner.
-    """
+    """The page's policy echo is derived, per target, from the one owner."""
 
     from jasper.active_speaker.driver_protection import driver_protection_profile
     from jasper.active_speaker.driver_safety import driver_protection_policy_view
@@ -1603,8 +1592,7 @@ def test_protection_policy_view_reads_policy_never_restates_it(
 
 
 def test_the_policy_view_publishes_the_resolved_floor_with_its_provenance() -> None:
-    """#2874's confusion surface, closed on the view the draft carries.
-    """
+    """#2874's confusion surface, closed on the view the draft carries."""
 
     from jasper.active_speaker.driver_safety import driver_protection_policy_view
 
@@ -1674,8 +1662,7 @@ def test_prompt_limits_are_read_from_code_policy_not_restated(
     style: str,
     expected_floor: float,
 ) -> None:
-    """The bounds in the ask come from the one owner of that policy.
-    """
+    """The bounds in the ask come from the one owner of that policy."""
 
     from jasper.active_speaker.driver_protection import driver_protection_profile
 
@@ -1748,8 +1735,7 @@ def test_protection_filter_without_numbers_is_refused(declared) -> None:
 
 
 def _cx120_safety(role: str, *, tweeter_peak_dbfs: float = -65) -> dict:
-    """The safety block an estimating researcher returns for one CX120 section.
-    """
+    """The safety block an estimating researcher returns for one CX120 section."""
 
     if role == "woofer":
         return {
@@ -1901,8 +1887,7 @@ def _cx120_setup() -> tuple[OutputTopology, dict, dict]:
 
 
 def test_cx120_honest_null_reply_is_refused_loudly_never_dropped() -> None:
-    """Direction 1: the artifact that deadlocked jts5 fails LOUDLY.
-    """
+    """Direction 1: the artifact that deadlocked jts5 fails LOUDLY."""
 
     topology, manual, request = _cx120_setup()
 
@@ -1963,8 +1948,7 @@ def _cx120_profile(*, tweeter_peak_dbfs: float | None) -> dict:
 
 
 def test_the_ask_no_longer_writes_a_level_ceiling_it_will_read_back() -> None:
-    """The retired round trip, pinned as its own absence.
-    """
+    """The retired round trip, pinned as its own absence."""
 
     from jasper.active_speaker.driver_protection import driver_protection_profile
 
@@ -2010,8 +1994,7 @@ def test_the_ask_no_longer_writes_a_level_ceiling_it_will_read_back() -> None:
 
 
 def test_prompt_asks_for_a_published_level_limit_or_none_at_all() -> None:
-    """The guidance has to survive being read literally.
-    """
+    """The guidance has to survive being read literally."""
 
     prompt = _mono_prompt()
     assert "a ceiling is not a recommendation" not in prompt
@@ -2078,8 +2061,7 @@ def test_estimate_provenance_never_buys_past_a_code_policy_clamp(
     mutation: object,
     expected_code: str,
 ) -> None:
-    """The non-negotiable half of the ruling.
-    """
+    """The non-negotiable half of the ruling."""
 
     topology = _topology_with_tweeter_style("dome_tweeter")
     raw_drivers = [

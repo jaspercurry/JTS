@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Wizard import-chain contract: every setup page imports light.
-"""
+"""Wizard import-chain contract: every setup page imports light."""
 from __future__ import annotations
 
 import subprocess

@@ -25,8 +25,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 class Provider(NamedTuple):
-    """One provider's half of jasper.service_state.oauth_redirect's contract.
-    """
+    """One provider's half of jasper.service_state.oauth_redirect's contract."""
     constant: str
     base: str
     resolved_uri: Callable[[], str]
@@ -76,8 +75,7 @@ def _docstring_nodes(tree: ast.AST) -> set[ast.Constant]:
 
 @pytest.fixture(scope="module")
 def string_constants_by_module() -> dict[str, list[str]]:
-    """Every non-docstring string constant under jasper/, keyed by module.
-    """
+    """Every non-docstring string constant under jasper/, keyed by module."""
     by_module: dict[str, list[str]] = {}
     for path in sorted((REPO_ROOT / "jasper").rglob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))

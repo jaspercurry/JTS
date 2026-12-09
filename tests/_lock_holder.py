@@ -23,8 +23,7 @@ def spawn_lock_holder(
     write_back: str = "",
     reap_timeout: float = 60.0,
 ) -> Iterator[None]:
-    """Hold ``env_file``'s advisory lock for up to ``hold_seconds``.
-    """
+    """Hold ``env_file``'s advisory lock for up to ``hold_seconds``."""
     lock = env_lock_path(os.fspath(env_file))
     holding = env_file.parent / f".{env_file.name}.holding"
     script = [

@@ -41,8 +41,7 @@ from tests.crossover_v2_fixtures import (
 
 
 def test_measure_priors_thread_declared_delay_magnitudes_without_applied_target():
-    """T2 threads declared magnitudes even before a target is applied.
-    """
+    """T2 threads declared magnitudes even before a target is applied."""
     c = _conductor(FakeSeams())
     expected = (0.0, 400.0)
     assert alignment_delay_search_bounds_us(_preset()) == expected
@@ -57,8 +56,7 @@ def test_measure_priors_thread_declared_delay_magnitudes_without_applied_target(
 def test_measure_priors_carry_the_applied_alignment_and_no_other_phase_does(
     monkeypatch,
 ):
-    """The seam: the session reads Layer-A state, the analysis is handed it.
-    """
+    """The seam: the session reads Layer-A state, the analysis is handed it."""
     monkeypatch.setattr(
         "jasper.active_speaker.baseline_profile.load_applied_baseline_profile_state",
         lambda *a, **k: {"timing": {"delay_us": 59.6, "polarity": "normal", "provenance": "authored_by_model"}},

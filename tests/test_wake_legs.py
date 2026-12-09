@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Contract test for the wake-leg wire token (``jasper.playback_state.wake_legs``).
-"""
+"""Contract test for the wake-leg wire token (``jasper.playback_state.wake_legs``)."""
 from __future__ import annotations
 
 import pytest

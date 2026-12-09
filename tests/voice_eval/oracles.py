@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Independent ground-truth fetchers for the voice-eval harness.
-"""
+"""Independent ground-truth fetchers for the voice-eval harness."""
 from __future__ import annotations
 
 import time

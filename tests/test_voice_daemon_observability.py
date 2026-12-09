@@ -41,8 +41,7 @@ def test_wake_ready_detail_says_disabled_when_no_leg_is_planned() -> None:
 
 
 def test_require_usable_input_raises_when_nothing_opened() -> None:
-    """A daemon with no wake leg AND no manual mic is permanently deaf.
-    """
+    """A daemon with no wake leg AND no manual mic is permanently deaf."""
     import pytest
 
     from jasper.runtime.mic_capture import InputDeviceUnavailable
@@ -74,8 +73,7 @@ def test_require_usable_input_accepts_either_input_alone() -> None:
 
 
 def _arm_turn(wl, *, wake: bool) -> None:
-    """Park `wl` mid-turn with a freshly anchored timeline.
-    """
+    """Park `wl` mid-turn with a freshly anchored timeline."""
     import time
 
     from jasper.voice.turn_lifecycle import State

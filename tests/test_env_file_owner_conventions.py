@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Ratchet: every production writer of a single-writer env file names itself.
-"""
+"""Ratchet: every production writer of a single-writer env file names itself."""
 from __future__ import annotations
 
 import ast

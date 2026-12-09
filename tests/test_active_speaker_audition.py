@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Behaviour pins for the audition door.
-"""
+"""Behaviour pins for the audition door."""
 
 from __future__ import annotations
 
@@ -260,8 +259,7 @@ def test_the_audition_asks_for_a_reduced_graph_and_never_a_written_one(
 
 
 class _Cam:
-    """A CamillaDSP double that records which loader each call used.
-    """
+    """A CamillaDSP double that records which loader each call used."""
 
     def __init__(self, anchor: Path) -> None:
         self.anchor = anchor
@@ -597,8 +595,7 @@ def test_start_is_refused_while_a_measurement_session_holds_the_graph(
 def test_start_is_refused_by_a_control_hold_with_no_volume_statefile(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The interlock's real shape: a measurement sweep.
-    """
+    """The interlock's real shape: a measurement sweep."""
 
     monkeypatch.setattr(
         "jasper.active_speaker.session_volume_plan.DEFAULT_SESSION_VOLUME_STATE_PATH",

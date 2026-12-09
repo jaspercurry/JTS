@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Behavior pins for scripts/jasper-pipe-probe.
-"""
+"""Behavior pins for scripts/jasper-pipe-probe."""
 from __future__ import annotations
 
 import importlib.machinery

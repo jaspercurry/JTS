@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for jasper.usbsink.volume_bridge.VolumeBridge.
-"""
+"""Tests for jasper.usbsink.volume_bridge.VolumeBridge."""
 from __future__ import annotations
 
 import asyncio
@@ -173,8 +172,7 @@ def _cget_volume(
     tlv_min_db: float = TLV_DB_MIN,
     tlv_max_db: float = TLV_DB_MAX,
 ) -> str:
-    """Format an `amixer cget` for the PCM Capture Volume.
-    """
+    """Format an `amixer cget` for the PCM Capture Volume."""
     out = (
         f"numid=1,iface=MIXER,name='PCM Capture Volume'\n"
         f"  ; type=INTEGER,access=rw---R--,values=1,"

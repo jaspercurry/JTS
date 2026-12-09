@@ -43,8 +43,7 @@ def test_usb_mic_apply_is_durable_delayed_and_naturally_debounced() -> None:
 
 
 def test_usb_mic_apply_reaches_the_gadget_only_through_its_converger() -> None:
-    """#3194: a mic toggle must not be a fourth direct owner of the descriptor.
-    """
+    """#3194: a mic toggle must not be a fourth direct owner of the descriptor."""
 
     text = APPLY_UNIT.read_text()
     assert "ExecStartPost=/usr/local/sbin/jasper-usbgadget-converge usb_mic" in text
@@ -66,8 +65,7 @@ def test_usb_mic_apply_retries_accepted_failures_with_a_hard_bound() -> None:
 
 
 def test_usb_mic_apply_start_limit_window_outlasts_its_own_worst_case_run() -> None:
-    """#3194 round 2 (B2): a burst only bounds retries if the window can see it.
-    """
+    """#3194 round 2 (B2): a burst only bounds retries if the window can see it."""
 
     text = APPLY_UNIT.read_text()
     interval = seconds_for(text, "StartLimitIntervalSec")
@@ -101,8 +99,7 @@ OFF = "intent_off_or_invalid"
 
 
 def _condition_script(tmp_path: Path) -> str:
-    """The unit's ExecCondition as /bin/sh receives it, retargeted at tmp_path.
-    """
+    """The unit's ExecCondition as /bin/sh receives it, retargeted at tmp_path."""
     argv = values_for(UNIT.read_text(), "ExecCondition")
     assert argv[:2] == ("/bin/sh", "-c")
     script = argv[2].replace("\\\\", "\\").replace("%%", "%").replace("$$", "$")
@@ -179,8 +176,7 @@ def test_usb_mic_start_condition_gates_on_intent_gadget_and_bridge(
 
 
 def test_usb_mic_start_condition_doubles_every_percent() -> None:
-    """A bare ``%x`` in the ExecCondition is a systemd specifier, not shell.
-    """
+    """A bare ``%x`` in the ExecCondition is a systemd specifier, not shell."""
     condition = values_for(UNIT.read_text(), "ExecCondition")[2]
 
     assert not re.search(r"(?<!%)(?:%%)*%(?!%)", condition)

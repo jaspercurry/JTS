@@ -86,8 +86,7 @@ def _run_hook(
 
 @pytest.fixture
 def losing_invocation(tmp_path):
-    """Hold the hook's lock, so the invocation under test is a burst loser.
-    """
+    """Hold the hook's lock, so the invocation under test is a burst loser."""
     handle = (tmp_path / "airplay-volume.lock").open("w")
     fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
     try:
@@ -179,8 +178,7 @@ class _Recorder(BaseHTTPRequestHandler):
 
 @pytest.fixture
 def control_stub():
-    """A stub jasper-control that records what the hook posted.
-    """
+    """A stub jasper-control that records what the hook posted."""
     _Recorder.posts = []
     _Recorder.times = []
     _Recorder.statuses = []
@@ -287,8 +285,7 @@ def _fire_burst(
     spacing: float | list[float],
     env: dict[str, str] | None = None,
 ) -> None:
-    """Model shairport's parent wait; only publication delays the next message.
-    """
+    """Model shairport's parent wait; only publication delays the next message."""
     gaps = [spacing] * len(percents) if isinstance(spacing, float) else spacing
     next_at = time.monotonic()
     for percent, gap in zip(percents, gaps):
@@ -371,8 +368,7 @@ def test_a_session_start_fade_up_is_adopted_once_at_its_settled_level(
 def test_a_reconnect_restores_the_remembered_level_before_the_animation(
     control_stub, tmp_path,
 ):
-    """Holding the animation is only half the fix.
-    """
+    """Holding the animation is only half the fix."""
     level = CONNECT_FADE_UP[-1]
     port = control_stub.server_port
     _run_hook(_db_for(level), runtime_dir=tmp_path, port=port)

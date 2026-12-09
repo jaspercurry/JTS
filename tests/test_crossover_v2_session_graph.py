@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""One measurement graph per session — install once, prove per stimulus, put back.
-"""
+"""One measurement graph per session — install once, prove per stimulus, put back."""
 from __future__ import annotations
 
 import asyncio
@@ -106,8 +105,7 @@ def test_a_drivers_take_naming_one_target_is_its_own_graph_variant(tmp_path):
 
 
 def test_the_graph_is_emitted_once_no_matter_how_many_stimuli(tmp_path):
-    """MS-13's 'once, before the first stimulus' becomes a structural fact.
-    """
+    """MS-13's 'once, before the first stimulus' becomes a structural fact."""
     cam = FakeCam(entry_path=_entry(tmp_path))
     graph = _graph(cam, tmp_path=tmp_path)
 
@@ -129,8 +127,7 @@ def test_four_stimuli_cost_one_load_not_four(tmp_path):
 
 
 def test_a_graph_another_writer_replaced_is_put_back_not_measured_through(tmp_path):
-    """Ruling S6's pipeline-health check, in ruling S10's shape.
-    """
+    """Ruling S6's pipeline-health check, in ruling S10's shape."""
     cam = FakeCam(entry_path=_entry(tmp_path))
     graph = _graph(cam, tmp_path=tmp_path)
     asyncio.run(graph.install())
@@ -155,8 +152,7 @@ def test_the_reinstall_is_disclosed_loudly(tmp_path, caplog):
 
 
 def test_the_entry_graph_is_snapshotted_once_not_per_install(tmp_path):
-    """A reinstall must NOT re-read the entry path.
-    """
+    """A reinstall must NOT re-read the entry path."""
     cam = FakeCam(entry_path=_entry(tmp_path))
     graph = _graph(cam, tmp_path=tmp_path)
     asyncio.run(graph.install())
@@ -167,8 +163,7 @@ def test_the_entry_graph_is_snapshotted_once_not_per_install(tmp_path):
 
 
 def test_an_unreadable_liveness_answer_is_never_treated_as_live(tmp_path):
-    """Fail-closed on the probe, not just on the load.
-    """
+    """Fail-closed on the probe, not just on the load."""
     cam = FakeCam(entry_path=_entry(tmp_path))
     graph = _graph(cam, tmp_path=tmp_path)
     asyncio.run(graph.install())
@@ -195,8 +190,7 @@ def test_no_entry_config_refuses_before_loading_anything(tmp_path):
 
 
 def test_neither_swap_ducks_the_fader(tmp_path):
-    """Wave 6d: the measurement-swap duck goes.
-    """
+    """Wave 6d: the measurement-swap duck goes."""
     cam = FakeCam(entry_path=_entry(tmp_path))
     graph = _graph(cam, tmp_path=tmp_path)
 
@@ -207,8 +201,7 @@ def test_neither_swap_ducks_the_fader(tmp_path):
 
 
 def test_both_swaps_ride_setconfig_and_never_repoint_the_statefile(tmp_path):
-    """The crash-recovery-MUTED invariant, moved here with the swap it guards.
-    """
+    """The crash-recovery-MUTED invariant, moved here with the swap it guards."""
     calls: list[str] = []
 
     class _RecordingCam(FakeCam):
@@ -249,8 +242,7 @@ def test_restore_puts_the_entry_graph_back_and_is_a_noop_twice(tmp_path):
 
 
 def test_an_install_that_raised_still_leaves_restore_able_to_put_it_back(tmp_path):
-    """The seam's explicit contract for a half-run install.
-    """
+    """The seam's explicit contract for a half-run install."""
     cam = FakeCam(entry_path=_entry(tmp_path), load_ok=False)
     graph = _graph(cam, tmp_path=tmp_path)
 
@@ -274,8 +266,7 @@ def test_restore_without_an_install_is_a_noop(tmp_path):
 def test_an_unavailable_dsp_during_restore_raises_a_named_error_and_says_so(
     tmp_path, caplog
 ):
-    """Re-pointed from ``play_program._safe_restore`` (wave 6a).
-    """
+    """Re-pointed from ``play_program._safe_restore`` (wave 6a)."""
     entry = _entry(tmp_path)
     cam = FakeCam(entry_path=entry)
     graph = _graph(cam, tmp_path=tmp_path)
@@ -488,8 +479,7 @@ def test_each_variant_is_emitted_at_most_once_however_many_stimuli(tmp_path):
 
 
 def test_a_variant_swap_restores_the_ORIGINAL_entry_graph(tmp_path):
-    """The trap the variant path could have opened.
-    """
+    """The trap the variant path could have opened."""
     entry = _entry(tmp_path)
     cam = FakeCam(entry_path=entry)
     graph = _graph(cam, tmp_path=tmp_path)
@@ -523,8 +513,7 @@ def test_a_variant_swap_is_not_logged_as_a_concurrent_writer(tmp_path, caplog):
 
 
 def test_a_variant_swap_over_a_STOMPED_graph_still_discloses_the_stomp(tmp_path, caplog):
-    """The disclosure an alternating walk would otherwise lose entirely.
-    """
+    """The disclosure an alternating walk would otherwise lose entirely."""
     cam = FakeCam(entry_path=_entry(tmp_path))
     graph = _graph(cam, tmp_path=tmp_path)
 
@@ -586,8 +575,7 @@ def _reenter(tmp_path, first: str, second: str):
 
 
 def test_a_preference_eq_save_between_two_captures_is_not_a_boundary(tmp_path, caplog):
-    """The false boundary #3489 exists to prevent.
-    """
+    """The false boundary #3489 exists to prevent."""
     with caplog.at_level(logging.INFO, logger=_LOGGER):
         graph, banked = _reenter(
             tmp_path,
@@ -607,8 +595,7 @@ def test_a_preference_eq_save_between_two_captures_is_not_a_boundary(tmp_path, c
 def test_a_tuning_layer_change_between_two_captures_latches_the_boundary(
     tmp_path, caplog,
 ):
-    """The boundary that must fire, and the anchor that must NOT move with it.
-    """
+    """The boundary that must fire, and the anchor that must NOT move with it."""
     saved = build_sound_filters(SAVED)
     with caplog.at_level(logging.INFO, logger=_LOGGER):
         graph, banked = _reenter(
@@ -628,8 +615,7 @@ def test_a_tuning_layer_change_between_two_captures_latches_the_boundary(
 
 
 def test_an_unnameable_entry_graph_makes_no_comparison_at_all(tmp_path):
-    """An absent measurement is not evidence of a defect.
-    """
+    """An absent measurement is not evidence of a defect."""
     graph, banked = _reenter(tmp_path, "- not: a mapping\n", "- still: not one\n")
 
     assert banked == ""

@@ -19,8 +19,7 @@ from .audio_health_fixtures import _RETIRED_ACTIVE_LANE, _compose
 
 
 def _plan_for(outputd_env: dict[str, str] | None = None):
-    """A plan stub carrying the transport faces the real ``AudioRuntimePlan`` has.
-    """
+    """A plan stub carrying the transport faces the real ``AudioRuntimePlan`` has."""
     from types import SimpleNamespace
 
     from jasper.audio_control.transport_coherence import transport_topology_for_coupling
@@ -36,8 +35,7 @@ def _plan_for(outputd_env: dict[str, str] | None = None):
 
 
 def _armed_active_outputd_env(**overrides: str) -> dict[str, str]:
-    """``outputd.env`` for a box armed on the ACTIVE ring — the jts3 shape.
-    """
+    """``outputd.env`` for a box armed on the ACTIVE ring — the jts3 shape."""
     from jasper.dsp_control.fanin_coupling import (
         DEFAULT_OUTPUTD_ACTIVE_RING_PATH,
         OUTPUTD_CONTENT_BRIDGE_ENV_VAR,
@@ -100,8 +98,7 @@ def _armed_active_transport_read(monkeypatch, tmp_path, capture_device=None, **e
 def test_armed_active_ring_reports_only_broken_capture_routes(
     monkeypatch, tmp_path, capture_device, parked,
 ) -> None:
-    """#2376: an armed roleful box must not be reported as parked.
-    """
+    """#2376: an armed roleful box must not be reported as parked."""
     from jasper.dsp_control.fanin_coupling import TRANSPORT_SHM_RING_ACTIVE
 
     plan = _plan_for(_armed_active_outputd_env())
@@ -115,8 +112,7 @@ def test_armed_active_ring_reports_only_broken_capture_routes(
 
 
 def _no_lane_active_two_way():
-    """Roleful active 2-way saved against a DAC with no active outputd lane.
-    """
+    """Roleful active 2-way saved against a DAC with no active outputd lane."""
     return OutputTopology.from_mapping({
         "artifact_schema_version": 1,
         "kind": OUTPUT_TOPOLOGY_KIND,
@@ -179,8 +175,7 @@ def test_parked_graph_keeps_the_speaker_reported_as_parked(
     monkeypatch,
     tmp_path,
 ) -> None:
-    """#2135's parked graph must not read as ready through #2130's surface.
-    """
+    """#2135's parked graph must not read as ready through #2130's surface."""
     from jasper.audio_control import audio_runtime_plan
     from jasper.active_speaker.graph_selector import build_parked_muted_graph
 
@@ -292,8 +287,7 @@ def test_corrupt_layout_is_not_relabelled_as_unconfigured_silence(
 
 
 def test_a_degraded_transport_read_cannot_poison_later_reads(monkeypatch) -> None:
-    """The no-contradictions transport state must be fresh per read.
-    """
+    """The no-contradictions transport state must be fresh per read."""
     from jasper.audio_control import audio_runtime_plan
 
     monkeypatch.setattr(
@@ -310,8 +304,7 @@ def test_a_degraded_transport_read_cannot_poison_later_reads(monkeypatch) -> Non
 
 
 def test_transport_state_is_clean_when_the_ring_pair_is_undeclared(monkeypatch) -> None:
-    """The converged box declares NOTHING, and `/state` must call it clean.
-    """
+    """The converged box declares NOTHING, and `/state` must call it clean."""
     from jasper.dsp_control.fanin_coupling import RING_CAPTURE_DEVICE, RING_PLAYBACK_DEVICE
 
     register_passive_only_dac(monkeypatch)

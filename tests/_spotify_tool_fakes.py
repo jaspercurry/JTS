@@ -142,8 +142,7 @@ class FakeSpotify:
         }
 
     def artist_albums(self, artist_id, include_groups=None, limit=20):
-        """Return a page of releases preconfigured via `with_releases`.
-        """
+        """Return a page of releases preconfigured via `with_releases`."""
         if limit is None or limit > 10:
             raise ValueError(
                 f"FakeSpotify: limit={limit!r} exceeds Spotify's documented "
@@ -172,8 +171,7 @@ class FakeSpotify:
         return {"items": page, "next": next_url}
 
     def with_releases(self, releases: list) -> "FakeSpotify":
-        """Configure the items returned by artist_albums.
-        """
+        """Configure the items returned by artist_albums."""
         self._releases = releases
         return self
 

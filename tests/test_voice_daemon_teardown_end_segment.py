@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Regression: _end_turn must finalize the assistant TTS segment.
-"""
+"""Regression: _end_turn must finalize the assistant TTS segment."""
 
 from __future__ import annotations
 
@@ -70,8 +69,7 @@ async def _teardown_owning_output(wl, reason: str = "ended") -> None:
 
 
 def test_teardown_calls_end_segment_once():
-    """Teardown finalizes the TTS segment after cancelling playback.
-    """
+    """Teardown finalizes the TTS segment after cancelling playback."""
     tts = FakeTts()
     wl = _make_wakeloop(tts)
 

@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The commissioning SPL stop has ONE owner: the ``SafetyEnvelope`` default.
-"""
+"""The commissioning SPL stop has ONE owner: the ``SafetyEnvelope`` default."""
 from __future__ import annotations
 
 import ast
@@ -37,8 +36,7 @@ _STOP_KWARG = "max_commissioning_level_db_spl"
 
 
 def _restating_sites(tree: ast.AST) -> list[int]:
-    """Line numbers of ``SafetyEnvelope(...)`` calls that could set the stop.
-    """
+    """Line numbers of ``SafetyEnvelope(...)`` calls that could set the stop."""
     lines: list[int] = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
@@ -72,8 +70,7 @@ def test_the_ruled_stop_is_the_dataclass_default(legacy: dict) -> None:
 
 
 def test_no_production_site_restates_the_commissioning_stop() -> None:
-    """No module under ``jasper/`` passes the stop to ``SafetyEnvelope(...)``.
-    """
+    """No module under ``jasper/`` passes the stop to ``SafetyEnvelope(...)``."""
     offenders: dict[str, list[int]] = {}
     for path in sorted(_JASPER.rglob("*.py")):
         try:
@@ -137,8 +134,7 @@ def test_passive_sub_preset_rides_the_ruled_stop() -> None:
 def test_capture_preset_bundled_fallback_arm_yields_the_ruled_stop(
     monkeypatch,
 ) -> None:
-    """Arm 3: no ready preview, so the bundled preset answers.
-    """
+    """Arm 3: no ready preview, so the bundled preset answers."""
     monkeypatch.delenv("JASPER_ACTIVE_SPEAKER_PRESET", raising=False)
     monkeypatch.setattr(
         commission_wiring, "resolve_commission_inputs", lambda: (None, None)
@@ -158,8 +154,7 @@ def test_capture_preset_bundled_fallback_arm_yields_the_ruled_stop(
 def test_capture_preset_explicit_arm_passes_its_presets_stop_through(
     monkeypatch,
 ) -> None:
-    """Arm 1 is a pass-through: it yields whatever preset it is handed.
-    """
+    """Arm 1 is a pass-through: it yields whatever preset it is handed."""
     explicit = load_active_speaker_preset()
     monkeypatch.setattr(
         commission_wiring, "resolve_commission_inputs", lambda: (explicit, None)

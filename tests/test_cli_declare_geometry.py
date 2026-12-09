@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""``jasper-declare-geometry``: unit handling and refusal exit codes.
-"""
+"""``jasper-declare-geometry``: unit handling and refusal exit codes."""
 from __future__ import annotations
 
 import json

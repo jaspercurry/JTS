@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pin the polkit rule that authorizes the non-root `jasper-control` service user.
-"""
+"""Pin the polkit rule that authorizes the non-root `jasper-control` service user."""
 from __future__ import annotations
 
 import re

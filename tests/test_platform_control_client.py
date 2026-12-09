@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for jasper.platform.control_client — the typed jasper-control client.
-"""
+"""Tests for jasper.platform.control_client — the typed jasper-control client."""
 from __future__ import annotations
 
 import json

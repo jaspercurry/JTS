@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The harmonic-distortion read-out, against a nonlinearity whose answer is known.
-"""
+"""The harmonic-distortion read-out, against a nonlinearity whose answer is known."""
 
 from __future__ import annotations
 
@@ -62,8 +61,7 @@ def _program(repeat_count: int = 1):
 
 
 def _captured_through(program, *, a: float, b: float) -> np.ndarray:
-    """The program played through ``y = x + a·x² + b·x³`` and heard as mono.
-    """
+    """The program played through ``y = x + a·x² + b·x³`` and heard as mono."""
     pcm = np.asarray(render_program_pcm(program), dtype=np.float64)
     mono = pcm.sum(axis=1)
     distorted = mono + a * mono**2 + b * mono**3
@@ -71,8 +69,7 @@ def _captured_through(program, *, a: float, b: float) -> np.ndarray:
 
 
 def _expected_relative_db(order: int, *, amplitude: float, a: float, b: float) -> float:
-    """Analytic H-``order``-to-fundamental ratio for ``x + a·x² + b·x³``.
-    """
+    """Analytic H-``order``-to-fundamental ratio for ``x + a·x² + b·x³``."""
     fundamental = amplitude * (1.0 + 3.0 * b * amplitude**2 / 4.0)
     harmonic = (
         a * amplitude**2 / 2.0 if order == 2 else abs(b) * amplitude**3 / 4.0
@@ -82,8 +79,7 @@ def _expected_relative_db(order: int, *, amplitude: float, a: float, b: float) -
 
 @pytest.mark.parametrize("a,b", ((0.03, 0.01), (0.008, 0.004)))
 def test_recovers_the_analytic_harmonics_of_a_known_nonlinearity(a, b):
-    """End to end: real program → known nonlinearity → the shipped read.
-    """
+    """End to end: real program → known nonlinearity → the shipped read."""
     program = _program()
     capture = _captured_through(program, a=a, b=b)
     segment = program.segment("sweep_w")
@@ -112,8 +108,7 @@ def test_recovers_the_analytic_harmonics_of_a_known_nonlinearity(a, b):
 
 
 def test_a_linear_path_reads_as_floor_not_as_distortion():
-    """The negative control the parametrized case needs.
-    """
+    """The negative control the parametrized case needs."""
     program = _program()
     capture = _captured_through(program, a=0.0, b=0.0)
     for segment_id in ("sweep_w", "sweep_t"):
@@ -135,8 +130,7 @@ def test_a_linear_path_reads_as_floor_not_as_distortion():
 
 
 def test_the_production_pre_guard_wraps_every_image_and_ours_does_not():
-    """The trap this module exists to step around, pinned as a relationship.
-    """
+    """The trap this module exists to step around, pinned as a relationship."""
     program = _program()
     capture = _captured_through(program, a=0.03, b=0.01)
     segment = program.segment("sweep_w")
@@ -166,8 +160,7 @@ def test_the_production_pre_guard_wraps_every_image_and_ours_does_not():
 
 
 def test_the_pre_guard_covers_every_window_the_read_cuts():
-    """Images AND phantom floors, whichever reaches furthest back.
-    """
+    """Images AND phantom floors, whichever reaches furthest back."""
     for segment_id in ("sweep_w", "sweep_t"):
         meta = segment_sweep_meta(_program().segment(segment_id))
         guard = required_pre_guard_s(meta, DEFAULT_HARMONIC_ORDERS)
@@ -183,8 +176,7 @@ def test_the_pre_guard_covers_every_window_the_read_cuts():
 
 
 def test_the_floor_window_sits_nearer_the_arrival_than_its_image():
-    """The placement that makes the floor conservative rather than optimistic.
-    """
+    """The placement that makes the floor conservative rather than optimistic."""
     meta = segment_sweep_meta(_program().segment("sweep_w"))
     for order in DEFAULT_HARMONIC_ORDERS:
         centre, _half = phantom_window_s(meta, order)
@@ -193,8 +185,7 @@ def test_the_floor_window_sits_nearer_the_arrival_than_its_image():
 
 
 def test_every_shipped_measure_sweep_has_room_for_its_own_images():
-    """The schedule's gaps clear the windows this read cuts — for all six sweeps.
-    """
+    """The schedule's gaps clear the windows this read cuts — for all six sweeps."""
     program = _program(repeat_count=3)
     for segment in program.stimulus_segments():
         if not segment.segment_id.startswith(("sweep_w", "sweep_t")):
@@ -205,8 +196,7 @@ def test_every_shipped_measure_sweep_has_room_for_its_own_images():
 
 
 def test_the_band_stops_at_the_deconvolution_passband_not_at_nyquist():
-    """Order ``N`` is real to ``f2/N``, because the inversion kills the rest.
-    """
+    """Order ``N`` is real to ``f2/N``, because the inversion kills the rest."""
     program = _program()
     trim = 2.0**BAND_EDGE_TRIM_OCTAVES
     woofer = segment_sweep_meta(program.segment("sweep_w"))
@@ -228,8 +218,7 @@ def test_the_band_stops_at_the_deconvolution_passband_not_at_nyquist():
 
 
 def test_each_order_reaches_its_own_edge_and_no_further():
-    """H2 keeps the half-octave H3 has already lost, and the total keeps neither.
-    """
+    """H2 keeps the half-octave H3 has already lost, and the total keeps neither."""
     program = _program()
     capture = _captured_through(program, a=0.03, b=0.01)
     segment = program.segment("sweep_w")
@@ -251,8 +240,7 @@ def test_each_order_reaches_its_own_edge_and_no_further():
 
 
 def test_calibration_is_applied_at_each_curve_s_own_acoustic_frequency():
-    """A harmonic is corrected at ``N·f``, never at ``f``.
-    """
+    """A harmonic is corrected at ``N·f``, never at ``f``."""
     from jasper.audio_measurement.calibration import CalibrationCurve
 
     program = _program()
@@ -286,8 +274,7 @@ def test_calibration_is_applied_at_each_curve_s_own_acoustic_frequency():
 
 
 def test_a_capture_that_starts_too_close_to_the_sweep_is_refused():
-    """No lead means the images wrapped, and a wrapped read must not be returned.
-    """
+    """No lead means the images wrapped, and a wrapped read must not be returned."""
     program = _program()
     capture = _captured_through(program, a=0.03, b=0.01)[LEAD_SAMPLES:]
     segment = program.segment("sweep_w")
@@ -347,8 +334,7 @@ def test_drive_level_names_every_reference_it_reports():
 
 
 def test_the_ir_seam_is_the_whole_read_and_records_what_it_is_told():
-    """:func:`harmonic_reading_from_ir` alone, against the wrapper that cuts for it.
-    """
+    """:func:`harmonic_reading_from_ir` alone, against the wrapper that cuts for it."""
     from jasper.audio_measurement.program_analysis import deconvolve_window
 
     program = _program()
@@ -399,16 +385,14 @@ def test_the_ir_seam_is_the_whole_read_and_records_what_it_is_told():
 
 
 def _ir_layout(meta, rate: int = 48_000) -> tuple[np.ndarray, int]:
-    """An empty IR long enough for every window, with the peak placed for it.
-    """
+    """An empty IR long enough for every window, with the peak placed for it."""
     needed = required_pre_guard_s(meta, DEFAULT_HARMONIC_ORDERS)
     n = int((needed + 1.0) * rate)
     return np.zeros(n), n - int(0.5 * rate)
 
 
 def test_the_phantom_window_sees_no_image_and_sits_where_it_claims():
-    """Planted-energy pin of the floor window's geometry, in both directions.
-    """
+    """Planted-energy pin of the floor window's geometry, in both directions."""
     from jasper.audio_measurement.distortion import _phantom_floor_ir
 
     rate = 48_000
@@ -459,8 +443,7 @@ def test_the_phantom_window_sees_no_image_and_sits_where_it_claims():
 
 
 def test_the_floor_correction_puts_noise_windows_on_the_image_scale():
-    """On pure noise, the corrected floor must EQUAL the image window's read.
-    """
+    """On pure noise, the corrected floor must EQUAL the image window's read."""
     rate = 48_000
     meta = segment_sweep_meta(_program().segment("sweep_w"))
     full_ir, peak = _ir_layout(meta, rate)
@@ -480,8 +463,7 @@ def test_the_floor_correction_puts_noise_windows_on_the_image_scale():
 
 
 def test_drive_level_measures_only_the_scheduled_window():
-    """The recorded-side pair describes the SWEEP window, not the whole file.
-    """
+    """The recorded-side pair describes the SWEEP window, not the whole file."""
     program = _program()
     segment = program.segment("sweep_w")
     anchor = 5_000

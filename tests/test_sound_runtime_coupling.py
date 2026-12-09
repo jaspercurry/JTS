@@ -99,8 +99,7 @@ def runtime_flat_profile():
 def test_reconcile_with_no_coupling_env_still_passes_the_ring_kwargs(
     monkeypatch, tmp_path
 ):
-    """THE CHOKEPOINT half of ADR-0100's unconditional capture seam.
-    """
+    """THE CHOKEPOINT half of ADR-0100's unconditional capture seam."""
     result, seen = _capture_reemit_coupling(monkeypatch, tmp_path)
     kwargs = seen["fanin_coupling_capture_kwargs"]
     assert kwargs["capture_device"] == "jts_ring_capture"

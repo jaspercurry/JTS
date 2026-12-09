@@ -111,8 +111,7 @@ def test_source_start_markers_do_not_order_after_the_coordinator():
 
 
 def test_composite_gadget_is_infrastructure_without_local_source_marker():
-    """The composite USB gadget is recomposed, not stopped, on park.
-    """
+    """The composite USB gadget is recomposed, not stopped, on park."""
     for unit, path in PARK_RESTART_UNIT_DEPLOY_FILES.items():
         assert path.exists(), unit
         text = path.read_text()

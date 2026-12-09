@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Bonded-leader AirPlay latency-fit observability (the "Stage D" gap).
-"""
+"""Bonded-leader AirPlay latency-fit observability (the "Stage D" gap)."""
 from __future__ import annotations
 
 import subprocess

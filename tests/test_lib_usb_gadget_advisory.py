@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Test scripts/_lib.sh's USB-gadget-network deploy-advisory helpers.
-"""
+"""Test scripts/_lib.sh's USB-gadget-network deploy-advisory helpers."""
 from __future__ import annotations
 
 import os

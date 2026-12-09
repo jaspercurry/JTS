@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Decision-class + band-specific SNR gate (P1b).
-"""
+"""Decision-class + band-specific SNR gate (P1b)."""
 from __future__ import annotations
 
 import math
@@ -115,8 +114,7 @@ def test_band_levels_dbfs_is_independent_of_capture_length():
 
 
 def _room_correction_sweep() -> tuple[np.ndarray, float, float, float]:
-    """Room correction's own sweep shape, rendered through the real generator.
-    """
+    """Room correction's own sweep shape, rendered through the real generator."""
     f1, f2 = 20.0, 20000.0
     stimulus, _ = sweep.synchronized_swept_sine(
         f1=f1, f2=f2, duration_approx_s=10.0,
@@ -148,8 +146,7 @@ def test_band_levels_dbfs_rectangular_window_matches_the_sweep_law():
 
 
 def test_band_levels_dbfs_hann_default_still_biases_a_sweep():
-    """Contrast guard: the DEFAULT window is unchanged.
-    """
+    """Contrast guard: the DEFAULT window is unchanged."""
     stimulus, peak_dbfs, f1, f2 = _room_correction_sweep()
     predicted_sub_bass = peak_dbfs - sweep_band_crest_factor_db(
         (f1, f2), (20.0, 80.0)
@@ -175,8 +172,7 @@ def test_band_levels_dbfs_rejects_an_unknown_window():
 
 
 def test_band_snr_verdicts_are_unchanged_by_the_band_power_rescale():
-    """The ratio consumers' cancellation, SHOWN rather than assumed (#1838).
-    """
+    """The ratio consumers' cancellation, SHOWN rather than assumed (#1838)."""
     rng = np.random.default_rng(770)
     capture = rng.normal(0.0, 0.05, SR)
     noise = rng.normal(0.0, 0.0008, SR)
@@ -490,8 +486,7 @@ def test_worst_band_verdict_none_when_nothing_covered():
 
 
 def test_worst_band_verdict_breaks_equal_verdict_ties_on_lowest_snr():
-    """Issue #2026's reproduction: all-`ok` sweep bands, 17 dB apart.
-    """
+    """Issue #2026's reproduction: all-`ok` sweep bands, 17 dB apart."""
     bands = [
         {"band_id": "sweep_low", "band_hz": [800.0, 1269.9],
          "estimated_snr_db": 55.0, "verdict": "ok"},
@@ -506,8 +501,7 @@ def test_worst_band_verdict_breaks_equal_verdict_ties_on_lowest_snr():
 
 
 def test_worst_band_verdict_lowest_snr_wins_regardless_of_table_order():
-    """The pick is by value, not position — reversing the table cannot move it.
-    """
+    """The pick is by value, not position — reversing the table cannot move it."""
     bands = [
         {"band_id": "sweep_low", "band_hz": [800.0, 1269.9],
          "estimated_snr_db": 38.0, "verdict": "ok"},
@@ -523,8 +517,7 @@ def test_worst_band_verdict_lowest_snr_wins_regardless_of_table_order():
 
 
 def test_worst_band_verdict_rank_still_dominates_snr():
-    """No-change guard on the REFUSAL path.
-    """
+    """No-change guard on the REFUSAL path."""
     bands = [
         {"band_id": "sweep_low", "band_hz": [800.0, 1269.9],
          "estimated_snr_db": 5.0, "verdict": "ok"},
@@ -585,8 +578,7 @@ def test_band_snr_verdicts_worst_relevant_is_the_lowest_snr_ok_band():
 
 
 def test_magnitude_worst_relevant_is_the_lowest_of_equal_insufficient_bands():
-    """The LIVE magnitude route, which is where the tie-break actually bites.
-    """
+    """The LIVE magnitude route, which is where the tie-break actually bites."""
     capture_bands = [
         {"band_id": "sub_bass", "band_hz": [20.0, 80.0], "level_dbfs": -30.0},
         {"band_id": "bass", "band_hz": [80.0, 160.0], "level_dbfs": -30.0},

@@ -623,8 +623,7 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
         self.assertNotIn("deploy/install.sh", calls)
 
     def test_identity_mismatch_aborts_before_rsync_on_every_sudo_and_flag_path(self):
-        """No path reaches `rsync --delete` with the identity guard unrun.
-        """
+        """No path reaches `rsync --delete` with the identity guard unrun."""
         env_local = textwrap.dedent(
             """\
             PI_HOST=jts3.local
@@ -1236,8 +1235,7 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
         self.assertEqual(repo_state_after, repo_state_before)
 
     def test_explicitly_set_targeting_outranks_env_local(self):
-        """The caller's target moves as one record; the checkout's never mixes.
-        """
+        """The caller's target moves as one record; the checkout's never mixes."""
         env_local = textwrap.dedent(
             """\
             PI_HOST=jts3.local
@@ -1269,8 +1267,7 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
                 self.assertNotIn("jts3.local", calls)
 
     def test_a_caller_redirect_leaves_the_checkouts_identity_record_alone(self):
-        """A deploy you aimed elsewhere must not rewrite this checkout's TOFU.
-        """
+        """A deploy you aimed elsewhere must not rewrite this checkout's TOFU."""
         env_local = textwrap.dedent(
             """\
             PI_HOST=jts.local
@@ -1321,8 +1318,7 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
             self.assertEqual(state.read_bytes(), recorded)
 
     def test_naming_the_checkouts_own_host_still_records_and_verifies(self):
-        """The setup scripts' own shape: write .env.local, then deploy to it.
-        """
+        """The setup scripts' own shape: write .env.local, then deploy to it."""
         env_local = textwrap.dedent(
             """\
             PI_HOST=jts.local

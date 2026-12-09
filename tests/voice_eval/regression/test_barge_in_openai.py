@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Paid interruption followed by a context check: two turns per trial.
-"""
+"""Paid interruption followed by a context check: two turns per trial."""
 from __future__ import annotations
 
 import pytest

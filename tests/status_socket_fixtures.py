@@ -18,8 +18,7 @@ from types import TracebackType
 
 
 class _AcceptLoopSocket:
-    """Shared AF_UNIX accept-loop plumbing for the server fixtures below.
-    """
+    """Shared AF_UNIX accept-loop plumbing for the server fixtures below."""
 
     _serve_errors: tuple[type[BaseException], ...] = (OSError,)
 

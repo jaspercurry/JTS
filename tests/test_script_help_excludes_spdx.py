@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Regression guard for self-documenting scripts' complete usage blocks.
-"""
+"""Regression guard for self-documenting scripts' complete usage blocks."""
 
 from __future__ import annotations
 

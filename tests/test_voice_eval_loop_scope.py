@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Guard: the voice-eval session-loop pin must actually win.
-"""
+"""Guard: the voice-eval session-loop pin must actually win."""
 from __future__ import annotations
 
 from pathlib import Path

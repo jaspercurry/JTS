@@ -100,8 +100,7 @@ def test_outputd_unit_runtime_and_exec_paths():
 
 
 def test_the_unit_pins_neither_frame_default_over_the_operator_seam():
-    """systemd applies env in FILE ORDER and a later line wins.
-    """
+    """systemd applies env in FILE ORDER and a later line wins."""
     unit = _read_unit()
 
     for key in ("JASPER_OUTPUTD_PERIOD_FRAMES", "JASPER_OUTPUTD_DAC_BUFFER_FRAMES"):

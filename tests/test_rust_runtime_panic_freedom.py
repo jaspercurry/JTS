@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pin the audited panic-freedom of the Rust audio daemons' runtime paths.
-"""
+"""Pin the audited panic-freedom of the Rust audio daemons' runtime paths."""
 from __future__ import annotations
 
 import re

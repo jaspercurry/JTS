@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""One owner for the CamillaDSP statefile's ``config_path`` (issue #2848).
-"""
+"""One owner for the CamillaDSP statefile's ``config_path`` (issue #2848)."""
 
 from __future__ import annotations
 
@@ -39,8 +38,7 @@ def _pipe_wired_config(tmp_path: Path) -> Path:
 def test_every_folded_reader_resolves_one_statefile_fixture_identically(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
-    """One statefile on disk; four readers; one answer.
-    """
+    """One statefile on disk; four readers; one answer."""
 
     from jasper.multiroom.snapfifo import SNAPFIFO
 
@@ -81,8 +79,7 @@ def test_every_folded_reader_resolves_one_statefile_fixture_identically(
 def test_doctor_delegates_to_the_canonical_reader(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A reintroduced private parser in the doctor would not observe this fake.
-    """
+    """A reintroduced private parser in the doctor would not observe this fake."""
 
     calls: list[str | Path | None] = []
 
@@ -109,8 +106,7 @@ def test_doctor_delegates_to_the_canonical_reader(
 def test_runtime_plan_delegates_to_the_canonical_reader(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
-    """The plan imports the reader lazily, so the patch target is ``environment``.
-    """
+    """The plan imports the reader lazily, so the patch target is ``environment``."""
 
     config = tmp_path / "from-the-reader.yml"
     config.write_text("# only the canonical reader can name this file\n")
@@ -135,8 +131,7 @@ def test_runtime_plan_delegates_to_the_canonical_reader(
 def test_converge_passes_the_owner_resolved_statefile(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
-    """``--statefile`` and the check it guards must name ONE statefile.
-    """
+    """``--statefile`` and the check it guards must name ONE statefile."""
 
     from jasper.fanin import converge
 
@@ -167,8 +162,7 @@ def test_converge_passes_the_owner_resolved_statefile(
 def test_leader_pipe_path_delegates_to_the_canonical_reader(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
-    """Same lazy-import patch target as the plan, and the ``None`` contract.
-    """
+    """Same lazy-import patch target as the plan, and the ``None`` contract."""
 
     from jasper.multiroom.snapfifo import SNAPFIFO
 

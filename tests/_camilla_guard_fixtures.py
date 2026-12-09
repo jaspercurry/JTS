@@ -15,8 +15,7 @@ def write_runtime_safe_graph_script(
     success_status: str,
     ensure_config_path: bool = False,
 ) -> Path:
-    """Write the guard tests' small runtime-contract stand-in.
-    """
+    """Write the guard tests' small runtime-contract stand-in."""
 
     ensure_path = """
     if ! grep -q '^[[:space:]]*config_path:' "$tmp"; then

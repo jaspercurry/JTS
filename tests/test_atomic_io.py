@@ -183,8 +183,7 @@ def test_fsync_directory_tolerance_contract(
 
 @pytest.fixture
 def foreign_parent_gid(tmp_path, monkeypatch):
-    """Make ``tmp_path`` report a group the writing process is NOT in.
-    """
+    """Make ``tmp_path`` report a group the writing process is NOT in."""
 
     gid = os.stat(tmp_path).st_gid + 1
     real_stat = os.stat

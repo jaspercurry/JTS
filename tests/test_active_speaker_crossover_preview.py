@@ -252,8 +252,7 @@ def test_crossover_preview_prefers_manual_settings_over_imported_research() -> N
 
 
 def test_crossover_preview_warns_below_the_declared_driver_floor() -> None:
-    """One message per fact (#2603).
-    """
+    """One message per fact (#2603)."""
 
     research = _research()
     research["crossover_candidates"][0]["frequency_hz"] = 1800
@@ -347,8 +346,7 @@ def _de250_research(
     do_not_test_below_hz: float | None = None,
     confidence: str = "medium",
 ) -> dict:
-    """The DE250, declared the way #2603 ruled it must be.
-    """
+    """The DE250, declared the way #2603 ruled it must be."""
     tweeter: dict = {
         "role": "tweeter",
         "model": "DE250-8",
@@ -411,8 +409,7 @@ def test_crossover_above_the_declared_low_limit_is_kept_and_emits_filters() -> N
 
 
 def test_a_corner_exactly_at_the_declared_low_limit_is_legal() -> None:
-    """The manufacturer's minimum recommended crossover is a value it RECOMMENDS.
-    """
+    """The manufacturer's minimum recommended crossover is a value it RECOMMENDS."""
 
     payload = build_crossover_preview(
         research_design_draft(
@@ -430,8 +427,7 @@ def test_a_corner_exactly_at_the_declared_low_limit_is_legal() -> None:
 
 
 def test_a_stored_do_not_test_below_hz_changes_nothing() -> None:
-    """The retirement, asserted as an absence rather than described as one.
-    """
+    """The retirement, asserted as an absence rather than described as one."""
 
     def draft(**extra: float) -> dict:
         return research_design_draft(
@@ -463,8 +459,7 @@ def test_a_stored_do_not_test_below_hz_changes_nothing() -> None:
 
 
 def test_a_corner_below_the_declared_low_limit_is_disclosed_here_and_refused_at_load() -> None:
-    """#2491's architecture, now reached through ONE floor instead of two.
-    """
+    """#2491's architecture, now reached through ONE floor instead of two."""
 
     payload = build_crossover_preview(
         research_design_draft(

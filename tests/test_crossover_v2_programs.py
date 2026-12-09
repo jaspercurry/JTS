@@ -227,8 +227,7 @@ def test_only_the_prelude_moved_under_an_unannounced_take(phase, scope, announce
 
 
 def test_the_summed_sweep_is_clamped_to_the_most_restrictive_cap():
-    """The one level guard on the post-apply sweep, asserted as a number.
-    """
+    """The one level guard on the post-apply sweep, asserted as a number."""
     program = _excitation(CAPS).verify_program(courtesy_prelude=True)
     gains = [seg.gain_db for seg in program.segments if seg.gain_db]
 
@@ -276,8 +275,7 @@ def test_the_clamp_holds_the_effective_peak_under_the_cap(
 
 
 def test_the_backoff_is_swallowed_when_the_cap_already_binds():
-    """A retry's extra backoff cannot make a clamped program louder OR quieter.
-    """
+    """A retry's extra backoff cannot make a clamped program louder OR quieter."""
     ex = _excitation(CAPS)
 
     assert (

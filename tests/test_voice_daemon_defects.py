@@ -21,8 +21,7 @@ from ._wake_loop import wake_loop_for_tests
 
 
 async def test_fire_and_forget_task_survives_gc_until_done():
-    """WakeLoop keeps one-shot tasks strongly referenced until completion.
-    """
+    """WakeLoop keeps one-shot tasks strongly referenced until completion."""
     wl = wake_loop_for_tests()
     wl._fire_and_forget = set()
 
@@ -114,8 +113,7 @@ async def test_run_shutdown_stops_manual_mics_before_sweeping_fire_and_forget():
 
 
 async def test_run_parks_instead_of_crashing_on_the_impossible_no_mic_state():
-    """`run()`'s else branch used to dereference `self._mic` unconditionally.
-    """
+    """`run()`'s else branch used to dereference `self._mic` unconditionally."""
     wl = wake_loop_for_tests(legs=[])
     assert wl._mic is None
     assert wl._push_to_talk.only is False

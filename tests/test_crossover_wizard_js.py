@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Run the crossover wizard's JS harnesses inside the pytest CI lane.
-"""
+"""Run the crossover wizard's JS harnesses inside the pytest CI lane."""
 from __future__ import annotations
 
 import json

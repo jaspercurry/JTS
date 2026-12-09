@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pin the CamillaDSP readback double against real CamillaDSP output.
-"""
+"""Pin the CamillaDSP readback double against real CamillaDSP output."""
 
 from __future__ import annotations
 
@@ -29,8 +28,7 @@ def test_double_reproduces_real_camilladsp_readback() -> None:
 
 
 def test_raw_emitted_config_never_matches_the_readback() -> None:
-    """The asymmetry the double exists to model is real, not theoretical.
-    """
+    """The asymmetry the double exists to model is real, not theoretical."""
 
     emitted = _EMITTED.read_text(encoding="utf-8")
     real_readback = _READBACK.read_text(encoding="utf-8")

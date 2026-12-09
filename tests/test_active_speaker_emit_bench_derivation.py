@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The offline render derivation's contract: swap the devices, touch nothing else.
-"""
+"""The offline render derivation's contract: swap the devices, touch nothing else."""
 
 from __future__ import annotations
 
@@ -111,8 +110,7 @@ def test_emitted_linearization_filters_appear_in_the_derived_config() -> None:
 
 
 def test_graph_preservation_assert_fires_on_a_tampered_block() -> None:
-    """The preservation gate is not a self-comparison that can never fail.
-    """
+    """The preservation gate is not a self-comparison that can never fail."""
 
     text = _emit(linearization=_lin())
     tampered = yaml.safe_load(text)
@@ -147,8 +145,7 @@ def test_devices_are_swapped_for_file_backed_ones() -> None:
 
 
 def test_capture_block_carries_no_channels_key() -> None:
-    """``CaptureDeviceWavFile`` declares no ``channels`` and denies unknown fields.
-    """
+    """``CaptureDeviceWavFile`` declares no ``channels`` and denies unknown fields."""
 
     result = _derive(_emit())
     assert "channels" not in yaml.safe_load(result.yaml_text)["devices"]["capture"]
@@ -267,8 +264,7 @@ def test_missing_branch_limiter_refuses() -> None:
 
 
 def test_a_hard_clip_limiter_refuses() -> None:
-    """The soft-clip bound describes the cubic transform and nothing else.
-    """
+    """The soft-clip bound describes the cubic transform and nothing else."""
 
     payload = yaml.safe_load(_emit())
     payload["filters"][driver_baseline_limiter_name("woofer")]["parameters"][
@@ -345,8 +341,7 @@ def test_program_headroom_is_read_from_the_emitted_graph() -> None:
 
 
 def test_a_boosting_linearization_moves_the_program_headroom() -> None:
-    """The A/B's ``expected_offset_db`` is a real quantity, not always zero.
-    """
+    """The A/B's ``expected_offset_db`` is a real quantity, not always zero."""
 
     boosted = {
         "tweeter": [

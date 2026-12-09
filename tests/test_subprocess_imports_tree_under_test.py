@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""A spawned subprocess must import the tree under test, not the venv's.
-"""
+"""A spawned subprocess must import the tree under test, not the venv's."""
 
 from __future__ import annotations
 
@@ -22,8 +21,7 @@ def test_pythonpath_leads_with_the_tree_under_test() -> None:
 
 
 def test_a_spawned_subprocess_imports_jasper_from_this_tree() -> None:
-    """The property itself, proved through a real spawn.
-    """
+    """The property itself, proved through a real spawn."""
     resolved = subprocess.run(
         [sys.executable, "-c", "import jasper; print(jasper.__file__)"],
         capture_output=True,

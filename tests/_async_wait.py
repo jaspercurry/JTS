@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Bounded `asyncio.Event` waits for race and cancellation tests.
-"""
+"""Bounded `asyncio.Event` waits for race and cancellation tests."""
 
 from __future__ import annotations
 
@@ -34,8 +33,7 @@ async def wait_signalled(
     timeout: float = DEFAULT_SIGNAL_TIMEOUT_S,
     producer: asyncio.Task | None = None,
 ) -> None:
-    """Await `event`, failing fast instead of hanging if it never fires.
-    """
+    """Await `event`, failing fast instead of hanging if it never fires."""
 
     try:
         await asyncio.wait_for(event.wait(), timeout)
@@ -96,8 +94,7 @@ async def wait_writer_lock_waiting(
     *,
     timeout: float = DEFAULT_SIGNAL_TIMEOUT_S,
 ) -> None:
-    """Wait until `source` announces it is blocked on the DSP writer lock.
-    """
+    """Wait until `source` announces it is blocked on the DSP writer lock."""
 
     def announced() -> bool:
         return any(

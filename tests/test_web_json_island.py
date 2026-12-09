@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The shared JSON data-island helper + its conventions guard.
-"""
+"""The shared JSON data-island helper + its conventions guard."""
 from __future__ import annotations
 
 import json

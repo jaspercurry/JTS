@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The comparability fingerprint a round banks: scoped to what it measures through.
-"""
+"""The comparability fingerprint a round banks: scoped to what it measures through."""
 
 from __future__ import annotations
 
@@ -89,8 +88,7 @@ SAVED = SoundProfile(
 def household_graph(
     preference: Sequence[FilterSpec], *, woofer_gain_db: float = -3.0,
 ) -> str:
-    """A CamillaDSP-shaped graph: one tuning layer, one preference layer.
-    """
+    """A CamillaDSP-shaped graph: one tuning layer, one preference layer."""
 
     lines = ["devices:", "  samplerate: 48000", "filters:"]
     lines += emit_gain_filter("active_baseline_headroom", -6.0)
@@ -135,8 +133,7 @@ def household_graph(
     ],
 )
 def test_a_preference_eq_save_is_not_a_comparability_boundary(before, after):
-    """The false boundary this exists to prevent, in every graph shape.
-    """
+    """The false boundary this exists to prevent, in every graph shape."""
 
     flat = household_graph(before)
     after_save = household_graph(after)
@@ -146,8 +143,7 @@ def test_a_preference_eq_save_is_not_a_comparability_boundary(before, after):
 
 
 def test_a_change_to_a_tuning_layer_moves_the_scope_fingerprint():
-    """The boundary that must fire: one number in a layer under tune.
-    """
+    """The boundary that must fire: one number in a layer under tune."""
 
     saved = build_sound_filters(SAVED)
 
@@ -159,16 +155,14 @@ def test_a_change_to_a_tuning_layer_moves_the_scope_fingerprint():
 
 
 def test_the_scope_refuses_a_graph_it_cannot_parse():
-    """An unparseable readback is refused, not hashed as the empty document.
-    """
+    """An unparseable readback is refused, not hashed as the empty document."""
 
     with pytest.raises(ActiveCommissioningAdmissionError):
         tuning_scope_fingerprint("- not: a mapping\n")
 
 
 def test_the_exclusion_set_covers_every_name_the_emitter_can_produce():
-    """The invariant the two pins above only reach by consequence.
-    """
+    """The invariant the two pins above only reach by consequence."""
 
     names = sound_filter_slot_names()
     pool = {f"sound_advanced_{i}" for i in range(1, MAX_PARAMETRIC_BANDS + 1)}
@@ -359,8 +353,7 @@ def test_candidate_scopes_require_a_named_candidate(scope):
 
 
 def _room_candidate(tuning_profile, *, linearization_gain: float | None = None):
-    """A room candidate whose speaker layer IS the fixture's applied tune.
-    """
+    """A room candidate whose speaker layer IS the fixture's applied tune."""
 
     snapshot = _saved_tuning(tuning_profile)["recomposition_snapshot"]
     corrections = snapshot["corrections"]

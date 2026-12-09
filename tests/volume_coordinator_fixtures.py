@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Shared test doubles for jasper.audio_control.volume_coordinator's tests.
-"""
+"""Shared test doubles for jasper.audio_control.volume_coordinator's tests."""
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
@@ -117,8 +116,7 @@ class _FakeBackend:
 
 
 class _Pushes:
-    """Every source push, answered through ``volume_push_sources``' own names.
-    """
+    """Every source push, answered through ``volume_push_sources``' own names."""
 
     def __init__(self) -> None:
         self.calls: list[tuple[Source, int]] = []
@@ -189,8 +187,7 @@ def _build(
     mark_user_change: bool = False,
     **kwargs,
 ):
-    """Coordinator over a fresh on-disk record; returns (coord, cam, store).
-    """
+    """Coordinator over a fresh on-disk record; returns (coord, cam, store)."""
     persistence = VolumePersistence(str(tmp_path / "speaker_volume.json"))
     cam = _FakeCamilla(db=db)
     coord = VolumeCoordinator(

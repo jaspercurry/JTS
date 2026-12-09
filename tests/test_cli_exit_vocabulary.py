@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Contract: the tuning CLIs speak ONE exit vocabulary, ``jasper/cli/_refusal.py``'s.
-"""
+"""Contract: the tuning CLIs speak ONE exit vocabulary, ``jasper/cli/_refusal.py``'s."""
 from __future__ import annotations
 
 import ast
@@ -108,8 +107,7 @@ def test_no_tuning_cli_numbers_its_own_exits(module_name: str) -> None:
 
 @pytest.mark.parametrize("module_name", SHARED_RULE)
 def test_every_tuning_cli_exit_name_is_the_shared_constant(module_name: str) -> None:
-    """The names a tool exposes are ``_refusal``'s, with its values.
-    """
+    """The names a tool exposes are ``_refusal``'s, with its values."""
 
     module = importlib.import_module(module_name)
     names = {name for name in vars(module) if name.startswith("EXIT_")}
@@ -547,8 +545,7 @@ _VIEW_RUN: dict[str, str | _ViewRun] = {
 
 
 def _numeric_arrays(node: Any) -> Iterator[list[Any]]:
-    """Every array carrying numbers in a document, at any depth.
-    """
+    """Every array carrying numbers in a document, at any depth."""
 
     if isinstance(node, Mapping):
         for value in node.values():

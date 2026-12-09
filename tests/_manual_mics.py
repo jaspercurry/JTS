@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The shared fake push-to-talk remote every WakeLoop/PushToTalk test wants.
-"""
+"""The shared fake push-to-talk remote every WakeLoop/PushToTalk test wants."""
 from __future__ import annotations
 
 import pytest
@@ -25,8 +24,7 @@ def publish_remote_ready(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def remote_mic(mic: object | None = None) -> ManualMicRuntime:
-    """A `ManualMicRuntime` for the shared fake `wiim_remote_2` source.
-    """
+    """A `ManualMicRuntime` for the shared fake `wiim_remote_2` source."""
     return ManualMicRuntime(
         "wiim_remote_2", object() if mic is None else mic,
     )

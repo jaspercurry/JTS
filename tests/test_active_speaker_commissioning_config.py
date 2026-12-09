@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Single-audio-path commissioning config emission.
-"""
+"""Single-audio-path commissioning config emission."""
 from __future__ import annotations
 
 import stat
@@ -212,8 +211,7 @@ def test_commissioning_config_classifies_as_active_startup_candidate():
 
 
 def test_commissioning_config_file_is_group_readable(tmp_path):
-    """The web commissioning route must read the staged rollback/candidate YAML.
-    """
+    """The web commissioning route must read the staged rollback/candidate YAML."""
 
     preset = _preset(_two_way_preset("mono"))
     out_path = tmp_path / "active_speaker_commissioning.yml"

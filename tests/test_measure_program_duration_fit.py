@@ -50,8 +50,7 @@ def _profile_and_targets(
     woofer_max_sweep_s: float = 4,
     tweeter_max_sweep_s: float = 6,
 ):
-    """A confirmed profile over the two bands above.
-    """
+    """A confirmed profile over the two bands above."""
     topology = mono_output_topology()
 
     def _limits(peak: float, max_sweep_s: float) -> dict[str, object]:
@@ -227,8 +226,7 @@ def test_the_fitted_length_closes_its_phase():
 
 
 def test_the_fit_gives_up_a_hundredth_of_a_decibel_of_energy():
-    """The whole SNR cost of the fit, checked rather than asserted in prose.
-    """
+    """The whole SNR cost of the fit, checked rather than asserted in prose."""
     import math
 
     nominal = synchronized_sweep_metadata(
@@ -251,8 +249,7 @@ def test_the_fit_gives_up_a_hundredth_of_a_decibel_of_energy():
 
 
 def test_the_declaration_the_research_prompt_asks_for_composes_admissibly():
-    """The fleet case, not one box's declaration.
-    """
+    """The fleet case, not one box's declaration."""
     topology, profile, targets = _profile_and_targets(
         woofer_max_sweep_s=4, tweeter_max_sweep_s=4,
     )
@@ -271,8 +268,7 @@ def test_the_declaration_the_research_prompt_asks_for_composes_admissibly():
 
 
 def test_about_half_of_plausible_woofer_bands_round_the_nominal_request_up():
-    """Why the collision is systemic rather than one unlucky band.
-    """
+    """Why the collision is systemic rather than one unlucky band."""
     def _realizes_above(f1: float, f2: float, request_s: float) -> bool:
         return synchronized_sweep_metadata(
             f1=f1, f2=f2, duration_approx_s=request_s,

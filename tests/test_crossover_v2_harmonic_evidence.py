@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The H2/H3 reading: what a take banks, what the view refuses, and what the packet says.
-"""
+"""The H2/H3 reading: what a take banks, what the view refuses, and what the packet says."""
 
 from __future__ import annotations
 
@@ -71,8 +70,7 @@ def _bundle_dir(tmp_path: Path) -> Path:
 
 
 def _bundle(tmp_path: Path, *, harmonics: dict[str, Any] | None = None) -> Path:
-    """A commissioning bundle on disk, in the real tree shape.
-    """
+    """A commissioning bundle on disk, in the real tree shape."""
     session = _bundle_dir(tmp_path)
     round_dir = session / "evidence/v1/artifacts/crossover_v2/cap_TESTONLY"
     round_dir.mkdir(parents=True)
@@ -93,8 +91,7 @@ def _reading(
     f2: float = 4000.0,
     offset_db: float = 0.0,
 ) -> HarmonicReading:
-    """One real :class:`HarmonicReading` on a small synthetic grid.
-    """
+    """One real :class:`HarmonicReading` on a small synthetic grid."""
     meta = synchronized_sweep_metadata(
         f1=f1, f2=f2, duration_approx_s=1.0, sample_rate=48_000, amplitude_dbfs=-6.0
     )
@@ -245,8 +242,7 @@ def test_an_artifact_that_is_not_an_object_still_names_its_reason(tmp_path, bank
 def test_an_artifact_naming_no_order_refuses_rather_than_publishing_undeclared(
     tmp_path, orders
 ):
-    """The one way this block could quietly break the rule it exists to keep.
-    """
+    """The one way this block could quietly break the rule it exists to keep."""
     artifact = _artifact()
     artifact["orders"] = orders
     block = _harmonics(_bundle(tmp_path, harmonics=artifact))
@@ -260,8 +256,7 @@ def test_an_artifact_naming_no_order_refuses_rather_than_publishing_undeclared(
 
 
 def test_a_reading_past_an_orders_own_band_edge_is_null_not_a_number():
-    """NaN reaches JSON as null, because a number there would read as clean.
-    """
+    """NaN reaches JSON as null, because a number there would read as clean."""
     block = he._role_block("woofer", [_reading(), _reading(offset_db=0.4)], ORDERS)
     top = block["rows"][-1]
 
@@ -297,8 +292,7 @@ def test_a_point_is_floor_limited_by_majority_vote_of_the_repeats():
 
 
 def test_the_worst_point_refuses_when_nothing_clears_the_floor():
-    """An order buried in its own floor reports nothing, never the floor.
-    """
+    """An order buried in its own floor reports nothing, never the floor."""
     readings = [_reading(), _reading(offset_db=0.1)]
     for reading in readings:
         # Bury H2 in its own floor everywhere. BOTH readings, because the vote
@@ -315,8 +309,7 @@ def test_the_worst_point_refuses_when_nothing_clears_the_floor():
 
 
 def test_two_captures_are_two_blocks_because_captures_are_poses(tmp_path):
-    """The reason the one spread above can be called random.
-    """
+    """The reason the one spread above can be called random."""
     blocks = _harmonics(_bundle(tmp_path, harmonics=_artifact(n_roles=2)))["roles"]
 
     assert len(blocks) == 2

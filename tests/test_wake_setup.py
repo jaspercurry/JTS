@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the wake-word picker wizard at /assistant/wake/.
-"""
+"""Tests for the wake-word picker wizard at /assistant/wake/."""
 from __future__ import annotations
 
 from jasper.control.service_restart import RestartResult

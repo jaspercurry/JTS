@@ -29,8 +29,7 @@ _DEFAULT_FLUSH_ACK = {
 
 
 class FakeOutputdStream:
-    """Capturing stand-in for the blocking socket adapter.
-    """
+    """Capturing stand-in for the blocking socket adapter."""
 
     def __init__(self, *, on_write: Callable[[bytes], None] | None = None) -> None:
         self._on_write = on_write

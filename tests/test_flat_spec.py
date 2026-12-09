@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for jasper.active_speaker.flat_spec (flat-linearization plan, S2).
-"""
+"""Tests for jasper.active_speaker.flat_spec (flat-linearization plan, S2)."""
 from __future__ import annotations
 
 import json
@@ -529,8 +528,7 @@ def test_band_with_no_frequency_coverage_is_unevaluable_not_fatal():
 
 
 def test_fully_excluded_band_is_unevaluable_and_never_silently_passes():
-    """S8 -- the honesty screen must not be able to *hide* a band.
-    """
+    """S8 -- the honesty screen must not be able to *hide* a band."""
     exclusion_mask = np.zeros(_FREQS_HZ.shape, dtype=bool)
     exclusion_mask[8:12] = True  # every band3 bin
     db = _flat_db(0.0)
@@ -591,8 +589,7 @@ def test_the_most_bands_that_can_be_unevaluable_at_once_is_two():
 
 
 def test_non_ascending_freqs_raise_value_error():
-    """S3 -- required, not assumed.
-    """
+    """S3 -- required, not assumed."""
     descending = _FREQS_HZ[::-1].copy()
     with pytest.raises(ValueError, match="strictly increasing"):
         evaluate_flat_spec(descending, _flat_db(0.0))
@@ -609,8 +606,7 @@ def test_non_ascending_freqs_raise_value_error():
 
 
 def test_smoothing_fraction_is_recorded_verbatim_as_caller_attestation():
-    """S4 -- provenance the arrays cannot carry.
-    """
+    """S4 -- provenance the arrays cannot carry."""
     db = _flat_db(0.0)
     default = evaluate_flat_spec(_FREQS_HZ, db)
     assert default.smoothing_fraction == 3
@@ -799,8 +795,7 @@ def test_a_floor_at_or_above_the_reference_band_top_raises():
 
 @pytest.mark.parametrize("ceiling_hz", [20000.0, 12000.0])
 def test_the_top_scored_band_and_best_effort_both_end_at_the_ceiling(ceiling_hz):
-    """The session's trusted ceiling IS where grading stops.
-    """
+    """The session's trusted ceiling IS where grading stops."""
     report = evaluate_flat_spec(
         _FREQS_HZ, _flat_db(0.0), trusted_ceiling_hz=ceiling_hz,
     )

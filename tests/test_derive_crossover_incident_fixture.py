@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the incident-fixture derivation script's hand-banked field.
-"""
+"""Tests for the incident-fixture derivation script's hand-banked field."""
 
 import importlib.util
 from pathlib import Path
@@ -40,8 +39,7 @@ def _derived_payload() -> dict[str, dict[str, object]]:
 
 
 def _commit(out: Path, payload: dict[str, object]) -> None:
-    """Write ``payload`` as the committed expected_outcome.json.
-    """
+    """Write ``payload`` as the committed expected_outcome.json."""
     out.mkdir(parents=True, exist_ok=True)
     (out / "expected_outcome.json").write_text(
         derive_fixture._render(payload), encoding="utf-8"
@@ -111,8 +109,7 @@ def test_returns_none_when_the_derived_payload_has_no_entry_to_splice_into(tmp_p
 
 @pytest.fixture
 def stubbed_bundle(tmp_path, monkeypatch):
-    """A bundle directory ``main`` accepts, with ``derive`` stubbed.
-    """
+    """A bundle directory ``main`` accepts, with ``derive`` stubbed."""
     bundle = tmp_path / "bundle"
     bundle.mkdir()
     monkeypatch.setattr(derive_fixture, "derive", lambda _bundle: _derived_payload())
@@ -122,8 +119,7 @@ def stubbed_bundle(tmp_path, monkeypatch):
 def test_check_fails_when_a_hand_banked_field_is_missing(
     tmp_path, stubbed_bundle, capsys
 ):
-    """A guarded field going missing is a FAILED check, not a passed one.
-    """
+    """A guarded field going missing is a FAILED check, not a passed one."""
     out = tmp_path / "fixture"
     _commit(out, _derived_payload()["expected_outcome.json"])
 
@@ -146,8 +142,7 @@ def test_check_fails_when_a_hand_banked_field_is_missing(
 def test_check_passes_when_the_hand_banked_field_is_present(
     tmp_path, stubbed_bundle, capsys
 ):
-    """Positive control: the same run, with the field restored, exits 0.
-    """
+    """Positive control: the same run, with the field restored, exits 0."""
     out = tmp_path / "fixture"
     committed = {**_derived_payload()["expected_outcome.json"]}
     committed.update(
@@ -168,8 +163,7 @@ def test_check_passes_when_the_hand_banked_field_is_present(
 def test_write_mode_warns_but_still_writes_when_the_field_cannot_be_carried(
     tmp_path, stubbed_bundle, capsys
 ):
-    """Write mode stays recoverable: loud, not fatal.
-    """
+    """Write mode stays recoverable: loud, not fatal."""
     out = tmp_path / "fixture"
 
     rc = derive_fixture.main(["--bundle", str(stubbed_bundle), "--out", str(out)])

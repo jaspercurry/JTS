@@ -170,8 +170,7 @@ def test_leg_planner_never_infers_push_to_talk_from_an_empty_mic_device():
 
 
 def test_unresolved_local_mic_still_plans_the_wake_leg():
-    """`unknown` (custom device, or no reconcile has run) is NOT `absent`.
-    """
+    """`unknown` (custom device, or no reconcile has run) is NOT `absent`."""
     legs = configured_wake_legs(_cfg(
         mic_device="UMIK-2",
         local_mic_present=None,
@@ -181,8 +180,7 @@ def test_unresolved_local_mic_still_plans_the_wake_leg():
 
 
 def test_no_local_mic_without_an_accessory_still_plans_the_wake_leg():
-    """No local mic AND no accessory is a BROKEN speaker, not a PTT one.
-    """
+    """No local mic AND no accessory is a BROKEN speaker, not a PTT one."""
     legs = configured_wake_legs(_cfg(mic_device="Array", local_mic_present=False))
     assert [(s.token, dev) for s, dev in legs] == [("on", "Array")]
 

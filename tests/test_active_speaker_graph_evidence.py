@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""graph_evidence single-source agreement.
-"""
+"""graph_evidence single-source agreement."""
 
 from __future__ import annotations
 

@@ -58,8 +58,7 @@ def _markers(source: str) -> dict[int, str]:
 
 
 class _BlockingCallVisitor(ast.NodeVisitor):
-    """Finds every unbounded call this contract cares about in one module.
-    """
+    """Finds every unbounded call this contract cares about in one module."""
 
     def __init__(self) -> None:
         self.findings: list[tuple[int, str]] = []

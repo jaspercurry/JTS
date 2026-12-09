@@ -124,8 +124,7 @@ def _lr4(freqs_hz: np.ndarray, *, highpass: bool) -> np.ndarray:
 
 
 def _pose_curves(mode: str) -> tuple[spatial.LateralPoseCurve, ...]:
-    """This shape's solos as the curve value both banked shapes carry.
-    """
+    """This shape's solos as the curve value both banked shapes carry."""
     branches = (
         (("full_range", np.ones_like(SOLO_GRID_HZ, dtype=complex)),)
         if mode == MODE_WAY1 else (
@@ -149,8 +148,7 @@ def _solo_curves(mode: str) -> list[dict[str, Any]]:
 def _tilted(
     curves: tuple[spatial.LateralPoseCurve, ...], db_per_octave: float,
 ) -> tuple[spatial.LateralPoseCurve, ...]:
-    """The same solos through a per-octave tilt — one LADDER rung's shape.
-    """
+    """The same solos through a per-octave tilt — one LADDER rung's shape."""
     if not db_per_octave:
         return curves
     return tuple(
@@ -169,8 +167,7 @@ def _tilted(
 def _open_round(
     root: Path, name: str, mode: str, round_id: str,
 ) -> tuple[Path, BankedRecordStore, str]:
-    """``<round-dir>/bundle/<round_id>/`` with a real evidence store on it.
-    """
+    """``<round-dir>/bundle/<round_id>/`` with a real evidence store on it."""
     round_dir = Path(root) / name
     with mock.patch.object(bundles, "uuid", SimpleNamespace(uuid4=lambda: SimpleNamespace(hex=round_id))):
         info = open_bundle(
@@ -221,8 +218,7 @@ def store_banked_evidence(round_dir: Path) -> Exception | None:
 
 @dataclass(frozen=True)
 class LateralPose:
-    """One accepted pose in the lateral walk.
-    """
+    """One accepted pose in the lateral walk."""
 
     pose_id: str
     index: int
@@ -255,15 +251,13 @@ def pose_kind_fields(
 
 
 def take_id_for(position_id: str, attempt: int) -> str:
-    """One take's id, as every builder that mints one spells it.
-    """
+    """One take's id, as every builder that mints one spells it."""
     return f"{position_id}_a{int(attempt):02d}"
 
 
 @dataclass(frozen=True)
 class TakeClaim:
-    """What the SESSION claimed around one take, on every record it banks.
-    """
+    """What the SESSION claimed around one take, on every record it banks."""
 
     measure_kind: str = ""
     baseline_record_id: str = ""
@@ -290,8 +284,7 @@ def _take_identity(
     graph_fingerprint: str = "",
     claim: TakeClaim = TakeClaim(),
 ) -> dict[str, Any]:
-    """The identity block every retained take carries, whatever kind it is.
-    """
+    """The identity block every retained take carries, whatever kind it is."""
     return {
         "phase": phase,
         "index": index,
@@ -339,8 +332,7 @@ def cloud_position_record(
     curves: Sequence[Mapping[str, Any]] = (),
     claim: TakeClaim = TakeClaim(),
 ) -> dict[str, Any]:
-    """One retained cloud position, as a banked record.
-    """
+    """One retained cloud position, as a banked record."""
     return {
         "position_id": position_id,
         **_take_identity(
@@ -416,8 +408,7 @@ def phase_capture_record(
     curves: Sequence[Mapping[str, Any]] = (),
     claim: TakeClaim = TakeClaim(),
 ) -> dict[str, Any]:
-    """One banked take for a phase that prompts no spot: CHECK, MEASURE, VERIFY.
-    """
+    """One banked take for a phase that prompts no spot: CHECK, MEASURE, VERIFY."""
     identity = _take_identity(
         position_id=f"{phase}_{index:02d}",
         phase=phase, index=index, attempt=attempt,
@@ -502,8 +493,7 @@ def bank_measure_round(
     mode: str = MODE_TWO_WAY,
     candidates: Sequence[str] = (),
 ) -> Path:
-    """One STAGE-1 round directory, as the flow banks it.
-    """
+    """One STAGE-1 round directory, as the flow banks it."""
     round_dir, store, session_id = _open_round(root, name, mode, "r1")
     stamp = {
         "run_id": session_id,
@@ -563,8 +553,7 @@ def bank_verify_round(
     name: str = "r2-verify",
     measured_db: np.ndarray | None = None,
 ) -> Path:
-    """One STAGE-2 round directory, as the flow banks it.
-    """
+    """One STAGE-2 round directory, as the flow banks it."""
     round_dir, store, session_id = _open_round(root, name, MODE_TWO_WAY, "r2")
     measured = (
         np.full(VERIFY_GRID_HZ.shape, -30.0)
@@ -619,8 +608,7 @@ def bank_seat_round(
     name: str = "r3-seat",
     magnitudes_db: Sequence[np.ndarray] | None = None,
 ) -> Path:
-    """One SEAT round directory: the ``seat/cube`` walk, as the flow banks it.
-    """
+    """One SEAT round directory: the ``seat/cube`` walk, as the flow banks it."""
     round_dir, store, session_id = _open_round(root, name, MODE_TWO_WAY, "r3")
     stops = angle_capture.resolve_request(
         angle_capture.request_for_preset(measurement_programs.run_preset("room", "seat_cube"))

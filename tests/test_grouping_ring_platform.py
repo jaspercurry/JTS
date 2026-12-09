@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Contracts for the grouping-ingress ring platform (#2508, PR-1).
-"""
+"""Contracts for the grouping-ingress ring platform (#2508, PR-1)."""
 
 from __future__ import annotations
 
@@ -53,8 +52,7 @@ def _c_define(name: str, text: str) -> int:
 
 
 def test_the_grouping_confd_declares_exactly_one_pcm_and_it_is_the_grouping_ring():
-    """One file, one block, and its name is the one Python hands consumers.
-    """
+    """One file, one block, and its name is the one Python hands consumers."""
     conf = _read(_GROUPING_CONF)
     declared = re.findall(r"^\s*pcm\.([A-Za-z0-9_]+)\s*\{", conf, re.MULTILINE)
     assert declared == [GROUPING_RING_PCM], (
@@ -66,8 +64,7 @@ def test_the_grouping_confd_declares_exactly_one_pcm_and_it_is_the_grouping_ring
 
 
 def _strip_conf_comments(text: str) -> str:
-    """Drop ``#``-to-end-of-line comments that are not inside a quoted string.
-    """
+    """Drop ``#``-to-end-of-line comments that are not inside a quoted string."""
     out: list[str] = []
     in_quote = False
     in_comment = False
@@ -101,8 +98,7 @@ def _strip_conf_comments(text: str) -> str:
 def test_ring_confd_files_have_only_expected_top_level_blocks(
     path, expected, expected_depth,
 ):
-    """Every non-comment top-level token is one complete PCM declaration.
-    """
+    """Every non-comment top-level token is one complete PCM declaration."""
     stripped = _strip_conf_comments(_read(path))
     assert stripped.count('"') % 2 == 0, f"unterminated string in {path.name}"
     structural = re.sub(r'"[^"\n]*"', '""', stripped)
@@ -129,8 +125,7 @@ def test_ring_confd_files_have_only_expected_top_level_blocks(
 
 
 def test_the_grouping_confd_uses_only_keys_the_ioplug_accepts():
-    """Every key in the block is one the C parser handles, derived from the C.
-    """
+    """Every key in the block is one the C parser handles, derived from the C."""
     accepted = set(re.findall(r'strcmp\(id,\s*"([A-Za-z0-9_]+)"\)', _read(_IOPLUG_C)))
     assert {"path", "period_frames", "n_slots", "format", "channels", "type"} <= accepted, (
         "the ioplug key scan found an implausibly small set — the parse loop's "
@@ -156,8 +151,7 @@ def test_the_grouping_confd_uses_only_keys_the_ioplug_accepts():
 
 
 def test_the_grouping_ring_slot_count_is_inside_the_plugins_bounds():
-    """``n_slots`` is range-checked by the C at open, so CI checks it first.
-    """
+    """``n_slots`` is range-checked by the C at open, so CI checks it first."""
     header = _read(_IOPLUG_H)
     min_slots = _c_define("JTS_RING_MIN_SLOTS", header)
     max_slots = _c_define("JTS_RING_MAX_SLOTS", header)
@@ -177,8 +171,7 @@ def test_the_grouping_ring_slot_count_is_inside_the_plugins_bounds():
 
 
 def _confd_field(key: str) -> str:
-    """The single value the grouping block declares for ``key``.
-    """
+    """The single value the grouping block declares for ``key``."""
     readers = {
         "period_frames": lambda: ring_conf.ring_conf_period_frames(str(_GROUPING_CONF)),
         "n_slots": lambda: ring_conf.ring_conf_n_slots(
@@ -209,8 +202,7 @@ def _confd_field(key: str) -> str:
     ],
 )
 def test_the_confd_block_and_the_python_constants_agree(key, constant):
-    """The ALSA file and :mod:`jasper.multiroom.grouping_ring` are one fact.
-    """
+    """The ALSA file and :mod:`jasper.multiroom.grouping_ring` are one fact."""
     assert _confd_field(key) == str(constant), (
         f"{_GROUPING_CONF.name}'s `{key}` and grouping_ring.py disagree: "
         f"conf.d={_confd_field(key)!r} vs constant={constant!r}"
@@ -218,8 +210,7 @@ def test_the_confd_block_and_the_python_constants_agree(key, constant):
 
 
 def test_only_the_rings_snapclient_writes_ask_to_be_paced():
-    """``pace_nominal 1`` is here, and nowhere a clock-carrying writer writes.
-    """
+    """``pace_nominal 1`` is here, and nowhere a clock-carrying writer writes."""
     conf = _read(_GROUPING_CONF)
     body = conf[conf.index("{") + 1 : conf.rindex("}")]
     assert re.search(r"^\s*pace_nominal\s+1\s*$", body, re.MULTILINE), (
@@ -245,8 +236,7 @@ def test_only_the_rings_snapclient_writes_ask_to_be_paced():
 
 
 def test_the_governor_is_armed_from_prepare_and_not_from_start():
-    """The pace bucket is armed in the PREPARE callback, never in START.
-    """
+    """The pace bucket is armed in the PREPARE callback, never in START."""
     c = _read(_IOPLUG_C)
 
     def _body(fn: str) -> str:
@@ -283,8 +273,7 @@ def test_the_governor_is_armed_from_prepare_and_not_from_start():
 
 
 def test_the_grouping_ring_slot_is_one_ring_slot():
-    """The chunk this ring's period reads is itself the box's ring slot.
-    """
+    """The chunk this ring's period reads is itself the box's ring slot."""
     assert GROUPING_RING_PERIOD_FRAMES == RING_SLOT_FRAMES, (
         f"the grouping ring's slot ({GROUPING_RING_PERIOD_FRAMES}, the ring "
         f"path's CamillaDSP chunk) and the ring slot ({RING_SLOT_FRAMES}) have "
@@ -294,8 +283,7 @@ def test_the_grouping_ring_slot_is_one_ring_slot():
 
 
 def test_the_grouping_ring_wire_is_the_snapcast_streams_wire():
-    """The ring carries what snapclient decodes to — asserted from the ARGV.
-    """
+    """The ring carries what snapclient decodes to — asserted from the ARGV."""
     cfg = GroupingConfig(
         enabled=True,
         role="leader",
@@ -333,8 +321,7 @@ def test_the_confd_path_key_is_the_ring_file_python_names():
 
 
 def test_the_doctor_stall_check_judges_the_grouping_ring(monkeypatch, tmp_path):
-    """The grouping ring is in ``check_ring_reader_stall``'s hand-kept tuple.
-    """
+    """The grouping ring is in ``check_ring_reader_stall``'s hand-kept tuple."""
     # An absent file is not present -> the check skips it. The inertness claim.
     assert ring_header.ring_stall_verdict(str(tmp_path / "absent.ring")).present is False
 
@@ -359,8 +346,7 @@ def test_the_doctor_stall_check_judges_the_grouping_ring(monkeypatch, tmp_path):
 
 
 def test_the_installer_ships_the_grouping_confd():
-    """Placed by the same helper as its two siblings, at the same mode.
-    """
+    """Placed by the same helper as its two siblings, at the same mode."""
     platform = _read(_RING_PLATFORM_SH)
     assert "62-jts-ring-grouping.conf" in platform
     assert re.search(
@@ -382,8 +368,7 @@ def _ring_liveness_window_sec() -> float:
 
 
 def test_snapclient_restarts_slower_than_the_ring_liveness_window():
-    """The grouping ring's WRITER must clear the ring's own liveness window.
-    """
+    """The grouping ring's WRITER must clear the ring's own liveness window."""
     text = _read(_SNAPCLIENT_UNIT)
     m = re.search(r"^RestartSec=(\d+(?:\.\d+)?)s?$", text, re.M)
     assert m, "jasper-snapclient.service declares no RestartSec"
@@ -415,8 +400,7 @@ def test_snapclient_tolerates_a_burst_of_ring_refusals():
 
 
 def test_snapclient_creates_the_ring_group_writable():
-    """``UMask=0007``, because whichever end opens first CREATES the ring file.
-    """
+    """``UMask=0007``, because whichever end opens first CREATES the ring file."""
     assert re.search(r"^UMask=0007$", _read(_SNAPCLIENT_UNIT), re.M), (
         "jasper-snapclient.service writes a ring and must set UMask=0007"
     )

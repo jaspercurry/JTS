@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""PEQ magnitude response, new cut/notch band types, and JS↔Python parity.
-"""
+"""PEQ magnitude response, new cut/notch band types, and JS↔Python parity."""
 
 import cmath
 import json
@@ -41,8 +40,7 @@ def _camilladsp_shelf_db(
     slope: float | None = None,
     at_freqs,
 ) -> list[float]:
-    """Magnitude (dB) of the shelf CamillaDSP would build from these params.
-    """
+    """Magnitude (dB) of the shelf CamillaDSP would build from these params."""
     if (q is None) == (slope is None):
         raise ValueError("exactly one of q/slope, as CamillaDSP requires")
     omega = 2.0 * math.pi * freq / RESPONSE_SAMPLE_RATE_HZ
@@ -269,8 +267,7 @@ def test_yaml_emit_keeps_gain_for_shelf_and_peaking():
 
 @pytest.mark.parametrize("biquad_type", SHELF_TYPES)
 def test_shelf_is_emitted_as_the_modelled_q_never_as_a_slope(biquad_type):
-    """The emitter spells CamillaDSP's ``q``, at the Q the model draws.
-    """
+    """The emitter spells CamillaDSP's ``q``, at the Q the model draws."""
     params = _emitted_params(FilterSpec("f", biquad_type, 4000.0, -11.0))
     assert "slope" not in params
     assert params["q"] == FIXTURE["shelf_emission"]["value_str"]
@@ -304,8 +301,7 @@ def test_emitted_shelf_realizes_the_fixture_the_model_and_js_are_pinned_to():
 
 
 def test_camilladsp_butterworth_shelf_is_slope_12_not_slope_6():
-    """Pin the identity the codebase got wrong, in CamillaDSP's own terms.
-    """
+    """Pin the identity the codebase got wrong, in CamillaDSP's own terms."""
     freqs = list(np.geomspace(200.0, 20000.0, 400))
     for biquad_type in SHELF_TYPES:
         for gain, floor in ((-2.0, 0.25), (-11.0, 1.6)):

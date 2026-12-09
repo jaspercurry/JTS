@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""A banked capture must say what it was taken THROUGH.
-"""
+"""A banked capture must say what it was taken THROUGH."""
 
 from __future__ import annotations
 
@@ -80,8 +79,7 @@ def _program():
 
 
 class _FakeCam:
-    """A CamillaDSP stand-in that answers the three live reads.
-    """
+    """A CamillaDSP stand-in that answers the three live reads."""
 
     def __init__(
         self,
@@ -139,8 +137,7 @@ class _FakePlan:
     async def hold_measurement_volume(
         self, get_main_volume_db: Any, *, context: str = "",
     ) -> float | None:
-        """The play path re-proves the declared volume per stimulus (#2925).
-        """
+        """The play path re-proves the declared volume per stimulus (#2925)."""
         from jasper.active_speaker.fader_hold import hold_fader_at
 
         self.holds.append(context)
@@ -211,8 +208,7 @@ def test_every_field_comes_from_its_live_owner() -> None:
 
 
 def test_the_fingerprint_is_the_running_graph_not_the_config_path() -> None:
-    """Two graphs behind ONE path must fingerprint differently.
-    """
+    """Two graphs behind ONE path must fingerprint differently."""
     program = _program()
 
     def fingerprint_of(active_raw: str) -> str | None:
@@ -326,8 +322,7 @@ def test_an_unforeseen_exception_type_still_cannot_reach_the_capture(
 
 
 def test_no_recorder_is_a_silent_no_op_not_a_provenance_failure(caplog) -> None:
-    """The belt owns the optionality, so a missing recorder resolves nothing.
-    """
+    """The belt owns the optionality, so a missing recorder resolves nothing."""
     opened: list[str] = []
 
     with caplog.at_level(logging.WARNING, logger=PROVENANCE_LOGGER):
@@ -349,8 +344,7 @@ def test_no_recorder_is_a_silent_no_op_not_a_provenance_failure(caplog) -> None:
 def test_resolving_the_cam_or_the_plan_happens_inside_the_belt(
     failing: str, caplog
 ) -> None:
-    """The belt covers OBTAINING the owners, not just reading them.
-    """
+    """The belt covers OBTAINING the owners, not just reading them."""
     def boom():
         raise RuntimeError(f"{failing} could not be resolved")
 
@@ -532,8 +526,7 @@ def _reset_volume_plan():
 def test_a_household_capture_carries_provenance_with_nothing_to_arm(
     monkeypatch, tmp_path
 ):
-    """The pin the capture-dump ring's death owes: no marker, still observed.
-    """
+    """The pin the capture-dump ring's death owes: no marker, still observed."""
     cam = _FakeCam(volume_db=-20.0)
     provenance = _drive_one_capture(
         monkeypatch, tmp_path, phase=PHASE_CHECK, cam=cam,
@@ -591,8 +584,7 @@ def test_the_stimulus_phase_is_the_capture_s_own_not_the_program_object_s(
 def test_an_unreadable_fader_nulls_the_field_and_the_capture_still_lands(
     monkeypatch, tmp_path, caplog
 ):
-    """Provenance is forensic metadata; it may never cost a household a take.
-    """
+    """Provenance is forensic metadata; it may never cost a household a take."""
     with caplog.at_level(logging.WARNING, logger=PROVENANCE_LOGGER):
         provenance = _drive_one_capture(
             monkeypatch, tmp_path, phase=PHASE_CHECK,

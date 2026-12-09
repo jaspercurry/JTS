@@ -141,8 +141,7 @@ def test_wiim_remote_2_declares_adapter_mic_source():
 
 
 def test_wiim_remote_2_name_re_ssot_registry_matches_adapter():
-    """Registry bt_name_regexes and adapter WIIM_REMOTE_2_NAME_RE are the same object.
-    """
+    """Registry bt_name_regexes and adapter WIIM_REMOTE_2_NAME_RE are the same object."""
     from jasper.accessories.wiim_remote_mic import WIIM_REMOTE_2_NAME_RE as adapter_re
 
     # Both modules must import the constant (same object identity).

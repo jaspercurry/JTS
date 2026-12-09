@@ -99,8 +99,7 @@ def test_shell_writer_round_trips_through_all_readers(tmp_path: Path, value: str
 
 
 def test_env_file_set_waits_out_a_concurrent_holder(tmp_path: Path) -> None:
-    """A second writer must wait, not clobber.
-    """
+    """A second writer must wait, not clobber."""
     env_file = tmp_path / "jasper.env"
     env_file.write_text("SEED=1\n", encoding="utf-8")
 
@@ -114,8 +113,7 @@ def test_env_file_set_waits_out_a_concurrent_holder(tmp_path: Path) -> None:
 def test_env_file_seed_absent_keeps_a_concurrent_holders_value(
     tmp_path: Path,
 ) -> None:
-    """A seed must test presence INSIDE the lock, not before it.
-    """
+    """A seed must test presence INSIDE the lock, not before it."""
     env_file = tmp_path / "aec_mode.env"
     env_file.write_text("SEED=1\n", encoding="utf-8")
 
@@ -160,8 +158,7 @@ def test_env_file_seed_absent_noop_leaves_the_inode_unchanged(
 def test_env_file_seed_absent_reports_a_refused_lock_apart_from_a_failed_write(
     tmp_path: Path,
 ) -> None:
-    """A refused lock is EX_TEMPFAIL, not a write failure.
-    """
+    """A refused lock is EX_TEMPFAIL, not a write failure."""
     env_file = tmp_path / "aec_mode.env"
     env_file.write_text("KEEP=1\n", encoding="utf-8")
     os.mkfifo(tmp_path / f".{env_file.name}.lock")
@@ -209,8 +206,7 @@ def test_env_file_seed_absent_reports_a_failed_write_apart_from_a_refusal(
 def test_env_file_writers_never_publish_a_truncated_render(
     tmp_path: Path, call: str, strict: bool
 ) -> None:
-    """A render that failed mid-write must not be renamed over the good file.
-    """
+    """A render that failed mid-write must not be renamed over the good file."""
     bindir = tmp_path / "bin"
     bindir.mkdir()
     fake_awk = bindir / "awk"
@@ -338,8 +334,7 @@ def test_env_file_set_assigns_parent_group_before_publish(tmp_path: Path) -> Non
 def test_env_file_set_preserves_existing_ownership_before_rename(
     tmp_path: Path,
 ) -> None:
-    """Atomic rewrites must not drop a pre-existing group-readable owner/group.
-    """
+    """Atomic rewrites must not drop a pre-existing group-readable owner/group."""
     env_file = tmp_path / "jasper.env"
     env_file.write_text("A=1\n")
     fake_bin = tmp_path / "bin"

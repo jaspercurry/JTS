@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for jasper.service_state.home_assistant.HAClient — mock HTTP, no network.
-"""
+"""Unit tests for jasper.service_state.home_assistant.HAClient — mock HTTP, no network."""
 from __future__ import annotations
 
 import asyncio

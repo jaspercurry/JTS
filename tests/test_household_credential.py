@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for the household credential (device-to-device control auth).
-"""
+"""Unit tests for the household credential (device-to-device control auth)."""
 from __future__ import annotations
 
 import os

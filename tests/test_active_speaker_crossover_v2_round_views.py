@@ -84,8 +84,7 @@ def _make_round_dir(tmp_path: Path, name: str, *, take: bool = False) -> Path:
 def test_a_round_loads_from_its_banked_tree_or_from_the_live_bundle(
     tmp_path, live
 ):
-    """The SAME round, read the two ways it can be pointed at (#3498, #2882).
-    """
+    """The SAME round, read the two ways it can be pointed at (#3498, #2882)."""
     round_dir = _make_round_dir(tmp_path, "r1")
     session_dir = round_dir / "bundle" / "sess1"
 
@@ -99,8 +98,7 @@ def test_a_round_loads_from_its_banked_tree_or_from_the_live_bundle(
 def test_a_live_bundle_takes_the_flow_state_only_when_it_names_that_session(
     tmp_path, monkeypatch
 ):
-    """One flow state on the speaker, a dozen retained session directories.
-    """
+    """One flow state on the speaker, a dozen retained session directories."""
     mine = _make_round_dir(tmp_path, "r1") / "bundle" / "sess1"
     other = _make_round_dir(tmp_path, "r2") / "bundle" / "sess1"
     capture = other / "evidence/v1/artifacts/crossover_v2"
@@ -221,8 +219,7 @@ def test_cli_reports_the_write_exit_when_the_view_cannot_be_written(tmp_path, ca
 def test_a_payload_the_strict_writer_rejects_is_not_a_filesystem_problem(
     tmp_path, capsys, monkeypatch
 ):
-    """The WRITE stage claims ``OSError`` and nothing else.
-    """
+    """The WRITE stage claims ``OSError`` and nothing else."""
     from jasper.cli import round_views as cli
 
     round_dir = _make_round_dir(tmp_path, "r1", take=True)
@@ -241,8 +238,7 @@ def test_a_payload_the_strict_writer_rejects_is_not_a_filesystem_problem(
 def test_where_a_view_pointed_at_a_session_bundle_files_its_artifact(
     tmp_path, monkeypatch
 ):
-    """Two bundles, two homes, and neither is inside the bundle itself.
-    """
+    """Two bundles, two homes, and neither is inside the bundle itself."""
     round_dir = _make_round_dir(tmp_path, "r1")
     banked_bundle = round_dir / "bundle" / "sess1"
     # The on-speaker shape: /var/lib/jasper/active_speaker/sessions/<id>.

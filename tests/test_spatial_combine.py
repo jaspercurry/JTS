@@ -57,8 +57,7 @@ def _dispersed_taus(n: int = 10, seed: int = 20_260_725) -> np.ndarray:
 
 
 def test_band_spread_separates_a_tight_cloud_from_a_dispersed_one():
-    """The two spread statistics answer two questions; only one discriminates.
-    """
+    """The two spread statistics answer two questions; only one discriminates."""
     freqs = _grid()
     bands_dispersed = {b.center_hz: b for b in _band_spread(freqs, _cloud_db(_dispersed_taus()))}
     bands_tight = {b.center_hz: b for b in _band_spread(freqs, _cloud_db(np.full(10, 300e-6)))}
@@ -92,8 +91,7 @@ def test_band_spread_separates_a_tight_cloud_from_a_dispersed_one():
 
 
 def test_band_spread_numerics_are_pinned_on_a_hand_checkable_case():
-    """Both spread statistics on a hand-checkable case.
-    """
+    """Both spread statistics on a hand-checkable case."""
     freqs = np.arange(700.0, 1401.0, 100.0)
     quiet = np.zeros(freqs.size)
     quiet[3] = -10.0  # 1000 Hz

@@ -162,8 +162,7 @@ def test_driver_spec_drops_removed_legacy_fields():
 
 
 def test_driver_bring_up_note_is_identity_inert():
-    """A per-driver ``bring_up_note`` string must never change preset identity.
-    """
+    """A per-driver ``bring_up_note`` string must never change preset identity."""
     raw_without_note = _two_way_preset()
     raw_with_note = copy.deepcopy(raw_without_note)
     raw_with_note["drivers"]["woofer"]["bring_up_note"] = (

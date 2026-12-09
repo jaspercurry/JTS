@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Lock down the jasper-control.service systemd unit shape.
-"""
+"""Lock down the jasper-control.service systemd unit shape."""
 from __future__ import annotations
 
 import os
@@ -160,8 +159,7 @@ def test_readwritepaths_pins_control_write_contracts():
 
 
 def test_unit_caps_tasks_without_memorymax_kill_boundary():
-    """Control sheds overload in-process; systemd caps runaway task growth.
-    """
+    """Control sheds overload in-process; systemd caps runaway task growth."""
     unit = _read_unit()
     assert _value_for(unit, "TasksMax") == "256"
     assert _value_for(unit, "MemoryMax") is None
@@ -173,8 +171,7 @@ def test_unit_caps_tasks_without_memorymax_kill_boundary():
 
 
 def test_bind_failure_parks_the_unit_instead_of_rebooting_the_box():
-    """The unit half of ADR-0251.
-    """
+    """The unit half of ADR-0251."""
     from jasper.control.server import CONTROL_BIND_FAILED_EXIT
 
     unit = _read_unit()

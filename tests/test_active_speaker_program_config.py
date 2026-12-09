@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Channel-routed program graph emission (Wave 2 deliverable A).
-"""
+"""Channel-routed program graph emission (Wave 2 deliverable A)."""
 from __future__ import annotations
 
 import logging

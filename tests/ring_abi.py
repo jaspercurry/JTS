@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Shared loader for the generated ring ABI.
-"""
+"""Shared loader for the generated ring ABI."""
 
 from __future__ import annotations
 

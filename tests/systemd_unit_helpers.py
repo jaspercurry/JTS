@@ -47,8 +47,7 @@ def _unit_label(unit_text: str) -> str:
 
 
 def seconds_for(unit_text: str, key: str, default: float | None = None) -> float:
-    """Return a time-span directive in seconds.
-    """
+    """Return a time-span directive in seconds."""
     raw = value_for(unit_text, key)
     if not raw:
         if default is None:
@@ -91,8 +90,7 @@ def exec_argv_for(unit_text: str, key: str) -> tuple[list[str], ...]:
 
 
 def values_for(unit_text: str, key: str) -> tuple[str, ...]:
-    """Resolve an accumulating, whitespace-tokenized systemd directive.
-    """
+    """Resolve an accumulating, whitespace-tokenized systemd directive."""
     values: list[str] = []
     for assigned in assignments_for(unit_text, key):
         try:
@@ -103,8 +101,7 @@ def values_for(unit_text: str, key: str) -> tuple[str, ...]:
 
 
 def pulled_ordered_dependencies(unit_text: str) -> set[str]:
-    """Units a synchronous start of this unit must also drive to terminal.
-    """
+    """Units a synchronous start of this unit must also drive to terminal."""
     pulled: set[str] = set()
     for key in ("Wants", "Requires", "BindsTo"):
         pulled.update(values_for(unit_text, key))

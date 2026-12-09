@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Static lint-policy guards.
-"""
+"""Static lint-policy guards."""
 from __future__ import annotations
 
 import ast
@@ -96,8 +95,7 @@ def _over_line_cap(path: Path, cap: int) -> str | None:
 
 
 def test_the_line_ceiling_reports_a_file_over_it(tmp_path) -> None:
-    """The ceiling's own positive control.
-    """
+    """The ceiling's own positive control."""
 
     planted = tmp_path / "_ceiling_probe.py"
     planted.write_text("one\ntwo\nthree\n", encoding="utf-8")
@@ -114,8 +112,7 @@ def test_the_line_ceiling_reports_a_file_over_it(tmp_path) -> None:
 
 
 def _unclosed_event_loops(source: str) -> list[str]:
-    """Loops in `source` created by `new_event_loop()` that nothing closes.
-    """
+    """Loops in `source` created by `new_event_loop()` that nothing closes."""
 
     def _is_new_loop(node: ast.AST) -> bool:
         if not isinstance(node, ast.Call):
@@ -149,8 +146,7 @@ def _unclosed_event_loops(source: str) -> list[str]:
 
 
 def test_test_event_loops_are_closed_not_just_stopped() -> None:
-    """A loop from `new_event_loop()` must be closed, not merely stopped.
-    """
+    """A loop from `new_event_loop()` must be closed, not merely stopped."""
     offenders: list[str] = []
     for path in sorted((REPO / "tests").glob("test_*.py")):
         source = path.read_text(encoding="utf-8")

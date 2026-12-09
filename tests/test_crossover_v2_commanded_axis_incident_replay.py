@@ -18,8 +18,7 @@ FC_HZ = 1500.0
 
 
 def _incident_profile(*, fc_hz: float = FC_HZ) -> dict[str, object]:
-    """The round-3 applied profile, in the shape the reader consumes.
-    """
+    """The round-3 applied profile, in the shape the reader consumes."""
     from tests.test_active_speaker_profile import _two_way_preset
 
     preset = _two_way_preset()
@@ -44,8 +43,7 @@ def _incident_profile(*, fc_hz: float = FC_HZ) -> dict[str, object]:
 
 
 def test_the_snapshot_preset_names_the_corner_the_graph_was_built_at():
-    """The corner reader, and its "cannot say" (#2614).
-    """
+    """The corner reader, and its "cannot say" (#2614)."""
     assert cmd.profile_crossover_fc_hz(
         _incident_profile(fc_hz=1234.0),
     ) == pytest.approx(1234.0)

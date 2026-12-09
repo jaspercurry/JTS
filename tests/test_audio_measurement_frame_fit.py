@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Frame discipline (rung P1): the two-scalar frame between two curves.
-"""
+"""Frame discipline (rung P1): the two-scalar frame between two curves."""
 from __future__ import annotations
 
 import json
@@ -40,8 +39,7 @@ def _shape(freqs: np.ndarray) -> np.ndarray:
     [(0.0, 0.0), (1.7, -0.8), (-4.25, 2.5), (0.0, -0.788), (12.0, 0.0)],
 )
 def test_a_known_offset_and_tilt_are_recovered_exactly(offset_db, tilt_db_per_octave):
-    """Inject a frame between two otherwise-IDENTICAL curves; get it back.
-    """
+    """Inject a frame between two otherwise-IDENTICAL curves; get it back."""
     freqs = _grid()
     reference = _shape(freqs)
     measured = reference + offset_db + tilt_db_per_octave * np.log2(freqs / 1000.0)
@@ -57,8 +55,7 @@ def test_a_known_offset_and_tilt_are_recovered_exactly(offset_db, tilt_db_per_oc
 
 
 def test_removing_the_fitted_frame_collapses_the_residual_the_raw_one_shows():
-    """The beside-grade's reason for existing, in one assertion pair.
-    """
+    """The beside-grade's reason for existing, in one assertion pair."""
     freqs = _grid()
     reference = _shape(freqs)
     measured = reference - 0.79 * np.log2(freqs / 2000.0)
@@ -94,8 +91,7 @@ def test_the_frame_is_reconstructible_from_the_disclosed_numbers_alone():
 
 
 def test_the_offset_term_is_exactly_the_mean_the_graders_already_remove():
-    """``offset_db == mean(measured − reference)`` over the fitted bins.
-    """
+    """``offset_db == mean(measured − reference)`` over the fitted bins."""
     freqs = _grid()
     reference = _shape(freqs)
     measured = _shape(freqs * 1.03) + 5.0 - 0.6 * np.log2(freqs / 300.0)

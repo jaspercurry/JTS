@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Integration tests for jasper.peering.daemon.
-"""
+"""Integration tests for jasper.peering.daemon."""
 from __future__ import annotations
 
 import asyncio
@@ -90,8 +89,7 @@ class _FakeTransport:
 
 
 async def _await_pending_epoch(d, timeout: float = 2.0) -> None:
-    """Block until the daemon publishes a pending epoch.
-    """
+    """Block until the daemon publishes a pending epoch."""
     async def _poll() -> None:
         while d._pending_epoch is None:
             await asyncio.sleep(0)
@@ -100,8 +98,7 @@ async def _await_pending_epoch(d, timeout: float = 2.0) -> None:
 
 
 async def _await_state(d, want, timeout: float = 2.0) -> None:
-    """Block until the state machine reaches `want`.
-    """
+    """Block until the state machine reaches `want`."""
     async def _poll() -> None:
         while d._sm.state is not want:
             await asyncio.sleep(0.001)

@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""R5/R9 — binary resolution and the argv contract, plus the replay paths.
-"""
+"""R5/R9 — binary resolution and the argv contract, plus the replay paths."""
 
 from __future__ import annotations
 
@@ -416,8 +415,7 @@ def test_render_config_refuses_on_nonzero_exit(
 def test_render_config_refuses_on_timeout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Also the ordering guard for ``render_config``'s two ``subprocess`` arms.
-    """
+    """Also the ordering guard for ``render_config``'s two ``subprocess`` arms."""
 
     def _responder(argv, kwargs):  # type: ignore[no-untyped-def]
         raise subprocess.TimeoutExpired(cmd=argv, timeout=kwargs.get("timeout", 0))
@@ -496,8 +494,7 @@ def test_hashing_an_unreadable_file_is_a_render_error(tmp_path: Path) -> None:
 def test_a_directory_at_the_render_destination_is_a_render_error(
     tmp_path: Path,
 ) -> None:
-    """The case #2020 measured escaping to exit 1.
-    """
+    """The case #2020 measured escaping to exit 1."""
 
     output_path = tmp_path / "output.raw"
     output_path.mkdir()
@@ -517,8 +514,7 @@ def test_a_directory_at_the_render_destination_is_a_render_error(
 def test_a_child_that_cannot_apply_the_bounds_is_a_render_error(
     tmp_path: Path,
 ) -> None:
-    """A ``preexec_fn`` failure is ``SubprocessError``, NOT ``OSError``.
-    """
+    """A ``preexec_fn`` failure is ``SubprocessError``, NOT ``OSError``."""
 
     bounds = render.RenderBounds(
         timeout_s=30.0,
@@ -570,8 +566,7 @@ def test_an_unstattable_render_binary_is_a_render_error(
 def test_an_uninspectable_render_output_is_a_render_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The result block: ``is_file()``/``stat()`` after the binary exited 0.
-    """
+    """The result block: ``is_file()``/``stat()`` after the binary exited 0."""
 
     bundle = tmp_path / "bundle"
     bundle.mkdir()

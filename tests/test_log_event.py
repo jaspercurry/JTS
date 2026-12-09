@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for jasper.platform.log_event — the canonical structured-log emitter.
-"""
+"""Tests for jasper.platform.log_event — the canonical structured-log emitter."""
 from __future__ import annotations
 
 import json

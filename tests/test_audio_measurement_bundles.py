@@ -13,8 +13,7 @@ from jasper.audio_measurement import bundles as shared_bundles
 
 
 def test_active_speaker_uses_neutral_manifest_primitives() -> None:
-    """Both halves of the contract: the writer AND the reader primitives.
-    """
+    """Both halves of the contract: the writer AND the reader primitives."""
 
     assert active_bundles.BundleError is shared_bundles.BundleError
     assert active_bundles.record_artifact is shared_bundles.record_artifact

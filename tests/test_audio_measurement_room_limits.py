@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The room candidate's code-computed limits (ADR-0256).
-"""
+"""The room candidate's code-computed limits (ADR-0256)."""
 from __future__ import annotations
 
 import numpy as np
@@ -20,8 +19,7 @@ MID_TAPER_HZ = KNEE_HZ * 2.0 ** (room_limits.ROOM_TAPER_OCTAVES / 2.0)
 
 
 def _room_median() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """A 7-position cloud on a 1/12-octave grid, 20-400 Hz.
-    """
+    """A 7-position cloud on a 1/12-octave grid, 20-400 Hz."""
     freqs = 20.0 * 2.0 ** (np.arange(53) / 12.0)
     median = np.zeros_like(freqs)
     for centre_hz, depth_db in ((45.0, 8.0), (90.0, 14.0), (160.0, 8.0)):

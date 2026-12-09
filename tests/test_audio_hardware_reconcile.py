@@ -230,8 +230,7 @@ def _run_reconcile(
     patches: dict[str, Any] | None = None,
     **fixtures: Any,
 ) -> _Pass:
-    """Run one pass in this process, the way the migrated siblings do.
-    """
+    """Run one pass in this process, the way the migrated siblings do."""
     env = _reconcile_env(tmp_path, listing, **fixtures)
     calls: list[dict[str, Any]] = []
 
@@ -503,8 +502,7 @@ def _topology_payload(
 
 
 def _dual_apple_topology(tmp_path: Path, *, active: bool = False) -> Path:
-    """The saved topology of a dual-Apple pair, pinning its child order.
-    """
+    """The saved topology of a dual-Apple pair, pinning its child order."""
     hardware: dict = {
         "device_id": "dual_apple_usb_c_dac_4ch",
         "device_label": "Dual Apple USB-C DAC 4-channel pair",
@@ -567,8 +565,7 @@ def _preset_and_topology(channels: int, *, strict: bool = False):
 def _active_graph_env(
     tmp_path: Path, *, channels: int = 4, write_topology: bool = True
 ) -> dict[str, str]:
-    """Stage a legal active-speaker graph at ``channels`` width for the gate.
-    """
+    """Stage a legal active-speaker graph at ``channels`` width for the gate."""
     from jasper.active_speaker.camilla_yaml.emit_baseline import emit_active_speaker_baseline_config
     from jasper.dsp_control.fanin_coupling import RING_ACTIVE_PLAYBACK_DEVICE
 
@@ -737,8 +734,7 @@ _APPLE_STEADY_OUTPUTD_ENV: tuple[tuple[str, str], ...] = (
 
 
 def _apple_steady_outputd_env(*, drop: tuple[str, ...] = (), extra: str = "") -> str:
-    """Every outputd runtime key at the Apple dongle's converged value.
-    """
+    """Every outputd runtime key at the Apple dongle's converged value."""
     return "".join(
         f"{key}={value}\n"
         for key, value in _APPLE_STEADY_OUTPUTD_ENV
@@ -3194,8 +3190,7 @@ def _staged_ring_conf(tmp_path: Path) -> Path:
 
 
 def _drifted_ring_conf(tmp_path: Path, period_frames: int = 1024) -> Path:
-    """The shipped conf.d with its period drifted off the transport slot.
-    """
+    """The shipped conf.d with its period drifted off the transport slot."""
     conf = _staged_ring_conf(tmp_path)
     conf.write_text(
         conf.read_text(encoding="utf-8").replace(
@@ -3218,8 +3213,7 @@ def _render_ring_conf(conf: Path, topology: Path | None = None) -> dict[str, str
 
 @pytest.fixture
 def declare_slot_floor(monkeypatch):
-    """Declare a synthetic LatencyFloor for hifiberry_dac8x and nothing else.
-    """
+    """Declare a synthetic LatencyFloor for hifiberry_dac8x and nothing else."""
 
     def _declare(period_frames: int = RING_SLOT_FRAMES) -> None:
         from jasper.audio_hardware.dac import LatencyFloor
@@ -3486,8 +3480,7 @@ def test_reconcile_renders_the_width_matched_cutover_and_is_idempotent(
 
 
 def test_reconcile_refuses_to_render_against_a_corrupt_topology(tmp_path: Path):
-    """A corrupt topology must FAIL the render, not succeed unmuted.
-    """
+    """A corrupt topology must FAIL the render, not succeed unmuted."""
     extra = _cutover_env(tmp_path)
     topology = tmp_path / "output_topology.json"
 

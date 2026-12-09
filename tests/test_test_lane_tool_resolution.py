@@ -129,8 +129,7 @@ def test_lane_refuses_loudly_when_pytest_is_unresolvable(
 def test_test_fast_also_refuses_on_a_missing_ruff(
     lane_sandbox: tuple[Path, dict[str, str]],
 ) -> None:
-    """test-fast resolves two tools; the second must be guarded like the first.
-    """
+    """test-fast resolves two tools; the second must be guarded like the first."""
     repo, env = lane_sandbox
     result = _run(repo, {**env, "PYTEST": TRUE_BIN}, "test-fast")
 
@@ -144,8 +143,7 @@ def test_test_fast_also_refuses_on_a_missing_ruff(
 def test_lane_announces_the_resolved_interpreter_on_stderr(
     lane: str, lane_sandbox: tuple[Path, dict[str, str]]
 ) -> None:
-    """Provenance is announced, and stdout stays pure test output.
-    """
+    """Provenance is announced, and stdout stays pure test output."""
     repo, env = lane_sandbox
     calls = repo / "calls.jsonl"
     pytest_stub = _recording_stub(repo, "pytest", calls)
@@ -169,8 +167,7 @@ def test_lane_announces_the_resolved_interpreter_on_stderr(
 def test_lane_works_when_invoked_by_a_relative_path_from_a_subdirectory(
     lane: str, lane_sandbox: tuple[Path, dict[str, str]]
 ) -> None:
-    """The lanes are cwd-independent, and that must survive the `source`.
-    """
+    """The lanes are cwd-independent, and that must survive the `source`."""
     repo, env = lane_sandbox
     (repo / "tests").mkdir()
     calls = repo / "calls.jsonl"
@@ -197,8 +194,7 @@ def test_lane_works_when_invoked_by_a_relative_path_from_a_subdirectory(
 def test_fatal_names_the_rejected_override_and_no_unsearched_path(
     lane: str, lane_sandbox: tuple[Path, dict[str, str]]
 ) -> None:
-    """An override short-circuits the search; the message must say so.
-    """
+    """An override short-circuits the search; the message must say so."""
     repo, env = lane_sandbox
     typo = str(repo / "no" / "such" / "pytest")
     result = _run(repo, {**env, "PYTEST": typo}, lane)
@@ -211,8 +207,7 @@ def test_fatal_names_the_rejected_override_and_no_unsearched_path(
 
 
 def test_fatal_block_survives_an_empty_path(tmp_path: Path) -> None:
-    """A mangled $PATH is the likeliest cause -- the message must outlive it.
-    """
+    """A mangled $PATH is the likeliest cause -- the message must outlive it."""
     shutil.copy2(_SCRIPTS / "_test_lane.sh", tmp_path / "_test_lane.sh")
     result = subprocess.run(
         [BASH, "-c", "source ./_test_lane.sh; resolve_lane_tool test-fast pytest PYTEST"],
@@ -231,8 +226,7 @@ def test_fatal_block_survives_an_empty_path(tmp_path: Path) -> None:
 def test_fatal_headline_survives_tail_truncation(
     lane_sandbox: tuple[Path, dict[str, str]],
 ) -> None:
-    """Operators pipe lanes through `| tail -N`; the last line must still warn.
-    """
+    """Operators pipe lanes through `| tail -N`; the last line must still warn."""
     repo, env = lane_sandbox
     last_line = _run(repo, env, "test-merge").stderr.rstrip("\n").splitlines()[-1]
 
@@ -336,8 +330,7 @@ def test_fast_lane_routes_internal_support_files_to_their_guards(
     test_contents: dict[str, str] | None,
     absent: tuple[str, ...],
 ) -> None:
-    """Support-file-only edits must select their dependent test contracts.
-    """
+    """Support-file-only edits must select their dependent test contracts."""
 
     selected = fast_lane_selected_tests(
         tmp_path,
@@ -456,8 +449,7 @@ def test_fast_lane_propagates_routing_policy_failure_before_later_work(
 
 
 def _fake_pytest_script(path: Path, *, fail_argv_substring: str | None = None) -> None:
-    """Write a pytest stand-in that prints a real-looking ``-q`` summary line.
-    """
+    """Write a pytest stand-in that prints a real-looking ``-q`` summary line."""
     path.write_text(
         "#!/usr/bin/env python3\n"
         "import sys\n"
@@ -501,8 +493,7 @@ def test_lane_pipe_preserves_failures_in_a_conditional(
 def test_lane_prints_passed_sentinel_as_the_last_stdout_line_on_success(
     lane: str, lane_sandbox: tuple[Path, dict[str, str]]
 ) -> None:
-    """A clean run's last stdout line names the lane and a real passed count.
-    """
+    """A clean run's last stdout line names the lane and a real passed count."""
     repo, env = lane_sandbox
     stand_in = repo / "fake-pytest"
     _fake_pytest_script(stand_in)
@@ -527,8 +518,7 @@ def test_lane_prints_passed_sentinel_as_the_last_stdout_line_on_success(
 def test_lane_prints_failed_sentinel_as_the_last_stdout_line_on_a_real_failure(
     lane: str, lane_sandbox: tuple[Path, dict[str, str]]
 ) -> None:
-    """A failure inside a real phase must ALSO end with the FAILED sentinel.
-    """
+    """A failure inside a real phase must ALSO end with the FAILED sentinel."""
     repo, env = lane_sandbox
     stand_in = repo / "fake-pytest"
     # test-fast's always-on guards phase is the one call site every run of
@@ -561,8 +551,7 @@ def test_lane_prints_failed_sentinel_as_the_last_stdout_line_on_a_real_failure(
 def test_lane_prints_failed_sentinel_as_the_last_stdout_line_when_unresolvable(
     lane: str, lane_sandbox: tuple[Path, dict[str, str]]
 ) -> None:
-    """Composes with the #1846 FATAL block: still ends in the same sentinel.
-    """
+    """Composes with the #1846 FATAL block: still ends in the same sentinel."""
     repo, env = lane_sandbox
     result = _run(repo, env, lane)
 
@@ -575,8 +564,7 @@ def test_lane_prints_failed_sentinel_as_the_last_stdout_line_when_unresolvable(
 def test_lane_verdict_sentinel_survives_tail_truncation_when_unresolvable(
     lane: str, lane_sandbox: tuple[Path, dict[str, str]]
 ) -> None:
-    """The scenario issue #1850 is actually about: `<lane> 2>&1 | tail -3`.
-    """
+    """The scenario issue #1850 is actually about: `<lane> 2>&1 | tail -3`."""
     repo, env = lane_sandbox
     result = subprocess.run(
         [BASH, f"scripts/{lane}"],
@@ -610,8 +598,7 @@ _LANE_EXIT_DEADLINE_SEC = 30.0
 
 
 def _blocking_pytest_stub(repo: Path, marker: Path) -> Path:
-    """A pytest stand-in that reproduces the observed transcript, then blocks.
-    """
+    """A pytest stand-in that reproduces the observed transcript, then blocks."""
     path = repo / "blocking-pytest"
     path.write_text(
         "#!/usr/bin/env python3\n"
@@ -630,8 +617,7 @@ def _blocking_pytest_stub(repo: Path, marker: Path) -> Path:
 
 
 def _kill_group(proc: "subprocess.Popen[str]", sig: int) -> None:
-    """Signal the whole process group, as a real Ctrl-C / job kill would.
-    """
+    """Signal the whole process group, as a real Ctrl-C / job kill would."""
     try:
         os.killpg(os.getpgid(proc.pid), sig)
     except (ProcessLookupError, PermissionError):  # already reaped
@@ -641,8 +627,7 @@ def _kill_group(proc: "subprocess.Popen[str]", sig: int) -> None:
 def test_lane_killed_by_a_signal_does_not_print_a_passed_shaped_verdict(
     lane_sandbox: tuple[Path, dict[str, str]],
 ) -> None:
-    """THE regression: a SIGTERM'd lane must not end in the success shape.
-    """
+    """THE regression: a SIGTERM'd lane must not end in the success shape."""
     repo, env = lane_sandbox
     marker = repo / "pytest-started"
     proc = subprocess.Popen(
@@ -691,8 +676,7 @@ def test_lane_killed_by_a_signal_does_not_print_a_passed_shaped_verdict(
 
 
 def _emit_verdict(status: int, *, preamble: str = "") -> subprocess.CompletedProcess:
-    """Call ``lane_emit_verdict`` directly, under the lanes' own shell options.
-    """
+    """Call ``lane_emit_verdict`` directly, under the lanes' own shell options."""
     script = (
         "set -euo pipefail\n"
         f"source {shlex.quote(str(_SCRIPTS / '_test_lane.sh'))}\n"
@@ -705,8 +689,7 @@ def _emit_verdict(status: int, *, preamble: str = "") -> subprocess.CompletedPro
 
 
 def test_lane_emit_verdict_names_the_signal_when_the_status_is_honest() -> None:
-    """When the status IS 128+N, say which signal -- and say it first.
-    """
+    """When the status IS 128+N, say which signal -- and say it first."""
     result = _emit_verdict(
         143, preamble="_lane_finished=true\n_lane_summary_seen=1\n_lane_passed_total=7"
     )
@@ -728,8 +711,7 @@ def test_lane_emit_verdict_names_the_signal_when_the_status_is_honest() -> None:
 
 
 def test_lane_emit_verdict_refuses_a_verdict_when_the_lane_never_finished() -> None:
-    """A stale-zero status with real parsed passes still gets no verdict.
-    """
+    """A stale-zero status with real parsed passes still gets no verdict."""
     result = _emit_verdict(0, preamble="_lane_summary_seen=1\n_lane_passed_total=7")
 
     assert result.returncode == 0, result
@@ -741,8 +723,7 @@ def test_lane_emit_verdict_refuses_a_verdict_when_the_lane_never_finished() -> N
 def test_lane_that_parsed_no_pytest_summary_says_so_instead_of_zero_passed(
     lane: str, lane_sandbox: tuple[Path, dict[str, str]]
 ) -> None:
-    """A completed run that never saw a pytest summary must not say "0 passed".
-    """
+    """A completed run that never saw a pytest summary must not say "0 passed"."""
     repo, env = lane_sandbox
     stand_in = repo / "silent-pytest"
     stand_in.write_text(
@@ -889,8 +870,7 @@ def test_fast_lane_coalesces_targets_after_policy_and_prunes_stale_failures(
 def test_test_merge_also_refuses_on_a_missing_mypy(
     lane_sandbox: tuple[Path, dict[str, str]],
 ) -> None:
-    """test-merge resolves three tools; mypy must be guarded like pytest.
-    """
+    """test-merge resolves three tools; mypy must be guarded like pytest."""
     repo, env = lane_sandbox
     result = _run(repo, {**env, "PYTEST": TRUE_BIN}, "test-merge")
 
@@ -905,8 +885,7 @@ def test_test_merge_also_refuses_on_a_missing_mypy(
 
 
 def _recording_stub(repo: Path, name: str, calls_path: Path, *, exit_code: int = 0) -> Path:
-    """A stand-in executable that appends ``name`` to ``calls_path`` and exits.
-    """
+    """A stand-in executable that appends ``name`` to ``calls_path`` and exits."""
     path = repo / f"recording-{name}"
     path.write_text(
         "#!/usr/bin/env python3\n"
@@ -926,8 +905,7 @@ def _recording_stub(repo: Path, name: str, calls_path: Path, *, exit_code: int =
 def test_test_merge_runs_its_gates_before_pytest(
     lane_sandbox: tuple[Path, dict[str, str]],
 ) -> None:
-    """Both gates run, and they run strictly before the pytest phase.
-    """
+    """Both gates run, and they run strictly before the pytest phase."""
     repo, env = lane_sandbox
     calls = repo / "calls.jsonl"
     mypy_stub = _recording_stub(repo, "mypy", calls)
@@ -957,8 +935,7 @@ def test_test_merge_runs_its_gates_before_pytest(
 def test_test_merge_gate_failure_stops_before_pytest_and_fails_the_lane(
     failing_gate: str, lane_sandbox: tuple[Path, dict[str, str]]
 ) -> None:
-    """A failed gate must fail the #1850 sentinel AND never reach pytest.
-    """
+    """A failed gate must fail the #1850 sentinel AND never reach pytest."""
     repo, env = lane_sandbox
     calls = repo / "calls.jsonl"
     pytest_stub = _recording_stub(repo, "pytest", calls)
@@ -1008,8 +985,7 @@ def test_fast_lane_routes_deploy_bin_scripts_to_their_tests(
     routed_tests: tuple[str, ...],
     expected: str,
 ) -> None:
-    """A deploy/bin shell script must select the tests that exercise it.
-    """
+    """A deploy/bin shell script must select the tests that exercise it."""
     selected = fast_lane_selected_tests(
         tmp_path,
         changed_path=f"deploy/bin/{script}",

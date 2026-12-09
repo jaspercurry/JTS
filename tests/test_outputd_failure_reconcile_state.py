@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The one reader of jasper-outputd's park record.
-"""
+"""The one reader of jasper-outputd's park record."""
 from __future__ import annotations
 
 from pathlib import Path

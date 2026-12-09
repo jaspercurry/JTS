@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The banked 2026-08-10 jts3 crossover incident (#2291), as fixture builders.
-"""
+"""The banked 2026-08-10 jts3 crossover incident (#2291), as fixture builders."""
 from __future__ import annotations
 
 import json
@@ -53,8 +52,7 @@ COMMITTED_DB = EXPECTED_OUTCOME["committed_attenuations_db"]
 
 
 def _session_preset() -> ActiveSpeakerPreset:
-    """The preset the SESSION ran, rebuilt from the candidate's own copy.
-    """
+    """The preset the SESSION ran, rebuilt from the candidate's own copy."""
     preset = ActiveSpeakerPreset.from_mapping(CANDIDATE_FIT["source_preset"])
     return replace(preset, crossover_regions=tuple(
         replace(region, fc_hz=CONFIGURED_FC_HZ) for region in preset.crossover_regions
@@ -70,8 +68,7 @@ def _roles_bands() -> list[RoleBand]:
 
 
 def _branch_db(role: str) -> np.ndarray:
-    """One synthetic measured branch, at the incident's own inter-driver level.
-    """
+    """One synthetic measured branch, at the incident's own inter-driver level."""
     section = CrossoverSection(
         fc_hz=SELECTED_FC_HZ, order=CANDIDATE_FIT["crossover_region"]["order"],
         highpass=role == "tweeter",
@@ -103,8 +100,7 @@ def _response(role: str) -> DriverResponse:
 
 
 def _conductor() -> CrossoverV2Session:
-    """A conductor at the incident's CONFIGURED corner, with inert seams.
-    """
+    """A conductor at the incident's CONFIGURED corner, with inert seams."""
     seams = V2FlowSeams(
         analyze=lambda *a, **k: None,
         records=V2RecordPublishers(check=lambda plan, ambient: None),
@@ -132,8 +128,7 @@ def _conductor() -> CrossoverV2Session:
 
 
 def test_the_fixture_is_the_incident_as_banked():
-    """Guards the fixture itself: these are the numbers #2291 is about.
-    """
+    """Guards the fixture itself: these are the numbers #2291 is about."""
     fingerprint = "3df7a4da7f33f5dfaa55866334cfaf7ebdb32bfa76dd0405f41fcc8a79d0941d"
     assert CANDIDATE_FIT["fingerprint"] == fingerprint
     assert EXPECTED_OUTCOME["fingerprint"] == fingerprint

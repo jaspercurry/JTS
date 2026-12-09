@@ -591,8 +591,7 @@ def test_readmit_wrong_shape_wav_is_refused(tmp_path):
 
 
 def test_solved_gain_at_a_deep_driver_cap_is_admitted_in_the_effective_frame():
-    """A solved MEASURE gain NUMERICALLY above a driver's cap is admissible.
-    """
+    """A solved MEASURE gain NUMERICALLY above a driver's cap is admissible."""
     from jasper.active_speaker.crossover_v2.programs import back_off_gain
 
     topology, profile, targets = _profile_and_targets(woofer_peak=-8.0)

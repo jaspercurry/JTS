@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Invariants for the shared canonical design system.
-"""
+"""Invariants for the shared canonical design system."""
 from __future__ import annotations
 
 import re

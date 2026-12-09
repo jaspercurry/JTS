@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the /sound/pair/ wizard — the multi-room directory.
-"""
+"""Tests for the /sound/pair/ wizard — the multi-room directory."""
 from __future__ import annotations
 
 from jasper.control.service_restart import RestartResult
@@ -75,8 +74,7 @@ _PAIR = [
 
 
 class _Lan:
-    """This speaker and its household LAN, as the rooms routes reach them.
-    """
+    """This speaker and its household LAN, as the rooms routes reach them."""
 
     def __init__(self) -> None:
         self.identity = _identity()

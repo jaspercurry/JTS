@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The largest import cycle through the tuning code only shrinks.
-"""
+"""The largest import cycle through the tuning code only shrinks."""
 
 from __future__ import annotations
 

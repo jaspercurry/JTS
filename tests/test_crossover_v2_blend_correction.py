@@ -44,8 +44,7 @@ SERIES1_DIP_HZ = 1938.0
 
 
 def test_the_region_is_the_summed_bands_owner_not_the_per_branch_ones():
-    """#2600 §0: the blend region comes from ``crossover_region_band_hz``.
-    """
+    """#2600 §0: the blend region comes from ``crossover_region_band_hz``."""
 
     summed = crossover_region_band_hz(
         SERIES1_FC_HZ, validity_floor_hz=100.0, radiated_band_hz=(100.0, 20000.0),
@@ -81,8 +80,7 @@ def test_the_bounds_are_the_numbers_the_evidence_earned():
 
 
 def test_the_emitter_refuses_a_boost_rather_than_clamping_it():
-    """The SECOND, independent place cuts-only is enforced.
-    """
+    """The SECOND, independent place cuts-only is enforced."""
 
     with pytest.raises(ActiveSpeakerConfigError, match="must not exceed"):
         emit_active_speaker_baseline_config(
@@ -146,8 +144,7 @@ def _emitted(blend) -> str:
 
 
 def test_the_blend_block_is_pre_split_and_above_the_headroom_gain():
-    """Placement IS the safety argument, so placement is asserted, not assumed.
-    """
+    """Placement IS the safety argument, so placement is asserted, not assumed."""
 
     yaml = _emitted([
         {"biquad_type": "Peaking", "freq": 1900.0, "q": 2.0, "gain": -2.5},
@@ -161,8 +158,7 @@ def test_the_blend_block_is_pre_split_and_above_the_headroom_gain():
 
 
 def test_the_correction_is_common_mode_by_construction():
-    """One summed fact, one filter, on both program channels and nowhere else.
-    """
+    """One summed fact, one filter, on both program channels and nowhere else."""
 
     yaml = _emitted([
         {"biquad_type": "Peaking", "freq": 1900.0, "q": 2.0, "gain": -2.5},
@@ -195,8 +191,7 @@ def _headroom_gain(yaml: str) -> str:
 
 
 def test_the_blend_stage_charges_no_headroom():
-    """The graph's gain staging is byte-identical with and without the stage.
-    """
+    """The graph's gain staging is byte-identical with and without the stage."""
 
     plain = _emitted(None)
     with_blend = _emitted([
@@ -227,8 +222,7 @@ def test_the_blend_stage_charges_no_headroom():
          "string", "mapping", "too-many"],
 )
 def test_an_unreadable_persisted_incumbent_reads_as_unknown_not_as_empty(raw):
-    """``None`` (unknown) and ``()`` (applied none) must not collapse.
-    """
+    """``None`` (unknown) and ``()`` (applied none) must not collapse."""
 
     assert bc.blend_filters_from_mapping(raw) is None
 
@@ -261,8 +255,7 @@ _CORRUPT_PROFILE_SHAPES = [
     "corrupt", _CORRUPT_PROFILE_SHAPES, ids=range(len(_CORRUPT_PROFILE_SHAPES)),
 )
 def test_a_corrupt_applied_profile_reads_as_unknown_through_production(corrupt):
-    """The guard, re-pointed at the reader production actually uses.
-    """
+    """The guard, re-pointed at the reader production actually uses."""
 
     from jasper.active_speaker.baseline_profile import profile_blend_correction
 
@@ -290,8 +283,7 @@ def test_the_production_reader_does_not_raise_on_any_corrupt_shape():
 
 
 def test_a_well_formed_applied_profile_still_reads_through():
-    """The positive control: the strict reader must not refuse a real record.
-    """
+    """The positive control: the strict reader must not refuse a real record."""
 
     from jasper.active_speaker.baseline_profile import profile_blend_correction
 

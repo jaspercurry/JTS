@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Route tests for ``jasper.control.handlers.grouping``.
-"""
+"""Route tests for ``jasper.control.handlers.grouping``."""
 
 from __future__ import annotations
 
@@ -158,8 +157,7 @@ def test_grouping_set_disabled_ignores_active_speaker_setup_block(
 def test_grouping_set_delay_burst_coalesces_kicks_and_applies_last_env(
     monkeypatch, tmp_path, server_with_coordinator,
 ):
-    """A delay/crossover sweep can POST /grouping/set every few seconds.
-    """
+    """A delay/crossover sweep can POST /grouping/set every few seconds."""
     import jasper.control.handlers.grouping as srv_mod
 
     base, _ = server_with_coordinator
@@ -586,8 +584,7 @@ def test_grouping_get_returns_grouping_block(
 def test_grouping_get_projects_readiness_under_peer_response_budget(
     monkeypatch, server_with_coordinator,
 ):
-    """The small grouping endpoint must not inherit setup diagnostics.
-    """
+    """The small grouping endpoint must not inherit setup diagnostics."""
     base, _ = server_with_coordinator
     import jasper.control.handlers.grouping as grouping_mod
     from jasper.platform.control_client import PEER_RESPONSE_MAX_BYTES

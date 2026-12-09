@@ -423,8 +423,7 @@ def test_broken_pack_is_isolated_other_packs_still_register():
 
 
 def test_registration_failure_rolls_back_partial_pack_and_continues():
-    """Fault isolation covers both build and registration.
-    """
+    """Fault isolation covers both build and registration."""
     class StaticExecutor:
         def __init__(self, value: str):
             self.value = value

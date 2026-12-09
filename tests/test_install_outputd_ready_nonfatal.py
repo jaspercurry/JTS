@@ -93,8 +93,7 @@ def test_require_outputd_ready_is_owned_by_the_shared_core_graph_tail():
 
 
 def test_the_readiness_probe_makes_no_content_lane_claim():
-    """#2285 P2 (A6/A8 fallout): the probe carried a SECOND copy of doctor's rule.
-    """
+    """#2285 P2 (A6/A8 fallout): the probe carried a SECOND copy of doctor's rule."""
     text = installer_text()
 
     demands = [

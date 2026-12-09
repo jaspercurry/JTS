@@ -59,8 +59,7 @@ def _topology(
 
 
 def test_dac8x_resolves_to_the_active_ring() -> None:
-    """#2285 P2 renamed this from ``..._resolves_to_outputd_active_lane``.
-    """
+    """#2285 P2 renamed this from ``..._resolves_to_outputd_active_lane``."""
     layout = resolve_output_layout(_topology(HIFIBERRY_DAC8X.id, 8, card_id="DAC8"))
 
     assert layout.playback_device == RING_ACTIVE_PLAYBACK_DEVICE

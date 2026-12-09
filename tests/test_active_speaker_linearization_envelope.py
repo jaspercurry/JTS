@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for jasper.active_speaker.linearization_envelope (#1668 PR-B).
-"""
+"""Tests for jasper.active_speaker.linearization_envelope (#1668 PR-B)."""
 from __future__ import annotations
 
 import math
@@ -389,8 +388,7 @@ def test_mic_trust_limit_rejects_unknown_tier():
 def test_mic_trust_limit_pins_full_to_and_taper_zero_hz_by_tier(
     tier, full_to_hz, taper_zero_hz
 ):
-    """Pins ``_MIC_TRUST_TABLE_HZ``'s actual per-tier breakpoints in Hz.
-    """
+    """Pins ``_MIC_TRUST_TABLE_HZ``'s actual per-tier breakpoints in Hz."""
     freqs_hz = np.array(
         [full_to_hz, math.sqrt(full_to_hz * taper_zero_hz), taper_zero_hz]
     )
@@ -546,8 +544,7 @@ def test_compose_envelope_allowed_depth_bounded_by_every_smoothed_term():
 
 @pytest.mark.parametrize("tier", MIC_TIERS)
 def test_compose_envelope_zeroes_where_mic_trust_reaches_exactly_zero(tier):
-    """#1752: no allowed depth survives past a term's own exact zero.
-    """
+    """#1752: no allowed depth survives past a term's own exact zero."""
     grid = DEFAULT_ENVELOPE_GRID_HZ
     primary = _zero_sigma_primary("tweeter", freqs_hz=grid)
     curve = compose_envelope(
@@ -569,8 +566,7 @@ def test_compose_envelope_zeroes_where_mic_trust_reaches_exactly_zero(tier):
 
 
 def test_compose_envelope_still_smooths_inside_the_non_zero_region():
-    """Hardening the boundary must not introduce a cliff INSIDE the band.
-    """
+    """Hardening the boundary must not introduce a cliff INSIDE the band."""
     grid = DEFAULT_ENVELOPE_GRID_HZ
     primary = _zero_sigma_primary("tweeter", freqs_hz=grid)
     curve = compose_envelope(
@@ -862,8 +858,7 @@ def test_spatial_exclusion_limit_no_intervals_is_all_sentinel():
 
 
 def test_spatial_exclusion_limit_any_overlap_excludes_a_partly_covered_bin():
-    """The edge rule, on the case where the two candidate rules disagree.
-    """
+    """The edge rule, on the case where the two candidate rules disagree."""
     both = spatial_exclusion_limit(_COARSE_GRID_HZ, ((1400.0, 1420.0),))
     assert list(both) == [0.0, 0.0, ENVELOPE_CEILING_SENTINEL_DB]
 

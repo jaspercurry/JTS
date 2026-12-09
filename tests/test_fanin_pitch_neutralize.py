@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Behaviour contract for the jasper-fanin-pitch-neutralize helper (defect E).
-"""
+"""Behaviour contract for the jasper-fanin-pitch-neutralize helper (defect E)."""
 
 from __future__ import annotations
 

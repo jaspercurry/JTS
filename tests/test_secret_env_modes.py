@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pin env-file modes for cross-user daemon reads.
-"""
+"""Pin env-file modes for cross-user daemon reads."""
 from __future__ import annotations
 
 import os

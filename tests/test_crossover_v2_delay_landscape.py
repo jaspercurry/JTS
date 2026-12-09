@@ -26,8 +26,7 @@ FC_HZ = 1800.0
 
 
 def _lr4(freqs, *, highpass: bool, fc_hz: float = FC_HZ):
-    """A Linkwitz-Riley 4th-order branch — Butterworth 2nd order, squared.
-    """
+    """A Linkwitz-Riley 4th-order branch — Butterworth 2nd order, squared."""
     s = 1j * (np.asarray(freqs, dtype=float) / fc_hz)
     butter2 = (s**2 if highpass else 1.0) / (s**2 + math.sqrt(2.0) * s + 1.0)
     return butter2**2
@@ -37,8 +36,7 @@ def _curve(
     role: str, *, arrival_us: float, freqs=None, gain_db: float = 0.0,
     fc_hz: float = FC_HZ,
 ):
-    """One banked curve for a crossover branch arriving at `arrival_us`.
-    """
+    """One banked curve for a crossover branch arriving at `arrival_us`."""
     freqs = np.linspace(200.0, 12000.0, 512) if freqs is None else np.asarray(freqs)
     shape = _lr4(freqs, highpass=(role == "tweeter"), fc_hz=fc_hz)
     tf = (
@@ -166,8 +164,7 @@ def _banded(
     role: str, band, *, fc_hz: float, grid_points: int = 1024,
     arrival_us: float = 0.0,
 ):
-    """One curve banked on a wide shared grid but DECLARING a narrower sweep.
-    """
+    """One curve banked on a wide shared grid but DECLARING a narrower sweep."""
 
     curve = _curve(
         role,
@@ -211,8 +208,7 @@ JTS3_BANDS = ((150.0, 4000.0), (1600.0, 20000.0))
 def test_shoulders_clamp_into_the_measured_overlap_instead_of_refusing(
     bands, fc_hz, grid_points, refusal, used_hz, clamped,
 ):
-    """The canonical span is a preference; the overlap is the evidence.
-    """
+    """The canonical span is a preference; the overlap is the evidence."""
 
     lower = _banded("woofer", bands[0], fc_hz=fc_hz, grid_points=grid_points,
                     arrival_us=100.0)
@@ -264,8 +260,7 @@ def test_the_landscape_serializes_every_coordinate_it_scored():
 def _constant_phase_curve(
     role: str, *, phase_deg: float, freqs=None
 ) -> dict[str, Any]:
-    """A flat-magnitude curve at ONE constant phase, in the banked shape.
-    """
+    """A flat-magnitude curve at ONE constant phase, in the banked shape."""
     grid = np.linspace(200.0, 12000.0, 512) if freqs is None else np.asarray(freqs)
     return {
         "role": role,

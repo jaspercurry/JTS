@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Graph-carrier dispatch invariants for preference-EQ apply (PR-1).
-"""
+"""Graph-carrier dispatch invariants for preference-EQ apply (PR-1)."""
 from __future__ import annotations
 
 from tests.active_speaker_fixtures import declared_profile_fixture
@@ -414,8 +413,7 @@ def test_stereo_host_hosts_eq_under_full_range_topology(tmp_path, monkeypatch):
 def test_stereo_host_reemit_folds_mono_program_onto_the_declared_output(
     carrier_kind, assigned, tmp_path, monkeypatch
 ):
-    """Saving preference EQ must not un-fold a mono box's graph.
-    """
+    """Saving preference EQ must not un-fold a mono box's graph."""
     from jasper.active_speaker.camilla_names import output_commission_mute_name
     from jasper.audio_routes.camilla_emit import MONO_SUM_GAIN_DB
     from tests.test_active_speaker_runtime_contract import _full_range_mono_on
@@ -795,8 +793,7 @@ def test_base_flat_shm_ring_coupling_emits_ring_devices(tmp_path):
 
 @pytest.mark.parametrize("wire", ["S32_LE", "S16_LE"])
 def test_solo_reemit_carries_the_ring_geometry(tmp_path, wire):
-    """The COMMISSIONED stereo box's devices block, end to end.
-    """
+    """The COMMISSIONED stereo box's devices block, end to end."""
     from jasper.dsp_control.camilla_config_contract import parse_camilla_devices_config
     from jasper.dsp_control.fanin_coupling import (
         RING_CAMILLA_CHUNKSIZE,
@@ -830,8 +827,7 @@ def test_solo_reemit_carries_the_ring_geometry(tmp_path, wire):
 
 
 def test_shm_ring_coupling_keeps_the_capture_half_for_a_grouped_pipe_sink(tmp_path):
-    """END-TO-END, on the path a bonded leader's /sound save takes.
-    """
+    """END-TO-END, on the path a bonded leader's /sound save takes."""
     carrier = carrier_for_loaded_config(str(BASE_CONFIG_PATH), config_dir=tmp_path)
     cfg = carrier.reemit(
         SoundProfile(enabled=False),
@@ -912,8 +908,7 @@ def _classify_flat(text: str, topology):
 def test_stereo_host_reemit_is_width_matched_on_a_mono_topology(
     tmp_path, monkeypatch, kind
 ):
-    """The field sequence, reproduced: mono topology + a non-default profile.
-    """
+    """The field sequence, reproduced: mono topology + a non-default profile."""
     from jasper.sound.profile import SimpleEq, SoundProfile
 
     topology = _full_range_mono_topology()
@@ -1046,8 +1041,7 @@ def test_materialise_saved_dsp_fails_closed_for_invalid_topology(
 
 
 def test_pipe_sink_reemit_is_never_width_matched(tmp_path, monkeypatch):
-    """A bonded leader writes the SHARED stereo program to Snapcast's FIFO.
-    """
+    """A bonded leader writes the SHARED stereo program to Snapcast's FIFO."""
     from jasper.multiroom.snapfifo import SNAPFIFO
     from jasper.sound.profile import SoundProfile
 

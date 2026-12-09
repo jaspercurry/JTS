@@ -18,8 +18,7 @@ from tests.crossover_v2_fixtures import (
 def test_bind_program_playback_seams_is_the_play_transaction_and_confirms_strictly(
     tmp_path,
 ):
-    """What the binding still owns after wave 6b, and what it hands off.
-    """
+    """What the binding still owns after wave 6b, and what it hands off."""
     from jasper.active_speaker.crossover_v2 import composition
     from jasper.active_speaker.crossover_v2.composition import (
         bind_program_playback_seams,
@@ -29,8 +28,7 @@ def test_bind_program_playback_seams_is_the_play_transaction_and_confirms_strict
     calls: list = []
 
     class _FakeCam:
-        """Models the 2026-08-05 hardware probe of CamillaDSP 4.1.3.
-        """
+        """Models the 2026-08-05 hardware probe of CamillaDSP 4.1.3."""
 
         live = "prior: graph\n"
 

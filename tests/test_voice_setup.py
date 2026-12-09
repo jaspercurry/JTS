@@ -59,8 +59,7 @@ def test_saving_one_provider_keeps_other_provider_settings(provider):
 
 
 def test_catalog_defaults_are_listed_with_their_validation_status():
-    """The wizard defaults should be conscious, audited catalog entries.
-    """
+    """The wizard defaults should be conscious, audited catalog entries."""
     for provider in catalog.PROVIDERS:
         defaults = _form_for(provider.id)
         model_default = defaults[f"{provider.id}_model"]
@@ -733,8 +732,7 @@ def test_e2e_save_and_test_runs_one_bounded_loudness_seed(
 def test_redact_provider_error_scrubs_a_key_with_no_recognised_prefix(
     monkeypatch,
 ):
-    """A pasted key the pattern rules cannot see must not reach the flash.
-    """
+    """A pasted key the pattern rules cannot see must not reach the flash."""
     for key_env in voice_setup._SECRET_KEY_ENVS:
         monkeypatch.delenv(key_env, raising=False)
     key = "myk3y_abcdefgh"

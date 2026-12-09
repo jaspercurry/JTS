@@ -8,8 +8,7 @@ from jasper.audio_measurement import snr_policy
 
 
 def test_a_legacy_stored_report_with_the_removed_fields_still_reads_as_no_bands():
-    """A measurement recorded by the pre-ticket-2.13 code still parses.
-    """
+    """A measurement recorded by the pre-ticket-2.13 code still parses."""
     legacy = {
         "schema_version": 2,
         "domain": "controlled_pre_sweep",

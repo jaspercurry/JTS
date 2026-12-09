@@ -39,8 +39,7 @@ from tests.sound_camilla_fixtures import FakeCamilla
 
 
 def _reigning_candidate_box(tmp_path: Path, monkeypatch):
-    """jts3's mid-series shape: a kept candidate is the running config.
-    """
+    """jts3's mid-series shape: a kept candidate is the running config."""
     topology = _dual_apple_topology()
     draft = _draft(topology)
     config_dir = tmp_path / "configs"

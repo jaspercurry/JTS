@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for jasper.net.control_advert.
-"""
+"""Unit tests for jasper.net.control_advert."""
 from __future__ import annotations
 
 import logging

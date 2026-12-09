@@ -249,8 +249,7 @@ def test_runtime_safe_graph_cli_prefers_applied_baseline_state(
 
 
 def _parked_config_dir(monkeypatch, tmp_path: Path) -> Path:
-    """Point the parked graph's generated-config dir at tmp_path.
-    """
+    """Point the parked graph's generated-config dir at tmp_path."""
     from jasper.active_speaker import staging as staging_mod
 
     monkeypatch.setattr(staging_mod, "DEFAULT_CAMILLA_CONFIG_DIR", tmp_path)
@@ -375,8 +374,7 @@ def test_runtime_safe_graph_cli_names_capability_aware_exits(
     capsys,
     monkeypatch,
 ):
-    """The CLI must resolve the parked exits through the OWNED helper.
-    """
+    """The CLI must resolve the parked exits through the OWNED helper."""
     from jasper.active_speaker.graph_selector import (
         PARKED_MUTED_EXITS,
         parked_muted_exits,
@@ -530,8 +528,7 @@ def test_runtime_safe_graph_cli_rejects_corrupt_topology_without_repair(
 
 
 def test_runtime_safe_graph_summary_names_hard_muted_outputs(capsys) -> None:
-    """The operator line, pinned.
-    """
+    """The operator line, pinned."""
     from jasper.cli.active_speaker import _print_runtime_safe_graph_summary
 
     payload = {
@@ -585,8 +582,7 @@ def test_runtime_safe_graph_summary_is_silent_when_nothing_is_muted(capsys) -> N
 
 
 def _reemit_texts() -> dict[str, object]:
-    """``baseline-reemit``'s two operator-facing strings, off the real parser.
-    """
+    """``baseline-reemit``'s two operator-facing strings, off the real parser."""
 
     from jasper.cli.active_speaker import build_parser
 
@@ -608,8 +604,7 @@ def _reemit_texts() -> dict[str, object]:
 
 
 def test_baseline_reemit_text_never_names_an_endpoint_argparse_rejects() -> None:
-    """`help=` AND `description=` may only name endpoints the parser accepts.
-    """
+    """`help=` AND `description=` may only name endpoints the parser accepts."""
     texts = _reemit_texts()
     endpoint = next(
         action for action in texts["_sub"]._actions  # noqa: SLF001

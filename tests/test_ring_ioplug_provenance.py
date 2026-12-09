@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The ioplug provenance record: what the installer built, and what it can parse.
-"""
+"""The ioplug provenance record: what the installer built, and what it can parse."""
 
 from __future__ import annotations
 
@@ -55,8 +54,7 @@ def test_the_ioplug_default_wire_needs_no_capability():
 
 
 def test_the_ioplug_default_wire_is_supported_without_any_record(tmp_path):
-    """No record + no plugin on disk still passes on the plugin's own wire.
-    """
+    """No record + no plugin on disk still passes on the plugin's own wire."""
     support = ring_assets.ring_ioplug_wire_supported(
         _wire(),
         plugin_dir=str(tmp_path / "nonexistent"),
@@ -78,8 +76,7 @@ def test_the_ioplug_default_wire_is_supported_without_any_record(tmp_path):
 def test_the_plugin_dir_is_resolved_at_call_time_not_bound_at_import(
     call, monkeypatch, tmp_path
 ):
-    """A repointed :data:`RING_ALSA_PLUGIN_DIR` must actually be read.
-    """
+    """A repointed :data:`RING_ALSA_PLUGIN_DIR` must actually be read."""
     plugin_dir = tmp_path / "elsewhere"
     plugin_dir.mkdir()
     (plugin_dir / ring_assets.RING_IOPLUG_SO).write_bytes(b"\x7fELF repointed")
@@ -97,8 +94,7 @@ def test_the_plugin_dir_is_resolved_at_call_time_not_bound_at_import(
 def test_the_wire_support_predicate_also_resolves_the_plugin_dir_at_call_time(
     monkeypatch, tmp_path
 ):
-    """The same rule at the predicate that HASHES the plugin.
-    """
+    """The same rule at the predicate that HASHES the plugin."""
     plugin_dir = tmp_path / "elsewhere"
     plugin_dir.mkdir()
     so_bytes = b"\x7fELF repointed"
@@ -152,16 +148,14 @@ def test_off_default_wires_need_the_matching_capability(wire, expected):
 
 @pytest.mark.parametrize("ring_active", [None, 2])
 def test_a_stereo_or_absent_active_ring_forces_no_channels_key(ring_active):
-    """The ACTIVE axis must not fire on the two shapes that declare nothing.
-    """
+    """The ACTIVE axis must not fire on the two shapes that declare nothing."""
     assert ring_assets.ring_wire_capabilities(_wire(ring_active=ring_active)) == (
         frozenset()
     )
 
 
 def test_the_active_axis_is_read_from_the_block_the_renderer_writes():
-    """The axis and the renderer must agree on WHICH boxes force the key.
-    """
+    """The axis and the renderer must agree on WHICH boxes force the key."""
     import shutil
     import tempfile
 
@@ -278,8 +272,7 @@ def test_installer_and_python_agree_on_the_record_path_and_keys():
 
 
 def test_installer_emits_exactly_the_capability_tokens_python_knows():
-    """A token the installer writes that Python cannot name is a silent refusal.
-    """
+    """A token the installer writes that Python cannot name is a silent refusal."""
     text = _sh_text()
     for token in ring_assets.RING_IOPLUG_CAPS:
         assert f'caps+=("{token}")' in text, token
@@ -294,8 +287,7 @@ def test_installer_emits_exactly_the_capability_tokens_python_knows():
 
 @pytest.mark.parametrize("cap", sorted(_CAP_MARKERS))
 def test_capability_markers_exist_in_the_c_source_they_prove(cap):
-    """The installer greps the BUILT .so for these literals.
-    """
+    """The installer greps the BUILT .so for these literals."""
     if not _IOPLUG_C.exists():  # pragma: no cover - always present in repo
         pytest.skip(f"ioplug source not present: {_IOPLUG_C}")
     assert _CAP_MARKERS[cap] in _IOPLUG_C.read_text(encoding="utf-8")
@@ -311,8 +303,7 @@ def test_installer_greps_for_the_same_marker(cap):
 
 
 def _doctor_env(monkeypatch, tmp_path, *, so_bytes=None, record=None):
-    """Point the doctor's provenance check entirely inside ``tmp_path``.
-    """
+    """Point the doctor's provenance check entirely inside ``tmp_path``."""
     from jasper.cli.doctor import audio_runtime_ring as audio
 
     plugin_dir = tmp_path / "plugindir"
@@ -463,8 +454,7 @@ def test_an_undeclared_box_now_needs_the_capability_so_the_verdict_is_a_failure(
 def test_the_arm_gate_itself_refuses_an_undeclared_box_with_no_record(
     monkeypatch, tmp_path, _wire_topology
 ):
-    """§10.4(13): the capability gate is LIVE, asserted at the gate, not the doctor.
-    """
+    """§10.4(13): the capability gate is LIVE, asserted at the gate, not the doctor."""
     import jasper.fanin.ring_readiness as rr
     from jasper.cli.doctor import audio_runtime_ring as audio
 
@@ -537,8 +527,7 @@ def test_a_declared_wide_wire_with_a_stale_record_is_a_failure(
 def test_a_vouched_plugin_that_cannot_parse_the_wire_is_a_failure(
     monkeypatch, tmp_path, _wire_topology
 ):
-    """The shape a severity keyed on the RECORD alone cannot see.
-    """
+    """The shape a severity keyed on the RECORD alone cannot see."""
     from jasper.cli.doctor import audio_runtime_ring as audio
 
     so_bytes = b"\x7fELF an old but freshly-installed plugin"
@@ -588,8 +577,7 @@ def test_an_absent_so_still_defers_even_when_the_wire_is_wide(
 def test_the_build_failure_warn_hands_off_to_the_check_by_its_real_name(
     monkeypatch, tmp_path
 ):
-    """One fact, one spelling, across the installer and the doctor.
-    """
+    """One fact, one spelling, across the installer and the doctor."""
     from jasper.cli.doctor import audio_runtime_ring as audio
 
     _doctor_env(monkeypatch, tmp_path, so_bytes=b"\x7fELF plugin")

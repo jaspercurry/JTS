@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The emitted branch chain: radiating band (#1809) and headroom charge (#1808).
-"""
+"""The emitted branch chain: radiating band (#1809) and headroom charge (#1808)."""
 from __future__ import annotations
 
 import math
@@ -264,8 +263,7 @@ def test_radiating_band_refuses_a_zero_edge():
 
 
 def test_the_jts3_profile_charged_five_times_its_realized_peak():
-    """**The keystone.** The applied 2026-07-28 woofer branch, evaluated.
-    """
+    """**The keystone.** The applied 2026-07-28 woofer branch, evaluated."""
     sum_of_positives = sum(
         float(f["gain"]) for f in JTS3_20260728_WOOFER if float(f["gain"]) > 0.0
     )
@@ -554,8 +552,7 @@ def _old_gate_composed_db(filters, band_hz):
 
 
 def _background_only_read_db(filters) -> float:
-    """The grid read WITHOUT this module's shape-aware samples.
-    """
+    """The grid read WITHOUT this module's shape-aware samples."""
     centres = sorted(
         freq for entry in filters
         if 0.0 < (freq := float(entry["freq"])) < 0.5 * RESPONSE_SAMPLE_RATE_HZ
@@ -590,8 +587,7 @@ def _background_only_read_db(filters) -> float:
 def test_a_shelf_is_charged_at_its_asymptote_not_at_the_domain_edge(
     biquad_type, corner_hz, gain_db,
 ):
-    """#2846: a shelf's extreme is its ASYMPTOTE, which sits PAST its corner.
-    """
+    """#2846: a shelf's extreme is its ASYMPTOTE, which sits PAST its corner."""
     filters = [{
         "biquad_type": biquad_type, "freq": corner_hz, "q": 0.7071, "gain": gain_db,
     }]
@@ -605,8 +601,7 @@ def test_a_shelf_is_charged_at_its_asymptote_not_at_the_domain_edge(
 
 
 def test_the_ultrasonic_mixed_sign_residue_sits_under_the_headroom_margin():
-    """#2850's published worst case, end to end.
-    """
+    """#2850's published worst case, end to end."""
     filters = [
         {"biquad_type": "Peaking", "freq": 23_632.6, "q": 3.67, "gain": 10.01},
         {"biquad_type": "Peaking", "freq": 23_648.1, "q": 5.58, "gain": -9.53},
@@ -623,8 +618,7 @@ def test_the_ultrasonic_mixed_sign_residue_sits_under_the_headroom_margin():
 
 
 def test_the_shared_grid_only_ever_reads_a_chain_higher():
-    """Both #2846 and #2850 add SAMPLES; neither removes one.
-    """
+    """Both #2846 and #2850 add SAMPLES; neither removes one."""
     corpus = (
         list(JTS3_20260728_WOOFER),
         [{"biquad_type": "Lowshelf", "freq": 1.8, "q": 0.7071, "gain": 12.0}],
@@ -637,8 +631,7 @@ def test_the_shared_grid_only_ever_reads_a_chain_higher():
         assert branch_chain_peak_db(filters) >= _background_only_read_db(filters)
 
 def test_a_graph_the_old_gate_accepted_still_proves_after_the_widening():
-    """**The migration bound, over a corpus rather than an anecdote.**
-    """
+    """**The migration bound, over a corpus rather than an anecdote.**"""
     from jasper.active_speaker.crossover_v2.driver_prescription import (
         DRIVER_MAX_FILTERS_PER_ROLE,
     )
@@ -739,8 +732,7 @@ def test_the_classifier_cannot_vouch_into_the_under_read_band():
 
 
 def test_a_rails_legal_pair_near_nyquist_still_under_reads_past_the_margin():
-    """The residual #2850 band, pinned rather than left to the tripwire alone.
-    """
+    """The residual #2850 band, pinned rather than left to the tripwire alone."""
     filters = [
         {"biquad_type": "Peaking", "freq": 23_549.9982, "q": 6.8434, "gain": 11.3035},
         {"biquad_type": "Peaking", "freq": 23_531.7808, "q": 8.0, "gain": -11.8646},

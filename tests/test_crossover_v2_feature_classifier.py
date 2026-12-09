@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The classification instrument, against known answers it must get right.
-"""
+"""The classification instrument, against known answers it must get right."""
 
 from __future__ import annotations
 
@@ -215,8 +214,7 @@ _SHOULDER_SEARCH_OCT = 1.0
 
 
 def test_the_detrend_shoulders_of_a_resonance_are_not_features(peak_artifact):
-    """A one-octave baseline manufactures a trough on each flank of a peak.
-    """
+    """A one-octave baseline manufactures a trough on each flank of a peak."""
     near = [
         row["hz"]
         for row in peak_artifact["rows"]
@@ -237,8 +235,7 @@ _ROOM_ARRIVAL_GAIN = 0.5
 
 
 def test_a_reflection_inside_the_window_is_classified_as_the_room(tmp_path):
-    """The gate test's own known answer, and the one a cut must never be aimed at.
-    """
+    """The gate test's own known answer, and the one a cut must never be aimed at."""
     ir = ep.add_delayed_copy(_flat_ir(), _ROOM_ARRIVAL_GAIN, _ROOM_ARRIVAL_MS, SR)
     bundle, _ = _bundle(tmp_path, ir)
     captures = fx.load_kept_captures(bundle)
@@ -278,8 +275,7 @@ _WIDE_LADDER_MS = (3.0, 5.0, 7.0, 9.0, 11.0)
 
 
 def test_a_commanded_gate_ladder_reports_per_rung_facts(tmp_path):
-    """6.1: every commanded rung, including ones past SEARCH_T_MAX_MS, is a fact.
-    """
+    """6.1: every commanded rung, including ones past SEARCH_T_MAX_MS, is a fact."""
     bundle, _ = _bundle(tmp_path, _resonant_ir(+3.0))
     captures = fx.load_kept_captures(bundle)
     artifact = fx.classify_round(captures, at=[RESONANCE_HZ], gates_ms=_WIDE_LADDER_MS)
@@ -349,8 +345,7 @@ _FDW_HF_NULL_HZ = 1750.0
 
 
 def test_fdw_5_excludes_a_reflection_the_fixed_gate_retains(tmp_path):
-    """6.10: the asymmetry ADR-0201 funds FDW to surface, pinned as facts.
-    """
+    """6.10: the asymmetry ADR-0201 funds FDW to surface, pinned as facts."""
     ir = ep.add_delayed_copy(
         _flat_ir(), _FDW_REFLECTION_GAIN, _FDW_REFLECTION_MS, SR
     )
@@ -376,8 +371,7 @@ def test_cycles_in_primary_gate_is_frequency_times_the_primary_window(
 
 
 def test_the_egd_window_source_names_the_gate_and_lead_it_reads(peak_artifact):
-    """6.11b: the receipt.
-    """
+    """6.11b: the receipt."""
     source = peak_artifact["measurement"]["egd_window_source"]
     assert source == {
         "kind": fx.EGD_WINDOW_KIND,
@@ -387,8 +381,7 @@ def test_the_egd_window_source_names_the_gate_and_lead_it_reads(peak_artifact):
 
 
 def test_the_cli_gates_ms_flag_reaches_the_banked_artifact(tmp_path, capsys):
-    """6.1: ``--gates-ms`` is not merely parsed -- it reaches classify_round.
-    """
+    """6.1: ``--gates-ms`` is not merely parsed -- it reaches classify_round."""
     bundle, _ = _bundle(tmp_path, _resonant_ir(+3.0))
     code = cli.main([
         "classify-features", str(bundle),
@@ -404,8 +397,7 @@ def test_the_cli_gates_ms_flag_reaches_the_banked_artifact(tmp_path, capsys):
 def test_a_single_rung_ladder_refuses_the_ladder_by_name_and_still_classifies(
     tmp_path, capsys
 ):
-    """One rung compares with nothing, and that costs the window verdict only.
-    """
+    """One rung compares with nothing, and that costs the window verdict only."""
     bundle, _ = _bundle(tmp_path, _resonant_ir(+3.0))
     code = cli.main([
         "classify-features", str(bundle),
@@ -427,8 +419,7 @@ def test_a_single_rung_ladder_refuses_the_ladder_by_name_and_still_classifies(
 def test_the_pose_each_ladder_row_belongs_to_is_banked_once_for_the_round(
     peak_artifact,
 ):
-    """Who a pose IS does not vary with the bin, so it is not banked per bin.
-    """
+    """Who a pose IS does not vary with the bin, so it is not banked per bin."""
     banked = peak_artifact["measurement"]["gate_ladder_poses"]
     assert banked, peak_artifact["measurement"]["gate_ladder_refused"]
     assert [pose["capture_id"] for pose in banked] == (
@@ -452,8 +443,7 @@ _READABLE_SIGMA_DB = 0.5
 
 
 def _swept(*, verdict=WINDOW_STABLE, reasons=(), corrected_delta_db=0.0):
-    """One feature as :mod:`.gate_sweep` publishes it, window-stable by default.
-    """
+    """One feature as :mod:`.gate_sweep` publishes it, window-stable by default."""
     priced = verdict != WINDOW_UNRESOLVED
     return {
         "bin_hz": RESONANCE_HZ,
@@ -487,8 +477,7 @@ def _swept(*, verdict=WINDOW_STABLE, reasons=(), corrected_delta_db=0.0):
 
 
 def _composed(**overrides):
-    """One row through the composer, off a sweep that is stable by default.
-    """
+    """One row through the composer, off a sweep that is stable by default."""
     egd = {
         "pooled_excursion_us": overrides.pop("excursion_us", 0.0),
         "sd_us": 0.0,
@@ -533,16 +522,14 @@ def _composed(**overrides):
 def test_the_excess_gd_fraction_decides_the_phase_class(
     excursion_us, expected_egd, expected_class
 ):
-    """`interference-barred` is the instrument's headline safety verdict.
-    """
+    """`interference-barred` is the instrument's headline safety verdict."""
     composed = _composed(excursion_us=excursion_us)
     assert composed["egd_verdict"] == expected_egd
     assert composed["classification"] == expected_class
 
 
 def test_a_barred_feature_stays_barred_when_the_gate_also_moved():
-    """Precedence: a cancellation is not reclassified as the room.
-    """
+    """Precedence: a cancellation is not reclassified as the room."""
     composed = _composed(
         excursion_us=400.0,
         sweep_kwargs={"verdict": WINDOW_MOVED, "reasons": [ROUTE_DEPTH_DELTA]},
@@ -578,16 +565,14 @@ def test_a_barred_feature_stays_barred_when_the_gate_also_moved():
 def test_the_engines_window_verdict_is_what_the_row_classifies_on(
     sweep_kwargs, expected_gate, expected_class
 ):
-    """A mapping, not a second rule.
-    """
+    """A mapping, not a second rule."""
     composed = _composed(sweep_kwargs=sweep_kwargs)
     assert composed["gate_verdict"] == expected_gate
     assert composed["classification"] == expected_class
 
 
 def test_a_ladder_that_did_not_run_never_vouches_for_a_filter():
-    """An unrun window test is ``ambiguous``, and never ``STABLE``.
-    """
+    """An unrun window test is ``ambiguous``, and never ``STABLE``."""
     composed = _composed(ladder_refusal={"reason": fx.GATE_LADDER_NEEDS_TWO_RUNGS})
     assert composed["gate_verdict"] == UNRESOLVED
     assert composed["classification"] == UNRESOLVED
@@ -608,8 +593,7 @@ def test_a_flat_speaker_refuses_by_name(tmp_path):
 
 
 def test_controls_separate_a_cancellation_from_its_minimum_phase_twin(peak_artifact):
-    """C4 against C4b: same comb geometry, opposite phase class.
-    """
+    """C4 against C4b: same comb geometry, opposite phase class."""
     verdict = peak_artifact["controls"]["verdict"]
     assert verdict["passes"] is True
     assert verdict["C4_min_separation_us"] > verdict["C4_required_separation_us"]
@@ -618,8 +602,7 @@ def test_controls_separate_a_cancellation_from_its_minimum_phase_twin(peak_artif
 
 
 def test_a_minimum_phase_magnitude_change_reads_flat(peak_artifact):
-    """C1 and C3 are both NEGATIVE controls, and C3 deliberately so.
-    """
+    """C1 and C3 are both NEGATIVE controls, and C3 deliberately so."""
     controls = peak_artifact["controls"]
     assert max(
         abs(v) for v in controls["C1_min_phase_peaking"]["delta_us"].values()
@@ -637,8 +620,7 @@ def test_an_allpass_recovers_its_own_group_delay(peak_artifact):
 
 
 def _controls(ir: np.ndarray, features: list[float]) -> dict:
-    """The control suite on a synthetic host, at the instrument's own defaults.
-    """
+    """The control suite on a synthetic host, at the instrument's own defaults."""
     trusted = (f_trusted_floor_hz(fx.DEFAULT_GATE_MS * 1e-3), fx.TRUSTED_CEILING_HZ)
     return fx._run_controls(
         ir, SR, features, gate_ms=fx.DEFAULT_GATE_MS, trusted_band_hz=trusted
@@ -652,8 +634,7 @@ def _band_edge_hz() -> float:
 
 
 def test_the_c3_control_reads_flat_at_the_bottom_of_the_classifiable_band():
-    """C3's known answer is flat at EVERY frequency a feature may be admitted at.
-    """
+    """C3's known answer is flat at EVERY frequency a feature may be admitted at."""
     verdict = _controls(_resonant_ir(+3.0), [_band_edge_hz(), RESONANCE_HZ])["verdict"]
     assert verdict["C3_max_false_positive_us"] < verdict["C3_limit_us"]
     assert verdict["failed"] == []
@@ -661,8 +642,7 @@ def test_the_c3_control_reads_flat_at_the_bottom_of_the_classifiable_band():
 
 
 def test_a_genuinely_non_minimum_phase_host_still_fails_c3():
-    """Removing the injection's own artifact is not a rubber stamp.
-    """
+    """Removing the injection's own artifact is not a rubber stamp."""
     host = ep.add_delayed_copy(_flat_ir(), fx.CONTROL_COMB_NMP_GAIN, 0.9, SR)
     verdict = _controls(host, [1800.0, RESONANCE_HZ])["verdict"]
     assert verdict["passes"] is False
@@ -671,8 +651,7 @@ def test_a_genuinely_non_minimum_phase_host_still_fails_c3():
 
 
 def test_the_c3_verdict_discloses_the_injection_bias_it_removed():
-    """#3480: a refusal has to say what moved, and only ``verdict`` rides one.
-    """
+    """#3480: a refusal has to say what moved, and only ``verdict`` rides one."""
     controls = _controls(_resonant_ir(+3.0), [_band_edge_hz(), RESONANCE_HZ])
     verdict = controls["verdict"]
     assert verdict["C3_limit_us"] == fx.CONTROL_MAX_ECHO_FALSE_POSITIVE_US == 10.0
@@ -687,8 +666,7 @@ def test_the_c3_verdict_discloses_the_injection_bias_it_removed():
 
 
 def test_the_bias_removal_is_defined_only_where_the_injection_is_minimum_phase():
-    """``|g| >= 1`` is signal, not artifact, and subtracting it would blind C3.
-    """
+    """``|g| >= 1`` is signal, not artifact, and subtracting it would blind C3."""
     trusted = (f_trusted_floor_hz(fx.DEFAULT_GATE_MS * 1e-3), fx.TRUSTED_CEILING_HZ)
     with pytest.raises(ValueError):
         ep.injection_excess_gd(
@@ -699,8 +677,7 @@ def test_the_bias_removal_is_defined_only_where_the_injection_is_minimum_phase()
 def test_failing_controls_withhold_the_phase_class_and_nothing_else(
     tmp_path, monkeypatch
 ):
-    """The gate is live, and it costs the PHASE test only.
-    """
+    """The gate is live, and it costs the PHASE test only."""
     monkeypatch.setattr(fx.controls, "CONTROL_MAX_FALSE_POSITIVE_US", 0.0)
     artifact = _classify(tmp_path, _resonant_ir(+3.0))
 
@@ -754,8 +731,7 @@ def test_lateral_per_driver_capture_classifies_without_inventing_timing(tmp_path
     pytest.param(("lateral",), None, NO_KEPT_TAKES, id="an_older_bank_with_no_run_manifest"),
 ])
 def test_each_way_to_reach_no_kept_take_refuses_under_its_own_name(tmp_path, capsys, phases, manifest, expected):
-    """#3480: one slug covered situations with different remedies.
-    """
+    """#3480: one slug covered situations with different remedies."""
     bundle, positions = _bundle(tmp_path, _resonant_ir(+3.0), phases=phases)
     if manifest == "refused":
         write_bundle_manifest(bundle, refused={path.stem for path in positions.glob("*.json")})
@@ -837,8 +813,7 @@ def test_a_kept_take_classifies_as_a_fresh_decode_of_its_recording_does(tmp_path
 
 
 def test_the_artifact_conforms_to_the_register(peak_artifact):
-    """The register's own reader types every row this instrument emits.
-    """
+    """The register's own reader types every row this instrument emits."""
     verdicts = read_feature_verdicts(peak_artifact)
     assert len(verdicts) == len(peak_artifact["rows"])
     for verdict, row in zip(verdicts, peak_artifact["rows"]):
@@ -866,8 +841,7 @@ def test_the_artifact_conforms_to_the_register(peak_artifact):
 def test_the_register_enumerates_exactly_the_columns_this_instrument_writes(
     peak_artifact, dip_artifact,
 ):
-    """``LAB_ROW_FIELDS`` is the packet's allowlist, so drift silently narrows it.
-    """
+    """``LAB_ROW_FIELDS`` is the packet's allowlist, so drift silently narrows it."""
     for artifact in (peak_artifact, dip_artifact):
         for row in artifact["rows"]:
             assert tuple(row) == LAB_ROW_FIELDS
@@ -876,8 +850,7 @@ def test_the_register_enumerates_exactly_the_columns_this_instrument_writes(
 def test_every_uncertainty_the_register_labels_is_a_column_that_exists(
     peak_artifact,
 ):
-    """Labels for columns, not for hopes.
-    """
+    """Labels for columns, not for hopes."""
     row = peak_artifact["rows"][0]
     labelled = set(LAB_ROW_UNCERTAINTY) | set(LAB_ROW_NOT_AN_UNCERTAINTY)
 
@@ -892,8 +865,7 @@ def test_every_uncertainty_the_register_labels_is_a_column_that_exists(
 def test_the_instrument_stamps_no_vertical_blindness_field(
     peak_artifact, dip_artifact,
 ):
-    """The capture geometry is disclosed ONCE, and not from here.
-    """
+    """The capture geometry is disclosed ONCE, and not from here."""
     for artifact in (peak_artifact, dip_artifact):
         assert "vertical_blind" not in artifact["measurement"]
         assert "vertical_blind_note" not in artifact["measurement"]
@@ -932,8 +904,7 @@ def test_the_artifact_states_every_threshold_it_used(peak_artifact):
 def test_the_operator_summary_is_one_line_per_row_under_any_disclosure(
     peak_artifact,
 ):
-    """What the view prints, owned beside the artifact whose columns it reads.
-    """
+    """What the view prints, owned beside the artifact whose columns it reads."""
     clean = fx.summary_lines(peak_artifact)
     assert len(clean) == len(peak_artifact["rows"])
     assert all(f"{row['hz']:.0f} Hz" in line for row, line in zip(peak_artifact["rows"], clean))
@@ -1191,8 +1162,7 @@ def test_the_artifact_carries_the_decay_field_with_units(peak_artifact):
 
 
 def test_the_vectorised_slope_matches_a_least_squares_fit():
-    """The group-delay derivative is a prefix-sum OLS; pin it against polyfit.
-    """
+    """The group-delay derivative is a prefix-sum OLS; pin it against polyfit."""
     rng = np.random.default_rng(4)
     y = np.cumsum(rng.normal(0, 0.01, 2048))
     lo = np.arange(2048) - 40
@@ -1233,8 +1203,7 @@ def test_a_requested_frequency_outside_that_band_is_not_classified(tmp_path):
 
 
 def test_a_quiet_delayed_copy_stays_minimum_phase():
-    """``|g| < 1`` keeps every zero inside the unit circle. This is physics.
-    """
+    """``|g| < 1`` keeps every zero inside the unit circle. This is physics."""
     from scipy.signal import tf2zpk
 
     impulse = np.zeros(64)
@@ -1286,8 +1255,7 @@ def test_a_refusal_exits_two_and_banks_nothing(tmp_path, capsys):
 def test_failed_controls_exit_zero_and_bank_their_own_disclosure(
     tmp_path, monkeypatch, capsys
 ):
-    """The round is not the casualty of its own known-answer check.
-    """
+    """The round is not the casualty of its own known-answer check."""
     monkeypatch.setattr(fx.controls, "CONTROL_MAX_FALSE_POSITIVE_US", 0.0)
     bundle, _ = _bundle(tmp_path, _resonant_ir(+3.0))
     code = cli.main(["classify-features", str(bundle)])

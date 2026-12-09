@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The measurement flow's household-facing vocabulary: the actor is the microphone.
-"""
+"""The measurement flow's household-facing vocabulary: the actor is the microphone."""
 
 from __future__ import annotations
 
@@ -100,8 +99,7 @@ ALLOWED_PHONE_LITERALS: dict[str, str] = {
 
 
 def _python_string_literals(source: str) -> list[str]:
-    """Every ``str`` constant in ``source`` except module/class/function docstrings.
-    """
+    """Every ``str`` constant in ``source`` except module/class/function docstrings."""
     tree = ast.parse(source)
     docstrings: set[int] = set()
     for node in ast.walk(tree):
@@ -129,8 +127,7 @@ _JS_STRING_RE = re.compile(
 
 
 def _blank_js_comments(source: str) -> str:
-    """Replace comment bodies with spaces, preserving every other character.
-    """
+    """Replace comment bodies with spaces, preserving every other character."""
     out = list(source)
     i, n = 0, len(source)
     state: str | None = None
@@ -188,8 +185,7 @@ _HTML_VISIBLE_ATTR_RE = re.compile(
 
 
 def _html_rendered_text(source: str) -> list[str]:
-    """What a household actually reads on the page.
-    """
+    """What a household actually reads on the page."""
     body = _HTML_INERT_RE.sub(" ", source)
     return [
         _HTML_TAG_RE.sub(" ", body),

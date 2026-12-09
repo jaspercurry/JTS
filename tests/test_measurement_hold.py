@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""jasper-control's measurement hold — the measurement window's third lease.
-"""
+"""jasper-control's measurement hold — the measurement window's third lease."""
 
 from __future__ import annotations
 
@@ -54,8 +53,7 @@ class Clock:
 
 
 def test_a_hold_expires_without_renewal():
-    """Test 3 of the plan. The whole crash-recovery story in one assertion.
-    """
+    """Test 3 of the plan. The whole crash-recovery story in one assertion."""
     clock = Clock()
     hold = mh.MeasurementHold(clock=clock)
 
@@ -152,8 +150,7 @@ def test_only_implemented_modes_are_accepted():
 
 
 def test_the_snapshot_reports_held_for_not_only_expiry():
-    """``held_for_s`` is what a stuck hold is visible through.
-    """
+    """``held_for_s`` is what a stuck hold is visible through."""
     clock = Clock()
     hold = mh.MeasurementHold(clock=clock)
     hold.acquire("seat-level")
@@ -301,8 +298,7 @@ def test_the_hold_route_rejects_a_missing_owner_and_an_unknown_mode(control_serv
 
 
 def test_a_held_measurement_declines_source_observed_volume(control_server):
-    """Test 2 of the plan. The jts3 fader war, at the route that caused it.
-    """
+    """Test 2 of the plan. The jts3 fader war, at the route that caused it."""
     base, fake = control_server
     _post(f"{base}/measurement/hold", {"owner": "seat-level"})
 
@@ -316,8 +312,7 @@ def test_a_held_measurement_declines_source_observed_volume(control_server):
 
 
 def test_repeated_declines_log_once_at_info_then_debug(control_server, caplog):
-    """The transition is the signal; the repetition is journal spam.
-    """
+    """The transition is the signal; the repetition is journal spam."""
     base, _ = control_server
     _post(f"{base}/measurement/hold", {"owner": "seat-level"})
 
@@ -420,8 +415,7 @@ _WRITE_CALLS = {"set", "adjust", "mute", "unmute"}
     ],
 )
 def test_every_authoritative_level_write_is_a_409(control_server, route, payload):
-    """The landing slider, the HID knob and an unmute, mid-sweep.
-    """
+    """The landing slider, the HID knob and an unmute, mid-sweep."""
     base, fake = control_server
     _post(f"{base}/measurement/hold", {"owner": "seat-level"})
 
@@ -447,8 +441,7 @@ def test_a_toggle_that_would_unmute_is_a_409(control_server):
 
 @pytest.mark.parametrize("payload", [{}, {"muted": True}])
 def test_mute_still_lands_while_held(control_server, payload):
-    """The emergency door, in both its shapes: explicit, and toggle-to-muted.
-    """
+    """The emergency door, in both its shapes: explicit, and toggle-to-muted."""
     base, fake = control_server
     _post(f"{base}/measurement/hold", {"owner": "seat-level"})
 
@@ -459,8 +452,7 @@ def test_mute_still_lands_while_held(control_server, payload):
 
 
 def test_a_toggle_mutes_when_the_latch_cannot_be_read(control_server, monkeypatch):
-    """The emergency door fails toward SILENCE, never toward a 502.
-    """
+    """The emergency door fails toward SILENCE, never toward a 502."""
     import jasper.control.server as srv_mod
 
     base, fake = control_server
@@ -485,8 +477,7 @@ def test_a_toggle_mutes_when_the_latch_cannot_be_read(control_server, monkeypatc
     ],
 )
 def test_a_refusal_is_its_own_vocabulary(control_server, caplog, route, payload, kind):
-    """A refused fader write is NOT a declined observation, and says so.
-    """
+    """A refused fader write is NOT a declined observation, and says so."""
     base, _ = control_server
     _post(f"{base}/measurement/hold", {"owner": "seat-level"})
 
@@ -503,8 +494,7 @@ def test_a_refusal_is_its_own_vocabulary(control_server, caplog, route, payload,
 
 
 def test_repeated_refusals_log_once_at_info_then_debug(control_server, caplog):
-    """A slider drag and a spun HID knob repeat; the transition is the signal.
-    """
+    """A slider drag and a spun HID knob repeat; the transition is the signal."""
     base, _ = control_server
     _post(f"{base}/measurement/hold", {"owner": "seat-level"})
 
@@ -518,8 +508,7 @@ def test_repeated_refusals_log_once_at_info_then_debug(control_server, caplog):
 
 
 def test_both_end_of_hold_lines_report_the_refusals(caplog):
-    """The demoted count reaches the journal on EVERY exit, not just the tidy one.
-    """
+    """The demoted count reaches the journal on EVERY exit, not just the tidy one."""
     clock = Clock()
     hold = mh.MeasurementHold(clock=clock)
 
@@ -626,8 +615,7 @@ async def test_the_hold_is_released_when_the_body_raises(monkeypatch):
 
 
 async def test_the_hold_is_released_when_the_body_is_cancelled(monkeypatch):
-    """Test 6 of the plan, second half.
-    """
+    """Test 6 of the plan, second half."""
     calls = _hold_transport(monkeypatch)
     entered = asyncio.Event()
 
@@ -669,8 +657,7 @@ async def test_a_409_refuses_the_window(monkeypatch):
 
 
 async def test_an_unreachable_jasper_control_is_fail_soft(monkeypatch, caplog):
-    """The one policy call worth stating out loud.
-    """
+    """The one policy call worth stating out loud."""
     calls: list[str] = []
 
     async def unreachable(path: str, body: dict) -> tuple[int, dict]:
@@ -710,8 +697,7 @@ async def test_a_non_409_refusal_is_fail_soft_too(monkeypatch):
 
 
 async def test_a_failed_first_acquire_is_retried_until_it_lands(monkeypatch):
-    """The refresh task is armed even when the FIRST acquire never landed.
-    """
+    """The refresh task is armed even when the FIRST acquire never landed."""
     monkeypatch.setattr(coordinator, "MEASUREMENT_LEASE_RETRY_SEC", 0.01)
     calls: list[tuple[str, dict]] = []
     landed = asyncio.Event()
@@ -740,8 +726,7 @@ async def test_a_failed_first_acquire_is_retried_until_it_lands(monkeypatch):
 
 
 async def test_a_soft_renewal_failure_keeps_cleanup_responsibility(monkeypatch):
-    """A lost renewal response may still have landed, so we still release.
-    """
+    """A lost renewal response may still have landed, so we still release."""
     monkeypatch.setattr(coordinator, "MEASUREMENT_LEASE_REFRESH_SEC", 0.01)
     monkeypatch.setattr(coordinator, "MEASUREMENT_LEASE_RETRY_SEC", 0.01)
     calls: list[tuple[str, dict]] = []
@@ -840,8 +825,7 @@ def _volume_state(path, *, status, opened_at, ceiling_s=None):
 
 
 def test_the_door_refuses_on_the_hold_with_no_statefile_at_all(tmp_path, monkeypatch):
-    """Test 7 of the plan.
-    """
+    """Test 7 of the plan."""
     state = tmp_path / "session_volume.json"
     assert not state.exists()
     monkeypatch.setattr(

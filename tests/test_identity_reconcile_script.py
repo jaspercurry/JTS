@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Test the deploy/bin/jasper-identity-reconcile shell script.
-"""
+"""Test the deploy/bin/jasper-identity-reconcile shell script."""
 from __future__ import annotations
 
 import pytest

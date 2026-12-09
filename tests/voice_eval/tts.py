@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Synthesize prompt audio via OpenAI TTS and cache it on disk.
-"""
+"""Synthesize prompt audio via OpenAI TTS and cache it on disk."""
 from __future__ import annotations
 
 import asyncio

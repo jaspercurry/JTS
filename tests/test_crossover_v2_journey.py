@@ -21,8 +21,7 @@ FORBIDDEN_IMPORT_ROOTS = ("jasper.web", "crossover_v2_flow")
 
 
 def _forbidden_imports(module: Path) -> list[str]:
-    """Every real import in ``module`` naming a forbidden root.
-    """
+    """Every real import in ``module`` naming a forbidden root."""
 
     tree = ast.parse(module.read_text(), filename=str(module))
     found: list[str] = []
@@ -61,8 +60,7 @@ def test_the_import_guard_sees_a_planted_violation(tmp_path):
 
 
 def test_no_domain_module_imports_the_host_or_the_legacy_flow():
-    """#2291's dependency direction, asserted over the WHOLE package.
-    """
+    """#2291's dependency direction, asserted over the WHOLE package."""
 
     package = (
         Path(__file__).resolve().parents[1]
@@ -81,8 +79,7 @@ def test_no_domain_module_imports_the_host_or_the_legacy_flow():
 
 
 def test_no_test_module_imports_the_conductor_test_file():
-    """#2291 5c-i's own result, held: the conductor test files have no importers.
-    """
+    """#2291 5c-i's own result, held: the conductor test files have no importers."""
 
     tests_dir = Path(__file__).resolve().parent
     modules = sorted(tests_dir.glob("*.py"))
@@ -140,8 +137,7 @@ def _package_suffix(dotted_name: str, package: str) -> list[str]:
 
 
 def _intra_package_edges(package: Path, dotted: str) -> dict[str, set[str]]:
-    """``{module: the sibling modules it imports}``, by bare module name.
-    """
+    """``{module: the sibling modules it imports}``, by bare module name."""
 
     modules = {path.stem for path in package.glob("*.py")} - {"__init__"}
     edges: dict[str, set[str]] = {}
@@ -183,8 +179,7 @@ def _import_cycle(edges: dict[str, set[str]]) -> tuple[str, ...] | None:
 
 
 def test_the_cycle_guard_sees_a_planted_cycle(tmp_path):
-    """The acyclicity guard's own positive control.
-    """
+    """The acyclicity guard's own positive control."""
 
     package = tmp_path / "tmpkg"
     package.mkdir()
@@ -198,8 +193,7 @@ def test_the_cycle_guard_sees_a_planted_cycle(tmp_path):
 
 
 def test_the_package_import_graph_stays_acyclic():
-    """#2662's G1: the DAG the package happens to be becomes the DAG it is.
-    """
+    """#2662's G1: the DAG the package happens to be becomes the DAG it is."""
 
     package = (
         Path(__file__).resolve().parents[1]

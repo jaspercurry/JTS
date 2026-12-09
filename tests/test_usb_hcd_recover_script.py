@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for deploy/bin/jasper-usb-hcd-recover and its unit.
-"""
+"""Tests for deploy/bin/jasper-usb-hcd-recover and its unit."""
 from __future__ import annotations
 
 import os
@@ -39,8 +38,7 @@ def _write_exec(path: Path, body: str) -> Path:
 
 
 class Harness:
-    """A fake platform-driver tree plus a fake kernel log.
-    """
+    """A fake platform-driver tree plus a fake kernel log."""
 
     def __init__(self, tmp_path: Path) -> None:
         self.bin_dir = tmp_path / "bin"

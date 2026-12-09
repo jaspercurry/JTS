@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The ACTIVE-endpoint convergence step (#2285 P7).
-"""
+"""The ACTIVE-endpoint convergence step (#2285 P7)."""
 
 from __future__ import annotations
 
@@ -125,8 +124,7 @@ def test_it_is_a_no_op_once_the_graph_is_at_the_ring(box):
 
 
 def test_a_commissioned_box_can_report_converged(box, monkeypatch):
-    """THE ENDPOINT PREDICATE, NOT THE ANCHOR ONE.
-    """
+    """THE ENDPOINT PREDICATE, NOT THE ANCHOR ONE."""
     from jasper.fanin import coupling_reconcile as cr
 
     box.applied = {"config": {"path": "/x.yml"}}
@@ -165,8 +163,7 @@ def test_graph_move_gate_order():
 
 
 def test_the_width_gate_does_not_refuse_the_graph_it_has_not_moved_yet():
-    """THE OTHER GATE THAT READS THE LOADED GRAPH, and why it needs no skip.
-    """
+    """THE OTHER GATE THAT READS THE LOADED GRAPH, and why it needs no skip."""
     from jasper.fanin.ring_readiness import (
         LoadedCamillaGraph,
         ring_edge_width_ready,
@@ -221,8 +218,7 @@ def test_any_non_empty_displacement_verdict_refuses(box, verdict):
 
 
 def test_an_anchor_riding_box_is_never_asked_the_divergence_question(box, monkeypatch):
-    """THE GUARD IS THE RECORD'S EXISTENCE, NOT ITS VERDICT.
-    """
+    """THE GUARD IS THE RECORD'S EXISTENCE, NOT ITS VERDICT."""
     asked: list[str] = []
     monkeypatch.setattr(
         "jasper.active_speaker.baseline_profile.applied_profile_displacement",
@@ -304,8 +300,7 @@ def test_the_explicit_operator_arm_is_untouched(monkeypatch):
 def test_a_convergence_that_raises_costs_the_box_its_convergence_not_its_reconcile(
     monkeypatch, caplog
 ):
-    """THE STEP RUNS AHEAD OF EVERYTHING THE PASS HAS ALWAYS DONE.
-    """
+    """THE STEP RUNS AHEAD OF EVERYTHING THE PASS HAS ALWAYS DONE."""
     import logging
     import types
 
@@ -353,8 +348,7 @@ def test_a_convergence_that_raises_costs_the_box_its_convergence_not_its_reconci
 def test_a_non_derived_raise_inside_the_cli_costs_only_the_convergence(
     box, monkeypatch
 ):
-    """THE AVAILABILITY WRAP, and why it is broad where its neighbours are narrow.
-    """
+    """THE AVAILABILITY WRAP, and why it is broad where its neighbours are narrow."""
     import types
 
     from jasper.fanin import converge as cv

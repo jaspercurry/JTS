@@ -22,8 +22,7 @@ _MARK = "design_axis_mark"
 
 
 def _grid(n: int = 2048) -> np.ndarray:
-    """An rFFT-shaped frequency axis — starting at DC, as a real one does.
-    """
+    """An rFFT-shaped frequency axis — starting at DC, as a real one does."""
     return np.linspace(0.0, 24000.0, n)
 
 
@@ -35,8 +34,7 @@ def _analysis(
     validity_floor_hz: float | None = None,
     summed: object | None = ...,  # type: ignore[assignment]
 ):
-    """A ProgramAnalysis-shaped double carrying only what the reducer reads.
-    """
+    """A ProgramAnalysis-shaped double carrying only what the reducer reads."""
 
     if summed is ...:
         hz = _grid() if freqs is None else freqs
@@ -57,8 +55,7 @@ def _analysis(
 
 
 def test_the_curve_is_the_shipped_decimate_then_smooth_not_a_second_copy():
-    """Asserted against the owners themselves, so a drifted copy cannot pass.
-    """
+    """Asserted against the owners themselves, so a drifted copy cannot pass."""
     from jasper.audio_measurement.analysis import smooth_fractional_octave
     from jasper.audio_measurement.spatial_combine import (
         decimate_curve_to_analysis_grid,
@@ -83,8 +80,7 @@ def test_the_curve_is_the_shipped_decimate_then_smooth_not_a_second_copy():
 
 
 def test_the_stimulus_id_and_mark_ride_through_unchanged():
-    """Comparability's two identity fields are carried, never re-derived.
-    """
+    """Comparability's two identity fields are carried, never re-derived."""
     reduced = measured_response_from_analysis(
         _analysis(stimulus_id="prog-xyz"), reference_mark=_MARK
     )
@@ -134,8 +130,7 @@ def test_a_curve_too_narrow_to_grade_still_reduces():
 
 
 def test_bins_below_the_captures_own_validity_floor_are_screened():
-    """The same clamp the cloud pipeline unions into its spec mask.
-    """
+    """The same clamp the cloud pipeline unions into its spec mask."""
     reduced = measured_response_from_analysis(
         _analysis(validity_floor_hz=500.0), reference_mark=_MARK
     )
@@ -171,8 +166,7 @@ def test_bins_below_the_captures_own_validity_floor_are_screened():
     ids=["absent", "nan", "inf", "string", "bool", "a_real_floor"],
 )
 def test_the_clamp_screens_only_for_a_finite_numeric_floor(floor, expected):
-    """The clamp itself, on an axis fine enough to expose every branch.
-    """
+    """The clamp itself, on an axis fine enough to expose every branch."""
     grid = np.array([0.25, 0.75, 5.0])
 
     assert round_evidence._validity_clamp(grid, floor) == expected
@@ -184,8 +178,7 @@ def test_the_clamp_screens_only_for_a_finite_numeric_floor(floor, expected):
     ids=["absent", "nan", "inf", "string"],
 )
 def test_a_floor_that_is_not_a_finite_number_screens_nothing(floor):
-    """"No evidence of a floor" is not "the floor is at zero".
-    """
+    """"No evidence of a floor" is not "the floor is at zero"."""
     reduced = measured_response_from_analysis(
         _analysis(validity_floor_hz=floor), reference_mark=_MARK
     )

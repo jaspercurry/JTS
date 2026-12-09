@@ -474,8 +474,7 @@ def _incident_program():
 
 
 def _incident_room(program, *, tone_rms: float, seed: int = 7) -> np.ndarray:
-    """A CHECK capture through two band-passed drivers, in a room with a floor.
-    """
+    """A CHECK capture through two band-passed drivers, in a room with a floor."""
     pcm = render_program_pcm(program)
     irs = [
         _band_impulse(180, 150.0, 4000.0, 1.0),
@@ -634,8 +633,7 @@ def test_a_misanchored_capture_has_no_valid_channel_map(monkeypatch):
 
 
 def test_the_near_tie_guard_alone_turns_that_verdict_into_a_retake(monkeypatch):
-    """Half the fix, in isolation.
-    """
+    """Half the fix, in isolation."""
     _use_full_band_locators(monkeypatch)
     prog = _incident_program()
     analysis = analyze_program_capture(
@@ -647,8 +645,7 @@ def test_the_near_tie_guard_alone_turns_that_verdict_into_a_retake(monkeypatch):
 
 
 def test_the_impossible_delta_alone_turns_that_verdict_into_a_retake(monkeypatch):
-    """The deferred half of #2644 (#2647), in isolation from the near-tie guard.
-    """
+    """The deferred half of #2644 (#2647), in isolation from the near-tie guard."""
     _use_full_band_locators(monkeypatch)
     prog = _incident_program()
     analysis = analyze_program_capture(
@@ -778,8 +775,7 @@ def test_a_genuinely_miswired_capture_still_gets_the_wiring_verdict(miswired):
 def test_ambiguity_needs_BOTH_readings_corroborated(
     monkeypatch, witness_scores, ambiguous
 ):
-    """The floor half of the guard, at a boundary no fixture can reach.
-    """
+    """The floor half of the guard, at a boundary no fixture can reach."""
     scores = iter(witness_scores)
     monkeypatch.setattr(
         "jasper.audio_measurement.program_analysis.locate._locate_in_window",
@@ -834,8 +830,7 @@ def test_check_keeps_its_first_witness_and_three_locates(monkeypatch, caplog, ru
     ],
 )
 def test_a_band_that_survives_no_bin_falls_back_to_full_band(band):
-    """The fallback `_earliest_strong_peak` promises in prose, pinned.
-    """
+    """The fallback `_earliest_strong_peak` promises in prose, pinned."""
     prog = _incident_program()
     cap = _incident_room(prog, tone_rms=QUIET_TONE_RMS) * 0.1
     stim = np.asarray(
@@ -997,8 +992,7 @@ def test_a_corrected_anchor_can_also_be_ambiguous(monkeypatch):
 
 
 def test_the_anchor_event_reports_the_ambiguity_it_found(monkeypatch):
-    """The margin was already logged; whether it was judged SMALL was not.
-    """
+    """The margin was already logged; whether it was judged SMALL was not."""
     _use_full_band_locators(monkeypatch)
     prog = _incident_program()
     records: list[logging.LogRecord] = []
@@ -1070,8 +1064,7 @@ def _measure_program(*, courtesy_prelude: bool = False):
 
 
 def _measure_room(program, *, room_rms: float = 3e-3, seed: int = 21) -> np.ndarray:
-    """A MEASURE capture through two band-passed drivers in a broadband room.
-    """
+    """A MEASURE capture through two band-passed drivers in a broadband room."""
     pcm = render_program_pcm(program)
     irs = [
         _band_impulse(180, 150.0, 6000.0, 1.0),
@@ -1090,8 +1083,7 @@ def _measure_pilot_spacing(program) -> int:
 
 
 def test_the_peakedness_margin_prefers_the_EMPTY_window(monkeypatch, caplog):
-    """The mechanism, on the numbers the field measured, with no fixture luck.
-    """
+    """The mechanism, on the numbers the field measured, with no fixture luck."""
     scores = iter((_FIELD_LO, _FIELD_HI))
     monkeypatch.setattr(
         "jasper.audio_measurement.program_analysis.locate._locate_in_window",
@@ -1125,8 +1117,7 @@ def test_the_peakedness_margin_prefers_the_EMPTY_window(monkeypatch, caplog):
 
 
 def test_a_measure_capture_with_both_pilots_present_keeps_its_timeline():
-    """The household-visible consequence, end to end on real samples.
-    """
+    """The household-visible consequence, end to end on real samples."""
     from jasper.active_speaker.crossover_v2 import capture_dispatch as _dispatch
 
     prog = _measure_program()

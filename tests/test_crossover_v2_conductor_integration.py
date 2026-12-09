@@ -82,8 +82,7 @@ def test_analysis_json_round_trips_trim_band_average_db():
 
 
 def test_the_accountability_reasons_are_gone_from_the_registry():
-    """No refusal, no registry row — the nanny burn-down's own bookkeeping.
-    """
+    """No refusal, no registry row — the nanny burn-down's own bookkeeping."""
     assert "driver_levels_disagree" not in REASON_REGISTRY
     assert "correction_not_an_improvement" not in REASON_REGISTRY
     assert "prescribed_correction_not_an_improvement" not in REASON_REGISTRY

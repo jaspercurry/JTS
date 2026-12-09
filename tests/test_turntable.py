@@ -59,8 +59,7 @@ def test_json_flag_is_accepted_before_or_after_the_subcommand(turntable):
 
 
 class FakeProtocolError(Exception):
-    """Stand-in for the vendored ``usb_turntable.ProtocolError``.
-    """
+    """Stand-in for the vendored ``usb_turntable.ProtocolError``."""
 
 
 def command_result(stdout: str, *, returncode: int = 0, stderr: str = ""):
@@ -68,8 +67,7 @@ def command_result(stdout: str, *, returncode: int = 0, stderr: str = ""):
 
 
 def make_queue(*outcomes):
-    """Return a callable that pops through ``outcomes`` in call order.
-    """
+    """Return a callable that pops through ``outcomes`` in call order."""
 
     remaining = list(outcomes)
 
@@ -147,8 +145,7 @@ class FakeController:
 
 
 class FakeControllerFactory:
-    """Stand-in for ``TurntableApi.controller``.
-    """
+    """Stand-in for ``TurntableApi.controller``."""
 
     def __init__(
         self, controller: "FakeController | list[FakeController | BaseException]"
@@ -709,8 +706,7 @@ def seed_offset(controller, degrees: str) -> None:
 def test_the_travel_envelope_is_one_constant_the_whole_tool_derives_from(
     turntable,
 ) -> None:
-    """Changing this number is an owner ruling, not a runtime decision.
-    """
+    """Changing this number is an owner ruling, not a runtime decision."""
     assert turntable.TRAVEL_ENVELOPE_DEGREES == 45.0
     assert turntable.MEASUREMENT_MAX_DEGREES == turntable.TRAVEL_ENVELOPE_DEGREES
     assert turntable.MEASUREMENT_MIN_DEGREES == -turntable.TRAVEL_ENVELOPE_DEGREES
@@ -953,8 +949,7 @@ def test_offset_retries_once_via_a_fresh_session_and_succeeds(turntable, capsys)
 def test_retry_opens_a_genuinely_different_controller_and_closes_the_first(
     turntable, capsys
 ) -> None:
-    """The retry must open a NEW session object, not reuse the failed one.
-    """
+    """The retry must open a NEW session object, not reuse the failed one."""
     first_controller = FakeController()
     first_controller.probe = record_and_queue(
         first_controller,
@@ -1219,8 +1214,7 @@ class _FakeProtocolErrorSubclass(FakeProtocolError):
 
 
 def test_protocol_error_subclass_is_never_retried(turntable, capsys) -> None:
-    """A subclass instance must propagate on the first attempt, no retry.
-    """
+    """A subclass instance must propagate on the first attempt, no retry."""
     api, factory, controller = fake_api(turntable)
     controller.turn_relative = record_and_queue(
         controller,
@@ -1322,8 +1316,7 @@ def test_second_attempt_open_failure_of_a_different_type_is_still_reported_as_re
 def test_should_fix_3_vendor_style_cause_chaining_never_implies_a_retry(
     turntable, capsys
 ) -> None:
-    """Regression for fix-round should-fix 3.
-    """
+    """Regression for fix-round should-fix 3."""
     api, factory, controller = fake_api(turntable)
 
     def _raise_with_vendor_style_cause(*_args, **_kwargs):
@@ -1377,8 +1370,7 @@ def _vendor_protocol_modules():
 
 
 class _FakeMonotonicClock:
-    """Advances synthetic time on every call -- no real sleeping, no flakes.
-    """
+    """Advances synthetic time on every call -- no real sleeping, no flakes."""
 
     def __init__(self, start: float = 1_000.0, step: float = 0.05) -> None:
         self._now = start

@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""One owner arbitrates the main fader; 18 writers had nothing between them.
-"""
+"""One owner arbitrates the main fader; 18 writers had nothing between them."""
 
 from __future__ import annotations
 
@@ -30,8 +29,7 @@ MEASUREMENT_DB = -12.5
 
 
 class _DoorRaised(Exception):
-    """A door that raises something the fail-closed set does not name.
-    """
+    """A door that raises something the fail-closed set does not name."""
 
 
 class _Fader:
@@ -114,8 +112,7 @@ async def test_household_declared_under_a_claim_records_but_never_writes():
 async def test_the_release_lands_on_the_household_level_declared_meanwhile(
     declared,
 ):
-    """A deferred household intent is not lost — it is what the release gives.
-    """
+    """A deferred household intent is not lost — it is what the release gives."""
     fader = _Fader()
     owner = await _household(fader)
     claim = await owner.acquire_level(
@@ -132,8 +129,7 @@ async def test_the_release_lands_on_the_household_level_declared_meanwhile(
 async def test_a_level_release_restores_outright_and_is_not_clamped_to_now(
     level,
 ):
-    """Level releases are not duck releases: clamping strands the fader.
-    """
+    """Level releases are not duck releases: clamping strands the fader."""
     fader = _Fader()
     owner = await _household(fader)
     claim = await owner.acquire_level(ClaimKind.SESSION_MEASUREMENT, level)
@@ -157,8 +153,7 @@ async def test_commissioning_outranks_a_live_measurement_claim():
 
 
 async def test_a_claim_recorded_under_a_higher_one_is_held_without_writing():
-    """A claim that only asked to be RECORDED cannot fail to be established.
-    """
+    """A claim that only asked to be RECORDED cannot fail to be established."""
     fader = _Fader()
     owner = await _household(fader)
     await owner.acquire_level(ClaimKind.COMMISSIONING, -6.0)
@@ -277,8 +272,7 @@ async def test_the_positive_proof_line_says_the_proof_ran(caplog):
 async def test_an_empty_observed_db_means_the_fader_could_not_be_read(
     caplog, readable, observed_is_empty,
 ):
-    """#2085: the one clean discriminator on a refusal line.
-    """
+    """#2085: the one clean discriminator on a refusal line."""
     fader = _Fader()
     owner = await _household(fader)
     claim = await owner.acquire_level(
@@ -324,8 +318,7 @@ async def test_a_household_declaration_that_cannot_be_confirmed_says_so():
 async def test_a_setter_that_reports_success_without_moving_is_not_believed(
     kind,
 ):
-    """Every write confirms through an independent readback.
-    """
+    """Every write confirms through an independent readback."""
     fader = _Fader()
     owner = await _household(fader)
     fader.lies = True
@@ -339,8 +332,7 @@ async def test_a_setter_that_reports_success_without_moving_is_not_believed(
 
 
 async def test_the_owner_does_not_rewrite_a_level_the_fader_already_carries():
-    """Arbitration re-derives the whole target; that must not become churn.
-    """
+    """Arbitration re-derives the whole target; that must not become churn."""
     fader = _Fader()
     owner = await _household(fader)
     fader.writes.clear()
@@ -351,8 +343,7 @@ async def test_the_owner_does_not_rewrite_a_level_the_fader_already_carries():
 
 
 async def test_a_fader_that_drifted_off_the_level_is_repaired_not_skipped():
-    """Skipping a redundant write must never mean skipping the check.
-    """
+    """Skipping a redundant write must never mean skipping the check."""
     fader = _Fader()
     owner = await _household(fader)
     fader.db = HOUSEHOLD_DB - 9.0
@@ -365,8 +356,7 @@ async def test_a_fader_that_drifted_off_the_level_is_repaired_not_skipped():
 
 
 async def test_a_refused_claim_hands_the_fader_back_instead_of_stranding_it():
-    """The clamp shape: the write lands somewhere else and cannot confirm.
-    """
+    """The clamp shape: the write lands somewhere else and cannot confirm."""
     fader = _Fader()
     owner = await _household(fader)
     # Below the measurement level, above the household one — so the refused
@@ -383,8 +373,7 @@ async def test_a_refused_claim_hands_the_fader_back_instead_of_stranding_it():
 
 
 async def test_a_door_that_raises_leaves_no_claim_stranded_in_the_ledger():
-    """B1. A raise from the injected door must not leave a claim held.
-    """
+    """B1. A raise from the injected door must not leave a claim held."""
     fader = _Fader()
     owner = await _household(fader)
     fader.raise_on_write = True
@@ -412,8 +401,7 @@ async def test_release_is_idempotent_and_safe_against_nothing_held():
 
 
 async def test_every_write_the_owner_makes_goes_through_the_injected_door():
-    """The clamp cannot be routed around: there is no second write path.
-    """
+    """The clamp cannot be routed around: there is no second write path."""
     fader = _Fader()
     owner = await _household(fader)
     claim = await owner.acquire_level(
@@ -429,8 +417,7 @@ async def test_every_write_the_owner_makes_goes_through_the_injected_door():
 
 
 def test_no_owner_is_registered_until_a_process_installs_one():
-    """``None`` is an honest answer, not a hole to plug.
-    """
+    """``None`` is an honest answer, not a hole to plug."""
     assert volume_owner() is None
 
 
@@ -453,8 +440,7 @@ async def test_the_registration_replaces_rather_than_stacks():
 
 
 async def test_the_registered_owner_is_the_one_that_arbitrates():
-    """Registration hands back a live owner, not a copy of one.
-    """
+    """Registration hands back a live owner, not a copy of one."""
     assert volume_owner() is None
     fader = _Fader()
     install_volume_owner(await _household(fader))
@@ -472,8 +458,7 @@ async def test_the_registered_owner_is_the_one_that_arbitrates():
 
 
 def test_request_threads_on_their_own_event_loops_share_one_owner():
-    """jasper-web runs each request's ``asyncio.run`` on its own thread.
-    """
+    """jasper-web runs each request's ``asyncio.run`` on its own thread."""
     fader = _Fader()
     owner = _owner(fader)
     asyncio.run(owner.declare_household_level_db(HOUSEHOLD_DB))
@@ -528,8 +513,7 @@ def test_request_threads_on_their_own_event_loops_share_one_owner():
 
 
 async def test_relevel_moves_a_held_claim_in_one_write():
-    """The floor-tone slider shape: the claim outlives the level it was taken at.
-    """
+    """The floor-tone slider shape: the claim outlives the level it was taken at."""
     fader = _Fader()
     owner = await _household(fader)
     claim = await owner.acquire_level(ClaimKind.COMMISSIONING, -24.0)
@@ -565,8 +549,7 @@ async def test_relevelling_a_claim_nobody_holds_is_refused():
 
 
 async def test_a_relevel_that_cannot_be_established_keeps_the_claim():
-    """FAIL-CLOSED HERE MEANS FAIL QUIET, and this is why it is not an unwind.
-    """
+    """FAIL-CLOSED HERE MEANS FAIL QUIET, and this is why it is not an unwind."""
     fader = _Fader()
     owner = await _household(fader)
     claim = await owner.acquire_level(ClaimKind.COMMISSIONING, -24.0)
@@ -627,8 +610,7 @@ async def test_interrupted_relevel_retains_the_callers_claim(failure):
 async def test_an_unconfirmed_relevel_never_raises_the_effective_level(
     held_db, requested_db
 ):
-    """THE PROPERTY, stated over the whole direction space rather than a case.
-    """
+    """THE PROPERTY, stated over the whole direction space rather than a case."""
     fader = _Fader()
     owner = await _household(fader)
     claim = await owner.acquire_level(ClaimKind.COMMISSIONING, held_db)

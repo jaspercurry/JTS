@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Static guardrails for web wizard UI/security conventions.
-"""
+"""Static guardrails for web wizard UI/security conventions."""
 from __future__ import annotations
 
 import ast
@@ -184,8 +183,7 @@ class _WizardRequest:
         self._handler = h
 
     def _record_status(self, status, *args, **kwargs):  # noqa: ANN001
-        """Latch the FIRST status, and refuse a second.
-        """
+        """Latch the FIRST status, and refuse a second."""
         if self.status is not None:
             raise AssertionError(
                 f"handler responded twice: {self.status} then {int(status)} "

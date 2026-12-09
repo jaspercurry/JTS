@@ -185,8 +185,7 @@ def test_python_outputd_buffer_contract_matches_rust_validator():
 
 
 def test_packaged_outputd_buffer_defaults_are_mutually_coherent():
-    """The packaged defaults must satisfy outputd's own buffer/period rule.
-    """
+    """The packaged defaults must satisfy outputd's own buffer/period rule."""
 
     assert (
         outputd_dac_buffer_pair_error(
@@ -216,8 +215,7 @@ _OUTPUTD_LABEL = "/var/lib/jasper/outputd.env"
 
 
 def test_buffer_pair_refusal_names_the_layer_that_holds_the_losing_value():
-    """The Rust mirror names the keys; an operator needs the FILE.
-    """
+    """The Rust mirror names the keys; an operator needs the FILE."""
 
     operator = outputd_env_buffer_pair_error(
         base_env={OUTPUTD_DAC_BUFFER_KEY: "1536"},
@@ -265,8 +263,7 @@ def test_buffer_pair_refusal_is_the_bare_rust_mirror_without_labels():
 
 
 def test_buffer_pair_refusal_quotes_the_override_store_that_wrote_the_line():
-    """jts.local's live #2489 shape: the store, not a hand-edited file.
-    """
+    """jts.local's live #2489 shape: the store, not a hand-edited file."""
 
     detail = outputd_env_buffer_pair_error(
         base_env={},
@@ -379,8 +376,7 @@ def test_usb_direct_period_matches_rust_bounds(raw, expected, invalid):
 
 
 def test_packaged_outputd_defaults_match_the_rust_daemon():
-    """The two outputd frame defaults have ONE owner: the daemon that runs them.
-    """
+    """The two outputd frame defaults have ONE owner: the daemon that runs them."""
     config_rs = (ROOT / "rust" / "jasper-outputd" / "src" / "config.rs").read_text(
         encoding="utf-8"
     )

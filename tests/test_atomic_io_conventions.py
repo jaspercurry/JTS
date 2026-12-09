@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Ratchet: no NEW hand-rolled tempfile+rename writers outside atomic_io.
-"""
+"""Ratchet: no NEW hand-rolled tempfile+rename writers outside atomic_io."""
 from __future__ import annotations
 
 import ast

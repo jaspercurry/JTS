@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for jasper.audio_control.volume_coordinator.
-"""
+"""Unit tests for jasper.audio_control.volume_coordinator."""
 from __future__ import annotations
 
 import asyncio
@@ -757,8 +756,7 @@ async def test_observe_airplay_moves_the_camilla_master(tmp_path):
 async def test_observe_airplay_while_muted_turns_on_initial(
     tmp_path, initial, expect_accepted,
 ):
-    """`observation_initial` is the whole session-start guard (ADR-0206).
-    """
+    """`observation_initial` is the whole session-start guard (ADR-0206)."""
     coord, _, _ = _real_coord(tmp_path, active={"aplactive": True}, level=70)
     await coord.set_muted(True)
     assert coord.get_volume_state().pre_mute_level is not None
@@ -811,8 +809,7 @@ async def test_get_camilla_target_db_preserves_degraded_push_guard(tmp_path):
 
 
 async def test_set_camilla_fast_spin_regression(tmp_path):
-    """Fast remote spin batching 3 detents (+12% / +6 dB) with no session.
-    """
+    """Fast remote spin batching 3 detents (+12% / +6 dB) with no session."""
     coord, cam, _ = _real_coord(
         tmp_path,
         active={},
@@ -836,8 +833,7 @@ async def test_set_camilla_fast_spin_regression(tmp_path):
 
 
 async def test_a_measurement_claim_outranks_a_household_volume_set(tmp_path):
-    """The household write is a CLAIM now, and it can be outranked.
-    """
+    """The household write is a CLAIM now, and it can be outranked."""
     coord, cam, _ = _real_coord(
         tmp_path, active={}, db=percent_to_db(40), level=40,
     )
@@ -871,8 +867,7 @@ async def test_a_measurement_claim_outranks_a_household_volume_set(tmp_path):
     ],
 )
 async def test_the_level_doors_refuse_every_write_while_measuring(tmp_path, door):
-    """The voice tools reach these IN-PROCESS, never through jasper-control.
-    """
+    """The voice tools reach these IN-PROCESS, never through jasper-control."""
     coord, cam, persistence = _real_coord(tmp_path, active={}, level=60)
     await coord.note_measurement_active(True)
 
@@ -945,8 +940,7 @@ async def test_mute_still_lands_while_measuring(tmp_path, door):
 async def test_a_stranded_measurement_flag_lapses_at_the_autoclear(
     tmp_path, monkeypatch, caplog,
 ):
-    """The voice rollback path can drop note_measurement_active(False).
-    """
+    """The voice rollback path can drop note_measurement_active(False)."""
     now = [0.0]
     monkeypatch.setattr(voice_measurement, "measurement_monotonic", lambda: now[0])
     coord, cam, _ = _real_coord(
@@ -1011,8 +1005,7 @@ async def test_get_camilla_target_db_uses_effective_temporary_mute(tmp_path):
 
 
 async def test_get_camilla_target_db_refreshes_from_disk(tmp_path):
-    """Cross-process staleness guard for the duck-restore path.
-    """
+    """Cross-process staleness guard for the duck-restore path."""
     coord, _, persistence = _coord(
         tmp_path, active={"aplactive": True}, level=38,
     )

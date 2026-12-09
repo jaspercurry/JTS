@@ -1,5 +1,4 @@
-"""Tests for the voice provider catalog's barge-in capability declaration.
-"""
+"""Tests for the voice provider catalog's barge-in capability declaration."""
 from __future__ import annotations
 
 import pytest

@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the conversation-capture integration in jasper.voice_daemon.
-"""
+"""Tests for the conversation-capture integration in jasper.voice_daemon."""
 
 from __future__ import annotations
 

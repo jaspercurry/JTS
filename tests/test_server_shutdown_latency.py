@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pins the conftest `socketserver` shutdown-latency shim.
-"""
+"""Pins the conftest `socketserver` shutdown-latency shim."""
 
 from __future__ import annotations
 
@@ -64,8 +63,7 @@ def test_default_poll_interval_is_the_fast_shim() -> None:
 
 
 def test_teardown_does_not_wait_a_stdlib_poll_interval() -> None:
-    """Behavioural guard: teardown must not cost ~0.5 s per server.
-    """
+    """Behavioural guard: teardown must not cost ~0.5 s per server."""
 
     assert min(_cycle() for _ in range(3)) < 0.2
 
@@ -73,8 +71,7 @@ def test_teardown_does_not_wait_a_stdlib_poll_interval() -> None:
 def test_an_explicit_poll_interval_still_wins(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The shim rebinds only the DEFAULT; an explicit argument overrides it.
-    """
+    """The shim rebinds only the DEFAULT; an explicit argument overrides it."""
 
     forwarded: list[float] = []
 

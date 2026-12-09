@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""ENV_FILES must be a superset of EVERY unit's persistent EnvironmentFile=.
-"""
+"""ENV_FILES must be a superset of EVERY unit's persistent EnvironmentFile=."""
 from __future__ import annotations
 
 import re

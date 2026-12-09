@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Behaviour pin for tests/js/_loader.mjs's buildFunction(strictImports).
-"""
+"""Behaviour pin for tests/js/_loader.mjs's buildFunction(strictImports)."""
 import json
 import shutil
 import subprocess

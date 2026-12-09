@@ -46,8 +46,7 @@ def _stub_measurement_gate(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def hold_calls(monkeypatch):
-    """Stub the third lease's transport, and hand the log to any test.
-    """
+    """Stub the third lease's transport, and hand the log to any test."""
     calls: list[tuple[str, dict]] = []
 
     async def fake_hold_command(path: str, body: dict) -> tuple[int, dict]:
@@ -59,8 +58,7 @@ def hold_calls(monkeypatch):
 
 
 async def test_skip_both_leaves_only_the_volume_hold(monkeypatch, hold_calls):
-    """With voice and music isolation skipped, no UDS traffic happens.
-    """
+    """With voice and music isolation skipped, no UDS traffic happens."""
     uds_calls: list[str] = []
 
     async def fake_uds(path, cmd, **kw):
@@ -343,8 +341,7 @@ async def test_custom_owner_lost_acquire_runs_owner_scoped_cleanup(monkeypatch):
 
 
 def test_mux_gate_abort_ladder_fires_before_mux_lease_expiry():
-    """Pin the ladder's worst-case abort time, not the constants' ordering.
-    """
+    """Pin the ladder's worst-case abort time, not the constants' ordering."""
 
     refresh = coordinator.MEASUREMENT_GATE_REFRESH_SEC
     abort = coordinator.MEASUREMENT_GATE_ABORT_SEC
@@ -364,8 +361,7 @@ def test_mux_gate_abort_ladder_fires_before_mux_lease_expiry():
 
 
 def _simulate_gate_abort(monkeypatch, acquire_costs: tuple[float, ...]) -> float:
-    """Run the REAL refresh loop on a virtual clock; return the abort instant.
-    """
+    """Run the REAL refresh loop on a virtual clock; return the abort instant."""
 
     clock = {"t": 0.0}
     aborted: list[float] = []
@@ -452,8 +448,7 @@ def _simulate_gate_abort(monkeypatch, acquire_costs: tuple[float, ...]) -> float
 def test_gate_abort_ladder_stays_inside_its_modelled_bound(
     monkeypatch, cost_fractions,
 ):
-    """The loop must still behave the way the arithmetic pin models it.
-    """
+    """The loop must still behave the way the arithmetic pin models it."""
 
     command = coordinator.MEASUREMENT_GATE_COMMAND_TIMEOUT_SEC
     costs = tuple(fraction * command for fraction in cost_fractions)
@@ -887,8 +882,7 @@ async def test_window_b_blocked_while_window_a_restore_in_flight(monkeypatch):
 
 
 def test_every_deferred_relative_import_resolves():
-    """The jasper-control reads are deferred, so nothing executes them here.
-    """
+    """The jasper-control reads are deferred, so nothing executes them here."""
     import ast
     import importlib.util
     from pathlib import Path

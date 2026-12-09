@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Contract: one owner for the correction-lane ``aplay`` spawn.
-"""
+"""Contract: one owner for the correction-lane ``aplay`` spawn."""
 from __future__ import annotations
 
 import subprocess
@@ -19,8 +18,7 @@ from jasper.audio_measurement.correction_lane import (
 
 
 def test_builder_produces_the_one_true_argv() -> None:
-    """``aplay -D <lane> -q <wav>`` — every caller, one order.
-    """
+    """``aplay -D <lane> -q <wav>`` — every caller, one order."""
     assert correction_play_argv("/tmp/marker.wav") == [
         "aplay", "-D", CORRECTION_SUBSTREAM, "-q", "/tmp/marker.wav",
     ]
@@ -67,8 +65,7 @@ def test_popen_wizard_shape(monkeypatch) -> None:
 
 
 def test_popen_operator_cli_shape(monkeypatch) -> None:
-    """Popen(argv, stdout=None, stderr=None) — the inherit-stdio shape.
-    """
+    """Popen(argv, stdout=None, stderr=None) — the inherit-stdio shape."""
     captured: dict[str, object] = {}
 
     def fake_popen(*args, **kwargs):

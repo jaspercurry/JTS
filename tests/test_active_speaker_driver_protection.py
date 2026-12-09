@@ -94,8 +94,7 @@ def test_hf_measurement_ceiling_matches_worked_examples(
 
 
 def test_ceiling_never_exceeds_the_lf_cap_less_the_sensitivity_delta() -> None:
-    """The anti-runaway direction, over the whole realistic input envelope.
-    """
+    """The anti-runaway direction, over the whole realistic input envelope."""
 
     for lf_cap in (0.0, -8.0, -20.0, -30.0, -55.0):
         for sens_hf, sens_lf in (
@@ -130,8 +129,7 @@ def test_negative_delta_runs_out_of_headroom_at_the_global_test_ceiling() -> Non
 
 
 def test_a_swapped_declaration_is_not_caught_by_the_ledger() -> None:
-    """The residual the retirement leaves, pinned so it cannot be forgotten.
-    """
+    """The residual the retirement leaves, pinned so it cannot be forgotten."""
 
     swapped = derive_hf_measurement_ceiling_dbfs(
         declared_lf_driver_cap_dbfs=0.0,

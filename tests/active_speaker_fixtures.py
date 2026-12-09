@@ -340,8 +340,7 @@ def mono_output_topology(
 
 
 def passive_stereo_output_topology() -> OutputTopology:
-    """Full-range passive left+right mains with no subwoofer.
-    """
+    """Full-range passive left+right mains with no subwoofer."""
     return OutputTopology.from_mapping({
         "artifact_schema_version": 1,
         "kind": OUTPUT_TOPOLOGY_KIND,
@@ -386,8 +385,7 @@ PASSIVE_ONLY_DAC_LABEL = "Bench passive-only DAC"
 
 
 def register_passive_only_dac(monkeypatch) -> DacProfile:
-    """Register a synthetic DAC that declares NO active outputd lane.
-    """
+    """Register a synthetic DAC that declares NO active outputd lane."""
 
     profile = DacProfile(
         id=PASSIVE_ONLY_DAC_ID,

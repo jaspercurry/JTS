@@ -330,8 +330,7 @@ def test_the_history_is_empty_when_no_round_banked_a_candidate(tmp_path):
 
 
 def test_the_history_carries_every_declared_structural_axis(tmp_path):
-    """#3484: the cross-round surface stops being trim-only.
-    """
+    """#3484: the cross-round surface stops being trim-only."""
     root = tmp_path / "bundles"
     root.mkdir()
     _sibling_bundle(
@@ -409,8 +408,7 @@ def _bank_candidate_take(
     round_dir: Path, *, take_id: str, candidate_id: str, position_deg: int,
     phase: str | None = None,
 ) -> None:
-    """One banked take carrying the candidate it measured.
-    """
+    """One banked take carrying the candidate it measured."""
     positions = round_dir / "positions"
     positions.mkdir(parents=True, exist_ok=True)
     (positions / f"{take_id}.json").write_text(json.dumps({
@@ -483,8 +481,7 @@ def test_candidates_groups_the_takes_by_the_candidate_they_measured(tmp_path):
 def test_the_session_block_reads_the_declaration_the_caller_resolved(
     tmp_path, stored, room,
 ):
-    """The room comes from the path the CALLER hands in, never an on-box read.
-    """
+    """The room comes from the path the CALLER hands in, never an on-box read."""
     session, _ = _bundle(tmp_path)
     declared = tmp_path / "declared-geometry.json"
     if stored is not None:
@@ -517,8 +514,7 @@ def test_a_declaration_the_packet_cannot_read_names_its_refused_field(tmp_path):
 def test_an_unbanked_declaration_never_reads_the_machine_building_the_packet(
     tmp_path,
 ):
-    """No path handed in means NO ROOM — not whatever this machine declares.
-    """
+    """No path handed in means NO ROOM — not whatever this machine declares."""
     session, _ = _bundle(tmp_path)
 
     block = build_crossover_evidence_packet(session)["session"]["declared_geometry"]

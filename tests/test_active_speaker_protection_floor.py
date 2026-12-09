@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Contract pins for the declared tweeter protection floor (issue #2491).
-"""
+"""Contract pins for the declared tweeter protection floor (issue #2491)."""
 
 from __future__ import annotations
 
@@ -305,8 +304,7 @@ def test_declared_floor_reader_takes_the_strictest_highpass_and_nothing_else() -
 
 def test_the_crossover_corner_reader_takes_the_highest_because_highpasses_compound(
 ) -> None:
-    """``max``, not ``min``: cascaded high-passes compound.
-    """
+    """``max``, not ``min``: cascaded high-passes compound."""
 
     topology = mono_output_topology()
     base = _below_floor_preset(topology)
@@ -410,8 +408,7 @@ def test_baseline_emit_refuses_a_below_floor_crossover_by_name(caplog) -> None:
 
 
 def test_baseline_emit_accepts_a_crossover_exactly_at_the_declared_floor() -> None:
-    """The boundary, matched to the shared predicate rather than chosen afresh.
-    """
+    """The boundary, matched to the shared predicate rather than chosen afresh."""
 
     topology = mono_output_topology()
     preset = _preset(topology, _preview(topology, fc_hz=5000, tweeter_floor_hz=5000))
@@ -436,8 +433,7 @@ def test_baseline_emit_accepts_a_crossover_above_the_declared_floor() -> None:
 
 
 def test_baseline_emit_invents_no_floor_where_the_operator_declared_none() -> None:
-    """The never-nanny direction, and the one place this gate could over-block.
-    """
+    """The never-nanny direction, and the one place this gate could over-block."""
 
     topology = mono_output_topology()
     preset = _preset(topology, _preview(topology, fc_hz=2000, tweeter_floor_hz=None))
@@ -460,8 +456,7 @@ def test_baseline_emitter_uses_the_declared_floor_gate() -> None:
 def test_the_gate_refuses_a_declared_floor_with_no_readable_crossover_corner(
     caplog,
 ) -> None:
-    """Fail-closed: an unreadable corner must not pass as "nothing to compare".
-    """
+    """Fail-closed: an unreadable corner must not pass as "nothing to compare"."""
 
     topology = mono_output_topology()
     preset = dataclasses.replace(_below_floor_preset(topology), crossover_regions=())
@@ -478,8 +473,7 @@ def test_the_gate_refuses_a_declared_floor_with_no_readable_crossover_corner(
 def test_the_commissioning_flow_still_stages_a_below_floor_graph_on_purpose(
     tmp_path: Path,
 ) -> None:
-    """The scope boundary, pinned so a later widening has to argue with a test.
-    """
+    """The scope boundary, pinned so a later widening has to argue with a test."""
 
     topology = mono_output_topology()
     preview = _preview(topology, fc_hz=2000, tweeter_floor_hz=5000)
@@ -497,8 +491,7 @@ def test_the_commissioning_flow_still_stages_a_below_floor_graph_on_purpose(
 
 @pytest.mark.parametrize("emitter", ["startup", "commissioning"])
 def test_the_ungated_emitters_still_emit_a_below_floor_graph(emitter: str) -> None:
-    """The other half of the scope boundary — one case per ungated emitter.
-    """
+    """The other half of the scope boundary — one case per ungated emitter."""
 
     topology = mono_output_topology()
     preset = _below_floor_preset(topology)

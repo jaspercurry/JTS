@@ -109,8 +109,7 @@ async def test_manual_start_refused_when_measurement_active(caplog):
 
 
 async def test_manual_start_at_the_spend_cap_cues_and_refuses(caplog):
-    """A press at the daily cap answers audibly, like the wake path.
-    """
+    """A press at the daily cap answers audibly, like the wake path."""
     wl = _make_wake_loop(cues=_SpyCues())
     wl._spend_cap = types.SimpleNamespace(allowed=lambda: False)
 
@@ -183,8 +182,7 @@ async def test_manual_start_refused_when_paused_asks_for_an_early_retry(
 async def test_manual_start_failure_cues_the_cause(
     connection_drops, detail, expected_slug,
 ):
-    """A press whose turn dies still answers, and names the real cause.
-    """
+    """A press whose turn dies still answers, and names the real cause."""
     paused = False
 
     async def _begin_turn_that_fails(**_kwargs) -> None:
@@ -209,8 +207,7 @@ async def test_manual_start_failure_cues_the_cause(
 
 
 async def test_manual_start_cleanup_failure_still_cues_the_refusal(caplog):
-    """A cleanup failure after a failed begin must not swallow the cue.
-    """
+    """A cleanup failure after a failed begin must not swallow the cue."""
     wl = _make_wake_loop(cues=_SpyCues())
 
     async def _begin_turn_that_fails(**_kwargs) -> None:
@@ -231,8 +228,7 @@ async def test_manual_start_cleanup_failure_still_cues_the_refusal(caplog):
 
 
 async def test_manual_refusal_cue_does_not_hold_up_the_reply():
-    """The reply must not wait out the cue it just started.
-    """
+    """The reply must not wait out the cue it just started."""
     played = asyncio.Event()
     class _SlowCues:
         async def play(self, slug: str) -> bool:
@@ -432,8 +428,7 @@ async def test_manual_mic_loop_forwards_only_active_source():
 
 
 def _ptt_only_wake_loop():
-    """A speaker with NO microphone of its own and one push-to-talk source.
-    """
+    """A speaker with NO microphone of its own and one push-to-talk source."""
     from jasper.voice.turn_lifecycle import State
     from tests._manual_mics import remote_mic
 
@@ -564,8 +559,7 @@ async def test_a_press_from_an_unarmed_remote_is_cued_only_if_registered(
 
 
 async def test_source_less_refusal_reads_the_single_derivation():
-    """The refusal consults `_push_to_talk.only`, not its own `_mic is None`.
-    """
+    """The refusal consults `_push_to_talk.only`, not its own `_mic is None`."""
     from jasper.voice.turn_lifecycle import State
 
     wl = _ptt_only_wake_loop()
@@ -582,8 +576,7 @@ async def test_source_less_refusal_reads_the_single_derivation():
 
 
 async def test_no_room_mic_outranks_the_transient_gates():
-    """Permanent shape beats transient state.
-    """
+    """Permanent shape beats transient state."""
     from jasper.voice.turn_lifecycle import State
 
     wl = _ptt_only_wake_loop()

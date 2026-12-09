@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The seam between the conductor and ``crossover_v2.admission`` (#2291 5a-vi).
-"""
+"""The seam between the conductor and ``crossover_v2.admission`` (#2291 5a-vi)."""
 
 import pytest
 
@@ -30,8 +29,7 @@ UNMAPPED_EVENT = "correction.crossover_v2_begin_decision_kind_unmapped"
 
 
 def test_an_overspent_meter_still_raises_the_flows_own_error(monkeypatch):
-    """The ledger's refusal reaches callers as ``CrossoverV2FlowError``.
-    """
+    """The ledger's refusal reaches callers as ``CrossoverV2FlowError``."""
     fakes = FakeSeams()
     c = _conductor(fakes)
     _run_phase(c, 1, 1)
@@ -49,8 +47,7 @@ def test_an_overspent_meter_still_raises_the_flows_own_error(monkeypatch):
 
 
 def test_every_begin_decision_kind_is_handled(caplog):
-    """The catch-all must not answer for a kind nobody wired.
-    """
+    """The catch-all must not answer for a kind nobody wired."""
     c = _conductor(FakeSeams())
     c._slot_attempts[c._slot_of_index(1)] = admission.SlotAttempts(admitted=1)
 
@@ -72,8 +69,7 @@ def test_every_begin_decision_kind_is_handled(caplog):
 
 
 def test_an_unrecognised_begin_decision_kind_refuses_rather_than_admits(caplog):
-    """The other half: the fallback exists, it shouts, and it does not admit.
-    """
+    """The other half: the fallback exists, it shouts, and it does not admit."""
     c = _conductor(FakeSeams())
     slot = c._slot_of_index(1)
     c._slot_attempts[slot] = admission.SlotAttempts(admitted=1)
@@ -95,8 +91,7 @@ def test_an_unrecognised_begin_decision_kind_refuses_rather_than_admits(caplog):
 
 
 def test_the_declared_kinds_are_the_ones_assess_begin_can_return():
-    """``DECISION_KINDS`` is a declaration, and a declaration can go stale.
-    """
+    """``DECISION_KINDS`` is a declaration, and a declaration can go stale."""
     spent = admission.SlotAttempts(
         admitted=1 + admission.MAX_EXTRA_ATTEMPTS_PER_POSITION,
         by_household=admission.MAX_EXTRA_ATTEMPTS_PER_POSITION,

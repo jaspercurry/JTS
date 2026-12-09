@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The nginx site conf a profile actually gets, with its snippets resolved.
-"""
+"""The nginx site conf a profile actually gets, with its snippets resolved."""
 import functools
 import re
 from pathlib import Path
@@ -57,8 +56,7 @@ LOCATION_RX = re.compile(
 
 
 def servers(conf: str) -> list[tuple[frozenset[int], dict]]:
-    """Every top-level `server {}`: its listener ports and its locations.
-    """
+    """Every top-level `server {}`: its listener ports and its locations."""
     chunks = conf.split("\nserver {")
     out = []
     for chunk in (chunks[1:] or chunks):

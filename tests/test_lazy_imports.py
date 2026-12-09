@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Guards that the memory-diet lazy-imports stay lazy.
-"""
+"""Guards that the memory-diet lazy-imports stay lazy."""
 from __future__ import annotations
 
 import ast
@@ -57,8 +56,7 @@ _OPENWAKEWORD_SKIP_REASON = (
 
 
 def _run_probe(probe: str) -> dict[str, bool]:
-    """Run `probe` in a fresh subprocess; parse `key=true|false` lines.
-    """
+    """Run `probe` in a fresh subprocess; parse `key=true|false` lines."""
     out = subprocess.check_output(
         [sys.executable, "-c", probe],
         stderr=subprocess.STDOUT,
@@ -102,8 +100,7 @@ def _names_openwakeword_submodule(module: str) -> bool:
 
 
 def _imports_openwakeword(node: ast.AST) -> bool:
-    """True when `node` imports the real openwakeword package.
-    """
+    """True when `node` imports the real openwakeword package."""
     if isinstance(node, ast.Import):
         return any(_names_openwakeword(alias.name) for alias in node.names)
     if isinstance(node, ast.ImportFrom):
@@ -135,8 +132,7 @@ def _imports_openwakeword(node: ast.AST) -> bool:
 
 
 def _guard_call_lines(body: list[ast.stmt]) -> list[int]:
-    """Lines of bare `ensure_openwakeword_import_safe()` statements in `body`.
-    """
+    """Lines of bare `ensure_openwakeword_import_safe()` statements in `body`."""
     lines: list[int] = []
     for stmt in body:
         if not (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call)):
@@ -156,8 +152,7 @@ def _guard_call_lines(body: list[ast.stmt]) -> list[int]:
 def _collect_openwakeword_sites(
     body: list[ast.stmt], out: list[tuple[int, bool]],
 ) -> None:
-    """Attribute every openwakeword import in `body` to this guard scope.
-    """
+    """Attribute every openwakeword import in `body` to this guard scope."""
     guard_lines = _guard_call_lines(body)
     first_guard = min(guard_lines) if guard_lines else None
 
@@ -259,8 +254,7 @@ def test_openwakeword_scanner_flags_unguarded_sites(tmp_path: Path) -> None:
 def test_openwakeword_scanner_reaches_new_dirs_and_dynamic_imports(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Fail-closed: a brand-new top-level directory is policed, not ignored.
-    """
+    """Fail-closed: a brand-new top-level directory is policed, not ignored."""
     monkeypatch.setattr(
         sys.modules[__name__],
         "_OPENWAKEWORD_EXCLUDED_DIRS",
@@ -300,8 +294,7 @@ def test_openwakeword_scanner_reaches_new_dirs_and_dynamic_imports(
 
 
 def test_openwakeword_scanner_leaves_top_level_find_spec_legal(tmp_path: Path) -> None:
-    """`find_spec("openwakeword")` executes nothing, so it must not be flagged.
-    """
+    """`find_spec("openwakeword")` executes nothing, so it must not be flagged."""
     pkg = tmp_path / "jasper"
     pkg.mkdir()
     (pkg / "assets.py").write_text(
@@ -353,8 +346,7 @@ def test_openwakeword_scanner_rejects_wrong_scope_and_conditional_guards(
 
 
 def test_openwakeword_scan_exclusions_are_all_live() -> None:
-    """Every named exclusion must still be excusing a real import.
-    """
+    """Every named exclusion must still be excusing a real import."""
     excluded_sites = _sites_in(ROOT, _scanned_python_files(ROOT, excluded=True))
     covered = {Path(path).parts[0] for path, _, _ in excluded_sites}
 
@@ -367,8 +359,7 @@ def test_openwakeword_scan_exclusions_are_all_live() -> None:
 
 
 def test_openwakeword_scan_skip_list_hides_no_tracked_file() -> None:
-    """The directory skip-list must not hide first-party code from the scan.
-    """
+    """The directory skip-list must not hide first-party code from the scan."""
     # -z, not plain output: git *quotes* a path containing a space or a
     # non-ASCII byte, and splitting that on whitespace would silently yield
     # fragments that match no skipped directory — a file hidden from the scan
@@ -402,8 +393,7 @@ def test_openwakeword_scan_skip_list_hides_no_tracked_file() -> None:
 
 
 def test_every_openwakeword_import_site_is_guarded() -> None:
-    """No openWakeWord import may run without the sklearn guard first.
-    """
+    """No openWakeWord import may run without the sklearn guard first."""
     sites = _openwakeword_import_sites(ROOT)
 
     assert sites, (
@@ -424,8 +414,7 @@ def test_every_openwakeword_import_site_is_guarded() -> None:
 def test_run_probe_runs_against_the_checkout_under_test(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Every probe below must import THIS tree, whatever pytest's cwd is.
-    """
+    """Every probe below must import THIS tree, whatever pytest's cwd is."""
     decoy = tmp_path / "jasper"
     decoy.mkdir()
     (decoy / "__init__.py").write_text("DECOY = True\n", encoding="utf-8")
@@ -443,8 +432,7 @@ def test_run_probe_runs_against_the_checkout_under_test(
 
 
 def test_importing_wake_has_no_openwakeword_side_effect() -> None:
-    """jasper.service_state.wake must not touch sys.modules just by being imported.
-    """
+    """jasper.service_state.wake must not touch sys.modules just by being imported."""
     probe = (
         "import sys\n"
         "import jasper.service_state.wake  # noqa: F401\n"
@@ -462,8 +450,7 @@ def test_importing_wake_has_no_openwakeword_side_effect() -> None:
 
 @_needs_openwakeword
 def test_vad_alone_does_not_load_sklearn() -> None:
-    """A process that imports ONLY jasper.service_state.vad must still dodge sklearn.
-    """
+    """A process that imports ONLY jasper.service_state.vad must still dodge sklearn."""
     probe = (
         "import sys\n"
         "import jasper.service_state.vad\n"
@@ -484,8 +471,7 @@ def test_vad_alone_does_not_load_sklearn() -> None:
 
 @_needs_openwakeword
 def test_doctor_wake_check_does_not_load_sklearn() -> None:
-    """jasper-doctor is its own process and never imports jasper.service_state.wake.
-    """
+    """jasper-doctor is its own process and never imports jasper.service_state.wake."""
     probe = (
         "import sys\n"
         "from types import SimpleNamespace\n"
@@ -587,8 +573,7 @@ def test_voice_daemon_import_does_not_load_heavy_optional_dependency(
 
 
 def test_voice_daemon_import_does_not_require_declared_leaf_dependencies() -> None:
-    """Pure daemon helpers stay importable without touching leaf packages.
-    """
+    """Pure daemon helpers stay importable without touching leaf packages."""
     probe = (
         "import sys\n"
         "for name in ('httpx', 'rapidfuzz', 'sounddevice'):\n"
@@ -658,8 +643,7 @@ def test_voice_daemon_import_does_not_require_declared_leaf_dependencies() -> No
 def test_resident_daemon_import_leaves_oneshot_subsystems_out(
     module_to_import: str, modules_that_must_stay_out: tuple[str, ...],
 ) -> None:
-    """A resident daemon must not pay import cost for a oneshot subsystem.
-    """
+    """A resident daemon must not pay import cost for a oneshot subsystem."""
     probe = (
         "import sys\n"
         f"import {module_to_import}  # noqa: F401\n"
@@ -752,8 +736,7 @@ def _update_dependency(node: ast.Call) -> str | None:
 
 
 class _ImportTimeDependencyStubVisitor(ast.NodeVisitor):
-    """Find supported dependency stubs on Python import-definition surfaces.
-    """
+    """Find supported dependency stubs on Python import-definition surfaces."""
 
     def __init__(self, mutating_helpers: set[str]) -> None:
         self._mutating_helpers = mutating_helpers
@@ -933,8 +916,7 @@ def test_dependency_stub_ratchet_scans_nested_shared_helpers(tmp_path: Path) -> 
 
 
 def test_tests_do_not_stub_declared_dependencies_at_import_time() -> None:
-    """Import-time fakes poison later tests through process-global caching.
-    """
+    """Import-time fakes poison later tests through process-global caching."""
     violations = _dependency_stub_violations(ROOT)
 
     assert not violations, (

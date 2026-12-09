@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The ring's wire gates, and the geometry heals the convergence runs.
-"""
+"""The ring's wire gates, and the geometry heals the convergence runs."""
 
 from __future__ import annotations
 
@@ -53,8 +52,7 @@ def _ring_assets_present(monkeypatch):
 
 
 def _wide_wire(monkeypatch):
-    """Resolve a wire that renders a conf.d field a pre-ring-v2 ioplug refuses.
-    """
+    """Resolve a wire that renders a conf.d field a pre-ring-v2 ioplug refuses."""
     import jasper.dsp_control.fanin_coupling as fc
 
     monkeypatch.setattr(
@@ -70,16 +68,14 @@ def _wide_wire(monkeypatch):
 
 
 def _real_caps_record_compare(monkeypatch):
-    """Undo ``force_ring_gates_pass``'s stub of the ioplug RECORD compare.
-    """
+    """Undo ``force_ring_gates_pass``'s stub of the ioplug RECORD compare."""
     import jasper.audio_control.ring_assets as ra
 
     monkeypatch.setattr(ra, "ring_ioplug_wire_supported", _REAL_WIRE_SUPPORTED)
 
 
 def _armed_env(tmp_path):
-    """The env pair a box already converged onto the ring carries.
-    """
+    """The env pair a box already converged onto the ring carries."""
     import jasper.fanin.coupling_reconcile as cr
 
     fanin_env = _write(tmp_path / "fanin.env", "")
@@ -201,8 +197,7 @@ def test_wire_gate_names_the_end_that_disagrees(
 
 
 def test_wire_gate_compares_outputd_only_once_armed(monkeypatch):
-    """THE PR-1 DEFECT, structurally prevented.
-    """
+    """THE PR-1 DEFECT, structurally prevented."""
     import jasper.audio_control.ring_assets as ra
 
     monkeypatch.setattr(ra, "RING_CONF_D", str(SHIPPED_RING_CONF_D))
@@ -221,8 +216,7 @@ def test_wire_gate_compares_outputd_only_once_armed(monkeypatch):
 
 
 def test_wire_gate_reads_an_absent_outputd_key_as_the_daemon_default(monkeypatch):
-    """An unset ``JASPER_OUTPUTD_CONTENT_FORMAT`` DECLARES ``S16_LE``.
-    """
+    """An unset ``JASPER_OUTPUTD_CONTENT_FORMAT`` DECLARES ``S16_LE``."""
     import jasper.audio_control.ring_assets as ra
 
     monkeypatch.setattr(ra, "RING_CONF_D", str(SHIPPED_RING_CONF_D))
@@ -273,8 +267,7 @@ def test_wire_gate_refuses_a_conf_d_that_is_present_but_unreadable(
 def test_wire_gate_refuses_an_indeterminate_channel_count_like_an_indeterminate_format(
     monkeypatch, tmp_path
 ):
-    """SYMMETRY. The two axes must treat "cannot be read" the same way.
-    """
+    """SYMMETRY. The two axes must treat "cannot be read" the same way."""
     import jasper.audio_control.ring_assets as ra
 
     torn = tmp_path / "torn.conf"
@@ -300,8 +293,7 @@ def test_wire_gate_refuses_an_indeterminate_channel_count_like_an_indeterminate_
 def test_wire_gate_does_not_invent_a_channels_refusal_for_ends_that_state_none(
     monkeypatch,
 ):
-    """The CONTROL for the symmetry above: two ends legitimately say nothing.
-    """
+    """The CONTROL for the symmetry above: two ends legitimately say nothing."""
     import jasper.audio_control.ring_assets as ra
 
     monkeypatch.setattr(ra, "RING_CONF_D", str(SHIPPED_RING_CONF_D))
@@ -329,8 +321,7 @@ def test_wire_gate_passes_on_the_shipped_wire(monkeypatch):
 
 
 def _mono_two_way_topology():
-    """The jts3 shape: a roleful mono 2-way on a single coherent 8-ch DAC.
-    """
+    """The jts3 shape: a roleful mono 2-way on a single coherent 8-ch DAC."""
     from tests.active_speaker_fixtures import mono_output_topology
 
     return mono_output_topology()
@@ -412,8 +403,7 @@ def test_wire_gate_refuses_the_jts3_graph_shear_and_names_the_graph_end(
 def test_wire_gate_refuses_a_graph_whose_active_width_is_not_the_resolved_one(
     monkeypatch, tmp_path
 ):
-    """The CHANNELS axis of the same end, held to the ACTIVE ring's width.
-    """
+    """The CHANNELS axis of the same end, held to the ACTIVE ring's width."""
     import jasper.audio_control.ring_assets as ra
     from jasper.dsp_control.fanin_coupling import (
         RING_ACTIVE_PLAYBACK_DEVICE,
@@ -445,8 +435,7 @@ def test_wire_gate_refuses_a_graph_whose_active_width_is_not_the_resolved_one(
 
 
 def _three_way_topology():
-    """A roleful mono 3-WAY: the one shape where the ring widths disagree.
-    """
+    """A roleful mono 3-WAY: the one shape where the ring widths disagree."""
     from tests.active_speaker_fixtures import mono_output_topology
 
     return mono_output_topology(mode="active_3_way")
@@ -465,8 +454,7 @@ def _stage_graph(monkeypatch, tmp_path, text):
 def test_wire_gate_holds_the_active_ring_to_its_OWN_width_not_ring_bs(
     monkeypatch, tmp_path
 ):
-    """THE ONE COINCIDENCE THIS CAMPAIGN KEEPS RESTING ON: active width == 2.
-    """
+    """THE ONE COINCIDENCE THIS CAMPAIGN KEEPS RESTING ON: active width == 2."""
     import jasper.audio_control.ring_assets as ra
     from jasper.dsp_control.fanin_coupling import (
         RING_ACTIVE_PLAYBACK_DEVICE,
@@ -516,8 +504,7 @@ def test_wire_gate_holds_the_active_ring_to_its_OWN_width_not_ring_bs(
 
 
 def test_wire_gate_holds_a_non_ring_graph_to_nothing(monkeypatch, tmp_path):
-    """The dormancy control for the graph end.
-    """
+    """The dormancy control for the graph end."""
     import jasper.audio_control.ring_assets as ra
 
     monkeypatch.setattr(ra, "RING_CONF_D", str(SHIPPED_RING_CONF_D))
@@ -542,8 +529,7 @@ def test_wire_gate_holds_a_non_ring_graph_to_nothing(monkeypatch, tmp_path):
 
 
 def test_wire_gate_says_so_when_it_could_not_read_the_graph(monkeypatch, tmp_path):
-    """An unreadable graph costs the MESSAGE its claim, never the arm its verdict.
-    """
+    """An unreadable graph costs the MESSAGE its claim, never the arm its verdict."""
     import jasper.audio_control.ring_assets as ra
 
     monkeypatch.setattr(ra, "RING_CONF_D", str(SHIPPED_RING_CONF_D))
@@ -562,8 +548,7 @@ def test_wire_gate_says_so_when_it_could_not_read_the_graph(monkeypatch, tmp_pat
 
 
 def test_topology_read_fails_soft_when_its_module_will_not_import(monkeypatch):
-    """An unimportable ``jasper.audio_routes.output_topology`` answers ``None``, not a raise.
-    """
+    """An unimportable ``jasper.audio_routes.output_topology`` answers ``None``, not a raise."""
     import sys
 
     from jasper.fanin import ring_readiness as rr

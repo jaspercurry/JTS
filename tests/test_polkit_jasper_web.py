@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pin the polkit rule that authorizes non-root `jasper-web`'s NetworkManager access.
-"""
+"""Pin the polkit rule that authorizes non-root `jasper-web`'s NetworkManager access."""
 from __future__ import annotations
 
 from pathlib import Path

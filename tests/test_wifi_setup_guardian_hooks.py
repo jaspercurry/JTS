@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the WiFi profile guardian hooks in jasper.net.wifi.
-"""
+"""Tests for the WiFi profile guardian hooks in jasper.net.wifi."""
 from __future__ import annotations
 
 from jasper.net import wifi

@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the transit provider registry and the two NYC providers.
-"""
+"""Tests for the transit provider registry and the two NYC providers."""
 from __future__ import annotations
 
 import asyncio

@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for jasper.control.shairport_supervisor.
-"""
+"""Unit tests for jasper.control.shairport_supervisor."""
 from __future__ import annotations
 
 import asyncio

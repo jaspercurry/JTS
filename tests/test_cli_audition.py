@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""``jasper-audition``: what the door puts on each stream.
-"""
+"""``jasper-audition``: what the door puts on each stream."""
 
 from __future__ import annotations
 

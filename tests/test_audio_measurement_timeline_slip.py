@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The sub-sample timeline-slip detector: sensitivity, floor, and its limits.
-"""
+"""The sub-sample timeline-slip detector: sensitivity, floor, and its limits."""
 from __future__ import annotations
 
 import numpy as np
@@ -47,8 +46,7 @@ def _capture(
     seed: int = 0,
     epsilon: float = _EPSILON,
 ) -> tuple[tuple[int, ...], tuple[float, ...], tuple[str, ...]]:
-    """Synthesize one capture's located positions.
-    """
+    """Synthesize one capture's located positions."""
     rng = np.random.default_rng(seed)
     located = []
     for index, (start, role) in enumerate(zip(_STARTS, _ROLES)):
@@ -67,8 +65,7 @@ def _fit(**kwargs) -> TimelineStepFit:
 
 
 def _spread_statistic(located: tuple[float, ...]) -> float:
-    """The SHIPPED guard's statistic: max demeaned within-role deviation.
-    """
+    """The SHIPPED guard's statistic: max demeaned within-role deviation."""
     worst = 0.0
     for role in ("woofer", "tweeter"):
         idx = [i for i, r in enumerate(_ROLES) if r == role]
@@ -85,8 +82,7 @@ def _spread_statistic(located: tuple[float, ...]) -> float:
 
 
 def test_simulated_noise_reproduces_the_hardware_statistic():
-    """Anchor the battery to hardware before reading anything off it.
-    """
+    """Anchor the battery to hardware before reading anything off it."""
     values = []
     for seed in range(4000):
         _, located, _ = _capture(noise_sd=_HARDWARE_SD, seed=seed)
@@ -115,8 +111,7 @@ def test_clean_capture_is_not_rejected():
 
 
 def test_real_driver_delay_is_absorbed_not_reported():
-    """A genuine woofer-vs-tweeter offset is physics, never a slip.
-    """
+    """A genuine woofer-vs-tweeter offset is physics, never a slip."""
     starts, located, roles = _capture(noise_sd=0.0)
     inflated = tuple(
         value + (96.0 if role == "woofer" else 0.0)
@@ -143,8 +138,7 @@ def test_pure_clock_drift_is_not_a_slip():
     ],
 )
 def test_false_rejection_rate_on_clean_captures(noise_sd, max_false_rejection_pct):
-    """THE floor measurement, and the D7 lesson encoded as a bound.
-    """
+    """THE floor measurement, and the D7 lesson encoded as a bound."""
     rejected = 0
     worst = 0.0
     for seed in range(1000):
@@ -183,8 +177,7 @@ def test_detects_slips_at_every_interior_cut(step, cut):
 
 
 def test_slip_location_and_sign_are_ambiguous_at_even_cuts():
-    """The attribution limit, measured and pinned rather than discovered later.
-    """
+    """The attribution limit, measured and pinned rather than discovered later."""
     def attribution(cut: int) -> float:
         agree = total = 0
         for seed in range(200):
@@ -214,8 +207,7 @@ def test_slip_location_and_sign_are_ambiguous_at_even_cuts():
     ],
 )
 def test_detects_the_two_real_stage0_slips(step, label):
-    """The two silent USB slips the Stage-0 bank actually recorded.
-    """
+    """The two silent USB slips the Stage-0 bank actually recorded."""
     detected = sum(
         slip_rejects_capture(
             _fit(step=step, cut=2, noise_sd=_HARDWARE_SD, seed=seed)
@@ -228,8 +220,7 @@ def test_detects_the_two_real_stage0_slips(step, label):
 
 
 def test_one_sample_slip_is_honestly_out_of_reach():
-    """The declared LIMIT, pinned so it cannot be quietly overclaimed.
-    """
+    """The declared LIMIT, pinned so it cannot be quietly overclaimed."""
     detected = sum(
         slip_rejects_capture(
             _fit(step=1.0, cut=2, noise_sd=_HARDWARE_SD, seed=seed)

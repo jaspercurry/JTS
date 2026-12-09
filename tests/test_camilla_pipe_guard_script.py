@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for deploy/bin/jasper-camilla-pipe-guard.
-"""
+"""Tests for deploy/bin/jasper-camilla-pipe-guard."""
 from __future__ import annotations
 
 import os

@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Contract tests for bounded event waits in concurrency tests.
-"""
+"""Contract tests for bounded event waits in concurrency tests."""
 
 from __future__ import annotations
 
@@ -61,8 +60,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def _nodes_under_nested_defs(fn: ast.AsyncFunctionDef) -> set[int]:
-    """Ids of nodes belonging to functions defined inside `fn`.
-    """
+    """Ids of nodes belonging to functions defined inside `fn`."""
 
     nested: set[int] = set()
     for node in ast.walk(fn):
@@ -118,8 +116,7 @@ def _unbounded_waits(fn: ast.AsyncFunctionDef) -> list[int]:
 
 
 def _timeout_literal(call: ast.Call) -> float | None:
-    """`call`'s timeout when it is written as a plain number, else None.
-    """
+    """`call`'s timeout when it is written as a plain number, else None."""
 
     node: ast.expr | None = None
     if len(call.args) >= 2:
@@ -163,8 +160,7 @@ def _small_bounded_waits(fn: ast.AsyncFunctionDef) -> list[int]:
 def _flagged_tests(
     detect: Callable[[ast.AsyncFunctionDef], list[int]],
 ) -> dict[tuple[str, str], list[int]]:
-    """Every async test under tests/ whose own body `detect` flags.
-    """
+    """Every async test under tests/ whose own body `detect` flags."""
 
     offenders: dict[tuple[str, str], list[int]] = {}
     for path in sorted((_REPO_ROOT / "tests").rglob("*.py")):
@@ -197,8 +193,7 @@ def _small_bounded_tests() -> dict[tuple[str, str], list[int]]:
 
 
 def test_no_new_test_coordinates_through_an_unbounded_event_wait() -> None:
-    """A bare `await <event>.wait()` in a test body can hang forever.
-    """
+    """A bare `await <event>.wait()` in a test body can hang forever."""
 
     offenders = _offending_tests()
     new = sorted(key for key in offenders if key not in KNOWN_UNBOUNDED_WAITS)
@@ -224,8 +219,7 @@ def test_no_new_test_coordinates_through_an_unbounded_event_wait() -> None:
 
 
 def test_no_new_test_bounds_an_event_wait_below_the_hang_breaker_floor() -> None:
-    """A tight `wait_for` bound on an event wait is a deadline in disguise.
-    """
+    """A tight `wait_for` bound on an event wait is a deadline in disguise."""
 
     offenders = _small_bounded_tests()
     new = sorted(key for key in offenders if key not in KNOWN_SMALL_BOUNDED_WAITS)
@@ -283,8 +277,7 @@ def test_guard_accepts_bounded_and_idiomatic_waits() -> None:
 
 
 def test_guard_still_flags_an_unbounded_wait_named_like_asyncio_wait() -> None:
-    """Relaxing for `timeout=` must not relax for a bare event wait.
-    """
+    """Relaxing for `timeout=` must not relax for a bare event wait."""
 
     tree = ast.parse(
         "async def test_x():\n"
@@ -341,8 +334,7 @@ async def test_wait_signalled_fails_fast_instead_of_hanging() -> None:
 
 
 async def test_wait_signalled_names_the_dead_producer_as_the_cause() -> None:
-    """The reason the fix exists: report the swallowed producer error.
-    """
+    """The reason the fix exists: report the swallowed producer error."""
 
     stranded = asyncio.Event()
 

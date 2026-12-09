@@ -38,8 +38,7 @@ def _function_def(path: Path, name: str) -> ast.FunctionDef:
 
 
 def test_declared_adapter_modules_match_daemon_dispatch():
-    """``runtime_imports[0]`` is the module ``_make_connection`` imports.
-    """
+    """``runtime_imports[0]`` is the module ``_make_connection`` imports."""
     node = _function_def(DAEMON_MAIN, "_make_connection")
     imported = {
         f"jasper.voice.{child.module}"
@@ -92,8 +91,7 @@ def _lazy_third_party_imports(module_path: Path) -> set[str]:
 
 @pytest.mark.parametrize("entry", PROVIDERS, ids=lambda e: e.id)
 def test_lazy_sdk_imports_are_declared(entry: ProviderCatalogEntry):
-    """Any third-party module an adapter imports lazily must be declared.
-    """
+    """Any third-party module an adapter imports lazily must be declared."""
     adapter = entry.runtime_imports[0]
     path = ROOT / Path(*adapter.split(".")).with_suffix(".py")
     assert path.exists(), f"{adapter} does not resolve to a file"

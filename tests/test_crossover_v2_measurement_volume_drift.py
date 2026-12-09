@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Driver and summed playback must prove the fader before emitting audio.
-"""
+"""Driver and summed playback must prove the fader before emitting audio."""
 
 from __future__ import annotations
 
@@ -79,8 +78,7 @@ def test_fader_matches_is_the_one_agreement_test(observed, agrees):
 
 
 def _fader(*, value: Any, sticks: bool = True) -> Any:
-    """A fader stand-in: one live value, plus a setter that may not stick.
-    """
+    """A fader stand-in: one live value, plus a setter that may not stick."""
     state: dict[str, Any] = {"value": value, "writes": [], "reads": 0}
 
     async def get_db() -> Any:
@@ -107,8 +105,7 @@ def test_an_undrifted_fader_costs_one_read_and_no_write():
 
 
 def test_a_drifted_fader_is_disclosed_and_then_refused_without_a_write(caplog):
-    """The T1-1 fix as wave 5 leaves it: prove, disclose, refuse.
-    """
+    """The T1-1 fix as wave 5 leaves it: prove, disclose, refuse."""
     fader = _fader(value=HOUSEHOLD_DB)
     with caplog.at_level(logging.WARNING, logger=LATCH_LOGGER):
         with pytest.raises(MeasurementFaderDrift):
@@ -139,8 +136,7 @@ def test_a_drifted_fader_is_disclosed_and_then_refused_without_a_write(caplog):
     ],
 )
 def test_an_unprovable_fader_refuses_rather_than_returning(value, why, observed):
-    """...and reports the observation it ACTUALLY made in each case.
-    """
+    """...and reports the observation it ACTUALLY made in each case."""
     fader = _fader(value=value)
     with pytest.raises(MeasurementFaderDrift) as raised:
         asyncio.run(
@@ -332,8 +328,7 @@ def test_the_plan_holds_its_own_declared_volume(tmp_path):
 
 
 def test_a_drained_plan_still_reports_its_volume_and_must_not_hold_it(tmp_path):
-    """THE SAFETY GUARD ON THE FIX ITSELF.
-    """
+    """THE SAFETY GUARD ON THE FIX ITSELF."""
     plan, fader = _open_plan(tmp_path)
     # A restore that cannot be confirmed: the setter reports success and
     # nothing moves, at a level that is neither the exact original nor the
@@ -392,8 +387,7 @@ def test_a_stale_session_past_its_ceiling_holds_nothing(tmp_path):
 def test_a_drain_that_confirmed_but_could_not_persist_still_holds_nothing(
     tmp_path, caplog
 ):
-    """The third case in "either precedes the drain or sees the drained state".
-    """
+    """The third case in "either precedes the drain or sees the drained state"."""
     from jasper.active_speaker import session_volume_plan as plan_mod
 
     plan, fader = _open_plan(tmp_path)
@@ -437,8 +431,7 @@ def test_a_drain_that_confirmed_but_could_not_persist_still_holds_nothing(
 
 
 def test_the_hold_serializes_against_a_concurrent_drain(tmp_path):
-    """The reason this lives on the plan and not at the capture seam.
-    """
+    """The reason this lives on the plan and not at the capture seam."""
     plan, fader = _open_plan(tmp_path)
     fader.state["value"] = HOUSEHOLD_DB
 
@@ -465,8 +458,7 @@ def test_the_hold_serializes_against_a_concurrent_drain(tmp_path):
 
 
 class _StubCam:
-    """A CamillaDSP stand-in with one live fader, and a setter nothing calls.
-    """
+    """A CamillaDSP stand-in with one live fader, and a setter nothing calls."""
 
     def __init__(self, *, volume_db: float) -> None:
         self.volume_db = volume_db
@@ -506,8 +498,7 @@ class _Window:
 
 
 class _Plan:
-    """A session-volume plan stand-in for the SEAM tests.
-    """
+    """A session-volume plan stand-in for the SEAM tests."""
 
     def __init__(
         self,
@@ -648,8 +639,7 @@ def test_the_two_capture_paths_share_one_fader_hold(
 def test_a_drifted_fader_refuses_the_capture_before_any_audio(
     monkeypatch, tmp_path, phase
 ):
-    """A fader that cannot be proven refuses the capture rather than banking it.
-    """
+    """A fader that cannot be proven refuses the capture rather than banking it."""
     played: list[str] = []
     cam = _StubCam(volume_db=HOUSEHOLD_DB)
     with pytest.raises(MeasurementFaderDrift):
@@ -664,8 +654,7 @@ def test_a_drifted_fader_refuses_the_capture_before_any_audio(
 
 @pytest.mark.parametrize("phase", [PHASE_CHECK, PHASE_VERIFY])
 def test_an_undrifted_capture_still_plays(monkeypatch, tmp_path, phase):
-    """The happy path is untouched: no write, no refusal, audio emitted.
-    """
+    """The happy path is untouched: no write, no refusal, audio emitted."""
     seen_at_emit: list[float] = []
     cam = _StubCam(volume_db=DECLARED_DB)
     played = _drive(
@@ -707,8 +696,7 @@ LOUD_HOUSEHOLD_DB = -8.0
 def test_a_loud_fader_emits_no_audio_and_is_never_written_down(
     monkeypatch, tmp_path, phase
 ):
-    """THE LOUD DIRECTION, at the seam rather than at the primitive.
-    """
+    """THE LOUD DIRECTION, at the seam rather than at the primitive."""
     seen_at_emit: list[float] = []
     played: list[str] = []
     cam = _StubCam(volume_db=LOUD_HOUSEHOLD_DB)
@@ -728,8 +716,7 @@ def test_a_loud_fader_emits_no_audio_and_is_never_written_down(
 def test_a_loud_fader_that_will_not_come_down_emits_nothing(
     monkeypatch, tmp_path, phase
 ):
-    """The other half of the loud direction: what happens to the FADER.
-    """
+    """The other half of the loud direction: what happens to the FADER."""
     played: list[str] = []
     cam = _StubCam(volume_db=LOUD_HOUSEHOLD_DB)
 
@@ -762,8 +749,7 @@ def test_an_unready_plan_never_gets_its_fader_raised(monkeypatch, tmp_path, phas
 
 
 def test_the_in_tolerance_hold_leaves_a_positive_liveness_line(tmp_path, caplog):
-    """THE ACCEPTANCE CRITERION'S OTHER HALF (#2929 gate, safety SF3).
-    """
+    """THE ACCEPTANCE CRITERION'S OTHER HALF (#2929 gate, safety SF3)."""
     plan, fader = _open_plan(tmp_path)
 
     with caplog.at_level(logging.INFO, logger=LATCH_LOGGER):

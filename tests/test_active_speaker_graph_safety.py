@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for the shared CamillaDSP graph-safety primitives.
-"""
+"""Unit tests for the shared CamillaDSP graph-safety primitives."""
 
 from __future__ import annotations
 
@@ -283,8 +282,7 @@ def _tweeter_guard_view(order: int):
 
 
 def test_the_emitted_graph_is_still_proved_against_the_derived_slope():
-    """#2897's blast-radius floor: the EMIT side did not move.
-    """
+    """#2897's blast-radius floor: the EMIT side did not move."""
     requirement = {
         "kind": "highpass",
         "cutoff_hz": 1_600.0,
@@ -307,8 +305,7 @@ def test_the_emitted_graph_is_still_proved_against_the_derived_slope():
 
 
 def test_the_l0_emit_gates_enforce_no_slope_above_12_db_per_octave():
-    """Why the topology gate is the ONE place a slope bound is applied.
-    """
+    """Why the topology gate is the ONE place a slope bound is applied."""
     for order in sorted(SUPPORTED_LR_ORDERS):
         assert gs.output_highpass_protected(
             _tweeter_hp_view(order),

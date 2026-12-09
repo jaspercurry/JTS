@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Hardware-free coverage for deploy/bin/jasper-camilla-recover.
-"""
+"""Hardware-free coverage for deploy/bin/jasper-camilla-recover."""
 from __future__ import annotations
 
 import os
@@ -143,8 +142,7 @@ def test_dying_after_fork_parks_instead_of_declaring_recovery(tmp_path: Path):
 
 
 def test_inconclusive_liveness_probe_still_declares_recovered(tmp_path: Path):
-    """An unreadable NRestarts must not park a graph that might be fine.
-    """
+    """An unreadable NRestarts must not park a graph that might be fine."""
     env, _calls = _fake_env(tmp_path)
     env["FAKE_SYSTEMCTL_NRESTARTS"] = ""
 
@@ -195,8 +193,7 @@ def test_a_second_trigger_while_parked_is_a_no_op_skip(tmp_path: Path):
 
 
 def test_camilla_starting_again_retires_the_park(tmp_path: Path):
-    """The cause clearing — CamillaDSP running again — is what ends the park.
-    """
+    """The cause clearing — CamillaDSP running again — is what ends the park."""
     from jasper.control import camilla_recover_state
 
     unit = (ROOT / "deploy" / "systemd" / "jasper-camilla.service").read_text(
@@ -277,8 +274,7 @@ def test_park_reason_and_action_reach_the_doctor(tmp_path: Path, monkeypatch):
 
 
 def test_a_hung_capture_cannot_spend_the_restart_budget(tmp_path: Path):
-    """Evidence is bounded so it can never cost the graph its restart attempt.
-    """
+    """Evidence is bounded so it can never cost the graph its restart attempt."""
     env, calls = _fake_env(tmp_path)
     _write_exe(tmp_path / "bin" / "lsof", "#!/usr/bin/env bash\nsleep 30\n")
 

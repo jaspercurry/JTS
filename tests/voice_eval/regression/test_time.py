@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Paid, read-only time scenarios.
-"""
+"""Paid, read-only time scenarios."""
 from __future__ import annotations
 
 from datetime import datetime

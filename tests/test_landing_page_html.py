@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Regression checks for the static landing page.
-"""
+"""Regression checks for the static landing page."""
 from __future__ import annotations
 
 import json
@@ -75,8 +74,7 @@ def _nginx_location_block(nginx: str, location: str) -> str:
 
 
 def _conf_locations(conf: str) -> dict[frozenset[int], set[str]]:
-    """Every `location` header in a conf, grouped by its server's listeners.
-    """
+    """Every `location` header in a conf, grouped by its server's listeners."""
     by_listener: dict[frozenset[int], set[str]] = {}
     for ports, locations in _nginx_servers(conf):
         by_listener.setdefault(ports, set()).update(
@@ -599,8 +597,7 @@ _CONF_LOCATION_DIFF_ALLOWLIST = {
 
 
 def test_both_nginx_profiles_mount_the_same_locations() -> None:
-    """One conf may not gain a route the other silently misses.
-    """
+    """One conf may not gain a route the other silently misses."""
     speaker = _conf_locations(_nginx_conf(_NGINX_PATH))
     streambox = _conf_locations(_nginx_conf(_STREAMBOX_NGINX_PATH))
 
@@ -620,8 +617,7 @@ def test_both_nginx_profiles_mount_the_same_locations() -> None:
 
 
 def test_every_proxying_block_includes_the_shared_proxy_headers() -> None:
-    """A block that proxies carries the shared header snippet, not its own.
-    """
+    """A block that proxies carries the shared header snippet, not its own."""
     include = "include /etc/nginx/snippets/jts-proxy-headers.conf;"
     for path in (_NGINX_PATH, _STREAMBOX_NGINX_PATH):
         missing = sorted(
@@ -677,8 +673,7 @@ def test_assistant_pages_proxy_at_their_hub_path(conf_path: Path) -> None:
 def test_google_oauth_callback_path_is_pinned_outside_the_wizard_prefix(
     conf_path: Path,
 ) -> None:
-    """`/google/callback` is an externally registered URL, not an in-repo one.
-    """
+    """`/google/callback` is an externally registered URL, not an in-repo one."""
     servers = _nginx_servers(_nginx_conf(conf_path))
     listeners = set()
     for ports, locations in servers:

@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Contract pins for a driver's low limit having exactly ONE declared owner.
-"""
+"""Contract pins for a driver's low limit having exactly ONE declared owner."""
 
 from __future__ import annotations
 
@@ -85,8 +84,7 @@ def test_the_owner_is_the_declared_minimum_recommended_crossover() -> None:
 
 @pytest.mark.parametrize("mutated_hz", [1250.0, 1600.0, 2500.0, 3000.0])
 def test_every_derived_field_moves_with_the_owner(mutated_hz: float) -> None:
-    """THE pin: mutate the one owner and every consumer follows.
-    """
+    """THE pin: mutate the one owner and every consumer follows."""
 
     derived = _derived(_de250(recommended_highpass_hz=mutated_hz))
 
@@ -187,8 +185,7 @@ def test_an_unpublished_slope_is_not_invented_on_the_declaration() -> None:
 
 @pytest.mark.parametrize("source", ["manual_settings", "driver_research"])
 def test_a_stored_high_pass_without_its_owner_refuses(tmp_path, source: str) -> None:
-    """A protective high-pass stored without its owner refuses by name, in a manual row or in research (#2902).
-    """
+    """A protective high-pass stored without its owner refuses by name, in a manual row or in research (#2902)."""
     topology = mono_output_topology(card_id=None)
     path = tmp_path / "draft.json"
     save_design_draft(topology, manual_settings=_manual_settings(), operator_inputs=_operator_inputs(), path=path,
@@ -285,8 +282,7 @@ def test_the_style_default_answers_an_absent_owner() -> None:
 
 
 def test_a_code_default_may_unblock_but_never_refuses() -> None:
-    """The never-nanny boundary (2026-08-14), kept intact under the new ruling.
-    """
+    """The never-nanny boundary (2026-08-14), kept intact under the new ruling."""
 
     absent = {
         "role": "tweeter",

@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Sweep + deconvolution math: synthetic-IR roundtrips.
-"""
+"""Sweep + deconvolution math: synthetic-IR roundtrips."""
 from __future__ import annotations
 
 import logging

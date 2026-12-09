@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the two-tier Spotify-preempt escalation in jasper.mux.
-"""
+"""Tests for the two-tier Spotify-preempt escalation in jasper.mux."""
 from __future__ import annotations
 
 import asyncio

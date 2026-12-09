@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""What the rear-branch fit guarantees about the document it writes.
-"""
+"""What the rear-branch fit guarantees about the document it writes."""
 
 import json
 from pathlib import Path
@@ -82,8 +81,7 @@ def _wall(freqs, excess_m, strength=0.9):
 
 @pytest.fixture(autouse=True)
 def quick(monkeypatch):
-    """Coarser than the fit's own defaults, for speed.
-    """
+    """Coarser than the fit's own defaults, for speed."""
     monkeypatch.setattr(rear_fit, "SEED_POINTS", 4)
 
 
@@ -142,8 +140,7 @@ def test_a_delay_both_woofers_share_leaves_the_electrical_target_unchanged(truth
 
 
 def test_a_target_wanting_a_boost_stays_in_bounds(cheap):
-    """No target talks the fit into a chain gain, or a filter, above unity.
-    """
+    """No target talks the fit into a chain gain, or a filter, above unity."""
     table = (TABLE_HZ, np.full(TABLE_HZ.size, 10.0 ** (20.0 / 20.0), dtype=complex))
     document = _fitted(rear_fit.interpolate(table, GRID_HZ), allpass=True)
     chains = (document["front"], document["rear"]["bass"], document["rear"]["cancellation"])

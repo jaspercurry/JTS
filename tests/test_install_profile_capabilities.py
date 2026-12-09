@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The install-tier capability axis: registry shape, purity, no drift.
-"""
+"""The install-tier capability axis: registry shape, purity, no drift."""
 from __future__ import annotations
 
 import builtins
@@ -30,8 +29,7 @@ from jasper.playback_state.install_profile import (
 
 
 def test_every_install_profile_has_a_capability_row():
-    """A new tier cannot ship without stating its grants.
-    """
+    """A new tier cannot ship without stating its grants."""
     assert set(PROFILE_CAPABILITIES) == set(VALID_INSTALL_PROFILES)
 
 
@@ -55,8 +53,7 @@ class _ForbiddenEnviron(dict):
 
 @contextlib.contextmanager
 def _no_io():
-    """Make every route out of the process raise, around ONE call.
-    """
+    """Make every route out of the process raise, around ONE call."""
 
     def forbid(what):
         def _raise(*_a, **_kw):  # pragma: no cover - the raise IS the point
@@ -100,8 +97,7 @@ def test_capability_map_touches_nothing_outside_its_argument(profile):
 
 @pytest.mark.parametrize("profile", ["full", "streambox"])
 def test_capability_map_ignores_a_contradicting_environment(profile, monkeypatch):
-    """The map answers about its ARGUMENT, never about the ambient box.
-    """
+    """The map answers about its ARGUMENT, never about the ambient box."""
     baseline = system_capabilities_for_profile(profile)
 
     other = "streambox" if profile == "full" else "full"

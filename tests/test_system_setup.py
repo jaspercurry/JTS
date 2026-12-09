@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the /system/ dashboard server (jasper.web.system_setup).
-"""
+"""Tests for the /system/ dashboard server (jasper.web.system_setup)."""
 from __future__ import annotations
 
 import json
@@ -75,8 +74,7 @@ def test_audio_sections_runtime_contract() -> None:
 
 
 def test_transport_park_card_runtime_contract() -> None:
-    """The park card's model, its body, and where its section lands.
-    """
+    """The park card's model, its body, and where its section lands."""
     if _NODE is None:
         pytest.skip("node not on PATH")
     js_dir = (

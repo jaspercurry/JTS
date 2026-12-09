@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Paid, read-only subway scenarios.
-"""
+"""Paid, read-only subway scenarios."""
 from __future__ import annotations
 
 import os

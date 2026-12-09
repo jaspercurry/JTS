@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Hardware-free coverage for ``jasper-angle-capture serve`` and its loop.
-"""
+"""Hardware-free coverage for ``jasper-angle-capture serve`` and its loop."""
 
 from __future__ import annotations
 
@@ -67,8 +66,7 @@ def _load_turntable():
 
 
 class FakeWalkClock:
-    """Time only moves when something sleeps, so a measured settle is exact.
-    """
+    """Time only moves when something sleeps, so a measured settle is exact."""
 
     def __init__(self, max_sleeps: int = 500) -> None:
         self.t = 1000.0
@@ -115,8 +113,7 @@ class FakeMover:
 
 
 class FakeSession:
-    """A queue of polls that advances on RELEASE, exactly as the gate does.
-    """
+    """A queue of polls that advances on RELEASE, exactly as the gate does."""
 
     _timeout = 30.0
 
@@ -144,8 +141,7 @@ class FakeSession:
 
 @contextlib.contextmanager
 def _own_signals():
-    """Install handlers for the block, then always give the process back.
-    """
+    """Install handlers for the block, then always give the process back."""
     previous = {sig: signal.getsignal(sig) for sig in aw.PARK_ON_SIGNALS}
     try:
         yield
@@ -173,8 +169,7 @@ def _failed(error: str = "the fit refused: level too low") -> aw.Poll:
 
 
 class LiveThen:
-    """One LIVE poll, then the given poll forever.
-    """
+    """One LIVE poll, then the given poll forever."""
 
     _timeout = 30.0
 
@@ -277,8 +272,7 @@ def test_the_geometry_ceiling_still_refuses_both_movers():
 
 
 def test_power_is_read_before_every_walk_move():
-    """One read immediately before each move the WALK makes.
-    """
+    """One read immediately before each move the WALK makes."""
     mover = FakeMover()
     session = FakeSession([_pending(1, 0), _pending(2, 22), _QUIET])
     assert _walk(mover, session, idle_ceiling_s=10.0).run() == aw.EXIT_OK
@@ -288,8 +282,7 @@ def test_power_is_read_before_every_walk_move():
 
 
 def test_the_park_move_is_attempted_without_a_fresh_power_read():
-    """A walk parking BECAUSE of a power sign must still be allowed home.
-    """
+    """A walk parking BECAUSE of a power sign must still be allowed home."""
     mover = FakeMover(power=[aw.PowerVerdict(False, "current=[under_voltage]")])
     assert _walk(mover, FakeSession([_pending(1, 22)])).run() == aw.EXIT_POWER_VOID
     # The void is the FIRST call; the park move follows it with no second read.
@@ -439,8 +432,7 @@ def test_a_stray_cancel_that_finds_no_matching_capture_is_reported_ok():
 
 
 def test_the_park_readbacks_sign_is_never_consumed():
-    """Command sign is truth; the readback's is negated upstream.
-    """
+    """Command sign is truth; the readback's is negated upstream."""
     mover = FakeMover(offset=-0.01)
     trail = _RecordingTrail()
     assert _walk(mover, FakeSession([_QUIET]), trail=trail,
@@ -520,8 +512,7 @@ def test_the_first_signal_disarms_both_so_a_second_cannot_land():
 
 
 def test_a_park_signal_leaves_serve_on_128_plus_signum(monkeypatch, capsys):
-    """The one ending `serve` does not publish a record for -- through `main`.
-    """
+    """The one ending `serve` does not publish a record for -- through `main`."""
     def _signalled(self):
         os.kill(os.getpid(), signal.SIGTERM)
         # The handler fires at the interpreter's next check, which this sleep
@@ -541,8 +532,7 @@ def test_a_park_signal_leaves_serve_on_128_plus_signum(monkeypatch, capsys):
 
 
 def test_every_park_signal_is_installed_and_named_by_its_own_exit_code():
-    """One rule, both ends: the handler exits 128+signum and EXIT_NAMES says so.
-    """
+    """One rule, both ends: the handler exits 128+signum and EXIT_NAMES says so."""
     with _own_signals():
         aw.install_park_on_signals()
         for sig in aw.PARK_ON_SIGNALS:
@@ -558,8 +548,7 @@ def test_every_park_signal_is_installed_and_named_by_its_own_exit_code():
 
 
 def test_a_real_sighup_runs_the_park_rather_than_killing_the_process(tmp_path):
-    """A DELIVERED SIGHUP, in a real process — not a hand-called handler.
-    """
+    """A DELIVERED SIGHUP, in a real process — not a hand-called handler."""
     # File finalizers swallow signal exceptions; close markers explicitly.
     child = textwrap.dedent(f"""
         import sys, time
@@ -594,8 +583,7 @@ def test_a_real_sighup_runs_the_park_rather_than_killing_the_process(tmp_path):
 
 
 def test_a_second_signal_during_the_park_cannot_abandon_the_arm():
-    """The worst timing there is: SIGTERM while the adapter is mid-travel.
-    """
+    """The worst timing there is: SIGTERM while the adapter is mid-travel."""
     class Signalling(FakeMover):
         def move_to(self, degrees: int) -> bool:
             super().move_to(degrees)
@@ -690,8 +678,7 @@ def test_a_whole_walk_emits_only_the_allowed_verbs():
 
 
 def test_every_emitted_argv_is_one_the_adapter_actually_accepts():
-    """The argv is a contract with a tool this module never imports.
-    """
+    """The argv is a contract with a tool this module never imports."""
     recorded: list[list[str]] = []
 
     def fake_run(argv, **_):
@@ -935,8 +922,7 @@ def test_executor_progress_resets_the_stuck_clock_without_mic_moves(field):
 
 
 def test_an_unreadable_status_is_never_diagnosed_as_a_stuck_capture():
-    """The mis-attribution S4 names: a wrong --hostname blamed on #2506.
-    """
+    """The mis-attribution S4 names: a wrong --hostname blamed on #2506."""
     trail = _RecordingTrail()
     walk = _walk(FakeMover(), FakeSession([_UNREADABLE]), trail=trail,
                  unreadable_ceiling_s=30.0, stuck_alarm_s=10.0,
@@ -995,8 +981,7 @@ def test_a_retake_of_the_same_index_re_gates():
 
 
 def test_a_session_that_finished_is_never_diagnosed_as_a_stuck_capture():
-    """The 2026-08-21 jts3 incident, as a test.
-    """
+    """The 2026-08-21 jts3 incident, as a test."""
     trail = _RecordingTrail()
     session = FakeSession([_pending(1, 7), _COMPLETE])
     walk = _walk(FakeMover(), session, trail=trail,
@@ -1008,8 +993,7 @@ def test_a_session_that_finished_is_never_diagnosed_as_a_stuck_capture():
 
 
 def test_a_finished_session_ends_the_walk_rather_than_the_idle_ceiling():
-    """Waiting the ceiling out would reach the same rc twenty minutes later.
-    """
+    """Waiting the ceiling out would reach the same rc twenty minutes later."""
     clock = FakeWalkClock()
     started = clock.now()
     session = FakeSession([_pending(1, 7), _COMPLETE])
@@ -1157,8 +1141,7 @@ def test_no_capture_block_is_no_session():
 
 @pytest.mark.parametrize("status", sorted(aw.SESSION_ENDED_STATUSES))
 def test_a_terminal_capture_block_is_not_a_live_session(status):
-    """The block the status page renders the OUTCOME from is not a session.
-    """
+    """The block the status page renders the OUTCOME from is not a session."""
     poll = aw.poll_from_status({"capture": {"status": status}})
     assert poll.ended == status
     assert not poll.in_flight and poll.readable
@@ -1392,8 +1375,7 @@ def test_a_clean_walk_leaves_as_the_shared_ok(monkeypatch, capsys):
 
 
 class _RecordingTrail(aw.Trail):
-    """A trail that keeps its rows in memory instead of a file.
-    """
+    """A trail that keeps its rows in memory instead of a file."""
 
     def __init__(self) -> None:
         super().__init__(None)

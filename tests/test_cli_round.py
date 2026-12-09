@@ -115,8 +115,7 @@ class _FakeResponse:
 
 
 class _FakeOpener:
-    """Serves canned bodies by path suffix; records every request it saw.
-    """
+    """Serves canned bodies by path suffix; records every request it saw."""
 
     def __init__(
         self,

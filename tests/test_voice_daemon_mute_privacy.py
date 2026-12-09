@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Mute privacy + cue observability unit tests for WakeLoop.
-"""
+"""Mute privacy + cue observability unit tests for WakeLoop."""
 from __future__ import annotations
 
 import asyncio

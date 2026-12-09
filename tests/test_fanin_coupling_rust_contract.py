@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Cross-language contract for the fan-in -> Camilla SHM-ring coupling.
-"""
+"""Cross-language contract for the fan-in -> Camilla SHM-ring coupling."""
 from __future__ import annotations
 
 import re
@@ -69,8 +68,7 @@ def _source_text(path: Path) -> str:
 
 
 def _call_sites(fn: str, code: str) -> int:
-    """How many times `fn(` is spelled in `code` as a WHOLE identifier.
-    """
+    """How many times `fn(` is spelled in `code` as a WHOLE identifier."""
     return len(re.findall(rf"(?<!\w){re.escape(fn)}\(", code))
 
 
@@ -114,8 +112,7 @@ _CHANNEL_DECLARATIONS = (
 
 
 def test_stereo_program_channel_count_agrees_across_python_rust_and_c():
-    """The stereo program's WIDTH is declared five times and was pinned nowhere.
-    """
+    """The stereo program's WIDTH is declared five times and was pinned nowhere."""
     assert RING_A_CHANNELS == RING_CONF_DEFAULT_CHANNELS, (
         "the two Python spellings of the stereo width disagree: "
         f"jasper.dsp_control.fanin_coupling.RING_A_CHANNELS={RING_A_CHANNELS}, "
@@ -172,8 +169,7 @@ def test_shm_ring_slots_out_of_range_fails_loud_on_both_sides():
 
 
 def _rust_code_only(text: str) -> str:
-    """`text` with whole-line `//` and `///` comments dropped.
-    """
+    """`text` with whole-line `//` and `///` comments dropped."""
     return "\n".join(
         line for line in text.splitlines() if not line.lstrip().startswith("//")
     )
@@ -215,8 +211,7 @@ def test_fanin_mixer_publishes_slots_and_opens_no_playback_pcm():
 
 
 def test_step_fills_the_ring_payload_once_above_the_ring_publish():
-    """`step()` fills the ring payload ONCE, above the ring publish.
-    """
+    """`step()` fills the ring payload ONCE, above the ring publish."""
     text = _mixer_rs_text()
 
     opener = "fn step(&mut self) -> Result<()> {"

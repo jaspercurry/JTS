@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Contract tests for the shared STATUS-socket reader.
-"""
+"""Contract tests for the shared STATUS-socket reader."""
 from __future__ import annotations
 
 import json
@@ -218,8 +217,7 @@ def _call_audio_validation(sock_path: Path) -> dict | None:
 
 
 def _run_on_daemon_thread(call, sock_path: Path, *, join_timeout: float):
-    """Run `call(sock_path)` on a daemon thread; return (finished, result).
-    """
+    """Run `call(sock_path)` on a daemon thread; return (finished, result)."""
     box: list[object] = []
     thread = threading.Thread(target=lambda: box.append(call(sock_path)), daemon=True)
     thread.start()

@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The angle-capture seam: {per-driver | summed} x {angles} x {arm | human}.
-"""
+"""The angle-capture seam: {per-driver | summed} x {angles} x {arm | human}."""
 
 from __future__ import annotations
 
@@ -71,8 +70,7 @@ _ROLES_BANDS = (
 
 
 def test_pose_at_angle_is_the_exact_inverse_of_position_angle_deg() -> None:
-    """Every whole degree the seam accepts survives the round trip.
-    """
+    """Every whole degree the seam accepts survives the round trip."""
     for degrees in range(-ac.MAX_ANGLE_DEG, ac.MAX_ANGLE_DEG + 1):
         prompt = ac.pose_at_angle(mp.Pose(degrees, 0))
         worded = round(prompt.lateral_sign * math.degrees(
@@ -81,8 +79,7 @@ def test_pose_at_angle_is_the_exact_inverse_of_position_angle_deg() -> None:
 
 
 def test_pose_at_angle_reproduces_the_shipped_bearings() -> None:
-    """+-7 deg and +-22 deg land on the shipped walk's own offsets.
-    """
+    """+-7 deg and +-22 deg land on the shipped walk's own offsets."""
     assert ac.pose_at_angle(mp.Pose(7, 0)).offset_cm == pytest.approx(12.278, abs=0.01)
     assert ac.pose_at_angle(mp.Pose(22, 0)).offset_cm == pytest.approx(40.403, abs=0.01)
     assert ac.pose_at_angle(mp.Pose(-7, 0)).lateral_sign == -1
@@ -91,8 +88,7 @@ def test_pose_at_angle_reproduces_the_shipped_bearings() -> None:
 
 
 def test_pose_role_derives_from_the_shipped_wide_class() -> None:
-    """`role` follows WIDE_OFFSET_MIN_CM rather than a second table.
-    """
+    """`role` follows WIDE_OFFSET_MIN_CM rather than a second table."""
     inside = ac.pose_at_angle(mp.Pose(7, 0))
     outside = ac.pose_at_angle(mp.Pose(22, 0))
     assert inside.offset_cm < capture_plan.WIDE_OFFSET_MIN_CM <= outside.offset_cm
@@ -149,8 +145,7 @@ def test_empty_and_unknown_requests_are_refused() -> None:
 
 
 def test_mover_changes_the_advance_policy_and_nothing_else() -> None:
-    """Same stops by arm and by hand: identical pose, prompt and program.
-    """
+    """Same stops by arm and by hand: identical pose, prompt and program."""
     angles = [0, 7, -22]
     by_hand = ac.resolve_request(_stops_at(angles, mover=ac.MOVER_HUMAN, regimes=(ac.REGIME_PER_DRIVER,)))
     by_arm = ac.resolve_request(_stops_at(angles, mover=ac.MOVER_ARM, regimes=(ac.REGIME_PER_DRIVER,)))
@@ -181,8 +176,7 @@ def test_human_mover_taps_and_declares_no_position() -> None:
 
 
 def test_arm_mover_pairs_the_countdown_with_the_position_gate() -> None:
-    """An ARM's auto-advance and its target are emitted TOGETHER.
-    """
+    """An ARM's auto-advance and its target are emitted TOGETHER."""
     for stop in ac.resolve_request(_stops_at([0, -22], mover=ac.MOVER_ARM)):
         assert stop.screen["auto_advance"] == capture_plan.AUTO_ADVANCE_COUNTDOWN
         assert stop.screen["countdown_s"] == str(capture_plan.AUTO_ADVANCE_COUNTDOWN_S)
@@ -191,8 +185,7 @@ def test_arm_mover_pairs_the_countdown_with_the_position_gate() -> None:
 
 
 def test_the_gate_angle_is_read_back_off_the_pose() -> None:
-    """The number the gate acts on is the number the banked pose carries.
-    """
+    """The number the gate acts on is the number the banked pose carries."""
     for stop in ac.resolve_request(_stops_at([0, 7, -7, 22, -22, 45], mover=ac.MOVER_ARM,
                                               regimes=(ac.REGIME_PER_DRIVER,))):
         assert int(stop.screen[capture_plan.POSITION_DEG_KEY]) == capture_plan.position_angle_deg(
@@ -201,8 +194,7 @@ def test_the_gate_angle_is_read_back_off_the_pose() -> None:
 
 
 def test_a_resolved_stop_banks_in_the_shipped_record_shape() -> None:
-    """A stop's pose feeds `cloud_position_record` unchanged.
-    """
+    """A stop's pose feeds `cloud_position_record` unchanged."""
     stop, = ac.resolve_request(_stops_at([22], regimes=(ac.REGIME_PER_DRIVER,)))
     record = cloud_position_record(
         position_id="angle_01", phase="measure", index=stop.index, attempt=1,
@@ -227,8 +219,7 @@ def test_a_resolved_stop_banks_in_the_shipped_record_shape() -> None:
 
 
 def test_a_resolved_stop_is_actually_frozen() -> None:
-    """`frozen=True` means the screen bag too, not just the fields.
-    """
+    """`frozen=True` means the screen bag too, not just the fields."""
     stop, = ac.resolve_request(_stops_at([7], mover=ac.MOVER_ARM, regimes=(ac.REGIME_PER_DRIVER,)))
     with pytest.raises(TypeError):
         stop.screen["position_deg"] = "45"  # type: ignore[index]
@@ -238,8 +229,7 @@ def test_a_resolved_stop_is_actually_frozen() -> None:
 
 
 def test_the_arc_removes_the_inverse_square_confound() -> None:
-    """The ratified design's inverse-square argument, and its OPEN question.
-    """
+    """The ratified design's inverse-square argument, and its OPEN question."""
     for degrees in (0, 7, -7, 22, -22, 45):
         pose = ac.pose_at_angle(mp.Pose(degrees, 0))
         radius_m = math.hypot(pose.offset_cm / 100.0, spatial.MARK_DISTANCE_M)
@@ -258,8 +248,7 @@ def test_the_arc_removes_the_inverse_square_confound() -> None:
 
 @pytest.mark.parametrize("angle_deg", [0, 22, -45])
 def test_elevation_round_trips_and_leaves_the_bearing_alone(angle_deg: int) -> None:
-    """The azimuth's own contract, asserted on the orthogonal axis.
-    """
+    """The azimuth's own contract, asserted on the orthogonal axis."""
     for elevation in range(-ac.MAX_ELEVATION_DEG, ac.MAX_ELEVATION_DEG + 1):
         pose = ac.pose_at_angle(mp.Pose(angle_deg, elevation))
         assert capture_plan.position_elevation_deg(pose) == elevation, elevation
@@ -283,8 +272,7 @@ def test_elevation_round_trips_and_leaves_the_bearing_alone(angle_deg: int) -> N
 def test_a_stop_past_a_movers_reach_on_either_axis_refuses_at_staging(
     mover: str, angle_deg: int, elevation_deg: int,
 ) -> None:
-    """Reach is per-mover AND per-axis, judged where the walk is STATED.
-    """
+    """Reach is per-mover AND per-axis, judged where the walk is STATED."""
     with pytest.raises(ac.LateralWalkRefused) as caught:
         ac.AngleCaptureRequest(
             stops=(ac.AngleStop(mp.Pose(angle_deg, elevation_deg), ac.REGIME_PER_DRIVER, purpose="speaker"),),
@@ -298,8 +286,7 @@ def test_a_stop_past_a_movers_reach_on_either_axis_refuses_at_staging(
     [0, 7, -7, ac.MAX_ELEVATION_DEG, -ac.MAX_ELEVATION_DEG],
 )
 def test_a_person_may_be_asked_to_raise_within_reach(elevation_deg: int) -> None:
-    """Everything inside the person's own bound stages AND resolves.
-    """
+    """Everything inside the person's own bound stages AND resolves."""
     request = ac.AngleCaptureRequest(
         stops=(ac.AngleStop(mp.Pose(22, elevation_deg), ac.REGIME_PER_DRIVER, purpose="speaker"),),
         mover=ac.MOVER_HUMAN,
@@ -314,8 +301,7 @@ def test_a_person_may_be_asked_to_raise_within_reach(elevation_deg: int) -> None
 def test_a_pose_at_mark_height_is_the_pose_the_seam_already_shipped(
     angle_deg: int,
 ) -> None:
-    """Elevation 0 changes NOTHING, field for field.
-    """
+    """Elevation 0 changes NOTHING, field for field."""
     pose = ac.pose_at_angle(mp.Pose(angle_deg, 0))
 
     assert ac.pose_at_angle(mp.Pose(angle_deg, 0)) == pose
@@ -327,8 +313,7 @@ def test_a_pose_at_mark_height_is_the_pose_the_seam_already_shipped(
 def test_a_raised_pose_gains_exactly_one_elevation_clause(
     elevation_deg: int, word: str,
 ) -> None:
-    """The composed household sentence, asserted whole.
-    """
+    """The composed household sentence, asserted whole."""
     flat = ac.pose_at_angle(mp.Pose(22, 0))
     raised = ac.pose_at_angle(mp.Pose(22, elevation_deg))
 
@@ -348,8 +333,7 @@ def test_a_raised_pose_gains_exactly_one_elevation_clause(
 def test_a_rise_on_the_design_axis_does_not_say_LEAVE_the_microphone(
     elevation_deg: int, word: str,
 ) -> None:
-    """A stand-still verb in front of a move instruction is a contradiction.
-    """
+    """A stand-still verb in front of a move instruction is a contradiction."""
     assert ac.pose_at_angle(mp.Pose(0, 0)).headline == (
         "Leave the microphone on the design axis (0°)."
     )
@@ -384,8 +368,7 @@ def test_a_behind_prompt_reads_differently_from_the_bearing_at_the_same_azimuth(
 def test_a_program_becomes_its_own_walk_in_table_order(
     program: mp.Preset,
 ) -> None:
-    """The table IS the walk: order, repeats, sweeps, regime and provenance.
-    """
+    """The table IS the walk: order, repeats, sweeps, regime and provenance."""
     request = ac.request_for_preset(program)
 
     assert len(request.stops) == program.capture_count
@@ -435,8 +418,7 @@ def test_a_program_beyond_the_arms_reach_refuses_at_statement_time() -> None:
 def test_candidates_expand_pose_major_candidate_minor(
     program: mp.Preset, candidates: tuple[str, ...],
 ) -> None:
-    """A cycle costs CAPTURES and never travel.
-    """
+    """A cycle costs CAPTURES and never travel."""
     request = ac.request_for_preset(program, candidates=candidates)
     cycle = candidates or ("base",)
 
@@ -539,8 +521,7 @@ def test_a_retake_or_recovery_needs_a_new_grant_and_rejects_stale_actions():
     "layout", ["seat_cube", "seat_express"],
 )
 def test_a_categorized_program_walks_summed_whatever_the_candidates_say(layout: str) -> None:
-    """The room is measured THROUGH the speaker stage it sits on.
-    """
+    """The room is measured THROUGH the speaker stage it sits on."""
     program = mp.run_preset("room", layout)
     request = ac.request_for_preset(program, candidates=())
 
@@ -559,8 +540,7 @@ def test_a_categorized_program_walks_summed_whatever_the_candidates_say(layout: 
 def test_an_arm_reaches_bearings_at_the_mark_and_nothing_else(
     stop: ac.AngleStop,
 ) -> None:
-    """The arm TURNS at the mark, so no pose stated from anywhere else is its.
-    """
+    """The arm TURNS at the mark, so no pose stated from anywhere else is its."""
     with pytest.raises(ac.LateralWalkRefused) as excinfo:
         ac.AngleCaptureRequest(stops=(stop,), mover=ac.MOVER_ARM)
 
@@ -590,8 +570,7 @@ def test_a_pose_refuses_a_kind_it_cannot_state(fields: dict) -> None:
 
 
 def test_a_seat_stop_is_stated_from_the_head_not_the_mark() -> None:
-    """Seven places around one head, each its own sentence and no mark at all.
-    """
+    """Seven places around one head, each its own sentence and no mark at all."""
     program = mp.run_preset("room", "seat_cube")
     stops = ac.resolve_request(ac.request_for_preset(program))
 
@@ -707,8 +686,7 @@ def test_shipped_program_geometry_and_full_capture_price(
 def test_the_seat_cube_banks_as_seven_distinct_ungated_seat_takes(
     tmp_path: Path,
 ) -> None:
-    """The cube reaches the bundle as seven takes nothing can confuse.
-    """
+    """The cube reaches the bundle as seven takes nothing can confuse."""
     bundle, = (bank_seat_round(tmp_path) / "bundle").iterdir()
     rows = bundle_measurements(bundle, phase=PHASE_LATERAL)
     takes = [

@@ -361,8 +361,7 @@ def test_the_pilot_step_decides_a_take_from_its_snr_limit(phase, snr_offset_db, 
 
 @pytest.mark.parametrize("phase", ["measure", "verify"])
 def test_short_ambient_window_does_not_feed_the_channel_map_rise_test(phase):
-    """The window is threaded into the level/SNR path ONLY.
-    """
+    """The window is threaded into the level/SNR path ONLY."""
     prog = _measure_program() if phase == "measure" else _verify_pilot_program()
     cap = _synthesize(prog)
     res = analyze_program_capture(
@@ -578,8 +577,7 @@ def test_verify_courtesy_prelude_clean_capture_still_passes():
 
 
 def _unreported_ledger(received_frames: int = 1_000_000):
-    """The frame ledger of a capture whose page sent no report (issue #2094).
-    """
+    """The frame ledger of a capture whose page sent no report (issue #2094)."""
     return reconcile_capture_frames(None, received_frames=received_frames)
 
 

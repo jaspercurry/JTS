@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The accessory-mic env file's format owner.
-"""
+"""The accessory-mic env file's format owner."""
 from __future__ import annotations
 
 import pytest
@@ -67,8 +66,7 @@ def test_unparsable_bodies_raise_rather_than_reading_as_no_accessory(
 def test_every_body_this_parser_rejects_is_one_config_also_rejects(
     body: str, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The contract in the module docstring, asserted rather than asserted-in-prose.
-    """
+    """The contract in the module docstring, asserted rather than asserted-in-prose."""
     from jasper.config import _env_mapping
 
     raw = body.split("=", 1)[1].strip()

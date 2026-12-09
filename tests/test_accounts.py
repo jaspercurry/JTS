@@ -301,8 +301,7 @@ def test_build_cache_handler_writes_group_readable_cache(monkeypatch):
 
 
 def test_build_cache_handler_replaces_readonly_existing_cache(monkeypatch, tmp_path):
-    """Re-link must recover when the old cache is readable but not writable.
-    """
+    """Re-link must recover when the old cache is readable but not writable."""
     _install_fake_spotipy_cache_handler(monkeypatch)
     cache_path = tmp_path / "Jasper.json"
     cache_path.write_text('{"refresh_token": "revoked"}')

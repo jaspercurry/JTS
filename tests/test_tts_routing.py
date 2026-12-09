@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pre-DSP vs post-DSP TTS-route classification (issue #1547).
-"""
+"""Pre-DSP vs post-DSP TTS-route classification (issue #1547)."""
 
 import pytest
 

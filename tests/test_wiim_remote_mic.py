@@ -131,8 +131,7 @@ def _managed_voice_reports(
 
 
 def _packet(seq: int, *, predictor: int = 0, index: int = 0) -> bytes:
-    """A well-formed voice report: IMA block header + 128 ADPCM bytes.
-    """
+    """A well-formed voice report: IMA block header + 128 ADPCM bytes."""
     adpcm = bytes(((seq + i) & 0xFF) for i in range(WIIM_VOICE_PACKET_BYTES - 3))
     return predictor.to_bytes(2, "big", signed=True) + bytes((index,)) + adpcm
 
@@ -261,8 +260,7 @@ def test_adpcm_decode_packet_shape_is_16khz_16ms_chunk():
 
 
 def test_framing_header_is_big_endian_ima_state():
-    """The 3 framing bytes are the encoder's own predictor + step index.
-    """
+    """The 3 framing bytes are the encoder's own predictor + step index."""
     from jasper.accessories.wiim_remote_mic import ImaAdpcmDecoder
 
     decoder = ImaAdpcmDecoder()
@@ -301,8 +299,7 @@ def test_resync_changes_nothing_while_the_stream_is_intact():
 
 
 def test_lost_packet_costs_only_that_packet():
-    """A dropped report must not corrupt every report after it.
-    """
+    """A dropped report must not corrupt every report after it."""
     from jasper.accessories.wiim_remote_mic import ImaAdpcmDecoder
 
     def reference(packet: bytes) -> list[int]:
@@ -324,8 +321,7 @@ def test_lost_packet_costs_only_that_packet():
 
 
 def test_first_packet_after_a_gap_decodes_from_its_own_header():
-    """A gap needs no decoder reset — the next header supplies the state.
-    """
+    """A gap needs no decoder reset — the next header supplies the state."""
     from jasper.accessories.wiim_remote_mic import ImaAdpcmDecoder
 
     # The packet after the gap must NOT be the natural continuation of the
@@ -526,8 +522,7 @@ def _feed_hold(stream, *, packets: int, spacing: float, start: float = 0.0) -> N
 
 
 def test_segment_reports_the_healthy_delivery_rate_at_a_hold_boundary(caplog):
-    """A released button ends a segment, and the segment reports its rate.
-    """
+    """A released button ends a segment, and the segment reports its rate."""
     caplog.set_level(logging.DEBUG, logger="jasper.accessories.wiim_remote_mic")
     stream = WiimVoicePacketStream()
     _feed_hold(stream, packets=63, spacing=0.016)
@@ -542,8 +537,7 @@ def test_segment_reports_the_healthy_delivery_rate_at_a_hold_boundary(caplog):
 
 
 def test_segment_exposes_the_starved_rate_the_gap_detector_cannot_see(caplog):
-    """Why this event has to exist at all.
-    """
+    """Why this event has to exist at all."""
     starved_spacing = 6 * 0.01125
     assert starved_spacing < WIIM_STREAM_GAP_SEC, (
         "premise of this test: the starved cadence never trips the gap detector"

@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Install-time USB gadget ordering contracts.
-"""
+"""Install-time USB gadget ordering contracts."""
 from __future__ import annotations
 
 import subprocess
@@ -80,8 +79,7 @@ def test_install_enables_the_units_then_converges_once(tmp_path):
 
 
 def test_install_never_restarts_the_gadget_or_its_consumers_itself(tmp_path):
-    """#3194: install is not an owner of the descriptor or of the blast radius.
-    """
+    """#3194: install is not an owner of the descriptor or of the blast radius."""
 
     _proc, calls = _run(tmp_path)
 

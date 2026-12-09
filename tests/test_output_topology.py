@@ -90,8 +90,7 @@ def test_topology_accepts_omitted_or_empty_routing(omitted: bool) -> None:
 
 
 def test_passive_shape_predicates_separate_subless_from_with_sub() -> None:
-    """The ONE owner of "these mains carry no inter-driver crossover".
-    """
+    """The ONE owner of "these mains carry no inter-driver crossover"."""
 
     mono = _topology(groups=[_passive_main("mono", "mono", 0)])
     stereo = _topology(groups=[
@@ -229,8 +228,7 @@ def test_dual_apple_hardware_requires_exact_four_physical_outputs() -> None:
 
 
 def _verified_channel(role: str, index: int) -> dict:
-    """A channel with every non-cross-child gate already satisfied.
-    """
+    """A channel with every non-cross-child gate already satisfied."""
 
     channel = {
         "role": role,
@@ -257,8 +255,7 @@ def _two_way_group(group_id: str, kind: str, label: str, woofer: int, tweeter: i
 
 
 def test_cross_child_speaker_group_is_named_and_disclosed_not_blocked() -> None:
-    """A crossover straddling two child DACs is disclosed, never refused.
-    """
+    """A crossover straddling two child DACs is disclosed, never refused."""
 
     topology = _topology(
         hardware=_dual_apple_hardware(),
@@ -335,8 +332,7 @@ def test_subwoofer_group_inside_one_child_has_no_cross_child_verdict() -> None:
 
 
 def test_single_child_hardware_never_reports_a_cross_child_verdict() -> None:
-    """No child devices, or only one, means there is no boundary to cross.
-    """
+    """No child devices, or only one, means there is no boundary to cross."""
 
     dac8x = _topology(
         groups=[_two_way_group("mono", "mono", "Mono", woofer=0, tweeter=4)],
@@ -582,8 +578,7 @@ def test_sub_crossover_fc_out_of_range_is_loud_blocker(fc: float) -> None:
 def test_a_reworded_warning_cannot_move_the_config_fingerprint(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The #2500 contract: the fingerprint reads no evaluation output.
-    """
+    """The #2500 contract: the fingerprint reads no evaluation output."""
     topology = _fingerprint_topology()
     before = topology_config_fingerprint(topology)
     real = output_topology_mod.evaluate_output_topology

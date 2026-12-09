@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""One case table for both redactors.
-"""
+"""One case table for both redactors."""
 from __future__ import annotations
 
 import json
@@ -255,8 +254,7 @@ _BASH_CASES = tuple((cid, text, expected) for cid, text, expected, m in CASES if
 
 @pytest.fixture(scope="module")
 def bash_redacted() -> dict[str, str]:
-    """The whole bash mandate through one `bash`, keyed by case id.
-    """
+    """The whole bash mandate through one `bash`, keyed by case id."""
     assert not any("\n" in text for _, text, _ in _BASH_CASES)
     proc = subprocess.run(
         [

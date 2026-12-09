@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the /wifi/ wizard after its migration to the canonical look.
-"""
+"""Tests for the /wifi/ wizard after its migration to the canonical look."""
 from __future__ import annotations
 
 import http

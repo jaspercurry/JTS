@@ -17,8 +17,7 @@ from .audio_health_fixtures import _CAMILLA_CLEAN_STOP, _airplay, _compose, _out
 
 
 def test_a_deaf_content_source_is_an_issue_a_healthy_one_is_not() -> None:
-    """#3458: outputd emitting silence it did not intend read `clean` here.
-    """
+    """#3458: outputd emitting silence it did not intend read `clean` here."""
     deaf = _compose(outputd=_outputd(content_deaf=True))
     assert deaf["signal_path"]["code"] == "output_deaf"
     assert deaf["signal_path"]["status"] == "issue"

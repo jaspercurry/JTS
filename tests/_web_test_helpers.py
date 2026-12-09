@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Shared helpers for web wizard tests.
-"""
+"""Shared helpers for web wizard tests."""
 from __future__ import annotations
 
 import hmac
@@ -263,8 +262,7 @@ _SOUND_PAGE_JS_SIBLINGS = frozenset({"eq-math.js"})
 
 
 def sound_page_js() -> str:
-    """The /sound/ page's own JavaScript, concatenated in filename order.
-    """
+    """The /sound/ page's own JavaScript, concatenated in filename order."""
     return "\n".join(
         path.read_text(encoding="utf-8")
         for path in sorted(_SOUND_JS_DIR.glob("*.js"))

@@ -42,13 +42,11 @@ __all__ = [
 
 
 class SeamFailure(RuntimeError):
-    """What a twin seam raises when a test asks it to fail.
-    """
+    """What a twin seam raises when a test asks it to fail."""
 
 
 class GraphInstallFailed(SeamFailure):
-    """An install that failed, possibly after arming half a graph.
-    """
+    """An install that failed, possibly after arming half a graph."""
 
 
 #: One scripted playback answer: ``(stage_reached, incident)``. The stage is
@@ -62,8 +60,7 @@ _CLEAN: PlayScript = (STAGE_RESTORE, "")
 
 @dataclass
 class FakeGraph:
-    """The session graph slot: scoped, installed per stimulus, restored.
-    """
+    """The session graph slot: scoped, installed per stimulus, restored."""
 
     fingerprint: str = GRAPH_FINGERPRINT
     installs: int = 0
@@ -89,8 +86,7 @@ class FakeGraph:
 
 @dataclass
 class FakeVolume:
-    """The volume-claim slot: one claim, proven per stimulus, released once.
-    """
+    """The volume-claim slot: one claim, proven per stimulus, released once."""
 
     proven_db: float | None = SESSION_VOLUME_DB
     readings: list[float | None] = field(default_factory=list)
@@ -155,8 +151,7 @@ class FakeRecords:
 
 @dataclass
 class FakePlay:
-    """The play transaction: what happens when a stimulus is played.
-    """
+    """The play transaction: what happens when a stimulus is played."""
 
     default: PlayScript = _CLEAN
     by_kind: dict[str, PlayScript] = field(default_factory=dict)
@@ -202,8 +197,7 @@ class FakePlay:
 
 @dataclass
 class FakeSeams:
-    """All four seams, each controllable, and the engine's view of them.
-    """
+    """All four seams, each controllable, and the engine's view of them."""
 
     graph: FakeGraph = field(default_factory=FakeGraph)
     volume: FakeVolume = field(default_factory=FakeVolume)
@@ -237,8 +231,7 @@ def tuning_session(
     measurement_level_db: float = SESSION_VOLUME_DB,
     **kwargs: Any,
 ) -> tuple[TuningSession, FakeSeams]:
-    """One CLOSED session and the seams behind it.
-    """
+    """One CLOSED session and the seams behind it."""
     fakes = seams if seams is not None else FakeSeams()
     kwargs.setdefault("allocate_take_id", lambda ordinal=count(1): f"take_{next(ordinal):04d}")
     session = TuningSession(
@@ -254,8 +247,7 @@ def tuning_session(
 async def open_session(
     seams: FakeSeams | None = None, **kwargs: Any,
 ) -> AsyncIterator[tuple[TuningSession, FakeSeams]]:
-    """:func:`tuning_session`, opened and guaranteed closed::
-    """
+    """:func:`tuning_session`, opened and guaranteed closed::"""
     session, fakes = tuning_session(seams, **kwargs)
     await session.open()
     try:

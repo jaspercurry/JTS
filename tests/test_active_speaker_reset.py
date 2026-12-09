@@ -101,8 +101,7 @@ def test_clear_active_speaker_measurement_journey_clears_only_journey_subset(
     tmp_path: Path,
     _declared_rig: Path,
 ) -> None:
-    """A scoped "start over" clears the measurement journey and nothing else.
-    """
+    """A scoped "start over" clears the measurement journey and nothing else."""
 
     journey_paths: list[Path] = []
     for env_name, filename in _MEASUREMENT_JOURNEY_ENVS.items():
@@ -147,8 +146,7 @@ def test_clear_active_speaker_measurement_journey_clears_only_journey_subset(
 
 
 class _StagePublish:
-    """A second thread standing in for a concurrent staging writer.
-    """
+    """A second thread standing in for a concurrent staging writer."""
 
     def __init__(self, *, graph: Path, metadata: Path) -> None:
         self._graph = graph
@@ -190,8 +188,7 @@ def test_reset_refuses_the_staged_anchor_while_a_stage_holds_the_pair_lock(
     tmp_path: Path,
     _staged_graph_half: Path,
 ) -> None:
-    """The lost-reset race is closed: a held pair blocks ONLY its own unlink.
-    """
+    """The lost-reset race is closed: a held pair blocks ONLY its own unlink."""
     paths = _seed_state_paths(monkeypatch, tmp_path)
     metadata = tmp_path / _STATE_ENVS["JASPER_ACTIVE_SPEAKER_STAGED_METADATA_PATH"]
     others = [path for path in paths if path != metadata]
@@ -243,8 +240,7 @@ def test_reset_takes_the_pair_lock_keyed_on_the_graph_half(
     tmp_path: Path,
     _staged_graph_half: Path,
 ) -> None:
-    """The reset locks the SAME file the two staging writers lock.
-    """
+    """The reset locks the SAME file the two staging writers lock."""
     _seed_state_paths(monkeypatch, tmp_path)
     monkeypatch.setattr(staging_mod, "STAGED_ANCHOR_LOCK_TIMEOUT_SEC", 0.2)
     writers_key = staging_mod.staged_anchor_lock_path(
@@ -267,8 +263,7 @@ def test_measurement_journey_reset_also_locks_the_staged_anchor(
     tmp_path: Path,
     _staged_graph_half: Path,
 ) -> None:
-    """The scoped "start over" clears ``staged_config`` too, so it locks too.
-    """
+    """The scoped "start over" clears ``staged_config`` too, so it locks too."""
     for env_name, filename in _MEASUREMENT_JOURNEY_ENVS.items():
         path = tmp_path / filename
         path.write_text('{"stale": true}\n', encoding="utf-8")

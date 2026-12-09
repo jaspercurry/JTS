@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The provider's own reason for a reconnect failure reaches logs and /state.
-"""
+"""The provider's own reason for a reconnect failure reaches logs and /state."""
 from __future__ import annotations
 
 import asyncio

@@ -208,8 +208,7 @@ def test_solo_restore_emit_is_lenient_under_protected_tweeter(tmp_path, monkeypa
 
 
 async def _run_solo_restore(tmp_path, monkeypatch) -> Path:
-    """Drive ``restore_solo_config``'s re_emit arm; return the written config.
-    """
+    """Drive ``restore_solo_config``'s re_emit arm; return the written config."""
     from jasper.multiroom import leader_config
 
     monkeypatch.setenv("JASPER_SOUND_PROFILE_PATH", str(tmp_path / "profile.json"))
@@ -265,8 +264,7 @@ def _unplanned_events(caplog) -> list[dict[str, str]]:
 
 
 def _solo_restore_yaml(muted=frozenset(), fold=None) -> str:
-    """The bytes the un-bond re-emit owes for a given channel plan.
-    """
+    """The bytes the un-bond re-emit owes for a given channel plan."""
     from jasper.sound.camilla_yaml import emit_sound_config
     from jasper.sound.profile import load_profile
     from jasper.sound.settings import load_sound_settings, output_trim_db
@@ -360,8 +358,7 @@ async def test_un_bonding_never_refuses_on_a_corrupt_topology(
 async def test_un_bonding_never_refuses_on_a_valid_topology_with_a_bad_field(
     tmp_path, monkeypatch, caplog
 ):
-    """The case the corrupt-topology pins above cannot reach.
-    """
+    """The case the corrupt-topology pins above cannot reach."""
     import json as _json
 
     from jasper.multiroom import leader_config
