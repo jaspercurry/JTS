@@ -253,7 +253,6 @@ class Reconcile:
         output = {
             "JASPER_OUTPUTD_CHIP_REF_PCM": self.chip_ref_pcm if chip else "",
             "JASPER_OUTPUTD_REFERENCE_UDP_TARGET": f"127.0.0.1:{port}" if running else "",
-            "JASPER_OUTPUTD_CHIP_REF_OBSERVE": "0",
         }
         timing = {
             "JASPER_OUTPUTD_CHIP_REF_SAMPLE_RATE": str(xvf3800.CHIP_AEC_REFERENCE_SAMPLE_RATE_HZ),

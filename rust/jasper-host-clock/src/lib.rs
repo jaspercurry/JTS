@@ -164,8 +164,7 @@ pub const CORRECTION_PROBE_STEP_SECS: u64 = 15;
 pub const CORRECTION_PROBE_FLIP_DEADBAND_PPM: f64 = 150.0;
 
 // The ladder's nominal frame rate, in Hz: it scales its per-tick frame count as
-// `rate × Δt`. 48 kHz is the shipped fan-in rate (`JASPER_FANIN_SAMPLE_RATE`'s
-// default); the ladder does not read that knob.
+// `rate × Δt`. 48 kHz is fan-in's fixed rate.
 const NOMINAL_RATE_HZ: f64 = 48000.0;
 
 /// Ladder state — the lock authority: THIS enum decides whether the speaker
