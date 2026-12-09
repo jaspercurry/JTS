@@ -42,6 +42,7 @@ from ...local_sources import (
     local_source_audio_refresh_units,
     local_source_park_units,
 )
+from jasper.platform import systemd_probe
 from jasper.platform.log_event import log_event
 from jasper.platform.service_units import CAMILLA_SERVICE, JASPER_VOICE_SERVICE
 from jasper.platform.source_intent_units import USB_COUPLING_UNIT, unit_action_timeout_sec
@@ -58,6 +59,7 @@ from ._base import ControlHandlerMixin, logger
 # (EXIT_NOTINSTALLED; verified against systemd 257 on the lab Pi).
 _UNIT_NOT_FOUND_RC = 5
 
+_DIAGNOSTICS_UNIT = "jasper-doctor-json.service"
 _DIAGNOSTICS_CACHE_TTL_SECONDS = 60.0
 # Ceiling on how long a start can be treated as in flight. Sized to
 # `TimeoutStartSec=600` in deploy/systemd/jasper-doctor-json.service: systemd
@@ -70,16 +72,6 @@ _diagnostics_refresh_lock = threading.Lock()
 _diagnostics_refresh_started_at: float | None = None
 
 
-def _run_unit_systemctl(*args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["systemctl", *args],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=5.0,
-    )
-
-
 def _diagnostics_unit_in_flight() -> bool:
     """Is the doctor oneshot still running? Asked of systemd, not inferred from
     the elapsed time, so a run that died WITHOUT writing a report (OOM-killed,
@@ -89,15 +81,12 @@ def _diagnostics_unit_in_flight() -> bool:
     Unreadable answers hold the window: not knowing must not become a restart
     per request. A `oneshot` reads `activating` while it runs.
     """
-    try:
-        proc = _run_unit_systemctl(
-            "show", "--property=ActiveState", "--value", "jasper-doctor-json.service",
-        )
-    except (subprocess.SubprocessError, OSError):
+    state = systemd_probe.unit_state(
+        "is-active", _DIAGNOSTICS_UNIT, timeout=5.0,
+    )
+    if not state.word:
         return True
-    if proc.returncode != 0:
-        return True
-    return (proc.stdout or "").strip() in ("activating", "active", "deactivating")
+    return state.word in ("activating", "active", "deactivating")
 
 
 def _start_diagnostics_refresh(
@@ -125,16 +114,15 @@ def _start_diagnostics_refresh(
             return True, ""
     with _diagnostics_refresh_lock:
         _diagnostics_refresh_started_at = now
-    try:
-        proc = _run_unit_systemctl(
-            "--no-block", "start", "jasper-doctor-json.service",
-        )
-        error = "" if proc.returncode == 0 else (
-            "diagnostics refresh unavailable: "
-            + (proc.stderr or "").strip()[:300]
-        )
-    except (subprocess.SubprocessError, OSError) as e:
-        error = f"diagnostics refresh failed: {e}"
+    result = restart_broker.manage_units(
+        _DIAGNOSTICS_UNIT, verb="start", reason="diagnostics refresh",
+    )
+    error = "" if result.get("ok") else (
+        "diagnostics refresh unavailable: "
+        + str(
+            result.get("error") or result.get("stderr") or f"rc={result.get('rc')}"
+        )[:300]
+    )
     if error:
         with _diagnostics_refresh_lock:
             _diagnostics_refresh_started_at = None
@@ -461,10 +449,10 @@ class SystemRoutes(ControlHandlerMixin):
     # <renderer> aplay`), and jasper-control is now non-root — running the doctor
     # in-process here would make ~7 hardware checks fail on permissions (false red on
     # the dashboard). So the report is produced by the root jasper-doctor-json.service
-    # oneshot, which jasper-control starts via its polkit manage-units grant (the unit
-    # is in MANAGED_UNITS). The HTTP path serves the latest cached report immediately
-    # and schedules stale/missing refreshes with `systemctl --no-block`, so the
-    # dashboard never waits on a live run.
+    # oneshot, which jasper-control starts through the restart broker (the unit is
+    # in MANAGED_UNITS). The HTTP path serves the latest cached report immediately
+    # and schedules stale/missing refreshes as a no-block start, so the dashboard
+    # never waits on a live run.
     def _get_system_diagnostics(self) -> None:
         body, read_error = _read_diagnostics_snapshot(
             DOCTOR_RESULT_PATH,
