@@ -4,7 +4,7 @@
 
 """The systemd unit roster and shared ``systemctl``/``journalctl`` readers.
 
-jasper-control's samplers, jasper-doctor and jasper-system-soak read unit
+jasper-control's samplers and jasper-doctor read unit
 state through here, sharing one roster and one parser (ADR-0233 rule 1).
 Stdlib only: the doctor imports this on every run.
 """

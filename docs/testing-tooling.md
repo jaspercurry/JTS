@@ -24,7 +24,6 @@ restate either.
 | Preview what install.sh would mutate, or check provenance | [Install and provenance](#install-and-provenance) |
 | Check live Pi state (services, config, mic, renderer clock) | [Pi-side diagnostics](#pi-side-diagnostics) |
 | Diagnose one correction run with synchronized UMIK audio | [Correction capture diagnostic](#correction-capture-diagnostic) |
-| Characterize CPU/memory/journal behavior over time | [System soak artifacts](#system-soak-artifacts) |
 | Test the assistant's *behavior* (does it call the right tool) | [Voice-eval (paid LLM tests)](#voice-eval-paid-llm-tests) |
 | Count wake-word detections on captured audio offline | [Wake-word scoring (offline)](#wake-word-scoring-offline) |
 | Pull production wake events + clips off the Pi | [Wake-event telemetry (production)](#wake-event-telemetry-production) |
@@ -217,28 +216,6 @@ the actual tone frequency and policy thresholds to the *capture* command when
 they differ from its defaults — they ride the manifest and the analyzer consumes
 them rather than re-guessing. Canonical evidence-gathering recipes live in
 [AGENTS.md](../AGENTS.md)'s Evidence-first default.
-
----
-
-## System soak artifacts
-
-```sh
-bash scripts/pi-run-diagnostic.sh -- \
-  /opt/jasper/.venv/bin/jasper-system-soak --duration 30m --profile idle
-```
-
-Whole-system resource behavior over time: idle memory growth, CPU hot spots,
-service restart changes, outputd/fanin/voice STATUS drift, journal volume. A
-diagnostic artifact generator, not a daemon. Writes JSON under
-`/var/lib/jasper/diagnostics/system-soak/` and prints the artifact path.
-
-Artifact contract, schema v1: `samples[]` (per-unit systemd state, cgroup
-`cpu.stat`, `memory.events`, PSI where available, outputd/fanin/mux/voice
-STATUS) and `journal` (count/byte summary by unit and priority — deliberately
-**no raw message text**, which keeps the artifact out of the redaction
-business). `--include-pss` adds sparse `smaps_rollup` sums; use it for leak
-suspicion, leave it off for long baselines. Do not turn soak sampling into
-`/state` or `/system/snapshot`.
 
 ---
 
