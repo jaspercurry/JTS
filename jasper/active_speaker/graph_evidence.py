@@ -105,8 +105,7 @@ def all_commission_mutes_engaged(
     per-physical-output mute mask. The *staged* candidate is the muted boot
     config (``audible_outputs=frozenset()``): a crash or power loss partway
     through commissioning must reboot into everything-muted, never a driver left
-    unmuted at level with no protection. Per-driver unmute is a transient runtime
-    load, never the frozen boot config.
+    unmuted at level with no protection.
 
     This is the *only* mute assertion that runs on every staged config (the
     software guard runs solely in software-protection mode), so it verifies each

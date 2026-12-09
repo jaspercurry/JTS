@@ -5,8 +5,7 @@
 """Emit commissioning-safe CamillaDSP templates for active speakers.
 
 This module is intentionally side-effect-light: it can build or write a
-candidate YAML file, but it does not ask CamillaDSP to load it. Hardware
-activation belongs behind path-safety gates.
+candidate YAML file, but it does not ask CamillaDSP to load it.
 """
 
 from .decorate_rear import _rear_stage_channels as _rear_stage_channels

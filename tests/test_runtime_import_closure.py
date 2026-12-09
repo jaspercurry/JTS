@@ -33,9 +33,7 @@ FORBIDDEN = (
     "jasper.audio_control.camilla",
 )
 
-#: The active-speaker truth layer (ADR-0228 entries 1 and 8). ``startup_load`` is deliberately
-#: absent: lane A's load transaction stops and starts units through
-#: ``jasper.control.restart_broker``, which is a real runtime dependency.
+#: The active-speaker truth layer (ADR-0228 entries 1 and 8).
 TRUTH_LAYER = (
     "jasper.active_speaker.baseline_apply",
     "jasper.active_speaker.baseline_profile",
@@ -181,7 +179,7 @@ def test_the_walk_sees_a_real_import_graph():
     assert len(closure) >= 20
     assert "jasper.active_speaker.profile" in closure
     # A runtime module still reaches what the truth layer may not.
-    assert _offenders(_closure("jasper.active_speaker.startup_load"))
+    assert _offenders(_closure("jasper.active_speaker.runtime_convergence"))
 
 
 @pytest.mark.parametrize(

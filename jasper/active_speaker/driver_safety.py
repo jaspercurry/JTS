@@ -633,7 +633,7 @@ def validate_research_result_binding(
 #
 # What protects the driver at a low declared figure lives elsewhere: the derived
 # protective high-pass proved in the emitted graph, the absolute corner floor,
-# the ``path_safety`` load gate, and the excitation level ceilings.
+# the declared-floor gates, and the excitation level ceilings.
 
 
 #: How much of a ``driver_style`` one diagnosis sentence may quote verbatim. The

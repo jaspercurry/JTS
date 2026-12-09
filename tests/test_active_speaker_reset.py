@@ -42,22 +42,18 @@ def _declared_rig(monkeypatch, tmp_path: Path) -> Path:
 # The subset clear_active_speaker_measurement_journey() must remove.
 _MEASUREMENT_JOURNEY_ENVS = {
     "JASPER_ACTIVE_SPEAKER_STAGED_METADATA_PATH": "staged.json",
-    "JASPER_ACTIVE_SPEAKER_PATH_SAFETY_EVIDENCE": "path-safety.json",
 }
 
 # The subset it MUST preserve: driver research/manual settings, the applied
-# Layer-A anchor, and the loaded-candidate rollback pointer.
+# Layer-A anchor.
 _MEASUREMENT_JOURNEY_KEPT_ENVS = {
     "JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE": "design.json",
-    "JASPER_ACTIVE_SPEAKER_STARTUP_LOAD_STATE": "startup-load.json",
     "JASPER_ACTIVE_SPEAKER_BASELINE_PROFILE_STATE": "baseline.json",
 }
 
 _STATE_ENVS = {
     "JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE": "design.json",
     "JASPER_ACTIVE_SPEAKER_STAGED_METADATA_PATH": "staged.json",
-    "JASPER_ACTIVE_SPEAKER_PATH_SAFETY_EVIDENCE": "path-safety.json",
-    "JASPER_ACTIVE_SPEAKER_STARTUP_LOAD_STATE": "startup-load.json",
     "JASPER_ACTIVE_SPEAKER_BASELINE_PROFILE_STATE": "baseline.json",
 }
 
@@ -109,9 +105,7 @@ def test_clear_active_speaker_measurement_journey_clears_only_journey_subset(
 
     Preserves design_draft (driver research + manual settings + topology
     intent), baseline_profile (the applied Layer-A anchor other subsystems
-    read as SSOT), startup_load (the currently-loaded candidate's
-    rollback pointer — see reset.py's module docstring for the JTS3
-    hardware evidence this exclusion is based on), and the declared placement.
+    read as SSOT), and the declared placement.
     """
 
     journey_paths: list[Path] = []
@@ -137,7 +131,6 @@ def test_clear_active_speaker_measurement_journey_clears_only_journey_subset(
     assert payload["errors"] == []
     assert {entry["id"] for entry in payload["cleared"]} == {
         "staged_config",
-        "path_safety",
     }
 
     assert all(not path.exists() for path in journey_paths)
@@ -251,8 +244,6 @@ def test_reset_refuses_the_staged_anchor_while_a_stage_holds_the_pair_lock(
     # (3) the hold was scoped to one unlink.
     assert {entry["id"] for entry in payload["cleared"]} == {
         "design_draft",
-        "path_safety",
-        "startup_load",
         "baseline_profile",
         "measurement_geometry",
     }

@@ -178,11 +178,8 @@ Read-only `jasper-active-speaker` verbs (none of them plays sound):
 
 | Verb | What it gives you |
 |---|---|
-| `startup-template <preset.json> --playback-device <dev> --output <f.yml>` | Write a muted/protected startup template and run `camilladsp --check`. Loads and applies nothing |
 | `runtime-safe-graph [--write-statefile] [--json]` | Classify the saved topology against the current/staged graph and pick the only legal persisted outputd statefile target. Active/protected topologies park silent (exit 0) with no validated all-muted startup graph staged; one that fails its safety proof exits 1 |
-| `path-audit --requirements` / `path-audit <evidence.json>` | List or evaluate the audible-path safety checklist. Operator evidence never permits active config loading — `ok_to_load_active_config` stays false without hardware-probe-backed evidence |
-| `path-probe [--current-config <f.yml>] [--output <f>]` | No-audio path-safety evidence. **Omitting `--current-config` writes blocked evidence**, so the gate stays shut rather than passing without a rollback target |
-| `environment-probe [--config <f.yml>] [--json]` | Read ALSA devices and the current/provided config shape, with no playback, reload or mutation |
+| `environment-probe [--config <f.yml>] [--json]` | Read ALSA devices and the current/provided config shape, with no playback, reload or mutation. Exits 1 while any blocker stands |
 
 `baseline-reemit`'s **`--endpoint ring` is the FIRST step of the active-ring arm
 and has no rollback**; `--out` is its preview.

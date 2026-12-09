@@ -677,8 +677,7 @@ def _stage_protected_startup_config_locked(
             # Stage the production graph with an all-muted per-output mask
             # (audible_outputs=frozenset()). Validation now happens through the
             # real path: this same config is what later freezes as the durable
-            # profile. Per-driver unmute is a transient runtime load, never the
-            # frozen boot config — so the staged candidate is fully muted.
+            # profile, so the staged candidate is fully muted.
             emitted_config = emit_active_speaker_commissioning_config(
                 bound_preset,
                 playback_device=resolved_playback_device,
@@ -799,9 +798,8 @@ def _stage_protected_startup_config_locked(
             "tweeter_protective_highpass_hz": (
                 _protective_hp_hz(preset) if preset else None
             ),
-            # #2491: the two facts the startup-load gate compares. Published by
-            # the producer of the graph rather than re-derived by the gate, so
-            # the refusal is about the config that was actually staged.
+            # #2491: the crossover corner and the declared floor the clamp
+            # compared, as staged.
             "tweeter_crossover_highpass_hz": (
                 strictest_crossover_highpass_hz(preset, "tweeter") if preset else None
             ),
