@@ -2,11 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Shared strict parsing; each prescription judge supplies its refusal codes."""
+"""Shared strict parsing and the advisory shape; each prescription judge supplies its codes."""
 from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any, NoReturn
 
 from jasper.platform.biquad import SHELF_Q
@@ -43,6 +44,23 @@ class BlendPrescriptionRefused(ValueError):
 
 def refuse(reason: str, detail: str, **evidence: Any) -> NoReturn:
     raise BlendPrescriptionRefused(reason, detail, evidence=evidence or None)
+
+
+@dataclass(frozen=True)
+class Advisory:
+    """A taste threshold a document crossed: the choice stands, and the receipt
+    shows the number. ``at`` locates it (side, filter index, Hz). See ADR-0461."""
+
+    code: str
+    section: str
+    at: Mapping[str, Any]
+    value: float
+    limit: float
+    unit: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"code": self.code, "section": self.section, "at": dict(self.at),
+                "value": self.value, "limit": self.limit, "unit": self.unit}
 
 
 def finite_number(value: Any, *, reason: str, field: str) -> float:

@@ -24,7 +24,10 @@ from jasper.active_speaker.measured_crossover_candidate import (
 from jasper.audio_measurement.evidence_reasons import REASON_TOO_FEW_POSITIONS, ROOM_NOT_BANKED, SET_REQUIRED
 from jasper.audio_measurement.room_boundary import ROOM_FLOOR_HZ
 from jasper.audio_measurement.seat_figures import spread_rms_db
-from jasper.audio_measurement.room_limits import ROOM_PEQ_Q_MIN, ROOM_PEQ_Q_MAX, spatial_support
+from jasper.audio_measurement.room_limits import (
+    ROOM_BOOST_MAX_DIP_DB, ROOM_BOOST_PRESENCE_MIN_FRACTION, ROOM_MAX_FILTER_BOOST_DB, ROOM_MAX_FILTERS_PER_SIDE,
+    ROOM_MAX_TOTAL_BOOST_DB, ROOM_PEQ_Q_MAX, ROOM_PEQ_Q_MIN, spatial_support,
+)
 from jasper.active_speaker.crossover_v2.room_selection import select_seat_takes
 from jasper.active_speaker.crossover_v2.room_views import (
     room_ceiling,
@@ -44,6 +47,7 @@ from jasper.active_speaker.crossover_v2.room_prescription import (
     ROOM_MEDIAN_UNAVAILABLE,
     ROOM_COMPOSED_TOLERANCE_DB,
     ROOM_PRESCRIPTION_KIND,
+    FILTER_MALFORMED,
     SIDE_MALFORMED,
     TAPER_VIOLATED,
     RoomPrescriptionRefused,
@@ -185,50 +189,17 @@ def test_an_unreadable_median_is_not_evidence(break_document):
 @pytest.mark.parametrize(
     "reason,document,median_knobs",
     [
-        pytest.param(
-            BOOST_NOT_ADMITTED, {}, {"present": 4},
-            id="boost_the_seats_do_not_agree_on",
-        ),
-        pytest.param(
-            BOOST_NOT_ADMITTED,
-            {"filters": [{"freq": NULL_HZ, "q": 4.0, "gain": 3.0}]},
-            {},
-            id="boost_into_an_interference_null",
-        ),
-        pytest.param(
-            FILTER_OUTSIDE_REGION,
-            {"filters": [{"freq": 380.0, "q": 3.0, "gain": -3.0}]},
-            {},
-            id="filter_above_the_ceiling",
-        ),
-        pytest.param(
-            COMPOSED_BOOST_EXCEEDED,
-            {"filters": [
-                {"freq": DIP_HZ, "q": 3.0, "gain": 5.0},
-                {"freq": DIP_HZ + 0.5, "q": 3.0, "gain": 5.0},
-            ]},
-            {},
-            id="side_total_boost_over_cap",
-        ),
         *(pytest.param(
-            FILTER_Q_OUT_OF_RANGE,
-            {"filters": [{"freq": DIP_HZ, "q": q, "gain": -3.0}]},
-            {},
-            id=f"q_outside_the_room_range_{q}",
-        ) for q in (-1.0, 0.0, 0.5, ROOM_PEQ_Q_MAX + 1.0)),
+            FILTER_MALFORMED, {"filters": [{"freq": DIP_HZ, "q": q, "gain": -3.0}]}, {},
+            id=f"q_the_dsp_cannot_realise_{q}",
+        ) for q in (-1.0, 0.0)),
         pytest.param(
-            FILTER_COUNT_EXCEEDED,
-            {"filters": [
-                {"freq": 30.0 + index, "q": 3.0, "gain": -1.0} for index in range(9)
-            ]},
-            {},
-            id="more_filters_than_a_side_may_hold",
+            FILTER_MALFORMED, {"filters": [{"freq": 24_000.0, "q": 3.0, "gain": -3.0}]}, {},
+            id="freq_at_nyquist",
         ),
         pytest.param(
-            FILTER_BOOST_TOO_HIGH,
-            {"filters": [{"freq": DIP_HZ, "q": 3.0, "gain": 20000.0}]},
-            {},
-            id="boost_past_the_cap_the_probe_cannot_evaluate",
+            FILTER_MALFORMED, {"filters": [{"freq": DIP_HZ, "q": 3.0, "gain": 20000.0}]}, {},
+            id="gain_the_arithmetic_cannot_evaluate",
         ),
         pytest.param(
             SIDE_MALFORMED, {"sides": {"left": ACCEPTED_FILTERS}}, {},
@@ -246,16 +217,65 @@ def test_an_unreadable_median_is_not_evidence(break_document):
         ),
     ],
 )
-def test_the_room_door_refuses_by_slug(reason, document, median_knobs):
-    """Every bar, by slug. The prescription is the fixture room's own good one
-    unless the case names a different set: what varies is one bound at a time.
-    """
+def test_the_room_door_refuses_shape_and_integrity_by_slug(reason, document, median_knobs):
     with pytest.raises(RoomPrescriptionRefused) as excinfo:
         _read(_document(**document), _room_median(**median_knobs))
     assert excinfo.value.reason == reason
-    if reason == FILTER_Q_OUT_OF_RANGE:
-        assert excinfo.value.evidence == {"q": document["filters"][0]["q"],
-                                         "q_range": [ROOM_PEQ_Q_MIN, ROOM_PEQ_Q_MAX]}
+
+
+#: An admitted boost below the knee whose skirt stays open at the ceiling.
+_TAPER = [{"freq": 250.0, "q": 1.0, "gain": 4.0}, {"freq": 282.0, "q": 8.0, "gain": -2.0}]
+
+
+@pytest.mark.parametrize("filters,median_knobs,code,at,limit,unit,value", [
+    pytest.param([{"freq": 380.0, "q": 3.0, "gain": -3.0}], {}, FILTER_OUTSIDE_REGION,
+                 {"side": "mono", "filter": 0}, CEILING_HZ, "Hz", 380.0, id="above_the_ceiling"),
+    pytest.param([{"freq": 10.0, "q": 3.0, "gain": -3.0}], {}, FILTER_OUTSIDE_REGION,
+                 {"freq_hz": 10.0}, ROOM_FLOOR_HZ, "Hz", 10.0, id="below_the_floor"),
+    pytest.param([{"freq": DIP_HZ, "q": 0.5, "gain": -3.0}], {}, FILTER_Q_OUT_OF_RANGE,
+                 {"filter": 0}, ROOM_PEQ_Q_MIN, "Q", 0.5, id="q_below_the_range"),
+    pytest.param([{"freq": DIP_HZ, "q": 9.0, "gain": -3.0}], {}, FILTER_Q_OUT_OF_RANGE,
+                 {"filter": 0}, ROOM_PEQ_Q_MAX, "Q", 9.0, id="q_above_the_range"),
+    pytest.param([{"freq": DIP_HZ, "q": 3.0, "gain": 7.0}], {}, FILTER_BOOST_TOO_HIGH,
+                 {"filter": 0}, ROOM_MAX_FILTER_BOOST_DB, "dB", 7.0, id="boost_past_the_filter_cap"),
+    pytest.param([{"freq": DIP_HZ, "q": 3.0, "gain": 5.0}, {"freq": DIP_HZ + 0.5, "q": 3.0, "gain": 5.0}], {},
+                 COMPOSED_BOOST_EXCEEDED, {"side": "mono"}, ROOM_MAX_TOTAL_BOOST_DB, "dB", 10.0,
+                 id="side_total_boost_past_the_cap"),
+    pytest.param([{"freq": 30.0 + index, "q": 3.0, "gain": -1.0} for index in range(9)], {},
+                 FILTER_COUNT_EXCEEDED, {"side": "mono"}, ROOM_MAX_FILTERS_PER_SIDE, "filters", 9,
+                 id="more_filters_than_the_threshold"),
+    pytest.param(ACCEPTED_FILTERS, {"present": 4}, BOOST_NOT_ADMITTED,
+                 {"filter": 1, "reason": "insufficient_presence"}, ROOM_BOOST_PRESENCE_MIN_FRACTION, "fraction",
+                 4 / SEATS, id="boost_the_seats_do_not_agree_on"),
+    pytest.param([{"freq": NULL_HZ, "q": 4.0, "gain": 3.0}], {}, BOOST_NOT_ADMITTED,
+                 {"filter": 0, "reason": "dip_too_deep"}, ROOM_BOOST_MAX_DIP_DB, "dB", None,
+                 id="boost_into_an_interference_null"),
+    pytest.param(_TAPER, {"dip_hz": 250.0}, TAPER_VIOLATED, {"side": "mono"}, None, "dB", None,
+                 id="composed_boost_open_at_the_ceiling"),
+])
+def test_a_taste_rule_is_accepted_with_an_advisory_carrying_its_number(
+        filters, median_knobs, code, at, limit, unit, value):
+    """ADR-0461: the choice stands, the receipt shows the number, and the candidate takes it."""
+    prescription = _read(_document(filters=filters), _room_median(**median_knobs))
+    receipt = prescription.to_dict()
+    advisory, = [entry for entry in receipt["advisories"] if entry["code"] == code]
+    assert (advisory["section"], advisory["unit"]) == ("room", unit)
+    assert at.items() <= advisory["at"].items()
+    if limit is not None:
+        assert advisory["limit"] == pytest.approx(limit)
+    if value is not None:
+        assert advisory["value"] == pytest.approx(value)
+    else:
+        assert advisory["value"] - advisory["limit"] > ROOM_COMPOSED_TOLERANCE_DB
+    assert list(prescription.sides["mono"]) == filters
+    fields = room_prescription_to_candidate_fields(prescription)["room_correction"]
+    assert candidate_room_peqs(_candidate(room_correction=fields)) == tuple(PeqFilter(**entry) for entry in filters)
+    boosts = [entry["freq"] for entry in filters if entry["gain"] > 0.0]
+    assert [finding["freq_hz"] for finding in receipt["admissions"]] == boosts
+    assert fields["basis"]["admitted_boosts_hz"] == [
+        finding["freq_hz"] for finding in receipt["admissions"] if finding["admitted"]]
+    if code == BOOST_NOT_ADMITTED:
+        assert advisory["at"]["freq_hz"] not in fields["basis"]["admitted_boosts_hz"]
 
 
 @pytest.mark.parametrize("echo,author", [(None, None), ("b" * 64, {}), ("", {"model": "m"})])
@@ -287,26 +307,6 @@ def test_the_composed_grid_is_the_denser_of_the_supplied_axis_and_the_sweep(supp
     in_band = [f for f in supplied if _GRID_BAND[0] <= f <= _GRID_BAND[1]]
     grid = composed_grid(_GRID_BAND, supplied)
     assert list(grid) == (pytest.approx(in_band) if dense else pytest.approx(list(np.geomspace(*_GRID_BAND, 512))))
-
-
-@pytest.mark.parametrize("sides", [("mono",), ("left", "right")])
-def test_taper_refusal_carries_every_bin_and_filter_contribution(sides):
-    # A boost the seats admit below the knee whose skirt stays open at the ceiling.
-    filters = [{"freq": 250.0, "q": 1.0, "gain": 4.0}, {"freq": 282.0, "q": 8.0, "gain": -2.0}]
-    raw = _document(sides={side: filters for side in sides})
-    with pytest.raises(RoomPrescriptionRefused) as refused:
-        read_room_prescription(raw, room_median=read_room_median(_room_median(dip_hz=250.0)),
-                               room_median_sha256=MEDIAN_SHA256, round_id="round-7", sides=sides)
-    assert refused.value.reason == TAPER_VIOLATED
-    evidence = refused.value.evidence
-    assert evidence["tolerance_db"] == ROOM_COMPOSED_TOLERANCE_DB
-    assert evidence["filters"]
-    assert {row["side"] for row in evidence["bins"]} == set(sides)
-    assert any(row["freq_hz"] == CEILING_HZ for row in evidence["bins"])
-    for row in evidence["bins"]:
-        assert row["composed_db"] - row["boost_cap_db"] > evidence["tolerance_db"]
-        assert row["composed_db"] == pytest.approx(sum(f["response_db"] for f in row["filters"]))
-        assert [{k: f[k] for k in ("freq", "q", "gain")} for f in row["filters"]] == filters
 
 
 @pytest.mark.parametrize("sides,disclosed", [
@@ -569,15 +569,11 @@ def test_room_prescription_and_preview_follow_the_measured_floor(tmp_path, freq_
         assert excinfo.value.reason == ROOM_MEDIAN_UNAVAILABLE
         return
     document = _document(filters=[{"freq": freq_hz, "q": 3.0, "gain": -2.0}])
-    if freq_hz < 30.0:
-        with pytest.raises(RoomPrescriptionRefused) as excinfo:
-            _read(document, raw)
-        assert excinfo.value.reason == FILTER_OUTSIDE_REGION
-        assert excinfo.value.evidence == {"freq_hz": freq_hz, "band_hz": raw["coverage_hz"]}
-    else:
-        accepted = _read(document, raw)
-        assert accepted.band_hz == tuple(raw["coverage_hz"])
-        assert list(accepted.sides["mono"]) == document["sides"]["mono"]
+    accepted = _read(document, raw)
+    assert accepted.band_hz == tuple(raw["coverage_hz"])
+    assert list(accepted.sides["mono"]) == document["sides"]["mono"]
+    assert [(entry.code, entry.limit) for entry in accepted.advisories] == (
+        [(FILTER_OUTSIDE_REGION, 30.0)] if freq_hz < 30.0 else [])
     preview = preview_room_prescription(document, room_median=read_room_median(raw),
                                         room_median_sha256=MEDIAN_SHA256, round_id="round-7", sides=SIDES)
     assert preview["freqs_hz"][0] == preview["residual"]["freqs_hz"][0] == 30.0
@@ -672,10 +668,7 @@ _CUT = {"freq": MODE_HZ, "q": 3.0, "gain": -2.0}
     ([{**_CUT, "gain": True}], "filter_malformed"),
     ([{**_CUT, "freq": 10**400}], "filter_malformed"),
     ([{**_CUT, "freq": 0.0}], "filter_malformed"),
-    ([_CUT] * 9, FILTER_COUNT_EXCEEDED),
     ([_CUT] * 9 + ["junk"], "filter_malformed"),
-    ([{**_CUT, "q": 0.1}], FILTER_Q_OUT_OF_RANGE),
-    ([{**_CUT, "freq": 380.0}], FILTER_OUTSIDE_REGION),
 ])
 def test_the_room_filter_list_parses_to_this_or_refuses_with_this_code(filters, expected):
     if isinstance(expected, str):

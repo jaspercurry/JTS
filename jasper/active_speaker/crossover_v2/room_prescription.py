@@ -6,10 +6,12 @@
 
 This door owns the room class: the per-side filter sets, the round's own
 spatial median as the evidence they are measured against, and the order the
-gates run in. Every limit it applies (boost cap, taper below the ceiling, the
-evidence a boost must show) and the per-frequency cut floor it discloses
-against are :mod:`jasper.audio_measurement.room_limits`'. A cut past that floor
-is disclosed, never refused (`See ADR-0343`).
+checks run in. It refuses only a shape the DSP cannot realise and a median it
+cannot read. Every taste threshold (band, Q range, boost cap, taper below the
+ceiling, the evidence a boost should show, filter count) is
+:mod:`jasper.audio_measurement.room_limits`' and is reported as an advisory
+in the receipt, never refused (`See ADR-0461`); a cut past the spread floor is
+disclosed the same way (`See ADR-0343`).
 
 Shape and posture are :mod:`.blend_prescription`'s; what the two doors share is
 imported from it or :mod:`._prescription_common`.
@@ -19,7 +21,7 @@ imported from it or :mod:`._prescription_common`.
 
 from __future__ import annotations
 
-from ._prescription_common import parse_peq, read_prescriber, read_rationale, refuse
+from ._prescription_common import Advisory, parse_peq, read_prescriber, read_rationale, refuse
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -35,6 +37,7 @@ from jasper.audio_measurement.room_boundary import (
     ROOM_MEDIAN_WINDOW,
 )
 from jasper.audio_measurement.room_limits import (
+    BOOST_ADMISSION_BARS,
     ROOM_MAX_FILTER_BOOST_DB,
     ROOM_MAX_FILTERS_PER_SIDE,
     ROOM_MAX_TOTAL_BOOST_DB,
@@ -47,7 +50,14 @@ from jasper.audio_measurement.room_limits import (
     spatial_support,
 )
 from jasper.audio_measurement.evidence_reasons import ROOM_NOT_BANKED
-from jasper.platform.biquad import PeqFilter, total_positive_boost_db
+from jasper.platform.biquad import (
+    EVALUABLE_HZ_MAX,
+    EVALUABLE_HZ_MIN,
+    EVALUABLE_Q_MAX,
+    EVALUABLE_Q_MIN,
+    PeqFilter,
+    total_positive_boost_db,
+)
 from jasper.platform.json_fields import finite_float
 
 from .blend_prescription import (
@@ -70,6 +80,7 @@ from .room_analysis import RoomMedian, room_composition
 
 __all__ = [
     "BOOST_NOT_ADMITTED",
+    "ROOM_ADVISORY_CODES",
     "ROOM_COMPOSED_TOLERANCE_DB",
     "ROOM_MEDIAN_FIELD",
     "ROOM_MEDIAN_UNAVAILABLE",
@@ -98,18 +109,26 @@ ROOM_MEDIAN_FIELD = "room_median_sha256"
 
 #: Slack, dB, on the COMPOSED cascade's per-frequency allowance. A Q >= 1 bell
 #: leaves a skirt at the knee where the taper has closed the allowance to zero,
-#: so an exact bound would refuse a boost for arithmetic that spends no audible
-#: level.
+#: so an exact bound would advise on arithmetic that spends no audible level.
 ROOM_COMPOSED_TOLERANCE_DB = 0.5
 
 
 #: No median artifact, or one this door cannot read into limits.
 ROOM_MEDIAN_UNAVAILABLE = "room_median_unavailable"
-#: A boost the spatial evidence does not admit; the evidence carries the
-#: :class:`~jasper.audio_measurement.room_limits.BoostAdmission` finding.
+#: A boost the spatial evidence does not admit; its finding is in ``admissions``.
 BOOST_NOT_ADMITTED = "boost_not_admitted"
 #: The composed cascade boosts past the tapered boost cap somewhere.
 TAPER_VIOLATED = "taper_violated"
+#: The room's taste rules: each is reported, never refused. See ADR-0461.
+ROOM_ADVISORY_CODES = frozenset({
+    FILTER_OUTSIDE_REGION,
+    FILTER_Q_OUT_OF_RANGE,
+    FILTER_BOOST_TOO_HIGH,
+    COMPOSED_BOOST_EXCEEDED,
+    FILTER_COUNT_EXCEEDED,
+    BOOST_NOT_ADMITTED,
+    TAPER_VIOLATED,
+})
 #: ``sides`` is not a mapping of side name to filter list.
 SIDE_MALFORMED = "side_malformed"
 
@@ -118,15 +137,8 @@ ROOM_PRESCRIPTION_REFUSAL_REASONS = frozenset({
     PRESCRIPTION_SCHEMA_UNSUPPORTED,
     PRESCRIPTION_PROHIBITED_FIELD,
     FILTER_MALFORMED,
-    FILTER_COUNT_EXCEEDED,
-    FILTER_OUTSIDE_REGION,
-    FILTER_Q_OUT_OF_RANGE,
-    FILTER_BOOST_TOO_HIGH,
-    COMPOSED_BOOST_EXCEEDED,
     ROOM_MEDIAN_UNAVAILABLE,
     ROOM_NOT_BANKED,
-    BOOST_NOT_ADMITTED,
-    TAPER_VIOLATED,
     SIDE_MALFORMED,
 })
 
@@ -291,9 +303,10 @@ class RoomPrescription:
     ceiling_source: str
     #: The round the median belongs to, for the candidate's basis.
     round_id: str
-    #: One finding per boosting filter, in emission order. Empty on a
-    #: cut-class prescription.
+    #: One finding per boosting filter, admitted or not, in emission order.
+    #: Empty on a cut-class prescription.
     admissions: tuple[BoostAdmission, ...] = ()
+    advisories: tuple[Advisory, ...] = ()
     #: The largest per-side sum of positive gains, dB, and the level cost that
     #: spend charges; equal by construction.
     boost_db_total: float = 0.0
@@ -314,7 +327,7 @@ class RoomPrescription:
 
     @property
     def admitted_boosts_hz(self) -> list[float]:
-        return [finding.freq_hz for finding in self.admissions]
+        return [finding.freq_hz for finding in self.admissions if finding.admitted]
 
     def to_dict(self) -> dict[str, Any]:
         """The receipt's view: what was prescribed, and what admits it."""
@@ -343,6 +356,7 @@ class RoomPrescription:
                 "operator": self.prescriber_operator,
             },
             "admissions": [finding.to_dict() for finding in self.admissions],
+            "advisories": [advisory.to_dict() for advisory in self.advisories],
             "boost_db_total": self.boost_db_total,
             "level_cost_db": self.level_cost_db,
             "rationale": self.rationale,
@@ -365,8 +379,7 @@ def room_prescription_response_format() -> dict[str, Any]:
             "sides": (
                 "one entry per side this speaker declares, keyed by exactly "
                 "those side names (a mono layout declares one side, named "
-                f"`mono`), each 0 to {ROOM_MAX_FILTERS_PER_SIDE} objects of "
-                "{freq: <Hz>, q: <number>, gain: <dB>}"
+                "`mono`), each a list of {freq: <Hz>, q: <number>, gain: <dB>}"
             ),
         },
         "optional_top_level": {
@@ -384,29 +397,32 @@ def room_prescription_response_format() -> dict[str, Any]:
             "delta against the incumbent"
         ),
         "bounds": {
-            "band_hz": (
-                "the median's coverage_hz; nothing is prescribed below its floor"
-            ),
+            "freq_hz": [EVALUABLE_HZ_MIN, EVALUABLE_HZ_MAX],
+            "q_range": [EVALUABLE_Q_MIN, EVALUABLE_Q_MAX],
+        },
+        "advisory_thresholds": {
+            "band_hz": "the median's coverage_hz",
             "q_range": [ROOM_PEQ_Q_MIN, ROOM_PEQ_Q_MAX],
             "max_filters_per_side": ROOM_MAX_FILTERS_PER_SIDE,
             "max_filter_boost_db": ROOM_MAX_FILTER_BOOST_DB,
             "max_total_boost_db": ROOM_MAX_TOTAL_BOOST_DB,
+            "composed_tolerance_db": ROOM_COMPOSED_TOLERANCE_DB,
+            "boost_admission": {reason: {"field": name, "limit": limit, "unit": unit}
+                                for reason, (name, limit, unit) in BOOST_ADMISSION_BARS.items()},
             "cut_depth_is_disclosed": (
                 "a cut past the depth that bin's cross-position spread "
                 "supports is admitted, and its filter's receipt carries "
                 "cut_beyond_spread_db; that floor and the boost cap both "
                 "scale to zero over the third of an octave below the "
-                "ceiling, and the COMPOSED cascade is judged against them"
+                "ceiling, and the COMPOSED cascade is read against them"
             ),
-            "composed_tolerance_db": ROOM_COMPOSED_TOLERANCE_DB,
         },
-        "boost_admission": (
-            "a positive gain must be a dip the seats agree on: at least "
-            "three positions, present at 70% of them, deep enough to matter "
-            "and shallow enough to be a mode rather than an interference "
-            "null, and wide enough for a bell. An un-admitted boost is "
-            "refused with the finding attached"
+        "advisories": (
+            "a choice past an advisory threshold is accepted; the section "
+            "receipt lists it under advisories as {code, section, at, value, "
+            "limit, unit}, and every boost's admission finding is in admissions"
         ),
+        "advisory_codes": sorted(ROOM_ADVISORY_CODES),
         "refusal_reasons": sorted(ROOM_PRESCRIPTION_REFUSAL_REASONS),
         "prohibited_keys": sorted(PROHIBITED_PRESCRIPTION_KEYS),
         "execution_boundary": {
@@ -514,82 +530,67 @@ def _checked_median(
     return median
 
 
-def _check_bounds(
+#: Above this a gain's 10**(gain/40) overflows 64-bit arithmetic.
+_GAIN_DB_EVALUABLE_MAX = 40.0 * float(np.log10(np.finfo(np.float64).max))
+
+
+def _advise(code: str, at: Mapping[str, Any], value: float, limit: float, unit: str) -> Advisory:
+    return Advisory(code=code, section="room", at=at, value=float(value), limit=float(limit), unit=unit)
+
+
+def _check_filters(
     sides: Mapping[str, tuple[dict[str, Any], ...]],
     median: RoomMedian,
-) -> str:
-    """Every per-filter bound, and the class the gains add up to.
+) -> tuple[str, list[Advisory]]:
+    """Refuse a filter the DSP cannot realise; advise on each taste threshold.
 
-    The boost cap is per-FREQUENCY (``room_limits``' cap, tapered toward the
-    room ceiling). A cut's depth is never a bound here (`See ADR-0343`).
+    The shape bounds are the evaluator's ``EVALUABLE_*`` range, as the driver
+    door uses it. The boost cap is per-FREQUENCY (``room_limits``' cap, tapered
+    toward the room ceiling). A cut's depth is never a bound here (`See ADR-0343`).
     """
     lo, hi = median.band_hz
     boosts = 0
+    advisories: list[Advisory] = []
     for side, entries in sides.items():
         for position, entry in enumerate(entries):
             where = f"side {side!r} filter {position}"
             freq, q, gain = entry["freq"], entry["q"], entry["gain"]
-            if not lo <= freq <= hi:
-                refuse(
-                    FILTER_OUTSIDE_REGION,
-                    f"{where} at {freq:.1f} Hz is outside the room band "
-                    f"{lo:.1f}-{hi:.1f} Hz",
-                    freq_hz=freq,
-                    band_hz=[lo, hi],
-                )
-            if not ROOM_PEQ_Q_MIN <= q <= ROOM_PEQ_Q_MAX:
-                refuse(
-                    FILTER_Q_OUT_OF_RANGE,
-                    f"{where} Q {q:g} is outside {ROOM_PEQ_Q_MIN:g}-"
-                    f"{ROOM_PEQ_Q_MAX:g}",
-                    q=q,
-                    q_range=[ROOM_PEQ_Q_MIN, ROOM_PEQ_Q_MAX],
-                )
-            # BEFORE the underflow probe below, which OVERFLOWS above ~+12330
-            # dB: a gain past the absolute cap refuses by slug, not by raising.
-            if gain > ROOM_MAX_FILTER_BOOST_DB:
-                refuse(
-                    FILTER_BOOST_TOO_HIGH,
-                    f"{where} boosts {gain:.2f} dB, past the "
-                    f"{ROOM_MAX_FILTER_BOOST_DB:g} dB a room filter may spend",
-                    gain_db=gain,
-                    max_boost_db=ROOM_MAX_FILTER_BOOST_DB,
-                    freq_hz=freq,
-                )
+            if not EVALUABLE_HZ_MIN <= freq <= EVALUABLE_HZ_MAX:
+                refuse(FILTER_MALFORMED, f"{where} at {freq:g} Hz is outside {EVALUABLE_HZ_MIN:g}-"
+                       f"{EVALUABLE_HZ_MAX:g} Hz, where this system builds and evaluates it",
+                       freq_hz=freq, evaluable_hz=[EVALUABLE_HZ_MIN, EVALUABLE_HZ_MAX])
+            if not EVALUABLE_Q_MIN <= q <= EVALUABLE_Q_MAX:
+                refuse(FILTER_MALFORMED, f"{where} Q {q:g} is outside {EVALUABLE_Q_MIN:g}-{EVALUABLE_Q_MAX:g}",
+                       q=q, evaluable_q=[EVALUABLE_Q_MIN, EVALUABLE_Q_MAX])
             # 10**(gain/40) is exactly 0.0 below ~-12960 dB, and the biquad
             # evaluator divides by it.
-            if 10.0 ** (gain / 40.0) == 0.0:
-                refuse(
-                    FILTER_MALFORMED,
-                    f"{where} gain {gain:g} dB underflows 64-bit arithmetic "
-                    "and cannot be evaluated or emitted",
-                )
+            if gain > _GAIN_DB_EVALUABLE_MAX or 10.0 ** (gain / 40.0) == 0.0:
+                refuse(FILTER_MALFORMED, f"{where} gain {gain:g} dB exceeds finite 64-bit arithmetic "
+                       "and cannot be evaluated or emitted")
+            at = {"side": side, "filter": position, "freq_hz": freq}
+            if not lo <= freq <= hi:
+                advisories.append(_advise(FILTER_OUTSIDE_REGION, at, freq, lo if freq < lo else hi, "Hz"))
+            if not ROOM_PEQ_Q_MIN <= q <= ROOM_PEQ_Q_MAX:
+                advisories.append(_advise(FILTER_Q_OUT_OF_RANGE, at, q,
+                                          ROOM_PEQ_Q_MIN if q < ROOM_PEQ_Q_MIN else ROOM_PEQ_Q_MAX, "Q"))
             if gain > 0.0:
                 cap = float(boost_cap_db(freq, median.ceiling_hz))
                 if gain > cap:
-                    refuse(
-                        FILTER_BOOST_TOO_HIGH,
-                        f"{where} boosts {gain:.2f} dB, past the {cap:.2f} dB "
-                        f"allowed at {freq:.1f} Hz",
-                        gain_db=gain,
-                        max_boost_db=cap,
-                        freq_hz=freq,
-                    )
+                    advisories.append(_advise(FILTER_BOOST_TOO_HIGH, at, gain, cap, "dB"))
                 boosts += 1
-    return "boost" if boosts else "cut"
+    return ("boost" if boosts else "cut"), advisories
 
 
 def _check_boosts(
     sides: Mapping[str, tuple[dict[str, Any], ...]], median: RoomMedian
-) -> tuple[BoostAdmission, ...]:
-    """The spatial bar, per boosting filter. **It refuses on the first miss.**
-
-    A GATE: a boost into an interference null spends headroom on a cancellation
-    that swallows it (``room_limits``' boost rule).
-    """
+) -> tuple[tuple[BoostAdmission, ...], list[Advisory]]:
+    """Each boost's admission finding, and an advisory for each one the seats do
+    not admit: a boost into an interference null spends headroom on a
+    cancellation that swallows it (``room_limits``' boost rule)."""
     findings: list[BoostAdmission] = []
-    for entries in sides.values():
-        for entry in entries:
+    advisories: list[Advisory] = []
+    for side, entries in sides.items():
+        for position, entry in enumerate(entries):
             if entry["gain"] <= 0.0:
                 continue
             finding = admit_boost(
@@ -600,50 +601,42 @@ def _check_boosts(
                 n_positions=median.n_positions,
             )
             if not finding.admitted:
-                refuse(
-                    BOOST_NOT_ADMITTED,
-                    f"the cloud does not admit a boost at {entry['freq']:.1f} "
-                    f"Hz: {finding.reason}",
-                    admission=finding.to_dict(),
-                )
+                name, limit, unit = BOOST_ADMISSION_BARS[finding.reason]
+                at = {"side": side, "filter": position, "freq_hz": entry["freq"], "reason": finding.reason}
+                advisories.append(_advise(BOOST_NOT_ADMITTED, at, getattr(finding, name), limit, unit))
             findings.append(finding)
-    return tuple(findings)
+    return tuple(findings), advisories
 
 
 def _check_composed(
     sides: Mapping[str, tuple[dict[str, Any], ...]],
     median: RoomMedian,
     floor_db: np.ndarray,
-) -> tuple[float, dict[tuple[str, int], float]]:
-    """Check slot count, boost spend and the taper's boost half; disclose, never
-    refuse, a cut past the floor (`See ADR-0343`)."""
+) -> tuple[float, dict[tuple[str, int], float], list[Advisory]]:
+    """Advise on slot count, boost spend and the taper's boost half; disclose a
+    cut past the floor (`See ADR-0343`)."""
     spend = 0.0
+    advisories: list[Advisory] = []
     for side, entries in sides.items():
         if len(entries) > ROOM_MAX_FILTERS_PER_SIDE:
-            refuse(
-                FILTER_COUNT_EXCEEDED,
-                f"side {side!r} carries {len(entries)} filters, past the "
-                f"{ROOM_MAX_FILTERS_PER_SIDE} a side may hold",
-                n_filters=len(entries),
-                max_filters=ROOM_MAX_FILTERS_PER_SIDE,
-            )
+            advisories.append(_advise(FILTER_COUNT_EXCEEDED, {"side": side}, len(entries),
+                                      ROOM_MAX_FILTERS_PER_SIDE, "filters"))
         boost = total_positive_boost_db(PeqFilter(**entry) for entry in entries)
         if boost > ROOM_MAX_TOTAL_BOOST_DB:
-            refuse(
-                COMPOSED_BOOST_EXCEEDED,
-                f"side {side!r} spends {boost:.2f} dB of boost, past the "
-                f"{ROOM_MAX_TOTAL_BOOST_DB:g} dB ceiling",
-                composed_boost_db=boost,
-                max_composed_boost_db=ROOM_MAX_TOTAL_BOOST_DB,
-            )
+            advisories.append(_advise(COMPOSED_BOOST_EXCEEDED, {"side": side}, boost, ROOM_MAX_TOTAL_BOOST_DB, "dB"))
         spend = max(spend, boost)
     tolerance = ROOM_COMPOSED_TOLERANCE_DB
-    bins = room_composition(sides, median, floor_db).violations(sides, tolerance)
-    boosted = [row for row in bins if row["composed_db"] - row["boost_cap_db"] > tolerance]
-    if boosted:
-        worst = max(boosted, key=lambda row: row["composed_db"] - row["boost_cap_db"])
-        refuse(TAPER_VIOLATED, "the composed room response exceeds the boost taper", **worst,
-                tolerance_db=tolerance, bins=boosted)
+    try:
+        bins = room_composition(sides, median, floor_db).violations(sides, tolerance)
+    except (ValueError, OverflowError, ZeroDivisionError) as exc:
+        refuse(FILTER_MALFORMED, str(exc))
+    for side in sides:
+        boosted = [row for row in bins
+                   if row["side"] == side and row["composed_db"] - row["boost_cap_db"] > tolerance]
+        if boosted:
+            worst = max(boosted, key=lambda row: row["composed_db"] - row["boost_cap_db"])
+            advisories.append(_advise(TAPER_VIOLATED, {"side": side, "freq_hz": worst["freq_hz"]},
+                                      worst["composed_db"], worst["boost_cap_db"], "dB"))
     beyond: dict[tuple[str, int], float] = {}
     for row in bins:
         past = row["cut_floor_db"] - row["composed_db"]
@@ -651,7 +644,7 @@ def _check_composed(
             if entry["response_db"] < -tolerance:
                 key = row["side"], entry["index"]
                 beyond[key] = max(beyond.get(key, 0.0), past)
-    return float(spend), beyond
+    return float(spend), beyond, advisories
 
 
 def _room_inputs(
@@ -695,16 +688,16 @@ def read_room_prescription(
     raw: Mapping[str, Any] | None, *, room_median: RoomMedian | None,
     room_median_sha256: str | None, round_id: str, sides: Sequence[str],
 ) -> RoomPrescription | None:
-    """Parse the measured basis, then check filters, boost admission and composition."""
+    """Parse the measured basis, then check filter shape and report each advisory."""
     if raw is None:
         return None
     prescribed, answers_median, model, operator, rationale, dropped, median = _room_inputs(
         raw, room_median=room_median, room_median_sha256=room_median_sha256, round_id=round_id, sides=sides,
     )
     floor_db = cut_floor_db(median.spread_db, median.freqs_hz, median.ceiling_hz)
-    prescription_class = _check_bounds(prescribed, median)
-    admissions = _check_boosts(prescribed, median)
-    boost_db_total, cut_beyond_spread_db = _check_composed(prescribed, median, floor_db)
+    prescription_class, filter_advisories = _check_filters(prescribed, median)
+    admissions, boost_advisories = _check_boosts(prescribed, median)
+    boost_db_total, cut_beyond_spread_db, composed_advisories = _check_composed(prescribed, median, floor_db)
     return RoomPrescription(
         sides=prescribed,
         prescription_class=prescription_class,
@@ -718,6 +711,7 @@ def read_room_prescription(
         ceiling_source=median.ceiling_source,
         round_id=round_id.strip(),
         admissions=admissions,
+        advisories=(*filter_advisories, *boost_advisories, *composed_advisories),
         boost_db_total=boost_db_total,
         # The boost is paid for by turning the whole graph down: spend IS level cost.
         level_cost_db=boost_db_total,

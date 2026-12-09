@@ -639,58 +639,13 @@ def _room_correction(**overrides: object) -> dict:
         pytest.param("mono", {"sides": {"left": [], "right": []}}, id="side_key_mismatch"),
         pytest.param(
             "mono",
-            {"sides": _mono_side({"freq": 400.0, "q": 3.0, "gain": -4.0})},
-            id="freq_above_ceiling",
+            {"sides": _mono_side({"freq": 24_000.0, "q": 3.0, "gain": -4.0})},
+            id="freq_past_what_the_dsp_realises",
         ),
         pytest.param(
             "mono",
-            {"sides": _mono_side({"freq": 15.0, "q": 3.0, "gain": -4.0})},
-            id="freq_below_band_floor",
-        ),
-        pytest.param(
-            "mono",
-            {"sides": _mono_side({"freq": 45.0, "q": 0.5, "gain": -4.0})},
-            id="q_out_of_range",
-        ),
-        pytest.param(
-            "mono",
-            {
-                "sides": _mono_side({"freq": 120.0, "q": 2.0, "gain": 2.0}),
-                "boost_db_total": 2.0,
-                "level_cost_db": 2.0,
-            },
-            id="boost_not_admitted",
-        ),
-        pytest.param(
-            "mono",
-            {
-                "sides": _mono_side({"freq": 45.0, "q": 3.0, "gain": 7.0}),
-                "boost_db_total": 7.0,
-                "level_cost_db": 7.0,
-            },
-            id="boost_over_filter_cap",
-        ),
-        pytest.param(
-            "mono",
-            {
-                "basis": _room_basis(admitted_boosts_hz=[45.0, 60.0]),
-                "sides": _mono_side(
-                    {"freq": 45.0, "q": 3.0, "gain": 4.0},
-                    {"freq": 60.0, "q": 2.0, "gain": 3.0},
-                ),
-                "boost_db_total": 7.0,
-                "level_cost_db": 7.0,
-            },
-            id="side_total_boost_over_cap",
-        ),
-        pytest.param(
-            "mono",
-            {
-                "sides": _mono_side(
-                    *({"freq": 40.0 + i, "q": 2.0, "gain": -1.0} for i in range(9))
-                )
-            },
-            id="too_many_filters_per_side",
+            {"sides": _mono_side({"freq": 45.0, "q": 0.0, "gain": -4.0})},
+            id="q_the_emitter_cannot_spell",
         ),
         pytest.param("mono", {"ceiling_hz": 600.0}, id="ceiling_outside_clamp"),
         pytest.param(
@@ -715,15 +670,27 @@ def _room_correction(**overrides: object) -> dict:
         ),
     ],
 )
-def test_room_correction_refuses_a_set_outside_the_room_limits(layout, overrides):
-    """The persistence-boundary second check on the door's output: every room
-    limit is re-derived here, so a set that never went through the door — or
-    one edited after it did — cannot reach an apply."""
+def test_room_correction_refuses_a_set_of_the_wrong_shape(layout, overrides):
+    """The persistence boundary re-checks shape and the record's own sums, so a
+    set edited after the door cannot reach an apply."""
     with pytest.raises(MeasuredCrossoverCandidateError) as excinfo:
         _candidate(
             preset=_preset(layout), room_correction=_room_correction(**overrides),
         )
     assert excinfo.value.code == "room_correction_invalid"
+
+
+@pytest.mark.parametrize("filters", [
+    [{"freq": 400.0, "q": 3.0, "gain": -4.0}, {"freq": 15.0, "q": 0.5, "gain": -4.0}],
+    [{"freq": 120.0, "q": 2.0, "gain": 7.0}, {"freq": 60.0, "q": 2.0, "gain": 3.0}],
+    [{"freq": 40.0 + i, "q": 2.0, "gain": -1.0} for i in range(9)],
+], ids=["outside_band_and_q", "unadmitted_and_past_the_boost_caps", "past_the_filter_count"])
+def test_room_correction_does_not_re_check_the_doors_taste_thresholds(filters):
+    """The door reports these as advisories; they are checked there once (ADR-0461)."""
+    boost = sum(entry["gain"] for entry in filters if entry["gain"] > 0.0)
+    corrected = _candidate(room_correction=_room_correction(
+        sides=_mono_side(*filters), boost_db_total=boost, level_cost_db=boost))
+    assert corrected.room_correction["sides"]["mono"] == filters
 
 
 def test_non_empty_room_correction_is_fingerprinted_and_tamper_protected():

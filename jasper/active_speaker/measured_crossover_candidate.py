@@ -35,19 +35,18 @@ from jasper.audio_measurement.room_boundary import (
     CEILING_SOURCES,
     ROOM_BOUNDARY_MAX_HZ,
     ROOM_BOUNDARY_MIN_HZ,
-    ROOM_FLOOR_HZ,
-)
-from jasper.audio_measurement.room_limits import (
-    ROOM_MAX_FILTER_BOOST_DB,
-    ROOM_MAX_FILTERS_PER_SIDE,
-    ROOM_MAX_TOTAL_BOOST_DB,
-    ROOM_PEQ_Q_MAX,
-    ROOM_PEQ_Q_MIN,
 )
 from jasper.bass_extension.dynamic import validate_dynamic_bass_descriptor
 from jasper.dsp_control.camilla_config_contract import DEFAULT_SAMPLE_RATE
 from jasper.platform.driver_gain import DRIVER_TRIM_MIN_DB
-from jasper.platform.biquad import PeqFilter, total_positive_boost_db
+from jasper.platform.biquad import (
+    EVALUABLE_HZ_MAX,
+    EVALUABLE_HZ_MIN,
+    EVALUABLE_Q_MAX,
+    EVALUABLE_Q_MIN,
+    PeqFilter,
+    total_positive_boost_db,
+)
 from jasper.platform.json_fields import finite_float, issue, require_sha256_hex
 
 from .camilla_names import driver_delay_name as _driver_delay_name
@@ -188,11 +187,11 @@ def _rear_calibration_disclosure(document: Mapping[str, Any]) -> dict[str, str] 
 def _validated_room_correction(
     raw: Mapping[str, Any], *, layout_sides: tuple[str, ...]
 ) -> Mapping[str, Any]:
-    """The room PEQ set ``raw`` claims, refused whole if it breaks a room limit.
+    """The room PEQ set ``raw`` claims, refused whole if its shape is wrong.
 
     Empty is the ordinary case. The room prescription door composes the set and
-    checks it against the measured median; this is the independent second check
-    at the persistence boundary, using only the limits and the layout.
+    reports its taste thresholds against the measured median; this checks only
+    shape and the record's own sums at the persistence boundary (`See ADR-0461`).
     """
 
     if not raw:
@@ -237,17 +236,9 @@ def _validated_room_correction(
         require_sha256_hex(basis[ROOM_MEDIAN_FIELD], field=f"basis.{ROOM_MEDIAN_FIELD}")
     except ValueError as exc:
         _refuse(_ROOM_INVALID, str(exc))
-    if not isinstance(basis["admitted_boosts_hz"], list):
-        _refuse(_ROOM_INVALID, "basis.admitted_boosts_hz must be a list")
-    admitted: list[float] = []
-    for value in basis["admitted_boosts_hz"]:
-        number = finite_float(value)
-        if number is None:
-            _refuse(
-                _ROOM_INVALID,
-                "basis.admitted_boosts_hz must be finite numbers",
-            )
-        admitted.append(number)
+    admitted = basis["admitted_boosts_hz"]
+    if not isinstance(admitted, list) or any(finite_float(value) is None for value in admitted):
+        _refuse(_ROOM_INVALID, "basis.admitted_boosts_hz must be a list of finite numbers")
     sides = raw["sides"]
     if not isinstance(sides, Mapping) or set(sides) != set(layout_sides):
         _refuse(
@@ -257,12 +248,8 @@ def _validated_room_correction(
     side_boosts: list[float] = []
     for side in layout_sides:
         filters = sides[side]
-        if not isinstance(filters, list) or len(filters) > ROOM_MAX_FILTERS_PER_SIDE:
-            _refuse(
-                _ROOM_INVALID,
-                f"side {side!r} must be a list of at most "
-                f"{ROOM_MAX_FILTERS_PER_SIDE} filters",
-            )
+        if not isinstance(filters, list):
+            _refuse(_ROOM_INVALID, f"side {side!r} must be a list of filters")
         peqs: list[PeqFilter] = []
         for entry in filters:
             if not isinstance(entry, Mapping) or set(entry) != _ROOM_FILTER_KEYS:
@@ -279,40 +266,15 @@ def _validated_room_correction(
                     _ROOM_INVALID,
                     f"side {side!r} filter values must be finite numbers",
                 )
-            if not ROOM_FLOOR_HZ <= freq <= ceiling_hz:
+            # The emitter writes room PEQs unchecked; this is their realisable range.
+            if not (EVALUABLE_HZ_MIN <= freq <= EVALUABLE_HZ_MAX and EVALUABLE_Q_MIN <= q <= EVALUABLE_Q_MAX):
                 _refuse(
                     _ROOM_INVALID,
-                    f"side {side!r} filter freq must be within "
-                    f"{ROOM_FLOOR_HZ}..{ceiling_hz} Hz",
-                )
-            if not ROOM_PEQ_Q_MIN <= q <= ROOM_PEQ_Q_MAX:
-                _refuse(
-                    _ROOM_INVALID,
-                    f"side {side!r} filter q must be within "
-                    f"{ROOM_PEQ_Q_MIN}..{ROOM_PEQ_Q_MAX}",
+                    f"side {side!r} filter must sit within {EVALUABLE_HZ_MIN:g}..{EVALUABLE_HZ_MAX:g} Hz "
+                    f"at Q {EVALUABLE_Q_MIN:g}..{EVALUABLE_Q_MAX:g}",
                 )
             peqs.append(PeqFilter(freq=freq, q=q, gain=gain))
-            if gain <= 0.0:
-                continue
-            if gain > ROOM_MAX_FILTER_BOOST_DB:
-                _refuse(
-                    _ROOM_INVALID,
-                    f"side {side!r} boost must not exceed "
-                    f"{ROOM_MAX_FILTER_BOOST_DB} dB",
-                )
-            if not any(math.isclose(freq, value) for value in admitted):
-                _refuse(
-                    _ROOM_INVALID,
-                    f"side {side!r} boost at {freq} Hz is not an admitted boost",
-                )
-        boost = total_positive_boost_db(peqs)
-        if boost > ROOM_MAX_TOTAL_BOOST_DB:
-            _refuse(
-                _ROOM_INVALID,
-                f"side {side!r} total boost must not exceed "
-                f"{ROOM_MAX_TOTAL_BOOST_DB} dB",
-            )
-        side_boosts.append(boost)
+        side_boosts.append(total_positive_boost_db(peqs))
     boost_db_total = finite_float(raw["boost_db_total"])
     if boost_db_total is None or not math.isclose(
         boost_db_total, max(side_boosts), abs_tol=1e-9

@@ -53,6 +53,7 @@ __all__ = [
     "ROOM_SPREAD_MIN_POSITIONS",
     "ROOM_TAPER_OCTAVES",
     "TOLERABLE_STD_DB",
+    "BOOST_ADMISSION_BARS",
     "BoostAdmission",
     "admit_boost",
     "allowed_depth_db",
@@ -204,7 +205,17 @@ class BoostAdmission:
         return dataclasses.asdict(self)
 
 
-def _refusal_reason(
+#: Each miss ``reason``: the finding field it reads, its threshold, and the unit.
+BOOST_ADMISSION_BARS: dict[str, tuple[str, float, str]] = {
+    REASON_TOO_FEW_POSITIONS: ("n_positions", ROOM_BOOST_MIN_POSITIONS, "positions"),
+    "dip_too_shallow": ("depth_db", ROOM_BOOST_MIN_DIP_DB, "dB"),
+    "dip_too_deep": ("depth_db", ROOM_BOOST_MAX_DIP_DB, "dB"),
+    "dip_too_narrow": ("width_octaves", ROOM_BOOST_MIN_WIDTH_OCTAVES, "octaves"),
+    "insufficient_presence": ("presence_fraction", ROOM_BOOST_PRESENCE_MIN_FRACTION, "fraction"),
+}
+
+
+def _miss_reason(
     *,
     n_positions: int,
     depth_db: float,
@@ -212,7 +223,7 @@ def _refusal_reason(
     presence_fraction: float,
 ) -> str:
     # Negated `>=`/`<=` rather than `<`/`>`: a non-finite measurement must
-    # refuse at the first check it cannot satisfy, never fall through admitted.
+    # miss at the first check it cannot satisfy, never fall through admitted.
     if n_positions < ROOM_BOOST_MIN_POSITIONS:
         return REASON_TOO_FEW_POSITIONS
     if not depth_db >= ROOM_BOOST_MIN_DIP_DB:
@@ -236,7 +247,7 @@ def _finding(
     width_octaves: float,
 ) -> BoostAdmission:
     presence = float(n_present) / n_positions if n_positions > 0 else 0.0
-    reason = _refusal_reason(
+    reason = _miss_reason(
         n_positions=n_positions,
         depth_db=depth_db,
         width_octaves=width_octaves,
@@ -267,7 +278,7 @@ def admit_boost(
 
     ``deviations_db`` is positions x bins, each row a position's deviation
     FROM ``median_db`` on the ``freqs_hz`` grid. The dip is evaluated at the
-    nearest grid bin. Refusals are ordered: enough positions, then a dip deep
+    nearest grid bin. Misses are ordered: enough positions, then a dip deep
     enough to matter and shallow enough to be a mode rather than a null, then
     wide enough for a Q <= 8 bell, then present at enough positions. Never
     raises: an unusable input is an un-admitted finding with a reason.

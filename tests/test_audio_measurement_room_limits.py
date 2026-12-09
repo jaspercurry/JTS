@@ -135,7 +135,7 @@ def test_admit_boost_reasons(freq_hz, n_positions, reason):
     }
 
 
-def test_admit_boost_refuses_unusable_evidence_instead_of_raising():
+def test_admit_boost_misses_on_unusable_evidence_instead_of_raising():
     freqs, median, deviations = _room_median()
 
     finding = room_limits.admit_boost(
