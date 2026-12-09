@@ -16,9 +16,9 @@ not a product.
 - **No login, plain HTTP.** The management pages and the control API have no
   password. Any device on your network can read them and control the speaker.
   Put it only on a network you trust. See [SECURITY.md](SECURITY.md).
-- **Your voice goes to the cloud.** After the wake word, the microphone audio
-  of the voice turn goes to the provider you choose. The API key is yours, and
-  the provider bills you for use.
+- **Your voice goes to the cloud.** The microphone audio of the voice session,
+  plus about half a second from just before the wake word, goes to the
+  provider you choose. The API key is yours, and the provider bills you.
 - **Wake audio stays on the speaker.** Each wake word keeps about 6 seconds of
   microphone audio as a WAV file under `/var/lib/jasper/wake-events/`. This is
   always on; the oldest files go first when the total passes 128 MiB.
@@ -46,8 +46,8 @@ not a product.
   skill.
 - **Prefer to read the steps?** [docs/quickstart.md](docs/quickstart.md) is
   the same flow for a person.
-- **Full hardware bring-up** (microphone firmware, calibration):
-  [docs/bringup.md](docs/bringup.md).
+- **Optional setup and troubleshooting** (amplifier gain, Home Assistant,
+  USB audio input, XVF firmware notes): [docs/bringup.md](docs/bringup.md).
 
 The setup docs use the hostname `jts`, so the speaker is `jts.local` on your
 network. If you choose another hostname, use `<hostname>.local` instead.
