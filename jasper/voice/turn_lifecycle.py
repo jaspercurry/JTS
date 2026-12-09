@@ -487,11 +487,9 @@ class TurnLifecycle:
     async def finish_response(self, reason: str) -> None:
         if self.ending or self.turn is None:
             return
-        if reason == "spend_cap_reached":
-            await self.end(reason)
-            await self._play_cue(reason)
-            return
         await self.end(reason)
+        if reason == "spend_cap_reached":
+            await self._play_cue(reason)
 
     def endpointer_label(self) -> str:
         """Which mechanism closes the current turn's user input.

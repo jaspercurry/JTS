@@ -743,10 +743,6 @@ class Config:
             **_parse_control_env(mic_mute_persistence, peering_config),
         ))
 
-    @property
-    def openai_live_api_key(self) -> str:
-        return self.openai_api_key
-
     def voice_model_for(self, provider: str) -> str:
         """Model name this config resolves for ``provider``, or "" for an
         unknown provider id. The one provider→model mapping: a new

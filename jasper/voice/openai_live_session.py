@@ -21,8 +21,9 @@ from typing import Any, AsyncIterator, Callable
 from jasper.platform.backoff import reconnect_delay
 from jasper.platform.log_event import log_event
 from ._base import SESSION_CLOSE_TIMEOUT_SEC, BaseLiveConnection, BaseLiveTurn, ToolCall, upsample_16k_to_24k
-from ._supervisor import http_status, is_transient, openai_error_is_terminal
+from ._supervisor import http_status, is_transient
 from ._tasks import await_cleanup_owned
+from .openai_session import log_server_error
 from .session import AudioOutChunk, ConnectionState, TurnCapture, TurnUsage
 
 logger = logging.getLogger(__name__)
@@ -553,13 +554,12 @@ class OpenAILiveConnection(BaseLiveConnection):
             raise RuntimeError("Live connection is stopping")
 
     def _build_client(self) -> None:
-        if self._connect is None:
-            from openai import AsyncOpenAI  # lazy — optional provider SDK
-            if self._client is None:
-                self._client = AsyncOpenAI(api_key=self._api_key)
-            # The SDK loads `.live` lazily; moving only the constructor
-            # would leave that cost on the first wake.
-            self._connect = self._client.live.connect
+        from openai import AsyncOpenAI  # lazy — optional provider SDK
+        if self._client is None:
+            self._client = AsyncOpenAI(api_key=self._api_key)
+        # The SDK loads `.live` lazily; moving only the constructor
+        # would leave that cost on the first wake.
+        self._connect = self._client.live.connect
 
     async def acquire_turn(self) -> OpenAILiveTurn:
         async with self._turn_lock:
@@ -682,11 +682,8 @@ class OpenAILiveConnection(BaseLiveConnection):
                 if event["type"] == "session.started":
                     self._started.set()
                 elif event["type"] == "error":
-                    error = event.get("error") or {}
-                    code, error_type, message = error.get("code"), error.get("type"), error.get("message") or ""
-                    self._log_server_error(code=code, error_type=error_type, message=message)
-                    turn._startup_terminal = openai_error_is_terminal(code=code, error_type=error_type)
-                    error_cls = ValueError if turn._startup_terminal else RuntimeError
+                    error_cls, code, error_type, _ = log_server_error(self, event)
+                    turn._startup_terminal = error_cls is ValueError
                     raise error_cls(f"Live command rejected: {code or '?'} {error_type or '?'}")
                 else:
                     await turn.on_event(event)
