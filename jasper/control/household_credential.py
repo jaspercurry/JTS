@@ -4,36 +4,22 @@
 
 """Household shared secret for device-to-device control (the bond fan-out).
 
-JTS's per-device :mod:`jasper.control.control_token` is a CSRF token: it proves
-"this request came from a page on my own origin," which is right for
-*browser -> its own speaker* and **wrong for machine-to-machine** (each speaker
-mints its OWN distinct control token, so a leader has nothing a follower's gate
-will accept). This module is the M2M counterpart: ONE secret per household,
-minted at the human pairing moment (the ``/sound/pair/`` bond fan-out), distributed
-to each member over the trusted LAN, and presented on the cross-device grouping
-path as a STATIC bearer in the ``X-JTS-Household`` header. Distinct file,
-distinct header, distinct trust domain (peer identity, not page origin) — the
-two never blur.
+ONE secret per household, minted at the human pairing moment (the
+``/sound/pair/`` bond fan-out), distributed to each member over the trusted
+LAN, and presented on the cross-device grouping path as a STATIC bearer in
+the ``X-JTS-Household`` header. The read/write/verify mechanics live in
+:mod:`jasper.control._secret_file`; this module keeps its own path, env
+override and these choices:
 
-The read/write/verify mechanics are shared with
-:mod:`jasper.control.control_token` via :mod:`jasper.control._secret_file`
-(the smallest design that fits the system); this module keeps its own path,
-env override and the four deliberate differences:
-
-- **Header / file / env are distinct**: ``X-JTS-Household`` vs ``X-JTS-Token``;
-  ``/var/lib/jasper/household_secret`` vs ``…/control_token``;
-  ``JASPER_HOUSEHOLD_SECRET_FILE`` vs ``JASPER_CONTROL_TOKEN_FILE``.
 - **Minted at /bond, never at install/startup.** A lone speaker never needs a
-  household secret; absence simply means "not yet paired." So unlike
-  ``control_token.ensure_token()`` (called at every jasper-control startup to
-  make the CSRF gate mandatory), :func:`ensure` runs only when a human bonds
-  speakers (``rooms_setup._save_bond``).
+  household secret; absence simply means "not yet paired." :func:`ensure`
+  runs only when a human bonds speakers (``rooms_setup._save_bond``).
 - **:func:`adopt` (new): trust-on-first-use distribution.** A follower receiving
   the bond fan-out persists the leader's secret so subsequent cross-device
   calls verify against it. It refuses to OVERWRITE an existing secret.
 - **:func:`clear` (new): drop on unbond** so a speaker can later re-pair.
 
-Design invariants (shared with ``control_token`` via ``_secret_file``):
+Design invariants (from ``_secret_file``):
 
 - **Constant-time compare.** :func:`verify` uses :func:`hmac.compare_digest`,
   never ``==`` — equality would leak the secret's length/prefix via timing.
@@ -60,7 +46,7 @@ from jasper.control import _secret_file
 # The household-secret file. Seeded from the env var at import; callers read the
 # module attribute (not the env var) so tests can monkeypatch this single
 # constant. /var/lib/jasper is the shared state directory (root:jasper 0770),
-# the same home as control_token and the Wi-Fi guardian stash. The service
+# the same home as the Wi-Fi guardian stash. The service
 # users' primary group is jasper, so daemon-created files land group jasper; the
 # install migration widens any older owner-only copy on upgrade.
 #
@@ -68,10 +54,7 @@ from jasper.control import _secret_file
 # group read+write this file. jasper-web mints it
 # (rooms_setup._save_bond -> ensure()), while jasper-control adopts, clears, and
 # verifies it (handlers.grouping._post_grouping_set). A 0600 file written by
-# one would be unreadable by the other. This mirrors the control_token
-# widening: jasper-web embeds that token in management pages and
-# jasper-control verifies it, so both
-# files need group-read once the daemons run non-root. Group-read suffices:
+# one would be unreadable by the other. Group-read suffices:
 # writes go through atomic_write_text (a new tempfile the writer owns, renamed
 # over the old — needs dir-write on the group-writable state dir, not
 # file-write), and the reader needs only group-read.
@@ -157,8 +140,7 @@ def verify(provided: str | None) -> bool:
     "not-yet-paired" state, not an attack signal. The stated, narrow exposure:
     during the window between secret loss and re-bond a follower's
     ``/grouping/set`` is briefly open to an in-scope casual-curl actor —
-    acceptable (annoyance-class, the same transient window ``control_token``
-    already has). Pinned by tests so a refactor can't flip it to fail-closed and
+    acceptable (annoyance-class; the LAN is the trust boundary, ADR-0451). Pinned by tests so a refactor can't flip it to fail-closed and
     brick re-bonding.
     """
     return _secret_file.verify(SECRET_FILE, provided)

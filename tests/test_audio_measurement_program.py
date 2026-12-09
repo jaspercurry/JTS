@@ -20,7 +20,6 @@ from jasper.audio_measurement.program import (
 from jasper.audio_measurement.program import (
     AMBIENT_SEGMENT_ID,
     BASE_STIMULUS_PEAK_DBFS,
-    COURTESY_MAX_BEEP_TO_STIMULUS_GAP_S,
     COURTESY_TONE_BEEP_COUNT,
     COURTESY_TONE_BEEP_DURATION_S,
     COURTESY_TONE_BEEP_GAP_S,
@@ -704,7 +703,7 @@ def test_the_beeps_are_followed_by_the_settle_and_nothing_else(phase):
     )
     gap_s = (first_stimulus - beep_end) / prog.sample_rate_hz
     # The single bound every composed program must respect.
-    assert gap_s <= COURTESY_MAX_BEEP_TO_STIMULUS_GAP_S + 1e-3
+    assert gap_s <= COURTESY_TONE_TRAILING_SILENCE_S + PILOT_AMBIENT_WINDOW_S + 1e-3
     # …and the exact value, derived from whether an ambient window sits
     # between the beeps and the first stimulus rather than hand-tabulated
     # per phase.

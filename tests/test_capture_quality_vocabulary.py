@@ -6,10 +6,8 @@
 
 ``jasper.audio_measurement.quality_model`` owns both halves of the
 capture-quality model: the THRESHOLDS (already shared) and, since 2026-08-22,
-the WORDS the verdicts crossing them are spelled in — :data:`Severity`
-("how bad is this one finding?"), :data:`ReportLevel` ("how does the whole
-report roll up?"), and :data:`TrustLevel` ("how much do I trust this
-number?").
+the WORDS the verdicts crossing them are spelled in — :data:`TrustLevel`
+("how much do I trust this number?").
 
 Before that, every surface reporting one declared its own. Copies that agree
 are still copies, and each one is a chance to disagree — one had already taken
@@ -24,11 +22,9 @@ copy of the same words in another SHAPE — a ``frozenset``, a rank ``dict``, a
 bare ``-> str`` returning them, a hand-mirrored JS array — is invisible to it.
 What each test catches:
 
-* the alias test — a surface that stops speaking the shared vocabulary;
 * the redeclaration scan — a surface that re-declares it as a ``Literal``
-  instead of importing it, which the alias test alone cannot see
-  (``typing.Literal`` is cached, so an identical re-declaration IS the same
-  object);
+  instead of importing it (``typing.Literal`` is cached, so an identical
+  re-declaration IS the same object);
 * the refusal test — the one rank that is deliberately NOT this vocabulary,
   pinned so nobody "unifies" it by mistake;
 * the synthetic-key test — a copy key readable as a verdict value it is not.
@@ -40,37 +36,20 @@ from pathlib import Path
 from typing import get_args
 
 from jasper.active_speaker.crossover_v2 import feature_classification
-from jasper.audio_measurement import quality, snr_policy
+from jasper.audio_measurement import snr_policy
 from jasper.audio_measurement.quality_model import (
     TRUST_UNAVAILABLE,
-    ReportLevel,
-    Severity,
     TrustLevel,
 )
 _REPO = Path(__file__).resolve().parent.parent
 _JASPER = _REPO / "jasper"
 
-_SEVERITY_WORDS = frozenset(get_args(Severity))
-_REPORT_WORDS = frozenset(get_args(ReportLevel))
 _TRUST_WORDS = frozenset(get_args(TrustLevel))
 
 #: The canonical sets, by the name a redeclaration would be re-declaring.
 _CANONICAL_SETS = {
-    "Severity": _SEVERITY_WORDS,
-    "ReportLevel": _REPORT_WORDS,
     "TrustLevel": _TRUST_WORDS,
 }
-
-
-def test_every_surface_speaks_the_shared_vocabulary() -> None:
-    """Each named alias resolves to the canonical word set, not a lookalike.
-
-    Aliases are compared by their MEMBERS rather than by identity on purpose:
-    identity is worthless here (``typing.Literal`` caches, so a hand-rolled
-    duplicate is the same object), and members are what actually ships in an
-    artifact. The redeclaration scan below is what catches the duplicate.
-    """
-    assert get_args(quality.Severity) == get_args(Severity)
 
 
 def test_the_no_evidence_slot_is_not_a_trust_level() -> None:

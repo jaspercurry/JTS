@@ -2,29 +2,20 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Shared mechanics for a single-secret-file gate.
+"""Mechanics for a single-secret-file gate, parametrised on the path.
 
-Both :mod:`jasper.control.control_token` (per-device CSRF token) and
-:mod:`jasper.control.household_credential` (per-household M2M secret) are the
-same primitive — read/is-set/current/ensure/verify (plus adopt/clear for the
-household side) over one text file holding one secret — pointed at different
-paths. This module owns that mechanics, parametrised on the path; the two
-callers keep their own module-level path constant (with their own env
-override and docstring) and their own function names/signatures, so no caller
-moves and no behaviour changes.
+The caller is :mod:`jasper.control.household_credential`, which keeps its own
+path constant, env override and function names.
 
-Shared invariants (see the callers for the *why* specific to each trust
-domain):
+Invariants:
 
-- **Fresh read per call.** The path is read on every call, never cached — an
-  out-of-band CLI rotate or a re-bond must be visible without a daemon
-  restart.
+- **Fresh read per call.** The path is read on every call, never cached — a
+  re-bond must be visible without a daemon restart.
 - **Read errors resolve to "" , never a raise.** Missing file, permission
-  denied, a directory in its place — all "not configured / not paired", so a
-  request handler never 500s because the optional secret file couldn't be
-  read.
+  denied, a directory in its place — all "not paired", so a request handler
+  never 500s because the optional secret file couldn't be read.
 - **Fail-safe-OPEN when absent.** :func:`verify` returns True for any input
-  when the file is absent/empty. Both callers rely on this exact direction;
+  when the file is absent/empty. The caller relies on this exact direction;
   do not flip it.
 - **Constant-time compare** via :func:`hmac.compare_digest` once a secret IS
   stored, so length/prefix never leaks through timing.

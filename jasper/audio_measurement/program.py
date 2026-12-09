@@ -14,7 +14,7 @@ tweeter); VERIFY is mono through the applied production graph.
 
 Courtesy-tone prelude ordering (issues #1677, #1810, #1812): nothing audible
 may precede the first beep; only the settle plus the pre-pilot ambient
-window may follow it (:data:`COURTESY_MAX_BEEP_TO_STIMULUS_GAP_S`). Its
+window may follow it. Its
 kind (``KIND_COURTESY_TONE``) stays out of ``STIMULUS_KINDS`` so
 ``program_analysis.py`` never correlates/deconvolves against it, but it
 joins ``KNOWN_AUDIBLE_KINDS`` since it is real audible content.
@@ -44,7 +44,7 @@ from jasper.platform.json_fields import json_fingerprint
 from jasper.platform.log_event import log_event
 
 from .deconv import required_pre_guard_s
-from .room_boundary import AUDIO_BAND_TOP_HZ, ROOM_FLOOR_HZ
+from .room_boundary import AUDIO_BAND_TOP_HZ
 
 logger = logging.getLogger(__name__)
 
@@ -124,8 +124,6 @@ DEFAULT_VERIFY_SWEEP_S = 6.0
 DEFAULT_VERIFY_TAIL_S = 0.5
 VERIFY_F_LO_HZ = 150.0
 VERIFY_F_HI_HZ = AUDIO_BAND_TOP_HZ
-# The in-room fit needs the whole audible band (Bank AES-134).
-SUMMED_SWEEP_BAND_HZ = (ROOM_FLOOR_HZ, VERIFY_F_HI_HZ)
 
 # Leading VERIFY pilot's OWN band:
 # 200-800 Hz PROVISIONAL flat region, clamped to fc/VERIFY_PILOT_FC_CLEARANCE_RATIO,
@@ -142,10 +140,6 @@ COURTESY_TONE_BEEP_GAP_S = 0.12
 COURTESY_TONE_TRAILING_SILENCE_S = 3.0  # "~3 s to go quiet" (owner spec).
 COURTESY_TONE_MARGIN_DB = 6.0
 COURTESY_GAP_SEGMENT_ID = "courtesy_gap"
-# Longest gap between the last beep and the first audible content; pinned by tests.
-COURTESY_MAX_BEEP_TO_STIMULUS_GAP_S = (
-    COURTESY_TONE_TRAILING_SILENCE_S + PILOT_AMBIENT_WINDOW_S
-)
 
 
 @dataclass(frozen=True)

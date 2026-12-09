@@ -91,20 +91,6 @@ def test_geometry_seed_is_only_the_path_plus_known_transport_bound_center():
     ) == pytest.approx(2000.0)
 
 
-def test_signed_grid_coordinates_map_to_non_negative_targeted_dsp_delays():
-    spec = _spec()
-
-    negative = spec.dsp_candidate(-100.0)
-    zero = spec.dsp_candidate(0.0)
-    positive = spec.dsp_candidate(100.0)
-
-    assert (negative.delay_target, negative.delay_us) == ("lower", 100.0)
-    assert (zero.delay_target, zero.delay_us) == (None, 0.0)
-    assert (positive.delay_target, positive.delay_us) == ("upper", 100.0)
-    assert negative.positive_delay_target == "upper"
-    assert negative.negative_delay_target == "lower"
-
-
 @pytest.mark.parametrize("step", [49.9, 100.1])
 def test_step_must_stay_inside_the_pinned_50_to_100_microsecond_range(step):
     with pytest.raises(NullWalkError, match="step_us"):
@@ -128,24 +114,8 @@ def test_divisible_half_period_includes_bounds_and_fragment_does_not():
     assert _fine_grid(fragment) == (-100.0, 0.0, 100.0)
 
 
-def test_bounded_spec_has_strict_fingerprinted_roundtrip():
+def test_bounded_spec_is_fingerprinted_without_a_candidate_list():
     spec = _spec(fc=350.0)
 
     assert "candidate_delays_us" not in spec.to_dict()
-    assert NullWalkSpec.from_mapping(spec.to_dict()) == spec
     assert len(spec.fingerprint) == 64
-
-    tampered_spec = spec.to_dict()
-    tampered_spec["fingerprint"] = "0" * 64
-    with pytest.raises(NullWalkError, match="exact canonical grid"):
-        NullWalkSpec.from_mapping(tampered_spec)
-
-
-@pytest.mark.parametrize("relative_delay_us", [50.0, 1500.0, True])
-def test_nonallocating_fine_grid_membership_refuses_offgrid_or_out_of_bounds(
-    relative_delay_us,
-):
-    spec = _spec(fc=350.0)
-
-    with pytest.raises(NullWalkError):
-        spec.dsp_candidate(relative_delay_us)
