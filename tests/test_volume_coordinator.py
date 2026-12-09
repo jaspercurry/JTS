@@ -619,10 +619,10 @@ async def test_observe_revalidates_active_source_at_mutation_boundary(tmp_path):
 
 async def test_initialize_first_boot_uses_default(tmp_path):
     coord, cam, persistence = _coord(tmp_path, active={})
-    target, reason = await coord.initialize(first_boot_default_pct=42)
-    assert target == 42
+    target, reason = await coord.initialize()
+    assert target == FIRST_BOOT_DEFAULT_PCT
     assert "first-boot" in reason
-    _assert_persisted(persistence, level=42)
+    _assert_persisted(persistence, level=FIRST_BOOT_DEFAULT_PCT)
 
 
 async def test_initialize_does_not_bump_last_used_at(tmp_path):
@@ -639,11 +639,7 @@ async def test_initialize_does_not_bump_last_used_at(tmp_path):
         "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }))
 
-    await coord.initialize(
-        stale_after_sec=60.0,
-        safe_low_pct=20, safe_high_pct=70,
-        first_boot_default_pct=50,
-    )
+    await coord.initialize()
 
     rec = persistence.load()
     assert rec is not None

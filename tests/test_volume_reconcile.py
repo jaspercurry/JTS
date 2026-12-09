@@ -204,10 +204,6 @@ async def test_reconcile_preserves_toggle_mute_restore_level(tmp_path):
     assert cam.mute_calls == []
 
 
-async def _gate_voice_session(coord, cam):
-    coord.note_voice_session(True)
-
-
 async def _gate_measurement(coord, cam):
     await coord.note_measurement_active(True)
 
@@ -223,14 +219,13 @@ async def _gate_none(coord, cam):
 @pytest.mark.parametrize(
     ("active", "gate"),
     [
-        pytest.param({}, _gate_voice_session, id="voice_session"),
         pytest.param({}, _gate_measurement, id="measurement_active"),
         pytest.param({}, _gate_camilla_offline, id="camilla_unreachable"),
         pytest.param({"spotactive": True}, _gate_none, id="push_mode_source"),
     ],
 )
 async def test_the_reconciler_stands_down_behind_each_gate(tmp_path, active, gate):
-    """Voice session → wait for the turn to end. Measurement → correction's
+    """Measurement → correction's
     ramp lease owns camilla. Push-mode source → camilla is pinned at 0 dB by
     design and the level lives on the source's own slider. Camilla
     unreachable → skip silently and retry on the next tick.
@@ -416,17 +411,18 @@ async def test_reconciler_stands_down_while_a_dsp_writer_holds_the_graph(
         pytest.param("held", percent_to_db(70) - 25.0, False, id="raise_held"),
         pytest.param("unreadable", percent_to_db(70) - 25.0, False, id="raise_unreadable"),
         pytest.param("free", percent_to_db(70) - 25.0, True, id="raise_free"),
-        pytest.param("held", 0.0, True, id="lowering_held"),
+        pytest.param("held", 0.0, False, id="lowering_held"),
         pytest.param("unreadable", 0.0, True, id="lowering_unreadable"),
     ],
 )
-async def test_a_raise_waits_on_the_measurement_hold_and_a_lowering_never_does(
+async def test_a_held_fader_is_never_corrected_and_an_unreadable_hold_blocks_only_a_raise(
     tmp_path, monkeypatch, caplog, measurement_hold_served,
     hold_state, current_db, writes,
 ):
-    """A measurement whose MEASURE_PAUSE never landed still holds
-    jasper-control's hold: the reconciler raises the fader only once that hold
-    is free and readable, and lowers it regardless (ADR-0368)."""
+    """jasper-control's hold is the reconciler's only measurement signal in
+    jasper-mux. ``held``: the measurement owns the fader, so neither direction
+    is written. ``unreadable``: a raise waits, a lowering never does — an
+    automatic lowering is never blocked by a daemon that is down (ADR-0455)."""
     caplog.set_level(logging.INFO, logger="jasper")
     coord, cam, _ = _real_coord(
         tmp_path, active={}, db=current_db, level=70, mark_user_change=True,
@@ -448,6 +444,28 @@ async def test_a_raise_waits_on_the_measurement_hold_and_a_lowering_never_does(
         for fields in event_field_maps(caplog, "volume.reconcile_deferred")
     ]
     assert deferrals == ([] if writes else [("measurement_hold", hold_state)])
+
+
+@pytest.mark.parametrize("hold_state", ["held", "unreadable"])
+async def test_a_user_lowering_never_waits_on_the_measurement_hold(
+    tmp_path, monkeypatch, measurement_hold_served, hold_state,
+):
+    """The hold rules are the reconciler's: a user's own change (key, slider,
+    voice command) reaches the fader through the level doors, which never
+    read jasper-control's hold (ADR-0455)."""
+    coord, cam, _ = _real_coord(
+        tmp_path, active={}, db=percent_to_db(70), level=70, mark_user_change=True,
+    )
+    measurement_hold_served.acquire("correction-measurement")
+    if hold_state == "unreadable":
+        def refused(**_kwargs: object) -> dict:
+            raise ControlError("connection refused")
+
+        monkeypatch.setattr("jasper.platform.control_client.get_measurement", refused)
+
+    assert await coord.set_listening_level(30) == 30
+
+    assert cam.set_calls == [pytest.approx(percent_to_db(30))]
 
 
 async def test_a_writer_admitted_while_the_hold_is_read_still_defers_the_raise(
