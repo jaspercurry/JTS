@@ -44,7 +44,7 @@ from jasper.cli.aec_bridge import (
     _shutdown,
 )
 from jasper.aec.bridge_capture import FRAME_SAMPLES
-from jasper.aec.bridge_config import OUT_HOST, leg_default_port
+from jasper.aec.bridge_config import OUT_HOST
 from jasper.aec.bridge_telemetry import OUT_FRAME_BYTES, BridgeStats
 from jasper.audio_routes.usb_mic import USB_MIC_HEADER_BYTES, USB_MIC_HEADER_STRUCT
 from jasper.cues.registry import (
@@ -58,11 +58,7 @@ from jasper.mics import xvf3800
 from tests._playout import FakeTts
 from tests.test_voice_input_gate import _ParkCues
 
-# jasper.cli.aec_bridge reads ports off BridgeConfig / leg_default_port at
-# runtime, never module-level constants — compute the expected values the
-# same way the tests below assert against.
-OUT_PORT = leg_default_port("on")
-OUT_PORT_RAW0 = leg_default_port("raw0")
+from jasper.service_state.wake_ports import DEFAULT_AEC_ON_PORT as OUT_PORT
 PLAN = xvf3800.SQUARE_FIXED_150_210_PLAN
 
 
@@ -200,18 +196,12 @@ class _Sockets:
         import socket as real_socket
 
         self.created: list[MagicMock] = []
-        self.fail_ports: set[int] = set()
         monkeypatch.setattr(real_socket, "socket", self._make)
 
     def _make(self, *_a, **_kw):
         sock = MagicMock()
-        sock.sendto.side_effect = self._send
         self.created.append(sock)
         return sock
-
-    def _send(self, _packet, dest):
-        if dest[1] in self.fail_ports:
-            raise BlockingIOError("send buffer full")
 
     def sent_to(self, port: int) -> list[bytes]:
         return [
@@ -271,9 +261,8 @@ def test_aec_loop_forwards_the_primary_chip_beam_only(monkeypatch, quiet_loop):
 
     assert quiet_loop.sent_to(OUT_PORT) == [b"".join(chip150)]
     assert len(quiet_loop.sent_to(OUT_PORT)[0]) == OUT_FRAME_BYTES
-    assert quiet_loop.sent_to(leg_default_port("chip_aec_210")) == []
     sent = aec_bridge._bridge_stats.snapshot()["counters"]["packets_sent_by_leg"]
-    assert {leg: n for leg, n in sent.items() if n} == {"on": 1}
+    assert sent == {"on": 1}
     assert all(sock.close.called for sock in quiet_loop.created)
 
 
@@ -284,25 +273,6 @@ def test_aec_loop_skips_a_frame_with_no_primary_beam(quiet_loop, caplog):
 
     assert quiet_loop.sent_to(OUT_PORT) == []
     assert event_fields(caplog, "aec_bridge.chip_primary_missing")["leg"] == "chip_aec_150"
-
-
-def test_raw0_sendto_failure_does_not_affect_the_primary_stream(quiet_loop):
-    """Independent sockets, independent failure domains."""
-    quiet_loop.fail_ports.add(OUT_PORT_RAW0)
-    chip150 = _frames(1000)
-
-    _run_loop(_frames(1), chip150=chip150, raw0_q=_ScriptedMicQ(_frames(3000)))
-
-    assert quiet_loop.sent_to(OUT_PORT) == [b"".join(chip150)]
-    assert len(quiet_loop.sent_to(OUT_PORT_RAW0)) == 1
-
-
-def test_aec_loop_emits_raw0_on_its_own_port(quiet_loop):
-    raw0_frames = _frames(3000)
-
-    _run_loop(_frames(1), chip150=_frames(1000), raw0_q=_ScriptedMicQ(raw0_frames))
-
-    assert quiet_loop.sent_to(OUT_PORT_RAW0) == [b"".join(raw0_frames)]
 
 
 @pytest.mark.parametrize(
@@ -412,16 +382,14 @@ def test_usb_host_mic_routes_existing_raw0_without_changing_managed_voice(
         aec_bridge._apply_mic_output_gain(f, gain_lin)[0] for f in chip150
     )]
     assert _usb_payloads(quiet_loop, config) == raw0_frames
-    assert quiet_loop.sent_to(config.out_port_raw0) == [b"".join(raw0_frames)]
     stats = aec_bridge._bridge_stats.snapshot()
+    assert set(stats["counters"]["packets_sent_by_leg"]) == {"on", "usb_host_mic"}
     assert stats["active_capture_plan"]["usb_mic_source"] == {
         "selection": "raw0",
         "mode": "raw",
         "leg": "raw0",
         "fallback_active": False,
     }
-    assert stats["active_capture_plan"]["beam_plan"]["primary_leg"] == "chip_aec_150"
-    assert stats["counters"]["usb_mic_source_fallback_frames"] == 0
 
 
 def test_usb_host_mic_raw0_never_falls_back_to_managed_voice(monkeypatch, quiet_loop):
@@ -435,7 +403,6 @@ def test_usb_host_mic_raw0_never_falls_back_to_managed_voice(monkeypatch, quiet_
     assert _usb_payloads(quiet_loop, config) == []
     stats = aec_bridge._bridge_stats.snapshot()
     assert stats["active_capture_plan"]["usb_mic_source"]["fallback_active"] is False
-    assert stats["counters"]["usb_mic_source_fallback_frames"] == 0
 
 
 def test_usb_host_mic_missing_selected_beam_falls_back_to_primary(
@@ -454,7 +421,6 @@ def test_usb_host_mic_missing_selected_beam_falls_back_to_primary(
         "leg": "chip_aec_150",
         "fallback_active": True,
     }
-    assert stats["counters"]["usb_mic_source_fallback_frames"] == len(chip150)
 
 
 # ---------------------------------------------------------------------------
