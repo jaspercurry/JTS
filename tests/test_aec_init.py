@@ -1048,17 +1048,20 @@ def test_guard_watches_the_same_env_file_the_outputd_unit_loads() -> None:
 
 
 def test_settle_wait_fits_inside_the_calling_reconcilers_start_budget() -> None:
-    # SF3 from the gate. aec-init's own DefaultTimeoutStartSec is NOT the
-    # operative limit: activate_managed_chip_aec runs `systemctl restart
-    # jasper-aec-init.service` blocking, so everything aec-init does is spent
-    # inside jasper-aec-reconcile.service's TimeoutStartSec. A SIGTERM there is
-    # not a clean park — the script has no trap, so the box is left deaf with the
-    # alignment status stuck at `checking`. Pin the derivation, not just the
-    # numbers, so raising either bound forces a re-derivation.
-    unit = (ROOT / "deploy" / "systemd" / "jasper-aec-reconcile.service").read_text(
-        encoding="utf-8"
+    # activate_chip restarts aec-init blocking, and after an outputd_env_stale
+    # exit the bridge restart runs it once more, so both runs are spent inside
+    # jasper-aec-reconcile.service's TimeoutStartSec. A SIGTERM there leaves
+    # voice stopped behind the validating marker. Pin the derivation, not just
+    # the numbers, so raising either bound forces a re-derivation.
+    systemd = ROOT / "deploy" / "systemd"
+    budget = seconds_for(
+        (systemd / "jasper-aec-reconcile.service").read_text(encoding="utf-8"),
+        "TimeoutStartSec",
     )
-    budget = seconds_for(unit, "TimeoutStartSec")
+    init_timeout = seconds_for(
+        (systemd / "jasper-aec-init.service").read_text(encoding="utf-8"),
+        "TimeoutStartSec",
+    )
 
     find_device_worst = 10.0        # _find_device: 10 attempts, 1 s apart
     queue_worst = 30.0              # collect_reference_queue's default timeout
@@ -1068,9 +1071,11 @@ def test_settle_wait_fits_inside_the_calling_reconcilers_start_budget() -> None:
     inner_worst = find_device_worst + settle_worst + queue_worst
 
     assert inner_worst == 55.0, "re-derive the budget comment if this moves"
+    assert init_timeout > inner_worst
+    # Run 1 exits within inner_worst; the re-run may hang to init's timeout.
     # Real headroom for the rest of the reconciler (mic-profile and chip-AEC
-    # policy subprocesses, env writes, three service restarts).
-    assert budget - inner_worst >= 60.0
+    # policy subprocesses, env writes, outputd/bridge restarts).
+    assert budget - (inner_worst + init_timeout) >= 60.0
 
 
 def test_a_parked_init_hands_the_box_to_the_reconciler() -> None:

@@ -60,13 +60,10 @@ ACCESSORY_RECONCILERS = {
 
 # Per-unit TimeoutStartSec overrides; anything absent expects the 60s default.
 RECONCILE_ONESHOT_TIMEOUTS = {
-    # activate_managed_chip_aec starts jasper-aec-init BLOCKING, so aec-init's
-    # whole runtime is spent inside this budget: <=10s _find_device, <=10s+5s
-    # outputd env-ordering settle, <=30s reference-queue collection. A kill
-    # mid-pass leaves the box deaf with the alignment status stuck at `checking`
-    # (no trap, persistent voice-input-absent marker). The derivation itself is
-    # pinned by tests/test_aec_init.py against the aec_init constants.
-    "jasper-aec-reconcile": "120",
+    # activate_chip runs jasper-aec-init BLOCKING up to twice per pass. The
+    # derivation is pinned by tests/test_aec_init.py against the aec_init
+    # constants and aec-init's own TimeoutStartSec.
+    "jasper-aec-reconcile": "210",
     # The arithmetic now lives in code, as
     # jasper.platform.source_intent_units.COUPLING_AUTO_ENUMERATED_WORST_SEC, and the
     # unit ships that plus a stated headroom. The unit's hand-kept tally drifted
