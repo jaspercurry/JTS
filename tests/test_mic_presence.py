@@ -48,7 +48,6 @@ def _xvf_json(state: Path, *, present: bool = True, **over: object) -> None:
         "display_name": "Seeed ReSpeaker XVF3800",
         "alsa_card_name": "Array",
         "capture_channels": 6,
-        "recommended_profile": "direct_mic",
         "chip_aec_supported": False,
         "reason": "",
     }
@@ -72,10 +71,7 @@ def test_no_marker_present_xvf_enriched(paths: tuple[Path, Path]) -> None:
 
 def test_no_marker_present_chip_aec(paths: tuple[Path, Path]) -> None:
     state, _ = paths
-    _xvf_json(
-        state, present=True, chip_aec_supported=True,
-        recommended_profile="xvf_chip_aec",
-    )
+    _xvf_json(state, present=True, chip_aec_supported=True)
     mp = read_mic_presence()
     assert mp.is_xvf is True
     assert mp.chip_aec_supported is True
@@ -317,6 +313,6 @@ def test_contract_reader_keys_match_as_dict_schema() -> None:
     keys = set(profile.as_dict())
     for field in (
         "present", "alsa_card_name", "variant_id", "display_name",
-        "capture_channels", "recommended_profile", "chip_aec_supported",
+        "capture_channels", "chip_aec_supported",
     ):
         assert field in keys, f"read_mic_presence reads '{field}' but as_dict() dropped it"
