@@ -635,8 +635,8 @@ async def _open_integrations(
     transit_active = transit.active_transit(os.environ)
     _arelease(stack, "transit", transit_active.aclose)
     logger.info(
-        "transit: packs=%s tools=%d",
-        ",".join(transit.enabled_pack_ids(os.environ)) or "(none)",
+        "transit: providers=%s tools=%d",
+        ",".join(transit_active.provider_ids) or "(none)",
         len(transit_active.tools),
     )
     google_routes = build_google_routes_client(os.environ)

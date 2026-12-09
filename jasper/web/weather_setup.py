@@ -120,8 +120,7 @@ def _seed_transit_from_weather_if_missing(
     loc = location_state.parse_weather_location(weather_state)
     if loc is None:
         return False
-    # transit.env is also written by transit_setup's own save/geocode/cities/
-    # clear. Take the shared flock and re-read transit INSIDE the lock: the
+    # transit.env is also written by transit_setup's own save/geocode/clear. Take the shared flock and re-read transit INSIDE the lock: the
     # "transit already has coords → skip" decision and the write must be one
     # atomic step, or a concurrent transit save can be clobbered (or this seed
     # can overwrite coords the user just entered). The transit-to-weather
