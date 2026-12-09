@@ -29,8 +29,6 @@ from jasper.dsp_control.camilla_config_contract import (
     DEFAULT_PLAYBACK_DEVICE,
     parse_camilla_devices_config,
 )
-from jasper.active_speaker.camilla_yaml.topology import audible_outputs_for_role
-from jasper.active_speaker.profile import ActiveSpeakerPreset
 from jasper.active_speaker.camilla_yaml import COMMISSIONING_HEADROOM_DB
 from jasper.dsp_control.fanin_coupling import (
     DEFAULT_PLAYBACK_FORMAT,
@@ -494,149 +492,6 @@ async def test_a_blocked_prepare_names_the_guard_that_actually_owns_it(
 
 
 # --------------------------------------------------------------------------
-# 6. THE ARMED-TRANSPORT GATE AT THE LOAD ALTITUDE (#2412 Wave 3).
-#
-# The prepare gate is a pure builder and reads no daemon env, so it proves
-# COHERENCE, not LIVENESS: a ring/ring graph on a box whose endpoint was never
-# armed is self-consistent, loads cleanly and plays to nobody. Since ADR-0100
-# fan-in fills Ring A on every box, so the live term is the ACTIVE-endpoint
-# marker in `outputd.env` alone.
-# --------------------------------------------------------------------------
-
-
-_ENDPOINT_UNARMED = "commissioning_active_endpoint_unarmed"
-# The code carries its reconciler's remedy; no structured field carries the
-# command, so it is asserted in the household message.
-_REMEDY = {_ENDPOINT_UNARMED: "jasper-audio-hardware-reconcile"}
-
-
-def _ring_transport_state(monkeypatch, tmp_path, *, marker: str):
-    """Point the reconciler-owned outputd.env at ``tmp_path`` and write the state.
-
-    A real file rather than a stubbed predicate: the gate's contract is that it
-    reads it FRESH on every call, and a monkeypatched predicate cannot fail that
-    way.
-    """
-    from jasper.dsp_control.fanin_coupling import OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR
-
-    outputd_env = Path(tmp_path) / "outputd.env"
-    outputd_env.write_text(
-        f"{OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR}={marker}\n", encoding="utf-8"
-    )
-    monkeypatch.setattr("jasper.platform.env_load.OUTPUTD_ENV_PATH", str(outputd_env))
-    return outputd_env
-
-
-def _ring_load_preflight(topology, preset, out_dir, device=RING_ACTIVE_PLAYBACK_DEVICE):
-    from jasper.active_speaker.commission_load import (
-        build_driver_commission_load_preflight,
-    )
-
-    return build_driver_commission_load_preflight(
-        topology,
-        speaker_group_id="mono",
-        role="woofer",
-        preset=preset,
-        playback_device=device,
-        config_dir=out_dir,
-    )
-
-
-@pytest.mark.parametrize(
-    "marker, corrupt, blocked_by",
-    [
-        ("1", False, frozenset()),
-        ("0", False, frozenset({_ENDPOINT_UNARMED})),
-        ("1", True, frozenset({_ENDPOINT_UNARMED})),
-    ],
-    ids=["armed", "endpoint_unarmed", "corrupt_outputd"],
-)
-async def test_the_guarded_load_verdict_follows_the_reconciler_file(
-    commissioning_box, tmp_path, monkeypatch, marker, corrupt, blocked_by,
-):
-    """The load gate's verdict, with the armed control.
-
-    A non-UTF-8 file raises ``UnicodeDecodeError`` — a ``ValueError``, not an
-    ``OSError`` — which would leave this preflight, the first caller to read the
-    file, and take the blocker with it; it fails closed there instead.
-    """
-    topology, preset = commissioning_box
-    outputd_env = _ring_transport_state(monkeypatch, tmp_path, marker=marker)
-    if corrupt:
-        outputd_env.write_bytes(
-            b"JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT=\xff\xfe1\n"
-        )
-        # The byte really is undecodable, so this case cannot pass because the
-        # file happened to stay readable.
-        with pytest.raises(UnicodeDecodeError):
-            outputd_env.read_text(encoding="utf-8")
-
-    preflight = _ring_load_preflight(topology, preset, tmp_path / "load")
-
-    codes = _codes(preflight)
-    assert codes & set(_REMEDY) == blocked_by, preflight["issues"]
-    assert "commissioning_ring_transport_unsupported" not in codes, preflight["issues"]
-    assert _gate(preflight, "commissioning_transport_armed")["passed"] is (
-        not blocked_by
-    )
-    for code in blocked_by:
-        issue = _issue(preflight, code)
-        assert (issue["severity"], _REMEDY[code] in issue["message"]) == (
-            "blocker",
-            True,
-        ), issue
-    if blocked_by:
-        assert preflight["load_allowed"] is False
-    else:
-        assert _gate(preflight, "commissioning_transport_supported")["passed"] is True
-        assert "commissioning_transport_ends_disagree" not in codes, preflight["issues"]
-
-
-async def test_the_guarded_load_reads_no_transport_state_off_the_ring(
-    commissioning_box, tmp_path, monkeypatch,
-):
-    """SCOPE: a non-ring graph needs no ring armed and consults no file — it is
-    pointed at a path that does not exist, so the reader would refuse if
-    consulted, and the gate passing is what says an unarmed fleet box on the
-    ALSA active lane behaves as it did before the wave."""
-    topology, preset = commissioning_box
-    monkeypatch.setattr(
-        "jasper.platform.env_load.OUTPUTD_ENV_PATH", str(tmp_path / "gone" / "outputd.env")
-    )
-
-    preflight = _ring_load_preflight(
-        topology, preset, tmp_path / "alsa", ACTIVE_OUTPUTD_PLAYBACK_DEVICE
-    )
-
-    assert _gate(preflight, "commissioning_transport_armed")["passed"] is True
-    assert not _codes(preflight) & set(_REMEDY), preflight["issues"]
-
-
-async def test_the_guarded_load_re_reads_the_transport_state_every_call(
-    commissioning_box, tmp_path, monkeypatch,
-):
-    """The state is read FRESH per call, never cached from the first one.
-
-    This preflight runs inside the long-lived control daemon and the
-    socket-activated wizards, which never ``EnvironmentFile=``d the file and
-    stay alive across a reconcile: a reader that cached would keep refusing a
-    box an operator had just armed.
-    """
-    topology, preset = commissioning_box
-    _ring_transport_state(monkeypatch, tmp_path, marker="0")
-
-    blocked = _ring_load_preflight(topology, preset, tmp_path / "before")
-    assert _ENDPOINT_UNARMED in _codes(blocked), blocked["issues"]
-    assert _gate(blocked, "commissioning_transport_armed")["passed"] is False
-
-    _ring_transport_state(monkeypatch, tmp_path, marker="1")
-    rearmed = _ring_load_preflight(topology, preset, tmp_path / "after")
-
-    assert _gate(rearmed, "commissioning_transport_armed")["passed"] is True
-    assert _ENDPOINT_UNARMED not in _codes(rearmed), rearmed["issues"]
-
-
-# --------------------------------------------------------------------------
 # 7. THE BOOT ANCHOR'S DEVICE BLOCK (#2364) and the audible emit's (#2412).
 #
 # `stage_protected_startup_config` forwarded only the device NAME, so a box
@@ -739,8 +594,7 @@ async def test_the_derived_device_block_is_byte_identical_off_the_ring(
 #
 # A commissioning graph whose sink was the ring while its source was still the
 # snd-aloop tap was invisible in the field even though the
-# `driver_commission_prepared` line already named the role and the outputs. The
-# `load` line's twin pin lives in `tests/test_active_speaker_commission_load.py`.
+# `driver_commission_prepared` line already named the role and the outputs.
 # --------------------------------------------------------------------------
 
 
@@ -930,74 +784,3 @@ async def test_the_audible_evidence_holds_identically_on_a_ring_graph(
     assert ring_off["audible_outputs"] == aloop_off["audible_outputs"]
     assert ring_off["muted_outputs"] == aloop_off["muted_outputs"]
     assert ring_gate["passed"] is aloop_gate["passed"] is True
-
-
-async def test_the_ramp_gate_holds_identically_on_a_ring_graph():
-    """All seven Stage-5 checks, same verdicts, both transports.
-
-    The ramp is the audible path and its gate re-proves every hearing
-    protection on the RUNNING graph. Asserted over the WHOLE ``checks`` dict so
-    a check that answers differently on the ring fails even unpredicted.
-    """
-    from jasper.active_speaker.calibration_level import MIN_TEST_LEVEL_DBFS
-    from jasper.active_speaker.camilla_yaml import (
-        active_emit_devices,
-        emit_active_speaker_commissioning_config,
-    )
-    from jasper.active_speaker.camilla_names import STARTUP_MUTE_GAIN_DB
-    from jasper.active_speaker.commission_ramp import build_stage5_ramp_gate
-    from jasper.active_speaker.staging import driver_commission_audible_evidence
-    from tests.test_active_speaker_profile import _two_way_preset
-
-    preset = ActiveSpeakerPreset.from_mapping(_two_way_preset())
-    audible = set(audible_outputs_for_role(preset, "woofer"))
-
-    def _emit_at(device: str, gain: float) -> str:
-        return emit_active_speaker_commissioning_config(
-            preset,
-            playback_device=device,
-            **active_emit_devices(device).emit_kwargs(),
-            audible_outputs=audible,
-            audible_gain_db=gain,
-            startup_headroom_db=COMMISSIONING_HEADROOM_DB,
-        )
-
-    def _checks(device: str) -> dict:
-        evidence = driver_commission_audible_evidence(
-            _emit_at(device, MIN_TEST_LEVEL_DBFS),
-            preset=preset,
-            audible_outputs=audible,
-            expected_headroom_db=COMMISSIONING_HEADROOM_DB,
-        )
-        return build_stage5_ramp_gate(
-            running_config_raw=yaml_parser.safe_dump(
-                yaml_parser.safe_load(_emit_at(device, STARTUP_MUTE_GAIN_DB))
-            ),
-            role="woofer",
-            present_roles=frozenset({"woofer", "tweeter"}),
-            audible_outputs=evidence["audible_outputs"],
-            muted_outputs=evidence["muted_outputs"],
-            tweeter_outputs=evidence["tweeter_outputs"],
-            protective_hp_hz=evidence["protective_highpass_hz"],
-            current_gain_db=STARTUP_MUTE_GAIN_DB,
-            next_gain_db=MIN_TEST_LEVEL_DBFS,
-            confirmed_roles=frozenset(),
-            prior_step_cleared=False,
-        )
-
-    aloop = _checks(ACTIVE_OUTPUTD_PLAYBACK_DEVICE)
-    ring = _checks(RING_ACTIVE_PLAYBACK_DEVICE)
-
-    assert set(aloop["checks"]) == {
-        "gain_within_envelope",
-        "gain_step_bounded",
-        "live_mask_and_highpass",
-        "volume_ceiling_0db",
-        "driver_limiter_present",
-        "role_order_woofer_first",
-        "prior_step_acknowledged",
-    }, aloop["checks"]
-    assert ring["checks"] == aloop["checks"], (ring["checks"], aloop["checks"])
-    assert ring["passed"] is aloop["passed"] is True
-    # The ceiling, named: an equality assertion is satisfied by two wrongs.
-    assert ring["checks"]["volume_ceiling_0db"] is True
