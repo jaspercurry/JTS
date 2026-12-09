@@ -167,9 +167,10 @@ supported DAC and open `/sound/`. The install did not fail.
 ## 5. Microphone echo cancel (full speaker)
 
 Echo cancel lets the speaker hear you while it plays music. It works on the
-ReSpeaker XVF3800 USB 4-Mic Array (the legacy square/circular board) with its
-6-channel firmware, after one alignment run. A 2-channel XVF, a ReSpeaker Flex, or any other microphone
-also works, with no echo cancel ([ADR-0458](adr/0458-there-is-one-audio-input-path.md)).
+ReSpeaker XVF3800 USB 4-Mic Array (the legacy square/circular board) as soon
+as it runs the 6-channel firmware, on a default delay. One alignment run then
+measures the delay for your DAC. A 2-channel XVF, a ReSpeaker Flex, or
+any other microphone also works, with no echo cancel ([ADR-0458](adr/0458-there-is-one-audio-input-path.md)).
 
 1. Open `http://jts.local/assistant/wake/`. If the microphone firmware card
    offers an update, start it. JTS downloads the hash-checked firmware for the
