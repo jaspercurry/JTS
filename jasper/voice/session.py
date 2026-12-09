@@ -190,8 +190,8 @@ class LiveTurn(ProviderTurn, Protocol):
 
     # True when the provider stops generating on the user's own voice. The
     # local detector scores the assistant's echo as well as the user, so the
-    # host never flushes on that alone: it arms and measures a talk-over and
-    # cuts nothing yet (ADR-0456). The host still forwards mic audio. Such a turn is deliberately not `Interruptible`.
+    # host never flushes on that alone: the turn flushes its held audio only
+    # once its own output also goes quiet (ADR-0456). The host still forwards mic audio. Such a turn is deliberately not `Interruptible`.
     owns_interruption: bool
     # True when the adapter streams the microphone for the whole
     # conversation instead of one endpointed utterance per turn. Must
@@ -268,9 +268,9 @@ class LiveTurn(ProviderTurn, Protocol):
         spine: it deliberately does NOT truncate or cancel the provider's
         in-flight response — `Interruptible` owns that.
 
-        A turn that `owns_interruption` only arms and measures here: it
-        reports through `on_settled` whether its own output agreed, and
-        cuts nothing yet. See ADR-0456."""
+        A turn that `owns_interruption` only arms here: it resolves the
+        interrupt once its own output agrees, and reports how the arm ended
+        through `on_settled`. See ADR-0456."""
         ...
 
     async def wait_for_interrupt(self) -> None:
