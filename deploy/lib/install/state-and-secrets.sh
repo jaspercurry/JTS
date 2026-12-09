@@ -56,8 +56,8 @@ ensure_state_dir() {
 #
 # Deliberately an ALLOWLIST, not a recursive chmod: a blanket `chmod -R g+w`
 # would also widen single-writer files that live in STATE_DIR to
-# group-readable. Only the known group-shared, multi-writer state is touched. Fresh installs no-op (the
-# files don't exist until a daemon first creates them).
+# group-readable. Only the known group-shared, multi-writer state is touched.
+# Fresh installs no-op (the files don't exist until a daemon first creates them).
 heal_shared_state_modes() {
     # An old build could revive this stale preview after a rollback.
     rm -f "${STATE_DIR}/active_speaker_crossover_preview.json"
@@ -216,6 +216,17 @@ ensure_intsecrets_dir() {
     install -d -m 2770 -g jasper-intsecrets "${INTSECRETS_DIR}"
 }
 
+# One-time move of the WiFi PSK stash out of jasper-voice's StateDirectory,
+# whose restart re-chowns that tree to jasper-voice. migrate_wifi_guardian
+# cannot stand in for it: it re-seeds only when WiFi is up at install time.
+# A same-filesystem rename keeps the inode and mode 0600 and moves a link as
+# a link. REMOVAL CONDITION: every box has taken one install after this lands.
+move_wifi_guardian_stash() {
+    local old="${STATE_DIR}/wifi_guardian.env" new="${SECRETS_DIR}/wifi_guardian.env"
+    [[ -f "${old}" && ! -L "${old}" && ! -e "${new}" && ! -L "${new}" ]] || return 0
+    mv -- "${old}" "${new}"
+}
+
 # Re-assert ownership and modes across the jasper-secrets
 # compartment (Google OAuth token tree + client secret + the LLM API keys +
 # the WiFi guardian stash) on every deploy, and run the two key relocations
@@ -229,18 +240,6 @@ ensure_intsecrets_dir() {
 # check_jasper_secrets_compartment FAILs on.
 #
 # Idempotent; no-op before the group exists.
-
-# One-time move of the WiFi PSK stash out of jasper-voice's StateDirectory,
-# whose restart re-chowns that tree to jasper-voice. migrate_wifi_guardian
-# cannot stand in for it: it re-seeds only when WiFi is up at install time.
-# A same-filesystem rename keeps the inode and mode 0600 and moves a link as
-# a link. REMOVAL CONDITION: every box has taken one install after this lands.
-move_wifi_guardian_stash() {
-    local old="${STATE_DIR}/wifi_guardian.env" new="${SECRETS_DIR}/wifi_guardian.env"
-    [[ -f "${old}" && ! -L "${old}" && ! -e "${new}" && ! -L "${new}" ]] || return 0
-    mv -- "${old}" "${new}"
-}
-
 reassert_secrets_compartment_perms() {
     getent group jasper-secrets >/dev/null 2>&1 || return 0
     ensure_secrets_dir
@@ -265,7 +264,7 @@ reassert_secrets_compartment_perms() {
     # and 0600 so jasper-voice, the other group member, cannot read it.
     if [[ -f "${stash}" && ! -L "${stash}" ]]; then
         chmod 0600 "${stash}" 2>/dev/null || true
-        chown jasper-web "${stash}" 2>/dev/null || true
+        chown -h jasper-web "${stash}" 2>/dev/null || true
     fi
 
     migrate_voice_keys_split
