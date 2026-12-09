@@ -278,9 +278,6 @@ def validate_source_consistency(
     errors: list[str] = []
     artifacts = artifacts_by_id(data)
     install_vars = shell_assignments(root / "deploy" / "install.sh")
-    install_text = "\n".join(
-        path.read_text(encoding="utf-8") for path in installer_paths(root)
-    )
 
     install_expectations = {
         "CAMILLA_SHA256": ("camilladsp", "sha256"),
@@ -307,18 +304,6 @@ def validate_source_consistency(
             errors.append(f"deploy/provenance.toml: missing artifact {artifact_id}")
             continue
         _expect(errors, artifact, field, values[-1], f"deploy/install.sh {var_name}")
-
-    for artifact_id in ("camillagui-aarch64",):
-        artifact = artifacts.get(artifact_id)
-        if artifact is None:
-            errors.append(f"deploy/provenance.toml: missing artifact {artifact_id}")
-            continue
-        sha = str(artifact.get("sha256", ""))
-        if sha not in install_text:
-            errors.append(
-                f"{artifact_id}: sha256 {sha!r} is not present in deploy/install.sh "
-                "or deploy/lib/install/"
-            )
 
     _validate_pycamilladsp(data, root, errors)
     _validate_model_registries(data, root, errors)

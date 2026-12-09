@@ -49,7 +49,7 @@ Today, a transport endpoint has three supported shapes:
   USB Audio Input, fan-in, outputd, CamillaDSP, `/sources`, `/sound`,
   `/spotify`, `/system`, `/rooms`, and correction/sync web
   surfaces) while deliberately omitting wake word, mic/AEC, assistant
-  providers, TTS/cues, CamillaGUI, and accessory firmware. This is the
+  providers, TTS/cues, and accessory firmware. This is the
   default Zero 2 W install when the box is not already an active bonded
   follower.
   USB Audio Input is intentionally visible on streambox installs,
@@ -631,7 +631,7 @@ Build:
 - `install.sh` streambox profile (install renderer/DSP stack, fan-in,
   outputd, CamillaDSP, local source web, `/sound`, streambox nginx, and
   the shared JTS landing page filtered by system capabilities; omit
-  voice/wake/mic/AEC/assistant/CamillaGUI).
+  voice/wake/mic/AEC/assistant).
 - `scripts/deploy-to-pi.sh` forwards the endpoint or streambox profile
   and verifies the installed nginx surface (`/`, `/system/data.json`,
   `/sources/state`, plus `/sound/` and `/spotify/` for streambox) and
