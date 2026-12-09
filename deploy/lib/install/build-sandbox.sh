@@ -33,18 +33,13 @@
 # Functions assume install.sh's `set -euo pipefail`. Designed to be
 # sourced by install.sh AND by tests (bash -c "source install.sh && ...").
 
-# Per-toolchain RAM budget per compile job, in kB. These ARE the policy —
-# the single place that answers "what -j budget does a C / C++ build get?"
-# Calibrated to the worst-case translation unit per toolchain: webrtc's -O3
-# audio_processing_impl.cc peaks > 1 GB in cc1plus; a C autotools -O2 TU
-# (shairport-sync/nqptp) peaks a few hundred MB.
+# RAM budget per C compile job, in kB: the single place that answers "what
+# -j budget does a C build get?" Calibrated to the worst-case C autotools -O2
+# translation unit (shairport-sync/nqptp), which peaks a few hundred MB.
 #
-# Consumed by the files that source this lib (renderers.sh's makes,
-# deploy/bin/jasper-contained-build); shellcheck lints this lib
-# standalone and can't follow the dynamic `source` path, so it reports
-# SC2034 (appears unused) — suppressed per constant below.
-# shellcheck disable=SC2034
-BUILD_SANDBOX_KB_PER_JOB_CPP=1500000   # C++ -O3 (webrtc-audio-processing)
+# Consumed by renderers.sh's makes; shellcheck lints this lib standalone and
+# can't follow the dynamic `source` path, so it reports SC2034 (appears
+# unused).
 # shellcheck disable=SC2034
 BUILD_SANDBOX_KB_PER_JOB_C=400000      # C -O2 autotools (shairport-sync, nqptp)
 # MemTotal (kB) bound consumed by build_swap_required below and by install.sh's detect_hardware_tier.

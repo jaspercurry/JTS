@@ -146,10 +146,8 @@ jasper-aec-init = "jasper.cli.aec_init:main"
 jasper-aec-commission = "jasper.cli.aec_commission:main"
 jasper-aec-bridge = "jasper.cli.aec_bridge:main"
 jasper-usbmic = "jasper.cli.usb_mic:main"
-jasper-aec-sweep-config = "jasper.cli.aec_sweep_config:main"
 jasper-xvf-profile = "jasper.cli.xvf_profile:main"
 jasper-xvf-firmware-update = "jasper.cli.xvf_firmware_update:main"
-jasper-enhanced-aec-install = "jasper.cli.enhanced_aec_install:main"
 jasper-audio-validate = "jasper.cli.audio_validate:main"
 jasper-audio-hw-validate = "jasper.cli.audio_hw_validate:hardware_main"
 jasper-audio-config = "jasper.cli.audio_config:main"
@@ -467,7 +465,7 @@ type = "layers"
 containers = ["jasper.audio_routes"]
 exhaustive = true
 layers = [
-  "aec_sweep : audio_quality : audio_runtime_overrides : audio_validation_route : camilla_emit : camilla_stereo_prefix : enhanced_aec : usb_mic : volume_diagnostics",
+  "aec_sweep : audio_quality : audio_runtime_overrides : audio_validation_route : camilla_emit : camilla_stereo_prefix : usb_mic : volume_diagnostics",
   "source_intent : volume_curve : output_topology_store",
   "output_topology",
   "output_topology_evaluation",

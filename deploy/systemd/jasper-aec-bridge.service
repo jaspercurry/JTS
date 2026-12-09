@@ -43,7 +43,7 @@ Wants=jasper-fanin.service jasper-camilla.service jasper-outputd.service jasper-
 # why this is a Condition and not the ExecCondition= probe it replaces.
 # Deliberately NO After=jasper-aec-reconcile.service: that reconciler
 # blocking-restarts this unit from inside its own ExecStart, so an ordering
-# edge would deadlock both jobs until its TimeoutStartSec=120.
+# edge would deadlock both jobs until its TimeoutStartSec.
 ConditionPathExists=/run/jasper-aec-reconcile/aec-bridge-ready
 
 # Tier 4.5 — escalate to system reboot if the per-service watchdog

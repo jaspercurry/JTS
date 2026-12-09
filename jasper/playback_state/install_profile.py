@@ -24,8 +24,7 @@ reconciler" pattern, the same shape as ``DacProfile``'s and
 ``WakeModelEntry``'s registries. It lives HERE rather than in a new
 module because this file is already the single import surface every
 tier-aware caller uses (install.sh's landing-page bake, jasper-control,
-jasper-doctor, jasper.audio_routes.enhanced_aec, jasper.accessories.reconcile, the
-multiroom reconciler); a separate module would make all of them learn a
+jasper-doctor, jasper.accessories.reconcile, the multiroom reconciler); a separate module would make all of them learn a
 second import for one enum and one mapping.
 
 Keep this module deliberately tiny and stdlib-only so it can be imported
@@ -182,9 +181,7 @@ def install_profile_supports_wake_detection(profile: str | None) -> bool:
     Consumers: the voice daemon (``jasper.voice_daemon``) plans wake legs
     only where this is granted; the accessory reconciler
     (``jasper.accessories.reconcile``) owns jasper-voice's lifecycle where
-    it is not. Enhanced AEC
-    (``jasper.audio_routes.enhanced_aec.install_profile_supports_enhanced_aec``) rides
-    with it too.
+    it is not.
     """
     return install_profile_has_capability(profile, Capability.WAKE_DETECTION)
 
