@@ -25,7 +25,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from jasper.active_speaker import program_playback
+from jasper.active_speaker import program_admission, program_playback
 from jasper.active_speaker import baseline_profile, candidate_bank, candidate_parts
 from jasper.active_speaker.crossover_v2 import door
 from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec
@@ -470,12 +470,15 @@ async def test_scoped_startup_recovery_matches_real_graph_and_retained_anchor(
         return played
 
     monkeypatch.setattr(program_playback, "verified_program_aplay", play_wav)
+    monkeypatch.setattr(program_admission, "readmit_program_from_wav", lambda *a, **kw: SimpleNamespace(allowed=True))
+    (tmp_path / "program.wav").write_bytes(b"RIFF")
     playback = bind_program_playback_seams(
-        cam, bundle_dir=str(tmp_path), artifact=object(), config_dir=str(tmp_path),
+        cam, artifact=SimpleNamespace(sha256=hashlib.sha256(b"RIFF").hexdigest()), config_dir=str(tmp_path),
         program=object(), wav_path=str(tmp_path / "program.wav"), topology=object(),
         safety_profile={}, role_targets={}, session_volume_db=-30.0,
         graph_yaml=graph.installed_graph_yaml(),
     )
+    await playback["readmit"]()
     assert await playback["play_wav"]() is played
     assert await temporary_graph_anchor(cam, await live()) == Path(cam.entry_path)
     if change == "path":

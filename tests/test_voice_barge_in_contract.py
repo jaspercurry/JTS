@@ -22,6 +22,7 @@ from jasper.voice.openai_session import (
     OpenAIRealtimeTurn,
 )
 from jasper.voice.session import Interruptible, LiveConnection, LiveTurn, ProviderTurn
+from jasper.voice.openai_live_session import OpenAILiveConnection, OpenAILiveTurn
 from tests._async_wait import DEFAULT_SIGNAL_TIMEOUT_S, wait_signalled, wait_until
 from tests.test_gemini_connection import _FakeConnect
 from tests.test_openai_session import _FakeConnectFactory
@@ -35,6 +36,7 @@ PROVIDER_CLASSES = {
     "gemini": (GeminiLiveConnection, GeminiLiveTurn),
     "openai": (OpenAIRealtimeConnection, OpenAIRealtimeTurn),
     "grok": (GrokRealtimeConnection, OpenAIRealtimeTurn),
+    "openai_live": (OpenAILiveConnection, OpenAILiveTurn),
 }
 
 TURN_CLASSES = (OpenAIRealtimeTurn, GeminiLiveTurn)
@@ -79,13 +81,22 @@ def test_every_catalog_provider_ships_a_conforming_connection_and_turn():
         assert kind in (
             InterruptReconcile.NEEDS_CLIENT_TRUNCATE,
             InterruptReconcile.SERVER_SELF_TRUNCATES,
+            InterruptReconcile.NATIVE_CONTINUOUS,
         )
         turn = _make_turn(cls)
         assert isinstance(turn, LiveTurn), provider_id
         # `ProviderTurn` groups only the adapter-supplied half; pin it on its
         # own name so it keeps teeth independent of the rest of `LiveTurn`.
         assert isinstance(turn, ProviderTurn), provider_id
-        assert isinstance(turn, Interruptible), provider_id
+        entry = next(p for p in PROVIDERS if p.id == provider_id)
+        assert turn.continuous_input is entry.continuous_input
+        # Only a provider that stops generating on the user's own voice is
+        # exempt from the host's barge-in flush. Every other turn carries the
+        # default, so a fifth adapter cannot inherit the exemption by accident.
+        assert turn.owns_interruption is (provider_id == "openai_live")
+        # The two halves are exclusive: an exempt turn carries no reconcile
+        # seam for the host to call, and every other turn carries all of it.
+        assert isinstance(turn, Interruptible) is not turn.owns_interruption, provider_id
 
 
 # ---------------------------------------------------------------------------

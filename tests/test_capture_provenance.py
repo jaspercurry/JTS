@@ -477,7 +477,7 @@ def _drive_one_capture(
             await super().restore()
             cam.active_raw = entry_graph
 
-    async def emit(bundle_dir, artifact, *, timeout_s):
+    async def emit(wav, wav_path, *, timeout_s):
         assert cam.locked
         assert cam.reads[-1] == "active_raw"
         assert plan.holds == [f"capture:{phase}"]

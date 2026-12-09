@@ -99,7 +99,10 @@ class Interruptible(Protocol):
     provider's history to what the household actually heard.
 
     Capability-based, never provider-name-based: each catalog provider
-    declares a `catalog.InterruptReconcile` kind. Gemini interrupts generation
+    declares a `catalog.InterruptReconcile` kind, and a provider that
+    stops on the user's own voice (`LiveTurn.owns_interruption`)
+    implements NEITHER member — the host skips the reconcile at its own
+    boundary instead of calling two no-ops. Gemini interrupts generation
     through manual activity but has no API for trimming history to JTS
     playback counts. See ADR-0115.
     """
@@ -174,15 +177,33 @@ class ProviderTurn(Protocol):
 
 @runtime_checkable
 class LiveTurn(ProviderTurn, Protocol):
-    """An acquired voice exchange as the host consumes it: `ProviderTurn`
-    plus the surface
+    """An acquired voice exchange, or a continuous wake conversation, as
+    the host consumes it: `ProviderTurn` plus the surface
     `_base.BaseLiveTurn` implements identically for every provider.
 
     The daemon acquires a turn from a `LiveConnection` on wake, streams
     user audio frames into it, awaits the model's response, and releases
     the turn when idle. The connection itself stays open across turns
-    (see `LiveConnection`).
+    (see `LiveConnection`). Adapters declaring `continuous_input` retain
+    this object through follow-ups.
     """
+
+    # True when the provider stops generating on the user's own voice, so
+    # the host must never issue its own barge-in flush for this turn: the
+    # local detector scores the assistant's echo as well as the user, and
+    # flushing the fan-in lane on that chops the reply mid-word. The host
+    # still forwards mic audio. Such a turn is deliberately not `Interruptible`.
+    owns_interruption: bool
+    # True when the adapter streams the microphone for the whole
+    # conversation instead of one endpointed utterance per turn. Must
+    # agree with the provider's `catalog.ProviderCatalogEntry` field of
+    # the same name.
+    continuous_input: bool
+    # Acknowledged backend work gets a bounded wait beyond the idle window.
+    backend_pending: bool
+    # Monotonic time of the current delegation's final backend completion;
+    # this is not a frontend speech-completion event. Zero before completion.
+    backend_completed_at: float
 
     def discard_input(self) -> None:
         """Synchronously revoke microphone audio accepted for this turn but
@@ -297,7 +318,7 @@ class LiveConnection(Protocol):
     rotation the provider's session cap forces) and context-reset on
     long idle gaps.
 
-    Gemini Live, OpenAI Realtime, and Grok implement this
+    Gemini Live, OpenAI Realtime, Grok, and OpenAI Live implement this
     interface. Provider wire details stay inside their adapters.
     """
 

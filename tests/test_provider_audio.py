@@ -21,7 +21,7 @@ from tests._provider_fakes import provider as provider
 
 @pytest.mark.parametrize("provider,end_input_sent", [
     ("openai", True), ("grok", True), ("gemini", True),
-    ("gemini", False),
+    ("gemini", False), ("openai_live", True), ("openai_live", False),
 ], indirect=["provider"])
 async def test_first_chunk_event_reports_latency_since_end_input(provider, end_input_sent, caplog):
     caplog.set_level(logging.INFO)
@@ -38,7 +38,12 @@ async def test_first_chunk_event_reports_latency_since_end_input(provider, end_i
         if conn.PROVIDER_NAME == "gemini":
             conn._session.feed(Response(data=pcm))
         else:
-            conn._session.feed({"type": "response.output_audio.delta", "delta": base64.b64encode(pcm).decode()})
+            kind = "session.output_audio.delta" if conn.PROVIDER_NAME == "openai_live" else "response.output_audio.delta"
+            event = {"type": kind, "delta": base64.b64encode(pcm).decode()}
+            if conn.PROVIDER_NAME == "openai_live":
+                conn._session.events.put_nowait(event)
+            else:
+                conn._session.feed(event)
         await wait_until(lambda: turn.chunks_received() >= 1)
 
         fields = event_fields(caplog, "turn.first_chunk")
