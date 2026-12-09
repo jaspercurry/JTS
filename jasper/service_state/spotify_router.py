@@ -740,3 +740,25 @@ def build_router(
         statuses=result.statuses,
         rebuild_fn=_do_build if with_rebuild else None,
     )
+
+
+def build_router_or_none(
+    *,
+    client_id: str,
+    redirect_uri: str,
+    accounts_path: str | None = None,
+    cache_path: str | None = None,
+) -> Router | None:
+    """The long-lived daemons' router: None only without a client id.
+
+    An empty router is returned as is; callers run `refresh_if_empty()`
+    before a dispatch so an account linked after start is picked up."""
+    if not client_id:
+        return None
+    return build_router(
+        client_id=client_id,
+        redirect_uri=redirect_uri,
+        accounts_path=accounts_path,
+        cache_path=cache_path,
+        with_rebuild=True,
+    )
