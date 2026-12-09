@@ -122,11 +122,6 @@ def _coverage_hz(takes: Sequence[SeatTake], ceiling: Ceiling) -> list[float]:
             min(ceiling.ceiling_hz, *(take.band_hz[1] for take in takes))]
 
 
-# --------------------------------------------------------------------------- #
-# the median
-# --------------------------------------------------------------------------- #
-
-
 def room_median(takes: Sequence[SeatTake], ceiling: Ceiling) -> dict[str, Any]:
     """The contract a room candidate reads: median, spread, deviations."""
     coverage_hz = _coverage_hz(takes, ceiling)
@@ -152,11 +147,6 @@ def room_median(takes: Sequence[SeatTake], ceiling: Ceiling) -> dict[str, Any]:
         "window": ROOM_MEDIAN_WINDOW,
         "coverage_hz": coverage_hz,
     }
-
-
-# --------------------------------------------------------------------------- #
-# persistence
-# --------------------------------------------------------------------------- #
 
 
 def _running_median_db(freqs: np.ndarray, magnitude_db: np.ndarray) -> np.ndarray:

@@ -56,22 +56,21 @@ def _candidate_octave_reasons(
     """Per-role octave-band reason codes (``LinearizationFit.reason_summary``),
     the sibling of :func:`_candidate_octave_summary`'s numbers.
 
-    Keyed off the already-projected ``octaves`` rather than recomputed, because
-    ``linearization_fit._empty_fit`` returns an EMPTY
-    ``observe_octave_summary`` beside a fully populated ``reason_summary``: a
-    role can honestly have verdicts and no numbers, and keying off the numbers
-    makes the reason set a subset of the octave set by construction.
+    Keyed off the already-projected ``octaves`` rather than recomputed:
+    ``linearization_fit._empty_fit`` returns an EMPTY ``observe_octave_summary``
+    beside a fully populated ``reason_summary``, so keying off the numbers makes
+    the reason set a subset of the octave set by construction.
 
-    The numbers need this (#2638): ``observe_octave_summary`` is
+    The numbers need this: ``observe_octave_summary`` is
     ``working_db - frame_target_db`` across the WHOLE grid, so above a driver's
     radiating band the crossover target dives at 24 dB/oct while the measurement
-    floor stays put and the difference explodes positive — stopband arithmetic,
-    not performance. The fit engine labels those octaves
+    floor stays put and the difference explodes positive (stopband arithmetic,
+    not performance). The fit engine labels those octaves
     ``envelope_out_of_band``; this carries the label to the surface showing the
     number.
 
-    A SEPARATE key rather than a compound value, so an older candidate carrying
-    numbers with no reasons renders as it always did.
+    A SEPARATE key rather than a compound value, so a candidate carrying
+    numbers with no reasons renders unchanged.
     """
     out: dict[str, dict[str, str]] = {}
     for role, fit in (linearization or {}).items():

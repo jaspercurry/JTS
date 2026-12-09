@@ -15,13 +15,11 @@ from .. import position_cycle
 from ..journey import PHASE_LATERAL
 from ..record_index import Measurement, whole_degrees
 
-#: Where a round banks one JSON record per accepted take, INSIDE the round
+#: Where a round banks one JSON record per accepted take, inside the round
 #: directory :func:`round_artifact_dir` returns:
 #: :meth:`~.record_store.BankedRecordStore.bank` publishes
 #: ``crossover_v2/{capture}/positions/{take_id}.json`` under
-#: ``{EVIDENCE_ROOT}/artifacts/``. :mod:`.position_cycle` reaches the same
-#: files from the BANKED ROUND root, which is why the accept rule is imported
-#: from there rather than restated here.
+#: ``{EVIDENCE_ROOT}/artifacts/``.
 POSITIONS_SUBDIR = "positions"
 
 
@@ -44,8 +42,7 @@ def banked_takes(
     ``rows`` is the bundle's measurement index, scanned ONCE per packet
     (:func:`~.record_index.bundle_measurements` rescans on every call).
     ``phase`` of ``None`` takes every take the round banked. ``read`` still
-    OPENS each selected file and may reject it: the index narrows the
-    candidates, the record decides.
+    OPENS each selected file and may reject it.
     """
     artifacts = session_dir / EVIDENCE_ROOT / "artifacts"
     takes = [
@@ -65,16 +62,13 @@ def _distinct_degrees(takes: list[Any], field: str) -> list[int]:
 def _lateral_poses_block(
     session_dir: Path, rows: Sequence[Measurement],
 ) -> dict[str, Any]:
-    """The signed bearings a lateral walk banked, one row per accepted take.
-
-    Read through :func:`~.position_cycle.read_lateral_take`.
+    """The signed bearings a lateral walk banked, one row per accepted take
+    (:func:`~.position_cycle.read_lateral_take`).
 
     ``position_deg`` is the SIGNED whole-degree bearing, negative LEFT of the
-    design axis: a commanded pose recorded verbatim, not a measurement with a
-    spread, so this block publishes no uncertainty.
-
-    Both survivors and superseded takes are listed, because the speaker keeps
-    both on disk deliberately.
+    design axis: a commanded pose recorded verbatim, so this block publishes no
+    uncertainty. Survivors and superseded takes are both listed, since the
+    speaker keeps both on disk deliberately.
     """
     takes = banked_takes(
         session_dir, rows, PHASE_LATERAL, position_cycle.read_lateral_take,

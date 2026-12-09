@@ -655,7 +655,6 @@ class AssistantOutput:
     ) -> None:
         await self.prepare_loudness()
         await self.tts.pause_content_meter()
-        self.volume_coordinator.note_voice_session(True)
         if feedback is not None:
             self.start_turn_feedback(episode, feedback())
         await self.ducker.duck()
@@ -692,7 +691,6 @@ class AssistantOutput:
         steps.extend((
             ("drain", lambda: wait_tts_drained_owned(self.tts), True),
             ("duck_restore", self.ducker.restore, True),
-            ("volume_session", lambda: self.volume_coordinator.note_voice_session(False), False),
             ("content_meter_resume", self.tts.resume_content_meter, False),
             ("output_episode_release", lambda: self._output_gate.end_turn(episode), True),
         ))

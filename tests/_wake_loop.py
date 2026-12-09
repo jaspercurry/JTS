@@ -117,9 +117,6 @@ def wake_loop_for_tests(
         def get_listening_level(self) -> int:
             return 50
 
-        def note_voice_session(self, *_args, **_kwargs) -> None:
-            return None
-
         async def note_measurement_active(self, *_args, **_kwargs) -> None:
             return None
 

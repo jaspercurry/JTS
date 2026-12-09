@@ -2,10 +2,10 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""What one ``measure`` asks for (ruling S12 -- see ADR-0228).
+"""What one ``measure`` asks for (ruling S12, ADR-0228).
 
 The vocabulary is copied from :mod:`.contracts` rather than imported from its
-owners, which cost ~1,100 modules including ``numpy`` on a 1 GB Pi.
+owners: ~1,100 modules including ``numpy`` on a 1 GB Pi.
 """
 
 from __future__ import annotations
@@ -49,17 +49,16 @@ class MeasureSpec:
     """The parameter bundle one ``measure`` runs.
 
     ``positions`` are signed whole-degree bearings on ``position_axis``, in the
-    frame :class:`~.spatial.PositionGeometry` declares and owns: negative is
-    LEFT of the design axis as seen from the microphone looking at the speaker.
-    ``()`` and ``(0,)`` both name the design axis alone
-    (:data:`~.contracts.DESIGN_AXIS_DEG`) and produce one record shape, never
-    two spellings of the same place. ``pose_prompts`` is what the mover was
-    TOLD, one per position, and it is the ``place`` block's ``prompt`` field;
+    frame :class:`~.spatial.PositionGeometry` owns: negative is LEFT of the
+    design axis as seen from the microphone looking at the speaker. ``()`` and
+    ``(0,)`` both name the design axis alone
+    (:data:`~.contracts.DESIGN_AXIS_DEG`). ``pose_prompts`` is what the mover
+    was TOLD, one per position (the ``place`` block's ``prompt`` field);
     nothing here names the mover (ADR-0228 §8).
 
     ``vertical_deg`` is one signed whole-degree elevation above mark height for
-    the whole spec, in the same frame. Nothing on this rig swings in elevation,
-    so a vertical walk states no ``positions``.
+    the whole spec. Nothing on this rig swings in elevation, so a vertical
+    walk states no ``positions``.
 
     ``level_dbfs`` is the stimulus level in dBFS a take was levelled to: it
     moves the STIMULUS and never the claim. ``None`` means the stimulus the
@@ -224,9 +223,8 @@ def branch_target_ids_for(branch_pair: str, roles_bands: Sequence[Any]) -> tuple
     """The two measurement targets one branch pair excites, in channel order.
 
     ``front_rear`` is spelled rather than resolved from the box: ``rear`` is a
-    woofer-only output variant by schema (ADR-0316), so there is exactly one id
-    it can name. Every other pair is the box's declared driver roles, lowest
-    first, which is what the crossover branch take has always played.
+    woofer-only output variant by schema (ADR-0316), so exactly one id can be
+    named. Every other pair is the box's declared driver roles, lowest first.
     """
     if branch_pair == BRANCH_PAIR_FRONT_REAR:
         return (DRIVER_ROLE_WOOFER, measurement_target_id(DRIVER_ROLE_WOOFER, "rear"))
@@ -257,8 +255,8 @@ def solo_target(spec: MeasureSpec) -> str:
 def branch_channels_for(spec: MeasureSpec) -> dict[str, int]:
     """Which program channel carries each target this take names.
 
-    THE single owner: the composers and the graph emitter both read this, so
-    they cannot disagree about what a take excites. Empty when the take names no target: one mono program then
-    reaches every driver, or a drivers take plays the session's own roles.
+    THE single owner: the composers and the graph emitter both read this.
+    Empty when the take names no target: one mono program then reaches every
+    driver, or a drivers take plays the session's own roles.
     """
     return {target_id: channel for channel, target_id in enumerate(spec.branch_target_ids)}

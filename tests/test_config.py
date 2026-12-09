@@ -102,10 +102,6 @@ def test_defaults_with_only_gemini_key(monkeypatch):
     )
     assert cfg.assistant_loudness_auto_seed is False
     assert cfg.volume_state_path == "/var/lib/jasper/speaker_volume.json"
-    assert cfg.volume_regress_after_sec == 1800.0
-    assert cfg.volume_regress_safe_low_pct == 20
-    assert cfg.volume_regress_safe_high_pct == 70
-    assert cfg.volume_first_boot_default_pct == 50
     assert cfg.gemini_voice == "Aoede"
     # Config owns the always-on camilla#1 endpoint used on the voice hot path.
     # The role-dependent camilla#2 process reads its own env at call time.
@@ -362,10 +358,6 @@ def test_google_setup_url_defaults_to_hostname(monkeypatch):
         ("JASPER_GEMINI_CONTEXT_RESET_SEC", "-1", "JASPER_GEMINI_CONTEXT_RESET_SEC"),
         ("JASPER_GROK_CONTEXT_RESET_SEC", "-1", "JASPER_GROK_CONTEXT_RESET_SEC"),
         ("JASPER_DAILY_SPEND_CAP_USD", "-1", "JASPER_DAILY_SPEND_CAP_USD"),
-        ("JASPER_VOLUME_REGRESS_AFTER_SEC", "0", "JASPER_VOLUME_REGRESS_AFTER_SEC"),
-        ("JASPER_VOLUME_REGRESS_SAFE_LOW_PCT", "150", "JASPER_VOLUME_REGRESS_SAFE_LOW_PCT"),
-        ("JASPER_VOLUME_REGRESS_SAFE_HIGH_PCT", "-1", "JASPER_VOLUME_REGRESS_SAFE_HIGH_PCT"),
-        ("JASPER_VOLUME_FIRST_BOOT_DEFAULT_PCT", "200", "JASPER_VOLUME_FIRST_BOOT_DEFAULT_PCT"),
     ],
 )
 def test_invalid_env_values_raise(monkeypatch, name, value, expected):

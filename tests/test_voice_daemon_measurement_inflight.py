@@ -173,17 +173,13 @@ class _Content:
 
 
 class _Volume:
-    """Records voice sessions; runs `on_measurement` for each guard change."""
+    """Runs `on_measurement` for each guard change."""
 
     def __init__(self, on_measurement=None) -> None:
         self._on_measurement = on_measurement
-        self.session_calls: list[bool] = []
 
     def get_listening_level(self) -> int:
         return 50
-
-    def note_voice_session(self, active: bool, **_kwargs) -> None:
-        self.session_calls.append(active)
 
     async def note_measurement_active(self, active: bool) -> None:
         if self._on_measurement is not None:
@@ -1125,7 +1121,6 @@ async def test_cancelled_begin_turn_owns_full_cleanup_through_fanin_off(
     beginning = asyncio.create_task(wl._begin_turn(pre_roll=False))
     try:
         await wait_signalled(remote.started[True], "turn PROGRAM_DUCK_ON", producer=beginning)
-        assert volume.session_calls == [True]
         assert content.pause_calls == 1
         assert tts.meter_pauses == 1
         await _cancel_through_remote_duck(beginning, remote, ducker, gate, "turn")
@@ -1137,7 +1132,6 @@ async def test_cancelled_begin_turn_owns_full_cleanup_through_fanin_off(
     assert len(tts.prepares) == 1
     assert (tts.meter_pauses, tts.meter_resumes) == (1, 1)
     assert (content.refresh_calls, content.pause_calls, content.resume_calls) == (0, 1, 1)
-    assert volume.session_calls == [True, False]
     assert (usage.open_calls, usage.close_calls) == (1, 1)
     assert turn.release_calls == 1
 
@@ -1305,7 +1299,6 @@ async def test_cancelled_listening_feedback_prepare_owns_cleanup(
     assert (content.pause_calls, content.resume_calls) == (1, 1)
     assert acquire_finished.is_set()
     assert turn.release_calls == int(acquired)
-    assert volume.session_calls == [False]
 
 
 @pytest.mark.parametrize("listening_feedback", [False, True])
@@ -1456,7 +1449,6 @@ async def test_failed_begin_cleanup_runs_every_phase_after_phase_failure(
     assert wl._wake_legs.refractory_until > 0.0
     assert turn.release_calls == 1
     assert ducker.restore_calls == 1
-    assert volume.session_calls == [False]
     assert content.resume_calls == 1
     assert tts.meter_resumes == 1
     assert usage.close_calls == 1

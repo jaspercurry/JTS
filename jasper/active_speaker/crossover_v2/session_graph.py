@@ -32,11 +32,9 @@ __all__ = ["MeasurementSessionGraph", "SessionGraphError", "temporary_graph_anch
 #: ``excited_channels -> yaml``: ``None`` unless the take names the one target it plays.
 EmitYaml = Callable[[Mapping[str, int] | None], str]
 EmitScopedYaml = Callable[[str, str, Mapping[str, int], tuple[str, ...]], str]
-#: ``(scope, candidate, branch pair, cleared layers)`` — what makes one graph
-#: variant distinct from another, and therefore what the emit cache is keyed by.
-#: The branch pair and the cleared layers belong here: two takes of one session
-#: can play one candidate through different target pairs, or with different
-#: layers cleared.
+#: ``(scope, candidate, branch pair, cleared layers)``: what makes one graph
+#: variant distinct, and so what the emit cache is keyed by (two takes of one
+#: session can play one candidate through different target pairs or layers).
 _VariantKey = tuple[str, str, tuple[tuple[str, int], ...], tuple[str, ...]]
 CamFactory = Callable[[], Any]
 WriterLock = Callable[[], AbstractAsyncContextManager]
@@ -133,10 +131,10 @@ class MeasurementSessionGraph:
 
     @property
     def entry_scope_fingerprint(self) -> str:
-        """The tuning-scope hash of the graph this session ENTERED on (#3489).
+        """The tuning-scope hash of the graph this session ENTERED on.
 
-        Banked once, at the first entry graph this session took, and kept across
-        every restore/re-install afterwards. ``""`` when it could not be named.
+        Banked once, at the first entry graph, and kept across every
+        restore/re-install. ``""`` when it could not be named.
         """
         return self._entry_scope_fingerprint or ""
 
@@ -190,16 +188,12 @@ class MeasurementSessionGraph:
 
         Returns the fingerprint of the graph the next stimulus will play
         through. Idempotent: called before every routed stimulus, it costs a
-        liveness proof when nothing moved and a reload when something did.
+        liveness proof when nothing moved and a reload when something did. A
+        variant swap this session asked for and a stomp by a concurrent DSP
+        writer are logged apart, and a swap still asks the liveness question.
 
-        A variant swap this session asked for and a stomp by a concurrent DSP
-        writer are independent facts and are logged apart, so a walk that moves
-        between graphs does not report a concurrent writer on every stimulus. A
-        swap therefore still asks the liveness question rather than assuming the
-        answer.
-
-        **May raise** :class:`SessionGraphError`, and the caller treats that as
-        "nothing new was installed" — :meth:`restore` stays able to put back
+        **May raise** :class:`SessionGraphError`; the caller treats that as
+        "nothing new was installed" and :meth:`restore` stays able to put back
         whatever an earlier install displaced.
         """
         yaml_text = self.graph_yaml()
@@ -210,8 +204,7 @@ class MeasurementSessionGraph:
 
         async with self._writer_lock():
             # The ENTRY config is captured once and never re-read: after the
-            # first install the box is running OUR graph, so a second read
-            # would file the measurement graph as the thing to restore to.
+            # first install the box runs OUR graph.
             if self._entry_config_path is None:
                 entry = await cam.get_config_file_path(best_effort=False)
                 if not entry:
@@ -228,9 +221,9 @@ class MeasurementSessionGraph:
                 "active_speaker.session_graph",
                 action="install",
                 result=result,
-                # A stomp means the running graph stopped being the one this
-                # session submitted — a concurrent DSP writer, disclosed rather
-                # than silently measured through (ruling S10).
+                # A stomp: the running graph stopped being the one this session
+                # submitted (a concurrent DSP writer), disclosed rather than
+                # silently measured through.
                 level=logging.WARNING if stomped else logging.INFO,
                 fingerprint=_fingerprint(yaml_text),
                 graph_scope=self._scope,
@@ -246,9 +239,8 @@ class MeasurementSessionGraph:
         """Why this load is happening, and whether it is somebody else's doing.
 
         ``stomped`` is the ONE input to the journal line's level: a reinstall is
-        always a stomp (the fast path already read liveness and got ``False``), a
-        swap is one only when the previous variant is gone, and a first install
-        displaced nothing of ours.
+        always a stomp, a swap is one only when the previous variant is gone,
+        and a first install displaced nothing of ours.
         """
         previous = self._installed_yaml
         if previous is None:
@@ -302,9 +294,9 @@ class MeasurementSessionGraph:
 
     async def restore(self) -> None:
         """Restore the saved entry text; retain it until confirmed live."""
-        # The one restore verdict, shared with the commissioning swap paths.
-        # Its catch set is what keeps ``CamillaUnavailable`` — a bare
-        # ``Exception`` subclass — from escaping as an unlogged raise.
+        # The one restore verdict, shared with the commissioning swap paths; its
+        # catch set keeps ``CamillaUnavailable`` (a bare ``Exception``) from
+        # escaping as an unlogged raise.
         entry = self._entry_config_path
         if entry is None:
             return
@@ -359,10 +351,9 @@ class MeasurementSessionGraph:
     async def _is_live(self, cam: Any, yaml_text: str) -> bool:
         """Fail-closed: an unanswerable question is never a yes.
 
-        ``CamillaUnavailable`` is named because it is a bare ``Exception``
-        subclass and is exactly what ``confirm_graph_is_live``'s strict reads
-        raise when the websocket is gone. Treating unreadable as "still live"
-        would measure the next stimulus through a graph nobody proved.
+        ``CamillaUnavailable`` is a bare ``Exception`` subclass that
+        ``confirm_graph_is_live``'s strict reads raise when the websocket is
+        gone; treating unreadable as live would measure through an unproven graph.
         """
         try:
             await self._confirm_live(cam, self._submitted_yaml.get(yaml_text, yaml_text))

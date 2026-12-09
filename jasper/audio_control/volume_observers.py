@@ -34,6 +34,12 @@ jasper-control), so this observer never polls them.
 Echo prevention belongs to the coordinator: an observation matching a
 value it wrote within ECHO_WINDOW_SEC is ignored as its own echo.
 
+jasper-mux runs the one observer (ADR-0455). Mux performs every source
+handoff itself (ADR-0150), so the observer only reads sliders and runs the
+reconciler. Mux never receives MEASURE_PAUSE: its own test-lane lease raises
+the coordinator's measurement gate, and jasper-control's measurement hold is
+the backstop.
+
 """
 from __future__ import annotations
 
@@ -49,6 +55,7 @@ from jasper.device_probe.bluealsa_probe import active_transport_path
 from jasper.platform.log_event import log_event
 from jasper.playback_state.music_sources import Source
 from jasper.audio_control.volume_coordinator import VolumeCoordinator
+from jasper.audio_control.volume_reconcile import read_fader_hold
 
 logger = logging.getLogger("jasper.volume_observers")
 _bluez_alsa_active_transport_path = partial(active_transport_path, logger)
@@ -62,8 +69,8 @@ class VolumeObserver:
     `jasper.usbsink.volume_bridge`. Per-source last-seen state makes
     change detection cheap.
 
-    The observer runs as one asyncio task and is started/stopped via
-    voice_daemon's lifecycle. Cancelling the task is the documented
+    The observer runs as one asyncio task and is started/stopped by
+    jasper-mux's ``run``. Cancelling the task is the documented
     shutdown path."""
 
     POLL_INTERVAL_SEC = 1.0
@@ -94,10 +101,6 @@ class VolumeObserver:
             Source.BLUETOOTH: None,
         }
         # Last observed active_source (idle / airplay / spotify / bt).
-        # When this changes we fire the coordinator's transition
-        # handler, which manages camilla across the boundary so
-        # idle⇄source-active doesn't leave camilla compounding with
-        # the source's slider.
         self._last_active_source: Source | None = None
         self._task: asyncio.Task | None = None
 
@@ -145,19 +148,12 @@ class VolumeObserver:
                 raise
 
     async def _tick(self) -> None:
-        # Active-source change detection. Fires the coordinator's
-        # transition handler when a source comes online or goes
-        # offline, so camilla stays consistent with the boundary.
         try:
             current_active = await self._coord.active_source()
         except Exception as e:  # noqa: BLE001
             logger.debug("active_source query failed: %s", e)
             current_active = None
         if current_active is not None and current_active != self._last_active_source:
-            if self._last_active_source is not None:
-                await self._coord.apply_active_source_transition(
-                    self._last_active_source, current_active,
-                )
             if current_active in self._last_seen:
                 # A source becoming audible is a fresh confirmation
                 # point even if its protocol volume equals the last
@@ -205,6 +201,10 @@ class VolumeObserver:
             or abs(value - last) > 0.5
             or revision != last_revision
         ):
+            # A held fader is a measurement's: a non-zero reading waits,
+            # uncached, for the next poll; a zero (mute) still lands (ADR-0455).
+            if value > 0 and await read_fader_hold() == "held":
+                return
             accepted = await self._coord.observe_source_volume(
                 source,
                 value,

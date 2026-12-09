@@ -75,7 +75,7 @@ def _make_wake_loop(**collaborators):
 
 def _assert_no_turn_no_duck(wl) -> None:
     # _begin_turn is what opens the LLM turn AND ducks music
-    # (note_voice_session(True) + ducker). Loudness-prime and the
+    # (the ducker). Loudness-prime and the
     # listening chirp are the other observable "we started" effects.
     assert wl._begin_turn.called is False
     assert wl._assistant_output.prepare_loudness.called is False
