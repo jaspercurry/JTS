@@ -48,22 +48,6 @@ def _windows(entries: list[dict]) -> list:
     )
 
 
-def _bridge_reference_stats(
-    source: str,
-    *,
-    now: float = 1_000.0,
-    age_sec: float = 1.0,
-    endpoint: str = "127.0.0.1:9891",
-) -> dict:
-    identity = {"ref_source": source}
-    if source == "outputd_udp":
-        identity["outputd_ref_udp"] = endpoint
-    return {
-        "updated_epoch_sec": now - age_sec,
-        "active_capture_plan": {"mic_reference_identity": identity},
-    }
-
-
 def _outputd_reference_status(
     *,
     target: object = "127.0.0.1:9891",
@@ -77,6 +61,9 @@ def _outputd_reference_status(
             "udp_error_count": error_count,
         },
     }
+
+
+_TRUSTED = ("outputd_udp", "127.0.0.1:9891")
 
 
 def _silent_ref_entries(count: int = 8) -> list[dict]:
@@ -114,7 +101,11 @@ def _healthy_entries(count: int = 8) -> list[dict]:
             aec.REASON_BRIDGE_OUTPUT_CHIP_ONLY,
         ),
         (_healthy_entries(), "ok", aec.REASON_BRIDGE_OUTPUT_CHIP_ONLY),
-        (_silent_ref_entries(), "fail", aec.REASON_BRIDGE_OUTPUT_REF_SILENT),
+        (
+            _silent_ref_entries(),
+            "fail",
+            aec.REASON_BRIDGE_OUTPUT_REF_SILENT_TARGET_UNKNOWN,
+        ),
         # Exactly one healthy_ref window flips the silent-ref pattern from fail
         # to ok: if the ref chain proved itself once, it is trusted.
         (
@@ -136,7 +127,9 @@ def _healthy_entries(count: int = 8) -> list[dict]:
          "one-healthy-window", "below-alarm"],
 )
 def test_assess_aec_bridge_output_verdicts(entries, status, reason):
-    r = aec._assess_aec_bridge_output(_windows(entries))
+    r = aec._assess_aec_bridge_output(
+        _windows(entries), trusted_reference_identity=_TRUSTED,
+    )
 
     assert r.status == status
     assert r.reason == reason
@@ -152,7 +145,8 @@ def test_assess_aec_output_silent_ref_with_a_healthy_window_names_the_cause():
                 _window(ref=800, mic=2_400),
                 _window(ref=1_100, mic=2_800),
             ]
-        )
+        ),
+        trusted_reference_identity=_TRUSTED,
     )
 
     assert r.status == "ok"
@@ -172,74 +166,44 @@ def test_assess_aec_output_relaxes_only_on_positive_idle_evidence(
     The guard relaxes only on positive evidence of an idle loopback, never on
     uncertainty."""
     r = aec._assess_aec_bridge_output(
-        _windows(_silent_ref_entries()), music_chain_active=music_chain_active
+        _windows(_silent_ref_entries()),
+        music_chain_active=music_chain_active,
+        trusted_reference_identity=_TRUSTED,
     )
 
     assert r.status == status
     assert r.reason == (
         aec.REASON_BRIDGE_OUTPUT_REF_SILENT_NO_MUSIC
         if status == "ok"
-        else aec.REASON_BRIDGE_OUTPUT_REF_SILENT
+        else aec.REASON_BRIDGE_OUTPUT_REF_SILENT_TARGET_UNKNOWN
     )
 
 
 @pytest.mark.parametrize(
-    "bridge_stats, outputd_status, reason",
+    "outputd_status, reason",
     [
-        # No stats at all: nothing can be named.
-        (None, None, "REASON_BRIDGE_OUTPUT_REF_SILENT"),
         (
-            _bridge_reference_stats("outputd_udp"),
             _outputd_reference_status(error_count=3),
             "REASON_BRIDGE_OUTPUT_REF_SILENT_UNCONFIRMED",
         ),
         # Publisher and receiver disagree: both hops need reconciling.
         (
-            _bridge_reference_stats("outputd_udp", endpoint="127.0.0.1:9891"),
             _outputd_reference_status(
                 target="127.0.0.1:9999", active=False, error_count=4
             ),
             "REASON_BRIDGE_OUTPUT_REF_SILENT_ENDPOINT_MISMATCH",
         ),
-        # A stats file still claiming source=alsa names a producer that no
-        # longer exists, so the generic (can't-name-a-hop) reason wins —
-        # `_bridge_reference_provenance` never resolves a non-outputd_udp
-        # source.
-        (_bridge_reference_stats("alsa"), None, "REASON_BRIDGE_OUTPUT_REF_SILENT"),
-        (
-            _bridge_reference_stats("future_transport"),
-            _outputd_reference_status(),
-            "REASON_BRIDGE_OUTPUT_REF_SILENT",
-        ),
-        (
-            {
-                "updated_epoch_sec": 999.0,
-                "active_capture_plan": {"mic_reference_identity": "malformed"},
-            },
-            _outputd_reference_status(),
-            "REASON_BRIDGE_OUTPUT_REF_SILENT",
-        ),
-        (
-            _bridge_reference_stats("outputd_udp", age_sec=31.0),
-            _outputd_reference_status(),
-            "REASON_BRIDGE_OUTPUT_REF_SILENT",
-        ),
+        (None, "REASON_BRIDGE_OUTPUT_REF_SILENT_TARGET_UNKNOWN"),
     ],
-    ids=["no-stats", "outputd-udp", "endpoint-mismatch", "retired-alsa",
-         "unknown-source", "malformed-identity", "stale-stats"],
+    ids=["outputd-udp", "endpoint-mismatch", "no-outputd-status"],
 )
 def test_assess_aec_output_remediation_names_only_a_hop_it_can_prove(
-    bridge_stats, outputd_status, reason
+    outputd_status, reason
 ):
-    """The reason names which hop the remediation could localize to; every
-    malformed/missing/retired-source provenance collapses to the same
-    can't-name-a-hop reason rather than a reason built from data it did not
-    prove."""
     result = aec._assess_aec_bridge_output(
         _windows(_silent_ref_entries()),
-        bridge_stats=bridge_stats,
+        trusted_reference_identity=_TRUSTED,
         outputd_status=outputd_status,
-        now=1_000.0,
     )
 
     assert result.status == "fail"
@@ -260,37 +224,12 @@ def test_assess_aec_output_unusable_outputd_target_is_comparison_neutral(
 ):
     result = aec._assess_aec_bridge_output(
         _windows(_silent_ref_entries()),
-        bridge_stats=_bridge_reference_stats("outputd_udp"),
+        trusted_reference_identity=_TRUSTED,
         outputd_status=outputd_status,
-        now=1_000.0,
     )
 
     assert result.status == "fail"
     assert result.reason == aec.REASON_BRIDGE_OUTPUT_REF_SILENT_TARGET_UNKNOWN
-
-
-@pytest.mark.parametrize(
-    "stats, expected",
-    [
-        # A JSON-valid but absurd integer must not be trusted as a timestamp.
-        (
-            json.loads(
-                '{"updated_epoch_sec":'
-                + "1" + ("0" * 4_000)
-                + ',"active_capture_plan":{"mic_reference_identity":'
-                '{"ref_source":"outputd_udp",'
-                '"outputd_ref_udp":"127.0.0.1:9891"}}}'
-            ),
-            None,
-        ),
-        (_bridge_reference_stats("outputd_udp", now=1_000.0, age_sec=-1.0), None),
-    ],
-    ids=["oversized-timestamp", "future-timestamp"],
-)
-def test_bridge_reference_provenance_rejects_untrustworthy_timestamps(
-    stats, expected
-):
-    assert aec._bridge_reference_provenance(stats, 1_000.0) is expected
 
 
 def test_check_aec_output_health_uses_live_outputd_status_on_failure(monkeypatch):
@@ -397,12 +336,11 @@ def test_loopback_playback_active_reads_proc_status(tmp_path):
 def _reference_input_stats(
     *,
     now_monotonic: float = _NOW_MONOTONIC,
-    schema_version: int = 5,
+    schema_version: int = BRIDGE_STATS_SCHEMA_VERSION,
     rms_entries: list[dict] | None = None,
     snapshot_age_sec: float = 0.5,
     process_age_sec: float = 60.0,
     updated_epoch_sec: float = 50_000.0,
-    started_epoch_sec: float = 40_000.0,
     source: str = "outputd_udp",
     endpoint: str = "127.0.0.1:9891",
     frames_enqueued: int = 100,
@@ -412,13 +350,6 @@ def _reference_input_stats(
     return {
         "schema_version": schema_version,
         "updated_epoch_sec": updated_epoch_sec,
-        "started_epoch_sec": started_epoch_sec,
-        "active_capture_plan": {
-            "mic_reference_identity": {
-                "ref_source": source,
-                "outputd_ref_udp": endpoint,
-            }
-        },
         "reference_input": {
             "source": source,
             "endpoint": endpoint,
@@ -489,12 +420,6 @@ def _assess_reference_stats(stats: dict, *, now_monotonic: float = _NOW_MONOTONI
             },
             "ok", True, "REASON_REF_STARTUP_GRACE",
         ),
-        # The `reference_input` block is unchanged between schema 4 and 5, so
-        # a bridge that has not yet been restarted onto 5 keeps the verdict.
-        (
-            {"schema_version": 4, "last_frame_age_ms": 5_100},
-            "fail", False, "REASON_REF_RECEIVER_STALE",
-        ),
     ],
     ids=[
         "recent-receiver-ok",
@@ -503,7 +428,6 @@ def _assess_reference_stats(stats: dict, *, now_monotonic: float = _NOW_MONOTONI
         "route-mismatch-wrong-udp-endpoint",
         "formerly-nonzero-now-frozen-fails",
         "young-process-explicit-grace",
-        "previous-schema-keeps-the-verdict",
     ],
 )
 def test_assess_reference_input_status_and_grace(
@@ -517,24 +441,10 @@ def test_assess_reference_input_status_and_grace(
     startup_grace=True."""
     assessed = _assess_reference_stats(_reference_input_stats(**stats_kwargs))
 
-    assert assessed is not None
     result, startup_grace = assessed
     assert result.status == expected_status
     assert startup_grace is expected_startup_grace
     assert result.reason == getattr(aec, expected_reason)
-
-
-@pytest.mark.parametrize(
-    "stats",
-    [
-        {},
-        _reference_input_stats(schema_version=3),
-        _reference_input_stats(schema_version=6),
-    ],
-    ids=["missing-schema", "old-schema", "future-schema"],
-)
-def test_assess_reference_input_undeclared_schema_preserves_fallback(stats):
-    assert _assess_reference_stats(stats) is None
 
 
 @pytest.mark.parametrize(
@@ -555,9 +465,8 @@ def test_assess_reference_input_undeclared_schema_preserves_fallback(stats):
             _reference_input_stats(snapshot_age_sec=-0.1),
             "REASON_REF_CONTRACT_SNAPSHOT_IN_FUTURE",
         ),
-        # A snapshot declaring the RMS-window schema and publishing no usable
-        # block is malformed, not a rolling deploy: skipping it would hide
-        # the silent-reference regression this check exists for.
+        # A current-schema snapshot with no usable block is malformed:
+        # skipping it would hide the silent-reference regression.
         (
             {**_reference_input_stats(), "rms": {"windows": "malformed"}},
             "REASON_REF_CONTRACT_MISSING_FIELD",
@@ -573,7 +482,6 @@ def test_assess_reference_input_undeclared_schema_preserves_fallback(stats):
 def test_assess_reference_input_declared_schema_fails_closed(stats, reason):
     assessed = _assess_reference_stats(stats)
 
-    assert assessed is not None
     result, startup_grace = assessed
     assert result.status == "fail"
     assert startup_grace is False
@@ -601,7 +509,6 @@ def test_assess_reference_input_rejects_untrusted_numeric_fields(field, value):
 
     assessed = _assess_reference_stats(stats)
 
-    assert assessed is not None
     result, _startup_grace = assessed
     assert result.status == "fail"
     # frames_enqueued has its own dedicated uint64 bounds check (a distinct
@@ -615,28 +522,19 @@ def test_assess_reference_input_rejects_untrusted_numeric_fields(field, value):
 
 
 @pytest.mark.parametrize(
-    ("updated_epoch_sec", "started_epoch_sec"),
-    [
-        (10**12, 10**12 - 60),
-        (-10**12, -10**12 - 60),
-    ],
+    "updated_epoch_sec", [10**12, -10**12],
     ids=["wall-clock-forward", "wall-clock-backward"],
 )
-def test_assess_reference_input_ignores_wall_clock_jumps(
-    updated_epoch_sec,
-    started_epoch_sec,
-):
+def test_assess_reference_input_ignores_wall_clock_jumps(updated_epoch_sec):
     fresh = _assess_reference_stats(
         _reference_input_stats(
             updated_epoch_sec=updated_epoch_sec,
-            started_epoch_sec=started_epoch_sec,
             last_frame_age_ms=100,
         )
     )
     startup = _assess_reference_stats(
         _reference_input_stats(
             updated_epoch_sec=updated_epoch_sec,
-            started_epoch_sec=started_epoch_sec,
             process_age_sec=9.0,
             frames_enqueued=0,
             last_frame_age_ms=None,
@@ -645,14 +543,13 @@ def test_assess_reference_input_ignores_wall_clock_jumps(
     stale = _assess_reference_stats(
         _reference_input_stats(
             updated_epoch_sec=updated_epoch_sec,
-            started_epoch_sec=started_epoch_sec,
             last_frame_age_ms=9_000,
         )
     )
 
-    assert fresh is not None and fresh[0].status == "ok" and fresh[1] is False
-    assert startup is not None and startup[0].status == "ok" and startup[1] is True
-    assert stale is not None and stale[0].status == "fail"
+    assert fresh[0].status == "ok" and fresh[1] is False
+    assert startup[0].status == "ok" and startup[1] is True
+    assert stale[0].status == "fail"
     assert fresh[0].reason == aec.REASON_REF_RECEIVER_CURRENT
     assert startup[0].reason == aec.REASON_REF_STARTUP_GRACE
     assert stale[0].reason == aec.REASON_REF_RECEIVER_STALE
@@ -667,7 +564,6 @@ def test_assess_reference_input_young_process_gets_explicit_grace():
         )
     )
 
-    assert assessed is not None
     result, startup_grace = assessed
     assert result.status == "ok"
     assert startup_grace is True
@@ -699,7 +595,6 @@ def test_reference_input_failure_localizes_outputd_without_using_it_as_proof(
         outputd_status_error=error,
     )
 
-    assert assessed is not None
     result, _startup_grace = assessed
     assert result.status == "fail"
     assert result.reason == aec.REASON_REF_RECEIVER_STALE
@@ -713,7 +608,6 @@ def test_assess_reference_input_historical_starvation_does_not_fail_recent_ref()
         )
     )
 
-    assert assessed is not None
     result, _startup_grace = assessed
     assert result.status == "ok"
 
@@ -768,18 +662,16 @@ def _install_reference_health_check_fakes(
             ),
             False, "fail", "REASON_REF_RECEIVER_STALE", 1,
         ),
-        # No readable snapshot at all: the bridge is running, so its silence
-        # is missing evidence rather than a bridge predating the windows.
+        # No snapshot of the current schema is missing evidence.
         ("not-json", False, "warn", "REASON_BRIDGE_OUTPUT_WINDOWS_UNREADABLE", 0),
         (
-            _reference_input_stats(schema_version=4), False,
-            "skipped", "REASON_BRIDGE_OUTPUT_WINDOWS_UNPUBLISHED", 0,
+            _reference_input_stats(schema_version=BRIDGE_STATS_SCHEMA_VERSION - 1),
+            False, "warn", "REASON_BRIDGE_OUTPUT_WINDOWS_UNREADABLE", 0,
         ),
-        # An unknown-future schema forfeits the reference contract but its
-        # windows still read, so the content assessment keeps its verdict.
         (
-            _reference_input_stats(schema_version=6), False,
-            "warn", "REASON_BRIDGE_OUTPUT_NO_WINDOWS", 0,
+            {k: v for k, v in _reference_input_stats().items()
+             if k != "schema_version"},
+            False, "warn", "REASON_BRIDGE_OUTPUT_WINDOWS_UNREADABLE", 0,
         ),
         (
             _reference_input_stats(
@@ -800,8 +692,8 @@ def _install_reference_health_check_fakes(
         "usb-invisible-to-loopback",
         "rms-cannot-override-stale-receiver",
         "no-snapshot",
-        "previous-schema-publishes-no-windows",
-        "future-schema-keeps-window-content",
+        "other-schema",
+        "no-schema",
         "fresh-receiver-silent-content-fails",
         "fresh-receiver-one-healthy-window-ok",
     ],
@@ -817,9 +709,8 @@ def test_check_reference_freshness_and_content(
 ):
     """The stats contract short-circuits the window content entirely and can
     never be overridden by healthy RMS history (a stale receiver fails even
-    facing 8 healthy windows); an unreadable snapshot and a bridge predating
-    the published windows separate missing evidence from a rolling deploy;
-    and a fresh receiver still runs the content checks, where a silent
+    facing 8 healthy windows); a snapshot that is not of the current schema
+    is missing evidence; and a fresh receiver still runs the content checks, where a silent
     reference fails even with sustained mic activity but one healthy window
     proves the reference chain works."""
     calls = _install_reference_health_check_fakes(
@@ -872,7 +763,7 @@ def test_check_declared_schema_never_ages_from_fail_into_a_skip(
     assert sum(command[0] == "outputd-status" for command in calls) == 1
 
 
-def test_check_malformed_declared_v4_fails_without_row_traceback(
+def test_check_malformed_snapshot_fails_without_row_traceback(
     monkeypatch,
     tmp_path: Path,
 ):
@@ -974,7 +865,7 @@ def test_the_same_box_past_the_startup_grace_fails(
     [10**12, -(10**12)],
     ids=["future-wall-clock", "backward-wall-clock"],
 )
-def test_check_fresh_v4_journal_failure_uses_monotonic_identity(
+def test_check_fresh_journal_failure_uses_monotonic_identity(
     monkeypatch,
     tmp_path: Path,
     updated_epoch_sec,
@@ -993,32 +884,6 @@ def test_check_fresh_v4_journal_failure_uses_monotonic_identity(
     result = aec.check_aec_bridge_output_health()
 
     assert result.status == "fail"
-    assert result.reason == aec.REASON_BRIDGE_OUTPUT_REF_SILENT_UNCONFIRMED
-    assert sum(command[0] == "outputd-status" for command in calls) == 1
-
-
-def test_check_fresh_v4_identity_overrides_contradictory_legacy_plan(
-    monkeypatch,
-    tmp_path: Path,
-):
-    stats = _reference_input_stats(
-        last_frame_age_ms=100, rms_entries=_silent_ref_entries(5),
-    )
-    stats["active_capture_plan"]["mic_reference_identity"] = {
-        "ref_source": "alsa",
-    }
-    calls = _install_reference_health_check_fakes(
-        monkeypatch,
-        tmp_path,
-        stats=stats,
-    )
-    monkeypatch.setattr(aec, "_loopback_playback_active", lambda: True)
-
-    result = aec.check_aec_bridge_output_health()
-
-    assert result.status == "fail"
-    # v4 wins: had the contradictory legacy `alsa` plan been used instead,
-    # provenance would be unresolved and the reason would stay generic.
     assert result.reason == aec.REASON_BRIDGE_OUTPUT_REF_SILENT_UNCONFIRMED
     assert sum(command[0] == "outputd-status" for command in calls) == 1
 
@@ -1077,32 +942,6 @@ def test_chip_aec_alignment_row_follows_the_published_record(
 # ---------------------------------------------------------------------------
 # Audio profile runtime truth — shared classifier used by /aec and doctor
 # ---------------------------------------------------------------------------
-
-
-def test_audio_profile_doctor_check_reports_active_chip_profile():
-    status = aec._audio_profile_status_for_doctor(
-        bridge_active=True,
-        env={
-            "JASPER_AUDIO_DAC_ID": "hifiberry_dac8x",
-            "JASPER_MIC_DEVICE": "udp:9876",
-            "JASPER_AEC_MIC_DEVICE": "Array",
-            "JASPER_AEC_CHIP_AEC_ENABLED": "1",
-            "JASPER_AEC_CHIP_AEC_ALIGNMENT_STATUS": "ready",
-        },
-        mic_probe=MicProbe(
-            xvf_present=True,
-            capture_channels=6,
-            recommended_channels=6,
-            variant_id="xvf3800_legacy_square_6ch",
-            geometry="square",
-            chip_beam_plan="xvf_square_fixed_150_210",
-            chip_aec_supported=True,
-        ),
-    )
-    result = aec._assess_audio_profile(status)
-
-    assert result.status == "ok"
-    assert result.reason == aec.REASON_AUDIO_PROFILE_OK
 
 
 def test_aec_bridge_running_does_not_re_render_the_audio_profile(monkeypatch):
@@ -1172,60 +1011,56 @@ def test_aec_bridge_down_separates_a_withheld_verdict_from_a_dead_bridge(
     assert admitted.reason == aec.REASON_BRIDGE_DOWN_READY_PRESENT
 
 
-def test_audio_profile_doctor_check_warns_when_runtime_env_pending():
-    status = aec._audio_profile_status_for_doctor(
-        bridge_active=True,
-        env={
-            "JASPER_AUDIO_DAC_ID": "hifiberry_dac8x",
-            "JASPER_MIC_DEVICE": "udp:9876",
-            "JASPER_AEC_MIC_DEVICE": "Array",
-            "JASPER_AEC_CHIP_AEC_ENABLED": "0",
-            "JASPER_AEC_CHIP_AEC_ALIGNMENT_STATUS": "fault",
-            "JASPER_AEC_CHIP_AEC_ALIGNMENT_REASON": (
-                "chip-AEC bridge failed after alignment reapply"
-            ),
-            "JASPER_AEC_CHIP_AEC_ALIGNMENT_ACTION": (
-                "Inspect jasper-aec-bridge, then run the reconciler"
-            ),
-        },
-        mic_probe=MicProbe(
-            xvf_present=True,
-            capture_channels=6,
-            recommended_channels=6,
-            variant_id="xvf3800_legacy_square_6ch",
-            geometry="square",
-            chip_beam_plan="xvf_square_fixed_150_210",
+_CHIP_ENV = {
+    "JASPER_MIC_DEVICE": "udp:9876",
+    "JASPER_AEC_MIC_DEVICE": "Array",
+    "JASPER_AEC_CHIP_AEC_ENABLED": "1",
+}
+_SIX_CHANNEL_XVF = MicProbe(
+    xvf_present=True,
+    capture_channels=6,
+    alsa_card_name="Array",
+    variant_id="xvf3800_legacy_square_6ch",
+    geometry="square",
+    chip_beam_plan="xvf_square_fixed_150_210",
+    chip_aec_supported=True,
+)
+
+
+@pytest.mark.parametrize(
+    ("disposition", "env", "status"),
+    [
+        (chip_aec_health.APPLIED, {}, "ok"),
+        # The chip cancels on an unproven K; the alignment row carries the ask.
+        (chip_aec_health.COMMISSION_REQUIRED, {}, "ok"),
+        # The chip is bypassed until outputd loads its declaration.
+        (chip_aec_health.OUTPUTD_ENV_STALE, {}, "warn"),
+        (
+            chip_aec_health.BRIDGE_FAILED,
+            {"JASPER_AEC_CHIP_AEC_ENABLED": "0"},
+            "warn",
         ),
+        # The saved AEC card is not the detected XVF.
+        (chip_aec_health.APPLIED, {"JASPER_AEC_MIC_DEVICE": "L16K6Ch"}, "warn"),
+    ],
+    ids=["ready", "recommission", "wait-outputd", "fault", "stale-saved-card"],
+)
+def test_audio_profile_row_follows_echo_cancelling(disposition, env, status):
+    record = chip_aec_health.alignment_health(disposition).to_env()
+    result = aec._assess_audio_profile(
+        aec._audio_profile_status_for_doctor(
+            bridge_active=True,
+            env={**_CHIP_ENV, **record, **env},
+            mic_probe=_SIX_CHANNEL_XVF,
+        )
     )
-    result = aec._assess_audio_profile(status)
 
-    assert result.status == "warn"
-    assert result.reason == aec.REASON_AUDIO_PROFILE_NEEDS_ATTENTION
-
-
-def test_audio_profile_doctor_check_names_stale_saved_aec_card():
-    status = aec._audio_profile_status_for_doctor(
-        bridge_active=False,
-        env={
-            "JASPER_AUDIO_DAC_ID": "hifiberry_dac8x",
-            "JASPER_MIC_DEVICE": "udp:9876",
-            "JASPER_AEC_MIC_DEVICE": "L16K6Ch",
-            "JASPER_AEC_CHIP_AEC_ENABLED": "0",
-        },
-        mic_probe=MicProbe(
-            xvf_present=True,
-            capture_channels=6,
-            recommended_channels=6,
-            alsa_card_name="Array",
-            variant_id="xvf3800_legacy_square_6ch",
-            geometry="square",
-            chip_beam_plan="xvf_square_fixed_150_210",
-        ),
+    assert result.status == status
+    assert result.reason == (
+        aec.REASON_AUDIO_PROFILE_OK
+        if status == "ok"
+        else aec.REASON_AUDIO_PROFILE_NEEDS_ATTENTION
     )
-    result = aec._assess_audio_profile(status)
-
-    assert result.status == "warn"
-    assert result.reason == aec.REASON_AUDIO_PROFILE_NEEDS_ATTENTION
 
 
 def test_audio_validation_advisory_ok_when_chip_aec_not_requested():

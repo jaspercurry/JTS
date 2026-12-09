@@ -2842,10 +2842,7 @@ def test_runtime_readers_and_restart_filter_keys_are_all_published(tmp_path: Pat
     }
     keys = parse_env_file(str(tmp_path / "jasper.env")).keys()
     assert expected <= keys
-    external = {
-        xvf3800.CHIP_AEC_PRIMARY_LEG_ENV, bridge_telemetry.BRIDGE_STATS_PATH_ENV,
-    }
-    assert not keys & external
+    assert bridge_telemetry.BRIDGE_STATS_PATH_ENV not in keys
 
 
 # --- measurement-class exclusion from the candidate set --------------------
