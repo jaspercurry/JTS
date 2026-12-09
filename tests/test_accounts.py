@@ -283,8 +283,7 @@ def test_add_or_update_preserves_existing_playlists():
 def test_build_cache_handler_writes_group_readable_cache(monkeypatch):
     """The Spotify token cache must stay group-readable (0640) so every
     jasper-intsecrets member that builds a Spotify router can read refreshed
-    tokens. Pinned so a future edit can't silently drop the mode and re-break
-    the readers."""
+    tokens."""
     _install_fake_spotipy_cache_handler(monkeypatch)
     with tempfile.TemporaryDirectory() as d:
         cache_path = os.path.join(d, "jasper.json")
@@ -303,11 +302,6 @@ def test_build_cache_handler_writes_group_readable_cache(monkeypatch):
 
 def test_build_cache_handler_replaces_readonly_existing_cache(monkeypatch, tmp_path):
     """Re-link must recover when the old cache is readable but not writable.
-
-    This is the production failure shape from a migrated cache:
-    ``root:jasper-intsecrets 0640``. jasper-web can read it through the group,
-    but spotipy's stock in-place writer cannot truncate it. The JTS handler
-    must publish a replacement through the group-writable cache directory.
     """
     _install_fake_spotipy_cache_handler(monkeypatch)
     cache_path = tmp_path / "Jasper.json"

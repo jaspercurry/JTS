@@ -3,11 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Tests for jasper.platform.control_client — the typed jasper-control client.
-
-Two things matter: (1) the client must not drift from the server's route
-table (a method targeting a renamed/removed endpoint is a silent break), and
-(2) the transport must behave — parse JSON, expose status, and raise
-ControlError (not a raw OSError) when jasper-control is down.
 """
 from __future__ import annotations
 
@@ -203,8 +198,7 @@ def test_connect_host_preserves_explicit_overrides():
 def test_default_base_url_passes_management_host_guard():
     """Compose-guard for the 2026-06-11 regression: the Host header a
     request to DEFAULT_BASE_URL carries must be accepted by the
-    management-read guard. Fails if the client ever again derives an
-    unspecified connect host, or if the guard stops allowing loopback."""
+    management-read guard."""
     from urllib.parse import urlsplit
 
     from jasper.net.http_security import management_read_allowed

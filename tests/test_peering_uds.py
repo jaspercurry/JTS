@@ -3,11 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Integration tests for jasper.peering.uds.
-
-Spins up a real Unix-domain-socket server, talks to it via the
-send_request client, asserts on the wire-level responses. Same shape
-as tests/test_control_server.py (real server + monkey-patched
-callbacks).
 """
 from __future__ import annotations
 

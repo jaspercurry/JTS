@@ -3,20 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """PEQ magnitude response, new cut/notch band types, and JS↔Python parity.
-
-The drawn /sound/ curve is real RBJ biquad magnitude (jasper.sound.profile)
-mirrored in deploy/assets/sound-profile/js/eq-math.js. The shared contract is
-tests/fixtures/peq_response_fixture.json: this module asserts Python matches
-it; scripts/check-peq-parity.mjs asserts the JS module matches it.
-
-**Third leg (linearization-integrity PR-L2).** Two implementations agreeing
-with each other proves nothing about the speaker — before 2026-07-27 both drew
-a Butterworth shelf while the emitter wrote ``slope: 6.0``, whose realized Q is
-gain-dependent (0.476 at -11 dB). So the fixture is also pinned to *CamillaDSP*:
-``_camilladsp_shelf_db`` below is an independent transcription of CamillaDSP's
-own shelf coefficients (v4.1.3 ``src/filters/biquad.rs``), evaluated on the
-parameters ``emit_filter_spec`` actually writes. Model == emitted == realized,
-or these tests fail.
 """
 
 import cmath
@@ -56,20 +42,6 @@ def _camilladsp_shelf_db(
     at_freqs,
 ) -> list[float]:
     """Magnitude (dB) of the shelf CamillaDSP would build from these params.
-
-    Transcribed from CamillaDSP v4.1.3 ``src/filters/biquad.rs`` — the four
-    ``Highshelf``/``Lowshelf`` × ``ShelfSteepness::{Q,Slope}`` match arms —
-    deliberately NOT reusing ``jasper.platform.biquad.biquad_coeffs``: this is
-    the independent side of the comparison. Exactly one of ``q``/``slope``, as
-    CamillaDSP itself requires.
-
-    The two steepness forms differ ONLY in ``beta``:
-        Q:     beta = sn * sqrt(A) / q
-        Slope: alpha = sn/2 * sqrt((A + 1/A) * (1/(slope/12) - 1) + 2)
-               beta  = 2 * sqrt(A) * alpha
-    so ``slope: 12`` (S = 1) collapses to ``q = 1/sqrt(2)`` — CamillaDSP's own
-    ``lowshelf_slope_vs_q`` test asserts exactly that pair. Anything else makes
-    the realized Q a function of the band's gain.
     """
     if (q is None) == (slope is None):
         raise ValueError("exactly one of q/slope, as CamillaDSP requires")
@@ -149,8 +121,7 @@ def test_filter_response_complex_magnitude_matches_filter_response_db():
     """#1667 magnitude-consistency parity: the complex (minimum-phase) twin
     shares the ``biquad_coeffs`` SSOT with the parity-pinned magnitude one, so
     ``abs(filter_response_complex)`` equals ``10**(filter_response_db/20)``
-    bin-for-bin across every biquad type. The complex twin ADDS phase; it must
-    never perturb the magnitude the emitted graph realizes."""
+    bin-for-bin across every biquad type."""
     freqs = list(np.geomspace(20.0, 20000.0, 400))
     cases = [
         ("Peaking", 1000.0, -6.0, 2.0),
@@ -299,10 +270,6 @@ def test_yaml_emit_keeps_gain_for_shelf_and_peaking():
 @pytest.mark.parametrize("biquad_type", SHELF_TYPES)
 def test_shelf_is_emitted_as_the_modelled_q_never_as_a_slope(biquad_type):
     """The emitter spells CamillaDSP's ``q``, at the Q the model draws.
-
-    ``slope`` must not appear: CamillaDSP rejects q+slope together, and a
-    ``slope`` value is only Butterworth at 12 — the PR-L2 defect was a
-    hardcoded ``slope: 6.0`` believed to be Butterworth.
     """
     params = _emitted_params(FilterSpec("f", biquad_type, 4000.0, -11.0))
     assert "slope" not in params
@@ -314,8 +281,7 @@ def test_shelf_is_emitted_as_the_modelled_q_never_as_a_slope(biquad_type):
 def test_emitted_shelf_realizes_the_fixture_the_model_and_js_are_pinned_to():
     """Leg 3: CamillaDSP's own math, on the emitted params, reproduces the
     fixture — so model (leg 1) and JS (leg 2) are pinned to the speaker, not
-    just to each other. Covers deep cuts including the -11 dB shelf whose
-    realization error is what the 2026-07-27 iLoud comparison measured."""
+    just to each other."""
     freqs = FIXTURE["test_freqs"]
     emitted_q = FIXTURE["shelf_emission"]["value"]
     checked = 0
@@ -339,12 +305,6 @@ def test_emitted_shelf_realizes_the_fixture_the_model_and_js_are_pinned_to():
 
 def test_camilladsp_butterworth_shelf_is_slope_12_not_slope_6():
     """Pin the identity the codebase got wrong, in CamillaDSP's own terms.
-
-    ``slope: 12`` is Butterworth (CamillaDSP's ``lowshelf_slope_vs_q`` test
-    asserts ``slope: 12.0`` ≡ ``q: FRAC_1_SQRT_2``). ``slope: 6`` is not, and
-    the gap grows with gain — which is why the defect hid: it is ~0.3 dB on a
-    -2 dB taste shelf and ~1.7 dB on the -11 dB linearization shelf JTS3
-    carried. If this ever passes at slope 6, the formula assumption moved.
     """
     freqs = list(np.geomspace(200.0, 20000.0, 400))
     for biquad_type in SHELF_TYPES:
@@ -369,14 +329,6 @@ def test_camilladsp_butterworth_shelf_is_slope_12_not_slope_6():
 def test_shelf_emission_precision_keeps_realized_inside_parity_tolerance():
     """Why SHELF_Q is spelled at ``SHELF_Q_EMIT_DECIMALS``, not the shared
     4-decimal ``fmt``.
-
-    The emitted literal is what CamillaDSP builds from, so its rounding is a
-    real (if tiny) realization error. Pin that it stays an order of magnitude
-    inside the 1e-6 dB parity tolerance the other two legs use — and that a
-    coarser spelling would not have.
-
-    Both arms are DERIVED from ``SHELF_Q_EMIT_DECIMALS``, so lowering the
-    constant fails this test rather than sliding past it on a hardcoded 4.
     """
     freqs = list(np.geomspace(200.0, 20000.0, 400))
 

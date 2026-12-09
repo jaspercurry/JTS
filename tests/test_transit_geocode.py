@@ -3,12 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Tests for `jasper.transit.geocode`.
-
-The geocoder fans out across two OSM-backed services (Nominatim primary,
-Photon fallback). All network calls are mocked via httpx.MockTransport
-so the test suite stays hardware-free and deterministic. The module-
-level cache + rate limiter are reset before each test so order
-independence holds.
 """
 from __future__ import annotations
 
@@ -153,13 +147,7 @@ def test_geocode_handles_malformed_photon_coords():
 def test_throttle_serialises_successive_calls(monkeypatch):
     """Module-level throttle blocks sub-second consecutive calls. We
     don't sleep in tests; instead we patch monotonic + sleep and check
-    that throttle would have called sleep with a positive value.
-
-    Each _throttle() reads monotonic() twice (once for elapsed-check,
-    once to update _last_call_mono after any sleep), hence 4 values
-    across 2 calls. Sequence: 100.0/100.0 (first call, sets baseline),
-    100.2/101.2 (second call, sees 0.2 s elapsed, requests 0.8 s sleep,
-    then resets baseline)."""
+    that throttle would have called sleep with a positive value."""
     times = iter([100.0, 100.0, 100.2, 101.2])
     monkeypatch.setattr(gc.time, "monotonic", lambda: next(times))
     sleeps: list[float] = []

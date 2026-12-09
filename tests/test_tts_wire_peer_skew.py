@@ -3,17 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Pin the wide assistant wire's stale-peer failure and safe orderings.
-
-A fan-in binary that predates ``AUDIO32`` rejects the command and closes the
-socket, so that connection loses the reply and its failure cue. Boot and a
-successful deploy order ``jasper-fanin`` before ``jasper-voice``. An aborted
-fan-in build can still leave new Python beside the old binary before either
-ordering runs; a later voice-only restart can reach the stale peer.
-
-The skew is observable. The current doctor warns when an active fan-in STATUS
-lacks ``tts.protocol_errors``, which identifies a pre-counter peer. After the
-new binary is installed, each rejected wire command increments that counter;
-fan-in publishes it in STATUS and the doctor warns while it is nonzero.
 """
 
 from __future__ import annotations
@@ -43,11 +32,6 @@ _FANIN_RESTART = "systemctl restart jasper-fanin.service"
 
 class _PreAudio32Peer:
     """A fan-in that speaks the pre-PR-2 protocol: ``AUDIO`` yes, ``AUDIO32`` no.
-
-    Models `read_command`'s dispatch exactly at the one point that matters — an
-    unrecognized verb is an `Err`, and the connection task's `Err` arm returns,
-    which drops the stream. It accepts narrow payloads so an incorrect legacy
-    verb cannot pass the rejection checks.
     """
 
     def __init__(self, sock: socket.socket) -> None:
@@ -85,11 +69,6 @@ class _PreAudio32Peer:
 
 def _write_until_error(adapter, payload: bytes, *, attempts: int = 64):
     """Write until the socket reports the peer is gone, or run out of attempts.
-
-    Bounded rather than single-shot on purpose: a closed peer does not fail the
-    FIRST write. The kernel accepts what fits in the send buffer and only
-    reports EPIPE once the RST has been processed, so a one-write assertion
-    would be flaky in exactly the direction that hides the bug.
     """
     for _ in range(attempts):
         try:
@@ -114,16 +93,6 @@ def peer_pair():
 
 def test_a_pre_audio32_peer_hangs_up_on_the_wide_wire(peer_pair):
     """The banked exposure, in-tree: rejection is a dead socket, not a bad sample.
-
-    The documented mode is an `OSError` out of the writer, and the BASE CLASS
-    is asserted on measured evidence rather than on caution: a 20-run survey on
-    this developer's macOS host produced `BrokenPipeError` (EPIPE, errno 32)
-    20/20, while the review of this PR observed `[Errno 57] Socket is not
-    connected` (ENOTCONN) once in five on another host. Same rejection, two
-    errnos — which write trips it, and with what, depends on the kernel's send
-    buffer and on when the RST lands. Pinning either would make this a
-    host-portability trap; what must never change is that it RAISES rather than
-    silently discarding the reply.
     """
     ours, peer = peer_pair
     adapter = TtsStream(ours)
@@ -141,13 +110,6 @@ def test_a_pre_audio32_peer_hangs_up_on_the_wide_wire(peer_pair):
 
 def test_the_rejected_connection_cannot_carry_a_failure_cue_either(peer_pair):
     """WHY the ordering below is load-bearing and a retry would not be enough.
-
-    A cue is not a separate channel — it is another segment on this same
-    socket. Once the peer has hung up, the cue write fails the same way, so the
-    household gets no speech AND no audible reason for it. That is the
-    silent-failure class docs/extensibility.md forbids ("no silent failure ->
-    audible cue" for anything that blocks a response), and it is unreachable
-    only because a stale peer is unreachable.
     """
     ours, peer = peer_pair
     adapter = TtsStream(ours)
@@ -167,16 +129,6 @@ def test_the_rejected_connection_cannot_carry_a_failure_cue_either(peer_pair):
 
 def test_voice_is_ordered_after_fanin_at_boot():
     """`After=jasper-fanin.service` on the voice unit.
-
-    Present today for other reasons (the TTS socket must exist before voice
-    connects). It also carries the width ordering, so it is pinned here with
-    that reason attached.
-
-    ORDERING ONLY, and the distinction is the residual in the module docstring:
-    systemd `After=` sequences a boot transaction that starts BOTH units. It
-    says nothing about a lone `systemctl restart jasper-voice` against an
-    already-running fan-in, which is the aborted-deploy path #2378 owns. This
-    test pins what the directive does, not a guarantee it does not give.
     """
     text = VOICE_UNIT.read_text()
     after = [ln for ln in text.splitlines() if ln.startswith("After=")]
@@ -190,18 +142,6 @@ def test_voice_is_ordered_after_fanin_at_boot():
 
 def test_voice_is_parked_before_the_installer_restarts_fanin():
     """The deploy-time half: voice is stopped before the new fan-in comes up.
-
-    Checked per shell function rather than over the whole file, so a future
-    function that restarts fan-in without parking first cannot hide behind an
-    unrelated earlier park call. Both install profiles reach it through the one
-    shared core-graph tail.
-
-    THE SUCCESS PATH ONLY. A deploy that aborts before this step — a fan-in
-    build failure — never parks anything, so this ordering is simply not
-    reached; see the module docstring's residual and #2378. Two edges are known
-    narrow and left so deliberately: the function split keys on a bash function
-    header, and the unit names are matched as written, so a restart moved to a
-    helper or spelled without `.service` would not be seen here.
     """
     text = INSTALL_SYSTEMD_UNITS.read_text()
     bodies = re.split(r"^(?=[a-z_][a-z0-9_]*\(\) \{$)", text, flags=re.MULTILINE)

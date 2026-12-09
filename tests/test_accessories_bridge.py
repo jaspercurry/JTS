@@ -265,9 +265,7 @@ async def test_coalescer_adjust_emits_canonical_event(caplog):
 
 async def test_coalescer_flush_timer_is_not_pushed_out_by_burst(monkeypatch):
     """A second hit shortly before the window ends should join the
-    first batch without delaying it. Remote volume buttons need the
-    speaker to move while the burst is happening, not only after the
-    user stops pressing."""
+    first batch without delaying it."""
     monkeypatch.setattr(bridge_mod, "COALESCE_WINDOW_SEC", 0.05)
     calls: List[int] = []
 
@@ -342,10 +340,6 @@ async def test_tap_failure_emits_canonical_event(caplog):
 def _install_fake_evdev(monkeypatch, *, input_device, devices: tuple = ()) -> None:
     """Inject a minimal fake `evdev` module so _read_device imports
     cleanly on dev hosts that lack the Linux-only package.
-
-    `input_device` is the callable bound to `evdev.InputDevice`, `devices`
-    the node list `list_devices()` reports; the rest of the surface
-    (`ecodes`) is stubbed only as far as _read_device touches it.
     """
     fake = types.ModuleType("evdev")
     fake.InputDevice = input_device
@@ -523,9 +517,6 @@ async def test_read_device_ignores_kernel_autorepeat_during_host_repeat(
     monkeypatch,
 ):
     """Host-side repeat owns held coalesced keys after the press edge.
-
-    Kernel repeat cadence varies by remote; counting both kernel repeat and
-    host repeat would double-step devices that emit EV_KEY value=2.
     """
     monkeypatch.setattr(bridge_mod, "COALESCE_WINDOW_SEC", 0.01)
     calls: List[tuple[str, str, Optional[dict]]] = []
@@ -757,9 +748,7 @@ async def test_read_device_hold_action_retries_voice_unreachable_start_until_rea
     its control socket exists -- gets 503 {"reason":
     "voice_daemon_unreachable"} back from jasper-control (its own bounded
     connect retry, jasper.platform.uds._connect_voice_socket, not having
-    closed the gap yet). The bridge keeps retrying at HOLD_START_RETRY_SEC
-    cadence for as long as the key stays held, same as the existing
-    BUSY/409 retry, instead of dropping the press."""
+    closed the gap yet)."""
     monkeypatch.setattr(bridge_mod, "HOLD_START_RETRY_SEC", 0.01)
     calls: List[tuple[str, str, Optional[dict]]] = []
 
@@ -1092,8 +1081,7 @@ async def test_last_error_means_parked_in_backoff_right_now(
 ):
     """The unit stays `active` either way, so this file is what tells a wedged
     bridge from one that crashed once and is running again: `last_error` holds
-    only while the bridge waits out its backoff, `restarts` keeps the history.
-    The class name is published, never the message (device identifiers)."""
+    only while the bridge waits out its backoff, `restarts` keeps the history."""
     status_path = tmp_path / "status.json"
     retried = asyncio.Event()
     attempts: List[str] = []
@@ -1208,10 +1196,7 @@ async def test_a_mic_adapter_publishes_its_link_under_its_source_id(
 
 def _install_fake_pyudev(monkeypatch, observers: Optional[List] = None) -> None:
     """Inject a minimal fake `pyudev` so the HID bridge's discovery and
-    hot-plug loop run on dev hosts. The monitor fires nothing on its own —
-    the startup scan drives the reader lifecycle — but a test that passes
-    `observers` collects the bridge's observer and pushes hot-plug through
-    it with `_fire_udev`."""
+    hot-plug loop run on dev hosts."""
     fake = types.ModuleType("pyudev")
     fake.Context = lambda: None
     fake.Monitor = types.SimpleNamespace(
@@ -1276,8 +1261,7 @@ async def test_a_dead_reader_is_reported_and_re_armed(
     """A reader that ends on anything but OSError (an evdev lookup, a
     ControlError escaping the tap path) leaves the knob dead while the
     bridge coroutine is still healthy — so the per-device entry, not the
-    bridge's own, is what says so. The same fault seen twice: parked in its
-    re-arm backoff, and re-armed once the backoff is gone."""
+    bridge's own, is what says so."""
     node = "/dev/input/event9"
     device = _profile(keymap={})
     attempts: List[str] = []
@@ -1329,9 +1313,6 @@ async def test_opening_a_reader_emits_a_structured_event(monkeypatch, caplog):
     """`_ReaderHealth.opened` must reach the journal (event=knob.opened), not
     just the in-memory status dict `register` publishes — a log-tailing tool
     or jasper-doctor has no other way to see a reader come up.
-
-    JSON mode (see test_log_event.py's own pin) turns the message into a
-    structured payload so the assert below reads fields, not rendered text.
     """
     node = "/dev/input/event9"
     device = _profile(keymap={})
@@ -1432,10 +1413,7 @@ async def test_udev_queue_overflow_drops_and_counts_instead_of_growing(
 async def test_an_unplug_drops_the_reader_instead_of_counting_a_restart(
     monkeypatch, caplog,
 ):
-    """A clean unplug is not a failure. The device's reader is cancelled and
-    its entry leaves the map, so the replug that follows opens a fresh reader
-    instead of incrementing `restarts` — which means failures here, exactly as
-    it does in the supervisor's own entry."""
+    """A clean unplug is not a failure."""
     node = "/dev/input/event9"
     device = _profile(keymap={})
     opened = asyncio.Event()
@@ -1566,13 +1544,7 @@ async def test_a_termination_signal_runs_every_bridge_teardown_to_completion(
 ):
     """Every pair/forget `try-restart`s this unit, and the bridges release real
     resources in their own finally blocks — GATT StopNotify and the D-Bus
-    socket, the udev observer thread, the evdev fds. SIGTERM's default
-    disposition kills the interpreter before any of that runs, so the process
-    must ask asyncio to unwind instead, and must wait for teardowns that
-    themselves await (as `call_stop_notify()` does).
-
-    The handler is captured rather than a real signal raised: a regression here
-    would otherwise kill the pytest process instead of failing this test.
+    socket, the udev observer thread, the evdev fds.
     """
     started = asyncio.Event()
     torn_down: List[str] = []

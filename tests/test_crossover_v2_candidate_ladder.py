@@ -3,10 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Contract: the config ladder at one held pose reduces to honest scalars.
-
-The numbers ``jasper-round-views candidates`` prints are this module's, so
-they are pinned here rather than through the CLI. That verb's own suite keeps
-only what is its: the exit code and the published record.
 """
 
 from __future__ import annotations
@@ -107,13 +103,6 @@ def test_candidate_rows_keep_each_declared_pose(tmp_path, layout, source):
 
 def test_the_ladder_pairs_the_configs_one_pose_played_and_locates_the_gap(tmp_path):
     """Two configs at one bearing, differing at exactly ONE bin.
-
-    Both curves are flat but for a single +2 dB bin on B, so the median level
-    each is normalised against is the same and the whole difference is shape:
-    the pair's delta is 2 dB, at that bin's own frequency, and nowhere else.
-    B is additionally banked with a superseded earlier attempt at a wild level,
-    so no arithmetic that pooled retakes instead of superseding them could
-    land on these numbers.
     """
     round_dir = tmp_path / "r1"
     session_dir = round_dir / "bundle" / "sess1"
@@ -183,12 +172,7 @@ def test_every_take_no_table_compares_is_listed_under_why(tmp_path):
     pytest.param({"gate_window_ms": None, "trusted_floor_hz": None}, (None, None, None), id="gate_failed"),
 ])
 def test_the_headline_is_the_widest_gap_the_gate_trusts(tmp_path, gate, headline, stamp):
-    """A seat take is banked ungated and through the reference gate. The
-    ungated pair keeps the room and the sweep's low edge (54 dB at 22 Hz), and
-    a gated pair below its own trusted floor is the same noise (9 dB at 295
-    Hz): neither headlines. A series the gate could not window is still
-    labelled gated, so trust is the gate's own result, never the label. The
-    speaker program's view stamps no ``phase``; its takes still compare."""
+    """A seat take is banked ungated and through the reference gate."""
     round_dir = tmp_path / "r1"
     session_dir = round_dir / "bundle" / "sess1"
     full = np.array([22.0, 200.0, 295.0, 1000.0, 4000.0, 19700.0])
@@ -260,11 +244,6 @@ def test_explicit_base_graph_remains_in_the_candidate_comparison(tmp_path):
 
 def test_the_ladder_compares_only_the_span_both_configs_actually_measured(tmp_path):
     """A config swept over less than its neighbour is compared over the OVERLAP.
-
-    Resampling one curve onto another's grid past its own last bin holds that
-    bin's value, so a band taken from the DECLARED sweep rather than from the
-    bins banked would publish that endpoint's difference as a disagreement at
-    frequencies the shorter config never measured.
     """
     round_dir = tmp_path / "r1"
     session_dir = round_dir / "bundle" / "sess1"
@@ -321,9 +300,6 @@ def test_a_cancellation_bin_costs_its_own_bin_and_not_the_round(tmp_path):
 
 def test_the_ladder_refuses_a_round_no_pose_of_which_played_two_configs(tmp_path):
     """One config at a pose is a REPEAT, and ``repeat`` is what measures those.
-
-    The refusal counts what it did see, so a round that walked no ladder is
-    told apart from one whose takes named no config at all.
     """
     with pytest.raises(EvidenceUnavailable) as refusal:
         _ladder(bank_measure_round(tmp_path))

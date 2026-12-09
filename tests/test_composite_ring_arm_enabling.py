@@ -3,27 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """P8b item 1 (sub-items 1b-1f): the composite becomes ring-ARMABLE.
-
-The design's acceptance bullets, as tests. Every one of these pins a promise
-made in prose somewhere in the diff:
-
-- **1b** ``active_ring_channels_for_topology`` answers 4 for a composite
-  ``active_2_way``; still refuses duplicate and non-contiguous indices; and the
-  BOUNDARY — ``ring_channels_for_topology`` still gives the excluded answer for
-  the same fixture — is asserted, not assumed.
-- **1c** the composite's ``LatencyFloor`` period equals ``RING_SLOT_FRAMES``
-  WITH ITS REASON, and equals its children's floor.
-- **1d** the conf.d ACTIVE block renders ``channels 4``.
-- **1f** the reconciler/emitter walk's load-bearing verdicts.
-
-The last section is later work on the same sink: the flat graph's PROGRAM-TO-
-OUTPUT mapping. #3219 gave the emitter a width and left the composite's mapping
-undecided; those tests pin the decision (one program channel per child DAC) and
-the typed refusal that lands with it, which closes a hole live-channel counting
-could not see.
-
-NOTHING HERE ARMS ANYTHING. These are pure predicate/render tests; the arm of a
-real composite box stays an operator ladder gated on item 2 (#2255).
 """
 
 from __future__ import annotations
@@ -92,12 +71,6 @@ def _active_group(kind: str, start: int) -> dict:
 
 def _composite_topology(groups: list[dict], *, routing: dict | None = None) -> OutputTopology:
     """A saved dual-Apple composite: 4 outputs, child A owns 0/1, child B 2/3.
-
-    The child ``physical_output_indexes`` are the FLAT pairs
-    ``topology_hardware_from_state`` writes for this profile (``[2i, 2i+1]``),
-    and ``_dual_apple_clock_issues`` blocks any composite whose children do not
-    cover ``range(4)`` exactly once — so this is the only shape a real saved
-    composite can have.
     """
     return OutputTopology.from_mapping({
         "artifact_schema_version": 1,
@@ -137,10 +110,6 @@ def _composite_topology(groups: list[dict], *, routing: dict | None = None) -> O
 
 def _composite_active_2way() -> OutputTopology:
     """The real shape: left = woofer 0 / tweeter 1, right = woofer 2 / tweeter 3.
-
-    Note this is also the CLEAN per-child shape — each speaker's drivers sit on
-    one child, so ``cross_child_group_verdicts`` reports nothing. A crossover
-    straddling the two dongles is a separate, already-shipped warning (#2486).
     """
     return _composite_topology([_active_group("left", 0), _active_group("right", 2)])
 
@@ -160,9 +129,7 @@ def test_composite_active_2way_resolves_a_four_channel_active_ring():
 def test_the_composite_width_comes_from_flat_contiguous_indices():
     """The design deferred ONE datum to implementation time: are a composite's
     ``physical_output_index`` values flat ``0..3`` or child-relative ``0..1``
-    twice? They are FLAT, and this is the tree fact that settles it — the same
-    index space the children's ``physical_output_indexes`` use, which is why no
-    child-ordinal composition is needed in the arm.
+    twice?
     """
     topology = _composite_active_2way()
     owned = sorted(
@@ -185,9 +152,6 @@ def test_the_composite_width_comes_from_flat_contiguous_indices():
 
 def test_composite_still_refuses_duplicate_indices():
     """The duplicate refusal is REUSED by the composite arm, not relaxed.
-
-    This is the shape that would arise if a future writer made the indices
-    child-relative: two outputs both claiming 0. It must refuse, never guess.
     """
     left = _active_group("left", 0)
     right = _active_group("right", 0)  # collides with left on 0 and 1
@@ -200,15 +164,6 @@ def test_composite_still_refuses_duplicate_indices():
 
 def test_composite_still_refuses_non_contiguous_indices():
     """The contiguity refusal is likewise reused.
-
-    A mono 3-way driving outputs 0, 1 and **3** leaves a hole at 2: three
-    assignments, three distinct indices (so the duplicate guard passes), but
-    ``max + 1 == 4 != 3``. That is not a width the emitted graph and the ring
-    can both mean the same thing by, so it refuses.
-
-    The gap has to live INSIDE 0..3: ``OutputHardware.validate`` pins this
-    profile at exactly four physical outputs, so a composite fixture cannot
-    reference a fifth. Which is itself more evidence for the flat index space.
     """
     mono = {
         "id": "mono",
@@ -234,12 +189,6 @@ def test_composite_still_refuses_non_contiguous_indices():
 
 def test_the_ring_b_boundary_is_asserted_not_assumed():
     """THE BOUNDARY the design names as the forbidden one-liner.
-
-    ``ring_channels_for_topology`` answers for Ring B — the full-range stereo
-    program — and its answer is stamped into ``pcm.jts_ring_playback``. If it
-    ever returned the ACTIVE width for a composite, that width would land in the
-    STEREO ring's block. Asserted on the SAME fixture that now resolves 4, so
-    the two answers are proven to differ rather than assumed to.
     """
     topology = _composite_active_2way()
     assert active_ring_channels_for_topology(topology) == 4
@@ -284,9 +233,6 @@ def _stereo_topology() -> OutputTopology:
 
 def _composite_passive_stereo() -> OutputTopology:
     """A PASSIVE stereo composite: L on child A's output 0, R on child B's 2.
-
-    The shape a dual-Apple stereo box really has — each child contributes ONE
-    declared full_range output, which is why channel 1 is not output 1 here.
     """
     return _composite_topology([
         {
@@ -308,9 +254,6 @@ def _composite_passive_stereo() -> OutputTopology:
 
 def test_a_passive_composite_still_resolves_no_ring_at_all():
     """Widening the ACTIVE function must not give a PASSIVE composite a ring.
-
-    It is not roleful, so the active arm never runs; Ring B still excludes it.
-    Such a box stays on loopback, exactly as before.
     """
     passive = _composite_passive_stereo()
     assert active_ring_channels_for_topology(passive) is None
@@ -322,12 +265,6 @@ def test_a_passive_composite_still_resolves_no_ring_at_all():
 
 def test_composite_floor_period_equals_ring_slot_with_its_reason():
     """The period pin, WITH the reason, so it fails if either number moves.
-
-    The equality is what clears ``ring_conf_wire_report``'s
-    ``ring_slot_fixed_128`` refusal without needing issue #2147. Asserting only
-    ``== 128`` would survive ``RING_SLOT_FRAMES`` moving to 64 while the floor
-    stayed 128 — which is exactly the drift that would make the render refuse
-    while this test stayed green.
     """
     from jasper.audio_hardware.dac import latency_floor_for
     from jasper.dsp_control.fanin_coupling import RING_SLOT_FRAMES
@@ -430,13 +367,6 @@ def test_the_unattended_pass_refuses_a_composite_carrying_neither_proven_arm(
     monkeypatch, tmp_path
 ):
     """D5's rule, mechanically: landing 1b-1e ENABLES arming and ARMS NOTHING.
-
-    A composite ``active_2_way`` is roleful, so it meets
-    ``ring_roleful_unattended_ready``. With neither proven arm on the box — no
-    applied baseline, no staged anchor — the gate's fail-closed default holds
-    and no boot, deploy, or reconcile auto-arms this composite. The narrowing
-    (§12 decision 1) changed which roleful boxes are admitted, never whether a
-    bare one is.
     """
     from jasper.fanin import converge, ring_readiness
 
@@ -465,10 +395,6 @@ def test_the_unattended_pass_refuses_a_composite_carrying_neither_proven_arm(
 
 def _flat_program_dests(yaml_text: str) -> dict[int, int]:
     """Which PROGRAM channel each mixer dest carries, off the emitted YAML.
-
-    Reads the graph rather than the plan, so these tests judge what CamillaDSP
-    would actually do. A dest fed only at the hard-mute floor carries no
-    program and is absent from the result.
     """
     payload = yaml.safe_load(yaml_text)
     carried: dict[int, int] = {}
@@ -484,11 +410,6 @@ def _flat_program_dests(yaml_text: str) -> dict[int, int]:
 
 def test_a_wide_composite_graph_puts_one_program_channel_on_each_child():
     """THE headline pin: L on child A's output, R on child B's — not 0 and 1.
-
-    A dual-Apple stereo box declares outputs 0 and 2, and outputd deinterleaves
-    0/1 to child A and 2/3 to child B. An identity mixer would send BOTH program
-    channels into child A and leave the declared right speaker silent, so the
-    mapping is what makes a wide graph mean anything here.
     """
     topology = _composite_passive_stereo()
     text = emit_flat_outputd_cutover_config(topology=topology, width=4)
@@ -498,11 +419,6 @@ def test_a_wide_composite_graph_puts_one_program_channel_on_each_child():
 
 def test_a_wide_composite_graph_terminally_mutes_the_outputs_between():
     """The dead dests are 1 and 3 — BETWEEN the program's two, not after them.
-
-    The surplus rule used to be "past the program's own width"; on a composite
-    the unclaimed output sits in the middle, so the mute set follows the mapping
-    instead. Proved off the emitted graph by the same structural check the
-    runtime contract uses, never off the plan's intent.
     """
     topology = _composite_passive_stereo()
     text = emit_flat_outputd_cutover_config(topology=topology, width=4)
@@ -512,17 +428,6 @@ def test_a_wide_composite_graph_terminally_mutes_the_outputs_between():
 
 def test_the_wide_composite_graph_corrects_both_program_channels():
     """Each program-carrying dest keeps its OWN chain, in the right ORIENTATION.
-
-    The pipeline's Mixer runs FIRST, so the per-channel chains belong to DESTS.
-    Leaving them on 0 and 1 would apply the right channel's correction to a dead
-    output and put uncorrected program on the live one — a gain-structure defect
-    the mute set alone cannot see.
-
-    Deliberately ASYMMETRIC (left 111 Hz; right 777 Hz plus a delay): under a
-    symmetric profile the two chains are equal, so "each dest has a chain" holds
-    whichever way round they are wired and a swapped mapping stays green. The
-    distinct room segments are what make the ORIENTATION observable, and the
-    left/right room split is the axis that carries a per-seat correction.
     """
     topology = _composite_passive_stereo()
     # Through the PLAN, not hand-written kwargs: the routing under test is the
@@ -563,10 +468,6 @@ def test_the_wide_composite_graph_corrects_both_program_channels():
 
 def test_the_checker_refuses_the_identity_shape_on_a_composite():
     """The pre-PR shape — program on 0 and 1, mutes on 2 and 3 — is REFUSED.
-
-    Live-channel COUNTING cannot see this: two live channels against two
-    declared outputs balances exactly as the correct graph does. Resolving the
-    mapping is what turns the count into the per-index question that catches it.
     """
     topology = _composite_passive_stereo()
     wrong = emit_sound_config(
@@ -583,9 +484,6 @@ def test_the_checker_refuses_the_identity_shape_on_a_composite():
 
 def test_the_checker_admits_the_mapped_shape_on_a_composite():
     """The BOUNDARY for the test above: the mapped graph is allowed.
-
-    Emitter and checker are pinned against each other here — a refusal that
-    also rejected the correct graph would be a park, not a fix.
     """
     topology = _composite_passive_stereo()
     text = emit_flat_outputd_cutover_config(topology=topology, width=4)
@@ -595,10 +493,6 @@ def test_the_checker_admits_the_mapped_shape_on_a_composite():
 
 def test_a_wide_graph_whose_mapping_is_undecided_is_refused_by_name():
     """An UNDECIDED mapping plus a wide graph is a typed refusal, not a count.
-
-    Both children must declare exactly one output for the pairing to resolve;
-    a composite whose declared outputs sit on ONE child resolves nothing, and a
-    wide graph from it can no longer slip through on a balanced live count.
     """
     lopsided = _composite_topology([
         {
@@ -629,14 +523,6 @@ def test_a_wide_graph_whose_mapping_is_undecided_is_refused_by_name():
 
 def test_a_declared_output_that_receives_no_program_is_refused():
     """#3219's inherited hole: a wide graph that renders CLEAN and plays SILENT.
-
-    Its own example — a mono box whose one ``full_range`` output sits past the
-    program's channels, rendered at width 4. The mutes are all correct and the
-    one declared output is unmuted, so every check that judges *mutes* passes;
-    but output 2 is a surplus dest carrying the mixer's mute-floor feed, so
-    nothing routes program to it. The map is what makes "this declared output
-    receives no program" decidable, which is why #3219 deferred the refusal to
-    this PR rather than guessing at it.
     """
     mono_past_program = OutputTopology.from_mapping({
         "artifact_schema_version": 1,
@@ -678,10 +564,6 @@ def test_a_declared_output_that_receives_no_program_is_refused():
 @pytest.mark.parametrize("width", [2, 4])
 def test_the_narrow_composite_answer_is_unchanged(width: int):
     """At the PROGRAM's own width nothing moves — the pre-existing rule stands.
-
-    A 2-wide composite graph cannot express outputs 0 and 2, so the mapping
-    stays undecided there and the box keeps counting, which is why a working
-    dual-Apple stereo box is still not refused. Only the WIDE answer is new.
     """
     topology = _composite_passive_stereo()
     contract = classify_output_contract(topology)
@@ -693,10 +575,6 @@ def test_the_narrow_composite_answer_is_unchanged(width: int):
 
 def test_a_non_composite_box_still_maps_by_index():
     """The identity answer is reported as ABSENCE, so stereo emits unchanged.
-
-    The plan returning ``None`` rather than ``(0, 1)`` is what keeps every
-    non-composite emit byte-identical — the emitter reads absence as the
-    identity, so there is only one spelling of the ordinary graph.
     """
     stereo = _stereo_topology()
     contract = classify_output_contract(stereo)

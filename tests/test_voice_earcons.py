@@ -3,12 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Synthesis contract for the interaction earcons.
-
-These pin the promises made in jasper/voice/earcons.py's docstring:
-the rendered PCM has no onset/offset step (the old mute-click roughness),
-never clips, and the up-cue vs down-cue of each family are distinct. If
-the recipes are retuned, these still hold — they assert shape, not exact
-samples.
 """
 from __future__ import annotations
 

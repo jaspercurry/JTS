@@ -3,9 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Contract test for the wake-leg wire token (``jasper.playback_state.wake_legs``).
-
-The ``on`` token and its port are baked into the historical telemetry
-corpus, the fired_legs CSV and the bridge's emit port.
 """
 from __future__ import annotations
 

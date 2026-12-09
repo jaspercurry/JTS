@@ -3,13 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Unit tests for jasper.multiroom.config.
-
-Pure logic — no I/O beyond the env file the loader reads. Exercises the
-off-by-default fail-safe path, the fail-LOUD configured-but-invalid path,
-buffer clamping, and the master-toggle parse (case/whitespace).
-
-Mirrors the house style in tests/test_peering_config.py: tmp_path-written
-env file, no network/subprocess, plain asserts.
 """
 from __future__ import annotations
 
@@ -458,9 +451,7 @@ def test_validate_grouping_leader_addr_shape_gate():
     """leader_addr feeds THREE consumers (snapclient argv, the control-API
     volume forward's URL build, the landing page's leader link) — a value
     with '/', '@', or whitespace would reshape a URL rather than name a
-    host, so validation enforces hostname/IPv4 shape. The browser helper uses
-    the same hostname alphabet before it rejects raw IPs for user-facing
-    links."""
+    host, so validation enforces hostname/IPv4 shape."""
     from jasper.multiroom.config import validate_grouping
 
     def err(addr):
@@ -538,7 +529,7 @@ def test_is_active_leader_predicate():
     """The ONE active-bonded-LEADER predicate shared by the reconciler's
     bonded-AirPlay-offset WRITE gate and its observers (airplay_latency +
     grouping doctor checks), so the surface can never disagree with what is
-    armed. True only for an enabled, valid, leader config."""
+    armed."""
     from jasper.multiroom.config import GroupingConfig, is_active_leader
 
     def cfg(**kw):
@@ -830,14 +821,7 @@ def test_multiroom_modules_resolve_config_callables_at_call_time(
 ):
     """Regression for #1270/#1678. Modules in this package must reach config
     CALLABLES through the ``config`` module (``config.load_config(...)``), not
-    capture them with ``from .config import load_config``. A captured binding
-    ignores a monkeypatch of ``jasper.multiroom.config.<attr>`` AND survives
-    its teardown, poisoning later tests; xdist sharding hides it by varying
-    which test first-imports the module.
-
-    Patching config with a sentinel is the leak-proof part: a from-import
-    would still hold the ORIGINAL function here, so the identity check fails
-    the moment anyone reintroduces one.
+    capture them with ``from .config import load_config``.
     """
     import importlib
 

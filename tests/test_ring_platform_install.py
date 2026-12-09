@@ -4,16 +4,6 @@
 
 """Behavior pins for deploy/lib/install/ring-platform.sh (audio-graph
 consolidation P1).
-
-These execute the bash helper for real (with the privileged / heavy ops —
-mkdir, chown, rsync, rm, sudo, run_contained_build — stubbed as no-op shell
-functions so nothing touches /var/cache or the host) rather than eyeballing
-the source. The one behavior worth this is the stale-.so signal: the
-degrade-to-warn contract leaves a build failure non-fatal, but on a box with
-a prior good deploy the PREVIOUS .so stays installed and the doctor cannot
-tell it from a fresh one (the 2026-07-02 stale-binary class). The helper must
-emit a distinct transcript WARN naming that, so a failed rebuild is not
-silently masked as "unchanged".
 """
 from __future__ import annotations
 
@@ -36,19 +26,6 @@ _STALE_MARKER = "REMAINS in place"
 
 def _provenance_preamble(tmp_path: Path) -> str:
     """Point the provenance record at the tmpdir, in EVERY script this file runs.
-
-    ``revoke_ring_ioplug_provenance`` runs on the failure paths these tests
-    exercise, and it ``rm -f``s ``JTS_RING_IOPLUG_PROVENANCE`` — which without
-    an override is the REAL absolute path ``/var/lib/jasper/ring-ioplug.provenance``.
-    A test reaching outside its tmpdir at an absolute system path is the defect
-    regardless of whether that file happens to exist on the machine running it;
-    "harmless here" is a property of the host, not of the test.
-
-    The override goes in ALL THREE, including the two that shadow ``rm`` with a
-    no-op shell function. A stub hides the reach rather than removing it, and a
-    later edit that decides the stub is unnecessary — the third test already
-    makes exactly that call, deliberately, so that a stray ``rm`` of the ``.so``
-    would fail it — would silently restore the reach.
     """
     return (
         f'JTS_RING_IOPLUG_PROVENANCE="{tmp_path}/ring-ioplug.provenance"\n'
@@ -63,10 +40,7 @@ def _has_bash() -> bool:
 def _run_build_with_failure(tmp_path: Path, *, stale_so: bool) -> str:
     """Source ring-platform.sh and run build_install_jts_ring_ioplug with a
     forced build failure. When stale_so is True a prior .so pre-exists at the
-    install dest. Returns combined stdout+stderr.
-
-    All privileged / heavy commands are shadowed by no-op shell functions so
-    the helper runs hermetically (no /var/cache write, no real rsync/chown)."""
+    install dest. Returns combined stdout+stderr."""
     plugin_dir = tmp_path / "plugindir"
     plugin_dir.mkdir()
     repo_src = tmp_path / "repo" / "c" / "jts-ring-ioplug"
@@ -140,11 +114,6 @@ def test_first_ever_build_failure_omits_stale_warning(tmp_path):
 @pytest.mark.skipif(not _has_bash(), reason="bash required")
 def test_conf_asset_echoes_state_what_was_placed_not_what_the_box_is_doing(tmp_path):
     """Every deploy prints these two lines, so they must hold on an ARMED box.
-
-    Both used to label the freshly-placed conf.d and tmpfiles assets `inert` —
-    false where it matters most, because on a box whose coupling is armed those
-    exact files carry the audio. This helper cannot see the coupling from here,
-    so the honest line states what it PLACED rather than what the box is doing.
     """
     repo = tmp_path / "repo"
     (repo / "deploy" / "alsa" / "conf.d").mkdir(parents=True)
@@ -192,12 +161,6 @@ _CAP_CHANNELS_MARKER = "channels out of range 2..=8"
 
 def _run_sh(tmp_path: Path, body: str) -> subprocess.CompletedProcess:
     """Source the installer and run `body`, hermetically and under `set -u`.
-
-    `set -u` is not incidental: the caps helper builds a bash array that is
-    EMPTY for an uncapable plugin, and bash 3.2 (the macOS system bash this lane
-    runs on) aborts on an unguarded empty-array expansion under `set -u`. The
-    uncapable plugin is the whole point of the probe, so running without `set -u`
-    would test the helper on everything except its most important input.
     """
     script = f"""
 set -euo pipefail
@@ -215,9 +178,6 @@ source "{RING_PLATFORM_SH}"
 
 def _fake_so(tmp_path: Path, *, markers: tuple[str, ...]) -> Path:
     """A binary-ish file carrying the given capability marker literals.
-
-    Bytes around the markers, because the real probe greps a compiled ELF and
-    uses `grep -a`; a pure-text fixture would not exercise that.
     """
     so = tmp_path / "fake.so"
     blob = b"\x7fELF\x02\x01\x01\x00\x00\xff\xfe"
@@ -239,11 +199,6 @@ def _fake_so(tmp_path: Path, *, markers: tuple[str, ...]) -> Path:
 )
 def test_caps_probe_reads_capabilities_off_the_artifact(tmp_path, markers, expected):
     """One case per capability subset, INCLUDING the empty one.
-
-    The empty case is a pre-ring-v2 plugin — the honest answer is no
-    capabilities, and it must be an empty string rather than an abort: the
-    installer runs under `set -euo pipefail`, so a failure here would take the
-    whole deploy step with it.
     """
     so = _fake_so(tmp_path, markers=markers)
     proc = _run_sh(tmp_path, f'_jts_ring_ioplug_caps "{so}"')
@@ -254,13 +209,6 @@ def test_caps_probe_reads_capabilities_off_the_artifact(tmp_path, markers, expec
 @pytest.mark.skipif(not _has_bash(), reason="bash required")
 def test_record_then_revoke_round_trips_through_the_python_reader(tmp_path):
     """The installer WRITES what jasper.audio_control.ring_assets READS, and revoke undoes it.
-
-    The two halves are in different languages, so nothing but an executed
-    round-trip proves the key names and the comma-joined caps value survive the
-    boundary. A record the reader cannot parse answers `recorded=False`, which
-    the reconciler's gate treats as fail-closed — a wide wire would be refused
-    on a box whose plugin is in fact capable, and the installer transcript would
-    say it recorded one.
     """
     from jasper.audio_control import ring_assets
 
@@ -290,11 +238,6 @@ def test_record_then_revoke_round_trips_through_the_python_reader(tmp_path):
 @pytest.mark.skipif(not _has_bash(), reason="bash required")
 def test_recording_an_uncapable_plugin_is_a_record_with_no_caps(tmp_path):
     """VOUCHED and CAPABILITY-LESS are two different facts.
-
-    A pre-ring-v2 plugin THIS deploy built is genuinely the installed one, so
-    the record must exist (not stale) while claiming nothing (so a wide wire is
-    still refused). Collapsing the two would either vouch for capabilities the
-    plugin lacks or report a fresh build as stale.
     """
     from jasper.audio_control import ring_assets
 
@@ -366,9 +309,7 @@ def test_record_provenance_does_not_rechmod_an_existing_state_dir(tmp_path):
     """The default provenance path's parent is STATE_DIR itself
     (/var/lib/jasper), so `install -d -m 0755 "$(dirname "$JTS_RING_IOPLUG_PROVENANCE")"`
     re-chmods an EXISTING STATE_DIR on every deploy — the same trap #3879/#3930
-    closed elsewhere, left open here. Pin that an existing parent dir never
-    reaches `install` at all (via a fake `install` on PATH that records
-    invocations) and that its mode survives untouched."""
+    closed elsewhere, left open here."""
     state_dir = tmp_path / "state"
     state_dir.mkdir()
     state_dir.chmod(0o770)  # mkdir(mode=...) is masked by umask; chmod isn't

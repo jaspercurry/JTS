@@ -3,15 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """What the rear-branch fit guarantees about the document it writes.
-
-The fit is a bounded LOCAL least squares, so these pin the properties it owes,
-not a parameter vector: a target its own structure can realize is reproduced,
-a measured sensitivity mismatch is undone instead of fitted into, and whatever
-the target asks for, the document is inside ``rear_calibration``'s bounds.
-Truth targets are sampled at 1/12 octave --- a 1/3-octave table cannot
-represent a two-branch ratio (measured: 11 dB of interpolation error against
-the very document that produced it). Grids and multi-start counts here are
-coarser than the fit's own defaults, for speed.
 """
 
 import json
@@ -92,9 +83,6 @@ def _wall(freqs, excess_m, strength=0.9):
 @pytest.fixture(autouse=True)
 def quick(monkeypatch):
     """Coarser than the fit's own defaults, for speed.
-
-    4 corners per axis is the coarsest sweep that still brackets the truth
-    below; 2 leaves only the ends of each axis and finds a different basin.
     """
     monkeypatch.setattr(rear_fit, "SEED_POINTS", 4)
 
@@ -155,10 +143,6 @@ def test_a_delay_both_woofers_share_leaves_the_electrical_target_unchanged(truth
 
 def test_a_target_wanting_a_boost_stays_in_bounds(cheap):
     """No target talks the fit into a chain gain, or a filter, above unity.
-
-    The common shift is what makes a branch the fit wants above unity legal, and
-    it can only shift DOWN, so a branch the fit turned off must not fall through
-    the document's own floor either.
     """
     table = (TABLE_HZ, np.full(TABLE_HZ.size, 10.0 ** (20.0 / 20.0), dtype=complex))
     document = _fitted(rear_fit.interpolate(table, GRID_HZ), allpass=True)

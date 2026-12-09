@@ -3,12 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The harmonic-distortion read-out, against a nonlinearity whose answer is known.
-
-The synthetic case is the load-bearing one: a memoryless polynomial has an
-ANALYTIC harmonic content, so passing a real program sweep through it and
-running the shipped read gives a number that can be right or wrong rather than
-merely plausible. The wrap fixtures pin the reason this module exists at all —
-the production deconvolution window is far too short to contain the images.
 """
 
 from __future__ import annotations
@@ -69,11 +63,6 @@ def _program(repeat_count: int = 1):
 
 def _captured_through(program, *, a: float, b: float) -> np.ndarray:
     """The program played through ``y = x + a·x² + b·x³`` and heard as mono.
-
-    The two program channels are summed because a microphone hears one signal;
-    the sweeps are scheduled sequentially, so no summing artefact lands inside
-    a sweep window. The nonlinearity is applied to the summed signal exactly as
-    a real (memoryless) amplifier/driver nonlinearity would act on it.
     """
     pcm = np.asarray(render_program_pcm(program), dtype=np.float64)
     mono = pcm.sum(axis=1)
@@ -83,11 +72,6 @@ def _captured_through(program, *, a: float, b: float) -> np.ndarray:
 
 def _expected_relative_db(order: int, *, amplitude: float, a: float, b: float) -> float:
     """Analytic H-``order``-to-fundamental ratio for ``x + a·x² + b·x³``.
-
-    For ``x = A·sin φ``: ``x²`` contributes ``a·A²/2`` at 2φ, ``x³`` contributes
-    ``b·A³/4`` at 3φ **and** ``3b·A³/4`` back onto the fundamental — which is
-    why the denominator is not simply ``A``. Ignoring that term would misstate
-    both ratios by the same ~0.1 dB at these coefficients, so it is kept.
     """
     fundamental = amplitude * (1.0 + 3.0 * b * amplitude**2 / 4.0)
     harmonic = (
@@ -99,12 +83,6 @@ def _expected_relative_db(order: int, *, amplitude: float, a: float, b: float) -
 @pytest.mark.parametrize("a,b", ((0.03, 0.01), (0.008, 0.004)))
 def test_recovers_the_analytic_harmonics_of_a_known_nonlinearity(a, b):
     """End to end: real program → known nonlinearity → the shipped read.
-
-    Tolerance is 1.0 dB, matching the bar
-    ``tests/test_audio_measurement_harmonics.py`` already holds the underlying
-    primitives to. The read adds 1/12-octave smoothing and a band mask on top of
-    them; neither should move a ratio that is flat in frequency, and this asserts
-    that it does not.
     """
     program = _program()
     capture = _captured_through(program, a=a, b=b)
@@ -135,18 +113,6 @@ def test_recovers_the_analytic_harmonics_of_a_known_nonlinearity(a, b):
 
 def test_a_linear_path_reads_as_floor_not_as_distortion():
     """The negative control the parametrized case needs.
-
-    With ``a = b = 0`` there is no harmonic content at all, so every point must
-    come back floor-limited and ``worst()`` must refuse to name one. Without
-    this, a read that simply returned its own noise would pass the test above
-    for small coefficients.
-
-    This is also the fixture that sized :data:`BAND_EDGE_TRIM_OCTAVES`: before
-    the trim, the sweep's fade-in put a 25.8 dB excursion at ``f1`` on this
-    provably-linear path — an artefact the read would have reported as the
-    speaker's worst distortion. Both sweeps are checked because their band edges
-    behave differently, and the top edge is checked with the bottom so an
-    asymmetry that reversed would be caught rather than assumed away.
     """
     program = _program()
     capture = _captured_through(program, a=0.0, b=0.0)
@@ -170,13 +136,6 @@ def test_a_linear_path_reads_as_floor_not_as_distortion():
 
 def test_the_production_pre_guard_wraps_every_image_and_ours_does_not():
     """The trap this module exists to step around, pinned as a relationship.
-
-    ``DECONV_PRE_GUARD_S`` is correct for its own job (containing the linear
-    IR's non-causal shoulder) and is deliberately not changed. It is simply far
-    shorter than ``L·ln N``, so at that window the images have wrapped off the
-    front of the circular deconvolution and ``extract_harmonic_ir`` raises. If a
-    future sweep shape ever made the production guard sufficient, this fixture
-    fails and the extra deconvolution here stops being needed.
     """
     program = _program()
     capture = _captured_through(program, a=0.03, b=0.01)
@@ -208,13 +167,6 @@ def test_the_production_pre_guard_wraps_every_image_and_ours_does_not():
 
 def test_the_pre_guard_covers_every_window_the_read_cuts():
     """Images AND phantom floors, whichever reaches furthest back.
-
-    :func:`required_pre_guard_s` is the single answer to "how much capture does
-    this reading need", and it is only trustworthy if it covers the floor
-    windows too — a floor that wrapped is worse than no floor, because it
-    reports the array's tail as the instrument's noise. Asserted as a property
-    over both window families rather than against a hardcoded number, so it
-    keeps holding if either geometry moves.
     """
     for segment_id in ("sweep_w", "sweep_t"):
         meta = segment_sweep_meta(_program().segment(segment_id))
@@ -232,12 +184,6 @@ def test_the_pre_guard_covers_every_window_the_read_cuts():
 
 def test_the_floor_window_sits_nearer_the_arrival_than_its_image():
     """The placement that makes the floor conservative rather than optimistic.
-
-    Deconvolution artefacts decay away from the direct arrival, so a floor
-    measured FURTHER out than the image under-states it — and a floor that is
-    too low is how artefact gets reported as distortion. Pinned as a direction,
-    which is the property ``test_a_linear_path_reads_as_floor_not_as_distortion``
-    depends on and the reason that test failed under the opposite placement.
     """
     meta = segment_sweep_meta(_program().segment("sweep_w"))
     for order in DEFAULT_HARMONIC_ORDERS:
@@ -248,16 +194,6 @@ def test_the_floor_window_sits_nearer_the_arrival_than_its_image():
 
 def test_every_shipped_measure_sweep_has_room_for_its_own_images():
     """The schedule's gaps clear the windows this read cuts — for all six sweeps.
-
-    MESM gaps are sized by the PRECEDING sweep's ``L``
-    (``program.mesm_gap_samples``) while these windows are sized by the
-    FOLLOWING sweep's own, so the two are not the same quantity and their
-    ordering is a fact about the shipped program rather than a guarantee of its
-    construction. The tightest margin is 0.322 s, on the woofer repeats (whose
-    1.805 s gap is sized by the shorter tweeter sweep that precedes them). A
-    duration or band change that inverted the ordering would put the affected
-    sweep's H3 window inside the previous driver's audio, and this fixture is
-    what says so.
     """
     program = _program(repeat_count=3)
     for segment in program.stimulus_segments():
@@ -270,13 +206,6 @@ def test_every_shipped_measure_sweep_has_room_for_its_own_images():
 
 def test_the_band_stops_at_the_deconvolution_passband_not_at_nyquist():
     """Order ``N`` is real to ``f2/N``, because the inversion kills the rest.
-
-    The bound that actually binds is the sweep's own top, not Nyquist: nothing
-    above ``f2`` survives division by ``|X|² + ε``. Getting this wrong is not a
-    small error — a Nyquist-bounded band would have reported the woofer as
-    superbly clean from 1.3 to 4 kHz, where in truth its H3 products are being
-    annihilated by the regularizer. Both edges are pinned because both appear
-    in the shipped MEASURE program.
     """
     program = _program()
     trim = 2.0**BAND_EDGE_TRIM_OCTAVES
@@ -300,12 +229,6 @@ def test_the_band_stops_at_the_deconvolution_passband_not_at_nyquist():
 
 def test_each_order_reaches_its_own_edge_and_no_further():
     """H2 keeps the half-octave H3 has already lost, and the total keeps neither.
-
-    The shared grid runs to the LOWEST order's edge, each order is NaN past its
-    own, and THD — which needs every term — stops at the highest order's. Pinned
-    together because the three extents are easy to collapse into one and the
-    collapse is silent: a THD curve extended past H3's edge simply bends
-    downwards, looking like a clean driver.
     """
     program = _program()
     capture = _captured_through(program, a=0.03, b=0.01)
@@ -329,12 +252,6 @@ def test_each_order_reaches_its_own_edge_and_no_further():
 
 def test_calibration_is_applied_at_each_curve_s_own_acoustic_frequency():
     """A harmonic is corrected at ``N·f``, never at ``f``.
-
-    The ratio is NOT cal-invariant — it carries ``C(N·f) − C(f)`` — so a curve
-    with a deliberate step between ``f`` and ``2f`` must move H2 by the step and
-    leave a flat-region point alone. This is the fixture that would fail if the
-    calibration were ever applied on the excitation axis by mistake, which is
-    the easy error to make because that is the axis the arrays are keyed on.
     """
     from jasper.audio_measurement.calibration import CalibrationCurve
 
@@ -370,10 +287,6 @@ def test_calibration_is_applied_at_each_curve_s_own_acoustic_frequency():
 
 def test_a_capture_that_starts_too_close_to_the_sweep_is_refused():
     """No lead means the images wrapped, and a wrapped read must not be returned.
-
-    The refusal is the whole safety property: with too little capture in front
-    of the sweep the window clamps at the head, the images land at negative
-    indices, and anything reported would be the array's tail.
     """
     program = _program()
     capture = _captured_through(program, a=0.03, b=0.01)[LEAD_SAMPLES:]
@@ -435,14 +348,6 @@ def test_drive_level_names_every_reference_it_reports():
 
 def test_the_ir_seam_is_the_whole_read_and_records_what_it_is_told():
     """:func:`harmonic_reading_from_ir` alone, against the wrapper that cuts for it.
-
-    The IR-level function is the seam an in-session caller lands on — it holds
-    an already-deconvolved IR and no capture — so it must be the ENTIRE read:
-    handed the same IR ``read_segment_distortion`` cuts, it must reproduce that
-    reading bin for bin. The two context fields it cannot know (``pre_guard_s``,
-    ``preceding_silence_s``) are recorded verbatim and never used — proved by
-    the bin equality across DIFFERENT values of them — and a caller that leaves
-    them unstated gets NaN back, whose clearance must not read as clean.
     """
     from jasper.audio_measurement.program_analysis import deconvolve_window
 
@@ -495,10 +400,6 @@ def test_the_ir_seam_is_the_whole_read_and_records_what_it_is_told():
 
 def _ir_layout(meta, rate: int = 48_000) -> tuple[np.ndarray, int]:
     """An empty IR long enough for every window, with the peak placed for it.
-
-    ``needed`` seconds before the peak (images + phantoms + search margin) and
-    0.5 s after (the fundamental's own window reaches ``0.4·L·ln 2 ≈ 0.34 s``
-    past the arrival).
     """
     needed = required_pre_guard_s(meta, DEFAULT_HARMONIC_ORDERS)
     n = int((needed + 1.0) * rate)
@@ -507,18 +408,6 @@ def _ir_layout(meta, rate: int = 48_000) -> tuple[np.ndarray, int]:
 
 def test_the_phantom_window_sees_no_image_and_sits_where_it_claims():
     """Planted-energy pin of the floor window's geometry, in both directions.
-
-    Energy is planted over the FULL span of every image window (orders 1-3);
-    the phantom must read exactly zero of it — a floor that can see a harmonic
-    is not a noise floor. Then energy at the phantom's own claimed pre-arrival
-    centre must be captured at full weight, which is what fails if the window
-    is ever placed on the wrong side of the arrival or at the rejected
-    upper-gap advance. The taper and the safety margin are pinned with it:
-    a constant input must come back Hann-shaped (zero at the edges), the
-    half-width must be exactly :data:`PHANTOM_WINDOW_SAFETY` of the geometric
-    clearance, and the returned length ratio exactly the image-to-phantom
-    half-width quotient in samples — the number the caller turns into the
-    ``10·log10`` floor correction.
     """
     from jasper.audio_measurement.distortion import _phantom_floor_ir
 
@@ -571,19 +460,6 @@ def test_the_phantom_window_sees_no_image_and_sits_where_it_claims():
 
 def test_the_floor_correction_puts_noise_windows_on_the_image_scale():
     """On pure noise, the corrected floor must EQUAL the image window's read.
-
-    The phantom window is narrower than the image window it describes, so for
-    the same noise density it holds less power; the ``10·log10(length_ratio)``
-    correction exists to put the two on one scale. White noise is the case
-    with a known answer: the harmonic "image" windows and the corrected floor
-    windows read the same density, so ``relative_db − floor_relative_db``
-    must sit at 0 within smoothing scatter. Dropping the correction shifts H3
-    by 3.2 dB, flipping its sign by 6.5 dB (the exact corruption the review's
-    mutation battery showed surviving) — either moves the median far past the
-    tolerance here, while the honest arithmetic reads +0.58 (H2) / +0.73 dB
-    (H3) at this seed: a small positive estimator bias from smoothing curves
-    of different underlying spectral resolution, inherent and well inside the
-    margin in the mutants' direction.
     """
     rate = 48_000
     meta = segment_sweep_meta(_program().segment("sweep_w"))
@@ -605,11 +481,6 @@ def test_the_floor_correction_puts_noise_windows_on_the_image_scale():
 
 def test_drive_level_measures_only_the_scheduled_window():
     """The recorded-side pair describes the SWEEP window, not the whole file.
-
-    A full-scale spike outside the scheduled window must not move either
-    number — the drive attached to a reading has to be the drive of the sweep
-    the reading came from. A window that misses the capture entirely reads
-    ``-inf`` rather than raising: an empty level is a fact about the capture.
     """
     program = _program()
     segment = program.segment("sweep_w")

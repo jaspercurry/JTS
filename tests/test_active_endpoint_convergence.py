@@ -3,12 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The ACTIVE-endpoint convergence step (#2285 P7).
-
-What these pin is the STEP, not admission. Whether an unattended pass may touch
-a roleful box at all is ``ring_roleful_unattended_ready``'s question (pinned
-in ``tests/test_ring_active_endpoint.py``); this step's questions are only the
-ones no gate can answer — is the graph already there, did a human pin this box,
-and is the applied record still what the speaker is playing.
 """
 
 from __future__ import annotations
@@ -132,12 +126,6 @@ def test_it_is_a_no_op_once_the_graph_is_at_the_ring(box):
 
 def test_a_commissioned_box_can_report_converged(box, monkeypatch):
     """THE ENDPOINT PREDICATE, NOT THE ANCHOR ONE.
-
-    ``ring_endpoint_anchor_converged`` also demands anchor identity and
-    all-muted, both false forever on a box riding an applied baseline. Asking it
-    here would re-emit a commissioned box's graph at every boot, deploy and
-    hotplug — the design's own step 0e named that predicate, and it is wrong for
-    one of the two arms P6 admits.
     """
     from jasper.fanin import coupling_reconcile as cr
 
@@ -178,14 +166,6 @@ def test_graph_move_gate_order():
 
 def test_the_width_gate_does_not_refuse_the_graph_it_has_not_moved_yet():
     """THE OTHER GATE THAT READS THE LOADED GRAPH, and why it needs no skip.
-
-    ``ring_edge_width`` is in the real ``_ring_gates()`` and this step
-    runs it BEFORE the move, so if it refused an unmoved graph nothing would
-    ever converge — the headline feature would be a silent no-op on every box.
-    It does not: an end it cannot inspect costs the message its claim, never the
-    arm its verdict. Asserted against the REAL function rather than argued from
-    its docstring, because "the gate probably passes" is how a feature ships
-    dead.
     """
     from jasper.fanin.ring_readiness import (
         LoadedCamillaGraph,
@@ -242,10 +222,6 @@ def test_any_non_empty_displacement_verdict_refuses(box, verdict):
 
 def test_an_anchor_riding_box_is_never_asked_the_divergence_question(box, monkeypatch):
     """THE GUARD IS THE RECORD'S EXISTENCE, NOT ITS VERDICT.
-
-    ``applied_profile_displacement`` answers ``applied_profile_path_unknown``
-    for a missing record, so asking it unconditionally would refuse every fresh
-    install and every mid-commission box — the class that converges first.
     """
     asked: list[str] = []
     monkeypatch.setattr(
@@ -329,11 +305,6 @@ def test_a_convergence_that_raises_costs_the_box_its_convergence_not_its_reconci
     monkeypatch, caplog
 ):
     """THE STEP RUNS AHEAD OF EVERYTHING THE PASS HAS ALWAYS DONE.
-
-    A corrupt ``fanin.env`` raises ``UnicodeDecodeError`` out of the very first
-    read — ``read_snapshot`` catches ``OSError`` only — and this step is now the
-    first thing the unattended pass does. Unguarded, that would turn "this box
-    did not converge" into "this box did not reconcile at all".
     """
     import logging
     import types
@@ -383,27 +354,6 @@ def test_a_non_derived_raise_inside_the_cli_costs_only_the_convergence(
     box, monkeypatch
 ):
     """THE AVAILABILITY WRAP, and why it is broad where its neighbours are narrow.
-
-    ``cli.main`` converts exactly THREE classes into ``parser.exit``:
-    ``ActiveSpeakerConfigError``, ``OutputTopologyError``, ``OSError``. Every
-    other class the CLI's whole tree can raise arrives at this caller live, and
-    a narrowed catch here aborts the entire unattended pass — the box losing its
-    RECONCILE, not merely its convergence, which is the contract this step
-    exists to keep.
-
-    THREE CLAIMS, THREE EVIDENCE CLASSES, kept apart rather than blurred into
-    "reachable shapes". The abort is MEASURED. The type-confused applied record
-    is DEMONSTRATED — it is precisely what this test injects. The mid-deploy
-    ``ImportError`` is ARGUED only, reasoned from this pass running WHILE
-    install.sh rsyncs Python under it with both modules lazy-importing; nobody
-    has reproduced it.
-
-    INJECTED AT ``_cmd_baseline_reemit``, NOT at ``cli.main``, and the
-    distinction is the whole test: patching ``cli.main`` would raise OUTSIDE
-    the frame whose converter is being characterised, so the pin would pass
-    without ever exercising the escape path.
-
-    Asserts on the PASS, not only on the step.
     """
     import types
 

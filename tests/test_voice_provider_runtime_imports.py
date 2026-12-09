@@ -4,24 +4,6 @@
 
 """Guards for ``ProviderCatalogEntry.runtime_imports`` and the doctor check
 that consumes it.
-
-Background (issue #2197). Nothing verified that the *configured* voice
-provider's code could be imported. The ``/voice`` wizard offers every
-provider in the catalog and ``jasper-settings voice`` will select any of
-them; a venv missing one package surfaced only as a jasper-voice that would
-not start. ``check_provider_importable`` closes that, and it is only as good
-as the ``runtime_imports`` declaration it reads — so both halves of that
-declaration are pinned here against the code they describe:
-
-- ``runtime_imports[0]`` must be the adapter module
-  ``daemon_main._make_connection`` actually imports for that provider id.
-- ``runtime_imports[1:]`` must cover every third-party module an adapter
-  imports *lazily* (inside a function body), because those are exactly the
-  ones a plain ``import <adapter>`` does not prove are installed.
-
-Both are checked by parsing the real source with ``ast`` rather than by
-importing it, so the guards run on a machine that does not have the provider
-SDKs installed.
 """
 from __future__ import annotations
 
@@ -57,12 +39,6 @@ def _function_def(path: Path, name: str) -> ast.FunctionDef:
 
 def test_declared_adapter_modules_match_daemon_dispatch():
     """``runtime_imports[0]`` is the module ``_make_connection`` imports.
-
-    The provider-id → adapter-module mapping is stated in two places by
-    necessity: the daemon needs the concrete class (with per-provider
-    constructor kwargs), the doctor needs only the module name. This test is
-    what keeps them one fact. Rename an adapter module, or add a fourth
-    provider without declaring it, and this fails.
     """
     node = _function_def(DAEMON_MAIN, "_make_connection")
     imported = {
@@ -117,11 +93,6 @@ def _lazy_third_party_imports(module_path: Path) -> set[str]:
 @pytest.mark.parametrize("entry", PROVIDERS, ids=lambda e: e.id)
 def test_lazy_sdk_imports_are_declared(entry: ProviderCatalogEntry):
     """Any third-party module an adapter imports lazily must be declared.
-
-    A lazy SDK import is invisible to ``import <adapter>``: openai_session
-    defers ``from openai import AsyncOpenAI`` into ``_resolve_connect_call``
-    so a connection object can be built without the SDK. That is exactly the
-    package a broken venv is missing, so it has to be named explicitly.
     """
     adapter = entry.runtime_imports[0]
     path = ROOT / Path(*adapter.split(".")).with_suffix(".py")
@@ -138,8 +109,7 @@ def test_lazy_sdk_imports_are_declared(entry: ProviderCatalogEntry):
 def test_grok_inherits_the_openai_adapters_lazy_sdk():
     """grok_session subclasses the OpenAI adapter, so it reaches the same
     deferred ``openai`` import through inherited code its own AST never
-    shows. Named here so the parametrized guard above (which only reads
-    grok_session's own source) is not mistaken for full coverage."""
+    shows."""
     grok = next(e for e in PROVIDERS if e.id == "grok")
     openai = next(e for e in PROVIDERS if e.id == "openai")
     assert set(openai.runtime_imports[1:]) <= set(grok.runtime_imports[1:])
@@ -327,9 +297,7 @@ def test_the_probe_outlasts_a_default_row_and_ends_inside_its_own(
 ):
     """The import child needs longer than a default row guard on a Pi Zero
     2 W, so the check registers its own guard — and the timeout reaching
-    subprocess.run stays strictly below it. A row cancelled first leaves the
-    child resident and holds the memory-sample lock; the harness never gives
-    a row less than its own guard (test_doctor_core)."""
+    subprocess.run stays strictly below it."""
     [entry] = [
         c for c in registered_checks()
         if c.func is doctor_voice.check_provider_importable
@@ -356,10 +324,6 @@ def test_probe_does_not_put_cwd_on_sys_path(tmp_path):
     started from the rsync checkout imports `jasper.voice.*` from there
     instead of /opt/jasper, and reports the checkout green while the daemon
     still loads the old runtime.
-
-    Runs the real probe source with the real flags against a marker module
-    that exists only in cwd, so this pins the behaviour and not just the
-    presence of a flag in an argv list.
     """
     (tmp_path / "jts_probe_cwd_marker.py").write_text("VALUE = 1\n")
 
@@ -405,9 +369,7 @@ def test_check_is_registered_in_the_doctor_registry():
 def test_import_probe_cannot_perturb_the_memory_headroom_check():
     """The import child is the biggest allocation the doctor makes — measured
     at ~70 MB of MemAvailable for the gemini adapter, against a 100 MB warn
-    threshold on a 1 GB Pi. The doctor runs checks concurrently, so without a
-    shared exclusive lane the probe can trip the headroom check itself and
-    report a shortage it created."""
+    threshold on a 1 GB Pi."""
     lanes = {
         c.func.__name__: c.exclusive_group
         for c in registered_checks()

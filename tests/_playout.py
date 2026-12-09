@@ -6,13 +6,6 @@
 `jasper.fanin.tts_client.TtsStream` (the blocking socket writer) and
 `FakeTts` for `jasper.runtime.tts_playout.TtsPlayout`; `playout_over_fake_stream`
 builds a real `TtsPlayout` writing into a `FakeOutputdStream`.
-
-Both record every call; per-test behaviour comes from the constructor hooks
-(`on_write`, `on_drain`, `write_error`, …) rather than a subclass. Their
-shapes are pinned against the real classes by
-`test_the_shared_playout_fakes_track_the_real_surface` in
-tests/test_tts_playout.py — a fake that has drifted from the object it stands
-in for passes while the defect it should catch is present.
 """
 from __future__ import annotations
 
@@ -37,10 +30,6 @@ _DEFAULT_FLUSH_ACK = {
 
 class FakeOutputdStream:
     """Capturing stand-in for the blocking socket adapter.
-
-    `on_write` runs inside `write` before the bytes are recorded, so a hook
-    that raises leaves the failed chunk out of `writes` exactly as a failed
-    socket send does.
     """
 
     def __init__(self, *, on_write: Callable[[bytes], None] | None = None) -> None:
@@ -146,10 +135,6 @@ def playout_over_fake_stream(
 class FakeTts:
     """Capturing stand-in for `TtsPlayout`: everything succeeds and drains
     instantly unless a constructor hook says otherwise.
-
-    `calls` is the method-name log in call order; pass `on_call` to append
-    into a list a test also feeds from its ducker or cue manager, which is
-    how the ordering between those collaborators gets asserted.
     """
 
     def __init__(

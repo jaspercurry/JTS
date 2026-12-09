@@ -40,15 +40,7 @@ def test_push_to_talk_only_is_derived_from_resolved_runtime():
 def test_push_to_talk_only_is_the_single_derivation_its_consumers_read():
     """Pins only what `PushToTalk` itself computes: `.only` and `.sources`
     from the given runtime, at construction time, with no re-derivation on
-    read. That every consumer — `WakeLoop.session_status`, `run()`'s
-    keepalive branch, and the source-less start refusal — actually reads
-    `WakeLoop._push_to_talk.only`/`.sources` rather than re-deriving the
-    mode from `self._mic is None` is pinned at the loop level by
-    test_session_status_surfaces_the_ptt_keys_from_a_real_loop and
-    test_zero_leg_run_ticks_the_heartbeat_without_a_primary_mic (both in
-    tests/test_voice_daemon_push_to_talk_only.py) and by
-    test_source_less_refusal_reads_the_single_derivation in
-    tests/test_voice_daemon_manual_start_guard.py."""
+    read."""
     from jasper.voice.push_to_talk import PushToTalk
 
     ptt = PushToTalk(_remote_runtime(), have_wake_legs=False)
@@ -62,9 +54,7 @@ def test_push_to_talk_only_is_the_single_derivation_its_consumers_read():
 
 def test_ptt_keepalive_stays_inside_heartbeat_stale_threshold():
     """Load-bearing relationship: with no mic frames to bump the progress
-    sentinel, the keepalive tick IS the liveness proof. If its interval ever
-    drifts past the threshold the daemon asks for, the heartbeat thread stops
-    patting systemd and WatchdogSec=30s reaps a perfectly healthy daemon."""
+    sentinel, the keepalive tick IS the liveness proof."""
     from jasper.voice.push_to_talk import PTT_KEEPALIVE_INTERVAL_SEC
 
     from jasper.voice.daemon_main import HEARTBEAT_STALE_THRESHOLD_SEC
@@ -100,17 +90,7 @@ def _shipped_idle_timeout_default() -> int:
 
 def test_at_the_shipped_default_the_hold_cap_beats_the_idle_watchdog():
     """The load-bearing ordering *at the shipped default*, read from the
-    config rather than hardcoded. Deliberately not a general property —
-    it does not hold at every `idle_timeout_sec`, and the two degraded
-    bands below are where it stops holding.
-
-    `idle_watchdog`'s pre-response timer is anchored at the last inbound
-    server message (turn OPEN until one arrives) and fires at
-    `JASPER_IDLE_TIMEOUT_SEC`. A quiet hold — the common shape — never
-    moves that anchor. `_end_turn` then cancels `play_responses` BEFORE
-    calling `end_input`, so losing this race means the user gets no answer
-    at all. The hold cap must close input early enough that the model can
-    still start speaking inside the same window.
+    config rather than hardcoded.
     """
     from jasper.voice.push_to_talk import (
         PTT_MODEL_FIRST_RESPONSE_ALLOWANCE_SEC,
@@ -131,10 +111,6 @@ def test_at_the_shipped_default_the_hold_cap_beats_the_idle_watchdog():
 
 def test_hard_recording_cap_alone_would_lose_the_race():
     """Why the cap is derived rather than just HARD_RECORDING_CAP_SEC.
-
-    Pins the arithmetic that made the first version of this change wrong:
-    at the shipped defaults the 30 s constant sits ABOVE the 20 s idle
-    timeout, so on its own it can never fire.
     """
     from jasper.voice.push_to_talk import HARD_RECORDING_CAP_SEC
 
@@ -216,13 +192,6 @@ def test_hold_cap_bands_and_values(
     the cap value, which of the two degraded-band events (if any) it
     reports, and — at the two values the per-band cases originally checked
     exactly — the WARN's fields.
-
-    "The cap still fires but leaves the model squeezed"
-    (`idle_timeout_too_low`) and "the watchdog reaps the turn before the
-    cap can even fire" (`hold_cap_unreachable`) are different verdicts
-    with different remedies, and an off-by-one in the comparison that
-    separates them would silently report one as the other — hence the
-    boundary rows (5/6) and the point the softer band clears (11).
     """
     from jasper.voice.push_to_talk import PushToTalk
 

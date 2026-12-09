@@ -3,31 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 r"""XSS regression guard for the /assistant/tools/ catalog renderer.
-
-render.js builds card/detail markup from catalog fields (name, summary,
-description, details, labels, category, pack, setup_url) and assigns it via
-innerHTML. The /assistant/tools/ catalog is the marketplace's future home for
-THIRD-PARTY tool text, so the rendering is a security boundary. Two distinct
-defenses, both exercised here:
-
-  * Element/attribute content (name, description, labels, data-tool) is run
-    through escapeHtml, so a `<script>`/`<img>`/`<svg>` payload can't break out.
-  * The setup_url `<a href>` is NOT covered by escaping alone — escapeHtml
-    escapes characters but does not validate origin/scheme, so a `javascript:`
-    href or an off-origin path would survive escaping. render.js's safeSetupUrl
-    must RESOLVE the value against the page origin and drop anything that leaves
-    it — the scheme class (`javascript:`) and the off-origin class, which
-    includes protocol-relative `//host`, the backslash form `/\host`, and the
-    whitespace-obfuscated `/<TAB>/host` / `/<LF>/host` (the URL parser folds
-    "\" -> "/" and strips tab/newline before parsing, so a second-character
-    regex misses these). We assert all are dropped while a real "/assistant/transit/"
-    link still renders.
-
-The conventions test only asserts the escaper is imported and not re-declared;
-this one renders deliberately malicious tools through the real module (via a
-Node harness) and asserts no executable markup survives.
-
-Skips when node isn't on PATH (e.g. a CI image without it).
 """
 import json
 import shutil

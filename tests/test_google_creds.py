@@ -3,12 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Unit tests for jasper.service_state.google_creds.
-
-Covers the registry CRUD + token-file persistence shape. The actual
-google-auth refresh path can't be exercised without a real OAuth
-session, so it's mocked via monkeypatch — we verify the loader's
-'no token file → None' silent-disable contract and the OK path with
-a stand-in Credentials object.
 """
 from __future__ import annotations
 
@@ -110,9 +104,7 @@ def test_default_token_path_blocks_traversal():
 
 def test_add_or_update_preserves_existing_email_when_arg_blank():
     """Re-running OAuth (e.g. user revokes + re-links) shouldn't blow
-    away a previously-fetched email/display_name. The wizard's start-
-    OAuth path constructs a freshly-empty Account before the callback;
-    add_or_update must not overwrite filled-in metadata with blanks."""
+    away a previously-fetched email/display_name."""
     r = GoogleRegistry()
     r.add_or_update(
         GoogleAccount(name="jasper", email="user@example.com",
@@ -166,9 +158,7 @@ _STATE_AND_SECRETS_SH = (
 def test_install_creates_google_dir_setgid():
     """The Google tree's group access (so non-root voice + web can read/write OAuth tokens) is
     set authoritatively by install as root, setgid so tokens the /assistant/google/ wizard writes
-    inherit the group directly. It lives in the jasper-secrets compartment at mode 2770 group
-    jasper-secrets (was the broad 2750 group jasper). Guard the setgid + group so a
-    silently dropped bit can't leave a freshly linked account's tokens unreadable."""
+    inherit the group directly."""
     sh = _STATE_AND_SECRETS_SH.read_text()
     assert "install -d -m 2770 -g jasper-secrets" in sh and "google" in sh, (
         "state-and-secrets.sh must create the jasper-secrets Google tree setgid + "
@@ -224,9 +214,7 @@ def test_load_credentials_missing_refresh_token_returns_none(tmp_path):
 
 def test_load_credentials_returns_credentials_when_valid(tmp_path, monkeypatch):
     """OK path: token file present + parseable + has refresh_token →
-    returns a Credentials object. We monkeypatch the refresh() so the
-    test doesn't hit Google's network endpoint, but the construction +
-    info-merge path runs for real."""
+    returns a Credentials object."""
     path = tmp_path / "tok.json"
     save_token(str(path), refresh_token="1//0gREAL")
     a = GoogleAccount(name="jasper", token_path=str(path))

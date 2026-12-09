@@ -3,12 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """leader_config — the grouping reconciler's CamillaDSP apply arm
-(Increment 5). Pure parts + the fail-closed refusal path (which raises in
-prepare, before any websocket I/O): the restore ladder decision, the
-prior-config stash, and the bonded-leader bake's graph-carrier refusal
-over a roleful/active config. The SUCCESS apply flows do real CamillaDSP
-websocket I/O and are validated on hardware (the doctor's `leader pipe`
-check + grouping runtime health are their backstops)."""
+(Increment 5)."""
 from __future__ import annotations
 
 import json
@@ -124,7 +119,7 @@ def test_bonded_and_restore_names_are_jts_generated():
     """The /sound preserve logic must recognise the reconciler's configs
     as JTS-generated — else a profile save while bonded would refuse with
     the custom-config error (or worse, an unlisted name would be treated
-    as hand-rolled). Pins the _JTS_GENERATED_RE registration."""
+    as hand-rolled)."""
     from jasper.sound.camilla_yaml import is_jts_generated_config
 
     assert is_jts_generated_config(
@@ -138,11 +133,7 @@ def test_bonded_and_restore_names_are_jts_generated():
 async def test_apply_bonded_leader_refuses_active_config(tmp_path, monkeypatch):
     """The leader bake must fail CLOSED over a roleful active-crossover config
     — never silently rewrite it into the stereo pipe (which would drop the
-    crossover/limiter/HP). PR-3 lets a SOLO active baseline host preference EQ,
-    but an active baseline forming a bond is the deferred active×grouping case,
-    so the leader bake still refuses — now with the typed bonded-member reason
-    (it passes member_kwargs, the bonded-bake signal). The refusal raises in
-    prepare, before any websocket swap, so it is hardware-free."""
+    crossover/limiter/HP)."""
     from jasper.multiroom import leader_config
     from jasper.multiroom.config import GroupingConfig
     from jasper.sound.graph_carrier import CarrierCannotHostEq
@@ -218,17 +209,6 @@ def test_solo_restore_emit_is_lenient_under_protected_tweeter(tmp_path, monkeypa
 
 async def _run_solo_restore(tmp_path, monkeypatch) -> Path:
     """Drive ``restore_solo_config``'s re_emit arm; return the written config.
-
-    The re_emit unwind arm (stash missing/gone) is the one place in this module
-    that calls emit_sound_config directly instead of going through
-    member_camilla_kwargs — see
-    test_solo_restore_emit_is_lenient_under_protected_tweeter for why: un-bonding
-    must always succeed.
-
-    The shared apply engine is replaced with a stub that just runs ``prepare``:
-    its locking/validation machinery is unrelated to what these tests pin and
-    would otherwise need a real writer lock path and a CamillaDSP-valid
-    candidate on disk.
     """
     from jasper.multiroom import leader_config
 
@@ -286,12 +266,6 @@ def _unplanned_events(caplog) -> list[dict[str, str]]:
 
 def _solo_restore_yaml(muted=frozenset(), fold=None) -> str:
     """The bytes the un-bond re-emit owes for a given channel plan.
-
-    Reconstructed from the same loaders `prepare` uses, so the comparison is
-    against a real emitter call rather than against another arm of the code
-    under test. The default arguments are the pre-plan call verbatim — the
-    emitter's solo-impact contract makes them byte-identical to passing
-    neither, which is what "byte-identical to today" means here.
     """
     from jasper.sound.camilla_yaml import emit_sound_config
     from jasper.sound.profile import load_profile
@@ -387,14 +361,6 @@ async def test_un_bonding_never_refuses_on_a_valid_topology_with_a_bad_field(
     tmp_path, monkeypatch, caplog
 ):
     """The case the corrupt-topology pins above cannot reach.
-
-    Those two die at an earlier gate — one is not JSON, the other has the wrong
-    `kind` — so neither exercises a topology that is valid all the way to a
-    single bad FIELD. This one is a well-formed mono layout whose
-    `hardware.device_id` is a JSON number: nothing refuses it until the schema
-    validates that field, which is exactly where an escaping error would reach
-    `apply_dsp_config`, be wrapped as `DspApplyError`, and re-raise — refusing
-    the un-bond this path forbids refusing.
     """
     import json as _json
 

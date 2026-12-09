@@ -3,12 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The shared JSON data-island helper + its conventions guard.
-
-`jasper.web.chrome.json_island` is the way a wizard page hands data to
-its ES module: it owns the json.dumps + `<`/`>`/`&` JSON-unicode escaping
-that keeps untrusted strings from closing the inline ``<script>`` element
-early. The conventions test at the bottom keeps the next wizard from
-hand-rolling an island without the guard.
 """
 from __future__ import annotations
 

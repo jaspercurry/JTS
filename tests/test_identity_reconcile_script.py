@@ -3,23 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Test the deploy/bin/jasper-identity-reconcile shell script.
-
-The reconciler is the single writer of /var/lib/jasper/identity.env —
-the snapshot of OS hostname vs Avahi's effective (post-collision-
-rename) name vs the configured JASPER_HOSTNAME that the management
-allowlist, /state, and doctor consume. Exercised under bash with fake
-`hostname` and `busctl` executables on PATH and the file paths pointed
-at tmp_path, mirroring tests/test_wifi_guardian_script.py.
-
-Two contracts beyond the field values:
-
-  * Journal discipline — the script runs every 5 minutes forever, so
-    steady-state ticks must be SILENT (events record transitions; the
-    persistent state lives in the file, /state, and the doctor).
-    `--reason manual` always logs: an operator invoking it by hand is
-    asking for the answer.
-  * Write hygiene — atomic fixed-name tmp + rename, so a run killed
-    mid-write can never accumulate unique-name litter.
 """
 from __future__ import annotations
 
@@ -299,8 +282,6 @@ def test_install_enables_timer_with_now():
     """`systemctl enable` alone arms a timer for the NEXT boot but
     leaves it inactive until then — the enable-vs-start trap that
     shipped 2026-06-11 (timer dead until reboot; caught by hardware
-    validation, with the doctor's snapshot-staleness warn as backstop).
-    The installer must use `enable --now` so the 5-min re-check loop is
-    live from the first deploy."""
+    validation, with the doctor's snapshot-staleness warn as backstop)."""
     install_sh = installer_text()
     assert "systemctl enable --now jasper-identity-reconcile.timer" in install_sh

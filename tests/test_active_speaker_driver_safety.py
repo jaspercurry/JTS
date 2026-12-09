@@ -347,14 +347,6 @@ def test_prompt_projects_driver_identity_installation_and_build_notes() -> None:
 
 def test_prompt_states_the_crossover_vocabulary_the_saver_accepts() -> None:
     """The ask and the refusal read the same sets.
-
-    ``design_draft`` refuses a ``crossover_candidates`` entry outside the
-    compiler's vocabulary, and the prompt used to give only a shape example —
-    so a researcher could return a filter or slope the save would reject with
-    nothing in the ask having said so. Derived from the same accessors the
-    entry gate and the wizard pickers read, so a widened
-    ``SUPPORTED_CROSSOVER_TYPES`` / ``SUPPORTED_LR_ORDERS`` reaches this
-    surface too.
     """
     from jasper.active_speaker.declaration_vocabulary import (
         supported_declaration_filter_types,
@@ -382,15 +374,7 @@ def test_prompt_states_the_crossover_vocabulary_the_saver_accepts() -> None:
 
 
 def test_prompt_asks_only_for_fields_with_a_consumer() -> None:
-    """The ask is a strict subset of what the parser accepts. Three fields were
-    dropped from it: two have no computational consumer — one prefills an
-    Advanced field the operator can type (recommended_lowpass_hz), the other is
-    display-only with a fallback (manufacturer) — and one asserts level
-    authority that belongs to measurement and the operator (gain_offset_db).
-    Acceptance is unchanged for those three;
-    ``test_dropped_ask_fields_are_still_accepted_and_normalised`` pins it. The
-    tuple below carries two more keys that are absent from the ask for their
-    own reasons, each noted inline."""
+    """The ask is a strict subset of what the parser accepts."""
 
     topology = mono_output_topology(card_id=None)
     prompt = build_driver_research_prompt(
@@ -546,9 +530,7 @@ def test_passive_full_range_component_has_research_only_physical_target() -> Non
 def test_prompt_asks_for_driver_class_and_geometry_but_never_pad() -> None:
     """#1665: driver_class/radiating_diameter_mm are AI-researchable and must
     appear in the result-shape JSON; pad is operator-only and must never be
-    prompted for.  ``horn_coverage_deg`` was researchable too, until #2872
-    deleted it for never having gained a reader; see
-    ``test_prompt_asks_only_for_fields_with_a_consumer``."""
+    prompted for."""
     topology = mono_output_topology(card_id=None)
     request = build_driver_research_context(topology, _operator_inputs())
     prompt = build_driver_research_prompt(request)
@@ -565,10 +547,7 @@ def test_prompt_asks_for_driver_class_and_geometry_but_never_pad() -> None:
 
 
 def test_dropped_ask_fields_are_still_accepted_and_normalised() -> None:
-    """The ask shrank; acceptance did not.  A reply that still carries the
-    fields the prompt stopped asking for — an older chat, a more thorough
-    model, a hand-edited paste — must validate and normalise exactly as before,
-    or slimming the prompt would have silently become a schema change."""
+    """The ask shrank; acceptance did not."""
 
     topology = mono_output_topology(card_id=None)
     request = build_driver_research_context(
@@ -690,13 +669,6 @@ def test_v2_result_rejects_invalid_shapes(patch, code):
 
 def test_a_typed_protection_value_the_derivation_replaced_is_disclosed() -> None:
     """"Derived" alone hid the case that costs the operator something.
-
-    /sound/ renders an editable high-pass cutoff and slope, and the projection
-    overwrites both from the declared low limit. A household that deliberately
-    typed a STRICTER number was told only that the field was derived — never
-    that their own entry had been superseded, or by what. The unknowns are what
-    the confirm gate shows before anything is frozen, so that is where the
-    replacement has to be named.
     """
 
     topology = mono_output_topology(card_id=None)
@@ -725,9 +697,6 @@ def test_a_typed_protection_value_the_derivation_replaced_is_disclosed() -> None
 
 def test_an_untouched_typed_high_pass_discloses_no_replacement() -> None:
     """The control: the disclosure is a signal, not a line on every save.
-
-    A declaration whose typed high-pass already equals its derivation must not
-    claim anything was replaced.
     """
 
     topology = mono_output_topology(card_id=None)
@@ -741,9 +710,6 @@ def test_an_untouched_typed_high_pass_discloses_no_replacement() -> None:
 
 def _de250_manual() -> dict:
     """``_manual_settings`` with the tweeter declaring B&C's real DE250 pair.
-
-    "Recommended Crossover 1.6 kHz — 12 dB/oct. or higher slope high-pass
-    filter", which is the declaration the 2026-08-23 owner ruling was made on.
     """
 
     manual = deepcopy(_manual_settings())
@@ -762,11 +728,6 @@ def _de250_manual() -> dict:
 def test_a_computed_target_carries_the_declared_pair_beside_its_projections(
 ) -> None:
     """The un-fusing (#2897). Two slopes, both on the record, distinguishable.
-
-    Before this, a confirmed target held only ``max(published, 24)`` on the
-    derived protective high-pass, and no reader could recover what the
-    manufacturer actually printed — which is how the topology gate came to
-    refuse a household's order-2 pin against a 24 no datasheet contains.
     """
 
     topology = mono_output_topology(card_id=None)
@@ -983,17 +944,6 @@ def test_code_policy_refuses_unsafe_peak_and_highpass() -> None:
 def test_an_implausible_low_limit_refuses_the_research_reply_and_warns_the_typist(
 ) -> None:
     """#2874's author split, both arms, on the same number.
-
-    Owner ruling 2026-08-22: declared values are the only refusing authority.
-    So the plausibility band -- which is anchored on the class table -- keeps
-    its teeth exactly where the author is a machine, and becomes a disclosure
-    where the author is the household:
-
-    * a RESEARCH REPLY carrying 700 Hz for a tweeter whose class band is
-      [1250, 20000] is refused at intake, so the number never becomes a
-      declaration anyone has to un-declare;
-    * the SAME 700 Hz typed by hand SAVES, with a warning. The tinker box
-      trusts its owner and says so first.
     """
 
     topology = mono_output_topology(card_id=None)
@@ -1080,19 +1030,6 @@ def test_an_unknown_driver_type_is_disclosed_on_the_computed_profile() -> None:
 def test_declared_compression_driver_style_clears_jts3_shaped_plan() -> None:
     """JTS3 hardware punch #14: a B&C DE250-8 compression tweeter with a real
     ~1.8-2.5 kHz crossover plan.
-
-    WHAT CLEARS THE PLAN MOVED with #2603. It used to be the driver_style
-    declaration: an unknown-style tweeter got the conservative 5000 Hz class
-    floor, that floor VETOED the plan, and declaring compression_driver lowered
-    the veto to 2000 Hz. Since the 2026-08-17 ruling the class figure is not a
-    veto at all -- what clears the plan is declaring the driver's own published
-    minimum recommended crossover, which for the DE250 is B&C's 1.6 kHz. That
-    is the collapse: one declared number, and both the protective high-pass
-    and the hard band's floor follow it. (A third follower, the crossover
-    search band's floor, went with the field in #2870.)
-
-    driver_style still matters, and this test still pins it -- as the
-    plausibility anchor and as the ``code_owned_policy`` the profile freezes.
     """
     jts3_manual = _manual_settings()
     tweeter = jts3_manual["drivers"][1]
@@ -1373,17 +1310,6 @@ _TWEETER_STYLE_FLOORS = [
 
 def test_tweeter_style_floor_mirror_covers_every_registered_style() -> None:
     """The mirror above must not silently omit a style the policy registers.
-
-    Every test that parametrizes over ``_TWEETER_STYLE_FLOORS`` is only as
-    broad as this list, so an omission narrows them all without failing
-    anything. Verified to bite: adding a style to ``_STYLE_HIGH_PASS_HZ``
-    alone left the whole suite green before this assertion existed.
-
-    One-directional on purpose. The reverse — a mirror entry policy does not
-    know — is already caught, because an unregistered style resolves to the
-    unknown-style fallback and its parametrized floor assertion then fails.
-    Same shape as ``tests/test_driver_style_floor_contract.py``, which pins
-    the JS display copy of this same table.
     """
 
     from jasper.active_speaker.driver_protection import _STYLE_HIGH_PASS_HZ
@@ -1402,22 +1328,6 @@ def test_prompt_result_shape_template_is_storable_not_gate_refused(
     expected_floor: float,
 ) -> None:
     """The template taught shapes the gate then refused (#2186 leg 1).
-
-    Two defects, both of which produced blockers from the very example the
-    assistant was told to copy: ``"max_effective_peak_dbfs": null`` normalised
-    away to nothing (``tweeter:max_effective_peak_dbfs_missing``), and a fixed
-    high-pass cutoff that no tweeter style's floor cleared.
-
-    Fixing the cutoff to one constant only moved the defect: 3000 clears a dome
-    but is refused for planar, ribbon, supertweeter, and an undeclared tweeter.
-
-    The durable property is not that this test catches a future style — it does
-    not, and cannot: the worked example is *derived* from ``_STYLE_HIGH_PASS_HZ``,
-    so a newly registered style is correct by construction and adding one leaves
-    this green. What this proves is that the derivation itself is right, run
-    through the REAL gate for every style the policy registers today;
-    ``test_tweeter_style_floor_mirror_covers_every_registered_style`` is what
-    keeps "every style" true as the registry grows.
     """
 
     prompt = _mono_prompt(style)
@@ -1487,11 +1397,6 @@ def test_prompt_result_shape_template_is_storable_not_gate_refused(
 
 def test_prompt_asks_for_a_best_estimate_declared_with_a_source() -> None:
     """The ask ranks its own answers instead of stonewalling on null.
-
-    #2195 changed the *kind* of estimate asked for.  "Conservative" is gone:
-    safety lives in the clamps below, and prompt-level lowballing only costs
-    performance.  What replaces it is best-number-plus-declaration-plus-source,
-    so the operator can arbitrate rather than inherit a timid guess.
     """
 
     prompt = _mono_prompt()
@@ -1536,10 +1441,6 @@ def test_prompt_asks_for_a_best_estimate_declared_with_a_source() -> None:
 
 def test_prompt_template_provenance_is_a_subset_of_what_the_parser_accepts() -> None:
     """ask ⊂ accept: every key the template teaches must normalise.
-
-    The #2186 postmortem's leg 1 was exactly this — the RESULT SHAPE taught a
-    shape the gate refused — so the new ``source`` key gets the same mechanical
-    check rather than an argument that it is fine.
     """
 
     from jasper.active_speaker.driver_safety import _normalise_field_provenance
@@ -1657,15 +1558,6 @@ def test_protection_policy_view_reads_policy_never_restates_it(
     expected_floor: float,
 ) -> None:
     """The page's policy echo is derived, per target, from the one owner.
-
-    Nine registered styles with five distinct floors: a hand-written constant
-    cannot satisfy all of them, so this fails the moment the view stops calling
-    ``driver_protection_profile``.  ``role_class`` travels too, so /sound/ never
-    keeps its own copy of which roles are high-frequency.
-
-    With no visible declaration the resolved low limit IS the class figure --
-    and says so.  The declared case is
-    ``test_the_policy_view_publishes_the_resolved_floor_with_its_provenance``.
     """
 
     from jasper.active_speaker.driver_protection import driver_protection_profile
@@ -1712,11 +1604,6 @@ def test_protection_policy_view_reads_policy_never_restates_it(
 
 def test_the_policy_view_publishes_the_resolved_floor_with_its_provenance() -> None:
     """#2874's confusion surface, closed on the view the draft carries.
-
-    The draft on jts3 showed ``recommended_highpass_hz: 1600`` beside an
-    unlabelled ``min_highpass_hz: 2000`` with nothing saying which bounds the
-    corner, and two readers independently took the 2000 for a second floor.
-    The view now answers that question in the same document.
     """
 
     from jasper.active_speaker.driver_safety import driver_protection_policy_view
@@ -1788,13 +1675,6 @@ def test_prompt_limits_are_read_from_code_policy_not_restated(
     expected_floor: float,
 ) -> None:
     """The bounds in the ask come from the one owner of that policy.
-
-    Four styles with four different floors: a prose constant cannot satisfy
-    all of them, so this fails the moment someone hand-writes a number here
-    instead of reading ``driver_protection_profile``.  Naming the bound is
-    what lets an ESTIMATE land on the first try; the gate still refuses an
-    out-of-bounds value on its own, so telling the researcher can only
-    narrow the answer, never widen what is accepted.
     """
 
     from jasper.active_speaker.driver_protection import driver_protection_profile
@@ -1869,10 +1749,6 @@ def test_protection_filter_without_numbers_is_refused(declared) -> None:
 
 def _cx120_safety(role: str, *, tweeter_peak_dbfs: float = -65) -> dict:
     """The safety block an estimating researcher returns for one CX120 section.
-
-    ``tweeter_peak_dbfs`` is a knob only because the declared tweeter peak is a
-    SENTINEL downstream — see
-    ``test_cx120_declared_ceiling_delegates_but_one_db_quieter_is_literal``.
     """
 
     if role == "woofer":
@@ -2026,10 +1902,6 @@ def _cx120_setup() -> tuple[OutputTopology, dict, dict]:
 
 def test_cx120_honest_null_reply_is_refused_loudly_never_dropped() -> None:
     """Direction 1: the artifact that deadlocked jts5 fails LOUDLY.
-
-    It stays unstorable — a declared-but-numberless protective filter is not a
-    thing this contract can freeze — but the refusal names the entry and the
-    fix instead of the packet vanishing with its provenance and sources.
     """
 
     topology, manual, request = _cx120_setup()
@@ -2092,16 +1964,6 @@ def _cx120_profile(*, tweeter_peak_dbfs: float | None) -> dict:
 
 def test_the_ask_no_longer_writes_a_level_ceiling_it_will_read_back() -> None:
     """The retired round trip, pinned as its own absence.
-
-    Until 2026-08-23 the ask emitted a class-default tweeter peak in RESULT
-    SHAPE and named the same figure under LIMITS, then
-    ``resolve_driver_excitation_ceilings`` read a declared value EQUAL to that
-    figure as "no driver-specific level intent". Every link of that chain was
-    this file writing a number and this file reading it back as a declaration.
-
-    What replaces it: the ask emits no level ceiling anywhere, and the
-    delegation is carried by the field's ABSENCE — a provenance fact rather
-    than a magic value.
     """
 
     from jasper.active_speaker.driver_protection import driver_protection_profile
@@ -2149,12 +2011,6 @@ def test_the_ask_no_longer_writes_a_level_ceiling_it_will_read_back() -> None:
 
 def test_prompt_asks_for_a_published_level_limit_or_none_at_all() -> None:
     """The guidance has to survive being read literally.
-
-    Two earlier drafts failed that. One said "use the ceiling listed under
-    LIMITS" and then "a ceiling is not a recommendation" two clauses later.
-    The one after it steered a reply onto a class figure this file had
-    written — honest about the delegation, but still a round trip through the
-    researcher. The ask now states one rule with no number in it.
     """
 
     prompt = _mono_prompt()
@@ -2223,12 +2079,6 @@ def test_estimate_provenance_never_buys_past_a_code_policy_clamp(
     expected_code: str,
 ) -> None:
     """The non-negotiable half of the ruling.
-
-    Widening where a number may come from is not widening what it may be. An
-    out-of-bounds value carrying impeccable research provenance is refused
-    exactly as an out-of-bounds hand-typed one is — and refused by name rather
-    than silently clamped, so the operator can raise the bound deliberately or
-    fix the value.
     """
 
     topology = _topology_with_tweeter_style("dome_tweeter")

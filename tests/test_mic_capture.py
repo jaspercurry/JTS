@@ -151,10 +151,7 @@ async def test_direct_capture_closes_device_when_lifecycle_fails(
 
 
 async def test_udp_capture_drops_empty_datagram():
-    """Zero-length UDP packets are legal but useless. Drop without
-    crashing — `np.frombuffer(b'', dtype=int16)` would otherwise
-    yield a zero-element array, which would be silently misleading
-    downstream."""
+    """Zero-length UDP packets are legal but useless."""
     cap = UdpMicCapture(host="127.0.0.1", port=0)
     async with cap as bound:
         port = bound._transport.get_extra_info("sockname")[1]
@@ -225,11 +222,6 @@ def test_absent_mic_capture_failure_logs_one_warning_not_a_cascade(monkeypatch, 
 
 async def test_mic_callback_downsamples_a_48k_card_without_scipy(monkeypatch):
     """The decimating mic path resamples on `jasper.playback_state.dsp_numpy`.
-
-    scipy is ~58 MB resident for the life of jasper-voice, whose
-    `jts-mic.slice` sets `MemorySwapMax=0` (issue #3697), and the callback
-    is the one place the mic path could reach for it. Blocking the import
-    here fails a reintroduced `from scipy.signal import ...` outright.
     """
     monkeypatch.setitem(sys.modules, "scipy", None)
     monkeypatch.setitem(sys.modules, "scipy.signal", None)

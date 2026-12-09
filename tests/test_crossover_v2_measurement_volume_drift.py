@@ -3,9 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Driver and summed playback must prove the fader before emitting audio.
-
-The shared composer reads the session level under the DSP writer lock.
-A wrong or unreadable level refuses playback without writing the fader.
 """
 
 from __future__ import annotations
@@ -83,13 +80,6 @@ def test_fader_matches_is_the_one_agreement_test(observed, agrees):
 
 def _fader(*, value: Any, sticks: bool = True) -> Any:
     """A fader stand-in: one live value, plus a setter that may not stick.
-
-    The setter is for the plan's own drains (``open``/``close``), which do
-    write. The hold does not — it takes the getter alone.
-
-    ``sticks=False`` is the case worth naming — the setter reports success and
-    the fader does not move, which is what "something else owns the volume"
-    looks like from here.
     """
     state: dict[str, Any] = {"value": value, "writes": [], "reads": 0}
 
@@ -118,13 +108,6 @@ def test_an_undrifted_fader_costs_one_read_and_no_write():
 
 def test_a_drifted_fader_is_disclosed_and_then_refused_without_a_write(caplog):
     """The T1-1 fix as wave 5 leaves it: prove, disclose, refuse.
-
-    A fader left off the declared level is DISCLOSED — a silent disagreement is
-    how a whole campaign of stimuli can play at the wrong level without one
-    line of evidence — and then refused, because establishing the level is
-    ``SessionVolumePlan.open``'s job and a per-stimulus repair here was a
-    SECOND writer moving the fader behind the session's back. Nothing is
-    written: the fader is left exactly where the refusal found it.
     """
     fader = _fader(value=HOUSEHOLD_DB)
     with caplog.at_level(logging.WARNING, logger=LATCH_LOGGER):
@@ -157,14 +140,6 @@ def test_a_drifted_fader_is_disclosed_and_then_refused_without_a_write(caplog):
 )
 def test_an_unprovable_fader_refuses_rather_than_returning(value, why, observed):
     """...and reports the observation it ACTUALLY made in each case.
-
-    ``observed_db`` is the discriminator: an empty value means "could not
-    read". It only
-    discriminates because the proving re-read is unconditional and independent:
-    the refusal names a reading JTS actually took, not one inferred from an
-    earlier round-trip. That is the ``locate_failed`` #2085 class — copy
-    stating an observation JTS never made — inside the change that exists to
-    close it.
     """
     fader = _fader(value=value)
     with pytest.raises(MeasurementFaderDrift) as raised:
@@ -197,8 +172,7 @@ def test_an_empty_observed_db_means_unreadable_and_nothing_else(caplog):
     """The one clean discriminator on the refusal line, asserted as a
     biconditional rather than in one direction: a fader that could not be read
     reports empty, and a fader that read and is simply not at the declared
-    level reports the value it read. It is a reading JTS took, never an
-    inference, because the proving re-read is unconditional."""
+    level reports the value it read."""
     wrong = _refusal_fields(caplog, _fader(value=HOUSEHOLD_DB))
     unreadable = _refusal_fields(caplog, _fader(value=None))
 
@@ -207,11 +181,7 @@ def test_an_empty_observed_db_means_unreadable_and_nothing_else(caplog):
 
 
 def test_a_transiently_unreadable_fader_is_proven_by_the_re_read_not_refused():
-    """Disclose, never force. A read that misses once and answers on the
-    INDEPENDENT re-read has still proven the level, so the capture proceeds —
-    the refusal is for a level that cannot be established, not for one
-    round-trip that missed. Nothing moved the fader in between; the second read
-    simply found what the first could not."""
+    """Disclose, never force."""
     answers: list[Any] = [None, DECLARED_DB]
 
     async def get_db() -> Any:
@@ -274,8 +244,7 @@ def test_the_drift_copy_names_the_observation_and_never_a_cause():
     """Two conditions reach this code — a fader that will not hold, and one
     that cannot be read at all — so copy asserting that something CHANGED the
     volume would be false for the second and would send that household after a
-    cause nobody measured. `locate_failed`'s #2085 lesson, applied before it
-    could bite: the sentence says what JTS could not confirm."""
+    cause nobody measured."""
     message = REASON_REGISTRY[REASON_MEASUREMENT_VOLUME_DRIFT].message
     assert "could not confirm" in message
     for cause in ("changed the volume", "moved while", "something else"):
@@ -353,9 +322,7 @@ def _open_plan(tmp_path, *, at_db: float = DECLARED_DB):
 def test_the_plan_holds_its_own_declared_volume(tmp_path):
     """The stateful seam: the plan proves against the volume IT opened, so the
     capture path never has to carry a second copy of that number — and it
-    returns the reading it actually TOOK, not the target it checked against.
-    The two differ here by less than the tolerance, which is the only way to
-    tell those apart."""
+    returns the reading it actually TOOK, not the target it checked against."""
     plan, fader = _open_plan(tmp_path)
     fader.state["value"] = DECLARED_DB + 0.8 * READBACK_TOLERANCE_DB
     assert asyncio.run(
@@ -366,11 +333,6 @@ def test_the_plan_holds_its_own_declared_volume(tmp_path):
 
 def test_a_drained_plan_still_reports_its_volume_and_must_not_hold_it(tmp_path):
     """THE SAFETY GUARD ON THE FIX ITSELF.
-
-    ``_mark_unresolved`` copies ``measurement_volume_db`` forward, so a plan
-    that FAILED to restore still reports the declared volume. Reading that
-    field unguarded would let a hold raise the fader back up on a speaker whose
-    session had just given up — so the readiness check, not the field, decides.
     """
     plan, fader = _open_plan(tmp_path)
     # A restore that cannot be confirmed: the setter reports success and
@@ -431,15 +393,6 @@ def test_a_drain_that_confirmed_but_could_not_persist_still_holds_nothing(
     tmp_path, caplog
 ):
     """The third case in "either precedes the drain or sees the drained state".
-
-    Serializing against the drains is necessary and was not sufficient: a drain
-    can fail PARTWAY — the fader confirmed on the hardware, then an OSError
-    writing the resolved marker (read-only or full ``/var/lib/jasper``). While
-    ``_clear_resolved`` persisted BEFORE clearing, that raised out with the
-    plan still ``active`` and ``measurement_volume_db`` intact, so
-    ``assert_ready`` passed and the next hold commanded −12.5 onto a speaker
-    sitting at the emergency floor: **+47.5 dB**. Clearing in-memory first is
-    what closes it, and the CRITICAL line is what keeps the lost marker loud.
     """
     from jasper.active_speaker import session_volume_plan as plan_mod
 
@@ -485,15 +438,6 @@ def test_a_drain_that_confirmed_but_could_not_persist_still_holds_nothing(
 
 def test_the_hold_serializes_against_a_concurrent_drain(tmp_path):
     """The reason this lives on the plan and not at the capture seam.
-
-    A ceiling enforcement and a capture's hold can be in flight at once — the
-    ceiling is enforced from envelope reads, on a different call path. Without
-    the shared restore lock the hold could read "ready", the drain could
-    restore the household volume, and the hold could then write the
-    measurement volume back onto a plan that no longer has an owner to restore
-    it. Under the lock the hold either precedes the drain or sees the drained
-    state, and this asserts the SECOND ordering: the fader ends at the
-    household level, not above it.
     """
     plan, fader = _open_plan(tmp_path)
     fader.state["value"] = HOUSEHOLD_DB
@@ -522,9 +466,6 @@ def test_the_hold_serializes_against_a_concurrent_drain(tmp_path):
 
 class _StubCam:
     """A CamillaDSP stand-in with one live fader, and a setter nothing calls.
-
-    ``volume_writes`` is the instrument: the hold reads, so an empty list is
-    the assertion that this seam did not grow a second writer back.
     """
 
     def __init__(self, *, volume_db: float) -> None:
@@ -566,14 +507,6 @@ class _Window:
 
 class _Plan:
     """A session-volume plan stand-in for the SEAM tests.
-
-    It shares the real plan's DELEGATION — the same :func:`hold_fader_at` — so
-    these tests drive the real primitive, while staying free of the durable
-    state file and of the real plan's loop-bound restore lock (which one
-    ``asyncio.run`` per ``_drive`` call cannot share). It does NOT re-implement
-    the real readiness rule; it is simply configured ready or not. The real
-    plan's own readiness and locking are tested above, against the real
-    ``SessionVolumePlan``.
     """
 
     def __init__(
@@ -716,11 +649,6 @@ def test_a_drifted_fader_refuses_the_capture_before_any_audio(
     monkeypatch, tmp_path, phase
 ):
     """A fader that cannot be proven refuses the capture rather than banking it.
-
-    **"Nothing is emitted" is asserted, not merely implied by the raise.** The
-    caller owns ``played`` so the record survives the exception: catching the
-    refusal alone passes just as happily with the hold moved AFTER the
-    stimulus, which is the mutation this whole file exists to fail.
     """
     played: list[str] = []
     cam = _StubCam(volume_db=HOUSEHOLD_DB)
@@ -737,10 +665,6 @@ def test_a_drifted_fader_refuses_the_capture_before_any_audio(
 @pytest.mark.parametrize("phase", [PHASE_CHECK, PHASE_VERIFY])
 def test_an_undrifted_capture_still_plays(monkeypatch, tmp_path, phase):
     """The happy path is untouched: no write, no refusal, audio emitted.
-
-    This is also what proves the ``on_emit`` sampler the refusal tests rely on
-    is LIVE — an empty ``seen_at_emit`` over there is only evidence if a
-    capture that does emit fills it (#2198).
     """
     seen_at_emit: list[float] = []
     cam = _StubCam(volume_db=DECLARED_DB)
@@ -784,20 +708,6 @@ def test_a_loud_fader_emits_no_audio_and_is_never_written_down(
     monkeypatch, tmp_path, phase
 ):
     """THE LOUD DIRECTION, at the seam rather than at the primitive.
-
-    #2925's own account: "It was wrong quiet that night; the identical seam
-    reversed is the LOUD direction." Whatever left the fader hot — a household
-    level above the measurement volume, an authoritative UI/remote write, a
-    racing writer — the stimulus must not be emitted at it, because the
-    excitation ledger admitted the program against the DECLARED volume. Both
-    branches must refuse, and must do so before the WAV handoff — the ordering
-    is asserted, not inferred, by recording the fader at the moment audio is
-    emitted.
-
-    **The hold is not what brings a loud household down**; establishing the
-    measurement volume is ``SessionVolumePlan.open``'s one set-and-confirm.
-    A per-stimulus pull-down here was a second writer, and its absence is
-    asserted: no write is attempted, and no audio leaves at the hot level.
     """
     seen_at_emit: list[float] = []
     played: list[str] = []
@@ -819,12 +729,6 @@ def test_a_loud_fader_that_will_not_come_down_emits_nothing(
     monkeypatch, tmp_path, phase
 ):
     """The other half of the loud direction: what happens to the FADER.
-
-    Nothing comes down, because nothing here writes — so the speaker is left
-    exactly as hot as it was found, and the only protection is that no audio
-    was ever handed to it. The test above owns "nothing was emitted"; this one
-    owns "and the level was left alone", which is the state a household is
-    actually sitting in after the refusal.
     """
     played: list[str] = []
     cam = _StubCam(volume_db=LOUD_HOUSEHOLD_DB)
@@ -859,12 +763,6 @@ def test_an_unready_plan_never_gets_its_fader_raised(monkeypatch, tmp_path, phas
 
 def test_the_in_tolerance_hold_leaves_a_positive_liveness_line(tmp_path, caplog):
     """THE ACCEPTANCE CRITERION'S OTHER HALF (#2929 gate, safety SF3).
-
-    "No disagreement line" is only evidence if a hold that never RAN looks
-    different from one that ran and agreed. Absence cannot carry that on its
-    own — the #2198 instrument-silence lesson — so the in-tolerance path says
-    so. It is the only trace a healthy capture leaves now that the hold writes
-    nothing at all.
     """
     plan, fader = _open_plan(tmp_path)
 

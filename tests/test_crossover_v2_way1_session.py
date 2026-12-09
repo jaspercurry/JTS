@@ -3,12 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The recommissioning session's walk on a 1-way passive main.
-
-One amp channel, ``full_range_passive`` mains, no local subwoofer, no crossover
-region: the session opens, measures its plant with ONE routed solo, fits and
-compiles a single-branch baseline, and grades the result. A 1-way declares no
-corner, delay, polarity or inter-branch trim, so those axes are absent by name
-rather than defaulted.
 """
 
 from __future__ import annotations
@@ -198,9 +192,6 @@ def test_the_one_way_preset_emits_a_protected_neutral_program_graph():
 
 def _way1_ready_to_apply_payload(tmp_path):
     """One way-1 round's banked solo, compiled to a ready-to-apply profile.
-
-    The shape is the subless passive main PAIR: its mono sibling declares one
-    physical output and the active ring's accept-set starts at two.
     """
     from tests.apply_fixtures import prepare_candidate
     from tests.active_speaker_fixtures import (
@@ -223,11 +214,6 @@ def _way1_ready_to_apply_payload(tmp_path):
 
 def test_a_way1_round_compiles_and_writes_a_single_branch_baseline(tmp_path):
     """The whole Phase-2 loop, end to end: banked solo -> profile on disk.
-
-    Non-negotiable tier (hearing): ceiling, headroom charge and per-branch
-    limiter, asserted structurally on a profile carrying a real fitted
-    linearization, so a way-1 apply cannot ship a chain whose limiter was
-    dropped with the crossover it never had.
     """
     payload = _way1_ready_to_apply_payload(tmp_path)
 

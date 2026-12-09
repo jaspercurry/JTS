@@ -121,10 +121,6 @@ async def test_reconcile_current_dsp_re_emits_through_the_live_endpoint(
 ):
     """THE #2339 REPRODUCTION: the statefile is on the ring graph rung 1
     published while the RUNNING CamillaDSP still has the pre-arm one.
-
-    Nothing in rungs 1-2 reloads Camilla, so that lag is the normal mid-ladder
-    state jts3 was clobbered in. ``already_current`` is the other direction:
-    the deploy still refreshes the artifact and must change nothing else.
     """
     from jasper.sound.runtime import reconcile_current_dsp
 
@@ -167,11 +163,7 @@ async def test_reconcile_current_dsp_re_emits_through_the_live_endpoint(
 async def test_a_sound_save_preserves_the_boxs_endpoint(
     applied_box, tmp_path, monkeypatch,
 ):
-    """A household EQ save changes the EQ, never the transport (#2337).
-
-    ``/sound/eq/`` and ``/sound/speaker/`` both land on ``load_profile_config``; pre-fix
-    a taste-EQ save disarmed the box and the reconcilers converged it to
-    loopback."""
+    """A household EQ save changes the EQ, never the transport (#2337)."""
     from jasper.sound.runtime import load_profile_config
 
     topology, applied = applied_box
@@ -228,11 +220,6 @@ async def test_the_layer_a_binding_judges_crossover_never_the_transport(
     applied_box, mutation, status,
 ):
     """Arming a box is not crossover drift and must not block room correction.
-
-    ``camilla_readback`` is what the applying surface actually hands this check
-    (``get_active_config_raw()``: comments dropped, scalars re-rendered);
-    ``crossover_drift`` moves a REFERENCED post-split filter, inside the
-    projection the fingerprint binds, so the check is not merely inert.
     """
     topology, applied = applied_box
     ring_graph = _graph_for(topology, applied, RING_ACTIVE_PLAYBACK_DEVICE)
@@ -374,7 +361,7 @@ async def test_boot_anchor_derives_the_ring_device_block(
     """On an armed box the anchor is NOT refused, and every half of its device
     contract is the ring's — each value asserted against its OWNER, since a
     literal would pass against a graph that had drifted from what fan-in
-    declares. Both routes: the production marker and an explicit override."""
+    declares."""
     from jasper.active_speaker.camilla_yaml import active_emit_devices
     from jasper.dsp_control.fanin_coupling import (
         RING_CAMILLA_CHUNKSIZE,
@@ -422,11 +409,6 @@ async def test_the_derived_device_block_is_byte_identical_off_the_ring(
     commissioning_box, tmp_path, monkeypatch, device,
 ):
     """Off the ring the derived block reproduces the PRE-CHANGE bytes exactly.
-
-    The blast-radius bound for #2364 and #2412 Wave 1, proven by REPLAYING the
-    emit staging just made minus the device kwargs — literally the pre-change
-    call shape, with the defaults re-read from the emitter's own signature
-    rather than hand-copied into a table that would rot.
     """
     from jasper.active_speaker.camilla_yaml import emit_active_speaker_commissioning_config
     from jasper.active_speaker.camilla_yaml.devices import ActiveEmitDevices
@@ -460,10 +442,6 @@ async def test_the_derived_device_block_is_byte_identical_off_the_ring(
 
 def _leaf_paths(node, prefix: str = "") -> dict[str, Any]:
     """Flatten a parsed YAML document to ``{dotted.path: scalar}``.
-
-    Over the PARSED document: comments, key order and quoting style are not part
-    of the contract, and a text diff would report all three as changes while
-    missing a value that moved between two equivalent spellings.
     """
     out: dict[str, Any] = {}
     if isinstance(node, dict):

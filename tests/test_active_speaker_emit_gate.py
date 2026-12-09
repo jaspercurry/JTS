@@ -3,31 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """L0 graph-safety emit gate: no active-speaker graph ships an unprotected tweeter.
-
-Pins the load-bearing L0 hearing-safety invariant: an output carrying a tweeter /
-compression-driver role MUST have a protective high-pass (its crossover
-high-pass and/or a dedicated protective high-pass) whose corner is high enough
-to keep the low-frequency excursion hazard band off the driver. A compression
-driver is ~25 dB more sensitive than the woofer, so a graph that routes
-full-range program to a bare (or too-low-crossed) tweeter output is a shrill /
-hot-tweeter hazard.
-
-Two layers are pinned:
-
-* the shared normalise-then-predicate primitive
-  (``graph_safety.unprotected_tweeter_outputs`` over a ``GraphView``): a flat
-  graph with a tweeter role is flagged; a properly crossed-over graph is clean;
-  a graph with no tweeter role (passive full-range) is clean — never over-blocked;
-  a too-low corner is flagged; a pre-split program-bus high-pass does NOT
-  false-PASS a post-split tweeter output;
-* the fail-closed wiring at the ``camilla_yaml`` active-speaker emit gate: EVERY
-  one of the four DAC emitters refuses (raises + logs) a graph whose tweeter
-  output lost its high-pass, and passes a normal protected graph.
-
-The active emitters wire the protection by construction, so the "flat + tweeter
-role" emit case is provoked by stripping the tweeter high-pass from the chain
-builder each emitter uses — proving the gate on each is a real guard, not
-decorative (deleting a gate call from one emitter would then ship red).
 """
 
 from __future__ import annotations
@@ -105,9 +80,6 @@ def _one_way_stereo_preset() -> ActiveSpeakerPreset:
 
 def _hp_stripping(original: Callable[..., list[str]]) -> Callable[..., list[str]]:
     """Wrap a chain builder so the tweeter chain loses its high-pass filter(s).
-
-    Simulates a regression that drops the tweeter's crossover / protective
-    high-pass — the exact "flat + tweeter role" hazard the emit gate must refuse.
     """
 
     def _stripped(
@@ -526,9 +498,7 @@ def test_assert_pipeline_references_closed_passes_the_real_baseline_config() -> 
 def test_build_and_prove_refuses_program_graph_with_dropped_mixer(monkeypatch) -> None:
     """Mutated-graph negative: recreate the exact W6 run 4 regression by
     renaming the program graph's OWN emitted mixer out from under the
-    pipeline's hardcoded split_active_2way reference. If a future edit ever
-    deletes the reference-closure gate from emit_active_speaker_program_config,
-    this test starts shipping a graph CamillaDSP would refuse to load."""
+    pipeline's hardcoded split_active_2way reference."""
     original = emit_program._emit_role_routed_mixer
 
     def _renamed(*args, **kwargs):
@@ -579,21 +549,7 @@ def test_program_config_mixer_is_named_split_active_not_program_route() -> None:
 
 def test_program_config_round_trips_through_camillas_own_check(tmp_path) -> None:
     """Best-effort extra proof beyond the structural closure check above: round
-    -trip the emitted program YAML through CamillaDSP's OWN validator.
-
-    The task asked for a round-trip through "the camilladsp python lib's
-    validate_config". That pip package (jasper.audio_control.camilla lazily imports it as
-    `camilladsp`) only exposes RPC-style config validation
-    (Config.validate/validate_yaml/validate_json) that proxies a live
-    websocket connection to an already-running CamillaDSP daemon -- there is
-    no purely offline validator in that package to call standalone. The
-    closest hardware-free equivalent already established in this codebase is
-    jasper.dsp_control.dsp_apply.validate_camilla_config, which shells out to the REAL
-    Rust camilladsp binary's own `--check` flag (the same validation SetConfig
-    runs, just without a live daemon connection) -- so it is used here
-    instead. Skips (matching validate_camilla_config's own MISSING
-    classification) when that binary is not installed, which is every
-    developer machine and CI runner today (the binary is Pi-only)."""
+    -trip the emitted program YAML through CamillaDSP's OWN validator."""
     from jasper.dsp_control.dsp_apply import ValidationStatus, validate_camilla_config
 
     yaml_text = emit_active_speaker_program_config(
@@ -678,15 +634,7 @@ _PARK_TEST_REAR_PAIR = _rear_pair("mono")[0]
 ])
 def test_a_program_take_may_park_a_role_only_by_naming_it(preset, role_channels, parked, capture_channels):
     """Silence is a decision, never an omission: a role with no program channel
-    refuses unless the take names its targets as parked. A graph emitted from a
-    forgotten role would capture at the wrong width and route a live step to a
-    channel the program never fills.
-
-    Also pins #5321 item B at capture widths 2 and 3: every pipeline step
-    before the first Mixer step must stay inside the actual capture width, and
-    together they must cover it exactly -- a wider or narrower pre-Mixer step
-    is a graph CamillaDSP refuses to load. A take routing one channel still
-    captures the ring's full width, which the ring's attach demands.
+    refuses unless the take names its targets as parked.
     """
     emit = lambda: camilla_yaml.emit_active_speaker_program_config(
         preset, role_channels=role_channels, playback_device=ACTIVE_PCM,

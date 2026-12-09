@@ -46,16 +46,7 @@ def _record_broker(
 ) -> list[tuple[str, list[str], float, bool]]:
     """Replace the restart broker's client entry point, returning the
     ``(verb, units, timeout, no_block)`` tuples the handler asks for. Nothing
-    real restarts.
-
-    ``timeout``/``no_block`` are ``manage_units``'s own kwargs, captured as
-    the caller passed them (or its defaults) — this is also how a caller's
-    ``reset_then_manage(..., reset_timeout=X)`` becomes observable here:
-    ``reset_then_manage`` has no direct effect on this fake, but it turns
-    into a ``verb="reset-failed"`` call whose OWN ``timeout`` is ``X``.
-
-    ``unit_rc`` gives named units their own return code whatever ``ok``
-    says — 5 is systemctl's "no unit file on this box"."""
+    real restarts."""
     import jasper.control.server as srv_mod
 
     calls: list[tuple[str, list[str], float, bool]] = []
@@ -76,13 +67,6 @@ def _record_broker(
 @pytest.fixture(autouse=True)
 def _isolate_household_secret(monkeypatch, tmp_path):
     """Point household_credential at a throwaway path for every test here.
-
-    _post_grouping_set adopts (on bond) and CLEARS (on unbond) the household
-    secret, so any /grouping/set test that reaches the handler would otherwise
-    read/delete the real /var/lib/jasper/household_secret if the suite ran on a
-    bonded Pi. Redirect it to a tmp file (absent ⇒ unpaired) so the tests never
-    touch real system state; tests that need a specific state call
-    `_pair_household`/`_unpair_household`, which override this.
     """
     import jasper.control.household_credential as hc
     monkeypatch.setattr(hc, "SECRET_FILE", str(tmp_path / "household_secret"))
@@ -210,8 +194,7 @@ class FakeCoordinator:
 class FakeHaStatus:
     """Stands in for ``HomeAssistantStatusCache``: same one-method surface
     (``snapshot()``), a fixed "not configured" answer shaped like its real
-    unconfigured response. A test that needs a different snapshot sets
-    ``JASPER_TEST_HA_STATUS_JSON`` rather than hand-rolling another double."""
+    unconfigured response."""
 
     def snapshot(self):
         raw = os.environ.get("JASPER_TEST_HA_STATUS_JSON", "")

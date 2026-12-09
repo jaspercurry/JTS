@@ -3,10 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Paid, read-only subway scenarios.
-
-PASS_K = 3 turns per scenario, reported as separate trials. Announce the count
-and estimated cost before running. Never loop or auto-retry.
-Increase PASS_K only with explicit approval. See tests/voice_eval/README.md for evidence limits.
 """
 from __future__ import annotations
 

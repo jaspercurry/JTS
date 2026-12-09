@@ -72,9 +72,6 @@ def test_connect_new_rolls_back_on_failure(monkeypatch):
 
 def test_connect_new_reactivates_same_profile_on_failure(monkeypatch):
     """A failed reconnect can leave the already-active profile deactivated.
-
-    Rollback must therefore reactivate it even when its profile name matches
-    the requested SSID.
     """
     calls = []
     monkeypatch.setattr(
@@ -195,8 +192,7 @@ def test_connect_new_scrubs_psk_from_returned_message(monkeypatch):
 def test_connect_new_never_puts_psk_on_argv(monkeypatch):
     """Non-negotiable 3 (issue #4279 item 8): the PSK must never land on
     nmcli's argv, where it is visible in /proc/<pid>/cmdline to root for
-    the connect window. It rides the child's stdin instead, paired with
-    `--ask`."""
+    the connect window."""
     psk = "hunter2-super-secret-psk"
     captured: list[tuple[list[str], str | None]] = []
 
@@ -228,9 +224,7 @@ def test_connect_new_never_puts_psk_on_argv(monkeypatch):
 def test_run_nmcli_stdin_secret_reaches_child_not_log(caplog):
     """Pins the real `subprocess.run` wiring the non-negotiable rests on:
     every other test here monkeypatches `_run_nmcli` itself, so
-    `input=...` was never exercised against a real child process. `cat`
-    echoes stdin to stdout without ever taking the secret on its own
-    argv, standing in for nmcli's `--ask` prompt read."""
+    `input=...` was never exercised against a real child process."""
     psk = "real-stdin-secret-psk"
     caplog.set_level(logging.INFO, logger=wifi.logger.name)
 

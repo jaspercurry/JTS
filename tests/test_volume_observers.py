@@ -277,8 +277,7 @@ async def test_a_held_fader_holds_back_a_nonzero_reading(
 class _ProbeSpy:
     """Counts probes at the boundary each reader delegates to: busctl
     get-property for the BT volume, bluealsa-cli's transport lookup for BT,
-    the state-file read for Spotify. Every one but Spotify's forks a child,
-    which is what an idle tick must not spend."""
+    the state-file read for Spotify."""
 
     def __init__(self) -> None:
         self.spotify = 0
@@ -327,9 +326,8 @@ async def test_tick_probes_only_the_active_source(
     active, probes, expected_observed, monkeypatch, tmp_path,
 ):
     """A tick asks at most one reader — the active source's — and none at
-    all on an idle box or on a source this observer does not poll. AirPlay
-    volume arrives event-driven through shairport's hook (ADR-0206), so an
-    AirPlay tick forks nothing."""
+    all on an idle box or on a source this observer does not poll.
+    See ADR-0206."""
     coord = _FakeCoordinator(active=active)
     state = write_librespot_state(
         tmp_path / "librespot.state.env", volume=65535,  # 100%
@@ -376,12 +374,7 @@ async def test_tick_forwards_same_value_on_source_activation(
 
 
 async def test_tick_calls_reconciler_every_tick(monkeypatch, tmp_path):
-    """Self-healing convergence runs on every tick. The reconciler
-    is idempotent and gated internally so it's safe to call
-    unconditionally — the observer's job is just to drive the
-    cadence. The tick's own resolved source is forwarded so the
-    reconciler does not re-resolve it (one `active_source()` per
-    tick, not two)."""
+    """Self-healing convergence runs on every tick."""
     coord = _FakeCoordinator(active=Source.IDLE)
     obs = VolumeObserver(
         coord,

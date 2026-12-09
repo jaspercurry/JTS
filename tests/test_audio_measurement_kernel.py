@@ -47,10 +47,6 @@ def _scalar_smooth_fractional_octave(freqs, magnitude_db, fraction=48):
 
 def _golden_pipeline():
     """Fully deterministic sweep → synthetic room → deconv → FR → smooth.
-
-    No RNG: the synthetic IR is a fixed direct-arrival + one delayed
-    reflection, so every scalar below is reproducible bit-for-bit on the same
-    numpy/scipy. Returns everything the assertions probe.
     """
     sig, meta = sweep.synchronized_swept_sine(
         f1=50.0,

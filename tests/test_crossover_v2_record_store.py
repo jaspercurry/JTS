@@ -3,12 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The production ``RecordStore``: what it writes, and where.
-
-The seam is write-only since ADR-0198, so every pin here states its "after"
-against the BYTES on disk (:func:`_banked_file`) rather than through a reader
-the store no longer has. That is the altitude the bundle's own readers work
-at — ``position_cycle``, ``evidence_packet``, ``candidate_bank`` glob these
-files — so a pin that passes here is a pin about what they will find.
+See ADR-0198.
 """
 
 from __future__ import annotations
@@ -80,13 +75,6 @@ def _take(
     attempt: int = 1,
 ) -> dict[str, Any]:
     """One capture record, as the engine banks one.
-
-    Not a mirror of ``session.py:_record``'s literal return — a store test
-    that copied another module's dict would be a second copy of it, and would
-    rot the first time that one grew a field. What matters here is what the
-    STORE reads: the ``take_id`` every banked record owes (W1-a's bank-id
-    ruling), the ``kind`` that routes it, and enough of the rest to prove the
-    round trip is field-for-field.
     """
     return {
         "run_id": "engine-session",
@@ -138,12 +126,6 @@ _EVIDENCE_BLOCKS = {
 
 async def test_a_take_with_no_evidence_blocks_stays_exactly_as_bankable(real_store):
     """Additive, not required: a record from before the carry still banks.
-
-    Every take banked before this change carries none of the three, and the
-    engine's own ``_record`` still banks none — it names its capture at PLAY
-    time, before any analysis exists. Neither is a defect and neither may
-    become one, so the absence is pinned rather than left to the
-    block-carrying pin's silence: the store invents no empty block.
     """
     record_id = await real_store.bank(_take())
 
@@ -152,11 +134,6 @@ async def test_a_take_with_no_evidence_blocks_stays_exactly_as_bankable(real_sto
 
 async def test_a_banked_block_is_in_the_file_and_still_indexes(real_store):
     """The two things only the REAL store can be asked about the blocks.
-
-    That they reach the bytes on disk whole — the store's canonical JSON is
-    where a nested mapping would be flattened — and that a take carrying them
-    is still a take: the take reader reads six named columns off the file, so
-    three new top-level keys must move no row.
     """
     from jasper.active_speaker.crossover_v2.record_index import (
         bundle_measurements,
@@ -173,12 +150,6 @@ async def test_a_banked_block_is_in_the_file_and_still_indexes(real_store):
 
 def _measure_analysis(*, floors_hz: tuple[float, ...]):
     """One role's MEASURE analysis, and the program that declares its band.
-
-    ``floors_hz`` is the primary's gate floor followed by each repeat's own —
-    a DIFFERENT value each, because ``_gate_floor_hz`` resolves per occurrence
-    and ``compose_envelope`` takes the max across them, so a producer that
-    stamped the primary's floor onto every repeat would hand an offline re-fit
-    a floor that is too low.
     """
     import numpy as np
 
@@ -210,17 +181,6 @@ def _measure_analysis(*, floors_hz: tuple[float, ...]):
 
 async def test_a_measure_takes_fit_inputs_reach_the_bytes_on_disk(real_store):
     """The two inputs a re-fit needs, banked with the curve they belong to.
-
-    ``compose_envelope`` takes the conservative validity floor ACROSS
-    occurrences and its sigma term reads the repeats, so a take carrying only
-    each role's primary curve cannot be re-fitted offline at all — the
-    envelope's in-band mask comes back empty. Driven through
-    ``analysis_curve_records`` rather than a hand-built dict, so the pin fails
-    if the producer stops filling either.
-
-    The repeats ride NESTED on their primary, so a reader counting curves
-    still counts roles; each carries its own floor and its own level, which a
-    record that banked the primary three times would fail on either.
     """
     analysis, program = _measure_analysis(floors_hz=(142.5, 160.0, 175.0))
 
@@ -240,10 +200,6 @@ async def test_a_measure_takes_fit_inputs_reach_the_bytes_on_disk(real_store):
 
 async def test_a_banked_walk_returns_a_usable_id_for_every_take(real_store):
     """The acceptance pin: bank a walk, and every id resolves to its own file.
-
-    A ``bank`` that returns a useless id passes every other pin here and fails
-    this one, because ``session.py`` drops falsy ids out of ``record_ids`` and
-    a later reader is left with nothing to fetch.
     """
     ids = [
         await real_store.bank(_take(position_deg=degrees))
@@ -268,11 +224,6 @@ async def test_a_banked_walk_returns_a_usable_id_for_every_take(real_store):
 
 async def test_the_banked_kind_is_the_readers_discriminator(real_store):
     """P5: the file names the artifact kind ``position_cycle`` accepts.
-
-    Not the record's own measurement kind, which asks a different question and
-    rides beside it — a take selection filters on ``baseline``/``candidate``/
-    ``verify`` while every bundle reader accepts a file only when its ``kind``
-    is the position-evidence discriminator.
     """
     record_id = await real_store.bank(_take())
 
@@ -306,10 +257,6 @@ async def test_different_bytes_at_one_path_refuse(real_store):
 
 async def test_the_record_lands_under_the_capture_id(real_store):
     """P7: the directory keys on the CAPTURE session, not the record's own.
-
-    ``round_artifact_dir`` reports that directory's name AS the capture id, so a
-    store minting it from ``record["run_id"]`` files the record where no
-    reader looks.
     """
     record_id = await real_store.bank(_take())
 
@@ -337,9 +284,6 @@ def _candidate() -> MeasuredCrossoverCandidate:
 
 def _fold_records() -> list[tuple[str, dict[str, Any], str]]:
     """All three routes: the two publishers' kinds plus the position take.
-
-    Parametrized together and not sampled, because the route table is where a
-    kind gets forgotten.
     """
     return [
         ("position", _take(), f"positions/{_take()['take_id']}.json"),
@@ -360,14 +304,6 @@ async def test_a_folded_kind_lands_where_its_reader_looks(
     real_store, record, filename,
 ):
     """Every folded kind lands at the shipped publisher's path.
-
-    Whether the store envelopes differs per route and is not a style choice:
-    ``MeasuredCrossoverCandidate.from_mapping`` refuses any key it does not
-    know, so wrapping a candidate the way a position take is wrapped would
-    make the file unreadable by its own reader. The candidate route runs that
-    reader at the write, so a wrongly-enveloped payload raises
-    out of ``bank`` here rather than landing — which is why this pin asserts
-    the path and lets the route's own verify carry the envelope.
     """
     record_id = await real_store.bank(record)
 
@@ -391,10 +327,6 @@ async def test_a_banked_candidate_is_where_candidate_bank_globs(real_store):
 
 async def test_a_builder_shaped_record_routes_on_its_measure_kind(real_store):
     """B1: the measurement kind arrives under either spelling.
-
-    The engine hands it as ``kind``; a record built by ``spatial``'s builders
-    hands it as ``measure_kind`` and leaves the artifact kind to the store. A
-    store that read only one spelling would refuse half its producers.
     """
     record = {**_take(), "measure_kind": MEASURE_KIND_BASELINE}
     del record["kind"]
@@ -409,13 +341,6 @@ async def test_a_builder_shaped_record_routes_on_its_measure_kind(real_store):
 
 async def test_a_take_whose_measure_kind_is_unresolved_still_banks(real_store):
     """An UNRESOLVED measurement kind is a value, not a missing key.
-
-    ``spatial.take_kind`` returns ``""`` for a take whose graph names neither
-    fingerprint — *"unresolvable is `""`, never a guess"* — so the builders
-    are contracted to emit ``measure_kind: ""`` and a store that tested the
-    value's truthiness rather than the key's presence would refuse a record
-    they are required to produce. Caught by banking a real builder record
-    through this store, not by either half's own suite.
     """
     record = {**_take(), "measure_kind": ""}
     del record["kind"]
@@ -430,17 +355,6 @@ async def test_a_take_whose_measure_kind_is_unresolved_still_banks(real_store):
 
 async def test_a_candidate_that_changed_on_readback_refuses(real_store):
     """F4: the apply path's tamper check, carried into the store.
-
-    A candidate that cannot survive exact reopen never becomes reviewable.
-    Strictness belongs here; only fail-soft stays at the caller.
-
-    ``from_mapping`` is the half this reaches — it re-derives the fingerprint
-    from the persisted content and refuses a file that disagrees with itself.
-    The store's own fingerprint compare behind it is the shipped publisher's
-    second line, and it is near-unreachable while the path is write-once: a
-    reopen that returned a DIFFERENT valid candidate would have been a
-    ``PATH_CONFLICT`` first. Carried anyway, because dropping a shipped guard
-    is not this PR's call to make.
     """
     with pytest.raises(MeasuredCrossoverCandidateError):
         await real_store.bank({**_candidate().to_dict(), "fingerprint": "not-mine"})
@@ -448,10 +362,6 @@ async def test_a_candidate_that_changed_on_readback_refuses(real_store):
 
 async def test_a_record_carrying_a_store_owned_key_refuses(real_store):
     """F2: the strip is only exact while the store is the sole author.
-
-    ``read`` takes ``schema_version``/``capture_session_id`` back off because
-    ``bank`` put them on. A record that arrived carrying one would lose it
-    silently, so it is refused instead.
     """
     with pytest.raises(ValueError, match="must not carry"):
         await real_store.bank({**_take(), "capture_session_id": "someone-else"})
@@ -459,11 +369,6 @@ async def test_a_record_carrying_a_store_owned_key_refuses(real_store):
 
 async def test_a_take_without_an_id_is_refused(real_store):
     """The bank-id ruling: every banked record carries its own ``take_id``.
-
-    Minted upstream — following the ``{position_id}_a{attempt:02d}``
-    convention where a prompted position exists — never re-derived here. A
-    geometry retake reuses its position id, so a store that guessed would
-    collide two takes on one write-once path.
     """
     record = _take()
     del record["take_id"]

@@ -3,9 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Route tests for ``jasper.control.handlers.volume``.
-
-/volume/*, /transport/*, /source/* and the ``volume_ops`` helpers they
-dispatch through (the Spotify router).
 """
 
 from __future__ import annotations
@@ -258,9 +255,7 @@ def test_volume_set_event_log_level_tracks_state_change(
     (an authoritative set, or an applied observation) and drops to DEBUG for
     a declined observation — a no-op that the usbsink volume bridge can
     retry for hours (jasper/usbsink/volume_bridge.py), which would otherwise
-    spam the journal at INFO for something that changed nothing. Only the
-    level changes; the fields (new_pct, source, observation_applied,
-    client) stay identical across all three call shapes."""
+    spam the journal at INFO for something that changed nothing."""
     import logging
 
     base, fake = server_with_coordinator
@@ -336,9 +331,7 @@ def test_volume_set_without_source_is_authoritative(server_with_coordinator):
 
 def test_volume_mute_toggles_off_then_on(server_with_coordinator):
     """First POST mutes (saves 60% pre-mute, returns 0). Second
-    POST unmutes (restores 60%). Public endpoint used by the
-    dashboard and any future client; the VK-01 knob click moved
-    off this route to /transport/* with the multi-tap rebind."""
+    POST unmutes (restores 60%)."""
     base, fake = server_with_coordinator
     status, body = _post(f"{base}/volume/mute", {})
     assert status == 200
@@ -723,10 +716,7 @@ def test_source_availability_probe_runs_outside_cache_lock(monkeypatch):
 
 def test_make_spotify_router_consumes_build_result_correctly(tmp_path, monkeypatch):
     """Pin the BuildResult shape consumption for control/volume_ops.py's
-    build_spotify_router_or_none. Same regression as in mux:
-    previously `clients = build_clients(...)` was treated as a dict;
-    the change to BuildResult silently broke the volume-coordinator
-    wiring."""
+    build_spotify_router_or_none."""
     from unittest.mock import patch, MagicMock
     from jasper.control.volume_ops import build_spotify_router_or_none
     from jasper.service_state.spotify_router import (
@@ -768,9 +758,7 @@ def test_make_spotify_router_caches_empty_build_until_account_cache_changes(
     tmp_path, monkeypatch,
 ):
     """Control builds a per-request coordinator for `/volume` and transport
-    requests. If every Spotify account is revoked, repeated dashboard polls
-    should not re-hit Spotify's token endpoint until either the short cooldown
-    expires or the wizard rewrites an account cache."""
+    requests."""
     from unittest.mock import patch
     from jasper.control import volume_ops
     from jasper.control.volume_ops import build_spotify_router_or_none

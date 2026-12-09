@@ -172,9 +172,7 @@ def test_measure_sweeps_band_limited_to_measurement_window():
 
 def test_measure_sweep_window_widened_to_23khz():
     """Sweep-composition PR-A (#1668): a driver band topping above the OLD
-    20 kHz ceiling now composes up to the new 23 kHz one. A fixture topping
-    at exactly 20 000 would false-pass against the old ceiling too, so this
-    uses 23 500 — comfortably above 20 kHz and only clamped by the NEW window."""
+    20 kHz ceiling now composes up to the new 23 kHz one."""
     roles = [
         RoleBand("woofer", 0, FrequencyBand(150.0, 6000.0)),
         RoleBand("tweeter", 1, FrequencyBand(300.0, 23_500.0)),
@@ -268,10 +266,7 @@ def test_verify_leading_pilot_rides_its_own_flat_band_not_the_notched_sweep_band
     sweep's full band — that band deliberately crosses the crossover overlap
     (the sweep needs to see the interference notch there), but a pilot chirp
     swept through that same notch goes noise-dominated and misfires the
-    ±0.5 dB linearity ratio check (the W6 run-7 hardware bug). The pilot
-    rides its own flat mid-woofer band instead. At the reference rig's
-    fc=2000 the Fc clamp (fc/2.5 = 800) coincides with the fixed hi bound —
-    the band stays [200, 800]."""
+    ±0.5 dB linearity ratio check (the W6 run-7 hardware bug)."""
     prog = build_verify_program(2000.0, sweep_s=1.0, leading_pilot_gains_db=(-20.0, -10.0))
     sweep = prog.segment("sweep_verify")
     pilot_lo = prog.segment("pilot_summed_lo")
@@ -559,13 +554,6 @@ def test_check_courtesy_prelude_layout_and_gains():
 
 def test_measure_courtesy_prelude_leads_the_program_and_shifts_the_rest():
     """A MEASURE program with pilots opens on the beeps (issue #1812).
-
-    #1771 spliced the prelude in front of the first SWEEP, leaving the
-    leading pilot pair — two FULL-GAIN chirps — playing at t=0, ahead of the
-    6 dB quieter beeps. The owner heard that on 2026-07-28 ("sweeps then beep
-    beep beep"). The beeps now lead, and everything the legacy program had
-    keeps its id/kind/gain/duration and moves by the prelude + the pre-pilot
-    ambient window.
     """
     kwargs = dict(
         sweep_durations={"woofer": 0.6, "tweeter": 0.5},
@@ -679,18 +667,6 @@ def _prelude_programs() -> dict[str, ExcitationProgram]:
 )
 def test_the_beeps_are_followed_by_the_settle_and_nothing_else(phase):
     """The §2.5 acceptance criterion, DERIVED from the composed schedule.
-
-    "Three beeps, then quite a long gap, then the sweep" was the owner's
-    hardware observation. The beeps mean "the measurement is imminent, go
-    quiet now", so the interval from the last beep to the first audible
-    measurement content must be the settle the owner specified — plus, since
-    issue #1810, at most the pre-pilot ambient window, which is silence and
-    has to be measured inside the quiet the beeps just asked for. Nothing
-    else: no room-listening lead-in, no pilot pair, no pre-stimulus guard.
-
-    Derived rather than asserted against a hand-computed number, so a composer
-    that quietly reinstates a lead-in between the beeps and the stimulus fails
-    here instead of silently lengthening the wait again.
     """
     prog = _prelude_programs()[phase]
     beep_end = max(
@@ -723,16 +699,6 @@ def test_the_beeps_are_followed_by_the_settle_and_nothing_else(phase):
 )
 def test_no_audible_content_precedes_the_first_courtesy_beep(phase):
     """Issue #1812's missing pin — the rule the §2.5 move violated.
-
-    PR #1771 moved the prelude to sit directly in front of the first SWEEP,
-    on the premise that a leading pilot pair is inert lead-in. It is not: a
-    pilot is a full-gain chirp, so MEASURE and VERIFY shipped a program whose
-    first sound was two chirps and whose "quiet please" warning arrived ~4 s
-    LATER, 6 dB quieter. Nothing in the suite caught it, because the only
-    acceptance test measured the FORWARD interval (beeps → stimulus) and had
-    nothing to say about what came before.
-
-    This is the backward half. It fails on the pre-fix composition.
     """
     prog = _prelude_programs()[phase]
     beeps = [s for s in prog.segments if s.kind == KIND_COURTESY_TONE]
@@ -750,14 +716,6 @@ def test_no_audible_content_precedes_the_first_courtesy_beep(phase):
 @pytest.mark.parametrize("phase", ["measure", "verify"])
 def test_pilot_pair_is_preceded_by_the_ambient_window(phase):
     """Issue #1810: the window that makes the pilot SNR guard live.
-
-    Before this, MEASURE/VERIFY programs opened on the pilots with no silence
-    of their own, so ``program_analysis`` had no noise floor to measure them
-    against — its in-band SNR was ``+inf`` by construction and the
-    ``PILOT_MIN_SNR_DB`` guard on the linearity verdict could never fire.
-    Pinned by id (the analysis looks the window up by
-    ``AMBIENT_SEGMENT_ID``), by kind, by duration, and by position: it must
-    sit immediately before the first pilot, in the quiet the beeps asked for.
     """
     prog = _prelude_programs()[phase]
     ambient = prog.segment(AMBIENT_SEGMENT_ID)
@@ -932,41 +890,12 @@ def test_write_program_wav_with_courtesy_prelude(tmp_path):
 
 def _phase_names(module) -> set[str]:
     """Every module-level name carrying the word PHASE.
-
-    A NAME scan, deliberately, and not a value scan: what collided was the
-    SPELLING, and a value scan structurally cannot see it — the values are
-    identical on purpose and must stay that way (the second test below).
     """
     return {name for name in vars(module) if "PHASE" in name}
 
 
 def test_program_phase_names_stay_disjoint_from_journey_phase_names():
     """The two PHASE families must never spell a name the same way again.
-
-    ``jasper.audio_measurement.program`` answers *which composer built this
-    stimulus* (three phases). ``jasper.active_speaker.crossover_v2.journey``
-    answers *which phase a take was planned under* (``PHASE_LATERAL``,
-    ``PHASE_TIMING``, …). Until master-plan ticket 2.9 both
-    spelled ``PHASE_CHECK`` / ``PHASE_MEASURE`` / ``PHASE_VERIFY`` — identical
-    names AND identical string values for different concepts — so an import
-    site could take the wrong family and still typecheck, run, and agree.
-    A production file importing from BOTH families (a stimulus name like
-    ``PROGRAM_PHASE_CHECK`` alongside a journey one like ``PHASE_TIMING``) is
-    where a wrong pick would be read first.
-
-    **No positive control here, deliberately.** A name-set intersection can
-    pass vacuously — if either module moved or lost its constants, both sets
-    would come back empty and this would still be green. What rules that out
-    is the test BELOW, which dereferences ``program.PROGRAM_PHASE_CHECK`` and
-    ``journey.PHASE_CHECK`` by attribute: a moved module or a dropped constant
-    hard-fails there with ``ImportError`` / ``AttributeError``. The two tests
-    are a pair, and that is why this one needs no fixture of its own — do not
-    "repair" the missing control by weakening either half.
-
-    **The honest bound:** this compares NAMES on the two modules, so a third
-    surface answering either question — under other names, or with bare
-    ``"check"`` / ``"verify"`` literals — is invisible to it. What it catches
-    is the collision returning where it actually lived.
     """
     from jasper.active_speaker.crossover_v2 import journey
     from jasper.audio_measurement import program
@@ -984,23 +913,6 @@ def test_program_phase_names_stay_disjoint_from_journey_phase_names():
 
 def test_program_and_journey_phase_values_stay_identical():
     """The two families share three VALUES on purpose — neither may change.
-
-    This is the other half of the rename, and it is a tripwire rather than a
-    tidiness pin: the obvious way to "finish" ticket 2.9 is to make the string
-    values differ too, and that would break banked data on BOTH sides.
-
-    * **Stimulus side.** ``phase`` is hashed into ``stimulus_id``
-      (:func:`~jasper.audio_measurement.program._stimulus_id`) and serialized by
-      :meth:`~jasper.audio_measurement.program.ExcitationProgram.to_dict`;
-      ``from_dict`` / ``__post_init__`` refuse a phase outside
-      ``PROGRAM_PHASES``. A new value would re-fingerprint every program — and
-      ``stimulus_id`` equality IS #2291's before→after benefit check — and would
-      stop every banked program JSON from loading.
-    * **Journey side.** The values land in every banked take record's
-      ``phase``, which the round readers filter on.
-
-    So if this fails, the question is not "which spelling is nicer" but "what
-    migrates the artifacts already on disk".
     """
     from jasper.active_speaker.crossover_v2 import journey
     from jasper.audio_measurement import program

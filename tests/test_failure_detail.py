@@ -3,10 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The provider's own reason for a reconnect failure reaches logs and /state.
-
-`failure_detail` is provider-agnostic and imports no SDK, so these run
-everywhere — which matters because redaction here is a non-negotiable
-(a secret must never reach a log or /state).
 """
 from __future__ import annotations
 

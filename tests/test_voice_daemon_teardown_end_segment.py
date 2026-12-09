@@ -3,28 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Regression: _end_turn must finalize the assistant TTS segment.
-
-The passive assistant-loudness profile (the per-provider source-LUFS
-measurement fanin uses to normalize reply volume) is saved by
-`TtsPlayout.end_segment()`. `play_responses` calls it when the
-provider's audio iterator closes at turn end — which OpenAI's adapter
-does at response.done, but Gemini's only does on release(). Teardown
-(`_end_turn_inner`) cancels the playback task BEFORE release(), so on
-Gemini the cancelled task never reached end_segment() and the
-measurement was silently discarded. Net effect observed on JTS3
-(2026-06-11): OpenAI accumulated a calibrated profile from live
-replies while Gemini never earned one, so every Gemini reply played at
-fanin's louder fallback gain (`reason=fallback_profile`) — the "Gemini
-is louder than OpenAI" bug.
-
-The fix calls `self._tts.end_segment()` in `_end_turn_inner` right
-after the bg-task cancel join, guarded on the teardown still owning
-output (it writes to the shared TTS stream). These tests pin that
-contract:
-
-* teardown calls end_segment exactly once;
-* an end_segment failure (socket gone mid-teardown) does not abort
-  the rest of teardown — usage row still closes, state still flips.
 """
 
 from __future__ import annotations
@@ -93,10 +71,6 @@ async def _teardown_owning_output(wl, reason: str = "ended") -> None:
 
 def test_teardown_calls_end_segment_once():
     """Teardown finalizes the TTS segment after cancelling playback.
-
-    This is what saves the passive loudness measurement for providers
-    whose audio iterator (and so play_responses' own end_segment call)
-    is still open when the turn is torn down — the Gemini shape.
     """
     tts = FakeTts()
     wl = _make_wakeloop(tts)

@@ -3,14 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Paid voice fixtures share one connection and one session event loop.
-
-The shared loop keeps connection tasks and turn queues alive across tests.
-Provider history and tool state can persist between trials. Missing provider
-or prompt-TTS keys skip tests using these fixtures; weather and transit
-prerequisites are checked by individual scenarios.
-
-Announce the scenario count, estimated cost and live tool side effects before
-running. Never loop or auto-retry paid sessions. See README.md for run rules.
 """
 from __future__ import annotations
 
@@ -28,11 +20,6 @@ VOICE_EVAL_TIMEOUT_S = 900
 
 def pytest_collection_modifyitems(items) -> None:
     """Pin paid tests to the loop that owns the connection tasks.
-
-    append=False makes the session asyncio marker closest. Auto mode can add
-    an unscoped marker, and pytest-asyncio reads the closest one. A function
-    loop would close connection async generators at test teardown.
-    The timeout applies to each collected test item.
     """
     suite_dir = os.path.dirname(os.path.abspath(__file__))
     for item in items:

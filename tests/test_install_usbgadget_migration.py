@@ -3,12 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Install-time USB gadget ordering contracts.
-
-The installer expresses no composition intent of its own: it enables the units
-and then asks the gadget's converger to reconcile ConfigFS with the shared
-truth table. The source-intent coordinator still owns canonical On and its
-direct-lane-before-advertising sequence. The shell harness models fresh
-installs and upgrades without systemd, ConfigFS, root, or USB hardware.
 """
 from __future__ import annotations
 
@@ -87,10 +81,6 @@ def test_install_enables_the_units_then_converges_once(tmp_path):
 
 def test_install_never_restarts_the_gadget_or_its_consumers_itself(tmp_path):
     """#3194: install is not an owner of the descriptor or of the blast radius.
-
-    Every gadget teardown/rebuild, and the fan-in -> usbmic refresh that has to
-    follow one, belongs to the converger. An installer that restarts the unit
-    directly is the deploy-time rebind this issue is about.
     """
 
     _proc, calls = _run(tmp_path)

@@ -253,14 +253,6 @@ def test_crossover_preview_prefers_manual_settings_over_imported_research() -> N
 
 def test_crossover_preview_warns_below_the_declared_driver_floor() -> None:
     """One message per fact (#2603).
-
-    This used to assert ``crossover_below_recommended_driver_floor``, a second
-    warning that read ``recommended_highpass_hz`` directly while
-    ``crossover_below_declared_protection_floor`` read the protective high-pass
-    for the same driver. Those are now the same number, so the duplicate is
-    gone and the surviving disclosure carries the fact. The behaviour a
-    household sees is unchanged: the operator value is KEPT and the conflict is
-    named.
     """
 
     research = _research()
@@ -356,13 +348,6 @@ def _de250_research(
     confidence: str = "medium",
 ) -> dict:
     """The DE250, declared the way #2603 ruled it must be.
-
-    This fixture used to carry the split itself: ``recommended_highpass_hz``
-    2000 alongside a ``do_not_test_below_hz`` of 1600 -- two numbers for one
-    driver's low limit, and INVERTED, since 1.6 kHz is B&C's published
-    Recommended Crossover and 2000 is not a published figure for this driver at
-    all. The owner is now the published 1600, and ``do_not_test_below_hz`` is
-    retired: still accepted so old drafts load, read by nothing.
     """
     tweeter: dict = {
         "role": "tweeter",
@@ -427,11 +412,6 @@ def test_crossover_above_the_declared_low_limit_is_kept_and_emits_filters() -> N
 
 def test_a_corner_exactly_at_the_declared_low_limit_is_legal() -> None:
     """The manufacturer's minimum recommended crossover is a value it RECOMMENDS.
-
-    Crossing at exactly 1600 Hz is what B&C's own datasheet sanctions for the
-    DE250, so this page neither blocks it nor warns about it. The old split
-    refused it, because the separate do-not-test line happened to sit on the
-    same number and its comparison was "strictly above".
     """
 
     payload = build_crossover_preview(
@@ -451,16 +431,6 @@ def test_a_corner_exactly_at_the_declared_low_limit_is_legal() -> None:
 
 def test_a_stored_do_not_test_below_hz_changes_nothing() -> None:
     """The retirement, asserted as an absence rather than described as one.
-
-    ``driver_protection``'s ruling block claims the key survives only so old
-    drafts load, and that no policy, band, filter or gate derives from it. That
-    is a claim about something NOT happening, which nothing else in the suite
-    can fail on -- the other tests simply never set the key.
-
-    So this sets it, at the exact value the retired blocker fired on: a
-    do-not-test line sitting ON the candidate corner used to land
-    ``crossover_below_do_not_test_floor`` and drop the filter intent. The two
-    payloads must now agree, which is only true while the key has no consumer.
     """
 
     def draft(**extra: float) -> dict:
@@ -494,11 +464,6 @@ def test_a_stored_do_not_test_below_hz_changes_nothing() -> None:
 
 def test_a_corner_below_the_declared_low_limit_is_disclosed_here_and_refused_at_load() -> None:
     """#2491's architecture, now reached through ONE floor instead of two.
-
-    This page is the household's confirm surface and stays advisory: it names
-    the conflict rather than blocking; the declared-floor gates refuse it at
-    apply (pinned in tests/test_active_speaker_protection_floor.py and
-    tests/test_crossover_declaration.py).
     """
 
     payload = build_crossover_preview(

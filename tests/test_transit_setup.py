@@ -3,19 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Tests for the transit setup wizard at /assistant/transit/.
-
-Risky bits exercised here:
-  1. State file lifecycle — save merges picks across the BusTime
-     key-validation path; clear wipes only the keys this wizard owns.
-  2. Locked vs unlocked bus card — the user can only paste a key when
-     no key is set; once set, the stops picker renders.
-  3. HTTP handler end-to-end — the page reads the home location from
-     weather.env; save invokes restart_voice_daemon.
-
-Network calls (BusTime, GBFS) are mocked via
-`monkeypatch` so the test suite stays hardware-free.
-`restart_voice_daemon` is monkeypatched to capture invocations
-without shelling out to systemctl.
 """
 from __future__ import annotations
 
@@ -199,9 +186,7 @@ def test_apply_save_blank_key_keeps_existing():
 
 def test_apply_save_locked_card_ignores_bus_picks_without_key():
     """Defensive check against a crafted POST that submits
-    nyc_bus_stops while the bus card is locked (no key set). Without
-    this guard, the daemon would persist stop_ids it can't use (the
-    SIRI client also needs the key)."""
+    nyc_bus_stops while the bus card is locked (no key set)."""
     new, err = transit_setup._apply_save(
         {"nyc_bus_stops": "MTA_100001|7 Av/42 St eastbound"},
         {},  # no key in state, no key in form
@@ -418,13 +403,7 @@ def wizard_server(tmp_path: Path, monkeypatch):
 
 
 def _post(url: str, form: dict) -> urllib.request.addinfourl:
-    """POST that handles the CSRF round-trip transparently.
-
-    Mints the csrf cookie via a GET to the wizard root, attaches it to
-    the POST, and includes the matching csrf_token form field. Falls
-    back to a no-cookie POST when the URL is to an unknown route on
-    the same host (e.g. /nope) — the GET to / still mints a token, but
-    the route check fires before CSRF and yields 404 instead of 403."""
+    """POST that handles the CSRF round-trip transparently."""
     import http.cookiejar
     from ._web_test_helpers import CSRF_COOKIE_NAME, CSRF_FORM_FIELD
 
@@ -515,9 +494,7 @@ def test_handler_clear_relocks_bus_card_on_next_render(wizard_server, tmp_path):
 
 def test_handler_save_uses_registry_bus_provider_by_default(wizard_server, monkeypatch):
     """The wizard's save handler doesn't pass `bus_provider=` — it
-    defaults to `transit.by_id('nyc_bus')`. Verify that path is
-    actually exercised (and not a dead branch) by swapping the
-    registry's bus provider with a stub and observing the probe."""
+    defaults to `transit.by_id('nyc_bus')`."""
     from jasper import transit as transit_mod
     base_url, state_path, _restarts = wizard_server
     stub = _StubBus(accept=True)

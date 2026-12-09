@@ -3,18 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Unit tests for the household credential (device-to-device control auth).
-
-ONE secret per household, minted at the /sound/pair/ bond, distributed to each
-member, and presented as X-JTS-Household on the cross-device /grouping/set.
-These pin the load-bearing choices the design turns on:
-
-- FAIL-SAFE direction (absent/empty/unreadable ⇒ accept) — a refactor flipping
-  it to fail-closed would deadlock first-bond bootstrap and brick re-bonding.
-- adopt() is trust-on-first-use and REFUSES to overwrite an existing secret.
-- clear() drops the secret (unbond) so a speaker can re-pair.
-
-The route-level gate + bootstrap/recovery regressions live in
-test_control_server.py against the real ThreadingHTTPServer.
 """
 from __future__ import annotations
 
@@ -29,10 +17,7 @@ from tests._web_test_helpers import assert_verify_uses_constant_time_compare
 
 
 def test_verify_accepts_anything_when_absent(monkeypatch, tmp_path):
-    """Not-yet-paired (no file) ⇒ accept any input incl. None. This is what
-    keeps the first bond — which DISTRIBUTES the secret over the gated route —
-    from being rejected by the gate it installs, and lets a secret-lost follower
-    re-bond. The OPPOSITE of fail-closed, and deliberate."""
+    """Not-yet-paired (no file) ⇒ accept any input incl. None."""
     monkeypatch.setattr(hc, "SECRET_FILE", str(tmp_path / "nope"))
     assert hc.verify(None) is True
     assert hc.verify("") is True

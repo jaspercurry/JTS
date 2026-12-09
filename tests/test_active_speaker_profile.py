@@ -143,13 +143,6 @@ def test_two_way_active_speaker_preset_round_trips():
 def test_driver_spec_drops_removed_legacy_fields():
     """``fs_hz``/``rated_power_w``/``expected_nearfield_response`` were removed
     from ``DriverSpec`` -- schema-complete but never read by any consumer.
-
-    ``DriverSpec.from_mapping`` has no ``_reject_unknown_keys`` call (unlike
-    ``driver_safety.py``'s stricter research/safety-profile schemas), so it
-    does not raise on an unrecognized key -- it just never reads it into the
-    dataclass. A legacy preset dict that still carries these keys therefore
-    keeps parsing; the round-trip through ``to_dict()`` proves the fields no
-    longer survive rather than proving a rejection.
     """
     raw = _two_way_preset()
     raw["drivers"]["woofer"]["fs_hz"] = 40
@@ -170,22 +163,6 @@ def test_driver_spec_drops_removed_legacy_fields():
 
 def test_driver_bring_up_note_is_identity_inert():
     """A per-driver ``bring_up_note`` string must never change preset identity.
-
-    ``ActiveSpeakerPreset.notes``/``to_dict()`` feed a preset-identity
-    contract: ``baseline_profile``'s ``measured_candidate_preset_mismatch``
-    compares ``speaker_identity()``. The shipped presets carry human-readable
-    bring-up prose (e.g. "must be measured with the final horn...") as an
-    unrecognized per-driver JSON key, ``bring_up_note``, specifically so it
-    can never reach it -- ``DriverSpec.from_mapping`` drops unknown keys (see
-    ``test_driver_spec_drops_removed_legacy_fields`` above) rather than
-    reading them into the dataclass.
-
-    This test pins that property directly by comparing a preset WITH the
-    key present against the identical preset WITHOUT it. It is
-    mutation-proof: if ``DriverSpec`` were ever extended to parse
-    ``bring_up_note`` into a real field, the "with" preset's dataclass
-    fields (and therefore its ``to_dict()`` and fingerprint) would diverge
-    from the "without" preset's, and every assertion below would fail.
     """
     raw_without_note = _two_way_preset()
     raw_with_note = copy.deepcopy(raw_without_note)

@@ -3,20 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """MEASURE_PAUSE's in-flight drain, and the output-episode ownership it trusts.
-
-`MeasurementHold.pause_response()` closes output admission, arms the window
-and its auto-clear backstop, then waits — bounded by
-`MEASUREMENT_INFLIGHT_DRAIN_SEC` and the aggregate setup budget — for the
-episode that was already playing (issue #1898). A drain that runs out keeps
-the pause armed and replies `result=ok, drained=false`; the coordinator
-refuses to capture and still sends MEASURE_RESUME.
-
-The drain is only as good as episode ownership, so the cancellation pins for
-cues, mute clicks and turn begins live here too: an episode is released only
-once its accepted PCM has physically drained and its duck is restored.
-
-The #1786 refusals live in tests/test_voice_daemon_measurement_gate.py; the
-gate's own drain primitive in tests/test_voice_output_gate.py.
 """
 from __future__ import annotations
 
@@ -93,9 +79,6 @@ class _Hold:
 
 class _SpyGate(AssistantOutputGate):
     """The real gate, observable: drain entry, admission resumes, releases.
-
-    `hold_drain` parks the drain until cancelled, so a cancellation pin never
-    races the real drain's own timeout.
     """
 
     def __init__(self, *, hold_drain: bool = False) -> None:
@@ -232,9 +215,6 @@ class _SpeakingCues(SpyCues):
 
 class _RemoteDuck:
     """Fan-in's PROGRAM_DUCK verb on a worker thread, as the socket write runs.
-
-    Each command blocks until its `release` is set, so a test can cancel the
-    caller mid-command; `on_outcome` is what the ON command then reports.
     """
 
     def __init__(self, on_outcome: str, *, hold: bool = True) -> None:
@@ -368,9 +348,7 @@ async def test_pause_reply_waits_inside_the_drain_for_the_inflight_episode(
     """Ordering is load-bearing: admission, the measurement flag (read by
     every #1786 entry point and the mic-frame gate) and the crash backstop
     are all armed BEFORE the drain, so nothing new can start and a crash
-    mid-drain still self-heals. The drain waits the episode out and never
-    revokes it — a wake-blocking cue already speaking finishes — and the
-    coordinator's read timeout outlasts the held reply."""
+    mid-drain still self-heals."""
     caplog.set_level(logging.INFO, logger="jasper.voice_daemon")
     gate = _SpyGate()
     cues = SpyCues()
@@ -797,9 +775,7 @@ async def test_renewal_timeout_releases_lock_for_auto_clear(monkeypatch, caplog)
 
 def test_aggregate_pause_budget_fits_under_coordinator_read_timeout() -> None:
     """The coordinator awaits the reply with VOICE_MEASURE_PAUSE_TIMEOUT_SEC
-    while the daemon may hold it through a drain. A coordinator that gives up
-    refuses a measurement voice could have held, so the budget fits under that
-    timeout with room for connect/write/scheduling on a loaded Pi."""
+    while the daemon may hold it through a drain."""
     assert MEASUREMENT_PAUSE_REPLY_MARGIN_SEC > 0
     assert (
         MEASUREMENT_PAUSE_TOTAL_TIMEOUT_SEC
@@ -820,11 +796,7 @@ def test_aggregate_pause_budget_fits_under_coordinator_read_timeout() -> None:
 def test_lease_refresh_fits_under_the_daemon_measurement_auto_clear() -> None:
     """The coordinator keeps a long window alive by re-sending MEASURE_PAUSE
     every MEASUREMENT_LEASE_REFRESH_SEC; the daemon's crash backstop clears a
-    window it has not heard about in MEASUREMENT_AUTOCLEAR_SEC. Invert that
-    and a healthy sweep un-gates itself mid-capture.
-
-    A renewal may wait up to VOICE_MEASURE_PAUSE_TIMEOUT_SEC before it lands
-    or aborts the window (`_refresh_voice_lease` in measurement_window.py)."""
+    window it has not heard about in MEASUREMENT_AUTOCLEAR_SEC."""
     assert 0 < MEASUREMENT_LEASE_REFRESH_SEC
     assert (
         MEASUREMENT_LEASE_REFRESH_SEC + VOICE_MEASURE_PAUSE_TIMEOUT_SEC

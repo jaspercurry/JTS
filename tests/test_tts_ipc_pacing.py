@@ -3,27 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Regression: TTS IPC writes must pace to the owner's pending budget.
-
-jasper-fanin's TTS lane accepts audio into a bounded pending queue
-(2 s at 48 kHz) and DROPS whole audio commands that arrive while the queue
-is full. It cannot block the socket reader instead: a blocked reader
-would stall FLUSH (barge-in) behind queued audio. OpenAI Realtime
-delivers replies faster than realtime (~11 s of audio in ~4 s), so an
-unpaced writer overflowed that budget and the surviving chunks played
-as garbled "fast-forward" audio, while the daemon's sample-counted
-drain accounting (which counts the dropped chunks too) held the turn
-open to the reply's full length — observed on JTS3 on 2026-06-11 as 82
-``event=fanin.tts_command_dropped reason=pending_budget_exceeded``
-journal lines lining up with every long reply.
-
-The fix paces ``TtsPlayout.write_segment``: before each IPC
-chunk, sleep off whatever queued-ahead time exceeds
-``_OUTPUTD_PACE_AHEAD_SEC``. These tests pin:
-
-* writes under the watermark do not sleep (no added latency for the
-  short replies / chirps / clicks that fit the budget);
-* a write that would land beyond the watermark sleeps the excess off
-  before hitting the socket.
 """
 from __future__ import annotations
 

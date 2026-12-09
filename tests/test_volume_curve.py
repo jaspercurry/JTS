@@ -84,8 +84,7 @@ def test_curve_never_exceeds_ceiling_and_stays_nondecreasing_over_every_floor():
     """Regression pin: `span*((p-1)/99)` and `(span/99)*(p-1)` are not
     bit-identical in floating point, and the latter can push
     `percent_to_db(100, floor)` fractionally above the ceiling for some
-    floors. Every configured floor must cap at 0 dB and keep the curve
-    non-decreasing across the slider."""
+    floors."""
     tenths = round(VOLUME_FLOOR_MIN_DB * 10)
     limit = round(VOLUME_FLOOR_MAX_DB * 10)
     while tenths <= limit:

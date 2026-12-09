@@ -14,14 +14,6 @@ from jasper.audio_measurement import bundles as shared_bundles
 
 def test_active_speaker_uses_neutral_manifest_primitives() -> None:
     """Both halves of the contract: the writer AND the reader primitives.
-
-    The reader half used to be pinned on ``active_speaker.legacy_replay``;
-    that module was a dead island and was deleted, so the assertions moved
-    onto ``active_speaker.bundles`` — the live active-speaker manifest
-    module, which re-uses the same neutral reader primitives rather than
-    hand-rolling a second copy. ``relative_artifact_path`` is not among the
-    names this module re-exports; its guard is
-    ``test_neutral_relative_artifact_path_is_the_public_reader_guard`` below.
     """
 
     assert active_bundles.BundleError is shared_bundles.BundleError

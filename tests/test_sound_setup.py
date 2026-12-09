@@ -173,12 +173,6 @@ def _commit_topology_runtime(_topology, commit, **_kwargs):
 @pytest.fixture(autouse=True)
 def _no_privileged_unit_actions(monkeypatch, tmp_path: Path):
     """Keep the suite from asking systemd to start units.
-
-    Saving an output topology kicks ``jasper-audio-hardware-reconcile`` through
-    the restart broker, so every topology-save test would otherwise reach for a
-    privileged action (and would really run ``systemctl`` if the suite is run as
-    root). Tests that assert on the broker contract re-patch this in their own
-    body, which wins because it is applied after the fixture.
     """
     def fake_manage_units(*units, **_kwargs):
         if units == ("jasper-outputd.service",):
@@ -209,12 +203,7 @@ def _event_record(caplog, event: str):
 
 
 def _follower_post_status(base: str, path: str, session: dict) -> int:
-    """POST an empty JSON body to ``path`` and return the HTTP status code.
-
-    Unlike ``json_post_with_csrf`` (which asserts an exact status), this returns
-    the code so a test can assert on the follower gate alone — whether the route
-    was blocked (409) vs reached its handler (200/502) — independent of backend
-    state the active-speaker handlers touch."""
+    """POST an empty JSON body to ``path`` and return the HTTP status code."""
     req = urllib.request.Request(
         base + path,
         data=b"{}",
@@ -263,10 +252,6 @@ def _configure_passive_layout_for_eq(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
     """Give EQ tests a safe, explicit nonzero speaker layout.
-
-    The production contract parks a speaker with no saved groups. These tests
-    exercise EQ composition, so they must model the separate case where a
-    passive full-range speaker has already been configured.
     """
 
     topology_path = tmp_path / "output_topology.json"
@@ -324,9 +309,6 @@ def _eq_box(
 ) -> tuple[Path, FakeCamilla]:
     """CamillaDSP running ``configs/<name>``, a room config carrying ``peqs``,
     with DSP-apply and sound-settings state under ``tmp_path``.
-
-    ``layout`` saves the passive speaker EQ composes over; ``epoch`` records a
-    finished DSP apply under that op id.
     """
     if layout:
         _configure_passive_layout_for_eq(monkeypatch, tmp_path)
@@ -358,11 +340,6 @@ class FakeCamillaWithoutLiveRaw:
 def _owned(camilla):
     """``camilla`` under the process fader owner, bound as `jasper.web` binds
     the real one (``volume_process``).
-
-    The audition's level control is a COMMISSIONING claim, so a test with no
-    owner registered exercises the degrade path instead of the subject. The
-    autouse `_isolate_process_volume_owner` fixture clears this again after
-    each test.
     """
     install_volume_owner(CamillaCarrier(camilla=camilla).volume_owner)
     return camilla
@@ -425,11 +402,6 @@ def _writer_lock_held(tmp_path: Path) -> Callable[[], bool | None]:
 
 class _WitnessCamilla(_FakeCamilla):
     """Notes, at every fader and mute write, whether the writer lock is held.
-
-    ``breaks`` fails the audition's start the way an unreachable CamillaDSP
-    does: ``"read"`` answers its best-effort read with nothing,
-    ``"unmute"`` refuses the unmute (``False`` best-effort, CamillaUnavailable
-    strict), ``"unmute_hang"`` never returns from it; ``""`` breaks nothing.
     """
 
     def __init__(
@@ -834,9 +806,7 @@ def test_design_draft_save_carries_field_refusals(monkeypatch, tmp_path, manual,
 @pytest.mark.parametrize("page_mode", ["eq", "speaker", "output"])
 def test_a_bonded_follower_page_delegates_to_its_leader(monkeypatch, page_mode):
     """Content EQ, room correction and volume shaping (the PROGRAM domain) are
-    the leader's while paired. Local crossover and driver-protection work stays
-    with the speaker that owns the DAC, so only /sound/speaker/ keeps its
-    module, and the other two pages link to it."""
+    the leader's while paired."""
     monkeypatch.setattr(sound_setup, "bonded_follower_active", lambda: True)
     leader_paths = []
     monkeypatch.setattr(
@@ -1107,9 +1077,6 @@ def _passive_stereo_with_sub_topology_payload(
     crossover_fc_hz: float | None = None,
 ) -> dict:
     """Passive stereo mains + one local subwoofer on the next contiguous output.
-
-    The subwoofer card writes ``crossover_fc_hz`` onto the sub channel; pass it
-    through here to exercise the topology save round-trip.
     """
 
     sub_channel: dict = {
@@ -1187,19 +1154,6 @@ INNOMAKER_DEVICE_LABEL = "InnoMaker HiFi AMP Pro"
 
 def _innomaker_topology_payload(*, active: bool, subwoofer: bool = False) -> dict:
     """A save posted against the two-output InnoMaker HiFi AMP Pro.
-
-    ``active=True`` is the mono active 2-way layout the wizard REFUSED on this
-    board until it gained the width-2 active outputd lane. The refusal was
-    correct while the board declared no lane — the save left a box structurally
-    mute, CamillaDSP running the roleful graph into an aloop lane nothing
-    drains while outputd captured the passive one.
-
-    ``subwoofer=True`` is the second roleful shape a household reaches through
-    the wizard: passive mono mains plus a local sub. It is roleful through the
-    subwoofer branch rather than an active crossover.
-
-    Both roleful shapes are ACCEPTED here now. The refusal itself is still
-    pinned, against ``_no_lane_topology_payload`` below.
     """
 
     if subwoofer:
@@ -1305,11 +1259,6 @@ def _innomaker_topology_payload(*, active: bool, subwoofer: bool = False) -> dic
 
 def _no_lane_topology_payload(*, active: bool, subwoofer: bool = False) -> dict:
     """The same roleful shapes, posted against a DAC that declares NO lane.
-
-    The save guard's subject. Every profile in the shipped registry now declares
-    an active lane, so the guard is pinned against the synthetic stand-in for the
-    NEXT passive-only DAC — the population it actually protects — rather than
-    against whichever real profile happens not to have been flipped yet.
     """
 
     payload = _innomaker_topology_payload(active=active, subwoofer=subwoofer)
@@ -1438,14 +1387,6 @@ def test_a_roleful_layout_on_the_innomaker_is_accepted_with_a_drivable_route(
 ):
     """THE FLIP, at the surface the owner hit: /sound/speaker/ refused these
     layouts on the InnoMaker, and now accepts them.
-
-    The board declares the width-2 active outputd lane, so the one predicate
-    behind the refusal (``active_lane_capability_gap``) no longer fires for
-    either roleful shape and the layout persists. Accepting a layout is NOT
-    arming it — the reconciler still gates active mode on a legal active graph
-    already being live, which only commissioning produces; that fail-closed
-    property is pinned in tests/test_audio_hardware_reconcile.py. Acceptance
-    still has to come with a drivable route, which is the second half here.
     """
     topo_path = tmp_path / "output_topology.json"
 
@@ -1695,9 +1636,7 @@ def test_topology_save_refuses_invalid_input_before_parking(monkeypatch):
 def test_subwoofer_crossover_fc_round_trips_through_topology_save(posted_fc_hz, blocker):
     """A bass-management corner posted on the sub channel persists verbatim and
     echoes back through ``_save_output_topology_payload`` — the contract the
-    ``/sound/`` subwoofer-card Fc control relies on. Left unset, no field is
-    written at all, so the active builder falls back to
-    ``DEFAULT_SUB_CROSSOVER_HZ``.
+    ``/sound/`` subwoofer-card Fc control relies on.
     """
 
     saved = sound_active_speaker._save_output_topology_payload(
@@ -1753,10 +1692,6 @@ def test_output_topology_payload_does_not_take_mutation_lock(monkeypatch):
 
 def test_output_topology_payload_serializes_with_populated_hardware_state():
     """A populated output-hardware state file must not 502 the route.
-
-    ``load_state`` returns a frozen ``OutputHardwareState`` whenever a state
-    file exists (every real Pi) and ``_send_json`` emits with plain
-    ``json.dumps``, which cannot encode a dataclass.
     """
     card = OutputCardFact(
         card_id="A",
@@ -1826,10 +1761,6 @@ def _declared_candidate_box(
     operator_inputs: dict | None = None,
 ) -> list[int]:
     """Save one declared woofer/tweeter candidate at 5500 Hz, revision 1.
-
-    Returns the recorded ``os.fsync`` fd list, already asserted empty: an
-    ordinary wizard design-draft save must not fsync (#2292), so that half is
-    checked at every call site rather than in one test.
     """
     from tests.test_active_speaker_driver_safety import _manual_settings
 
@@ -2089,11 +2020,6 @@ def test_a_saved_dual_apple_pair_blocks_its_clock_on_the_hardware_it_observes(
     observed, observed_profile_id, observed_output_count, issue,
 ):
     """The saved 4-channel shape survives; the composite clock does not.
-
-    The read reports both sides separately — what was commissioned under
-    ``output_topology`` and what is attached under ``output_hardware`` — so a
-    swapped or half-attached pair blocks the composite clock by name instead of
-    silently adopting whatever is plugged in.
     """
     _observe_apple_cards(LEFT_APPLE_SERIAL, RIGHT_APPLE_SERIAL)
     sound_active_speaker._save_output_topology_payload(_dual_apple_stereo_topology_raw())
@@ -2136,11 +2062,6 @@ def test_sound_output_topology_save_accepts_measured_dual_apple_hardware():
 
 def test_sound_output_topology_save_accepts_a_cross_child_speaker_group(tmp_path: Path):
     """The save door persists a layout its own evaluation warns about.
-
-    One cabinet with its woofer on dongle A and its tweeter on dongle B puts an
-    uncorrected clock seam inside a crossover. That is a fidelity cost, not a
-    hearing-safety one, so per the never-nanny ruling the save is ACCEPTED. The
-    verdict's own shape is pinned where it is built, in test_output_topology.py.
     """
 
     path = tmp_path / "output_topology.json"
@@ -3092,10 +3013,6 @@ def test_concurrent_profile_and_settings_apply_converge_in_both_orders(
     monkeypatch,
 ) -> None:
     """Profile and Settings Apply linearize one complete Sound transaction.
-
-    Force each operation to own the boundary first while the other attempts to
-    enter. Whichever runs second must fresh-read the first operation's durable
-    intent and leave disk plus the live graph/trim at the same P1/S1 pair.
     """
 
     settings_path = tmp_path / "sound_settings.json"
@@ -3356,9 +3273,6 @@ async def test_audition_volume_floor_holds_updates_and_restores_on_stop(floor_to
 
 async def test_audition_volume_floor_update_survives_a_withdrawn_owner(floor_tone):
     """An owner withdrawn mid-audition degrades the update, it does not fail it.
-
-    Same contract as starting with no owner registered: the tone keeps
-    playing at the floor it already holds rather than the request raising.
     """
     fake = _owned(_FakeCamilla(db=-18.0))
 
@@ -3518,7 +3432,7 @@ async def test_a_floor_tone_that_cannot_start_leaves_fader_and_lock_as_found(
     """Never unannounced, never stranded (#3038): no lock, a lock that cannot be
     won, or a dead lock thread refuses before the fader moves; whatever else a
     start raises lets the lock go, only after the restore funnel once the fader
-    moved. Either way the next audition plays."""
+    moved."""
     held = _writer_lock_held(tmp_path)
     fake = _owned(_WitnessCamilla(held, breaks={
         "camilla_unreadable": "read",
@@ -3660,10 +3574,8 @@ async def test_no_reconciler_corrects_the_floor_tone_up_but_each_repairs_it_afte
     floor_tone, tmp_path: Path, monkeypatch, reconciler: str,
 ):
     """jasper-voice's 1 Hz observer and the fresh coordinator a Save of the floor
-    runs both read the tone's floor as a deep quiet drift. Only the real lock
-    holds them off, and each says it deferred; the same drift with no lock
-    (jasper-web died mid-tone) is a stranded floor they walk back to the
-    household level (ADR-0368)."""
+    runs both read the tone's floor as a deep quiet drift.
+    See ADR-0368."""
     client, web, _hold = _household_fader(tmp_path, monkeypatch)
     household_db = client.db
     _owned(web)
@@ -3703,9 +3615,8 @@ async def test_a_floor_save_never_raises_the_fader_a_measurement_holds(
 ):
     """A floor save's reconcile raises the fader only once jasper-control's
     hold says no measurement holds it: open or unreadable, the save writes
-    nothing and reports ``volume_reconciled: false``. After the window closes
-    the next floor save lands the fader on the household target, never above
-    it (ADR-0368)."""
+    nothing and reports ``volume_reconciled: false``.
+    See ADR-0368."""
     monkeypatch.setenv("JASPER_SOUND_SETTINGS_PATH", str(tmp_path / "settings.json"))
     monkeypatch.setenv("JASPER_DSP_APPLY_STATE_PATH", str(tmp_path / "dsp.json"))
     client, web, hold = _household_fader(tmp_path, monkeypatch)
@@ -3796,10 +3707,6 @@ async def test_apply_settings_returns_the_typed_refusal_not_a_prose_warning(
     tmp_path: Path, monkeypatch
 ):
     """A graph that cannot host EQ is a typed outcome on /settings too.
-
-    The setting is saved; only the re-emit is refused. The body carries the
-    same status/reason_code the /apply and /live-draft refusals return, so the
-    settings card branches on one shape instead of parsing a warning string.
     """
     _configure_passive_layout_for_eq(monkeypatch, tmp_path)
     monkeypatch.setenv("JASPER_DSP_APPLY_STATE_PATH", str(tmp_path / "dsp.json"))
@@ -3897,12 +3804,6 @@ async def test_a_live_edit_writes_parameters_and_never_swaps_the_pipeline(
     tmp_path: Path, monkeypatch, edited,
 ):
     """The whole point: a drag must not reach the ducked swap path.
-
-    Moving, adding, removing, flattening or retyping a band, or switching the
-    curve preset, writes numbers, not a pipeline. The live draft carries a slot
-    per band and one fixed pair of curve shelves, so none of these changes
-    which filters exist — which is what would otherwise rebuild CamillaDSP's
-    filter group and reset every filter's state.
     """
     config_dir, fake = _eq_box(monkeypatch, tmp_path, epoch="epoch-1")
     await _live(fake, _one_band(), config_dir)
@@ -3920,12 +3821,6 @@ async def test_the_live_trim_is_frozen_so_an_edit_cannot_step_the_level(
     tmp_path: Path, monkeypatch,
 ):
     """Match-loudness must not move the trim mid-edit.
-
-    The trim is a function of the profile's own EQ when match-loudness is on.
-    Derived from the DRAFT it would fold into ``active_baseline_headroom``'s
-    value and be written in place — an instant, un-ducked, full-spectrum
-    level step. Derived from the SAVED profile it is one number for the whole
-    session.
     """
     config_dir, fake = _eq_box(monkeypatch, tmp_path, epoch="epoch-1")
     (tmp_path / "settings.json").write_text('{"match_loudness": true}')
@@ -4075,16 +3970,6 @@ async def test_apply_profile_blocks_a_carrier_that_cannot_host_eq(
     tmp_path: Path, monkeypatch, basename, yaml_factory, reason_code, prepare,
 ):
     """A graph preference EQ cannot ride refuses by NAME and changes nothing.
-
-    An applied active-speaker baseline used to hit the misleading "custom
-    config ... Reset" 502 that would have DESTROYED the active graph if
-    followed. A solo baseline can host preference EQ by recomposing from its
-    saved evidence; here that evidence is absent (a bare tmp config dir), so
-    the apply refuses with a specific, honest reason, never re-emits a stereo
-    config over the active graph, and — since a refusal is a handled "blocked"
-    outcome, not a DSP failure — records NO dsp-apply state (the pre-check
-    dry-runs the active carrier), so jasper-doctor's check_dsp_apply_state
-    stays clean on an active speaker.
     """
     monkeypatch.setenv("JASPER_DSP_APPLY_STATE_PATH", str(tmp_path / "dsp.json"))
     config_dir = tmp_path / "configs"
@@ -4280,12 +4165,6 @@ def test_tuning_handoff_prompt_binds_this_speaker_and_carries_no_credential(
     monkeypatch, program_id, has_applied,
 ):
     """Hostname-derived, revision-stamped, and closed against credentials.
-
-    A prompt is minted to be pasted into a third-party chat session, so every
-    field in it is disclosed by construction (non-negotiable 3) — hence a
-    closed key set, not a scan for words. The default ``jts.local`` must never
-    leak either: it resolves to *a* box, so a printed one sends its reader to
-    the wrong speaker silently.
     """
     from jasper.active_speaker import tuning_handoff
     from jasper.identity.reader import DEFAULT_HOSTNAME

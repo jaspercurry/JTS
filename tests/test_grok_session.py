@@ -37,9 +37,7 @@ def test_grok_routes_to_xai_endpoint() -> None:
 
 def test_grok_default_model_is_time_billed() -> None:
     """The daemon only wires a meter when ``pricing.flat_per_hour_usd >
-    0``. Grok's default model must carry a positive realtime hourly rate
-    in the bundled card, or the cap stays inoperative for Grok regardless
-    of the connection-side plumbing."""
+    0``."""
     default_model = GrokRealtimeConnection.__init__.__defaults__[0]
     assert default_model == "grok-voice-think-fast-1.0"
     pricing = pricing_for_model(

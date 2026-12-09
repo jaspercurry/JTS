@@ -108,10 +108,6 @@ def _topology_with_subwoofer() -> OutputTopology:
 
 def _stereo_topology(*, way_count: int) -> OutputTopology:
     """The mono fixture's stereo twin: one group per side, lanes contiguous.
-
-    Not `mono_output_topology`, which owns exactly one group — the split mixer,
-    the routing keys and the lane count all differ, so this is a second
-    topology rather than a variant of that one.
     """
 
     roles = ["woofer", "mid", "tweeter"] if way_count == 3 else ["woofer", "tweeter"]
@@ -339,10 +335,6 @@ def test_offered_slopes_are_one_per_supported_order_ascending() -> None:
 
 def test_a_supported_filter_with_no_declared_spelling_is_loud(monkeypatch) -> None:
     """Silently omitting it would narrow the offer back to what it was.
-
-    That silence is exactly the defect the derived offer exists to end, so the
-    honest failure for "the compiler grew a filter Sound cannot name" is a
-    raise, not a shorter list.
     """
     monkeypatch.setattr(
         vocabulary_mod,
@@ -375,9 +367,6 @@ def test_everything_offered_compiles_and_so_do_household_spellings() -> None:
 
 def test_preview_defaults_are_members_of_the_offer() -> None:
     """The /sound/ editor pre-selects these.
-
-    A default outside the offer would render a picker with nothing selected and
-    then compile as something the household never saw.
     """
     assert DEFAULT_FILTER_TYPE in supported_declaration_filter_types()
     assert DEFAULT_SLOPE_DB_PER_OCTAVE in supported_declaration_slopes_db_per_octave()
@@ -395,11 +384,6 @@ def _preview_with_filter(
     topology: OutputTopology, *, filter_type: object, slope: object
 ) -> dict:
     """A preview whose crossovers declare ``filter_type`` / ``slope``.
-
-    Patched onto a valid preview on purpose: since ticket 1.7 the design draft
-    REFUSES a vocabulary the compiler cannot build, so the only way to hand
-    ``compile_preset_from_crossover_preview`` a bad one is to write it past the
-    door that now stops it.
     """
 
     preview = _crossover_preview(topology, frequency_hz=2500, way_count=2)
@@ -413,10 +397,6 @@ def _preview_with_filter(
 
 def test_every_entry_accepted_crossover_vocabulary_compiles() -> None:
     """The entry gate accepts only what this compiler builds.
-
-    ``crossover_preview_filter_unsupported`` is the blocker the design draft's
-    entry-time refusal exists to make unreachable from /sound/: anything the
-    wizard can now save must clear it.
     """
     topology = _topology()
     for filter_type in supported_declaration_filter_types():
@@ -437,10 +417,6 @@ def test_every_entry_accepted_crossover_vocabulary_compiles() -> None:
 
 def test_the_late_filter_blocker_is_now_unreachable_from_the_draft() -> None:
     """Same value, two gates — and the entry gate is the one that fires first.
-
-    The compile-time blocker stays as defence in depth for a draft written
-    before the entry gate existed; what changed is that it is no longer the
-    FIRST place a household hears about a filter JTS cannot build.
     """
     topology = _topology()
     for filter_type, slope in (("Butterworth", 24), ("Linkwitz-Riley", 18)):
@@ -1162,11 +1138,6 @@ def test_software_guard_evidence_blocks_when_tweeter_protection_unwired() -> Non
 
 def _probe_anchor_lock(lock_path: Path) -> bool:
     """True when some open file description already holds ``lock_path``.
-
-    A second descriptor on the same file is a faithful probe even inside the
-    writer's own process — flock(2): "If a process uses open(2) ... to obtain
-    more than one file descriptor for the same file, these file descriptors are
-    treated independently by flock()."
     """
     fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
     try:
@@ -1184,13 +1155,6 @@ def test_stage_protected_startup_config_holds_the_lock_across_both_halves(
     monkeypatch, tmp_path: Path
 ) -> None:
     """The lock spans the graph write AND the metadata write, not one of them.
-
-    A hold covering only one half would leave exactly the window #2518
-    describes: one writer's bytes on disk under the other's metadata. So the
-    probe runs AT each write — the graph emit and the metadata publish — and
-    both must find the pair's lock already held. The post-call probe is the
-    positive control: it proves the probe can report `free`, so the two `True`s
-    are evidence of a hold rather than of a probe that always says yes.
     """
     out = tmp_path / "active_staged.yml"
     meta = tmp_path / "active_staged.json"
@@ -1231,11 +1195,6 @@ def test_stage_protected_startup_config_refuses_a_held_anchor_and_writes_nothing
     monkeypatch, tmp_path: Path, caplog
 ) -> None:
     """A contending stage waits a BOUNDED time, then refuses without writing.
-
-    Bounded because this call sits on a /sound/ web request, where an
-    open-ended block is a hung page. Writing nothing because a refusal that
-    published a blocked payload over the live metadata would BE the corruption
-    the lock exists to prevent.
     """
     out = tmp_path / "active_staged.yml"
     meta = tmp_path / "active_staged.json"
@@ -1283,14 +1242,6 @@ def test_staged_anchor_lock_is_released_when_its_holder_is_killed(
     tmp_path: Path,
 ) -> None:
     """flock is dropped by the kernel on process death — the reason it is flock.
-
-    Both writers run in short-lived contexts that can be killed mid-write: a
-    CLI invocation inside a deploy, a web request, either OOM-killed on a
-    1 GB Pi. A lock that outlived its holder would strand the anchor and leave
-    the box unable to stage a boot graph at all, which is strictly worse than
-    the stale evidence #2518 bounds. The live-holder assertion is the positive
-    control: it proves the acquisition below succeeds because the lock was
-    RELEASED, not because it was never taken.
     """
     anchor = tmp_path / "anchor.yml"
     lock_path = staging_mod.staged_anchor_lock_path(anchor)
@@ -1335,11 +1286,6 @@ def test_staged_anchor_lock_fails_open_when_the_lock_file_cannot_be_opened(
     tmp_path: Path, caplog
 ) -> None:
     """An unopenable lock path must not brick staging — warn and proceed.
-
-    Mirrors `jasper.fanin.coupling_reconcile._acquire_entry_lock`. The
-    asymmetry decides it: proceeding unserialized costs at worst the stale
-    evidence #2518 already bounds, while refusing costs the box its ability to
-    stage a boot anchor at all.
     """
     out = tmp_path / "active_staged.yml"
     meta = tmp_path / "active_staged.json"

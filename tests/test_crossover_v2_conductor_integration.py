@@ -83,18 +83,6 @@ def test_analysis_json_round_trips_trim_band_average_db():
 
 def test_the_accountability_reasons_are_gone_from_the_registry():
     """No refusal, no registry row — the nanny burn-down's own bookkeeping.
-
-    A registry row for a refusal nothing raises is copy that can never be read,
-    and leaving one behind is how a veto comes back quietly: the row is the
-    thing a future change would reach for. Item 2's two went with deviation
-    (c); item 1's ``driver_levels_disagree`` went with deviation (i). All three
-    absences are asserted together because they are one rule applied three
-    times.
-
-    A durable state persisted before either change can still carry these
-    literals, and ``_failure_history_note`` reads the registry with ``.get``,
-    so an old code with no row degrades to the generic clause rather than
-    raising — which is why deleting the row is safe as well as correct.
     """
     assert "driver_levels_disagree" not in REASON_REGISTRY
     assert "correction_not_an_improvement" not in REASON_REGISTRY

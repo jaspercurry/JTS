@@ -3,10 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The wire vocabulary is byte-identical to the literals it replaced.
-
-Every expected value below is the exact string the sender spelled before
-``jasper.platform.wire`` owned it, so a formatter change that would move a byte
-on the fan-in, mux or TTS socket fails here.
 """
 from __future__ import annotations
 

@@ -4,18 +4,6 @@
 
 """Test the WS1 group-writable heal for shared state —
 `heal_shared_state_modes` in deploy/lib/install/state-and-secrets.sh.
-
-The 2026-06-19 incident: a shared SQLite DB (usage.db) created 0644 became
-unwritable by a non-owner same-group daemon after a StateDirectory re-chown,
-producing "attempt to write a readonly database". UMask=0007 fixes NEW files;
-this heal fixes the EXISTING ones on upgrade.
-
-The critical safety property pinned here: it is an ALLOWLIST, so it widens the
-shared DBs to group-writable but must NEVER touch an owner-only file it does
-not name — a blanket `chmod -R g+w` would widen it to the group.
-
-CI has no root and no `jasper` group, so `getent`/`chgrp` are stubbed; the real
-`chmod` runs against tmp files so the resulting modes are asserted directly.
 """
 from __future__ import annotations
 
@@ -160,11 +148,7 @@ install() {
 
 def test_a_later_creator_does_not_re_mode_what_the_heal_repaired(tmp_path):
     """The heal is ONE install step, so every creator that runs after it must
-    agree with the allowlist. `stage_wake_models` re-runs `install -d` over an
-    existing /var/lib/jasper/wake-events on every full install; a mode that
-    disagreed with the allowlist's `d:0770` left the wake-event WAVs and
-    sqlite world-readable and the non-owner group members unable to write the
-    directory, and no doctor check covers a directory mode."""
+    agree with the allowlist."""
     wake_events = tmp_path / "wake-events"
     wake_events.mkdir()
     wake_events.chmod(0o700)  # what a pre-heal box carries
@@ -267,11 +251,6 @@ def test_heal_widens_grouping_lock_and_regroups_baseline(tmp_path):
 
 def test_heal_refuses_a_symlinked_grouping_lock_without_mutating_target(tmp_path):
     """The lock heal must not follow a symlink.
-
-    A group member can pre-create the lock NAME as a symlink onto a root file
-    under group-writable /var/lib/jasper; a path-following chgrp/chmod would
-    then redirect the mutation. O_NOFOLLOW on the allowlisted path pins the
-    inode, so a symlink aborts the install without touching its target.
     """
     target = _mk(tmp_path / "root-owned-secret", 0o600)
     (tmp_path / ".grouping.env.lock").symlink_to(target)
@@ -291,11 +270,6 @@ def test_heal_refuses_a_symlinked_grouping_lock_without_mutating_target(tmp_path
 
 def test_heal_refuses_a_hardlinked_grouping_lock_without_mutating_target(tmp_path):
     """The hardlink variant O_NOFOLLOW cannot catch.
-
-    A hardlink onto a root file is not a symlink -- O_NOFOLLOW opens it and
-    fstat sees a plain regular file -- so the heal would fchown/fchmod the
-    aliased target. The st_nlink check refuses any name whose inode has more
-    than one link, regardless of the fs.protected_hardlinks sysctl.
     """
     target = _mk(tmp_path / "root-owned-secret", 0o600)
     os.link(target, tmp_path / ".grouping.env.lock")

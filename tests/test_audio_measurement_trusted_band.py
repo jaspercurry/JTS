@@ -31,10 +31,8 @@ def test_a_reading_states_its_band_from_its_pose_drivers_and_room(
 ):
     """Gated: from the gate floor of the declared room's first bounce at the
     pose's distance, as far as the gate searches (#3665 item 10); an undeclared
-    room gives the 7 ms search bound and says so. At a driver within 100 mm: up
-    to where the cone's ka reaches 1. Elsewhere: up to the largest played
-    cone's far-field ceiling at the pose's distance. An undeclared cone gives
-    no ceiling and says so; a seat states no distance and no ceiling (ADR-0366)."""
+    room gives the 7 ms search bound and says so.
+    See ADR-0366."""
     band = trusted_band(distance_m=distance_m, driver=driver, gated=gated, diameters_mm=diameters_mm, room=room)
     assert [band.low_hz, band.high_hz] == pytest.approx(list(edges), abs=0.05)
     assert (band.low_source, band.high_source, band.undeclared) == (*sources, undeclared)

@@ -71,18 +71,6 @@ def test_voice_service_starts_udp_mic_producer_softly() -> None:
     """The default/reconciler-managed mic is udp:9876, produced by
     jasper-aec-bridge. If voice starts while the bridge is inactive, the UDP
     capture socket binds but receives no frames, and voice watchdog-restarts.
-
-    The want is still SOFT — bridge restarts must not cascade-stop an
-    otherwise healthy voice daemon — but it is no longer static. `Wants=`
-    starts a unit even when it is disabled, so a static one re-pulls the whole
-    AEC stack onto a box whose mic never touches it: a streambox answering
-    through a paired Bluetooth remote reads the accessory path (udp:9892)
-    instead. jasper-aec-reconcile already decides whether the bridge runs, so
-    it writes and removes the want beside those same calls; that half is
-    pinned by test_voice_wants_the_bridge_only_while_the_bridge_carries_the_mic
-    in tests/test_aec_reconcile.py.
-
-    After= stays in the unit: pure ordering, free when the bridge is absent.
     """
     text = _unit_text()
     after = _directive_values(text, "After")
@@ -98,10 +86,7 @@ def test_voice_service_starts_udp_mic_producer_softly() -> None:
 def test_voice_service_parks_on_mic_unavailable_exit() -> None:
     """The mic-unavailable code must park cleanly (never consume the reboot
     budget) — checked against the live Python constant, not a hardcoded
-    literal. The exact "66 78" SuccessExitStatus/RestartPreventExitStatus
-    set (66 is this constant; 78 is the provider-unset code) is pinned, with
-    the rest of the restart ladder, by tests/test_systemd_hardening.py's
-    RESTART_POLICY table (R22, #4416)."""
+    literal."""
     text = _unit_text()
     success = _directive_values(text, "SuccessExitStatus")
     prevent = _directive_values(text, "RestartPreventExitStatus")
@@ -177,9 +162,6 @@ def test_absent_key_reads_as_unresolved(monkeypatch) -> None:
 def test_published_verdict_reaches_the_leg_planner(monkeypatch) -> None:
     """End to end across the key name: the value the reconciler publishes is
     the value that drops the primary wake leg.
-
-    Renaming the key on either side breaks this even though both sides would
-    still be internally consistent — which is the drift this pins.
     """
     from jasper.voice.wake_detect import configured_wake_legs
 

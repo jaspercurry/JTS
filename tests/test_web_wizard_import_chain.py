@@ -3,34 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Wizard import-chain contract: every setup page imports light.
-
-The pages under ``jasper/web/*_setup.py`` are socket-activated stdlib
-servers on a 1 GB Pi. Importing a heavy dependency at module top costs
-RAM + startup latency on every page open, and — worse — makes the
-wizard process hard-require a package it only needs for one optional
-network action. The repo convention (documented in
-``jasper/transit/providers/nyc_bus.py`` and modeled on
-``tests/test_config.py::test_config_import_chain_does_not_require_httpx``)
-is to lazy-import such deps at the I/O point.
-
-Each wizard module is imported in a subprocess with the heavy modules
-poisoned in ``sys.modules`` (``None`` makes ``import X`` raise), so an
-installed copy can't mask a regression.
-
-Poisoned modules:
-
-- ``httpx`` — only needed when an operator actually triggers a network
-  action (HA verify, geocode, model discovery).
-- ``onnxruntime`` — wake-model scoring belongs to the voice daemon,
-  never to a settings page.
-
-Deliberately OUT of scope: daemon-side top-level ``import httpx``
-(``jasper/mux.py``, ``jasper/transit/subway.py``, ``jasper/service_state/weather.py``, …).
-Those modules run inside long-lived daemons where httpx is a hard
-runtime dependency of the module's whole purpose — failing fast at
-daemon startup with a clean ImportError is correct, and lazifying them
-would only move the crash to the first request. Do not "fix" them to
-satisfy a broader version of this test.
 """
 from __future__ import annotations
 

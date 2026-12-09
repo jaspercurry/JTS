@@ -3,20 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Canonical-design-system tests for the migrated /assistant/weather/ wizard.
-
-Two concerns:
-
-1. The page renders canonical design-system bytes (links /assets/app.css
-   and its page CSS, carries the shared .app-header, embeds the CSRF meta
-   tag, uses the .field/.form-actions form vocabulary). It is a plain
-   server-rendered request/response form; its only client behaviour is the
-   shared confirm-forms.js guard on the Clear form, loaded as an ES module
-   (no inline `<script>`).
-2. The migration was presentation-only: the routes (GET /, POST /save,
-   POST /clear), the CSRF handshake, the flash redirects, and the public
-   module surface (render fn, make_server, main) are unchanged. The
-   request/response *logic* (geocode probe, voice restart) is already covered by tests/test_weather_setup.py; here we
-   assert the routes still resolve through a live server.
 """
 from __future__ import annotations
 

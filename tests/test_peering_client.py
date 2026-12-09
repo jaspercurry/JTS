@@ -3,24 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Tests for jasper.voice.peering_client.PeeringClient.
-
-Covers:
-  - `arbitrate` short-circuits to WIN when peering is disabled (zero
-    observable cost on single-Pi installs).
-  - `arbitrate` propagates WIN/LOSE from the peering UDS correctly
-    when enabled, and every error path (no daemon, connection refused,
-    timeout, malformed response) falls back to WIN — the load-bearing
-    fail-open guarantee that prevents a broken peering daemon from
-    silencing the speaker.
-  - `session_started` / `session_ended` fire-and-forget notices, their
-    no-op paths, and that errors are swallowed.
-  - the client's RPC read budget outlasts the daemon's own fail-open
-    ARBITRATE timeout (#4332), including against a real, slow daemon.
-
-Full wake-handler integration (`WakeLoop._arbitrate_acquire_drain`) is
-covered by tests/test_voice_daemon_peering.py and by the existing
-voice-daemon-on-Pi smoke tests; it depends on real openWakeWord + real
-audio I/O which can't run on CI.
 """
 from __future__ import annotations
 
@@ -167,11 +149,7 @@ async def test_session_ended_swallows_errors():
 
 def test_default_rpc_timeout_outlasts_daemon_fail_open():
     """The client's read budget must strictly exceed the daemon's own
-    fail-open ARBITRATE timeout. Otherwise `_send`'s readline can
-    expire while the daemon is still arbitrating, and the daemon's
-    real reply — including its own fail-open StartSession/StandDown —
-    is mistaken for silence, so every wake resolves WIN regardless of
-    the actual decision."""
+    fail-open ARBITRATE timeout."""
     assert DEFAULT_RPC_TIMEOUT_SEC > ARBITRATE_RPC_TIMEOUT_SEC
 
 
@@ -191,9 +169,7 @@ async def delayed_lose_server():
 async def test_arbitrate_waits_out_a_slow_real_daemon(delayed_lose_server):
     """Against a real UDS server that takes until ARBITRATE_RPC_TIMEOUT_SEC
     to reply, the client must still receive the real LOSE rather than
-    timing out first and failing open to WIN. With the old hardcoded
-    0.5 s client budget this would have timed out client-side and
-    returned WIN — silently defeating peering."""
+    timing out first and failing open to WIN."""
     client = PeeringClient(enabled=True, socket_path=delayed_lose_server)
     result = await client.arbitrate(
         score=0.8, snr_db=None, rms_dbfs=-20.0, can_serve=True,

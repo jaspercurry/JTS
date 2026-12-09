@@ -3,15 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """A banked capture must say what it was taken THROUGH.
-
-The 2026-08-19 jts3 forensic session is the subject: hours were spent
-comparing capture levels that turned out to have been measured through two
-different DSP graphs, because the capture records held neither the fader nor
-any identity of the graph that was actually loaded — only a ``config_path``
-label that a program-graph load deliberately never repoints.
-
-``test_two_captures_share_a_config_path_and_still_report_different_graphs``
-is this file's pin: it reproduces exactly that pair.
 """
 
 from __future__ import annotations
@@ -90,16 +81,6 @@ def _program():
 
 class _FakeCam:
     """A CamillaDSP stand-in that answers the three live reads.
-
-    ``active_raw`` is what makes this fixture worth having: a graph load
-    changes it while ``config_file_path`` stays put, exactly as
-    ``set_active_config_raw`` behaves on the real daemon.
-
-    ``volume_reads`` is the second: successive fader reads return successive
-    values, so a test can stage a fader that answers the play path's own hold
-    (#2925) and then goes unreadable before the provenance observation a
-    moment later — the one realistic way this record's ``main_volume_db``
-    still lands ``null``.
     """
 
     def __init__(
@@ -159,11 +140,6 @@ class _FakePlan:
         self, get_main_volume_db: Any, *, context: str = "",
     ) -> float | None:
         """The play path re-proves the declared volume per stimulus (#2925).
-
-        Delegating to the real primitive rather than stubbing it keeps these
-        provenance tests honest about what a capture's ``main_volume_db`` can
-        be: a record only exists at all when the fader was proven at the
-        declared volume, because the hold refuses the capture otherwise.
         """
         from jasper.active_speaker.fader_hold import hold_fader_at
 
@@ -236,9 +212,6 @@ def test_every_field_comes_from_its_live_owner() -> None:
 
 def test_the_fingerprint_is_the_running_graph_not_the_config_path() -> None:
     """Two graphs behind ONE path must fingerprint differently.
-
-    This is the property the ``kind`` field is corroborated by: even a reader
-    who distrusts the recorded kind can see the graphs differ.
     """
     program = _program()
 
@@ -354,10 +327,6 @@ def test_an_unforeseen_exception_type_still_cannot_reach_the_capture(
 
 def test_no_recorder_is_a_silent_no_op_not_a_provenance_failure(caplog) -> None:
     """The belt owns the optionality, so a missing recorder resolves nothing.
-
-    Without this the seams' ``| None`` would reach ``recorder.record`` as an
-    ``AttributeError`` and be logged as a provenance FAILURE — a WARN about a
-    defect where there is only an absent collaborator.
     """
     opened: list[str] = []
 
@@ -381,10 +350,6 @@ def test_resolving_the_cam_or_the_plan_happens_inside_the_belt(
     failing: str, caplog
 ) -> None:
     """The belt covers OBTAINING the owners, not just reading them.
-
-    Passed as values these two would be evaluated in the caller's argument
-    list — outside the try, on the play path — so a raise there would take the
-    measurement down with it. They are resolvers for exactly that reason.
     """
     def boom():
         raise RuntimeError(f"{failing} could not be resolved")
@@ -568,18 +533,6 @@ def test_a_household_capture_carries_provenance_with_nothing_to_arm(
     monkeypatch, tmp_path
 ):
     """The pin the capture-dump ring's death owes: no marker, still observed.
-
-    While the ring existed, observation was bought only when its ENABLED
-    marker was present, so an ordinary household session carried nothing and
-    every banked take named no graph. This drives the real play seam with
-    nothing armed — no marker, no flag, no environment — and the recorder is
-    full.
-
-    The fader is at the declared −20.0, so the play path's hold PROVES it and
-    the capture happens. What the record carries is the level the capture was
-    actually taken at, and the two fields agree because a capture that reached
-    the recorder is by construction one whose fader was proven — the hold refuses
-    rather than writing when it is not (#2925).
     """
     cam = _FakeCam(volume_db=-20.0)
     provenance = _drive_one_capture(
@@ -639,12 +592,6 @@ def test_an_unreadable_fader_nulls_the_field_and_the_capture_still_lands(
     monkeypatch, tmp_path, caplog
 ):
     """Provenance is forensic metadata; it may never cost a household a take.
-
-    The fader answers the play path's own hold at the declared volume and then
-    goes unreadable a moment later, when this record is observed. The record
-    lands with a ``null`` fader rather than the capture dying — and, because a
-    record claiming a declared volume it could not read IS a contradiction, the
-    #2925 tripwire says so at WARN instead of leaving the null silent.
     """
     with caplog.at_level(logging.WARNING, logger=PROVENANCE_LOGGER):
         provenance = _drive_one_capture(

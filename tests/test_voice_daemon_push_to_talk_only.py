@@ -27,11 +27,6 @@ def test_session_status_surfaces_the_ptt_keys_from_a_real_loop(
     clients read push-to-talk mode from — pin it against a real
     `WakeLoop`, not just the bare `PushToTalk` collaborator
     (tests/test_push_to_talk.py pins `.only`'s derivation directly).
-
-    Both derivations matter: zero wake legs plus a manual mic source is
-    push-to-talk-only; a wake leg plus the same manual mic source is not,
-    even though both resolve the same source. Either way the armed remote
-    reports its adapter's readiness, read fresh.
     """
     from jasper.accessories import status as accessory_status
     from tests._manual_mics import remote_mic
@@ -68,19 +63,13 @@ def test_zero_leg_wakeloop_has_no_primary_mic_or_detector():
 
 def _zero_leg_loop_with_fast_keepalive(monkeypatch):
     """A PTT-only WakeLoop whose keepalive iterates promptly, plus a
-    heartbeat spy. The cadence itself is pinned by
-    test_ptt_keepalive_stays_inside_heartbeat_stale_threshold in
-    tests/test_push_to_talk.py; here we only need the loop to turn over
-    quickly."""
+    heartbeat spy."""
     import asyncio
 
     from tests._manual_mics import remote_mic
 
     class _IdleMic:
-        """A paired remote with its button not pressed — the steady state.
-
-        Sends nothing and never ends, which is exactly why frame flow cannot
-        prove an accessory is alive (issue #2243)."""
+        """A paired remote with its button not pressed — the steady state."""
 
         async def frames(self):
             await asyncio.Event().wait()
@@ -113,10 +102,6 @@ async def test_zero_leg_run_ticks_the_heartbeat_without_a_primary_mic(
 ):
     """run() must keep the Tier-1 heartbeat alive on a speaker with no
     primary mic, and must not mistake a tick for audio.
-
-    Without the keepalive the heartbeat's progress sentinel never advances,
-    the thread stops patting systemd, and WatchdogSec=30s restarts a daemon
-    that is working exactly as designed.
     """
     import asyncio
     import logging
@@ -143,14 +128,6 @@ async def test_zero_leg_run_ticks_the_heartbeat_without_a_primary_mic(
 
 async def test_zero_leg_run_ends_an_in_flight_turn_on_stop(monkeypatch):
     """SIGTERM mid-hold must still tear the turn down.
-
-    `run()`'s stop branch is what calls `_end_turn` — duck restore,
-    `end_input`, turn telemetry, the done-listening chirp. When the keepalive
-    generator carried its OWN `_stop_event` check it ended the iteration
-    first, so that branch was unreachable on this path and a stop during a
-    button hold left the music ducked and the turn unfinished. The generator
-    ticks unconditionally now; the consumer owns shutdown, exactly as it does
-    for a real mic's frames().
     """
     import asyncio
 

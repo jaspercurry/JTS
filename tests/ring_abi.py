@@ -3,11 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Shared loader for the generated ring ABI.
-
-``rust/jasper-ring/layout.json`` is rendered from ``jasper_ring::layout`` (its
-``layout_dump`` example) and OWNS every number the SHM header carries. Every
-ring test pins its own spelling against this file instead of re-deriving the
-repo root and re-parsing it.
 """
 
 from __future__ import annotations

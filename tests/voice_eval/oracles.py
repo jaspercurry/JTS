@@ -3,19 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Independent ground-truth fetchers for the voice-eval harness.
-
-Each oracle hits the underlying data source directly — bypassing
-`jasper/` entirely — and returns native Python values. The test
-compares the tool's response to the oracle's value; the oracle and
-the tool's backing service can be the same API (e.g. both call
-Subway Now), the point is that the *call path* is independent so a
-bug in our adapter shows up as a divergence.
-
-No shared base class, no Protocol — these are plain functions.
-Comparison rules live in the tests that use them, since each rule
-is unavoidably tool-specific (minutes within ±1, ISO timestamps
-within a minute, set membership, etc.). When this file grows past
-~300 lines, split into a package with one module per tool.
 """
 from __future__ import annotations
 
@@ -47,13 +34,7 @@ async def bus_arrivals(
 ) -> list[dict]:
     """Direct MTA BusTime SIRI call. Returns minutes-from-now for the
     next `limit` buses serving `stop_id`, optionally filtered to a
-    list of route short-names (e.g. ['B35', 'B70']).
-
-    Independent from the daemon code path so the eval scenario can
-    use this as ground truth — if the bus tool's response diverges
-    from this, that's a real bug. (vs. subway where we use the same
-    Subway Now source as the daemon, and the bug would be in our
-    adapter or transport layer, not the data source itself.)"""
+    list of route short-names (e.g. ['B35', 'B70'])."""
     from datetime import datetime
     owns = http is None
     client = http or httpx.AsyncClient(timeout=5.0)
@@ -116,17 +97,7 @@ async def subway_arrivals(
     http: httpx.AsyncClient | None = None,
 ) -> list[int]:
     """Return the next `limit` minutes-from-now for trains matching
-    (line, direction) at `station` (GTFS stop id, e.g. "B12").
-
-    `direction` is "N" (north / uptown / Manhattan-bound at 9 Av) or
-    "S" (south / downtown / Coney-Island-bound at 9 Av) — matching
-    the chip's vocabulary in `jasper/transit/subway.py`.
-
-    Uses Subway Now (the same primary source `jasper.transit.subway` uses)
-    so direct comparison to the tool's response shape is meaningful.
-    For an end-to-end *independent* oracle (different API path), call
-    MTA's GTFS-RT protobuf directly — left for V2 if Subway Now
-    becomes the SPOT bug source."""
+    (line, direction) at `station` (GTFS stop id, e.g. "B12")."""
     owns = http is None
     client = http or httpx.AsyncClient(timeout=5.0)
     try:
@@ -173,16 +144,7 @@ async def citibike_status(
 ) -> dict[str, dict] | None:
     """Direct GBFS oracle. Returns a dict keyed by station_id with
     per-station `{ebikes, classic_bikes, docks, is_renting,
-    is_installed}` for each saved station.
-
-    Independent from the daemon code path (no `jasper.transit.citibike`
-    cache, no `CitiBikeClient`, no provider). The tool's response is
-    compared to this dict to catch any adapter / cache / parsing
-    divergence.
-
-    Returns `None` if either GBFS feed is unavailable — the test
-    then skips rather than fails (an upstream GBFS outage isn't our
-    code's fault)."""
+    is_installed}` for each saved station."""
     owns = http is None
     client = http or httpx.AsyncClient(timeout=5.0)
     try:
@@ -242,12 +204,7 @@ async def weather_sunset(
 ) -> datetime | None:
     """Return today's sunset for `location` as a timezone-aware
     `datetime` in the location's local TZ. Returns `None` if either
-    geocode or forecast fails (the test then knows to skip).
-
-    Hits Open-Meteo with `daily=sunset` directly — does NOT route
-    through `jasper.service_state.weather`. That's the whole point of the oracle:
-    we're verifying our weather tool returns matching data, not
-    re-running the same code."""
+    geocode or forecast fails (the test then knows to skip)."""
     owns = http is None
     client = http or httpx.AsyncClient(timeout=5.0)
     try:
@@ -283,13 +240,7 @@ async def weather_sunset(
 # ---- time -----------------------------------------------------------
 
 def time_now_local() -> datetime:
-    """Wall-clock now in the caller's local timezone, timezone-aware.
-
-    Trivial — its job is to be the canonical reference the time tool
-    is compared against. If the Pi's clock drifts, both the daemon
-    and this oracle drift together, which is what we want: the test
-    catches *model hallucination* (a stale system-prompt time), not
-    NTP failures (which a separate health check should catch)."""
+    """Wall-clock now in the caller's local timezone, timezone-aware."""
     return datetime.now().astimezone()
 
 
@@ -299,12 +250,7 @@ def minutes_match(
     actual: Iterable[int], expected: Iterable[int], *, tol: int = 1,
 ) -> bool:
     """True iff each `actual[i]` is within `tol` minutes of `expected[i]`,
-    same length. Used for subway arrival comparison.
-
-    Tolerance is symmetric: tol=1 means "within ±1 minute." That
-    matches the natural rounding noise between a tool call at T and
-    an oracle call at T+50ms — both round to the same minute most of
-    the time but can disagree by 1 across a minute boundary."""
+    same length. Used for subway arrival comparison."""
     a = list(actual)
     e = list(expected)
     if len(a) != len(e):

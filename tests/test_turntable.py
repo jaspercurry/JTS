@@ -60,11 +60,6 @@ def test_json_flag_is_accepted_before_or_after_the_subcommand(turntable):
 
 class FakeProtocolError(Exception):
     """Stand-in for the vendored ``usb_turntable.ProtocolError``.
-
-    Injected via ``TurntableApi.protocol_error`` so retry tests never need
-    to import the real vendor package; the wrapper only needs *a* type to
-    catch, and dependency-injecting it is the same pattern the rest of this
-    fixture module already uses for ``discover_devices``/``controller``.
     """
 
 
@@ -74,11 +69,6 @@ def command_result(stdout: str, *, returncode: int = 0, stderr: str = ""):
 
 def make_queue(*outcomes):
     """Return a callable that pops through ``outcomes`` in call order.
-
-    Each outcome is either an exception instance (raised) or a plain value
-    (returned). Calling past the end of the queue is a test-authoring bug,
-    not a code-under-test outcome, so it raises loudly. Invocation count is
-    tracked on ``.call_count`` for tests that don't otherwise observe calls.
     """
 
     remaining = list(outcomes)
@@ -99,9 +89,7 @@ def make_queue(*outcomes):
 def record_and_queue(controller, name, *outcomes):
     """Like ``make_queue``, but also appends ``(name, *args)`` to
     ``controller.calls`` per invocation, matching ``FakeController``'s own
-    recording convention. Needed when overriding one method mid-test so
-    ordering assertions spanning overridden and un-overridden methods
-    still hold.
+    recording convention.
     """
 
     queue = make_queue(*outcomes)
@@ -160,17 +148,6 @@ class FakeController:
 
 class FakeControllerFactory:
     """Stand-in for ``TurntableApi.controller``.
-
-    Accepts either one ``FakeController`` (the default -- every ``.open()``
-    call returns the same instance, matching every pre-#2516 test's
-    assumption) or a sequence of them (one per ``.open()`` call, holding
-    the last if called more times than scripted) -- used by the session-
-    retry tests to prove the wrapper opens a genuinely DIFFERENT controller
-    on retry, mirroring a fresh CLI invocation, not the same one reused. An
-    exception instance in the sequence is RAISED from ``.open()`` instead
-    of returned (same value-or-exception convention as ``make_queue``) --
-    used to prove a second-attempt ``.open()`` failure (not just an
-    ``operation()`` failure) still surfaces as a retried failure.
     """
 
     def __init__(
@@ -733,9 +710,6 @@ def test_the_travel_envelope_is_one_constant_the_whole_tool_derives_from(
     turntable,
 ) -> None:
     """Changing this number is an owner ruling, not a runtime decision.
-
-    `position`'s argument bound and the `left`/`right` endpoint gate both
-    derive from it, so they can never disagree about how far the arm goes.
     """
     assert turntable.TRAVEL_ENVELOPE_DEGREES == 45.0
     assert turntable.MEASUREMENT_MAX_DEGREES == turntable.TRAVEL_ENVELOPE_DEGREES
@@ -980,12 +954,6 @@ def test_retry_opens_a_genuinely_different_controller_and_closes_the_first(
     turntable, capsys
 ) -> None:
     """The retry must open a NEW session object, not reuse the failed one.
-
-    Uses a two-controller factory directly (bypassing the single-instance
-    ``fake_api()`` helper) so the two attempts are provably different
-    objects -- the closest a fake-based test can get to proving "fresh
-    session" without the real vendored parser (see the real-parser section
-    below for that proof).
     """
     first_controller = FakeController()
     first_controller.probe = record_and_queue(
@@ -1252,10 +1220,6 @@ class _FakeProtocolErrorSubclass(FakeProtocolError):
 
 def test_protocol_error_subclass_is_never_retried(turntable, capsys) -> None:
     """A subclass instance must propagate on the first attempt, no retry.
-
-    This is the fake-level version of fix-round blocker 2's proof
-    (CompletionTimeout must never be silently re-driven); the real-parser
-    section below repeats it with the actual vendored exception classes.
     """
     api, factory, controller = fake_api(turntable)
     controller.turn_relative = record_and_queue(
@@ -1304,12 +1268,7 @@ def test_second_attempt_open_failure_of_a_different_type_is_still_reported_as_re
     both return_to_zero and turn_relative; the fresh ``.open()`` on
     attempt 2 then fails with a DIFFERENT exception type entirely (e.g. a
     real ``StartupSynchronizationError`` if the second session genuinely
-    can't synchronize). This must still surface as a retried failure with
-    both attempts' errors visible -- attempt 1 may already have moved the
-    platform, so silently reporting only the second failure would be
-    indistinguishable from a cold failure where nothing moved, which is
-    exactly what the README tells the operator to check before retrying
-    by hand.
+    can't synchronize).
     """
     controller = FakeController()
     controller.turn_relative = record_and_queue(
@@ -1364,14 +1323,6 @@ def test_should_fix_3_vendor_style_cause_chaining_never_implies_a_retry(
     turntable, capsys
 ) -> None:
     """Regression for fix-round should-fix 3.
-
-    The vendored package chains exceptions internally with `raise ... from
-    exc` in several places unrelated to this wrapper's own retry (e.g.
-    ProtocolSession.synchronize re-raising a parse error as
-    StartupSynchronizationError). A never-retryable command (`left`) that
-    fails with a chained exception must NOT be reported as retried --
-    that fact must come only from an actual `_RetryExhausted`, never from
-    inspecting `exc.__cause__`.
     """
     api, factory, controller = fake_api(turntable)
 
@@ -1427,11 +1378,6 @@ def _vendor_protocol_modules():
 
 class _FakeMonotonicClock:
     """Advances synthetic time on every call -- no real sleeping, no flakes.
-
-    The vendored ``ProtocolSession`` polls ``monotonic()`` many times per
-    exchange (pacing, settle waits, timeouts); a small fixed step lets every
-    real deadline (``SETTLE_SECONDS``, ``response_timeout``,
-    ``motion_timeout``) elapse deterministically in a handful of calls.
     """
 
     def __init__(self, start: float = 1_000.0, step: float = 0.05) -> None:
@@ -1469,11 +1415,7 @@ class _ScriptedTransport:
 
 def _real_session(vendor_protocol, response_batches, **timing):
     """A REAL, already-``synchronized`` ProtocolSession over a scripted
-    transport. Synchronization itself is 100% vendor-owned and untouched by
-    this PR, so these tests set ``synchronized`` directly (a plain public
-    attribute) rather than re-simulating the vendor's startup handshake --
-    what's under test is the parser/session behavior during a live command
-    exchange and the wrapper's own session-teardown-and-reopen retry.
+    transport.
     """
     timing.setdefault("response_timeout", 0.3)
     timing.setdefault("motion_timeout", 0.3)
@@ -1601,8 +1543,7 @@ def test_real_completion_timeout_is_never_retried(turntable, capsys) -> None:
     """Fix-round blocker 2's proof, against the REAL vendor exception
     hierarchy: a motion command acknowledged but never confirmed complete
     raises ``CompletionTimeout`` -- a ``ProtocolError`` SUBCLASS -- which
-    must propagate on the very first attempt. Retrying it would silently
-    re-issue an unconfirmed motion command.
+    must propagate on the very first attempt.
     """
     vendor_protocol, vendor_errors, _commands, vendor_controller = _vendor_protocol_modules()
 

@@ -63,9 +63,6 @@ def median_document(
     n_positions: int = N_POSITIONS,
 ) -> dict[str, Any]:
     """That document around ANY curve, for a suite whose median is its own.
-
-    The deviations are a fixed fan about the median rather than a model of
-    seat-to-seat spread: no reader of this fixture grades them.
     """
     bins = len(freqs_hz)
     fan = np.where(np.arange(bins) % 2 == 0, 1.0, -1.0)

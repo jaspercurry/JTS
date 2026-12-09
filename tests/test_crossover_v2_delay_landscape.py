@@ -27,12 +27,6 @@ FC_HZ = 1800.0
 
 def _lr4(freqs, *, highpass: bool, fc_hz: float = FC_HZ):
     """A Linkwitz-Riley 4th-order branch — Butterworth 2nd order, squared.
-
-    The shape the reverse-null test assumes: an LR4 pair sums FLAT in phase and
-    CANCELS at Fc when one branch is inverted, and away from Fc each branch owns
-    its own shoulder. Two unshaped flat branches would cancel at every frequency
-    equally, which is a null with no shoulders to measure it against — not what
-    a crossover does.
     """
     s = 1j * (np.asarray(freqs, dtype=float) / fc_hz)
     butter2 = (s**2 if highpass else 1.0) / (s**2 + math.sqrt(2.0) * s + 1.0)
@@ -44,9 +38,6 @@ def _curve(
     fc_hz: float = FC_HZ,
 ):
     """One banked curve for a crossover branch arriving at `arrival_us`.
-
-    Serialized exactly as `spatial.pose_curve_record` does, so the reader under
-    test reconstructs it the way it reconstructs a real bank.
     """
     freqs = np.linspace(200.0, 12000.0, 512) if freqs is None else np.asarray(freqs)
     shape = _lr4(freqs, highpass=(role == "tweeter"), fc_hz=fc_hz)
@@ -176,9 +167,6 @@ def _banded(
     arrival_us: float = 0.0,
 ):
     """One curve banked on a wide shared grid but DECLARING a narrower sweep.
-
-    The shape a real bank has: `lateral_pose_curve` resamples every curve onto
-    one evidence grid and keeps the band it actually swept in `band_hz`.
     """
 
     curve = _curve(
@@ -224,9 +212,6 @@ def test_shoulders_clamp_into_the_measured_overlap_instead_of_refusing(
     bands, fc_hz, grid_points, refusal, used_hz, clamped,
 ):
     """The canonical span is a preference; the overlap is the evidence.
-
-    Where the two meet, the shoulders are the canonical span clamped into the
-    overlap and the clamp is DISCLOSED. Refused is only what no span can read.
     """
 
     lower = _banded("woofer", bands[0], fc_hz=fc_hz, grid_points=grid_points,
@@ -280,11 +265,6 @@ def _constant_phase_curve(
     role: str, *, phase_deg: float, freqs=None
 ) -> dict[str, Any]:
     """A flat-magnitude curve at ONE constant phase, in the banked shape.
-
-    Unphysical by construction (a real driver's phase turns with frequency),
-    and deliberately so: it is what pins a KNOWN dphi(f) exactly, where the
-    file's own ``_curve`` helper's LR4 shape carries frequency-dependent
-    phase from the crossover filter itself and could not.
     """
     grid = np.linspace(200.0, 12000.0, 512) if freqs is None else np.asarray(freqs)
     return {
@@ -365,10 +345,6 @@ def test_the_grid_a_curve_was_banked_on_does_not_change_the_answer():
     """The two drivers sweep their own bands, so the sum is taken after a
     resample — and a real capture carries the whole flight time to the
     microphone (~3 ms at 1 m), so its phasor turns once every ~330 Hz.
-
-    On a realistic null — one floored by a level mismatch rather than a perfect
-    analytic cancellation — neither the coordinate nor the depth may depend on
-    how densely the curve happened to be sampled.
     """
     flight_us = 2900.0
     coarse = np.linspace(200.0, 12000.0, 97)   # ~122 Hz apart: a third of a turn
@@ -405,10 +381,7 @@ def test_a_curve_passed_as_the_wrong_branch_is_refused():
 
 def test_the_shared_band_comes_from_each_curve_s_declared_sweep_not_its_grid():
     """Real banks resample every curve onto ONE evidence grid and keep the band
-    actually swept in ``band_hz``. Read from the grid, the overlap would be the
-    same for both drivers, the shoulders would read as canonical however narrow
-    the real sweep was, and the sum would include bins neither driver was swept
-    over."""
+    actually swept in ``band_hz``."""
     grid = np.linspace(200.0, 12000.0, 512)
     woofer = _curve("woofer", arrival_us=100.0, freqs=grid)
     tweeter = _curve("tweeter", arrival_us=0.0, freqs=grid)

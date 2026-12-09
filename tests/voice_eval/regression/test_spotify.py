@@ -3,17 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Paid Spotify scenarios can change live playback and the queue.
-
-They use real OAuth accounts and the configured player. Prior playback is
-not restored; resume the prior source manually after a run. Set
-JASPER_VOICE_EVAL_SKIP_PLAYBACK=1 to skip these scenarios.
-
-PASS_K = 3 turns per scenario. Announce the count, estimated cost and playback
-side effects before running. Never loop or auto-retry. Increase PASS_K only
-with explicit approval and confirmation that playback is OK.
-
-Checks inspect tool calls and returned names. They do not independently verify
-the account library or prove audible playback. See tests/voice_eval/README.md.
 """
 from __future__ import annotations
 
@@ -77,10 +66,6 @@ async def test_queue_track_routes_to_spotify_queue(
 @pytest.mark.parametrize("trial", range(PASS_K))
 async def test_play_owned_playlist_covers(harness, trial: int) -> None:
     """Resolve and play the household's Covers playlist.
-
-    The library lookup reads current_user_playlists with limit=50 and no
-    pagination. It omits later entries; configured playlists are a separate input.
-    This scenario changes live playback and does not restore the prior source.
     """
     if _playback_skip():
         pytest.skip(
@@ -147,9 +132,6 @@ async def test_play_new_artist_song_routes_to_latest_by_artist(
     harness, trial: int,
 ) -> None:
     """Route the artist's latest-release request to spotify_play_latest_by_artist.
-
-    This starts live playback and does not restore the prior source. Set
-    JASPER_VOICE_EVAL_SKIP_PLAYBACK=1 to skip it.
     """
     if _playback_skip():
         pytest.skip(

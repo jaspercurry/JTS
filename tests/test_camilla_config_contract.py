@@ -32,13 +32,7 @@ from jasper.dsp_control.fanin_coupling import (
 
 def test_pipe_sink_format_stays_narrow_while_the_alsa_lane_is_wide():
     """D4 (wide-output-path program): the pipe/File-sink format is its own
-    constant, separate from the ALSA loopback lane's DEFAULT_PLAYBACK_FORMAT.
-    PR-1 split them while both still read ``S16_LE``; PR-6 widened the ALSA lane
-    and this is where that split stopped being latent. The pipe sink MUST stay
-    narrow: snapserver's pipe source is a fixed wire contract
-    (`sampleformat=48000:16:2`, jasper.multiroom.reconcile_plan.snapserver_argv), so
-    a shared name here would have silently corrupted every bonded leader's
-    multiroom wire the moment the lane widened."""
+    constant, separate from the ALSA loopback lane's DEFAULT_PLAYBACK_FORMAT."""
     assert DEFAULT_PIPE_SINK_FORMAT == "S16_LE"
     assert DEFAULT_PLAYBACK_FORMAT == "S32_LE"
     assert DEFAULT_PIPE_SINK_FORMAT != DEFAULT_PLAYBACK_FORMAT
@@ -48,17 +42,7 @@ def test_pipe_sink_format_matches_snapserver_wire_contract():
     """NIT2 (PR-1 gate review): pin the promise between the two owners of the
     snapserver pipe wire format — DEFAULT_PIPE_SINK_FORMAT (this module) and
     the ``sampleformat=`` literal baked into
-    jasper.multiroom.reconcile_plan.snapserver_argv. They can't share code (one is
-    a Python constant the CamillaDSP emitters read, the other is a literal
-    inside a DIFFERENT daemon's argv builder), so this test pins them
-    together the same way tests/test_wifi_profile_hardening_contract.py pins
-    its three writers to one canonical contract: widening either side alone,
-    without the other, fails a test naming the other.
-
-    "16:2" is snapserver's own ``<bits>:<channels>`` syntax for its pipe
-    source, not a JTS format literal — it can only mean ``S16_LE`` (no other
-    live format has a 16-bit depth), so the assertion below is a genuine
-    "iff": the argv carries ``48000:16:2`` iff the constant is ``S16_LE``.
+    jasper.multiroom.reconcile_plan.snapserver_argv.
     """
     from jasper.multiroom.config import DEFAULT_BUFFER_MS, DEFAULT_CODEC, GroupingConfig
     from jasper.multiroom.reconcile_plan import snapserver_argv
@@ -133,13 +117,6 @@ def _sound_devices(**kwargs) -> dict:
 )
 def test_a_ring_end_takes_the_whole_certified_geometry(monkeypatch, kwargs, expected):
     """The four fields move TOGETHER, decided by the graph's governing device.
-
-    chunk 128 is one ring slot, queuelimit 1 makes the slot handshake blocking,
-    and rate_adjust is off because a ring PCM is an ioplug alsa-lib reports as
-    card -1 — CamillaDSP builds no HCtl and can actuate nothing. Mixing a box
-    floor's chunk/target into that pairing is what put a 1536-frame target on a
-    256-frame ring. A File sink declares no ALSA buffer, so its ring CAPTURE
-    governs; an ordinary ALSA sink governs its own graph and keeps the default.
     """
     monkeypatch.delenv("JASPER_CAMILLA_CHUNKSIZE", raising=False)
     monkeypatch.delenv("JASPER_CAMILLA_TARGET_LEVEL", raising=False)
@@ -190,11 +167,6 @@ def test_the_operator_knobs_cannot_reach_a_ring_end(monkeypatch):
 
 def test_fresh_flat_outputd_cutover_takes_the_ring_geometry(monkeypatch, tmp_path):
     """The flat boot graph passes the certified pairing EXPLICITLY.
-
-    It is one of the two end-to-end ring graphs that hand
-    RING_CAMILLA_GEOMETRY straight to the emitter instead of resolving it, so
-    it must land on the same values the resolver answers for a ring end — two
-    routes to one geometry, never two geometries.
     """
     monkeypatch.setenv("JASPER_CAMILLA_CHUNKSIZE", "1024")
     monkeypatch.setenv("JASPER_CAMILLA_TARGET_LEVEL", "4096")
@@ -224,8 +196,7 @@ def test_fresh_flat_outputd_cutover_takes_the_ring_geometry(monkeypatch, tmp_pat
 def test_enable_rate_adjust_follows_the_sink(playback_device, rate_adjust):
     """The sink decides, never the graph's role: a File sink (``None``) has no
     output clock to steer, and a ring PCM is an ioplug alsa-lib reports as card
-    -1, so CamillaDSP builds no HCtl and can actuate nothing. An ordinary ALSA
-    sink can.
+    -1, so CamillaDSP builds no HCtl and can actuate nothing.
     """
 
     assert resolve_enable_rate_adjust(playback_device) is rate_adjust

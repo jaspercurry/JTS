@@ -4,13 +4,6 @@
 
 """Wave 4 (crossover measurement v2, §5.8): the new measured-crossover
 candidate — trims + optional delay/polarity — and its apply extension.
-
-Covers: candidate/alignment validation and refusal reasons, backward-compat
-trims-only behavior (alignment absent), the preset-layer delay/polarity
-write-through, camilla_yaml emission (delay ms conversion, single Delay
-filter, inversion without double-inversion), the delay_graph + graph_safety
-proofs, fingerprint sensitivity to every new field, and the
-``from_mapping``/tamper round trip.
 """
 
 from __future__ import annotations
@@ -569,11 +562,7 @@ def test_invalid_bass_descriptor_keeps_its_field_code():
 def test_exclusion_evidence_tampering_trips_the_tamper_check():
     """A NON-empty ``exclusion_evidence`` is fingerprinted, so the recorded
     reason for refusing to correct a band cannot be edited out of — or
-    narrowed inside — a persisted candidate.
-
-    Widening an excluded interval would be the interesting attack (it hides
-    correction that WAS applied); narrowing it is the same mechanism and is
-    what this checks."""
+    narrowed inside — a persisted candidate."""
     evidence = {
         "phase": "cloud_measure",
         "excluded_bands_hz": [[8000.0, 9400.0]],
@@ -729,8 +718,7 @@ def _room_correction(**overrides: object) -> dict:
 def test_room_correction_refuses_a_set_outside_the_room_limits(layout, overrides):
     """The persistence-boundary second check on the door's output: every room
     limit is re-derived here, so a set that never went through the door — or
-    one edited after it did — cannot reach an apply. The stereo row is a set
-    the layout DOES declare, refused because only one side is emitted."""
+    one edited after it did — cannot reach an apply."""
     with pytest.raises(MeasuredCrossoverCandidateError) as excinfo:
         _candidate(
             preset=_preset(layout), room_correction=_room_correction(**overrides),

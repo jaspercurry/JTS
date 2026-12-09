@@ -3,28 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Guards that the memory-diet lazy-imports stay lazy.
-
-Each test runs in its own Python subprocess so module-cache state
-doesn't leak between cases (sys.modules is process-global). On a
-Pi 5, the savings these guards protect are:
-
-- openWakeWord guard → sklearn doesn't load (the measured RSS table lives in
-  jasper/service_state/openwakeword_guard.py, which owns that figure; don't restate it here)
-- gemini_session lazy → google.genai doesn't load unless provider=gemini (~49 MB)
-- openai_session lazy → openai SDK doesn't load unless provider=openai (~11 MB)
-- resident daemons lazy → dbus_next and the oneshot
-  jasper.multiroom.reconcile stay out of jasper-control, jasper-usbmic and
-  jasper-aec-bridge (31-49 fewer modules each; -0.8 to -2.6 MB on x86_64 —
-  jasper-control and the grouping supervisor drop reconcile.py's whole
-  transitive graph, not just dbus_next, so they save the most)
-- doctor lazy → PortAudio (via sounddevice) doesn't load in jasper-doctor,
-  which opens no audio device
-- volume_latch lives in the runtime layer → jasper-voice loads no
-  jasper.active_speaker module at all
-
-A regression in any of these would silently re-inflate jasper-voice's
-RSS by tens of MB. CI catches the import-graph change, not the bytes,
-but the import-graph IS the cost on Python.
 """
 from __future__ import annotations
 
@@ -80,13 +58,6 @@ _OPENWAKEWORD_SKIP_REASON = (
 
 def _run_probe(probe: str) -> dict[str, bool]:
     """Run `probe` in a fresh subprocess; parse `key=true|false` lines.
-
-    cwd and PYTHONPATH are pinned to this checkout on purpose. `python -c`
-    puts the *caller's* cwd on `sys.path`, so an unpinned probe resolves
-    `jasper` from wherever pytest happened to be invoked — or, failing that,
-    from site-packages, which on a machine with several checkouts is a
-    different tree. These probes are the only runtime evidence the guard
-    works, so a green describing someone else's tree is worse than a failure.
     """
     out = subprocess.check_output(
         [sys.executable, "-c", probe],
@@ -132,21 +103,6 @@ def _names_openwakeword_submodule(module: str) -> bool:
 
 def _imports_openwakeword(node: ast.AST) -> bool:
     """True when `node` imports the real openwakeword package.
-
-    Covers the statement forms (`import openwakeword`, `import openwakeword.x
-    as y`, `from openwakeword.model import Model`) and the dynamic forms with
-    a literal module name (`importlib.import_module("openwakeword")`,
-    `__import__("openwakeword")`). A dynamic import built from a computed
-    string is not detectable here and none exists in-tree.
-
-    `find_spec` is deliberately split. `find_spec("openwakeword")` locates a
-    *top-level* name and executes nothing, so it stays legal — jasper/
-    wake_models.py relies on that to keep openWakeWord out of the page-render
-    path. `find_spec("openwakeword.model")` is a different operation: to find
-    a submodule the import system must import the parent package first (a
-    documented `importlib.util.find_spec` behaviour, measured here), which
-    pulls scikit-learn in exactly the way this guard exists to prevent. Only
-    the dotted form counts as an import.
     """
     if isinstance(node, ast.Import):
         return any(_names_openwakeword(alias.name) for alias in node.names)
@@ -180,10 +136,6 @@ def _imports_openwakeword(node: ast.AST) -> bool:
 
 def _guard_call_lines(body: list[ast.stmt]) -> list[int]:
     """Lines of bare `ensure_openwakeword_import_safe()` statements in `body`.
-
-    Only *direct* statements of the body count. A call nested inside an
-    `if`/`try`/`for` is not accepted: it is not unconditionally reached, so
-    it does not prove the guard ran.
     """
     lines: list[int] = []
     for stmt in body:
@@ -205,16 +157,6 @@ def _collect_openwakeword_sites(
     body: list[ast.stmt], out: list[tuple[int, bool]],
 ) -> None:
     """Attribute every openwakeword import in `body` to this guard scope.
-
-    A guard scope is a module body or a function body. Nested functions
-    start their own scope; a guard call in an enclosing scope does not
-    count for them. That is deliberately stricter than runtime necessity
-    (a module-level call really would run first) so the codebase keeps one
-    uniform, greppable convention: the guard call sits immediately before
-    the import it protects, in the same function.
-
-    Like the dependency-stub ratchet below, this is a syntactic check, not
-    execution analysis.
     """
     guard_lines = _guard_call_lines(body)
     first_guard = min(guard_lines) if guard_lines else None
@@ -318,12 +260,6 @@ def test_openwakeword_scanner_reaches_new_dirs_and_dynamic_imports(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Fail-closed: a brand-new top-level directory is policed, not ignored.
-
-    Also covers the two dynamic forms with a literal module name, and that
-    an excluded directory (a synthetic fixture name, independent of
-    whatever real entries _OPENWAKEWORD_EXCLUDED_DIRS currently holds) is
-    still skipped. An include-list of scan roots would have missed every
-    line below.
     """
     monkeypatch.setattr(
         sys.modules[__name__],
@@ -365,13 +301,6 @@ def test_openwakeword_scanner_reaches_new_dirs_and_dynamic_imports(
 
 def test_openwakeword_scanner_leaves_top_level_find_spec_legal(tmp_path: Path) -> None:
     """`find_spec("openwakeword")` executes nothing, so it must not be flagged.
-
-    This is the other half of the `find_spec` boundary and it is load-bearing,
-    not symmetry for its own sake: `jasper/service_state/wake_models.py` locates bundled
-    model assets this way specifically to keep openWakeWord out of the
-    socket-activated `jasper-web` render path. If this form were policed, the
-    honest fix would be to import openWakeWord there — the opposite of what
-    this guard is for.
     """
     pkg = tmp_path / "jasper"
     pkg.mkdir()
@@ -425,10 +354,6 @@ def test_openwakeword_scanner_rejects_wrong_scope_and_conditional_guards(
 
 def test_openwakeword_scan_exclusions_are_all_live() -> None:
     """Every named exclusion must still be excusing a real import.
-
-    An exclusion that stops matching anything has become a blanket hole in the
-    scan: it keeps a whole top-level directory unpoliced while reading like a
-    narrow, justified carve-out. Fail so it gets deleted or re-argued.
     """
     excluded_sites = _sites_in(ROOT, _scanned_python_files(ROOT, excluded=True))
     covered = {Path(path).parts[0] for path, _, _ in excluded_sites}
@@ -443,18 +368,6 @@ def test_openwakeword_scan_exclusions_are_all_live() -> None:
 
 def test_openwakeword_scan_skip_list_hides_no_tracked_file() -> None:
     """The directory skip-list must not hide first-party code from the scan.
-
-    `_is_skipped_dir` drops every dot-directory, and that part is not
-    negotiable: `.venv/`'s site-packages ships openWakeWord's own unguarded
-    imports, and `.claude/worktrees/` holds a full repo copy per agent session,
-    so scanning them would fail this guard on a sibling session's in-progress
-    code. But it is a blanket rule, and the fail-closed argument the exclusion
-    map above makes is only as strong as the claim that nothing first-party
-    sits behind it — the one hole that map cannot check, because the skipped
-    directories are *supposed* to contain openwakeword imports.
-
-    Tracked files are exactly the first-party set, so ask git instead of
-    assuming. Measured when this landed: 0 of 1,438 tracked .py files.
     """
     # -z, not plain output: git *quotes* a path containing a space or a
     # non-ASCII byte, and splitting that on whitespace would silently yield
@@ -490,17 +403,6 @@ def test_openwakeword_scan_skip_list_hides_no_tracked_file() -> None:
 
 def test_every_openwakeword_import_site_is_guarded() -> None:
     """No openWakeWord import may run without the sklearn guard first.
-
-    openWakeWord's __init__ imports custom_verifier_model, which imports
-    scikit-learn; jasper/service_state/openwakeword_guard.py owns the measured RSS table.
-    jasper-voice, jasper-doctor, and the offline training tools are separate
-    processes, so each openWakeWord entry point has to install the guard
-    itself — relying on "some other module imported jasper.service_state.wake first" is how
-    jasper-doctor and a standalone jasper.service_state.vad import silently paid the full
-    cost.
-
-    Fix a failure by calling `ensure_openwakeword_import_safe()` (from
-    jasper/service_state/openwakeword_guard.py) as the statement before the import.
     """
     sites = _openwakeword_import_sites(ROOT)
 
@@ -523,12 +425,6 @@ def test_run_probe_runs_against_the_checkout_under_test(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Every probe below must import THIS tree, whatever pytest's cwd is.
-
-    `python -c` puts the caller's cwd first on `sys.path`, so an unpinned
-    probe imports whichever `jasper` is nearest — the decoy here stands in for
-    that. It is not hypothetical: this repo's shared venv resolves `jasper` to
-    a different checkout, and the guard's own history is a strict-editable
-    finder silently serving the wrong module to a probe.
     """
     decoy = tmp_path / "jasper"
     decoy.mkdir()
@@ -548,11 +444,6 @@ def test_run_probe_runs_against_the_checkout_under_test(
 
 def test_importing_wake_has_no_openwakeword_side_effect() -> None:
     """jasper.service_state.wake must not touch sys.modules just by being imported.
-
-    The guard is an explicit call at each import site, NOT a module-top
-    `sys.modules` write in jasper/service_state/wake.py — that shape would protect jasper.service_state.vad
-    only when jasper-voice happened to import jasper.service_state.wake first. So importing
-    jasper.service_state.wake should install nothing.
     """
     probe = (
         "import sys\n"
@@ -572,12 +463,6 @@ def test_importing_wake_has_no_openwakeword_side_effect() -> None:
 @_needs_openwakeword
 def test_vad_alone_does_not_load_sklearn() -> None:
     """A process that imports ONLY jasper.service_state.vad must still dodge sklearn.
-
-    Before the shared guard, this probe loaded 169 sklearn modules
-    (+144,928 KiB RSS on jts3.local, 2026-08-06): jasper/service_state/vad.py imported
-    openwakeword with no guard of its own and free-rode on jasper-voice
-    importing jasper.service_state.wake first. Any other caller constructs
-    SpeechVAD without that import order.
     """
     probe = (
         "import sys\n"
@@ -600,10 +485,6 @@ def test_vad_alone_does_not_load_sklearn() -> None:
 @_needs_openwakeword
 def test_doctor_wake_check_does_not_load_sklearn() -> None:
     """jasper-doctor is its own process and never imports jasper.service_state.wake.
-
-    Measured before the shared guard: running check_openwakeword_model
-    loaded 169 sklearn modules (+138,352 KiB RSS on jts3.local,
-    2026-08-06). The doctor runs on every install.
     """
     probe = (
         "import sys\n"
@@ -627,22 +508,7 @@ def test_doctor_wake_check_does_not_load_sklearn() -> None:
 @pytest.mark.parametrize("module", ["sounddevice", "numpy"])
 def test_doctor_import_does_not_load_portaudio(module: str) -> None:
     """jasper-doctor runs on every install and opens no audio device.
-
-    Importing `sounddevice` loads the PortAudio shared library, so the two
-    doctor checks that query devices import it inside their own bodies. Every
-    module in the doctor's import graph has to keep that bargain: one
-    top-level `import sounddevice` anywhere in it costs the load on every run
-    and makes the doctor unimportable on a host without the library.
-
-    `numpy` is pinned the same way: the cue-cache check's module
-    (`jasper.cues.manager`) only needs `wait_tts_drained_owned` — pure
-    asyncio — so numpy must stay out of the full roster inside the 256M
-    doctor cgroup on the 415 MB Pi. Remove this half of the parametrize if
-    the doctor roster ever legitimately needs numpy at import time.
-
-    `registered_checks()`, not a bare package import: the check modules are
-    imported on demand now (ADR-0233 rule 5's `--core` subset), and the full
-    scope is what a default `jasper-doctor` run loads.
+    See ADR-0233.
     """
     probe = (
         "import sys\n"
@@ -705,12 +571,7 @@ def test_voice_daemon_import_does_not_load_heavy_optional_dependency(
     sys_modules_name: str, result_key: str,
 ) -> None:
     """Importing jasper.voice_daemon must not eagerly load a heavy
-    optional dependency. Provider adapter SDKs (google.genai, openai)
-    stay lazy inside _make_connection / _resolve_connect_call so a user
-    on a different provider doesn't pay that import cost. scipy stays
-    out entirely: it costs ~58 MB RSS, which a 415 MB streambox cannot
-    spare, and jasper-voice's MemoryHigh is sized on its absence
-    (issue #3697)."""
+    optional dependency."""
     probe = (
         "import sys\n"
         "import jasper.voice_daemon  # noqa: F401\n"
@@ -727,10 +588,6 @@ def test_voice_daemon_import_does_not_load_heavy_optional_dependency(
 
 def test_voice_daemon_import_does_not_require_declared_leaf_dependencies() -> None:
     """Pure daemon helpers stay importable without touching leaf packages.
-
-    These dependencies are installed on a full speaker, but importing them is
-    deliberately deferred until their owning network/audio path is used. Test
-    modules therefore do not need process-global stand-ins for them.
     """
     probe = (
         "import sys\n"
@@ -802,22 +659,6 @@ def test_resident_daemon_import_leaves_oneshot_subsystems_out(
     module_to_import: str, modules_that_must_stay_out: tuple[str, ...],
 ) -> None:
     """A resident daemon must not pay import cost for a oneshot subsystem.
-
-    These daemons name ``dbus_next`` only inside ``except`` tuples, and
-    ``jasper.multiroom.reconcile`` only behind a bonded-box branch, so both
-    belong behind function-local imports. The measurement stack
-    (``numpy``/``scipy``/``sounddevice``) belongs to the oneshot commissioners;
-    jasper-control reaches their persisted state through stdlib-only record
-    modules instead. ``setup_status`` answers a streambox or passive box from
-    the topology alone, so the baseline/design candidate stack stays behind
-    its active-speaker branch. jasper-voice loads no ``jasper.active_speaker``
-    module: its fader primitives live in ``jasper.platform.volume_latch``. ``scipy`` is the same
-    bargain at a much larger price (``jasper.playback_state.dsp_numpy`` owns that figure):
-    the AEC bridge's steady-state resampling and high-pass are
-    ``jasper.playback_state.dsp_numpy``. ``sounddevice`` leaves the bridge's import graph for
-    the reason it leaves the doctor's: loading PortAudio is the capture
-    threads' cost, paid where they open a device. The smallest supported box
-    is a 415 MB Pi Zero 2 W (issue #3697).
     """
     probe = (
         "import sys\n"
@@ -912,13 +753,6 @@ def _update_dependency(node: ast.Call) -> str | None:
 
 class _ImportTimeDependencyStubVisitor(ast.NodeVisitor):
     """Find supported dependency stubs on Python import-definition surfaces.
-
-    This is intentionally a syntactic ratchet, not general execution analysis.
-    It covers direct assignments plus common ``setdefault``/``update``/
-    ``__setitem__`` calls in module and class bodies, and same-tree/shared
-    helper calls from decorators, defaults, keyword defaults, and annotations.
-    Runtime function/method/lambda bodies remain valid scopes for hardware
-    fakes and are not inspected.
     """
 
     def __init__(self, mutating_helpers: set[str]) -> None:
@@ -1100,9 +934,6 @@ def test_dependency_stub_ratchet_scans_nested_shared_helpers(tmp_path: Path) -> 
 
 def test_tests_do_not_stub_declared_dependencies_at_import_time() -> None:
     """Import-time fakes poison later tests through process-global caching.
-
-    Scoped ``sys.modules`` fakes remain valid (the doctor tests use them to
-    exercise hardware errors). Only import-time writes/calls are rejected.
     """
     violations = _dependency_stub_violations(ROOT)
 

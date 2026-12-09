@@ -3,12 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """IssueTracker, IncidentStore and SessionRollup (jasper.control.audio_incidents).
-
-Coalescing, persistence, corruption handling, restart continuity, and the
-attribution round trip. compose_audio_health's own incident-shape tests
-(current_incident, recent_incidents, recurrence) stay in
-test_audio_health.py; this file pins the tracker/store/rollup classes and
-the composer's read of a corrupted or restart-carried record.
 """
 
 from __future__ import annotations

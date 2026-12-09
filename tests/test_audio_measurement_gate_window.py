@@ -3,12 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The gate window's SHAPE, pinned independently of who applies it.
-
-``build_gate_window`` was extracted so a forced-span caller (the gate ladder
-in :mod:`~jasper.active_speaker.crossover_v2.gate_sweep`) and the shipped
-gate cannot drift apart. These tests pin the shape itself and the property
-that matters at the seam: the extraction changed nothing about what
-``gate_impulse_response`` applies.
 """
 
 from __future__ import annotations
@@ -29,10 +23,6 @@ def _synthetic_ir(
     *, peak_idx: int = 480, reflection_idx: int = 720, length: int = 4800
 ) -> np.ndarray:
     """Direct arrival, a baffle-scale early copy, a reflection, and a tail.
-
-    The early copy (0.25 ms) and the reflection (5 ms) both sit inside the
-    7 ms window, which gives the gated spectrum structure for a numeric pin
-    to be about.
     """
     ir = np.zeros(length, dtype=np.float32)
     ir[peak_idx] = 1.0
@@ -109,10 +99,6 @@ def test_gate_impulse_response_applies_exactly_the_factory_window() -> None:
 
 def test_gated_spectrum_of_a_known_ir_is_pinned() -> None:
     """A regression pin on the numbers, not only on the shape.
-
-    Two tones through the same gate: the deconvolved-IR magnitudes a caller
-    reads are stated here so a change to the window's construction has to
-    move a published number rather than pass unnoticed.
     """
     ir = _synthetic_ir()
     gated, fragment = gate_impulse_response(ir, RATE)

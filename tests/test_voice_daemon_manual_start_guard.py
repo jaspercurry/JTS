@@ -4,14 +4,6 @@
 
 """manual_session_start must honor the user-deliberate stop-listening
 gates the wake path enforces.
-
-The supported push-to-talk remote / POST /session/start entry opens a
-paid LLM turn and ducks music via _begin_turn. The wake path refuses to do that when
-the mic is muted or a room-correction measurement sweep is active
-(_wake_late_cancelled). These tests pin that manual_session_start does
-the same: it returns a refusal code, logs event=session.manual_refused,
-and never plays a chirp, primes loudness context, or begins a turn (so
-no duck) under either gate.
 """
 
 from __future__ import annotations
@@ -118,9 +110,6 @@ async def test_manual_start_refused_when_measurement_active(caplog):
 
 async def test_manual_start_at_the_spend_cap_cues_and_refuses(caplog):
     """A press at the daily cap answers audibly, like the wake path.
-
-    The cap is not a state the household just asked for, so silence here
-    is unexplainable (AGENTS.md's no-silent-deafness rule).
     """
     wl = _make_wake_loop(cues=_SpyCues())
     wl._spend_cap = types.SimpleNamespace(allowed=lambda: False)
@@ -195,15 +184,6 @@ async def test_manual_start_failure_cues_the_cause(
     connection_drops, detail, expected_slug,
 ):
     """A press whose turn dies still answers, and names the real cause.
-
-    The idle context reset reopens inside `_begin_turn`, so a reopen that
-    never lands raises past the paused gate above and reaches the failure
-    handler. It must cue rather than return a silent ERROR (AGENTS.md's
-    no-silent-deafness rule) — and an outage cue for a connection that is
-    still up would be a lie, so that branch cues `internal_error`. A
-    provider that holds no socket between turns reads as up the instant
-    its failed acquire ends, so there the recorded outage — not the
-    state — is what makes the remedy cue the honest one.
     """
     paused = False
 
@@ -230,12 +210,6 @@ async def test_manual_start_failure_cues_the_cause(
 
 async def test_manual_start_cleanup_failure_still_cues_the_refusal(caplog):
     """A cleanup failure after a failed begin must not swallow the cue.
-
-    `_release_failed_turn` re-raises a stored `BaseException` after every
-    cleanup phase runs. The manual path had no try/except of its own
-    around the cleanup await, so that escape skipped both refusal-cue
-    branches and the button press went unanswered (AGENTS.md's
-    no-silent-deafness rule).
     """
     wl = _make_wake_loop(cues=_SpyCues())
 
@@ -258,11 +232,6 @@ async def test_manual_start_cleanup_failure_still_cues_the_refusal(caplog):
 
 async def test_manual_refusal_cue_does_not_hold_up_the_reply():
     """The reply must not wait out the cue it just started.
-
-    `manual_session_start` answers a control-socket START whose caller
-    times out at 5 s (`jasper/platform/uds.py`) while a cue runs ~6 s with duck
-    and drain: awaiting one answered the button 503 and left the real
-    result to be written to a closed socket.
     """
     played = asyncio.Event()
     class _SlowCues:
@@ -464,12 +433,6 @@ async def test_manual_mic_loop_forwards_only_active_source():
 
 def _ptt_only_wake_loop():
     """A speaker with NO microphone of its own and one push-to-talk source.
-
-    The shape a full-profile box with no local mic (unplugged, or never
-    fitted) has once `configured_wake_legs` reads the reconciler's
-    published "no local mic" verdict: zero wake legs, so `_mic` is None,
-    `_push_to_talk.only` derives True, and the only audio path is the
-    remote's loop.
     """
     from jasper.voice.turn_lifecycle import State
     from tests._manual_mics import remote_mic
@@ -517,8 +480,7 @@ async def test_a_named_hold_opens_a_turn_only_while_its_remote_is_ready(
     """Naming the remote on a speaker with no room mic opens a normal button
     turn — otherwise the source-less refusal above would park the very box it
     exists to serve — but only while the adapter reports the remote
-    connected and subscribed. A press it cannot carry fails at once with the
-    honest cue instead of a turn that hears nothing (issue #3346)."""
+    connected and subscribed."""
     bridges = {} if link is None else {
         "wiim_remote_2": {"restarts": 0, "last_error": None, "link": link},
     }
@@ -567,8 +529,8 @@ async def test_a_press_from_an_unarmed_remote_is_cued_only_if_registered(
 ):
     """A remote the accessory reconciler registered but did not arm (its plan
     names it, or jasper-input runs its adapter) reached this box, so its press
-    fails like a not-ready hold, with the cue. Any other source id stays an
-    uncued refusal (ADR-0372)."""
+    fails like a not-ready hold, with the cue.
+    See ADR-0372."""
     monkeypatch.setenv(
         "JASPER_ACCESSORY_MIC_ENV_FILE", str(tmp_path / "accessory-mics.env"),
     )
@@ -603,13 +565,6 @@ async def test_a_press_from_an_unarmed_remote_is_cued_only_if_registered(
 
 async def test_source_less_refusal_reads_the_single_derivation():
     """The refusal consults `_push_to_talk.only`, not its own `_mic is None`.
-
-    Push-to-talk-only is ONE derived fact with one owner; a site that
-    re-derives it can drift from run()'s keepalive branch and from
-    /state.voice. Forcing the field is therefore enough to move this site:
-    with it cleared, the same source-less call falls through to the ordinary
-    gates below (here BUSY) instead of refusing — even though `_mic` is still
-    None. Nothing else about the speaker changed.
     """
     from jasper.voice.turn_lifecycle import State
 
@@ -628,9 +583,6 @@ async def test_source_less_refusal_reads_the_single_derivation():
 
 async def test_no_room_mic_outranks_the_transient_gates():
     """Permanent shape beats transient state.
-
-    A passing BUSY/MUTED would mask a request that can NEVER succeed on this
-    speaker, and the household would keep pressing.
     """
     from jasper.voice.turn_lifecycle import State
 

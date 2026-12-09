@@ -17,9 +17,6 @@ def write_hat_eeprom(
     uuid: str | None = "be3b8164-dd7b-48fc-ab27-79dd7c641980",
 ) -> Path:
     """Write the properties as NUL-terminated strings, as the firmware does.
-
-    A ``None`` field is left unpublished, which is how a partial node reaches
-    the reader.
     """
 
     hat_dir.mkdir(parents=True, exist_ok=True)

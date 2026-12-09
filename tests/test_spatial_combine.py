@@ -58,12 +58,6 @@ def _dispersed_taus(n: int = 10, seed: int = 20_260_725) -> np.ndarray:
 
 def test_band_spread_separates_a_tight_cloud_from_a_dispersed_one():
     """The two spread statistics answer two questions; only one discriminates.
-
-    ``max_sigma_db`` (worst single bin) separates a moved cloud from a
-    stationary one. ``sigma_db`` (per-position band level) collapses in the
-    top octaves, where an octave spans many comb periods and every position
-    lands near ``1 + r**2``, but not at 1-2 kHz, where tau of 150-490 us puts
-    the comb period (2-6.7 kHz) wider than the band.
     """
     freqs = _grid()
     bands_dispersed = {b.center_hz: b for b in _band_spread(freqs, _cloud_db(_dispersed_taus()))}
@@ -99,11 +93,6 @@ def test_band_spread_separates_a_tight_cloud_from_a_dispersed_one():
 
 def test_band_spread_numerics_are_pinned_on_a_hand_checkable_case():
     """Both spread statistics on a hand-checkable case.
-
-    Two positions, one -10 dB notch, grid 700-1400 Hz in 100 Hz steps: only
-    the 1 kHz octave band has the ``MIN_BAND_BINS`` = 4 bins it needs, so
-    exactly one :class:`BandSpread` is reported over seven bins. One position
-    has no spread at all: undefined, not zero.
     """
     freqs = np.arange(700.0, 1401.0, 100.0)
     quiet = np.zeros(freqs.size)
@@ -127,10 +116,6 @@ def test_band_spread_numerics_are_pinned_on_a_hand_checkable_case():
 def test_decimation_preserves_the_linear_grid_contract_and_band_energy():
     """Decimation is block averaging, not subsampling, and the result is still
     a legal linear grid.
-
-    Checked on a flat-plus-notch construction where the answer is computable:
-    one -20 dB bin among zeros must survive as a shallow dip rather than
-    vanishing or staying full-depth.
     """
     fine = np.fft.rfftfreq(2**18, 1.0 / SAMPLE_RATE)
     fine_step = float(fine[1] - fine[0])

@@ -3,16 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Tests for the /speaker/ wizard after its migration to the canonical look.
-
-1. The page renders canonical design-system bytes (links /assets/app.css,
-   carries the shared .app-header, embeds the CSRF meta tag) and delivers its
-   behaviour as an ES module -- no inline <script>.
-2. The migration was presentation-only: the server-rendered POST /save flow
-   (validate -> duplicate-check -> write -> restart) and the public module
-   surface (render fn, make_server, main) are unchanged.
-3. The rename transaction rewrites BlueZ configuration atomically and keeps
-   the independent Bluetooth, Avahi, USB-gadget, and renderer surfaces moving
-   when one best-effort surface fails.
 """
 
 from __future__ import annotations
@@ -338,9 +328,7 @@ def test_apply_name_room_only_edit_skips_gadget_restart(monkeypatch):
 def test_apply_name_skips_consumer_refresh_when_gadget_restart_fails(monkeypatch):
     """Fail-closed, mirroring jasper-usbgadget-converge: a rebuild that did not
     happen must not be followed by a fan-in/usbmic refresh -- there is nothing
-    fresh for them to pick up, and _restart_units already WARNed about it. The
-    failed rebuild must also surface: a False return here is what stops the
-    /save flash from claiming "Services restarting" over a gadget left dead."""
+    fresh for them to pick up, and _restart_units already WARNed about it."""
     events = []
 
     async def set_alias(name):

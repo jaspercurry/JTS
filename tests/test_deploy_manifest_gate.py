@@ -4,18 +4,6 @@
 
 """Behavioral test for deploy-to-pi.sh's verify_manifest_advanced gate.
 See ADR-0172.
-
-install.sh writes the build manifest ONLY as its final step, so after a
-successful deploy the Pi's manifest must record the deployed full SHA with
-JASPER_INSTALL_STATUS=ok. verify_manifest_advanced proves that end-to-end
-and FAILS the deploy on a mismatch (the install didn't run to completion).
-
-This is a deploy-failing gate, so it gets a behavioral pin, not just the
-structural one in test_deploy_wiring_guards.py. We drive the real function
-body — extracted from the script and sourced, manifest passed as $1 — stubbing
-only its remaining external seam (the maintenance-marker finalizer). The
-DECISION (match vs mismatch, status check) stays real, using the real
-build_manifest_value parser from _lib.sh.
 """
 from __future__ import annotations
 

@@ -3,20 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Unit tests for jasper.service_state.timers.
-
-Covers:
-- human_duration formatting across boundary cases
-- announcement_text labelled vs unlabelled selection
-- TimerStore SQLite round-trip across new connections (the core
-  restart-survival contract)
-- TimerScheduler add / list / cancel CRUD
-- TimerScheduler fire-and-callback within an asyncio event loop
-- TimerScheduler.start() restoring future timers + dropping expired
-- TimerScheduler.stop() cancelling in-flight tasks (no fire after stop)
-
-No real ALSA, no real network. The Gemini TTS backend is never
-touched — the announcement callback the daemon would hook in is
-substituted with a plain fake.
 """
 from __future__ import annotations
 
@@ -245,9 +231,7 @@ async def test_scheduler_cancel_not_found(store):
 
 async def test_scheduler_update_swaps_duration_and_preserves_label(store, db_path):
     """Happy path — `update('pasta', 120)` cancels the old 300s pasta
-    timer and creates a new 120s one with the same label. The id
-    changes (new timer) but the user references by label, so this is
-    invisible upstream. Persistence row swaps too."""
+    timer and creates a new 120s one with the same label."""
     sched = TimerScheduler(store=store)
     old = sched.add(300, label="pasta")
     updated, matches, new_timer = sched.update("pasta", 120)
@@ -305,9 +289,7 @@ async def test_scheduler_update_ambiguous_returns_matches_without_mutating(store
 
 async def test_scheduler_update_rejects_non_positive_seconds_atomically(store):
     """Validation MUST happen before the cancel step — a bad
-    duration must leave the original timer untouched. Otherwise an
-    LLM that asks for `update_timer('pasta', 0)` would silently
-    destroy the existing pasta timer with nothing to replace it."""
+    duration must leave the original timer untouched."""
     sched = TimerScheduler(store=store)
     original = sched.add(300, label="pasta")
     with pytest.raises(ValueError):
@@ -491,9 +473,7 @@ async def test_scheduler_pre_render_fires_on_restored_timers(db_path):
     """When the daemon restarts and start() restores persisted
     timers, each restored timer also gets a pre-render — handles the
     case where the user switched providers between runs (cached
-    cue's hash is now stale, must re-render in new voice). Built on
-    db_path, as jasper-voice builds it, over a store the previous run
-    closed."""
+    cue's hash is now stale, must re-render in new voice)."""
     rendered: list[Timer] = []
 
     async def pre_render(t: Timer) -> None:

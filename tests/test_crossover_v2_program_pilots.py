@@ -362,20 +362,6 @@ def test_the_pilot_step_decides_a_take_from_its_snr_limit(phase, snr_offset_db, 
 @pytest.mark.parametrize("phase", ["measure", "verify"])
 def test_short_ambient_window_does_not_feed_the_channel_map_rise_test(phase):
     """The window is threaded into the level/SNR path ONLY.
-
-    ``_channel_map_ok``'s TARGET test asks for a ``CHANNEL_MAP_TARGET_RISE_DB``
-    (12 dB) rise over ambient. Feeding it this ~1 s spot estimate would
-    reclassify the exact failure #1810 is about — a pilot pair sitting a few
-    dB over the floor — as ``channel_map_mismatch``, a HARD STOP whose copy
-    blames the speaker wiring. MEASURE/VERIFY therefore keep the
-    total-in-band-energy-fraction fallback, whose tell is that neither rise
-    number is computed.
-
-    A CLEAN capture on that fallback publishes ``None``, not ``True`` (issue
-    #2052): clearing the fraction says the window's energy sits in the band
-    the pilot was scheduled in, which room noise alone can do, so it is not
-    evidence the right driver produced it. The rise numbers stay the tell
-    either way.
     """
     prog = _measure_program() if phase == "measure" else _verify_pilot_program()
     cap = _synthesize(prog)
@@ -396,11 +382,7 @@ def test_measure_summary_omits_the_channel_map_flag_it_cannot_judge(phase):
     """`analysis_diagnostic_summary` drops a tri-state flag whose value is
     ``None``, and these phases never thread an ambient window into the
     channel-map check — so a healthy MEASURE/VERIFY take records no
-    ``channel_map_ok`` at all. That is the honest record: the phase did not
-    measure the map.
-
-    ``linearity_ok`` and ``pilot_snr_ok`` stay in the record, which is what
-    makes the omission specific rather than the summary going quiet.
+    ``channel_map_ok`` at all.
     """
     prog = _measure_program() if phase == "measure" else _verify_pilot_program()
     res = analyze_program_capture(
@@ -597,11 +579,6 @@ def test_verify_courtesy_prelude_clean_capture_still_passes():
 
 def _unreported_ledger(received_frames: int = 1_000_000):
     """The frame ledger of a capture whose page sent no report (issue #2094).
-
-    Every builder test below is asking a question about the SIGNAL checks, so
-    each hands in the shape that leaves the two frame-accounting checks
-    unevaluated — which is also what the single-capture runner and any
-    pre-#2094 page bundle actually produce.
     """
     return reconcile_capture_frames(None, received_frames=received_frames)
 
@@ -765,10 +742,7 @@ def _sweep_location(*, confidence: float, residual: float) -> SegmentLocation:
 
 def test_unheard_sweep_leaves_the_schedule_check_not_evaluated():
     """#1838's D3 rule, carried onto VERIFY: a sweep the locator could barely
-    find lands in the wrong place and THEN shows a huge residual. Reporting
-    that residual as a splice would name the symptom, not the cause -- so the
-    schedule check records not-evaluated while the measured residual is still
-    disclosed as evidence."""
+    find lands in the wrong place and THEN shows a huge residual."""
     prog = _verify_pilot_program()
     huge = 10.0 * SWEEP_SCHEDULE_RESIDUAL_CEILING_MS * 1e-3 * SR
     integrity = _verify_capture_integrity(prog, SR, [

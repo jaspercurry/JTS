@@ -3,9 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Paid voice scenarios using production input, capture, usage and playback.
-
-Announce a fixed scenario count and estimated cost before running. Never
-loop or auto-retry paid sessions. See README.md for setup and evidence limits.
 """
 from __future__ import annotations
 
@@ -110,16 +107,6 @@ def _build_test_registry(
     test_state: "dict[str, object] | None" = None,
 ) -> ToolRegistry:
     """Build production tool packs with handles for assertions and cleanup.
-
-    `test_state` exposes scheduler state and the volume coordinator so tests
-    can inspect results or restore volume without another paid turn.
-
-    Spotify, transport and volume tools can change live playback. Spotify
-    scenarios honour JASPER_VOICE_EVAL_SKIP_PLAYBACK=1; volume scenarios
-    restore the prior level in a finally. Home Assistant can perform real
-    smart-home actions. Diagnostic flags use a temporary SQLite store.
-    Subway/weather/time/calendar/gmail scenarios are read-only. Configuration
-    and service access determine which live-tool scenarios can run.
     """
     registry = ToolRegistry()
     # Shared untrusted-content monitor, exactly as the daemon wires it. The
@@ -592,9 +579,6 @@ class VoiceEvalHarness:
     @staticmethod
     def extract_time_from_text(text: str):
         """Parse the first HH:MM-shaped time, with an optional AM/PM suffix.
-
-        Accepts "10:15", "10:15 AM", "10:15PM" and "10:15 a.m.".
-        Spelled-out times are unsupported. Missing or invalid times return None.
         """
         m = re.search(
             r"\b(\d{1,2}):(\d{2})(?:\s*([ap])\.?\s*m\.?)?\b",

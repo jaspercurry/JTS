@@ -3,29 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """jasper-control's measurement hold — the measurement window's third lease.
-
-The incident this closes: on jts3, ``jasper-seat-level``'s ramp was fought by
-jasper-voice's ``VolumeCoordinator`` patrol once a second because seat-level
-never entered ``measurement_window()``. The window is the ONE writer of "a
-measurement is live"; jasper-control was the one enforcement point with no copy
-of that fact, so a host slider (or the idle reconciler, once the active source
-resolves to ``usbsink``) could still walk the fader a sweep is holding.
-
-What must hold, and what would break without it:
-
-* the hold **self-expires** — no reaper, no file, no surviving process, so a
-  ``kill -9``'d holder frees the speaker on its own;
-* the renewal cadence fits inside the TTL **with room for one failed renewal**,
-  or a healthy long sweep un-gates itself mid-capture;
-* a second owner is **refused, by name** — this is the cross-process mutex the
-  window's in-process ``_window_active`` flag structurally cannot be;
-* jasper-control **declines every level write** while held — source-observed
-  ones on the established ``observation_applied: false`` contract, and
-  authoritative ones (landing slider, HID knob, unmute) with a 409 naming the
-  incumbent — while **mute** stays open as the emergency door;
-* the window **releases on every exit** — normal, raised, and cancelled;
-* an unreachable jasper-control is **fail-soft** (the hazard it guards cannot
-  occur while the daemon serving it is down), while a 409 is **fail-closed**.
 """
 
 from __future__ import annotations
@@ -78,10 +55,6 @@ class Clock:
 
 def test_a_hold_expires_without_renewal():
     """Test 3 of the plan. The whole crash-recovery story in one assertion.
-
-    Mutation-verified: deleting the ``now < self._expires_at`` guard in
-    ``MeasurementHold._expire_locked`` (so a hold never lapses) turns the third
-    assertion red.
     """
     clock = Clock()
     hold = mh.MeasurementHold(clock=clock)
@@ -180,10 +153,6 @@ def test_only_implemented_modes_are_accepted():
 
 def test_the_snapshot_reports_held_for_not_only_expiry():
     """``held_for_s`` is what a stuck hold is visible through.
-
-    ``expires_in_s`` resets on every renewal, so a hold stuck for an hour looks
-    two minutes old through it. jasper-doctor's check_measurement_hold reads
-    ``held_for_s`` for exactly this reason.
     """
     clock = Clock()
     hold = mh.MeasurementHold(clock=clock)
@@ -219,17 +188,6 @@ def test_an_idle_snapshot_names_no_owner():
 def test_the_renewal_cadence_fits_inside_the_hold_ttl():
     """Test 4 of the plan. Mirrors the voice-lease pin in
     tests/test_voice_daemon_measurement_inflight.py.
-
-    jasper-control drops the hold ``MEASUREMENT_HOLD_TTL_SEC`` after the last
-    acquire it saw; the window re-sends one every
-    ``MEASUREMENT_LEASE_REFRESH_SEC``. Invert that and a healthy long sweep
-    un-gates itself mid-capture and lets the host slider back onto the fader.
-
-    The budget is a whole FAILED renewal cycle, not just the cadence: a renewal
-    that times out costs its command timeout, then backs off
-    ``MEASUREMENT_LEASE_RETRY_SEC``, then costs another command timeout on the
-    retry. All of that has to fit before the TTL, or one lost round trip is
-    enough to lose the lease.
     """
     assert 0 < MEASUREMENT_LEASE_REFRESH_SEC < mh.MEASUREMENT_HOLD_TTL_SEC
     assert (
@@ -344,10 +302,6 @@ def test_the_hold_route_rejects_a_missing_owner_and_an_unknown_mode(control_serv
 
 def test_a_held_measurement_declines_source_observed_volume(control_server):
     """Test 2 of the plan. The jts3 fader war, at the route that caused it.
-
-    Mutation-verified: dropping the ``measurement_hold.held()`` branch in
-    ``VolumeRoutes._post_volume_set`` makes the third and fourth assertions
-    fail (the observation applies and the fake coordinator records a write).
     """
     base, fake = control_server
     _post(f"{base}/measurement/hold", {"owner": "seat-level"})
@@ -363,17 +317,6 @@ def test_a_held_measurement_declines_source_observed_volume(control_server):
 
 def test_repeated_declines_log_once_at_info_then_debug(control_server, caplog):
     """The transition is the signal; the repetition is journal spam.
-
-    The declined caller is the USB volume bridge, which re-presents the host's
-    slider on a backoff schedule for as long as the decline lasts — ~720/hour
-    at its 5 s ceiling, so ~360 lines in one 30-minute measurement. That is
-    this feature's ORDINARY case, and INFO on every one would re-create exactly
-    the journal spam #2791 removed one commit earlier (whose own log-level test
-    is structurally blind to this path, because this path returns before
-    reaching event=volume.set).
-
-    Mutation-verified: dropping the `level=` argument (back to the default
-    INFO) makes the level sequence assertion fail.
     """
     base, _ = control_server
     _post(f"{base}/measurement/hold", {"owner": "seat-level"})
@@ -478,12 +421,6 @@ _WRITE_CALLS = {"set", "adjust", "mute", "unmute"}
 )
 def test_every_authoritative_level_write_is_a_409(control_server, route, payload):
     """The landing slider, the HID knob and an unmute, mid-sweep.
-
-    The measurement OWNS the fader: its ramp drives camilla directly and never
-    writes the persistence file, so the persisted household level says nothing
-    about where the fader sits — a "42%" while the ramp holds −38 dB is a large
-    step UP on the stimulus. Direction cannot be the test, so no level write
-    lands. Same 409 envelope /measurement/hold answers a second owner with.
     """
     base, fake = control_server
     _post(f"{base}/measurement/hold", {"owner": "seat-level"})
@@ -511,9 +448,6 @@ def test_a_toggle_that_would_unmute_is_a_409(control_server):
 @pytest.mark.parametrize("payload", [{}, {"muted": True}])
 def test_mute_still_lands_while_held(control_server, payload):
     """The emergency door, in both its shapes: explicit, and toggle-to-muted.
-
-    A human reaching for silence mid-sweep gets it — that is the one write a
-    measurement never owns.
     """
     base, fake = control_server
     _post(f"{base}/measurement/hold", {"owner": "seat-level"})
@@ -526,10 +460,6 @@ def test_mute_still_lands_while_held(control_server, payload):
 
 def test_a_toggle_mutes_when_the_latch_cannot_be_read(control_server, monkeypatch):
     """The emergency door fails toward SILENCE, never toward a 502.
-
-    The toggle carries no direction, so the refusal reads the latch first. That
-    read must not be able to close the door: `toggle_mute` does its own read
-    under the coordinator's lock, and it is the authority on the direction.
     """
     import jasper.control.server as srv_mod
 
@@ -556,11 +486,6 @@ def test_a_toggle_mutes_when_the_latch_cannot_be_read(control_server, monkeypatc
 )
 def test_a_refusal_is_its_own_vocabulary(control_server, caplog, route, payload, kind):
     """A refused fader write is NOT a declined observation, and says so.
-
-    Two counters and two event names because the two are different contracts:
-    the source-observed one answers 200 + `observation_applied: false` and is
-    counted as `declined_observations`, and conflating them would make that
-    field on the way out lie about what the journal did not carry.
     """
     base, _ = control_server
     _post(f"{base}/measurement/hold", {"owner": "seat-level"})
@@ -579,9 +504,6 @@ def test_a_refusal_is_its_own_vocabulary(control_server, caplog, route, payload,
 
 def test_repeated_refusals_log_once_at_info_then_debug(control_server, caplog):
     """A slider drag and a spun HID knob repeat; the transition is the signal.
-
-    Same demotion, and same reason, as its declined sibling — see
-    test_repeated_declines_log_once_at_info_then_debug.
     """
     base, _ = control_server
     _post(f"{base}/measurement/hold", {"owner": "seat-level"})
@@ -597,9 +519,6 @@ def test_repeated_refusals_log_once_at_info_then_debug(control_server, caplog):
 
 def test_both_end_of_hold_lines_report_the_refusals(caplog):
     """The demoted count reaches the journal on EVERY exit, not just the tidy one.
-
-    A crashed holder never releases, so the expiry line is the only place its
-    refusals are ever named.
     """
     clock = Clock()
     hold = mh.MeasurementHold(clock=clock)
@@ -708,9 +627,6 @@ async def test_the_hold_is_released_when_the_body_raises(monkeypatch):
 
 async def test_the_hold_is_released_when_the_body_is_cancelled(monkeypatch):
     """Test 6 of the plan, second half.
-
-    A Ctrl-C'd CLI or a cancelled web task must not leave the household's
-    volume observations declined until the TTL lapses.
     """
     calls = _hold_transport(monkeypatch)
     entered = asyncio.Event()
@@ -754,12 +670,6 @@ async def test_a_409_refuses_the_window(monkeypatch):
 
 async def test_an_unreachable_jasper_control_is_fail_soft(monkeypatch, caplog):
     """The one policy call worth stating out loud.
-
-    The only writer this lease holds back is ``POST /volume/set`` with a
-    ``source``, which jasper-control itself serves. A jasper-control that
-    cannot answer is also not applying observations, so failing closed would
-    refuse the measurement and buy nothing — it would just stop
-    ``jasper-seat-level`` running on a box whose control daemon is down.
     """
     calls: list[str] = []
 
@@ -801,17 +711,6 @@ async def test_a_non_409_refusal_is_fail_soft_too(monkeypatch):
 
 async def test_a_failed_first_acquire_is_retried_until_it_lands(monkeypatch):
     """The refresh task is armed even when the FIRST acquire never landed.
-
-    jasper-control is restarted by every deploy and is not socket-activated, so
-    one connection-refused at the top of a window is an ordinary event. Gating
-    the refresh task on that single attempt would let a window run for up to
-    MAX_WALL_CLOCK_CEILING_S with the hold never taken — /state.measurement
-    reporting nothing, the doctor seeing nothing, and no cross-process mutex —
-    off ONE lost round trip against a daemon that came back seconds later.
-
-    Mutation-verified: restoring `if hold_ours.is_set():` around the
-    `asyncio.create_task(_refresh_measurement_hold(...))` makes this time out
-    on `landed`, and the release assertion fails with it.
     """
     monkeypatch.setattr(coordinator, "MEASUREMENT_LEASE_RETRY_SEC", 0.01)
     calls: list[tuple[str, dict]] = []
@@ -842,10 +741,6 @@ async def test_a_failed_first_acquire_is_retried_until_it_lands(monkeypatch):
 
 async def test_a_soft_renewal_failure_keeps_cleanup_responsibility(monkeypatch):
     """A lost renewal response may still have landed, so we still release.
-
-    The same rule ``measurement_gate_cleanup_required`` follows: responsibility,
-    once taken, is not dropped by a failure that cannot prove the hold is gone.
-    Only a 409 — which proves a DIFFERENT owner has it — drops it.
     """
     monkeypatch.setattr(coordinator, "MEASUREMENT_LEASE_REFRESH_SEC", 0.01)
     monkeypatch.setattr(coordinator, "MEASUREMENT_LEASE_RETRY_SEC", 0.01)
@@ -946,13 +841,6 @@ def _volume_state(path, *, status, opened_at, ceiling_s=None):
 
 def test_the_door_refuses_on_the_hold_with_no_statefile_at_all(tmp_path, monkeypatch):
     """Test 7 of the plan.
-
-    A crossover-web session holds the window but its volume statefile lives
-    elsewhere (or has not been written yet). Only jasper-control can tell a CLI
-    that the speaker is busy — which is the whole reason the active arm moved.
-
-    Mutation-verified: reverting ``_a_measurement_is_live`` to read only the
-    plan turns this red (no statefile ⇒ it would answer "coast is clear").
     """
     state = tmp_path / "session_volume.json"
     assert not state.exists()

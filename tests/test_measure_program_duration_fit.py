@@ -4,16 +4,6 @@
 
 """The MEASURE composer fits each sweep to the duration limit admission judges
 it against (#2921).
-
-A synchronized sweep realizes at the NEAREST phase-closing length, so a request
-that equals its ceiling can land just above it: 150-4000 Hz asked for the
-composer's nominal 4.0 s realizes 4.00577 s, 5.8 ms over a declared 4.0 s
-limit, and program admission refused the whole program
-(``program_segment_outside_limits``). It was deterministic -- it killed the arm
-walk 2-for-2 on jts3 -- and no declaration edit could raise the tweeter's
-ceiling, whose effective limit is the CODE-side ``driver_sweep_duration_s``
-4.0 s. So the fix is composer-side, and these pin it against the REAL admission
-evaluator rather than a re-derivation of it.
 """
 from __future__ import annotations
 
@@ -61,11 +51,6 @@ def _profile_and_targets(
     tweeter_max_sweep_s: float = 6,
 ):
     """A confirmed profile over the two bands above.
-
-    ``woofer_max_sweep_s`` defaults to the jts3 declaration that produced the
-    refusal. The tweeter's declaration is deliberately AMPLE so its effective
-    limit comes from the code-side ``driver_sweep_duration_s('tweeter')`` --
-    the half no declaration edit can raise.
     """
     topology = mono_output_topology()
 
@@ -226,9 +211,7 @@ def test_every_repeat_of_a_fitted_sweep_is_the_same_length():
 
 def test_the_fitted_length_closes_its_phase():
     """A fitted sweep is a whole number of cycles at f1 -- what the harmonic
-    offsets and the deconvolution both ride on. Feeding it back as a request
-    must recover the same length, or the segment the composer describes is not
-    the one it renders."""
+    offsets and the deconvolution both ride on."""
     fitted_s = phase_closing_duration_s(
         *WOOFER_BAND_HZ, at_or_below_s=4.0, sample_rate=PROGRAM_SAMPLE_RATE_HZ,
     )
@@ -245,11 +228,6 @@ def test_the_fitted_length_closes_its_phase():
 
 def test_the_fit_gives_up_a_hundredth_of_a_decibel_of_energy():
     """The whole SNR cost of the fit, checked rather than asserted in prose.
-
-    Every decimal ``build_measure_program``'s docstring quotes is pinned here,
-    so a future edit to either has to move both: one cycle at f1 (21.89 ms) off
-    a 4005.8 ms nominal, for 0.0238 dB less excitation energy against a 12 dB
-    SNR floor.
     """
     import math
 
@@ -274,15 +252,6 @@ def test_the_fit_gives_up_a_hundredth_of_a_decibel_of_energy():
 
 def test_the_declaration_the_research_prompt_asks_for_composes_admissibly():
     """The fleet case, not one box's declaration.
-
-    ``driver_safety``'s research prompt instructs the LLM verbatim: "Send
-    max_sweep_duration_s at the role's protocol ceiling ... unless a datasheet
-    says stricter", and its RESULT SHAPE exemplar hard-codes the same number.
-    Composed against ``DEFAULT_WOOFER_SWEEP_S``, which is exactly 4.0,
-    that declaration collides on any woofer band whose 4 s request rounds up --
-    so every box commissioned through the standard prompt was exposed, not just
-    jts3. After the fit the prompt's recommended 4 is harmless by construction,
-    which is why no prompt change rides along with it.
     """
     topology, profile, targets = _profile_and_targets(
         woofer_max_sweep_s=4, tweeter_max_sweep_s=4,
@@ -303,16 +272,6 @@ def test_the_declaration_the_research_prompt_asks_for_composes_admissibly():
 
 def test_about_half_of_plausible_woofer_bands_round_the_nominal_request_up():
     """Why the collision is systemic rather than one unlucky band.
-
-    Over the stated grid below -- f1 150-500 Hz in 10 Hz steps against f2
-    1-8 kHz in 250 Hz steps, 1044 pairs -- 535 realize ABOVE a
-    ``DEFAULT_WOOFER_SWEEP_S`` request. The kernel rounds to the NEAREST
-    phase-closing length, so roughly half of any such grid lands on the high
-    side; this pins the shape, not a lucky sample. The tweeter's own grid
-    escapes only because its 3 s nominal leaves a second of headroom under the
-    4 s code-side ceiling -- take that headroom away and it collides too, which
-    is what ``test_a_tweeter_declaration_below_its_nominal_sweep_is_fitted_too``
-    covers.
     """
     def _realizes_above(f1: float, f2: float, request_s: float) -> bool:
         return synchronized_sweep_metadata(
@@ -393,8 +352,7 @@ def test_a_tweeter_declaration_below_its_nominal_sweep_is_fitted_too():
 def test_the_production_composer_admits_the_shape_it_actually_plays():
     """End to end through ``SessionExcitation.measure_program`` -- pilots,
     ambient window, courtesy prelude and all -- not the bare sweep pair the
-    tests above compose. The bench plays THIS object, so this is the shape the
-    fix has to make admissible.
+    tests above compose.
     """
     from jasper.active_speaker.crossover_v2.programs import SessionExcitation
     from jasper.active_speaker.excitation_safety_plan import (
@@ -479,10 +437,7 @@ def test_a_role_absent_from_the_limits_keeps_its_nominal_sweep():
 
 
 def test_a_limit_shorter_than_one_cycle_refuses_by_name():
-    """An unmeasurable band is a refusal, not a shorter sweep. The composer
-    names the role, the band, and the limit -- ValueError is the vocabulary its
-    other structural refusals already speak (see the Nyquist guard), so this
-    mints no new slug."""
+    """An unmeasurable band is a refusal, not a shorter sweep."""
     with pytest.raises(ValueError, match=r"woofer MEASURE sweep over \[150,4000\] Hz"):
         _compose({"woofer": -6.0, "tweeter": -46.0}, -20.0, {"woofer": 0.001})
 

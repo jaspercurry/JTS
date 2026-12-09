@@ -3,11 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Tests for the mic-presence single-source-of-truth reader.
-
-The contract under test: presence is *generic* (the reconciler's gate marker,
-true for any mic type), and the XVF runtime-profile JSON is XVF-only
-*enrichment* — never the presence verdict. The headline regression guard is
-``test_non_xvf_mic_present_is_not_reported_absent``.
 """
 from __future__ import annotations
 
@@ -185,10 +180,6 @@ def test_accessory_only_box_does_not_claim_a_present_microphone(
     paths: tuple[Path, Path], tmp_path: Path,
 ) -> None:
     """The no-local-mic + paired-remote box must not read as a plain mic box.
-
-    This module cannot see the local mic, so it must not say "present" — an
-    operator would act on that. It names the push-to-talk source instead, and
-    the doctor's local probes report the local half.
     """
     _, marker = paths
     assert not marker.exists()

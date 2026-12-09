@@ -3,11 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Unit tests for jasper.peering.transport — encoding / decoding only.
-
-Socket-level tests (real multicast send/recv) would need network and
-flake on CI. The encode/decode round-trip is the load-bearing
-correctness contract — that's what we pin here. The MulticastTransport
-class itself is exercised by integration tests on real Pis.
 """
 from __future__ import annotations
 

@@ -4,10 +4,6 @@
 
 """Decision 10's blend-region correction: its region, the emitter's clamps and
 the persisted-incumbent reader.
-
-The bounds and the refusals are the safety argument of a stage that emits
-biquads into the audio path, so each is pinned here against a mutation rather
-than against a restatement of the production expression.
 """
 
 from __future__ import annotations
@@ -49,20 +45,6 @@ SERIES1_DIP_HZ = 1938.0
 
 def test_the_region_is_the_summed_bands_owner_not_the_per_branch_ones():
     """#2600 §0: the blend region comes from ``crossover_region_band_hz``.
-
-    The two functions are not spellings of one fact. ``overlap_band_hz`` clamps
-    the lower edge UP to the tweeter's own sweep floor because its consumers
-    read a single branch, which below that floor is deconvolution noise from a
-    driver that was never excited. A summed capture has no such problem — and
-    the null a two-way blends into lands exactly in the span that clamp
-    removes.
-
-    Asserted on the series-1 numbers rather than on synthetic ones, because
-    what makes this load-bearing is a measured coincidence: the per-branch
-    band's floor is 1600 Hz and the dip sat at 1938 Hz, so a per-branch region
-    would have amputated the bottom half of the thing being corrected — and
-    would still have contained the dip, which is why "the dip is in the band"
-    is not sufficient evidence that the right band was used.
     """
 
     summed = crossover_region_band_hz(
@@ -90,18 +72,6 @@ def test_the_region_is_the_summed_bands_owner_not_the_per_branch_ones():
 def test_the_bounds_are_the_numbers_the_evidence_earned():
     """The bounds, as LITERALS — this tests the policy, so reading the
     constant would make it a tautology that passes at any value.
-
-    * **3.0 dB per filter** — the woofer's own acknowledged
-      ``measured_excess_db`` inside the series-1 blind zone (2.09-2.26 dB,
-      rounds r1/r2/r4 over 1291.4-2077.2 Hz) plus one model tracking error
-      (0.5 dB): 2.26 + 0.5 = 2.76, rounded up.
-    * **2 filters** — what the evidence in this region supports, given one mono
-      sweep per position and a null detector that is uncalibrated across the
-      entire blend window of any crossover below 4 kHz (#2600 item 1).
-    * **0.5 dB floor** — this model's own measured tracking error. Below it, a
-      correction is not something that can be honestly claimed.
-    * **Q 2.0** — a deliberate tightening against the fit engine's ``Q <= 8``
-      for cuts, and the Q every peaking filter the series-1 fits emitted used.
     """
 
     assert bc.BLEND_MAX_FILTER_CUT_DB == 3.0
@@ -112,11 +82,6 @@ def test_the_bounds_are_the_numbers_the_evidence_earned():
 
 def test_the_emitter_refuses_a_boost_rather_than_clamping_it():
     """The SECOND, independent place cuts-only is enforced.
-
-    Between the solver and this gate sits a JSON round trip through a persisted
-    candidate, which is exactly where a value the solver never produced could
-    appear. A refusal rather than a clamp, because a positive gain means the
-    record was not written by the code that claims to own it.
     """
 
     with pytest.raises(ActiveSpeakerConfigError, match="must not exceed"):
@@ -182,16 +147,6 @@ def _emitted(blend) -> str:
 
 def test_the_blend_block_is_pre_split_and_above_the_headroom_gain():
     """Placement IS the safety argument, so placement is asserted, not assumed.
-
-    Above the split mixer, so the stage is upstream of every per-driver
-    crossover, limiter, and the tweeter high-pass that is its only protection
-    in the durable baseline.
-
-    Above ``active_baseline_headroom``, so the stage sits where a boost WOULD
-    be absorbable — necessary for absorption, and not sufficient for it. See
-    ``test_the_blend_stage_charges_no_headroom_and_is_not_a_term`` for the
-    other half, and for why the earlier claim here (that position alone
-    absorbed a future boost) was false.
     """
 
     yaml = _emitted([
@@ -207,13 +162,6 @@ def test_the_blend_block_is_pre_split_and_above_the_headroom_gain():
 
 def test_the_correction_is_common_mode_by_construction():
     """One summed fact, one filter, on both program channels and nowhere else.
-
-    Applying the same ``B(f)`` to every role scales the sum and leaves the
-    inter-driver complex ratio untouched. An asymmetric application would move
-    the interference pattern, which is alignment work — contract clause (c)'s
-    tool, not this one's. Pre-split makes that unrepresentable, and this is the
-    assertion that says so: the filter is wired exactly once, on ``[0, 1]``,
-    and appears in no per-driver chain.
     """
 
     yaml = _emitted([
@@ -248,11 +196,6 @@ def _headroom_gain(yaml: str) -> str:
 
 def test_the_blend_stage_charges_no_headroom():
     """The graph's gain staging is byte-identical with and without the stage.
-
-    Correct because the stage cannot boost — pinned at the solver by
-    ``test_no_curve_however_hot_produces_a_boost_or_breaks_a_ceiling`` and at
-    the emitter by ``test_the_emitter_refuses_a_boost_rather_than_clamping_it``.
-    A boostable blend stage would need a term in ``total_headroom_db``.
     """
 
     plain = _emitted(None)
@@ -285,10 +228,6 @@ def test_the_blend_stage_charges_no_headroom():
 )
 def test_an_unreadable_persisted_incumbent_reads_as_unknown_not_as_empty(raw):
     """``None`` (unknown) and ``()`` (applied none) must not collapse.
-
-    A record this reader cannot vouch for is unknown, and unknown refuses.
-    Returning ``()`` instead would silently claim the capture rode a flat
-    graph, which is the assumption that double-counts.
     """
 
     assert bc.blend_filters_from_mapping(raw) is None
@@ -323,17 +262,6 @@ _CORRUPT_PROFILE_SHAPES = [
 )
 def test_a_corrupt_applied_profile_reads_as_unknown_through_production(corrupt):
     """The guard, re-pointed at the reader production actually uses.
-
-    Both panel lenses found this independently: the strict reader guarded the
-    APPLY path while the SOLVE's incumbent came from
-    ``baseline_profile.profile_blend_correction``, which answers "where is it"
-    and not "is it valid". Every shape below took one of two wrong paths and
-    neither was ``no_incumbent`` — a non-numeric ``freq`` RAISED, and garbage
-    collapsed to ``()``, which claims the capture rode a flat graph.
-
-    This drives the two production functions in sequence, exactly as
-    ``crossover_v2_flow._applied_blend_correction`` does, so a fix applied to
-    the wrong reader cannot satisfy it.
     """
 
     from jasper.active_speaker.baseline_profile import profile_blend_correction
@@ -363,9 +291,6 @@ def test_the_production_reader_does_not_raise_on_any_corrupt_shape():
 
 def test_a_well_formed_applied_profile_still_reads_through():
     """The positive control: the strict reader must not refuse a real record.
-
-    Without this, "everything reads as unknown" would pass every assertion
-    above while making the correction permanently unreachable.
     """
 
     from jasper.active_speaker.baseline_profile import profile_blend_correction

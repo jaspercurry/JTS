@@ -3,12 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Unit tests for the shared CamillaDSP graph-safety primitives.
-
-These pin the behaviour the active-speaker commissioning paths rely on:
-fail-closed parsing, the per-output hard-mute/unmute + wiring invariants, and
-the shared filter/pipeline predicates the staging evidence functions compose
-(including the tweeter protective-HP + limiter wiring). Both adapters must
-agree on a graph regardless of which dialect it arrived in.
 """
 
 from __future__ import annotations
@@ -290,14 +284,6 @@ def _tweeter_guard_view(order: int):
 
 def test_the_emitted_graph_is_still_proved_against_the_derived_slope():
     """#2897's blast-radius floor: the EMIT side did not move.
-
-    The 2026-08-23 ruling narrowed what may refuse a household's PINNED
-    crossover. It changed nothing about proving that a graph this build emitted
-    carries the protective filter this build derived — the filter being proved
-    is generated from the same ``max(published, 24)`` figure, so no household
-    choice is being refused here. LR4 proves it and LR2 does not, exactly as
-    before, and both halves are asserted so "unchanged" is not just the absence
-    of an edit.
     """
     requirement = {
         "kind": "highpass",
@@ -322,16 +308,6 @@ def test_the_emitted_graph_is_still_proved_against_the_derived_slope():
 
 def test_the_l0_emit_gates_enforce_no_slope_above_12_db_per_octave():
     """Why the topology gate is the ONE place a slope bound is applied.
-
-    The two L0 predicates are NOT the same about steepness, and the difference
-    is why this test names the bound rather than saying "no slope term":
-    ``output_highpass_protected`` reads the CORNER and no ``order`` at all,
-    while ``tweeter_guard_present`` does read one — ``order`` absent or
-    ``>= 2.0``, its own loose-tolerance rule. Every order this system can emit
-    clears that, so neither refuses an order-2 crossover, and a published slope
-    unchecked at the pin is unchecked downstream. Both halves are measured: the
-    orders that pass, and the sub-LR2 shape ``tweeter_guard_present`` still
-    rejects.
     """
     for order in sorted(SUPPORTED_LR_ORDERS):
         assert gs.output_highpass_protected(
@@ -577,10 +553,7 @@ def _tweeter_view(
     include_limiter: bool = True,
     wired: bool = True,
 ) -> gs.GraphView:
-    """A view with the tweeter HP + limiter wired to channel 1, tunable per test.
-
-    Defaults are the emitter's exact values; tests override params (or drop a
-    filter / the wiring) to probe the loose policy's bounds."""
+    """A view with the tweeter HP + limiter wired to channel 1, tunable per test."""
     hp_params = (
         {"type": "LinkwitzRileyHighpass", "freq": 1600.0, "order": 4}
         if hp_params is None

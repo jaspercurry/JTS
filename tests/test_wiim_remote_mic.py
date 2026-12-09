@@ -132,9 +132,6 @@ def _managed_voice_reports(
 
 def _packet(seq: int, *, predictor: int = 0, index: int = 0) -> bytes:
     """A well-formed voice report: IMA block header + 128 ADPCM bytes.
-
-    The header is a BIG-endian int16 predictor then the step index — see the
-    hardware-pinned contract in test_framing_header_is_big_endian_ima_state.
     """
     adpcm = bytes(((seq + i) & 0xFF) for i in range(WIIM_VOICE_PACKET_BYTES - 3))
     return predictor.to_bytes(2, "big", signed=True) + bytes((index,)) + adpcm
@@ -265,11 +262,6 @@ def test_adpcm_decode_packet_shape_is_16khz_16ms_chunk():
 
 def test_framing_header_is_big_endian_ima_state():
     """The 3 framing bytes are the encoder's own predictor + step index.
-
-    Pinned against hardware: for consecutive real reports, the next packet's
-    header must equal the state the decoder holds after the current one. The
-    byte order is load-bearing — little-endian is the WAV IMA convention and
-    is wrong for this device, so both directions are asserted.
     """
     from jasper.accessories.wiim_remote_mic import ImaAdpcmDecoder
 
@@ -310,10 +302,6 @@ def test_resync_changes_nothing_while_the_stream_is_intact():
 
 def test_lost_packet_costs_only_that_packet():
     """A dropped report must not corrupt every report after it.
-
-    IMA ADPCM is a pure integrator with no leakage, so before the fix a single
-    loss offset the predictor for the rest of the session. With the header
-    adopted per packet, audio either side of the loss decodes bit-exactly.
     """
     from jasper.accessories.wiim_remote_mic import ImaAdpcmDecoder
 
@@ -337,10 +325,6 @@ def test_lost_packet_costs_only_that_packet():
 
 def test_first_packet_after_a_gap_decodes_from_its_own_header():
     """A gap needs no decoder reset — the next header supplies the state.
-
-    This is the invariant that lets ``WiimVoicePacketStream.reset`` leave the
-    decoder alone: whatever the previous burst left behind is overwritten
-    before anything is decoded from the next packet.
     """
     from jasper.accessories.wiim_remote_mic import ImaAdpcmDecoder
 
@@ -543,9 +527,6 @@ def _feed_hold(stream, *, packets: int, spacing: float, start: float = 0.0) -> N
 
 def test_segment_reports_the_healthy_delivery_rate_at_a_hold_boundary(caplog):
     """A released button ends a segment, and the segment reports its rate.
-
-    63 packets at the realtime 16 ms cadence is a ~1 s push-to-talk hold; the
-    rate is over the 62 observed gaps, so it lands exactly on 62.5/s.
     """
     caplog.set_level(logging.DEBUG, logger="jasper.accessories.wiim_remote_mic")
     stream = WiimVoicePacketStream()
@@ -562,13 +543,6 @@ def test_segment_reports_the_healthy_delivery_rate_at_a_hold_boundary(caplog):
 
 def test_segment_exposes_the_starved_rate_the_gap_detector_cannot_see(caplog):
     """Why this event has to exist at all.
-
-    At the starved cadence — 6 Link Layer PDUs x 11.25 ms = 67.5 ms between
-    notifications — the inter-packet gap sits 3.7x under `WIIM_STREAM_GAP_SEC`,
-    so `stream_reset` *structurally cannot* fire. Packets still decode, so
-    `bad_packets` stays 0, and the cumulative `packets` count logged at
-    disconnect has no denominator. The per-segment rate is the only instrument
-    on the audio path that tells a starved link from a healthy one.
     """
     starved_spacing = 6 * 0.01125
     assert starved_spacing < WIIM_STREAM_GAP_SEC, (
@@ -661,9 +635,7 @@ async def test_ce_reservation_request_uses_the_start_only_helper(monkeypatch):
 async def test_ce_reservation_request_does_not_block_the_event_loop(monkeypatch):
     """The 3c trap. `manage_units` is a blocking socket call and this loop is
     also delivering the mic notifications; running it inline stalls the loop
-    and drops exactly the packets the reservation exists to save. If someone
-    replaces the thread offload with a direct call, the ticker below never
-    runs and the fake broker's wait times out."""
+    and drops exactly the packets the reservation exists to save."""
     released = threading.Event()
     ticks = 0
 
@@ -1005,9 +977,7 @@ async def test_run_subscription_survives_a_broker_that_refuses_the_reservation(
 
 async def test_a_dead_bus_ends_the_subscription_rather_than_wedging(monkeypatch):
     """bluetoothd restarting takes the bus with it, and no Connected property
-    change can arrive over a bus that is gone. Waiting on the device alone
-    would leave this task parked forever with nothing raised — invisible to the
-    supervisor, which sees a task that is still running."""
+    change can arrive over a bus that is gone."""
     bus, sink = _subscription_harness(monkeypatch)
     monkeypatch.setattr(restart_broker, "manage_units", lambda *a, **k: {"ok": True})
 

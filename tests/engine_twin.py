@@ -3,44 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """A whole tuning session, in memory, with every seam under the test's thumb.
-
-The twin is budgeted *"as part of the engine, not as a follow-up"*: **permanent
-test infrastructure for the permanent engine** (ruling S4, ADR-0228), replacing
-what ``tests/crossover_v2_fixtures.py`` does for the 25 of its 26 importers that
-need a session harness.
-
-The census's blunt version: *"the new engine has to ship a ``FakeSeams``
--equivalent on day one or 54,000 lines of test have nowhere to land."* This is
-that equivalent, and it is built to keep — nothing here is scaffolding, and the
-old fixture is not deleted by this file. Its importers migrate in waves 2 and 3
-as their subjects move, and it dies with its last one.
-
-**What this replaces, and what it does not.** Session CONSTRUCTION only. The old
-fixture keeps everything else it does until the wave that moves that subject
-arrives, and this module imports nothing from it — a twin that reached back into
-the thing it replaces would keep it alive rather than retire it.
-
-**One import, one direction.** This module imports the engine and
-:mod:`tests.engine_declarations`. It imports no other test module: the fixture it
-replaces reaches into ``tests/test_active_speaker_profile.py`` for its preset,
-which is how a fixture library ends up depending on a test file that 39 other
-files import. Declarations live in their own module for that reason.
-
-**Everything is a real seam implementation, not a mock.** Each double satisfies
-its Protocol structurally and can be driven, scripted, or made to fail — so a
-test states the world it wants rather than patching the world it got.
-
-Three knobs the harness exists to give, because they are what the old fixture's
-importers actually used it for:
-
-1. **Whole-session construction in one call** — :func:`tuning_session`, with
-   ``**kwargs`` passing straight to :class:`~...session.TuningSession`, so a
-   test that needs one different declaration writes one keyword.
-2. **Seams swapped wholesale or one at a time** — :meth:`FakeSeams.replace`,
-   and :func:`dataclasses.replace` works on it for the same reason.
-3. **Per-kind playback behaviour** — :attr:`FakePlay.by_kind`, which is where
-   the old fixture's swappable check/measure/verify capture factories land now
-   that ruling S1 has made those three one verb with a ``kind`` argument.
+See ADR-0228.
 """
 
 from __future__ import annotations
@@ -80,20 +43,11 @@ __all__ = [
 
 class SeamFailure(RuntimeError):
     """What a twin seam raises when a test asks it to fail.
-
-    One type for every seam, so a test asserting "the session let this out"
-    cannot pass by catching something the engine itself raised —
-    ``SessionStateError`` and ``ValueError`` both mean the engine refused, and
-    this means the world did.
     """
 
 
 class GraphInstallFailed(SeamFailure):
     """An install that failed, possibly after arming half a graph.
-
-    Its own type because the session's failure path treats it specially: the
-    graph may be half-installed, so ``restore`` is called even though
-    ``install`` never returned.
     """
 
 
@@ -109,10 +63,6 @@ _CLEAN: PlayScript = (STAGE_RESTORE, "")
 @dataclass
 class FakeGraph:
     """The session graph slot: scoped, installed per stimulus, restored.
-
-    ``install_raises`` covers the contract hole wave 1a's review found — a
-    conforming install may route the tweeter and then fail, so the session
-    restores anyway and this counts that restore.
     """
 
     fingerprint: str = GRAPH_FINGERPRINT
@@ -140,12 +90,6 @@ class FakeGraph:
 @dataclass
 class FakeVolume:
     """The volume-claim slot: one claim, proven per stimulus, released once.
-
-    ``readings`` is a sequence because the fact the engine cares about is that
-    a claim can be PREEMPTED between two stimuli of one walk — the reason the
-    proof moved inside the loop. One entry per ``prove`` call, in order;
-    ``proven_db`` answers once the sequence runs out. ``None`` means the fader
-    could not be proven, which refuses to bank that stimulus and nothing else.
     """
 
     proven_db: float | None = SESSION_VOLUME_DB
@@ -189,15 +133,7 @@ def _mint(
 @dataclass
 class FakeRecords:
     """The record slot: an in-memory bank a test can read straight off.
-
-    :meth:`bank` takes ONE record of any kind, not one capture record (the
-    2026-08-26 FOLD ruling). The twin keeps them in one list because ids are
-    opaque and nothing reads them by kind — the real store's kind table is
-    what decides where each one lands.
-
-    :attr:`banked` IS the read-back door. The seam is write-only since
-    ADR-0198, so a test states its "after" over the list rather than through a
-    reader the engine does not have.
+    See ADR-0198.
     """
 
     banked: list[Mapping[str, Any]] = field(default_factory=list)
@@ -220,21 +156,6 @@ class FakeRecords:
 @dataclass
 class FakePlay:
     """The play transaction: what happens when a stimulus is played.
-
-    Three ways to say it, checked in this order, so a test picks the cheapest
-    one that expresses what it means:
-
-    * ``script`` — one answer per call, in order. A mixed walk.
-    * ``by_kind`` — one answer per ``MeasureSpec.kind``. This is where the old
-      fixture's swappable **check / measure / verify** capture factories land:
-      ruling S1 made those three one verb taking a ``kind``, so the triple is a
-      mapping now rather than three attributes.
-    * ``default`` — everything else. Clean by default, because the interesting
-      tests are about the exceptions.
-
-    Every call is recorded whole, so a test can assert what the engine asked
-    for — the bearing, the prompt, the declared level, the stimulus level — rather
-    than only what it got back.
     """
 
     default: PlayScript = _CLEAN
@@ -282,16 +203,6 @@ class FakePlay:
 @dataclass
 class FakeSeams:
     """All four seams, each controllable, and the engine's view of them.
-
-    The name ``crossover_v2_fixtures`` gave the same idea, kept because §3
-    names it — *"a ``FakeSeams``-equivalent"* — and because the thing it means
-    has not changed even though every seam behind it has.
-
-    Construct with no arguments for a session where everything works, or hand
-    it whichever doubles a test needs to misbehave. :meth:`replace` swaps one
-    or several and returns a new bundle; :func:`dataclasses.replace` does the
-    same thing, and both are supported because a test reads better with
-    whichever it reaches for.
     """
 
     graph: FakeGraph = field(default_factory=FakeGraph)
@@ -327,20 +238,6 @@ def tuning_session(
     **kwargs: Any,
 ) -> tuple[TuningSession, FakeSeams]:
     """One CLOSED session and the seams behind it.
-
-    The twin's front door, and the shape the old fixture's ``_conductor``
-    established: hand it nothing for a working session, hand it a
-    :class:`FakeSeams` to control one. Extra keywords pass straight through to
-    :class:`~jasper.active_speaker.crossover_v2.session.TuningSession`, so a
-    declaration this signature does not name is still one keyword away and this
-    helper never has to grow a parameter to keep up with the engine.
-
-    Returns the session AND its seams, because a test that only got the session
-    would have to reach through ``session.seams`` to assert anything — and that
-    field is engine-internal by contract.
-
-    **Closed**, not open: opening is the lifetime under test in a good half of
-    these, so the caller decides. :func:`open_session` is the open one.
     """
     fakes = seams if seams is not None else FakeSeams()
     kwargs.setdefault("allocate_take_id", lambda ordinal=count(1): f"take_{next(ordinal):04d}")
@@ -358,22 +255,6 @@ async def open_session(
     seams: FakeSeams | None = None, **kwargs: Any,
 ) -> AsyncIterator[tuple[TuningSession, FakeSeams]]:
     """:func:`tuning_session`, opened and guaranteed closed::
-
-        async with open_session() as (session, fakes):
-            await session.measure(spec)
-
-    A context manager rather than a bare generator, deliberately: a generator
-    handed out with ``anext()`` is closed by the garbage collector the moment
-    the caller drops it, which runs the ``finally`` below and hands the test a
-    SPENT session that refuses to measure. The failure is confusing enough
-    that offering the shape at all would be a trap.
-
-    Works as a ``pytest`` fixture body unchanged — ``@asynccontextmanager``
-    wraps an async generator, and ``pytest`` takes that form too.
-
-    The close is in a ``finally`` because a session that dies holding its claim
-    leaves the speaker at a measurement level nobody chose — the thing the
-    engine spends a ``finally`` on, and the thing a test harness must not undo.
     """
     session, fakes = tuning_session(seams, **kwargs)
     await session.open()

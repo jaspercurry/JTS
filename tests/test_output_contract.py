@@ -3,10 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Ring-B eligibility of the saved topology's output contract.
-
-The stereo ring is stereo-only: roleful, protected, subwoofer and composite
-topologies resolve no Ring-B width, and neither does an unconfigured one. Only
-an explicit clean passive mono or stereo layout resolves a width.
 """
 
 from __future__ import annotations
@@ -56,10 +52,6 @@ def test_active_topologies_do_not_support_ring():
 
 def test_stereo_ring_eligibility_implies_flat_dac_permission():
     """A Ring-B width exists only where a flat program may reach the DAC.
-
-    `ring_channels_for_topology(t) is not None` =>
-    `topology_allows_flat_dac_graph(classify(t))`. Neither function states the
-    implication, so widening either would break it silently.
     """
     shapes = [
         _topology([]),
@@ -106,11 +98,6 @@ def test_ring_channels_for_topology_answers_the_eligibility_table():
 
 def test_roleful_topology_has_no_ring_width_despite_a_declared_active_lane():
     """An active-crossover box is ineligible, not "eligible at N channels".
-
-    Its DAC may well declare an active outputd lane, but the ring transport for
-    post-crossover per-driver channels does not exist: both shipped conf.d PCMs
-    are the full-range stereo program. Reporting a width here would arm a box
-    onto a ring nothing builds.
     """
     active = _active_topology("stereo", "active_2_way")
     assert ring_channels_for_topology(active) is None
@@ -128,20 +115,6 @@ def test_roleful_topology_has_no_ring_width_despite_a_declared_active_lane():
 
 def _apple_dongle_shipped_default() -> OutputTopology:
     """The out-of-box shipped-default Apple USB-C dongle topology.
-
-    Single stereo USB DAC, NO speaker_groups, hardware.outputs explicitly in
-    state="unused" — exactly what ``new_topology_draft`` writes on a fresh box
-    (and jts.local's real current hardware). state="unused" is orthogonal to the
-    contract (the classifier reads speaker_groups + routing, never output state).
-
-    CRITICAL: this fixture carries the single ``child_devices`` entry that
-    ``topology_hardware_from_state`` (via ``new_topology_draft`` ->
-    ``classify_output_cards``) ALWAYS records for a detected single DAC — the
-    ``card_id="A"`` child with its serial identity. Earlier this fixture omitted
-    it, which is exactly why the DEFECT-2 refusal escaped the test suite: the real
-    jts.local artifact has ``child_devices=[{card_id: A, ...}]`` and the bare
-    ``if child_devices:`` predicate refused it while this childless fixture passed.
-    A single child MUST be ring-eligible (it is the one coherent L/R sink).
     """
     return OutputTopology.from_mapping(
         {
@@ -180,17 +153,6 @@ def _apple_dongle_shipped_default() -> OutputTopology:
 
 def _apple_dongle_with_stale_subwoofer() -> OutputTopology:
     """A plain Apple dongle box carrying a STALE subwoofer speaker_group.
-
-    jts.local ran the 2026-06 subwoofer campaign, so its saved topology may still
-    declare a subwoofer role even though the real current hardware is a plain
-    stereo dongle. The classifier HONESTLY reports subwoofer_present -> roleful ->
-    ineligible: a stereo ring cannot drive a sub. The fix is the operator
-    topology-reset, not weakening the predicate.
-
-    Carries the single ``child_devices`` entry a detected dongle always records,
-    so the ineligibility here is proven to be driven by the subwoofer ROLE
-    (``requires_roleful_graph``), not by the child-device presence — the roleful
-    check runs first and returns before the composite (>=2 children) check.
     """
     return OutputTopology.from_mapping(
         {

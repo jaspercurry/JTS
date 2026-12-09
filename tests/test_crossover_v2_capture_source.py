@@ -3,14 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The capture-source seam's contract (#2662, decision 13).
-
-Pins the promises :mod:`jasper.active_speaker.crossover_v2.capture_source`
-makes: the wired provider's shipped answer type satisfies
-:class:`CaptureAnswer`; an answer carrying ONLY the contract's four
-attributes is sufficient for the production analyze seam (what makes the
-seam wired-ready — a second source mints exactly this shape); and the
-integrity-counter tuple is the frame ledger's real read set, not a parallel
-spelling.
 """
 from __future__ import annotations
 
@@ -51,9 +43,6 @@ class _WiredShapedAnswer:
 
 def test_the_wired_providers_shipped_answer_satisfies_the_contract():
     """``WiredCaptureAnswer`` IS a ``CaptureAnswer`` as it stands.
-
-    Structural, so this holds for any conformant object — the ``isinstance``
-    is the runtime-checkable protocol's attribute-presence check.
     """
     assert isinstance(WiredCaptureAnswer(wav=b""), CaptureAnswer)
     assert isinstance(_WiredShapedAnswer(wav=b""), CaptureAnswer)
@@ -63,12 +52,6 @@ def test_a_contract_only_answer_satisfies_the_production_analyze_seam(
     monkeypatch,
 ):
     """The analyze seam reads NOTHING beyond the contract's four attributes.
-
-    This is the wired-readiness pin: a provider that mints an answer with
-    exactly ``wav``/``device``/``setup``/``capture_integrity`` flows through
-    ``bind_production_analyze`` — resolver, integrity report and all — so the
-    next source needs no provider-shaped extras. The analysis and its bass
-    reading are stubbed; the subject is what the binding consumes off the answer.
     """
     from jasper.audio_measurement import program_analysis as pa_mod
     from jasper.audio_measurement.program import build_verify_program
@@ -121,11 +104,6 @@ def test_a_contract_only_answer_satisfies_the_production_analyze_seam(
 
 def test_the_integrity_counter_keys_are_the_ledgers_real_read_set():
     """The contract's tuple is what ``reconcile_capture_frames`` actually reads.
-
-    Behavioral in both directions: a report built from exactly these keys
-    populates every page-side ledger slot, and a report with none of them
-    populates none — so the tuple can neither miss a key the ledger reads nor
-    carry one it ignores.
     """
     report = {
         key: index + 1 for index, key in enumerate(INTEGRITY_COUNTER_KEYS)

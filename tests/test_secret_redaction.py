@@ -3,13 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """One case table for both redactors.
-
-`jasper/platform/secret_redaction.py` is the Python one; `redact_jasper_diagnostics`
-in `scripts/_diagnostic_redaction.sh` is the bash one that guards the support
-bundle when the venv is the broken thing. Rows flagged `bash=True` sit inside
-the bash redactor's mandate and must come out identical from both.
-Non-negotiable: no live credential may survive into a log, `/state`, doctor
-output or a bundle.
 """
 from __future__ import annotations
 
@@ -263,10 +256,6 @@ _BASH_CASES = tuple((cid, text, expected) for cid, text, expected, m in CASES if
 @pytest.fixture(scope="module")
 def bash_redacted() -> dict[str, str]:
     """The whole bash mandate through one `bash`, keyed by case id.
-
-    The redactor is line-oriented, so a joined corpus redacts row for row —
-    and the table is the growth path for every daemon's shapes, so one
-    subprocess per row does not scale.
     """
     assert not any("\n" in text for _, text, _ in _BASH_CASES)
     proc = subprocess.run(

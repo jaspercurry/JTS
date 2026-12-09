@@ -3,18 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The play seam filled: every stage is OBSERVED, and one is disclosed.
-
-``stage_reached`` feeds ``PlaybackOutcome.played``, which is what ``measure``
-gates banking on — so the property that matters is not "the adapter returns a
-stage" but "the stage it returns is the one that actually completed". Each pin
-below drives the real adapter over a real ``play_program`` with one step of the
-fail-closed order made to fail, and asserts the rung that step sits on.
-
-The pins that are NOT about a stage are about the evidence: the ``wav_path``
-comes from the CAPTURE half that recorded across the stimulus, never from
-``play_program``'s own result (which names the sweep the speaker emitted), and
-a stimulus that played without leaving evidence says WHY rather than handing
-back a bare ``""``.
 """
 
 from __future__ import annotations
@@ -136,9 +124,6 @@ CAPTURE_RELPATH = "summed/summed_measure_deadbeef.wav"
 
 class _Capture:
     """The host's recording half: rolls across the play, or fails on cue.
-
-    Records the ORDER it saw, because the ordering IS the contract — a
-    recorder armed after the first sample has already lost the answer.
     """
 
     def __init__(
@@ -342,13 +327,6 @@ async def test_the_program_family_and_the_emission_family_stay_apart(
     raised, expected_incident,
 ):
     """Two incidents because the two classify differently at the host.
-
-    ``ProgramPlaybackError`` renders the program-unplayable refusal today;
-    ``PlaybackError``/``OSError`` classify to internal_error (fix-and-retry).
-    A transaction that folded them into one incident would let a dead aplay
-    reach the household as safety copy — the failure-identity break the split
-    exists to prevent. Mutation: merge the two arms and the PlaybackError and
-    OSError rows red.
     """
     seams = _Seams(play_raises=raised)
 
@@ -361,10 +339,6 @@ async def test_the_program_family_and_the_emission_family_stay_apart(
 
 async def test_a_box_that_was_never_ready_says_so_in_the_incident():
     """The disclosed gap, arm one of two: no rung exists below ``ready``.
-
-    The stage alone overstates what happened, so the incident is what carries
-    the truth — and ``played`` is False either way, so nothing banks on it.
-    The other arm is the compose failure pinned below.
     """
     seams = _Seams()
 
@@ -378,10 +352,6 @@ async def test_a_box_that_was_never_ready_says_so_in_the_incident():
 
 async def test_a_host_that_cannot_compose_a_program_is_an_incident_not_a_raise():
     """A transaction that raised would strand the session and lose the walk.
-
-    The disclosed gap's other below-``ready`` arm: ``play_program`` is never
-    called here, so ``ready`` is not merely incomplete — it is never attempted,
-    and ``ready`` is reported for the same missing-rung reason.
     """
     outcome = await _run(_transaction(compose_raises=True))
 
@@ -392,12 +362,6 @@ async def test_a_host_that_cannot_compose_a_program_is_an_incident_not_a_raise()
 
 async def test_the_wav_path_is_the_capture_halfs_and_never_the_stimulus():
     """``play_program``'s result names the sweep that was EMITTED.
-
-    Reporting it as the capture would point offline analysis at the stimulus
-    instead of at the sound the room made, and every downstream verdict would
-    be about the wrong signal. So the path can only come from the half that
-    recorded — and it comes back whole, because the bundle-relative name
-    carries a ``uuid4`` no reader can re-derive.
     """
     capture = _Capture()
 
@@ -412,10 +376,6 @@ async def test_the_wav_path_is_the_capture_halfs_and_never_the_stimulus():
 
 async def test_the_recorder_rolls_before_the_stimulus_and_stops_after_it():
     """The pre-roll guarantee, and the reason this is ONE transaction.
-
-    A recording that started after the first sample has already lost the part
-    of the answer the analysis needs most, so the ordering is asserted rather
-    than assumed: rolled, played, stopped.
     """
     order: list[str] = []
     seams = _Seams()
@@ -452,10 +412,6 @@ async def test_a_played_stimulus_with_no_evidence_never_returns_a_silent_path():
 
 async def test_a_recorder_that_never_rolled_means_the_stimulus_never_played():
     """The capture half arms BEFORE the play, so its early fault is below-ready.
-
-    ``played`` is False, nothing banks, and the seam's own ``play_wav`` was
-    never reached — which is what makes the ``ready`` report an overstatement
-    the incident has to carry.
     """
     seams = _Seams()
 
@@ -471,10 +427,6 @@ async def test_a_recorder_that_never_rolled_means_the_stimulus_never_played():
 
 async def test_a_capture_lost_after_the_stimulus_still_reports_it_played():
     """The same code on the other side of the play, told apart by the STAGE.
-
-    The room really did hear the sweep, so a record IS banked for it — with an
-    empty path and this reason on it. Reporting ``ready`` here would deny a
-    stimulus the household stood through.
     """
     seams = _Seams()
 
@@ -491,10 +443,6 @@ async def test_a_capture_lost_after_the_stimulus_still_reports_it_played():
 
 async def test_a_play_failure_under_a_bound_capture_is_still_a_play_failure():
     """The capture half lets the play's own exception through unchanged.
-
-    A half that re-wrapped it would report a lost recording where a refused
-    admission happened, and the adapter's whole classification would move to
-    the wrong module.
     """
     seams = _Seams(admitted=False)
     capture = _Capture()
@@ -531,9 +479,6 @@ async def test_the_transaction_never_raises_for_a_measurement_problem(refusal: b
 
 async def test_a_programming_error_still_raises_rather_than_becoming_an_incident():
     """The seam's other half: an exception remains correct for a bug.
-
-    A mis-bound seam is not a measurement problem, and swallowing it into a
-    reason code would hide a wiring defect behind a household-shaped refusal.
     """
     seams = _Seams(play_raises=TypeError("play_wav() got an unexpected kwarg"))
 
@@ -543,9 +488,6 @@ async def test_a_programming_error_still_raises_rather_than_becoming_an_incident
 
 async def test_a_cancel_reaches_the_caller_rather_than_becoming_an_incident():
     """The join's inheritance: `measure` is cancellable at every stimulus.
-
-    A transaction that turned a cancellation into a reason code would let the
-    walk continue past a cancel the caller asked for.
     """
     seams = _Seams(play_raises=asyncio.CancelledError())
 
@@ -555,12 +497,6 @@ async def test_a_cancel_reaches_the_caller_rather_than_becoming_an_incident():
 
 async def test_an_async_compose_is_awaited_rather_than_passed_through():
     """The shape PRODUCTION uses, which the pins above did not drive.
-
-    The host's compose renders a WAV and fingerprints it, so it is `async def`
-    and hands the work to a thread — awaiting it on the correction loop is the
-    whole reason. Every other pin here binds a SYNC compose, so without this
-    one the awaitable branch of `_resolve` ships unexercised and a transaction
-    that forgot to await would hand `play_program` a coroutine object.
     """
     seams = _Seams()
 

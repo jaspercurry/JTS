@@ -3,15 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """`jasper.voice.daemon_main.run()` tears every resource down in reverse.
-
-One `contextlib.AsyncExitStack` owns the whole daemon lifetime: each
-resource registers its release at the site that creates (or starts) it,
-so the unwind is the exact reverse of construction. That is also
-dependency order — the coordinator outlives its observer, the playout
-outlives everything that speaks through it — which is why the reversal
-itself is the thing worth pinning rather than a hand-written order.
-
-A release failure must not replace the original park exception.
 """
 from __future__ import annotations
 
@@ -81,10 +72,6 @@ async def _traced_cm(trace: _Trace, name: str, **attrs):
 
 class _FakeControlSocket:
     """`asyncio.AbstractServer`'s close surface, traced.
-
-    Real `close()`/`wait_closed()`, not attributes on a namespace:
-    `control_socket.close()` calls these on the server `run()` gets back
-    from `control_socket.serve`, bounded by `asyncio.wait_for`.
     """
 
     def __init__(self, trace: _Trace) -> None:
@@ -333,9 +320,6 @@ async def _run_daemon_once(trace: _Trace) -> None:
 
 async def test_every_resource_exits_in_reverse_of_entry(teardown_trace) -> None:
     """The whole daemon lifetime is one stack, so teardown is a mirror.
-
-    A resource that stops being torn down (or is torn down out of order
-    against the sibling it depends on) breaks this and nothing else.
     """
     await _run_daemon_once(teardown_trace)
 
@@ -388,10 +372,7 @@ async def test_schedulers_stop_before_the_playout_they_announce_through(
 async def test_a_raising_release_does_not_replace_the_park_exception(
     teardown_trace, monkeypatch, caplog,
 ) -> None:
-    """NN-6. `AsyncExitStack` REPLACES the body's exception with any
-    callback's, so one unlucky teardown would turn the mic park into a
-    plain crash: `main()` never sees `InputDeviceUnavailable`, plays no
-    cue, and exits 1 into a systemd restart loop instead of a park."""
+    """NN-6."""
     def _mic_open_fails(_device, **_kw):
         raise OSError("no such input device")
 

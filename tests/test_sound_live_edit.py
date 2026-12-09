@@ -3,13 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The one rule that decides whether a live EQ edit fades the speaker.
-
-A pipeline replace ducks the fader for ~0.85 s; a parameter write does not.
-:func:`jasper.sound.live_edit.plan_live_edit` picks between them by comparing
-the two graphs, so what these pin is that a value — and even a biquad's own
-``type`` string, which lives under ``parameters`` — may move freely, and
-anything structural (sections, devices, pipeline, the filter set, or a
-filter's OUTER kind) falls back to the ducked swap.
 """
 
 from __future__ import annotations
@@ -176,10 +169,6 @@ def test_only_a_swap_ducks(method, expected_duck):
 
 class _RecordingCamilla(FakeCamilla):
     """A ``FakeCamilla`` already running ``running`` before the first write.
-
-    ``confirm_path`` is what it reports once a write has landed. Handing back
-    a path other than the candidate is how ``apply_dsp_config``'s confirm step
-    is made to fail, which is the honest way to reach its rollback.
     """
 
     def __init__(self, current_path: str, running: str, confirm_path=None) -> None:
@@ -261,14 +250,7 @@ async def test_a_durable_save_ducks_only_when_the_live_rule_says_swap(
     tmp_path, monkeypatch, wanted, quiet,
 ):
     """Save and Off are an A/B control, so they duck on the same rule as a drag.
-
-    The Saved tab rewrites the file CamillaDSP already runs; when that graph
-    updates in place there is no gain step to hide, and ducking it fades an
-    audition the listener is making on purpose. Asserted on the WRITE VEHICLE,
-    which is what carries the bracket: the quiet route is
-    ``set_active_config_raw(duck=False)`` -- the write ADR-0211 verified takes
-    CamillaDSP's in-place parameter path -- and the ducked route stays the file
-    loader, whose bracket is unconditional.
+    See ADR-0211.
     """
     current = _running_at(tmp_path)
     cam = _RecordingCamilla(str(current), RUNNING)
@@ -286,10 +268,7 @@ async def test_a_save_that_moves_a_broadband_trim_is_written_in_place(
     tmp_path, monkeypatch, trim,
 ):
     """A profile A/B moves the trim, and that A/B is the comparison being made.
-
-    With match loudness on, each profile carries its own compensating trim, so
-    ducking a moved one fades the audition. The step this accepts is bounded by
-    the trim's own range (ADR-0219).
+    See ADR-0219.
     """
     running = RUNNING.replace("sound_preamp", trim)
     current = _running_at(tmp_path, running)
@@ -305,9 +284,6 @@ async def test_a_save_that_moves_a_broadband_trim_is_written_in_place(
 
 async def test_a_save_onto_a_different_file_keeps_its_duck(tmp_path, monkeypatch):
     """Only a rewrite of the RUNNING file can be quiet.
-
-    Loading a different file is a real swap however similar its contents, so
-    the audition preview -- a second path -- keeps its bracket.
     """
     current = _running_at(tmp_path)
     cam = _RecordingCamilla(str(current), RUNNING)
@@ -320,10 +296,6 @@ async def test_a_save_onto_a_different_file_keeps_its_duck(tmp_path, monkeypatch
 
 async def test_a_controller_without_the_raw_api_keeps_its_duck(tmp_path, monkeypatch):
     """The statefile transport cannot be asked the question, so it is not.
-
-    With CamillaDSP down the reconcile runs on a controller that reports no
-    running graph to compare against. It must fall back to the file loader
-    rather than raise.
     """
 
     class _FileOnlyCamilla(_RecordingCamilla):
@@ -343,13 +315,6 @@ async def test_a_controller_without_the_raw_api_keeps_its_duck(tmp_path, monkeyp
 
 async def test_a_rollback_never_reuses_the_quiet_write(tmp_path, monkeypatch):
     """``apply_dsp_config`` reuses ``load_config`` to roll back; that loads a file.
-
-    An in-place rollback puts the candidate's pre-``prepare`` bytes back on
-    disk and then reloads that path (#3511). Handing it the quiet vehicle a
-    second time would re-send the graph that just failed and undo exactly the
-    restore that ran. Driven through a real confirm failure rather than by
-    calling the loader twice by hand, so the pin survives a change to how
-    rollback is reached.
     """
     from jasper.dsp_control.dsp_apply import DspApplyError
 

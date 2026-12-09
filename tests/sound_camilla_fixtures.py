@@ -13,10 +13,6 @@ class FakeCamilla:
     CamillaDSP's readback does, and normalizes a candidate through the same
     round-trip so the two are comparable — which is the property
     ``jasper.sound.live_edit.plan_live_edit_for`` depends on.
-
-    Deliberately independent of any statefile a caller's derivation reads: a
-    double that conflated the two could not express a PRE-arm/ring split
-    (#2339).
     """
 
     def __init__(self, current_path: str = "", *, fail_set: bool = False) -> None:

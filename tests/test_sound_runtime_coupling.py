@@ -5,16 +5,7 @@
 """The runtime CHOKEPOINT wiring: ``reconcile_current_dsp`` (and, by the same
 seam, ``load_profile_config``) must thread the SHARED fan-in→Camilla coupling
 kwargs into ``carrier.reemit``.
-
-These pin the literal call-site wiring — the carrier-level behaviour and the
-resolver are unit-tested elsewhere (``test_sound_graph_carrier.py`` /
-``test_fanin_coupling.py``); here we prove the runtime emit path actually passes
-them, so every reconcile re-emits the ring capture/playback topology.
-
-Since ADR-0100 the ring is the only central transport, so the kwargs are
-UNCONDITIONAL: neither an env value nor a persisted token can make this seam
-answer ``{}``. That matters at exactly this chokepoint — a ``{}`` here re-emits
-a graph whose capture names a lane nothing writes.
+See ADR-0100.
 """
 from __future__ import annotations
 
@@ -109,12 +100,6 @@ def test_reconcile_with_no_coupling_env_still_passes_the_ring_kwargs(
     monkeypatch, tmp_path
 ):
     """THE CHOKEPOINT half of ADR-0100's unconditional capture seam.
-
-    A box that declares no coupling anywhere used to reach the carrier with
-    ``{}`` and keep its dsnoop defaults. With the ring the only transport that
-    would re-emit a graph capturing a lane fan-in does not write, so the seam
-    hands the carrier the ring topology — and the flat-profile noop no longer
-    short-circuits, because there is now a real topology to write.
     """
     result, seen = _capture_reemit_coupling(monkeypatch, tmp_path)
     kwargs = seen["fanin_coupling_capture_kwargs"]

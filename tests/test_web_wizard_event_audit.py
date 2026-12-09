@@ -3,39 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Conventions guard: a wizard handler that restarts a daemon must emit `event=`.
-
-A web-wizard POST handler that triggers a daemon restart is, by construction,
-applying a config change — and every config change should leave a stable
-`event=<wizard>.<action>` audit line, so `jasper-trace.sh` / `journalctl | grep
-event=` show what changed, when, and from which device. This test enforces that
-convention so a NEW wizard (a future DAC / mic / LLM-provider setup page) can't
-silently ship a restart-without-audit handler — the gap that #561/#572/#574
-closed by hand across the existing wizards, and that this guard itself caught in
-`voice_setup` (`_post_save`/`_post_clear_credentials`/`_post_spend_cap` restarted
-jasper-voice with no audit line).
-
-Detection is AST-based and deliberately COARSE: a `_handle_*` / `_post_*` method
-that calls a known restart helper must also contain an audit-line call somewhere
-in its body — either a hand-written `logger.{info,warning,debug}("event=...")`
-or a call to the canonical emitter `log_event(logger, "<domain.action>", ...)`
-(the `event=` prefix is added by the emitter, so the audited token is the 2nd
-positional string arg, not a literal starting with "event="), or a call to a
-settings owner in `AUDITING_OWNERS`, which emits the line itself. It does NOT verify
-the event name matches the action (not statically knowable) — only that the
-handler audits *something*. The real bug is a restart with NO audit line at all.
-A handler that legitimately restarts but isn't an audit-worthy config change
-(content/preference, not connection identity) goes in `DELIBERATELY_UNLOGGED`
-with a reason.
-
-Intentional caveats (documented so they aren't mistaken for bugs):
-  - Scope is `_handle_*`/`_post_*` methods. A wizard that restarts from a do_GET
-    branch (e.g. an OAuth `/callback`) or a shared private helper (e.g. spotify's
-    `_exchange_and_finish`) is out of scope — the dominant pattern is the named
-    handler, and call-graph analysis would add fragility for little gain. Those
-    paths ARE logged today; they're just not guarded here.
-  - "Contains an `event=` line" is coarse: a handler whose only `event=` line is
-    an incidental side-effect log passes. Accepted false-negative — the guard
-    targets the zero-audit case.
 """
 from __future__ import annotations
 

@@ -3,11 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Contract tests for the shared STATUS-socket reader.
-
-Exercises `jasper.platform.status_socket` against a tiny in-process
-Unix-socket server that speaks the same `STATUS\\n` → JSON protocol the fan-in
-and outputd control sockets do, so both consumers (the artifact writer and the
-harness) share one verified mechanic.
 """
 from __future__ import annotations
 
@@ -224,11 +219,6 @@ def _call_audio_validation(sock_path: Path) -> dict | None:
 
 def _run_on_daemon_thread(call, sock_path: Path, *, join_timeout: float):
     """Run `call(sock_path)` on a daemon thread; return (finished, result).
-
-    A daemon thread rather than a bounded executor: if `call` never returns
-    (the regression this test exists to catch), joining with a timeout lets
-    THIS test fail promptly instead of hanging the whole suite, and the
-    daemon flag means the leaked thread cannot block interpreter exit.
     """
     box: list[object] = []
     thread = threading.Thread(target=lambda: box.append(call(sock_path)), daemon=True)

@@ -3,19 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Three properties are pinned here, and they fail in different ways:
-
-* **it is a reader** — ``status`` writes nothing, and in particular does not
-  consume the staged prescription it reports;
-* **it is not a second tree-walker** — every fact it prints comes from the
-  builder and the named packet readers the three doors already call, so a
-  monkeypatched builder moves the status output;
-* **it hands the human to THIS speaker** — every printed URL derives from the
-  configured hostname, because a speaker is ``jts3.local`` as readily as
-  ``jts.local`` and the wrong one resolves to a different box in silence.
-
-The bundle, design draft and classification fixtures are imported from the two
-suites that already own those shapes rather than rebuilt, so a change to the
-real on-disk shape reaches this suite too.
 """
 
 from __future__ import annotations
@@ -269,13 +256,6 @@ def test_an_empty_incumbent_is_not_a_missing_one(tmp_path, capsys):
 
 def test_the_packet_discloses_the_trim_the_round_re_solved(tmp_path, capsys):
     """F-5: the automatic per-driver trim re-solves every round, unannounced.
-
-    Blind-run-v3 measured it drifting -1.361 -> -2.105 -> -3.103 dB on a
-    physically unchanged speaker; the only place the size of a re-solve
-    showed up was the receipt's ``delta_db``, and only after a prescriber
-    already pinned it. Here the packet — evidence read BEFORE that decision —
-    carries both halves, so a next-round prescription can be written with the
-    drift already in view.
     """
     session, state_path = _bundle(
         tmp_path,
@@ -303,11 +283,6 @@ def test_the_packet_discloses_the_trim_the_round_re_solved(tmp_path, capsys):
 
 def test_the_status_reads_the_builder_the_doors_read(tmp_path, capsys, monkeypatch):
     """R11 structurally: move the builder, and the status moves with it.
-
-    The three doors reach the evidence through this one name. A status verb
-    with its own walk of the bundle would answer a slightly different question
-    from the door beside it, and the day they disagreed the operator would
-    believe the one that was not enforcing anything.
     """
     session, _ = _speaker_dirs(tmp_path)
     monkeypatch.setattr(
@@ -489,15 +464,6 @@ def test_each_state_comes_from_the_named_reader_its_gate_uses(
     tmp_path, capsys, monkeypatch, reader, replacement, section, expected
 ):
     """The packet owns its layout; this verb asks it through the named readers.
-
-    ``packet_driver_passbands_hz`` is what bounds a per-driver prescription.
-    Reading the blocks by hand instead would be a second opinion about where in
-    the document those live.
-
-    In the classification case the typed reader deliberately DROPS a row it
-    cannot type, so a hand-rolled ``len(verdicts)`` would count rows the reader
-    will not honour. A block that grows columns the typed reader ignores makes
-    the two numbers diverge silently.
     """
     session, _ = _speaker_dirs(tmp_path, draft=_draft(), classification=_classification())
     monkeypatch.setattr(cli, reader, replacement)
@@ -517,10 +483,6 @@ def test_every_printed_url_follows_the_configured_hostname(
     tmp_path, capsys, monkeypatch, hostname
 ):
     """Product invariant 7. A hard-coded name sends its reader to another box.
-
-    Silently, because ``jts.local`` usually resolves to something — which is
-    why this asserts the absence of every other speaker's name as well as the
-    presence of this one's.
     """
     monkeypatch.setenv("JASPER_HOSTNAME", hostname)
     session, _ = _speaker_dirs(tmp_path)
@@ -538,10 +500,6 @@ def test_a_speaker_with_no_declaration_is_handed_the_page_that_makes_one(
     tmp_path, capsys, monkeypatch
 ):
     """Every human handoff point, not just the one that runs rounds.
-
-    ``--drivers`` is a path away for a speaker that HAS a design draft; a
-    speaker that was never commissioned has no path to point harder at, and the
-    page that writes the draft is the only useful thing to say to its operator.
     """
     monkeypatch.setenv("JASPER_HOSTNAME", "jts5.local")
     session, _ = _speaker_dirs(tmp_path, classification=_classification())
@@ -565,14 +523,6 @@ def test_the_handoff_url_survives_an_unset_hostname(tmp_path, capsys, monkeypatc
 
 def test_the_handoff_page_is_the_one_the_household_actually_opens():
     """The path printed here is the path the nav manifest links to.
-
-    Two owners of "where does a human go for active-speaker tuning" would drift
-    the day the page moves, and the CLI's copy is the one nobody would notice —
-    a wizard tab that 404s is seen immediately, a printed URL is followed once
-    by an operator who then assumes the speaker is broken. The CLI keeps its own
-    constant rather than importing the web module (a CLI that depended on
-    ``jasper.web`` to print a string would be the worse trade); this test is
-    what makes the two one answer.
     """
     from jasper.web.nav import entry
 
@@ -584,11 +534,6 @@ def test_the_handoff_page_is_the_one_the_household_actually_opens():
 )
 def test_every_path_this_tool_prints_is_a_route_nginx_serves(path):
     """A URL an operator cannot open is worse than no URL at all.
-
-    They follow it once, get a 404, and conclude the speaker is broken. The
-    deployed nginx config is the authority on what is actually reachable, so
-    the paths this tool hands out are checked against it rather than against a
-    second list somebody would have to remember to update.
     """
     conf = nginx_site.conf_text("full")
 
@@ -870,13 +815,6 @@ _STATUS_DOCUMENT_KEYS = {
 
 def test_the_cli_json_is_the_status_document_under_the_envelope(tmp_path, capsys):
     """The value door W3-b will call agrees with the print door on shape.
-
-    ``status_document`` takes the packet as a value rather than
-    ``argparse.Namespace``, so a caller can hand it a packet it already
-    built — via ``build_crossover_evidence_packet``, the same builder used
-    here — without a second walk of the bundle. Structured keys only, never
-    prose: a wording change in a section's ``summary`` must not be able to
-    fail this.
     """
     session, draft = _speaker_dirs(
         tmp_path, draft=_draft(), classification=_classification()

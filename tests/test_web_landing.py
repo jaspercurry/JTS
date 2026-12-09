@@ -3,12 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The install-time render of the static landing page and the area hubs.
-
-nginx serves the result straight from disk, so an unsubstituted placeholder
-ships a broken page: the renderer must know every placeholder the shipped
-template carries, refuse the render when one is absent, and leave none behind.
-A hub is the same manifest rows under a hub path, rendered whole — no
-template, no daemon, and no per-request state to leak into a file on disk.
 """
 from __future__ import annotations
 
@@ -110,10 +104,7 @@ def test_landing_settings_rows_are_the_nav_manifest_in_order() -> None:
 
 
 def test_the_manifest_has_exactly_two_hubs() -> None:
-    """ADR-0253 §2. A row hanging under a daemon-served page —
-    `/sound/speaker/crossover/` — makes that page a parent
-    but not a hub: only a landing row that is also a parent gets a static
-    settings-group page written at install time."""
+    """ADR-0253 §2."""
     assert hub_paths() == ("/sound/", "/assistant/")
 
 

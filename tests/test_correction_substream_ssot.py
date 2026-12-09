@@ -4,48 +4,6 @@
 
 """Contract: one owner for the correction/commissioning fan-in lane name
 (issue #1789).
-
-``jasper.audio_measurement.correction_lane.CORRECTION_SUBSTREAM`` is the
-single source of truth for the ALSA pcm alias ``"correction_substream"``.
-Before this test existed the literal was independently re-declared under
-five differently-named constants (and a few bare literals) across eleven
-files in ``jasper.active_speaker``, ``jasper.web``, and ``jasper.cli`` —
-nothing enforced that the copies agreed, so a rename would have silently
-diverged.
-
-Two checks:
-
-  1. **The drift guard.** No file under ``jasper/`` other than the owning
-     module declares a string constant whose value is EXACTLY
-     ``"correction_substream"``. This is the test that fails when someone
-     adds a sixth copy. Matched by VALUE from the parsed AST — the same
-     technique ``tests/test_audio_measurement_boundary_ssot.py`` uses for
-     the room band edge — so prose that merely *mentions* the lane
-     (docstrings, comments, diagnostic messages) is not a false positive,
-     and neither are the differently-valued derived tags like
-     ``"correction_substream_continuous_tone"``: those are different string
-     values, not this one. Only ``jasper/`` is scanned; see
-     ``jasper/audio_measurement/correction_lane.py``'s "Scope of the drift
-     guard" docstring section for what legitimately spells the literal
-     outside it (the checked-in ALSA config, four stdlib-only lab probes)
-     and why.
-  2. **The placement promise, proven rather than merely stated.**
-     ``correction_lane.py`` lives in ``jasper.audio_measurement`` instead of
-     beside the sweep/playback kernel specifically so the socket-activated
-     modules never pay for ``numpy``. That promise had no test until a
-     reviewer demonstrated the gap empirically: adding
-     ``from .playback import play_wav_bytes as play_wav_bytes`` to
-     ``jasper/audio_measurement/__init__.py`` drags ``numpy`` into all four
-     consumers while check 1 above — and every other guard in this
-     repo — stayed green, because none of them execute the consumers' import
-     chains. ``test_lane_constant_consumers_stay_numpy_free`` closes that gap
-     by actually importing each consumer in a subprocess with ``numpy`` and
-     ``scipy`` poisoned in ``sys.modules`` (the same technique
-     ``tests/test_web_wizard_import_chain.py`` uses for the wizards' other
-     heavy deps), so a transitive re-import anywhere in the chain — including
-     a stray convenience re-export in this module's own package
-     ``__init__.py`` — raises immediately instead of silently passing because
-     an already-installed copy happened to mask it.
 """
 from __future__ import annotations
 
@@ -68,12 +26,6 @@ OWNING_MODULE = JASPER_ROOT / "audio_measurement" / "correction_lane.py"
 def _literal_occurrences(path: Path) -> list[tuple[int, str]]:
     """Every place in ``path`` where a string constant is EXACTLY the lane
     literal, as (line number, source line) pairs.
-
-    AST-based and matched by value rather than scanned as text, for the same
-    reason ``test_audio_measurement_boundary_ssot.py`` parses rather than
-    text-searches: prose that merely names the lane is not a re-declaration
-    (its literal is a longer string, not an exact match), and neither is a
-    longer derived value like ``"correction_substream_continuous_tone"``.
     """
     source = path.read_text(encoding="utf-8")
     tree = ast.parse(source, filename=str(path))

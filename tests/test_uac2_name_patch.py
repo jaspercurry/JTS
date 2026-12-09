@@ -3,10 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Tests for the UAC2 gadget device-name byte patcher.
-
-The module under test lives in deploy/usbsink/ (it runs at early boot
-under the system python3, outside the jasper package / venv), so we
-load it by path. Pure-stdlib, no hardware.
 """
 
 import importlib.util

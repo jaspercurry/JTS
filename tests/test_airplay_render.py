@@ -26,13 +26,6 @@ NO_OUTPUTD_ENV = object()
 
 def _outputd_env(dac_buffer_frames: int = 3072) -> str:
     """Production-shape outputd env fixture.
-
-    The AirPlay latency offset compensates CamillaDSP's chunk-floor term
-    (target_level over chunksize, floored at one chunk), Ring A (fan-in ->
-    CamillaDSP) and Ring B (CamillaDSP -> outputd) queue depths, plus
-    jasper-outputd's DAC buffer. The old output dmix is retired from the
-    outputd path, and the optional rate-match content bridge (once a
-    fourth term) was deleted.
     """
     return f"JASPER_OUTPUTD_DAC_BUFFER_FRAMES={dac_buffer_frames}\n"
 
@@ -144,11 +137,7 @@ def _render(
 
 def test_env_file_values_are_data_never_shell(tmp_path: Path):
     """This renderer runs as root from shairport-sync's `ExecStartPre=+`, and
-    every file it reads carries operator or wizard text. It must read those
-    files, never evaluate them: no command substitution in /etc/jasper's
-    jasper.env runs, and a speaker name carrying a space and a `#` reaches
-    the rendered conf whole instead of being split at the space and truncated
-    at the `#`."""
+    every file it reads carries operator or wizard text."""
     marker = tmp_path / "marker"
     rendered, result = _render(
         tmp_path,
@@ -170,9 +159,7 @@ def test_env_file_values_are_data_never_shell(tmp_path: Path):
 def test_render_refuses_when_the_env_lib_is_absent(tmp_path: Path):
     """The lib is this renderer's only reader of the configured name and lane,
     so without it every read silently takes its default and a named box would
-    advertise as JTS on the shipped lane. Refusing costs a fresh install
-    nothing: install_renderers seeds the conf by running the REPO copy of this
-    script, whose ../lib sibling is always present."""
+    advertise as JTS on the shipped lane."""
     rendered, result = _render(
         tmp_path,
         """
@@ -192,9 +179,7 @@ def test_render_refuses_when_the_env_lib_is_absent(tmp_path: Path):
 
 def test_speaker_name_is_escaped_for_the_libconfig_lexer(tmp_path: Path):
     r"""The name is the one env value that lands inside a libconfig quoted
-    string. An unescaped `"` would end the string and an unescaped `\` would
-    start an escape shairport-sync does not know, so the daemon would refuse
-    to parse its own conf on every subsequent start."""
+    string."""
     rendered, result = _render(
         tmp_path,
         """
@@ -271,13 +256,6 @@ def test_airplay_renderer_missing_target_level_matches_camilla_default(tmp_path:
 
 def test_airplay_default_dac_buffer_matches_the_runtime_plan(tmp_path: Path):
     """The packaged DAC-buffer default has ONE owner and a pin to prove it.
-
-    With neither env layer naming the key, jasper-outputd runs its compile-time
-    default and this renderer must charge exactly that number — the AirPlay
-    presentation offset is derived from it. The script keeps its own python-free
-    constant (this tier is what answers when the venv is the broken thing), so
-    the drift is closed here instead: against jasper.service_state.audio_runtime_settings, which
-    the settings test pins to the Rust const.
     """
     import re
 
@@ -352,11 +330,6 @@ def test_airplay_renderer_prefers_live_outputd_dac_delay(tmp_path: Path):
 
 def test_airplay_renderer_adds_no_content_bridge_term(tmp_path: Path):
     """The offset is Ring A + CamillaDSP + Ring B + DAC only.
-
-    No content bridge contributes a fifth term. A box that still carries a
-    stale bridge env must get the SAME offset as one that does not — otherwise
-    the renderer would compensate for a hold that never happens, pushing
-    AirPlay audio early.
     """
     camilla = """
         devices:
@@ -389,15 +362,7 @@ def test_airplay_renderer_follows_jasper_env_and_ignores_retired_bridge_knobs(
     tmp_path: Path,
 ):
     """/etc/jasper/jasper.env is the OPERATOR SEAM for outputd's DAC buffer.
-
-    jasper-outputd.service pins no `Environment=` for that key, so jasper.env is
-    what the daemon resolves when outputd.env is silent — and this renderer must
-    charge the same number, because the AirPlay offset is downstream of it. The
-    unit used to carry a literal BELOW that EnvironmentFile, which silently beat
-    it; the renderer's own literal agreed with the unit and so hid the shear.
-
-    The RETIRED bridge knobs in the same file still add nothing: that route is
-    gone (ADR-0100) and no term is charged for it.
+    See ADR-0100.
     """
     rendered, _ = _render(
         tmp_path,
@@ -551,9 +516,8 @@ def test_airplay_renderer_pins_ring_topology_offset_formula(tmp_path: Path):
     """Pins the corrected ring-topology formula against jts3's real active
     config (deploy/camilladsp/outputd-cutover.yml: chunksize=target_level=
     128, so the Camilla term is exactly one chunk) plus a live outputd DAC
-    reading. No live fan-in STATUS (a ring box's SHM path reports none —
-    ADR-0100) and no ring conf (falls back to the shipped 60-jts-ring.conf
-    defaults): Ring A=512, Ring B=128.
+    reading.
+    See ADR-0100.
     """
     dac_live = 248
     with JsonStatusSocket(
@@ -588,18 +552,7 @@ def test_airplay_ring_conf_geometry_propagates(tmp_path: Path):
     """A ring retune (different period_frames/n_slots in the shipped ALSA
     ring conf) must change the derived offset — the geometry is parsed via
     jasper.dsp_control.ring_conf at render time, never hardcoded blind, so a future
-    retune needs no code change here. No live STATUS on either socket, so
-    both terms fall through to this parsed tier.
-
-    period_frames is CONSISTENT across both blocks (256): the real conf.d
-    shares one period value fleet-wide (jasper.dsp_control.ring_conf.
-    ring_conf_period_frames scans every block for a single shared value),
-    so a fixture with two different period_frames would be a torn conf.d
-    the parser correctly refuses, not a valid retune — that shape is
-    test_airplay_renderer_torn_ring_conf_falls_back_to_default below.
-    n_slots MAY legitimately differ per block (Ring A's is retuned to 3;
-    Ring B's own n_slots is irrelevant since Ring B's term never multiplies
-    by it — see DEFAULT_RING_B_LATENCY_FRAMES's comment in the script).
+    retune needs no code change here.
     """
     ring_conf = textwrap.dedent(
         """
@@ -679,9 +632,8 @@ def test_airplay_renderer_torn_ring_conf_falls_back_to_default(tmp_path: Path):
 def test_airplay_renderer_prefers_live_ring_a_occupancy(tmp_path: Path):
     """Ring A's live tier: fanin STATUS output.ring.occupancy (live
     write_seq-read_seq depth, a SLOT count) times the ring's slot size,
-    RING_SLOT_FRAMES=128. It is the only live Ring A evidence there is —
-    ADR-0100 left fan-in no playback PCM to sample, and ADR-0266 deleted the
-    ALSA-delay field that once led here.
+    RING_SLOT_FRAMES=128.
+    See ADR-0100, ADR-0266.
     """
     fanin_socket = JsonStatusSocket(
         {"output": {"period_frames": 100, "ring": {"occupancy": 3}}},

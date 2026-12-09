@@ -42,11 +42,6 @@ from tests.crossover_v2_fixtures import (
 
 def test_measure_priors_thread_declared_delay_magnitudes_without_applied_target():
     """T2 threads declared magnitudes even before a target is applied.
-
-    The reference preset declares [50, 300] us; Fix 3's 100 us margin makes
-    [0, 400] us. ``delay_target_driver`` may legitimately be absent on a fresh
-    preset; the drift-corrected physical peak gap later orients the signed
-    lobe, so that must not disable T2.
     """
     c = _conductor(FakeSeams())
     expected = (0.0, 400.0)
@@ -63,12 +58,6 @@ def test_measure_priors_carry_the_applied_alignment_and_no_other_phase_does(
     monkeypatch,
 ):
     """The seam: the session reads Layer-A state, the analysis is handed it.
-
-    Contract #4 — the analysis is a pure function of (program, WAV, priors) —
-    is what makes this a prior rather than a read from inside the analyzer.
-    And MEASURE is the only phase that commits an alignment, so it is the only
-    phase told what the speaker already plays: handing it to VERIFY would put
-    the current answer inside the comparison meant to be independent of it.
     """
     monkeypatch.setattr(
         "jasper.active_speaker.baseline_profile.load_applied_baseline_profile_state",

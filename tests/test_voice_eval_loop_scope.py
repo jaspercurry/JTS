@@ -3,20 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Guard: the voice-eval session-loop pin must actually win.
-
-pytest-asyncio's auto mode puts a bare ``asyncio`` marker on every
-async test and resolves loop scope from the CLOSEST marker. The
-voice_eval conftest pins ``loop_scope="session"`` so the whole suite
-shares one event loop with the session-scoped LiveConnection — but an
-appended marker silently loses to auto mode's, each test gets its own
-function loop, and that loop's Runner teardown runs
-``shutdown_asyncgens()``, finalizing google-genai's suspended
-``connect()`` asyncgen and cleanly closing the live websocket between
-tests. That shipped: every paid scenario after the first failed with
-``ConnectionClosedOK`` (2026-06-11 investigation, PR #610).
-
-This collects the real suite in-process (no paid sessions, no network)
-and asserts the pin is the closest marker on every item.
 """
 from __future__ import annotations
 

@@ -3,15 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Frame discipline (rung P1): the two-scalar frame between two curves.
-
-The productization of the 2026-07-31 first-principles panel's CC-1. Its W1
-finding was that a single −0.788 dB/octave tilt between an on-axis model and an
-in-room measurement accounted for 84 % of the replay scorecard's headline
-"predictions are 2.02× optimistic" (raw 2.054 dB rms → 1.335 dB with the one
-scalar removed). These tests pin the fit that measures it: exact recovery of a
-known frame, the orthogonality that makes ``offset_db`` the same constant the
-existing graders already mean-centre away, and honest absence when there is
-nothing to fit.
 """
 from __future__ import annotations
 
@@ -50,9 +41,6 @@ def _shape(freqs: np.ndarray) -> np.ndarray:
 )
 def test_a_known_offset_and_tilt_are_recovered_exactly(offset_db, tilt_db_per_octave):
     """Inject a frame between two otherwise-IDENTICAL curves; get it back.
-
-    This is the whole contract. Everything downstream — the disclosure, the
-    beside-grade, the household line — is only worth as much as this recovery.
     """
     freqs = _grid()
     reference = _shape(freqs)
@@ -70,9 +58,6 @@ def test_a_known_offset_and_tilt_are_recovered_exactly(offset_db, tilt_db_per_oc
 
 def test_removing_the_fitted_frame_collapses_the_residual_the_raw_one_shows():
     """The beside-grade's reason for existing, in one assertion pair.
-
-    A pure frame difference reads as a large raw residual and as ~nothing once
-    the frame is out. That is the 84 %-of-the-headline shape, in miniature.
     """
     freqs = _grid()
     reference = _shape(freqs)
@@ -110,13 +95,6 @@ def test_the_frame_is_reconstructible_from_the_disclosed_numbers_alone():
 
 def test_the_offset_term_is_exactly_the_mean_the_graders_already_remove():
     """``offset_db == mean(measured − reference)`` over the fitted bins.
-
-    Load-bearing, not incidental. The pivot is the geometric mean of the fitted
-    frequencies, which makes the design matrix's two columns orthogonal — so
-    the offset is the plain mean and the tilt is purely the additional term.
-    That identity is why removing the whole frame before re-grading with
-    ``analysis.tracking_error_db`` (which mean-centres) can only move the number
-    by the TILT, and therefore why the beside-grade is named ``tilt_removed``.
     """
     freqs = _grid()
     reference = _shape(freqs)
@@ -309,8 +287,7 @@ def test_an_unfitted_comparison_reports_absent_grades_not_its_raw_twins():
 def test_the_disclosure_record_is_json_safe_scalars_only():
     """It rides a ``PhaseVerdict`` payload to the phone AND into the durable
     state file, so one leaked ``numpy.float64`` would break both — silently on
-    the wire, loudly at persist time. ``fit_frame`` coerces every term with
-    ``float()``/``int()``; this is what keeps that true."""
+    the wire, loudly at persist time."""
     freqs = np.geomspace(800.0, 3200.0, 400)
     reference = _shape(freqs)
     measured = reference + np.float64(1.5) - np.float64(0.8) * np.log2(freqs / 2000.0)

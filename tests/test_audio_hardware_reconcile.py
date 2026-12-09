@@ -231,9 +231,6 @@ def _run_reconcile(
     **fixtures: Any,
 ) -> _Pass:
     """Run one pass in this process, the way the migrated siblings do.
-
-    ``patches`` replaces the probe functions a pass calls — the in-process
-    equivalent of the shell fixtures that stubbed each spawn.
     """
     env = _reconcile_env(tmp_path, listing, **fixtures)
     calls: list[dict[str, Any]] = []
@@ -507,11 +504,6 @@ def _topology_payload(
 
 def _dual_apple_topology(tmp_path: Path, *, active: bool = False) -> Path:
     """The saved topology of a dual-Apple pair, pinning its child order.
-
-    Without a saved order ``apply_observed_composite_policy`` parks at
-    ``park_unstable_child_order`` before the active-graph gate ever runs.
-    ``active=True`` makes it a legal ACTIVE topology (roleful groups plus
-    passed clock evidence) so the composite arm can reach ``recognized=1``.
     """
     hardware: dict = {
         "device_id": "dual_apple_usb_c_dac_4ch",
@@ -576,13 +568,6 @@ def _active_graph_env(
     tmp_path: Path, *, channels: int = 4, write_topology: bool = True
 ) -> dict[str, str]:
     """Stage a legal active-speaker graph at ``channels`` width for the gate.
-
-    Default 4 = the dual-Apple composite shape; 2 = the deployed mono 2-way,
-    6 = a stereo 3-way DAC8x. The width-aware gate reads the runtime
-    contract's playback width and compares it to the DAC's active-lane cap.
-    The graph is staged at the ACTIVE RING, the one legal active endpoint: a
-    graph naming the retired snd-aloop lane is not a legal active graph, so
-    the gate would decline and fall through to the passive branch.
     """
     from jasper.active_speaker.camilla_yaml.emit_baseline import emit_active_speaker_baseline_config
     from jasper.dsp_control.fanin_coupling import RING_ACTIVE_PLAYBACK_DEVICE
@@ -753,13 +738,6 @@ _APPLE_STEADY_OUTPUTD_ENV: tuple[tuple[str, str], ...] = (
 
 def _apple_steady_outputd_env(*, drop: tuple[str, ...] = (), extra: str = "") -> str:
     """Every outputd runtime key at the Apple dongle's converged value.
-
-    A key missing from this set is a delta the next reconcile commits, so a
-    test wanting exactly one delta drops exactly one key. The values are the
-    ones the reconciler itself writes (registry edge format, declared floor,
-    coupling content format, and the ACTIVE_LANE/RING_ACTIVE_ENDPOINT pair
-    and ring path that one helper writes together); seeding a stale one would
-    falsify an "only X moved" premise while its assertions still passed.
     """
     return "".join(
         f"{key}={value}\n"
@@ -876,9 +854,6 @@ def test_a_blocking_lifecycle_verb_is_bounded_by_the_unit_not_the_manager_cap(
     """``stop jasper-voice.service`` must be allowed to take its own
     ``TimeoutStopSec=14s``. Capped at the manager-liveness bound it would be KILLED, and
     the pass would then restart jasper-outputd against a half-stopped voice.
-
-    The fake logs each verb AFTER doing its work, so the transcript's order is
-    completion order, and a killed stop leaves no line at all.
     """
     monkeypatch.setattr(reconcile_units, "SYSTEMCTL_TIMEOUT_SEC", 0.5)
     slow = _script(
@@ -1882,9 +1857,7 @@ def test_a_signalled_changed_predicate_exits_rather_than_dying_of_the_signal(
     tmp_path: Path,
 ) -> None:
     """`--changed` is the unit's ExecCondition=, where exit 1..254 skips the
-    unit and death BY SIGNAL fails it. A shell's own `$?` is 143 either way,
-    so this reads the wait status (Popen reports -15 for the signal death): a
-    SIGTERM landing in the fingerprint must leave the unit skippable."""
+    unit and death BY SIGNAL fails it."""
     # A FIFO with no writer: the fingerprint's `cat` blocks on it, which is the
     # window a TimeoutStartSec SIGTERM lands in.
     blocking = tmp_path / "blocking-topology"
@@ -2550,9 +2523,7 @@ def test_reconcile_outputd_only_delta_restarts_outputd_alone(
     tmp_path: Path, initial_outputd_env: str, moved_key: str
 ):
     """DAC identity and the rendered asound are unchanged, so this class of
-    delta cannot shift the mic/input profile: bounce jasper-outputd ALONE.
-    Stopping jasper-voice would deafen wake for ~10-15 s, and re-running
-    jasper-aec-reconcile would re-derive an input profile nothing moved."""
+    delta cannot shift the mic/input profile: bounce jasper-outputd ALONE."""
     result = _run_reconcile(
         tmp_path,
         APPLE_LISTING,
@@ -2621,8 +2592,7 @@ def test_dac_change_brain_restart_gate_follows_profile_marker(
 def test_reconcile_dac_change_with_floor_delta_takes_full_path(tmp_path: Path):
     """Fail-safe direction: a DAC-identity transition coincident with a floor
     delta takes the FULL path, because a real DAC change can move the
-    mic/input profile. The outputd-only shortcut requires BOTH
-    dac_env_changed==0 AND render_changed==0."""
+    mic/input profile."""
     result = _run_reconcile(
         tmp_path,
         APPLE_LISTING,
@@ -2720,10 +2690,7 @@ def test_route_env_change_restarts_fanin_exactly_once(tmp_path: Path):
 
 def _stub_render_lib(tmp_path: Path, body: str) -> Path:
     """A drop-in jasper-asound-render.sh with an overridable template
-    renderer. Sources the real lib first (keeping jasper_asound_log_token
-    et al. intact), so a test can drive the production failure shape: a
-    card-less recognized DAC fails closed (require_output_dac_card -> 64)
-    BEFORE the renderer opens the dest.
+    renderer.
     """
     real = ROOT / "deploy" / "lib" / "jasper-asound-render.sh"
     return _script(
@@ -3228,9 +3195,6 @@ def _staged_ring_conf(tmp_path: Path) -> Path:
 
 def _drifted_ring_conf(tmp_path: Path, period_frames: int = 1024) -> Path:
     """The shipped conf.d with its period drifted off the transport slot.
-
-    The remaining live write path once non-slot floors are refused: a
-    hand-edited or half-installed conf.d the render converges back.
     """
     conf = _staged_ring_conf(tmp_path)
     conf.write_text(
@@ -3255,9 +3219,6 @@ def _render_ring_conf(conf: Path, topology: Path | None = None) -> dict[str, str
 @pytest.fixture
 def declare_slot_floor(monkeypatch):
     """Declare a synthetic LatencyFloor for hifiberry_dac8x and nothing else.
-
-    The floor is DATA, not a per-DAC code branch: a profile that declares the
-    ring slot renders, and one that declares anything else is refused.
     """
 
     def _declare(period_frames: int = RING_SLOT_FRAMES) -> None:
@@ -3526,11 +3487,6 @@ def test_reconcile_renders_the_width_matched_cutover_and_is_idempotent(
 
 def test_reconcile_refuses_to_render_against_a_corrupt_topology(tmp_path: Path):
     """A corrupt topology must FAIL the render, not succeed unmuted.
-
-    `flat_graph_channel_plan` fails SOFT, which is right for callers with
-    a guard behind them. This renderer must keep the last proved bytes
-    instead: the runtime selector then rejects stale intent, and the boot
-    unit ordering keeps CamillaDSP from starting on a failed convergence.
     """
     extra = _cutover_env(tmp_path)
     topology = tmp_path / "output_topology.json"
@@ -3735,10 +3691,7 @@ def test_a_pass_whose_probes_all_answered_is_not_marked_degraded(
 def test_reconcile_leaves_content_format_alone_when_the_policy_probe_is_absent(
     tmp_path: Path,
 ):
-    """No answer == no write. A local fallback would be a second spelling of
-    DEFAULT_PLAYBACK_FORMAT, and writing empty would silently narrow a wide
-    box (outputd reads empty as S16_LE), so the key keeps whatever the box had
-    and the skip is logged."""
+    """No answer == no write."""
     result = _run_reconcile(
         tmp_path,
         APPLE_LISTING,
@@ -3878,9 +3831,6 @@ def test_a_no_change_pass_still_reconciles_topology_coupling(tmp_path: Path):
 def test_a_failed_runtime_convergence_withholds_the_coupling_kick(tmp_path: Path):
     """The trigger is final graph success, not DAC/render byte movement — and a
     convergence that failed must not hand a stale graph to the coupling pass.
-
-    --no-block on the kick is load-bearing: the coupling pass kicks this unit
-    back synchronously during its arm, so a blocking start would deadlock.
     """
     result = _run_reconcile(
         tmp_path,

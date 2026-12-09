@@ -160,10 +160,6 @@ def test_non_artifact_reads_are_bounded_at_the_wider_ceiling(
     tmp_path: Path,
 ) -> None:
     """A read outside ``evidence/v1/artifacts/`` is capped at 32 MiB, not 5 MiB.
-
-    ``crossover_v2/record_index.reopen_measurement_capture`` reopens take
-    JSON and ``summed/*.wav`` this way -- neither lives under the artifact
-    root, so both must clear the wider, non-artifact ceiling.
     """
     store = _open_store(tmp_path)
     relative_path = "summed/take.wav"
@@ -479,12 +475,7 @@ def test_new_artifact_inherits_the_authority_directory_group(
 def test_publish_headroom_is_frozen_and_not_derived_from_retention() -> None:
     """The publish-time free-space floor answers "how much room must a publish
     leave behind"; ``DEFAULT_SESSIONS_MAX_BYTES`` answers "how much history do
-    we keep". They were ONE constant until the crossover-v2 position-group
-    choreography raised retention 256 MiB -> 1 GiB (flat-linearization PR-3b),
-    at which point sharing them would have quadrupled the free space a Pi must
-    have before it may publish ANY evidence — a new refusal on every SD card
-    with under a gigabyte spare, for a change that was only ever about keeping
-    more history. Frozen here at the pre-raise value, deliberately.
+    we keep".
     """
     assert MIN_FREE_SPACE_AFTER_PUBLISH_BYTES == 256 * 1024 * 1024
     assert MIN_FREE_SPACE_AFTER_PUBLISH_BYTES != DEFAULT_SESSIONS_MAX_BYTES

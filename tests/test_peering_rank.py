@@ -3,10 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Unit tests for jasper.peering.rank.
-
-The ranking function is the safety property of the entire arbitration
-design: every peer must reach the same conclusion from the same input
-set. These tests pin the determinism contract + the tier priorities.
 """
 from __future__ import annotations
 

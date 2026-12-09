@@ -3,10 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Behaviour pins for the audition door.
-
-Four questions, one altitude each: does the reduced layer differ from the full
-one on EXACTLY one axis, does the graph always come back, is the durable anchor
-really untouched, and does a measurement session keep the door shut.
 """
 
 from __future__ import annotations
@@ -103,10 +99,6 @@ def _filters(text: str) -> dict[str, Any]:
 def test_baseline_layer_drops_only_the_measured_correction_stages() -> None:
     """The reduced graph must carry NO linearization and NO blend filter, and
     every other filter must be identical to the full graph's.
-
-    This is the whole promise of the door: the owner attributes what they hear
-    to the measured correction only because nothing else moved. Asserted on the
-    parsed filter table, so a renamed filter or a re-solved trim fails here.
     """
 
     topology = _active_topology("mono", "active_2_way")
@@ -230,12 +222,7 @@ def test_the_level_disclosure_names_both_directions(
     anchor_db: float, reduced_db: float, louder_db: float, quieter_db: float,
 ) -> None:
     """The A/B is not level-matched, and the record says by how much, both ways.
-
-    The deepest cut the reduction drops, 4 dB here, comes back in its band, and
-    the move of the written charge comes back broadband. The move is read off
-    the anchor that plays, which keeps an older charge until it is re-emitted
-    (ADR-0385). It is negative when the reduced graph charges a boost that a
-    dropped cut netted, and summed into one number it would cancel the cut.
+    See ADR-0385.
     """
     from jasper.active_speaker import audition as audition_module
 
@@ -274,10 +261,6 @@ def test_the_audition_asks_for_a_reduced_graph_and_never_a_written_one(
 
 class _Cam:
     """A CamillaDSP double that records which loader each call used.
-
-    The distinction IS the crash-safety argument: ``set_active_config_raw``
-    leaves the persisted path alone, ``set_config_file_path`` moves it. A test
-    that only checked "the right YAML is running" would pass on the unsafe one.
     """
 
     def __init__(self, anchor: Path) -> None:
@@ -521,13 +504,6 @@ def test_every_exit_path_leaves_the_graph_where_the_record_says(
 ) -> None:
     """(b) + (c): however an audition ends, the live graph and the record agree
     and the durable anchor never moved.
-
-    An exit that hands the graph on returns the record that now owns it; every
-    other exit returns ``None`` and owes the applied graph back. ``path_writes``
-    is the crash-safety half — an audition may only ever load a graph with
-    ``set_active_config_raw`` and never repoint the persisted config path, so a
-    check that asked only "is the right YAML running" would pass on the unsafe
-    loader.
     """
 
     cam, anchor, full_text, state = audition_box
@@ -550,9 +526,7 @@ def test_an_undo_that_also_fails_is_loud_and_keeps_the_real_error(
     audition_box, monkeypatch: pytest.MonkeyPatch, caplog,
 ) -> None:
     """The worst branch: the swap took, the record could not be written, and
-    the put-back failed too. The speaker is on a reduced graph nothing will
-    repair, so the undo must (a) leave the caller's ORIGINAL error intact —
-    replacing it hides why the arm failed — and (b) never do it silently."""
+    the put-back failed too."""
 
     import logging as _logging
 
@@ -624,12 +598,6 @@ def test_start_is_refused_by_a_control_hold_with_no_volume_statefile(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The interlock's real shape: a measurement sweep.
-
-    That flow takes jasper-control's measurement hold and never builds a
-    ``SessionVolumePlan``, so there is no volume statefile to find. A door that
-    asked the statefile alone would admit the audition and swap the graph out
-    from under a running capture — which is why this asks the canonical
-    ``live_measurement_session``, whose authority is the hold.
     """
 
     monkeypatch.setattr(
@@ -658,9 +626,7 @@ def test_state_path_is_runtime_only(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_every_audition_swap_ducks_the_fader(audition_box) -> None:
     """An audition replaces the pipeline UNDER live household audio, both
-    directions, so both swaps take `set_active_config_raw`'s duck. The
-    measurement session passes `duck=False` because it already owns the fader;
-    copying that here would step the graph 40 dB under a household programme."""
+    directions, so both swaps take `set_active_config_raw`'s duck."""
 
     cam, _anchor, _full_text, _state = audition_box
 
@@ -677,9 +643,7 @@ def test_a_restore_that_raises_outside_the_old_tuple_is_still_a_refusal(
 ) -> None:
     """A truncated durable anchor makes `set_active_config_raw` raise
     `ValueError`, and a non-UTF-8 one makes `read_text` raise
-    `UnicodeDecodeError` — a `ValueError` too. Neither is an `OSError` or a
-    `RuntimeError`, so audition's own catch tuple let both past: the CRITICAL
-    line never fired and the CLI printed a traceback instead of a refusal."""
+    `UnicodeDecodeError` — a `ValueError` too."""
 
     import logging as _logging
 

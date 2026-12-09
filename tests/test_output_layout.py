@@ -60,12 +60,6 @@ def _topology(
 
 def test_dac8x_resolves_to_the_active_ring() -> None:
     """#2285 P2 renamed this from ``..._resolves_to_outputd_active_lane``.
-
-    The chooser answers the ACTIVE RING now, unconditionally — the snd-aloop
-    ACTIVE lane stopped being a legal outputd endpoint. The SOURCE token is
-    deliberately unchanged (it names the LANE ROLE, not the transport), which is
-    why that half of the assertion still reads the same and nothing keyed on it
-    needed an edit.
     """
     layout = resolve_output_layout(_topology(HIFIBERRY_DAC8X.id, 8, card_id="DAC8"))
 

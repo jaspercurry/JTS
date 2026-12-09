@@ -63,13 +63,6 @@ def _cloud_record(**overrides):
 
 def test_a_position_take_id_is_qualified_by_the_attempt():
     """A geometry retake reuses its position id, so the id alone is not a take.
-
-    The evidence store is write-once, so an unqualified id would make the
-    retake's sidecar a PATH_CONFLICT and leave the REPLACED take as the only
-    record of a curve that is not in the cloud. Zero-padded so a lexical sort
-    of the bundle is also a chronological one.
-
-    Mutation-selected: dropping the attempt suffix left 374 tests green.
     """
     record = _cloud_record()
 
@@ -79,15 +72,6 @@ def test_a_position_take_id_is_qualified_by_the_attempt():
 
 def test_every_take_builder_states_one_identity_under_one_vocabulary():
     """The common core, asserted as a SET rather than key by key.
-
-    A cloud position, a walk pose, a timing take and an unprompted-phase
-    capture are different captures and their grading columns are never
-    meaningful for each other — but the six facts that say WHICH take this is
-    are the same question four times, and a reader that had to spell them
-    differently per kind is the duplication row 4b names. A builder that spells
-    one of these its own way turns this red — which is why the fourth one is
-    here rather than pinned apart: the promise this docstring made was empty
-    for as long as the tuple below listed only three.
     """
     core = {"phase", "index", "attempt", "take_id", "run_id", "wav_sha256"}
     cloud = _cloud_record()
@@ -147,11 +131,6 @@ def _entry_record(**overrides):
 
 def _phase_record(**overrides):
     """One retained unprompted-phase take (CHECK / MEASURE / VERIFY).
-
-    The fourth builder. It joins every family pin below rather than getting
-    pins of its own: "does this builder spell the family's vocabulary" is one
-    question, and asking it three times while a fourth builder answers
-    separately is how the shapes drift apart.
     """
     fields = {
         "phase": PHASE_VERIFY, "index": 3, "attempt": 1, "run_id": "sess",
@@ -163,11 +142,6 @@ def _phase_record(**overrides):
 
 def test_every_retained_take_kind_states_when_it_was_captured():
     """``captured_at`` on every builder, not on some of them.
-
-    A walk pose was the one retained take carrying no clock, so a banked round
-    could say WHERE each capture was taken and in what ORDER the walk served
-    them, but never WHEN. Sorting or windowing banked rounds by time had to
-    fall back on file mtime, which WO-0 measured actively misrouting.
     """
     for record in (
         _cloud_record(), _pose_record(), _entry_record(), _phase_record(),
@@ -177,12 +151,6 @@ def test_every_retained_take_kind_states_when_it_was_captured():
 
 def test_two_walks_at_one_pose_are_told_apart_by_the_applied_candidate():
     """The pose identity cannot separate them; the graph fingerprint can.
-
-    A walk re-run at the same bearing under a different applied candidate mints
-    the SAME take id — the id is the pose plus the attempt, and neither moved.
-    Without this column the two records are indistinguishable, which is what
-    forced a reader wanting to know which graph a walk ran under to open the
-    capture-retention ring's sidecar instead of the take itself.
     """
     before = _pose_record(graph_fingerprint="fp-entry")
     after = _pose_record(graph_fingerprint="fp-candidate")
@@ -214,15 +182,6 @@ _ENGINE_RECORD_FIELDS = (
 )
 def test_every_take_builder_carries_the_whole_engine_record(builder):
     """All of them, on all four — parametrized, because it is one question.
-
-    Five of these were banked by NO builder before this pin: the comparand
-    (``baseline_record_id``), which candidate was under test (``candidate_id``),
-    the PROVEN fader level (``level_db``), the ladder rung (``stimulus_dbfs``)
-    and what went wrong (``incident``) — and ``wav_path``, the pointer that lets
-    a banked record reach its own capture, was carried by none of the four.
-
-    Presence, not value: what a caller does not state is honestly empty, and
-    the fields' contents are each other tests' subject.
     """
     record = builder()
 
@@ -259,15 +218,6 @@ def test_a_stated_claim_reaches_the_record_it_was_stated_for(
     builder, engine_field, stated,
 ):
     """Each of the five CARRIES, rather than merely appearing.
-
-    A carrier that emitted a constant empty would satisfy a presence pin
-    forever — and these five are inert in production until the retention lift
-    binds a claim, so a presence pin is exactly the shape that would rot
-    unnoticed. Distinct values per field, so a builder that stamped one of them
-    into another's slot is red rather than lucky.
-
-    ``level_db`` and ``stimulus_dbfs`` are two numbers on purpose: a ladder
-    moves the stimulus, never the claim.
     """
     record = builder(claim=_STATED_CLAIM)
 
@@ -279,13 +229,6 @@ def test_a_stated_claim_reaches_the_record_it_was_stated_for(
 )
 def test_a_take_record_does_not_overwrite_the_envelopes_document_type(builder):
     """A retained take is published INSIDE an envelope, and it splats in last.
-
-    ``kind`` in a published take names the DOCUMENT — the same convention every
-    other artifact in this package follows — and both readers of a banked take
-    refuse anything whose ``kind`` is not ``POSITION_EVIDENCE_KIND``. A record
-    that spelled its measure kind ``kind`` would replace the discriminator on
-    the way out and make every banked take unreadable, silently: the walk index
-    would report a round with no poses rather than an error.
     """
     record = builder()
 
@@ -310,11 +253,6 @@ def test_take_kind_is_the_declared_capture_kind(builder, kind):
 )
 def test_a_take_carries_the_path_of_the_capture_it_was_reduced_from(builder):
     """The pointer, round-tripped — what makes offline analysis reachable.
-
-    A capture's bundle-relative path is NOT derivable from the take id:
-    ``bundles.capture_artifact_relpath`` appends a ``uuid4`` hex, so whoever
-    mints the path before the write is the only party that can state it. Banked
-    without it, a record names a curve whose audio nothing can find again.
     """
     minted = "captures/summed/cloud_measure_03_a07-9f2c.wav"
 
@@ -328,16 +266,6 @@ def test_a_take_carries_the_path_of_the_capture_it_was_reduced_from(builder):
 
 def test_a_banked_pose_curve_reconstructs_the_complex_transfer_function():
     """Ruling S3's whole point, as arithmetic: PHASE survives the bank.
-
-    ``complex_tf`` had no serializer, so every offline re-analysis re-derived
-    phase from the WAVs and the forward model could not run from the bank at
-    all.  The pin is the round trip — magnitude and phase back to the complex
-    value the transform produced — because a record that banked magnitude and
-    a zero, or magnitude and an unwrapped view of the phase, would look
-    perfectly well-formed and answer a different question.
-
-    The fixture's phases are deliberately spread outside (-pi, pi] so a
-    reconstruction that agreed only on the principal branch fails here.
     """
     import numpy as np
 
@@ -363,9 +291,6 @@ def test_a_banked_pose_curve_reconstructs_the_complex_transfer_function():
 
 def test_a_banked_pose_curve_floors_a_deep_null_instead_of_banking_minus_infinity():
     """A bin that cancelled to exactly zero is not JSON as ``-inf``.
-
-    Same 1e-12 floor, at the same place in the arithmetic, that
-    ``magnitude_response`` applies for the same reason.
     """
     import numpy as np
 
@@ -415,15 +340,6 @@ def test_a_pose_records_the_elevation_it_was_GIVEN_on_the_horizontal_axis(
     vertical_deg,
 ):
     """A COMPOUND pose states both numbers, and the axis word does not move.
-
-    ``position_axis`` names the plane a pose's stated BEARING lies in, and
-    every pose reaching this builder commands one — ``vertical`` is reserved
-    for a pose that commands NO bearing (``PositionGeometry``). So a pose swung
-    AND raised stays ``horizontal`` and carries the rise beside the bearing;
-    flipping the axis word instead would delete the bearing from the record.
-
-    0 is the honest default rather than an unstated fact: a pose nobody raised
-    IS at mark height, which is why the field needs no ``None``.
     """
     record = _pose_record(vertical_deg=vertical_deg)
 
@@ -488,9 +404,6 @@ def _response(role: str, freqs, tf):
 
 def _analysis_of_shape(shape: str):
     """One analysis of each shape ``program_analysis`` produces, plus its program.
-
-    Returns the analysis, the program that drove it, and the responses by role
-    so a caller can compare a record against the values it came from.
     """
     import numpy as np
 
@@ -613,9 +526,6 @@ def test_an_analysis_that_measured_no_response_banks_an_empty_list():
     """CHECK, honestly. It solves gains off pilots and computes no transfer
     function at all, so there is nothing to bank and the record says so rather
     than claiming a clean curve.
-
-    The same answer for a response whose band the program never declared: an
-    unbanked curve, not one banked on a guessed band.
     """
     import numpy as np
 
@@ -643,11 +553,6 @@ _A_BANKED_CURVE = {
 @pytest.mark.parametrize("builder", ["cloud", "entry", "phase"])
 def test_the_carry_adds_curves_and_changes_nothing_else(builder):
     """Additive at the builder: one key, and every other field untouched.
-
-    The three kinds that gained the carry spell the SAME key the walk pose
-    already did, so the reader the cutover's flip row builds parses one shape
-    rather than four. Driven THROUGH the ``curves=`` keyword — a test that
-    wrote the key onto a finished dict would pass with the carry reverted.
     """
     build = {
         "cloud": _cloud_record, "entry": _entry_record, "phase": _phase_record,
@@ -676,17 +581,6 @@ def test_a_take_states_which_phase_composition_its_curves_carry(
     analysis_phase, composed, protection_emitted, stamped,
 ):
     """docs/tuning-methodology.md §4 step 1's question, answered by the record.
-
-    A MEASURE analysis either divided the emitted protection out and multiplied
-    the configured crossover in or it did not, and the phase COMMANDED does not
-    say which — a lateral walk runs the same analyzer without the priors that
-    compose. So the fact is read off the analysis and stamped, and the delay
-    proposal echoes it instead of the operator stating it by hand.
-
-    Three-valued on purpose, and ABSENT for the third: a capture whose
-    analyzer never composes and a box that emitted no protection would both
-    otherwise read as ``protection_retained``, which is a contamination claim
-    that is untrue of either.
     """
     record = _phase_record(
         phase=analysis_phase,
@@ -706,13 +600,6 @@ def test_a_take_states_which_phase_composition_its_curves_carry(
 
 def test_the_storage_seam_names_the_take_the_record_names():
     """One index convention, minted ONCE — by the builder, read by the seam.
-
-    The seam names the bundle path and the builder names the record inside it.
-    While the two spelled the convention separately a change to one silently
-    made the path and its contents disagree about which take it was; worse, for
-    the timing take (whose ``position_id`` IS a take id already) the second
-    mint appended a second ``_aNN`` every time. The seam re-mints nothing now:
-    the record carries ``take_id`` and the store names the artifact from it.
     """
     import asyncio
 
@@ -744,12 +631,6 @@ def test_the_storage_seam_names_the_take_the_record_names():
 
 def test_a_timing_take_id_carries_index_and_attempt():
     """The same rule on the phase that is NOT a group member.
-
-    The timing take rides the same retention seam and lands in the same
-    ``position_artifacts`` namespace, so it needs the same collision-free id —
-    but nothing in the group bookkeeping would give it one.
-
-    Mutation-selected: dropping the attempt suffix left 21 tests green.
     """
     record = _entry_record(index=9, attempt=2)
 

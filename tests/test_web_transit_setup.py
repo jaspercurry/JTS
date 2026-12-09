@@ -3,14 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Tests for the /assistant/transit/ wizard after its migration to the canonical look.
-
-Companion to tests/test_transit_setup.py (which covers the full state /
-save / clear behaviour). This file is the migration guard: it asserts the
-page now renders canonical design-system bytes (links /assets/app.css,
-carries the shared .app-header + icon sprite + page stylesheet, loads its
-behaviour as an ES module) and that the migration was presentation-only —
-the routes and CSRF-protected forms are unchanged. Network calls
-(GBFS, BusTime) are mocked so the suite stays hardware-free.
 """
 from __future__ import annotations
 

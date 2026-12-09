@@ -3,19 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Unit tests for jasper.control.system_supervisor (T5.2).
-
-Drives `_tick` directly with a probe/reboot trio overridden on a
-subclass, sidestepping the `run()` sleep loop entirely. Pins the
-policy contract:
-
-  - 3 consecutive probe failures → exactly one reboot
-  - Any single probe success in the window resets the counter
-  - Rate limit blocks a second reboot in-window
-  - Probe exception → counted as a failure
-  - Probes evaluated in order (sshd → jasper_control → loadavg);
-    first failure short-circuits and is named in `last_failed_probe`
-
-A separate group exercises the snapshot() + start_supervisor() shape.
 """
 from __future__ import annotations
 
@@ -329,9 +316,6 @@ async def test_sshd_port_zero_env_disables_only_sshd_probe(caplog):
 
 def test_control_health_overload_response_counts_as_alive():
     """429 from jasper-control's admission gate is alive-but-shedding.
-
-    Counting it as dead would let the concurrency cap trigger the T5.2
-    reboot path under a diagnostics/read burst.
     """
     assert _control_health_response_alive(b"HTTP/1.1 200 OK\r\n") is True
     assert (
@@ -377,8 +361,7 @@ async def test_reboot_window_survives_simulated_reboot_via_persisted_state():
     """The T5.2 fix: a SECOND supervisor instance constructed after a
     simulated reboot still suppresses a reboot inside the 24h window,
     because the last-reboot wall-clock time is persisted to disk and
-    loaded on construction. Without persistence this is the infinite
-    reboot-loop bug — the fresh process forgets it just rebooted."""
+    loaded on construction."""
     state_path = (
         Path(tempfile.gettempdir())
         / f"jts-test-supervisor-reboot-{uuid.uuid4().hex}.json"
@@ -431,8 +414,7 @@ async def test_reboot_window_persists_across_instance_past_window_allows_reboot(
 def test_restored_reboot_state_logs_breadcrumb(caplog):
     """When construction loads a persisted last-reboot time, the supervisor
     emits exactly one info breadcrumb so an operator reading the journal can
-    see the process just came back from a supervisor-driven reboot. Mirrors
-    the mic-mute "restored from /var/lib/jasper/..." startup-log idiom."""
+    see the process just came back from a supervisor-driven reboot."""
     state_path = (
         Path(tempfile.gettempdir())
         / f"jts-test-supervisor-reboot-{uuid.uuid4().hex}.json"

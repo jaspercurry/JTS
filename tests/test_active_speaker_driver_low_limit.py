@@ -3,19 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Contract pins for a driver's low limit having exactly ONE declared owner.
-
-Owner ruling 2026-08-17 (issue #2603; ``active-speaker-tuning-layers-design.md``
-decisions 8 and 9): a driver's bottom allowed frequency IS the manufacturer's
-minimum recommended crossover frequency, carrying its slope condition, entered
-once at component entry. Before this module existed the same fact was
-co-declared in six places on one target, and jts3 shipped a 1648.7 Hz corner
-that was legal under ``hard_excitation_band_hz[0] = 1600`` and illegal under
-``required_protection_filters[highpass].cutoff_hz = 2000``.
-
-The pins below are deliberately ordered as the argument runs: the owner is read
-first, every derived field follows it (proved by MUTATION, not by re-asserting
-a literal), a stored high-pass never stands in for the owner, and the one place
-a code default is allowed to speak is bounded.
 """
 
 from __future__ import annotations
@@ -99,10 +86,6 @@ def test_the_owner_is_the_declared_minimum_recommended_crossover() -> None:
 @pytest.mark.parametrize("mutated_hz", [1250.0, 1600.0, 2500.0, 3000.0])
 def test_every_derived_field_moves_with_the_owner(mutated_hz: float) -> None:
     """THE pin: mutate the one owner and every consumer follows.
-
-    Proved by mutation rather than by re-asserting literals, because a literal
-    assertion passes just as well against a field that is quietly declared
-    somewhere else — which is the exact defect #2603 records.
     """
 
     derived = _derived(_de250(recommended_highpass_hz=mutated_hz))
@@ -205,9 +188,6 @@ def test_an_unpublished_slope_is_not_invented_on_the_declaration() -> None:
 @pytest.mark.parametrize("source", ["manual_settings", "driver_research"])
 def test_a_stored_high_pass_without_its_owner_refuses(tmp_path, source: str) -> None:
     """A protective high-pass stored without its owner refuses by name, in a manual row or in research (#2902).
-
-    The stored high-pass never stands in for the owner, so the load refuses rather than let
-    another declaration or the style default bind in its place.
     """
     topology = mono_output_topology(card_id=None)
     path = tmp_path / "draft.json"
@@ -229,14 +209,6 @@ def test_a_stored_high_pass_without_its_owner_refuses(tmp_path, source: str) -> 
 def test_do_not_test_below_hz_is_retired_rather_than_derived() -> None:
     """It was an optional SECOND declaration of this same line, and its only
     consumer was a crossover-preview blocker.
-
-    Collapsed onto the owner it would have fired on exactly the condition
-    #2491 routes deliberately -- preview DISCLOSES a corner below the declared
-    floor, the declared-floor gates REFUSE it at apply. What replaces it is
-    strictly more reliable:
-    the disclosure and the gate both read one always-derived number, where the
-    blocker only fired when a separate optional field happened to be declared
-    (#2132's fail-open).
     """
 
     stale = _de250(do_not_test_below_hz=1200.0)
@@ -314,12 +286,6 @@ def test_the_style_default_answers_an_absent_owner() -> None:
 
 def test_a_code_default_may_unblock_but_never_refuses() -> None:
     """The never-nanny boundary (2026-08-14), kept intact under the new ruling.
-
-    The stamped high-pass is what ``declared_protection_highpass_floor_hz``
-    reads into the preset clamp and the declared-floor gates. Inventing
-    one where the operator declared nothing would refuse a design the household
-    chose, on a number this module made up -- so a ``style_default`` limit is
-    resolvable (above) but never stamped.
     """
 
     absent = {

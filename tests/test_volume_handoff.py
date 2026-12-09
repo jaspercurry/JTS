@@ -3,10 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Handoff transaction tests against its concrete carrier I/O boundary.
-
-Tests below `_warnings` also drive `VolumeHandoff` through the coordinator
-(`VolumeCoordinator.set_listening_level`), for guard behavior a synthetic
-carrier can't reach.
 """
 from __future__ import annotations
 

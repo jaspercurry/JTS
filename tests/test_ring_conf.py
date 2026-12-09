@@ -131,9 +131,6 @@ def _shipped_conf_copy(tmp_path):
 
 def _drifted_conf_copy(tmp_path, period_frames=1024):
     """The shipped conf.d with its period drifted off the transport slot.
-
-    The remaining live write path: a hand-edited or half-installed conf.d that
-    the render converges back onto RING_SLOT_FRAMES.
     """
     conf = _shipped_conf_copy(tmp_path)
     conf.write_text(
@@ -352,10 +349,6 @@ def test_shipped_conf_spells_format_and_declares_channels_by_omission(tmp_path):
 
 def test_conf_defaults_match_the_c_ioplug():
     """The absent-key meaning is the ioplug's, not ours to choose.
-
-    If the C defaults moved and these did not, an unrendered conf.d would open a
-    geometry the Python side believes is something else — silently, because the
-    file says nothing either way.
     """
     c_src = (
         Path(__file__).resolve().parents[1]
@@ -369,12 +362,6 @@ def test_conf_defaults_match_the_c_ioplug():
 
 def test_render_leaves_the_shipped_conf_byte_identical_for_every_ring_topology():
     """INERTNESS BAR. No topology the resolver serves moves a shipped conf.d.
-
-    Not "the default case does not write" — EVERY topology, driven through the
-    same resolver the reconciler calls. A render that wrote explicit
-    format/channels lines would be semantically identical and still fail this:
-    the bar is the bytes, because that is what makes "rendered" and "never
-    rendered" indistinguishable on a deployed box.
     """
     import shutil
     import tempfile
@@ -406,14 +393,6 @@ def test_render_leaves_the_shipped_conf_byte_identical_for_every_ring_topology()
 
 def test_render_writes_only_the_axes_that_leave_the_ioplug_default(tmp_path):
     """A wide, N-channel wire lands as explicit keys — and only where it differs.
-
-    Ring A stays stereo, so its `channels` line is still absent (2 IS the
-    default); Ring B is 6, so it gains one. The ACTIVE ring resolves no width on
-    this (non-roleful) wire, so its block keeps the default and gains no
-    `channels` line either. All three already SPELL `format S32_LE` — the wire's
-    format axis is one per box, the shipped file declares it, and a render at
-    the same token substitutes it in place rather than adding a line. Everything
-    else in the file — comments, path, n_slots, indentation — survives verbatim.
     """
     conf = _shipped_conf_copy(tmp_path)
     before = conf.read_text(encoding="utf-8")
@@ -445,14 +424,6 @@ def test_render_writes_only_the_axes_that_leave_the_ioplug_default(tmp_path):
 
 def test_render_writes_the_active_block_only_for_a_roleful_wire(tmp_path):
     """The ACTIVE block moves iff the wire resolves an active width.
-
-    THE INERTNESS CLAIM, pinned. ``ring_active_channels=None`` is every
-    non-roleful box, and there the active block must be left exactly as shipped —
-    otherwise every box in the fleet gains a conf.d line on first reconcile. A
-    resolved width lands as an explicit key in the ACTIVE block and NOWHERE else:
-    the whole reason the width is a fifth field rather than a widened
-    ``ring_b_channels`` is that the latter would stamp it into the STEREO block,
-    which on a 2-way box is invisible because both numbers are 2.
     """
     conf = _shipped_conf_copy(tmp_path)
     shipped = conf.read_text(encoding="utf-8")
@@ -491,13 +462,6 @@ def test_render_writes_the_active_block_only_for_a_roleful_wire(tmp_path):
 
 def test_render_tolerates_a_missing_active_block_only_with_nothing_to_write(tmp_path):
     """A pre-active conf.d renders when the active width is the default, raises otherwise.
-
-    The upgrade window is real: install copies the new Python a step before the
-    new conf.d, so a udev-driven reconcile can meet new code and an old two-block
-    file. With no active width to write, that must be an ordinary no-op rather
-    than a failed reconcile over a value that was never going to change. With a
-    real width, the block's absence is a shear the ioplug would attach against —
-    so it still raises, and "refusing to invent a block" is preserved either way.
     """
     conf = _shipped_conf_copy(tmp_path)
     text = conf.read_text(encoding="utf-8")
@@ -556,14 +520,6 @@ def test_render_is_idempotent_on_a_wide_wire(tmp_path):
 
 def test_render_converges_a_wide_conf_back_to_the_narrow_wire(tmp_path):
     """Rollback: a box rendered wide must converge exactly when the wire narrows.
-
-    A present key is rewritten to the explicit default rather than deleted, so
-    the file stops declaring the stale wire — leaving a stale `format S32_LE`
-    behind would shear the ends the moment the resolver answered narrow.
-
-    NARROW IS NOW THE OPERATOR'S PIN, not the resolver's answer, so the target
-    wire is spelled explicitly here: `_shipped_wire()` resolves S32_LE like every
-    undeclared box does.
     """
     conf = _shipped_conf_copy(tmp_path)
     ring_conf.render_ring_conf_wire(
@@ -590,20 +546,6 @@ def test_render_converges_a_wide_conf_back_to_the_narrow_wire(tmp_path):
 
 def test_block_parsers_survive_a_nested_brace_block(tmp_path):
     """A `hint { ... }` inside a PCM block must not truncate the body.
-
-    ALSA conf nests, and a `[^}]*` body — what the block scan used before the
-    per-block wire fields landed — ends at the FIRST closing brace. That
-    truncation can only HIDE fields placed after a nested block, within the
-    SAME PCM's own body — it can never borrow or leak the NEXT block's fields,
-    because the scan stops at the first `}` it meets and so can only fall
-    SHORT of a block's true end, never run past it into Ring B's text.
-
-    Ring A's `channels 6` line sits AFTER the `hint { }` block specifically so
-    this discriminates: an earlier version of this fixture placed every
-    asserted Ring-A field BEFORE the nested block, so the truncation bug this
-    test exists to catch never actually fired under the buggy scan — all 45
-    suite tests, including this one, passed even with the scan reverted to
-    `[^}]*`.
     """
     conf = tmp_path / "60-jts-ring.conf"
     conf.write_text(NESTED_BLOCK_CONF, encoding="utf-8")

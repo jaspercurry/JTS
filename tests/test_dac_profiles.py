@@ -143,20 +143,6 @@ def test_hifiberry_dac8x_base_and_studio_share_one_set_of_values() -> None:
 
 def test_hifiberry_studio_match_hints_do_not_overlap_base_dac8x() -> None:
     """A real Studio board must never be classified as the base DAC8x (#2250).
-
-    The labels here are the ones the kernel actually emits, not plausible ones.
-    Base: `rpi-simple-soundcard.c` sets `.card_name =
-    "snd_rpi_hifiberry_dac8x"`. Studio: `hifiberry_studio_dac8x.c` sets
-    `.name = "Hifiberry Studio DAC8x"` and its probe renames to "HiFiBerry
-    Studio DAC8x" / "... Pro". Both put "Studio" BEFORE "DAC8x", which is
-    exactly the ordering the old trailing `(?!.*studio)` lookaheads failed to
-    exclude — every one of these Studio labels used to resolve to the base
-    profile, which pins none of the Studio driver's gain stages.
-
-    `label` is `product or proc_description or card_id`
-    (`audio_hardware.output_probe.probe_system_cards`); an I2S HAT has no USB `product`,
-    so the realistic value is the joined /proc/asound/cards description. Both
-    the bare card name and that joined line are covered below.
     """
     base_labels = (
         "snd_rpi_hifiberry_dac8x",
@@ -196,19 +182,6 @@ def test_hifiberry_studio_match_hints_do_not_overlap_base_dac8x() -> None:
 
 def test_studio_dac8x_pro_parks_rather_than_borrowing_the_studio_profile() -> None:
     """The PRO is a different board and must not inherit this row (#2250).
-
-    `hifiberry-studio-dac8x-pro-overlay.dts` targets `i2s_clk_consumer` and
-    sets `clk-provider`, so the CARD drives the I2S clocks — the opposite of
-    the non-Pro Studio's `i2s_clk_producer`. Silently handing it the non-Pro
-    row's clock-domain contract and overlay is the same defect class #2250
-    fixed one board over. No Pro exists in the fleet, so "unknown" (which
-    parks the output owner loudly) is the honest answer.
-
-    The run-together slug forms are covered too, not just the spaced kernel
-    label: a `\\b`-bounded exclusion (`(?!.*\\bpro\\b)`) cannot see "pro" in
-    "StudioDAC8xPro" — "x" and "P" are both word characters, so no boundary
-    exists between them — and would silently fail to exclude exactly the
-    slug shape this profile deliberately matches for the non-Pro board.
     """
     for label in (
         "HiFiBerry Studio DAC8x Pro",
@@ -368,16 +341,6 @@ _PROFILE_LABEL_SAMPLES: dict[str, tuple[str, ...]] = {
 
 def test_every_single_profile_label_matches_exactly_one_profile() -> None:
     """No ALSA label may be claimed by two single-kind profiles.
-
-    `profile_for_card_label` returns the FIRST registry match, so an overlap is
-    invisible at runtime — the losing profile just silently never applies, and
-    its hardware inherits the winner's whole declaration set. That is #2250
-    exactly: the base DAC8x's family regexes claimed every Studio label, so the
-    Studio row's declarations never reached the board it describes.
-
-    This walks the registry rather than pinning the one pair that broke, so the
-    next profile added with an over-broad pattern fails here instead of shipping
-    a second silent inheritance.
     """
     single_ids = {
         profile.id
@@ -632,11 +595,6 @@ def test_innomaker_declares_the_jts4_outputd_floor() -> None:
 
 def test_innomaker_floor_period_is_what_makes_the_ring_reachable() -> None:
     """The 128 is not cosmetic: it is the whole ring-eligibility fact.
-
-    Ring A's slot is fan-in's COMPILE-TIME ``RING_SLOT_FRAMES`` with no env
-    override, and the conf.d renderer refuses any other period, so a declared
-    floor reaches shm_ring only by EQUALLING it. Pinned against the constant
-    rather than the literal 128, so moving one moves this test with it.
     """
     from jasper.dsp_control.fanin_coupling import RING_SLOT_FRAMES
 
@@ -676,12 +634,6 @@ def test_final_edge_format_is_declared_and_within_allowed_set() -> None:
 
 def _rust_env_match_literals(anchor: str, env_name: str) -> list[str]:
     """The string literals of one outputd ``match env_str(...)`` arm block.
-
-    Read out of the Rust match arms rather than restated, so the tests below
-    compare the two IMPLEMENTATIONS instead of comparing the registry to a copy
-    of itself. Same idiom as
-    ``tests/test_wifi_profile_hardening_contract.py``: read the fact out of each
-    owner and compare, rather than comparing one owner to a copy of itself.
     """
     config_rs = (ROOT / "rust" / "jasper-outputd" / "src" / "config.rs").read_text(
         encoding="utf-8"
@@ -699,12 +651,6 @@ def _rust_env_match_literals(anchor: str, env_name: str) -> list[str]:
 
 def _rust_dac_format_arms() -> set[str]:
     """The values outputd's own parse accepts for ``JASPER_OUTPUTD_DAC_FORMAT``.
-
-    The unset/blank arm (``"" | "S16_LE"``) contributes ``S16_LE`` only: the empty
-    string is outputd's default-when-absent, and no ``DacProfile`` can carry it
-    (``__post_init__`` rejects it), so it is not part of the shared vocabulary.
-    Its presence IS asserted, though — it is how this parser proves it found the
-    real arm block and not some other match.
     """
     literals = _rust_env_match_literals(
         'let declared_dac_format = match env_str("JASPER_OUTPUTD_DAC_FORMAT", "").trim() {',
@@ -730,32 +676,6 @@ def _registry_final_edge_formats() -> set[str]:
 def test_the_accepted_final_edge_format_set_is_exactly_what_outputd_parses() -> None:
     """The accepted SET itself, not just "every profile is inside it" — and it is
     compared against outputd's ACTUAL parse, not against prose claiming parity.
-
-    The set-vs-membership distinction is what this test was built for, and the
-    gap it was built to cover has since closed from the other side: when nothing
-    declared ``S24_3LE``, removing it from ``DacProfile.__post_init__``'s tuple
-    left every other assertion in this file green while silently making the
-    registry unable to express the width outputd's packed write path exists for.
-    Now that ``APPLE_USB_C_DONGLE`` declares it, that same removal raises
-    ``ValueError`` at import and takes most of this module down with it. The
-    equality assertion below is still the one that catches the *reverse* edit —
-    adding a value the registry validates and Rust cannot parse — which no
-    membership check reaches at all.
-
-    The cross-owner comparison is what keeps it HONEST. One fact lives in two
-    places — this tuple, and ``config.rs``'s ``JASPER_OUTPUTD_DAC_FORMAT`` match
-    arms — with no shared code between a Python dataclass and a Rust daemon, and
-    until now only a docstring linked them. Both drift directions matter, so this
-    is EQUALITY, not the superset the rate-match alias contract uses:
-
-    * **Registry accepts more than Rust parses** → a profile declares it,
-      ``jasper-audio-hardware-reconcile`` emits it verbatim into
-      ``JASPER_OUTPUTD_DAC_FORMAT``, outputd's parse bails, and the FINAL-OUTPUT
-      OWNER parks at exit 78 — a silent speaker after a routine deploy.
-    * **Rust parses more than the registry validates** → unreachable dead
-      vocabulary. Harmless in itself, but it hides the drift direction above:
-      whichever side is broader, the two owners have stopped agreeing about one
-      fact. The tuple and the parse move together.
     """
     rust_arms = _rust_dac_format_arms()
     registry_values = _registry_final_edge_formats()
@@ -839,23 +759,6 @@ def test_final_edge_format_matches_known_hardware() -> None:
 
 def test_a_composite_never_declares_a_width_its_transport_refuses() -> None:
     """No composite may declare ``S24_3LE``: the paired sink cannot drive it.
-
-    This is the Python half of a two-sided guard. The Rust half is
-    ``a_composite_child_edge_of_packed_24_is_refused_not_silently_narrowed``
-    plus
-    ``a_packed_24_composite_declaration_parks_the_unit_instead_of_restart_looping``
-    in ``rust/jasper-outputd/src/alsa_backend.rs``, which pin that
-    ``ChildPeriods::new`` refuses a packed-24 child edge and that
-    ``PairedCompositeSink::new`` turns the refusal into an EX_CONFIG 78 park
-    before either dongle opens. The refusal is correct behaviour; a composite
-    declaration that triggers it is a silent speaker shipped as data, so the
-    registry must never produce one.
-
-    ``ChildPeriods`` holds an i16 pair or an i32 pair and
-    ``deinterleave_4ch_to_dual_stereo<T: ChildEdgeSample>`` is generic over the
-    sample type — Rust has no 3-byte integer for ``T`` to be, which is why the
-    packed edge needed its own byte-staging write path on the single-DAC sink
-    (#2249) and why the paired sink has no equivalent yet.
     """
     composites = [p for p in dac.all_profiles() if p.kind == "composite"]
     # Non-vacuity: a registry with no composite profile would satisfy the loop
@@ -872,19 +775,6 @@ def test_a_composite_never_declares_a_width_its_transport_refuses() -> None:
 
 def test_a_composite_may_diverge_from_its_child_only_at_that_capability_gap() -> None:
     """The single/composite split model, asserted where it actually bites.
-
-    A composite's declaration is what outputd asks BOTH children for: the
-    reconciler emits ``JASPER_OUTPUTD_DAC_FORMAT`` from the ARMED profile's own
-    id (``final_edge_format_for`` -> ``by_id``), so while a composite is armed no
-    child profile's declaration is read, and while a single DAC is armed no
-    composite's is. The two are therefore independent facts about two different
-    armed configurations, not one fact stated twice.
-
-    They may only diverge where the paired transport genuinely cannot follow the
-    child — today, exactly the packed-24 gap. Any OTHER divergence is drift: two
-    widths the same silicon could both run, differing for no reason anyone
-    recorded. Asserting the live divergence case explicitly is what stops it
-    rotting into an unexplained mismatch once the packed child path lands.
     """
     diverging: list[tuple[str, str, str, str]] = []
     for profile in dac.all_profiles():
@@ -976,11 +866,7 @@ def test_every_registry_row_declares_a_sink_outputd_can_parse() -> None:
     """The reconciler writes ``outputd_sink`` verbatim into JASPER_OUTPUTD_SINK
     off the SAME probe as the edge format (ADR-0235 R1), so a spelling outputd's
     parser does not know parks the final-output owner at exit 78 exactly as an
-    unknown format does. ``DacProfile.__post_init__`` only requires the field to
-    be non-empty, so this is what stops a new row from introducing one — and the
-    accepting side is read out of outputd's own parse, so the two owners of the
-    vocabulary are compared rather than the registry compared to a copy of
-    itself.
+    unknown format does.
     """
     rust_arms = set(
         _rust_env_match_literals(
@@ -1006,10 +892,7 @@ def test_every_registry_row_declares_a_sink_outputd_can_parse() -> None:
 def _all_attr_matches(text: str, attr: str, key: str) -> list[str]:
     """Every `ATTR{key}=="value"` (or `ATTRS{key}=="value"`) match in text, in
     order -- so a caller can assert EVERY occurrence carries the same value,
-    not just that some occurrence somewhere does. A whole-file substring
-    check (`f'{attr}{{{key}}}=="{value}"' in text`) would still pass if a
-    partial edit left one of several rule lines with a stale value, as long
-    as at least one other line still had the right one.
+    not just that some occurrence somewhere does.
     """
     return re.findall(rf'{attr}\{{{key}\}}=="([^"]*)"', text)
 

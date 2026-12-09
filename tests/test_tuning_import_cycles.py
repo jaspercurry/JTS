@@ -3,12 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The largest import cycle through the tuning code only shrinks.
-
-grimp counts function-local imports, so deferring an import into a function
-does not hide a cycle from this test; moving the shared fact down to the
-module that owns it does. Removal condition: delete this test once
-``LARGEST_TUNING_CYCLE`` reaches 0 and the "Tuning subtrees are acyclic"
-import-linter contract lists ``jasper.active_speaker`` itself.
 """
 
 from __future__ import annotations

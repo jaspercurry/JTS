@@ -57,9 +57,7 @@ def test_bluetooth_health_matches_its_required_on_contract():
 
 def test_usb_parking_stops_audio_lifecycle_not_the_composite_gadget():
     """USB Audio Input's lifecycle marker and composite gadget are separate
-    resources. Parking a follower must stop the audio lifecycle units but keep
-    the gadget owner out of the ordinary park set: when hardware permits, the
-    coordinator recomposes it to preserve the management network."""
+    resources."""
     units = local_source_park_units()
     assert "jasper-usbsink.service" in units
     assert "jasper-usbsink-volume.service" in units

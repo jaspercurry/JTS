@@ -3,16 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Layer-1a driver-linearization EMISSION (#1668 PR-D).
-
-Mirrors ``test_active_speaker_local_subwoofer.py``'s keystone-safety-net
-shape: the emitter (``camilla_yaml``) and the matched graph re-proof
-(``runtime_contract.classify_camilla_graph`` via ``graph_evidence`` /
-``_baseline_output_chain``) are built together so they cannot drift — this
-module emits a linearization-bearing baseline, re-proves it against the
-saved topology (must be allowed), then TAMPERS a linearization filter and
-proves the re-proof fails closed. Also pins the emitter's own independent
-validation gate (``_validated_linearization``) and the chain-insertion order
-("immediately after the crossover HP/LP and before bass-extension").
 """
 
 from __future__ import annotations
@@ -164,13 +154,7 @@ def test_linearization_chain_order_after_crossover_before_bass_extension():
 
 def test_linearization_shelf_uses_the_fit_engines_butterworth_q():
     """The emitted Highshelf must carry the fit engine's own Butterworth Q as
-    CamillaDSP's ``q``, and no ``slope``.
-
-    Getting this wrong emits a DIFFERENT shelf than the fit designed, and
-    invisibly: the fit's realization gate, residual, and VERIFY prediction all
-    evaluate the Butterworth shelf. That is exactly what ``slope: 6.0`` did
-    here until 2026-07-27 (CamillaDSP's Butterworth is ``slope: 12``; at
-    ``slope: 6`` the realized Q falls with gain — 0.476 at -11 dB)."""
+    CamillaDSP's ``q``, and no ``slope``."""
     preset = _preset()
     text = emit_active_speaker_baseline_config(
         preset, playback_device=ACTIVE_PCM,
@@ -253,12 +237,6 @@ def test_linearization_taper_gets_its_own_name_and_definition():
 
 def test_baseline_write_logs_the_shelf_realization(tmp_path, caplog):
     """The write-time event dates the PR-L2 emission change per speaker.
-
-    Re-emitting an ALREADY-APPLIED profile changes what the speaker plays (the
-    same stored design is finally realized at the Q it was designed at), so the
-    transition has to be legible after the fact — ``grep
-    event=active_speaker_baseline_config_written``. Pinned because operators
-    look for these fields.
     """
     preset = _preset()
     out = tmp_path / "baseline.yml"
@@ -363,16 +341,7 @@ def test_linearization_boost_is_accepted_and_absorbed_by_baseline_headroom():
     """The PR-L5 doctrine amendment, at the emitter: a boost is emitted as
     asked, and the program-domain ``active_baseline_headroom`` gain grows by
     what the worst branch's emitted CHAIN actually puts above unity, so the
-    boosted band still lands at or under it. That absorption — not a numeric
-    cap on the correction — is what keeps CamillaDSP's 0 dB ceiling a hard rail
-    while total boost stays uncapped.
-
-    The charged number is the chain's realized peak plus
-    ``biquad.HEADROOM_MARGIN_DB``, not the sum of the two gains (#1808).
-    This fixture is exactly the shape that separates them: a +3.0 dB bell at
-    1000 Hz and a +1.5 dB bell at 2200 Hz never meet, and BOTH are already
-    down the woofer's own 1600 Hz low-pass — the 2200 Hz one by 4.6 dB, inside
-    the stopband. The sum charged 4.5 dB for a chain that peaks at 1.86 dB."""
+    boosted band still lands at or under it."""
     preset = _preset()
     flat = emit_active_speaker_baseline_config(preset, playback_device=ACTIVE_PCM)
     boosted = emit_active_speaker_baseline_config(
@@ -388,8 +357,7 @@ def test_linearization_boost_is_accepted_and_absorbed_by_baseline_headroom():
 def test_linearization_headroom_takes_the_worst_branch_not_the_sum():
     """Driver chains run in PARALLEL after the split, so no single sample path
     sees two branches' boosts — absorbing their sum would throw away max SPL
-    for a clip that cannot happen. (#1808 changed the per-branch number this
-    maxes over, not this adjudication.)"""
+    for a clip that cannot happen."""
     preset = _preset()
     flat = emit_active_speaker_baseline_config(preset, playback_device=ACTIVE_PCM)
     both = emit_active_speaker_baseline_config(
@@ -487,11 +455,6 @@ def test_the_boost_charge_is_a_step_function_not_a_proportional_one(
 
 def test_a_prescribable_boost_reproves_against_the_graph_it_emitted():
     """The runtime contract re-derives the chain peak off the graph TEXT.
-
-    Nothing about the prescription reaches this proof — it reads the emitted
-    filters, the emitted crossover and the emitted headroom gain — so an
-    admitted boost has to survive a re-derivation that never saw the gate.
-
     """
     topology = _active_topology("mono", "active_2_way")
     text = emit_active_speaker_baseline_config(
@@ -537,13 +500,7 @@ def test_linearization_rejects_non_positive_or_non_finite_freq(bad_freq):
 def test_linearization_rejects_freq_at_or_above_nyquist(bad_freq):
     """This module's OWN proof, independent of whatever produced the record
     (``branch_chain.py``'s doctrine: "the emitter would never write this" is
-    not a proof). 25000.0 is not an arbitrary probe: it is
-    ``ceiling_hz * 1.25`` for the reference-tier confidence ceiling the
-    2026-08-29 horn-droop correction ruling moved to 20 kHz -- exactly the
-    corner ``linearization_fit._hf_continuation_stage`` designs for a
-    ``metal_dome`` tweeter before its own Nyquist clamp
-    (``_HF_TAPER_NYQUIST_HZ``) pulls it back. This guard must refuse it on its
-    own, whether or not that upstream clamp stays correct."""
+    not a proof)."""
     preset = _preset()
     with pytest.raises(ActiveSpeakerConfigError, match="Nyquist"):
         emit_active_speaker_baseline_config(
@@ -888,9 +845,7 @@ def test_reproof_blocks_reversed_shelf_and_peak_order():
     """The fit's construction guarantee is shelf-before-peaks (see
     _driver_linearization_chain_names's docstring); the prover does not
     re-derive that order, it proves the emitted names match it positionally
-    (_consume_linearization_chain). Reversing the shelf and its first peak
-    in the compiled pipeline must fail closed, not silently accept a
-    reordered chain -- #1668 PR-D review SF2."""
+    (_consume_linearization_chain)."""
     topology = _active_topology("mono", "active_2_way")
     preset = _preset()
     text = emit_active_speaker_baseline_config(
@@ -983,11 +938,7 @@ def test_a_generous_program_headroom_still_emits():
 def test_the_charge_credits_the_crossover_the_graph_itself_emits():
     """The emitter charges over ``crossover ⊗ linearization ⊗ trim``, and the
     crossover term is read off the SAME preset region that becomes the emitted
-    Linkwitz-Riley filter three lines later.
-
-    A +6 dB boost deep in the woofer's own stopband cannot drive the branch
-    past unity, so under #1808 it costs the household nothing — where the
-    retired sum-of-positives rule charged the full 6 dB for it."""
+    Linkwitz-Riley filter three lines later."""
     preset = _preset()
     flat = emit_active_speaker_baseline_config(preset, playback_device=ACTIVE_PCM)
     buried = emit_active_speaker_baseline_config(
@@ -1002,10 +953,7 @@ def test_the_charge_credits_the_crossover_the_graph_itself_emits():
 
 def test_the_charge_credits_the_branch_trim():
     """A branch already attenuated by its own baseline gain needs that much
-    less program-domain headroom. This is what makes the conductor's
-    ``normalize_shift_db`` net-neutral: shifting every branch's trim down by S
-    lowers the charge by S, so the pre-split attenuation gives back exactly
-    what the branches gave up."""
+    less program-domain headroom."""
     preset = _preset()
     boost = {"tweeter": [_peak(6000.0, 4.0)]}
     untrimmed = _headroom_gain_db(emit_active_speaker_baseline_config(

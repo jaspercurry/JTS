@@ -3,18 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Graph-carrier dispatch invariants for preference-EQ apply (PR-1).
-
-These tests pin the safety invariants that keep preference EQ from ever
-silently dropping driver protection:
-
-- inv 1: the carrier never resolves a roleful/active graph to a stereo host
-  (which would re-emit through the stereo template and drop the
-  crossover/limiter/HP); it agrees with the runtime safety classifier on the
-  SAME bytes, so the two cannot drift.
-- inv 3: the stereo emitter (``emit_sound_config``) is never reachable for an
-  active or unknown graph.
-- inv 6: refusals are typed with a stable ``reason_code`` and a 200-shaped
-  body — no silent failure, no 502.
 """
 from __future__ import annotations
 
@@ -427,12 +415,6 @@ def test_stereo_host_reemit_folds_mono_program_onto_the_declared_output(
     carrier_kind, assigned, tmp_path, monkeypatch
 ):
     """Saving preference EQ must not un-fold a mono box's graph.
-
-    The boot cutover folds L+R onto the single declared output. This live
-    re-emit is the OTHER writer of the same file family, so if it dropped the
-    fold the first ``/sound/`` save would silently leave the speaker playing
-    half the record — and, on the deploy path, overwrite the width-matched
-    cutover the statefile guard just approved.
     """
     from jasper.active_speaker.camilla_names import output_commission_mute_name
     from jasper.audio_routes.camilla_emit import MONO_SUM_GAIN_DB
@@ -814,13 +796,6 @@ def test_base_flat_shm_ring_coupling_emits_ring_devices(tmp_path):
 @pytest.mark.parametrize("wire", ["S32_LE", "S16_LE"])
 def test_solo_reemit_carries_the_ring_geometry(tmp_path, wire):
     """The COMMISSIONED stereo box's devices block, end to end.
-
-    jts.local (Apple dongle, solo) has BOTH ends on the ring, so its re-emit
-    carries the certified ring pairing — the same geometry the flat boot graph
-    and the ACTIVE ring graph pass explicitly, not a per-DAC number. That is the
-    whole point of pinning the block rather than one field. BOTH halves of the
-    coupling cross on a solo box, so the emitted formats follow the declared
-    wire — the narrow rollback pin included — never the emitter's own default.
     """
     from jasper.dsp_control.camilla_config_contract import parse_camilla_devices_config
     from jasper.dsp_control.fanin_coupling import (
@@ -856,13 +831,6 @@ def test_solo_reemit_carries_the_ring_geometry(tmp_path, wire):
 
 def test_shm_ring_coupling_keeps_the_capture_half_for_a_grouped_pipe_sink(tmp_path):
     """END-TO-END, on the path a bonded leader's /sound save takes.
-
-    PRECEDENCE: the SnapFIFO pipe owns the SINK, so the ring's playback half is
-    dropped — but the CAPTURE half must still cross. This reemit rewrites the
-    LIVE camilla#1 config of the box producing the whole bond's audio; leaving it
-    on `plug:jasper_capture` under an armed ring points it at the snd-aloop tap
-    fan-in no longer writes, and every member goes silent with every daemon
-    healthy while the on-disk bake still reads correctly.
     """
     carrier = carrier_for_loaded_config(str(BASE_CONFIG_PATH), config_dir=tmp_path)
     cfg = carrier.reemit(
@@ -945,11 +913,6 @@ def test_stereo_host_reemit_is_width_matched_on_a_mono_topology(
     tmp_path, monkeypatch, kind
 ):
     """The field sequence, reproduced: mono topology + a non-default profile.
-
-    Both stereo-host carriers (`base_flat` from the cutover — the fresh mono box
-    — and `sound_or_correction` from a saved sound config) must re-emit WITH the
-    unclaimed channel muted, so the graph the reconcile writes still passes the
-    statefile guard that just approved the cutover.
     """
     from jasper.sound.profile import SimpleEq, SoundProfile
 
@@ -1084,10 +1047,6 @@ def test_materialise_saved_dsp_fails_closed_for_invalid_topology(
 
 def test_pipe_sink_reemit_is_never_width_matched(tmp_path, monkeypatch):
     """A bonded leader writes the SHARED stereo program to Snapcast's FIFO.
-
-    There is no local DAC output to decline, and muting a channel would strip it
-    out of the group's stream for every follower. The mute must be withheld even
-    though the saved topology is mono.
     """
     from jasper.multiroom.snapfifo import SNAPFIFO
     from jasper.sound.profile import SoundProfile

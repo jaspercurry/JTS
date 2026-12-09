@@ -109,11 +109,6 @@ def test_default_preamp_is_inert_so_boosts_boost():
 
 def test_a_configured_trim_applies_even_on_a_flat_profile():
     """The dropped promise, pinned in the direction it now runs.
-
-    A flat profile used to ignore a configured trim ("it can't clip from EQ").
-    That rule is what made the preamp appear and disappear as a gain crossed
-    the flat window — a structural change. The trim is a number now, so it
-    applies whatever the profile is doing, and that is max SPL given up.
     """
     yaml = emit_sound_config(
         SoundProfile(enabled=True, curve_id="flat"), output_trim_db=6.0
@@ -129,10 +124,6 @@ def _legacy_correction_config_text(
     peqs_right: list[PeqFilter] | None = None,
 ) -> str:
     """Minimal historical correction-emitter shape for parser compatibility.
-
-    The production legacy emitter is gone; this fixture keeps the extractor's
-    old ``peq_*`` / ``peq_r*`` compatibility contract pinned without keeping a
-    dead generator import alive.
     """
     lines = ["---", "filters:"]
     for prefix, filters in (("peq_", peqs), ("peq_r", peqs_right or [])):
@@ -164,9 +155,7 @@ def test_extract_room_peqs_from_legacy_correction_config():
 
 def test_extract_room_peqs_from_legacy_right_channel_config_warns(caplog):
     """Historical standalone correction configs used peq_r* for the
-    leader-bake right channel. Keep that compatibility loud: extraction
-    returns the solo/left chain only and warns that right-channel filters
-    were intentionally ignored."""
+    leader-bake right channel."""
     import logging
 
     old_yaml = _legacy_correction_config_text(
@@ -340,10 +329,7 @@ def test_room_headroom_trims_by_the_louder_channel_for_leader_bake():
 def test_extract_room_peqs_skips_right_channel_filters_and_warns(caplog):
     """The extractor serves the SOLO re-emit path: it must return the
     left/solo chain only and stay blind to leader-bake right-channel
-    filters (the leader apply path composes from stored profiles).
-    Blindness must be LOUD, not silent: re-emitting from this extraction
-    alone would drop the follower's correction, so seeing *_r* filters
-    logs a WARNING (the no-silent-failure rule)."""
+    filters (the leader apply path composes from stored profiles)."""
     import logging
 
     yaml = emit_sound_config(
@@ -382,8 +368,7 @@ def test_extract_room_peqs_stays_quiet_on_solo_configs(caplog):
 def test_playback_pipe_path_emits_file_sink_for_the_bonded_leader():
     """The bonded-leader playback axis: playback becomes a File sink
     writing the shared stereo program to snapserver's FIFO; capture and
-    the rest of the config are untouched. Pairs with room_peqs_right
-    (the leader-bake combo)."""
+    the rest of the config are untouched."""
     yaml = emit_sound_config(
         SoundProfile(enabled=True, curve_id="harman", simple_eq=SimpleEq()),
         room_peqs=[PeqFilter(freq=80.0, q=4.0, gain=-3.0)],
@@ -422,9 +407,7 @@ def test_playback_pipe_path_none_is_byte_identical_solo():
 
 def test_playback_pipe_path_requires_rate_adjust_off():
     """A File sink has no output clock — rate_adjust has nothing to steer,
-    and the synced chain's ONE rate-tracker is snapclient. The emitter
-    fails loud instead of silently emitting a config whose rate_adjust
-    flag is a lie."""
+    and the synced chain's ONE rate-tracker is snapclient."""
     import pytest
 
     with pytest.raises(ValueError, match="enable_rate_adjust=False"):
@@ -437,13 +420,7 @@ def test_playback_pipe_path_requires_rate_adjust_off():
 
 def test_playback_pipe_path_format_stays_pinned_regardless_of_playback_format():
     """D4 (wide-output-path program): the pipe sink's format is
-    DEFAULT_PIPE_SINK_FORMAT, decoupled from playback_format. No monkeypatch
-    needed — the guard is a pure ``is not None`` presence check now (SF1 fix:
-    the old ``!= DEFAULT_PLAYBACK_FORMAT`` comparison mixed a live global with
-    a def-time-bound default and could diverge), so passing a wide value
-    directly is enough to prove it would be refused rather than honored (see
-    the raise test below) — this test proves the OTHER half: the pipe sink
-    never reads playback_format for its emitted format at all."""
+    DEFAULT_PIPE_SINK_FORMAT, decoupled from playback_format."""
     yaml = emit_sound_config(
         SoundProfile(enabled=False),
         enable_rate_adjust=False,
@@ -460,8 +437,7 @@ def test_playback_pipe_path_format_stays_pinned_regardless_of_playback_format():
 def test_playback_pipe_path_with_explicit_playback_format_raises_regardless_of_value():
     """The ValueError case: playback_format is not applicable to a pipe sink
     at all, so passing it EXPLICITLY — even a value that happens to equal
-    today's DEFAULT_PLAYBACK_FORMAT — is refused. Genuinely a presence check
-    (``is not None``), not a "does it match the current default" check."""
+    today's DEFAULT_PLAYBACK_FORMAT — is refused."""
     import pytest
 
     with pytest.raises(ValueError, match="different axes"):
@@ -483,9 +459,7 @@ def test_playback_pipe_path_omitted_never_raises_even_after_the_default_rebinds(
     is rebound after this module was imported (the exact scenario a
     ``!= DEFAULT_PLAYBACK_FORMAT`` body-level comparison gets wrong, because
     it compares a LIVE global against playback_format's def-time-bound
-    default — two different bindings the moment they diverge). The sentinel
-    (``str | None = None``) guard sidesteps this: omitted means None,
-    unconditionally, regardless of what the module global currently reads."""
+    default — two different bindings the moment they diverge)."""
     import jasper.sound.camilla_yaml as camilla_yaml
 
     monkeypatch.setattr(camilla_yaml, "DEFAULT_PLAYBACK_FORMAT", "S32_LE")
@@ -678,10 +652,6 @@ def _stereo_topology():
 
 def _room_prefix(yaml_text: str, channel: int = 0) -> list[str]:
     """The chain's ROOM segment: everything before the preference frame.
-
-    The preference frame is a fixed 15 filters on every graph now, so a
-    test about room PEQs or channel delays asserts its own subject rather than
-    respelling the frame.
     """
     names = _pipeline_names(yaml_text, channel)
     inner = names.split("[", 1)[1].rsplit("]", 1)[0]
@@ -753,9 +723,6 @@ def _unconfigured_draft():
 
 def _composite_mono_topology():
     """A mono cabinet on a dual-Apple composite sink.
-
-    outputd fans the program across the child DACs, so Camilla channel *i* is
-    not physical output *i*. This is the shape a fold would actively break.
     """
     from jasper.audio_routes.output_topology import OutputTopology
 
@@ -812,13 +779,6 @@ def test_master_gain_folds_both_program_channels_only_onto_a_declared_mono_outpu
     make_topology, fold_output
 ):
     """One full-range speaker on a 2-channel amp must hear the WHOLE program.
-
-    An identity mixer drops the program's right channel into the output a mono
-    topology never declared, so the box plays half the record. The fold sums
-    both channels onto the one declared output at the clip-safe
-    ``MONO_SUM_GAIN_DB``, and ONLY for an explicit mono layout whose
-    channel-to-output mapping is proven index-wise — a composite sink fans the
-    program inside outputd, so folding there breaks a working multi-DAC box.
     """
     import yaml as yaml_lib
 
@@ -863,9 +823,6 @@ def test_master_gain_folds_both_program_channels_only_onto_a_declared_mono_outpu
 
 def test_mono_fold_is_refused_when_it_would_leave_an_output_live():
     """The fold and the complement mute are two halves of one answer.
-
-    Either half alone emits program on an output the topology does not assign,
-    so the emitter refuses rather than shipping a graph nobody meant.
     """
     from jasper.sound.camilla_yaml import FLAT_GRAPH_WIDTH
 
@@ -884,10 +841,6 @@ def test_mono_fold_is_refused_when_it_would_leave_an_output_live():
 
 def test_composite_sink_is_never_index_muted():
     """A dual-Apple composite puts L on output 0 and R on output 2.
-
-    outputd fans the stereo program across the child DACs, so Camilla channel 1
-    is NOT physical output 1 there. Muting by index would silence a working
-    speaker, so the emitter must decline.
     """
     from jasper.audio_routes.output_topology import OutputTopology
     from jasper.sound.camilla_yaml import emit_flat_outputd_cutover_config
@@ -925,10 +878,6 @@ def test_composite_sink_is_never_index_muted():
 
 def test_out_of_width_assignment_is_never_index_muted():
     """A claim on output 5 proves the graph is not addressing outputs by index.
-
-    Muting every channel of a 2-wide graph would ship a silently silent
-    speaker. The emitter declines; the runtime contract then refuses the
-    unmuted graph out loud, which is the fail-loud direction.
     """
     from jasper.audio_routes.output_topology import OutputTopology
     from jasper.sound.camilla_yaml import emit_flat_outputd_cutover_config
@@ -984,10 +933,6 @@ def test_muted_outputs_none_and_empty_are_byte_identical_to_default():
 
 def test_muted_outputs_leaves_the_CLAIMED_channel_byte_identical():
     """Muting one channel must not perturb the other's chain.
-
-    The claimed output is the one the household actually hears; the only
-    permitted difference between the golden graph and a width-matched one is
-    the muted channel's own Filter step plus the mute's filter definition.
     """
     profile = SoundProfile(enabled=False)
     baseline = emit_sound_config(profile)
@@ -1023,12 +968,6 @@ def test_every_width_this_emitter_uses_is_one_the_ring_accepts():
 @pytest.mark.parametrize("width", [2, 3, 4, 8])
 def test_width_moves_the_outputs_and_never_the_program(width):
     """A wide graph gains OUTPUTS; the program it carries stays stereo.
-
-    Capture is the program lane (Ring A) and so is the ``master_gain`` mixer's
-    ``in``; only playback and the mixer's ``out`` follow ``width``. Widening in
-    the mixer is the roleful emitter's shape too (``{in: 2, out: output_count}``
-    in ``jasper.active_speaker.camilla_yaml``). The loud-output clamp is
-    non-negotiable at every width.
     """
     import yaml as yaml_lib
 
@@ -1061,10 +1000,6 @@ def test_a_wide_graph_carries_the_program_and_mutes_every_other_output(
     fold_output,
 ):
     """Width 4: the program reaches its declared dests, the rest are silent.
-
-    The fold in particular sums the PROGRAM's channels, never the output
-    width's — a 4-wide mono graph still sums exactly two, at the same clip-safe
-    gain a 2-wide one uses.
     """
     import yaml as yaml_lib
 
@@ -1269,12 +1204,6 @@ def _wide_mono_topology(output_index: int):
 def test_the_plan_withholds_a_fold_onto_an_output_past_the_program(output_index):
     """A mono box whose one output sits past the program's channels gets mutes
     but NO fold.
-
-    The complement equality holds for it, so nothing else in the plan withholds
-    — but only a program channel can carry a fold. Offering one would raise out
-    of ``render_flat_cutover_configs``, which has no guard behind it, turning a
-    deploy-time render into an abort instead of a typed refusal. The mute half
-    is unaffected.
     """
     from jasper.sound.camilla_yaml import (
         emit_flat_outputd_cutover_config,
@@ -1370,11 +1299,6 @@ def test_production_call_shape_corrupt_topology_renders_the_golden_without_raisi
     tmp_path, monkeypatch
 ):
     """A corrupt topology must not take the RENDER down.
-
-    The renderer declines to guess and emits the unmuted graph; the statefile
-    guard is what fails closed on the same corrupt artifact, and it can say why.
-    A raise here would abort the deploy at the render step with a traceback
-    instead.
     """
     from jasper.sound.camilla_yaml import emit_flat_outputd_cutover_config
 

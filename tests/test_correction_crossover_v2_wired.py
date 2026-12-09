@@ -357,10 +357,6 @@ def _capture_half(tmp_path, *, factory=None, script=None):
 @pytest.mark.parametrize("watched", [False, True])
 async def test_the_capture_half_records_across_the_play_and_places_the_bytes(tmp_path, watched):
     """One transaction, one answer: the path names bytes that exist.
-
-    The ordering is the pre-roll guarantee and the reason play and capture are
-    not two seams here — a recorder armed after the first sample has already
-    lost the part of the answer the analysis needs most.
     """
     order: list[str] = []
     half = _capture_half(tmp_path, script=[
@@ -390,10 +386,6 @@ async def test_a_recorder_that_will_not_roll_refuses_before_any_excitation(
     tmp_path,
 ):
     """`StimulusCaptureError` BEFORE the play, so nothing was emitted.
-
-    Wrapped rather than let through as its own `WiredCaptureError`: the play
-    transaction classifies an escaping `OSError` as a failed emission, which
-    would report a play that never happened.
     """
     played: list[str] = []
 
@@ -424,11 +416,6 @@ async def test_the_plays_own_failure_reaches_the_transaction_unchanged(
 ):
     """A half that re-wrapped it would report a lost recording for a failed
     emission, and the transaction's whole classification would move here.
-
-    An ``OSError`` on purpose: it is a type the half DOES wrap for its own
-    faults, so a half that put the play inside that same guard would pass every
-    weaker pin and fail this one. The live device is still released — an escape
-    that left the recorder holding ALSA would wedge the next stimulus.
     """
     opened: list = []
 
@@ -456,10 +443,6 @@ async def test_a_capture_that_cannot_be_placed_says_so_after_the_play(
     tmp_path,
 ):
     """The other side of the play: the room heard it and the bytes were lost.
-
-    The transaction reads `played` off its own flag, so this becomes a banked
-    record with an empty path and `stimulus_not_captured` on it — never a
-    silent empty one.
     """
     played: list[str] = []
     # A bundle root that is a FILE: the capture's own `mkdir` then raises where
@@ -923,10 +906,8 @@ async def test_a_short_measure_take_is_kept_unless_it_is_the_last_at_the_mark(
         tmp_path, box, preset, where, measured, kept):
     """Each MEASURE take reads the tweeter's alignment SNR short at the plan's gains, so
     each plays there or 3.3 dB louder on the tweeter (each case's bearing and whether it
-    played the raise). At the mark a short take asks the raise: it is kept when a later
-    take there plays it, and the last take at the mark replays at it (ADR-0345). Off the
-    mark a short take is kept and asks no raise, so the next take plays the plan, at the
-    mark too. A kept take shares each driver's set with the takes after it (ADR-0433)."""
+    played the raise).
+    See ADR-0345, ADR-0433."""
     request = request_for_preset(run_preset(preset, **where), level=LevelPolicy(level_db=-20))
     plays, sets = await _run_short_tweeter(tmp_path, box, request)
 
@@ -1236,8 +1217,8 @@ def test_host_aims_only_check_at_the_first_spots_target(monkeypatch, caplog, sen
 def test_each_banked_curve_carries_the_band_its_window_trusts(monkeypatch, caplog, pose, readable, high):
     """Each banked curve carries the band its window trusts, from its take's
     pose, the declared cone of the drivers that played and the declared room:
-    a gated curve's floor is the gate's, and an ungated curve has none. An
-    unreadable room banks the curves without one and says so (ADR-0366 §3)."""
+    a gated curve's floor is the gate's, and an ungated curve has none.
+    See ADR-0366."""
     records = SimpleNamespace(enrich=None, after_bank=None)
     conductor = _conductor(FlowSeams(), index_phase_map={1: "verify"})
 
@@ -1447,8 +1428,8 @@ _TAKE_RECORD_KEYS = frozenset({
 def test_every_take_banks_one_record_shape(tmp_path, monkeypatch, box, name, layout, candidates, phase, kind, targets):
     """A take of every purpose banks the same keys, naming its run, preset,
     layout, pose, targets and its stop's purpose, a CHECK take its speaker
-    program's; a CHECK take banks no curves (ADR-0383, #2902). Every row of the
-    run manifest points at its take's record and holds nothing else (ADR-0395)."""
+    program's; a CHECK take banks no curves (ADR-0383, #2902).
+    See ADR-0395."""
     preset = run_preset(name, layout)
     request = request_for_preset(preset, mover=preset.mover or "human", candidates=candidates)
     planned = next(capture for capture in plan_run.prepare_plan_captures(request, roles_bands=_roles())

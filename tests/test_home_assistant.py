@@ -3,23 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Unit tests for jasper.service_state.home_assistant.HAClient — mock HTTP, no network.
-
-Uses httpx.MockTransport (the same pattern as tests/test_bus.py) so the
-test suite is fully hermetic and matches the repo convention.
-
-Coverage:
-  - the outcome buckets (ok / network / timeout / auth / agent_error /
-    intent_miss / parse_error / not_ha)
-  - response shape parsing (action_done, query_answer, error, ssml)
-  - conversation_id lifecycle: reuse within TTL, drop on
-    continue_conversation=False, drop on TTL expiry, accept HA's
-    rotation
-  - agent_id / language pass-through in the request body
-  - URL normalization (trailing slash, /api suffix)
-  - probe_health (GET /api/), config (GET /api/config), list_agents
-    (GET /api/states with conversation.* filter)
-  - the no_valid_targets-with-speech case (success=True because the
-    text is non-empty, per the multi-speaker-benign convention)
 """
 from __future__ import annotations
 
@@ -91,9 +74,7 @@ def test_system_prompt_ha_configured_defaults_to_true():
 
 def test_system_prompt_ha_nudge_uses_configured_hostname():
     """Multi-speaker households (jts2.local, jts3.local) see the right
-    URL — the speaker the user is talking to, not a hardcoded default.
-    This was the staff-review-fix bug: the original prompt hardcoded
-    jts.local."""
+    URL — the speaker the user is talking to, not a hardcoded default."""
     from jasper.voice.prompt import build_system_instruction
     prompt = build_system_instruction(
         location="", ha_configured=False, hostname="jts2.local",
@@ -271,12 +252,7 @@ async def test_process_reads_ssml_when_plain_missing():
 
 async def test_process_no_intent_match_is_speakable_but_logged_as_intent_miss():
     """HA returns response_type=error + a useful speech string ("Sorry,
-    I am not aware of …"). The outcome bucket flags it as intent_miss
-    for log forensics, but `success=True` because we have text worth
-    speaking. The model speaks HA's exact wording rather than a
-    generic paraphrase — HA knows which device the user named, we
-    don't, and "Sorry, I am not aware of any device called bedroom xyz"
-    is strictly more helpful than "Home Assistant couldn't find that."
+    I am not aware of …").
     """
     def handler(request):
         return httpx.Response(200, json=_conversation_response(
@@ -309,8 +285,7 @@ async def test_process_no_intent_match_is_speakable_but_logged_as_intent_miss():
 async def test_process_no_valid_targets_with_speech_is_intent_miss_but_speakable():
     """no_valid_targets is documented as benign in multi-speaker homes —
     HA's speech text is still useful to surface, and `success` reflects
-    "is the speech speakable" not "did the intent succeed". The model
-    speaks HA's text verbatim."""
+    "is the speech speakable" not "did the intent succeed"."""
     def handler(request):
         return httpx.Response(200, json=_conversation_response(
             speech="I couldn't find a device matching that.",

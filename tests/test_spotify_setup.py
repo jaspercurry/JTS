@@ -3,29 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Tests for the Spotify-account setup wizard's PKCE flow plumbing.
-
-The wizard's OAuth flow spans two separate HTTP requests: /start (which
-generates the PKCE verifier and authorize URL) and /oauth-callback or
-/paste-callback (which exchanges the code for a token). spotipy's
-SpotifyPKCE generates the verifier+challenge lazily inside
-`get_authorize_url()` and stores them on the instance only. A fresh
-SpotifyPKCE in the callback handler has neither, and `get_access_token`
-regenerates BOTH if either is None — so the verifier you carefully
-restored gets clobbered, the new verifier doesn't match the challenge
-Spotify already saw, and the exchange fails with
-`invalid_grant: code_verifier was incorrect`.
-
-Two production bugs caught here:
-
-  1. (2026-05-09 morning) The wizard didn't persist the verifier at
-     all. Every OAuth attempt 400'd silently behind a status banner.
-
-  2. (2026-05-09 afternoon) The wizard persisted the verifier but not
-     the challenge. spotipy's regeneration guard fired and clobbered
-     both, even though the verifier was set. Same 400 from Spotify.
-
-The test_pkce_exchange_uses_restored_verifier check exercises the
-actual exchange POST with a mocked HTTP transport.
 """
 from __future__ import annotations
 
@@ -60,12 +37,6 @@ def test_pkce_exchange_uses_restored_verifier():
     the HTTP transport, call get_access_token, and assert that the
     verifier in the POST payload is the ORIGINAL one (not a regenerated
     value).
-
-    This is the test that would have caught both production bugs:
-    the original "didn't persist anything" miss and the second
-    "persisted only the verifier" miss. Setting only code_verifier
-    leaves code_challenge=None, which trips spotipy's regeneration
-    guard inside get_access_token and clobbers our verifier.
     """
     _spotipy_or_skip()
     from spotipy.oauth2 import SpotifyPKCE
@@ -134,8 +105,7 @@ def test_pkce_exchange_uses_restored_verifier():
 def test_setting_only_verifier_is_clobbered_by_spotipy():
     """Negative test: confirms that the obvious-but-wrong fix (setting
     just `code_verifier` and leaving `code_challenge=None`) does NOT
-    work. Pinning this behaviour so a future cleanup pass doesn't
-    "simplify" the code back into the broken state.
+    work.
     """
     _spotipy_or_skip()
     from spotipy.oauth2 import SpotifyPKCE
@@ -327,11 +297,7 @@ def test_probe_all_health_invalidate_drops_cache(tmp_path):
 def test_probe_all_health_caches_failure_as_empty_buildresult(tmp_path):
     """A transient failure in build_clients (e.g. Registry.load raised
     or spotipy import error) currently caches an empty BuildResult for
-    the full TTL. This is the trade-off documented in the wizard code:
-    keep the page renderable, accept up to 60s of stale "no accounts".
-
-    Pin the behavior so future refactors are deliberate about the
-    choice rather than silently swapping to "re-try every render."""
+    the full TTL."""
     from jasper.web import spotify_setup as ss
     ss._invalidate_health_cache()
     calls = {"n": 0}

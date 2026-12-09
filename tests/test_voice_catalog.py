@@ -1,10 +1,4 @@
 """Tests for the voice provider catalog's barge-in capability declaration.
-
-Each ``ProviderCatalogEntry`` declares an ``interrupt_reconcile`` kind — the
-"pack" metadata the robust-barge-in packs branch on instead of testing
-provider name. These tests pin that every registry entry carries a valid,
-resolvable declaration and that the four known providers map to the kinds
-documented in the "Provider Interruption Contract".
 """
 from __future__ import annotations
 

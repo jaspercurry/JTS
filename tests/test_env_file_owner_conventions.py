@@ -3,26 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Ratchet: every production writer of a single-writer env file names itself.
-
-AGENTS.md's Map section requires every single-writer ``/var/lib/jasper/*.env``
-file to name its writer in a ``# Written by <owner>.`` header. ``write_env_file``,
-``locked_update_env_file`` and ``locked_transform_env_file`` all accept an
-``owner=`` kwarg for exactly this (see their docstrings in
-``jasper/platform/env_file.py`` / ``jasper/platform/atomic_io.py``); ``owner`` stays optional
-rather than required because ``locked_upsert_env_file`` — the text-preserving
-sibling used by the audio-hardware and fan-in coupling reconcilers — has no
-such parameter at all (it folds per-key edits onto raw text rather than
-rendering a header via ``format_env_text``), and because one call
-(``jasper/audio_hardware/reconcile.py`` writing ``BASE_ENV_PATH``, i.e.
-``/etc/jasper/jasper.env``) targets a genuinely multi-writer file that must
-NOT claim single ownership. This test is the AST-based ratchet in place of
-that required-kwarg enforcement, in the style of
-``test_atomic_io_conventions.py``: every OTHER call to the three header-aware
-writers, in production code, must pass ``owner=``.
-
-Deliberately scans ``jasper/`` only, not ``tests/``: test fixtures seed env
-files that are not the wizard-owned single-writer kind this invariant is
-about, and requiring ``owner=`` there would be churn with no reader.
 """
 from __future__ import annotations
 

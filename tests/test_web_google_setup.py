@@ -3,28 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Hardware-free tests for the migrated /assistant/google/ wizard.
-
-Covers two things:
-
-1. Canonical render — each of the three state renderers
-   (`_setup_wizard_html`, `_redirect_uri_page_html`, `_management_html`)
-   emits the canonical document shell: the `/assets/app.css` link, the
-   `.app-header` top bar, the `<meta name="jts-csrf">` tag, the hidden
-   `csrf_token` form field, the page's ES module, and the page CSS link.
-   These also assert the migration removed the legacy chrome (no old
-   shell/style markers, no inline `<script>` in the body, no
-   `jtsConfirmSubmit`/`window.confirm`).
-
-2. Routing + behaviour preserved — the handler returned by `_make_handler`
-   is driven through a fake request, with the `_common` plumbing patched so
-   the test stays hardware-free. Asserts: GET / renders the right state,
-   GET /callback exchanges the code and restarts voice, unknown POSTs 404,
-   CSRF failure rejects, /setup-credentials validates + persists, /start
-   begins OAuth, /remove + /default mutate the registry, and an unknown GET
-   404s.
-
-The public surface (`_index_html` analogue render fns, `make_server`,
-`main`) is asserted importable so `jasper/web/__main__.py` keeps working.
 """
 from __future__ import annotations
 
@@ -172,10 +150,7 @@ def test_connection_details_client_id_not_in_inline_js():
 
 class _FakeHandler:
     """Minimal stand-in for the request I/O the wizard's dispatcher and
-    route bodies touch. The route bodies are closures over `cfg`, so only
-    `do_GET` / `do_POST` are bound onto this instance; everything below the
-    dispatcher runs for real (including the CSRF guard `@form_guarded`
-    applies), which is why POSTs carry a real body and cookie."""
+    route bodies touch."""
 
     def __init__(self, path: str, body: bytes = b"", cookie: str = ""):
         self.path = path
@@ -290,9 +265,7 @@ def _cfg(**over):
 def _flash(send_see_other_mock) -> str:
     """Return the user-visible message from the most recent send_see_other
     call. Most routes call `send_see_other(self, "./", flash="…")`, so the
-    text lands in the `flash` kwarg, not the URL. A direct
-    `send_see_other(self, url)` (the OAuth-start redirect) has no flash;
-    this returns the URL in that case so callers can match either."""
+    text lands in the `flash` kwarg, not the URL."""
     call = send_see_other_mock.call_args
     if call.kwargs.get("flash"):
         return call.kwargs["flash"]
@@ -678,9 +651,7 @@ def test_callback_with_long_error_caps_the_flash_cookie():
 
 def test_the_callback_access_log_never_carries_the_authorization_code(caplog):
     """Google returns the single-use authorization code as `?code=…` on the
-    callback request line, which the stdlib hands to `log_message` verbatim.
-    The query string is dropped before the record exists, so the code cannot
-    reach the journal even if no redaction pattern happened to match it."""
+    callback request line, which the stdlib hands to `log_message` verbatim."""
     handler_cls = google_setup._make_handler(_cfg())
     fake = _FakeHandler("/callback")
     log_message = handler_cls.log_message.__get__(fake, handler_cls)

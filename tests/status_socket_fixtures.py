@@ -4,10 +4,6 @@
 
 """Reusable AF_UNIX STATUS-socket test doubles: a one-response server and
 an in-process fake socket.
-
-Deliberately free of any ``jasper`` import so a leaf unit test for
-:mod:`jasper.platform.status_socket` can use it without dragging a
-package it does not exercise into the run.
 """
 
 from __future__ import annotations
@@ -23,11 +19,6 @@ from types import TracebackType
 
 class _AcceptLoopSocket:
     """Shared AF_UNIX accept-loop plumbing for the server fixtures below.
-
-    Binds under a fresh tempdir, runs the accept loop on a background
-    thread, and tears both down on exit. Subclasses supply per-connection
-    behaviour via :meth:`_handle_connection` and may narrow
-    ``_serve_errors`` to the exceptions their own handler can raise.
     """
 
     _serve_errors: tuple[type[BaseException], ...] = (OSError,)
@@ -130,11 +121,6 @@ class JsonStatusSocket(_AcceptLoopSocket):
 class DribblingStatusSocket(_AcceptLoopSocket):
     """Accept a ``STATUS`` request and dribble one byte every
     ``interval_seconds`` forever — never a complete reply, never a close.
-
-    Models a wedged or malicious peer: a per-operation ``settimeout`` (what a
-    hand-rolled reader arms) never fires because each byte arrives inside the
-    window, so only a reader with a TOTAL deadline across the whole read can
-    escape this without an outer test harness forcing it.
     """
 
     def __init__(self, *, name: str = "dribble.sock", interval_seconds: float = 0.1) -> None:

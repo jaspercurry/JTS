@@ -3,14 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Channel-routed program graph emission (Wave 2 deliverable A).
-
-The v2 crossover conductor plays one 2-channel program WAV through a static
-CamillaDSP graph that routes program capture ch0 -> woofer output path and ch1 ->
-tweeter output path (design §5.4). These tests pin: role-routed mixing, the
-protected-neutral filter set on the physical output channels, the 0 dB ceiling,
-the build-time protective-floor gate, and the build-and-prove return contract —
-including the adversarial pre-split-HP shape that ``tweeter_guard_present`` must
-reject even where ``output_highpass_protected`` alone would false-PASS.
 """
 from __future__ import annotations
 

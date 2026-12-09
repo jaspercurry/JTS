@@ -3,11 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The journal is redacted by construction (:mod:`jasper.platform.logging_setup`).
-
-These tests drive real records through the real root handler rather than
-through caplog, whose own handler is not the one under test — and whose
-presence on the root logger would make ``basicConfig`` a no-op, so each test
-takes the root logger away from pytest for the duration.
 """
 from __future__ import annotations
 
@@ -64,10 +59,6 @@ def test_json_events_remain_parseable_after_redaction(monkeypatch, capsys, field
 @pytest.mark.parametrize("lazy_arg", [False, True])
 def test_a_secret_never_reaches_the_stream(capsys, template, secret, lazy_arg):
     """Both record shapes redact: a pre-built message, and ``msg % args``.
-
-    The args path is its own case — the filter reads ``getMessage()``, so a
-    secret passed as a lazy log argument is only covered because the
-    interpolation happens before the patterns run.
     """
     with bare_root_logger():
         configure_logging()
@@ -123,10 +114,6 @@ def test_a_scrub_failure_fails_closed_for_the_traceback_too(monkeypatch, capsys)
 
 def test_a_logger_outside_jasper_is_redacted_too(capsys):
     """The filter is on the handler, not on the ``jasper`` logger.
-
-    An httpx/urllib3 record carrying a query-string key lands in the same
-    journal and has to be scrubbed by the same pass; moving the filter onto
-    the ``jasper`` logger would silently stop covering it.
     """
     with bare_root_logger():
         configure_logging()
@@ -141,10 +128,6 @@ def test_a_logger_outside_jasper_is_redacted_too(capsys):
 
 def test_a_record_is_redacted_once(monkeypatch):
     """One pass per record, not one per filtered handler.
-
-    A ``jasper.*`` record reaches both the journal handler and the flight
-    recorder's ring. ``redact_secrets`` is the whole per-line cost of this
-    PR on a Pi Zero 2 W, so the second filtered handler must be free.
     """
     passes = []
     real = logging_setup.redact_secrets
@@ -165,9 +148,7 @@ def test_a_record_is_redacted_once(monkeypatch):
 
 def test_a_handler_root_already_carried_is_redacted_too():
     """`logging.basicConfig` no-ops entirely when root already has a handler,
-    so the filter cannot be left to it. A process where anything (a
-    dependency, an earlier bootstrap) put a handler on root first must not
-    silently run its whole life unredacted."""
+    so the filter cannot be left to it."""
     with bare_root_logger() as root:
         foreign = logging.StreamHandler(io.StringIO())
         root.addHandler(foreign)
@@ -185,10 +166,7 @@ def test_a_handler_root_already_carried_is_redacted_too():
 
 def test_the_pre_redaction_message_is_not_kept_on_the_record():
     """The record a leak was found in must not carry the original text
-    onward. An f-string call site puts the secret in `record.msg` itself, so
-    a sink reading a stashed copy would re-publish exactly the line the
-    filter just scrubbed — and the flight recorder used to key a
-    process-lifetime dict on it."""
+    onward."""
     secret = "sk-live-abc123456789"
     record = logging.LogRecord(  # the f-string shape: msg carries the value
         "jasper.x", logging.WARNING, __file__, 1,
@@ -242,15 +220,7 @@ def test_the_pre_redaction_message_is_not_kept_on_the_record():
 )
 def test_the_secret_word_rule_spares_its_own_placeholder(message, expected):
     """`_SECRET_WORD_RE` must not re-match its own `<redacted>` placeholder,
-    mirroring the guard `_AUTHORIZATION_RE` already carries. A literal
-    substitution (e.g. `wifi._readable_nmcli_error` scrubbing an
-    echoed PSK) can put that placeholder into a quoted `log_event` value
-    before this filter ever sees it; re-matching it let the greedy value
-    class swallow the value's closing quote. The guard is
-    a token boundary, not a prefix: a real secret beside the placeholder,
-    or glued directly onto it, still redacts (over-redacting into the
-    field's own closing quote there is pre-existing, unrelated behaviour,
-    untouched by this guard)."""
+    mirroring the guard `_AUTHORIZATION_RE` already carries."""
     record = logging.LogRecord(
         "jasper.x", logging.WARNING, __file__, 1, message, (), None,
     )
@@ -297,12 +267,6 @@ def _installs_its_own_handler(tree: ast.AST) -> bool:
     ``addHandler`` in source order: ``ast.walk`` is a whole-tree scan with no
     positional relationship to the call, so the safe direction — a loud
     false positive over a silent pass — wins either way).
-
-    Out of scope: a name bound via a walrus (``:=``) or tuple/sequence
-    unpacking, a dynamic lookup (``getattr(logging, "basicConfig")()``), and
-    a root logger reached through something other than a direct name
-    binding — a function's return value, an attribute, a container element —
-    none of which a shape-based scan resolves.
     """
     bootstrap_names: set[str] = set()
     root_names: set[str] = set()
@@ -347,20 +311,6 @@ def _installs_its_own_handler(tree: ast.AST) -> bool:
 
 def test_configure_logging_is_the_only_logging_bootstrap():
     """No process may reach the journal around the redacting filter.
-
-    Covers the four ways a module installs a handler for itself:
-    ``basicConfig``, ``logging.config.dictConfig``/``fileConfig``, and an
-    ``addHandler`` on the root logger, including one reached through a local
-    name bound anywhere in the module. See ``_installs_its_own_handler`` for
-    what is still out of scope.
-
-    Scans every Python tree that ships to the Pi — ``jasper/``, ``scripts/``
-    and ``deploy/`` — not just the product package.
-
-    Remove this ratchet when
-    ``logging.basicConfig`` stops being how the tree installs its journal
-    handler (a systemd ``JournalHandler``, say): the scanned shape would no
-    longer be the bypass.
     """
     offenders = {
         path.relative_to(_REPO).as_posix()

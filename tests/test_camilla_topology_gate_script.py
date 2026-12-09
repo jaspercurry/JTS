@@ -3,11 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Hardware-free coverage for deploy/bin/jasper-camilla-topology-gate.
-
-Covers the shell gate and the Python surfaces on both sides of it: the stamps
-jasper.audio_routes.output_topology publishes, the record
-jasper.control.camilla_topology_gate_state reads back, and jasper-doctor's
-check_camilla_topology_gate.
 """
 from __future__ import annotations
 
@@ -114,9 +109,7 @@ def test_only_a_projection_bump_makes_two_stamps_incomparable(
 ) -> None:
     """Stamps of ONE projection compare by digest, whatever their prefix; only a
     bump — a code change to what the fingerprint hashes — makes two digests
-    measurements of different things. Then neither their difference nor their
-    equality is a verdict, so the start is allowed and the allow line names the
-    two versions it declined to compare."""
+    measurements of different things."""
     gate = _Gate(tmp_path)
     gate.stamp(unproved, proved)
 
@@ -276,10 +269,6 @@ def test_a_real_failed_convergence_refuses_the_real_gate(
 ) -> None:
     """The whole chain with nothing stubbed: a real convergence writes real
     stamps beside a real statefile, and the real ExecCondition script reads them.
-
-    The two halves the unit tests cannot see together — a convergence that
-    proved nothing leaves CamillaDSP refused, and the next one that proves a
-    graph lets it start.
     """
     from tests.test_runtime_convergence import (
         _boot_convergence_paths,

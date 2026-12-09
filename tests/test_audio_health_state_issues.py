@@ -5,11 +5,6 @@
 """`state_issues`: the incident-row builder `AudioHealthSampler._tick` and
 ADR-0178's parked-transport tests feed with the same signal-path/service-state
 facts `compose_audio_health` already classified.
-
-`compose_audio_health`'s own verdicts (signal_path, source cards, overall)
-stay pinned in test_audio_health.py; these pin only the rows this module
-raises from them — a household-off drift, a required companion service
-failing, and a stopped CamillaDSP with no other surface (#2163).
 """
 
 from __future__ import annotations
@@ -23,10 +18,6 @@ from .audio_health_fixtures import _CAMILLA_CLEAN_STOP, _airplay, _compose, _out
 
 def test_a_deaf_content_source_is_an_issue_a_healthy_one_is_not() -> None:
     """#3458: outputd emitting silence it did not intend read `clean` here.
-
-    Every other input to the signal path — the backend, both watchdogs, the
-    xrun counts — stays healthy through it, so the verdict outputd publishes
-    is the only thing that can move this off green.
     """
     deaf = _compose(outputd=_outputd(content_deaf=True))
     assert deaf["signal_path"]["code"] == "output_deaf"

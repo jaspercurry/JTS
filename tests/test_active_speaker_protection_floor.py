@@ -3,23 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Contract pins for the declared tweeter protection floor (issue #2491).
-
-A crossover candidate below the tweeter's own declared protective high-pass
-floor used to pass unseen. Three layers now hold it:
-
-* the clamp: the derived defense-in-depth high-pass (``2.0 x fc``) is raised
-  to the declared floor, so it never follows a low corner DOWN;
-* the crossover preview discloses a below-floor candidate at confirm time;
-* the apply-time gate,
-  ``camilla_yaml.gates._assert_tweeter_crossover_honours_declared_floor``
-  (section (g)), refuses a below-floor corner at the baseline emitter and
-  invents no floor where the operator declared none.
-
-The two real-box fixtures in ``tests/fixtures/active_speaker_protection_floor_20260814/``
-are design drafts captured from jts.local's first sanctioned composite arm
-(issue #2491's closing comment), their stored declarations moved to the
-current shape (#2902): the 2000 Hz draft that produced the 4000 Hz protective
-high-pass, and the honestly re-issued 5000 Hz draft that did arm.
 """
 
 from __future__ import annotations
@@ -323,19 +306,6 @@ def test_declared_floor_reader_takes_the_strictest_highpass_and_nothing_else() -
 def test_the_crossover_corner_reader_takes_the_highest_because_highpasses_compound(
 ) -> None:
     """``max``, not ``min``: cascaded high-passes compound.
-
-    The preset-side half of the reader pair. The test above pins the
-    DECLARATION's strictest high-pass; this pins the strictest crossover corner
-    that high-passes a role, which is the other number the emit gate compares.
-    A role high-passed at both 800 Hz and 2500 Hz is protected to 2500, so
-    taking the lowest would refuse a fully-protected branch on account of a
-    section that is not the one doing the protecting.
-
-    Ported here by the PR that deleted the offline crossover search. This rule's
-    only direct exercise used to be a candidate-vs-preset corpus that lived
-    beside the search's own candidate-side twin (``candidate_space``'s
-    ``strictest_highpass_hz``), and it went with them; the rule it was covering
-    is on the shipped apply path and stays.
     """
 
     topology = mono_output_topology()
@@ -441,11 +411,6 @@ def test_baseline_emit_refuses_a_below_floor_crossover_by_name(caplog) -> None:
 
 def test_baseline_emit_accepts_a_crossover_exactly_at_the_declared_floor() -> None:
     """The boundary, matched to the shared predicate rather than chosen afresh.
-
-    ``>=``: a driver rated to cross at 5000 Hz may cross at 5000 Hz (owner
-    ruling 2026-08-17). The emit gate and the apply-path re-check reach that
-    answer through the SAME shared predicate,
-    ``driver_protection.protection_highpass_floor_satisfied``.
     """
 
     topology = mono_output_topology()
@@ -472,12 +437,6 @@ def test_baseline_emit_accepts_a_crossover_above_the_declared_floor() -> None:
 
 def test_baseline_emit_invents_no_floor_where_the_operator_declared_none() -> None:
     """The never-nanny direction, and the one place this gate could over-block.
-
-    An undeclared floor is ``None``, and the shared predicate honours it. That
-    is NOT a hole: substituting the class-default code policy here would
-    invent a bound the operator never declared (the
-    2026-08-14 never-nanny ruling). A 2000 Hz crossover with no declared floor
-    is exactly what it was before this gate existed.
     """
 
     topology = mono_output_topology()
@@ -502,16 +461,6 @@ def test_the_gate_refuses_a_declared_floor_with_no_readable_crossover_corner(
     caplog,
 ) -> None:
     """Fail-closed: an unreadable corner must not pass as "nothing to compare".
-
-    Unreachable through the emitters today -- ``ActiveSpeakerPreset.validate()``
-    requires a region for every adjacent driver pair, so a validated 2-way
-    preset always has a tweeter-upper corner, and the emitters validate before
-    they call this gate. Pinned anyway because it is the direction that fails
-    DANGEROUSLY: a future preset shape that could not name its tweeter corner
-    must refuse, not sail through on a ``None``. The rule lives in the shared
-    predicate (absent high-pass against a real floor is not satisfied), so this
-    also pins that the gate reads its answer from there rather than
-    short-circuiting on a missing value.
     """
 
     topology = mono_output_topology()
@@ -530,21 +479,6 @@ def test_the_commissioning_flow_still_stages_a_below_floor_graph_on_purpose(
     tmp_path: Path,
 ) -> None:
     """The scope boundary, pinned so a later widening has to argue with a test.
-
-    The gate deliberately does NOT run on the startup / commissioning
-    emitters. Staging a below-floor graph is how the layer above it produces its
-    actionable refusal: staging emits, publishes both facts onto the metadata,
-    and the load gate refuses BY NAME with a remedy. Gating the emitter would
-    replace that with a bare exception thrown from under the commissioning flow
-    -- and would leave the load gate untestable against the one artifact it
-    exists to catch, which is what sections (c)-(e) above depend on.
-
-    Exercised through ``_stage``, which really runs an ungated emitter
-    (``emit_active_speaker_commissioning_config`` — staging's emitter, NOT the
-    startup one, despite the artifact's name). The companion test below covers
-    both by calling them directly, because asserting a preset field
-    here would pass just as happily on a build that HAD widened the gate,
-    making this documentation rather than a pin.
     """
 
     topology = mono_output_topology()
@@ -564,13 +498,6 @@ def test_the_commissioning_flow_still_stages_a_below_floor_graph_on_purpose(
 @pytest.mark.parametrize("emitter", ["startup", "commissioning"])
 def test_the_ungated_emitters_still_emit_a_below_floor_graph(emitter: str) -> None:
     """The other half of the scope boundary — one case per ungated emitter.
-
-    The test above reaches only the emitter STAGING happens to call. Widening
-    the gate to the other one would leave it green, so each is called here
-    directly with the same below-floor preset. Both must emit: the staged
-    anchor is all-muted and its protective high-pass is clamped to the declared
-    floor; a below-floor design is refused on the apply path
-    (``crossover_declaration.assert_crossover_honours_declared_floor``).
     """
 
     topology = mono_output_topology()

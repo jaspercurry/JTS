@@ -3,14 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Tests for the two-tier Spotify-preempt escalation in jasper.mux.
-
-Tier 1 (existing): Spotify Web API `PUT /me/player/pause` via spotipy.
-Tier 2 (added 2026-05-22): `systemctl try-restart librespot.service` if
-Tier 1 fails and librespot is still active. Tier 2 still matters after the
-fan-in cutover: an un-pauseable librespot owns its private fan-in lane, stays
-alive, and is summed with the new winner until it releases that lane.
-The user's contract ("we cannot have both played at the same time")
-requires us to force a release.
 """
 from __future__ import annotations
 
@@ -33,9 +25,7 @@ def mux(tmp_path):
 def _mock_broker(*, ok: bool = True, rc: int = 0, error: str | None = None):
     """Replacement for jasper-control's restart broker client
     (restart_broker.manage_units, which jasper-mux now calls via
-    asyncio.to_thread instead of shelling out to systemctl). Records every
-    call and returns a configurable result dict. manage_units never raises —
-    a failed restart surfaces as {"ok": False}, exactly like production."""
+    asyncio.to_thread instead of shelling out to systemctl)."""
     captured: dict[str, list] = {"calls": []}
 
     def fake(*units, **kwargs):
@@ -179,9 +169,7 @@ async def test_web_api_prefers_active_device_when_available(mux, monkeypatch):
 
 async def test_web_api_falls_through_to_inactive_device(mux, monkeypatch):
     """If no account has JTS as is_active, the second pass should still
-    try inactive JTS devices. Real-world rationale: Spotify's is_active
-    flag lags behind player state by multiple seconds; librespot can be
-    audibly playing while Web API still says is_active=False."""
+    try inactive JTS devices."""
     monkeypatch.setenv("JASPER_SPEAKER_NAME", "JTS")
     inactive = _FakeSpClient("primary", [
         {"name": "JTS", "id": "jts-inactive", "is_active": False},
@@ -228,9 +216,7 @@ async def test_web_api_pause_exception_on_one_account_tries_next(
 
 class _HangingSpClient:
     """spotipy stand-in whose .sp call blocks until released. Models a
-    hung Spotify API socket (no server response). The blocking happens
-    inside a worker thread via asyncio.to_thread, exactly as the real
-    spotipy HTTP call would."""
+    hung Spotify API socket (no server response)."""
 
     def __init__(self, name, devices, *, hang_on):
         import threading
@@ -259,10 +245,7 @@ def _clamp_wait_for(monkeypatch):
     """Clamp the wait_for timeout *as seen by jasper.mux* to a tiny value
     so a hung pause_playback call trips the timeout in milliseconds
     instead of the production 5 s, keeping the test fast while still
-    exercising the real wrap. Returns the unclamped wait_for so the
-    test's own outer guard isn't shortened. devices()'s bound lives on
-    Router.devices_named and is controlled separately (DEVICES_TIMEOUT_SEC),
-    not through this patch."""
+    exercising the real wrap."""
     real_wait_for = asyncio.wait_for
 
     async def fast_wait_for(aw, timeout):

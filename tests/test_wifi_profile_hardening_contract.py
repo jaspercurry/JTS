@@ -3,20 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Drift guard for the NetworkManager profile-hardening contract.
-
-The same resilience profile — autoconnect on, retry forever, power-save off,
-link-local IPv6 on —
-is written from THREE places so a recovered profile is as resilient as a
-freshly-connected one:
-
-  1. the /wifi/ wizard          jasper.net.wifi._harden_wifi_profile
-  2. install-time              deploy/lib/install/renderers.sh  tune_wifi_for_airplay
-  3. WiFi recovery             deploy/bin/jasper-wifi-guardian  harden_profile
-
-They can't share code (one Python, two bash standalone root scripts), so this
-test pins the key+value set across all three. If a future change adds a key or
-changes a value in one writer and not the others, this fails — keeping the
-contract single-source-of-truth in spirit even though it lives in three files.
 """
 from __future__ import annotations
 
@@ -42,10 +28,7 @@ REQUIRED_PAIRS = [
 
 
 def _python_harden_argv() -> list[str]:
-    """The actual nmcli argv the wizard's hardening hook issues (mocked).
-
-    Tests real behaviour, not source text — so a docstring that merely
-    mentions the keys can't make this pass."""
+    """The actual nmcli argv the wizard's hardening hook issues (mocked)."""
 
     captured: dict[str, list[str]] = {}
 

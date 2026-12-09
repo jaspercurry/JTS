@@ -3,39 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Issue #2291 Phase 0 — preserved-behavior pins for candidate serialization.
-
-The serialization of
-:class:`~jasper.active_speaker.measured_crossover_candidate.MeasuredCrossoverCandidate`
-is one of the "strong bones" #2291 lists as preserve-don't-replace, so these
-pins state its round-trip and identity properties.
-
-**Scope: only the gaps.** ``tests/test_active_speaker_measured_crossover_candidate.py``
-already pins the field-level story thoroughly — every alignment refusal, the
-per-field fingerprint sensitivity for ``program_id`` / ``analysis`` /
-``role_attenuations_db`` / ``delay_us`` / ``polarity`` / ``linearization`` /
-``exclusion_evidence`` and the tamper check. This file adds the three
-properties that file does not reach:
-
-1. **``source_preset`` participates in the fingerprint.** It is the only
-   member of ``_core()`` with no ``test_fingerprint_changes_with_*`` pin, and
-   it is the member that carries the *crossover sections* — the exact identity
-   #2291's acceptance criteria name ("Proposal fingerprints change when any
-   committed Fc/section/trim/filter/evidence identity changes"). The jts3
-   incident this issue is grounded in is a two-Fc defect, so an Fc that can
-   move without moving the candidate's identity is precisely the hole the
-   migration must not open.
-2. **A fully-populated candidate round trips.** The existing round trips vary
-   one optional field at a time; a real session's candidate carries alignment,
-   linearization and exclusion evidence at once.
-3. **The round trip survives real JSON text.** The candidate bank reopens
-   ``candidate.json`` with ``json.loads`` — so the live apply path compares a
-   text-decoded payload against a freshly-computed ``to_dict()``. Every
-   existing round-trip test hands ``from_mapping`` the in-memory dict and never
-   crosses that encode/decode boundary.
-
-Values are the jts3 run's own (issue #2291 "Evidence and scope"): the
-−13.01298 dB tweeter trim, the 1,648.7 Hz selected candidate
-and the 2,000 Hz configured session.
 """
 
 from __future__ import annotations
@@ -82,9 +49,6 @@ def _candidate(
 
 def _fully_populated() -> MeasuredCrossoverCandidate:
     """The shape a real session emits: every optional field carries data.
-
-    The alignment is present so the round trip covers the delay/polarity triple
-    rather than the ``None``/``None``/``None`` default.
     """
 
     return _candidate(
@@ -116,22 +80,6 @@ def _fully_populated() -> MeasuredCrossoverCandidate:
 
 def test_the_fingerprint_moves_when_the_candidates_crossover_section_moves():
     """#2291's headline identity claim, at the candidate boundary.
-
-    The jts3 candidate emitted 1,648.7 Hz while the conductor's own
-    ``self._fc_hz`` still read 2,000 Hz. The migration's fix is one
-    ``CandidateAcousticContext`` owning both the Fc and the sections, and the
-    check that it worked is that the committed Fc is *inside the fingerprint*:
-    two candidates that differ only in their crossover section's ``fc_hz`` are
-    two different candidates, so a swap cannot pass the ``candidate_tampered``
-    gate or the apply endpoint's ``expected_candidate_fingerprint`` review.
-
-    ``source_preset`` is a member of ``_core()`` today, so this passes on
-    current main — it is a characterization pin, not a bug report. It is
-    written because no existing test asserts it: every OTHER ``_core()``
-    member has a ``test_fingerprint_changes_with_*`` in
-    ``test_active_speaker_measured_crossover_candidate.py`` and this one does
-    not, which is how a refactor could drop the preset from the fingerprinted
-    core and take a green suite with it.
     """
 
     selected = _candidate(_preset(fc_hz=JTS3_SELECTED_FC_HZ))
@@ -170,17 +118,6 @@ def test_the_fingerprint_moves_when_any_other_committed_section_field_moves(
     region_change: dict[str, object],
 ):
     """``fc_hz`` is not a special case — the whole section is committed.
-
-    The section's filter order and its polarity/delay routing are as much a
-    part of "what graph did we propose" as the corner frequency is, and the
-    proposal fingerprint has to cover all of it. Parameterized rather than
-    written as one preset mutation so a partial regression (the fingerprint
-    still moves for ``fc_hz`` but no longer for ``order``) fails on its own
-    row instead of hiding behind a sibling assertion.
-
-    ``target_type`` is deliberately absent: ``SUPPORTED_CROSSOVER_TYPES`` holds
-    only ``LinkwitzRiley``, so there is no second valid value to vary and a row
-    for it would assert on a construction refusal rather than on identity.
     """
 
     base = _candidate()
@@ -195,10 +132,6 @@ def test_the_fingerprint_moves_when_any_other_committed_section_field_moves(
 
 def test_a_fully_populated_candidate_round_trips_through_from_mapping():
     """Every optional field carries data at once, not one at a time.
-
-    The existing per-field round trips each vary a single optional field over
-    an otherwise-default candidate. This is the shape an actual session emits
-    — alignment, linearization, outcome, and exclusion evidence together.
     """
 
     candidate = _fully_populated()
@@ -220,18 +153,6 @@ def test_a_fully_populated_candidate_round_trips_through_from_mapping():
 
 def test_a_fully_populated_candidate_round_trips_through_real_json_text():
     """The live apply path's own boundary: ``json.dumps`` → ``json.loads``.
-
-    The candidate bank reads ``candidate.json`` with ``json.loads`` and hands the decoded
-    mapping to ``from_mapping``, which compares it against a freshly-computed
-    ``to_dict()`` and refuses ``candidate_tampered`` on any difference. So the
-    encode/decode step is inside the tamper check's blast radius, and no
-    existing test crosses it — they all pass the in-memory dict straight back.
-
-    What this actually pins is that nothing in the candidate survives only as
-    a non-JSON type: a float that round trips to a different repr, a tuple
-    that decodes as a list, or an ``int``/``float`` distinction the comparison
-    would reject. ``-13.01298`` and ``1648.7`` are the jts3 values and are
-    exactly the kind of number a naive re-serialization loses.
     """
 
     candidate = _fully_populated()
@@ -250,24 +171,6 @@ def test_a_fully_populated_candidate_round_trips_through_real_json_text():
 
 def test_a_three_way_candidates_two_sections_both_survive_the_round_trip():
     """"Crossover sections", plural — the case the fixtures never build.
-
-    Every successfully-constructed candidate in
-    ``tests/test_active_speaker_measured_crossover_candidate.py`` uses the
-    two-way preset: ONE region, two roles. Its three-way fixture appears only
-    in a construction-*refusal* test, where the candidate never completes and
-    so never reaches ``to_dict()``/``from_mapping()``. Nothing anywhere round
-    trips a candidate whose ``crossover_regions`` tuple has length > 1 or
-    whose trims cover three roles.
-
-    That matters for #2291 specifically: the planner contract it introduces is
-    a ``CandidateAcousticContext`` that "owns the candidate Fc and crossover
-    sections together", and #1703 has three-way in view. A serialization bug
-    that kept only the first region, or collapsed the tuple, is invisible to
-    the current fixtures because they only ever have one region to keep.
-
-    Alignment names the tweeter rather than the mid: the mid belongs to BOTH
-    regions, and ``_region_for_role`` fails closed on that ambiguity (already
-    pinned by ``test_candidate_rejects_delay_role_ambiguous_across_regions``).
     """
 
     preset = ActiveSpeakerPreset.from_mapping(copy.deepcopy(_three_way_preset()))

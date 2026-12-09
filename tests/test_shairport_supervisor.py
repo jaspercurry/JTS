@@ -3,22 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Unit tests for jasper.control.shairport_supervisor.
-
-Tests drive `_tick` directly with a probe/gate/restart trio overridden
-on a subclass. This sidesteps the `run()` sleep loop entirely and pins
-the policy contract:
-
-  - Threshold consecutive probe failures → exactly one restart
-  - Active-session gate suppresses restart without resetting the counter
-  - Rate limit blocks a second supervisor-driven restart in-window
-  - Probe success resets the counter
-  - Probe exception → counted as a failure
-  - Gate exception → fails safe to "active" (no restart)
-  - Deliberately disabled unit (is-enabled=disabled) idles the
-    supervisor — no restart, no counter growth, resumes on re-enable
-
-A separate group exercises the default RTSP probe against a real
-asyncio TCP server.
 """
 from __future__ import annotations
 
@@ -263,10 +247,7 @@ async def test_dead_shairport_unit_bypasses_mpris_unknown_and_restarts(
 
 async def test_disabled_unit_is_never_restarted(monkeypatch):
     """The 2026-07-10 regression: AirPlay toggled OFF at /sources/
-    leaves shairport-sync is-enabled=disabled + inactive. MPRIS is
-    unknown and the unit is inactive — byte-for-byte the dead-unit
-    bypass shape above — but the stop is deliberate, so the supervisor
-    must idle instead of reviving a source the household turned off."""
+    leaves shairport-sync is-enabled=disabled + inactive."""
     async def unknown_probe(*args, **kwargs):
         return None
 
@@ -662,8 +643,7 @@ async def test_default_probe_sends_rfc_2326_options():
 async def test_bonded_follower_parks_the_probe():
     """The dumb-follower profile deliberately stops shairport-sync; the
     wedge probe must idle (no probe, no WARN buildup, no restart) and
-    say so in the snapshot. Recovery: the first un-parked tick probes
-    again from a clean counter."""
+    say so in the snapshot."""
     sup = _FakeSupervisor(failure_threshold=3)
     sup.parked = True
     sup.shairport_parked_by_role = lambda: sup.parked  # type: ignore[method-assign]

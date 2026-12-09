@@ -3,11 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """PEQ designer: greedy peak-fit on synthetic frequency responses.
-
-The PEQ designer is the "make it audibly better" step. If it picks
-filters that don't match the dominant peaks, the corrected room
-sounds the same as the uncorrected one. These tests pin the
-behavior on synthetic curves with known peak structure.
 """
 from __future__ import annotations
 
@@ -32,9 +27,7 @@ def _log_freqs(n: int = 480) -> np.ndarray:
 
 def _bell(freqs: np.ndarray, fc: float, q: float, gain_db: float) -> np.ndarray:
     """Synthetic bell-shape used to construct test responses with
-    known peaks. Same shape PEQ uses internally for residual
-    estimation, so the designer's answer should be very close to the
-    truth here."""
+    known peaks."""
     return peq._bell_response_db(freqs, fc, q, gain_db)
 
 
@@ -42,9 +35,7 @@ def _rbj_peaking_db(
     freqs: np.ndarray, fc: float, q: float, gain_db: float, fs: float = 48000.0,
 ) -> np.ndarray:
     """TRUE RBJ peaking-EQ biquad magnitude in dB — the actual shape
-    CamillaDSP realizes from (freq, q, gain). Used to build test rooms
-    and to realize designed filters, so a pin is NOT self-referential
-    with peq._bell_response_db (the internal model bell)."""
+    CamillaDSP realizes from (freq, q, gain)."""
     A = 10.0 ** (gain_db / 40.0)
     w0 = 2.0 * np.pi * fc / fs
     alpha = np.sin(w0) / (2.0 * q)
@@ -95,10 +86,7 @@ def test_cuts_only_skips_dips():
 
 def test_cuts_and_boosts_handles_dip():
     """With cuts_only=False, the designer is allowed to fill a dip
-    with a boost. With max_boost=+3 dB and a 6 dB dip, the algorithm
-    may stack two +3 dB filters at the same frequency to fully fill
-    the dip — that's expected greedy behavior; refining 'don't
-    redundantly stack' is Phase 2."""
+    with a boost."""
     freqs = _log_freqs()
     target_db = _flat_target(freqs)
     measured = -_bell(freqs, fc=120.0, q=3.0, gain_db=6.0)  # dip

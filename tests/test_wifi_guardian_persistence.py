@@ -3,18 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Tests for jasper.net.wifi_guardian_persistence.
-
-Covers the storage layer for the WiFi profile guardian:
-  - round-trip write/read of (SSID, PSK, key_mgmt)
-  - atomic write doesn't leave .tmp leftovers
-  - mode 0600 (PSK in the file)
-  - failure modes: missing file, empty stash, wpa-eap rejected
-  - PSK never appears in caplog records
-
-The fsync-on-parent-dir step is best-effort and silently degraded on
-filesystems that don't support it (tmpfs in some CI runners) — we test
-the contents land correctly but don't try to assert on the directory
-inode metadata.
 """
 from __future__ import annotations
 
@@ -224,8 +212,7 @@ def test_psk_never_appears_in_log_records(tmp_path, caplog):
 def test_write_failure_is_raised_for_callers_to_handle(tmp_path, monkeypatch):
     """Unlike mic_mute_persistence (which swallows), this module's
     write_stash raises so the wizard's hook can log a warning AND
-    surface the drift via doctor. The actual swallow happens one layer
-    up — see `_stash_after_saved` in jasper.net.wifi."""
+    surface the drift via doctor."""
     import jasper.platform.atomic_io as atomic_io_mod
 
     def boom(*args, **kwargs):

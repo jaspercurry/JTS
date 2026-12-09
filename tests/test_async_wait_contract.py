@@ -3,34 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Contract tests for bounded event waits in concurrency tests.
-
-Two promises are pinned here.
-
-Behaviour: `wait_signalled` fails fast when a signal never arrives, and
-names the producing task's exception as the cause. That second half is
-the point — the failure mode this guards against swallows the real error
-on a task nobody awaits, so a bare timeout would leave the next reader
-with nothing to go on.
-
-Structure: NO async test anywhere under tests/ may coordinate through a
-bare `await <event>.wait()` in its own body, except the shrinking
-allowlist in `KNOWN_UNBOUNDED_WAITS`. Such a test hangs forever when its
-producer dies before signalling — a lock budget missed on a loaded box,
-say — and the producer's real exception stays swallowed on a task nobody
-awaits. CI's Linux runners are quiet enough that these never hang there,
-so the global pytest-timeout backstop never fires on them either; this
-static guard is the only thing that catches the pattern at CI time.
-
-Structure, second half: nor may one bound such a wait so tightly that the
-bound becomes a deadline the test has to beat — see
-`SMALL_BOUNDED_WAIT_THRESHOLD_S`. The unbounded guard alone cannot see
-that shape, because a `wait_for` bounds whatever it encloses no matter
-how small its timeout is.
-
-Both allowlists are two-sided ratchets, mirroring
-`tests/test_atomic_io_conventions.py`: a new offender fails, AND a stale
-entry fails, so a list can only shrink. They are the burn-down lists for
-the sites each bug class already has — not permission to add more.
 """
 
 from __future__ import annotations
@@ -90,9 +62,6 @@ _REPO_ROOT = Path(__file__).resolve().parents[1]
 
 def _nodes_under_nested_defs(fn: ast.AsyncFunctionDef) -> set[int]:
     """Ids of nodes belonging to functions defined inside `fn`.
-
-    A producer coroutine's own `await release.wait()` is driven by the
-    test body, so it is not the hazard this guard is about.
     """
 
     nested: set[int] = set()
@@ -150,10 +119,6 @@ def _unbounded_waits(fn: ast.AsyncFunctionDef) -> list[int]:
 
 def _timeout_literal(call: ast.Call) -> float | None:
     """`call`'s timeout when it is written as a plain number, else None.
-
-    A variable or expression is not guessed at — the guard has no way to
-    know what it holds. That is also why `wait_signalled`'s own internal
-    `asyncio.wait_for(event.wait(), timeout)` is not a candidate.
     """
 
     node: ast.expr | None = None
@@ -199,12 +164,6 @@ def _flagged_tests(
     detect: Callable[[ast.AsyncFunctionDef], list[int]],
 ) -> dict[tuple[str, str], list[int]]:
     """Every async test under tests/ whose own body `detect` flags.
-
-    Scoped to `async def test_*` exactly as the unbounded guard is, and
-    each detector drops nodes under nested defs for the same reason: a
-    helper coroutine's wait is driven by the test body, not by pytest.
-    Both choices are deliberate, and together they are why a helper module
-    like tests/_async_wait.py is out of scope without being named here.
     """
 
     offenders: dict[tuple[str, str], list[int]] = {}
@@ -239,10 +198,6 @@ def _small_bounded_tests() -> dict[tuple[str, str], list[int]]:
 
 def test_no_new_test_coordinates_through_an_unbounded_event_wait() -> None:
     """A bare `await <event>.wait()` in a test body can hang forever.
-
-    When the producing task dies before signalling — a lock budget missed
-    on a loaded box — nothing ever wakes the test, and the producer's real
-    exception stays swallowed on a task nobody awaits.
     """
 
     offenders = _offending_tests()
@@ -270,10 +225,6 @@ def test_no_new_test_coordinates_through_an_unbounded_event_wait() -> None:
 
 def test_no_new_test_bounds_an_event_wait_below_the_hang_breaker_floor() -> None:
     """A tight `wait_for` bound on an event wait is a deadline in disguise.
-
-    It looks bounded, so the unbounded guard passes it, but nothing reads
-    the timeout as a promise: the test just has to reach its signal before
-    the bound, and on a loaded box it sometimes does not.
     """
 
     offenders = _small_bounded_tests()
@@ -333,9 +284,6 @@ def test_guard_accepts_bounded_and_idiomatic_waits() -> None:
 
 def test_guard_still_flags_an_unbounded_wait_named_like_asyncio_wait() -> None:
     """Relaxing for `timeout=` must not relax for a bare event wait.
-
-    `asyncio.Event.wait()` accepts no arguments, so no true instance of the
-    hazard can carry a `timeout=` keyword — but pin it rather than assume it.
     """
 
     tree = ast.parse(
@@ -394,10 +342,6 @@ async def test_wait_signalled_fails_fast_instead_of_hanging() -> None:
 
 async def test_wait_signalled_names_the_dead_producer_as_the_cause() -> None:
     """The reason the fix exists: report the swallowed producer error.
-
-    Mirrors the real failure — a producer dies on its lock budget before
-    reaching `set()`, stranding the waiter. A bare timeout would hide
-    why; this must surface the producer's own exception.
     """
 
     stranded = asyncio.Event()

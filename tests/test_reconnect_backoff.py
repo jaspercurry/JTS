@@ -63,13 +63,7 @@ def test_caps_at_max_backoff():
 
 
 def test_terminal_failure_polls_on_the_slow_interval():
-    """A failure retrying cannot fix drops to the slow poll.
-
-    The classification, not the attempt number, picks the schedule —
-    so a terminal outage never climbs back onto the exponential ramp
-    however long it lasts. The interval is pinned outright: an edit
-    that leaves it merely above the 60 s cap would still hammer the
-    provider all day. See issue #3855."""
+    """A failure retrying cannot fix drops to the slow poll."""
     from jasper.platform.backoff import (
         RECONNECT_BACKOFF_JITTER_FRACTION,
         RECONNECT_MAX_BACKOFF_SEC,

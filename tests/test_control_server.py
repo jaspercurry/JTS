@@ -3,17 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Core control-server tests: dispatch, request guards, and lifecycle.
-
-Covers what ``jasper.control.server`` itself owns — the route table and
-its install-profile policy, the host/origin/body guards, the
-household-credential gate on /grouping/set, leader forwarding for a paired
-follower, and the ThreadingHTTPServer's own lifecycle. Route bodies are
-tested beside the ``jasper.control.handlers`` mixin that owns them, in the
-sibling ``test_control_server_<concern>.py`` modules — including each
-concern's own active-speaker-setup block (volume's in
-``test_control_server_volume.py``, grouping's in
-``test_control_server_grouping.py``). ``jasper.control.state_aggregate``'s
-own pure functions are tested in ``test_control_state_aggregate.py``.
 """
 
 from __future__ import annotations
@@ -496,8 +485,7 @@ def test_service_actions_without_heartbeat_is_a_noop():
 def test_serve_forever_loop_drives_heartbeat_bumps():
     """End-to-end plumbing: serve_forever's poll loop (the thing
     WatchdogSec is guarding) is what produces progress bumps — no
-    requests needed. A wedged loop therefore stops bumping by
-    construction."""
+    requests needed."""
     import threading
 
     server = _make_loopback_control_server()
@@ -990,9 +978,6 @@ def _pair_household(monkeypatch, tmp_path, secret="hh-secret-value"):
 
 def _unpair_household(monkeypatch, tmp_path):
     """Point household_credential at an absent file (NOT yet paired).
-
-    Unpaired => verify() fail-safe-accepts, so /grouping/set is open: the
-    deliberate bootstrap window (the secret is distributed over that very route).
     """
     import jasper.control.household_credential as hc
 
@@ -1085,8 +1070,7 @@ def test_follower_with_deleted_secret_can_be_rebonded(
 ):
     """RECOVERY regression: a follower whose household_secret was DELETED (the
     2026-05-23 ext4-loss class) must be re-bondable — fail-safe accept on absent,
-    then re-adopt. Proves self-heal survives file loss (would be bricked by a
-    fail-CLOSED gate)."""
+    then re-adopt."""
     import jasper.control.household_credential as hc
 
     base, _ = server_with_coordinator

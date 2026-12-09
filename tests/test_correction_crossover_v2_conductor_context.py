@@ -109,10 +109,7 @@ _REAL_SWEEP_DURATION_LIMIT = excitation_safety_plan_mod.effective_sweep_duration
 @pytest.fixture(autouse=True)
 def _stub_non_topology_inputs(monkeypatch):
     """Stub every conductor-context input EXCEPT topology/playback-device
-    resolution — the bug under test. Real preset and driver-safety shapes are
-    exercised elsewhere (tests/test_crossover_v2_conductor.py);
-    stubbing them here keeps this module focused on the one seam that shipped
-    broken and untested.
+    resolution — the bug under test.
     """
     preset = load_active_speaker_preset()  # bundled 2-way default, real object
     monkeypatch.setattr(commission_wiring, "resolve_capture_preset", lambda topo: preset)
@@ -183,10 +180,6 @@ def _patch_topology(monkeypatch, topology: OutputTopology) -> None:
 
 def _passive_status(topology: OutputTopology) -> dict[str, Any]:
     """A subless passive box's status, from the PRODUCTION derivation.
-
-    A summed target is a claim about two branches, so ``active`` is honestly
-    False and there is no ``setup`` block — both are questions about an active
-    crossover this speaker does not have.
     """
     from jasper.active_speaker import measurement
 
@@ -295,16 +288,6 @@ def test_a_stale_baseline_topology_opens_the_session_and_says_so(
     monkeypatch, caplog,
 ):
     """Wave 7j: the topology-staleness block becomes a disclosure.
-
-    A rotated `topology_config_fingerprint` used to make `setup.status`
-    `blocked`, and this chokepoint refuses anything that is not `ready` — so
-    renaming a speaker group, a display-only string that reaches no clamp and
-    no emitted filter, refused the measure session outright. The session now
-    opens and the fact is said once, here, rather than on every `/state` poll.
-
-    A declared fact that DOES gate still gates, one step downstream: this test
-    stops at `resolve_conductor_context`'s setup check, and the driver-safety
-    evaluation below it is untouched.
     """
     from jasper.active_speaker._common import BASELINE_TOPOLOGY_CHANGED
 
@@ -355,10 +338,7 @@ def test_explicit_env_playback_device_is_honored(monkeypatch):
 def test_driver_spacing_m_resolver_default_pins_todays_unknown_behavior(monkeypatch):
     """#1864: with no declared spacing, the real resolver must return
     ``None`` -- UNKNOWN, never the forced ``0.0`` this context field used to
-    hardcode regardless of any declaration. ``None`` and a declared ``0.0``
-    both leave ``MeasurementGeometry.parallax_us()`` at 0.0 (self-cancelling
-    at the mic position, per the field's own docstring), so this is a pure
-    disclosure fix, not a behavior change for an undeclared speaker."""
+    hardcode regardless of any declaration."""
     topo = _topology(HIFIBERRY_DAC8X.id, 8, card_id="DAC8")
     _patch_topology(monkeypatch, topo)
 
@@ -422,9 +402,7 @@ def test_context_caps_equal_admission_caps_with_jts3_declaration(monkeypatch):
     reviewer proved the derived ceiling was inert here (context caps
     {tweeter: -65} vs admission caps {tweeter: -35} as the derivation stood
     then, before the absolute hedge was retired 2026-08-20; composed CHECK
-    pilot -65.01). Runs the REAL resolver against a REAL confirmed safety profile
-    plus a declaration-shaped draft, and asserts the context caps EQUAL what
-    admission resolves with the same inputs — one derivation, two consumers.
+    pilot -65.01).
     """
     from jasper.active_speaker.driver_safety import compute_driver_safety_profile
     from jasper.active_speaker.measurement import active_driver_targets

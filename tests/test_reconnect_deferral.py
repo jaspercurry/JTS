@@ -3,10 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Unit tests for `Deferred` — the shared hold-then-fire primitive in
-`jasper.voice._supervisor`.
-
-It is provider-agnostic (no genai/openai import), so its tests live in this
-un-gated module rather than under the genai-skipped provider test files."""
+`jasper.voice._supervisor`."""
 from __future__ import annotations
 
 from jasper.voice._supervisor import Deferred
@@ -24,9 +21,7 @@ def test_deferred_reconnect_request_clear_pending():
 
 def test_deferred_reconnect_fire_if_pending_fires_once_and_clears():
     """When pending, fire_if_pending() calls the fire callback exactly
-    once, clears the flag, and returns True. A second call with no new
-    request is a no-op returning False — the mechanism that keeps a
-    later turn release from firing a spurious second reconnect."""
+    once, clears the flag, and returns True."""
     d = Deferred()
     calls: list[int] = []
     d.request()

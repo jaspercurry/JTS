@@ -3,11 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Tests for the active-speaker commissioning bundle (jasper/active_speaker/bundles.py).
-
-Covers: info.json's required fields, artifact manifest mechanics (owned by
-jasper.audio_measurement.bundles), the capture write path, retention,
-and the fail-soft contract — a bundle write failure must never block the
-capture/apply path recording it.
 """
 
 from __future__ import annotations

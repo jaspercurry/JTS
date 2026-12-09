@@ -3,13 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """ADR-0178: the four named parks of the one-audio-transport rule.
-
-Each class gets ONE parametrized pin (it parks, naming its tracked issue or
-its remedy) and ONE kill test (the nearest working shape it must not bite) —
-the latter being the whole risk of this feature: jts.local runs a ring-armed
-roleful composite TODAY and must never see a composite park.
-
-Structured fields only. The prose beside each class is presentation.
 """
 
 from __future__ import annotations
@@ -54,10 +47,6 @@ _ARMED = {OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR: "1"}
 
 def _stereo_plus_subwoofer() -> OutputTopology:
     """Passive stereo mains plus a subwoofer: roleful, but NOT active-crossover.
-
-    ``requires_roleful_graph`` is True (the sub), and the ACTIVE ring width
-    resolves at 3 — so this reaches class (c)'s site and is stopped only by
-    the active-crossover narrowing.
     """
     from tests.active_speaker_fixtures import _topology
 
@@ -114,11 +103,6 @@ def _left_only() -> OutputTopology:
 
 def _mono_awaiting_its_output() -> OutputTopology:
     """A mono layout that still resolves NO ring — the class's live trigger.
-
-    A CLEAN mono box is ring-eligible now, so what still reaches this class is
-    a mono contract carrying ISSUES: here a full-range channel with no physical
-    output yet. The class stays defined and stays exercised; what changed is
-    which mono boxes trip it.
     """
     from tests.active_speaker_fixtures import _topology
 
@@ -138,13 +122,6 @@ def _mono_awaiting_its_output() -> OutputTopology:
 
 def _composite_subwoofer_only() -> OutputTopology:
     """A ROLEFUL composite whose ACTIVE ring width does not resolve.
-
-    One subwoofer output makes the box roleful (so it is not the passive
-    shape #2982 tracks) while leaving the driven width at 1, below the ring
-    accept-set's floor — so ``active_ring_channels_for_topology`` answers
-    ``None`` and this reaches the composite branch with nothing else stopping
-    it. The narrowest shape that proves the passive-only discriminator is
-    load-bearing rather than shadowed by the no-ring gate above it.
     """
     return _composite_topology(
         [
@@ -162,11 +139,6 @@ def _composite_subwoofer_only() -> OutputTopology:
 
 def _composite_stereo_plus_subwoofer() -> OutputTopology:
     """The ADR-0189 exception: a COMPOSITE sink whose ACTIVE width resolves.
-
-    Same roleful-but-not-active-crossover shape as
-    :func:`_stereo_plus_subwoofer`, on a two-child composite sink. The
-    hardware reconciler arms the endpoint marker for this class, so (armed,
-    no active modes) is its normal serving state rather than a mismatch.
     """
     return _composite_topology(
         [
@@ -282,8 +254,8 @@ def test_ring_armed_roleful_composite_does_not_park():
 def test_a_roleful_composite_with_no_active_ring_is_not_the_passive_park():
     """A composite made roleful by one subwoofer output resolves no ACTIVE
     ring width, so it reaches the composite branch — and must still not be
-    reported as the PASSIVE shape #2982 tracks. It is outside ADR-0178's four
-    classes and this module names no park for it."""
+    reported as the PASSIVE shape #2982 tracks.
+    See ADR-0178."""
     state = transport_eligibility.snapshot(_composite_subwoofer_only(), {})
     assert state["status"] == "unclassified"
     assert state["parks"] == []
@@ -298,11 +270,7 @@ def test_a_roleful_non_composite_shape_is_not_the_mono_park():
 
 
 def test_a_clean_passive_mono_box_is_ring_eligible_and_does_not_park():
-    """The flip. A mono cabinet rides the same 2-channel Ring B every passive
-    box does — its mono-ness is the CamillaDSP graph's fold plus hard mute,
-    downstream of every ring end — so nothing about it is unresolved and no
-    class names it. The CLASS itself stays defined; retirement is a separate
-    change, after hardware verification."""
+    """The flip."""
     from jasper.active_speaker.output_contract import (
         RING_STEREO_PROGRAM_CHANNELS,
         ring_channels_for_topology,
@@ -364,21 +332,13 @@ def test_converged_active_endpoint_does_not_park():
 )
 def test_a_marker_armed_member_is_served_and_does_not_park(env):
     """THE CUTOVER, from the park's side: a marker-armed member PLAYS.
-
-    The grouping reconciler arms the marker on every dumb member it can serve,
-    and outputd serves it — it selects the dac-content return ring as the box's
-    sole content source. Parking that box would report a speaker that is audibly
-    working, and hand its household "ungrouping it brings sound back".
     """
     assert transport_eligibility.snapshot(_full_range_stereo(), env)["status"] == "ok"
 
 
 def test_the_marker_beside_a_declared_bridge_parks_under_its_own_name():
     """OUTPUTD REFUSES THIS PAIR, so the box is silent with every unit green.
-
-    Reachable rather than theoretical: `jasper-fanin-coupling-auto` writes the
-    bridge into the FIRST env layer on every pass, so a member whose grouping
-    layer failed to clear it lands here (ADR-0220).
+    See ADR-0220.
     """
     parks = transport_eligibility.snapshot(
         _full_range_stereo(),
@@ -405,10 +365,6 @@ def test_an_unarmed_lane_does_not_park(env):
 
 def test_the_grouped_park_reads_the_key_the_ring_module_owns():
     """The classifier and the ring identity must name ONE key.
-
-    The literal above is what pins it: if the owner module's value drifts, the
-    classifier would silently watch a key nothing writes and the park would go
-    quiet.
     """
     from jasper.dsp_control.fanin_coupling import DAC_CONTENT_LANE_ENV
 
@@ -475,8 +431,7 @@ def test_a_box_in_two_classes_reports_both():
 def test_a_corrupt_topology_file_is_not_a_healthy_box(tmp_path, monkeypatch):
     """A REAL corrupt file, not a monkeypatched raise: the fail-soft loader
     degrades corruption to an empty draft, which classifies as not-configured
-    and would report a rotted box as healthy on all three surfaces. The strict
-    loader is what makes `unavailable` reachable."""
+    and would report a rotted box as healthy on all three surfaces."""
 
     corrupt = tmp_path / "output_topology.json"
     corrupt.write_text("{not json at all", encoding="utf-8")
@@ -578,17 +533,7 @@ def test_an_unproven_endpoint_is_named_without_naming_a_park(
     monkeypatch, topology, env, unproven, expected_reason
 ):
     """ADR-0184: a width resolves, nothing armed the endpoint, no class names it.
-
-    ``requires_roleful_graph`` is True for a subwoofer box, so the ACTIVE width
-    resolves and every topology class is skipped; ``active_modes`` is empty, so
-    the endpoint class is scoped out. The doctor's greenest verdict said nothing
-    at all about it. It now carries a REASON instead — an operator signal its
-    own reader declares to be neither a park nor a household claim, so the row
-    stays ``ok`` and the reason is what a consumer branches on.
-
-    ``armed_no_modes`` names a DIFFERENT boolean (ADR-0189), which is why
-    ``unproven`` is False on that row: ADR-0184's seam keeps its unarmed-marker
-    condition, so the two never describe one box.
+    See ADR-0189.
     """
     from jasper.cli.doctor.audio_runtime_ring import check_ring_transport_park
 
@@ -635,10 +580,6 @@ def test_an_unproven_endpoint_reaches_no_household_surface():
 
 def _loaded_graph(monkeypatch, *, note="", converged=True, detail="elsewhere"):
     """Stand in for the loaded CamillaDSP graph the refusal signal reads.
-
-    Returns the call log, so a test can prove the read did NOT happen — the
-    gate is the claim, and a signal that read the graph on every box would
-    cost every box a file read to answer a question about none of them.
     """
     from jasper.fanin import ring_readiness
 
@@ -758,11 +699,7 @@ def test_the_refusal_signal_reads_no_graph_off_its_own_gate(
     monkeypatch, topology, env
 ):
     """A box outside the gate never pays for the graph read.
-
-    ``not_active_crossover`` — a resolved width, no active modes, marker
-    ARMED — is answered by ADR-0189's own boolean, not by this signal, and
-    that boolean reads no graph. So the refusal gate stays silent here and
-    pays nothing, which is what this test pins.
+    See ADR-0189.
     """
     reads = _loaded_graph(monkeypatch, converged=False)
     state = transport_eligibility.snapshot(topology, env)
@@ -807,11 +744,6 @@ def test_an_armed_endpoint_under_no_active_modes_discloses_off_composite(
     monkeypatch, topology, env, armed_without_modes, expected_reason
 ):
     """ADR-0189: the fourth combination stops reporting the greenest verdict.
-
-    The composite row is the load-bearing one. Its sink is served with the
-    marker armed and no active modes of its own, so a class-blind read would
-    name every healthy composite box; it must stay reasonless on the same env
-    that names the non-composite row directly above it.
     """
     from jasper.cli.doctor.audio_runtime_ring import check_ring_transport_park
 
@@ -828,9 +760,7 @@ def test_an_armed_endpoint_under_no_active_modes_discloses_off_composite(
 
 def test_the_two_endpoint_signals_are_never_both_true():
     """ADR-0184's seam needs the marker UNarmed; ADR-0189's needs it ARMED.
-
-    Mutually exclusive by construction, which is what keeps ADR-0178's
-    double-report objection from applying to the pair.
+    See ADR-0178.
     """
     for env in ({}, _ARMED):
         state = transport_eligibility.snapshot(
@@ -855,12 +785,6 @@ def test_the_two_endpoint_signals_are_never_both_true():
 )
 def test_the_doctor_names_a_converge_refusal(monkeypatch, refusal, expected_reason):
     """Parity with the ADR-0184 seam's branch beside it.
-
-    The doctor is one of the surfaces ``transport_eligibility``'s docstring promises
-    cannot disagree; reading ``unproven_endpoint`` but not ``converge_refused``
-    made ``ok`` speak for a box the converge pass keeps refusing. The refusal
-    SENTENCE is the snapshot's own, carried through rather than re-composed,
-    so this surface cannot describe it differently from `/state` and the card.
     """
     from jasper.cli.doctor.audio_runtime_ring import check_ring_transport_park
 
@@ -939,10 +863,7 @@ def test_the_active_endpoint_remedy_names_the_overlay_check_only_for_an_unrecogn
     expect_normal_remedy, expect_overlay_check_named,
 ):
     """#2575: the recorded remedy re-emits onto a ring endpoint and converges
-    it — neither step has a DAC to drive while none is RECOGNIZED. Every
-    reader of the park record (doctor, /state, the web card) shares this one
-    text, read at the snapshot altitude transport_eligibility's docstring makes the
-    one place surfaces read the answer from."""
+    it — neither step has a DAC to drive while none is RECOGNIZED."""
     from jasper.audio_routes.output_hardware import OutputHardwareState, write_state
 
     monkeypatch.setenv(
@@ -1005,9 +926,6 @@ def test_a_live_park_says_which_shape_parked_the_box(
     topology, env, park_class, issue, remedy
 ):
     """Owner ruling 2026-08-27: a real message, not one canned sentence.
-
-    Both household writers compose from the same table, so the incident row
-    and the card cannot say different things about one park.
     """
     state = transport_eligibility.snapshot(topology, env)
     rows = {
@@ -1043,9 +961,6 @@ def test_each_park_class_gets_its_own_household_sentence():
 
 def test_an_unnamed_park_class_keeps_the_canned_sentence():
     """A fifth class the classifier grows before the message table does.
-
-    It degrades to what every class said before this table existed, which is
-    the one thing a park must never do: go quiet.
     """
     state = {
         "status": "parked",

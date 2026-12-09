@@ -3,17 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Pin the jasper-camilla.service systemd unit invariants.
-
-The unit owns the load-bearing CamillaDSP launch — anything that drifts
-here can silently break audio (Restart=always, the StartLimit recovery
-policy) or silently wipe a user's room correction on reboot (--statefile).
-
-These tests are a defensive moat around regressions like:
-  - "we tweaked ExecStart and accidentally dropped --statefile" →
-    every reboot loses the loaded config, correction lost
-  - "we removed Restart=always to make systemd less aggressive" →
-    a clean exit leaves audio dead until manual intervention
-    (real 2026-05-07 incident in the unit header comment)
 """
 from __future__ import annotations
 
@@ -49,15 +38,7 @@ def test_unit_starts_after_outputd_and_fanin_for_pipe_rendezvous():
 
 
 def test_unit_elects_rt_below_the_sinks_and_bounds_rttime():
-    """Audio-latency foundation G1+G4. CamillaDSP must run SCHED_FIFO so it
-    isn't preempted under load (the source of the fan-in short-read/xrun
-    storms), but BELOW the two sinks that have to win the CPU when the system
-    is starved: jasper-fanin (30) and jasper-outputd (35). Camilla feeds them,
-    so the ordering 25 < 30 < 35 must hold — verify it against the sibling
-    units, not just a literal. LimitRTPRIO=99 gives the binary's
-    audio_thread_priority promotion headroom; LimitRTTIME=200000 (200 ms) bounds
-    a runaway RT thread to a SIGXCPU instead of a watchdog reboot (mandatory
-    with G1)."""
+    """Audio-latency foundation G1+G4."""
     unit = UNIT_PATH.read_text()
     assert _value_for(unit, "CPUSchedulingPolicy") == "fifo"
     camilla_prio = int(_value_for(unit, "CPUSchedulingPriority"))
@@ -97,10 +78,7 @@ def test_unit_has_no_positional_configfile():
     """CamillaDSP behavior we hit on first cutover: when both a
     positional CONFIGFILE and --statefile are given, the positional
     WINS on startup AND clobbers the statefile with the positional
-    path on every start. So having a config path as a positional arg
-    here defeats the entire persistence feature. Fresh installs are
-    handled by install.sh seeding the statefile.
-    Pin the absence so this doesn't quietly come back."""
+    path on every start."""
     body = UNIT_PATH.read_text()
     # The positional arg would appear on its own line after the
     # other ExecStart args. Verify the ExecStart's last non-comment
@@ -181,8 +159,6 @@ def test_flat_cutover_is_published_before_the_audio_restart(tmp_path):
 
 def test_unit_documents_no_config_recovery_path():
     """The recovery path for "bad correction wedges the speaker" is
-    to add --no_config to the ExecStart args. Pin the inline doc so
-    it doesn't drift — a stranded operator should be able to read
-    the unit and know what to do."""
+    to add --no_config to the ExecStart args."""
     body = UNIT_PATH.read_text()
     assert "--no_config" in body

@@ -3,12 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """One measurement graph per session — install once, prove per stimulus, put back.
-
-The graph load/restore bracket these pin used to live per stimulus in
-``program_playback.play_program``; wave 6b moved it here and made it
-session-scoped. The restore-failure pins came with it rather than dying with the
-site they happened to watch — a graph that will not come back leaves the speaker
-in the measurement graph, which is exactly as loud a fact as it ever was.
 """
 from __future__ import annotations
 
@@ -113,10 +107,6 @@ def test_a_drivers_take_naming_one_target_is_its_own_graph_variant(tmp_path):
 
 def test_the_graph_is_emitted_once_no_matter_how_many_stimuli(tmp_path):
     """MS-13's 'once, before the first stimulus' becomes a structural fact.
-
-    The emitter runs ``_assert_program_graph_proven`` on every call, so emitting
-    once per session is what turns the proof from a scheduling promise into
-    something the code cannot get wrong.
     """
     cam = FakeCam(entry_path=_entry(tmp_path))
     graph = _graph(cam, tmp_path=tmp_path)
@@ -140,10 +130,6 @@ def test_four_stimuli_cost_one_load_not_four(tmp_path):
 
 def test_a_graph_another_writer_replaced_is_put_back_not_measured_through(tmp_path):
     """Ruling S6's pipeline-health check, in ruling S10's shape.
-
-    A concurrent DSP writer replacing the running graph must not silently
-    become the graph the next stimulus measures through. Detecting it REPAIRS
-    and discloses — it never refuses to play.
     """
     cam = FakeCam(entry_path=_entry(tmp_path))
     graph = _graph(cam, tmp_path=tmp_path)
@@ -170,10 +156,6 @@ def test_the_reinstall_is_disclosed_loudly(tmp_path, caplog):
 
 def test_the_entry_graph_is_snapshotted_once_not_per_install(tmp_path):
     """A reinstall must NOT re-read the entry path.
-
-    By then the running graph is the measurement graph (or somebody else's), so
-    a fresh snapshot would record the wrong thing to go back to — and on a
-    ``set_active_config_raw`` path the statefile still names the real entry.
     """
     cam = FakeCam(entry_path=_entry(tmp_path))
     graph = _graph(cam, tmp_path=tmp_path)
@@ -186,10 +168,6 @@ def test_the_entry_graph_is_snapshotted_once_not_per_install(tmp_path):
 
 def test_an_unreadable_liveness_answer_is_never_treated_as_live(tmp_path):
     """Fail-closed on the probe, not just on the load.
-
-    ``confirm_graph_is_live``'s two strict reads raise ``CamillaUnavailable``,
-    a bare ``Exception`` subclass. If the probe swallowed that as "still live"
-    the next stimulus would measure through a graph nobody proved.
     """
     cam = FakeCam(entry_path=_entry(tmp_path))
     graph = _graph(cam, tmp_path=tmp_path)
@@ -218,16 +196,6 @@ def test_no_entry_config_refuses_before_loading_anything(tmp_path):
 
 def test_neither_swap_ducks_the_fader(tmp_path):
     """Wave 6d: the measurement-swap duck goes.
-
-    The 40 dB / ``MAIN_VOLUME_RAMP_SETTLE_S`` bracket exists because replacing
-    the pipeline under live household audio can step the graph's own gain by
-    tens of dB at an unchanged volume. Neither condition holds for this graph:
-    the session already claimed the fader at its declared measurement level and
-    holds the measurement window, so nothing is playing for a step to be loud
-    against — the ramp was 0.94 s per swapping stimulus spent on silence.
-
-    Scope is the MEASUREMENT path only. The ``/sound/`` apply keeps its duck;
-    ``test_camilla_controller.py`` pins that it still does.
     """
     cam = FakeCam(entry_path=_entry(tmp_path))
     graph = _graph(cam, tmp_path=tmp_path)
@@ -240,13 +208,6 @@ def test_neither_swap_ducks_the_fader(tmp_path):
 
 def test_both_swaps_ride_setconfig_and_never_repoint_the_statefile(tmp_path):
     """The crash-recovery-MUTED invariant, moved here with the swap it guards.
-
-    Install and restore both ride ``set_active_config_raw`` (CamillaDSP
-    ``SetConfig``), never ``set_config_file_path``. The persisted config path
-    keeps naming the staged all-muted anchor, so a crash or reboot anywhere in a
-    measurement session comes back muted rather than into the measurement graph
-    — which is now live for the whole session rather than for one stimulus, so
-    the invariant matters MORE than it did, not less.
     """
     calls: list[str] = []
 
@@ -289,11 +250,6 @@ def test_restore_puts_the_entry_graph_back_and_is_a_noop_twice(tmp_path):
 
 def test_an_install_that_raised_still_leaves_restore_able_to_put_it_back(tmp_path):
     """The seam's explicit contract for a half-run install.
-
-    ``SessionGraph.install`` promises that "an install that raises after arming
-    half a graph must leave ``restore`` able to put that half back". The entry
-    snapshot is therefore taken BEFORE the load, so a load that fails partway
-    still leaves a target to go back to.
     """
     cam = FakeCam(entry_path=_entry(tmp_path), load_ok=False)
     graph = _graph(cam, tmp_path=tmp_path)
@@ -319,12 +275,6 @@ def test_an_unavailable_dsp_during_restore_raises_a_named_error_and_says_so(
     tmp_path, caplog
 ):
     """Re-pointed from ``play_program._safe_restore`` (wave 6a).
-
-    ``set_active_config_raw(best_effort=False)`` raises ``CamillaUnavailable``,
-    which is not an ``OSError`` subclass — the failure mode that used to escape
-    the restore's own catch set. A restore that cannot put the entry graph back
-    leaves the speaker in the measurement graph, so it is CRITICAL and named,
-    never a bare raise nobody logged.
     """
     entry = _entry(tmp_path)
     cam = FakeCam(entry_path=entry)
@@ -539,10 +489,6 @@ def test_each_variant_is_emitted_at_most_once_however_many_stimuli(tmp_path):
 
 def test_a_variant_swap_restores_the_ORIGINAL_entry_graph(tmp_path):
     """The trap the variant path could have opened.
-
-    The entry config is read once, before the first install. A second read
-    taken during a variant swap would capture the MEASUREMENT graph as the
-    thing to put back, and the session would leave the speaker in it.
     """
     entry = _entry(tmp_path)
     cam = FakeCam(entry_path=entry)
@@ -578,11 +524,6 @@ def test_a_variant_swap_is_not_logged_as_a_concurrent_writer(tmp_path, caplog):
 
 def test_a_variant_swap_over_a_STOMPED_graph_still_discloses_the_stomp(tmp_path, caplog):
     """The disclosure an alternating walk would otherwise lose entirely.
-
-    On an alternating walk every install is a variant change, so a level
-    decided from "the text differs" alone would repair a concurrent writer's
-    stomp silently for the whole walk. The swap asks the liveness question
-    about the PREVIOUS variant, and answers WARNING when it is gone.
     """
     cam = FakeCam(entry_path=_entry(tmp_path))
     graph = _graph(cam, tmp_path=tmp_path)
@@ -646,11 +587,6 @@ def _reenter(tmp_path, first: str, second: str):
 
 def test_a_preference_eq_save_between_two_captures_is_not_a_boundary(tmp_path, caplog):
     """The false boundary #3489 exists to prevent.
-
-    The household saved taste EQ while the round was walking. Every byte of
-    the entry graph moved, but nothing the round measures through did — so the
-    session's captures either side of the save are still comparable and it says
-    nothing.
     """
     with caplog.at_level(logging.INFO, logger=_LOGGER):
         graph, banked = _reenter(
@@ -672,11 +608,6 @@ def test_a_tuning_layer_change_between_two_captures_latches_the_boundary(
     tmp_path, caplog,
 ):
     """The boundary that must fire, and the anchor that must NOT move with it.
-
-    An out-of-band reconcile changed a per-driver trim mid-round. The session's
-    banked entry stays what it entered on — a round keeps its entry graph — and
-    the disclosure is loud, because two captures either side of this went
-    through different tuning layers.
     """
     saved = build_sound_filters(SAVED)
     with caplog.at_level(logging.INFO, logger=_LOGGER):
@@ -698,10 +629,6 @@ def test_a_tuning_layer_change_between_two_captures_latches_the_boundary(
 
 def test_an_unnameable_entry_graph_makes_no_comparison_at_all(tmp_path):
     """An absent measurement is not evidence of a defect.
-
-    The entry graph does not parse, so the session cannot name what it entered
-    on. It must not then claim comparability by hashing nothing — and it must
-    not refuse the install either.
     """
     graph, banked = _reenter(tmp_path, "- not: a mapping\n", "- still: not one\n")
 

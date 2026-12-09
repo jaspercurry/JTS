@@ -16,9 +16,6 @@ def write_runtime_safe_graph_script(
     ensure_config_path: bool = False,
 ) -> Path:
     """Write the guard tests' small runtime-contract stand-in.
-
-    Appends one line per invocation to ``$JASPER_FAKE_RUNTIME_CALLS`` when that
-    is set, so a test can count spawns.
     """
 
     ensure_path = """

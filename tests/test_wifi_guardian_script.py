@@ -3,28 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Tests for deploy/bin/jasper-wifi-guardian.
-
-Pure-bash policy script, tested via subprocess.run with a fake nmcli
-that records its argv and returns canned stdout — same pattern as
-tests/test_aec_reconcile.py.
-
-The fake nmcli responds based on the first non-flag argument:
-
-  - `connection show --active`      -> active connection list
-  - `connection show`               -> all profile names
-  - `connection show <NAME>`        -> profile details (SSID lookup)
-  - `device wifi connect <SSID>`    -> connect attempt (PSK on stdin under --ask)
-  - `connection up <NAME>`          -> activate saved profile
-  - `connection delete <NAME>`      -> profile cleanup
-
-Each test sets up the JASPER_NMCLI_* env vars to control the fake's
-canned responses for that scenario, then asserts on:
-  1. The structured `event=wifi_guardian.<action>` line in stderr
-  2. The expected sequence of nmcli invocations in the log
-  3. The exit code
-
-Tests cover all five cases from the design doc §3.5 plus PSK
-redaction and the wpa-eap skip path.
 """
 from __future__ import annotations
 
@@ -105,12 +83,6 @@ _SPAWN_TIMEOUT_S = 60
 
 class _TransientSpawnRetryWarning(UserWarning):
     """Emitted once per transient-spawn retry in `_run_guardian`.
-
-    Its purpose is observability, not control flow: a momentary blip warns
-    1-2× and the test still passes, but a persistently-degraded machine
-    (real FD/process leak, starved CI) warns on every attempt and the count
-    shows up in pytest's warnings summary — so the retry can never silently
-    paper over a real problem before the bounded re-raise fails it loudly.
     """
 
 
@@ -120,9 +92,6 @@ def _fake_nmcli(tmp_path: Path) -> tuple[Path, Path]:
       - under `--ask`, logs its stdin to tmp_path/nmcli.log.stdin
       - reads canned responses from env vars
       - returns the canned exit code
-
-    Each scenario passes the canned responses via environment so we
-    don't need to overwrite the fake between calls.
     """
     log = tmp_path / "nmcli.log"
     fake = tmp_path / "nmcli"
@@ -243,14 +212,6 @@ def _run_guardian(
     args: list[str] | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], Path]:
     """Run the guardian script with a fake nmcli + stash file.
-
-    Resilient to transient process-spawn exhaustion under load (see
-    `_TRANSIENT_SPAWN_ERRNOS` above): each attempt builds a fresh fake
-    nmcli + log dir so a retry never accumulates stale nmcli-log lines, and
-    the spawn is retried only on transient OS resource errors — never on a
-    real non-zero exit, a hang (which fails loudly via the timeout), or an
-    assertion mismatch. Healthy runs take the first attempt and behave
-    exactly as before.
     """
     last_exc: OSError | None = None
     for attempt in range(_SPAWN_RETRIES + 1):
@@ -342,9 +303,7 @@ def test_guardian_empty_stash_is_noop(tmp_path):
 def test_guardian_fails_loudly_when_env_file_lib_is_unusable(tmp_path):
     """A lib file that is readable but defines nothing — the same
     zero-length ext4 journal-recovery loss this guardian exists to repair —
-    must not degrade into the operator-cleared-the-stash no-op. Reading a
-    real stash as empty and exiting 0 would make the recover timer report
-    the recovery path healthy while the Pi stays off the LAN."""
+    must not degrade into the operator-cleared-the-stash no-op."""
     empty_lib = tmp_path / "jasper-env-file.sh"
     empty_lib.write_text("")
     proc, log = _run_guardian(
@@ -390,9 +349,7 @@ def test_guardian_steady_state(tmp_path):
 def test_guardian_stash_stale_does_not_stomp(tmp_path):
     """User is currently on `Cafe` (manually connected via SSH) but
     stash points at `Home`. Guardian MUST NOT disconnect Cafe to
-    chase Home — log stash_stale and exit clean. This is the most
-    important defensive behaviour: a wrong action here would
-    disconnect a working network mid-operator-session."""
+    chase Home — log stash_stale and exit clean."""
     proc, log = _run_guardian(
         tmp_path,
         _stash(ssid="Home"),
@@ -486,8 +443,7 @@ def test_guardian_matches_netplan_profile_by_ssid(tmp_path):
 def test_guardian_activate_failure_exits_nonzero(tmp_path):
     """Profile exists but `connection up` fails (PSK changed, AP gone).
     The guardian does NOT fall through to recreate — that would stomp
-    the existing profile with the stashed PSK, possibly wrong now.
-    Operator's job from here."""
+    the existing profile with the stashed PSK, possibly wrong now."""
     proc, log = _run_guardian(
         tmp_path,
         _stash(ssid="Home"),
@@ -510,8 +466,7 @@ def test_guardian_activate_failure_exits_nonzero(tmp_path):
 def test_guardian_recreates_missing_profile(tmp_path):
     """Stash present, no active wifi, no profile in the saved list →
     recreate with the wizard's form, `nmcli --wait 30 --ask device wifi
-    connect SSID`. Non-negotiable 3 (#5067): the PSK rides stdin, on no
-    argv and never in the journal."""
+    connect SSID`."""
     psk = "synthetic-guardian-psk"
     proc, log = _run_guardian(
         tmp_path,
@@ -555,9 +510,7 @@ def test_guardian_recreates_missing_profile(tmp_path):
 )
 def test_guardian_hands_nmcli_the_written_psk_verbatim(tmp_path, psk):
     """Cross-language round trip: a WPA PSK is 8-63 printable ASCII, so
-    spaces and shell metacharacters are legal in one. What write_stash
-    puts in the file is what nmcli must receive, with nothing in it
-    evaluated by the guardian's shell (which runs as root)."""
+    spaces and shell metacharacters are legal in one."""
     psk = psk.replace("<TMP>", str(tmp_path))
     written = tmp_path / "written.env"
     write_stash(written, "Home", psk, "wpa-psk")
@@ -697,10 +650,7 @@ def test_guardian_accepts_reason_argument(tmp_path):
     """systemd unit + udev rule pass --reason; ensure the script
     accepts it and includes it in the log() prefix (mirrors
     aec-reconcile, where the prefix is only on the human-readable
-    `log()` lines, not on the structured `event=` lines).
-
-    Use a stash scenario so the script reaches the `log()` call that
-    summarises probe state — the no-stash path exits before it."""
+    `log()` lines, not on the structured `event=` lines)."""
     proc, _ = _run_guardian(
         tmp_path,
         _stash(ssid="Home"),
@@ -804,10 +754,7 @@ def test_run_guardian_surfaces_persistent_spawn_failure(tmp_path, monkeypatch):
 
 
 def test_guardian_recreate_stderr_uses_private_mktemp():
-    """The recreate path captures nmcli stderr (which can echo the PSK).
-    It must use mktemp (0600) with an EXIT-trap cleanup, never a plain
-    `2>/tmp/wifi-guardian.stderr.$$` redirect (shell-default ~0644 in the
-    process-wide /tmp, left behind if the oneshot is killed mid-run)."""
+    """The recreate path captures nmcli stderr (which can echo the PSK)."""
     text = SCRIPT.read_text(encoding="utf-8")
     assert "2>/tmp/wifi-guardian.stderr" not in text
     assert "/tmp/wifi-guardian.stderr.$$" not in text

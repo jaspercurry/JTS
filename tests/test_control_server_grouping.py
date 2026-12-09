@@ -3,9 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Route tests for ``jasper.control.handlers.grouping``.
-
-/grouping and /grouping/set — role/roster validation, the settable
-field parsers, and the reconciler kick and trailing-apply scheduling.
 """
 
 from __future__ import annotations
@@ -162,10 +159,6 @@ def test_grouping_set_delay_burst_coalesces_kicks_and_applies_last_env(
     monkeypatch, tmp_path, server_with_coordinator,
 ):
     """A delay/crossover sweep can POST /grouping/set every few seconds.
-
-    The first write still kicks promptly, but the rest of the cooldown window
-    collapses to one trailing reconciler run. That trailing run re-reads the
-    current grouping.env, so the final swept value is never lost.
     """
     import jasper.control.handlers.grouping as srv_mod
 
@@ -532,11 +525,7 @@ def test_grouping_set_follower_requires_leader_addr(
 def test_grouping_set_disabled_path_validates_roster_no_persist(
     monkeypatch, tmp_path, server_with_coordinator,
 ):
-    """A `disabled` /grouping/set still VALIDATES a roster it carries. The
-    disabled path skips validate_grouping, but the persisted roster IS the unbond
-    disable list, so a member with a foreign/public addr must be rejected 400 and
-    nothing persisted — closing the disabled-path roster-injection hole (an
-    injected foreign addr would otherwise become an unbond disable target)."""
+    """A `disabled` /grouping/set still VALIDATES a roster it carries."""
     base, _ = server_with_coordinator
     env, popens = _grouping_test_setup(monkeypatch, tmp_path)
 
@@ -598,11 +587,6 @@ def test_grouping_get_projects_readiness_under_peer_response_budget(
     monkeypatch, server_with_coordinator,
 ):
     """The small grouping endpoint must not inherit setup diagnostics.
-
-    This binds the real producer body to the /rooms peer-reader cap. The
-    original pairing regression fetched /state and crossed that cap when an
-    unrelated diagnostic block grew; a large source snapshot here proves the
-    public readiness projection remains small with ample headroom.
     """
     base, _ = server_with_coordinator
     import jasper.control.handlers.grouping as grouping_mod

@@ -3,24 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The ioplug provenance record: what the installer built, and what it can parse.
-
-Presence is not capability. The jts_ring ioplug build is DEGRADE-TO-WARN, so a
-failed rebuild leaves the previous ``.so`` installed beside freshly-installed
-Rust daemons, and both the doctor's presence check and its open-probe pass on a
-stale-but-valid plugin. The installer therefore records the sha256 of the plugin
-it installed plus the conf.d fields that plugin can parse, and REVOKES that
-record on every path where the deploy did not produce the installed file.
-
-Two contracts live here:
-
-* the Python reader / capability gate (``jasper.audio_control.ring_assets``). The fixed
-  program wire requires the format capability; generic protocol tests also
-  cover the C ioplug's narrow baseline; and
-* the cross-language pins — the record path, its key names, the capability
-  tokens, and the marker strings the installer greps for — against
-  ``deploy/lib/install/ring-platform.sh`` and the C source those markers come
-  from. A reworded ``SNDERR`` would otherwise silently turn a capable plugin
-  into an uncapable-looking one.
 """
 
 from __future__ import annotations
@@ -74,10 +56,6 @@ def test_the_ioplug_default_wire_needs_no_capability():
 
 def test_the_ioplug_default_wire_is_supported_without_any_record(tmp_path):
     """No record + no plugin on disk still passes on the plugin's own wire.
-
-    The short-circuit must happen BEFORE the record is read and before the
-    plugin is hashed. Pointing both at paths that do not exist is how this test
-    proves neither was consulted rather than asserting it in prose.
     """
     support = ring_assets.ring_ioplug_wire_supported(
         _wire(),
@@ -101,19 +79,6 @@ def test_the_plugin_dir_is_resolved_at_call_time_not_bound_at_import(
     call, monkeypatch, tmp_path
 ):
     """A repointed :data:`RING_ALSA_PLUGIN_DIR` must actually be read.
-
-    THE RULE THIS MODULE STATES ABOUT ITSELF, made falsifiable. Every ``None``
-    default here is documented as resolving its module constant at CALL time,
-    because a default bound at import captures the constant forever: a caller
-    that repoints the module attribute is then silently ignored while every
-    message still names the constant — one fact, two answers. That is not
-    hypothetical; the doctor's provenance check shipped with exactly that bug,
-    naming ``RING_IOPLUG_PROVENANCE`` in its own text while reading a path
-    nothing could redirect.
-
-    ``ring_ioplug_so_sha256`` and ``ring_ioplug_wire_supported`` had ``plugin_dir``
-    bound at def time and no test noticed, so this is the guard, not a
-    restatement: it fails if either signature goes back to a bound default.
     """
     plugin_dir = tmp_path / "elsewhere"
     plugin_dir.mkdir()
@@ -133,11 +98,6 @@ def test_the_wire_support_predicate_also_resolves_the_plugin_dir_at_call_time(
     monkeypatch, tmp_path
 ):
     """The same rule at the predicate that HASHES the plugin.
-
-    ``ring_ioplug_wire_supported`` reports the stale/absent verdicts by path, so
-    a def-time binding would hash one file and name another. Driven through a
-    wire that needs a capability, because the no-capability arm short-circuits
-    before any path is touched.
     """
     plugin_dir = tmp_path / "elsewhere"
     plugin_dir.mkdir()
@@ -193,13 +153,6 @@ def test_off_default_wires_need_the_matching_capability(wire, expected):
 @pytest.mark.parametrize("ring_active", [None, 2])
 def test_a_stereo_or_absent_active_ring_forces_no_channels_key(ring_active):
     """The ACTIVE axis must not fire on the two shapes that declare nothing.
-
-    ``None`` is every non-roleful box and ``2`` is jts3's 2-way shape; both
-    leave the ACTIVE block exactly as shipped (``render_ring_conf_wire``
-    coerces ``None`` to the default and writes nothing at the default), so
-    neither forces a key. Without this the new axis would demand
-    ``wire_channels`` from the whole fleet and refuse every box whose plugin
-    predates that field — a fleet-wide disarm dressed as a fix.
     """
     assert ring_assets.ring_wire_capabilities(_wire(ring_active=ring_active)) == (
         frozenset()
@@ -208,13 +161,6 @@ def test_a_stereo_or_absent_active_ring_forces_no_channels_key(ring_active):
 
 def test_the_active_axis_is_read_from_the_block_the_renderer_writes():
     """The axis and the renderer must agree on WHICH boxes force the key.
-
-    Derived rather than asserted: render a wire whose ACTIVE width is off the
-    default into a real conf.d, then check the predicate demanded the capability
-    for the same wire. A predicate keyed on a different rule than the renderer's
-    is the defect this closes — the ACTIVE block gets `channels` from
-    ``ring_active_channels`` while a roleful box's Ring A/B stay structurally 2,
-    so no Ring A/B comparison can stand in for it.
     """
     import shutil
     import tempfile
@@ -333,10 +279,6 @@ def test_installer_and_python_agree_on_the_record_path_and_keys():
 
 def test_installer_emits_exactly_the_capability_tokens_python_knows():
     """A token the installer writes that Python cannot name is a silent refusal.
-
-    The installer would record a capability, the gate would not find it in its
-    needed-set vocabulary, and a wire needing it would be refused with a message
-    listing capabilities that look present. Pin both directions.
     """
     text = _sh_text()
     for token in ring_assets.RING_IOPLUG_CAPS:
@@ -353,13 +295,6 @@ def test_installer_emits_exactly_the_capability_tokens_python_knows():
 @pytest.mark.parametrize("cap", sorted(_CAP_MARKERS))
 def test_capability_markers_exist_in_the_c_source_they_prove(cap):
     """The installer greps the BUILT .so for these literals.
-
-    They are diagnostic strings at the parse site of the conf.d field each one
-    proves, so they land in the compiled binary exactly when that field is
-    understood. If a ``SNDERR`` is reworded without updating the installer, a
-    fully capable plugin records no capability and every wide wire is refused —
-    a silent, confusing regression. This pins the literal to the C source; the
-    installer-side spelling is pinned below.
     """
     if not _IOPLUG_C.exists():  # pragma: no cover - always present in repo
         pytest.skip(f"ioplug source not present: {_IOPLUG_C}")
@@ -377,9 +312,6 @@ def test_installer_greps_for_the_same_marker(cap):
 
 def _doctor_env(monkeypatch, tmp_path, *, so_bytes=None, record=None):
     """Point the doctor's provenance check entirely inside ``tmp_path``.
-
-    Returns the ``.so`` path. ``so_bytes=None`` leaves it absent; ``record=None``
-    leaves the provenance file absent.
     """
     from jasper.cli.doctor import audio_runtime_ring as audio
 
@@ -532,11 +464,6 @@ def test_the_arm_gate_itself_refuses_an_undeclared_box_with_no_record(
     monkeypatch, tmp_path, _wire_topology
 ):
     """§10.4(13): the capability gate is LIVE, asserted at the gate, not the doctor.
-
-    The doctor only reports what `ring_wire_caps_ready` will decide. This drives
-    the decision itself, so "the flip promotes a dormant gate to load-bearing" is
-    a tested property of the arm path rather than an inference from a check that
-    quotes it.
     """
     import jasper.fanin.ring_readiness as rr
     from jasper.cli.doctor import audio_runtime_ring as audio
@@ -611,11 +538,6 @@ def test_a_vouched_plugin_that_cannot_parse_the_wire_is_a_failure(
     monkeypatch, tmp_path, _wire_topology
 ):
     """The shape a severity keyed on the RECORD alone cannot see.
-
-    This plugin is genuinely the one the last deploy installed — nothing is
-    stale and nothing is unvouched — it simply predates the conf.d field the
-    declared wire renders. The record-compare branches all pass it, so before
-    the wire was consulted this box read `ok` while its arm was refused.
     """
     from jasper.cli.doctor import audio_runtime_ring as audio
 
@@ -667,18 +589,6 @@ def test_the_build_failure_warn_hands_off_to_the_check_by_its_real_name(
     monkeypatch, tmp_path
 ):
     """One fact, one spelling, across the installer and the doctor.
-
-    A failed build's transcript scrolls away, so the WARN's job is to name the
-    surface that outlives it. Pinning the installer's string against the label
-    the check actually reports keeps a rename from sending an operator to a
-    heading `jasper-doctor` no longer prints.
-
-    AND THE AXIS IT CLAIMS. The WARN tells the operator WHICH boxes the doctor
-    will call a `fail`, and that claim is only as narrow as the predicate: the
-    escalation fires on the SAMPLE FORMAT axis (plus the channel axes), not on
-    "the wire" or "the geometry" generally. An earlier form over-claimed, and
-    nothing pinned the correction — so the wording is asserted here rather than
-    left to survive on care.
     """
     from jasper.cli.doctor import audio_runtime_ring as audio
 

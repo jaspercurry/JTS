@@ -3,13 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Lock down the jasper-fanin.service systemd unit shape.
-
-The unit's resilience-contract fields are load-bearing — they're
-the JTS-standard Tier 1+2 / Stage 1+2 protections.
-
-A future config edit that drops `WatchdogSec=`, lowers
-`OOMScoreAdjust=` priority, or removes the `Slice=` assignment
-would silently regress these protections. These tests catch that.
 """
 from __future__ import annotations
 
@@ -82,10 +75,7 @@ def test_sched_fifo_and_mlockall_settings():
     """Real-time scheduling: SCHED_FIFO at priority 30 +
     LimitMEMLOCK=infinity (the latter lets in-process mlockall
     succeed even when systemd's per-unit default RLIMIT_MEMLOCK
-    is too small for the daemon's stacks + audio buffers).
-    OSPERT 2024 measured Pi 5 stock-kernel worst-case scheduling
-    latency at 36.8ms under stress; SCHED_FIFO + mlockall is the
-    floor protection before considering PREEMPT_RT."""
+    is too small for the daemon's stacks + audio buffers)."""
     unit = _read_unit()
     assert _value_for(unit, "CPUSchedulingPolicy") == "fifo"
     assert _value_for(unit, "CPUSchedulingPriority") == "30"
@@ -94,10 +84,7 @@ def test_sched_fifo_and_mlockall_settings():
 
 def test_rt_runtime_bounded_by_limit_rttime():
     """Every FIFO unit caps RT-thread runaway with LimitRTTIME (audio-latency
-    foundation G4). Without it, a spinning FIFO thread can starve PID 1 on the
-    1 GB Pi and trip the hardware watchdog into a full reboot; the 200 ms
-    SIGXCPU bound reduces that whole-system wedge to one crashed daemon. This is
-    mandatory wherever CPUSchedulingPolicy=fifo is set."""
+    foundation G4)."""
     unit = _read_unit()
     assert _value_for(unit, "CPUSchedulingPolicy") == "fifo"
     assert _value_for(unit, "LimitRTTIME") == "200000"
@@ -105,10 +92,7 @@ def test_rt_runtime_bounded_by_limit_rttime():
 
 def test_runtime_directory():
     """`RuntimeDirectory=jasper-fanin` makes systemd create
-    /run/jasper-fanin/ on start and remove it on stop. The UDS
-    socket lives in that dir; without this, the socket would leak
-    across daemon-restart events and the bind would race against
-    stale-socket cleanup."""
+    /run/jasper-fanin/ on start and remove it on stop."""
     unit = _read_unit()
     values = _values_for(unit, "RuntimeDirectory")
     assert values == ("jasper-fanin",), (
@@ -120,8 +104,7 @@ def test_runtime_directory():
 def test_environment_files():
     """Config-file chain matches the voice / AEC daemons:
     /etc/jasper/jasper.env (system-wide, required) then an
-    optional wizard-owned file (`-` prefix = optional). Same
-    pattern lets operators override defaults via either."""
+    optional wizard-owned file (`-` prefix = optional)."""
     unit = _read_unit()
     env_files = [
         line.strip().split("=", 1)[1]
@@ -147,8 +130,7 @@ def test_no_inline_environment_overrides_the_operator_env_file():
 def test_exec_start_points_at_installed_binary():
     """`ExecStart=/opt/jasper/bin/jasper-fanin` matches where
     install.sh's build_install_jasper_fanin installs the release
-    binary. A divergence between unit and install.sh would let
-    systemd start a stale binary or fail with ENOENT."""
+    binary."""
     unit = _read_unit()
     commands = _assignments_for(unit, "ExecStart")
     assert commands == ("/opt/jasper/bin/jasper-fanin",), (
@@ -163,13 +145,6 @@ def test_combo_gated_pitch_neutralize_exec_stop_post():
     watchdog abort — which skip the daemon's in-process pitch neutralize — the
     unit must reset the gadget's "Capture Pitch 1000000" ctl to neutral, but
     ONLY when THIS daemon is the configured clock owner.
-
-    The gate + card-derive + neutralize now live in the shipped helper
-    jasper-fanin-pitch-neutralize (moved OUT of an inline `sh -c` in defect E:
-    the inline `${card%%,*}` collided with systemd's `%%` specifier escape). The
-    unit must invoke that helper best-effort. The owner-gate semantics (BOTH
-    flags, case-insensitive, device-derived card, neutral 1000000) are pinned by
-    the helper's own tests in tests/test_fanin_pitch_neutralize.py.
     """
     unit = _read_unit()
     commands = _assignments_for(unit, "ExecStopPost")
@@ -196,8 +171,7 @@ def test_exec_stop_post_has_no_bare_percent_specifier_collision():
     """Defect E lint (fan-in unit): no ExecStopPost / ExecStartPost line may
     carry a bare shell `%%`/`${var%...}` expansion, which systemd mis-reads as a
     specifier escape ("Invalid environment variable name evaluates to an empty
-    string"). The neutralize logic that used `${card%%,*}` moved into a shipped
-    helper for exactly this reason; this pins that it does not creep back."""
+    string")."""
     unit = _read_unit()
     for line in unit.splitlines():
         stripped = line.strip()
@@ -231,10 +205,6 @@ _EXEC_KEYS = (
 
 def _shipped_unit_files() -> list[Path]:
     """Every shipped systemd unit + drop-in the installer lays down.
-
-    Both the top-level ``*.service`` files (under deploy/ and deploy/systemd/)
-    and ``*.service.d/*.conf`` drop-ins carry Exec* lines, so both are in scope
-    for the %-specifier collision lint.
     """
     systemd = REPO / "deploy"
     units = sorted(systemd.rglob("*.service"))
@@ -246,16 +216,7 @@ def test_no_shipped_unit_has_shell_param_expansion_in_exec():
     """Defect E lint (ALL shipped units + drop-ins): no Exec* line may carry a
     shell parameter expansion containing '%' — e.g. ``${card%%,*}`` — which
     systemd mis-reads as a specifier escape ("Invalid environment variable name
-    evaluates to an empty string"). This is the exact class that broke the inline
-    combo-mode neutralize before it moved to jasper-fanin-pitch-neutralize; the
-    per-unit test above pins the fan-in unit, and this one is the repo-wide
-    backstop the brief asked for ("no bare '%' expansion remains in shipped unit
-    files", plural) so a NEW unit can't reintroduce it.
-
-    Precise on purpose: it flags a '%' INSIDE a ``${...}`` expansion (always the
-    bug), not a bare legitimate systemd specifier like ``%i`` / ``%N`` (which a
-    future template unit may validly use). Today no shipped Exec* line carries any
-    '%' at all — this keeps that clean while allowing genuine specifiers later.
+    evaluates to an empty string").
     """
     # A `%` appearing inside a ${...} shell expansion on an Exec* line — the
     # `${var%pat}` / `${var%%pat}` collision class, never a systemd specifier.
@@ -283,9 +244,7 @@ def test_no_shipped_unit_has_shell_param_expansion_in_exec():
 
 def test_hardening_directives_present():
     """Defense-in-depth filesystem hardening — matches the
-    conventions of other jasper-* units. None of these are
-    individually load-bearing, but together they constrain the
-    blast radius of any compromise of the daemon."""
+    conventions of other jasper-* units."""
     unit = _read_unit()
     assert _value_for(unit, "NoNewPrivileges") == "true"
     assert _value_for(unit, "ProtectSystem") == "full"

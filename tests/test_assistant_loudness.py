@@ -324,13 +324,6 @@ def test_grok_tts_generator_honors_single_attempt(monkeypatch):
 @pytest.mark.parametrize("hz", [0.0, 200.0, 1000.0, 3400.0, 9000.0])
 def test_upsample_2x_reconstructs_the_band_limited_source(hz):
     """The invented samples land on the source waveform, not beside it.
-
-    A linear-phase interpolator passes the source through on one output
-    phase and invents the samples between them. Both halves are checked
-    here, without scipy, because a streambox has no scipy to fall back
-    on: zero-order hold, linear interpolation or a dead filter phase all
-    reproduce the source samples correctly and only get the in-between
-    samples wrong.
     """
     np = pytest.importorskip("numpy")
     n, amplitude = 2400, 8000.0

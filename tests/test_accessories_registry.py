@@ -81,9 +81,7 @@ def test_vk01_rotate_actions_coalesce_and_target_volume_adjust():
 def test_vk01_click_is_tap_action_for_transport():
     """VK-01's click (KEY_MUTE keycode) maps to a TapAction so single
     tap toggles play/pause, double skips, triple goes back — same
-    semantics as the other supported remotes. The keycode happens to be
-    KEY_MUTE because that's what the VK-01's HID descriptor sends; we
-    treat it as an opaque button-id and dispatch by tap count."""
+    semantics as the other supported remotes."""
     click = VK01.keymap[KEY_MUTE]
     assert isinstance(click, TapAction), (
         "VK-01 click should be TapAction, got %r" % type(click)
@@ -144,12 +142,6 @@ def test_wiim_remote_2_declares_adapter_mic_source():
 
 def test_wiim_remote_2_name_re_ssot_registry_matches_adapter():
     """Registry bt_name_regexes and adapter WIIM_REMOTE_2_NAME_RE are the same object.
-
-    Both callers import from constants.py; this test pins the contract so a
-    drift (someone redefining the pattern in one file) makes CI red immediately.
-    Drift failure mode: reconciler activates the adapter via the registry match,
-    but the adapter's stale regex fails to find the voice characteristic →
-    silent wiim_remote_mic.not_ready retry loop with no audio.
     """
     from jasper.accessories.wiim_remote_mic import WIIM_REMOTE_2_NAME_RE as adapter_re
 

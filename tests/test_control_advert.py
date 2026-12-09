@@ -3,37 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Unit tests for jasper.net.control_advert.
-
-This module renders the always-on ``_jasper-control._tcp`` mDNS advert
-from ``deploy/avahi/jasper-control.service.template``, substituting the
-speaker's friendly display name into a ``name=`` TXT record so the
-``/sound/pair/`` directory shows the same name peers see on Spotify / AirPlay
-/ Bluetooth / USB. The contract these tests pin:
-
-  - The advert is ALWAYS on for room management and identity-aware LAN
-    automation. The change vs. the historical static
-    ``deploy/avahi/jasper-control.service`` is therefore **purely
-    additive**: the ``<service>``/``<type>``/``<port>`` block must stay
-    byte-for-byte identical, with only the ``<txt-record>`` added. A
-    drift there could move/rename the service and break discovery.
-
-  - The ONLY structural hazard a free-form name introduces is malformed
-    XML, which would make Avahi reject the whole ``<service-group>`` and
-    take ``_jasper-control._tcp`` offline. So the name is XML-escaped
-    before substitution, and these tests assert the rendered file parses
-    as valid XML — including with a hostile name (``A & <b> "x" '``) —
-    and that the hostile name round-trips through the TXT value intact.
-
-  - Every failure is fail-soft: a missing/unreadable template, a stray
-    placeholder, or a write failure logs and returns ``False`` — it must
-    NEVER raise into the caller (``/speaker`` save, ``deploy/install.sh``).
-    An empty/unset name falls back to the hostname so the TXT is never
-    empty and the service always advertises something addressable.
-
-Renders into ``tmp_path`` so we never touch real ``/etc/avahi/services``.
-The real shipped template + static service file are read from the repo so
-the byte-equivalence and "renders valid XML" checks track what actually
-deploys (not a hand-copied approximation that could silently diverge).
 """
 from __future__ import annotations
 
@@ -70,9 +39,7 @@ def template(tmp_path) -> Path:
 
 def _txt_records(xml_text: str) -> list[str]:
     """All ``<txt-record>`` text values, parsed with minidom (which does
-    NOT fetch the external ``avahi-service.dtd``, so the DOCTYPE is fine).
-    Parsing at all is the load-bearing assertion: it proves the rendered
-    file is well-formed XML."""
+    NOT fetch the external ``avahi-service.dtd``, so the DOCTYPE is fine)."""
     doc = minidom.parseString(xml_text)
     return [
         n.firstChild.data if n.firstChild else ""
@@ -129,8 +96,7 @@ def test_render_fills_name_into_valid_xml(template, tmp_path):
 def test_hostile_name_yields_valid_xml_and_round_trips(template, tmp_path):
     """A name with `& < > " '` must render to WELL-FORMED XML (escaping
     works) and the un-escaped name must come back out of the parsed TXT
-    value unchanged. This is the load-bearing safety test: a botched
-    escape would drop the whole <service-group> and take room discovery offline.
+    value unchanged.
     """
     out = tmp_path / "rendered.service"
     ok = ca.render_control_advert(
@@ -156,9 +122,7 @@ def test_hostile_name_yields_valid_xml_and_round_trips(template, tmp_path):
 
 def test_hostile_name_does_not_break_out_of_service_group(template, tmp_path):
     """Beyond well-formedness: the escaped name stays *inside* the single
-    txt-record element. There is exactly one <service>, one <txt-record>,
-    and the document root is still <service-group> — the hostile string
-    didn't inject a sibling element."""
+    txt-record element."""
     out = tmp_path / "rendered.service"
     ca.render_control_advert(
         HOSTILE_NAME, peer_id="pid-1", template=str(template), out=str(out),
@@ -236,15 +200,7 @@ def test_none_name_reads_speaker_name_module(template, tmp_path, monkeypatch):
 
 def test_none_name_reader_failure_still_advertises_identity_default(template, tmp_path, monkeypatch):
     """If the underlying name read raises, the render must NOT propagate it
-    and must still advertise a non-empty name.
-
-    The name now resolves through jasper.identity.reader.read_identity(), which is
-    TOTAL: it swallows a raising runtime_name internally and returns the
-    identity default ("JTS"). So a broken read advertises "name=JTS" — a
-    sensible non-empty value — rather than reaching control_advert's
-    empty->hostname fallback (which only fires if read_identity itself
-    returned blank). The invariant this pins is unchanged: a broken name
-    read never raises and never yields an empty TXT."""
+    and must still advertise a non-empty name."""
     def _boom():
         raise RuntimeError("state file unreadable")
 
@@ -269,8 +225,7 @@ def test_none_name_reader_failure_still_advertises_identity_default(template, tm
 def test_rendered_service_block_byte_equivalent_to_static(template, tmp_path):
     """The rendered <service>/<type>/<port> must be byte-for-byte identical
     to the historical static deploy/avahi/jasper-control.service — with ONLY
-    the <txt-record> line added. Any other drift in this block could
-    rename/move the service and break discovery.
+    the <txt-record> line added.
     """
     out = tmp_path / "rendered.service"
     ca.render_control_advert(
@@ -298,8 +253,7 @@ def test_rendered_service_block_byte_equivalent_to_static(template, tmp_path):
 def test_template_service_block_only_adds_txt_record():
     """Guard the shipped *files* directly (independent of the renderer): the
     template's <service> block is the static one plus exactly the
-    name=__SPEAKER_NAME__ txt-record. Catches an edit to either file that
-    diverges the always-on advert from its static byte-for-byte baseline."""
+    name=__SPEAKER_NAME__ txt-record."""
     tmpl_block = _service_block(_TEMPLATE_SRC.read_text())
     static_block = _service_block(_STATIC_SRC.read_text())
     stripped = re.sub(

@@ -3,10 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Paid interruption followed by a context check: two turns per trial.
-
-Output acknowledgements are simulated. No sound leaves a speaker. Exact
-cancel/truncate transport behavior is pinned by the offline replay lane.
-Announce cost before running; never auto-retry.
 """
 from __future__ import annotations
 

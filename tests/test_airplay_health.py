@@ -62,12 +62,6 @@ def _sampler(
     time_fn=time.time, **kwargs,
 ) -> AirPlayHealthSampler:
     """Build a sampler isolated from live Pi maintenance markers.
-
-    Warmup + connect-grace default OFF here so the classification tests
-    below exercise steady-state behaviour at small clock values; the
-    warmup / connect-grace suppression has its own dedicated tests.
-    ``fanin_probe`` feeds the composed :class:`FaninView`; ``camilla_probe``
-    feeds the composed :class:`CamillaHealth`.
     """
     kwargs.setdefault("maintenance_suppress_path", None)
     kwargs.setdefault("warmup_sec", 0.0)
@@ -103,8 +97,7 @@ def test_offset_too_short_warning_rolls_into_shairport_events() -> None:
     """The bonded-leader tight-regime warning must affect the AirPlay-health
     status, not just sit in the raw event list — i.e. it has to roll into the
     `shairport_events` bucket like its siblings (shairport_oos /
-    shairport_broken_pipe). Without the EVENT_BUCKET_FIELD mapping the event
-    would be invisible to `_status_locked`'s 30 m verdict."""
+    shairport_broken_pipe)."""
     too_short = (
         "The stream latency (0.300000 seconds) is too short to accommodate an "
         "audio backend latency offset of 0.550000 seconds and a backend buffer "
@@ -125,12 +118,7 @@ def test_offset_too_short_warning_moves_status_verdict_end_to_end() -> None:
     """End-to-end pin of the 'moves the status verdict, not just the event list'
     promise: drive the full journal -> classify -> record -> status path and
     assert the AirPlay-health status becomes 'watch' (the 30 m shairport_events
-    verdict), with the audio path otherwise healthy.
-
-    The warning is a bonded-leader lip-sync event that only occurs *while
-    actively streaming*, so the scenario is mpris=playing with a frame-rate
-    baseline established — the condition under which non-fatal warnings
-    surface as 'watch' (idle reads 'inactive'; see _status_locked)."""
+    verdict), with the audio path otherwise healthy."""
     now = [2000.0]
     frames = [0]
 
@@ -229,9 +217,7 @@ def test_deploy_maintenance_suppresses_events_and_advances_journal_cursor(
 def test_journal_scan_widens_after_no_airplay_session_for_5_minutes() -> None:
     """R21 (#4416): an idle box forks journalctl every JOURNAL_INTERVAL_SEC
     forever. Once no session has been seen for JOURNAL_IDLE_THRESHOLD_SEC,
-    SHAIRPORT's scan cadence widens to JOURNAL_IDLE_INTERVAL_SEC. CamillaDSP
-    sits on every source's audio path (not only AirPlay's), so CAMILLA's scan
-    stays on the base cadence."""
+    SHAIRPORT's scan cadence widens to JOURNAL_IDLE_INTERVAL_SEC."""
     now = [1000.0]
     shairport_calls: list[float] = []
     camilla_calls: list[float] = []

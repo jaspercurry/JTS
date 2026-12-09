@@ -3,10 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Unit tests for jasper.transit.bus.BusClient — mocked HTTP, no network.
-
-v2 shape: BusClient holds a list of configured stops; every
-get_arrivals call fans out, unions, sorts, caps. Each BusArrival
-carries its own stop_id + stop_label.
 """
 from __future__ import annotations
 
@@ -57,9 +53,7 @@ def _client_with(
     api_key: str = "key",
 ):
     """Wire a BusClient to a mocked httpx transport that returns the
-    given SIRI JSON for every configured stop. Single-stop tests use
-    this; multi-stop tests with per-stop responses use
-    `_multi_client_with` below."""
+    given SIRI JSON for every configured stop."""
 
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json=response)
@@ -406,8 +400,7 @@ async def test_multi_stop_caps_at_limit_across_stops():
 async def test_failed_fetch_does_not_poison_cache():
     """First call: upstream 503 → raises (the only stop failed, no
     cache). Second call: upstream recovers → fresh fetch returns
-    arrivals. Without the no-poison fix, the failure would have cached
-    [] and the second call would have returned no buses confidently."""
+    arrivals."""
     now = datetime(2026, 5, 21, 16, 30, 0, tzinfo=timezone.utc)
     good = _siri_response([
         _visit("B35", "BROWNSVILLE", "2026-05-21T16:33:00+00:00"),
@@ -439,8 +432,7 @@ async def test_failed_fetch_does_not_poison_cache():
 async def test_failed_fetch_serves_stale_cache_when_available():
     """Refinement of the above: if we previously had a good response
     cached, a transient failure on the next refresh should serve the
-    stale entry (still within reason) rather than empty. Empty is the
-    fallback only when there's nothing cached at all."""
+    stale entry (still within reason) rather than empty."""
     now = datetime(2026, 5, 21, 16, 30, 0, tzinfo=timezone.utc)
     good = _siri_response([
         _visit("B35", "BROWNSVILLE", "2026-05-21T16:33:00+00:00"),

@@ -3,16 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Emitter-config <-> ring-ioplug <-> CamillaDSP negotiation contract.
-
-The product ring path couples three layers:
-
-1. jts_ring ioplug constraints: fixed period == slot frames, fixed periods ==
-   n_slots, fixed buffer == slot_frames*n_slots.
-2. ALSA negotiation: CamillaDSP requests a larger buffer, but the ioplug's
-   min==max constraints clamp the negotiated outcome to the ring geometry.
-3. CamillaDSP acceptance: the shipped v4.1.3 threaded ALSA path must have
-   negotiated headroom beyond one Camilla chunk. The old 2-slot/chunk-256
-   pairing fails because one read consumes the entire buffer.
 """
 
 from __future__ import annotations
@@ -69,20 +59,12 @@ def _ioplug_default_period_frames() -> int:
 
 def _rust_declares_line(path: Path, line: str) -> bool:
     """Does ``path`` spell ``line`` as a WHOLE top-level line?
-
-    The substring form of this check passes on a doc comment that merely quotes
-    the declaration, which is exactly the drift these pins exist to catch.
     """
     return line in path.read_text(encoding="utf-8").splitlines()
 
 
 def _rust_ring_slot_frames() -> int:
     """The slot the crate BOTH daemons link declares, off the generated ABI.
-
-    `jasper-fanin` re-exports it and `jasper-outputd` reads it for the
-    dac-content lane, so `jasper_ring` is the only Rust spelling; the committed
-    `layout.json` is rendered from it and is what the C and Python ends are
-    pinned against too.
     """
     return ring_abi()["ring_slot_frames"]
 
@@ -113,17 +95,6 @@ def test_ioplug_constraint_space_derives_from_product_constants():
 
 def test_ioplug_pinned_period_bytes_scale_with_the_wire_not_only_the_frames():
     """The pinned quantity is BYTES, so the wire is a factor in it.
-
-    c/jts-ring-ioplug/pcm_jts_ring.c::jts_ring_set_hw_constraints pins
-    SND_PCM_IOPLUG_HW_PERIOD_BYTES to ``p->period_frames * frame_bytes(p)``, and
-    ``frame_bytes`` is ``jts_ring_bytes_per_sample(p->sample_format) *
-    p->channels`` (jts_ring_shm.c). A frames-only model cannot distinguish
-    a generic S16_LE/2ch ring from
-    an S32_LE/8ch ring, which are 8x apart in the byte the ioplug actually pins.
-
-    The expected byte counts below are computed from the C's own factors rather
-    than from the model's, so a model that dropped either factor fails here
-    instead of agreeing with itself.
     """
 
     narrow = ioplug_constraints()
@@ -157,11 +128,6 @@ def test_ioplug_pinned_period_bytes_scale_with_the_wire_not_only_the_frames():
 
 def test_ioplug_space_refuses_a_wire_it_cannot_size():
     """A format outside the ring's two has no PERIOD_BYTES, so the space is not ok.
-
-    S24_3LE is live on the DAC edge and is NOT a ring wire
-    (``jts_ring_geometry_validate`` accepts only S16LE/S32LE). Sizing it as if it
-    were the narrow default would hand the acceptance layer a byte count the
-    ioplug would never pin.
     """
 
     unsizeable = ioplug_constraints(sample_format="S24_3LE")
@@ -178,19 +144,6 @@ def test_ioplug_space_refuses_a_wire_it_cannot_size():
 
 def test_camilla_request_is_documented_but_negotiated_outcome_is_fixed():
     """CamillaDSP's request formula is not what drives the asserted outcome.
-
-    Formula source: CamillaDSP v4.1.3 (05e9cfc)
-    src/alsa_backend/threaded_buffermanager.rs::
-    DeviceBufferManager::calculate_buffer_size. The same request is what the
-    8-slot/chunk-256 hardware anchor below negotiates against: 8 slots * 128
-    frames is the 1024-frame buffer that request resolves to.
-
-    At the product's shipped chunk (128) the request (512, from this formula's
-    own 4-period floor) and the widened 4-slot ring's fixed buffer (512) now
-    coincide exactly (#4124 widened the ring from 2 slots, where the ring's
-    256-frame buffer was smaller than the request) — `>=` rather than `>`
-    because the ring's fixed size, not the request, is still what the ioplug
-    actually offers; the request is never allowed to grow it.
     """
 
     outcome = negotiate(chunksize=RING_CAMILLA_CHUNKSIZE)
@@ -263,13 +216,6 @@ def test_camilladsp_ioplug_acceptance_hardware_anchors(
     reason_fragment: str,
 ) -> None:
     """Validate the source-derived model against the three on-hardware anchors.
-
-    CamillaDSP citations for the acceptance layer:
-    v4.1.3 (05e9cfc)
-    - src/alsa_backend/threaded_device.rs::open_pcm
-    - src/alsa_backend/threaded_buffermanager.rs::apply_avail_min
-    - src/alsa_backend/threaded_device.rs::AlsaCaptureDevice::start
-    - src/alsa_backend/threaded_device.rs::prime_playback_delay
     """
 
     assert CAMILLADSP_TAG == "v4.1.3"

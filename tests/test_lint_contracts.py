@@ -3,10 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Static lint-policy guards.
-
-These tests do not replace Ruff. They pin the project-level lint contract
-that lets Ruff's `BLE001` suppressions be load-bearing while the existing
-suppression debt is paid down over time.
 """
 from __future__ import annotations
 
@@ -101,13 +97,6 @@ def _over_line_cap(path: Path, cap: int) -> str | None:
 
 def test_the_line_ceiling_reports_a_file_over_it(tmp_path) -> None:
     """The ceiling's own positive control.
-
-    The marker ratchets above have none, and can afford it: they count over a
-    tree that always has some markers, so a broken counter reads as zero and
-    trivially passes a `<=`. This one compares per file, so a helper that
-    returned a too-small count — a changed reader, a file it could not open —
-    would report every file comfortably under its ceiling and read exactly like
-    a codebase that had stopped growing.
     """
 
     planted = tmp_path / "_ceiling_probe.py"
@@ -126,11 +115,6 @@ def test_the_line_ceiling_reports_a_file_over_it(tmp_path) -> None:
 
 def _unclosed_event_loops(source: str) -> list[str]:
     """Loops in `source` created by `new_event_loop()` that nothing closes.
-
-    Parsed rather than pattern-matched. A text scan of this rule is a trap:
-    comments and docstrings naming the anti-pattern read as violations, and
-    Python 3.12 splits f-strings into sub-tokens so even a token filter leaks
-    prose back in. The AST sees only code.
     """
 
     def _is_new_loop(node: ast.AST) -> bool:
@@ -166,22 +150,6 @@ def _unclosed_event_loops(source: str) -> list[str]:
 
 def test_test_event_loops_are_closed_not_just_stopped() -> None:
     """A loop from `new_event_loop()` must be closed, not merely stopped.
-
-    `loop.stop()` ends `run_forever` but releases nothing: the selector
-    descriptor and the self-pipe pair stay open until the loop object happens
-    to be garbage-collected. A function-scoped fixture that stops without
-    closing therefore leaks 3 fds per test — invisible on a dev box (soft
-    limit ~1e6), and on a CI runner (soft limit 1024) the casualty would not
-    be the leaker but whichever unlucky test next tries to spawn a
-    subprocess.
-
-    Measured, not theorised: three fixtures held a monotonically climbing fd
-    count until this rule landed. Whether that ever actually exhausted a CI
-    runner is NOT established — the `errno=24` lines that made it look that
-    way turned out to be injected by two intentional negative tests in
-    `tests/test_wifi_guardian_script.py`, and the whole suite's fd high-water
-    is ~43. Close loops because leaking them is wrong, not because of a
-    specific incident.
     """
     offenders: list[str] = []
     for path in sorted((REPO / "tests").glob("test_*.py")):
@@ -234,8 +202,7 @@ run = lambda coro: asyncio.new_event_loop().run_until_complete(coro)
 def test_loop_guard_detects_a_stopped_but_unclosed_loop() -> None:
     """The guard must fail on what it exists to catch. Four earlier versions
     of it were text-based and were fooled by comments, then docstrings, then
-    f-string sub-tokens; a fifth passed against the unfixed tree. Pin the
-    catching direction so a future simplification cannot go quietly vacuous.
+    f-string sub-tokens; a fifth passed against the unfixed tree.
     """
     assert _unclosed_event_loops(_LEAKY_FIXTURE) == [
         "`loop` is created but never closed"

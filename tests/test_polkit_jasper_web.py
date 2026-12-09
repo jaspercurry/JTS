@@ -3,25 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Pin the polkit rule that authorizes non-root `jasper-web`'s NetworkManager access.
-
-Once jasper-web drops to a non-root user, the /wifi/ wizard's nmcli operations
-(scan / connect / forget / radio toggle / saved-PSK re-read) are mediated by
-polkit instead of a uid-0 bypass. NM's implicit defaults DENY a sessionless
-daemon for every one of those actions (verified on hardware: jts.local, NM 1.52,
-polkit 126), so this rule is load-bearing — without it a non-root jasper-web
-cannot manage Wi-Fi, the worst-case brick for a headless, often Ethernet-less
-speaker. The rule lives at deploy/polkit/49-jasper-web.rules and is installed to
-/etc/polkit-1/rules.d/ by install.sh's install_jasper_web_polkit.
-
-These tests pin the invariants that, if broken, silently brick Wi-Fi management
-or over-grant the most network-exposed daemon:
-
-* it grants exactly the five NetworkManager actions jasper/net/wifi.py drives;
-* it keys on `subject.user` ONLY (a sessionless daemon has subject.active ==
-  false, so gating on .active would never fire — the single most likely mistake);
-* it does NOT grant systemctl/reboot (jasper-web restarts via the restart broker,
-  not polkit) nor any unrelated action;
-* fall-through is NOT_HANDLED (never NO, which would veto other grants);
 """
 from __future__ import annotations
 
@@ -88,9 +69,7 @@ def test_rule_keys_on_subject_user_not_active():
 def test_rule_does_not_grant_systemctl_or_reboot():
     """jasper-web restarts units through jasper-control's restart broker (a
     UNIX socket + SO_PEERCRED), NOT polkit-mediated systemctl, and never reboots
-    — so this rule must NOT grant manage-units / manage-unit-files / login1.
-    Granting them would needlessly widen a compromise of the most network-exposed
-    daemon into a system-control primitive."""
+    — so this rule must NOT grant manage-units / manage-unit-files / login1."""
     code = _code_only(_rule_text())
     for forbidden in (
         "org.freedesktop.systemd1.manage-units",

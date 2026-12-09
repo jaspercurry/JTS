@@ -3,13 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Paid timer scenarios share the harness's scheduler.
-
-Each trial resets it so earlier trials cannot leave timers behind. Listing
-uses one turn per trial (three at PASS_K = 3). Updating uses two turns per
-trial: set the timer, then update it (six turns at PASS_K = 3).
-
-Announce the count and estimated cost before running. Never loop or auto-retry.
-Increase PASS_K only with explicit approval. See tests/voice_eval/README.md.
 """
 from __future__ import annotations
 

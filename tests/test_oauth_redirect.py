@@ -26,10 +26,6 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 class Provider(NamedTuple):
     """One provider's half of jasper.service_state.oauth_redirect's contract.
-
-    ``base`` is spelled out rather than read from ``constant`` on purpose:
-    both Spotify and Google match the registered redirect byte-for-byte, so
-    the constant's VALUE is the contract, not just its use.
     """
     constant: str
     base: str
@@ -81,10 +77,6 @@ def _docstring_nodes(tree: ast.AST) -> set[ast.Constant]:
 @pytest.fixture(scope="module")
 def string_constants_by_module() -> dict[str, list[str]]:
     """Every non-docstring string constant under jasper/, keyed by module.
-
-    Parsed once: the owner pin below asks this same tree one question per
-    callback base, and re-parsing all of jasper/ per parameter is the whole
-    runtime of this file.
     """
     by_module: dict[str, list[str]] = {}
     for path in sorted((REPO_ROOT / "jasper").rglob("*.py")):

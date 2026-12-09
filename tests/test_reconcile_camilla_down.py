@@ -3,40 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The deploy reconcile converges when CamillaDSP is already down (#2664).
-
-THE DEFECT, observed on jts4 2026-08-17 across the #2601 wide-wire flip.
-``install.sh`` runs ``jasper-sound reconcile-current-dsp`` before it restarts
-CamillaDSP, precisely so CamillaDSP cannot reopen a stale graph. But the
-reconcile asked the RUNNING daemon which config was loaded, and on that deploy
-the daemon was already stopped — by install itself.
-Install could stop CamillaDSP mid-deploy, so the one deploy that most needed a
-re-emit was the one that could not reach the websocket: ``get_config_file_path`` raised
-``CamillaUnavailable: Connection refused``, the pass aborted, and install then
-started CamillaDSP against a statefile still naming the pre-flip
-``sound_current.yml`` — ``snd_pcm_hw_params_set_format`` EINVAL five times, then
-``start-limit-hit``. A dead speaker that needed a human.
-
-THE FIX, pinned here: a refused websocket is a TRANSPORT failure, not a reason to
-abort. ``jasper.sound.runtime.StatefileCamillaController`` answers the same two
-questions off disk — CamillaDSP's statefile names the config it opens next — so
-the reconcile converges the graph the box will BOOT. One bounded fallback, no
-retry ladder, and ``transport=statefile`` on the result line names which path
-ran.
-
-THE SAFETY PROPERTY, pinned by
-``test_a_roleful_box_never_falls_back_to_the_flat_cutover``: the fallback moves
-the transport, never the graph SELECTION. The carrier is still resolved from the
-config the statefile already names, so a roleful box (active crossover, per-driver
-amps) re-emits its own roleful graph. The tempting shorter fix — "camilla is down,
-just point the statefile at the shipped flat baseline, it always starts" — is what
-that test exists to kill: ``outputd-cutover.yml`` maps full-range stereo straight
-to the DAC outputs, which on a roleful box is full-range signal into tweeters.
-Choosing a graph stays :mod:`jasper.active_speaker.runtime_contract`'s job; this
-module must never grow a second opinion about it.
-
-These walk the real reconcile over real files — a real topology, a real applied
-snapshot, a real statefile — because the defect was an exception escaping a
-transaction, and a mock of the transaction would pass straight through it.
 """
 
 from __future__ import annotations
@@ -79,11 +45,6 @@ STALE_PLAYBACK_FORMAT = "S16_LE"
 
 class _DownCamilla:
     """CamillaDSP with nobody listening: every call refuses the connection.
-
-    Mirrors what ``CamillaController._call`` does after its initial attempt AND
-    its reconnect retry both fail against a stopped daemon — it wraps the socket
-    error in ``CamillaUnavailable``. ``best_effort=False`` re-raises, which is
-    what every call site in the reconcile passes.
     """
 
     def __init__(self) -> None:
@@ -103,11 +64,6 @@ class _DownCamilla:
 
 def _stale_sound_current(config_dir: Path) -> Path:
     """A JTS-generated graph at the PRE-flip wire width.
-
-    Deliberately named ``sound_current.yml``: that is the file jts4's statefile
-    pointed at, and it resolves to the ``sound_or_correction`` carrier — a
-    stereo host the reconcile can re-emit. The only thing wrong with it is its
-    width, which is exactly the failure the box died on.
     """
 
     path = config_dir / "sound_current.yml"
@@ -215,11 +171,6 @@ async def test_the_jts4_deploy_converges_instead_of_aborting(
     tmp_path: Path, monkeypatch, caplog,
 ):
     """THE REGRESSION PIN (#2664): camilla down + stale-width statefile.
-
-    Pre-fix this raised ``CamillaUnavailable`` out of the writer lock, install
-    logged a WARN and moved on, and the next ``systemctl start jasper-camilla``
-    opened the narrow graph and hit EINVAL. Post-fix the pass completes over the
-    statefile and the graph the box boots carries the current width.
     """
 
     stale, config_dir, statefile = _flat_streambox(tmp_path, monkeypatch)
@@ -258,16 +209,6 @@ async def test_a_roleful_box_never_falls_back_to_the_flat_cutover(
     tmp_path: Path, monkeypatch,
 ):
     """THE HEARING-SAFETY PIN: the fallback moves transport, never selection.
-
-    ``outputd-cutover.yml`` maps full-range stereo straight to the DAC outputs.
-    On a box whose saved topology assigns an output to a tweeter/protected role
-    that is full-range signal into a driver that cannot take it, which is why
-    the shipped seeding contract refuses flat on such a box and seeds an
-    all-muted graph instead.
-
-    So the camilla-down branch must not reach for a shipped baseline "because it
-    always starts". It re-emits from the carrier the statefile already names,
-    and this test dies if that is ever replaced with a flat seed.
     """
 
     candidate, config_dir, statefile = _roleful_box(tmp_path, monkeypatch)
@@ -300,11 +241,6 @@ async def test_a_live_camilla_that_rejects_a_config_is_not_treated_as_down(
     tmp_path: Path, monkeypatch,
 ):
     """``CamillaConfigRejected`` subclasses ``CamillaUnavailable`` — on purpose.
-
-    A daemon that ANSWERED and refused the content is not an absent daemon.
-    Catching only the parent would divert a real refusal down the disk path and
-    "resolve" it by writing a statefile, hiding a config error behind a
-    successful-looking reconcile. The narrower catch re-raises it instead.
     """
 
     stale, config_dir, statefile = _flat_streambox(tmp_path, monkeypatch)
@@ -337,10 +273,6 @@ async def test_a_live_camilla_still_reconciles_over_the_websocket(
     tmp_path: Path, monkeypatch,
 ):
     """The control: an ordinary deploy is unchanged by any of this.
-
-    Without it the two tests above would also pass on an implementation that
-    used the statefile for EVERY reconcile — which would silently stop asking
-    the running daemon what it is actually playing.
     """
 
     stale, config_dir, statefile = _flat_streambox(tmp_path, monkeypatch)

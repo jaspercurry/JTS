@@ -3,10 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Tests for the shared active-voice-provider SSOT reader.
-
-These encode the contract that bit us on /system/: the active provider
-must be read *fresh from the wizard file* and there is **no fallback
-default** — unset means unconfigured, never a guessed "gemini".
 """
 from __future__ import annotations
 

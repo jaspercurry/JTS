@@ -4,23 +4,6 @@
 
 """Regression: a transient jasper-outputd readiness miss must not abort the
 whole install.
-
-Bug ("require_outputd_ready aborts the whole install on a transient
-failure"): `require_outputd_ready` was a *bare* call
-under `set -euo pipefail` inside `install_systemd_units`, which runs BEFORE
-`install_nginx_site` / `regenerate_audio_cues` / `run_doctor_summary` in
-`main()`. The helper restarts jasper-outputd and then
-probes its STATUS socket with only a 3 s deadline; a momentary "device busy"
-or a >3 s service settle on a loaded 1 GB Pi returns non-zero and aborts
-`main()` *before nginx exists* — stranding the operator with no web UI or
-doctor to diagnose the box through. On a self-recovering appliance that is the
-opposite of resilient.
-
-Fix: the shared core-graph tail's call site is non-fatal (guarded by `||`) and
-emits a loud WARN, so the install always reaches the recovery surface. The systemd
-`Wants=/After=jasper-outputd` dependency and the doctor's
-`check_outputd_service` remain the real runtime guards. These tests pin that
-invariant so the bare-fatal form cannot silently regress.
 """
 
 from __future__ import annotations
@@ -32,9 +15,7 @@ from tests.install_surface import installer_text
 
 def _call_site_indices(lines: list[str]) -> list[int]:
     """Line indexes that INVOKE require_outputd_ready (i.e. not its
-    `require_outputd_ready() {` definition, and not a comment). Uses a
-    substring match so it finds calls under either non-fatal idiom — the
-    `cmd || <warn>` fallback or an `if ! cmd; then <warn> fi` wrapper."""
+    `require_outputd_ready() {` definition, and not a comment)."""
     hits = [
         i
         for i, line in enumerate(lines)
@@ -51,9 +32,7 @@ def _call_site_indices(lines: list[str]) -> list[int]:
 
 def _logical_line(lines: list[str], idx: int) -> str:
     """Reconstruct one logical shell line starting at `idx`, joining physical
-    lines linked by a trailing backslash. Lets the non-fatal check see a guard
-    that sits after a `\\`-continuation without false-matching a `||` that
-    belongs to an unrelated later command."""
+    lines linked by a trailing backslash."""
     parts = [lines[idx]]
     while parts[-1].rstrip().endswith("\\") and idx + 1 < len(lines):
         idx += 1
@@ -65,8 +44,7 @@ def test_require_outputd_ready_call_is_non_fatal_and_loud():
     """Profile-owned calls must be non-fatal — guarded so `set -euo pipefail`
     cannot abort the install on a transient probe miss — AND still WARN loudly
     about outputd (the project's 'no silent failure' bar; non-fatal is not
-    silent). Asserts the *property*, not one idiom: a `|| <warn>` fallback and
-    an `if ! …; then <warn> fi` wrapper both pass; a bare statement does not."""
+    silent)."""
     lines = installer_text().splitlines()
     for idx in _call_site_indices(lines):
         call_line = lines[idx]
@@ -116,20 +94,6 @@ def test_require_outputd_ready_is_owned_by_the_shared_core_graph_tail():
 
 def test_the_readiness_probe_makes_no_content_lane_claim():
     """#2285 P2 (A6/A8 fallout): the probe carried a SECOND copy of doctor's rule.
-
-    It derived the expected `content.pcm` from `sink_mode` + ACTIVE_CHANNELS and
-    demanded `outputd_active_content_capture` from a composite or active box.
-    That lane is deleted, and a second copy of a rule is what let this one go
-    stale: it would have WARNed "jasper-outputd is not ready" on every deploy to
-    every armed roleful box, jts.local included. Non-fatal by the tests above,
-    and therefore exactly the kind of false alarm that teaches an operator to
-    ignore the real one.
-
-    Under the one transport there is no content PCM to compare at all, so the
-    probe owns the DAC edge and nothing else; `check_outputd_service` owns the
-    content hop and runs later in this same install. Both halves are pinned so a
-    partial fix cannot pass: the retired name is demanded nowhere in the
-    installer, and the probe makes no content claim of its own.
     """
     text = installer_text()
 

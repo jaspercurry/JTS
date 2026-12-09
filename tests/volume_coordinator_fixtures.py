@@ -3,13 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Shared test doubles for jasper.audio_control.volume_coordinator's tests.
-
-Every double sits at a public boundary, so a test reads the same when the
-coordinator's internals move: a CamillaDSP fake whose settings stand in for
-each way the real controller answers, a renderer backend fake, the recorder
-patched onto ``volume_push_sources``' two push functions, jasper-control's
-measurement hold, the coordinator builders, and the minimal pycamilladsp client
-that runs a REAL ``CamillaController``. Consumed by name by the volume tests.
 """
 from __future__ import annotations
 
@@ -125,9 +118,6 @@ class _FakeBackend:
 
 class _Pushes:
     """Every source push, answered through ``volume_push_sources``' own names.
-
-    ``ok`` is each source's answer; ``hook`` is awaited inside each push after
-    it is recorded, so a test can hold a slow cloud or AVRCP write open.
     """
 
     def __init__(self) -> None:
@@ -200,9 +190,6 @@ def _build(
     **kwargs,
 ):
     """Coordinator over a fresh on-disk record; returns (coord, cam, store).
-
-    ``level`` seeds both the persisted level and the coordinator's view of it,
-    which is what a coordinator that has already served a set looks like.
     """
     persistence = VolumePersistence(str(tmp_path / "speaker_volume.json"))
     cam = _FakeCamilla(db=db)

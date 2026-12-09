@@ -3,23 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Unit tests for jasper.control.grouping_supervisor.
-
-Tests drive `_tick` directly with the four IO hooks (config load /
-outputd STATUS / binding pin / reconciler kick) overridden on a
-subclass. This sidesteps the `run()` sleep loop entirely and pins the
-policy contract:
-
-  - Solo / bonded-but-invalid → no probes, counters reset
-  - Healthy bonded member → counter stays zero, no kick
-  - Threshold consecutive starved polls → exactly one reconciler kick
-  - "outputd unreachable" and "lane not armed" both count as starved
-  - Recovery resets the counter
-  - Rate limit blocks a second kick in-window, allows it after
-  - Binding read-repair runs on the leader only; totals accumulate;
-    a binding crash never blocks the starvation watch
-  - Leader autonomous reassertion uses the persisted pair roster and
-    includes X-JTS-Household when the secret exists
-  - Kick failure is swallowed (logged), never raises out of _tick
 """
 from __future__ import annotations
 
@@ -519,9 +502,7 @@ async def test_post_peer_grouping_redacts_secret_shaped_body_before_capping(
     pass catches it. post_peer_grouping must present that literal, and must
     redact before capping to 160 chars: the credential here straddles the
     cap boundary, so cap-then-redact would leave its leading bytes exposed
-    where redact-then-cap leaves none. Drives the real leader reassert path
-    so both /state's last_detail and the journal line — which read the same
-    detail string — are checked, not just the return value."""
+    where redact-then-cap leaves none."""
     import jasper.control.household_credential as hc
 
     household = "kR3n9QpZ7sT2vX8b"

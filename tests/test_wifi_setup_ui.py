@@ -3,20 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Static UI contract tests for jasper.web.wifi_setup.
-
-The nmcli behavior is covered elsewhere; this file pins the page-level
-contracts that are easy to regress during markup edits.
-
-Post-migration /wifi/ is a pure ES-module page: _landing_html() renders only
-the canonical shell + a thin skeleton. The radio toggle, connect/forget
-panels, fetch wiring, and per-network actions are rendered at runtime by
-deploy/assets/wifi/js/main.js. What IS pinned here (hardware-free, no
-browser/DOM) is the Python-rendered contract: the CSRF meta the module
-reads, the page correctly delegating to the real module file, and the legacy
-server-rendered switch/inline-JS markup staying gone from the shell. The
-module's own rendered *structure* (the current-network card, saved/available
-network rows, scan health) is pinned by the Node DOM harness at
-tests/js/wifi_render_harness.mjs, run below.
 """
 from __future__ import annotations
 

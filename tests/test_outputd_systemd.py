@@ -101,13 +101,6 @@ def test_outputd_unit_runtime_and_exec_paths():
 
 def test_the_unit_pins_neither_frame_default_over_the_operator_seam():
     """systemd applies env in FILE ORDER and a later line wins.
-
-    An `Environment=` for either frame key sits BELOW `EnvironmentFile=`
-    /etc/jasper/jasper.env and would therefore beat it — making the packaged
-    default a middle layer while every reader (the plan, the doctor, the ring
-    assets) documents jasper.env as the operator override. outputd resolves both
-    keys against its own compile-time defaults when absent, so the layering the
-    plan models is true only while these lines stay out.
     """
     unit = _read_unit()
 
@@ -181,12 +174,7 @@ def test_voice_unit_routes_tts_to_fanin_pre_dsp_on_mainline():
 
 
 def test_every_config_fault_parks_on_the_code_the_unit_calls_clean():
-    """The join this file owns. Which exception takes which exit, and what
-    it says on the way out, is pinned end to end by
-    tests/test_voice_input_gate.py; the unit lists 78 as a clean park just
-    above. Only the constants' VALUE ties the two halves together — a
-    daemon that parked on any other code would restart-loop into
-    StartLimitAction=reboot instead."""
+    """The join this file owns."""
     # lazy: import cost — jasper.voice_daemon pulls numpy/onnx, and every
     # other test in this file reads unit files only.
     from jasper.voice_daemon import (

@@ -40,14 +40,6 @@ from tests.sound_camilla_fixtures import FakeCamilla
 
 def _reigning_candidate_box(tmp_path: Path, monkeypatch):
     """jts3's mid-series shape: a kept candidate is the running config.
-
-    A real ``write=True`` candidate lands on its own source-fingerprinted
-    sibling (#1666), the applied record names THAT file, and both the durable
-    statefile and CamillaDSP report it as the running config. Everything is
-    published where production reads it, so the reconcile resolves the carrier,
-    the live endpoint, and the applied snapshot the way it does on a Pi.
-
-    Returns ``(candidate_path, config_dir, camilla)``.
     """
     topology = _dual_apple_topology()
     draft = _draft(topology)

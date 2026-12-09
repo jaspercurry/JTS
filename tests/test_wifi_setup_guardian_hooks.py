@@ -3,17 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Tests for the WiFi profile guardian hooks in jasper.net.wifi.
-
-The wizard's connect_new / connect_saved / forget code paths each call
-into the guardian stash helpers. We mock _run_nmcli to control the
-returncode + stdout, then assert the stash file ends up in the right
-state.
-
-PSK redaction is also verified here: even though the PSK never rides
-nmcli argv (it goes over the child's stdin — see
-``jasper.net.wifi._connect_wifi_command``), the guardian hook is
-the only thing that PERSISTS the PSK to disk. We double-check it
-doesn't accidentally log the PSK from the hook layer either.
 """
 from __future__ import annotations
 
@@ -355,8 +344,7 @@ def test_connect_new_psk_never_in_log_records(stash_path, caplog):
 def test_connect_saved_refreshes_stash_from_nmcli_secrets(stash_path):
     """User clicks a Saved-network row in the wizard. The PSK lives in
     NM's keyfile, not on the wire. The hook reads it via `nmcli -s` and
-    refreshes the stash. SSID may differ from profile NAME (netplan-
-    seeded profiles)."""
+    refreshes the stash."""
 
     side_effect = _scripted_nmcli([
         _mock_proc(returncode=0),  # connection up

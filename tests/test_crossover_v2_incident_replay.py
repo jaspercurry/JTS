@@ -3,12 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The banked 2026-08-10 jts3 crossover incident (#2291), as fixture builders.
-
-The small JSON set under ``tests/fixtures/crossover_v2_incident_20260810/`` is
-derived from the gitignored capture bank by
-``scripts/derive-crossover-incident-fixture.py``, which has a ``--check`` mode.
-The per-driver measured responses were never retained as arrays, so the
-branches below are synthetic.
 """
 from __future__ import annotations
 
@@ -60,11 +54,6 @@ COMMITTED_DB = EXPECTED_OUTCOME["committed_attenuations_db"]
 
 def _session_preset() -> ActiveSpeakerPreset:
     """The preset the SESSION ran, rebuilt from the candidate's own copy.
-
-    The build publishes each candidate with the session preset
-    re-cornered at that candidate's Fc (id and ``fc_hz`` are the only fields it
-    touches), so the banked candidate preset sits at 1648.7 Hz. Putting the
-    corner back at the banked ``configured_fc_hz`` recovers the session's own.
     """
     preset = ActiveSpeakerPreset.from_mapping(CANDIDATE_FIT["source_preset"])
     return replace(preset, crossover_regions=tuple(
@@ -82,10 +71,6 @@ def _roles_bands() -> list[RoleBand]:
 
 def _branch_db(role: str) -> np.ndarray:
     """One synthetic measured branch, at the incident's own inter-driver level.
-
-    Flat behind its own committed crossover shape, with the tweeter placed
-    exactly ``|committed tweeter trim|`` above the woofer: the offset is read
-    off the incident rather than tuned.
     """
     section = CrossoverSection(
         fc_hz=SELECTED_FC_HZ, order=CANDIDATE_FIT["crossover_region"]["order"],
@@ -119,9 +104,6 @@ def _response(role: str) -> DriverResponse:
 
 def _conductor() -> CrossoverV2Session:
     """A conductor at the incident's CONFIGURED corner, with inert seams.
-
-    Nothing here plays, captures, applies or publishes: the replay drives one
-    method, and every seam exists only because the constructor wants one.
     """
     seams = V2FlowSeams(
         analyze=lambda *a, **k: None,
@@ -151,9 +133,6 @@ def _conductor() -> CrossoverV2Session:
 
 def test_the_fixture_is_the_incident_as_banked():
     """Guards the fixture itself: these are the numbers #2291 is about.
-
-    A fixture re-derived from a different session fails here before it can
-    quietly move a pin.
     """
     fingerprint = "3df7a4da7f33f5dfaa55866334cfaf7ebdb32bfa76dd0405f41fcc8a79d0941d"
     assert CANDIDATE_FIT["fingerprint"] == fingerprint

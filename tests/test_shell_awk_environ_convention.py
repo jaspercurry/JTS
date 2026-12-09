@@ -3,33 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Repo-wide drift guard: env-file *values* go into awk via ENVIRON, never -v.
-
-POSIX leaves ``awk -v var=value`` free to process escape sequences in the
-assigned value, and real awks disagree on the unknown ones: gawk and mawk
-handle e.g. the ``\\'`` inside a single-quote-wrapped env value differently,
-which corrupted apostrophe-bearing lines on CI's mawk while passing
-elsewhere. ``ENVIRON["..."]`` is escape-free on every awk, so the shared
-writer (``jasper_env_file_set`` in deploy/lib/jasper-env-file.sh) pipes the
-replacement ``KEY=VALUE`` line through an exported environment variable and
-keeps ``-v`` for safe-charset *identifiers* only (env key names, numbers).
-
-That convention lives in a comment, so nothing stopped the next reconciler
-from re-growing ``awk -v line="${key}=${quoted}"`` (the exact pre-lib bug
-shape). This guard greps every bash script under deploy/ and scripts/ and
-fails on the dangerous pattern: an arbitrary *value* payload flowing into
-``-v``. It is deliberately scoped so the benign, ubiquitous
-``awk -v key="$key"`` / ``awk -v m="${memtotal_kb}"`` idioms stay legal —
-a ``-v`` assignment is only flagged when one of three value-payload
-signals is present:
-
-  1. the awk variable is *named* like a value carrier (line/value/val/
-     quoted/payload, underscore-delimited, case-insensitive);
-  2. the payload contains a literal ``=`` — i.e. a ``KEY=VALUE`` env-file
-     line is being assembled and spliced through ``-v``; or
-  3. the payload expands a shell variable named like a value carrier
-     (same word list), e.g. ``-v out="$quoted"``.
-
-The failure names the file, line, and sanctioned replacement.
 """
 from __future__ import annotations
 
@@ -133,10 +106,7 @@ def test_classifier_allows_benign_shapes(good_line):
 
 
 def test_no_bash_script_pipes_values_into_awk_dash_v():
-    """The repo-wide ratchet. On failure: move the value into an
-    exported environment variable and read it inside awk with
-    ENVIRON["..."], or call jasper_env_file_set from
-    deploy/lib/jasper-env-file.sh, which already does this."""
+    """The repo-wide ratchet."""
     failures = []
     for path in shell_files(*SCAN_DIRS):
         text = path.read_text(encoding="utf-8", errors="replace")

@@ -3,10 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The read-side ``systemctl`` probe owner's semantics matrix.
-
-Every caller picks its verdict here by parameter, so this is the one place
-the rc/stdout -> verdict mapping is pinned; a caller's own test pins only
-which parameters it chose.
 """
 from __future__ import annotations
 

@@ -22,10 +22,6 @@ BANKED_MEDIAN_DB = 0.05183
 
 def test_percentile_reproduces_the_banked_studys_own_summary():
     """The claim floor's inputs must be derivable, not transcribed.
-
-    The banked analysis published median 0.05183 and p95 0.08508 for these
-    thirteen pairs; the floor it derives is twice that p95. A percentile that
-    disagreed would silently move every floor this module computes.
     """
     assert percentile(BANKED_CONSECUTIVE_PAIRS_DB, 50.0) == pytest.approx(
         BANKED_MEDIAN_DB, abs=5e-6,

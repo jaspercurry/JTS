@@ -3,18 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Catalog ↔ cue-TTS-factory completeness contract.
-
-AGENTS.md promises that cue WAVs are baked from the *active provider's*
-TTS endpoint so cues sound in the assistant's own voice, and the
-"adding a fourth provider" checklist includes a cue TTS generator path.
-``build_provider_tts_backend`` owns the necessary provider-specific
-constructors, and ``build_cue_tts_backend`` adds the cue fallback policy.
-A provider added to ``jasper/voice/catalog.py`` without a constructor branch
-would not error — it would silently hit the wrong-voice fallback chain (or
-disable cue regen) even with its key configured.
-This pins the N-way completeness: for every catalog provider with only
-its own key configured, the factory must return a backend without
-taking the "falling back" path.
 """
 from __future__ import annotations
 
@@ -36,13 +24,6 @@ from tests._playout import FakeTts
 
 def _cfg_for(active_id: str) -> SimpleNamespace:
     """A Config stand-in with only the active provider's key set.
-
-    Attribute names follow the established convention (see
-    ``test_provider_key_accepts_each_catalog_provider``):
-    ``{provider_id}_api_key`` / ``{provider_id}_voice`` on Config.
-    A new provider whose factory branch needs an extra Config field
-    (like gemini's ``gemini_tts_model``) will fail here with an
-    AttributeError — extend this helper alongside the factory branch.
     """
     attrs: dict[str, str] = {"voice_provider": active_id}
     for provider in PROVIDERS:
@@ -77,9 +58,7 @@ def test_env_cue_manager_bakes_and_plays_a_chime_with_no_provider_configured(
     tmp_path, monkeypatch,
 ):
     """NN-6 (issue #4814): a genuinely fresh box — no JASPER_VOICE_PROVIDER
-    at all — must still produce an audible park cue, not silence.
-    `build_env_cue_manager` is the shared choke point behind both
-    `jasper-cues regenerate` and the daemon's boot-park player."""
+    at all — must still produce an audible park cue, not silence."""
     monkeypatch.delenv("JASPER_VOICE_PROVIDER", raising=False)
     for key in ("GEMINI_API_KEY", "OPENAI_API_KEY", "XAI_API_KEY"):
         monkeypatch.delenv(key, raising=False)
@@ -123,10 +102,7 @@ def test_env_cue_manager_does_not_chime_for_a_config_error_other_than_no_provide
 ):
     """Adversarial follow-up to issue #4814: a provider IS configured, but
     some OTHER config value is invalid (JASPER_WAKE_THRESHOLD out of range
-    raises VoiceConfigError, not VoiceProviderNotConfigured). This must NOT
-    substitute a chime — that would silently mask a real misconfiguration
-    — and must not touch any already-cached WAV. Only VoiceProviderNotConfigured
-    degrades to the chime."""
+    raises VoiceConfigError, not VoiceProviderNotConfigured)."""
     monkeypatch.setenv("JASPER_VOICE_PROVIDER", "gemini")
     monkeypatch.setenv("GEMINI_API_KEY", "fake-key-for-tests")
     monkeypatch.setenv("JASPER_WAKE_THRESHOLD", "2.0")  # outside [0.0, 1.0]

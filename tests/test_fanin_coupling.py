@@ -46,10 +46,7 @@ def test_content_lane_format_is_one_definition_for_both_ends_of_the_hop():
     """ONE function answers the CamillaDSP→outputd hop's width, so CamillaDSP's
     emitted `playback: format:` and outputd's requested
     JASPER_OUTPUTD_CONTENT_FORMAT cannot disagree.
-
-    The answer is the ring wire's resolved format for this box — there is no
-    second route to select (ADR-0100), and the function takes no token to
-    pretend otherwise.
+    See ADR-0100.
     """
     from jasper.dsp_control.fanin_coupling import content_lane_format_for_coupling
 
@@ -116,13 +113,6 @@ def test_ring_kwargs_emit_ring_capture_device_s32le():
 
 def test_capture_kwargs_are_the_ring():
     """THE PIN for ADR-0100's capture seam: the answer is UNCONDITIONAL.
-
-    The emitters that reach this — jasper-web `/sound/` and the measurement
-    daemon's crossover apply — do not `EnvironmentFile=` fanin.env. With the
-    ring the only transport, a `{}` fallthrough would emit a graph whose capture
-    names a lane nothing writes — a dead-lane CamillaDSP config, applied
-    silently in the middle of an EQ save. So: no env, no file, the full ring
-    topology.
     """
     from jasper.dsp_control import fanin_coupling
 
@@ -139,12 +129,6 @@ def test_capture_kwargs_are_the_ring():
 
 def test_outputd_bridge_is_ring_truth_table_matches_the_daemon():
     """The absence answer, pinned against the daemon it has to agree with.
-
-    UNDECLARED IS THE RING on both sides: `Config::from_env` defaults
-    `JASPER_OUTPUTD_CONTENT_BRIDGE` to `shm_ring`, so a surface that read
-    absence the other way called a healthy box's transport split — a PLAYING
-    speaker reported SILENT. Everything else answers away from the ring, which
-    is also what outputd does with those values: it parks.
     """
     from jasper.dsp_control.fanin_coupling import outputd_bridge_is_ring
 
@@ -179,12 +163,6 @@ def test_outputd_bridge_is_ring_truth_table_matches_the_daemon():
 )
 def test_the_central_ring_predicate_reads_both_keys(env, expected):
     """The bridge key alone stopped answering this once the marker SELECTED.
-
-    An armed dac-content marker resolves `ContentBridgeMode::DacContentRing`, so
-    outputd attaches the bonded return ring and leaves `shm_ring` unattached —
-    with the bridge key ABSENT, which the bridge predicate alone reads as the
-    ring. The marker is read through outputd's `env_bool` accept-set, so a
-    CLEARED key (the grouping reconciler's own disable spelling) is not armed.
     """
     from jasper.dsp_control.fanin_coupling import outputd_content_is_central_ring
 
@@ -203,10 +181,6 @@ def test_the_central_ring_predicate_reads_both_keys(env, expected):
 )
 def test_served_and_contradicted_split_every_marker_armed_box(bridge, served):
     """OUTPUTD'S ACCEPTANCE, MIRRORED KEY FOR KEY.
-
-    outputd reads the bridge with `env_optional` (blank == undeclared) and bails
-    EX_CONFIG on the marker beside a DECLARED one. The two predicates partition
-    the armed boxes so no surface has to guess which side it is on.
     """
     from jasper.dsp_control.fanin_coupling import (
         dac_content_marker_contradicted,
@@ -237,11 +211,6 @@ def test_the_marker_predicate_reads_the_key_the_ring_module_owns():
 
 def test_outputd_bridge_ring_aliases_match_the_rust_accept_set():
     """Drift pin: a Rust arm this predicate does not know reads as NOT the ring.
-
-    `Config::from_env` and this predicate are the two answers to one question,
-    and the Rust side is the one that decides what actually runs — so a widened
-    match arm there with no counterpart here would report a box as off the
-    transport it is demonstrably serving.
     """
     from pathlib import Path
     import re
@@ -319,11 +288,6 @@ def test_resolve_ring_wire_is_the_same_wide_wire_on_every_topology():
 
 def test_resolve_ring_wire_reads_ring_b_channels_from_the_topology(monkeypatch):
     """The Ring B channel axis is genuinely wired to the topology resolver.
-
-    Without this, "resolve_ring_wire consults the topology" is unfalsifiable
-    while every topology answers the same width: the dormancy bar above passes
-    identically for a resolver that ignores its argument. Patching the topology
-    answer is what separates the two.
     """
     import jasper.active_speaker.output_contract as oc
     from jasper.dsp_control.fanin_coupling import RING_A_CHANNELS, resolve_ring_wire
@@ -354,10 +318,6 @@ def test_resolve_ring_wire_falls_back_to_the_shipped_width_for_no_ring_topology(
 
 def test_ring_wire_formats_are_exactly_the_two_the_ioplug_accepts():
     """The Python vocabulary must be the C parser's, token for token.
-
-    A token the ioplug rejects is a conf.d that fails `open()` with -EINVAL; a
-    token it accepts and Python cannot name is a wire no Python surface can
-    report. Both are the same drift.
     """
     from pathlib import Path
 

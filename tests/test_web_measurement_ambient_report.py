@@ -9,16 +9,6 @@ from jasper.audio_measurement import snr_policy
 
 def test_a_legacy_stored_report_with_the_removed_fields_still_reads_as_no_bands():
     """A measurement recorded by the pre-ticket-2.13 code still parses.
-
-    Its persisted ``acoustic.ambient`` block can still carry
-    ``domain="controlled_pre_sweep"``, ``method="paired_signal_window_deconvolution"``,
-    and ``source.kind="pending_signal_boundary"`` on disk. Nothing requires
-    migrating those records: the tolerant reader every consumer goes through
-    degrades a legacy record and a current one (none of the three fields) to
-    the identical outcome — no band evidence, "not deconvolved" — because it
-    was already keyed only off ``.get("bands")`` and an equality check
-    against ``"deconvolved"``, never off presence of ``domain``/``source`` or
-    the specific placeholder values.
     """
     legacy = {
         "schema_version": 2,

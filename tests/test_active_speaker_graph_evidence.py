@@ -3,20 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """graph_evidence single-source agreement.
-
-The active-speaker safety verifiers used to each hardcode/re-derive the filter
-names the emitter writes (three copies of ``"as_tweeter_startup_limiter"`` etc.).
-They now import those names from one place — the emitter, re-exposed via
-``graph_evidence`` — so a name change can't silently desync a gate from the
-graph it inspects.
-
-These tests pin that single-sourcing *behaviourally*, not by asserting the
-aliases equal each other (which would be tautological):
-
-  1. the canonical names actually appear in an emitted config, so an emitter
-     rename that isn't mirrored in graph_evidence fails loudly here; and
-  2. the runtime verifier (``runtime_contract.classify_camilla_graph``) fails
-     closed when the canonical tweeter-guard name is changed.
 """
 
 from __future__ import annotations

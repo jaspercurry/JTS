@@ -730,16 +730,6 @@ async def test_a_matching_digest_still_loads(tmp_path: Path):
 
 def test_same_config_file_never_raises_on_a_path_it_cannot_resolve(tmp_path: Path):
     """The claim its docstring makes, and the reason it is load-bearing (#2537).
-
-    Both callers are on READ paths that must not raise: one answers whether an
-    applied-profile record is still authoritative, the other whether a restore's
-    target is still the graph the round applied. A propagated ``ValueError``
-    from a malformed path would turn a provenance question into a 500 on a
-    household's Undo.
-
-    A NUL byte is the reachable shape — ``Path.resolve`` raises ``ValueError``
-    on it — and the fallback is the plain string comparison, so the answer is
-    still honest rather than merely non-raising.
     """
     assert same_config_file("/tmp/a\x00b.yml", "/tmp/a\x00b.yml") is True
     assert same_config_file("/tmp/a\x00b.yml", "/tmp/other.yml") is False
@@ -747,10 +737,6 @@ def test_same_config_file_never_raises_on_a_path_it_cannot_resolve(tmp_path: Pat
 
 def test_same_config_file_resolves_rather_than_string_compares(tmp_path: Path):
     """One file, two spellings — the whole reason this is not ``==``.
-
-    A statefile carries whatever CamillaDSP was handed and a record carries what
-    the apply wrote, so a symlinked or non-normalised spelling of one file must
-    not read as two.
     """
     real = tmp_path / "config.yml"
     real.write_text("devices: {}\n", encoding="utf-8")
@@ -892,9 +878,6 @@ async def test_a_rejected_apply_keeps_the_graph_it_emitted_when_not_in_place(
     tmp_path: Path,
 ):
     """A rejected candidate that is not the running graph stays on disk.
-
-    It is the evidence — the graph CamillaDSP refused. Reverting it would also
-    leave ``config_sha256`` describing bytes nobody can read any more.
     """
 
     cfg = tmp_path / "candidate.yml"
@@ -932,11 +915,6 @@ async def test_a_rejected_apply_keeps_the_graph_it_emitted_when_not_in_place(
 
 async def test_a_cancelled_in_place_apply_puts_the_candidate_back(tmp_path: Path):
     """The FILE goes back; the box is deliberately not reloaded onto it.
-
-    Reloading would re-enter the DSP writer lock, and the runner that survives a
-    cancellation does it from a spawned task — which the lock's re-entrancy gate
-    (keyed on the current task) refuses. So the durable half is repaired and the
-    recorded verdict declines to claim the box came back with it.
     """
 
     cfg = tmp_path / "candidate.yml"
@@ -1012,10 +990,6 @@ async def test_a_cancelled_apply_never_loads_a_candidate_it_was_not_running(
     tmp_path: Path,
 ):
     """The recovery reload is in-place only.
-
-    A candidate that is NOT the loaded graph is a scratch name being abandoned.
-    Loading it during recovery would move the box ONTO the apply that just
-    failed — the opposite of a rollback.
     """
 
     cfg = tmp_path / "candidate.yml"

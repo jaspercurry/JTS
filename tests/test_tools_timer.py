@@ -3,12 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Unit tests for `jasper.tools.timer.make_timer_tools`.
-
-Covers the LLM-facing response shapes for `update_timer`. The
-scheduler-side semantics (atomic cancel+add, task lifecycle, label
-preservation) are exercised in `tests/test_timers.py`; these tests
-pin the dict the model receives so a refactor of the tool wrapper
-doesn't silently change the response contract.
 """
 from __future__ import annotations
 
@@ -72,9 +66,7 @@ async def test_update_timer_happy_path_returns_confirm_and_new_state(sched):
 
 async def test_update_timer_not_found_returns_explicit_error(sched):
     """Critical: when the user asks to update a non-existent timer,
-    the tool MUST NOT silently fall through to set_timer. The
-    `reason='not_found'` field and verbatim error string teach the
-    model to surface the mistake rather than papering over it."""
+    the tool MUST NOT silently fall through to set_timer."""
     fns = make_timer_tools(sched)
     update_timer = _by_name(fns, "update_timer")
 

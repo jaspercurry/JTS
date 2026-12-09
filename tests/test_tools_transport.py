@@ -241,10 +241,7 @@ def test_dispatch_spotify_without_an_account_speaks_the_spotify_tools_answer(
 def test_dispatch_spotify_lazy_rebuild_recovers():
     """The wizard re-link landed mid-call: voice command issued while
     router.clients is empty triggers refresh_if_empty, which now finds
-    a usable client. Transport routes to the rebuilt account.
-
-    This is the "no daemon restart required after re-link" promise
-    applied to the transport tool path."""
+    a usable client. Transport routes to the rebuilt account."""
     renderer = FakeRenderer(renderers={"spotactive": True})
     sp = FakeSpotify(devices=_TWO_DEVICES)
     rebuilt = FakeAccountClient("jasper", sp)

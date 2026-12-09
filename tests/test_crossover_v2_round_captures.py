@@ -3,11 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The shared round loader: what a capture reads, and what it refuses.
-
-Every fixture here is built, not banked: a known impulse response kept as each
-take's impulse, so what the loader reads is known in advance. The views that
-read a round through it pin their own answers; what is pinned here is the
-loader.
 """
 
 from __future__ import annotations
@@ -85,10 +80,6 @@ def test_a_capture_that_fails_its_binding_is_omitted_by_identity(
     tmp_path: Path, fault: str, reason: str,
 ) -> None:
     """A failed take is never analyzed, and never costs a view its good ones.
-
-    A view that did not ask for it never checks it; one that asked for it
-    alone has nothing usable left and refuses under the take's own reason.
-    The first view selects on the played graph, as ``sweep --graph`` does.
     """
     root = _write_round(tmp_path)
     record = capture_record(root, "cloud_verify_00")
@@ -120,9 +111,6 @@ def test_a_capture_that_fails_its_binding_is_omitted_by_identity(
 
 def test_one_capture_is_a_round(tmp_path: Path) -> None:
     """How many poses a reader needs is the READER's bar, not the loader's.
-
-    The gate sweep wants two (across-pose sigma has no meaning below that);
-    a close reference reads exactly one.
     """
     assert len(discover_captures(_write_round(tmp_path, poses=1))) == 1
 
@@ -206,10 +194,6 @@ def test_a_missing_input_is_refused_by_name(
     tmp_path: Path, make, reason, evidence
 ) -> None:
     """A capture is never read without its impulse, or graded bandless.
-
-    Each refusal carries the evidence an operator needs to act on it: what
-    was looked for, what the take lacks and, when every capture failed, which
-    ones were left out.
     """
     with pytest.raises(EvidenceUnavailable) as excinfo:
         discover_captures(make(tmp_path))

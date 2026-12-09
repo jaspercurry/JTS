@@ -3,12 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The kernel path an operator door rides: what it takes, and what it gives back.
-
-Every double here is a real seam implementation driven against the REAL plan,
-the REAL owner, the REAL session graph and the REAL emitter — only CamillaDSP
-and the isolation window are replaced, because those are the two things a
-hardware-free run cannot have. A door whose give-back were proven against a fake
-graph would prove nothing about the fader it strands.
 """
 
 from __future__ import annotations
@@ -134,11 +128,6 @@ async def test_the_door_installs_a_measurement_graph_and_puts_the_entry_back(
     tmp_path, box,
 ):
     """The whole point: the speaker is held, then left exactly as it was found.
-
-    Both halves are asserted from what the DSP actually received — the last
-    graph loaded is the entry text, and the fader is back on the household
-    level — because a door that reported a restore it did not perform is the
-    one failure this helper exists to make impossible.
     """
     async with _door(tmp_path, box) as door:
         assert door.graph_fingerprint
@@ -155,11 +144,7 @@ async def test_the_door_installs_a_measurement_graph_and_puts_the_entry_back(
     ids=["pause refused", "pause lost", "voice-input-absent"])
 async def test_where_voice_runs_a_lost_voice_pause_ends_the_run_into_its_restore(
         tmp_path, box, monkeypatch, parked, pauses, reason):
-    """Where jasper-voice is expected to run, the door holds voice strictly. A
-    voice pause refused at entry ends the run before anything plays, and one
-    lost on renewal ends it at once: the fader is back at the household level
-    and nothing plays after. A box parked with no voice input has no voice to
-    pause, and its run goes on as before (#5925, comment 5921678274)."""
+    """Where jasper-voice is expected to run, the door holds voice strictly."""
     marker = tmp_path / "voice-input-absent"
     if parked:
         marker.write_text("reason=no_mic\n")
@@ -215,10 +200,6 @@ async def test_where_voice_runs_a_lost_voice_pause_ends_the_run_into_its_restore
 async def test_a_body_that_raises_still_gives_the_speaker_back(tmp_path, box, error):
     """The give-back is a ``finally``, and the body's failure, a cancel
     included, is what propagates.
-
-    A door that swallowed the body's exception would hide the reason a
-    measurement stopped; one that restored only on the happy path would leave a
-    speaker on a measurement graph at measurement volume after any error.
     """
     raised = error()
     with pytest.raises(error) as caught:
@@ -293,10 +274,6 @@ async def test_every_give_back_step_runs_and_the_first_failure_surfaces(tmp_path
 
 async def test_the_interlock_refuses_before_anything_is_taken(tmp_path, box):
     """A live measurement elsewhere: refused, with nothing touched.
-
-    The refusal carries the interlock's OWN sentence rather than a sentence
-    this module writes, so an operator reads the same words whichever door
-    they tried.
     """
     busy = "another measurement holds the speaker"
     with pytest.MonkeyPatch.context() as patch:
@@ -318,10 +295,6 @@ async def test_a_process_with_no_fader_owner_refuses_rather_than_minting_one(
     tmp_path, box,
 ):
     """No owner is a WIRING defect, and the door says so instead of writing.
-
-    A second authority over one fader is the arbitration failure the owner
-    exists to delete, so a door that fell back to writing the fader directly
-    would reintroduce it in the one process least able to arbitrate.
     """
     install_volume_owner(None)
 
@@ -335,19 +308,6 @@ async def test_a_process_with_no_fader_owner_refuses_rather_than_minting_one(
 
 async def test_a_cancel_inside_the_open_leaves_no_durable_record(tmp_path, box):
     """B1: ``plan.open`` persists BEFORE it writes, so a cancel there must drain.
-
-    The plan writes its durable ``active`` intent before the first volume
-    mutation — deliberately, so a crash hydrates as recoverable. A cancellation
-    landing in that gap (Ctrl-C, or the coordinator's isolation-loss abort) is
-    therefore the one failure that can leave a record with no owner, and every
-    operator door then reads a live measurement for the whole wall-clock
-    ceiling. The cancel is delivered while the fader write is in flight, which
-    is exactly where the gap is.
-
-    Asserted at two altitudes because either alone is weaker than it reads: the
-    plan's own ``needs_recovery`` is the structural fact, and
-    ``live_measurement_session`` is the sentence the NEXT door would have been
-    refused with.
     """
     reached = asyncio.Event()
     release = asyncio.Event()
@@ -381,15 +341,6 @@ async def test_a_stale_record_from_a_crashed_run_does_not_lock_the_door(
     tmp_path, box,
 ):
     """N5: a crashed run's leftover is drained, not treated as a live session.
-
-    ``live_measurement_session`` deliberately lets a stale-active record
-    through — blocking on it would make a crash permanently un-openable — and
-    ``plan.open`` then refuses over it. Without the force-drain the two
-    together make every later run fail at the volume, which is the crash
-    recovery nobody can perform.
-
-    The leftover is written by a REAL plan on a frozen clock, so the record is
-    the shape the plan actually persists rather than a hand-built guess.
     """
     state_path = tmp_path / VOLUME_STATE
     crashed = SessionVolumePlan(

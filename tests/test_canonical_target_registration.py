@@ -5,38 +5,6 @@
 """Each daemon named below registers a canonical main_volume target, and
 since wave 5b the process fader OWNER with it —
 ``install_env_canonical_target_provider`` installs both from one call.
-
-`CamillaController._graph_mutation` ducks the main fader across a swap and
-releases it to ``min(canonical, current + own depth)``. With no canonical
-target registered, that release falls back to the entry snapshot — which
-ignores a volume change that lands inside the swap's duck window — and the
-fader strands tens of dB quiet.
-
-Every swap that ducks uses the canonical target, with no exception. The
-crossover-v2 measurement path used to declare its own reference (#2929); wave
-6d stopped that swap ducking, and 6e removed the parameter — so this guard now
-covers every ducking swap in the tree rather than all-but-one.
-
-**Two reasons live in this table.** Most rows are here because the daemon
-SWAPS the graph and its swap duck needs a canonical release target. Some are
-here because the daemon WRITES the fader through the process owner, which the
-same call registers. A future reader trimming this table by asking 'does this
-daemon swap?' would delete those rows and break those CLIs.
-
-This is a lost-edit guard in the sense of `test_web_main_imports.py`: the
-registration is one line at the top of a daemon's `main()`, deleting it
-compiles fine, and nothing else in the process would notice. It also caught a
-real miss — the registration first landed only in `jasper/web/__main__.py`,
-while correction and crossover applies run in the separate
-`jasper-correction-web` process (`jasper.web.correction_setup:main`).
-
-**What this file does NOT establish.** `_ENTRY_POINTS` is hand-maintained and
-nothing checks it against pyproject's `console_scripts` or the `ExecStart`
-lines under `deploy/`, so it asserts only that the daemons LISTED register —
-never that the list is every daemon that swaps. The frozen set below does not
-close that gap either: it catches a mutator call appearing in a NEW module, but
-a new CALLER of an already-frozen module is invisible to it. Adding a
-provenance check is the tightening these two tables still want.
 """
 from __future__ import annotations
 
@@ -179,12 +147,6 @@ def test_graph_swap_call_sites_stay_in_known_modules() -> None:
 
 def test_the_env_registration_installs_the_process_fader_owner() -> None:
     """One call registers BOTH, so the two cannot drift apart.
-
-    The AST tests above pin which daemons call the registrar. This pins what
-    the registrar does: a process that swaps the graph needs a canonical
-    target AND — now that the fader has one owner — an owner to arbitrate the
-    writers that have no coordinator to be injected from. Making it one call is
-    what keeps every existing call site correct with no edit of its own.
     """
     from jasper.audio_control import camilla
     from jasper.audio_resources import volume_owner

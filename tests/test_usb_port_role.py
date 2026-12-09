@@ -342,10 +342,6 @@ def test_absent_intent_file_leaves_an_existing_managed_block_alone(
     tmp_path: Path,
 ) -> None:
     """An absent intent file (never saved) differs from an explicit "none".
-
-    The former must not touch a managed block that already exists in
-    config.txt -- only a present-and-empty intent file
-    (write_i2s_hat_intent(None)) removes it (#i2s-hat-intent).
     """
     model, config, intent, hat, udc = boot_paths(tmp_path)
     config.write_text(PERIPHERAL, encoding="utf-8")

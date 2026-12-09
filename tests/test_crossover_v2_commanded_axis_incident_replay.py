@@ -19,10 +19,6 @@ FC_HZ = 1500.0
 
 def _incident_profile(*, fc_hz: float = FC_HZ) -> dict[str, object]:
     """The round-3 applied profile, in the shape the reader consumes.
-
-    ``fc_hz`` is the corner the graph was built at, which
-    :func:`~jasper.active_speaker.crossover_v2.commanded.profile_crossover_fc_hz`
-    reads off the snapshot preset and the session checks the capture against.
     """
     from tests.test_active_speaker_profile import _two_way_preset
 
@@ -49,10 +45,6 @@ def _incident_profile(*, fc_hz: float = FC_HZ) -> dict[str, object]:
 
 def test_the_snapshot_preset_names_the_corner_the_graph_was_built_at():
     """The corner reader, and its "cannot say" (#2614).
-
-    ``None`` for a profile with no snapshot preset — an era-older record — so
-    the session refuses rather than affirming a previous graph whose crossover
-    it cannot check.
     """
     assert cmd.profile_crossover_fc_hz(
         _incident_profile(fc_hz=1234.0),

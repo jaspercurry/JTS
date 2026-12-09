@@ -3,26 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The ARM direction accepts a converged ring-endpoint startup anchor.
-
-THE LIVE FAILURE THESE PIN. On jts.local, 2026-08-15, the first composite ring
-arm reached step 3 and failed:
-
-    ok=False changed=False outputd=True fanin=True camilla=False recovered=True
-    detail=eq_on_active_not_wired result=arm_ring_camilla_failed
-
-The reconciler kept loopback, so nothing broke — but an anchor-riding box (the
-fleet-typical mid-commission composite, the one #2514 exists to arm) could never
-pass step 3 at all. ``reconcile_current_dsp`` resolves an all-muted staged
-startup anchor to a transient active carrier, which refuses to host EQ
-(``eq_on_active_not_wired`` -> status ``skipped``), and ``_reconcile_camilla``
-accepted ``skipped`` only in the DISARM direction.
-
-The carrier's refusal is correct and unchanged. What changed is the arm's
-acceptance criterion: a ``skipped`` carrying exactly that refusal is converged
-when :func:`ring_endpoint_anchor_converged` can PROVE, from the artifacts on
-disk, that the loaded graph is this box's own published startup anchor and is
-already at the ACTIVE ring endpoint at the box's wire. Anything else keeps
-failing.
 """
 
 from __future__ import annotations
@@ -76,18 +56,6 @@ def _graph_yaml(
     bypassed: bool = False,
 ) -> str:
     """A roleful boot graph, in the shape the readers actually parse.
-
-    Ring A is always the 2-channel stereo program; the composite's ACTIVE ring
-    is 4 wide (``active_ring_channels_for_topology`` on the fixture topology),
-    so these are the widths a coherent composite anchor declares.
-
-    The ``filters``/``pipeline`` half is REAL, not a stub: the acceptance proves
-    every output ends in a wired hard mute, so a fixture that omitted the mutes
-    would make every test here a mute-refusal test by accident. Defaults to the
-    honest anchor — every output at ``STARTUP_MUTE_GAIN_DB``, muted and wired.
-    ``mute_gains_db`` overrides individual outputs (the unmuted-at-the-anchor
-    attack); ``bypassed`` marks the mute step skipped, which leaves the channel
-    live while the filter definition still reads as muted.
     """
     from jasper.active_speaker.camilla_names import STARTUP_MUTE_GAIN_DB
     from jasper.active_speaker.camilla_names import output_commission_mute_name
@@ -199,10 +167,7 @@ def _skipped_carrier_refusal(monkeypatch, *, reason: str) -> list[dict]:
 def test_the_carrier_still_raises_the_refusal_code_the_arm_keys_on():
     """CONTRACT PIN. ``coupling_reconcile`` spells the carrier's refusal code as
     a local constant (the carrier raises a bare literal, and this module already
-    keys on ``reconcile_current_dsp``'s status vocabulary the same way). If the
-    carrier renames it, the acceptance below becomes silently unreachable and
-    every anchor box goes back to failing step 3 — with no test failing. This is
-    the test that fails instead.
+    keys on ``reconcile_current_dsp``'s status vocabulary the same way).
     """
     from jasper.sound.graph_carrier import CarrierCannotHostEq, _ActiveGraphCarrier
 
@@ -233,10 +198,6 @@ def test_a_coherent_ring_endpoint_anchor_is_proved_converged(tmp_path, monkeypat
 
 def test_the_arm_camilla_step_converges_on_that_anchor(tmp_path, monkeypatch):
     """The step 3 that failed on jts.local now converges, with its OWN detail.
-
-    Distinct from ``reconciled``/``unchanged`` (a graph that was written) and
-    from the refusal, because the journal and the operator's stdout line have to
-    say which of the three happened.
     """
     from jasper.fanin import coupling_reconcile as cr
 
@@ -307,11 +268,6 @@ def test_the_converged_arm_says_so_on_the_operator_stdout_line(
     tmp_path, monkeypatch, capsys
 ):
     """OBSERVABILITY, at the surface the operator actually reads.
-
-    ``main()`` prints ``detail=`` only when the result carries one, so an
-    ordinary re-emit stays silent (the control below) and the acceptance does
-    not. Driven through the CLI rather than asserted on the dataclass because
-    the stdout line is what a session transcript preserves.
     """
     from jasper.fanin.coupling_reconcile import CouplingResult
     from jasper.fanin import coupling_reconcile as cr
@@ -341,19 +297,6 @@ def test_the_daemon_reported_path_wins_over_a_diverged_statefile(
     tmp_path, monkeypatch
 ):
     """THE FAIL-OPEN WINDOW THIS CLOSES.
-
-    The refusal is about the graph the running daemon holds
-    (``cam.get_config_file_path`` over CamillaDSP's websocket); the statefile is
-    a durable POINTER with several other writers (``write_camilla_statefile``
-    from ``baseline-reemit`` and ``runtime-safe-graph``, the pipe guard), so it
-    can name a coherent anchor while the daemon is still on the previous graph.
-    Proving identity against the statefile would report ``converged_anchor``
-    with CamillaDSP writing the lane the ring replaced and outputd already
-    flipped to read the ring — a ring with no writer, which is the #2364 silence
-    class arrived at from the other side.
-
-    Here the statefile names the coherent anchor and the daemon names something
-    else. The daemon wins, so this REFUSES.
     """
     _stage_box(
         tmp_path,
@@ -420,8 +363,7 @@ def test_the_arm_hands_the_camilla_rung_the_daemon_reported_path(
 def test_an_unmuted_graph_at_the_anchor_path_is_refused(tmp_path, monkeypatch):
     """THE HEARING-SAFETY HARD STOP. The acceptance's own success sentence says
     "an all-muted anchor hosts no EQ" — so it measures that, rather than
-    inheriting it from the writer that emitted the file. A tweeter left unmuted
-    at −20 dB at the published anchor path was ACCEPTED before this.
+    inheriting it from the writer that emitted the file.
     """
     _stage_box(
         tmp_path,
@@ -515,11 +457,6 @@ def _append_boost_filter(text: str) -> str:
 
 def test_a_gain_appended_after_the_mutes_is_refused(tmp_path, monkeypatch):
     """ATTACK 1 of the three the repo already records.
-
-    A ``+240 dB`` Gain appended as an EXTRA pipeline step on every channel.
-    CamillaDSP applies later steps after earlier ones, so the mute is undone —
-    yet fact 1 (a wired hard mute exists on the channel) still reads as
-    satisfied. Accepted before the acceptance asked for TERMINALITY.
     """
     text = _append_boost_filter(
         _graph_yaml(
@@ -581,12 +518,6 @@ def test_a_dither_step_after_the_mutes_is_refused(tmp_path, monkeypatch):
 
 def test_the_real_emitted_anchor_passes_terminality(tmp_path):
     """THE COUNTER-RISK, checked rather than assumed.
-
-    Terminality is only safe to demand if the SHIPPED emitter satisfies it —
-    otherwise this hardening would refuse the very box the PR exists to unblock.
-    Emits a genuine anchor through ``stage_protected_startup_config`` (no
-    hand-built YAML) and walks every output with the same shared primitive the
-    acceptance uses.
     """
     import yaml as yaml_lib
 
@@ -675,9 +606,7 @@ def test_an_anchor_still_at_the_ALOOP_endpoint_is_refused(tmp_path, monkeypatch)
 
 def test_a_commissioning_load_is_never_accepted(tmp_path, monkeypatch):
     """A per-driver commissioning graph is a TRANSIENT with a driver armed at
-    level. It classifies like the anchor and can sit at the ring endpoint, so
-    only the PATH tells them apart — which is why identity is proved against the
-    box's published anchor record rather than against a classification.
+    level.
     """
     from jasper.fanin import coupling_reconcile as cr
 
@@ -849,11 +778,6 @@ def _anchor_log_records(caplog):
 
 def test_the_journal_records_both_acceptance_outcomes(tmp_path, monkeypatch, caplog):
     """THE SURFACE AN OPERATOR GREPS ON A PI, pinned.
-
-    The stdout half had an assertion and a control; the journal half — the only
-    place the refusal REASON is recorded, and what the doc states verbatim — had
-    nothing, so a rename or an INFO/WARNING flip would have been silent. Four
-    states, the same probe shape the resilience lens ran by hand.
     """
     import logging
 

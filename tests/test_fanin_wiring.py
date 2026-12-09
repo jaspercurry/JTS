@@ -3,14 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Config-shape tests for the fan-in audio topology.
-
-These read deploy-time files directly and lock down the production
-renderer graph:
-
-    renderer/test private lanes -> jasper-fanin -> SHM ring
-
-They do not exercise ALSA itself; hardware validation lives on the Pi
-through jasper-doctor and the AirPlay/renderer smoke tests.
 """
 from __future__ import annotations
 
@@ -96,11 +88,6 @@ def test_asoundrc_declares_the_private_renderer_substreams():
 
 def test_asoundrc_declares_no_snd_aloop_central_hop():
     """ADR-0100: the SHM ring is fan-in's ONLY publish path.
-
-    The summed program never reaches an snd-aloop substream, so the dsnoop tap
-    CamillaDSP used to capture (``jasper_capture``) and its plug alias
-    (``jasper_ref``) are DELETED, not merely unread. Re-declaring either would
-    offer a second central transport to a graph that must have exactly one.
     """
     rc = _non_comment((REPO / "deploy" / "alsa" / "asoundrc.jasper").read_text())
     # Positive control FIRST: the assertions below are ABSENCES, so an empty or
@@ -163,10 +150,6 @@ def test_renderer_units_soft_depend_on_fanin():
 
 def test_shairport_orders_after_outputd_for_live_latency_offset():
     """AirPlay's rendered offset should usually see outputd STATUS at boot.
-
-    The renderer still falls back if outputd parks, but ordering shairport
-    after outputd lets jasper-apply-airplay-mode use outputd's live
-    snd_pcm_delay in the normal boot path.
     """
     text = (REPO / "deploy" / "systemd" / "shairport-sync.service").read_text()
     assert "jasper-outputd.service" in _line_value(text, "After")
@@ -181,10 +164,7 @@ def test_shairport_template_keeps_renderer_placeholder():
 
 def test_shairport_drift_tolerance_clears_the_lane_delay_grain():
     """shairport corrects when the error exceeds a per-packet random
-    threshold uniform in [1x, 2x] drift_tolerance. The lane's delay only
-    moves in one-period grains, so 2x the tolerance must exceed one grain
-    or quantization alone parks the corrector in its always-correct
-    regime. The discrete resync path must stay clear of that band."""
+    threshold uniform in [1x, 2x] drift_tolerance."""
     conf = SHAIRPORT_TEMPLATE.read_text(encoding="utf-8")
     drift = float(template_value(conf, "drift_tolerance_in_seconds"))
     resync = float(template_value(conf, "resync_threshold_in_seconds"))

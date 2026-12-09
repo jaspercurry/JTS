@@ -3,11 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """What survives of the pure-planner suite, over the banked 2026-08-10 jts3 inputs.
-
-The planner itself is deleted; these pin the contract it was built on — one
-candidate corner, refused as a type when its sections disagree — the σ
-composition's named refusal for an unregistered mic tier, and the refusal of a
-non-finite trim term.
 """
 from __future__ import annotations
 
@@ -43,12 +38,6 @@ def _sections_at(fc_hz: float) -> dict[str, tuple[Any, ...]]:
 
 def test_a_context_cannot_be_built_from_sections_naming_two_corners():
     """The 2026-08-10 shape, refused at construction rather than planned.
-
-    Not a message check: the refusal is a *type*, so a caller classifies on the
-    exception class rather than on its wording. (The classifier of record was
-    the Phase-1 ``planner_facade``, deleted in #2291 Phase 5c-iii; the property
-    this test pins is the contract's, not that consumer's, which is why it
-    outlived it.)
     """
     from jasper.active_speaker.crossover_v2.contracts import (
         CandidateFcDisagreementError,

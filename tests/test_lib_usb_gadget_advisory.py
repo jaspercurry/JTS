@@ -3,43 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Test scripts/_lib.sh's USB-gadget-network deploy-advisory helpers.
-
-Issue #2340 (2026-08-11 U2 deploy): PI_HOST resolved to 10.12.194.1, the
-USB gadget's management subnet (usb0).
-install.sh rebuilds the composite USB gadget mid-install, which tore down
-that link out from under the deploy's own ssh session: the transport died
-with no FIN, the local ssh hung, and the transcript froze around the
-install's gadget step (then `event=install.usb_gadget_baseline`, now
-`event=usb_gadget.converge`) — while the install itself had already
-succeeded on the Pi. scripts/deploy-to-pi.sh now warns (never blocks)
-before rsync when PI_HOST is about to resolve into that subnet, and bounds
-the ssh transport with keepalives so a real sever surfaces as a ~60s error
-instead of an unbounded hang.
-
-These tests pin the pure classification helpers in _lib.sh:
-
-* ``usb_gadget_management_cidrs`` — asks ``jasper.device_probe.usb_network``, the address
-  plan owner, for both the derived allocation range and legacy migration
-  subnet. A varied fake module proves the shell helper has no copied range;
-* ``ipv4_in_cidr`` — pure IPv4 subnet-membership arithmetic, including its
-  documented "malformed input reads as false, never an error" contract.
-
-The final section drives the real ``warn_if_pi_host_on_gadget_network``
-body out of deploy-to-pi.sh (extracted and sourced, mirroring
-test_lib_deploy_direction.py's preflight harness) to pin the wiring: the
-advisory lands on stderr, an out-of-subnet or syntactically-unresolvable
-PI_HOST stays quiet, and — the specific regression this guards — a
-resolver failure never aborts the script. That last case is a real bash
-`set -e` hazard: a bare `var=$(failing_cmd)` propagates the failure and
-aborts the whole script, which is exactly why resolve_pi_host_ipv4_addrs's
-caller guards the substitution with `|| true`. Two different failure
-shapes exercise two different layers of that: a syntactically-invalid
-hostname fails inside Python (caught there, so the guard isn't even
-reached), while the python3-shim test (mirroring test_lib_deploy_
-direction.py's `_git_shim_dir` PATH-prepend pattern) makes the external
-`python3` command itself fail, which the guard alone stands between and a
-script-aborting regression — verified by removing the guard and watching
-that same case abort with rc=1 (see the PR body).
 """
 from __future__ import annotations
 
@@ -179,11 +142,7 @@ def _python3_failure_shim_dir(tmp_path: Path) -> Path:
     """A directory holding a `python3` wrapper that always exits 1,
     prepended to PATH so deploy-to-pi.sh's own `python3` lookup hits this
     stub while every other command the sourced scripts touch (awk, grep,
-    dirname, ...) still resolves through the real PATH behind it. Mirrors
-    test_lib_deploy_direction.py's `_git_shim_dir` — shadow one binary
-    instead of enumerating every dependency to reconstruct a minimal one.
-    Reproduces "python3 itself is broken/missing" without depending on any
-    real DNS/mDNS reachability.
+    dirname, ...) still resolves through the real PATH behind it.
     """
     shim_dir = tmp_path / "python3shim"
     shim_dir.mkdir()

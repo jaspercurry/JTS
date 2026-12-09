@@ -3,11 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Cross-language contract for the fan-in -> Camilla SHM-ring coupling.
-
-The Rust ``RingWriter`` writes the fan-in -> Camilla SHM ring (Ring A) and the
-Python emitter describes it as a CamillaDSP ioplug capture. If the ring path, env
-names, slot bounds, or wire format diverge, fan-in writes a ring nobody reads
-or the daemon and the emitted/armed config disagree on the transport.
 """
 from __future__ import annotations
 
@@ -75,14 +70,6 @@ def _source_text(path: Path) -> str:
 
 def _call_sites(fn: str, code: str) -> int:
     """How many times `fn(` is spelled in `code` as a WHOLE identifier.
-
-    A plain `code.count("attach_ring(")` is wrong here and wrong in a way that
-    reads as covered: `maybe_reattach_ring(` ends in `attach_ring(`, so the
-    substring matches the very function whose body must NOT contain a call. A
-    negative assertion written that way can never pass, and a positive one
-    over-counts by however many differently-named neighbours happen to end in
-    the same letters. `\\w` already covers `_`, so one lookbehind is the whole
-    fix.
     """
     return len(re.findall(rf"(?<!\w){re.escape(fn)}\(", code))
 
@@ -128,33 +115,6 @@ _CHANNEL_DECLARATIONS = (
 
 def test_stereo_program_channel_count_agrees_across_python_rust_and_c():
     """The stereo program's WIDTH is declared five times and was pinned nowhere.
-
-    The env names, the slot bounds and the wire format above all have a
-    cross-language pin. The channel count — the other field the ring header
-    compares on attach — had none, in any module: two Rust crates, the C ioplug
-    and two Python constants each spell it independently, and
-    ``tests/test_ring_conf.py`` pins the Python conf.d default to a bare
-    literal rather than to the C ``#define`` its own comment says it mirrors.
-
-    What drift costs, per site:
-
-    * ``mixer.rs`` sizes the renderer ingress lanes and creates Ring A's header
-      with it. A widened fan-in against an unchanged reader is a geometry
-      mismatch — ``RING_ATTACH_FATAL`` on the Pi at arm, never in CI.
-    * ``types.rs`` is ``AudioFormat::default()``, outputd's program width.
-    * ``JTS_RING_DEFAULT_CHANNELS`` is what a conf.d block declares by OMISSION,
-      and none of the three shipped blocks in
-      ``deploy/alsa/conf.d/60-jts-ring.conf`` spells ``channels``. Every one of
-      them therefore rides this default.
-    * ``RING_CONF_DEFAULT_CHANNELS`` is Python's model of that same C default —
-      the renderer writes a ``channels`` line only where the resolved wire
-      differs from it, so a Python side out of step with the ``.so`` omits the
-      key it needed to write (the ``format`` axis keeps this pair deliberately
-      APART, and its docstring explains why; the channels axis does not).
-
-    ``RING_STEREO_PROGRAM_CHANNELS`` is the same number reached from the
-    topology side and is already pinned equal to ``RING_A_CHANNELS`` by
-    ``tests/test_runtime_contract_ring.py``, so it is not re-pinned here.
     """
     assert RING_A_CHANNELS == RING_CONF_DEFAULT_CHANNELS, (
         "the two Python spellings of the stereo width disagree: "
@@ -213,19 +173,6 @@ def test_shm_ring_slots_out_of_range_fails_loud_on_both_sides():
 
 def _rust_code_only(text: str) -> str:
     """`text` with whole-line `//` and `///` comments dropped.
-
-    Every negative assertion in this module is about CODE. A retired thing is
-    normally retired together with a comment saying it was retired and why —
-    so a bare `"mirror" not in text` fails on the very sentence documenting the
-    removal, and the natural "fix" is to delete the explanation. Strip the prose
-    instead and let the assertion mean what it says.
-
-    WHOLE-LINE ONLY, deliberately. A trailing comment (`let n = 1; // output_pcm`)
-    survives the strip and will trip the negative assertions below. That is the
-    conservative direction — a naive `//`-to-end-of-line cut would eat the `//`
-    inside a string literal or a URL and quietly shrink what the guard inspects —
-    but the failure message has to say so, or the next reader sees an assertion
-    blaming code for something a comment did.
     """
     return "\n".join(
         line for line in text.splitlines() if not line.lstrip().startswith("//")
@@ -234,13 +181,7 @@ def _rust_code_only(text: str) -> str:
 
 def test_fanin_mixer_publishes_slots_and_opens_no_playback_pcm():
     """The mixer publishes 128-frame slots — and opens NO playback PCM at all.
-
-    The ring is the whole output (ADR-0100). The guard is whole-FILE now rather
-    than scoped to one arm of a transport match, because there is no second arm
-    to be satisfied by: every `PCM::new` in the fan-in mixer must be a CAPTURE
-    open (a renderer lane or the USB gadget). A playback open re-added anywhere
-    here is a second writer of a lane nobody reads, and one that would make the
-    aloop tap look alive to the next consumer that reaches for it.
+    See ADR-0100.
     """
     text = _mixer_rs_text()
     assert "RingOutput" in text
@@ -275,20 +216,6 @@ def test_fanin_mixer_publishes_slots_and_opens_no_playback_pcm():
 
 def test_step_fills_the_ring_payload_once_above_the_ring_publish():
     """`step()` fills the ring payload ONCE, above the ring publish.
-
-    The mutant this catches: moving (or duplicating)
-    `fill_ring_payload(&self.sum_buf, &mut self.ring_payload)` below or past the
-    publish. `ring_payload` is what `write_ring_period` publishes slot by slot.
-    A publish that ran before the fill would leave the box publishing a stale
-    (or, on the first period, all-zero) buffer into Ring A, with CamillaDSP
-    reading it and every counter healthy. That is the whole fleet going
-    silent-or-stuttering from a mutant with no error path.
-
-    This is pinned in Python because `step()` has no hardware-free Rust test at
-    all: it reads live ALSA inputs. The in-crate ring tests
-    (`ring_slots_carry_the_published_period_sample_for_sample`) enter at
-    `write_ring_period`, one call BELOW the ordering asserted here, so they
-    cannot see what filled the buffer they are handed.
     """
     text = _mixer_rs_text()
 

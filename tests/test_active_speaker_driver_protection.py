@@ -95,11 +95,6 @@ def test_hf_measurement_ceiling_matches_worked_examples(
 
 def test_ceiling_never_exceeds_the_lf_cap_less_the_sensitivity_delta() -> None:
     """The anti-runaway direction, over the whole realistic input envelope.
-
-    The invariant that replaced the absolute hedge: a high-frequency driver is
-    admitted at the ACOUSTIC level its low-frequency sibling is already
-    admitted at, so its ceiling sits the full sensitivity delta below that
-    sibling's own cap and can never be raised past it by the derivation.
     """
 
     for lf_cap in (0.0, -8.0, -20.0, -30.0, -55.0):
@@ -123,17 +118,6 @@ def test_ceiling_never_exceeds_the_lf_cap_less_the_sensitivity_delta() -> None:
 def test_negative_delta_runs_out_of_headroom_at_the_global_test_ceiling() -> None:
     """A NEGATIVE sensitivity delta is legitimate, and the clamp is where it
     runs out of digital headroom — not an error stop.
-
-    A high-sensitivity pro woofer (~97 dB) under a modest dome tweeter
-    (~90 dB) gives delta = −7. The arithmetic correctly asks for MORE digital
-    level than the woofer's own cap, because the quieter tweeter needs it to
-    reach the same SPL: 0.0 − (−7) = +7 dBFS. Full scale is simply where that
-    request runs out.
-
-    Still safe by the derivation's own argument, which is why no hedge is
-    wanted here: at the clamped 0 dBFS this tweeter makes ~90 dB while the
-    already-admitted woofer at ITS 0 dBFS cap makes ~97 dB — acoustically
-    quieter than something the ledger already permits.
     """
 
     ceiling = derive_hf_measurement_ceiling_dbfs(
@@ -147,25 +131,6 @@ def test_negative_delta_runs_out_of_headroom_at_the_global_test_ceiling() -> Non
 
 def test_a_swapped_declaration_is_not_caught_by_the_ledger() -> None:
     """The residual the retirement leaves, pinned so it cannot be forgotten.
-
-    Sensitivities carry no plausibility validation, so swapping the two rows
-    of a real JTS3-shaped declaration (108.5 tweeter / 83.3 woofer typed the
-    wrong way round) presents delta = −25.2 for a driver that is genuinely
-    25.2 dB MORE sensitive. The derivation cannot tell, and the ceiling lands
-    at full scale — where the retired −35 dBFS hedge used to clamp it by
-    accident.
-
-    This is deliberately NOT fixed by refusing to derive on delta <= 0: the
-    test above shows that same shape is a legitimate pro-woofer configuration.
-    The two derive the SAME ceiling — both ask for more than full scale, both
-    clamp to ``MAX_TEST_LEVEL_DBFS`` — so they are 0.0 dB apart and no constant
-    here can separate them even in principle. Nor can a backstop be parked just
-    under full scale: an ordinary CORRECT coax (88.5 woofer / 89.2 tweeter)
-    derives −0.70, so that regime is where correct hardware already lives.
-    Validating the declaration is the fix -- tracked as issue #2765, and it
-    needs no invented anchor because the preset already ships the woofer's own
-    ``sensitivity_db``. Pinned as the honest current behaviour so a reader is
-    never surprised by it.
     """
 
     swapped = derive_hf_measurement_ceiling_dbfs(

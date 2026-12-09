@@ -22,10 +22,6 @@ from ._wake_loop import wake_loop_for_tests
 
 async def test_fire_and_forget_task_survives_gc_until_done():
     """WakeLoop keeps one-shot tasks strongly referenced until completion.
-
-    The acquire/drain task sets `_acquiring=True` before it starts. If
-    asyncio's weak task reference let it disappear mid-flight, the daemon
-    would keep routing mic frames into the acquire buffer indefinitely.
     """
     wl = wake_loop_for_tests()
     wl._fire_and_forget = set()
@@ -119,20 +115,6 @@ async def test_run_shutdown_stops_manual_mics_before_sweeping_fire_and_forget():
 
 async def test_run_parks_instead_of_crashing_on_the_impossible_no_mic_state():
     """`run()`'s else branch used to dereference `self._mic` unconditionally.
-
-    On the shape where `_push_to_talk.only` is False yet no primary leg was
-    ever built, that was a bare AttributeError — main() has no handler for
-    it, so the daemon would exit 1 and Restart=on-failure would walk the
-    unit into StartLimitAction=reboot, unlike every other input failure,
-    which parks cleanly at exit 66 via InputDeviceUnavailable.
-
-    This shape is unreachable on any daemon that actually started —
-    `_require_usable_input` (jasper/voice/daemon_main.py) refuses to start
-    one with neither a wake leg nor a manual mic — so this test constructs
-    it directly, the same way
-    test_voice_daemon_manual_start_guard.test_source_less_refusal_reads_the_single_derivation
-    does: no legs at all (`_mic` stays None) and no manual mics
-    (`_push_to_talk.only` derives False, not True).
     """
     wl = wake_loop_for_tests(legs=[])
     assert wl._mic is None
@@ -213,11 +195,7 @@ class _CompletedTurn:
 async def test_idle_watchdog_returns_on_server_turn_complete():
     """Clean-close path: once the server reports turn_complete and audio has
     drained, the watchdog ends the turn on that signal alone — there is no
-    generation_complete to wait on. The generous timers ensure only the
-    ``server_turn_complete()`` branch can end this turn, so a provider whose
-    interrupted turn goes interrupted -> turn_complete (Gemini) cannot hang
-    the watchdog. Complement to ``test_idle_watchdog_caps_mid_response_stall``
-    (the no-signal fallback)."""
+    generation_complete to wait on."""
     await asyncio.wait_for(
         idle_watchdog(
             _CompletedTurn(),
@@ -230,17 +208,7 @@ async def test_idle_watchdog_returns_on_server_turn_complete():
 
 
 async def test_turn_open_failure_cue_is_honest_about_cause(caplog):
-    """Regression for the 2026-06-19 incident.
-
-    An UNEXPECTED local error during turn-open (the trigger that day was
-    a readonly usage.db write) used to fire the `cant_connect` cue — the
-    speaker told the user "I can't connect right now, I'll keep trying"
-    when connectivity was fine. The turn-open catch-all must pick the cue
-    by the LIVE connection state: `cant_connect` only when the connection
-    is genuinely paused, otherwise the honest, low-alarm `internal_error`
-    cue. (Layer 2 separately keeps the usage write from reaching here at
-    all; this pins the cue honesty regardless of what throws.) The catch-all
-    also names itself in the journal, so the refusal is not cue-only."""
+    """Regression for the 2026-06-19 incident."""
 
     async def _drive(
         *,
@@ -541,8 +509,7 @@ class _WorkingTurn:
     """A turn that keeps making progress — the activity anchor is always
     `silent_for` seconds old, so the silence timer can never expire — yet
     no audio chunk and no turn_complete ever arrive: the recorded
-    no-audio-after-a-tool-call shape of issue #4534. `since_end_input`
-    None means the user is still speaking."""
+    no-audio-after-a-tool-call shape of issue #4534."""
 
     def __init__(self, *, silent_for: float, since_end_input: float | None) -> None:
         self._silent_for = silent_for
@@ -572,11 +539,7 @@ class _WorkingTurn:
 async def test_idle_watchdog_caps_a_turn_that_progresses_but_never_answers(caplog):
     """The silence timer alone cannot release the duck here, so the cap
     from end-of-input must. Without it the wake loop stays in SESSION and
-    the music stays attenuated for as long as the model keeps working.
-
-    The two logged durations come from different anchors, and the fake
-    clock pins which: `waited_s` from end-of-input, `silent_s` from the
-    last progress event."""
+    the music stays attenuated for as long as the model keeps working."""
     turn = _WorkingTurn(silent_for=0.5, since_end_input=8.0)
 
     with caplog.at_level(logging.WARNING, logger="jasper.voice_daemon"):

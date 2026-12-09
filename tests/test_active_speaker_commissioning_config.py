@@ -3,13 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Single-audio-path commissioning config emission.
-
-The active-crossover flow validates THROUGH the production graph, not a
-separate diagnostic path: `emit_active_speaker_commissioning_config` emits the
-real protected graph with a per-OUTPUT mute mask so one physical driver at a
-time is excited through its actual crossover/limiter chain. These tests pin the
-mask behavior and that production safety (0 dB ceiling, protective tweeter
-high-pass, per-driver limiters) is preserved.
 """
 from __future__ import annotations
 
@@ -220,9 +213,6 @@ def test_commissioning_config_classifies_as_active_startup_candidate():
 
 def test_commissioning_config_file_is_group_readable(tmp_path):
     """The web commissioning route must read the staged rollback/candidate YAML.
-
-    A 0600 file works from the sudo CLI but wedges jasper-web with
-    ``startup_config_unreadable`` before it can arm a driver.
     """
 
     preset = _preset(_two_way_preset("mono"))

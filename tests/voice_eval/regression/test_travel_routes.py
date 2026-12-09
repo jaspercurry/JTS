@@ -3,10 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Google Routes travel-time regression scenarios.
-
-Read-only, but paid: each test makes one realtime LLM turn and one Google
-Routes API call when configured. Keep PASS_K at 1 unless a human explicitly
-approves a higher cost.
 """
 from __future__ import annotations
 

@@ -3,29 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Ratchet: no NEW hand-rolled tempfile+rename writers outside atomic_io.
-
-``jasper/platform/atomic_io.py`` is the canonical atomic text-file writer (its
-module docstring explains the two properties that are easy to get
-subtly wrong by hand: same-filesystem rename, and chmod-before-rename
-so no wider-permission window is ever visible). New code should call
-``atomic_write_text`` instead of re-rolling the pattern.
-
-This test detects the hand-rolled shape — an actual *call* to
-``tempfile.mkstemp`` / ``tempfile.NamedTemporaryFile`` plus a publish
-call in the same module (AST-based, so comments and docstrings
-mentioning the pattern don't count): ``os.replace``/``os.rename``
-always count; any other receiver's ``.replace``/``.rename`` call
-(``Path.replace``, ``Path.rename``, ...) counts only when it takes
-exactly one positional argument and no keywords, which is the rename
-shape but excludes ``str.replace``, ``bytes.replace``, and
-``datetime.replace`` calls that merely share the method name — and
-asserts the offender set EXACTLY matches the allowlist below.
-
-- Added a new hand-rolled writer? The test fails: use
-  ``jasper.platform.atomic_io.atomic_write_text`` (pass ``mode=`` to match the
-  permissions your file needs — tempfiles publish 0600 if you never
-  chmod, so a verbatim migration usually wants ``mode=0o600``).
-- Migrated one off the list? Remove it here so the ratchet tightens.
 """
 from __future__ import annotations
 

@@ -3,25 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Tests for deploy/bin/jasper-bootloop-guard (audit C1).
-
-Pure-bash policy script, tested via subprocess.run with a fake
-systemctl that records its argv — same pattern as
-tests/test_wifi_guardian_script.py / test_aec_reconcile.py.
-
-Every seam is an env var:
-  JASPER_BOOTLOOP_STATE_FILE   boot-timestamp history (plain epoch lines)
-  JASPER_BOOTLOOP_MARKER_FILE  /state-readable JSON marker
-  JASPER_BOOTLOOP_DROPIN_DIR   stands in for /run/systemd/system
-  JASPER_BOOTLOOP_UNITS_DIR    stands in for /etc/systemd/system
-  JASPER_BOOTLOOP_NOW          pinned clock for deterministic windows
-  JASPER_SYSTEMCTL             fake systemctl
-  JASPER_BOOTLOOP_WINDOW_SEC / JASPER_BOOTLOOP_THRESHOLD
-
-Scenarios: healthy boots never trip; the threshold'th boot in the
-window trips (drop-ins written only for StartLimitAction=reboot units +
-daemon-reload + tripped marker); window pruning un-trips; corrupt state
-fails open; the script exits 0 on every path (fail-open — it runs on
-the boot path).
 """
 from __future__ import annotations
 

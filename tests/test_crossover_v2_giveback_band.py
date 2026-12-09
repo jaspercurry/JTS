@@ -1,43 +1,4 @@
 """The trim give-back is measured in the band the verdict grades.
-
-**The invariant this file exists to pin, in one sentence.** A give-back that
-adjusts a trim must be measured with the same estimator, in the same averaging
-domain, and over the SAME BANDS as the trim it adjusts and the verdict that
-grades that trim.
-
-Two of those three legs were already enforced before this change.
-``linearization_fit``'s give-back carries a LOCKSTEP REQUIREMENT that its
-average stay the trim solver's power-domain mean, whose stated reason is that
-otherwise "the anchored trim would systematically mis-level the branch" — and
-it guarded ~0.3 dB of averaging-domain error. The BAND was left unmatched, and
-that cost 3.67 dB on a real horn tweeter, an order of magnitude more than the
-leg that was guarded.
-
-**The incident these tests are built from** (jts3, 2026-08-19; full evidence
-chain in ``captures/wired-night-2026-08-19/run-log.md`` §10.9). The anchor took
-``LinearizationFit.correction_giveback_db``, a power mean over each driver's own
-CORE band, while the verdict grades the crossover halves. On a
-compression-horn tweeter those barely overlap — core 2077-7949 Hz against a
-graded 1649-3297 Hz — so the horn's 3-8 kHz correction bought back level where
-the verdict is not taken. The committed pair then carried
-``giveback_tweeter - giveback_woofer`` as pure inter-driver error: the tweeter
-shipped +3.67 dB hotter than its own raw measurement asked, the realized level
-landed 3.01 dB apart against a 3.0 dB tolerance, and the round was refused by
-0.01 dB. The owner, listening to the config that shipped through the same path,
-called it "a little bright" without being told what to listen for.
-
-The tests below pin the class BOTH ways, because a level-accounting fix that
-only stops the bad case is half a fix:
-
-* a correction lying OUTSIDE the graded band must not move the committed pair
-  (the defect), and
-* a correction lying INSIDE it must still be given back (the purpose).
-
-**Scope: this file pins the PHYSICS, not the WIRING.** Every test here drives
-``anchor_trims`` / ``solve_branch_trims`` directly on synthetic branches, so it
-answers "is the arithmetic right?" and cannot notice a caller that stopped
-using any of it. The wiring — that ``resolve_trims_after_fit`` measures its
-give-back this way — is guarded by ``test_round_views_speaker_fit.py``.
 """
 
 from __future__ import annotations
@@ -82,11 +43,6 @@ def _shelf(
     freqs: np.ndarray, *, corner_hz: float, depth_db: float,
 ) -> np.ndarray:
     """A cut of ``depth_db`` applied only ABOVE ``corner_hz``.
-
-    Deliberately a hard step rather than a realistic RBJ shelf: the question
-    under test is WHICH BAND a correction's energy lands in, and a step makes
-    "inside the graded span" and "outside it" exact rather than approximate, so
-    a failure is unambiguous about the band and not about filter skirts.
     """
     gain = np.ones(freqs.size)
     gain[freqs > corner_hz] = 10.0 ** (-abs(depth_db) / 20.0)
@@ -105,13 +61,6 @@ def _core_band_giveback_db(
 ) -> float:
     """The OLD rule's give-back: the power-domain before-vs-after level delta
     over the driver's own CORE band.
-
-    Emulated here rather than driven through ``fit_driver_linearization``
-    because the fit engine would need a whole envelope/correction solve to
-    produce one scalar, and the scalar is all that reaches the anchor. The
-    emulation is the same quantity by the same rule — a power mean of the
-    magnitude delta over the core mask — which is what
-    ``LinearizationFit.correction_giveback_db``'s own SSOT comment defines.
     """
     mask = (freqs >= band_hz[0]) & (freqs <= band_hz[1])
     before_db = 20.0 * np.log10(np.abs(before[mask]))
@@ -127,20 +76,6 @@ def _level_band_giveback_db(
     t_after: np.ndarray,
 ) -> dict[str, float]:
     """The NEW rule's give-back, through the production estimator.
-
-    Same function, same bands, same averaging as the trim solve and the
-    verdict — which is the whole invariant.
-
-    **Why the estimator's own bias cannot reach the verdict.** ``solve_branch_trims``
-    carries a known +0.54 dB linear-grid systematic. It does not merely
-    "partially cancel" in the difference — it TELESCOPES out of the graded
-    result entirely: the verdict is ``(level_t_pre − level_w_pre) + (raw_t −
-    raw_w)``, every term of which this same call produces, so the bias enters
-    each term with the same sign and leaves nothing behind. (The weaker
-    partial-cancellation claim is also measurably wrong here — the per-role
-    biases differ by ≈0.45 dB, so "they cancel" would not survive inspection.
-    The telescoping argument does, and it is what the zero-residual assertions
-    in this file actually rest on.)
     """
     _rw, _rt, level_w_before, level_t_before = solve_branch_trims(
         freqs, w_before, t_before, FC_HZ,
@@ -186,9 +121,6 @@ def _realized_error_db(
 
 def _horn_case() -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """A hot horn tweeter whose correction lives ABOVE the graded span.
-
-    Returns ``(freqs, W, T, w_lin, t_lin)``. The woofer takes no correction, so
-    every number below is attributable to the tweeter's band placement alone.
     """
     freqs = _grid()
     W = _flat(freqs, 0.0)
@@ -206,16 +138,6 @@ def _horn_case() -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.nda
 
 def test_the_committed_pair_lands_level_when_the_giveback_shares_the_verdicts_band():
     """The invariant, stated as the outcome it exists to produce.
-
-    A trim solved by this estimator, adjusted by a give-back measured through
-    the SAME estimator over the SAME bands, must land the two branches level
-    when that same estimator grades them. Not approximately — the terms cancel
-    algebraically:
-
-        realized = (level_t_pre - level_w_pre) + (raw_t - raw_w)
-
-    and ``raw`` is by construction the pair that zeroes exactly that. The
-    normalize shift subtracts from both roles identically, so it cannot appear.
     """
     freqs, W, T, w_lin, t_lin = _horn_case()
     raw = _raw_trim_db(freqs, W, T)
@@ -231,14 +153,6 @@ def test_the_committed_pair_lands_level_when_the_giveback_shares_the_verdicts_ba
 
 def test_a_correction_outside_the_graded_band_cannot_move_the_committed_pair():
     """THE DEFECT, pinned so it cannot come back through this route.
-
-    The tweeter's correction is entirely above the graded span. It therefore
-    changes nothing the verdict measures, so it must buy back nothing — the
-    committed pair must be the raw measured pair.
-
-    The old core-band rule fails exactly here, and the assertion below on it is
-    the regression's teeth: the core band SEES that 8 dB cut, hands it to the
-    anchor, and the anchor spends it relaxing a trim graded somewhere else.
     """
     freqs, W, T, w_lin, t_lin = _horn_case()
     raw = _raw_trim_db(freqs, W, T)
@@ -281,12 +195,6 @@ def test_a_correction_outside_the_graded_band_cannot_move_the_committed_pair():
 
 def test_a_correction_inside_the_graded_band_is_still_given_back():
     """THE PURPOSE, pinned so the fix cannot be "make the give-back zero".
-
-    A give-back exists because a branch's own cuts lower it, and the trim solve
-    placed that branch before the cuts existed. When the cut IS inside the band
-    the verdict reads, every dB of it must come back — otherwise the fix trades
-    a hot tweeter for a dull one, which is the 2026-07-24 failure in the other
-    direction ("leaving the whole tweeter band ~3 dB low").
     """
     freqs = _grid()
     W = _flat(freqs, 0.0)
@@ -313,11 +221,6 @@ def test_a_correction_inside_the_graded_band_is_still_given_back():
 
 def test_the_giveback_carries_no_cross_branch_coupling():
     """The woofer's own correction must not move the tweeter's committed trim.
-
-    ``anchor_trims`` normalizes with a shared shift, which preserves the pair's
-    SPACING exactly. This pins that the give-back leaves that property intact:
-    correcting one branch changes the pair's spacing by that branch's own
-    in-band give-back and by nothing belonging to the other.
     """
     freqs = _grid()
     W = _flat(freqs, 0.0)
@@ -341,25 +244,6 @@ def test_the_giveback_carries_no_cross_branch_coupling():
 
 def test_the_fix_can_commit_a_HOTTER_trim_and_that_is_still_correct():
     """The direction claim, made reproducible instead of asserted.
-
-    It is tempting to read this change as "the tweeter gets quieter" — it did on
-    the jts3 horn, and a safety reviewer who generalised from that one case
-    would be wrong in the dangerous direction. What the fix restores is
-    EQUALITY at the handoff, and the committed trim moves by whatever the old
-    anchor's realized error was, in whichever direction it sat.
-
-    Here the tweeter's correction lies entirely INSIDE the graded band, so the
-    level-band give-back sees all of it while the core band — three times wider
-    — averages it away. The level-band rule therefore gives back MORE, and the
-    committed tweeter lands **hotter** than the old rule left it, while still
-    being the level-correct pair and still under the non-positive clamp.
-
-    A ``+9.21 dB`` worst case is quoted in the design doc and in
-    ``intervention.py``'s invariant. That number comes from the hearing-safety
-    lens's own adversarial corpus, which is not banked in this repo, so it is
-    cited as THEIR measurement and is not reproduced here. What this test
-    contributes is the same claim on ground anyone can re-run: the direction is
-    real, it is large, and it is safe.
     """
     freqs = _grid()
     W = _flat(freqs, 0.0)
@@ -422,36 +306,6 @@ def test_the_fix_can_commit_a_HOTTER_trim_and_that_is_still_correct():
 )
 def test_a_polished_base_passes_its_delta_straight_through(polish_delta_db):
     """The give-back cannot repair a base it was not calibrated to.
-
-    The invariant holds *given* that the anchor's base came from this same
-    solve. ``program_analysis``' MEASURE path may instead hand over the
-    RIPPLE-POLISHED tweeter trim — a flatness choice. This pins what happens
-    then, because it is not intuitive and it is not caught by the give-back:
-    **δ of polish becomes exactly δ of realized inter-driver level error**,
-    since the give-back is a per-role constant that knows nothing about how the
-    base was chosen.
-
-    Stated precisely, the identity is the **two-role difference**
-    ``polish_t − polish_w``, and it reduces to the tweeter's term alone only
-    because the shipped MEASURE path polishes one trim — ``_build_candidate``
-    ripple-solves ``trim_t`` and commits the woofer's band-average seed
-    unchanged, so ``polish_delta_db[woofer]`` is 0.0. The next test pins the
-    difference form directly, so a future path that polished both roles would
-    not silently falsify this one's shorthand.
-
-    **That identity is why the polish admission is bound to the realized-level
-    tolerance and not to a number of its own.** It used to be bound to
-    ``RIPPLE_TRIM_SANITY_MARGIN_DB`` (6.0 dB) — double the gate — and the
-    arithmetic above says exactly what that bought: every polish landing in
-    3.0-6.0 dB was admitted and then produced a round whose realized level the
-    gate was guaranteed to report against. Two thresholds, neither measuring
-    anything, and a dead band between them. Coupling them closes it *by
-    construction*, which is what the second case here stands for: a rejected
-    polish hands the band-average seed straight through, so δ is 0.0 and the
-    committed pair lands level.
-
-    This test asserts the arithmetic, not a preference about which datum should
-    own the pair — that question is still open (#2653).
     """
     freqs, W, T, w_lin, t_lin = _horn_case()
     band_average = _raw_trim_db(freqs, W, T)
@@ -496,17 +350,6 @@ def test_a_polished_base_passes_its_delta_straight_through(polish_delta_db):
 
 def test_the_identity_is_the_two_role_difference_not_the_tweeters_term_alone():
     """``realized == polish_t − polish_w``, pinned as the difference it is.
-
-    The shorthand everywhere else — "δ of polish becomes δ of realized level
-    error" — is the tweeter's term alone, and it is true only because the
-    shipped MEASURE path polishes one trim. Writing the identity down in its
-    general form costs one test and stops a future two-sided polish from
-    inheriting a claim that was never about it.
-
-    Three cases, and the third is the one a single-role test cannot show:
-    polishing BOTH roles by the same amount is common mode and cancels, because
-    ``anchor_trims`` normalizes the pair. A speaker does not get mislevelled by
-    a shift both branches share.
     """
     freqs, W, T, w_lin, t_lin = _horn_case()
     band_average = _raw_trim_db(freqs, W, T)
@@ -564,16 +407,6 @@ def test_the_banked_runs_anchor_is_exactly_raw_plus_the_giveback_differential(
     label, raw_t, gb_w, gb_t, anchored_t,
 ):
     """The decomposition that identified the defect, pinned on real data.
-
-    With the woofer's raw trim at 0.0 the shared normalize shift is the
-    woofer's own give-back, so the tweeter's committed trim reduces to
-
-        anchored_t == raw_t + (gb_t - gb_w)
-
-    and the second term is pure inter-driver error: it is not a level the
-    tweeter gave up in the band anyone grades. Reproducing all three banked
-    rounds to a thousandth of a dB is what established that the anchor's
-    run-to-run wander was this differential rather than measurement noise.
     """
     committed, shift = anchor_trims(
         roles=(WOOFER, TWEETER),
@@ -597,13 +430,6 @@ def test_the_banked_runs_anchor_is_exactly_raw_plus_the_giveback_differential(
 
 def test_the_anchor_wandered_further_than_the_measurement_it_was_built_from():
     """Why the fix is a stability fix as well as a level fix.
-
-    Across the three banked runs the RAW measurement holds to 0.093 dB while
-    the committed anchor wanders 0.354 dB — the anchor is less repeatable than
-    its own input, which can only happen if it is carrying a term the input
-    does not have. That term is the give-back differential, and it is what
-    flipped round 19: the woofer's core-band give-back grew 0.236 dB and the
-    round crossed a 3.0 dB bar it had cleared twice before.
     """
     raw_spread = max(r[1] for r in JTS3_RUNS) - min(r[1] for r in JTS3_RUNS)
     anchored_spread = max(r[4] for r in JTS3_RUNS) - min(r[4] for r in JTS3_RUNS)

@@ -250,10 +250,6 @@ def test_runtime_safe_graph_cli_prefers_applied_baseline_state(
 
 def _parked_config_dir(monkeypatch, tmp_path: Path) -> Path:
     """Point the parked graph's generated-config dir at tmp_path.
-
-    ``parked_muted_config_path`` resolves it through
-    ``staging.DEFAULT_CAMILLA_CONFIG_DIR`` (one spelling of the dir), so patching
-    that constant relocates the whole parked path without a test-only flag.
     """
     from jasper.active_speaker import staging as staging_mod
 
@@ -380,13 +376,6 @@ def test_runtime_safe_graph_cli_names_capability_aware_exits(
     monkeypatch,
 ):
     """The CLI must resolve the parked exits through the OWNED helper.
-
-    On a DAC that declares no active outputd lane, "finish crossover preview"
-    can never succeed, so `parked_muted_exits` drops it. The CLI used to print
-    the bare `PARKED_MUTED_EXITS` constant, which offers that impossible action
-    anyway — and because the constant and the helper agree on every ORDINARY
-    DAC, only a passive-only profile can tell the two apart. That is what this
-    fixture is for; without it a revert to the constant passes silently.
     """
     from jasper.active_speaker.graph_selector import (
         PARKED_MUTED_EXITS,
@@ -542,12 +531,6 @@ def test_runtime_safe_graph_cli_rejects_corrupt_topology_without_repair(
 
 def test_runtime_safe_graph_summary_names_hard_muted_outputs(capsys) -> None:
     """The operator line, pinned.
-
-    It resolved the "a deliberately-silenced physical output has no operator
-    trail" should-fix, and until this test existed it could be deleted with the
-    whole suite green. Install's transcript is the only place a household or
-    operator ever sees that a DAC output was intentionally muted; without the
-    line a silent output reads as a fault later.
     """
     from jasper.cli.active_speaker import _print_runtime_safe_graph_summary
 
@@ -603,12 +586,6 @@ def test_runtime_safe_graph_summary_is_silent_when_nothing_is_muted(capsys) -> N
 
 def _reemit_texts() -> dict[str, object]:
     """``baseline-reemit``'s two operator-facing strings, off the real parser.
-
-    They live in different places, which is part of why they drifted apart:
-    ``help=`` is stored on the PARENT's pseudo-action (it renders in the
-    top-level listing) while ``description=`` is stored on the SUBPARSER (it
-    renders on ``baseline-reemit --help``). Both are read here so neither can
-    be trued up alone again.
     """
 
     from jasper.cli.active_speaker import build_parser
@@ -632,18 +609,6 @@ def _reemit_texts() -> dict[str, object]:
 
 def test_baseline_reemit_text_never_names_an_endpoint_argparse_rejects() -> None:
     """`help=` AND `description=` may only name endpoints the parser accepts.
-
-    HOW THIS DRIFTED, which is why the guard covers both strings rather than
-    the one that was wrong: `--endpoint` has `choices=("ring",)`, so argparse
-    hard-errors anything else. The rollback direction (`aloop`) was retired
-    with the snd-aloop ACTIVE lane, and the `help=` string was trued up while
-    the `description=` beside it was missed — and `description=` is the one an
-    operator running `baseline-reemit --help` actually reads.
-
-    Derived from the parser's own `choices` rather than a hardcoded list, so
-    adding a legal endpoint later does not have to touch this test; and driven
-    off both attributes, because fixing one and not the other is the exact
-    failure being pinned.
     """
     texts = _reemit_texts()
     endpoint = next(

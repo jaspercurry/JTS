@@ -3,14 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """AirPlay's inbound volume intercept: template wiring + the hook's behaviour.
-
-shairport-sync fires `deploy/bin/jasper-airplay-volume <db>` on every AirPlay
-volume message, and `--session-start` before the connect-time volume push
-(ADR-0206). The hook is exercised the way shairport runs it — as a subprocess
-against a stub jasper-control — so the pins cover the real sh/awk arithmetic
-and the real delivery loop, not a Python restatement of them.
-
-The delivery tests need `flock(1)` and run on Linux only.
+See ADR-0206.
 """
 from __future__ import annotations
 
@@ -94,12 +87,6 @@ def _run_hook(
 @pytest.fixture
 def losing_invocation(tmp_path):
     """Hold the hook's lock, so the invocation under test is a burst loser.
-
-    A loser is the right subject for the map: it publishes its value and then
-    exits without posting, which is both the fast path and the property the
-    coalescer depends on — every message's value reaches the file even when
-    only one of them gets to deliver. It also keeps these pins
-    platform-neutral, since a loser never needs flock(1) to work.
     """
     handle = (tmp_path / "airplay-volume.lock").open("w")
     fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -193,9 +180,6 @@ class _Recorder(BaseHTTPRequestHandler):
 @pytest.fixture
 def control_stub():
     """A stub jasper-control that records what the hook posted.
-
-    `statuses` scripts the reply codes it hands back, oldest first; anything
-    past the end of that list answers 200.
     """
     _Recorder.posts = []
     _Recorder.times = []
@@ -226,9 +210,7 @@ def _wait_for_delivery(runtime_dir: Path) -> None:
 @requires_flock
 def test_hook_posts_a_source_attributed_observation(control_stub, tmp_path):
     """`source` is load-bearing, not decoration: it routes the write through
-    `observe_source_volume`. Without it jasper-control treats the caller as
-    authoritative and the active-source gate, the echo window and the
-    measurement hold are all bypassed."""
+    `observe_source_volume`."""
     _run_hook("-7.500000", runtime_dir=tmp_path, port=control_stub.server_port)
 
     assert _Recorder.posts == [
@@ -241,10 +223,7 @@ def test_session_start_marks_only_the_first_observation_as_initial(
     control_stub, tmp_path,
 ):
     """shairport fires `run_this_before_play_begins` ahead of the connect-time
-    volume push. The session's opening write carries `observation_initial`,
-    which the coordinator defers while a mute is latched — so connecting a
-    sender no longer clears a mute asserted at the speaker. A later nudge must
-    NOT carry it, or volume-up-while-muted would do nothing."""
+    volume push."""
     _run_hook("--session-start", runtime_dir=tmp_path)
     _run_hook("-30.000000", runtime_dir=tmp_path, port=control_stub.server_port)
     _run_hook("-15.000000", runtime_dir=tmp_path, port=control_stub.server_port)
@@ -309,9 +288,6 @@ def _fire_burst(
     env: dict[str, str] | None = None,
 ) -> None:
     """Model shairport's parent wait; only publication delays the next message.
-
-    `spacing` is the gap before the next message: one value for the whole
-    burst, or one per message when a recorded burst is being replayed.
     """
     gaps = [spacing] * len(percents) if isinstance(spacing, float) else spacing
     next_at = time.monotonic()
@@ -374,12 +350,7 @@ def test_a_session_start_fade_up_is_adopted_once_at_its_settled_level(
 ):
     """A session start is not a drag. Replaying the connect animation took the
     master down ~28 dB and swelled it back over two seconds — audible on every
-    connect. The speaker adopts the level the animation settles on, once, and
-    that write still carries `observation_initial`.
-
-    This is a first-ever session, so there is no remembered level to restore
-    ahead of the animation and the settled write is the whole story. The pin
-    below covers the session that has one.
+    connect.
     """
     _run_hook("--session-start", runtime_dir=tmp_path)
 
@@ -400,13 +371,7 @@ def test_a_session_start_fade_up_is_adopted_once_at_its_settled_level(
 def test_a_reconnect_restores_the_remembered_level_before_the_animation(
     control_stub, tmp_path,
 ):
-    """Holding the animation is only half the fix. The Mac sends the mute
-    sentinel when the owner disconnects, so the speaker sits at 0 % between
-    sessions; on the next connect shairport starts the audio while the fade-up
-    is still animating, and waiting for it to settle left ~2 s of silence over
-    live content. So the session's first act is to restore the level the owner
-    last listened at — before the hold, not after it — and the animation the
-    hold swallows never reaches the speaker.
+    """Holding the animation is only half the fix.
     """
     level = CONNECT_FADE_UP[-1]
     port = control_stub.server_port
@@ -465,8 +430,7 @@ def test_a_reconnect_holds_the_animation_across_a_stalled_burst(
 ):
     """The settle window has to outlast the widest gap the sender's own
     messages arrive at, not just the nominal spacing; a window that does
-    not posts the chase `[63, 31, 44, 57, 63]`. The session still delivers
-    the restore and nothing else."""
+    not posts the chase `[63, 31, 44, 57, 63]`."""
     level = CONNECT_FADE_UP[-1]
     port = control_stub.server_port
     _run_hook(_db_for(level), runtime_dir=tmp_path, port=port)

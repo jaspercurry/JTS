@@ -435,11 +435,6 @@ def test_a_neutral_band_holds_a_slot_but_does_not_count_as_doing_anything():
 )
 def test_bypass_keeps_each_bands_type_unless_it_is_gainless(biquad_type, patchable):
     """A shelf at 0 dB is an identity, so bypass must not retype it.
-
-    An earlier cut rebuilt the advanced family from empty inputs, which made
-    EVERY non-Peaking band change type on bypass — turning a parameter write
-    into the ducked pipeline replace this frame exists to remove. The pin that
-    missed it used profiles with no bands and compared only names.
     """
     kwargs = dict(biquad_type=biquad_type, freq_hz=100.0, q=1.0)
     on = SoundProfile(enabled=True, parametric_bands=(
@@ -467,12 +462,6 @@ def test_bypass_keeps_each_bands_type_unless_it_is_gainless(biquad_type, patchab
 @pytest.mark.parametrize("curve_id", ["flat", "harman", "bk"])
 def test_bypass_keeps_the_frame_and_only_moves_values(curve_id):
     """Bypass is spelled as values, including for a curve preset.
-
-    Emitting nothing would strip the whole frame out of the pipeline, so
-    toggling bypass would cost the ducked swap the frame exists to remove. The
-    curve's filters are NEUTRALISED rather than dropped for the same reason —
-    dropping them would make bypass structural again for exactly the households
-    who chose a preset.
     """
     on = SoundProfile(enabled=True, curve_id=curve_id)
     bypassed = SoundProfile(enabled=False, curve_id=curve_id)

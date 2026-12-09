@@ -126,12 +126,6 @@ def _tweeter_target(profile, targets) -> dict:
 
 def test_the_gate_bounds_a_request_by_the_shared_duration_limit(monkeypatch):
     """One owner for ``min(declared, code-side)`` (#2921).
-
-    The gate compares a request against this number and the MEASURE composer is
-    handed it to compose UNDER — so it has to be one function, not two that
-    happen to agree today. The fixture declares 4 s for both drivers while the
-    code-side table gives the woofer 12 s and the tweeter 4 s, so a restatement
-    that dropped either half would disagree with the reader on one role.
     """
     _topology, profile, targets = _profile_and_targets()
     for role in ("woofer", "tweeter"):
@@ -166,12 +160,6 @@ def test_the_shared_duration_limit_refuses_an_undeclared_duration():
 
 def test_the_protection_slope_reader_returns_the_published_number_not_the_derived_one():
     """The un-fusing (2026-08-23 owner ruling).
-
-    The confirmed target carries both: the manufacturer's published condition
-    under ``recommended_highpass_slope_db_per_octave``, and the commissioning
-    figure this build derived from it — ``max(published, 24)`` — stamped on the
-    protective high-pass. This reader owes the topology gate the FIRST, because
-    a code figure may prefill and disclose but never refuse.
     """
     topology, profile, targets = _profile_and_targets(
         tweeter_published_slope_db_per_octave=12.0,
@@ -193,9 +181,7 @@ def test_the_protection_slope_reader_returns_the_published_number_not_the_derive
 
 def test_a_maker_that_publishes_no_slope_gives_the_gate_nothing_to_refuse_on():
     """An ordinary datasheet — a recommended crossover frequency with no slope
-    qualifier — must not be read as declaring this build's own 24. The stamp is
-    still 24 because that is the filter this build EMITS; the reader says
-    ``None`` because nobody published a condition."""
+    qualifier — must not be read as declaring this build's own 24."""
     topology, profile, targets = _profile_and_targets()
     tweeter = _tweeter_target(profile, targets)
     stamped = next(
@@ -211,10 +197,7 @@ def test_a_maker_that_publishes_no_slope_gives_the_gate_nothing_to_refuse_on():
 
 
 def test_a_profile_stored_before_the_owner_pair_landed_reads_as_unpublished():
-    """A pre-#2897 target carries only the projections. It is a sound
-    declaration and stays confirmed, but it has no published slope on it — so
-    the gate applies no slope bound until the next /sound/ save, which is the
-    de-nanny direction rather than a fabricated 24."""
+    """A pre-#2897 target carries only the projections."""
     topology, profile, targets = _profile_and_targets(
         tweeter_published_slope_db_per_octave=12.0,
     )
@@ -284,16 +267,7 @@ def test_driver_limits_raise_for_a_cap_above_full_scale_or_no_duration(monkeypat
 
 def test_the_level_ceiling_reports_where_its_number_came_from() -> None:
     """Delegation is a provenance fact, not a magic value (2026-08-23).
-
-    The ceiling used to be selected by comparing the declared peak against the
-    class default: equal meant "delegated", anything else meant "literal", and
-    ``min(declared, class_default)`` then clamped the literal arm back down. A
-    value steering a derivation is how a household number typed one dB louder
-    than a code figure silently lost both its intent and its level.
-
-    Absence is the ordinary delegation; any stored value, the class figure
-    included, is a declaration honoured verbatim in BOTH directions from it
-    (ADR-0382).
+    See ADR-0382.
     """
     from jasper.active_speaker.driver_protection import driver_protection_profile
     from jasper.active_speaker.excitation_safety_plan import (
@@ -332,13 +306,6 @@ def test_the_level_ceiling_reports_where_its_number_came_from() -> None:
 
 def test_an_undeclared_peak_delegates_the_hf_ceiling_on_the_proven_hp_path() -> None:
     """Absence reaches the derivation, end to end through the real resolver.
-
-    The path a profile saved after 2026-08-23 takes: no ``max_effective_peak_dbfs``
-    on the tweeter at all, and the level comes from the sensitivity delta
-    against the woofer's own cap.
-
-    Mutation guard: make absence resolve literally instead of delegating and
-    this lands on the -65 class default, 41.8 dB adrift.
     """
     _topology, profile, targets = _profile_and_targets(
         woofer_peak=-8, tweeter_peak=None, sensitivities=_JTS3_SENSITIVITIES,
@@ -362,12 +329,6 @@ def test_an_undeclared_peak_delegates_the_hf_ceiling_on_the_proven_hp_path() -> 
 
 def test_a_declared_peak_louder_than_the_class_default_is_not_clamped() -> None:
     """The clamp that went with the save-time refusal (2026-08-23).
-
-    ``min(declared, class_default)`` used to pull a declared -50 back to -65
-    while ``_target_issues`` refused the save — a code figure overruling a
-    declaration in two places at once, and the reason the old comment at this
-    site called the corner "silently unmet". The declaration wins now, and the
-    only bound left on it is digital full scale.
     """
     _topology, profile, targets = _profile_and_targets(
         woofer_peak=-8, tweeter_peak=-50, sensitivities=_JTS3_SENSITIVITIES,

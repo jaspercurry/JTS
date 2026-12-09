@@ -128,10 +128,6 @@ def test_source_intent_reconcile_is_bounded_without_bluez_ordering_cycle() -> No
 
 def test_max_failed_reset_transitions_matches_local_source_registry() -> None:
     """jasper.platform.source_intent_units freezes this count to stay stdlib-only.
-
-    A registry change (a source gaining/losing a runtime unit) that is not
-    mirrored into the frozen constant would silently undercount the timeout
-    budget's failed-reset headroom.
     """
     live = sum(
         1 if lifecycle.source == Source.USBSINK else len(lifecycle.runtime_units)
@@ -304,16 +300,6 @@ def _never_stays_complete(name: str) -> bool:
 
 def test_dependencies_that_never_stay_complete_are_inside_the_client_bound() -> None:
     """A pulled dependency that is never still complete is paid for every start.
-
-    The coordinator is ordered After= the shared boot-owned prerequisites, so a
-    dependency that stays active once started costs a source start nothing. A
-    ``Type=oneshot`` with ``RemainAfterExit=no`` is the exception: it is inactive
-    between runs, so every start re-queues it and PID 1 holds the start job until
-    it reports terminal. jts4 proved the cost — `systemctl restart
-    jasper-usbgadget.service` was held 33.64 s while the hardware-role oneshot it
-    pulls re-ran, against an 11.0 s client bound, so a slow-but-successful restart
-    was reported as a failed USB On transition and the coordinator exited
-    non-zero on every pass.
     """
 
     requeued: dict[str, dict[str, float]] = {}
@@ -340,12 +326,6 @@ def test_dependencies_that_never_stay_complete_are_inside_the_client_bound() -> 
 
 def test_gadget_dependency_mirror_matches_the_units_it_pulls_and_orders() -> None:
     """The gadget budgets its whole pulled+ordered set, not just the oneshot.
-
-    Fan-in stays active once started, so the coordinator's own After= ordering
-    normally covers it — except that the USB path restarts fan-in through the
-    coupling owner before the failed-On rollback recomposes the gadget, so the
-    gadget can be started while fan-in is down. Budget the whole set rather than
-    reasoning per-pass about which member happens to be up.
     """
 
     gadget = "jasper-usbgadget.service"
@@ -360,11 +340,6 @@ def test_gadget_dependency_mirror_matches_the_units_it_pulls_and_orders() -> Non
 
 def test_gadget_phase_model_matches_its_shipped_command_count() -> None:
     """A command added to the gadget re-derives its bound instead of eroding it.
-
-    The declared five seconds is measurably not the enforced whole-phase bound:
-    all 13 gadget starts on jts4 since its 2026-08-17 boot ran past it without
-    PID 1 terminating them, up to 25.51 s. The model is one declared ceiling per
-    Exec* command, so the command count is load-bearing.
     """
 
     start_keys = ("ExecCondition", "ExecStartPre", "ExecStart", "ExecStartPost")
@@ -408,12 +383,6 @@ def test_gadget_phase_model_matches_its_shipped_command_count() -> None:
 
 def test_owner_client_bounds_mirror_their_shipped_unit_ceilings() -> None:
     """An owner client must outlast the whole oneshot activation it joins.
-
-    These are mirrors of shipped `TimeoutStartSec` values plus the stated
-    five-second margin, and nothing pinned them: the coupling entry read 125.0
-    against a target #2651 had raised to 210 s, so a synchronous start could
-    report timeout with 85 s of legal activation still to run — the same class
-    of false timeout #2790 removed from the gadget restart.
     """
 
     for unit, client in units._OWNER_UNIT_ACTION_TIMEOUT_SEC.items():
@@ -659,8 +628,7 @@ E: CURRENT_TAGS=:systemd:
 def test_bluetooth_adapter_udev_rule_matches_the_observed_hci0_uevent() -> None:
     """The rule's match keys (SUBSYSTEM, DEVTYPE) must be exactly the keys
     jts3's real `hci0` node reports -- not merely internally consistent with
-    themselves. Parses _JTS3_HCI0_UEVENT's `E: KEY=value` lines the way udev
-    itself would and checks the rule's literals against them."""
+    themselves."""
     observed = dict(
         line[len("E: ") :].split("=", 1)
         for line in _JTS3_HCI0_UEVENT.splitlines()

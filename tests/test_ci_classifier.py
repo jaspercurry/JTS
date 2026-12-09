@@ -3,10 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The CI routing policy: the fail-closed lane predicate and its registries.
-
-This is the file `scripts/ci-classify.py --routing-policy-pytest-targets`
-names, so it runs in the workflow's `python-policy` preflight and in
-`scripts/test-fast` before any broader work.
 """
 
 from __future__ import annotations
@@ -404,9 +400,6 @@ def test_docs_bundle_registers_every_discoverable_doc_reading_test() -> None:
 
 def test_hand_registered_readers_are_exactly_what_discovery_cannot_see() -> None:
     """Set EQUALITY, both directions, so neither side can rot silently.
-
-    An undiscoverable entry cannot be added with no recorded reason, and a
-    note cannot outlive the refactor that made its entry discoverable.
     """
 
     discovered = set(_scan(_reads_a_document, _DOC_READ_CALLS))
@@ -548,9 +541,6 @@ def test_every_workflow_run_script_parses() -> None:
 
 def test_every_workflow_cancels_superseded_pull_request_runs() -> None:
     """A superseded run must not keep occupying a finite runner slot.
-
-    Asserted as an invariant, not an exact expression: `main` pushes must run
-    to completion, so cancellation stays scoped to pull requests.
     """
 
     workflows = sorted(

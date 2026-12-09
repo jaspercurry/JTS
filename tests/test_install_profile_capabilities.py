@@ -3,25 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The install-tier capability axis: registry shape, purity, no drift.
-
-``jasper.playback_state.install_profile`` names what a tier GRANTS on its own axis —
-``Capability.WAKE_DETECTION`` — with a pure-data grant table
-(``PROFILE_CAPABILITIES``) and one predicate
-(``install_profile_has_capability``).
-
-Three things are pinned here:
-
-1. **Registry shape.** Every profile has a row; every row grants only
-   real capabilities. A tier cannot be added without stating its grants,
-   and a typo cannot invent a capability nothing checks.
-2. **Purity.** ``system_capabilities_for_profile`` is a pure function of
-   its argument — no environment, no files, no hardware. install.sh bakes
-   it into the static landing page and hubs once; a capability that read
-   something dynamic would freeze its install-time answer into the page,
-   and ``initSettingsStatus`` fails closed — a section hidden forever, no
-   error.
-3. **The baked map, pinned.** A golden map per profile fails loudly the
-   day what the pages gate on drifts.
 """
 from __future__ import annotations
 
@@ -50,10 +31,6 @@ from jasper.playback_state.install_profile import (
 
 def test_every_install_profile_has_a_capability_row():
     """A new tier cannot ship without stating its grants.
-
-    Direct indexing in ``install_profile_has_capability`` means a missing
-    row raises KeyError at runtime rather than silently granting nothing;
-    this test is what stops that from ever reaching a box.
     """
     assert set(PROFILE_CAPABILITIES) == set(VALID_INSTALL_PROFILES)
 
@@ -79,23 +56,6 @@ class _ForbiddenEnviron(dict):
 @contextlib.contextmanager
 def _no_io():
     """Make every route out of the process raise, around ONE call.
-
-    Not a stylistic preference — the map is baked into the pages at
-    install time. Anything it reads besides its argument can differ from
-    the running box, and the disagreement is SILENT.
-
-    Deliberately a context manager rather than a fixture. Replacing the
-    global ``os.environ`` object for a whole test item also poisons
-    pytest's own between-test bookkeeping: tests/conftest.py's autouse
-    ``_isolate_environ`` snapshots the environment and, at teardown,
-    calls ``os.environ.get(k)`` for every saved key. That teardown ran
-    while a fixture-scoped patch was still installed and turned all four
-    parametrizations into teardown ERRORs. The key named in the failure
-    is just whichever the environment happens to yield first — unsetting
-    it only moves the failure to the next one — so it is not a
-    macOS-only artifact and would fail on CI too. Scoping the patch to
-    the call under test keeps the guard exactly as strong while keeping
-    it off code that is not under test.
     """
 
     def forbid(what):
@@ -141,10 +101,6 @@ def test_capability_map_touches_nothing_outside_its_argument(profile):
 @pytest.mark.parametrize("profile", ["full", "streambox"])
 def test_capability_map_ignores_a_contradicting_environment(profile, monkeypatch):
     """The map answers about its ARGUMENT, never about the ambient box.
-
-    install.sh resolves the profile once and passes it in; if the map
-    also consulted JASPER_INSTALL_PROFILE (or any other ambient signal)
-    it could bake an answer the profile does not give.
     """
     baseline = system_capabilities_for_profile(profile)
 

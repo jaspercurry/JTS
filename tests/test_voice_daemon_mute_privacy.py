@@ -3,14 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Mute privacy + cue observability unit tests for WakeLoop.
-
-- mute_mic() must drop ALREADY-buffered room audio (pre-roll, acquire
-  buffer, per-leg telemetry capture rings), not just future frames —
-  otherwise a wake right after unmute replays pre-mute room audio into
-  the turn and writes it to the wake-events corpus.
-- _play_cue() must not be a silent no-op when no cue manager is
-  configured: cues are the "no silent failure paths" promise, so the
-  unconfigured state needs a (once-per-run) WARN in the journal.
 """
 from __future__ import annotations
 

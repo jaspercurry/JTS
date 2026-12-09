@@ -63,17 +63,6 @@ def test_read_ring_header_reads_valid_geometry(tmp_path):
 
 def test_read_ring_header_reads_every_declared_geometry_field(tmp_path):
     """All six fields round-trip, at DISTINCT values.
-
-    The stale-file guards compare a header against what the writer will build,
-    and the attach compares every field. A reader that only saw slots/period
-    would report a coherent ring for a file that shears on rate, channels, or
-    format — which is the shape that plays wrong audio instead of failing loud.
-    Distinct values are what makes a swapped-offset bug fail here: with the
-    shipped 2-channel / S32 pair, `channels` and `sample_format` are 2 and 2 at
-    adjacent offsets — literally indistinguishable — so a swapped wiring would
-    read straight through. (Before the ring-wire default flip the pair was 2 and
-    1, which was already too close to catch several wrong wirings; it is now
-    exactly equal.)
     """
     ring = tmp_path / "wide.ring"
     _write_ring_header(
@@ -113,11 +102,6 @@ def test_read_ring_header_invalid_when_absent_short_or_magicless(tmp_path):
 
 def test_read_ring_header_refuses_a_version_these_offsets_do_not_describe(tmp_path):
     """A magic-matching header at another layout version vouches for nothing.
-
-    These offsets are the v1 layout's. Nothing compared `version` before, so a
-    file announcing a different layout had its bytes read AS IF v1 and its
-    "geometry" believed. The version is still reported, so a caller can name
-    what it saw rather than say "no ring".
     """
     ring = tmp_path / "future.ring"
     _write_ring_header(ring, version=7, period=999, n_slots=9)
@@ -227,13 +211,6 @@ def _ring_file(
 
 def test_the_liveness_window_is_the_rings_own_number():
     """SINGLE SOURCE OF TRUTH, across a language boundary.
-
-    The observer must apply the SAME staleness window the C ioplug's
-    ``reader_is_live`` applies when it decides to demote a reader and free-run.
-    An observer with its own threshold would eventually disagree with the writer
-    about who is alive — reporting a stall the writer is not acting on, or
-    staying silent through one it is. Both ends take it from the generated ring
-    ABI, which the C test pins its own ``#define`` against.
     """
     assert ring_header.RING_LIVENESS_TIMEOUT_NS == ring_abi()["writer_liveness_timeout_ns"]
 
@@ -275,9 +252,6 @@ def test_both_ends_live_is_silent(tmp_path):
 
 def test_an_idle_ring_is_not_a_stall(tmp_path):
     """THE LOAD-BEARING NEGATIVE. A ring nobody is writing is idle, not stalled.
-
-    Without this the alarm would fire on every box carrying a leftover ring file
-    with no daemon attached — which is most of the fleet most of the time.
     """
     verdict = ring_stall_verdict(
         _ring_file(tmp_path, writer_hb=STALE, reader_hb=STALE), now_ns=NOW
@@ -305,11 +279,6 @@ def test_an_absent_or_torn_ring_is_not_judged(tmp_path):
 
 def test_a_heartbeat_from_the_future_clamps_instead_of_alarming(tmp_path):
     """Saturating subtraction, mirroring the C ``reader_is_live`` comment.
-
-    The reader stamps concurrently, so a heartbeat taken AFTER this observer
-    sampled ``now_ns`` would underflow an unsigned subtraction into an enormous
-    age and spuriously alarm on a perfectly live ring. Python's ints do not
-    wrap, but the same clamp is needed for the same reason.
     """
     verdict = ring_stall_verdict(
         _ring_file(tmp_path, writer_hb=NOW + 1_000_000, reader_hb=NOW + 1_000_000),
@@ -327,19 +296,6 @@ def test_a_heartbeat_from_the_future_clamps_instead_of_alarming(tmp_path):
 @pytest.mark.parametrize("read_seq", [0, 1, 4096, 2**40])
 def test_the_alarm_survives_the_read_seq_inversion(tmp_path, read_seq, write_seq):
     """THE D1 RULING. ``read_seq`` must not enter the verdict at ANY value.
-
-    During the exact fault this alarm exists to catch, the writer advances
-    ``read_seq`` on the absent reader's behalf so occupancy stays honest
-    (``jts_ring_shm.c``'s ``atomic_store_explicit(&h->read_seq, rseq + 1, …)``
-    under ``if (!reader_is_live(…))``; the Rust writer's
-    ``free_run_drop_oldest`` does the same, and attach resync sets
-    ``read_seq = write_seq`` outright). So a ``read_seq``-flat clause holds only
-    inside the pre-demotion grace and goes FALSE exactly when the drops start —
-    an alarm that switches itself off at the onset of its own fault.
-
-    Sweeping BOTH sequence cursors across flat, advancing, and
-    resynced-to-each-other while holding the heartbeats fixed proves the verdict
-    is independent of either.
     """
     path = _ring_file(
         tmp_path,
@@ -382,10 +338,6 @@ def _header(
     reader_hb: int = 0,
 ) -> bytes:
     """A 128-byte v1 ring header, built through the module's own offsets.
-
-    Using ``ring_header``' offsets rather than literals keeps this helper honest
-    about one thing only — the VALUES — and leaves the offsets themselves to the
-    cross-language pin in ``tests/test_ring_header.py``.
     """
     head = bytearray(128)
     struct.pack_into("<I", head, ring_header._RING_OFF_MAGIC, magic)
@@ -423,12 +375,6 @@ def test_the_three_operator_states_are_distinguishable(tmp_path):
     """THE BAR (#2786): healthy, startup transient, and reader-stalled are three
     different answers — from ``/state`` or doctor output alone, with no journal
     line differenced and no second sample taken.
-
-    All three headers below carry a LIVE writer, which post-governor is where
-    their similarity stops being incidental: the raw magnitudes no longer
-    separate them. What does is (a) whether a reader is beating, and when it is
-    not, (b) whether the ring is young enough for that to still be the cold
-    start.
     """
     healthy = _state(
         _ring(
@@ -504,13 +450,6 @@ def test_a_short_file_is_unreadable(tmp_path):
 @pytest.mark.skipif(os.geteuid() == 0, reason="root bypasses the DAC read check")
 def test_a_ring_this_process_cannot_read_says_so(tmp_path):
     """The vantage question, and why it is not folded into ``absent``.
-
-    A reader outside group ``jts-ring`` gets the same "no header" as a box with
-    no ring at all, and reporting the two the same way would let a permission
-    regression read as an idle speaker. What the detail must therefore carry is
-    the REQUIREMENT — group-readability by ``jts-ring`` — and deliberately not a
-    mode; the comment on the assertions below says why naming one would be
-    wrong, and the last assertion pins that it is not named.
     """
     path = _ring(tmp_path, writer_pid=1, writer_hb=_FRESH)
     os.chmod(path, 0o000)
@@ -543,11 +482,6 @@ def test_a_ring_nobody_is_writing_is_idle(tmp_path, writer_hb, why):
 
 def test_the_startup_window_is_derived_from_the_ioplugs_own_liveness_window(tmp_path):
     """The priming grace is not a number chosen here.
-
-    It is one liveness window's worth of slots at the ring's own rate and period
-    — the same window ``reader_is_live`` applies before it demotes a reader — so
-    a ring with a different geometry gets a budget that tracks it instead of a
-    constant somebody has to remember to update.
     """
     assert _PRIMING_BUDGET == 750
 
@@ -569,17 +503,6 @@ def test_the_startup_window_is_derived_from_the_ioplugs_own_liveness_window(tmp_
 
 def test_a_cleanly_closed_reader_is_a_stall_the_instant_it_closes(tmp_path):
     """THE PID CLAUSE, and the bug it exists to prevent.
-
-    ``jts_ring_reader_close`` clears ``reader_pid`` and leaves the last heartbeat
-    standing, so for one whole liveness window a closed reader looks fresh. The C
-    is not fooled — ``reader_is_live`` requires pid AND heartbeat AND window, so
-    the writer demotes that reader and starts dropping *immediately*. An observer
-    that judged on the heartbeat alone would report a healthy ring for two
-    seconds while audio was being lost.
-
-    The heartbeat here is FRESH on purpose: with a stale one this passes even
-    without the pid clause, which is exactly how the gap survived the first
-    round. The startup grace must not apply either — this ring had a reader.
     """
     flow = _state(
         _ring(
@@ -635,13 +558,6 @@ def test_a_wedged_reader_is_named_differently_from_a_closed_one(tmp_path):
 def test_the_two_judges_diverge_only_on_a_cleanly_closed_end(tmp_path):
     """The divergence between this classifier and the four-ring stall alarm,
     pinned where it is rather than left to be discovered.
-
-    ``ring_stall_verdict`` is heartbeat-only and was deliberately not re-scoped
-    (it judges four rings; #2786 owns one). So on a cleanly-closed reader it
-    still reads "both ends live" for one window while ``ring_flow_state``
-    already says the writer is dropping. Naming the exact input where they
-    disagree means a future change to either one has to come here and decide,
-    instead of the two drifting apart quietly.
     """
     closed = _ring(
         tmp_path / "closed",
@@ -672,10 +588,7 @@ def test_the_two_judges_diverge_only_on_a_cleanly_closed_end(tmp_path):
 
 def test_an_over_range_occupancy_is_not_published_as_fact(tmp_path):
     """A writer that lapped a wedged reader (or a torn read) can present a
-    ``write_seq - read_seq`` far past ``n_slots``. The C resolves that by
-    resyncing to the tip, so the raw difference is not an occupancy anyone would
-    act on — publishing it would put "900000 slots" in a 16-slot ring on a
-    dashboard. The raw cursors stay published, so nothing is hidden."""
+    ``write_seq - read_seq`` far past ``n_slots``."""
     flow = _state(
         _ring(
             tmp_path,
