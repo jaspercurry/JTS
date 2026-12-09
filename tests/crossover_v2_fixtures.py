@@ -141,13 +141,9 @@ def _in_room_summed_db() -> np.ndarray:
     return -2.0 * octaves - 3.0 * np.exp(-0.5 * (octaves / 0.8) ** 2)
 
 
-_FIXTURE_TRUSTED_BAND_HZ = (float(_SUMMED_FREQS_HZ[0]), float(_SUMMED_FREQS_HZ[-1]))
-
-
 def _driver_response(
     role: str, window_ms: float, *, summed_db: np.ndarray | None = None,
     floor_source: str | None = None,
-    trusted_band_hz: tuple[float, float] | None = _FIXTURE_TRUSTED_BAND_HZ,
 ) -> DriverResponse:
     if summed_db is not None:
         magnitude_db = np.asarray(summed_db, dtype=float)
@@ -160,13 +156,6 @@ def _driver_response(
         gating={
             "applied": True, "window_ms": window_ms,
             **({"floor_source": floor_source} if floor_source else {}),
-            **(
-                {"pre_post_gate_delta": {
-                    "eval_band_hz": [float(trusted_band_hz[0]),
-                                     float(trusted_band_hz[1])],
-                }}
-                if trusted_band_hz is not None else {}
-            ),
         },
         snr=None, validity_floor_hz=None,
     )
@@ -287,7 +276,6 @@ def _verify_analysis(
     n_graded_bins=120,
     integrity=_INTEGRITY_FROM_LOCATIONS,
     verify_absolute=None,
-    trusted_band_hz: tuple[float, float] | None = _FIXTURE_TRUSTED_BAND_HZ,
 ) -> ProgramAnalysis:
     locations = (
         _loc(
@@ -308,7 +296,6 @@ def _verify_analysis(
         glitch_detected=bool(integrity is not None and integrity.glitched),
         summed_response=_driver_response(
             "summed", gate_ms, summed_db=summed_db, floor_source=floor_source,
-            trusted_band_hz=trusted_band_hz,
         ),
         summed_ripple_db=1.1,
         verify_tracking={

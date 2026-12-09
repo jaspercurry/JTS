@@ -3310,7 +3310,7 @@ nothing else reads as "reflections removed" to every consumer, and across the
 whole 2026-07-30 corpus it meant the opposite — no reflection found, window
 capped at the search ceiling, nothing gated out. The sentence separating those
 two states has one writer,
-[`gate_disclosure.describe_gate`](../../jasper/audio_measurement/gate_disclosure.py),
+`gate_disclosure.describe_gate`,
 and until R9 it reached no household surface at all: the analysis summary's
 copy dead-ended in an off-by-default operator sidecar and the position-evidence
 copy in bundle artifacts, both dropped by every projection a screen reads. It
@@ -3339,7 +3339,7 @@ attempt's headline, with the sibling lines already cleared, it would render as
 the screen's only expert line and point at the wrong capture.
 
 `reflection_measured` beside it is
-[`GateDisclosure.gated_anything`](../../jasper/audio_measurement/gate_disclosure.py),
+`GateDisclosure.gated_anything`,
 the single owner of "may this record claim a reflection was removed", and it is
 the one fact the `verify_inconclusive` household copy branches on. That copy
 used to assert "the room reflection cut the window short" without ever

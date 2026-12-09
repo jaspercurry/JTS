@@ -145,8 +145,7 @@ GENERATED_BY = "jasper.active_speaker.crossover_v2.feature_classifier"
 
 
 #: The primary analysis window. ``gating.SEARCH_T_MAX_MS`` is the product's own
-#: reflection search ceiling with no room declared AND the window it falls back
-#: to when no reflection is found, so a fixed window of that length is the
+#: gate with no room declared, so a fixed window of that length is the
 #: longest one the product calls reflection-free without a declared room.
 #: Overridable per run.
 DEFAULT_GATE_MS = SEARCH_T_MAX_MS

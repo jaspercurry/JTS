@@ -15,7 +15,7 @@ from typing import Any, Mapping, TYPE_CHECKING
 import numpy as np
 from scipy.optimize import minimize_scalar
 
-from jasper.audio_measurement import analysis, deconv, gate_disclosure, gating, snr_policy
+from jasper.audio_measurement import analysis, deconv, gating, snr_policy
 from jasper.audio_measurement.alignment import _bandlimit
 from jasper.audio_measurement.evidence_grid import evidence_bins
 from jasper.audio_measurement.excitation import DECONV_PRE_GUARD_S
@@ -173,15 +173,8 @@ def _gate_floor_hz(fragment: Mapping[str, Any]) -> float | None:
 
 
 def _radiated_band_hz(segment: Any) -> tuple[float, float] | None:
-    """The band a sweep segment actually drove, for the gate's disclosure.
-
-    A call-site seam, not policy: the band POLICY (intersecting this with
-    the caller's gate floor) belongs to
-    :func:`jasper.audio_measurement.gate_disclosure.evaluation_band_hz`.
-    This only reads what the excitation program already declares, and
-    returns ``None`` for a segment that declares no sweep bounds so the
-    delta is omitted rather than computed over a made-up band.
-    """
+    """The band a sweep segment actually drove, or ``None`` for a segment that
+    declares no sweep bounds, so no reader works over a made-up band."""
     lo, hi = getattr(segment, "f1_hz", None), getattr(segment, "f2_hz", None)
     if not isinstance(lo, (int, float)) or not isinstance(hi, (int, float)):
         return None
@@ -317,25 +310,20 @@ def driver_response(
     preserve_timing: bool = False,
     alignment_band_hz: tuple[float, float] | None = None,
 ) -> DriverResponse:
-    """One role's gated, calibrated response plus the gate's own disclosure.
+    """One role's gated, calibrated response plus its gating block.
 
     ``geometry.gate_exempt_reason`` keeps the room in: the response is the
     arrival window ungated, with :func:`gating.exempt_gating_block` saying why
     and no validity floor claimed (a seat take, ADR-0260; a near-field one,
-    ADR-0360). Otherwise the gate searches for a reflection up to
-    ``geometry.declared_first_bounce_s`` (#3665 item 10), and the response also
+    ADR-0360). Otherwise the gate ends at ``geometry.declared_first_bounce_s``
+    (:func:`gating.search_bound_ms`), and the response also
     carries that arrival read ungated, on the banked grid, as ``ungated_tf``
     (ADR-0383 §2). The SNR verdict grades the gated response only.
 
     ``radiated_band_hz`` is the band this capture's excitation actually drove —
-    the caller's segment sweep bounds. It is the ONLY input the pre/post-gate
-    delta needs beyond the IR, and it is threaded from here rather than guessed
-    downstream (see :mod:`jasper.audio_measurement.gate_disclosure`). Absent,
-    the delta is simply not reported — never defaulted. It has a SECOND reader:
-    :func:`_driver_snr_block` scopes the capture-SNR verdict to the same band,
-    so a row this stimulus deliberately left empty cannot veto it
-    (:func:`branch_snr_band_hz`). One declared fact, two consumers — neither
-    re-derives the sweep's edges.
+    the caller's segment sweep bounds. :func:`_driver_snr_block` scopes the
+    capture-SNR verdict to it, so a row this stimulus deliberately left empty
+    cannot veto it (:func:`branch_snr_band_hz`).
 
     ``capture_segment`` is the RAW captured samples of this role's sweep —
     the signal side of the SNR verdict whenever the noise report is a raw
@@ -361,16 +349,10 @@ def driver_response(
         gated_ir, fragment = gating.gate_impulse_response(
             ir, sample_rate, declared_first_bounce_s=geometry.declared_first_bounce_s,
         )
-        delta = gate_disclosure.pre_post_gate_delta(
-            ir, gated_ir, sample_rate,
-            trusted_floor_hz=fragment["f_trusted_hz"],
-            radiated_band_hz=radiated_band_hz,
-        )
         gating_block = {
             "applied": fragment["floor_source"] is not None,
             "exempt_reason": None,
             **fragment,
-            "pre_post_gate_delta": delta,
         }
         validity_floor_hz = _gate_floor_hz(fragment)
 
@@ -424,7 +406,7 @@ def _aligned_branch_tf(
     :func:`deconv.direct_arrival_window` places each branch's direct peak at
     the same fixed offset inside the window (bulk delay removed) without a
     circular roll, which would inject a spurious echo. The windowed IR then
-    runs through the SAME adaptive reflection gate :func:`driver_response`
+    runs through the SAME gate :func:`driver_response`
     applies — a fixed window alone bakes a room reflection into the
     predicted sum that VERIFY's measured sum has already gated out (traced
     once to a 15 cm desk-bounce producing a spurious ~1125 Hz null).
