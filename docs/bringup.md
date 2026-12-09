@@ -853,13 +853,13 @@ sudo apt install -y dfu-util curl
 # Legacy square/circular board, known-good as of 2026-05-15:
 #   https://github.com/respeaker/reSpeaker_XVF3800_USB_4MIC_ARRAY/tree/master/xmos_firmwares/usb
 curl -L -o /tmp/xvf-6ch.bin \
-    https://github.com/respeaker/reSpeaker_XVF3800_USB_4MIC_ARRAY/raw/master/xmos_firmwares/usb/respeaker_xvf3800_usb_dfu_firmware_6chl_v2.0.8.bin
+    https://github.com/respeaker/reSpeaker_XVF3800_USB_4MIC_ARRAY/raw/4b1ed0aefea83e51c328c735d7d9c3b953afae24/xmos_firmwares/usb/respeaker_xvf3800_usb_dfu_firmware_6chl_v2.0.8.bin
 
 # Flex LINEAR-4 board, JTS hash-pinned updater target as of 2026-06-29
 # (prior jts5 hardware verification used v1.0.0 on 2026-06-19):
 #   https://github.com/respeaker/reSpeaker_Flex/tree/main/xmos_firmwares/usb
 curl -L -o /tmp/xvf-flex-linear-6ch.bin \
-    https://github.com/respeaker/reSpeaker_Flex/raw/main/xmos_firmwares/usb/respeaker_flex_usb_l16k6ch_v1.0.1.bin
+    https://github.com/respeaker/reSpeaker_Flex/raw/703d45b34227abd83304237f7b3c8c3dfdd62f9a/xmos_firmwares/usb/respeaker_flex_usb_l16k6ch_v1.0.1.bin
 sha256sum /tmp/xvf-flex-linear-6ch.bin
 # Expected SHA256:
 #   85743239b4c4b069fb153b4a23f29dde9c29f34768b47601fa92daaaf09f2a99
