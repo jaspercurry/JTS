@@ -347,10 +347,6 @@ class TtsStream:
             self._poison(reason=None, poison_reason="send_error")
             raise
 
-    def set_gain_db(self, db: float) -> None:
-        with self._bounded_lock():
-            self._send_line(wire.tts_gain(db))
-
     def program_duck(self, on: bool) -> None:
         with self._bounded_lock():
             self._send_line(wire.tts_program_duck(on))

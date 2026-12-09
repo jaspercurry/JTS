@@ -60,11 +60,10 @@ REMOVED_TTS_CEILING_SYMBOLS = (REMOVED_TTS_MAX_SYMBOL, REMOVED_TTS_CLAMP_SYMBOL)
 #   definers would leave a reintroduced fixed ceiling free to evade the
 #   ban pin.
 #
-#   CARRY the gain command (1). outputd's TTS bridge held
+#   CARRY the TTS command stream (1). outputd's TTS bridge held
 #   `fallback_gain_db: MAX_TTS_GAIN_DB` until 6304556a4 removed it, and
-#   still owns the live `TtsCommand::GainDb` handler — today a deliberate
-#   no-op with no fallback-gain state behind it, which makes it the
-#   natural place for one to grow back. Local gain math has in fact grown
+#   still dispatches every TTS command, which makes it the natural place
+#   for fallback-gain state to grow back. Local gain math has in fact grown
 #   here before (deep-audit DA-0590: a private `db_to_linear` duplicating
 #   the shared helper).
 #
