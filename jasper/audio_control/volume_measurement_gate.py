@@ -4,9 +4,10 @@
 
 """A correction measurement's hold on this process's fader.
 
-``VolumeCoordinator`` owns one gate. MEASURE_PAUSE raises it through
-``note_measurement_active``; the coordinator's level doors and its 1 Hz
-reconciler ask it. Nothing here writes the fader.
+``VolumeCoordinator`` owns one gate. MEASURE_PAUSE (jasper-voice) and the
+test-lane lease (jasper-mux) raise it through ``note_measurement_active``; the
+coordinator's level doors, its observations and its 1 Hz reconciler ask it.
+Nothing here writes the fader.
 """
 from __future__ import annotations
 
@@ -24,8 +25,8 @@ class MeasurementGate:
     """The measurement flag, when it was raised, and the reconcile write lock."""
 
     def __init__(self) -> None:
-        # Correction-measurement gate for the voice daemon's own 1 Hz
-        # reconciler AND for the voice tools' level doors (set/adjust/unmute),
+        # Correction-measurement gate for mux's 1 Hz reconciler and slider
+        # observations AND for the voice tools' level doors (set/adjust/unmute),
         # which reach the coordinator in-process and so never pass
         # jasper-control's measurement hold. It does not turn this
         # process-local flag into a cross-daemon Camilla lock, and never blocks

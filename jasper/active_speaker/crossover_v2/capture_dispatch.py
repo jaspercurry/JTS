@@ -46,8 +46,8 @@ if TYPE_CHECKING:
 SAME_POSE_DRIFT_DB = 2.0
 ACROSS_POSE_DRIFT_DB = 6.0
 CLIP_RETRY_BACKOFF_DB = 3.0
-#: dB a VERIFY sweep's impulse must clear its take's ambient floor by; real jts3 takes
-#: read 9.1 dB and up (replay: #5672).
+#: dB a VERIFY sweep's impulse must clear its take's ambient floor by; real
+#: jts3 takes read 9.1 dB and up.
 SWEEP_OVER_AMBIENT_MIN_DB = 6.0
 
 
@@ -147,7 +147,7 @@ def _level_retake(level: _LevelTarget, *, probe: bool) -> TakeVerdict:
 def _pilots_heard(analysis: ProgramAnalysis) -> bool | None:
     """The pilots cleared the room: over their SNR floor, or with a step read
     inside tolerance, which ``linearity_ok`` judges only from
-    ``PILOT_STEP_MIN_SNR_DB`` up (#6113). ``None`` without pilot SNR evidence."""
+    ``PILOT_STEP_MIN_SNR_DB`` up. ``None`` without pilot SNR evidence."""
     if analysis.pilot_snr_ok is None:
         return None
     return analysis.pilot_snr_ok or analysis.linearity_ok is True
@@ -461,12 +461,11 @@ def _sweep_schedule_ok(analysis: ProgramAnalysis, sample_rate_hz: int) -> bool:
 def _sweep_schedule_diag_fields(
     analysis: ProgramAnalysis, sample_rate_hz: int,
 ) -> tuple[float | None, float | None]:
-    """``(sweep_residual_ms_worst, sweep_locate_confidence_min)`` — diagnostic
-    only, over the ``KIND_SWEEP`` domain the schedule check uses, and never
-    itself a verdict. ``sweep_residual_ms_worst`` is the SIGNED residual (not its
-    magnitude) of whichever sweep has the largest absolute residual, so a
-    reviewer sees which direction the schedule broke. ``(None, None)`` when there
-    are no sweeps to judge.
+    """``(sweep_residual_ms_worst, sweep_locate_confidence_min)``: diagnostic
+    only, over the ``KIND_SWEEP`` domain the schedule check uses, never itself a
+    verdict. ``sweep_residual_ms_worst`` is the SIGNED residual of whichever
+    sweep has the largest absolute residual. ``(None, None)`` when there are no
+    sweeps to judge.
     """
     sweeps = [loc for loc in analysis.locations if loc.kind == KIND_SWEEP]
     if not sweeps:
@@ -477,10 +476,6 @@ def _sweep_schedule_diag_fields(
     return residual_ms_worst, confidence_min
 
 
-# --------------------------------------------------------------------------- #
-# the locate-confidence screen
-# --------------------------------------------------------------------------- #
-
 # A located stimulus below this correlation confidence reads as "couldn't hear
 # the speaker" (locate_failed).
 LOCATE_MIN_CONFIDENCE = 0.1
@@ -489,14 +484,12 @@ LOCATE_MIN_CONFIDENCE = 0.1
 def _stimulus_locate_ok(analysis: ProgramAnalysis, program: ExcitationProgram | None = None) -> bool:
     """False when any ROLE's stimuli all failed the locate-confidence floor.
 
-    Per ROLE, not per SEGMENT, and not a max() over the whole capture (D8,
-    #1838). A max() over every segment is effectively no floor at all on a
-    multi-driver program: one clearly-located segment anywhere cleared the gate,
-    so a capture in which an entire driver was inaudible passed. Per-SEGMENT
-    would be too strict the other way — a two-level pilot pair's quiet side sits
-    10 dB under its loud side and locates more coarsely. One confidently-located
-    stimulus says "this driver was heard"; zero does not. Role-less stimuli (a
-    summed sweep) group together under the same rule.
+    Per ROLE, not per SEGMENT and not a max() over the whole capture: a max()
+    is no floor on a multi-driver program (one located segment clears it while
+    an entire driver was inaudible), and per-SEGMENT is too strict (a two-level
+    pilot pair's quiet side sits 10 dB under its loud side and locates more
+    coarsely). One confidently-located stimulus says "this driver was heard";
+    zero does not. Role-less stimuli (a summed sweep) group together.
 
     A level probe reads exactly the bursts it heard at their anchors, so it was
     heard when it read one (ADR-0442).

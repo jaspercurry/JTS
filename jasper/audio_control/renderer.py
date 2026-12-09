@@ -121,12 +121,6 @@ class RendererClient:
         effective = (await self._mux_status()).get("active_source")
         return effective if isinstance(effective, str) else None
 
-    async def last_handoff(self) -> dict[str, Any] | None:
-        """Mux's record of its latest source handoff (``id``, ``to``,
-        ``result``, ...), or None when it has made none or cannot say."""
-        handoff = (await self._mux_status()).get("last_handoff")
-        return handoff if isinstance(handoff, dict) else None
-
     async def get_currentsong(self) -> dict[str, Any]:
         """The :func:`audible_source`'s track: AirPlay's title/album/artist,
         or Spotify's URI with empty tags; ``{}`` for any other source, for

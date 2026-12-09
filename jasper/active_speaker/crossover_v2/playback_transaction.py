@@ -4,12 +4,12 @@
 
 """The play transaction contract: ready → admit → lock → play → restore, for
 one stimulus. :mod:`.program_transaction` is the implementation (a named
-boundary inside ``measure``, not a fifth verb — See ADR-0228 #1). ``run``
+boundary inside ``measure``, not a fifth verb; See ADR-0228 #1). ``run``
 returns the capture's path because a host that plays and records on one box
 holds the recording INSIDE this transaction; a remote microphone answers
 through the capture-source seam instead. ``ready`` carries the mic-position
 precondition, so nothing below this seam branches on who moved the mic (See
-ADR-0228 #8). Stage vocabulary is engine-internal, never reaching a front end.
+ADR-0228 #8). Stage vocabulary is engine-internal.
 """
 
 from __future__ import annotations
@@ -119,9 +119,8 @@ class PlaybackTransaction(Protocol):
     """Ready → admit → lock → play → restore, for ONE stimulus.
 
     Structural, and deliberately not ``@runtime_checkable``: ``isinstance``
-    against a Protocol compares method NAMES only, so it would buy confidence it
-    cannot deliver. The body raises :class:`NotImplementedError` so a partial
-    explicit subclass fails loudly.
+    against a Protocol compares method NAMES only. The body raises
+    :class:`NotImplementedError` so a partial explicit subclass fails loudly.
 
     ``spec`` says what to play; a body composes it THROUGH :mod:`.programs`,
     which owns the only level clamp on the summed sweep. ``position_deg`` is the

@@ -45,13 +45,12 @@ __all__ = [
 ]
 
 
-#: The excess-group-delay test's answer. A feature whose excess group delay is
-#: a large fraction of the matched non-minimum-phase scale is a cancellation,
-#: and a filter aimed at one lowers the direct sound and the delayed copy
-#: together. A row carries both ``egd_verdict`` (what the instrument ASSERTS)
-#: and ``egd_verdict_raw`` (what the numbers said before the known-answer
-#: controls gate it) — a different sense of ``_raw`` from the one
-#: :mod:`.evidence_packet` uses.
+#: The excess-group-delay test's answer. A feature whose excess group delay
+#: is a large fraction of the matched non-minimum-phase scale is a
+#: cancellation, and a filter aimed at one lowers the direct sound and the
+#: delayed copy together. A row carries both ``egd_verdict`` (what the
+#: instrument ASSERTS) and ``egd_verdict_raw`` (the numbers before the
+#: known-answer controls gate it).
 EGD_MIN_PHASE = "MIN-PHASE"
 EGD_NON_MIN_PHASE = "NON-MIN-PHASE"
 EGD_AMBIGUOUS = "ambiguous"
@@ -86,24 +85,21 @@ CLASSIFICATIONS = frozenset({
 
 
 #: How far a prescribed centre frequency may sit from the classified feature
-#: it claims to be aimed at, in octaves either side. A sixth of an octave:
-#: the verdicts are read off fractional-octave-smoothed curves, so a centre
-#: is not locatable finer than the smoothing width. It absorbs the
-#: evidence's own locating error and does NOT keep a filter away from its
-#: neighbours — two of a reference record's eight gaps (0.143 and 0.157
-#: octaves) sit inside it, both peak–dip pairs. Symmetric in octaves rather
-#: than Hz, like every other frequency tolerance here.
+#: it claims to be aimed at, in octaves either side. A sixth of an octave: the
+#: verdicts are read off fractional-octave-smoothed curves, so a centre is not
+#: locatable finer than the smoothing width. It does NOT keep a filter away
+#: from its neighbours. Symmetric in octaves, like every other frequency
+#: tolerance here.
 VERDICT_MATCH_TOLERANCE_OCTAVES = 1.0 / 6.0
 
 
 #: Every column a classification row carries, in the order the instrument
-#: writes them. :class:`FeatureVerdict` is the seven-key GATE view of it;
-#: the rest is the working the two component verdicts were reached through.
-#: It is also a READER'S allowlist: the evidence packet copies a banked row
-#: field by field through it and publishes the names of anything it held
-#: back, because the artifact may be an operator's own lab result.
-#: ``tests/test_crossover_v2_feature_classifier.py`` pins this tuple against
-#: a real :func:`~.feature_classifier.classify_round` run.
+#: writes them. :class:`FeatureVerdict` is the seven-key GATE view of it; the
+#: rest is the working. It is also a READER'S allowlist: the evidence packet
+#: copies a banked row field by field through it and publishes the names of
+#: anything it held back. ``tests/test_crossover_v2_feature_classifier.py``
+#: pins this tuple against a real :func:`~.feature_classifier.classify_round`
+#: run.
 LAB_ROW_FIELDS: tuple[str, ...] = (
     "hz",
     "classification",
@@ -150,9 +146,8 @@ UNCERTAINTY_SYSTEMATIC = "systematic"
 UNCERTAINTY_KINDS = frozenset({UNCERTAINTY_RANDOM, UNCERTAINTY_SYSTEMATIC})
 
 #: The label for a spread that is real but is NOT one of the two kinds,
-#: because it contains both and the evidence publishing it cannot separate
-#: them. Deliberately not a member of :data:`UNCERTAINTY_KINDS`: a third
-#: member would dress a refusal up as a third answer. A figure carrying it
+#: because it contains both and the evidence cannot separate them.
+#: Deliberately not a member of :data:`UNCERTAINTY_KINDS`. A figure carrying it
 #: is published apart from a block's ``fields`` list, under
 #: ``uncertainty.unseparated``.
 UNCERTAINTY_UNSEPARATED = "unseparated"
@@ -160,9 +155,7 @@ UNCERTAINTY_UNSEPARATED = "unseparated"
 #: Which :data:`LAB_ROW_FIELDS` columns ARE uncertainties, and of what. All
 #: three are microsecond figures qualifying the same row's ``excursion_us``,
 #: and no number here adds one to another. Both random entries are standard
-#: DEVIATIONS, which converge as captures are added rather than falling;
-#: what falls as ``1/sqrt(n)`` is the standard error of the pooled mean,
-#: which this block does not publish ``n`` for.
+#: DEVIATIONS, which converge as captures are added rather than falling.
 LAB_ROW_UNCERTAINTY: dict[str, dict[str, str]] = {
     "excursion_sd_us": {
         "kind": UNCERTAINTY_RANDOM,
@@ -223,10 +216,9 @@ LAB_ROW_NOT_AN_UNCERTAINTY: dict[str, str] = {
 class FeatureVerdict:
     """One classified feature, as a gate reads it.
 
-    A deliberate SUBSET of the lab row — :data:`LAB_ROW_FIELDS` is all of it,
-    and the rest is the working. A gate that read the working would be
-    re-deriving a decision the classifier already made, with none of its
-    controls; the evidence packet publishes it beside this view for an auditor.
+    A deliberate SUBSET of the lab row (:data:`LAB_ROW_FIELDS` is all of it): a
+    gate that read the working would re-derive a decision the classifier
+    already made, without its controls.
     """
 
     #: The feature's centre frequency.

@@ -100,6 +100,8 @@ from jasper.playback_state.music_sources import (
     MUSIC_SOURCES,
     SOURCE_TO_FANIN_LABEL,
     Source,
+    VolumeMode,
+    volume_mode,
 )
 from .platform import wire
 from .platform.status_socket import (
@@ -120,6 +122,7 @@ from jasper.playback_state.source_state import (
 from jasper.service_state.spotify_oauth import resolved_spotify_redirect_uri
 from jasper.service_state.spotify_router import build_router
 from jasper.audio_control.volume_coordinator import build_volume_coordinator
+from jasper.audio_control.volume_observers import VolumeObserver
 from jasper.platform.logging_setup import configure_logging
 
 logger = logging.getLogger(__name__)
@@ -333,7 +336,14 @@ class Mux:
             self.notify_source_changed,
             spotify_state_path=self._librespot_state_path,
         )
+        # The one writer of slider observations and drift repair (ADR-0455).
+        observer = VolumeObserver(
+            self._ensure_volume_coordinator(),
+            librespot_state_path=self._librespot_state_path,
+        )
         try:
+            await self._restore_listening_level()
+            await observer.start()
             loop = asyncio.get_running_loop()
             next_patrol = loop.time() + self.POLL_INTERVAL_SEC
             startup_pending = True
@@ -400,10 +410,22 @@ class Mux:
                 except Exception as e:  # noqa: BLE001
                     logger.warning("mux reconcile failed: %s", e)
         finally:
+            await observer.stop()
             tasks = [control_task, *event_tasks]
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def _restore_listening_level(self) -> None:
+        """The boot restore, once, before the first reconcile."""
+        try:
+            level, reason = await self._ensure_volume_coordinator().initialize()
+        except Exception as e:  # noqa: BLE001
+            log_event(logger, "mux.volume_restore_failed", level=logging.WARNING,
+                      error=f"{type(e).__name__}: {e}")
+            return
+        log_event(logger, "mux.volume_restored", reason=reason,
+                  listening_level=level)
 
     def notify_source_changed(self, source: Source, via: str) -> None:
         """Record a wake hint without making or applying a routing decision."""
@@ -651,6 +673,19 @@ class Mux:
             if self._winner is not None and current.get(self._winner, False):
                 await self._reassert_auto_winner(current)
             else:
+                stopped = self._winner
+                if stopped is not None and volume_mode(stopped) == VolumeMode.PUSH:
+                    # Camilla sits at the push pin; hand it the idle level
+                    # through the same handoff as any switch.
+                    async with self._transition_lock:
+                        if self._manual_source is not None or self._winner != stopped:
+                            return
+                        await self._transition_to_source_locked(
+                            stopped,
+                            Source.IDLE,
+                            reason="auto_idle",
+                            commit_selection=lambda: self._commit_auto_winner(None),
+                        )
                 self._winner = None
                 self._pending_auto_target = None
                 if not self._fanin_none_asserted:
@@ -831,6 +866,7 @@ class Mux:
             self._test_fanin_label = label
             self._test_fanin_owner = owner
             self._test_fanin_expires_at = time.monotonic() + FANIN_TEST_LEASE_SEC
+            await self._note_test_lane(True)
             try:
                 await self._fanin_select_label(label, reason="test_select")
             except (OSError, asyncio.TimeoutError, RuntimeError, ValueError) as exc:
@@ -857,9 +893,16 @@ class Mux:
                         self._test_fanin_label = None
                         self._test_fanin_owner = None
                         self._test_fanin_expires_at = None
+                        await self._note_test_lane(False)
                 return {"error": f"could not select the test source gate: {exc}"}
         log_event(logger, "source.test_select", label=label, owner=owner)
         return self._status_payload(self._state.playing)
+
+    async def _note_test_lane(self, held: bool) -> None:
+        """A held test lane is a measurement's fader: the reconciler and the
+        slider observer stand down in both directions, as MEASURE_PAUSE makes
+        voice's do. Each renewal re-arms it (ADR-0455)."""
+        await self._ensure_volume_coordinator().note_measurement_active(held)
 
     async def _restore_normal_fanin_gate(self, *, reason: str) -> None:
         """Strictly restore the current household source gate."""
@@ -905,6 +948,7 @@ class Mux:
             self._test_fanin_label = None
             self._test_fanin_owner = None
             self._test_fanin_expires_at = None
+            await self._note_test_lane(False)
         log_event(
             logger,
             "source.test_release",
@@ -1239,7 +1283,7 @@ class Mux:
         )
         return True
 
-    def _commit_auto_winner(self, source: Source) -> None:
+    def _commit_auto_winner(self, source: Source | None) -> None:
         """Publish a reconciler-selected winner while the volume lease is held."""
         self._winner = source
         self._pending_auto_target = None
@@ -1300,6 +1344,8 @@ class Mux:
     async def _fanin_select(
         self, source: Source, *, reason: str,
     ) -> dict[str, Any]:
+        if source == Source.IDLE:
+            return await self._fanin_none(reason=reason)
         label = SOURCE_TO_FANIN_LABEL[source]
         return await self._fanin_select_label(label, reason=reason)
 

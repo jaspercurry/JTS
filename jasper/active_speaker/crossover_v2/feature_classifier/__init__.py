@@ -2,39 +2,34 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""What KIND of feature is that — measured, from a round's own banked captures.
+"""What KIND of feature is that: measured, from a round's own banked captures.
 
 The INSTRUMENT behind :mod:`.feature_classification`'s register: that module
-owns the verdict names, the row schema and what ``depth_db`` means, this one
+owns the verdict names, the row schema and what ``depth_db`` means; this one
 runs the tests that fill them in over the impulses a round's kept takes banked
 (ADR-0392). It imports every verdict string and never spells one.
 
-**Three tests and a gate.** EXCESS GROUP DELAY — minimum-phase (a driver
-defect, so a filter is at least the right kind of tool) or non-minimum-phase
-(a cancellation, where a filter lowers the direct sound and its delayed copy
-together), read as a fraction of what a genuine same-frequency cancellation
-produces through this exact pipeline, which the C4 control measures. GATE
-INVARIANCE — the window ladder, run by :mod:`.gate_sweep`; this module owns
-no second one. TIMING SCATTER — the sub-sample arrival residual between
-captures at the same pose, which needs a repeated pose to run and never
+**Three tests and a gate.** EXCESS GROUP DELAY: minimum-phase (a driver defect,
+so a filter is the right kind of tool) or non-minimum-phase (a cancellation,
+where a filter lowers the direct sound and its delayed copy together), read as
+a fraction of what a genuine same-frequency cancellation produces through this
+exact pipeline, which the C4 control measures. GATE INVARIANCE: the window
+ladder, run by :mod:`.gate_sweep`. TIMING SCATTER: the sub-sample arrival
+residual between captures at the same pose; needs a repeated pose and never
 reads its own absence as evidence of tight timing.
 
 **The controls certify the PHASE test, and only it.** Four known answers are
-pushed through the identical pipeline on the round's own measured IR, and
-none of them touches the magnitude ladder. A run whose controls fail still
-writes its artifact and still publishes a real ``gate_verdict``; what it
-loses is the phase class, which every row reports as ``ambiguous`` beside
-``controls_ok: false`` and the raw reading in ``egd_verdict_raw``.
-``defect-*`` is unreachable there — it requires a MIN-PHASE egd verdict — so
-no filter can be vouched for by an instrument that failed its own
-known-answer check.
+pushed through the identical pipeline on the round's own measured IR. A run
+whose controls fail still writes its artifact and a real ``gate_verdict``; it
+loses the phase class, which every row reports as ``ambiguous`` beside
+``controls_ok: false`` and the raw reading in ``egd_verdict_raw``. ``defect-*``
+requires a MIN-PHASE egd verdict, so no filter is vouched for by an instrument
+that failed its own known-answer check.
 
 It lives here rather than under :mod:`jasper.audio_measurement` because
-``tests/test_audio_measurement_boundary_ssot.py``'s
-``test_package_boundary_holds`` forbids that
-package importing ``jasper.active_speaker``, which this module does for the
-verdict register and the phase names. **If you are about to move this
-module, read that test first.**
+``tests/test_audio_measurement_boundary_ssot.py::test_package_boundary_holds``
+forbids that package importing ``jasper.active_speaker``. **If you are about
+to move this module, read that test first.**
 """
 
 from __future__ import annotations
@@ -144,19 +139,16 @@ __all__ = [
 GENERATED_BY = "jasper.active_speaker.crossover_v2.feature_classifier"
 
 
-#: The primary analysis window. ``gating.SEARCH_T_MAX_MS`` is the product's own
-#: gate with no room declared, so a fixed window of that length is the
-#: longest one the product calls reflection-free without a declared room.
+#: The primary analysis window. ``gating.SEARCH_T_MAX_MS`` is the longest
+#: window the product calls reflection-free without a declared room.
 #: Overridable per run.
 DEFAULT_GATE_MS = SEARCH_T_MAX_MS
 
-#: What :func:`excess_group_delay` actually windows with. Research 03's
-#: pitfall is real — a SHORT gate biases the Hilbert min-phase
-#: reconstruction — but the window this instrument reads EGD through is
-#: ``DEFAULT_GATE_MS`` (``== gating.SEARCH_T_MAX_MS``), the longest window
-#: the product calls reflection-free without a declared room, so there is no
-#: longer clean window to move to. It is also the exact window the C1/C3
-#: controls are calibrated on, on THIS round's own IR.
+#: What :func:`excess_group_delay` actually windows with. A SHORT gate biases
+#: the Hilbert min-phase reconstruction (research 03), but ``DEFAULT_GATE_MS``
+#: (``== gating.SEARCH_T_MAX_MS``) is already the longest reflection-free
+#: window without a declared room, and the exact window the C1/C3 controls are
+#: calibrated on, on THIS round's own IR.
 EGD_WINDOW_KIND = "fixed_reflection_free_gate"
 
 TRUSTED_CEILING_HZ = 16000.0
@@ -173,29 +165,23 @@ def classify_round(
     """Classify one round's features and return the artifact to bank.
 
     ``captures`` are the round's kept takes (:func:`load_kept_captures`), each
-    read through the impulse its analysis kept.
+    read through the impulse its analysis kept. ``at`` pins the frequencies to
+    classify; omitted, they are detected from the round's pooled response
+    (:func:`_detect_features`).
 
-    ``at`` pins the frequencies to classify; omitted, they are detected from
-    the round's own pooled response (:func:`_detect_features`).
+    ``gate_ms`` is the PRIMARY window (phase test, feature detector and trusted
+    band); ``gates_ms`` is the window LADDER, which is :mod:`.gate_sweep`'s.
 
-    ``gate_ms`` is the PRIMARY window — the one the phase test, the feature
-    detector and the trusted band are read through. ``gates_ms`` is the
-    window LADDER, which is :mod:`.gate_sweep`'s. The two are independent.
+    ``pose_curves`` (:func:`load_round_pose_curves`) is optional: without it
+    the artifact carries a ``pose_bank``/``pose_persistence`` NOT-RUN pair
+    rather than a refusal.
 
-    ``pose_curves`` is this round's banked MEASURE and lateral speaker curves
-    (:func:`load_round_pose_curves`), optional and orthogonal to
-    ``captures``: a caller with none still gets every EGD/gate/timing fact,
-    plus a ``pose_bank``/``pose_persistence`` NOT-RUN pair rather than a
-    refusal.
+    A round whose known-answer controls did not pass is REPORTED, not refused:
+    every row keeps its real ``gate_verdict`` and loses only its phase class,
+    and ``controls_disclosure`` at the top says so in words.
 
-    A round whose known-answer controls did not pass is REPORTED, not
-    refused: every row keeps its real ``gate_verdict`` and gives up only its
-    phase class, and ``controls_disclosure`` at the top of the artifact says
-    so in words.
-
-    Raises :class:`EvidenceUnavailable` with
-    :data:`NO_FEATURES_DETECTED` when nothing stood above the round's own
-    scatter.
+    Raises :class:`EvidenceUnavailable` with :data:`NO_FEATURES_DETECTED` when
+    nothing stood above the round's own scatter.
     """
     if not captures:
         raise EvidenceUnavailable(NO_ADMISSIBLE_CAPTURES, {"n_captures": 0})
@@ -242,8 +228,8 @@ def classify_round(
             },
         )
 
-    # The controls' host: the round's earliest capture, so the same IR carries
-    # every known answer and each inherits this round's own noise floor.
+    # The controls' host: the round's earliest capture, so one IR carries every
+    # known answer and each inherits this round's noise floor.
     host_index = 0
     controls = _run_controls(
         irs[host_index],
@@ -254,9 +240,8 @@ def classify_round(
     )
     controls_ok = bool(controls["verdict"]["passes"])
 
-    # TEST 1. Two transforms per CAPTURE — the phase gate's lead, and the
-    # zero-lead window whose disagreement is reported as
-    # `lead_sensitivity_us` — and every feature's excursion read off each.
+    # TEST 1. Two transforms per CAPTURE (the phase gate's lead, and the
+    # zero-lead window reported as `lead_sensitivity_us`), each read per feature.
     lead_by_feature: dict[str, list[dict[str, Any]]] = {
         f"{fc:.0f}": [] for fc in features
     }
@@ -299,9 +284,8 @@ def classify_round(
             "n": int(values.size),
         }
 
-    # The feature's own pooled size and width, off the PRIMARY window — the
-    # curves this function already built. Not the ladder's: the ladder's job is
-    # what changes across windows, and the row's depth is what one window read.
+    # The feature's own pooled size and width, off the PRIMARY window (not the
+    # ladder's, which reports what changes across windows).
     pooled_curve = detrended.mean(axis=0)
     pooled_db = {f"{fc:.0f}": read_feature(pooled_curve, grid, fc) for fc in features}
     measured_q = {f"{fc:.0f}": feature_q(pooled_curve, grid, fc) for fc in features}
@@ -310,7 +294,7 @@ def classify_round(
     timing = _timing_scatter(captures, irs, peaks, sample_rate, trusted_band_hz)
 
     # Feature-independent work, once per round: each pose curve's detrended
-    # form, and the host IR's forward FFT — the rows loop only reads them.
+    # form, and the host IR's forward FFT.
     pose_detrended = [
         detrend(curve.magnitude_db, curve.freqs_hz) for curve in pose_curves
     ]
@@ -343,11 +327,10 @@ def classify_round(
         row["fdw_rungs"] = _fdw_rungs(
             irs, peaks, sample_rate, fc, pooled_db[key] < 0
         )
-        # 6.11a: how many cycles of THIS feature's own frequency fit inside
-        # the primary gate -- the grey-zone read research 03 names (2.5/T is
-        # prudence, not a law; a feature at 2-3 cycles is where a magnitude
-        # estimate is taper-biased and low-resolution). A row field, not a
-        # threshold: nothing here refuses or grades on it.
+        # How many cycles of THIS feature's own frequency fit inside the primary
+        # gate: the grey-zone read research 03 names (a feature at 2-3 cycles has
+        # a taper-biased, low-resolution magnitude estimate). A row field, not a
+        # threshold: nothing refuses or grades on it.
         row["cycles_in_primary_gate"] = fc * primary * 1e-3
         rows.append(row)
 
@@ -372,16 +355,14 @@ def classify_round(
             "gate_ms_primary": primary,
             "gate_ladder_ms": list(ladder),
             "gate_ladder_frame": frame,
-            # Who each feature's pose rows ARE, once for the round. The engine
-            # keys them by `pose_key` and publishes nothing else per feature,
-            # because who a pose is does not vary with the bin.
+            # Who each feature's pose rows ARE, once for the round; the engine
+            # keys them by `pose_key` and publishes nothing else per feature.
             "gate_ladder_poses": ladder_poses,
             "gate_ladder_refused": ladder_refusal,
-            # P1 sec 6 measured one capture's 441.6 Hz feature through both window
-            # families and they disagree by 1.72 dB on the same 7->20 ms change (row
-            # D, this ladder's shape, against row F, the shape it replaced). Ladder
-            # numbers banked before this instrument moved onto the engine are row F
-            # and are not comparable with these.
+            # One capture's 441.6 Hz feature read through both window families
+            # disagrees by 1.72 dB on the same 7->20 ms change (this ladder's
+            # shape against the one it replaced); ladder numbers banked before
+            # the move to the engine are not comparable with these.
             "gate_ladder_window_changed": (
                 "the ladder's window family changed with the move onto "
                 "jasper.active_speaker.crossover_v2.gate_sweep; ladder numbers "

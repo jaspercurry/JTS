@@ -171,7 +171,10 @@ Ownership is deliberately split:
   already moved logs `event=source.handoff_finalize_failed` with that same
   `id`, and the terminal record carries `result=finalize_failed`. So a switch
   is correlatable across journal, dashboard and control API without
-  phase-by-phase log spam.
+  phase-by-phase log spam. When a Spotify or Bluetooth winner stops, mux runs
+  the same handoff to idle before the gate closes, so Camilla carries the
+  listening level again. Mux also runs the volume observer and the boot
+  restore (ADR-0455).
 - `jasper-fanin` owns the cheap audio gate and nothing above it. Its control
   socket takes `STATUS`, `SELECT <label>` (pass one renderer lane), `NONE`
   (pass none) and `MUTE`/`UNMUTE <label>` (mux's USB preemption). None of

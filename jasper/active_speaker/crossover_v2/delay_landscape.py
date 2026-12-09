@@ -339,9 +339,8 @@ def compute_landscape(
 ) -> DelayLandscape:
     """Walk the WHOLE fine grid offline and pick the three coordinates to play.
 
-    The fine grid is enumerated directly rather than through a
-    candidate-budget helper: a 25-candidate cap bounds AUDIBLE candidates,
-    and nothing here plays. Every coordinate still passes
+    The fine grid is enumerated directly: a 25-candidate cap bounds AUDIBLE
+    candidates, and nothing here plays. Every coordinate still passes
     ``fine_grid_coordinate``'s own physical bound and the 20 ms DSP ceiling.
     """
 
@@ -425,11 +424,9 @@ def landscape_from_bank(
     """The banked landscape both operator verbs read.
 
     Every way this cannot answer raises :class:`DelayLandscapeError` under its
-    own ``refusal_reason``, so the slugs a caller publishes have one owner
-    here rather than a second set beside the door. The CONFIRM half recomputes
-    through this rather than reading the proposal's artifact: a verdict must
-    grade the coordinates against the curves they were staged from, not
-    against whatever file happens to sit beside the round.
+    own ``refusal_reason``. The CONFIRM half recomputes through this rather
+    than reading the proposal's artifact: a verdict must grade the coordinates
+    against the curves they were staged from.
     """
 
     round_dir, why = round_artifact_dir(bundle_dir)
@@ -459,9 +456,8 @@ def landscape_from_bank(
 def optimum_line(landscape: DelayLandscape) -> str:
     """The answer and the basis it was read on, in one operator line.
 
-    Beside the optimum rather than further down the payload: a coordinate read
-    on clamped shoulders is weaker evidence than the same number read on the
-    canonical span, and nothing else on the line says which one this is.
+    A coordinate read on clamped shoulders is weaker evidence than the same
+    number read on the canonical span, and nothing else on the line says which.
     """
 
     span = landscape.shoulders

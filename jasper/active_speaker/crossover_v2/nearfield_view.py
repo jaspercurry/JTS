@@ -7,8 +7,8 @@ band, and their distance self-test: a pure view of banked evidence (ADR-0346,
 ADR-0360).
 
 Each kept take banks its first sweep's curve with the other sweeps nested
-beside it. The first sweep against the others shows an amplifier waking late
-(#5684); the last two sweeps against each other give the band's SNR. Per
+beside it. The first sweep against the others shows an amplifier waking late;
+the last two sweeps against each other give the band's SNR. Per
 driver, placements key by distance and pose kind, so a take in front and one
 behind stay apart, and the level step between two distances of one kind is
 held to a rigid piston of the declared cone.
@@ -41,10 +41,10 @@ from .pose_curve import WINDOW_GATED, WINDOW_UNGATED
 from .position_cycle import curve_band, take_curve
 from .spatial import MARK_DISTANCE_M
 
-#: Where the distance step is read: above a port, below cone breakup (#5684),
-#: and inside both placements' trusted bands (ADR-0366).
+#: Where the distance step is read: above a port, below cone breakup, and
+#: inside both placements' trusted bands (ADR-0366).
 STEP_BAND_HZ = (35.0, 400.0)
-#: The piston runs 0.15-0.3 dB short of jts3's measured 15 -> 30 mm step (#5684).
+#: The piston runs 0.15-0.3 dB short of jts3's measured 15 -> 30 mm step.
 STEP_TOLERANCE_DB = 0.4
 
 
@@ -145,7 +145,7 @@ def nearfield_view(
         trusted = curve_band(take, curve)
         graph, fader_db = played_graphs.get(take["take_id"]), (take.get("level") or {}).get("level_db")
         path_db = None if graph is None or fader_db is None else played_path_db(graph, freqs)
-        # The first sweep can catch an amplifier still waking (#5684).
+        # The first sweep can catch an amplifier still waking.
         raw_rows.append(None if path_db is None else
                         (freqs, (sweeps[1:] if len(sweeps) > 1 else sweeps) - fader_db - path_db))
         row = {"take_id": take["take_id"], "driver": driver, "distance_mm": round(distance_m * 1000.0, 1),

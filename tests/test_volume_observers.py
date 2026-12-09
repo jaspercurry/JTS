@@ -26,12 +26,23 @@ def _reset_bluealsa_probe_state():
     bluealsa_probe.note_probe_success()
 
 
+@pytest.fixture(autouse=True)
+def fader_hold(monkeypatch):
+    """jasper-control's measurement hold as the observer reads it; free."""
+    state = {"hold": None}
+
+    async def read():
+        return state["hold"]
+
+    monkeypatch.setattr(observer_mod, "read_fader_hold", read)
+    return state
+
+
 class _FakeCoordinator:
     def __init__(self, active: Source = Source.AIRPLAY) -> None:
         self.active = active
         self.observed: list[tuple[Source, float]] = []
         self.observation_initials: list[bool] = []
-        self.transitions: list[tuple[Source, Source]] = []
         self.reconcile_calls: int = 0
         self.reconcile_sources: list[Source | None] = []
         self.observation_revision: str | None = None
@@ -39,9 +50,6 @@ class _FakeCoordinator:
 
     async def active_source(self):
         return self.active
-
-    async def apply_active_source_transition(self, prev, current):
-        self.transitions.append((prev, current))
 
     def source_observation_revision(self, source):
         return self.observation_revision
@@ -237,6 +245,32 @@ async def test_maybe_observe_retries_declined_unchanged_value():
     ]
 
 
+@pytest.mark.parametrize(
+    ("hold", "value", "forwarded"),
+    [
+        pytest.param("held", 40.0, False, id="held_level_waits"),
+        pytest.param("held", 0.0, True, id="held_mute_lands"),
+        pytest.param("unreadable", 40.0, True, id="unreadable_lands"),
+    ],
+)
+async def test_a_held_fader_holds_back_a_nonzero_reading(
+    fader_hold, hold, value, forwarded,
+):
+    """jasper-mux gets no MEASURE_PAUSE, so the hold stands in for it: a
+    non-zero reading waits, uncached, while a measurement holds the fader
+    (ADR-0455)."""
+    fader_hold["hold"] = hold
+    coord = _FakeCoordinator()
+    obs = VolumeObserver(coord, librespot_state_path="/nonexistent.env")
+
+    await obs._maybe_observe(Source.SPOTIFY, value)
+    assert coord.observed == ([(Source.SPOTIFY, value)] if forwarded else [])
+
+    fader_hold["hold"] = None
+    await obs._maybe_observe(Source.SPOTIFY, value)
+    assert coord.observed == [(Source.SPOTIFY, value)]
+
+
 # ---------- full tick -------------------------------------------------------
 
 
@@ -338,7 +372,6 @@ async def test_tick_forwards_same_value_on_source_activation(
 
     await obs._tick()
 
-    assert coord.transitions == [(Source.AIRPLAY, Source.SPOTIFY)]
     assert coord.observed == [(Source.SPOTIFY, 100.0)]
 
 
