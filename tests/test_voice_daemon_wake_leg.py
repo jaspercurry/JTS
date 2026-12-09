@@ -71,6 +71,50 @@ async def test_a_wake_on_the_one_leg_opens_a_turn_for_every_mic_kind(device):
     assert isinstance(wl.session_status()["last_wake_at"], float)
 
 
+async def test_a_wake_fire_records_the_on_leg_and_its_audio(monkeypatch):
+    from jasper.voice import wake_telemetry
+
+    class _Store:
+        def __init__(self):
+            self.begun: dict = {}
+            self.attached: dict = {}
+
+        async def begin_event(self, **kwargs):
+            self.begun = kwargs
+            return True
+
+        async def attach_audio(self, **kwargs):
+            self.attached = kwargs
+            return True
+
+    async def _no_wait(_sec):
+        return None
+
+    store = _Store()
+    [(spec, _)] = configured_wake_legs(_cfg())
+    ring: deque = deque(maxlen=8)
+    wl = wake_loop_for_tests(
+        legs=[LegRuntime(spec, MagicMock(), _detector(0.9), ring)],
+        wake_event_store=store,
+    )
+    frame = np.full(1280, 1000, dtype=np.int16)
+    ring.extend([frame, frame])
+
+    fire = wl._wake_legs.score_frame(frame, capture_event=True)
+    event_id = await wl._wake_telemetry.on_fire(**fire.wake_event)
+    monkeypatch.setattr(wake_telemetry.asyncio, "sleep", _no_wait)
+    await wl._wake_telemetry.finalize_event_audio(
+        event_id, snapshot=wl._wake_legs.snapshot,
+    )
+
+    assert store.begun["fired_legs"] == "on"
+    assert store.begun["trigger_kind"] == "fire_aec_on"
+    assert store.begun["peak_score_aec_on"] == pytest.approx(0.9)
+    assert isinstance(store.begun["mic_rms_dbfs_on"], float)
+    assert store.attached["event_id"] == event_id
+    assert store.attached["audio_on"] == frame.tobytes() * 2
+
+
 async def test_subthreshold_frame_does_not_fire():
     wl = _wake_loop("udp:9876", score=0.07)
 
