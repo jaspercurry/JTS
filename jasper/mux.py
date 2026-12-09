@@ -187,7 +187,7 @@ class _ControlVerb(NamedTuple):
     bad_arity: str | None
 
 
-# See jasper/platform/wire.py for sender verbs; tests/test_platform_wire.py
+# See jasper/platform/wire.py for sender verbs; tests/test_wire_contracts.py
 # checks them against the _CONTROL_VERBS keys.
 _CONTROL_VERBS: dict[str, _ControlVerb] = {
     "STATUS": _ControlVerb(0, "_control_status", None),
