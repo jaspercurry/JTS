@@ -22,6 +22,11 @@ JASPER_RETIRED_FILES=(
     "/usr/local/lib/jasper/jasper-core-graph-park-units.sh"
     "/usr/local/lib/jasper/jasper-apple-dongle.sh"
     "/var/lib/jasper/wake_corpus_bridge.env"
+    "/etc/systemd/system/jasper-journal-review.service"
+    "/etc/systemd/system/jasper-journal-review.timer"
+    "/etc/systemd/system/timers.target.wants/jasper-journal-review.timer"
+    "/usr/local/sbin/jasper-journal-review"
+    "/var/lib/jasper/journal-review.state.json"
 )
 
 retire_leftovers() {

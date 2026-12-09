@@ -1065,7 +1065,6 @@ _TAIL_AFTER_AEC = (
     "systemctl enable jasper-wifi-guardian.service", "systemctl enable --now jasper-wifi-recover.timer",
     "systemctl enable jasper-bootloop-guard.service", "fn enable_usb_hcd_recover",
     "systemctl enable --now jasper-identity-reconcile.timer", "systemctl start jasper-identity-reconcile.service",
-    "systemctl enable --now jasper-journal-review.timer",
 )
 _RUNTIME_TAILS = {
     "start_streambox_runtime_units": ("fn enable_usbgadget", "systemctl enable jasper-fanin-coupling-auto.service",

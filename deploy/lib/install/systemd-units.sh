@@ -353,10 +353,7 @@ install_resilience_identity_unit_files() {
     # Land the helper before its unit to avoid exec failure during an interrupted install.
     _install_file_rows \
         "0755 deploy/bin/jasper-usb-hcd-recover /usr/local/sbin/jasper-usb-hcd-recover" \
-        "0644 deploy/systemd/jasper-usb-hcd-recover.service ${SYSTEMD_DIR}/jasper-usb-hcd-recover.service" \
-        "0644 deploy/systemd/jasper-journal-review.service ${SYSTEMD_DIR}/jasper-journal-review.service" \
-        "0644 deploy/systemd/jasper-journal-review.timer ${SYSTEMD_DIR}/jasper-journal-review.timer" \
-        "0755 deploy/bin/journal-review.sh /usr/local/sbin/jasper-journal-review"
+        "0644 deploy/systemd/jasper-usb-hcd-recover.service ${SYSTEMD_DIR}/jasper-usb-hcd-recover.service"
 }
 
 # USB host-controller recovery: a long-lived kernel-log follow that re-binds a
@@ -1416,8 +1413,6 @@ _converge_runtime_units() {
     systemctl enable --now jasper-identity-reconcile.timer
     systemctl start jasper-identity-reconcile.service || \
         echo "  (identity reconcile failed — non-fatal; doctor will flag)"
-    systemctl enable --now jasper-journal-review.timer || \
-        echo "  (journal-review timer not enabled — non-fatal)"
 }
 
 start_streambox_runtime_units() {
