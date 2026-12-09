@@ -5,14 +5,10 @@
 import { getJSON, postJSON, startPolling } from "/assets/shared/js/http.js";
 import { jtsConfirm, jtsAlert } from "/assets/shared/js/dialog.js";
 
-const LAYERS = ["raw", "dtln", "chip_aec_150", "chip_aec_210"];
 const POLL_MS = 3000;
 
-const dirty = {};
 let ignorePollUntil = 0;
 let lastServerThreshold = null;
-let profileChoices = {};
-let fusionToggles = {};
 let firmwareUpdateBusy = false;
 let usbMicBusy = false;
 let usbMicLegBusy = false;
@@ -35,21 +31,6 @@ function setUsbMicSourceDescription(description, comparisonOnly = false) {
   if (!node) return;
   node.textContent = description || "—";
   node.classList.toggle("is-comparison", comparisonOnly);
-}
-
-function profileInputs() {
-  return Array.from(document.querySelectorAll('input[name="profile-choice"]'));
-}
-
-function choicesByProfile(settings) {
-  const out = {};
-  const echoChoices = ((settings.echo || {}).choices || []);
-  echoChoices.forEach((choice) => {
-    if (choice && choice.profile) out[choice.profile] = choice;
-  });
-  const validation = (settings.advanced || {}).validation_profile || {};
-  if (validation.profile) out[validation.profile] = validation;
-  return out;
 }
 
 function firmwareMeta(fw) {
@@ -91,13 +72,10 @@ function commissionLine(commission, running) {
   return commission.state === "passed" ? "Aligned." : "";
 }
 
-function applyProfileStatus(s) {
+function applyEchoStatus(s) {
   const settings = s.mic_settings || {};
   const echo = settings.echo || {};
-  const choices = choicesByProfile(settings);
-  profileChoices = choices;
   const profile = s.audio_profile || {};
-  const selection = profile.selection || s.profile || profile.requested || "custom";
 
   setText("echo-status-title", echo.title || "Microphone input");
   setText("echo-status-detail", echo.detail || profile.reason || "—");
@@ -123,27 +101,6 @@ function applyProfileStatus(s) {
     commissionDetail.hidden = !text;
     commissionDetail.textContent = text;
   }
-
-  profileInputs().forEach((input) => {
-    const id = input.value;
-    const row = el("profile-row-" + id);
-    if (!input || !row) return;
-    const choice = choices[id];
-    const visible = choice ? choice.visible !== false : id === selection;
-    row.hidden = !visible;
-    if (!dirty.profile) {
-      input.checked = choice ? !!choice.selected : selection === id;
-      input.disabled = choice ? !choice.enabled : true;
-    }
-    const selected = choice ? !!choice.selected : selection === id;
-    row.classList.toggle("is-active", selected);
-    row.classList.toggle("is-disabled", input.disabled);
-    setText("profile-name-" + id, choice && choice.label);
-    setText("profile-desc-" + id, choice && choice.description);
-    setText("profile-badge-" + id, choice && choice.badge);
-    const status = el("profile-status-" + id);
-    if (status) status.textContent = choice && choice.status ? choice.status : "—";
-  });
 }
 
 function wakePhraseText(wakeWord, threshold) {
@@ -164,12 +121,6 @@ function applyMicStatus(s) {
   setText("mic-status-firmware", micView.subtitle || firmware.label || "unknown");
   setText("mic-status-mode", mic.processing_mode || "unknown");
   setText("mic-status-session-source", mic.session_source || "unknown");
-  setText(
-    "mic-status-wake-legs",
-    Array.isArray(mic.wake_legs) && mic.wake_legs.length
-      ? mic.wake_legs.join(", ")
-      : "—",
-  );
   setText("mic-status-wake-word", wakePhraseText(s.wake_word, s.threshold));
 
   const warning = el("mic-status-warning");
@@ -248,39 +199,13 @@ function applyUsbMicStatus(s) {
   );
 }
 
-// Reconcile server state into the toggles + slider. Skips any control the user
-// is mid-interaction with (tracked via `dirty` / the slider's unsaved state).
+// Reconcile server state into the cards + slider. Leaves the slider alone
+// while it holds an unsaved change.
 function applyState(s) {
-  const settings = s.mic_settings || {};
-  const fusion = settings.fusion || {};
-  const toggles = {};
-  ((fusion && fusion.toggles) || []).forEach((toggle) => {
-    if (toggle && toggle.id) toggles[toggle.id] = toggle;
-  });
-  fusionToggles = toggles;
-
-  applyProfileStatus(s);
+  applyEchoStatus(s);
   applyMicStatus(s);
   applyUsbMicStatus(s);
   applyFirmwareUpdateStatus(s);
-
-  setText("fusion-summary", fusion.summary || "—");
-  LAYERS.forEach((name) => {
-    const toggle = toggles[name] || {};
-    const input = el("layer-" + name);
-    const row = el("layer-row-" + name);
-    if (!input || !row) return;
-    if (!dirty[name]) {
-      input.checked = !!toggle.checked;
-      input.disabled = !toggle.enabled;
-    }
-    const reason = toggle.disabled_reason || "";
-    setText("layer-name-" + name, toggle.label);
-    setText("layer-desc-" + name, toggle.description);
-    setText("layer-meta-" + name, toggle.cost);
-    setText("layer-status-" + name, reason || (toggle.status || "—"));
-    row.classList.toggle("is-disabled", input.disabled);
-  });
 
   // Sensitivity — only overwrite from the server when the user isn't mid-drag
   // and hasn't queued an unsaved change.
@@ -307,15 +232,6 @@ async function pollDetection() {
   try {
     applyState(await getJSON("detection.json"));
   } catch (e) {
-    LAYERS.forEach((name) => {
-      setText("layer-status-" + name, "Disconnected");
-    });
-    profileInputs().forEach((input) => {
-      input.disabled = true;
-      const row = el("profile-row-" + input.value);
-      if (row) row.classList.add("is-disabled");
-      setText("profile-status-" + input.value, "Disconnected");
-    });
     setText("echo-status-title", "Disconnected");
     setText("echo-status-detail", "Could not reach jasper-control.");
     const echoAction = el("echo-status-action");
@@ -337,7 +253,6 @@ async function pollDetection() {
     setText("mic-status-firmware", "—");
     setText("mic-status-mode", "—");
     setText("mic-status-session-source", "—");
-    setText("mic-status-wake-legs", "—");
     setText("mic-status-wake-word", "—");
     const usbMic = el("usb-mic-toggle");
     if (usbMic) usbMic.disabled = true;
@@ -353,36 +268,6 @@ async function pollDetection() {
       warning.hidden = false;
       warning.textContent = "Could not reach jasper-control.";
     }
-  }
-}
-
-async function postProfile(profile) {
-  dirty.profile = true;
-  ignorePollUntil = Date.now() + 1500;
-  try {
-    const body = await postJSON("profile", { profile });
-    dirty.profile = false;
-    applyState(body);
-  } catch (err) {
-    await jtsAlert("Profile change failed: " + err.message);
-    dirty.profile = false;
-    setTimeout(pollDetection, 250);
-  }
-}
-
-async function postLayer(name, wanted) {
-  dirty[name] = true;
-  ignorePollUntil = Date.now() + 1500;
-  try {
-    const body = await postJSON("layer/" + name, { enabled: wanted });
-    // The server returns the full state after applying — reconcile right away
-    // so the AEC-off → legs-disabled transition is instant.
-    dirty[name] = false;
-    applyState(body);
-  } catch (err) {
-    await jtsAlert("Toggle failed: " + err.message);
-    dirty[name] = false;
-    el("layer-" + name).checked = !wanted; // roll back the optimistic flip
   }
 }
 
@@ -421,44 +306,6 @@ async function postUsbMicLeg(leg) {
     setTimeout(pollDetection, 250);
   }
 }
-
-profileInputs().forEach((input) => {
-  const profile = input.value;
-  if (!input) return;
-  input.addEventListener("change", async () => {
-    if (!input.checked) return;
-    const confirm = (profileChoices[profile] || {}).confirm;
-    if (confirm) {
-      const message = [confirm.title || "", confirm.body || ""]
-        .filter(Boolean)
-        .join("\n\n");
-      if (!(await jtsConfirm(message, { danger: !!confirm.danger }))) {
-        setTimeout(pollDetection, 0);
-        return;
-      }
-    }
-    postProfile(profile);
-  });
-});
-
-// Wire each advanced stream toggle. Confirm text comes from the backend view
-// model so the browser does not own per-channel resource policy.
-LAYERS.forEach((name) => {
-  el("layer-" + name).addEventListener("change", async () => {
-    const cb = el("layer-" + name);
-    const confirm = (fusionToggles[name] || {}).confirm;
-    if (cb.checked && confirm) {
-      const message = [confirm.title || "", confirm.body || ""]
-        .filter(Boolean)
-        .join("\n\n");
-      if (!(await jtsConfirm(message, { danger: !!confirm.danger }))) {
-        cb.checked = false;
-        return;
-      }
-    }
-    postLayer(name, cb.checked);
-  });
-});
 
 const usbMicToggle = el("usb-mic-toggle");
 if (usbMicToggle) {
