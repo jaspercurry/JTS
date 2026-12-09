@@ -79,6 +79,7 @@ from jasper.audio_measurement.program import (
     KIND_SUMMED_SWEEP,
     KIND_SWEEP,
     RoleBand,
+    _stimulus_id,
     build_measure_program,
     build_verify_program,
     is_level_probe,
@@ -307,6 +308,29 @@ def test_peak_over_ceiling_refuses():
     assert not adm.allowed
     assert ProgramAdmissionRefusal.SEGMENT_OUTSIDE_LIMITS in adm.refusals
     assert ProgramAdmissionRefusal.CHANNEL_PEAK_OVER_CAP in adm.refusals
+
+
+@pytest.mark.parametrize("segment_change, session_volume_db", [
+    ({"gain_db": 1.0}, SESSION_VOLUME_DB),
+    ({"f1_hz": 4000.0, "f2_hz": 2000.0}, SESSION_VOLUME_DB),
+    ({}, 1.0),
+])
+def test_a_driver_segment_above_full_scale_never_reaches_the_cap_check(segment_change, session_volume_db):
+    topology, profile, targets = _profile_and_targets()
+    prog = _measure_program(SESSION_VOLUME_DB)
+    pcm = render_program_pcm(prog)
+    segments = tuple(
+        replace(segment, **segment_change) if segment.segment_id == "sweep_w" else segment
+        for segment in prog.segments
+    )
+    prog = replace(prog, segments=segments, stimulus_id=_stimulus_id(
+        prog.phase, prog.sample_rate_hz, prog.channels, segments, prog.total_samples,
+    ))
+    with pytest.raises(ExcitationSafetyPlanError):
+        _admit(
+            prog, topology=topology, safety_profile=profile,
+            role_targets=targets, session_volume_db=session_volume_db, pcm=pcm,
+        )
 
 
 def test_asymmetric_caps_woofer_reaches_reference_while_tweeter_lands_at_cap():
@@ -557,7 +581,7 @@ def test_solved_gain_at_a_deep_driver_cap_is_admitted_in_the_effective_frame():
     ``-6.0`` sits 2.0 dB over its declared ``max_effective_peak_dbfs`` of
     ``-8.0``, so the level solver must learn about the cap". Those two numbers
     are not comparable: a solved gain is a per-segment DIGITAL gain, and the
-    cap bounds the EFFECTIVE peak, which ``_requested_segment_plan`` builds as
+    cap bounds the EFFECTIVE peak, which ``_driver_segment_peak_dbfs`` builds as
     ``segment.gain_db + session_volume_db``. At that session's ``-12.5`` dB
     volume the woofer segment lands at ``-18.5`` dBFS effective — 10.5 dB
     UNDER its cap — and the program is ADMITTED.

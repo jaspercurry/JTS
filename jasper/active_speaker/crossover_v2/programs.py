@@ -42,8 +42,8 @@ from .journey import PHASE_CHECK
 # --------------------------------------------------------------------------- #
 
 #: The gain solver backs off this far below each driver's exact cap: testing
-#: found ``prepare_driver_excitation_plan``'s strict ``>`` can refuse an
-#: exactly-at-cap plan by one ulp.
+#: found program admission's level check (refuse at ``>``, in
+#: ``excitation_refusals``) can refuse an exactly-at-cap plan by one ulp.
 GAIN_CAP_BACKOFF_DB = 0.01
 
 # Without a graph-to-anchor gain reference, blind pilots keep a conservative cut.

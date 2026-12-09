@@ -38,7 +38,7 @@ from jasper.active_speaker.driver_protection import (
 from jasper.active_speaker.excitation_safety_plan import (
     ExcitationSafetyPlanError,
     ExcitationSafetyPlanRefusal,
-    prepare_driver_excitation_plan,
+    driver_excitation_limits,
     resolve_driver_excitation_ceilings,
 )
 from jasper.active_speaker.measurement import active_driver_targets
@@ -46,7 +46,6 @@ from jasper.active_speaker.measurement_emit import load_tuning_declaration, Meas
 from jasper.active_speaker.test_signal_plan import DEFAULT_DRIVER_SWEEP_DURATION_S, DRIVER_SWEEP_DURATIONS_S
 from jasper.audio_routes.output_topology import OutputTopology
 from tests.active_speaker_fixtures import mono_output_topology
-from tests.test_active_speaker_excitation_safety_plan import _requested
 
 
 def _operator_inputs() -> dict[str, str]:
@@ -2306,7 +2305,7 @@ def test_apply_requires_only_the_floor_but_measurement_requires_its_inputs(missi
     profile = design_draft_view(draft)["driver_safety_profile"]
     tweeter = next(t for t in profile["targets"] if t["role"] == "tweeter")
     with pytest.raises(ExcitationSafetyPlanError) as refused_measurement:
-        prepare_driver_excitation_plan(topology, profile, _requested(tweeter["target_fingerprint"]))
+        driver_excitation_limits(topology, profile, tweeter["target_fingerprint"])
     assert refused_measurement.value.code == ExcitationSafetyPlanRefusal.MEASUREMENT_INPUTS_INVALID.value
     assert refused_measurement.value.detail["target_id"] == "mono:tweeter"
     assert refused_measurement.value.detail["code"] == "tweeter:" + missing.replace("_hz", "") + "_missing"
