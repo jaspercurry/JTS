@@ -60,7 +60,7 @@ VOICE_RESTART_CMD = "--no-block restart jasper-voice.service"
 
 # Persist only the registry fields the runtime writer carries into jasper.env.
 # Read live from xvf3800, never hard-coded, so this can't drift from the
-# registry jasper-xvf-profile --env publishes (ADR-0235).
+# xvf3800 registry (ADR-0235).
 _PERSISTED_REGISTRY_ENV = (
     f"JASPER_XVF_SUPPORTED_ALSA_CARDS={','.join(xvf3800.ALSA_CARD_NAMES)}\n"
     f"JASPER_XVF_RECOMMENDED_CHANNELS={xvf3800.RECOMMENDED_CAPTURE_CHANNELS}\n"
@@ -361,7 +361,7 @@ def _python_double(
     function = {
         "jasper.accessories.mic_env": "read_accessory_mic_sources",
         "measurement_mic_usb_ids": "measurement_mic_usb_ids",
-        "jasper.cli.xvf_profile": "xvf3800.detect_runtime_profile",
+        "jasper.mics.xvf3800": "xvf3800.detect_runtime_profile",
     }[failing_module]
     return _package_launcher(tmp_path / name,
         f"def fail(*args, **kwargs):\n    raise OSError({stderr_message!r})\n"
@@ -1373,7 +1373,7 @@ def test_accessory_mic_does_not_unpark_managed_xvf(tmp_path: Path) -> None:
         tmp_path,
         "--reason",
         "test",
-        extra_env={"JASPER_MIC_PROFILE_PYTHON": str(_python_double(tmp_path, "missing-profile", failing_module="jasper.cli.xvf_profile"))},
+        extra_env={"JASPER_MIC_PROFILE_PYTHON": str(_python_double(tmp_path, "missing-profile", failing_module="jasper.mics.xvf3800"))},
     )
 
     assert result.returncode == 0, result.stderr
@@ -1404,7 +1404,7 @@ def _park_managed_xvf_unusable(tmp_path: Path) -> Path:
         tmp_path,
         "--reason",
         "test",
-        extra_env={"JASPER_MIC_PROFILE_PYTHON": str(_python_double(tmp_path, "missing-profile", failing_module="jasper.cli.xvf_profile"))},
+        extra_env={"JASPER_MIC_PROFILE_PYTHON": str(_python_double(tmp_path, "missing-profile", failing_module="jasper.mics.xvf3800"))},
     )
     assert result.returncode == 0, result.stderr
     return _marker(tmp_path)
@@ -1678,7 +1678,7 @@ def test_mic_profile_resolver_failure_clears_stale_chip_support(
         tmp_path,
         "--reason",
         "test",
-        extra_env={"JASPER_MIC_PROFILE_PYTHON": str(_python_double(tmp_path, "missing-profile", failing_module="jasper.cli.xvf_profile"))},
+        extra_env={"JASPER_MIC_PROFILE_PYTHON": str(_python_double(tmp_path, "missing-profile", failing_module="jasper.mics.xvf3800"))},
     )
 
     assert result.returncode == 0, result.stderr
