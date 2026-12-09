@@ -28,7 +28,6 @@ from jasper.active_speaker.path_safety import (
     software_guard_ready_for_startup,
 )
 from jasper.active_speaker.staging import stage_protected_startup_config
-from jasper.active_speaker.startup_load import build_startup_load_preflight
 from jasper.audio_routes.output_topology import OutputTopology
 from tests.active_speaker_fixtures import (
     mono_output_topology,
@@ -273,7 +272,6 @@ _EVIDENCE_BLOCKER_CODES = {
 }
 
 
-@pytest.mark.parametrize("door", ["environment_probe", "startup_load_preflight"])
 @pytest.mark.parametrize(
     ("evidence", "status", "load_gate", "code"),
     [
@@ -286,8 +284,8 @@ _EVIDENCE_BLOCKER_CODES = {
         ("valid", "pass", "ready", None),
     ],
 )
-def test_both_load_doors_read_evidence_alike_and_block_on_every_unusable_file(
-    tmp_path: Path, door: str, evidence: str, status: str, load_gate: str, code: str | None
+def test_the_environment_probe_blocks_on_every_unusable_evidence_file(
+    tmp_path: Path, evidence: str, status: str, load_gate: str, code: str | None
 ) -> None:
     staged = _staged(tmp_path)
     level = calibration_level_payload()
@@ -307,26 +305,15 @@ def test_both_load_doors_read_evidence_alike_and_block_on_every_unusable_file(
     # "unreadable" names a file that was never written.
     evidence_path = None if evidence == "missing" else path
 
-    if door == "environment_probe":
-        config = tmp_path / "active.yml"
-        config.write_text(_active_config_text(), encoding="utf-8")
-        report = probe_active_speaker_environment(
-            config_path=config,
-            path_safety=path_safety_evidence_payload(evidence_path),
-            runner=_runner,
-            validate=_valid_config,
-        )
-        load_allowed = report["ok_to_load_active_config"]
-    else:
-        report = build_startup_load_preflight(
-            _topology(),
-            staged_config=staged,
-            calibration_level=level,
-            safe_session={},
-            path_safety_evidence_path=evidence_path,
-            validate=_valid_config,
-        )
-        load_allowed = report["load_allowed"]
+    config = tmp_path / "active.yml"
+    config.write_text(_active_config_text(), encoding="utf-8")
+    report = probe_active_speaker_environment(
+        config_path=config,
+        path_safety=path_safety_evidence_payload(evidence_path),
+        runner=_runner,
+        validate=_valid_config,
+    )
+    load_allowed = report["ok_to_load_active_config"]
 
     assert report["path_safety"]["status"] == status
     assert report["path_safety"]["load_gate"] == load_gate

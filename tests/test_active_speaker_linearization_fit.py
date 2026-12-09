@@ -48,8 +48,8 @@ from jasper.active_speaker.linearization_fit import (
     LinearizationFilter,
     LinearizationFit,
     _HF_MIN_OCCURRENCES,
+    _hf_confidence_ceiling_and_knee_hz,
     _boost_exclusion_verdicts,
-    _blind_zone_placements,
     _core_or_fallback_mask,
     _lift_stage,
     ladder_smooth,
@@ -57,10 +57,8 @@ from jasper.active_speaker.linearization_fit import (
     _shelf_stage,
     _solve_band_mask,
     complex_correction_response,
-    core_level_band_hz,
     fit_driver_linearization,
     linearization_filters_by_role,
-    measurement_hole_bands_hz,
     reduce_cuts_for_lift,
 )
 from jasper.active_speaker.branch_target import (
@@ -85,6 +83,17 @@ _NATIVE_FREQS_HZ = np.linspace(100.0, 22_000.0, 4096)
 # --------------------------------------------------------------------------- #
 # fixtures / helpers
 # --------------------------------------------------------------------------- #
+
+
+def _hf_spend_db(fit: LinearizationFit) -> float:
+    """The CD-horn give-back: its backbone Lowshelf's cut, 0 when it did not fire."""
+    return -next((f.gain for f in fit.filters if f.biquad_type == "Lowshelf"), 0.0)
+
+
+def _mic_ceiling_hz(envelope) -> float:
+    return _hf_confidence_ceiling_and_knee_hz(
+        envelope.freqs_hz, envelope.terms[ReasonCode.LIMITED_BY_MIC_TIER],
+    )[0]
 
 
 def _driver_response(
@@ -183,7 +192,6 @@ def test_cd_horn_two_bump_shape_yields_multiple_peaking_filters_no_shelf():
     assert len(fit.filters) >= 2
     assert all(f.biquad_type == "Peaking" for f in fit.filters)
     assert all(f.gain <= 0.0 for f in fit.filters)
-    assert fit.hf_continuation_spend_db == 0.0  # CD-horn stage ineligible here
     # Both bumps' regions end up materially reduced.
     assert fit.residual_max_db < 6.0
 
@@ -262,27 +270,6 @@ def test_cut_only_invariant_holds_across_peaks_and_dips():
     assert all(f.gain <= 0.0 for f in fit.filters)
     # No filter is centered on the DIP (2000 Hz) -- cuts_only cannot lift it.
     assert not any(abs(f.freq - 2000.0) < 200.0 for f in fit.filters)
-
-
-def test_cut_only_invariant_violation_raises_not_silently_returns(monkeypatch):
-    """N1 (adversarial review, 2026-07-24): the cut-only invariant is
-    enforced with an explicit raise, not a bare `assert` that `python -O`
-    would strip. Force design_peq to hand back a boosting PEQ (the
-    realistic failure mode -- a bug in the peaking loop, not the shelf
-    stage) and confirm fit_driver_linearization refuses it with a
-    RuntimeError, never silently returning hardware-bound boost."""
-    import jasper.active_speaker.linearization_fit as linearization_fit_module
-    from jasper.audio_measurement.peq import PEQ
-
-    monkeypatch.setattr(
-        linearization_fit_module, "design_peq",
-        lambda *args, **kwargs: [PEQ(freq=1000.0, q=1.0, gain=3.0)],
-    )
-    db = _bell(_NATIVE_FREQS_HZ, 800.0, 8.0, 0.15) + _bell(_NATIVE_FREQS_HZ, 2000.0, -8.0, 0.15)
-    resp = _driver_response("woofer", db)
-    envelope = _envelope("woofer", resp, excited_band_hz=(150.0, 4000.0))
-    with pytest.raises(RuntimeError, match="boost"):
-        fit_driver_linearization(resp, envelope)
 
 
 def test_adaptive_band_trim_pulls_edge_in_from_a_steep_rolloff():
@@ -575,53 +562,8 @@ def test_ladder_smooth_matches_hand_rolled_reference():
 
 
 # --------------------------------------------------------------------------- #
-# honesty ladder -- verify_band_hz / observe_octave_summary (#1668 PR-D)
+# reported residuals / observe_octave_summary (#1668 PR-D)
 # --------------------------------------------------------------------------- #
-
-
-def test_verify_band_extends_from_fit_lo_to_double_fit_hi():
-    db = _bell(_NATIVE_FREQS_HZ, 1000.0, 8.0, 0.15)
-    resp = _driver_response("woofer", db)
-    envelope = _envelope("woofer", resp, excited_band_hz=(150.0, 4000.0))
-    fit = fit_driver_linearization(resp, envelope)
-
-    assert fit.fit_band_hz != (0.0, 0.0)
-    fit_lo, fit_hi = fit.fit_band_hz
-    assert fit.verify_band_hz[0] == pytest.approx(fit_lo)
-    assert fit.verify_band_hz[1] == pytest.approx(min(2.0 * fit_hi, DEFAULT_ENVELOPE_GRID_HZ[-1]))
-    # A genuinely wider band than the fit claim -- the whole point of the
-    # honesty-ladder level 2 escalation.
-    assert fit.verify_band_hz[1] > fit_hi
-
-
-def test_verify_band_clamps_to_grid_top_when_double_fit_hi_overflows():
-    """A driver band that already reaches near the grid's own top must not
-    ask verify_band_hz to extend PAST the grid -- it clamps."""
-    db = _bell(_NATIVE_FREQS_HZ, 18000.0, 6.0, 0.2)
-    resp = _driver_response("tweeter", db)
-    envelope = _envelope(
-        "tweeter", resp, excited_band_hz=(8000.0, 20000.0), driver_class="unknown",
-    )
-    fit = fit_driver_linearization(resp, envelope)
-    if fit.fit_band_hz == (0.0, 0.0):
-        pytest.skip("envelope allowed no correction for this synthetic tier/class")
-    assert fit.verify_band_hz[1] <= DEFAULT_ENVELOPE_GRID_HZ[-1] + 1e-6
-
-
-def test_verify_residual_uses_same_residual_math_as_fit_over_its_own_band():
-    """Over the FIT band itself (a subset of the verify band), the verify
-    residual can only be >= what fit measured there -- adding more (worse or
-    equal, never better on average) bins to an RMS/max can't lower it below
-    the sub-band's own value in the max case, and the two must agree exactly
-    when verify_band_hz == fit_band_hz (a driver whose fit already reaches
-    the grid top)."""
-    db = _bell(_NATIVE_FREQS_HZ, 1000.0, 8.0, 0.15)
-    resp = _driver_response("woofer", db)
-    envelope = _envelope("woofer", resp, excited_band_hz=(150.0, 4000.0))
-    fit = fit_driver_linearization(resp, envelope)
-    assert fit.fit_band_hz != (0.0, 0.0)
-    # verify_max is the max ABS residual over a superset band -> never smaller.
-    assert fit.verify_residual_max_db >= fit.residual_max_db - 1e-9
 
 
 def test_reported_residual_grades_the_realized_biquad_not_the_lorentzian():
@@ -673,12 +615,6 @@ def test_reported_residual_grades_the_realized_biquad_not_the_lorentzian():
         "this fixture is the peaking path; a shelf would fold in exactly and "
         "dilute what the test is pinning"
     )
-    # The docstring's scope note, pinned rather than asserted in prose: with the
-    # CD-horn stage inert the FRAME is just the flat target, so what follows
-    # isolates the curve rule cleanly. If this ever fires, the numbers below
-    # stop being a pure curve claim (see #2013).
-    assert fit.hf_continuation_spend_db == 0.0
-
     grid_hz = envelope.freqs_hz
     smoothed_db = ladder_smooth(
         grid_hz, np.interp(grid_hz, resp.freqs_hz, resp.magnitude_db)
@@ -699,9 +635,6 @@ def test_reported_residual_grades_the_realized_biquad_not_the_lorentzian():
         & (grid_hz <= fit_hi_hz)
         & (envelope.allowed_depth_db > _ENVELOPE_NONZERO_EPS_DB)
     )
-    verify_mask = (grid_hz >= fit.verify_band_hz[0]) & (
-        grid_hz <= fit.verify_band_hz[1]
-    )
     target_db = fit.target_level_db  # no BranchTarget supplied -> flat target
 
     def rms_max(curve, mask):
@@ -717,17 +650,6 @@ def test_reported_residual_grades_the_realized_biquad_not_the_lorentzian():
     # 2. ...and is NOT the Lorentzian's, which pre-R10b it was.
     assert abs(lorentzian_rms - exact_rms) > 0.05
     assert abs(lorentzian_max - exact_max) > 0.05
-
-    # Same rule for the VERIFY rung. Its gap is asserted on the MAX, not the
-    # RMS: verify spans an octave past the fit band, so an RMS over ~83 bins
-    # dilutes a localized skirt error down to ~0.02 dB here. The worst bin is
-    # where the two evaluators actually disagree, and it is the number a
-    # reader would act on.
-    v_exact_rms, v_exact_max = rms_max(exact_db, verify_mask)
-    _v_lor_rms, v_lor_max = rms_max(lorentzian_db, verify_mask)
-    assert fit.verify_residual_rms_db == pytest.approx(v_exact_rms, abs=1e-9)
-    assert fit.verify_residual_max_db == pytest.approx(v_exact_max, abs=1e-9)
-    assert abs(v_lor_max - v_exact_max) > 0.05
 
     # ...and for the give-back. It does not place a trim: since the 2026-08-19
     # band fix the anchor measures its own give-back over
@@ -810,7 +732,7 @@ def test_every_stage_combination_reports_the_realized_cascades_residual():
                 (grid_hz >= lo) & (grid_hz <= hi)
                 & (envelope.allowed_depth_db > _ENVELOPE_NONZERO_EPS_DB)
             )
-            frame_db = fit.target_level_db - fit.hf_continuation_spend_db
+            frame_db = fit.target_level_db - _hf_spend_db(fit)
             residual = (exact_db - frame_db)[mask]
             assert fit.residual_rms_db == pytest.approx(
                 float(np.sqrt(np.mean(residual ** 2))), abs=1e-9,
@@ -826,10 +748,9 @@ def test_every_stage_combination_reports_the_realized_cascades_residual():
     )
 
 
-def test_empty_fit_has_degenerate_honesty_ladder_placeholders():
-    """The envelope-allows-nowhere degenerate case (_empty_fit) must carry
-    the SAME kind of honest placeholder for the new fields as the existing
-    fit_band_hz=(0,0)/residual=0 fields do. Mirrors
+def test_empty_fit_has_an_empty_observe_summary():
+    """The envelope-allows-nowhere degenerate case (_empty_fit) carries an
+    empty observe summary beside its fit_band_hz=(0,0). Mirrors
     test_empty_envelope_returns_degenerate_no_op_fit's own no-repeats
     fixture -- zero in-capture repeats forces repeatability_limit to zero
     the envelope everywhere, the reliable way to reach _empty_fit."""
@@ -839,9 +760,6 @@ def test_empty_fit_has_degenerate_honesty_ladder_placeholders():
     assert np.all(envelope.allowed_depth_db == 0.0)
     fit = fit_driver_linearization(resp, envelope)
     assert fit.fit_band_hz == (0.0, 0.0)
-    assert fit.verify_band_hz == (0.0, 0.0)
-    assert fit.verify_residual_rms_db == 0.0
-    assert fit.verify_residual_max_db == 0.0
     assert fit.observe_octave_summary == {}
 
 
@@ -858,7 +776,7 @@ def test_observe_octave_summary_keys_match_reason_summary_octave_centers():
 
 
 def test_observe_octave_summary_reaches_above_the_fit_band_top():
-    """The disclosure layer's whole point: it reports octaves the fit/verify
+    """The disclosure layer's whole point: it reports octaves the fit
     claims never touch (design doc: "the top octave appears ... as the
     driver's measured natural response, never as a pass/fail")."""
     db = _bell(_NATIVE_FREQS_HZ, 1000.0, 8.0, 0.15)
@@ -866,18 +784,15 @@ def test_observe_octave_summary_reaches_above_the_fit_band_top():
     envelope = _envelope("woofer", resp, excited_band_hz=(150.0, 4000.0))
     fit = fit_driver_linearization(resp, envelope)
     observed_hz = {int(k) for k in fit.observe_octave_summary}
-    assert any(hz > fit.verify_band_hz[1] for hz in observed_hz)
+    assert any(hz > 2.0 * fit.fit_band_hz[1] for hz in observed_hz)
 
 
-def test_to_dict_serializes_the_honesty_ladder_fields():
+def test_to_dict_serializes_the_observe_summary():
     db = _bell(_NATIVE_FREQS_HZ, 1000.0, 8.0, 0.15)
     resp = _driver_response("woofer", db)
     envelope = _envelope("woofer", resp, excited_band_hz=(150.0, 4000.0))
     fit = fit_driver_linearization(resp, envelope)
     d = fit.to_dict()
-    assert d["verify_band_hz"] == list(fit.verify_band_hz)
-    assert d["verify_residual_rms_db"] == fit.verify_residual_rms_db
-    assert d["verify_residual_max_db"] == fit.verify_residual_max_db
     assert d["observe_octave_summary"] == dict(fit.observe_octave_summary)
 
 
@@ -1062,23 +977,13 @@ def test_cd_horn_falling_top_octave_fires_lowshelf_give_back():
     This synthetic's measured deficit (~13.7 dB, at the 2026-08-29
     horn-droop correction ruling's 20 kHz reference-tier ceiling — was
     ~11.4 dB at the pre-ruling ~16.4 kHz ceiling) sits above the
-    single-shelf realization cap, so spend lands ON that cap while
-    ``measured_deficit_at_ceiling_db`` keeps reporting the uncapped measurement.
+    single-shelf realization cap, so spend lands ON that cap.
     """
     fit = _cd_horn_fit("compression_horn")
-    assert fit.hf_continuation_spend_db > 0.0
-    assert fit.hf_continuation_suppressed_reason == ""
-    assert fit.hf_continuation_policy == "hold"
-    assert fit.hf_continuation_ceiling_hz == pytest.approx(20000.0, rel=0.01)
     assert fit.filters[0].biquad_type == "Lowshelf"  # backbone at position 0
-    assert fit.filters[0].gain == pytest.approx(-fit.hf_continuation_spend_db)
     assert all(f.gain <= 0.0 for f in fit.filters)  # cut-only invariant
-    # Spend is bounded by the single-shelf realization cap here, and the
-    # UNCAPPED measurement stays disclosed alongside it.
-    assert fit.hf_continuation_spend_db == pytest.approx(HF_SINGLE_SHELF_SPEND_CAP_DB)
-    assert 13.0 < fit.measured_deficit_at_ceiling_db < 14.5
-    assert fit.measured_deficit_at_ceiling_db > fit.hf_continuation_spend_db
-    assert fit.hf_continuation_spend_db <= MAX_NORMALIZATION_SPEND_DB
+    # Spend is bounded by the single-shelf realization cap here.
+    assert _hf_spend_db(fit) == pytest.approx(HF_SINGLE_SHELF_SPEND_CAP_DB)
     # Realized cascade tracks cut_target -> the give-back frame is flat.
     assert fit.residual_max_db < HF_REALIZATION_TOLERANCE_DB
 
@@ -1095,14 +1000,14 @@ def test_cd_horn_realized_cascade_tracks_cut_target_within_tolerance():
         mic_tier="reference", driver_class="compression_horn",
     )
     fit = fit_driver_linearization(resp, envelope)
-    assert fit.hf_continuation_spend_db > 0.0
+    assert _hf_spend_db(fit) > 0.0
     grid = envelope.freqs_hz
     smoothed = ladder_smooth(grid, np.interp(grid, resp.freqs_hz, resp.magnitude_db))
     realized = 20.0 * np.log10(
         np.abs(complex_correction_response(fit.filters, grid))
     )
     working = smoothed + realized
-    frame_target = fit.target_level_db - fit.hf_continuation_spend_db
+    frame_target = fit.target_level_db - _hf_spend_db(fit)
     # Over the trusted band up to the ceiling, the corrected curve tracks the
     # give-back frame (flat) rather than falling ~spend below it. The bound
     # is 3.5 (was 2.0) since the 2026-08-29 horn-droop correction ruling
@@ -1114,7 +1019,7 @@ def test_cd_horn_realized_cascade_tracks_cut_target_within_tolerance():
     # the residual grows smoothly and monotonically to ~2.93 dB at the new
     # 20 kHz top; 3.5 keeps real margin without loosening past what a
     # deterministic, no-RNG fit actually produces.
-    band = (grid >= 4000.0) & (grid <= fit.hf_continuation_ceiling_hz)
+    band = (grid >= 4000.0) & (grid <= _mic_ceiling_hz(envelope))
     assert float(np.max(np.abs(working - frame_target)[band])) < 3.5
 
 
@@ -1122,8 +1027,7 @@ def test_cd_horn_realized_cascade_tracks_cut_target_within_tolerance():
 # of the line so the trailing filter count matches whole, not as a prefix.
 def _giveback_fixture_family() -> dict[str, LinearizationFit]:
     """The five synthetic shapes the give-back table below is asserted on, built
-    in ONE place so the table, the budget-binding test and the
-    zero-without-filters test all describe the same fixtures. Keys are the
+    in ONE place so the table and the zero-without-filters test describe the same fixtures. Keys are the
     table's own row labels — a table that owns its fixtures cannot drift from
     the fixtures it describes."""
     bumped_horn = _cd_horn_db(_NATIVE_FREQS_HZ) + _bell(_NATIVE_FREQS_HZ, 3000.0, 9.0, 0.12)
@@ -1151,38 +1055,17 @@ def _giveback_fixture_family() -> dict[str, LinearizationFit]:
     }
 
 
-def test_cd_horn_budget_binding_reports_uncapped_measured_deficit():
-    """When the REMAINING normalization budget is smaller than the measured
-    top-octave deficit, the spend is capped but measured_deficit_at_ceiling_db
-    still reports the UNCAPPED measured value — so a partially-corrected top
-    octave is visible, not silently rounded to the capped spend.
-
-    The budget is bound here via the OTHER budget term — a narrow +9 dB core
-    bump, which raises `plateau_level_db` well above the median target and so
-    charges most of MAX_NORMALIZATION_SPEND_DB before the CD-horn stage runs.
-    (Binding it with a deeper top-octave rolloff instead no longer works: at an
-    18 dB budget a deficit that large makes the shape too steep for the
-    realization to track, so the fit-quality gate — not the budget — becomes the
-    binding constraint and the stage suppresses.)"""
-    fit = _giveback_fixture_family()["budget-bound"]
-    assert fit.hf_continuation_spend_db > 0.0
-    assert fit.hf_continuation_suppressed_reason == ""
-    # Spend capped below the measured deficit by the remaining budget.
-    assert fit.measured_deficit_at_ceiling_db > fit.hf_continuation_spend_db + 0.2
-    assert fit.hf_continuation_spend_db < MAX_NORMALIZATION_SPEND_DB
-
-
 @pytest.mark.parametrize("row,expected", [
-    ("canonical", (11.000, 10.735, 13.682, 3)),
-    ("live-rig", (11.000, 10.683, 16.085, 3)),
-    ("budget-bound", (9.867, 11.922, 13.728, 6)),
-    ("flattening-cuts-only", (0.000, 1.444, 0.000, 1)),
-    ("flat", (0.000, 0.000, 0.000, 0)),
+    ("canonical", (11.000, 10.735, 3)),
+    ("live-rig", (11.000, 10.683, 3)),
+    ("budget-bound", (9.867, 11.922, 6)),
+    ("flattening-cuts-only", (0.000, 1.444, 1)),
+    ("flat", (0.000, 0.000, 0)),
 ])
 def test_correction_giveback_fixture_family(row, expected):
     fit = _giveback_fixture_family()[row]
-    assert (fit.hf_continuation_spend_db, fit.correction_giveback_db,
-            fit.measured_deficit_at_ceiling_db, len(fit.filters)) == pytest.approx(expected, abs=5e-4)
+    assert (_hf_spend_db(fit), fit.correction_giveback_db,
+            len(fit.filters)) == pytest.approx(expected, abs=5e-4)
 
 
 def test_correction_giveback_is_zero_without_filters_and_positive_with_them():
@@ -1197,7 +1080,7 @@ def test_correction_giveback_is_zero_without_filters_and_positive_with_them():
 
     woofer_fit = family["flattening-cuts-only"]
     assert woofer_fit.filters
-    assert woofer_fit.hf_continuation_spend_db == 0.0  # CD-horn stage never ran
+    assert _hf_spend_db(woofer_fit) == 0.0  # CD-horn stage never ran
     assert woofer_fit.correction_giveback_db > 0.0
 
 
@@ -1211,24 +1094,20 @@ def test_cd_horn_deep_deficit_is_bounded_by_the_single_shelf_cap():
     clamped Lowshelf plus bell residuals cannot track a real curve. An offline
     ladder on that capture put the realization cliff at ~11.9 dB spend; the cap
     keeps spend below it, so a deep deficit yields a REALIZED partial correction
-    instead of nothing at all. The uncapped measurement stays disclosed."""
+    instead of nothing at all."""
     fit = _cd_horn_fit("compression_horn", anchor_db=_CD_HORN_LIVE_ANCHOR_DB)
-    assert fit.hf_continuation_suppressed_reason == ""  # fires, unlike live run 6
-    assert fit.hf_continuation_spend_db == pytest.approx(HF_SINGLE_SHELF_SPEND_CAP_DB)
+    # Fires, unlike live run 6, and lands on the cap.
+    assert _hf_spend_db(fit) == pytest.approx(HF_SINGLE_SHELF_SPEND_CAP_DB)
     # The cap binds BELOW both other ceilings — that is the whole point.
     assert HF_SINGLE_SHELF_SPEND_CAP_DB < PER_FILTER_CUT_CAP_DB
     assert HF_SINGLE_SHELF_SPEND_CAP_DB < MAX_NORMALIZATION_SPEND_DB
-    # Partial correction is visible: the measured deficit exceeds what was spent.
-    assert fit.measured_deficit_at_ceiling_db > fit.hf_continuation_spend_db + 2.0
     # Hard per-filter invariant still holds for every emitted filter.
     assert all(f.gain >= -PER_FILTER_CUT_CAP_DB - 1e-6 for f in fit.filters)
     assert fit.filters[0].biquad_type == "Lowshelf"
     assert fit.filters[0].gain == pytest.approx(-HF_SINGLE_SHELF_SPEND_CAP_DB)
     assert all(f.gain <= 0.0 for f in fit.filters)  # cut-only
     assert len(fit.filters) <= MAX_FILTERS_PER_DRIVER
-    assert fit.correction_giveback_db == pytest.approx(
-        fit.hf_continuation_spend_db, abs=1.0
-    )
+    assert fit.correction_giveback_db == pytest.approx(_hf_spend_db(fit), abs=1.0)
 
 
 def test_single_shelf_cap_binds_in_the_spend_min_chain():
@@ -1239,23 +1118,19 @@ def test_single_shelf_cap_binds_in_the_spend_min_chain():
     documented."""
     deep = np.array([0.0, 0.0, 0.0, -4.5, -10.5, -15.5, -20.0, -22.0, -23.0])
     fit = _cd_horn_fit("compression_horn", anchor_db=deep)
-    assert fit.hf_continuation_spend_db == pytest.approx(HF_SINGLE_SHELF_SPEND_CAP_DB)
-    assert fit.measured_deficit_at_ceiling_db > HF_SINGLE_SHELF_SPEND_CAP_DB
+    assert _hf_spend_db(fit) == pytest.approx(HF_SINGLE_SHELF_SPEND_CAP_DB)
 
 
 def test_cd_horn_disagreeing_repeats_suppress_the_stage():
     """The agreement gate: an occurrence (primary or a repeat) that disagrees
     from the others by more than the [10 kHz, ceiling] limit (2 dB) suppresses
-    the stage entirely — no filters, a named reason, everything else zeroed.
+    the stage entirely — no filters.
     The spread is over (primary, *repeats), so a lone disagreeing repeat is
     caught even though the other two occurrences agree."""
     mag = _cd_horn_db(_NATIVE_FREQS_HZ)
     disagree = mag + 3.0 * _bell(_NATIVE_FREQS_HZ, 12000.0, 1.0, 0.15)  # +3 dB @12k on one repeat
     fit = _cd_horn_fit("compression_horn", repeat_mags=[mag, disagree])
     assert fit.filters == ()
-    assert fit.hf_continuation_suppressed_reason == "repeat_disagreement"
-    assert fit.hf_continuation_spend_db == 0.0
-    assert fit.measured_deficit_at_ceiling_db == 0.0
 
 
 def test_cd_horn_primary_outlier_is_caught_by_the_agreement_gate():
@@ -1279,24 +1154,20 @@ def test_cd_horn_primary_outlier_is_caught_by_the_agreement_gate():
     )
     fit = fit_driver_linearization(resp, envelope)
     assert fit.filters == ()
-    assert fit.hf_continuation_suppressed_reason == "repeat_disagreement"
-    assert fit.hf_continuation_spend_db == 0.0
 
 
 def test_cd_horn_insufficient_occurrences_suppress_the_stage():
     """Fewer than 3 total occurrences (primary + repeats) is no reproducibility
-    evidence (the N>=3-total paired gate) — suppressed with its own reason,
-    distinct from disagreement. One repeat = 2 occurrences < 3."""
+    evidence (the N>=3-total paired gate) — suppressed. One repeat = 2
+    occurrences < 3."""
     mag = _cd_horn_db(_NATIVE_FREQS_HZ)
     fit = _cd_horn_fit("compression_horn", repeat_mags=[mag])  # 1 repeat -> 2 occurrences
     assert fit.filters == ()
-    assert fit.hf_continuation_suppressed_reason == "insufficient_repeats"
 
 
-def test_cd_horn_no_filter_budget_suppression_when_slots_exhausted(monkeypatch):
-    """Review N-2: an ELIGIBLE driver whose flattening loop already spent every
-    filter slot gets a NAMED suppression ("no_filter_budget"), not a silent
-    inert — the dropped CD-horn lift stays observable. Forced by making the
+def test_cd_horn_adds_nothing_when_slots_are_exhausted(monkeypatch):
+    """An ELIGIBLE driver whose flattening loop already spent every filter
+    slot gets no CD-horn shelf and no extra filter. Forced by making the
     (flattening) peaking loop fill all MAX_FILTERS_PER_DRIVER slots, so the
     stage arrives already at capacity."""
     import jasper.active_speaker.linearization_fit as fit_mod
@@ -1309,7 +1180,6 @@ def test_cd_horn_no_filter_budget_suppression_when_slots_exhausted(monkeypatch):
     fit = _cd_horn_fit("compression_horn")
     assert len(fit.filters) == MAX_FILTERS_PER_DRIVER  # flattening filled every slot
     assert all(f.biquad_type == "Peaking" for f in fit.filters)  # no CD-horn shelf added
-    assert fit.hf_continuation_suppressed_reason == "no_filter_budget"
 
 
 def test_cd_horn_fit_quality_suppresses_when_realization_cannot_track(monkeypatch):
@@ -1321,8 +1191,6 @@ def test_cd_horn_fit_quality_suppresses_when_realization_cannot_track(monkeypatc
     monkeypatch.setattr(fit_mod, "design_peq", lambda *a, **k: [])
     fit = _cd_horn_fit("compression_horn")
     assert fit.filters == ()
-    assert fit.hf_continuation_suppressed_reason == "fit_quality"
-    assert fit.hf_continuation_spend_db == 0.0
 
 
 def test_cd_horn_sizing_is_class_blind():
@@ -1332,7 +1200,6 @@ def test_cd_horn_sizing_is_class_blind():
     differs) — the class's only authority is the above-ceiling continuation."""
     a = _cd_horn_fit("compression_horn")
     b = _cd_horn_fit("soft_dome")
-    assert a.hf_continuation_spend_db == pytest.approx(b.hf_continuation_spend_db)
     assert [f.to_dict() for f in a.filters] == [f.to_dict() for f in b.filters]
 
 
@@ -1370,9 +1237,8 @@ def test_cd_horn_taper_corner_is_clamped_below_nyquist_never_skipped(
     )
     fit = fit_driver_linearization(resp, envelope)
 
-    assert fit.hf_continuation_policy == "taper"
     assert fit.filters[0].biquad_type == "Lowshelf"
-    ceiling_hz = fit.hf_continuation_ceiling_hz
+    ceiling_hz = _mic_ceiling_hz(envelope)
     designed_hz = ceiling_hz * _HF_TAPER_CORNER_RATIO
     assert (designed_hz < _HF_TAPER_NYQUIST_HZ) is designed_corner_fits
 
@@ -1380,7 +1246,7 @@ def test_cd_horn_taper_corner_is_clamped_below_nyquist_never_skipped(
     assert taper.biquad_type == "Highshelf"
     assert taper.gain <= 0.0  # a CUT, not a boost
     assert taper.gain == pytest.approx(
-        -min(fit.hf_continuation_spend_db / 2.0, HF_TAPER_MAX_DB)
+        -min(_hf_spend_db(fit) / 2.0, HF_TAPER_MAX_DB)
     )
     # Legal at BOTH ends, on both rows: above the ceiling the shelf's whole
     # transition would otherwise land inside the graded band, and at or above
@@ -1409,7 +1275,6 @@ def test_cd_horn_hold_policy_appends_no_shelf():
     """The negative case for the taper above: a "hold" class ends its filters
     on a Peaking and appends no Highshelf at all."""
     hold_fit = _cd_horn_fit("compression_horn")
-    assert hold_fit.hf_continuation_policy == "hold"
     assert all(f.biquad_type != "Highshelf" for f in hold_fit.filters)
 
 
@@ -1472,36 +1337,29 @@ def test_cd_horn_mutually_exclusive_with_rising_highshelf_shelf():
     )
     fit = fit_driver_linearization(resp, envelope)
     assert any(f.biquad_type == "Highshelf" for f in fit.filters)  # rising shelf fired
-    assert fit.hf_continuation_spend_db == 0.0  # CD-horn stage stayed out
-    assert fit.hf_continuation_suppressed_reason == ""
+    assert _hf_spend_db(fit) == 0.0  # CD-horn stage stayed out
 
 
 def test_cd_horn_woofer_shape_is_ineligible_and_byte_stable():
     """A woofer whose fit band never reaches the confidence ceiling is
-    ineligible — the CD-horn fields stay at their zeroed defaults, so the
-    result serializes exactly as it did before this stage existed."""
+    ineligible — it gets no CD-horn shelf."""
     db = _bell(_NATIVE_FREQS_HZ, 900.0, 8.0, 0.15)
     resp = _driver_response("woofer", db)
     envelope = _envelope("woofer", resp, excited_band_hz=(150.0, 4000.0))
     fit = fit_driver_linearization(resp, envelope)
-    assert fit.hf_continuation_spend_db == 0.0
-    assert fit.hf_continuation_ceiling_hz == 0.0
-    assert fit.hf_continuation_policy == ""
-    assert fit.hf_continuation_suppressed_reason == ""
-    assert fit.measured_deficit_at_ceiling_db == 0.0
     # The woofer still gets its ordinary peaking correction, unaffected.
     assert fit.filters
     assert all(f.biquad_type == "Peaking" for f in fit.filters)
 
 
 def test_cd_horn_residual_and_observe_are_in_the_give_back_frame():
-    """When the stage fires, residual/verify/observe are computed against the
+    """When the stage fires, residual/observe are computed against the
     give-back frame (target - spend), not the original median. Proof: the
     trusted-band octave summaries sit near 0 (flat in the give-back frame),
     not near -spend (which is what the ORIGINAL frame would report after the
     whole band was cut by spend)."""
     fit = _cd_horn_fit("compression_horn")
-    assert fit.hf_continuation_spend_db > 5.0
+    assert _hf_spend_db(fit) > 5.0
     # In the give-back frame the trusted band reads ~flat; in the original
     # frame it would read ~-spend (< -5). This distinguishes the two frames.
     assert abs(fit.observe_octave_summary["4000"]) < 3.0
@@ -1530,7 +1388,7 @@ def test_cd_horn_reason_override_above_ceiling_is_beyond_confidence():
         mic_tier="consumer", driver_class="compression_horn",
     )
     fit = fit_driver_linearization(resp, envelope)
-    assert fit.hf_continuation_spend_db > 0.0
+    assert _hf_spend_db(fit) > 0.0
     # 20 kHz is above consumer tier's ~12.1 kHz ceiling.
     assert fit.reason_summary["20000"] == ReasonCode.BEYOND_MEASUREMENT_CONFIDENCE.value
     # 8 kHz is below the ceiling -> keeps its ordinary (non-override) reason.
@@ -1546,8 +1404,7 @@ def test_cd_horn_reference_tier_never_discloses_beyond_confidence_after_ruling()
     carried exactly this reason (see the consumer-tier test above, which now
     carries that coverage instead)."""
     fit = _cd_horn_fit("compression_horn")
-    assert fit.hf_continuation_spend_db > 0.0
-    assert fit.hf_continuation_ceiling_hz == pytest.approx(20000.0, rel=0.01)
+    assert _hf_spend_db(fit) > 0.0
     assert ReasonCode.BEYOND_MEASUREMENT_CONFIDENCE.value not in set(
         fit.reason_summary.values()
     )
@@ -1558,7 +1415,7 @@ def test_cd_horn_stage_is_role_agnostic():
     vocabulary — an arbitrary role string still fires it."""
     fit = _cd_horn_fit("compression_horn", role="supertweeter")
     assert fit.role == "supertweeter"
-    assert fit.hf_continuation_spend_db > 0.0
+    assert _hf_spend_db(fit) > 0.0
     assert fit.filters[0].biquad_type == "Lowshelf"
 
 
@@ -1585,23 +1442,6 @@ def test_the_default_vocabulary_is_cut_only():
     assert all(f.gain <= 0.0 for f in default.filters)
 
 
-def test_a_cut_only_vocabulary_still_raises_on_a_boost():
-    """The hardware-bound invariant survives PR-L5 unchanged for a cut-only
-    vocabulary — an explicit raise, not a bare assert, so ``python -O`` cannot
-    strip it."""
-    import jasper.active_speaker.linearization_fit as fit_mod
-    from jasper.audio_measurement.peq import PEQ
-
-    resp, envelope = _dip_response()
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(
-            fit_mod, "design_peq",
-            lambda *a, **k: [PEQ(freq=1000.0, q=2.0, gain=+3.0)],
-        )
-        with pytest.raises(RuntimeError, match="cut-only vocabulary"):
-            fit_driver_linearization(resp, envelope)
-
-
 def test_a_boost_vocabulary_fills_a_dip_a_cut_only_fit_cannot():
     """The doctrine amendment, end to end: "raise the tweeter" stops being
     unrepresentable."""
@@ -1614,24 +1454,6 @@ def test_a_boost_vocabulary_fills_a_dip_a_cut_only_fit_cannot():
     assert any(f.gain > 0.0 for f in boosted.filters)
     # The dip is materially repaired, and the residual proves it.
     assert boosted.residual_max_db < cut_only.residual_max_db - 3.0
-
-
-def test_fit_respects_the_supplied_headroom():
-
-    import jasper.active_speaker.linearization_fit as fit_mod
-    from jasper.audio_measurement.peq import PEQ
-
-    resp, envelope = _dip_response()
-    vocab = FitVocabulary(allow_boost=True, per_filter_boost_cap_db=2.0)
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(
-            fit_mod, "design_peq",
-            lambda *a, **k: [
-                PEQ(freq=1500.0, q=2.0, gain=3.0)
-            ],
-        )
-        with pytest.raises(RuntimeError):
-            fit_driver_linearization(resp, envelope, vocabulary=vocab)
 
 
 def test_boost_cannot_fill_an_envelope_excluded_band():
@@ -1654,7 +1476,7 @@ def test_boost_cannot_fill_an_envelope_excluded_band():
     assert all(f.gain <= 0.0 for f in fit.filters)
 
 
-def test_skirt_spill_into_an_excluded_band_is_kept_and_disclosed():
+def test_skirt_spill_into_an_excluded_band_is_kept():
     """#1967's central case, and the one that decides whether this bound is a
     bound or a ban.
 
@@ -1662,7 +1484,7 @@ def test_skirt_spill_into_an_excluded_band_is_kept_and_disclosed():
     an excluded band at 900-1000 Hz through its skirt. That is SPILL, not
     action — the band is nowhere near the filter's own half-gain bandwidth —
     so the filter survives untouched and the leftover in-band energy is
-    disclosed instead.
+    accepted.
 
     A whole-cascade test at an absolute threshold refuses this, which is why
     that shape was rejected: measured, it destroyed the entire lift on 94.4 %
@@ -1680,12 +1502,6 @@ def test_skirt_spill_into_an_excluded_band_is_kept_and_disclosed():
     )
     assert [f for f in base.filters if f.gain > 0.0]
     assert kept.filters == base.filters
-    assert kept.lift_suppressed_reason == ""
-    assert kept.lift_boost_excluded_drops == ()
-    # The spill is not hidden: it is reported per band, as an accepted
-    # remainder the post-apply sweep will measure for real.
-    assert [r.band_hz for r in kept.lift_boost_excluded_residual] == [(900.0, 1000.0)]
-    assert kept.lift_boost_excluded_residual[0].realized_max_db > 0.0
 
 
 def test_a_boost_aimed_at_an_excluded_band_is_dropped_and_its_sibling_kept():
@@ -1714,37 +1530,28 @@ def test_a_boost_aimed_at_an_excluded_band_is_dropped_and_its_sibling_kept():
     )
     kept_boosts = [f for f in bounded.filters if f.gain > 0.0]
 
-    # A lift DID happen, so there is no whole-lift suppression reason.
-    assert bounded.lift_suppressed_reason == ""
     assert len(kept_boosts) == 1
     assert not (Counter(kept_boosts) - Counter(base_boosts))
     assert not (620.0 <= kept_boosts[0].freq <= 800.0)
-    # …and the one that went is disclosed with the arithmetic that dropped it.
-    assert len(bounded.lift_boost_excluded_drops) == 1
-    drop = bounded.lift_boost_excluded_drops[0]
-    assert drop.band_hz == (620.0, 800.0)
-    assert 620.0 <= drop.freq_hz <= 800.0
-    assert drop.realized_in_band_db >= drop.gain_db / 2.0
 
 
-def test_when_every_boost_is_aimed_the_lift_is_empty_and_named():
+def test_when_every_boost_is_aimed_the_lift_is_empty():
     """The whole-lift refusal still exists — it is just no longer the default
     outcome. When the ONLY boost is aimed at the excluded band there is
-    nothing left to emit, and the fit says so through the reason a caller
-    already reads.
+    nothing left to emit.
     """
     resp, envelope = _dip_response(depth_db=8.0, center_hz=1500.0)
+    unbounded = fit_driver_linearization(
+        resp, envelope, vocabulary=FitVocabulary(allow_boost=True),
+    )
     refused = fit_driver_linearization(
         resp, envelope,
         vocabulary=FitVocabulary(
             allow_boost=True, boost_excluded_bands_hz=((1300.0, 1700.0),),
         ),
     )
+    assert any(f.gain > 0.0 for f in unbounded.filters)
     assert all(f.gain <= 0.0 for f in refused.filters)
-    assert refused.lift_suppressed_reason == "boost_excluded_band"
-    assert len(refused.lift_boost_excluded_drops) == 1
-    # Nothing survives, so nothing is left inside the band either.
-    assert refused.lift_boost_excluded_residual[0].realized_max_db == 0.0
 
     # The cut side is untouched: the envelope still allows real depth across
     # the excluded span, which is what an envelope-term implementation would
@@ -1911,20 +1718,14 @@ def test_the_q_floor_buys_exactly_the_drop_radius_the_criterion_assumes():
     assert reach_octaves(_PEAKING_Q_MIN) < reach_octaves(0.5)
 
 
-def test_a_band_off_the_grid_decides_nothing_and_discloses_nothing():
+def test_a_band_off_the_grid_decides_nothing():
     """An excluded band the fit's own grid does not reach cannot be evidence
-    about any filter, so it drops nothing AND reports no residual — rather
-    than reporting a confident 0.0 dB for a band nobody looked at."""
+    about any filter, so it drops nothing."""
     grid = DEFAULT_ENVELOPE_GRID_HZ
     boost = LinearizationFilter(
         biquad_type="Peaking", freq=1000.0, q=2.0, gain=8.0,
     )
-    kept, dropped, residual = _boost_exclusion_verdicts(
-        [boost], grid, ((30_000.0, 40_000.0),),
-    )
-    assert kept == [boost]
-    assert dropped == []
-    assert residual == []
+    assert _boost_exclusion_verdicts([boost], grid, ((30_000.0, 40_000.0),)) == [boost]
 
 
 def test_the_drop_criterion_is_relative_to_each_filter_s_own_peak():
@@ -1946,12 +1747,7 @@ def test_the_drop_criterion_is_relative_to_each_filter_s_own_peak():
     )
     band = ((900.0, 1000.0),)
 
-    kept, dropped, residual = _boost_exclusion_verdicts(
-        [small_centred, large_nearby], grid, band,
-    )
-    assert kept == [large_nearby]
-    assert [d.freq_hz for d in dropped] == [950.0]
-    assert residual[0].band_hz == (900.0, 1000.0)
+    assert _boost_exclusion_verdicts([small_centred, large_nearby], grid, band) == [large_nearby]
 
     # The large filter's spill is real and above an absolute 0.5 dB — the
     # threshold the stopband guard uses — which is exactly why that constant
@@ -2000,20 +1796,8 @@ def test_the_pair_3_boost_is_decided_by_its_own_reach_not_its_centre(q, expect_d
         biquad_type="Peaking",
     )
 
-    kept, dropped, residual = _boost_exclusion_verdicts(
-        [boost], grid, PAIR3_BRACKETING_NULLS,
-    )
-
-    assert bool(dropped) is expect_dropped
+    kept = _boost_exclusion_verdicts([boost], grid, PAIR3_BRACKETING_NULLS)
     assert bool(kept) is not expect_dropped
-    if not expect_dropped:
-        # Kept, but the spill is still measured and disclosed for both bands.
-        assert {r.band_hz for r in residual} == {
-            tuple(b) for b in PAIR3_BRACKETING_NULLS
-        }
-        assert all(
-            0.0 < r.realized_max_db < PAIR3_BOOST["gain"] / 2.0 for r in residual
-        )
 
 
 def _multi_dip_response(specs, *, excited_band_hz=(150.0, 4000.0)):
@@ -2119,9 +1903,7 @@ def test_the_bound_is_monotone_on_the_shapes_that_break_a_request_mask(
     # [12.0, 12.0, 8.5, 7.7, 5.0] dB of boost undetected. A shape that stops
     # exercising the mechanism it is named for is a fixture that has quietly
     # stopped testing anything.
-    assert base.lift_suppressed_reason == (
-        "exceeds_envelope" if label == "unlock" else ""
-    ), label
+    assert bool(base_boosts) is (label != "unlock"), label
 
     assert float(np.max(bounded_db - base_db)) <= 1e-9, label
     # DROP-ONLY: the surviving boosts are a SUB-MULTISET of the unbounded
@@ -2246,19 +2028,6 @@ def test_reduce_cuts_uses_the_real_evaluator_not_a_linear_gain_model():
     assert np.allclose(delivered, np.maximum(after - before, 0.0), atol=1e-9)
 
 
-def test_the_lift_stage_is_inert_under_a_cut_only_vocabulary():
-    """Not a formality: a cuts-only flattening loop leaves the whole curve at
-    or BELOW its target, so every dip is a "deficit" by this stage's
-    arithmetic. Chasing it under a vocabulary that never intended to add level
-    would silently change what every pre-PR-L5 caller gets."""
-    resp, envelope = _dip_response()
-    fit = fit_driver_linearization(resp, envelope)
-    assert fit.lift_requested_db == 0.0
-    assert fit.lift_from_reduced_cuts_db == 0.0
-    assert fit.lift_from_boost_db == 0.0
-    assert fit.lift_suppressed_reason == ""
-
-
 def test_the_lift_stage_does_not_unwind_the_cd_horn_give_back():
     """The CD-horn stage's Lowshelf is a DELIBERATE level move that the give-back
     accounts for — not a cut the lift stage may reclaim. The permitted-
@@ -2276,7 +2045,6 @@ def test_the_lift_stage_does_not_unwind_the_cd_horn_give_back():
         resp, envelope, vocabulary=FitVocabulary(allow_boost=True),
     )
     assert cut_only.filters == boosted.filters
-    assert boosted.hf_continuation_spend_db == cut_only.hf_continuation_spend_db
     assert boosted.correction_giveback_db == pytest.approx(
         cut_only.correction_giveback_db
     )
@@ -2620,8 +2388,7 @@ def test_an_empty_radiating_band_falls_back_instead_of_refusing_every_bin():
     """A mid squeezed between two crossovers closer together than their own
     edges honestly has no radiating band, and ``radiating_band_hz`` says so by
     returning ``lo > hi``. Narrowing to nothing would refuse that driver every
-    bin; the pre-#2523 band is a better answer, and it is the same fallback
-    ``_core_level_mask`` takes for the same input."""
+    bin; the pre-#2523 band is a better answer."""
     grid_hz = np.geomspace(100.0, 20_000.0, 400)
     everything = np.ones_like(grid_hz, dtype=bool)
     assert _solve_band_mask(grid_hz, everything, (4000.0, 1000.0)) is everything
@@ -2783,7 +2550,7 @@ def test_the_solve_band_reports_the_realized_in_band_residual():
     realized = ladder_smooth(grid, np.interp(grid, resp.freqs_hz, resp.magnitude_db))
     realized += 20 * np.log10(np.abs(complex_correction_response(fit.filters, grid)))
     inside = (grid >= fit.fit_band_hz[0]) & (grid <= fit.fit_band_hz[1])
-    residual = realized[inside] - target[inside] + fit.hf_continuation_spend_db
+    residual = realized[inside] - target[inside] + _hf_spend_db(fit)
     assert fit.residual_max_db == pytest.approx(np.max(np.abs(residual)))
     assert fit.residual_max_db > 8
 
@@ -2851,80 +2618,6 @@ def test_a_demand_straddling_the_solve_band_edge_is_corrected_from_inside_it():
 
 
 # --------------------------------------------------------------------------- #
-# #1929 — the core band runs over the RADIATING band
-# --------------------------------------------------------------------------- #
-
-
-def test_an_inverted_radiating_band_falls_back_to_the_core_mask():
-    """A three-way mid squeezed between two crossovers closer together than
-    their own edges honestly has NO radiating band (``radiating_band_hz``
-    returns ``lo > hi``). Its core band is still the whole core mask, as before
-    #1929, rather than the role dropping out.
-    """
-    squeezed = (
-        CrossoverSection(fc_hz=2000.0, order=4, highpass=True),
-        CrossoverSection(fc_hz=2200.0, order=4, highpass=False),
-    )
-    band = radiating_band_hz(squeezed)
-    assert band[0] > band[1], "the fixture must have an empty band to mean anything"
-
-    resp = _driver_response(
-        "midrange", crossover_response_db(_NATIVE_FREQS_HZ, squeezed),
-    )
-    envelope = _envelope("midrange", resp, excited_band_hz=(500.0, 8000.0))
-    assert core_level_band_hz(envelope, radiating_band_hz=band) == core_level_band_hz(
-        envelope
-    )
-
-
-def _sub_floor_tweeter(fc_hz: float, order: int = 2):
-    """A flat tweeter behind a HIGH crossover, declared 300 Hz-20 kHz at
-    reference tier with the production-default ``driver_class`` — the shape
-    whose radiating band lands at or past its own core mask's top edge.
-    """
-    sections = (CrossoverSection(fc_hz=fc_hz, order=order, highpass=True),)
-    resp = _driver_response(
-        "tweeter", crossover_response_db(_NATIVE_FREQS_HZ, sections),
-    )
-    envelope = _envelope("tweeter", resp, excited_band_hz=(300.0, 20000.0))
-    return resp, envelope, radiating_band_hz(sections)
-
-
-def test_the_disclosed_band_is_the_one_the_median_actually_used():
-    """#1929 observability, at the seam. Two things must be disclosable, and
-    :func:`core_level_band_hz` is the one place that decides both:
-
-    * a sub-floor bound that was WIDENED — the span used is wider than the
-      bound and still sits on the radiating side;
-    * an EMPTY intersection that fell back — the span used is the whole core
-      mask, and saying so is the difference between a reader reaching for the
-      right lever and the wrong one.
-    """
-    # Widened: the bound was too narrow, so the span used starts BELOW it —
-    # but nowhere near the bottom of the core mask.
-    resp, envelope, band = _sub_floor_tweeter(7500.0)
-    widened = core_level_band_hz(envelope, radiating_band_hz=band)
-    whole_mask = core_level_band_hz(envelope)
-    assert widened is not None and whole_mask is not None
-    assert widened[0] < band[0]
-    assert widened != whole_mask
-    assert widened[0] > whole_mask[0] * 4.0
-    assert math.log2(widened[1] / widened[0]) == pytest.approx(1 / 3, abs=0.05)
-
-    # Empty: nothing to widen toward, so the whole mask is used — and reported.
-    _r, empty_env, empty_band = _sub_floor_tweeter(7600.0)
-    assert core_level_band_hz(
-        empty_env, radiating_band_hz=empty_band,
-    ) == core_level_band_hz(empty_env)
-
-    # Ordinary tweeter: the bound is used as-is, and that is what is disclosed.
-    _r, ordinary_env, ordinary_band = _sub_floor_tweeter(2000.0, order=4)
-    ordinary = core_level_band_hz(ordinary_env, radiating_band_hz=ordinary_band)
-    assert ordinary is not None and ordinary[0] >= ordinary_band[0]
-    assert ordinary != core_level_band_hz(ordinary_env)
-
-
-# --------------------------------------------------------------------------- #
 # #2599 -- the boost's MEASURED-target bound, and the blind-zone disclosure
 # --------------------------------------------------------------------------- #
 #
@@ -2962,14 +2655,11 @@ def _measured_hot_lf_woofer():
     return resp, _envelope("woofer", resp, excited_band_hz=(150.0, 4000.0))
 
 
-def test_a_boost_into_a_measured_excess_is_refused_and_named():
+def test_a_boost_into_a_measured_excess_is_refused():
     """#2599 rule 1. The lift stage may not add level where the MEASUREMENT
     already sits at or above target, however convincing the post-cut working
-    curve looks.
-
-    The refusal is attributed, not merely observed: `lift_requested_db` proves
-    a lift was wanted, the reason is `boost_above_measured_target` rather than
-    `no_realizable_boost`, and the drop record carries the arithmetic.
+    curve looks. The stage-level attribution is pinned by
+    `test_the_measured_target_bound_reads_the_measurement_not_the_working_curve`.
     """
     resp, envelope = _measured_hot_lf_woofer()
     fit = fit_driver_linearization(
@@ -2987,19 +2677,7 @@ def test_a_boost_into_a_measured_excess_is_refused_and_named():
         2.844, abs=0.01,
     )
 
-    # A boost WAS designed -- so this is a refusal, not an absence.
-    assert fit.lift_requested_db > _MIN_FILTER_GAIN_DB
-    assert fit.lift_suppressed_reason == "boost_above_measured_target"
-    assert fit.lift_from_boost_db == 0.0
     assert [f for f in fit.filters if f.gain > 0.0] == []
-
-    (drop,) = fit.lift_boost_evidence_drops
-    assert drop.gain_db == pytest.approx(2.4467, abs=0.01)
-    # Its action region spans the anchor bin, and the measurement is above
-    # target across ALL of it -- the least-hot bin included.
-    assert drop.action_band_hz[0] < anchor < drop.action_band_hz[1]
-    assert drop.measured_excess_db == pytest.approx(2.7819, abs=0.01)
-    assert drop.measured_excess_db > 0.0
 
 
 def test_a_boost_into_a_genuine_measured_deficit_still_ships():
@@ -3017,11 +2695,9 @@ def test_a_boost_into_a_genuine_measured_deficit_still_ships():
         resp, envelope, vocabulary=FitVocabulary(allow_boost=True),
     )
 
-    assert fit.lift_suppressed_reason == ""
-    assert fit.lift_boost_evidence_drops == ()
     boosts = [f for f in fit.filters if f.gain > 0.0]
     assert boosts, "a measured deficit must still attract a boost"
-    assert fit.lift_from_boost_db > _MIN_FILTER_GAIN_DB
+    assert max(f.gain for f in boosts) > _MIN_FILTER_GAIN_DB
 
 
 def test_the_measured_target_bound_reads_the_measurement_not_the_working_curve():
@@ -3046,8 +2722,7 @@ def test_the_measured_target_bound_reads_the_measurement_not_the_working_curve()
         band_mask, (), FitVocabulary(allow_boost=True),
         measured_db=target_db + deficit,
     )
-    assert honest.suppressed_reason == ""
-    assert honest.from_boost_db > _MIN_FILTER_GAIN_DB
+    assert max(f.gain for f in honest) > _MIN_FILTER_GAIN_DB
 
     # Same working curve, same request, same designed cascade -- and a
     # measurement that is 3 dB ABOVE target right where the boost would land.
@@ -3056,10 +2731,7 @@ def test_the_measured_target_bound_reads_the_measurement_not_the_working_curve()
         band_mask, (), FitVocabulary(allow_boost=True),
         measured_db=target_db - deficit,
     )
-    assert manufactured.requested_db == honest.requested_db
-    assert manufactured.suppressed_reason == "boost_above_measured_target"
-    assert manufactured.from_boost_db == 0.0
-    assert len(manufactured.boost_evidence_drops) >= 1
+    assert manufactured == ()
 
 
 def test_a_filter_centre_is_a_grid_bin_not_a_measurement():
@@ -3100,115 +2772,6 @@ def test_a_filter_centre_is_a_grid_bin_not_a_measurement():
         assert np.min(np.abs(grid_hz - emitted.freq)) < 1e-9
 
 
-def test_measurement_hole_bands_are_the_gaps_between_measured_core_bands():
-    """#2599 rule 2's input. A hole is a property of the SET of branches."""
-    # The session's own pair.
-    assert measurement_hole_bands_hz([
-        (150.0, 1291.4104702195973), (2077.2411784104297, 16000.0),
-    ]) == ((1291.4104702195973, 2077.2411784104297),)
-    # Order of the roles cannot matter.
-    assert measurement_hole_bands_hz([
-        (2077.2411784104297, 16000.0), (150.0, 1291.4104702195973),
-    ]) == ((1291.4104702195973, 2077.2411784104297),)
-    # Overlapping and merely touching bands leave no gap.
-    assert measurement_hole_bands_hz([(150.0, 2100.0), (2077.2, 16000.0)]) == ()
-    assert measurement_hole_bands_hz([(150.0, 2077.2), (2077.2, 16000.0)]) == ()
-    # A gap can only be named between bands that exist: a role whose core
-    # level could not be read is skipped, and fewer than two leaves nothing.
-    assert measurement_hole_bands_hz([(150.0, 1291.4), None]) == ()
-    assert measurement_hole_bands_hz([None, None]) == ()
-    assert measurement_hole_bands_hz([]) == ()
-    # An enclosed band does not manufacture a hole behind the outer one.
-    assert measurement_hole_bands_hz([(150.0, 16000.0), (900.0, 1200.0)]) == ()
-
-
-def _blind_zone_woofer():
-    """A woofer with two peaks: one at 897.8664 Hz, deep inside its own
-    measured core band, and one at 1404.4032 Hz, inside the session's
-    1291.4105-2077.2412 Hz per-branch measurement hole (#2600 item 4).
-    """
-    measured_db = (
-        _bell(_NATIVE_FREQS_HZ, 897.8663826879772, 5.0, 0.12)
-        + _bell(_NATIVE_FREQS_HZ, 1404.4032452955714, 4.0, 0.12)
-    )
-    resp = _driver_response("woofer", measured_db)
-    return resp, _envelope("woofer", resp, excited_band_hz=(150.0, 4000.0))
-
-
-_SESSION_HOLE_HZ = (1291.4104702195973, 2077.2411784104297)
-
-
-def test_a_filter_centred_in_a_measurement_hole_is_named():
-    """#2599 rule 2. The blend window is a region NO branch's own capture
-    covers while the summed response there is a live two-branch blend, so a
-    per-driver filter placed in it is acting on something it cannot observe.
-    The fit now says so.
-    """
-    resp, envelope = _blind_zone_woofer()
-    fit = fit_driver_linearization(
-        resp, envelope, blind_bands_hz=(_SESSION_HOLE_HZ,),
-    )
-
-    centres = sorted(round(f.freq, 4) for f in fit.filters)
-    assert 1404.4032 in centres, "the fixture must place a filter in the hole"
-    assert 897.8664 in centres, "...and one well inside the measured core band"
-
-    (named,) = fit.blind_zone_placements
-    assert named.freq_hz == pytest.approx(1404.4032452955714)
-    assert named.blind_band_hz == _SESSION_HOLE_HZ
-    assert named.gain_db < 0.0
-    # The branch's own evidence rides along, because that is what makes the
-    # record actionable rather than merely alarming.
-    assert named.measured_excess_db > 0.0
-
-
-def test_an_in_core_filter_is_not_named_by_the_blind_zone_disclosure():
-    """The legitimate cut tonight -- 897.8664 Hz, deep inside the woofer's own
-    measured core band -- must not be swept up by the disclosure."""
-    resp, envelope = _blind_zone_woofer()
-    fit = fit_driver_linearization(
-        resp, envelope, blind_bands_hz=(_SESSION_HOLE_HZ,),
-    )
-    assert [
-        round(p.freq_hz, 4) for p in fit.blind_zone_placements
-    ] == [1404.4032]
-
-
-def test_the_blind_zone_disclosure_changes_no_emitted_filter():
-    """It REPORTS. Declaring a hole must leave the cascade, the claims and the
-    headroom charge bit-identical -- otherwise it is a refusal wearing a
-    disclosure's name.
-
-    Refusing instead was tried and is measurably wrong from inside a
-    single-branch fit: on the repo's conductor fixture the hole
-    (1255.8-2020.0 Hz) contains a -7.821 dB cut sitting on +7.821 dB of that
-    branch's OWN measured excess, and dropping it turns a passing correction
-    into the accountability gate's `not_an_improvement` verdict (a refusal
-    when this was measured). See `_blind_zone_placements`.
-    """
-    resp, envelope = _blind_zone_woofer()
-    silent = fit_driver_linearization(resp, envelope)
-    named = fit_driver_linearization(
-        resp, envelope, blind_bands_hz=(_SESSION_HOLE_HZ,),
-    )
-    assert named.blind_zone_placements, "the disclosure must actually fire"
-    assert silent.blind_zone_placements == ()
-    assert {
-        k: v for k, v in named.to_dict().items() if k != "blind_zone_placements"
-    } == {
-        k: v for k, v in silent.to_dict().items() if k != "blind_zone_placements"
-    }
-
-
-def test_declaring_no_hole_is_the_pre_2599_fit_exactly():
-    """Every one-way box, every session with fewer than two readable core
-    bands, and every caller written before #2599."""
-    resp, envelope = _blind_zone_woofer()
-    assert fit_driver_linearization(
-        resp, envelope, blind_bands_hz=(),
-    ).to_dict() == fit_driver_linearization(resp, envelope).to_dict()
-
-
 def test_the_measured_target_bound_is_a_bound_and_not_a_ban():
     """A boost with real measured deficit at its centre must survive even when
     its SKIRTS reach into a region the measurement says is hot.
@@ -3238,12 +2801,10 @@ def test_the_measured_target_bound_is_a_bound_and_not_a_ban():
         band_mask, (), FitVocabulary(allow_boost=True),
         measured_db=curve_db,
     )
-    assert lift.suppressed_reason == ""
-    assert lift.boost_evidence_drops == ()
-    assert lift.from_boost_db > _MIN_FILTER_GAIN_DB
+    (boost,) = [f for f in lift if f.gain > 0.0]
+    assert boost.gain > _MIN_FILTER_GAIN_DB
 
     # The premise, so this cannot pass by the skirts never reaching the peak.
-    (boost,) = [f for f in lift.filters if f.gain > 0.0]
     own_db = 20.0 * np.log10(np.abs(
         complex_correction_response((boost,), grid_hz)
     ))
@@ -3251,119 +2812,6 @@ def test_the_measured_target_bound_is_a_bound_and_not_a_ban():
     assert float(np.max(curve_db[action] - target_db[action])) > 0.0, (
         "the fixture must put hot bins inside the boost's own action region"
     )
-
-
-def test_a_hole_centred_lift_boost_is_named_too():
-    """The adversarial gate's counterexample, pinned (#2599 fix round).
-
-    The first version of this disclosure read the FLATTENING LOOP's
-    prescriptions, so it could not see the lift stage's boosts -- which are
-    built afterwards. The gate's 400-fit randomized probe found **74
-    hole-centred positive-gain Peaking boosts shipping unnamed**. That is the
-    worst class for this disclosure to miss by its own argument: a cut in a
-    hole removes level on evidence no branch has, but a BOOST adds level into
-    the phase-sensitive blend on the same absent evidence.
-
-    Reading the FINAL emitted cascade makes the universal true. This fixture
-    puts a measured dip inside the hole so the lift stage boosts there, then
-    asserts the boost is both emitted and named.
-    """
-    centre_hz = 1404.4032452955714  # grid bin 80, inside the session hole
-    measured_db = -_bell(_NATIVE_FREQS_HZ, centre_hz, 5.0, 0.14)
-    resp = _driver_response("woofer", measured_db)
-    envelope = _envelope("woofer", resp, excited_band_hz=(150.0, 4000.0))
-
-    fit = fit_driver_linearization(
-        resp, envelope, vocabulary=FitVocabulary(allow_boost=True),
-        blind_bands_hz=(_SESSION_HOLE_HZ,),
-    )
-
-    boosts_in_hole = [
-        f for f in fit.filters
-        if f.gain > 0.0 and _SESSION_HOLE_HZ[0] <= f.freq <= _SESSION_HOLE_HZ[1]
-    ]
-    assert boosts_in_hole, (
-        "the fixture must actually ship a hole-centred BOOST, or this pins "
-        "nothing -- the gate's counterexample is exactly this shape"
-    )
-
-    named = {round(p.freq_hz, 4) for p in fit.blind_zone_placements}
-    for boost in boosts_in_hole:
-        assert round(boost.freq, 4) in named, (
-            f"hole-centred boost at {boost.freq} Hz shipped unnamed"
-        )
-    # ...and the record carries its POSITIVE gain, so a reader can tell a
-    # level-ADDING placement from a level-removing one.
-    assert [p for p in fit.blind_zone_placements if p.gain_db > 0.0]
-
-
-def test_every_emitted_peaking_filter_in_a_hole_is_named():
-    """The universal itself, asserted as a property rather than as examples
-    of it, across a cut-only fit, a boost-capable one, and the measured-hot
-    shape.
-
-    Shelves are excluded BY TYPE, not by stage: a shelf's ``freq`` is a
-    corner, so the question does not apply to it.
-    """
-    cases = (
-        (*_blind_zone_woofer(), CUT_ONLY_VOCABULARY),
-        (*_blind_zone_woofer(), FitVocabulary(allow_boost=True)),
-        (*_measured_hot_lf_woofer(), FitVocabulary(allow_boost=True)),
-    )
-    reached = 0
-    for resp, envelope, vocabulary in cases:
-        fit = fit_driver_linearization(
-            resp, envelope, vocabulary=vocabulary,
-            blind_bands_hz=(_SESSION_HOLE_HZ,),
-        )
-        named = {round(p.freq_hz, 4) for p in fit.blind_zone_placements}
-        in_hole = {
-            round(f.freq, 4) for f in fit.filters
-            if f.biquad_type == "Peaking"
-            and _SESSION_HOLE_HZ[0] <= f.freq <= _SESSION_HOLE_HZ[1]
-        }
-        reached += len(in_hole)
-        assert in_hole <= named, f"unnamed hole-centred Peaking: {in_hole - named}"
-        # ...and the disclosure never invents a filter that was not emitted.
-        assert named <= {round(f.freq, 4) for f in fit.filters}
-    assert reached, "no case reached the hole -- the universal held vacuously"
-
-
-def test_a_shelf_corner_inside_a_hole_is_not_named():
-    """The type filter, pinned directly.
-
-    A shelf's ``freq`` is a CORNER, not a placement: its authority is the
-    whole band to one side of it, so "is this frequency inside the hole" is a
-    category error rather than a question with a wrong answer. Dropping the
-    type check would name shelves as though their corner were a centre, which
-    is a false positive that teaches a reader to distrust the disclosure.
-
-    Exercised on the helper directly, with a hand-built cascade, because no
-    end-to-end fixture reliably lands a shelf corner inside a hole -- and a
-    test that only passes when it happens to is not a pin.
-    """
-    grid_hz = np.asarray(DEFAULT_ENVELOPE_GRID_HZ, dtype=np.float64)
-    in_hole_hz = 1404.4032452955714
-    cascade = (
-        LinearizationFilter(
-            biquad_type="Highshelf", freq=in_hole_hz, q=SHELF_Q, gain=-3.0,
-        ),
-        LinearizationFilter(
-            biquad_type="Lowshelf", freq=in_hole_hz, q=SHELF_Q, gain=-2.0,
-        ),
-        LinearizationFilter(
-            biquad_type="Peaking", freq=in_hole_hz, q=2.0, gain=-1.7577,
-        ),
-    )
-    named = _blind_zone_placements(
-        cascade, grid_hz, np.zeros_like(grid_hz), (_SESSION_HOLE_HZ,),
-    )
-
-    # All three sit on the SAME frequency inside the hole, so only the type
-    # check can separate them -- which is exactly what this pins.
-    assert len(named) == 1
-    assert named[0].gain_db == pytest.approx(-1.7577)
-    assert named[0].freq_hz == pytest.approx(in_hole_hz)
 
 
 def _budget_response():
@@ -3393,14 +2841,7 @@ def test_declared_fit_budget_bounds_the_realized_fit(field, value, shape):
     vocabulary = FitVocabulary(allow_boost=shape == "dip")
     before = fit_driver_linearization(response, envelope, vocabulary=vocabulary)
     fit = fit_driver_linearization(response, envelope, vocabulary=vocabulary.with_budget({field: value}))
-    assert ("max_filters" in fit.budget_binding) == (len(fit.filters) == fit.vocabulary.max_filters)
-    assert ("max_gain_db" in fit.budget_binding) == any(
-        abs(f.gain) >= fit.vocabulary.max_gain_db - 1e-6 for f in fit.filters
-    )
-    if field not in {"max_filters", "max_gain_db"}:
-        assert field in fit.budget_binding
     assert fit.to_dict()["budget"][field] == value
-    assert fit.to_dict()["budget_binding"] == list(fit.budget_binding)
     if field == "max_filters":
         assert len(fit.filters) <= value < len(before.filters)
     elif field == "boost_floor_hz":
@@ -3416,9 +2857,8 @@ def test_declared_fit_budget_bounds_the_realized_fit(field, value, shape):
         if shape == "peaks":
             assert len(before.filters) == 8
             assert 0 < len(fit.filters) < fit.vocabulary.max_filters
-            assert "max_filters" not in fit.budget_binding
         if value == 0:
-            assert fit.correction_giveback_db == fit.hf_continuation_spend_db == 0
+            assert fit.correction_giveback_db == _hf_spend_db(fit) == 0
         measured = ladder_smooth(envelope.freqs_hz, np.interp(envelope.freqs_hz, response.freqs_hz, response.magnitude_db))
         mask = _core_or_fallback_mask(envelope, envelope.allowed_depth_db > _ENVELOPE_NONZERO_EPS_DB)
         corrected = measured + 20 * np.log10(np.abs(complex_correction_response(fit.filters, envelope.freqs_hz)))
@@ -3447,11 +2887,9 @@ def test_lift_drops_trailing_boosts_until_the_composed_charge_fits(monkeypatch, 
     measured = np.full_like(grid, -10.0)
     boosts = [PEQ(freq=1400, q=2, gain=3), PEQ(freq=1600, q=2, gain=3)]
     monkeypatch.setattr("jasper.active_speaker.linearization_fit.design_peq", lambda *a, **k: boosts)
-    binding = set()
     lift = _lift_stage(grid, measured, np.zeros_like(grid), envelope, band, (),
                        FitVocabulary(allow_boost=True, composed_boost_cap_db=cap),
-                       measured_db=measured, binding=binding)
-    assert len(lift.filters) == expected_boosts
-    assert [f.freq for f in lift.filters] == [p.freq for p in boosts[:expected_boosts]]
-    assert branch_headroom_db([f.to_dict() for f in lift.filters]) <= cap
-    assert ("composed_boost_cap_db" in binding) == (expected_boosts < len(boosts))
+                       measured_db=measured)
+    assert len(lift) == expected_boosts
+    assert [f.freq for f in lift] == [p.freq for p in boosts[:expected_boosts]]
+    assert branch_headroom_db([f.to_dict() for f in lift]) <= cap

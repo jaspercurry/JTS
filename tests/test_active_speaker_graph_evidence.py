@@ -123,6 +123,26 @@ def _live(text: str, intent: dict) -> dict:
     )
 
 
+def test_running_evidence_refuses_a_live_graph_that_drops_tweeter_protection():
+    preset = ActiveSpeakerPreset.from_mapping(_two_way_preset())
+    woofer = set(audible_outputs_for_role(preset, "woofer"))
+    tweeter = set(audible_outputs_for_role(preset, "tweeter"))
+
+    text, intent = _emitted_commission_yaml(tweeter)
+    running = yaml_lib.safe_load(text)
+    running["filters"][ge.protective_tweeter_hp_name("tweeter")]["parameters"]["freq"] = 200.0
+    lowered = _live(yaml_lib.safe_dump(running), intent)
+    assert lowered["checks"]["tweeter_protected_while_audible"] is False
+    assert lowered["passed"] is False
+
+    # The intent is woofer-only, but the running graph also unmutes the tweeter.
+    _, woofer_intent = _emitted_commission_yaml(woofer)
+    both_text, _ = _emitted_commission_yaml(woofer | tweeter)
+    drifted = _live(both_text, woofer_intent)
+    assert drifted["checks"]["audible_mask_correct"] is False
+    assert drifted["passed"] is False
+
+
 def test_running_evidence_rejects_a_bypassed_step_that_still_reads_as_masked():
     """A hand-edited `bypassed` step no longer passes as a masked graph.
 

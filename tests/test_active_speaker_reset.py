@@ -43,8 +43,6 @@ def _declared_rig(monkeypatch, tmp_path: Path) -> Path:
 _MEASUREMENT_JOURNEY_ENVS = {
     "JASPER_ACTIVE_SPEAKER_STAGED_METADATA_PATH": "staged.json",
     "JASPER_ACTIVE_SPEAKER_PATH_SAFETY_EVIDENCE": "path-safety.json",
-    "JASPER_ACTIVE_SPEAKER_COMMISSION_LOAD_STATE": "commission-load.json",
-    "JASPER_ACTIVE_SPEAKER_COMMISSION_RAMP_STATE": "commission-ramp.json",
 }
 
 # The subset it MUST preserve: driver research/manual settings, the applied
@@ -60,8 +58,6 @@ _STATE_ENVS = {
     "JASPER_ACTIVE_SPEAKER_STAGED_METADATA_PATH": "staged.json",
     "JASPER_ACTIVE_SPEAKER_PATH_SAFETY_EVIDENCE": "path-safety.json",
     "JASPER_ACTIVE_SPEAKER_STARTUP_LOAD_STATE": "startup-load.json",
-    "JASPER_ACTIVE_SPEAKER_COMMISSION_LOAD_STATE": "commission-load.json",
-    "JASPER_ACTIVE_SPEAKER_COMMISSION_RAMP_STATE": "commission-ramp.json",
     "JASPER_ACTIVE_SPEAKER_BASELINE_PROFILE_STATE": "baseline.json",
 }
 
@@ -142,8 +138,6 @@ def test_clear_active_speaker_measurement_journey_clears_only_journey_subset(
     assert {entry["id"] for entry in payload["cleared"]} == {
         "staged_config",
         "path_safety",
-        "commission_load",
-        "commission_ramp",
     }
 
     assert all(not path.exists() for path in journey_paths)
@@ -259,8 +253,6 @@ def test_reset_refuses_the_staged_anchor_while_a_stage_holds_the_pair_lock(
         "design_draft",
         "path_safety",
         "startup_load",
-        "commission_load",
-        "commission_ramp",
         "baseline_profile",
         "measurement_geometry",
     }

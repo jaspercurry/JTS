@@ -25,7 +25,6 @@ from typing import Any
 from jasper.audio_measurement import measurement_geometry
 from jasper.platform.log_event import log_event
 
-from .commission_ramp import ramp_state_path
 from .design_draft import _design_draft_path
 from .path_safety import path_safety_evidence_path
 from .staging import (
@@ -34,11 +33,7 @@ from .staging import (
     staged_config_path,
     staged_metadata_path,
 )
-from .state_paths import (
-    baseline_profile_state_path,
-    commission_load_state_path,
-    startup_load_state_path,
-)
+from .state_paths import baseline_profile_state_path, startup_load_state_path
 
 logger = logging.getLogger(__name__)
 
@@ -60,8 +55,6 @@ def active_speaker_setup_state_paths() -> dict[str, Path]:
         "staged_config": staged_metadata_path(),
         "path_safety": path_safety_evidence_path(),
         "startup_load": startup_load_state_path(),
-        "commission_load": commission_load_state_path(),
-        "commission_ramp": ramp_state_path(),
         "baseline_profile": baseline_profile_state_path(),
         "measurement_geometry": Path(measurement_geometry.DEFAULT_PATH),
     }
@@ -82,12 +75,7 @@ def active_speaker_setup_state_paths() -> dict[str, Path]:
 #   CamillaDSP is CURRENTLY running. Its ``previous_config_path`` is the only
 #   recorded path back to the config that was playing before, so deleting it
 #   while ``loaded=True`` strands the rollback pointer.
-_MEASUREMENT_JOURNEY_ARTIFACT_IDS = (
-    "staged_config",
-    "path_safety",
-    "commission_load",
-    "commission_ramp",
-)
+_MEASUREMENT_JOURNEY_ARTIFACT_IDS = ("staged_config", "path_safety")
 
 ACTIVE_SPEAKER_MEASUREMENT_JOURNEY_RESET_KIND = (
     "jts_active_speaker_measurement_journey_reset"
@@ -111,7 +99,7 @@ def _staged_anchor_unlink_guard(artifact_id: str) -> Iterator[None]:
     """Hold the staged startup anchor's pair lock — for ONE unlink only.
 
     Scoped to the ``staged_config`` artifact and nothing else: holding it across
-    the whole clear loop would let one contending stage block six unrelated
+    the whole clear loop would let one contending stage block the other
     deletions.
 
     :func:`~jasper.active_speaker.staging.staged_anchor_lock` keyed on the GRAPH

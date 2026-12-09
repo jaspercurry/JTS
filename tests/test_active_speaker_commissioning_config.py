@@ -147,6 +147,18 @@ def test_mono_split_mixer_sums_l_plus_r_clip_safe():
         assert sum(10 ** (g / 20.0) for g in gains) == pytest.approx(1.0)
 
 
+@pytest.mark.parametrize("gain_db", [6.0, -200.0])  # above the 0 dB ceiling; below the mute floor
+def test_commissioning_config_rejects_out_of_bound_audible_gain(gain_db):
+    preset = _preset(_two_way_preset())
+    with pytest.raises(ActiveSpeakerConfigError):
+        emit_active_speaker_commissioning_config(
+            preset,
+            playback_device=ACTIVE_PCM,
+            audible_outputs=set(audible_outputs_for_role(preset, "woofer")),
+            audible_gain_db=gain_db,
+        )
+
+
 def test_commissioning_config_rejects_outputd_lane():
     preset = _preset(_two_way_preset())
     # The existing stereo content lane must never be used as an active playback
