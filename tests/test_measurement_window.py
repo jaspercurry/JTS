@@ -89,26 +89,6 @@ async def test_skip_both_leaves_only_the_volume_hold(monkeypatch, hold_calls):
     ]
 
 
-async def test_pause_and_resume_voice(monkeypatch):
-    uds_calls: list[str] = []
-
-    async def fake_uds(path, cmd, **kw):
-        uds_calls.append(cmd)
-        return {"result": "ok"}
-
-    monkeypatch.setattr(coordinator, "_voice_uds_command", fake_uds)
-
-    async with measurement_window():
-        pass
-
-    assert "STATUS" in uds_calls
-    assert "MEASURE_PAUSE" in uds_calls
-    assert "MEASURE_RESUME" in uds_calls
-    pause_idx = uds_calls.index("MEASURE_PAUSE")
-    resume_idx = uds_calls.index("MEASURE_RESUME")
-    assert pause_idx < resume_idx
-
-
 async def test_long_window_renews_voice_measurement_lease(monkeypatch):
     """Human capture setup may outlast the voice daemon's auto-clear timer."""
     uds_calls: list[str] = []
@@ -120,7 +100,7 @@ async def test_long_window_renews_voice_measurement_lease(monkeypatch):
             return {"state": "WAKE"}
         if cmd == "MEASURE_PAUSE" and uds_calls.count("MEASURE_PAUSE") >= 2:
             lease_renewed.set()
-        return {"result": "ok"}
+        return {"result": "ok", "drained": True}
 
     monkeypatch.setattr(coordinator, "_voice_uds_command", fake_uds)
     monkeypatch.setattr(coordinator, "MEASUREMENT_LEASE_REFRESH_SEC", 0.01)
@@ -137,43 +117,6 @@ async def test_long_window_renews_voice_measurement_lease(monkeypatch):
 
     assert uds_calls.count("MEASURE_PAUSE") >= 2
     assert uds_calls[-1] == "MEASURE_RESUME"
-
-
-async def test_lease_refresh_failure_retries_and_still_restores(monkeypatch):
-    """A malformed/empty renewal cannot strand voice paused."""
-    uds_calls: list[str] = []
-    pause_calls = 0
-    third_pause_call = asyncio.Event()
-
-    async def fake_uds(path, cmd, **kw):
-        nonlocal pause_calls
-        uds_calls.append(cmd)
-        if cmd == "STATUS":
-            return {"state": "WAKE"}
-        if cmd == "MEASURE_PAUSE":
-            pause_calls += 1
-            if pause_calls == 2:
-                raise RuntimeError("empty response")
-            if pause_calls >= 3:
-                third_pause_call.set()
-        return {"result": "ok"}
-
-    monkeypatch.setattr(coordinator, "_voice_uds_command", fake_uds)
-    monkeypatch.setattr(coordinator, "MEASUREMENT_LEASE_REFRESH_SEC", 0.01)
-    monkeypatch.setattr(coordinator, "MEASUREMENT_LEASE_RETRY_SEC", 0.005)
-
-    # The retry loop is real (both delays above are just shrunk to keep the
-    # test fast) — wait on the observable the test cares about (a 3rd
-    # MEASURE_PAUSE, proving the 2nd call's failure was retried) instead of a
-    # fixed wall-clock sleep racing that same loop. A fixed window flaked
-    # under load (#1909): scheduling jitter could leave pause_calls at 2 when
-    # the window closed and the lease-refresh task got cancelled. The bound
-    # here is a hang-breaker, not a timing assertion — see tests/_async_wait.py.
-    async with measurement_window(skip_music_isolation=True):
-        await wait_signalled(third_pause_call, "third MEASURE_PAUSE retry call")
-
-    assert pause_calls >= 3
-    assert "MEASURE_RESUME" in uds_calls
 
 
 async def test_measurement_gate_uses_mux_owned_diagnostic_selection(monkeypatch):
@@ -693,7 +636,9 @@ async def test_resume_runs_even_on_exception(monkeypatch):
 
     async def fake_uds(path, cmd, **kw):
         uds_calls.append(cmd)
-        return {"result": "ok"}
+        if cmd == "STATUS":
+            return {"state": "WAKE"}
+        return {"result": "ok", "drained": True}
 
     monkeypatch.setattr(coordinator, "_voice_uds_command", fake_uds)
 
@@ -719,19 +664,6 @@ async def test_active_voice_session_blocks_window(monkeypatch):
             pass
     assert exc.value.reason == "voice_session_active"
 
-async def test_voice_daemon_unreachable_is_tolerated(monkeypatch):
-    """If voice_daemon is not running, that means there's no session
-    to interrupt and no WakeLoop to pause. The mux-isolated window opens."""
-
-    async def fake_uds(path, cmd, **kw):
-        raise FileNotFoundError("no voice daemon")
-
-    monkeypatch.setattr(coordinator, "_voice_uds_command", fake_uds)
-
-    async with measurement_window():
-        pass
-
-
 @pytest.mark.parametrize(
     "status,reason",
     [
@@ -743,7 +675,7 @@ async def test_voice_daemon_unreachable_is_tolerated(monkeypatch):
     ],
     ids=["unreachable", "malformed", "missing", "unknown", "session"],
 )
-async def test_strict_voice_status_fails_before_mux_acquire(monkeypatch, status, reason):
+async def test_voice_status_failure_refuses_before_mux_acquire(monkeypatch, status, reason):
     acquired: list[bool] = []
 
     async def fake_uds(_path, cmd, **_kwargs):
@@ -761,9 +693,8 @@ async def test_strict_voice_status_fails_before_mux_acquire(monkeypatch, status,
     with pytest.raises(MeasurementWindowError) as exc:
         async with measurement_window(
             gate_owner="doctor-aec-probe",
-            require_voice_pause=True,
         ):
-            pytest.fail("strict STATUS failure must not open the window")
+            pytest.fail("a STATUS failure must not open the window")
 
     assert exc.value.reason == reason
     assert acquired == []
@@ -777,13 +708,14 @@ async def test_strict_voice_status_fails_before_mux_acquire(monkeypatch, status,
         {},
         {"result": "BUSY"},
         {"result": "ok"},
+        {"result": "ok", "drained": False},
     ],
     ids=[
         "unreachable", "malformed", "missing", "busy",
-        "old-daemon-missing-drain-proof",
+        "missing-drain-proof", "drain-timeout",
     ],
 )
-async def test_strict_pause_failure_resumes_and_releases_exact_owner(
+async def test_pause_failure_resumes_and_releases_exact_owner(
     monkeypatch, pause_reply
 ):
     events: list[str] = []
@@ -811,9 +743,8 @@ async def test_strict_pause_failure_resumes_and_releases_exact_owner(
     with pytest.raises(MeasurementWindowError) as exc:
         async with measurement_window(
             gate_owner="doctor-aec-probe",
-            require_voice_pause=True,
         ):
-            pytest.fail("strict PAUSE failure must not open the window")
+            pytest.fail("a PAUSE failure must not open the window")
 
     assert exc.value.reason == "voice_pause_failed"
     assert events == [
@@ -825,50 +756,7 @@ async def test_strict_pause_failure_resumes_and_releases_exact_owner(
     ]
 
 
-async def test_permissive_window_owns_cleanup_after_voice_drain_timeout(
-    monkeypatch,
-):
-    calls: list[str] = []
-
-    async def fake_uds(_path, cmd, **_kwargs):
-        calls.append(cmd)
-        if cmd == "STATUS":
-            return {"state": "WAKE"}
-        if cmd == "MEASURE_PAUSE":
-            return {"result": "ok", "drained": False}
-        return {"result": "ok"}
-
-    monkeypatch.setattr(coordinator, "_voice_uds_command", fake_uds)
-
-    async with measurement_window():
-        calls.append("body")
-
-    assert calls == [
-        "STATUS",
-        "MEASURE_PAUSE",
-        "body",
-        "MEASURE_RESUME",
-    ]
-
-
-async def test_permissive_window_accepts_old_daemon_pause_reply(monkeypatch):
-    calls: list[str] = []
-
-    async def fake_uds(_path, cmd, **_kwargs):
-        calls.append(cmd)
-        if cmd == "STATUS":
-            return {"state": "WAKE"}
-        return {"result": "ok"}
-
-    monkeypatch.setattr(coordinator, "_voice_uds_command", fake_uds)
-
-    async with measurement_window():
-        calls.append("body")
-
-    assert calls == ["STATUS", "MEASURE_PAUSE", "body", "MEASURE_RESUME"]
-
-
-async def test_strict_window_orders_isolation_around_body(monkeypatch):
+async def test_window_orders_isolation_around_body(monkeypatch):
     events: list[str] = []
 
     async def fake_uds(_path, cmd, **_kwargs):
@@ -891,7 +779,6 @@ async def test_strict_window_orders_isolation_around_body(monkeypatch):
 
     async with measurement_window(
         gate_owner="doctor-aec-probe",
-        require_voice_pause=True,
     ):
         events.append("body")
 
@@ -905,7 +792,7 @@ async def test_strict_window_orders_isolation_around_body(monkeypatch):
     ]
 
 
-async def test_strict_voice_renewal_failure_aborts_and_restores(monkeypatch):
+async def test_voice_renewal_failure_aborts_and_restores(monkeypatch):
     events: list[str] = []
     pause_calls = 0
 
@@ -935,7 +822,6 @@ async def test_strict_voice_renewal_failure_aborts_and_restores(monkeypatch):
     with pytest.raises(MeasurementWindowError) as exc:
         async with measurement_window(
             gate_owner="doctor-aec-probe",
-            require_voice_pause=True,
         ):
             await asyncio.sleep(1.0)
     assert exc.value.reason == "voice_lease_lost"
@@ -945,7 +831,7 @@ async def test_strict_voice_renewal_failure_aborts_and_restores(monkeypatch):
     assert "release:doctor-aec-probe:False" in events
 
 
-async def test_strict_window_cancellation_restores_voice_and_mux(monkeypatch):
+async def test_window_cancellation_restores_voice_and_mux(monkeypatch):
     events: list[str] = []
     entered = asyncio.Event()
 
@@ -966,7 +852,6 @@ async def test_strict_window_cancellation_restores_voice_and_mux(monkeypatch):
     async def hold_window():
         async with measurement_window(
             gate_owner="doctor-aec-probe",
-            require_voice_pause=True,
         ):
             entered.set()
             await asyncio.Event().wait()
@@ -976,7 +861,7 @@ async def test_strict_window_cancellation_restores_voice_and_mux(monkeypatch):
     monkeypatch.setattr(coordinator, "_release_measurement_gate", release)
 
     task = asyncio.create_task(hold_window())
-    await wait_signalled(entered, "strict window entry", producer=task)
+    await wait_signalled(entered, "window entry", producer=task)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task

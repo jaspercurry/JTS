@@ -103,7 +103,7 @@ async def isolation_hold(
     # write like any other.
     # Where jasper-voice runs, a voice pause the window cannot hold, at entry or on
     # renewal, ends the run into the restore below (#5925, comment 5921678274).
-    async with measurement_window(require_voice_pause=not voice_parked_no_mic()):
+    async with measurement_window(skip_voice_pause=voice_parked_no_mic()):
         await plan.enforce_ceiling(volume_door)
         body_error: BaseException | None = None
         try:
