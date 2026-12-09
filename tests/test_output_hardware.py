@@ -325,6 +325,37 @@ def test_dual_apple_same_bus_gate_follows_the_composite_profile_field(
     assert state.status == ("partial" if expect_blocker else "ready")
 
 
+_UNKNOWN_USB_DAC = OutputCardFact(card_id="Stranger", vendor_id="1234", product_id="5678")
+_XVF3800_CARD = OutputCardFact(card_id="Array", vendor_id="2886", product_id="001a")
+_GADGET_CARD = OutputCardFact(card_id="UAC2Gadget")
+
+
+@pytest.mark.parametrize(
+    ("cards", "profile_id", "status", "selected", "blockers"),
+    [
+        ([_UNKNOWN_USB_DAC, _XVF3800_CARD, _GADGET_CARD],
+         dac.GENERIC_USB_STEREO_ID, "ready", "Stranger", set()),
+        ([_XVF3800_CARD], "unknown", "missing", None, set()),
+        ([_GADGET_CARD], "unknown", "missing", None, set()),
+        ([_UNKNOWN_USB_DAC, dataclasses.replace(_UNKNOWN_USB_DAC, card_id="Other")],
+         "unknown", "partial", None, {"multiple_unregistered_usb_dacs"}),
+    ],
+)
+def test_classify_unregistered_usb_playback_card_as_generic_stereo(
+    cards: list[OutputCardFact],
+    profile_id: str,
+    status: str,
+    selected: str | None,
+    blockers: set[str],
+) -> None:
+    state = classify_output_cards(cards)
+
+    assert state.profile_id == profile_id
+    assert state.status == status
+    assert state.selected_card_id == selected
+    assert {issue["code"] for issue in state.issues} == blockers
+
+
 def test_classify_more_than_two_apple_dacs_is_not_auto_promoted() -> None:
     state = classify_output_cards([
         OutputCardFact(card_id="A", device_id=APPLE_USB_C_DONGLE_DEVICE_ID),

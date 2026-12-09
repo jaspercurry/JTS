@@ -18,6 +18,7 @@ from jasper.audio_hardware.dac import (
     APPLE_USB_C_DONGLE_ID,
     DUAL_APPLE_USB_C_DAC_4CH,
     DUAL_APPLE_USB_C_DAC_4CH_ID,
+    GENERIC_USB_STEREO,
     HIFIBERRY_DAC8X,
     HIFIBERRY_DAC8X_ID,
     HIFIBERRY_DAC8X_STUDIO,
@@ -40,7 +41,21 @@ def test_registry_contains_current_output_profiles_in_stable_order() -> None:
         HIFIBERRY_DAC8X_STUDIO,
         INNOMAKER_HIFI_AMP_PRO,
         DUAL_APPLE_USB_C_DAC_4CH,
+        GENERIC_USB_STEREO,
     )
+
+
+def test_generic_usb_stereo_writes_no_mixer_and_arms_no_active_lane() -> None:
+    assert GENERIC_USB_STEREO.mixer_controls == ()
+    assert GENERIC_USB_STEREO.supports_active_outputd_lane is False
+    assert dac.active_outputd_lane_channels_for(GENERIC_USB_STEREO.id) is None
+    assert GENERIC_USB_STEREO.usb_ids == ()
+    assert GENERIC_USB_STEREO.latency_floor is None
+    assert (GENERIC_USB_STEREO.final_edge_format, GENERIC_USB_STEREO.outputd_sink) == (
+        "S16_LE",
+        "single_alsa",
+    )
+    assert dac.profile_for_card_label("Some USB Audio DAC") is None
 
 
 def test_lookup_helpers_are_pure_and_unknown_safe() -> None:
@@ -365,7 +380,9 @@ def test_every_single_profile_label_matches_exactly_one_profile() -> None:
     a second silent inheritance.
     """
     single_ids = {
-        profile.id for profile in dac.all_profiles() if profile.kind == "single"
+        profile.id
+        for profile in dac.all_profiles()
+        if profile.kind == "single" and profile.supported_card_matches
     }
     assert set(_PROFILE_LABEL_SAMPLES) == single_ids, (
         "every single-kind profile needs label samples; missing "

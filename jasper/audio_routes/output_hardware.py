@@ -22,6 +22,7 @@ from jasper.audio_hardware.dac import (
     APPLE_USB_C_DONGLE_ID,
     DUAL_APPLE_USB_C_DAC_4CH,
     DUAL_APPLE_USB_C_DAC_4CH_ID,
+    GENERIC_USB_STEREO,
     DacProfile,
     MixerControl,
     mixer_control_groups_for,
@@ -33,6 +34,7 @@ from jasper.audio_hardware.usb_port_role import (
     UsbPortRoleState,
     resolve_system_usb_port_role,
 )
+from jasper.mics.xvf3800 import USB_VID_PIDS as _XVF3800_USB_VID_PIDS
 from jasper.platform.json_fields import (
     issue as _issue,
     utc_now_iso,
@@ -51,6 +53,9 @@ APPLE_USB_VENDOR_ID, APPLE_USB_PRODUCT_ID = APPLE_USB_C_DONGLE.usb_ids[0].split(
     ":",
     1,
 )
+
+# The mic array's own playback interface is never a final-output DAC.
+_MIC_USB_VENDOR_IDS = frozenset(pair.split(":", 1)[0] for pair in _XVF3800_USB_VID_PIDS)
 
 
 def normalize_output_device_id(raw: str | None) -> str:
@@ -372,6 +377,18 @@ def _registered_single_dac_cards(
     return tuple(out)
 
 
+def _unregistered_usb_dac_cards(
+    cards: tuple[OutputCardFact, ...],
+) -> tuple[OutputCardFact, ...]:
+    return tuple(
+        card
+        for card in cards
+        if card.vendor_id
+        and card.vendor_id.lower() not in _MIC_USB_VENDOR_IDS
+        and _dac_profile_by_id(card.device_id) is None
+    )
+
+
 def _single_dac_state(
     card: OutputCardFact,
     profile: DacProfile,
@@ -510,6 +527,33 @@ def classify_output_cards(
                     "blocker",
                     "too_many_apple_dacs",
                     "more than two Apple DACs are attached; 3-DAC/subwoofer output is not supported yet",
+                ),
+            ),
+            observed_at=observed_at,
+        )
+
+    unregistered = _unregistered_usb_dac_cards(facts)
+    if len(unregistered) == 1:
+        return _single_dac_state(
+            unregistered[0],
+            GENERIC_USB_STEREO,
+            apple_dac_count=0,
+            observed_at=observed_at,
+        )
+    if len(unregistered) > 1:
+        return OutputHardwareState(
+            profile_id="unknown",
+            profile_label="Multiple unregistered USB DACs",
+            status="partial",
+            physical_output_count=0,
+            child_devices=unregistered,
+            issues=(
+                _issue(
+                    "blocker",
+                    "multiple_unregistered_usb_dacs",
+                    "more than one unregistered USB playback device is attached "
+                    f"({', '.join(card.card_id for card in unregistered)}); "
+                    "leave only the intended final-output DAC attached",
                 ),
             ),
             observed_at=observed_at,

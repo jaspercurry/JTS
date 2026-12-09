@@ -475,7 +475,9 @@ That module owns detection (ALSA card label, HAT EEPROM product, or the
 wizard's I2S HAT toggle), each row's `final_edge_format` and `latency_floor`,
 and the lookup functions the wizard, classifier and boot-config writer resolve
 rows through — so a new row needs no change outside it (ADR-0234). Its row
-comments are the registry's own documentation; read them there.
+comments are the registry's own documentation; read them there. A USB DAC
+that no row claims plays as the `generic_usb_stereo` row when it is the only
+one attached: stereo S16_LE at 48 kHz, no mixer pins, no active crossover.
 
 ## AEC bridge implications
 

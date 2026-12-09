@@ -7,7 +7,7 @@
 This module is deliberately IO-free. It describes known output hardware
 capabilities and quirks; it does not probe ALSA, read env files, render
 system config, or restart services. Runtime ownership stays with
-``jasper.audio_routes.output_topology``, ``jasper.audio_routes.output_hardware`` once landed,
+``jasper.audio_routes.output_topology``, ``jasper.audio_routes.output_hardware``,
 ``jasper-audio-hardware-reconcile``, and ``jasper-outputd``.
 """
 from __future__ import annotations
@@ -24,6 +24,7 @@ HIFIBERRY_DAC8X_ID = "hifiberry_dac8x"
 HIFIBERRY_DAC8X_STUDIO_ID = "hifiberry_dac8x_studio"
 INNOMAKER_HIFI_AMP_PRO_ID = "innomaker_hifi_amp_pro"
 DUAL_APPLE_USB_C_DAC_4CH_ID = "dual_apple_usb_c_dac_4ch"
+GENERIC_USB_STEREO_ID = "generic_usb_stereo"
 
 # Apple's assigned vendor:product id for the USB-C -> 3.5mm dongle (both the
 # single and dual profiles are this same silicon). udev cannot import a
@@ -252,10 +253,6 @@ class DacProfile:
             )
         if not self.outputd_sink.strip():
             raise ValueError(f"{self.id}: outputd_sink is required")
-        if not self.supported_card_matches and not self.child_profile_ids:
-            raise ValueError(
-                f"{self.id}: supported_card_matches or child_profile_ids required"
-            )
         for pattern in self.supported_card_matches:
             re.compile(pattern, re.IGNORECASE)
         for pattern in self.eeprom_gated_card_matches:
@@ -660,12 +657,32 @@ DUAL_APPLE_USB_C_DAC_4CH = DacProfile(
 )
 
 
+# Any one USB playback card no other row claims. It matches no label: the
+# classifier picks it only when nothing registered is attached. No mixer pins
+# (the DAC's own hardware level stays where its owner left it), no active lane
+# (no active graph, so no driver-cap path, can arm on unknown hardware), and the
+# S16_LE / 48 kHz / packaged-latency edge every USB Audio Class DAC opens. One
+# that refuses it parks outputd at exit 78, naming the DAC.
+GENERIC_USB_STEREO = DacProfile(
+    id=GENERIC_USB_STEREO_ID,
+    label="Generic USB stereo DAC",
+    kind="single",
+    physical_output_count=2,
+    coherent_clock_domain=True,
+    clock_domain_label="Single USB audio device clock",
+    clock_domain_contract="single_device",
+    outputd_sink="single_alsa",
+    supported_card_matches=(),
+)
+
+
 REGISTRY: tuple[DacProfile, ...] = (
     APPLE_USB_C_DONGLE,
     HIFIBERRY_DAC8X,
     HIFIBERRY_DAC8X_STUDIO,
     INNOMAKER_HIFI_AMP_PRO,
     DUAL_APPLE_USB_C_DAC_4CH,
+    GENERIC_USB_STEREO,
 )
 
 
