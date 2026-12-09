@@ -24,8 +24,8 @@ revalidated by nginx). Polling is client-side (fetch /data.json every 5 s);
 the server keeps a thin proxy connection to jasper-control on
 127.0.0.1:8780.
 
-Hosted by jasper-web (`jasper/web/__main__.py`), whose idle window is set
-by this dashboard.
+Hosted by jasper-web (`jasper/web/__main__.py`); its idle exit and cold
+start apply.
 """
 from __future__ import annotations
 

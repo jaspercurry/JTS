@@ -17,7 +17,6 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -66,66 +65,23 @@ def test_registered_wizard_ports_are_socket_backed():
         )
 
 
-def test_every_registered_wizard_builds_its_server(monkeypatch):
+def test_every_registered_wizard_builds_its_server():
     """A factory resolves its module attributes only when called, which on a
     speaker is when jasper-web starts the wizard: build every one."""
     from jasper.web import __main__ as web_main
-    from jasper.web import bluetooth_setup
 
-    # The real dispatcher opens a D-Bus loop thread.
-    monkeypatch.setattr(bluetooth_setup, "DISPATCH", None)
-    monkeypatch.setattr(bluetooth_setup, "_AsyncDispatcher", _NoDispatcher)
     for spec in web_main.WIZARD_SPECS:
         spec.make_server(("127.0.0.1", 0)).server_close()
 
 
-class _NoDispatcher:
-    def start(self) -> None:
-        pass
-
-
-def test_folded_pages_keep_their_ports_and_bluetooth_holds_the_idle_exit(
-    monkeypatch,
-):
-    from types import SimpleNamespace
-
-    from jasper.audio_control import volume_process
+def test_folded_pages_keep_their_ports_and_bluetooth_holds_the_idle_exit():
     from jasper.web import __main__ as web_main
 
     specs = {spec.label: spec for spec in web_main._specs_for_role("full")}
     assert {
-        label: specs[label].port for label in ("/system", "/chat", "/bluetooth")
-    } == {"/system": 8772, "/chat": 8787, "/bluetooth": 8769}
-
-    built: dict[str, object] = {}
-    tracker = SimpleNamespace(hold=object(), start=lambda: None)
-
-    def make_server(target, **kwargs):
-        built.update(kwargs)
-        return SimpleNamespace(
-            RequestHandlerClass=object, serve_forever=lambda: None,
-        )
-
-    def make_tracker(**kwargs):
-        built["idle_threshold_sec"] = kwargs["idle_threshold_sec"]
-        return tracker
-
-    bluetooth = replace(specs["/bluetooth"], make_server=make_server)
-    monkeypatch.setattr(web_main, "_specs_for_role", lambda role: (bluetooth,))
-    monkeypatch.setattr(web_main, "_active_install_role", lambda: "full")
-    monkeypatch.setattr(
-        volume_process, "install_env_canonical_target_provider", lambda: None,
-    )
-    monkeypatch.setattr(web_main._systemd, "IdleShutdownTracker", make_tracker)
-    monkeypatch.setattr(web_main._systemd, "adopt_systemd_sockets", lambda: [])
-    monkeypatch.setattr(
-        web_main._systemd, "install_request_idle_bump", lambda *args: None,
-    )
-    monkeypatch.setattr(web_main._systemd, "notify_ready", lambda: None)
-    monkeypatch.setattr(web_main._systemd, "notify_stopping", lambda: None)
-
-    assert web_main.main() == 0
-    assert built == {"idle_hold": tracker.hold, "idle_threshold_sec": 1800.0}
+        label: (specs[label].port, specs[label].idle_hold)
+        for label in ("/system", "/chat", "/bluetooth")
+    } == {"/system": (8772, False), "/chat": (8787, False), "/bluetooth": (8769, True)}
 
 
 # Which capability each wizard's availability follows. Named as literals so

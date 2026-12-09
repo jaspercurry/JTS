@@ -2204,3 +2204,21 @@ def test_post_bad_csrf_is_rejected(monkeypatch):
     assert h.status == int(http.HTTPStatus.FORBIDDEN)
     # Engine was never touched.
     assert fake.engine.calls == []
+
+
+def test_dispatcher_starts_on_first_dispatch_not_with_the_server(monkeypatch):
+    started: list[object] = []
+
+    class _CountingDispatcher:
+        def start(self) -> None:
+            started.append(self)
+
+    monkeypatch.setattr(bluetooth_setup, "DISPATCH", None)
+    monkeypatch.setattr(bluetooth_setup, "_AsyncDispatcher", _CountingDispatcher)
+
+    bluetooth_setup.make_server(("127.0.0.1", 0)).server_close()
+    assert started == []
+
+    first = bluetooth_setup._dispatch()
+    assert bluetooth_setup._dispatch() is first
+    assert started == [first]

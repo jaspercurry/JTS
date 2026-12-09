@@ -15,7 +15,7 @@ name — see ``WizardSpec.requires``.
 Socket activation:
   When started by `jasper-web.socket` (systemd), the listening sockets
   for all ports are handed to us via LISTEN_FDS at process start.
-  We adopt them by matching `getsockname()` port → wizard. After 30 min
+  We adopt them by matching `getsockname()` port → wizard. After 10 min
   of no incoming requests on any wizard, the process exits cleanly and
   systemd's .socket goes back to listening — saving ~60-90 MB Pss when
   no one's using a setup page. Falls back to direct bind when launched
@@ -71,10 +71,6 @@ from . import (
 from jasper.platform.logging_setup import configure_logging
 
 logger = logging.getLogger(__name__)
-
-# Longer than systemd.DEFAULT_IDLE_SHUTDOWN_SEC: /system/ is a monitoring
-# surface a user may leave open in a tab.
-IDLE_SHUTDOWN_SEC = 1800.0
 
 
 @dataclass(frozen=True)
@@ -153,13 +149,6 @@ def _make_system_server(target: object) -> ThreadingHTTPServer:
     )
 
 
-def _make_bluetooth_server(
-    target: object, *, idle_hold=_systemd.no_hold,
-) -> ThreadingHTTPServer:
-    bluetooth_setup.start_dispatcher()
-    return bluetooth_setup.make_server(target, idle_hold=idle_hold)
-
-
 def _make_wake_server(target: object) -> ThreadingHTTPServer:
     from . import wake_setup  # lazy: only a wake-detection tier builds it
 
@@ -193,7 +182,8 @@ WIZARD_SPECS: tuple[WizardSpec, ...] = (
     WizardSpec("/system", 8772, _make_system_server, requires=None),
     WizardSpec("/chat", 8787, chat_setup.make_server, requires=None),
     WizardSpec(
-        "/bluetooth", 8769, _make_bluetooth_server, requires=None, idle_hold=True,
+        "/bluetooth", 8769, bluetooth_setup.make_server, requires=None,
+        idle_hold=True,
     ),
 )
 
@@ -260,7 +250,7 @@ def main() -> int:
 
     # Built before the servers so /sound's handler can hold the process up
     # across audition work a request starts but never awaits (issue #1854).
-    tracker = _systemd.IdleShutdownTracker(idle_threshold_sec=IDLE_SHUTDOWN_SEC)
+    tracker = _systemd.IdleShutdownTracker()
     servers: list[tuple[WizardSpec, int, ThreadingHTTPServer]] = []
     for spec in specs:
         port = spec.port

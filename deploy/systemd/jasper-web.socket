@@ -1,7 +1,7 @@
 [Unit]
 Description=Jasper web settings host (setup wizards, system dashboard, chat history, Bluetooth) — socket
 # When any of these ports gets a connection, systemd will activate
-# jasper-web.service to handle it. The service exits after 30 min
+# jasper-web.service to handle it. The service exits after 10 min
 # of no activity; this .socket stays listening throughout, so
 # nginx-fronted requests transparently re-spawn the daemon.
 

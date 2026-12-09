@@ -102,6 +102,7 @@ retire_leftovers() {
     local unit
     for unit in "${JASPER_RETIRED_UNITS[@]}"; do
         systemctl disable --now "${unit}" >/dev/null 2>&1 || true
+        systemctl reset-failed "${unit}" 2>/dev/null || true
     done
     rm -rf -- "${JASPER_RETIRED_FILES[@]}" || true
 }

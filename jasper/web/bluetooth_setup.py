@@ -421,14 +421,20 @@ class _AsyncDispatcher:
         return self._engine
 
 
-# Module-level singleton populated by `start_dispatcher()`.
+# Started on first use, so only /bluetooth/ waits for the BlueZ bootstrap
+# (up to ~15 s); the other jasper-web pages never do.
 DISPATCH: _AsyncDispatcher | None = None
+_DISPATCH_LOCK = threading.Lock()
 
 
 def _dispatch() -> _AsyncDispatcher:
-    if DISPATCH is None:
-        raise RuntimeError("bluetooth dispatcher not initialised")
-    return DISPATCH
+    global DISPATCH
+    with _DISPATCH_LOCK:
+        if DISPATCH is None:
+            dispatcher = _AsyncDispatcher()
+            dispatcher.start()
+            DISPATCH = dispatcher
+        return DISPATCH
 
 
 # ============================================================
@@ -1294,9 +1300,3 @@ def make_server(target, *, idle_hold=systemd.no_hold) -> ThreadingHTTPServer:
     """Build the /bluetooth server. `target` is a socket / (host, port) tuple
     / int port per systemd.make_http_server's contract."""
     return systemd.make_http_server(target, _make_handler(idle_hold=idle_hold))
-
-
-def start_dispatcher() -> None:
-    global DISPATCH
-    DISPATCH = _AsyncDispatcher()
-    DISPATCH.start()
