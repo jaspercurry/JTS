@@ -1750,41 +1750,6 @@ def _startup_anchor_site(topology, out_dir, *, playback_device=None):
     return call_site
 
 
-def _driver_commissioning_site(topology, out_dir, *, playback_device):
-    """Drive ``prepare_driver_commissioning_config``'s emit at ``playback_device``.
-
-    The AUDIBLE per-driver emit (#2412), and the seventh site in the walk. It
-    forwarded only the device NAME, so every other half of its device contract
-    — the capture lane, the two formats, the chunk/target/queue geometry — took
-    the emitter's snd-aloop defaults.
-
-    ``playback_device`` is REQUIRED here rather than defaulted, which is the one
-    way this entry differs from its six siblings, and the reason is historical:
-    this builder used to carry a ``commissioning_transport_supported`` gate that
-    refused every member of ``RING_PCM_DEVICES`` before the emitter was reached,
-    so the ring would have recorded no kwargs at all and the walk drove it on
-    the ALSA active lane. #2412's Wave 3 replaced that refusal with a both-ends
-    coherence proof, so the ring is reachable here and the walk drives it there
-    like its siblings — the arm where every field's answer differs from the
-    emitter's default, which is what makes a dropped field visible. The explicit
-    parameter stays because a caller passing the device it means is clearer than
-    one relying on the marker, and because the ALSA arm is still worth driving.
-    """
-    from jasper.active_speaker.staging import prepare_driver_commissioning_config
-
-    def call_site():
-        prepare_driver_commissioning_config(
-            topology,
-            speaker_group_id="mono",
-            role="woofer",
-            playback_device=playback_device,
-            config_dir=out_dir,
-            run_config_check=False,
-        )
-
-    return call_site
-
-
 def _recorded_emit_kwargs(
     monkeypatch, call_site, emitter="emit_active_speaker_baseline_config"
 ):
@@ -2029,15 +1994,6 @@ def test_every_emit_devices_field_reaches_the_emitter(tmp_path, monkeypatch):
         ),
         "stage_protected_startup_config(boot anchor)": (
             _startup_anchor_site(topology, tmp_path / "anchor"),
-            "emit_active_speaker_commissioning_config",
-            RING_ACTIVE_PLAYBACK_DEVICE,
-        ),
-        "prepare_driver_commissioning_config(audible emit)": (
-            _driver_commissioning_site(
-                topology,
-                tmp_path / "commission",
-                playback_device=RING_ACTIVE_PLAYBACK_DEVICE,
-            ),
             "emit_active_speaker_commissioning_config",
             RING_ACTIVE_PLAYBACK_DEVICE,
         ),

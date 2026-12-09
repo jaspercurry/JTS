@@ -34,8 +34,7 @@ def reset_measurement_journey() -> dict[str, Any]:
     restarts the guided capture flow — comparison set, driver captures,
     summed validation, and the compiled-but-not-loaded protected candidate —
     without losing driver research (``design_draft``) or disturbing whatever
-    audio graph is currently applied/loaded (``baseline_profile``,
-    ``startup_load``). See ``jasper.active_speaker.reset`` for the
+    audio graph is currently applied (``baseline_profile``). See ``jasper.active_speaker.reset`` for the
     artifact-by-artifact rationale.
 
     Callers MUST stop any in-flight capture session before calling this —
@@ -56,7 +55,7 @@ def reset_measurement_journey() -> dict[str, Any]:
     # UI must not paint that green. ``cleared`` are the files this call removed;
     # ``missing`` were already absent (also fine); ``errors`` are the honest
     # failures. ``kept`` is the by-design KEEP set (design_draft, baseline_profile,
-    # startup_load), which this call never touches.
+    # measurement_geometry), which this call never touches.
     cleared_ids = sorted(e["id"] for e in reset_result.get("cleared", []))
     missing_ids = sorted(e["id"] for e in reset_result.get("missing", []))
     error_ids = sorted(e["id"] for e in reset_result.get("errors", []))

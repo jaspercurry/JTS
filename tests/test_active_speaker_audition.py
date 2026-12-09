@@ -827,10 +827,10 @@ def test_compare_restore_and_takeover(compare_box, monkeypatch, exit_kind):
 
 
 @pytest.mark.parametrize("state", ["off", "on"])
-@pytest.mark.parametrize("code", ["audition_measurement_session_active", "audition_commission_load_active"])
-def test_compare_interlocks_on_every_flip(compare_box, monkeypatch, state, code):
+def test_compare_interlocks_on_every_flip(compare_box, monkeypatch, state):
     from jasper.active_speaker import audition
 
+    code = audition.REFUSE_MEASUREMENT_ACTIVE
     cam, _, applied, path = compare_box
     def refused():
         raise AuditionRefused(code, "claimed")

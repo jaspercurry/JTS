@@ -22,10 +22,6 @@ BASELINE_PROFILE_STATE_ENV = "JASPER_ACTIVE_SPEAKER_BASELINE_PROFILE_STATE"
 DEFAULT_BASELINE_PROFILE_STATE_PATH = Path(
     "/var/lib/jasper/active_speaker_baseline_profile.json"
 )
-STARTUP_LOAD_STATE_ENV = "JASPER_ACTIVE_SPEAKER_STARTUP_LOAD_STATE"
-DEFAULT_STARTUP_LOAD_STATE_PATH = Path(
-    "/var/lib/jasper/active_speaker_startup_load.json"
-)
 BASELINE_CONFIG_PATH_ENV = "JASPER_ACTIVE_SPEAKER_BASELINE_CONFIG_PATH"
 DEFAULT_BASELINE_CONFIG_PATH = CANONICAL_CAMILLA_CONFIG_DIR / "active_speaker_baseline.yml"
 AUDITION_STATE_ENV = "JASPER_ACTIVE_SPEAKER_AUDITION_STATE"
@@ -39,12 +35,6 @@ DEFAULT_CAMPAIGN_ROOT = Path("/var/lib/jasper/active_speaker/campaigns")
 def baseline_profile_state_path(path: str | Path | None = None) -> Path:
     return resolve_state_path(
         path, BASELINE_PROFILE_STATE_ENV, DEFAULT_BASELINE_PROFILE_STATE_PATH
-    )
-
-
-def startup_load_state_path(path: str | Path | None = None) -> Path:
-    return resolve_state_path(
-        path, STARTUP_LOAD_STATE_ENV, DEFAULT_STARTUP_LOAD_STATE_PATH
     )
 
 

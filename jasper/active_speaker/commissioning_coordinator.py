@@ -11,7 +11,6 @@ from typing import Any, Mapping
 from jasper.identity.reader import SPEAKER_SETUP_PAGE_PATH
 from .driver_safety import driver_floor_issues
 from .applied_identity import applied_identity
-from .calibration_level import load_calibration_level_state
 from .crossover_preview import build_crossover_preview
 from .design_draft import load_design_draft
 from jasper.audio_routes.output_topology import OutputTopology
@@ -72,9 +71,7 @@ def build_commissioning_view(
     *,
     design_draft: Mapping[str, Any] | None = None,
     crossover_preview: Mapping[str, Any] | None = None,
-    startup_load: Mapping[str, Any] | None = None,
     baseline_profile: Mapping[str, Any] | None = None,
-    calibration_level: Mapping[str, Any] | None = None,
     applied_profile: Mapping[str, Any] | None = None,
     applied_profile_verdict: str = "",
     recent_rounds: Mapping[str, Mapping[str, Any]] | None = None,
@@ -145,8 +142,6 @@ def build_commissioning_view(
                           "preview_ready": preview_ready, "driver_floors_declared": safety_ready},
         "driver_spacing_mm": (draft.get("manual_settings") or {}).get("driver_spacing_mm"),
         "rear_woofer_spacing_mm": (draft.get("manual_settings") or {}).get("rear_woofer_spacing_mm"),
-        "test_level": dict((calibration_level or {}).get("test_signal") or {}),
-        "runtime": {"startup_load": dict(startup_load or {})},
     }
 
 
@@ -155,13 +150,11 @@ def load_commissioning_view(topology: OutputTopology | None = None) -> dict[str,
     from jasper.active_speaker.applied_tune import compile_commissioning_profile  # lazy: import cost (graph compilation)
     from jasper.active_speaker.baseline_profile import load_applied_baseline_profile_state  # lazy: import cost
     from jasper.active_speaker.crossover_v2.round_inputs import latest_banked_rounds  # lazy: reader imports baseline
-    from jasper.active_speaker.startup_load import load_startup_load_state  # lazy: import cost (runtime_contract, staging)
 
     if topology is None:
         topology = load_output_topology()
     design_draft = load_design_draft(topology=topology)
     preview = build_crossover_preview(design_draft)
-    calibration_level = load_calibration_level_state()
     applied = load_applied_baseline_profile_state()
     baseline = compile_commissioning_profile(applied_profile=applied, topology=topology, design_draft=design_draft)
     programs = programs_for_topology(topology)
@@ -169,9 +162,7 @@ def load_commissioning_view(topology: OutputTopology | None = None) -> dict[str,
         topology,
         design_draft=design_draft,
         crossover_preview=preview,
-        startup_load={"state": load_startup_load_state()},
         baseline_profile=baseline,
-        calibration_level=calibration_level,
         applied_profile=applied,
         recent_rounds=latest_banked_rounds(applied_identity(applied) or {}, programs=programs, include_stale=True),
         programs=programs,

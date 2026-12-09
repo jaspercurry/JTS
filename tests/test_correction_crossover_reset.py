@@ -16,11 +16,9 @@ from jasper.web import correction_crossover_flow as flow
 
 _JOURNEY_ENVS = {
     "JASPER_ACTIVE_SPEAKER_STAGED_METADATA_PATH": "staged.json",
-    "JASPER_ACTIVE_SPEAKER_PATH_SAFETY_EVIDENCE": "path-safety.json",
 }
 _KEPT_ENVS = {
     "JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE": "design.json",
-    "JASPER_ACTIVE_SPEAKER_STARTUP_LOAD_STATE": "startup-load.json",
     "JASPER_ACTIVE_SPEAKER_BASELINE_PROFILE_STATE": "baseline.json",
 }
 
@@ -40,17 +38,13 @@ def test_reset_measurement_journey_clears_journey_keeps_driver_and_applied_state
     result = backend.reset_measurement_journey()
 
     assert result["status"] == "cleared"
-    assert sorted(result["cleared_ids"]) == [
-        "path_safety",
-        "staged_config",
-    ]
+    assert sorted(result["cleared_ids"]) == ["staged_config"]
     assert result["missing_ids"] == []
     assert result["error_ids"] == []
     assert sorted(result["kept_ids"]) == [
         "baseline_profile",
         "design_draft",
         "measurement_geometry",
-        "startup_load",
     ]
     for filename in _JOURNEY_ENVS.values():
         assert not (tmp_path / filename).exists()
@@ -66,13 +60,13 @@ def test_reset_measurement_journey_reports_actual_outcome_not_static_intent(
     as a full green clear (adversarial-review N1)."""
     _seed(monkeypatch, tmp_path)
     # Remove one journey file before the reset so it is already absent.
-    (tmp_path / _JOURNEY_ENVS["JASPER_ACTIVE_SPEAKER_PATH_SAFETY_EVIDENCE"]).unlink()
+    (tmp_path / _JOURNEY_ENVS["JASPER_ACTIVE_SPEAKER_STAGED_METADATA_PATH"]).unlink()
 
     result = backend.reset_measurement_journey()
 
     assert result["status"] == "cleared"  # already-absent is not an error
-    assert "path_safety" not in result["cleared_ids"]
-    assert result["missing_ids"] == ["path_safety"]
+    assert "staged_config" not in result["cleared_ids"]
+    assert result["missing_ids"] == ["staged_config"]
     assert result["error_ids"] == []
 
 
@@ -85,10 +79,10 @@ def test_handle_reset_returns_fresh_envelope_with_honest_reset_summary(
         "reset_measurement_journey",
         lambda: {
             "status": "partial",
-            "cleared_ids": ["staged_config"],
+            "cleared_ids": [],
             "missing_ids": [],
-            "error_ids": ["path_safety"],
-            "kept_ids": ["design_draft", "baseline_profile", "startup_load"],
+            "error_ids": ["staged_config"],
+            "kept_ids": ["design_draft", "baseline_profile"],
         },
     )
     monkeypatch.setattr(flow, "handle_status", lambda *, capture=None: ({}, 200))
@@ -110,10 +104,10 @@ def test_handle_reset_returns_fresh_envelope_with_honest_reset_summary(
     # and the errored file — the page branches on status != "cleared".
     assert payload["reset"] == {
         "status": "partial",
-        "cleared": ["staged_config"],
+        "cleared": [],
         "missing": [],
-        "errors": ["path_safety"],
-        "kept": ["design_draft", "baseline_profile", "startup_load"],
+        "errors": ["staged_config"],
+        "kept": ["design_draft", "baseline_profile"],
     }
 
 
