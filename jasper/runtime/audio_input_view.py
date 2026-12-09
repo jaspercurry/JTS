@@ -13,7 +13,6 @@ from __future__ import annotations
 from typing import Any, Mapping
 
 from jasper.runtime_config.audio_profile_state import (
-    PROFILE_CUSTOM,
     PROFILE_DIRECT_MIC,
     PROFILE_XVF_CHIP_AEC,
 )
@@ -93,8 +92,6 @@ def _echo_view(
     bridge_active: bool,
 ) -> dict[str, Any]:
     detected = bool(mic_view.get("detected"))
-    selection = str(profile.get("selection") or "")
-    requested = str(profile.get("requested") or "")
     active = str(profile.get("active") or "")
     state = str(profile.get("state") or "unknown")
     reason = str(profile.get("reason") or "")
@@ -106,13 +103,10 @@ def _echo_view(
         if profile.get("commission_recommended") and mic_view.get("chip_aec_capable")
         else str(profile.get("action") or "")
     )
-    managed_xvf = (
-        mic_view.get("kind") == "xvf3800" and selection != PROFILE_CUSTOM
-    )
-    chip_selected = managed_xvf or requested == PROFILE_XVF_CHIP_AEC
+    chip_available = bool(mic_view.get("chip_aec_capable"))
+    chip_selected = mic_view.get("kind") == "xvf3800" or chip_available
     chip_active = active == PROFILE_XVF_CHIP_AEC
     direct_active = active == PROFILE_DIRECT_MIC or state == "disabled"
-    chip_available = bool(mic_view.get("chip_aec_capable"))
 
     if not detected:
         mode = "no_mic"

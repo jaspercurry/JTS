@@ -10,7 +10,6 @@ import math
 import os
 import threading
 import time
-from dataclasses import replace
 from typing import Any, Iterator
 
 
@@ -18,23 +17,16 @@ from ..chip_aec import record as commission_record
 from ..aec.bridge_telemetry import read_bridge_stats
 from jasper.service_state.aec_ready import read_aec_bridge_ready
 from jasper.runtime_config.audio_profile_state import (
-    AEC_MODE_ENV,
-    AecIntent,
     PROFILE_DIRECT_MIC,
     PROFILE_XVF_CHIP_AEC,
-    RuntimeAecEnv,
     audio_profile_status,
-    infer_audio_input_profile,
-    intent_from_env,
-    normalize_audio_input_profile,
     probe_xvf_mic,
-    resolve_audio_input_intent,
     runtime_env_from_mapping,
 )
 from jasper.platform.atomic_io import read_json_mapping
 from jasper.runtime.audio_input_view import build_microphone_settings_view
 from jasper.platform.env_file import read_env_file
-from jasper.platform.env_load import env_file_path, read_env_file_state, DEFAULT_AEC_MODE_PATH
+from jasper.platform.env_load import env_file_path
 from jasper.audio_routes.usb_mic import (
     build_usb_mic_status,
     read_usb_mic_leg,
@@ -47,7 +39,6 @@ from ..mics import xvf3800
 from jasper.platform.paths import XVF_FIRMWARE_UPDATE_STATE_PATH
 
 
-AEC_MODE_FILE = str(DEFAULT_AEC_MODE_PATH)
 _WAKE_MODEL_FILE = WAKE_MODEL_FILE
 _XVF_FIRMWARE_UPDATE_STATE_FILE = XVF_FIRMWARE_UPDATE_STATE_PATH
 XVF_FIRMWARE_UPDATE_SERVICE = "jasper-xvf-firmware-update.service"
@@ -56,60 +47,6 @@ AEC_BRIDGE_SERVICE = "jasper-aec-bridge.service"
 # /aec is polled every 3 s; a wedged manager must not hold a worker.
 _PROBE_TIMEOUT_SEC = 2.0
 _AEC_BRIDGE_STATS_FRESH_SECONDS = 3.0
-
-
-_PROFILE_DEFAULT = "custom"
-
-
-def _read_aec_state() -> dict:
-    """Full aec_mode.env state; missing keys take the documented defaults
-    so a partial file from a pre-leg-toggle deploy still parses sanely
-    (the reconciler's ensure_mode_file appends them on its next run)."""
-    env_file = read_env_file_state(AEC_MODE_FILE)
-    values = env_file.values
-    intent = replace(intent_from_env(values), mode=values.get(AEC_MODE_ENV) or "auto")
-    state: dict[str, Any] = {
-        "mode": intent.mode,
-        "leg_raw": intent.raw_enabled,
-        "leg_dtln": intent.dtln_enabled,
-        "leg_chip_aec": intent.chip_aec_enabled,
-        "leg_chip_aec_150": intent.chip_aec_150_enabled,
-        "leg_chip_aec_210": intent.chip_aec_210_enabled,
-    }
-    profile = values.get("JASPER_AUDIO_INPUT_PROFILE")
-    if profile is not None:
-        state["profile"] = normalize_audio_input_profile(
-            profile, default=_PROFILE_DEFAULT,
-        )
-    elif env_file.status == "loaded":
-        state["profile"] = infer_audio_input_profile(intent)
-    else:
-        state["profile"] = "auto"
-    return state
-
-
-def _leg_status(
-    *,
-    configured: bool,
-    available: bool,
-    active: bool,
-    disabled_reason: str = "",
-) -> dict[str, Any]:
-    if not available:
-        status = disabled_reason or "unavailable"
-    elif active:
-        status = "active"
-    elif configured:
-        status = "starting"
-    else:
-        status = "off"
-    return {
-        "configured": configured,
-        "available": available,
-        "active": active,
-        "disabled_reason": disabled_reason if not available else "",
-        "status": status,
-    }
 
 
 _probe_memo = threading.local()
@@ -247,57 +184,22 @@ def aec_full_status() -> dict:
 
 def _build_aec_full_status() -> dict:
     """JSON shape returned by GET /aec — the single source of truth
-    for the /assistant/wake/ page's detection card. Includes both the configured
-    state (from aec_mode.env) and the observed bridge service state.
+    for the /assistant/wake/ page's detection card: the observed mic, bridge
+    and chip-AEC state.
 
-    Per-leg observed state isn't returned separately today. A
-    configured leg is implicitly "active" when (a) AEC mode is auto,
-    (b) the bridge is active, and (c) the leg is configured on.
-
-    The chip-AEC leg also carries an `available` flag: production chip
-    beams require a detected XVF profile with a validated beam plan, so the
-    /assistant/wake/ toggle stays disabled when the connected geometry has no plan."""
-    state = _read_aec_state()
+    `legs.chip_aec.available` says whether the detected XVF has a validated
+    chip beam plan; the page shows its alignment controls only then."""
     bridge_active = _aec_bridge_active()
     env = fresh_jasper_env()
     runtime = runtime_env_from_mapping(env, process_env=os.environ)
     mic_probe = probe_xvf_mic()
-    chip_available = mic_probe.chip_aec_supported
-    requested_intent = AecIntent(
-        mode=state["mode"],
-        raw_enabled=bool(state["leg_raw"]),
-        dtln_enabled=bool(state["leg_dtln"]),
-        chip_aec_enabled=bool(state["leg_chip_aec"]),
-        chip_aec_150_enabled=bool(state["leg_chip_aec_150"]),
-        chip_aec_210_enabled=bool(state["leg_chip_aec_210"]),
-        profile_selection=str(state.get("profile") or ""),
-    )
     profile_status = audio_profile_status(
-        requested_intent,
         runtime,
         bridge_active=bridge_active,
         mic=mic_probe,
     )
-    effective = _applied_aec_intent(
-        requested_intent,
-        runtime=runtime,
-        profile_status=profile_status["audio_profile"],
-    )
-    configured = resolve_audio_input_intent(
-        requested_intent,
-        chip_available=chip_available,
-    )
+    active_profile = str(profile_status["audio_profile"].get("active") or "")
     payload = {
-        "mode": effective.mode,
-        "profile": state["profile"],
-        "raw_intent": {
-            "mode": state["mode"],
-            "leg_raw": state["leg_raw"],
-            "leg_dtln": state["leg_dtln"],
-            "leg_chip_aec": state["leg_chip_aec"],
-            "leg_chip_aec_150": state["leg_chip_aec_150"],
-            "leg_chip_aec_210": state["leg_chip_aec_210"],
-        },
         "bridge_active": bridge_active,
         # The reconciler's published verdict, which is what admits the bridge's
         # next start (jasper-aec-bridge.service's ConditionPathExists). Read
@@ -305,87 +207,16 @@ def _build_aec_full_status() -> dict:
         # reconcile pass has admitted the bridge", a different diagnosis from a
         # bridge that was admitted and died.
         "bridge_ready": read_aec_bridge_ready().as_dict(),
-        "bridge_role": _bridge_role(
-            effective,
-            profile_status=profile_status["audio_profile"],
+        "bridge_role": (
+            "chip_aec_carrier" if active_profile == PROFILE_XVF_CHIP_AEC
+            else "off" if active_profile == PROFILE_DIRECT_MIC
+            else "pending"
         ),
         "legs": {
-            "raw": _leg_status(
-                configured=effective.raw_enabled,
-                available=(
-                    effective.mode == "auto"
-                    and not effective.chip_aec_enabled
-                ),
-                active=bool(
-                    effective.mode == "auto"
-                    and not effective.chip_aec_enabled
-                    and bridge_active
-                    and runtime.raw_device
-                ),
-                disabled_reason=(
-                    "Software streams are bypassed by hardware AEC."
-                    if effective.mode == "auto" and effective.chip_aec_enabled
-                    else "Advanced wake streams require the AEC bridge."
-                ),
-            ),
-            "dtln": _leg_status(
-                configured=effective.dtln_enabled,
-                available=(
-                    effective.mode == "auto"
-                    and not effective.chip_aec_enabled
-                ),
-                active=bool(
-                    effective.mode == "auto"
-                    and not effective.chip_aec_enabled
-                    and bridge_active
-                    and runtime.dtln_device
-                ),
-                disabled_reason=(
-                    "Software streams are bypassed by hardware AEC."
-                    if effective.mode == "auto" and effective.chip_aec_enabled
-                    else "Advanced wake streams require the AEC bridge."
-                ),
-            ),
             "chip_aec": {
-                "configured": effective.chip_aec_enabled,
-                "available": chip_available,
+                "configured": active_profile == PROFILE_XVF_CHIP_AEC,
+                "available": mic_probe.chip_aec_supported,
             },
-            "chip_aec_150": _leg_status(
-                configured=effective.chip_aec_150_enabled,
-                available=bool(
-                    configured.mode == "auto"
-                    and configured.chip_aec_enabled
-                    and chip_available
-                ),
-                active=bool(
-                    bridge_active
-                    and effective.chip_aec_enabled
-                    and runtime.chip_aec_150_device
-                ),
-                disabled_reason=(
-                    "Use hardware echo cancellation first."
-                    if not configured.chip_aec_enabled
-                    else "Hardware AEC is unavailable for this mic."
-                ),
-            ),
-            "chip_aec_210": _leg_status(
-                configured=effective.chip_aec_210_enabled,
-                available=bool(
-                    configured.mode == "auto"
-                    and configured.chip_aec_enabled
-                    and chip_available
-                ),
-                active=bool(
-                    bridge_active
-                    and effective.chip_aec_enabled
-                    and runtime.chip_aec_210_device
-                ),
-                disabled_reason=(
-                    "Use hardware echo cancellation first."
-                    if not configured.chip_aec_enabled
-                    else "Hardware AEC is unavailable for this mic."
-                ),
-            ),
         },
         "threshold": read_wake_threshold(),
         "wake_word": _read_wake_word_status(),
@@ -520,60 +351,3 @@ def _usb_mic_source_selection(
         "choices": choices,
         "applied": applied,
     }
-
-
-def _applied_aec_intent(
-    requested: AecIntent,
-    *,
-    runtime: RuntimeAecEnv,
-    profile_status: dict[str, Any],
-) -> AecIntent:
-    """Translate reconciler-applied runtime env into the active AEC path.
-
-    ``aec_mode.env`` is user intent. ``/etc/jasper/jasper.env`` is what the
-    reconciler actually applied after mic/DAC gates, hotplug, and fail-closed
-    fallback. Status surfaces must expose the latter for active engine/leg state
-    while keeping the former visible as raw intent.
-    """
-
-    selection = str(profile_status.get("selection") or requested.profile_selection)
-    active = str(profile_status.get("active") or "")
-    if requested.mode != "auto" or active == PROFILE_DIRECT_MIC:
-        return AecIntent(
-            mode="disabled",
-            raw_enabled=False,
-            dtln_enabled=False,
-            chip_aec_enabled=False,
-            chip_aec_150_enabled=False,
-            chip_aec_210_enabled=False,
-            profile_selection=selection,
-        )
-    if active == PROFILE_XVF_CHIP_AEC:
-        return AecIntent(
-            mode="auto",
-            raw_enabled=False,
-            dtln_enabled=False,
-            chip_aec_enabled=True,
-            chip_aec_150_enabled=bool(runtime.chip_aec_150_device),
-            chip_aec_210_enabled=bool(runtime.chip_aec_210_device),
-            profile_selection=selection,
-        )
-    return AecIntent(
-        mode="auto",
-        raw_enabled=False,
-        dtln_enabled=False,
-        chip_aec_enabled=False,
-        chip_aec_150_enabled=False,
-        chip_aec_210_enabled=False,
-        profile_selection=selection,
-    )
-
-
-def _bridge_role(intent: AecIntent, *, profile_status: dict[str, Any]) -> str:
-    active_profile = str(profile_status.get("active") or "")
-    if intent.mode != "auto" or active_profile == PROFILE_DIRECT_MIC:
-        return "off"
-    if active_profile == PROFILE_XVF_CHIP_AEC:
-        return "chip_aec_carrier"
-    return "pending"
-

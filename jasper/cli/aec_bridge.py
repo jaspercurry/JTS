@@ -7,9 +7,7 @@
 Feeds jasper-voice's UDP mic legs from the XVF3800 capture stream. The bridge
 runs no echo canceller: outputd routes the final speaker buffer into the
 XVF3800 USB-IN reference, the chip cancels, and the bridge forwards the
-chip's selected primary beam on the `on` leg, emitting the extra fixed
-150°/210° ASR beams only when the reconciler publishes their runtime device
-env vars (ADR-0450).
+chip's selected primary beam on the `on` leg (ADR-0450, ADR-0458).
 
 XVF3800 channel map (6-ch firmware): with `SHF_BYPASS=0` channels 0/1 are
 the chip's fixed 150°/210° ASR beams; with `SHF_BYPASS=1` (aec-init's bypass
@@ -54,7 +52,6 @@ from jasper.aec.bridge_config import (
     OUTPUTD_REF_UDP_HOST,
     OUTPUTD_REF_UDP_PORT,
     REF_SOURCE,
-    leg_default_port,
     resolve_usb_mic_source,
     validate_mic_device,
 )
@@ -204,10 +201,8 @@ class _MicStarvationWatchdog:
 def _open_production_legs(
     emitters: dict[str, LegEmitter],
     config: BridgeConfig,
-    chip_aec_qs: dict[str, Queue],
-    chip_beam_plan: _mic_profile.ChipBeamPlan,
-) -> tuple[LegEmitter, LegEmitter | None, LegEmitter, dict[str, LegEmitter]]:
-    """Open the on, usb_host_mic, raw0 and chip-beam legs into `emitters`.
+) -> tuple[LegEmitter, LegEmitter | None, LegEmitter]:
+    """Open the on, usb_host_mic and raw0 legs into `emitters`.
 
     UDP output: localhost, non-blocking sendto. `sendto` never blocks on
     `lo` at this rate (~256 kbps), so the main thread can always observe
@@ -234,27 +229,13 @@ def _open_production_legs(
         else None
     )
     raw0_emitter = add_emitter("raw0", config.out_port_raw0)
-    chip_aec_ports = {
-        "chip_aec_150": config.out_port_chip_aec_150,
-        "chip_aec_210": config.out_port_chip_aec_210,
-    }
-    chip_aec_enabled = {
-        "chip_aec_150": config.emit_chip_aec_150,
-        "chip_aec_210": config.emit_chip_aec_210,
-    }
-    chip_aec_emitters: dict[str, LegEmitter] = {}
-    for beam in chip_beam_plan.legs:
-        if beam.token not in chip_aec_qs or not chip_aec_enabled.get(beam.token, False):
-            continue
-        port = chip_aec_ports.get(beam.token, leg_default_port(beam.token))
-        chip_aec_emitters[beam.token] = add_emitter(beam.token, port)
-    return on_emitter, usb_host_mic_emitter, raw0_emitter, chip_aec_emitters
+    return on_emitter, usb_host_mic_emitter, raw0_emitter
 
 
 def _publish_capture_plan(
     config: BridgeConfig, emitters: dict[str, LegEmitter], *,
     usb_mic_source: dict[str, object], chip_beam_plan: _mic_profile.ChipBeamPlan,
-    chip_aec_emitters: dict[str, LegEmitter], chip_aec_primary_leg: str,
+    chip_aec_primary_leg: str,
 ) -> None:
     """Publish the opened legs to the stats snapshot, then log `udp outputs`."""
     output_parts = [f"aec={config.out_host}:{config.out_port}"]
@@ -268,16 +249,11 @@ def _publish_capture_plan(
         )
     output_parts.append(f"aec_source={chip_aec_primary_leg}")
     output_parts.append(f"raw0={config.out_host}:{config.out_port_raw0}")
-    for beam in chip_beam_plan.legs:
-        if beam.token in chip_aec_emitters:
-            port = leg_default_port(beam.token)
-            output_parts.append(f"{beam.token}={config.out_host}:{port}")
     _bridge_stats.set_active_capture_plan(
         emitted_legs=sorted(emitters.keys()),
         beam_plan={
             "plan_id": chip_beam_plan.plan_id,
             "primary_leg": chip_aec_primary_leg,
-            "emitted_chip_legs": sorted(chip_aec_emitters.keys()),
         },
         ports={leg: int(emitter.dest[1]) for leg, emitter in emitters.items()},
         mic_reference_identity={
@@ -392,19 +368,14 @@ def _drain_raw0(raw0_q: Optional[Queue], raw0_emitter: LegEmitter) -> bytes:
     return raw0_bytes
 
 
-def _drain_chip_beams(
-    chip_aec_qs: dict[str, Queue], chip_aec_emitters: dict[str, LegEmitter],
-) -> dict[str, bytes]:
-    """Take at most one frame per chip beam; emit the beams that have a leg."""
+def _drain_chip_beams(chip_aec_qs: dict[str, Queue]) -> dict[str, bytes]:
+    """Take at most one frame per chip beam."""
     chip_frames: dict[str, bytes] = {}
     for leg, q in chip_aec_qs.items():
         try:
-            chip_bytes = q.get_nowait()
+            chip_frames[leg] = q.get_nowait()
         except Empty:
             continue
-        chip_frames[leg] = chip_bytes
-        if emitter := chip_aec_emitters.get(leg):
-            emitter.emit(chip_bytes)
     return chip_frames
 
 
@@ -633,12 +604,12 @@ def _aec_loop(
         chip_aec_primary_leg=chip_aec_primary_leg,
     )
     emitters: dict[str, LegEmitter] = {}
-    on_emitter, usb_host_mic_emitter, raw0_emitter, chip_aec_emitters = (
-        _open_production_legs(emitters, config, chip_aec_qs, chip_beam_plan)
+    on_emitter, usb_host_mic_emitter, raw0_emitter = _open_production_legs(
+        emitters, config,
     )
     _publish_capture_plan(
         config, emitters, usb_mic_source=usb_mic_source,
-        chip_beam_plan=chip_beam_plan, chip_aec_emitters=chip_aec_emitters,
+        chip_beam_plan=chip_beam_plan,
         chip_aec_primary_leg=chip_aec_primary_leg,
     )
     usb_host_mic = _UsbHostMicLeg(
@@ -675,7 +646,7 @@ def _aec_loop(
 
             ref_bytes = last_ref_bytes = _next_reference(ref_q, last_ref_bytes, window)
             raw0_bytes = _drain_raw0(raw0_q, raw0_emitter)
-            chip_frames = _drain_chip_beams(chip_aec_qs, chip_aec_emitters)
+            chip_frames = _drain_chip_beams(chip_aec_qs)
             primary = _chip_primary_frame(
                 chip_frames, chip_aec_primary_leg, chip_primary_missing_log,
             )

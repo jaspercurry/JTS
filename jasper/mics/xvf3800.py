@@ -18,7 +18,6 @@ from typing import Any, Mapping
 
 from jasper.platform.env_load import parse_bool_value
 from jasper.platform.json_fields import json_fingerprint
-from jasper.mics.profile_ids import PROFILE_DIRECT_MIC, PROFILE_XVF_CHIP_AEC
 
 
 # ---------------------------------------------------------------------
@@ -152,10 +151,6 @@ class RuntimeProfile:
     def chip_aec_supported(self) -> bool:
         return bool(self.chip_beam_plan and self.chip_beam_plan.production_validated)
 
-    @property
-    def recommended_profile(self) -> str:
-        return PROFILE_XVF_CHIP_AEC if self.present else PROFILE_DIRECT_MIC
-
     def as_dict(self) -> dict[str, Any]:
         return {
             "schema_version": 1,
@@ -190,7 +185,6 @@ class RuntimeProfile:
                 if self.chip_beam_plan else None
             ),
             "chip_aec_supported": self.chip_aec_supported,
-            "recommended_profile": self.recommended_profile,
             "reason": self.reason,
         }
 

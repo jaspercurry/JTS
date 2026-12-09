@@ -39,9 +39,6 @@ VOICE_UNIT = UNIT_DIR / "jasper-voice.service"
 # reconciler (which voice DOES source). The value names who actually reads the
 # file — keep it accurate, and the staleness test below keeps you honest.
 VOICE_DOES_NOT_READ: dict[str, str] = {
-    "/var/lib/jasper/aec_mode.env":
-        "profile/leg intent read by jasper-aec-reconcile, which resolves "
-        "JASPER_MIC_DEVICE* into jasper.env (which voice sources)",
     "/var/lib/jasper/fanin.env":
         "JASPER_FANIN_* read by jasper-mux and the Rust jasper-fanin",
     "/var/lib/jasper/grouping-outputd.env":

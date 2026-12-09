@@ -134,7 +134,6 @@ class MicPresence:
     variant: str = ""
     display_name: str = ""
     capture_channels: int | None = None
-    recommended_profile: str = ""
     chip_aec_supported: bool = False
 
     @property
@@ -284,7 +283,6 @@ def read_mic_presence(state_path: str | None = None) -> MicPresence:
             variant=str(payload.get("variant_id") or ""),
             display_name=str(payload.get("display_name") or ""),
             capture_channels=chan if isinstance(chan, int) else None,
-            recommended_profile=str(payload.get("recommended_profile") or ""),
             chip_aec_supported=bool(payload.get("chip_aec_supported")),
         )
     return MicPresence(present=True, accessory_sources=accessory_sources)

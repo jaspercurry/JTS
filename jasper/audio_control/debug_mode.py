@@ -8,7 +8,7 @@ The ``/system`` Debug card lets an operator raise one subsystem's
 logging to ``DEBUG`` on demand — for an *occasional* debug session,
 never as a default. State is persisted by ``jasper-control`` to
 ``/var/lib/jasper/debug.env`` (the same wizard-owned ``*.env`` SSOT
-convention as ``aec_mode.env`` / ``voice_provider.env``).
+convention as ``voice_provider.env``).
 
 Schema (all keys optional; absence ⇒ that subsystem is at normal
 INFO logging)::

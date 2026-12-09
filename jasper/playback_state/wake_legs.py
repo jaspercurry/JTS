@@ -64,14 +64,13 @@ REGISTRY: tuple[LegSpec, ...] = (
     # "on" carries the primary voice stream: the chip's primary beam.
     LegSpec("aec3", "on", 9876, LegKind.SOFTWARE_AEC, wake_input=True),
     # "off" and "dtln" have no producer: the bridge emits neither. WakeLoop
-    # builds a leg only when its device var is non-empty, and the reconciler
-    # leaves JASPER_MIC_DEVICE_RAW / _DTLN empty.
+    # builds a leg only when its device var is non-empty, and nothing sets
+    # JASPER_MIC_DEVICE_RAW / _DTLN.
     LegSpec("chip_direct", "off", 9877, LegKind.CHIP_DSP, wake_input=True),
     LegSpec("dtln", "dtln", 9878, LegKind.NEURAL_AEC, wake_input=True),
-    # Hardware-conditional extra chip-AEC beam legs — the XVF3800's fixed
-    # 150°/210° ASR beams. WakeLoop only builds a chip leg when its device var
-    # (cfg.mic_device_chip_aec_150/_210) is non-empty, which the AEC
-    # reconciler sets from the matching per-beam custom toggle.
+    # The XVF3800's fixed 150°/210° ASR beams as extra wake legs. WakeLoop
+    # only builds one when its device var (cfg.mic_device_chip_aec_150/_210)
+    # is non-empty, and nothing sets those vars (ADR-0458).
     LegSpec("chip_aec_150", "chip_aec_150", 9887, LegKind.HARDWARE_AEC, wake_input=True),
     LegSpec("chip_aec_210", "chip_aec_210", 9888, LegKind.HARDWARE_AEC, wake_input=True),
     # Truly-raw mic 0 (chip channel 2): the raw mic 0 ADC output with NO chip

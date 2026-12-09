@@ -13,9 +13,8 @@ import pytest
 
 from jasper.aec.bridge_telemetry import BRIDGE_STATS_SCHEMA_VERSION
 from jasper.chip_aec import health as chip_aec_health
-from jasper.runtime_config.audio_profile_state import MicProbe, RuntimeAecEnv, intent_from_env
+from jasper.runtime_config.audio_profile_state import MicProbe, RuntimeAecEnv
 from jasper.cli.doctor import _evidence, aec
-from jasper.control import aec_endpoints
 
 from .doctor_test_support import _stub_unit_active_states
 
@@ -1028,16 +1027,13 @@ def test_check_fresh_v4_identity_overrides_contradictory_legacy_plan(
 # ---------------------------------------------------------------------------
 
 
-def _alignment_env(status: str, selection: str = "xvf_chip_aec") -> RuntimeAecEnv:
+def _alignment_env(status: str) -> RuntimeAecEnv:
     return RuntimeAecEnv(
         chip_enabled=True,
-        chip_aec_150_device="udp:9887",
-        chip_aec_210_device="udp:9888",
         chip_aec_alignment=chip_aec_health.AlignmentHealth(
             status=status,
             reason="published reason",
             action=chip_aec_health.ACTION_RECOMMISSION,
-            selection=selection,
         ),
     )
 
@@ -1071,99 +1067,11 @@ def test_chip_aec_alignment_row_follows_the_published_record(
     """One row per published verdict: the record's status decides the doctor
     result."""
 
-    result = aec._assess_chip_aec_alignment(
-        _alignment_env(status), "xvf_chip_aec",
-    )
+    result = aec._assess_chip_aec_alignment(_alignment_env(status))
 
     assert result.name == "Chip-AEC alignment"
     assert result.status == expected_result
     assert result.reason == getattr(aec, expected_reason)
-
-
-@pytest.mark.parametrize(
-    "stamp, reading_selection, owned",
-    [
-        ("xvf_chip_aec", "xvf_chip_aec", True),
-        ("xvf_chip_aec", "custom", False),
-        ("xvf_chip_aec", "direct_mic", False),
-        ("auto", "xvf_chip_aec", False),
-        ("", "xvf_chip_aec", True),
-        ("", "custom", False),
-    ],
-)
-def test_chip_aec_alignment_row_serves_only_the_stamped_selection(
-    stamp, reading_selection, owned,
-):
-    """A leftover record from a path the box has left is not a verdict here:
-    an operator who toggles a leg lands on `custom` and must not keep getting
-    a warning with a commission command behind it."""
-
-    result = aec._assess_chip_aec_alignment(
-        _alignment_env(chip_aec_health.STATUS_FAULT, selection=stamp),
-        reading_selection,
-    )
-
-    assert result.status == ("warn" if owned else "ok")
-    assert result.reason == (
-        aec.REASON_ALIGNMENT_NOT_READY
-        if owned
-        else aec.REASON_ALIGNMENT_NO_VERDICT
-    )
-
-
-# ---------------------------------------------------------------------------
-# aec_mode.env — one parser (env_load.parse_env_file) behind the doctor
-# helpers and /aec's _read_aec_state
-# ---------------------------------------------------------------------------
-
-
-# (file body or None for missing, (mode, profile, JASPER_WAKE_LEG_RAW))
-_MODE_FILE_CASES = {
-    "missing_file": (None, ("auto", "", True)),
-    "empty_file": ("", ("auto", "", True)),
-    "quoted_values": (
-        "JASPER_AEC_MODE=\"disabled\"\nJASPER_WAKE_LEG_RAW='0'\n"
-        "JASPER_AUDIO_INPUT_PROFILE=\"xvf_chip_aec\"\n",
-        ("disabled", "xvf_chip_aec", False),
-    ),
-    "export_lines_ignored": (
-        "export JASPER_AEC_MODE=disabled\nexport JASPER_WAKE_LEG_RAW=0\n",
-        ("auto", "", True),
-    ),
-    "trailing_comment_kept_malformed_bool_defaults": (
-        "JASPER_AEC_MODE=disabled # note\nJASPER_WAKE_LEG_RAW=0 # note\n",
-        ("disabled # note", "", True),
-    ),
-    "duplicate_key_last_wins": (
-        "JASPER_AEC_MODE=disabled\nJASPER_WAKE_LEG_RAW=0\n"
-        "JASPER_AEC_MODE=auto\nJASPER_WAKE_LEG_RAW=1\n",
-        ("auto", "", True),
-    ),
-    "empty_value": ("JASPER_AEC_MODE=\nJASPER_WAKE_LEG_RAW=\n", ("auto", "", False)),
-    "space_before_equals_matched": ("JASPER_AEC_MODE = disabled\n", ("disabled", "", True)),
-    "unbalanced_quote_kept_verbatim": ("JASPER_AEC_MODE=\"disabled\n", ('"disabled', "", True)),
-}
-
-
-@pytest.mark.parametrize(
-    ("body", "expected"), _MODE_FILE_CASES.values(), ids=_MODE_FILE_CASES.keys(),
-)
-def test_aec_mode_file_readers_share_one_parser(
-    tmp_path, monkeypatch, body, expected,
-):
-    path = tmp_path / "aec_mode.env"
-    if body is not None:
-        path.write_text(body)
-    monkeypatch.setattr(aec, "DEFAULT_AEC_MODE_PATH", path)
-    monkeypatch.setattr(aec_endpoints, "AEC_MODE_FILE", str(path))
-
-    assert (
-        aec._aec_mode_setting(),
-        aec._aec_profile_setting(),
-        intent_from_env(aec._aec_mode_env()).raw_enabled,
-    ) == expected
-    state = aec_endpoints._read_aec_state()
-    assert (state["mode"], state["leg_raw"]) == (expected[0], expected[2])
 
 
 # ---------------------------------------------------------------------------
@@ -1171,18 +1079,7 @@ def test_aec_mode_file_readers_share_one_parser(
 # ---------------------------------------------------------------------------
 
 
-def test_audio_profile_doctor_check_reports_active_chip_profile(monkeypatch):
-    monkeypatch.setattr(
-        aec,
-        "_aec_mode_env",
-        lambda: {
-            "JASPER_AEC_MODE": "auto",
-            "JASPER_WAKE_LEG_RAW": "1",
-            "JASPER_WAKE_LEG_DTLN": "0",
-            "JASPER_WAKE_LEG_CHIP_AEC": "1",
-        },
-    )
-
+def test_audio_profile_doctor_check_reports_active_chip_profile():
     status = aec._audio_profile_status_for_doctor(
         bridge_active=True,
         env={
@@ -1191,8 +1088,6 @@ def test_audio_profile_doctor_check_reports_active_chip_profile(monkeypatch):
             "JASPER_AEC_MIC_DEVICE": "Array",
             "JASPER_AEC_CHIP_AEC_ENABLED": "1",
             "JASPER_AEC_CHIP_AEC_ALIGNMENT_STATUS": "ready",
-            "JASPER_MIC_DEVICE_CHIP_AEC_150": "udp:9887",
-            "JASPER_MIC_DEVICE_CHIP_AEC_210": "udp:9888",
         },
         mic_probe=MicProbe(
             xvf_present=True,
@@ -1261,7 +1156,6 @@ def test_aec_bridge_down_separates_a_withheld_verdict_from_a_dead_bridge(
     monkeypatch.setenv("JASPER_AEC_BRIDGE_READY_MARKER", str(marker))
     monkeypatch.setattr(aec, "parked_follower_result", lambda _label: None)
     _stub_unit_active_states(monkeypatch, {})
-    monkeypatch.setattr(aec, "_aec_mode_setting", lambda: "auto")
     monkeypatch.setattr(
         xvf3800,
         "capture_channels",
@@ -1278,18 +1172,7 @@ def test_aec_bridge_down_separates_a_withheld_verdict_from_a_dead_bridge(
     assert admitted.reason == aec.REASON_BRIDGE_DOWN_READY_PRESENT
 
 
-def test_audio_profile_doctor_check_warns_when_runtime_env_pending(monkeypatch):
-    monkeypatch.setattr(
-        aec,
-        "_aec_mode_env",
-        lambda: {
-            "JASPER_AEC_MODE": "auto",
-            "JASPER_WAKE_LEG_RAW": "1",
-            "JASPER_WAKE_LEG_DTLN": "0",
-            "JASPER_WAKE_LEG_CHIP_AEC": "1",
-        },
-    )
-
+def test_audio_profile_doctor_check_warns_when_runtime_env_pending():
     status = aec._audio_profile_status_for_doctor(
         bridge_active=True,
         env={
@@ -1304,8 +1187,6 @@ def test_audio_profile_doctor_check_warns_when_runtime_env_pending(monkeypatch):
             "JASPER_AEC_CHIP_AEC_ALIGNMENT_ACTION": (
                 "Inspect jasper-aec-bridge, then run the reconciler"
             ),
-            "JASPER_MIC_DEVICE_CHIP_AEC_150": "",
-            "JASPER_MIC_DEVICE_CHIP_AEC_210": "",
         },
         mic_probe=MicProbe(
             xvf_present=True,
@@ -1322,18 +1203,7 @@ def test_audio_profile_doctor_check_warns_when_runtime_env_pending(monkeypatch):
     assert result.reason == aec.REASON_AUDIO_PROFILE_NEEDS_ATTENTION
 
 
-def test_audio_profile_doctor_check_names_stale_saved_aec_card(monkeypatch):
-    monkeypatch.setattr(
-        aec,
-        "_aec_mode_env",
-        lambda: {
-            "JASPER_AEC_MODE": "auto",
-            "JASPER_WAKE_LEG_RAW": "0",
-            "JASPER_WAKE_LEG_DTLN": "0",
-            "JASPER_WAKE_LEG_CHIP_AEC": "1",
-        },
-    )
-
+def test_audio_profile_doctor_check_names_stale_saved_aec_card():
     status = aec._audio_profile_status_for_doctor(
         bridge_active=False,
         env={
@@ -1473,8 +1343,8 @@ def test_audio_validation_readiness_filters_current_hardware(monkeypatch):
 
     monkeypatch.setattr(
         aec,
-        "_audio_profile_status_for_doctor",
-        lambda: {"audio_profile": {"requested": "xvf_chip_aec"}},
+        "probe_xvf_mic",
+        lambda: MicProbe(xvf_present=True, capture_channels=6),
     )
     monkeypatch.setattr(
         aec,
