@@ -184,8 +184,8 @@ def incumbent_fingerprints(profile: Mapping[str, Any] | None) -> dict[str, Any]:
     return {
         "speaker": (profile.get("source") or {}).get("measured_candidate_fingerprint"),
         **{layer: json_fingerprint(value) if value else None for layer, value in (
-            ("room", snapshot.get("room_correction", profile.get("room_correction"))),
-            ("bass", snapshot.get("bass_extension", profile.get("bass_extension"))),
+            ("room", snapshot.get("room_correction")),
+            ("bass", snapshot.get("bass_extension")),
         )},
     }
 

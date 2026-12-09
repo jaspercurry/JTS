@@ -93,7 +93,7 @@ def test_program_table_projections(site):
         "typed_fields": ([field.name for field in fields(mc.MeasuredCrossoverCandidate) if field.init and field.name != "alignment"
                           and (field.default is not MISSING or field.default_factory is not MISSING)],
                          [field.name for field in candidate_fields]),
-        "snapshot": ([name for name in snapshot if name not in snapshot_header], [field.name for field in candidate_fields if field.snapshot]),
+        "snapshot": ([name for name in snapshot if name not in snapshot_header], [field.name for field in candidate_fields]),
         "applied": (list(bp.applied_layers(None).items()), [(row.purpose, False) for row in ordered]),
         "applied_names": (list(bp.applied_layer_names(None).items()), [(row.applied_name, False) for row in ordered]),
         "handoff": (th.PROGRAM_ENTRIES, tuple({"id": row.purpose, "title": row.title, "description": row.description} for row in rows)),

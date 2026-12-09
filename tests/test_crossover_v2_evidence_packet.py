@@ -335,7 +335,7 @@ def test_the_history_carries_every_declared_structural_axis(tmp_path):
     """#3484: the cross-round surface stops being trim-only.
 
     The witnessed defect: r4 applied ``invert``, r5's candidate re-derived
-    ``keep`` at an essentially unchanged delay, ``polarity_pinned`` false, and
+    ``keep`` at an essentially unchanged delay, polarity not pinned, and
     the review surface for a flipped structural axis was byte-identical to one
     that held it. The trim's own runaway was caught the same night precisely
     BECAUSE its per-round values were lined up here. Every axis a prescription
@@ -348,14 +348,12 @@ def test_the_history_carries_every_declared_structural_axis(tmp_path):
         root, "r4", started_at=4.0,
         trim_db={"woofer": 0.0, "tweeter": -12.481},
         alignment={"delay_us": 76.265, "polarity": "invert"},
-        analysis={"polarity_pinned": False},
         fc_hz=1800.0,
     )
     latest = _sibling_bundle(
         root, "r5", started_at=5.0,
         trim_db={"woofer": 0.0, "tweeter": -2.65},
         alignment={"delay_us": 76.300, "polarity": "keep"},
-        analysis={"polarity_pinned": False},
         fc_hz=1800.0,
     )
     packet = build_crossover_evidence_packet(latest)
@@ -371,7 +369,7 @@ def test_the_history_carries_every_declared_structural_axis(tmp_path):
     assert [row["axes"]["polarity"]["value"] for row in rows] == [
         "invert", "keep",
     ]
-    assert [row["axes"]["polarity"]["pinned"] for row in rows] == [False, False]
+    assert [row["axes"]["polarity"]["pinned"] for row in rows] == [None, None]
     assert [row["axes"]["delay_us"]["value"] for row in rows] == [76.265, 76.300]
     assert [row["axes"]["trim_db"]["value"]["tweeter"] for row in rows] == [
         -12.481, -2.65,

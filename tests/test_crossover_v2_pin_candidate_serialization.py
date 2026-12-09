@@ -13,8 +13,7 @@ pins state its round-trip and identity properties.
 already pins the field-level story thoroughly — every alignment refusal, the
 per-field fingerprint sensitivity for ``program_id`` / ``analysis`` /
 ``role_attenuations_db`` / ``delay_us`` / ``polarity`` / ``linearization`` /
-``linearization_outcome`` / ``exclusion_evidence``, the tamper check, and each
-optional field's own era-tolerance round trip. This file adds the three
+``exclusion_evidence`` and the tamper check. This file adds the three
 properties that file does not reach:
 
 1. **``source_preset`` participates in the fingerprint.** It is the only
@@ -27,7 +26,7 @@ properties that file does not reach:
    migration must not open.
 2. **A fully-populated candidate round trips.** The existing round trips vary
    one optional field at a time; a real session's candidate carries alignment,
-   linearization, linearization outcome, and exclusion evidence at once.
+   linearization and exclusion evidence at once.
 3. **The round trip survives real JSON text.** The candidate bank reopens
    ``candidate.json`` with ``json.loads`` — so the live apply path compares a
    text-decoded payload against a freshly-computed ``to_dict()``. Every
@@ -35,8 +34,8 @@ properties that file does not reach:
    crosses that encode/decode boundary.
 
 Values are the jts3 run's own (issue #2291 "Evidence and scope"): the
-−13.01298 dB tweeter trim, the 1,648.7 Hz selected candidate against the
-2,000 Hz configured session, and ``linearization_outcome="trim_rejected"``.
+−13.01298 dB tweeter trim, the 1,648.7 Hz selected candidate
+and the 2,000 Hz configured session.
 """
 
 from __future__ import annotations
@@ -84,8 +83,7 @@ def _candidate(
 def _fully_populated() -> MeasuredCrossoverCandidate:
     """The shape a real session emits: every optional field carries data.
 
-    ``linearization_outcome="trim_rejected"`` is the jts3 value, and the
-    alignment is present so the round trip covers the delay/polarity triple
+    The alignment is present so the round trip covers the delay/polarity triple
     rather than the ``None``/``None``/``None`` default.
     """
 
@@ -105,7 +103,6 @@ def _fully_populated() -> MeasuredCrossoverCandidate:
             },
             "tweeter": {"filters": [], "fit_band_hz": [1648.7, 16000.0]},
         },
-        linearization_outcome="trim_rejected",
         exclusion_evidence={
             "intervals_hz": [[4000.0, 5600.0]],
             "n_positions": 6,
@@ -218,7 +215,6 @@ def test_a_fully_populated_candidate_round_trips_through_from_mapping():
     assert reopened.role_attenuations_db == candidate.role_attenuations_db
     assert reopened.alignment.to_dict() == candidate.alignment.to_dict()
     assert reopened.linearization == candidate.linearization
-    assert reopened.linearization_outcome == candidate.linearization_outcome
     assert reopened.exclusion_evidence == candidate.exclusion_evidence
 
 

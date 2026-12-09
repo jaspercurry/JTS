@@ -42,7 +42,7 @@ from jasper.active_speaker.crossover_v2.room_views import room_median_sha256
 from jasper.active_speaker.crossover_v2 import room_prescription
 import yaml
 
-from jasper.active_speaker.candidate_bank import CandidateBankRefusal, banked_candidates, find_banked_candidate, publish_authored_candidate
+from jasper.active_speaker.candidate_bank import banked_candidates, find_banked_candidate, publish_authored_candidate
 from jasper.active_speaker.candidate_parts import candidate_from_applied_profile, compose_candidate
 from jasper.active_speaker.crossover_v2.prescription_contract import contract_digests, contract_json, contract_programs, prescription_contracts
 from jasper.active_speaker.crossover_v2.round_inputs import prescription_sources, round_inputs
@@ -58,7 +58,7 @@ from jasper.active_speaker.round_packet import write_round_packet
 from tests.run_manifest_fixture import IN_ROOM_CLEARED, write_manifest
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverAlignment, driver_corrections
 from jasper.cli import crossover_prescriber
-from tests.active_speaker_fixtures import empty_protection, mono_output_topology
+from tests.active_speaker_fixtures import bank_applied_fixture, empty_protection, mono_output_topology
 from tests.test_active_speaker_measured_crossover_candidate import (
     _acoustic_rear_document, _candidate, _rear_document, _room_correction,
 )
@@ -672,21 +672,8 @@ def saved_tune(bank):
     }
     snapshot["room_correction"] = _room_correction()
     snapshot["measured_candidate_fingerprint"] = None
+    bank_applied_fixture(applied)
     return topology, applied
-
-
-def test_saved_candidate_refuses_unrepresentable_delay(saved_tune):
-    topology, applied = saved_tune
-    applied["recomposition_snapshot"]["corrections"]["tweeter"]["delay_ms"] = 0.22
-    with pytest.raises(CandidateBankRefusal) as refused:
-        candidate_from_applied_profile(topology, applied)
-    assert refused.value.code == "composition_saved_tune_unrepresentable"
-
-
-def test_saved_candidate_migration_preserves_driver_attenuations(saved_tune):
-    topology, applied = saved_tune
-    candidate = candidate_from_applied_profile(topology, applied)
-    assert candidate.role_attenuations_db["tweeter"] == applied["recomposition_snapshot"]["corrections"]["tweeter"]["gain_db"]
 
 
 @pytest.mark.parametrize("base_kind", ["saved", "banked"])
@@ -876,7 +863,7 @@ def test_driver_numeric_refusals_keep_the_judges_code(base, evidence, value):
 
 
 @pytest.mark.parametrize("base_choice", ["saved", "banked"])
-def test_saved_base_preview_migrates_once_and_invalid_composition_banks_no_child(bank, saved_tune, tmp_path, monkeypatch, capsys, base_choice):
+def test_saved_base_preview_and_invalid_composition_banks_no_child(bank, saved_tune, tmp_path, monkeypatch, capsys, base_choice):
     topology, applied = saved_tune
     monkeypatch.setattr("jasper.audio_routes.output_topology_store.load_output_topology_strict", lambda: topology)
     monkeypatch.setattr(prescription_document_mod, "load_applied_baseline_profile_state", lambda: applied)
@@ -1009,9 +996,8 @@ def test_clearing_the_rear_calibration_restores_the_base_absence(bank, rear_base
     assert cleared.fingerprint != kept.fingerprint
     # The cleared core is the pre-field shape, so the absence hashes as it did
     # before the section existed.
-    assert MeasuredCrossoverCandidate.from_mapping(
-        {key: value for key, value in cleared.to_dict().items() if key != "rear_calibration"}
-    ).fingerprint == cleared.fingerprint
+    assert "rear_calibration" not in cleared._core()
+    assert MeasuredCrossoverCandidate.from_mapping(cleared.to_dict()).fingerprint == cleared.fingerprint
 
 
 @pytest.mark.parametrize("section,code", [

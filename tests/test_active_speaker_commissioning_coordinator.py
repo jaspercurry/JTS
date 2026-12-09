@@ -37,7 +37,7 @@ def _ready_design() -> dict:
         "status": "ready_for_review",
         "driver_safety_profile": {"targets": [], "issues": []},
         "summary": {
-            "missing_driver_info_roles": [],
+            "missing_driver_info_target_ids": [],
             "missing_crossover_candidate_pairs": [],
         },
     }
