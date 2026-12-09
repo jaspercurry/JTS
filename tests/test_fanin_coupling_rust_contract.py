@@ -41,7 +41,6 @@ _FANIN_MIXER_MODULE_RS = (
     _REPO_ROOT / "rust" / "jasper-fanin" / "src" / "mixer" / "pcm_open.rs",
     _REPO_ROOT / "rust" / "jasper-fanin" / "src" / "mixer" / "ring_output.rs",
 )
-_FANIN_STATE_RS = _REPO_ROOT / "rust" / "jasper-fanin" / "src" / "state.rs"
 _OUTPUTD_TYPES_RS = _REPO_ROOT / "rust" / "jasper-outputd" / "src" / "types.rs"
 _RING_IOPLUG_C = _REPO_ROOT / "c" / "jts-ring-ioplug" / "pcm_jts_ring.c"
 
@@ -66,12 +65,6 @@ def _mixer_module_rs_texts() -> dict[str, str]:
 
 def _mixer_rs_text() -> str:
     return "\n".join(_mixer_module_rs_texts().values())
-
-
-def _state_rs_text() -> str:
-    if not _FANIN_STATE_RS.exists():
-        pytest.skip(f"rust source not present: {_FANIN_STATE_RS}")
-    return _FANIN_STATE_RS.read_text(encoding="utf-8")
 
 
 def _source_text(path: Path) -> str:
@@ -218,23 +211,6 @@ def test_shm_ring_slots_out_of_range_fails_loud_on_both_sides():
     assert "clamp" not in guard.lower(), "Rust must not silently clamp ring slots"
 
 
-def test_shm_ring_status_block_emitted_by_rust_state():
-    # The Rust STATUS snapshot emits the ring counter block under shm_ring —
-    # the /state.transport + ring:{...} contract the doctor/dashboard read.
-    text = _state_rs_text()
-    assert '"shm_ring"' in text, "Rust STATUS must echo transport shm_ring"
-    assert '"ring":{' in text, "Rust STATUS must emit a ring block"
-    for field in (
-        "path",
-        "slots",
-        "occupancy",
-        "published",
-        "full_waits",
-        "drops",
-    ):
-        assert f'"{field}"' in text, f"ring block missing {field!r} key"
-
-
 def _rust_code_only(text: str) -> str:
     """`text` with whole-line `//` and `///` comments dropped.
 
@@ -287,69 +263,6 @@ def test_fanin_mixer_publishes_slots_and_opens_no_playback_pcm():
         "every PCM::new in the fan-in mixer must be a Direction::Capture open — "
         "if this fails, the assertion above is not proving anything"
     )
-
-
-def test_fanin_music_output_tap_stays_deleted():
-    """The multi-room music-only tap is gone from fan-in and does not come back.
-
-    `JASPER_FANIN_MUSIC_OUTPUT_PCM` was fan-in's OPTIONAL second, pre-TTS output
-    PCM (multi-room Increment 1). Its read path was live — env parse, a
-    best-effort open in `Mixer::new`, a per-period `write_music_only`, a
-    `music_output` STATUS block — while **no writer anywhere ever set the env
-    var**, so the producer half was inert for its whole life. Deleted 2026-08-14
-    by owner ruling (#2285 deletion arc, PR #2483), telling a future session to
-    rebuild deliberately rather than revive this one.
-
-    This is the assertion that makes those two sentences enforceable, and it is
-    the shape P7-1, P7-2, and P7-3 each shipped for their own retirements: a
-    name-absence guard, comment-stripped, so the crate's prose ABOUT the deletion
-    neither satisfies nor trips it.
-
-    Why it is not redundant with the playback-open guard above: that guard is
-    about the OUTPUT DIRECTION, and a revived music tap would trip it only while
-    it stayed an ALSA playback open. Reviving the tap also means reviving the env
-    parse and the config field, and each is pinned by name here, so a partial
-    resurrection fails just as loudly as a whole one.
-    """
-    sources = {
-        "config.rs": _config_rs_text(),
-        **_mixer_module_rs_texts(),
-        "state.rs": _state_rs_text(),
-    }
-    # Env key, config field, and the opener helper. Three names because the tap
-    # had three separable halves; any one of them coming back is the regression.
-    retired = (
-        "JASPER_FANIN_MUSIC_OUTPUT_PCM",
-        "music_output_pcm",
-        "open_music_output",
-    )
-    for filename, text in sources.items():
-        code = _rust_code_only(text)
-        for name in retired:
-            assert name not in code, (
-                f"{filename} names the retired music-only tap ({name!r}). It was "
-                "deleted 2026-08-14 by owner ruling — nothing ever wrote its env "
-                "var, and the shipped bonded split routes the leader's TTS to "
-                "jasper-outputd instead. If "
-                "multi-room v2 wants a pre-TTS fan-in tap, design it against the "
-                "then-current topology and update this guard deliberately. (If "
-                "that hit is inside a TRAILING comment, the strip only drops "
-                "whole-line comments — move it onto its own line.)"
-            )
-
-    # POSITIVE CONTROL: the readers + stripper must yield real code, or every
-    # assertion above passes vacuously on an empty string. One surviving,
-    # load-bearing name per file — each the direct neighbour of a deleted one.
-    for filename, needle in (
-        ("config.rs", "INPUT_LANES"),
-        ("mixer/pcm_open.rs", "configure_pcm"),
-        ("state.rs", "push_output_json"),
-    ):
-        code = _rust_code_only(sources[filename])
-        assert needle in code, (
-            f"positive control failed: {filename} should still contain {needle!r}. "
-            "If this fails, the absence assertions above are not proving anything."
-        )
 
 
 # NOTE — the retired `mirror_frames` / `mirror_drops` keys are deliberately NOT

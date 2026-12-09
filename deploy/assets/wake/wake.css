@@ -1,7 +1,7 @@
 /* wake.css — page-specific visuals for /assistant/wake/.
  *
- * Only what app.css doesn't already cover: microphone/echo rows, advanced
- * fusion rows, the sensitivity slider, and wake-word radio cards. Shared
+ * Only what app.css doesn't already cover: the microphone and echo cards,
+ * the sensitivity slider, and wake-word radio cards. Shared
  * chrome (.app-header, .page, .section, .info-card, .badge, .btn--*, .field,
  * .disclosure) comes from app.css. Everything here is themed off the
  * canonical design tokens — no hardcoded palette — so it re-skins with the
@@ -14,7 +14,7 @@
   line-height: 1.5;
 }
 
-/* ----- Microphone, echo profile, and fusion rows -------------------------- */
+/* ----- Microphone and echo cards ------------------------------------------ */
 
 .mic-status-card .info-card {
   padding-bottom: 1rem;
@@ -178,57 +178,10 @@
   margin-top: 0.22rem;
   overflow-wrap: anywhere;
 }
-.profile-row {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  padding: 0.75rem 0;
-  border-top: 1px solid var(--border);
-  cursor: pointer;
-}
-.profile-row.is-disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-.profile-row input[type="radio"] {
-  width: auto;
-  flex: none;
-  margin: 0;
-  accent-color: var(--primary);
-}
-.profile-copy {
-  min-width: 0;
-  flex: 1;
-}
-.profile-name {
-  display: block;
-  color: var(--foreground);
-  font-weight: 600;
-}
-.profile-desc {
-  display: block;
-  color: var(--muted);
-  font-size: 0.86rem;
-  line-height: 1.4;
-  margin-top: 0.12rem;
-}
-.profile-row.is-active .profile-name {
-  color: var(--primary);
-}
-.profile-choice-status {
-  color: var(--muted);
-  font-size: 0.78rem;
-  font-variant-numeric: tabular-nums;
-  min-width: 6.5rem;
-  text-align: right;
-}
 
 @media (max-width: 620px) {
   .mic-status-grid {
     grid-template-columns: 1fr;
-  }
-  .profile-row {
-    align-items: flex-start;
   }
   .firmware-update {
     grid-template-columns: 1fr;
@@ -236,65 +189,6 @@
   .firmware-update .btn {
     width: 100%;
   }
-  .profile-row .badge {
-    margin-top: 0.05rem;
-  }
-  .profile-choice-status {
-    min-width: 0;
-    text-align: left;
-  }
-}
-
-/* The card body is an .info-card from app.css; these style the rows inside. */
-.advanced-fusion-card .info-card__note {
-  margin: 0 0 0.4rem;
-}
-.advanced-fusion-card .disclosure__body {
-  padding-top: 0.75rem;
-}
-.fusion-summary {
-  color: var(--foreground);
-  font-size: 0.9rem;
-  margin: 0.35rem 0 0.5rem;
-}
-
-.layer-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.9rem;
-  padding: 0.75rem 0;
-  border-bottom: 1px solid var(--border);
-}
-.layer-row:last-of-type {
-  border-bottom: none;
-}
-.layer-row.is-disabled {
-  opacity: 0.55;
-}
-.layer-row .layer-body {
-  flex: 1;
-}
-.layer-row .layer-name {
-  font-weight: 600;
-  color: var(--foreground);
-}
-.layer-row .layer-desc {
-  color: var(--muted);
-  font-size: 0.86rem;
-  margin-top: 0.15rem;
-  line-height: 1.4;
-}
-.layer-row .layer-meta {
-  color: var(--muted);
-  font-size: 0.82rem;
-  margin-top: 0.25rem;
-  font-variant-numeric: tabular-nums;
-}
-.layer-row .layer-status {
-  color: var(--muted);
-  font-size: 0.82rem;
-  margin-top: 0.1rem;
-  font-variant-numeric: tabular-nums;
 }
 
 .sensitivity-panel {

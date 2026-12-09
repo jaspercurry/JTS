@@ -515,7 +515,7 @@ def _tabled_wizards():
     """(module name, handler class, GET paths, POST paths) per tabled wizard.
 
     Paths are the dict-literal keys plus one sample per prefix family the
-    dispatcher's `resolve=` hook declares, so `/layer/<name>` is covered by
+    dispatcher's `resolve=` hook declares, so `/pair/<addr>/stream` is covered by
     the same generic pins an exact key is."""
     out = []
     for source_path in sorted(WEB_SETUP_FILES):

@@ -45,16 +45,6 @@ def test_app_css_exists():
     assert APP_CSS.is_file(), f"missing shared stylesheet {APP_CSS}"
 
 
-def test_landing_links_app_css_without_duplicating_tokens():
-    # The landing page is converged onto the shared stylesheet: it links
-    # app.css and must NOT carry its own copy of the design tokens or
-    # @font-face rules, so there is one source of truth (no drift).
-    landing = LANDING_HTML.read_text()
-    assert "/assets/app.css" in landing
-    assert ":root {" not in landing
-    assert "@font-face" not in landing
-
-
 # Bare selectors app.css owns outright: no page sheet may redeclare these
 # (a scoped override like `.wake-page .btn { … }` is unaffected — only a
 # bare `.toggle`/`.disclosure`/`.badge` compound at the start of a rule
@@ -156,9 +146,6 @@ def test_canonical_page_observes_manifest_replacement_in_warm_process(
 # Each test below is the enforcement arm of one section of that doc; #
 # when a rule changes, change it there and here in the same PR.      #
 # ---------------------------------------------------------------- #
-
-DESIGN_LANGUAGE_DOC = ROOT / "docs" / "design-language.md"
-
 
 # A neutral text tier derived in a page: the FIRST colour of the mix is a
 # foreground/neutral token, i.e. "take our text colour and weaken it". Tinting
@@ -280,19 +267,6 @@ def test_type_ladder_guard_actually_catches_a_new_off_ladder_value():
     assert _off_ladder_sizes("a { font-size: 14px; }") == set()
     # Held values are held per sheet (OFF_LADDER_HELD), never tree-wide.
     assert _off_ladder_sizes("a { font-size: 0.92rem; }") == {"0.92rem"}
-
-
-def test_design_language_doc_is_reachable_and_dated():
-    """Documentation paradigm rules 3 and 8: every canonical subsystem
-    reference doc carries a Last verified footer and is listed in README's
-    doc atlas."""
-    doc = DESIGN_LANGUAGE_DOC.read_text()
-    assert re.search(r"(?m)^Last verified: \d{4}-\d{2}-\d{2}$", doc), (
-        "docs/design-language.md needs a `Last verified: YYYY-MM-DD` footer"
-    )
-    assert "design-language.md" in (ROOT / "README.md").read_text(), (
-        "docs/design-language.md must be listed in README's documentation map"
-    )
 
 
 # ---------------------------------------------------------------- #

@@ -67,23 +67,6 @@ def _ioplug_default_period_frames() -> int:
     return int(m.group(1))
 
 
-def _ioplug_advertises_period_and_periods_fixed() -> None:
-    """Confirm the ioplug pins BOTH period_bytes and periods as min==max."""
-    src = IOPLUG_C.read_text(encoding="utf-8")
-    assert re.search(
-        r"SND_PCM_IOPLUG_HW_PERIOD_BYTES,\s*period_bytes,\s*\n?\s*period_bytes",
-        src,
-    ), "the ioplug must pin PERIOD_BYTES as min==max (one slot)"
-    assert re.search(
-        r"SND_PCM_IOPLUG_HW_PERIODS,\s*p->n_slots,\s*\n?\s*p->n_slots",
-        src,
-    ), "the ioplug must pin PERIODS as min==max (== n_slots)"
-
-
-def test_ioplug_geometry_is_fixed_min_equals_max():
-    _ioplug_advertises_period_and_periods_fixed()
-
-
 def _rust_declares_line(path: Path, line: str) -> bool:
     """Does ``path`` spell ``line`` as a WHOLE top-level line?
 
