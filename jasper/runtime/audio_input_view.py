@@ -54,7 +54,7 @@ def _mic_view(mic: Mapping[str, Any], *, chip_capable: bool) -> dict[str, Any]:
     if not detected:
         kind = "none"
         title = "No microphone detected"
-        subtitle = "Connect a supported microphone before changing echo or wake input settings."
+        subtitle = "Connect a supported microphone."
     elif variant_id.startswith("xvf3800"):
         kind = "xvf3800"
         title = str(mic.get("name") or "XVF3800 microphone")
