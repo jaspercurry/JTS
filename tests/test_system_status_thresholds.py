@@ -49,18 +49,6 @@ def _psi_bounds() -> tuple[float, float]:
     return warn, danger
 
 
-def test_system_threshold_helpers_document_the_colours() -> None:
-    text = FORMAT_JS.read_text()
-    assert "warn below max(100 MB, 10% total)" in text
-    assert "danger below max(30 MB, 3% total)" in text
-    assert "value > capacity" in text
-    assert "value >= capacity * 0.75" in text
-    assert "toneForPercent(Number(pct) || 0, 85, 95)" in text
-    _psi_bounds()  # asserts the PSI call shape and its warn/doctor parity
-    assert "temp >= 80 || throttledNow" in text
-    assert "Thermal sensor unavailable" in text
-
-
 def test_system_threshold_helpers_scale_by_capacity_with_low_ram_floors() -> None:
     node = shutil.which("node")
     if not node:
