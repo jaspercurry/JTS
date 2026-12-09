@@ -27,10 +27,9 @@ COMPARABILITY_BOUNDARY = "tuning_scope_graph_changed"
 def tuning_scope_fingerprint(graph_text: str | None) -> str:
     """Hash one CamillaDSP graph's tuning layers, preference slots excluded.
 
-    ``graph_text`` is a config FILE's contents or a live readback, and the two
-    are not the same document: ``set_active_config_raw`` leaves the persisted
-    ``config_file_path`` alone, so a live-only change is invisible to a caller
-    hashing the file. Raises
+    ``graph_text`` is a config FILE's contents or a live readback, which differ:
+    ``set_active_config_raw`` leaves the persisted ``config_file_path`` alone,
+    so a live-only change is invisible to a caller hashing the file. Raises
     :class:`~..commissioning_admission.ActiveCommissioningAdmissionError` on a
     graph that will not parse, rather than hashing an empty document that would
     compare equal to every other one.

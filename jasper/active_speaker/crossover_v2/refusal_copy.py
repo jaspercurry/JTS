@@ -198,7 +198,7 @@ def channel_map_failed_roles(*evidence: Mapping[str, Any]) -> tuple[str, ...]:
 
 def channel_map_mismatch_message(failed_roles: Sequence[str]) -> str:
     """``REASON_CHANNEL_MAP_MISMATCH``'s household sentence, naming each driver whose
-    pilot failed; the registry holds the rendering that names none (#1922)."""
+    pilot failed; the registry holds the rendering that names none."""
     names = [f"the {measurement_target_name(role)}" for role in failed_roles]
     if not names:
         fact = "the drivers played in the expected order"

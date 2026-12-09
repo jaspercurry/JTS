@@ -17,8 +17,8 @@ from jasper.audio_measurement.spatial_combine import decimate_curve_to_analysis_
 from .contracts import CrossoverV2ContractError, ResponseCurve, _text
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
-    # ``program_analysis`` is a 5,500-line scipy-backed module and should not
-    # be dragged into every package import.
+    # ``program_analysis`` is a 5,500-line scipy-backed module; keep it out of
+    # every package import.
     from jasper.audio_measurement.program_analysis import ProgramAnalysis
 
 __all__ = [
@@ -45,15 +45,13 @@ def measured_response_from_analysis(
     analysis: "ProgramAnalysis | None", *, reference_mark: str,
 ) -> MeasuredResponse | None:
     """Reduce one VERIFY-program analysis to a comparison side, or ``None``.
-
-    ``None`` for every honest "there is nothing here to compare": no analysis,
-    no summed response, a degenerate curve.
+    ``None`` for every honest "nothing here to compare": no analysis, no
+    summed response, a degenerate curve.
 
     Block-average onto the analysis grid first (the smoother is an
     O(bins x window) Python loop and a raw grid costs seconds on a Pi), then
-    1/3-octave smooth. Another order or fraction produces a curve
-    ``flat_spec.evaluate_flat_spec`` grades differently from every other curve
-    in this subsystem.
+    1/3-octave smooth, so the curve grades like every other in this subsystem
+    under ``flat_spec.evaluate_flat_spec``.
     """
 
     if analysis is None:
@@ -87,9 +85,8 @@ def measured_response_from_analysis(
 def _validity_clamp(grid: np.ndarray, validity_floor_hz: Any) -> tuple[bool, ...]:
     """Bins below this capture's own reflection gate, as a per-bin flag.
 
-    Below ``gating.f_valid_floor_hz`` the response is an artifact of a
-    truncated gate window. An absent or non-finite floor screens nothing — "no
-    evidence of a floor" is not "the floor is at zero".
+    Below ``gating.f_valid_floor_hz`` the response is an artifact of a truncated
+    gate window. An absent or non-finite floor screens nothing.
     """
 
     floor = validity_floor_hz
