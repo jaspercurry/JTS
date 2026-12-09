@@ -63,7 +63,6 @@ from jasper.playback_state.install_profile import (
     install_profile_has_capability,
     read_install_profile,
 )
-from . import control_token
 from . import household_credential
 from . import restart_broker
 from . import state_aggregate as _state_aggregate
@@ -142,46 +141,6 @@ _POST_ROUTES: dict[str, tuple[str, Capability | None]] = {
     "/system/reboot": ("_post_system_action", None),
     "/system/poweroff": ("_post_system_action", None),
 }
-
-
-# The high-impact mutations the control token gates (SECURITY.md).
-# The primitive remains fail-safe-open when no /var/lib/jasper/control_token file
-# exists, but jasper-control ensures one at startup so production installs are
-# gated automatically.
-# Deliberately NOT including /volume*, /transport*, /source* — routine
-# low-impact accessory and automation controls stay open. poweroff/reboot =
-# power loop; mic/mute = defeats the privacy-mic
-# promise; grouping/set = hijacks output routing; restart/voice|audio =
-# disrupt playback + the assistant; aec/firmware/update downloads and flashes microphone firmware;
-# aec/usb-mic = starts or stops live room-audio export; aec/usb-mic-leg =
-# changes which live room-audio stream reaches the computer; aec/commission =
-# stops voice/AEC for minutes and plays audible measurement sweeps;
-# system/audio-quality re-renders asound.conf and restarts every renderer;
-# system/usb-latency reconciles the CamillaDSP coupling under the DSP-writer
-# lock. Both interrupt playback for every listener, so they are mutations, not
-# tuning knobs.
-_TOKEN_GATED_ROUTES = frozenset({
-    "/system/poweroff",
-    "/system/reboot",
-    "/system/restart/voice",
-    "/system/restart/audio",
-    "/system/audio-quality",
-    "/system/usb-latency",
-    "/mic/mute",
-    "/aec/usb-mic",
-    "/aec/usb-mic-leg",
-    "/grouping/set",
-    "/aec/firmware/update",
-    "/aec/enhanced-aec/install",
-    "/aec/commission",
-    # measurement/hold|release own the cross-process measurement mutex: a hold
-    # gates household volume observations and, once taken, refuses every other
-    # measurement. A drive-by acquire would silently wedge the host slider for
-    # two minutes at a time; a drive-by release would un-gate somebody's live
-    # capture mid-sweep.
-    "/measurement/hold",
-    "/measurement/release",
-})
 
 
 def _control_install_profile() -> str:
@@ -603,7 +562,7 @@ class _ControlHandler(
             return
         if not self._guard_install_profile_route():
             return
-        if not self._guard_control_token():
+        if not self._guard_household_credential():
             return
         route = _POST_ROUTES.get(self.path)
         if route is None:
@@ -612,47 +571,27 @@ class _ControlHandler(
         handler_name, _requires = route
         getattr(self, handler_name)()
 
-    def _guard_control_token(self) -> bool:
-        """Require the startup-created control token for high-impact mutations.
+    def _guard_household_credential(self) -> bool:
+        """On a paired speaker, /grouping/set needs the household credential.
 
-        Runs after the browser-origin/install-profile guards so an unknown
-        path still returns 404. A request to a token-gated route without a
-        matching X-JTS-Token is rejected with 403. The token is never logged.
+        Every caller of /grouping/set (the bond fan-out, sync apply and the
+        autonomous re-group) reads the household secret from disk and sends
+        it as X-JTS-Household. An unpaired speaker has no secret and accepts
+        (the first bond distributes the secret over this route). Every other
+        route is open to the LAN. See SECURITY.md and ADR-0451.
         """
-        if self.path not in _TOKEN_GATED_ROUTES:
-            return True
-        if control_token.verify(self.headers.get("X-JTS-Token")):
-            return True
-        # /grouping/set is the one DEVICE-TO-DEVICE gated route: a peer
-        # fan-out (rooms_setup) or an autonomous re-group presents the
-        # household credential (X-JTS-Household), which each member verifies
-        # against its own persisted copy — not the control token a
-        # leader can't hold for a follower. Accept EITHER on this route only;
-        # the other gated routes (poweroff/reboot/restart/mic-mute/firmware
-        # update) are browser->own-speaker and stay control-token-only.
-        # household_credential is fail-safe (absent => accept) so the first
-        # bond, which DISTRIBUTES the secret over this very route, isn't
-        # rejected by the gate it installs.
-        if self.path == "/grouping/set" and household_credential.verify(
+        if self.path != "/grouping/set" or household_credential.verify(
             self.headers.get("X-JTS-Household")
         ):
             return True
         log_event(
             logger,
-            "control_token.denied",
+            "household_credential.denied",
             path=self.path,
             client=self.address_string(),
             level=logging.WARNING,
         )
-        self._send_json(
-            {
-                "error": "control_token_required",
-                "detail": "this control action requires X-JTS-Token; "
-                "enable/inspect with jasper-control-token; see "
-                "SECURITY.md",
-            },
-            status=403,
-        )
+        self._send_json({"error": "household_credential_required"}, status=403)
         return False
 
 
@@ -872,18 +811,6 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
 
 
 def _start_companion_services() -> Any:
-    # Arm the control-token gate before serving. ensure_token()
-    # auto-generates the token (0640 group jasper) if absent, so the
-    # destructive routes are always gated with no operator action;
-    # canonical_page auto-delivers it to the dashboard, invisible to the
-    # household. Idempotent — never rotates an existing token. Failure is
-    # non-fatal (the gate fail-safes to off) so a transient write error can't
-    # keep the recovery surface from starting.
-    try:
-        control_token.ensure_token()
-    except OSError as exc:
-        log_event(logger, "control_token.ensure_failed", error=str(exc),
-                  level=logging.WARNING)
     # The privileged restart broker: jasper-control is the single mediated
     # systemctl boundary. jasper-web's wizard restarts, jasper-mux's librespot
     # recovery, and the room-correction renderer pause ask it to run an

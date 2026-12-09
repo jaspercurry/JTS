@@ -70,14 +70,13 @@ def test_json_array_body_is_treated_as_empty_body(server_with_coordinator):
     )
 
 
-@pytest.mark.parametrize("profile", ["xvf_chip_aec", "xvf_chip_aec_testing"])
 def test_aec_profile_restarts_reconciler(
-    profile,
     monkeypatch,
     tmp_path,
     server_with_coordinator,
 ):
     base, _ = server_with_coordinator
+    profile = "xvf_chip_aec"
 
     mode_file = tmp_path / "aec_mode.env"
     mode_file.write_text("JASPER_AEC_MODE=auto\n")

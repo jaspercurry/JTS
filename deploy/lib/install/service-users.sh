@@ -58,7 +58,7 @@ create_jasper_service_users() {
     # A dedicated group rather than either obvious alternative, both of which the
     # tmpfiles header flagged for decision at P6:
     #   - NOT `jasper`: that group also carries /var/lib/jasper at mode 0770 plus
-    #     control_token and household_secret at 0640, so adding a renderer user
+    #     household_secret at 0640, so adding a renderer user
     #     would grant write on all shared JTS state to buy write on one directory
     #     ("renderers do not join the writer group").
     #   - NOT `audio`: that is the ALSA DEVICE-access group (/dev/snd), which is

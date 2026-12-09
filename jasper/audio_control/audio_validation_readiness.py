@@ -13,11 +13,6 @@ from typing import Any, Mapping
 
 from jasper.audio_resources import audio_validation_artifacts as artifacts
 from jasper.runtime_config.audio_profile_state import RuntimeAecEnv
-from jasper.chip_aec.policy import (
-    APPROVED_DAC_IDS,
-    STATUS_APPROVED,
-    resolve_chip_aec_dac_gate,
-)
 from jasper.platform.env_load import parse_env_file
 from jasper.platform.service_units import (
     AEC_BRIDGE_SERVICE,
@@ -64,8 +59,6 @@ def _readiness_recommendation(checks: Mapping[str, Mapping[str, Any]]) -> str:
     failed = [name for name, check in checks.items() if check.get("status") == "fail"]
     if "mic_detected" in failed:
         return "use_software_aec3_until_xvf_6ch_available"
-    if "dac_support" in failed:
-        return "calibrate_output_dac_before_chip_aec"
     if "runtime_profile" in failed or "runtime_env" in failed:
         return "run_reconciler_or_select_chip_aec_before_validating"
     if "dac_reference" in failed:
@@ -103,38 +96,6 @@ def _runtime_identity_check(
         summary="Pi/runtime identity captured for artifact attribution.",
         observed=observed,
     )
-
-
-def _chip_aec_dac_support_check(
-    dac: Mapping[str, artifacts.JsonValue],
-) -> dict[str, artifacts.JsonValue]:
-    gate = resolve_chip_aec_dac_gate(dac.get("id"))
-    dac_id = gate.dac_id
-    observed = {
-        "id": dac_id,
-        "status": gate.status,
-        "source": gate.source,
-        # This check asks about PRODUCTION approval, which is what it passes or
-        # fails on — an uncodified DAC still arms on an explicit testing
-        # request (ADR-0101), and recording THAT here would contradict the
-        # verdict beside it.
-        "permitted": gate.permits(testing_requested=False),
-        "recommended_action": gate.recommended_action,
-        "card": dac.get("card"),
-        "pcm": dac.get("pcm"),
-    }
-    expected = {
-        "status": STATUS_APPROVED,
-        "supported_dac_ids": sorted(APPROVED_DAC_IDS),
-    }
-    if gate.status == STATUS_APPROVED:
-        return _check(
-            "pass",
-            summary=f"Output DAC {dac_id} is approved for chip-AEC.",
-            observed=observed,
-            expected=expected,
-        )
-    return _check("fail", summary=gate.detail, observed=observed, expected=expected)
 
 
 def _runtime_profile_check(
@@ -348,7 +309,6 @@ def profile_runtime_ready(checks: Mapping[str, artifacts.JsonValue]) -> bool:
     required = (
         "runtime_profile",
         "mic_detected",
-        "dac_support",
         "runtime_env",
         "service_state",
         "dac_reference",

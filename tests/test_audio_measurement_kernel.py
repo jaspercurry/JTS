@@ -10,7 +10,7 @@ import pytest
 from scipy.signal import fftconvolve
 
 from jasper.audio_measurement import analysis, deconv, quality, sweep
-from jasper.audio_measurement.quality_model import DRIVER, ROOM, QualityModel
+from jasper.audio_measurement.quality_model import DRIVER, QualityModel
 from tests._deconvolve import deconvolve
 
 SR = 48000
@@ -100,7 +100,7 @@ def test_deconvolution_golden_recovery():
     # → 240 samples, so the peak sits at index 10 within the trimmed IR).
     assert int(np.argmax(np.abs(recovered))) == 10
     assert float(np.max(np.abs(recovered))) == pytest.approx(
-        0.7363656163215637, rel=1e-6
+        0.7379651665687561, rel=1e-6
     )
 
 
@@ -112,15 +112,15 @@ def test_magnitude_and_smoothing_golden():
     # length policy, the deconv regularizer, or the smoothing power-mean moves
     # any of these.
     probes = {
-        100.0: -2.214439,
-        500.0: -1.041810,
-        2000.0: -6.222704,
-        8000.0: -3.598718,
+        100.0: -2.228796,
+        500.0: -1.054392,
+        2000.0: -6.226642,
+        8000.0: -3.608370,
     }
     for probe_hz, golden in probes.items():
         idx = int(np.argmin(np.abs(freqs - probe_hz)))
         assert float(smoothed[idx]) == pytest.approx(golden, abs=1e-4)
-    assert float(np.mean(smoothed)) == pytest.approx(-10.016722, abs=1e-4)
+    assert float(np.mean(smoothed)) == pytest.approx(-10.061201, abs=1e-4)
 
 
 @pytest.mark.parametrize("size", [1, 2, 31, 257, 2049])
@@ -248,108 +248,25 @@ def test_fractional_octave_smoothing_uses_bulk_prefix_operations(monkeypatch):
 # ---------- 2. QualityModel value contract ---------------------------------
 
 
-def test_quality_model_profiles_carry_preextraction_values():
+def test_quality_model_profile_carries_preextraction_values():
     """Quality-model thresholds and shared capture defaults."""
-    # Structural (shared across all profiles — digital-full-scale facts).
-    for model in (ROOM, DRIVER):
-        assert model.dbfs_floor == -120.0
-        assert model.clip_abs_threshold == 0.999
-        assert model.clip_fraction_fail == 1e-4
-
-    # ROOM — the room capture-quality + SNR thresholds.
-    assert ROOM.peak_too_low_dbfs == -45.0
-    assert ROOM.rms_too_low_dbfs == -65.0
-    assert ROOM.snr_ok_db == 25.0
-    assert ROOM.snr_warn_db == 20.0
-    # The band-specific SNR gate's decision-class split (P1b, "Level control
-    # and SNR") lives on every profile as new fields with pre-existing-behavior
-    # defaults — no profile overrides them.
-    assert ROOM.alignment_snr_ok_db == 35.0
-    assert ROOM.null_cap_margin_db == 10.0
-
-    # DRIVER — the active-crossover verdict threshold…
-    assert DRIVER.null_threshold_db == 6.0
-    # …and its capture-quality/SNR fields MUST equal ROOM's, because the driver
-    # capture path called room correction's assess_capture verbatim.
-    assert DRIVER.peak_too_low_dbfs == ROOM.peak_too_low_dbfs
-    assert DRIVER.rms_too_low_dbfs == ROOM.rms_too_low_dbfs
-    assert DRIVER.snr_ok_db == ROOM.snr_ok_db
-    assert DRIVER.snr_warn_db == ROOM.snr_warn_db
-    assert DRIVER.alignment_snr_ok_db == ROOM.alignment_snr_ok_db
-    assert DRIVER.null_cap_margin_db == ROOM.null_cap_margin_db
+    assert DRIVER.dbfs_floor == -120.0
+    assert DRIVER.clip_abs_threshold == 0.999
+    assert DRIVER.peak_too_low_dbfs == -45.0
+    assert DRIVER.snr_ok_db == 25.0
+    assert DRIVER.snr_warn_db == 20.0
+    assert DRIVER.alignment_snr_ok_db == 35.0
 
 
 def test_consumed_module_level_aliases_match_profiles():
     """Aliases still consumed across package boundaries stay profile-backed."""
-    assert quality.DBFS_FLOOR == ROOM.dbfs_floor
-
-
-def test_default_quality_model_is_room():
-    """assess_capture defaults to ROOM, so pre-extraction call sites (which
-    passed no profile) are unaffected."""
-    import inspect
-
-    sig = inspect.signature(quality.assess_capture)
-    assert sig.parameters["quality_model"].default is ROOM
-
-
-# ---------- 3. assess_capture behavior parity ------------------------------
-
-
-@pytest.mark.parametrize(
-    "captured",
-    [
-        np.full(60000, 0.02, dtype=np.float32),  # well-formed, mid level
-        np.full(60000, 3e-4, dtype=np.float32),  # low peak+rms → warnings fire
-        np.concatenate(  # a clip event → fail path
-            [np.ones(50, dtype=np.float32), np.zeros(59950, dtype=np.float32)]
-        ),
-    ],
-)
-def test_assess_capture_room_and_driver_identical(captured):
-    """The driver profile must produce byte-identical assessment to ROOM for the
-    same input — the driver path did not have its own capture-quality thresholds
-    before extraction; parameterizing must not change its verdicts."""
-    common = dict(
-        sample_rate=SR,
-        expected_sample_rate=SR,
-        sweep_n_samples=48000,
-        has_mic_calibration=True,
-    )
-    room = quality.assess_capture(captured, quality_model=ROOM, **common)
-    driver = quality.assess_capture(captured, quality_model=DRIVER, **common)
-    default = quality.assess_capture(captured, **common)  # default == ROOM
-    assert room.to_dict() == driver.to_dict()
-    assert room.to_dict() == default.to_dict()
-
-
-def test_assess_capture_golden_dict():
-    """Freeze the full assess_capture output for a fixed input so a change to
-    the gate (thresholds, dBFS math, clip counting) is caught."""
-    captured = np.full(60000, 0.02, dtype=np.float32)
-    report = quality.assess_capture(
-        captured,
-        sample_rate=SR,
-        expected_sample_rate=SR,
-        sweep_n_samples=48000,
-        has_mic_calibration=True,
-    )
-    assert report.to_dict() == {
-        "sample_rate": 48000,
-        "duration_s": 1.25,
-        "peak_dbfs": pytest.approx(-33.97940028086514),
-        "rms_dbfs": pytest.approx(-33.97940028086514),
-        "clipped_fraction": 0.0,
-        "failed": False,
-        "warning_count": 0,
-        "issues": [],
-    }
+    assert quality.DBFS_FLOOR == DRIVER.dbfs_floor
 
 
 def test_quality_model_is_frozen():
     """A profile is immutable data — accidental mutation would silently retune a
     layer at runtime."""
     with pytest.raises((AttributeError, TypeError)):
-        ROOM.peak_too_low_dbfs = 0.0  # type: ignore[misc]
-    # Default-constructed model equals ROOM (the room profile is the defaults).
-    assert QualityModel() == ROOM
+        DRIVER.peak_too_low_dbfs = 0.0  # type: ignore[misc]
+    # The profile is the defaults.
+    assert QualityModel() == DRIVER

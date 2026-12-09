@@ -26,7 +26,6 @@ from jasper.active_speaker.playback_route import (
     active_lane_capability_gap, active_playback_route_capability,
 )
 from jasper.active_speaker.safe_playback import stop_safe_playback_session
-from jasper.active_speaker.state_paths import baseline_profile_state_path
 from jasper.active_speaker.tuning_handoff import build_tuning_handoff
 from jasper.active_speaker.measurement_programs import program_entries
 
@@ -51,11 +50,6 @@ from jasper.audio_routes.output_topology import (
     OutputTopology,
     OutputTopologyError,
 )
-from jasper.dsp_control.output_topology_observation import (
-    clock_domain_report,
-    composite_serial_repin_plan,
-    repin_composite_child_serials,
-)
 from jasper.audio_routes.output_topology_store import (
     load_output_topology,
     new_topology_draft,
@@ -79,16 +73,6 @@ logger = logging.getLogger(__name__)
 
 I2S_HAT_REBOOT_REQUIRED_PATH = "/run/jasper-output-hardware/i2s-hat-reboot-required"
 I2S_HAT_RECONCILE_UNIT = "jasper-audio-hardware-reconcile.service"
-
-
-class OutputHardwareRequestConflict(ValueError):
-    """The attached hardware cannot be re-pinned."""
-
-    def __init__(self, code: str) -> None:
-        self.code = code
-        super().__init__(
-            "No matching hardware to re-pin. Refresh the hardware view and review."
-        )
 
 
 class OutputTopologyCapabilityBlocked(ValueError):
@@ -206,19 +190,12 @@ def _save_i2s_hat_payload(
 def _output_topology_payload() -> dict[str, Any]:
     topology = load_output_topology_snapshot().topology
     observed_hardware = load_output_hardware_state()
-    repin = composite_serial_repin_plan(topology, observed_hardware)
-
     return {
         "output_topology": topology.to_dict(include_evaluation=True),
         "output_hardware": (
             observed_hardware.to_dict() if observed_hardware is not None else None
         ),
-        "hardware_adoption": detected_hardware_adoption_precondition(
-            observed_hardware
-        ),
-        "hardware_repin": repin.to_dict() if repin is not None else None,
         "i2s_hat": _i2s_hat_payload(),
-        "clock_domain": clock_domain_report(topology, observed_hardware),
     }
 
 
@@ -443,99 +420,6 @@ def _reset_output_topology_payload(raw: Mapping[str, Any]) -> dict[str, Any]:
     )
     payload = _output_topology_payload()
     payload["reset"] = reset_result
-    payload["saved"] = True
-    payload["runtime_convergence"] = runtime.convergence.to_dict()
-    payload["reconcile"] = reconcile
-    return payload
-
-
-def _repin_output_topology_payload(raw: Mapping[str, Any]) -> dict[str, Any]:
-    """Re-pin a same-shape composite onto the DAC units now attached.
-
-    The narrow counterpart to the reset above. A speaker group, its roles, its
-    physical-output assignment, and the crossover/commissioning design are all
-    keyed to physical output INDEX, never to a DAC serial, so a replacement
-    unit of the same kind in the same USB port invalidates none of them — while
-    the reset's wipe would throw all of it away. The applied baseline record
-    and the pair's drift measurement must be renewed after the swap.
-    """
-
-    from jasper.active_speaker.runtime_convergence import park_and_commit_topology
-    from jasper.runtime.output_topology_runtime import trigger_reconcile
-
-    if not isinstance(raw, Mapping):
-        raise ValueError("re-pin request must be an object")
-
-    with output_topology_mutation() as mutation:
-        snapshot = mutation.snapshot()
-        observed = load_output_hardware_state()
-        plan = composite_serial_repin_plan(snapshot.topology, observed)
-        if plan is None:
-            raise OutputHardwareRequestConflict("repin_unavailable")
-        safe_stop = _active_speaker_stop_payload()
-        saved_revision = ""
-
-        def commit_repin() -> OutputTopology:
-            nonlocal saved_revision
-            current = load_output_hardware_state()
-            after = repin_composite_child_serials(snapshot.topology, current)
-            saved_revision = mutation.save(after)
-            return after
-
-        runtime = park_and_commit_topology(
-            snapshot.topology,
-            commit_repin,
-            stay_parked=True,
-            parked_reason=(
-                "parked after a DAC re-pin; Apply the baseline to resume audio"
-            ),
-        )
-        baseline_profile_state_path().unlink(missing_ok=True)
-        reconcile = trigger_reconcile(reason="output_topology_repin")
-    needs_attention_repin = {
-        "status": "needs_attention",
-        "message": (
-            "The new DAC was pinned and your speaker setup was kept, but audio "
-            "remains off. Open Status before continuing."
-        ),
-    }
-    if not runtime.convergence.ok:
-        repin_result = needs_attention_repin
-    elif reconcile.get("converging"):
-        # The reconciler is still running past trigger_reconcile's own wait
-        # budget (#3094) -- not a failure, so it must not read as one.
-        repin_result = {
-            "status": "converging",
-            "message": (
-                "Pinned the new DAC and kept your speaker setup. Audio is "
-                "still applying. Check Status in a moment."
-            ),
-        }
-    elif not reconcile.get("ok"):
-        repin_result = needs_attention_repin
-    else:
-        repin_result = {
-            "status": "repinned",
-            "message": (
-                "Pinned the new DAC and kept your speaker setup. Re-run the "
-                "drift measurement, then Apply the baseline to resume audio."
-            ),
-        }
-    log_event(
-        logger,
-        "sound.output_topology_repin",
-        result=repin_result["status"],
-        topology_revision=saved_revision,
-        device_id=snapshot.topology.hardware.device_id,
-        replaced_children=plan.replaced_child_count,
-        child_count=plan.child_count,
-        runtime_convergence_ok=runtime.convergence.ok,
-        reconcile_ok=str(bool(reconcile.get("ok"))),
-        reconcile_converging=str(bool(reconcile.get("converging"))),
-        safe_stop=str(safe_stop.get("status")),
-    )
-    payload = _output_topology_payload()
-    payload["repin"] = repin_result
     payload["saved"] = True
     payload["runtime_convergence"] = runtime.convergence.to_dict()
     payload["reconcile"] = reconcile

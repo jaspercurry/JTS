@@ -530,15 +530,10 @@ widen_control_secret_env_modes() {
     fi
 
     # The wizard-written secret files (under /var/lib/jasper, already group
-    # jasper via StateDirectory) only need the group-read MODE bit. control_token
-    # is the mandatory gate: jasper-control reads it to verify, and
-    # jasper-web embeds it via canonical_page() — _stored_token() FAILS SAFE to
-    # gate-OFF on EACCES, so an unreadable token would SILENTLY DISABLE the gate.
-    # It is owned jasper-voice (StateDirectory chown), so 0640 group read is the
-    # only way the non-root jasper-control can read its own token.
+    # jasper via StateDirectory) only need the group-read MODE bit.
     #
     # Three file classes needing GROUP read (0640):
-    #   - env/control: voice_provider.env (now keyless) + control_token.
+    #   - env/control: voice_provider.env (now keyless).
     #   - device-to-device auth: household_secret, minted by jasper-web and
     #     verified/adopted/cleared by jasper-control. Older Phase-C deploys could
     #     have created it owner-only before the non-root reality was accounted
@@ -562,7 +557,7 @@ widen_control_secret_env_modes() {
     # here (now keyless; control reads the provider name for /system/).
     # Lock entries: chmod, never unlink — a live holder may hold the flock.
     local entry f m path
-    for entry in voice_provider.env:0640 control_token:0640 \
+    for entry in voice_provider.env:0640 \
                  household_secret:0640 sound_profile.json:0640 \
                  sound_settings.json:0640 transit.env:0640 weather.env:0640 \
                  .wake_model.env.lock:0660 .aec_mode.env.lock:0660; do

@@ -5,8 +5,8 @@
 """User-facing microphone settings view model.
 
 The storage/runtime vocabulary is intentionally precise:
-``xvf_chip_aec``, ``xvf_software_aec3``, wake-leg booleans, and the DAC
-gate all mean specific things to the reconciler. They are not, however,
+``xvf_chip_aec``, ``xvf_software_aec3`` and the wake-leg booleans all mean
+specific things to the reconciler. They are not, however,
 good primary UI language.
 
 This module is the translation boundary. It consumes the read-only
@@ -25,7 +25,6 @@ from jasper.runtime_config.audio_profile_state import (
     PROFILE_CUSTOM,
     PROFILE_DIRECT_MIC,
     PROFILE_XVF_CHIP_AEC,
-    PROFILE_XVF_CHIP_AEC_TESTING,
     PROFILE_XVF_SOFTWARE_AEC3,
 )
 from jasper.platform.json_fields import as_mapping as _mapping
@@ -74,7 +73,7 @@ _PROFILE_CHOICE_SPECS = (
         choice_id="hardware_aec",
         section="echo",
         label="Hardware echo cancellation",
-        description="Use the microphone array chip when this mic/DAC path is validated.",
+        description="Use the microphone array chip when this microphone supports it.",
         badge="Chip AEC",
         confirm_title="Use hardware echo cancellation?",
         confirm_body=(
@@ -139,19 +138,18 @@ def build_microphone_settings_view(status: Mapping[str, Any]) -> dict[str, Any]:
 
     mic = _mapping(status.get("microphone"))
     profile = _mapping(status.get("audio_profile"))
-    gate = _mapping(status.get("chip_aec_gate"))
     legs = _mapping(status.get("legs"))
     raw_intent = _mapping(status.get("raw_intent"))
     software = _mapping(status.get("software_aec3"))
     firmware_update = _mapping(status.get("firmware_update"))
 
-    mic_view = _mic_view(mic, gate)
+    chip_capable = bool(_mapping(legs.get("chip_aec")).get("available"))
+    mic_view = _mic_view(mic, chip_capable=chip_capable)
     if firmware_update:
         mic_view["firmware_update"] = dict(firmware_update)
     echo_view = _echo_view(
         mic_view=mic_view,
         profile=profile,
-        gate=gate,
         software=software,
         bridge_active=bool(status.get("bridge_active")),
     )
@@ -171,13 +169,12 @@ def build_microphone_settings_view(status: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def _mic_view(mic: Mapping[str, Any], gate: Mapping[str, Any]) -> dict[str, Any]:
+def _mic_view(mic: Mapping[str, Any], *, chip_capable: bool) -> dict[str, Any]:
     detected = bool(mic.get("detected"))
     variant_id = str(mic.get("variant_id") or "")
     geometry = str(mic.get("geometry") or "")
     firmware = _mapping(mic.get("firmware"))
     firmware_label = str(firmware.get("label") or "unknown")
-    chip_capable = bool(gate.get("mic_available"))
 
     if not detected:
         kind = "none"
@@ -220,7 +217,6 @@ def _echo_view(
     *,
     mic_view: Mapping[str, Any],
     profile: Mapping[str, Any],
-    gate: Mapping[str, Any],
     software: Mapping[str, Any],
     bridge_active: bool,
 ) -> dict[str, Any]:
@@ -241,15 +237,11 @@ def _echo_view(
     managed_xvf = (
         mic_view.get("kind") == "xvf3800" and selection != PROFILE_CUSTOM
     )
-    chip_selected = managed_xvf or requested in {
-        PROFILE_XVF_CHIP_AEC,
-        PROFILE_XVF_CHIP_AEC_TESTING,
-    }
-    chip_active = active in {PROFILE_XVF_CHIP_AEC, PROFILE_XVF_CHIP_AEC_TESTING}
+    chip_selected = managed_xvf or requested == PROFILE_XVF_CHIP_AEC
+    chip_active = active == PROFILE_XVF_CHIP_AEC
     software_active = active == PROFILE_XVF_SOFTWARE_AEC3
     direct_active = active == PROFILE_DIRECT_MIC or state == "disabled"
-    chip_production_available = bool(gate.get("production_available"))
-    chip_testing_available = bool(gate.get("testing_available"))
+    chip_available = bool(mic_view.get("chip_aec_capable"))
 
     if not detected:
         mode = "no_mic"
@@ -289,17 +281,14 @@ def _echo_view(
         ),
         _profile_choice(
             _profile_spec(PROFILE_XVF_CHIP_AEC),
-            selected=selection in {
-                PROFILE_XVF_CHIP_AEC,
-                PROFILE_XVF_CHIP_AEC_TESTING,
-            }
+            selected=selection == PROFILE_XVF_CHIP_AEC
             or (managed_xvf and selection != PROFILE_AUTO),
-            enabled=detected and chip_production_available,
+            enabled=detected and chip_available,
             visible=bool(mic_view.get("kind") == "xvf3800" or chip_selected),
             status=(
                 "active" if chip_active
-                else "available" if chip_production_available
-                else _gate_short_status(gate)
+                else "available" if chip_available
+                else "unavailable"
             ),
         ),
         _profile_choice(
@@ -330,12 +319,9 @@ def _echo_view(
         "state": state,
         "bridge_active": bridge_active,
         "hardware": {
-            "available": bool(chip_production_available),
-            "testing_available": bool(chip_testing_available),
+            "available": chip_available,
             "active": bool(chip_active),
             "selected": bool(chip_selected),
-            "gate_status": str(gate.get("status") or ""),
-            "gate_detail": str(gate.get("detail") or ""),
         },
         "software_aec3": {
             "available": detected,
@@ -379,13 +365,6 @@ def _profile_spec(profile: str) -> ProfileChoiceSpec:
         if spec.profile == profile:
             return spec
     raise KeyError(profile)
-
-
-def _gate_short_status(gate: Mapping[str, Any]) -> str:
-    status = str(gate.get("status") or "")
-    if status == "needs_calibration":
-        return "needs calibration"
-    return status or "unavailable"
 
 
 def _fusion_view(

@@ -165,22 +165,6 @@ def test_measurement_data_answers_a_round_that_refuses_by_name(monkeypatch):
     assert (body["code"], body["detail"]["field"]) == (TAKE_CURVES_NOT_BANKED, "pose_kind")
 
 
-def test_get_bass_subpath_renders_display_page():
-    resp = _drive("/bass/")
-    assert b"200" in resp.split(b"\r\n", 1)[0]
-    assert b"Bass management" in resp  # P5: read-only display, not a placeholder
-    assert b"/assets/correction/js/bass/main.js" in resp
-
-
-def test_get_bass_status_returns_display_json():
-    import json
-
-    resp = _drive("/bass/status")
-    assert b"200" in resp.split(b"\r\n", 1)[0]
-    body = json.loads(resp.split(b"\r\n\r\n", 1)[1])
-    assert "configured" in body and "corner_hz" in body
-
-
 def test_crossover_status_contains_unexpected_failures(monkeypatch):
     from jasper.web import correction_crossover_flow
 

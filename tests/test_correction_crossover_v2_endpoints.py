@@ -65,16 +65,12 @@ from jasper.active_speaker.crossover_v2.capture_plan import (
     POSITION_BATCH_CONFIG_KEY,
     POSITION_BATCH_SIZE_KEY,
     POSITION_BATCH_START_KEY,
-    V2_FIRST_BEGIN_TIMEOUT_S,
-    v2_first_begin_timeout_s,
 )
 from jasper.active_speaker.crossover_v2_flow import CrossoverV2Session, V2FlowSeams, V2RecordPublishers
 from jasper.active_speaker.run_request import RunRequest, resolve_plan
 from jasper.active_speaker import crossover_envelope_v2 as v2projection, plan_run
 from jasper.active_speaker import baseline_profile
 
-import jasper.playback_state.capture_protocol as capture_protocol
-from jasper.playback_state.capture_protocol import MAX_TTL_S
 from jasper.web import correction_crossover_v2 as v2host
 from jasper.web import correction_crossover_backend, correction_runtime, correction_setup
 from jasper.web import correction_crossover_v2_apply as v2apply
@@ -206,102 +202,6 @@ def _bank_for_apply(raw):
 def _apply(raw, run_async, camilla_factory, *, status=None):
     _bank_for_apply(raw)
     return v2apply.handle_v2_apply(raw, run_async, camilla_factory)
-
-
-def test_the_first_begin_budget_defaults_to_the_constant(monkeypatch):
-    """Unset env ⇒ the shipped 300 s, read off the constant itself."""
-    monkeypatch.delenv("JASPER_V2_FIRST_BEGIN_TIMEOUT_S", raising=False)
-    assert v2_first_begin_timeout_s() == V2_FIRST_BEGIN_TIMEOUT_S == 300.0
-
-
-def test_the_first_begin_budget_takes_an_in_range_override(monkeypatch):
-    monkeypatch.setenv("JASPER_V2_FIRST_BEGIN_TIMEOUT_S", "900")
-    assert v2_first_begin_timeout_s() == 900.0
-
-
-@pytest.mark.parametrize(
-    "raw",
-    [
-        "",           # present but empty — an operator who blanked the line
-        "   ",
-        "soon",       # unparseable
-        "29.9",       # below the 30 s floor
-        "99999",      # above the ceiling
-    ],
-)
-def test_a_bad_first_begin_value_falls_back_to_the_default(monkeypatch, raw):
-    """A jasper.env typo can never shorten or brick the first-begin window.
-
-    Same fall-back idiom as every other ``bounded_env_float`` knob — the value
-    is dropped silently, not raised, because the alternative is a commissioning
-    flow that refuses to start over a stray character.
-    """
-    monkeypatch.setenv("JASPER_V2_FIRST_BEGIN_TIMEOUT_S", raw)
-    assert v2_first_begin_timeout_s() == V2_FIRST_BEGIN_TIMEOUT_S
-
-
-def test_the_first_begin_ceiling_is_the_session_ceiling(monkeypatch):
-    """The ceiling IS ``MAX_TTL_S``, not a copy of it that agrees today.
-
-    ``.env.example`` tells an operator the 3600 s bound is the longest link the
-    the transport grants, so nothing above it can mean anything on any stage.
-    That sentence is only true while the reader derives its ceiling from
-    ``MAX_TTL_S`` — a hard-coded twin would pass every other test in this file
-    and make the disclosure a lie the day either number moved.
-
-    So the last two lines MOVE THE OWNER rather than trusting the numbers to
-    agree. The reader takes ``MAX_TTL_S`` through a function-local import, so
-    the lookup happens per call and a patched owner is genuinely what it reads —
-    which is the whole justification for that import being function-local
-    instead of joining the top-level one. A twin answers the default here.
-    """
-    monkeypatch.setenv("JASPER_V2_FIRST_BEGIN_TIMEOUT_S", str(MAX_TTL_S))
-    assert v2_first_begin_timeout_s() == float(MAX_TTL_S)
-    monkeypatch.setenv("JASPER_V2_FIRST_BEGIN_TIMEOUT_S", str(MAX_TTL_S + 1))
-    assert v2_first_begin_timeout_s() == V2_FIRST_BEGIN_TIMEOUT_S
-
-    monkeypatch.setattr(capture_protocol, "MAX_TTL_S", 7200)
-    monkeypatch.setenv("JASPER_V2_FIRST_BEGIN_TIMEOUT_S", "7000")
-    assert v2_first_begin_timeout_s() == 7000.0  # a twin would answer 300.0
-
-
-def test_the_env_example_ceiling_prose_tracks_max_ttl_s():
-    """The operator-facing 3600 is prose, so only a test can keep it honest.
-
-    ``.env.example`` states the ceiling twice — once as the advertised range and
-    once as the sentence naming what the bound IS. Prose cannot be derived the
-    way the reader's ``hi=`` is, so those are the two copies an OPERATOR reads,
-    and the only ones this change leaves unguarded by the derivation itself.
-
-    Deliberately a containment check, not a parse: the wording is free to be
-    rewritten, the NUMBER is not free to disagree with its owner. **Scope, said
-    plainly rather than implied:** this catches the block going stale as a whole
-    — the case that actually happens, since ``MAX_TTL_S`` moving leaves both
-    copies behind at once. It does NOT catch someone updating one copy and not
-    the other, because a live number anywhere in the block satisfies it. That
-    gap is left open rather than closed with a positional parse, which would
-    pin the wording this test deliberately leaves free, and which needs two
-    independent things to go wrong before it bites.
-
-    **What the residual gap costs, stated straight rather than softened.** If
-    ``MAX_TTL_S`` ever SHRINKS — it mirrors a separately released artifact, and
-    a mirror tracks down as well as up — this guard fires, and a half-update
-    that fixes only the advertised range leaves the other sentence quoting the
-    old, HIGHER bound. An operator who believes it sets a value above the real
-    ceiling, and nothing clamps that: ``bounded_env_float`` DROPS an
-    out-of-range value and silently answers the 300 s default, which is the
-    very failure this knob exists to prevent. (The Worker's clamp is on
-    ``ttl_s`` mint requests and does not reach this knob.) Accepted because the
-    likely direction — the owner growing, both copies left behind — is the one
-    the assertion below catches outright.
-    """
-    text = (Path(__file__).resolve().parents[1] / ".env.example").read_text()
-    start = text.index("# JASPER_V2_FIRST_BEGIN_TIMEOUT_S")
-    block = text[start:text.index("\nJASPER_V2_FIRST_BEGIN_TIMEOUT_S=", start)]
-    assert str(MAX_TTL_S) in block, (
-        "the .env.example ceiling prose no longer names MAX_TTL_S's value; "
-        "an operator is being told a stale bound"
-    )
 
 
 def test_position_retention_survives_a_retake_through_the_real_evidence_store(
@@ -1152,6 +1052,7 @@ def _seed_household_mic(tmp_path, monkeypatch):
     )
 
     record = store_calibration(
+        sign_convention="correction",
         text="20 -1\n100 0\n1000 1\n",
         provider="minidsp",
         model="minidsp_umik2",

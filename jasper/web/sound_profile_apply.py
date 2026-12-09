@@ -5,7 +5,7 @@
 """Sound state and the profile/settings apply engine behind the /sound/ pages.
 
 :mod:`jasper.web.sound_setup` owns the HTTP surface; this module owns the
-``/state`` payload and the apply, settings, audition and live-draft paths that
+``/state`` payload and the apply, settings and live-draft paths that
 serialize behind one write lock.
 """
 
@@ -402,59 +402,6 @@ async def _reconcile_volume_curve_after_settings(
     return not coord.reconcile_deferred
 
 
-async def _audition_profile(
-    profile: SoundProfile,
-    *,
-    audition_mode: str = "draft",
-    profile_path: str | Path,
-    library_path: str | Path | None = None,
-    config_dir: str | Path,
-    camilla_factory: Callable[[], Any] = _camilla,
-) -> dict[str, Any]:
-    settings = load_sound_settings()
-    output_trim_db = _output_trim(profile, settings)
-    apply_state, out_path, loaded = await _load_profile_config(
-        profile,
-        profile_path=profile_path,
-        config_dir=config_dir,
-        camilla_factory=camilla_factory,
-        source="sound_audition",
-        persist_profile=False,
-        audition=True,
-        output_trim_db=output_trim_db,
-    )
-    log_event(
-        logger,
-        "sound.audition",
-        mode=audition_mode,
-        enabled=str(loaded.enabled),
-        curve=loaded.curve_id,
-        bands=len(loaded.parametric_bands),
-        output_trim=f"{output_trim_db:.1f}",
-        room_peqs=apply_state.room_peq_count or 0,
-        config=out_path,
-        op_id=apply_state.op_id,
-    )
-    saved = load_profile(profile_path)
-    payload = _state_payload(
-        saved,
-        library_path=library_path,
-        include_library=library_path is not None,
-    )
-    payload.update(
-        {
-            "audition_profile": loaded.to_dict(),
-            "audition_mode": audition_mode,
-            "output_trim_db": output_trim_db,
-            "active_config_path": str(out_path),
-            "preserved_room_peqs": apply_state.room_peq_count or 0,
-            "last_dsp_apply": apply_state.to_dict(),
-            "dsp_write_epoch": apply_state.op_id,
-        }
-    )
-    return payload
-
-
 async def _live_draft_profile(
     profile: SoundProfile,
     *,
@@ -581,7 +528,6 @@ async def _load_profile_config(
     camilla_factory: Callable[[], Any],
     source: str,
     persist_profile: bool,
-    audition: bool = False,
     output_trim_db: float = 0.0,
 ) -> tuple[Any, Path, SoundProfile]:
     from jasper.sound.runtime import load_profile_config
@@ -593,6 +539,5 @@ async def _load_profile_config(
         camilla_factory=camilla_factory,
         source=source,
         persist_profile=persist_profile,
-        audition=audition,
         output_trim_db=output_trim_db,
     )

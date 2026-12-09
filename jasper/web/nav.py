@@ -37,7 +37,7 @@ NAV: tuple[NavRow, ...] = (
     NavRow("Sources", "Bluetooth devices", "/bluetooth/", "/", "",
            "bluetooth", "", "Pairing"),
     NavRow("Sound", "Sound", "/sound/", "/", "",
-           "sliders", "", "EQ · Speakers · Pair · Bass"),
+           "sliders", "", "EQ · Speakers · Pair"),
     NavRow("Sound", "EQ", "/sound/eq/", "/sound/", "",
            "sound", "", "Profiles · Simple EQ · PEQ"),
     NavRow("Sound", "Speaker setup", "/sound/speaker/", "/sound/", "",
@@ -48,8 +48,6 @@ NAV: tuple[NavRow, ...] = (
            "sliders", "", "Audio HAT · Volume shaping"),
     NavRow("Sound", "Stereo pair", "/sound/pair/", "/sound/", "",
            "peers", "", "Group speakers · Wake response"),
-    NavRow("Sound", "Bass", "/sound/bass/", "/sound/", "",
-           "sound", "", "Bass-management status"),
     NavRow("Sound", "Measurements", "/sound/measurements/", "/sound/",
            "", "wave", "", "Saved sweeps"),
     NavRow("Assistant", "Assistant", "/assistant/", "/", "",
@@ -167,6 +165,4 @@ def render_hub(path: str, *, caps: dict[str, bool], app_css_version: str) -> str
 </main>
 {json_island("landing-caps", caps)}
 <script type="module" src="/assets/hub/js/main.js"></script>"""
-    return canonical_page(
-        row.label, body, app_css_version=app_css_version, control_token_meta=False
-    ).decode()
+    return canonical_page(row.label, body, app_css_version=app_css_version).decode()

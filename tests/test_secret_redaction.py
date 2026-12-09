@@ -182,8 +182,6 @@ CASES: tuple[tuple[str, str, str, bool], ...] = (
      '{"X-JTS-Household": "<redacted>"}', False),
     ("jts_household_header_repr", "{'X-JTS-Household': 'kR3n9QpZ7sT2vX8b'}",
      "{'X-JTS-Household': <redacted>}", False),
-    ("jts_token_header", "X-JTS-Token: t0k3nV4lu3ForTheLan",
-     "X-JTS-Token: <redacted>", False),
     ("nmcli_argv_psk", "nmcli dev wifi connect Home password hunter2xylophone",
      "nmcli dev wifi connect Home password <redacted>", False),
     ("nmcli_argv_quoted_psk", "nmcli device wifi connect 'My Net' password 'my long psk'",

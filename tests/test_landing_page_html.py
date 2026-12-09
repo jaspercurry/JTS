@@ -41,12 +41,11 @@ _PROFILE_BY_CONF = {v: k for k, v in nginx_site.PROFILE_CONFS.items()}
 
 def _index_html() -> str:
     """The document nginx serves: the template with install.sh's placeholders
-    (icon sprite, caps island, control token, nav groups) substituted."""
+    (icon sprite, caps island, nav groups) substituted."""
     return render_landing(
         _INDEX_PATH.read_text(encoding="utf-8"),
         app_css_version="testsha",
         caps={},
-        control_token="test-token",
     )
 
 
@@ -607,7 +606,6 @@ def test_both_nginx_profiles_have_canonical_sound_route_parity() -> None:
     # Public prefix -> what nginx leaves of it for the measurement backend.
     measurement_routes = {
         "speaker/crossover/": "crossover/",
-        "bass/": "bass/",
         "measurements/": "measurements/",
     }
     for path in (_NGINX_PATH, _STREAMBOX_NGINX_PATH):
@@ -856,3 +854,11 @@ def test_landing_page_stereo_pair_banner_wiring() -> None:
     # nginx exposes GET /grouping on the landing origin.
     nginx = _nginx_conf(_NGINX_PATH)
     assert "location = /grouping" in nginx
+
+
+@pytest.mark.parametrize("profile", tuple(nginx_site.PROFILE_CONFS))
+def test_nginx_serves_landing_no_store(profile: str) -> None:
+    """The install-rendered landing page must never be cached past a re-install."""
+    m = re.search(r"location\s*=\s*/\s*\{(.*?)\}", nginx_site.conf_text(profile), flags=re.S)
+    assert m, f"{profile} conf missing the `location = /` landing block"
+    assert "no-store" in m.group(1)

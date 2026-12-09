@@ -164,9 +164,9 @@ def restart_audio_if_needed(run: Pass) -> None:
         systemctl_call(run, "stop", VOICE_UNIT, quiet=True, timeout=None)
     # These are SEPARATE transactions, deliberately unordered. Correctness
     # does not depend on winning the race with jasper-aec-init: it refuses
-    # to certify a STATUS older than outputd.env and the AEC reconciler
-    # drops to software AEC3, keeping hearing until a later pass re-arms the
-    # chip (ADR-0101).
+    # to certify a STATUS older than outputd.env and leaves the chip
+    # bypassed; the AEC reconciler keeps the chip beam lane, disclosed, until
+    # the init unit runs again (ADR-0450).
     bounce(run, OUTPUTD_UNIT, "restart")
     if profile == "full":
         # Not `bounce`: this oneshot declares no start-rate limit, so it has
