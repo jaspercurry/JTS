@@ -5100,3 +5100,33 @@ def test_an_apply_that_writes_no_statefile_stamps_nothing(tmp_path: Path) -> Non
         blocked, statefile_path=statefile, topology=topology
     ) is False
     assert not statefile_topology_stamp_path(statefile).exists()
+
+
+def test_parked_config_format_stays_pinned_regardless_of_playback_format():
+    """The parked graph's /dev/null File sink always emits
+    DEFAULT_PIPE_SINK_FORMAT — mirrors the bonded-leader pipe sink in
+    jasper.sound.camilla_yaml.emit_sound_config."""
+    from jasper.active_speaker.camilla_yaml import emit_active_speaker_parked_config
+
+    yaml = emit_active_speaker_parked_config(output_count=2)
+    # Scope the assertion to the playback BLOCK — the capture block legitimately
+    # emits format: S32_LE always (DEFAULT_CAPTURE_FORMAT, unrelated to this
+    # axis), so a whole-document substring check would false-pass here.
+    playback_block = yaml.split("playback:", 1)[1]
+    assert "type: File" in playback_block
+    assert "format: S16_LE" in playback_block
+
+
+def test_parked_config_format_stays_pinned_after_the_default_rebinds(
+    monkeypatch,
+):
+    """The parked graph's ``playback_format`` argument was removed (it was
+    never accepted by the emitter's only production caller); this pins that
+    the emitted format still tracks ``DEFAULT_PIPE_SINK_FORMAT``, not
+    ``DEFAULT_PLAYBACK_FORMAT``, even if the latter is rebound."""
+    import jasper.active_speaker.camilla_yaml as camilla_yaml
+
+    monkeypatch.setattr("jasper.dsp_control.fanin_coupling.DEFAULT_PLAYBACK_FORMAT", "S32_LE")
+    yaml = camilla_yaml.emit_active_speaker_parked_config(output_count=2)
+    playback_block = yaml.split("playback:", 1)[1]
+    assert "format: S16_LE" in playback_block  # DEFAULT_PIPE_SINK_FORMAT, untouched

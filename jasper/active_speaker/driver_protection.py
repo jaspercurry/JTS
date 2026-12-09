@@ -4,10 +4,10 @@
 
 """Driver-aware protection and level-cap policy.
 
-Deterministic and side-effect free: whether a commissioning tone may be
-considered for a driver role/style, what level cap that tone may reach, what a
-driver's LOW LIMIT is, and which fields derive from it. It does not play audio,
-write CamillaDSP state, or persist level changes.
+Deterministic and side-effect free: the test-level envelope, a driver
+role/style's protection profile, what a driver's LOW LIMIT is, and which fields
+derive from it. It does not play audio, write CamillaDSP state, or persist
+level changes.
 """
 
 from __future__ import annotations
@@ -16,13 +16,14 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from jasper.platform.json_fields import issue as _issue
-
 from ._common import coerce_finite_float
-from .calibration_level import MAX_TEST_LEVEL_DBFS, MIN_TEST_LEVEL_DBFS
 
-SCHEMA_VERSION = 1
-DRIVER_PROTECTION_KIND = "jts_active_speaker_driver_protection"
+#: Active-speaker test-signal level envelope, dBFS.
+MIN_TEST_LEVEL_DBFS = -80.0
+MAX_TEST_LEVEL_DBFS = 0.0
+#: The largest one upward level step a leveling ramp may take, dB.
+AUDIBLE_RAMP_STEP_DB = 10.0
+
 DRIVER_PROTECTION_POLICY_VERSION = "driver_protection_auto_level_v1"
 
 LOW_FREQUENCY_ROLES = frozenset({"woofer", "mid", "subwoofer"})
@@ -35,10 +36,8 @@ _UNKNOWN_HF_STYLE = "unknown_high_frequency"
 # Per-style high-pass figures. NOT a veto over sourced manufacturer data: a
 # published minimum recommended crossover wins outright, including below the
 # figure here (docs/active-speaker-tuning-layers-design.md decisions 8-9).
-# Three jobs: the DEFAULT when a manufacturer publishes nothing, the anchor for
-# ``driver_low_limit_plausibility_band_hz``, and the commissioning-tone gate's
-# FALLBACK via ``tone_gate_low_limit``. Editing a number here therefore still
-# moves an audible-test gate, but only for a driver with nothing declared.
+# Two jobs: the DEFAULT when a manufacturer publishes nothing, and the anchor
+# for ``driver_low_limit_plausibility_band_hz``.
 _STYLE_HIGH_PASS_HZ = {
     "compression_driver": 2000.0,
     "horn_compression_driver": 2000.0,
@@ -205,18 +204,6 @@ def derive_hf_measurement_ceiling_dbfs(
     )
 
 
-def _level_at_floor(level: float) -> bool:
-    return level <= MIN_TEST_LEVEL_DBFS + 1e-6
-
-
-def _band_highpass_hz(band_limit: Any) -> float | None:
-    if not isinstance(band_limit, dict):
-        return None
-    if band_limit.get("type") not in {"highpass", "bandpass"}:
-        return None
-    return coerce_finite_float(band_limit.get("highpass_hz"))
-
-
 def declared_protection_highpass_floor_hz(driver: Any) -> float | None:
     """The declared protective high-pass floor carried by one driver payload.
 
@@ -224,10 +211,8 @@ def declared_protection_highpass_floor_hz(driver: Any) -> float | None:
     ``required_protection_filters``. It does NOT prove the value was frozen into
     a validated declaration — a staging payload can carry a research-only value
     — and believability is judged in ``driver_safety``, not here. Safe anyway
-    for the two monotone consumers: the derived protection clamp is
-    ``max(floor, multiplier x fc)`` and the load gate can only refuse more.
-    The commissioning-tone gate is deliberately NOT monotone (a published floor
-    below the class default admits a tone the class default refused).
+    for the monotone consumers: the derived protection clamp is
+    ``max(floor, multiplier x fc)`` and the floor gates can only refuse more.
 
     ``None`` means *no floor is declared* — never a floor of zero and never
     the class-default policy floor (ADR-0227 §1).
@@ -416,7 +401,7 @@ def driver_low_limit_plausible(
     a published number is wise — what protects the driver at a low declared
     figure is the derived protective high-pass, the absolute
     ``graph_safety.TWEETER_PROTECTIVE_HP_MIN_CORNER_HZ`` corner, the
-    ``path_safety`` load gate and the excitation ceilings, none of which this
+    declared-floor gates and the excitation ceilings, none of which this
     factor touches. It answers only *believable?*; ``driver_safety`` owns what
     happens next.
     """
@@ -500,28 +485,6 @@ def format_low_limit(limit: DriverLowLimit) -> str:
     )
 
 
-def tone_gate_low_limit(
-    role: Any,
-    *,
-    driver_style: Any = None,
-    declared_low_limit_hz: Any = None,
-) -> DriverLowLimit | None:
-    """The floor the commissioning-tone gate compares a staged high-pass against.
-
-    ``declared_low_limit_hz`` is this driver's OWN declared low limit when the
-    caller knows it; ``None`` leaves the style default standing as the FALLBACK.
-    The declared frequency is handed to :func:`resolve_driver_low_limit` as the
-    OWNER, so the gate, the profile-confirm path and the preview cannot disagree
-    about which number wins. A ``None`` return means "no floor at all".
-    """
-
-    return resolve_driver_low_limit(
-        {"recommended_highpass_hz": declared_low_limit_hz},
-        role=role,
-        driver_style=driver_style,
-    )
-
-
 def _band_pair(value: Any) -> tuple[float, float] | None:
     if not isinstance(value, list) or len(value) != 2:
         return None
@@ -537,8 +500,7 @@ def driver_excitation_floor_hz(driver: Any) -> float | None:
 
     The declared owner, then the declared ``measurement_band_hz`` low edge. The
     style default is deliberately NOT reached: this bounds a SWEEP, and the
-    class table is a tone-gate fallback, not a frequency a driver may be driven
-    to. ``None`` means undeclared.
+    class table is a fallback, not a frequency a driver may be driven to. ``None`` means undeclared.
     """
 
     if not isinstance(driver, Mapping):
@@ -566,7 +528,7 @@ def apply_driver_low_limit(
 
     **A code default may UNBLOCK; it may never REFUSE** (ADR-0227 §1), so a
     ``style_default`` low limit is NOT stamped: the stamped high-pass feeds the
-    preset, the derived protection clamp and the ``path_safety`` load gate, and
+    preset, the derived protection clamp and the declared-floor gates, and
     inventing one would refuse a design the household chose on a number this
     module made up.
     """
@@ -609,111 +571,3 @@ def apply_driver_low_limit(
     if measurement is not None and frequency < measurement[1]:
         out["measurement_band_hz"] = [max(measurement[0], frequency), measurement[1]]
     return out
-
-
-def _highpass_satisfied(
-    *,
-    low_limit: DriverLowLimit | None,
-    band_limit: Any,
-) -> bool:
-    return protection_highpass_floor_satisfied(
-        highpass_hz=_band_highpass_hz(band_limit),
-        floor_hz=low_limit.frequency_hz if low_limit is not None else None,
-    )
-
-
-def driver_protection_payload(
-    role: Any,
-    *,
-    driver_style: Any = None,
-    band_limit: Any = None,
-    declared_low_limit_hz: Any = None,
-    declared_floor_hz: Any = None,
-) -> dict[str, Any]:
-    """Return the protection envelope for one target.
-
-    ``audio_allowed`` means the driver role/style has enough deterministic
-    protection evidence to be considered by higher-level readiness gates. It
-    does not bypass safe-session, backend, floor-confirmation, or Stop checks.
-
-    ``declared_low_limit_hz`` is this driver's own declared low limit when the
-    caller knows it; see :func:`tone_gate_low_limit` for what absent means.
-    ``declared_floor_hz`` is :func:`driver_excitation_floor_hz`'s wider answer,
-    which only the ``full_range`` class reads.
-    """
-
-    profile = driver_protection_profile(
-        role, driver_style=driver_style, declared_floor_hz=declared_floor_hz
-    )
-    low_limit = tone_gate_low_limit(
-        role,
-        driver_style=driver_style,
-        declared_low_limit_hz=declared_low_limit_hz,
-    )
-    staged_highpass_hz = _band_highpass_hz(band_limit)
-    highpass_ok = _highpass_satisfied(low_limit=low_limit, band_limit=band_limit)
-    issues: list[dict[str, str]] = []
-    if profile.role_class == "unsupported":
-        issues.append(_issue(
-            "blocker",
-            "driver_role_not_supported",
-            "this driver role is not enabled for active-speaker audible tests",
-        ))
-    if profile.role_class == "full_range" and profile.floor_test_frequency_hz is None:
-        issues.append(_issue(
-            "blocker",
-            "full_range_low_edge_undeclared",
-            "a full-range driver has no crossover and no class figure to stand "
-            "in for one, so it may not be excited until its declaration names a "
-            "recommended crossover frequency or a measurement band",
-        ))
-    if profile.role_class == "high_frequency":
-        # Absent and below-floor are different facts with different fixes, so
-        # they get different codes, both naming the floor and its provenance.
-        # ``low_limit is not None`` narrows for the renderer rather than
-        # guarding an unreachable state.
-        if not highpass_ok and low_limit is not None:
-            if staged_highpass_hz is None:
-                issues.append(_issue(
-                    "blocker",
-                    "high_frequency_highpass_missing",
-                    (
-                        "high-frequency driver tone requires a protective "
-                        "high-pass band limit at or above this driver's low "
-                        f"limit of {format_low_limit(low_limit)}; none is staged"
-                    ),
-                ))
-            else:
-                issues.append(_issue(
-                    "blocker",
-                    "high_frequency_highpass_below_low_limit",
-                    (
-                        "the staged protective high-pass "
-                        f"{format_protection_hz(staged_highpass_hz)} sits below "
-                        "this driver's low limit of "
-                        f"{format_low_limit(low_limit)}"
-                    ),
-                ))
-    envelope = {
-        # The raw class figure is deliberately NOT republished beside the
-        # resolved floor: two floats one key apart with only one labelled is an
-        # ambiguity. ``low_limit_hz`` carries the class number when the class
-        # number is operative, with ``low_limit_provenance`` saying so.
-        key: value
-        for key, value in profile.to_dict().items()
-        if key != "min_highpass_hz"
-    }
-    return {
-        "artifact_schema_version": SCHEMA_VERSION,
-        "kind": DRIVER_PROTECTION_KIND,
-        "policy_version": DRIVER_PROTECTION_POLICY_VERSION,
-        **envelope,
-        "low_limit_hz": low_limit.frequency_hz if low_limit is not None else None,
-        "low_limit_provenance": low_limit.provenance if low_limit is not None else None,
-        "audio_allowed": not issues and profile.role_class in {
-            "low_frequency",
-            "high_frequency",
-            "full_range",
-        },
-        "issues": issues,
-    }

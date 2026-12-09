@@ -20,7 +20,6 @@ from pathlib import Path
 from typing import Any, Callable
 
 from jasper.platform.atomic_io import advisory_file_lock, atomic_write_json
-from jasper.dsp_control.camilla_config_contract import read_camilla_devices_config
 from jasper.dsp_control.dsp_apply import CamillaConfigValidationResult, validate_camilla_config
 from jasper.platform.json_fields import issue as _issue, utc_now_iso as _utc_now
 from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR as DEFAULT_CAMILLA_CONFIG_DIR
@@ -32,24 +31,15 @@ from jasper.audio_routes.output_topology import (
 
 from ._common import gate as _gate, software_guard_needed as _software_guard_needed
 from .camilla_yaml import (
-    COMMISSIONING_FILTER_MODE,
-    COMMISSIONING_HEADROOM_DB,
     STARTUP_HEADROOM_DB,
     STARTUP_LIMITER_CLIP_LIMIT_DB,
     active_emit_devices,
-    audible_outputs_for_role,
-    capture_device_for_playback,
     emit_active_speaker_commissioning_config,
 )
-from .camilla_names import STARTUP_MUTE_GAIN_DB
-from jasper.dsp_control.fanin_coupling import RING_PCM_DEVICES, TRANSPORT_RING
 from .environment import classify_camilla_config_text
 from .graph_evidence import (
     all_commission_mutes_engaged as _all_commission_mutes_engaged,
-    driver_commission_audible_evidence,
     protective_highpass_hz as _protective_hp_hz,
-    running_commission_evidence as running_commission_evidence,
-    running_graph_matches_staged_anchor as running_graph_matches_staged_anchor,
     software_guard_evidence as _software_guard_evidence,
 )
 from .preset_binding import _bind_preset_to_topology, _preset_from_crossover_preview
@@ -74,16 +64,6 @@ SCHEMA_VERSION = 1
 STAGED_STARTUP_CONFIG_KIND = "jts_active_speaker_staged_startup_config"
 DEFAULT_STAGED_CONFIG_NAME = "active_speaker_staged_startup.yml"
 DEFAULT_STAGED_METADATA_PATH = Path("/var/lib/jasper/active_speaker_staged_config.json")
-# A per-driver commissioning config is a TRANSIENT runtime load, never the
-# durable boot config: it is written to its own path so it can never overwrite
-# the all-muted staged boot config (the crash-recovery-MUTED invariant).
-DEFAULT_COMMISSIONING_CONFIG_NAME = "active_speaker_commissioning.yml"
-COMMISSIONING_CONFIG_KIND = "jts_active_speaker_commissioning_config"
-SUMMED_COMMISSION_TARGET_ROLE = "summed"
-# ONE owner for the transport gate's identity (#2344). The preflight lifts this
-# gate to the level consumers walk and the /sound/ renderer keys its household
-# copy on it, so the id is shared rather than spelled three times.
-COMMISSIONING_TRANSPORT_GATE_ID = "commissioning_transport_supported"
 STAGED_CONFIG_PATH_ENV = "JASPER_ACTIVE_SPEAKER_STAGED_CONFIG_PATH"
 STAGED_METADATA_PATH_ENV = "JASPER_ACTIVE_SPEAKER_STAGED_METADATA_PATH"
 
@@ -336,16 +316,12 @@ def _build_active_commissioning_context(
 ) -> dict[str, Any]:
     """Compile + bind + resolve the shared active-commissioning context.
 
-    Both the all-muted staged boot config
-    (:func:`stage_protected_startup_config`) and a per-driver commissioning
-    config (:func:`prepare_driver_commissioning_config`) do exactly this before
-    emitting their YAML: resolve the preset (from a crossover preview or the
-    bundled fallback), bind it to the topology, reject not-yet-staged subwoofer
-    groups, and resolve + capacity-check the active playback route. Returns the
-    bound preset, active groups, source, resolved device, and the accumulated
-    gates/issues, so each caller only adds its own emit + per-config safety gate
-    (the all-muted crash-recovery gate vs the per-driver protection-while-audible
-    gate) rather than duplicating this ~100-line sequence.
+    The all-muted staged boot config (:func:`stage_protected_startup_config`)
+    does this before emitting its YAML: resolve the preset (from a crossover
+    preview or the bundled fallback), bind it to the topology, reject
+    not-yet-staged subwoofer groups, and resolve + capacity-check the active
+    playback route. Returns the bound preset, active groups, source, resolved
+    device, and the accumulated gates/issues.
     """
     issues: list[dict[str, str]] = []
     gates: list[dict[str, Any]] = []
@@ -864,331 +840,5 @@ def _stage_protected_startup_config_locked(
         source.get("mode"),
         out_path,
         blocker_count,
-    )
-    return payload
-
-
-def commissioning_config_path(
-    *, config_dir: str | Path | None = None, path: str | Path | None = None
-) -> Path:
-    """Path of the TRANSIENT per-driver commissioning config (never the boot config)."""
-    if path:
-        return Path(path)
-    return Path(config_dir or DEFAULT_CAMILLA_CONFIG_DIR) / DEFAULT_COMMISSIONING_CONFIG_NAME
-
-
-def prepare_driver_commissioning_config(
-    topology: OutputTopology,
-    *,
-    speaker_group_id: str,
-    role: str,
-    preset: ActiveSpeakerPreset | None = None,
-    crossover_preview: dict[str, Any] | None = None,
-    playback_device: str | None = None,
-    audible_gain_db: float = STARTUP_MUTE_GAIN_DB,
-    filter_mode: str = COMMISSIONING_FILTER_MODE,
-    config_dir: str | Path | None = None,
-    config_path: str | Path | None = None,
-    run_config_check: bool = True,
-    validate: Callable[[str | Path], CamillaConfigValidationResult] = (
-        validate_camilla_config
-    ),
-    created_at: str | None = None,
-) -> dict[str, Any]:
-    """Emit + safety-assert (NO load) the per-driver commissioning config.
-
-    Emits the production graph with ``audible_outputs`` = the ``(speaker_group_id,
-    role)`` target's physical outputs (every other output hard-muted), asserts
-    the protection-while-audible invariant
-    (:func:`driver_commission_audible_evidence`) + the CamillaDSP volume ceiling,
-    validates syntax, and returns evidence with ``load_allowed`` gated behind the
-    guarded runtime load. Shares the compile/bind/resolve work with
-    :func:`stage_protected_startup_config` via
-    :func:`_build_active_commissioning_context`.
-
-    Requires exactly ONE active speaker group and unmutes the target's whole
-    role (a mono cabinet's woofer is one output; a stereo group's woofer is both
-    sides). A multi-group topology fails closed; per-SIDE isolation is a future
-    selector.
-
-    Per-driver unmute is a TRANSIENT runtime load: this config is never the
-    durable boot config (which ``stage_protected_startup_config`` keeps all-muted
-    for crash recovery), so it is written to its own commissioning path. The
-    actual CamillaDSP reload + rollback is the separate guarded load step; this
-    function opens nothing and loads nothing.
-    """
-    created_at = created_at or _utc_now()
-    role = (role or "").strip().lower()
-    group_id = (speaker_group_id or "").strip()
-    ctx = _build_active_commissioning_context(
-        topology,
-        preset=preset,
-        crossover_preview=crossover_preview,
-        playback_device=playback_device,
-    )
-    bound_preset = ctx["bound_preset"]
-    active_groups = ctx["active_groups"]
-    resolved_playback_device = ctx["resolved_playback_device"]
-    playback_device_source = ctx["playback_device_source"]
-    gates = ctx["gates"]
-    issues = ctx["issues"]
-
-    # Resolve the target's audible outputs. `_build_active_commissioning_context`
-    # -> `_bind_preset_to_topology` already enforces a SINGLE active speaker group
-    # (one bound preset == one speaker; a multi-group topology fails closed there
-    # with `mono_active_group_required`), so the bound preset's role outputs ARE
-    # the target group's outputs -- there is no cross-group mis-scope to guard
-    # against here. `speaker_group_id` is load-bearing: it must name that one
-    # active group. The audible set is the whole role -- a mono cabinet's woofer
-    # is one output, a stereo group's woofer is both sides; per-SIDE isolation
-    # (driving L or R alone) is a future selector, not this.
-    #
-    # The same transient commissioning graph is also the intended summed-check
-    # boundary: SUMMED_COMMISSION_TARGET_ROLE is a named internal target, not an
-    # ordinary driver role. It means the target active group's full driver set is
-    # live through the real crossover/limiter path for one bounded validation
-    # tone. The single-active-group gate above keeps that deliberately narrow.
-    audible_outputs: frozenset[int] = frozenset()
-    active_group_id = active_groups[0].id if active_groups else None
-    if group_id and group_id != active_group_id:
-        issues.append(_issue(
-            "blocker",
-            "commissioning_target_group_unknown",
-            "driver commissioning target group is not the active speaker group",
-        ))
-    if active_group_id is not None and bound_preset is not None and role:
-        if role == SUMMED_COMMISSION_TARGET_ROLE:
-            audible_outputs = frozenset(
-                output.index for output in bound_preset.channel_map.outputs
-            )
-        else:
-            audible_outputs = audible_outputs_for_role(bound_preset, role)
-    if not audible_outputs:
-        issues.append(_issue(
-            "blocker",
-            "commissioning_target_role_unknown",
-            f"no active outputs carry the role {role!r}",
-        ))
-    gates.append(_gate(
-        "commissioning_target_resolved",
-        label="Per-driver commissioning target resolves to physical outputs",
-        passed=bool(audible_outputs),
-        message=(
-            f"Target {group_id}/{role} -> outputs {sorted(audible_outputs)}"
-            if audible_outputs
-            else f"No active outputs carry the role {role!r}"
-        ),
-    ))
-
-    out_path = commissioning_config_path(config_dir=config_dir, path=config_path)
-    validation: dict[str, Any] = {"status": "skipped", "reason": "not_generated"}
-    classification: dict[str, Any] = {}
-    audible_evidence: dict[str, Any] = {}
-    blocker_count = sum(1 for issue in issues if issue.get("severity") == "blocker")
-
-    # This emit's device block is derived via `active_emit_devices`, not
-    # defaulted from the sink name: the emitter takes seven device fields
-    # beyond the name, and forwarding only the name would leave the capture
-    # tap, program-lane formats, and loopback geometry at incorrect defaults.
-    #
-    # Off the ring the bytes do not move: `active_emit_devices` returns the
-    # emitter's own defaults for a non-ring device (a no-op). On a ring
-    # device it resolves the capture lane, wire format, and certified ring
-    # geometry the transport gate below proves over the artifact. See #2412.
-    devices = None
-    emitted_config: str | None = None
-    if blocker_count == 0 and bound_preset is not None and resolved_playback_device:
-        devices = active_emit_devices(resolved_playback_device, topology=topology)
-
-    if (
-        blocker_count == 0
-        and bound_preset is not None
-        and resolved_playback_device
-        and audible_outputs
-        and devices is not None
-    ):
-        try:
-            out_path.parent.mkdir(parents=True, exist_ok=True)
-            emitted_config = emit_active_speaker_commissioning_config(
-                bound_preset,
-                playback_device=resolved_playback_device,
-                **devices.emit_kwargs(),
-                audible_outputs=audible_outputs,
-                audible_gain_db=audible_gain_db,
-                startup_headroom_db=COMMISSIONING_HEADROOM_DB,
-                out_path=out_path,
-                filter_mode=filter_mode,
-            )
-            classification = _record_generated_config_classification(
-                emitted_config,
-                candidate_gate_id="generated_active_commissioning_candidate",
-                gates=gates,
-                issues=issues,
-            )
-            # The per-driver protection-while-audible gate (the config-level
-            # form of the Stage-5 "HP present before the tweeter is unmuted").
-            audible_evidence = driver_commission_audible_evidence(
-                emitted_config,
-                preset=bound_preset,
-                audible_outputs=audible_outputs,
-                expected_headroom_db=COMMISSIONING_HEADROOM_DB,
-                filter_mode=filter_mode,
-            )
-            gates.append(_gate(
-                "driver_protection_while_audible",
-                label="Only the target is audible; an audible tweeter keeps its protection",
-                passed=bool(audible_evidence.get("passed")),
-                message=(
-                    "Audible mask is exactly the target and tweeter protection is intact"
-                    if audible_evidence.get("passed")
-                    else "Config failed the per-driver protection-while-audible gate"
-                ),
-            ))
-            if not audible_evidence.get("passed"):
-                missing = sorted(
-                    key
-                    for key, passed in audible_evidence.get("checks", {}).items()
-                    if not passed
-                )
-                issues.append(_issue(
-                    "blocker",
-                    "driver_protection_while_audible_incomplete",
-                    "per-driver commissioning config failed protection-while-audible: "
-                    + ", ".join(missing),
-                ))
-            validation = (
-                validate(out_path).to_dict()
-                if run_config_check
-                else {"status": "skipped", "reason": "disabled"}
-            )
-        except (ActiveSpeakerConfigError, OSError) as exc:
-            issues.append(_issue(
-                "blocker",
-                "commissioning_config_generation_failed",
-                f"could not generate commissioning config: {type(exc).__name__}",
-            ))
-
-    # A graph whose SINK is the ring while its SOURCE is still the snd-aloop
-    # tap sweeps a device nobody writes once `shm_ring` fan-in stops feeding
-    # that tap: the measurement records silence with every daemon healthy,
-    # and "everything green" is exactly what an operator cannot tell from
-    # success. That is why this is a blocker, not a warning.
-    #
-    # This re-reads the emitted FILE rather than re-deriving from the one
-    # `active_emit_devices` call above: both device fields come from that
-    # single call, so re-deriving would be a tautology (true by
-    # construction). Reading the file back is what makes this a proof about
-    # the artifact the loader will actually open. See #2412.
-    if emitted_config is None:
-        transport_ends_agree = True
-        transport_message = "No commissioning graph was generated"
-    else:
-        emitted_devices = read_camilla_devices_config(out_path) or {}
-        emitted_playback = emitted_devices.get("playback_device")
-        emitted_capture = emitted_devices.get("capture_device")
-        expected_capture = (
-            capture_device_for_playback(emitted_playback)
-            if isinstance(emitted_playback, str) and emitted_playback
-            else None
-        )
-        transport_ends_agree = (
-            expected_capture is not None and emitted_capture == expected_capture
-        )
-        transport_message = (
-            f"Commissioning captures {emitted_capture} into {emitted_playback}"
-            if transport_ends_agree
-            else (
-                f"This graph plays out of {emitted_playback} while capturing "
-                f"{emitted_capture}; that output is carried by {expected_capture}"
-            )
-        )
-    gates.append(_gate(
-        COMMISSIONING_TRANSPORT_GATE_ID,
-        label="Commissioning emits on a transport this graph can carry",
-        passed=transport_ends_agree,
-        message=transport_message,
-    ))
-    if not transport_ends_agree:
-        issues.append(_issue(
-            "blocker",
-            "commissioning_transport_ends_disagree",
-            "the commissioning graph names one transport where it plays out and "
-            "a different one where it captures, so the sweep would excite a "
-            "device nothing reads; no operator setting fixes this",
-        ))
-
-    _record_camilla_validation(
-        validation,
-        blocked_subject="commissioning config",
-        failure_code="commissioning_config_validation_failed",
-        gates=gates,
-        issues=issues,
-    )
-
-    blocker_count = sum(1 for issue in issues if issue.get("severity") == "blocker")
-    status = "prepared" if blocker_count == 0 and out_path.exists() else "blocked"
-    payload = {
-        "artifact_schema_version": SCHEMA_VERSION,
-        "kind": COMMISSIONING_CONFIG_KIND,
-        "status": status,
-        "created_at": created_at,
-        # The speaker's way count, so a caller (the Stage-5 ramp ordering gate)
-        # knows which driver roles exist in this cabinet without re-binding the
-        # preset itself.
-        "way_count": bound_preset.way_count if bound_preset is not None else None,
-        "target": {
-            "speaker_group_id": group_id,
-            "role": role,
-            "audible_outputs": sorted(audible_outputs),
-            "audible_gain_db": audible_gain_db,
-            "filter_mode": filter_mode,
-        },
-        "config": {
-            "path": str(out_path),
-            "basename": out_path.name,
-            "exists": out_path.exists(),
-            "playback_device": resolved_playback_device,
-            "playback_device_source": playback_device_source,
-            "classification": classification.get("classification"),
-            "volume_limit_db": classification.get("volume_limit_db"),
-            "volume_limit_ok": classification.get("volume_limit_ok"),
-            "validation": validation,
-        },
-        "audible_evidence": audible_evidence,
-        "load": {
-            "load_allowed": False,
-            "load_gate": "driver_commissioning_load_preflight_required",
-            "next_step": (
-                "Run the guarded per-driver commissioning load before CamillaDSP "
-                "reloads this transient graph."
-            ),
-        },
-        "required_gates": gates,
-        "issues": issues,
-    }
-    # `transport=` is on this line (not a new event) so the fields already
-    # here — role, outputs — cover a ring-sink/snd-aloop-source mismatch with
-    # one grep, and the commissioning vocabulary stays stable. See #2412.
-    #
-    # `wire` comes from the emitted block, so the event reports that artifact.
-    # The literal `-` (never empty, which would read as "unknown") covers a
-    # non-ring emit (no ring wire) and a blocked prepare (no emitted block).
-    transport_is_ring = resolved_playback_device in RING_PCM_DEVICES
-    logger.info(
-        "event=active_speaker.driver_commission_prepared status=%s group=%s role=%s "
-        "outputs=%s blockers=%d transport=%s capture=%s playback=%s wire=%s",
-        status,
-        group_id,
-        role,
-        sorted(audible_outputs),
-        blocker_count,
-        TRANSPORT_RING if transport_is_ring else "-",
-        devices.capture_device if devices is not None else "-",
-        resolved_playback_device or "-",
-        (
-            devices.capture_format
-            if devices is not None and transport_is_ring
-            else "-"
-        ),
     )
     return payload

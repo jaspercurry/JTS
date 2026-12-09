@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import pytest
 
-from jasper.active_speaker.calibration_level import MAX_TEST_LEVEL_DBFS
+from jasper.active_speaker.driver_protection import MAX_TEST_LEVEL_DBFS
 from jasper.active_speaker.driver_protection import (
     DRIVER_PROTECTION_KIND,
     LOW_LIMIT_DECLARED,

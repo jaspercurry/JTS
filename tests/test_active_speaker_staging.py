@@ -1358,3 +1358,20 @@ def test_staged_anchor_lock_fails_open_when_the_lock_file_cannot_be_opened(
     assert payload["status"] == "staged"
     assert out.exists() and meta.exists()
     assert event_records(caplog, "active_speaker.staged_anchor_lock_unavailable")
+
+
+def test_build_active_commissioning_context_resolves_single_group():
+    from jasper.active_speaker.staging import _build_active_commissioning_context
+    from jasper.dsp_control.fanin_coupling import RING_ACTIVE_PLAYBACK_DEVICE
+
+    ctx = _build_active_commissioning_context(
+        mono_output_topology(), preset=None, crossover_preview=None, playback_device=None
+    )
+    assert ctx["bound_preset"] is not None
+    assert [group.id for group in ctx["active_groups"]] == ["mono"]
+    # No explicit override, so this walks `resolve_output_layout`'s case 2,
+    # which names the ACTIVE RING unconditionally since #2285 P2.
+    assert ctx["resolved_playback_device"] == RING_ACTIVE_PLAYBACK_DEVICE
+    assert ctx["issues"] == []
+    gate_ids = {gate["id"] for gate in ctx["gates"]}
+    assert "explicit_active_playback_device" in gate_ids

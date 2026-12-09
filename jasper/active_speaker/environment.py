@@ -5,8 +5,8 @@
 """Read-only environment evidence for active-speaker bring-up.
 
 This module gathers facts that are useful before any active crossover config is
-loaded: ALSA playback devices, the current CamillaDSP statefile target, the
-shape of that config, and optional path-safety evidence. It deliberately has no
+loaded: ALSA playback devices, the current CamillaDSP statefile target, and
+the shape of that config. It deliberately has no
 CamillaDSP websocket client, no tone playback, and no state mutation.
 """
 
@@ -38,15 +38,14 @@ from .camilla_yaml import (
 
 SCHEMA_VERSION = 2
 ENVIRONMENT_REPORT_KIND = "jts_active_speaker_environment_report"
-SAFE_PLAYBACK_SCHEMA_VERSION = 1
 ALSA_PROBE_TIMEOUT_SEC = 3.0
 # The active-leader's camilla#1 program bake (distributed-active Stage B): a flat
 # (no-Layer-A) program graph whose playback is a File/pipe sink, not a DAC. Its
-# own classification keeps it OFF the DAC-output rollback/restore paths
-# (path_safety's restore_classifications) — a leader-only pipe bake must never be
-# selected as a solo speaker's restore target — while still routing to the flat
-# program lane in classify_camilla_graph, where the File-sink exemption allows it
-# regardless of topology (safe by construction: no DAC, no driver to over-drive).
+# own classification keeps it OFF the DAC-output restore paths — a leader-only
+# pipe bake must never be selected as a solo speaker's restore target — while
+# still routing to the flat program lane in classify_camilla_graph, where the
+# File-sink exemption allows it regardless of topology (safe by construction: no
+# DAC, no driver to over-drive).
 CAMILLA_CLASS_PROGRAM_BAKE = "jts_active_leader_program_bake"
 
 # The PARKED graph (issue #2135): a roleful/protected topology with no staged
@@ -54,9 +53,7 @@ CAMILLA_CLASS_PROGRAM_BAKE = "jts_active_leader_program_bake"
 # physical output hard-muted. It targets NO outputd lane at all — that is why it
 # is absent from outputd_active_lane.OUTPUTD_ENDPOINT_GRAPH_CLASSIFICATIONS.
 # Its class stays off sound/correction re-emit carriers and gets an all-muted
-# verifier in classify_camilla_graph. It IS an accepted rollback/restore target
-# (path_safety.restore_classifications): rolling back to proven silence is the
-# safest restore there is.
+# verifier in classify_camilla_graph.
 CAMILLA_CLASS_ACTIVE_PARKED = "jts_active_speaker_parked"
 
 _CARD_RE = re.compile(
@@ -550,74 +547,17 @@ def _combine_issues(*sections: dict[str, Any]) -> list[dict[str, str]]:
     return out
 
 
-def _safe_playback_payload(
-    *,
-    ok_to_load_active_config: bool,
-    load_gate: str,
-    camilla_config: dict[str, Any],
-    path_safety: dict[str, Any],
-) -> dict[str, Any]:
-    """Describe the current sound-emitting boundary without authorizing audio.
-
-    This report is intentionally conservative. It gives the UI and future
-    harness code a stable place to attach the safe-playback path while keeping
-    today's environment probe read-only.
-    """
-
-    required_gates = [
-        {
-            "id": "active_startup_candidate",
-            "passed": camilla_config.get("classification")
-            == "active_startup_candidate",
-            "label": "CamillaDSP config is a JTS active-speaker startup candidate",
-        },
-        {
-            "id": "validated_config",
-            "passed": ok_to_load_active_config,
-            "label": "Config, ALSA, and path-safety load gate are ready",
-        },
-        {
-            "id": "hardware_probe_path_safety",
-            "passed": bool(path_safety.get("ok_to_load_active_config")),
-            "label": "Path-safety evidence is hardware-probe-backed",
-        },
-        {
-            "id": "level_limited_tone_generator",
-            "passed": False,
-            "label": "Level-limited, band-limited tone generator with emergency stop is implemented",
-        },
-    ]
-    return {
-        "artifact_schema_version": SAFE_PLAYBACK_SCHEMA_VERSION,
-        "status": "not_implemented",
-        "playback_allowed": False,
-        "load_gate": load_gate,
-        "required_gates": required_gates,
-        "next_step": (
-            "Build level-limited "
-            "test-tone playback only after the active config load gate is ready."
-        ),
-        "warning": (
-            "This probe does not play tones, reload CamillaDSP, or authorize "
-            "active-speaker audio output."
-        ),
-    }
-
-
 def probe_active_speaker_environment(
     *,
     config_path: str | Path | None = None,
     statefile_path: str | Path | None = None,
-    path_safety: dict[str, Any],
     run_config_check: bool = True,
     runner: Runner = _default_runner,
     validate: Callable[
         [str | Path], CamillaConfigValidationResult
     ] = validate_camilla_config,
 ) -> dict[str, Any]:
-    """Build a versioned, read-only active-speaker environment report around
-    ``path_safety``, the evaluated evidence
-    (:func:`~.path_safety.path_safety_evidence_payload`)."""
+    """Build a versioned, read-only active-speaker environment report."""
 
     alsa = probe_alsa_playback_devices(runner=runner)
     camilla_config = _read_config_summary(
@@ -629,7 +569,7 @@ def probe_active_speaker_environment(
         run_config_check=run_config_check,
         validate=validate,
     )
-    load_blockers = _combine_issues(alsa, camilla_config, path_safety)
+    load_blockers = _combine_issues(alsa, camilla_config)
     validation_status = validation.get("status")
     if validation_status not in {"valid"}:
         load_blockers.append(
@@ -650,53 +590,18 @@ def probe_active_speaker_environment(
                 "current/provided CamillaDSP config is not an active-speaker startup candidate",
             )
         )
-    if path_safety.get("provided") and not path_safety.get("ok_to_load_active_config"):
-        load_blockers.append(
-            _issue(
-                "blocker",
-                "path_safety_load_gate_not_ready",
-                (
-                    "path-safety evidence does not authorize active config loading; "
-                    f"gate is {path_safety.get('load_gate', 'unknown')}"
-                ),
-            )
-        )
 
     blocker_count = sum(
         1 for issue in load_blockers if issue.get("severity") == "blocker"
     )
-    ok_to_load = (
-        blocker_count == 0
-        and bool(path_safety.get("ok_to_load_active_config"))
-        and camilla_config.get("classification") == "active_startup_candidate"
-    )
-    if ok_to_load:
-        load_gate = "ready"
-    elif not path_safety.get("provided"):
-        load_gate = "path_safety_evidence_missing"
-    elif not path_safety.get("ok_to_load_active_config"):
-        load_gate = str(path_safety.get("load_gate") or "path_safety_blocked")
-    else:
-        load_gate = "environment_blocked"
-    safe_playback = _safe_playback_payload(
-        ok_to_load_active_config=ok_to_load,
-        load_gate=load_gate,
-        camilla_config=camilla_config,
-        path_safety=path_safety,
-    )
-
     return {
         "artifact_schema_version": SCHEMA_VERSION,
         "kind": ENVIRONMENT_REPORT_KIND,
-        "status": "pass" if ok_to_load else "blocked",
-        "ok_to_load_active_config": ok_to_load,
-        "load_gate": load_gate,
+        "status": "blocked" if blocker_count else "pass",
         "blocker_count": blocker_count,
         "issue_count": len(load_blockers),
         "alsa": alsa,
         "camilla_config": camilla_config,
         "camilla_validation": validation,
-        "path_safety": path_safety,
-        "safe_playback": safe_playback,
         "issues": load_blockers,
     }

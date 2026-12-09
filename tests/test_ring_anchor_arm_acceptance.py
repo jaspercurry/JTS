@@ -679,13 +679,14 @@ def test_a_commissioning_load_is_never_accepted(tmp_path, monkeypatch):
     only the PATH tells them apart — which is why identity is proved against the
     box's published anchor record rather than against a classification.
     """
-    from jasper.active_speaker.staging import DEFAULT_COMMISSIONING_CONFIG_NAME
     from jasper.fanin import coupling_reconcile as cr
+
+    commissioning_graph_name = "active_speaker_commissioning.yml"
 
     _stage_box(
         tmp_path,
         monkeypatch,
-        graph_name=DEFAULT_COMMISSIONING_CONFIG_NAME,
+        graph_name=commissioning_graph_name,
         graph_yaml=_graph_yaml(
             capture_device=RING_CAPTURE_DEVICE,
             playback_device=RING_ACTIVE_PLAYBACK_DEVICE,
@@ -694,7 +695,7 @@ def test_a_commissioning_load_is_never_accepted(tmp_path, monkeypatch):
     )
     ok, detail = ring_endpoint_anchor_converged()
     assert not ok
-    assert DEFAULT_COMMISSIONING_CONFIG_NAME in detail
+    assert commissioning_graph_name in detail
 
     _skipped_carrier_refusal(monkeypatch, reason=CARRIER_TRANSIENT_ACTIVE_REFUSAL)
     step_ok, _ = cr._reconcile_camilla(reason="arm")

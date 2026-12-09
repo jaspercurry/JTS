@@ -630,16 +630,6 @@ def mixer_output_proved(
     return not expected
 
 
-def output_unmuted_and_wired(view: GraphView, index: int, *, mute_name: str) -> bool:
-    """True iff output ``index``'s commission-mute is ``mute: False`` (a Gain)
-    **and** wired to channel ``index`` — the per-driver audible-target half."""
-    unmuted = filter_param_matches(
-        view, mute_name, filter_type="Gain", params={"mute": False}
-    )
-    wired = pipeline_contains_chain(view, channels={index}, required_names=(mute_name,))
-    return unmuted and wired
-
-
 def tweeter_guard_present(
     view: GraphView,
     *,

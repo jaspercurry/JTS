@@ -26,14 +26,13 @@ from jasper.audio_measurement import measurement_geometry
 from jasper.platform.log_event import log_event
 
 from .design_draft import _design_draft_path
-from .path_safety import path_safety_evidence_path
 from .staging import (
     StagedAnchorLockContended,
     staged_anchor_lock,
     staged_config_path,
     staged_metadata_path,
 )
-from .state_paths import baseline_profile_state_path, startup_load_state_path
+from .state_paths import baseline_profile_state_path
 
 logger = logging.getLogger(__name__)
 
@@ -53,8 +52,6 @@ def active_speaker_setup_state_paths() -> dict[str, Path]:
     return {
         "design_draft": _design_draft_path(),
         "staged_config": staged_metadata_path(),
-        "path_safety": path_safety_evidence_path(),
-        "startup_load": startup_load_state_path(),
         "baseline_profile": baseline_profile_state_path(),
         "measurement_geometry": Path(measurement_geometry.DEFAULT_PATH),
     }
@@ -71,11 +68,7 @@ def active_speaker_setup_state_paths() -> dict[str, Path]:
 # * ``baseline_profile`` — the SOLO applied Layer-A anchor and the sole durable
 #   record of the corrections the speaker is playing, read as the applied SSOT
 #   by ``jasper.sound.graph_carrier`` and ``jasper-doctor``.
-# * ``startup_load`` — the load/rollback bookkeeping for the protected candidate
-#   CamillaDSP is CURRENTLY running. Its ``previous_config_path`` is the only
-#   recorded path back to the config that was playing before, so deleting it
-#   while ``loaded=True`` strands the rollback pointer.
-_MEASUREMENT_JOURNEY_ARTIFACT_IDS = ("staged_config", "path_safety")
+_MEASUREMENT_JOURNEY_ARTIFACT_IDS = ("staged_config",)
 
 ACTIVE_SPEAKER_MEASUREMENT_JOURNEY_RESET_KIND = (
     "jts_active_speaker_measurement_journey_reset"
