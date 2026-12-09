@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from jasper.platform.atomic_io import atomic_write_text
+from jasper.platform.env_load import merged_env_files
 from jasper.platform.paths import resolve_state_path
 
 DEFAULT_CONVERTER = "samplerate_medium"
@@ -78,29 +79,18 @@ def normalize_converter(raw: str | None) -> str:
         ) from e
 
 
-def _read_env_value(path: Path) -> str | None:
-    try:
-        text = path.read_text()
-    except FileNotFoundError:
-        return None
-    found: str | None = None
-    for line in text.splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#") or "=" not in stripped:
-            continue
-        key, value = stripped.split("=", 1)
-        if key.strip() == STATE_ENV_KEY:
-            found = value.strip()
-    return found
-
-
 def read_requested_converter(
     path: str | os.PathLike[str] | None = None,
 ) -> str:
-    """Read the persisted requested converter, defaulting to Medium."""
-    raw = _read_env_value(
-        resolve_state_path(path, STATE_FILE_ENV_KEY, DEFAULT_STATE_FILE)
-    )
+    """Read the persisted requested converter, defaulting to Medium.
+
+    An unreadable file raises, so the /system snapshot reports the error
+    instead of a silent default.
+    """
+    raw = merged_env_files(
+        (str(resolve_state_path(path, STATE_FILE_ENV_KEY, DEFAULT_STATE_FILE)),),
+        require_readable=True,
+    ).get(STATE_ENV_KEY)
     if raw is None:
         return DEFAULT_CONVERTER
     return normalize_converter(raw)

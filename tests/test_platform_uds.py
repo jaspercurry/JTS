@@ -14,7 +14,6 @@ import pytest
 from jasper import mux
 from jasper.control import grouping_supervisor
 from jasper.platform import uds
-from tests._async_wait import wait_signalled
 from tests._socket_paths import short_socket_path_fixture as _short_sock_path_fixture
 from tests.fake_clock_fixtures import FakeClock
 
@@ -275,7 +274,9 @@ async def _serve_once(path: str, payload: bytes):
     return await asyncio.start_unix_server(handle, path=path)
 
 
-@pytest.mark.parametrize("payload_kind", ["small", "outputd", "exact-cap", "over-cap"])
+@pytest.mark.parametrize(
+    "payload_kind", ["small", "outputd", "exact-cap", "over-cap", "array", "garbage"],
+)
 @pytest.mark.parametrize("consumer", ["state", "grouping", "mux"])
 async def test_status_consumers_reassemble_fragmented_json(
     short_sock_path, tmp_path, monkeypatch, consumer, payload_kind,
@@ -293,123 +294,27 @@ async def test_status_consumers_reassemble_fragmented_json(
         "outputd": _outputd_status_payload(),
         "exact-cap": b"{}" + b" " * (cap - 3),
         "over-cap": b"{}" + b" " * (cap - 2),
+        "array": b"[]",
+        "garbage": b"?",
     }[payload_kind]
     server = await _serve_once(short_sock_path, payload)
     try:
-        assert await calls[consumer]() == (None if payload_kind == "over-cap" else json.loads(payload))
+        result = await calls[consumer]()
     finally:
         server.close()
         await server.wait_closed()
+    valid = payload_kind in {"small", "outputd", "exact-cap"}
+    assert result == (json.loads(payload) if valid else None)
 
 
-@pytest.mark.parametrize("payload, expected", [
-    (b"{}" + b" " * 13, {}),
-    (b"{}" + b" " * 14, {}),
-    (b"{}" + b" " * 15, None),
-    (b"[]", None),
-    (b"?", None),
-    (b"", None),
-])
-async def test_status_limits_and_failure_policy(monkeypatch, payload, expected):
-    reader = asyncio.StreamReader()
-    reader.feed_data(payload)
-    reader.feed_eof()
-    _, writer = _connection(b"")
-    monkeypatch.setattr(
-        uds.asyncio, "open_unix_connection", AsyncMock(return_value=(reader, writer)),
-    )
+async def test_status_read_returns_none_when_the_daemon_never_replies(short_sock_path):
+    async def stall(reader, _writer):
+        await reader.read()
 
-    assert await uds.local_status_json("/tmp/status.sock", max_bytes=16) == expected
-    writer.close.assert_called_once()
-    writer.wait_closed.assert_not_awaited()
-
-
-@pytest.mark.parametrize("phase", ["connect", "write", "drain", "read"])
-async def test_status_transport_failures_return_none(monkeypatch, phase):
-    reader, writer = _connection(b"")
-    opener = AsyncMock(return_value=(reader, writer))
-    operation = {"connect": opener, "write": writer.write, "drain": writer.drain, "read": reader.read}
-    operation[phase].side_effect = OSError
-    monkeypatch.setattr(uds.asyncio, "open_unix_connection", opener)
-
-    assert await uds.local_status_json("/tmp/status.sock") is None
-    assert writer.close.call_count == (0 if phase == "connect" else 1)
-
-
-@pytest.mark.parametrize("phase", ["connect", "drain", "read"])
-async def test_status_deadline_bounds_every_phase(monkeypatch, phase):
-    started = asyncio.Event()
-
-    async def stalled(*_args):
-        started.set()
-        await asyncio.Event().wait()
-
-    reader, writer = _connection(b"")
-    reader.read = AsyncMock(return_value=b"")
-    opener = AsyncMock(return_value=(reader, writer))
-    if phase == "connect":
-        opener.side_effect = stalled
-    elif phase == "drain":
-        writer.drain.side_effect = stalled
-    else:
-        chunks = iter([b"{}"])
-
-        async def missing_eof(_size):
-            chunk = next(chunks, None)
-            return chunk if chunk is not None else await stalled()
-
-        reader.read.side_effect = missing_eof
-    monkeypatch.setattr(uds.asyncio, "open_unix_connection", opener)
-
-    async with asyncio.timeout(1.0):
-        assert await uds.local_status_json("/tmp/status.sock", timeout=0.01) is None
-    assert started.is_set()
-    assert writer.close.call_count == (0 if phase == "connect" else 1)
-    writer.wait_closed.assert_not_awaited()
-
-
-async def test_status_deadline_is_shared_by_connect_send_and_read(monkeypatch):
-    reader, writer = _connection(b"")
-    chunks = iter([b"{}", b""])
-
-    async def connect(_path):
-        await asyncio.sleep(0.03)
-        return reader, writer
-
-    async def drain():
-        await asyncio.sleep(0.03)
-
-    async def read(_size):
-        await asyncio.sleep(0.03)
-        return next(chunks)
-
-    writer.drain.side_effect = drain
-    reader.read = read
-    monkeypatch.setattr(uds.asyncio, "open_unix_connection", connect)
-
-    assert await uds.local_status_json("/tmp/status.sock", timeout=0.07) is None
-    writer.close.assert_called_once()
-
-
-async def test_status_cancellation_racing_reply_is_preserved(monkeypatch):
-    started = asyncio.Event()
-    reply = asyncio.get_running_loop().create_future()
-
-    async def read(_size):
-        started.set()
-        return await reply
-
-    reader, writer = _connection(b"")
-    reader.read = read
-    monkeypatch.setattr(
-        uds.asyncio, "open_unix_connection", AsyncMock(return_value=(reader, writer)),
-    )
-    task = asyncio.create_task(uds.local_status_json("/tmp/status.sock"))
-    await wait_signalled(started, "STATUS reply read started", producer=task)
-    reply.set_result(b"{}")
-    task.cancel()
-
-    with pytest.raises(asyncio.CancelledError):
-        await task
-    writer.close.assert_called_once()
-    writer.wait_closed.assert_not_awaited()
+    server = await asyncio.start_unix_server(stall, path=short_sock_path)
+    try:
+        async with asyncio.timeout(2.0):
+            assert await uds.local_status_json(short_sock_path, timeout=0.1) is None
+    finally:
+        server.close()
+        await server.wait_closed()

@@ -21,7 +21,6 @@ import threading
 import time
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from types import SimpleNamespace
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -87,26 +86,24 @@ class _FakeProc:
 
 
 def _record_systemctl(
-    monkeypatch, proc: type = _FakeProc, *, active_state: str = "activating",
-) -> list[list[str]]:
-    """Record every `systemctl` call, answering the diagnostics oneshot's
-    ActiveState probe with ``active_state``."""
-    from jasper.control.handlers import system as system_routes
+    monkeypatch, *, start_ok: bool = True, active_state: str | None = "activating",
+) -> list[tuple[str, list[str], float, bool]]:
+    """Record the diagnostics oneshot's broker starts, answering its
+    `is-active` probe with ``active_state`` (``None``: systemctl unreachable)."""
+    from jasper.platform import systemd_probe
 
-    started: list[list[str]] = []
-
-    def fake_run(cmd: list[str], *_args: object, **_kwargs: object) -> object:
-        started.append(cmd)
-        if "--property=ActiveState" in cmd:
-            return SimpleNamespace(returncode=0, stdout=active_state, stderr="")
-        return proc()
-
-    monkeypatch.setattr(system_routes.subprocess, "run", fake_run)
-    return started
+    monkeypatch.setattr(
+        systemd_probe, "unit_state",
+        lambda query, _unit, **_kw: systemd_probe.UnitState(query=query, word=active_state),
+    )
+    return _record_broker(monkeypatch, ok=start_ok)
 
 
-def _starts(recorded: list[list[str]]) -> list[list[str]]:
-    return [cmd for cmd in recorded if "start" in cmd]
+def _starts(recorded: list[tuple[str, list[str], float, bool]]) -> list[tuple]:
+    return [call for call in recorded if call[0] == "start"]
+
+
+_DOCTOR_START = ("start", ["jasper-doctor-json.service"], 5.0, True)
 
 
 def test_diagnostics_serves_the_cached_oneshot_and_runs_no_doctor(
@@ -210,9 +207,7 @@ def test_diagnostics_refresh_starts_only_while_none_is_in_flight(
 
     assert status == 200
     assert body["refreshing"] is expected_refreshing
-    assert _starts(started) == expected_starts * [[
-        "systemctl", "--no-block", "start", "jasper-doctor-json.service",
-    ]]
+    assert _starts(started) == expected_starts * [_DOCTOR_START]
 
 
 def test_a_run_that_died_without_writing_reopens_the_refresh_window(
@@ -234,9 +229,7 @@ def test_a_run_that_died_without_writing_reopens_the_refresh_window(
 
     assert status == 200
     assert body["refreshing"] is True
-    assert _starts(started) == [[
-        "systemctl", "--no-block", "start", "jasper-doctor-json.service",
-    ]]
+    assert _starts(started) == [_DOCTOR_START]
 
 
 @pytest.mark.parametrize("from_report", [True, False])
@@ -285,12 +278,7 @@ def test_diagnostics_stale_cache_refresh_failure_is_visible(
         age_seconds=120.0,
     )
 
-    class FailedProc:
-        returncode = 1
-        stdout = ""
-        stderr = "Interactive authentication required."
-
-    _record_systemctl(monkeypatch, FailedProc)
+    _record_systemctl(monkeypatch, start_ok=False)
 
     base, _ = server_with_coordinator
     status, body = _get(f"{base}/system/diagnostics")
@@ -332,12 +320,7 @@ def test_diagnostics_fail_row_when_refresh_start_fails(
     diagnostics table without making the dashboard request itself a 502."""
     from jasper.platform.doctor_contract import REASON_SNAPSHOT_UNAVAILABLE
 
-    class FailedProc:
-        returncode = 1
-        stdout = ""
-        stderr = "Interactive authentication required."
-
-    _record_systemctl(monkeypatch, FailedProc)
+    _record_systemctl(monkeypatch, start_ok=False)
 
     base, _ = server_with_coordinator
     status, body = _get(f"{base}/system/diagnostics")
