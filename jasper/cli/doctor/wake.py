@@ -190,7 +190,7 @@ def _push_to_talk_only_speaker() -> bool:
     return evidence.mic_presence().accessory_present
 
 def _assess_wake_legs(
-    aec_mode: str, raw: bool, dtln: bool, armed_runtime: "set[str] | None",
+    aec_mode: str, armed_runtime: "set[str] | None",
     *, chip_aec: bool = False, chip_aec_150: bool = False,
     chip_aec_210: bool = False, push_to_talk_only: bool = False,
 ) -> CheckResult:
@@ -198,18 +198,11 @@ def _assess_wake_legs(
     opened. Pure — the runtime set is passed in.
 
     Maps the operator/config vocabulary to jasper.playback_state.wake_legs tokens: the
-    primary/session master is "on", the "raw" toggle is the chip-direct "off"
-    leg, "dtln" is "dtln", and the optional XVF3800 fixed hardware-AEC beam
+    primary chip beam is "on", and the optional XVF3800 fixed hardware-AEC beam
     detectors are "chip_aec_150" / "chip_aec_210". `armed_runtime` is None
     when the daemon is unreachable, and then only configured intent is
-    reported.
-
-    Chip-AEC is mutually exclusive with raw/DTLN: while it is on, the
-    reconciler clears the raw/DTLN device vars regardless of their booleans
-    (which it preserves as wizard intent), so the effective leg set is the
-    primary "on" carrier plus only the chip beams enabled in advanced
-    settings. Expecting "off"/"dtln" there would false-warn that legs
-    intentionally off are "not running".
+    reported. Without chip AEC the mic runs direct with no additive legs
+    (ADR-0450).
 
     `push_to_talk_only` is that shape one step further: a speaker with no room
     mic and a paired remote arms NO legs at all, so an empty armed set is the
@@ -232,23 +225,20 @@ def _assess_wake_legs(
             f"AEC mode is {aec_mode}; additive legs require AEC on",
             reason=REASON_WAKE_LEGS_AEC_MODE_OFF,
         )
-    if chip_aec:
-        configured = ["primary_chip_beam"]
-        expected = {"on"}
-        if chip_aec_150:
-            configured.append("chip_aec_150")
-            expected.add("chip_aec_150")
-        if chip_aec_210:
-            configured.append("chip_aec_210")
-            expected.add("chip_aec_210")
-    else:
-        configured = [name for name, on in
-                      (("aec3", True), ("raw", raw), ("dtln", dtln)) if on]
-        expected = {"on"}
-        if raw:
-            expected.add("off")
-        if dtln:
-            expected.add("dtln")
+    if not chip_aec:
+        return CheckResult(
+            "Wake legs", "skipped",
+            "chip AEC is off; the mic runs direct with no additive legs",
+            reason=REASON_WAKE_LEGS_AEC_MODE_OFF,
+        )
+    configured = ["primary_chip_beam"]
+    expected = {"on"}
+    if chip_aec_150:
+        configured.append("chip_aec_150")
+        expected.add("chip_aec_150")
+    if chip_aec_210:
+        configured.append("chip_aec_210")
+        expected.add("chip_aec_210")
     if armed_runtime is None:
         return CheckResult(
             "Wake legs", "ok",
@@ -286,9 +276,8 @@ def _assess_wake_legs(
 
 @doctor_check()
 def check_wake_legs_configured() -> CheckResult:
-    """Reports which additive wake-detection legs are armed (raw chip-direct,
-    DTLN neural, and the XVF3800 chip-AEC beam legs); check_aec_bridge_running
-    reports the AEC3 master leg.
+    """Reports which XVF3800 chip-AEC beam legs are armed beside the primary
+    beam; check_aec_bridge_running reports the bridge itself.
 
     Cross-checks configured intent from aec_mode.env against what jasper-voice
     currently has running: /state.voice.wake_legs is recomputed from the live
@@ -311,8 +300,6 @@ def check_wake_legs_configured() -> CheckResult:
     )
     return _assess_wake_legs(
         effective.mode,
-        effective.raw_enabled,
-        effective.dtln_enabled,
         armed_runtime,
         chip_aec=effective.chip_aec_enabled,
         chip_aec_150=effective.chip_aec_150_enabled,
@@ -324,7 +311,7 @@ def check_wake_legs_configured() -> CheckResult:
 def check_wake_recency() -> CheckResult:
     """Warns after WAKE_RECENCY_STALE_SEC of silence; unreachable voice is not a false stale."""
     if _push_to_talk_only_speaker():
-        skip = _assess_wake_legs("auto", False, False, None, push_to_talk_only=True)
+        skip = _assess_wake_legs("auto", None, push_to_talk_only=True)
         skip.name = "Wake recency"
         return skip
     voice = _voice_state()

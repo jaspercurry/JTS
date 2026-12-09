@@ -156,7 +156,7 @@ _aec_commission_start_lock = threading.Lock()
 _AEC_MODE_ENV_OWNER = "JTS /aec mode control"
 # Operator-facing wake-leg toggle name -> jasper.playback_state.wake_legs token(s). The
 # chip-direct / AEC-OFF leg is exposed as "raw", but its frozen wire token is
-# "off". Do NOT confuse "raw" with the "raw0" corpus-only leg. Chip-AEC
+# "off". Do NOT confuse "raw" with the "raw0" leg. Chip-AEC
 # production mode is selected by the profile (`JASPER_WAKE_LEG_CHIP_AEC`);
 # the two per-beam toggles below only add extra wake detectors.
 _TOGGLE_TO_TOKEN = {
@@ -244,11 +244,6 @@ class AecRoutes(ControlHandlerMixin):
         # Threshold is read from wake_model.env — the same
         # file the /assistant/wake/ form save writes the model into, so
         # both controls stay in sync without sharing code.
-        #
-        # DTLN load failures don't surface in this payload —
-        # /system's Diagnostics disclosure runs jasper-doctor
-        # which has check_aec_bridge_dtln_engine for the
-        # silent-failure case.
         self._send_json(aec_endpoints.aec_full_status())
 
     def _post_aec_leg(self) -> None:

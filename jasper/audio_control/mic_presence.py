@@ -188,7 +188,7 @@ class MicPresence:
             if self.capture_channels:
                 bits.append(f"{self.capture_channels}ch")
             bits.append(
-                "chip-AEC capable" if self.chip_aec_supported else "software AEC"
+                "chip-AEC capable" if self.chip_aec_supported else "no echo cancel"
             )
             local = f"present ({', '.join(bits)})"
             return f"{local}; {self.accessory_summary}" if (

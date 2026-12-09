@@ -17,7 +17,7 @@ from typing import Any
 
 from .catalog import provider_by_id
 
-from jasper.runtime_config.audio_profile_state import PROFILE_XVF_CHIP_AEC, PROFILE_XVF_SOFTWARE_AEC3
+from jasper.runtime_config.audio_profile_state import PROFILE_XVF_CHIP_AEC
 from jasper.mics.xvf3800 import ALSA_CARD_NAMES
 from jasper.service_state.wake_ports import DEFAULT_AEC_ON_PORT, DEFAULT_AEC_UDP_HOST, parse_udp_device
 
@@ -102,15 +102,15 @@ def contract_from_config(cfg: Any) -> SpeechInputContract:
     chip_enabled = bool(getattr(cfg, "aec_chip_aec_enabled", False))
     aec_port = getattr(cfg, "aec_udp_port", DEFAULT_AEC_ON_PORT)
     aec_host = getattr(cfg, "aec_udp_host", DEFAULT_AEC_UDP_HOST).strip().lower()
-    if udp is not None and udp[1] == aec_port and (
+    if chip_enabled and udp is not None and udp[1] == aec_port and (
         udp[0].lower() in ("", "0.0.0.0", aec_host)
     ):
         return SpeechInputContract(
-            profile=PROFILE_XVF_CHIP_AEC if chip_enabled else PROFILE_XVF_SOFTWARE_AEC3,
+            profile=PROFILE_XVF_CHIP_AEC,
             source=mic_device,
             echo_cancelled=True,
             denoised=True,
-            beamformed=chip_enabled,
+            beamformed=True,
             provenance="aec_reconciler",
         )
 

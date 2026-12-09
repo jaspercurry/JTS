@@ -66,7 +66,7 @@ CHIP_AEC_PRIMARY_LEG_ENV = "JASPER_AEC_CHIP_AEC_PRIMARY_LEG"
 class ChipBeamLeg:
     """One chip-emitted hardware-AEC beam stream.
 
-    token is the frozen JTS wake-leg/corpus identifier. It is not a UI
+    token is the frozen JTS wake-leg identifier. It is not a UI
     label and must not be re-used for a different physical beam plan.
     """
 
@@ -92,7 +92,7 @@ class ChipBeamPlan:
     This is the line between "the chip can produce some processed
     channels" and "JTS is allowed to label/use those channels as a
     production wake profile." Flex linear intentionally has no production
-    plan yet; corpus evidence can add one later without changing the
+    plan yet; hardware evidence can add one later without changing the
     square-board contract.
     """
 
@@ -399,9 +399,8 @@ VARIANT_FLEX_CIRCULAR_6CH = FirmwareVariant(
     alsa_card_name=FLEX_CIRCULAR_ALSA_CARD_NAME,
 )
 
-# Required for the reconciler-managed XVF AEC profiles. The bridge opens
-# the 6-channel capture shape for both chip-AEC (fixed beams on ch0/1)
-# and the software-AEC fallback (raw-ish ch1 plus raw mic legs).
+# Required for reconciler-managed chip AEC: the bridge opens the 6-channel
+# capture shape (fixed beams on ch0/1, raw mics on ch2-5).
 RECOMMENDED_FIRMWARE = VARIANT_6CH
 SUPPORTED_6CH_FIRMWARE = (
     VARIANT_6CH,
@@ -581,10 +580,9 @@ MIXER_VOLUME_MAX = 60  # ALSA units; 0=-60 dB, 60=0 dB on this device
 #   2 = Raw mic 0  (pre-everything — no BF, no NS, no AGC, no HPF)
 #   3-5 = Raw mics 1-3
 #
-# Software-AEC fallback uses channel 1 with SHF_BYPASS=1; chip AEC requires
-# an armed outputd USB-IN reference path.
-# Bypass also disables SHF processing on channels 0/1. The validated chip
-# profile instead forwards its registered fixed beams on those channels.
+# Chip AEC requires an armed outputd USB-IN reference path. SHF_BYPASS=1
+# disables SHF processing on channels 0/1; the validated chip profile
+# instead forwards its registered fixed beams on those channels.
 MIC_CHANNEL_INDEX = 1
 
 

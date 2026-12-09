@@ -23,9 +23,8 @@ and circular variants, each with 2- and 6-channel firmware.
   Any other microphone runs direct with no echo cancel (ADR-0450). The Pi Zero 2 W `streambox` profile excludes local wake/mic/AEC;
   a paired remote with a microphone enables push-to-talk assistant use.
 
-The software-AEC main input uses `MIC_CHANNEL_INDEX` (channel 1) with
-`SHF_BYPASS=1`; it does not select raw mic 0. The separate raw0 leg uses
-channel 2. Channels 2–5 carry raw microphones, while channels 0/1 depend on
+The bridge's capture lane is `MIC_CHANNEL_INDEX` (channel 1); it does not
+select raw mic 0. The separate raw0 leg uses channel 2. Channels 2–5 carry raw microphones, while channels 0/1 depend on
 the active chip profile. Channel count alone does not make firmware variants
 interchangeable. See [bringup.md](../../docs/bringup.md#xvf-firmware-switch-to-6-channel-variant-via-dfu)
 for flashing and commissioning.

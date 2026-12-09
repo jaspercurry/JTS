@@ -22,7 +22,6 @@ from jasper.runtime_config.audio_profile_state import (
     AecIntent,
     PROFILE_DIRECT_MIC,
     PROFILE_XVF_CHIP_AEC,
-    PROFILE_XVF_SOFTWARE_AEC3,
     RuntimeAecEnv,
     audio_profile_status,
     infer_audio_input_profile,
@@ -253,9 +252,7 @@ def _build_aec_full_status() -> dict:
 
     Per-leg observed state isn't returned separately today. A
     configured leg is implicitly "active" when (a) AEC mode is auto,
-    (b) the bridge is active, and (c) the leg is configured on. DTLN
-    load failures surface via jasper-doctor's check_aec_bridge_dtln_engine,
-    which the /system Diagnostics disclosure runs on demand.
+    (b) the bridge is active, and (c) the leg is configured on.
 
     The chip-AEC leg also carries an `available` flag: production chip
     beams require a detected XVF profile with a validated beam plan, so the
@@ -290,11 +287,6 @@ def _build_aec_full_status() -> dict:
         requested_intent,
         chip_available=chip_available,
     )
-    software_aec3 = _software_aec3_status(
-        effective,
-        bridge_active=bridge_active,
-        profile_status=profile_status["audio_profile"],
-    )
     payload = {
         "mode": effective.mode,
         "profile": state["profile"],
@@ -317,7 +309,6 @@ def _build_aec_full_status() -> dict:
             effective,
             profile_status=profile_status["audio_profile"],
         ),
-        "software_aec3": software_aec3,
         "legs": {
             "raw": _leg_status(
                 configured=effective.raw_enabled,
@@ -463,15 +454,12 @@ def _usb_mic_effective_label(
 ) -> str:
     """Name the physical source proved by fresh bridge stats.
 
-    ``selection`` is persisted intent and can stay on a chip beam while the
-    bridge falls back to software AEC.  The applied label must therefore come
-    from runtime ``mode`` + physical ``leg``, never from selection alone.
+    ``selection`` is persisted intent and can stay on a beam the bridge falls
+    back from. The applied label must therefore come from the physical
+    ``leg``, never from selection alone.
     """
 
-    mode = source["mode"]
     leg = source["leg"]
-    if mode == "software_aec3" or leg == "clean":
-        return "Software-clean microphone"
     physical_choice = next(
         (
             choice
@@ -570,24 +558,14 @@ def _applied_aec_intent(
             chip_aec_210_enabled=bool(runtime.chip_aec_210_device),
             profile_selection=selection,
         )
-    if active != PROFILE_XVF_SOFTWARE_AEC3:
-        return AecIntent(
-            mode="auto",
-            raw_enabled=False,
-            dtln_enabled=False,
-            chip_aec_enabled=False,
-            chip_aec_150_enabled=False,
-            chip_aec_210_enabled=False,
-            profile_selection=selection,
-        )
     return AecIntent(
         mode="auto",
-        raw_enabled=bool(runtime.raw_device),
-        dtln_enabled=bool(runtime.dtln_enabled or runtime.dtln_device),
+        raw_enabled=False,
+        dtln_enabled=False,
         chip_aec_enabled=False,
         chip_aec_150_enabled=False,
         chip_aec_210_enabled=False,
-        profile_selection=selection or PROFILE_XVF_SOFTWARE_AEC3,
+        profile_selection=selection,
     )
 
 
@@ -597,66 +575,5 @@ def _bridge_role(intent: AecIntent, *, profile_status: dict[str, Any]) -> str:
         return "off"
     if active_profile == PROFILE_XVF_CHIP_AEC:
         return "chip_aec_carrier"
-    if active_profile == PROFILE_XVF_SOFTWARE_AEC3:
-        return "software_aec3"
     return "pending"
 
-
-def _software_aec3_status(
-    intent: AecIntent,
-    *,
-    bridge_active: bool,
-    profile_status: dict[str, Any],
-) -> dict[str, Any]:
-    """Derived WebRTC/AEC3 status, separate from the shared bridge carrier.
-
-    Chip-AEC still needs ``jasper-aec-bridge`` as the UDP carrier into
-    jasper-voice, but that carrier does not instantiate the WebRTC AEC3 engine.
-    Keep that distinction explicit so operator surfaces never present "bridge
-    running" as "software AEC3 running."
-    """
-    active_profile = str(profile_status.get("active") or "")
-    requested_profile = str(profile_status.get("requested") or "")
-    profile_reason = str(profile_status.get("reason") or "")
-
-    if intent.mode != "auto" or active_profile == PROFILE_DIRECT_MIC:
-        return {
-            "configured": False,
-            "active": False,
-            "bypassed": False,
-            "reason": "AEC bridge is disabled by the direct-mic profile.",
-        }
-    if active_profile == PROFILE_XVF_CHIP_AEC:
-        return {
-            "configured": False,
-            "active": False,
-            "bypassed": True,
-            "reason": (
-                "Chip-AEC profile selected; WebRTC AEC3 is bypassed while "
-                "the bridge carries the chip beam to voice."
-            ),
-        }
-    software_selected = bool(
-        active_profile == PROFILE_XVF_SOFTWARE_AEC3
-        or requested_profile == PROFILE_XVF_SOFTWARE_AEC3
-    )
-    software_active = bool(
-        bridge_active and active_profile == PROFILE_XVF_SOFTWARE_AEC3
-    )
-    if not software_active and profile_reason:
-        return {
-            "configured": software_selected,
-            "active": False,
-            "bypassed": False,
-            "reason": profile_reason,
-        }
-    return {
-        "configured": software_selected,
-        "active": software_active,
-        "bypassed": False,
-        "reason": (
-            "Software AEC3 bridge is active."
-            if software_active
-            else "Software AEC3 is selected; waiting for the bridge."
-        ),
-    }

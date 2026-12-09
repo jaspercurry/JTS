@@ -430,12 +430,6 @@ HIFIBERRY_DAC8X = DacProfile(
     # specific evidence about a USB path and not an I2S result. It transfers as
     # caution — a reason not to spend a soak window probing downward — not as
     # evidence about this board.
-    #
-    # Consequence: this also shifts jts3's corpus-mode chip-AEC alignment
-    # ~58.7 ms, since the chip's reference geometry (16 kHz, 128/256) is
-    # untouched while the DAC leg's presentation latency moves — corpus mode
-    # has no alignment check, so its fixed JASPER_AEC_CORPUS_CHIP_SYS_DELAY
-    # (picked at the old geometry) needs re-deriving. Tracked as #2327.
     latency_floor=LatencyFloor(
         outputd_period_frames=128,
         outputd_dac_buffer_frames=256,
@@ -464,10 +458,7 @@ HIFIBERRY_DAC8X = DacProfile(
     #
     # Consequence: `AlignmentIdentity.output_format` records this field for
     # forensics only — ADR-0190 excludes it from comparison, so it never
-    # diverges or nags a fleet holding the old S16_LE edge. jts3, the lab box
-    # on this profile, reaches chip-AEC through the corpus escape
-    # (JASPER_AEC_CORPUS_CHIP_AEC_ENABLED=1) rather than a commissioned
-    # artifact at all.
+    # diverges or nags a fleet holding the old S16_LE edge.
     final_edge_format="S32_LE",
 )
 

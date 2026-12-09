@@ -13,17 +13,8 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from ..aec import bridge_reference
 from ..aec.bridge_config import AEC_MIC_GAIN_DB_DEFAULT
 from jasper.runtime.mic_capture import MicCapture
-from jasper.audio_routes.aec_sweep import (
-    AGC1_ENABLED_ENV,
-    AGC1_MAX_GAIN_DB_ENV,
-    AGC1_TARGET_DBFS_ENV,
-    NS_ENABLED_ENV,
-    NS_LEVEL_ENV,
-    knob_default,
-)
 from jasper.playback_state.wake_condition_context import ConditionContext
 from jasper.service_state.wake_events import (
     CAPTURE_POST_SEC,
@@ -33,12 +24,6 @@ from jasper.service_state.wake_events import (
 )
 
 logger = logging.getLogger("jasper.voice_daemon")
-
-
-def _pack_knob(name: str) -> str:
-    """Resolve an AEC3 lab-pack knob the way the bridge engines do."""
-
-    return os.environ.get(name, knob_default(name))
 
 
 LEG_DB: dict[str, dict[str, str]] = {
@@ -133,17 +118,8 @@ class WakeTelemetry:
                 if _fire.score_at else None
             )
             tel[_cols["mic_rms"]] = _fire.mic_rms_dbfs
-        # Unset knobs must read as the lab pack's default, or the row
-        # records a config the engine did not run.
         bridge_config = {
-            "ns_enabled": _pack_knob(NS_ENABLED_ENV),
-            "ns_level": _pack_knob(NS_LEVEL_ENV),
-            "agc1_enabled": _pack_knob(AGC1_ENABLED_ENV),
-            "agc1_target_dbfs": _pack_knob(AGC1_TARGET_DBFS_ENV),
-            "agc1_max_gain_db": _pack_knob(AGC1_MAX_GAIN_DB_ENV),
-            "ref_gain_db": os.environ.get("JASPER_AEC_REF_GAIN_DB", bridge_reference.AEC_REF_GAIN_DB_DEFAULT),
             "mic_gain_db": os.environ.get("JASPER_AEC_MIC_GAIN_DB", AEC_MIC_GAIN_DB_DEFAULT),
-            "ref_hpf_hz": os.environ.get("JASPER_AEC_REF_HPF_HZ", bridge_reference.AEC_REF_HPF_HZ_DEFAULT),
         }
         try:
             accepted = await store.begin_event(
