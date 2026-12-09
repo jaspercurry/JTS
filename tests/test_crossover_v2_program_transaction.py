@@ -20,6 +20,7 @@ back a bare ``""``.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from pathlib import Path
 from typing import Any
 
@@ -670,7 +671,7 @@ async def test_shared_composer_mints_each_take_and_proves_graph_inside_play_lock
 
         def identify_artifact(self, relative):
             paths.append(relative)
-            return SimpleNamespace(path=relative)
+            return SimpleNamespace(path=relative, sha256=hashlib.sha256((tmp_path / relative).read_bytes()).hexdigest())
 
     @asynccontextmanager
     async def lock(*args, **kwargs):

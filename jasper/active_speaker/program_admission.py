@@ -19,7 +19,7 @@ import math
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, BinaryIO, Mapping
 
 from jasper.audio_measurement.evidence_identity import json_fingerprint
 from jasper.audio_measurement.program import (
@@ -581,21 +581,21 @@ def _validate_program(program: ExcitationProgram) -> None:
 
 def readmit_program_from_wav(
     program: ExcitationProgram,
-    wav_path: str | Path,
+    wav: str | Path | BinaryIO,
     *,
     topology: OutputTopology,
     safety_profile: Mapping[str, Any],
     role_targets: Mapping[str, str],
     session_volume_db: float,
 ) -> ProgramAdmission:
-    """Re-admit a program from a FRESH readback of its rendered WAV bytes.
+    """Re-admit a program from its rendered WAV bytes (a path or a binary stream).
 
     The play-time gate: reads the actual WAV, not the in-memory program, and
     re-runs the whole evaluation, so tampered bytes are caught before playback.
     A shape/rate/channel mismatch refuses fail-closed.
     """
     _validate_program(program)
-    pcm = _read_program_pcm(program, wav_path)
+    pcm = _read_program_pcm(program, wav)
     if pcm is None:
         return _refused_program(program, session_volume_db, ProgramAdmissionRefusal.RENDER_SHAPE_MISMATCH)
     return _evaluate_program(
@@ -604,11 +604,11 @@ def readmit_program_from_wav(
     )
 
 
-def _read_program_pcm(program: ExcitationProgram, wav_path: str | Path) -> Any:
+def _read_program_pcm(program: ExcitationProgram, wav: str | Path | BinaryIO) -> Any:
     import numpy as np
     from scipy.io import wavfile
 
-    rate, data = wavfile.read(str(wav_path))
+    rate, data = wavfile.read(wav)
     if data.ndim == 1:
         data = data.reshape(-1, 1)
     if (
@@ -654,7 +654,7 @@ def _refused_program(
 
 def readmit_summed_program_from_wav(
     program: ExcitationProgram,
-    wav_path: str | Path,
+    wav: str | Path | BinaryIO,
     *,
     graph_yaml: str,
     topology: OutputTopology,
@@ -727,7 +727,7 @@ def readmit_summed_program_from_wav(
         return _refused_program(program, session_volume_db, ProgramAdmissionRefusal.GRAPH_NOT_PROVEN)
     payload = yaml.safe_load(graph_yaml)
     view = view_from_yaml_dict(payload)
-    pcm = _read_program_pcm(program, wav_path)
+    pcm = _read_program_pcm(program, wav)
     if pcm is None:
         return _refused_program(program, session_volume_db, ProgramAdmissionRefusal.RENDER_SHAPE_MISMATCH)
     if branches:

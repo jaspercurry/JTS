@@ -236,7 +236,8 @@ analysis and candidate tools own their outputs outside the capture lifetime.
 
 Measurement access uses `TuningSession.measure` through
 [program_playback.py](../jasper/active_speaker/program_playback.py), with fresh
-program admission and verified WAV playback. The live transaction records
+program admission and playback: the rendered WAV is read once, checked against
+its recorded identity, admitted, and those same bytes are played. The live transaction records
 emission and cleanup observations.
 
 ### Slice 0: measurement-validity substrate
