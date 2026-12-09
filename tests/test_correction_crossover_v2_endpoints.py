@@ -819,7 +819,9 @@ def test_uncalibrated_warn_reports_the_setup_the_phone_actually_sent(
     monkeypatch, caplog,
 ):
     """W6.13: the round-5 ambiguity was 'did the phone send NO setup, or a
-    setup whose calibration did not resolve?'"""
+    setup whose calibration did not resolve?' — the uncalibrated-capture WARN
+    now carries the observed calibration mode + id (redacted-safe: never a
+    serial or an uploaded file body) so one live journal line settles it."""
     import logging as _logging
 
     from jasper.audio_measurement import program_analysis as pa_mod

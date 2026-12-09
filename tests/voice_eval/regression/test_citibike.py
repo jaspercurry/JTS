@@ -106,7 +106,10 @@ async def test_citibike_general_situation(harness, trial: int) -> None:
 
 @pytest.mark.parametrize("trial", range(PASS_K))
 async def test_citibike_station_specific(harness, trial: int) -> None:
-    """Asks 'what's the deal with <station> Citi Bike?'"""
+    """Asks 'what's the deal with <station> Citi Bike?' — the model
+    should call `get_citibike_status` with a station_label substring
+    matching the saved label, and the response should narrow to that
+    one station."""
     if not parse_saved_stations(os.environ.get("JASPER_CITIBIKE_STATIONS", "")):
         pytest.skip(
             "voice-eval: Citi Bike not configured "
