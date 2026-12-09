@@ -4,9 +4,7 @@
 
 """The cause-naming overrides `compose_audio_health` layers onto the signal
 path: a parked transport, a stopped CamillaDSP, and hardware detected but
-never declared. The override SEQUENCE and its `_yields_to_a_named_cause`
-guard stay in `audio_health.compose_audio_health`; these pin the detectors
-`audio_signal_path` now owns and the household copy each produces.
+never declared.
 """
 
 from __future__ import annotations
@@ -43,12 +41,7 @@ from .audio_health_fixtures import (
 # already detected it for doctor; these pin that /state stops calling it ready.
 
 def test_transport_coherence_error_is_not_disguised_as_audio_is_ready() -> None:
-    """A structurally-mute box must not report the idle "Audio is ready" line.
-
-    Doctor already FAILs on this state; before this guard ``/state`` still said
-    ``overall: idle, "Audio is ready"`` because the health model read only the
-    route profile out of the runtime plan and never its coherence errors.
-    """
+    """A structurally-mute box must not report the idle "Audio is ready" line."""
     health = _compose(transport={
         "coherence_errors": [_ROUTE_DISCONNECTED],
         "capability_gap": None,
@@ -147,22 +140,7 @@ def test_specific_incident_outranks_or_replaces_the_coherence_park(
 
 
 def test_parked_status_is_the_value_the_dashboard_alerts_on() -> None:
-    """The household's parked surface is keyed to this status string.
-
-    #2381: the System view's Audio card (``outputAlert`` in
-    ``deploy/assets/system-status/js/audio-sections.js``) is the household's
-    only front-page signal that the speaker cannot play, and it shows itself
-    when ``overall.status`` equals one exact literal.
-
-    Renaming that status is not silent on the Python side — measured, two
-    neighbours here fail on it as well
-    (``test_transport_coherence_error_is_not_disguised_as_audio_is_ready`` and
-    ``test_parked_graph_keeps_the_speaker_reported_as_parked``). What none of
-    them does is point at the browser constant that has to change with them, so
-    the rename can be made green by fixing only the Python literals while the
-    card quietly stops appearing. This pin is that missing pointer: it holds
-    both halves of the coupling in one assertion and names the file to edit.
-    """
+    """The household's parked surface is keyed to this status string."""
     from pathlib import Path
 
     health = _compose(transport={
@@ -202,12 +180,7 @@ def test_parked_detail_names_the_dac_that_cannot_drive_an_active_layout(
 
 
 def test_live_output_failure_keeps_priority_over_the_parked_reason() -> None:
-    """A concrete live failure outranks the standing structural reason.
-
-    Parked is persistent and its remedy is "change the layout"; a stalled
-    outputd is happening now and has a different remedy, so it must not be
-    overwritten.
-    """
+    """A concrete live failure outranks the standing structural reason."""
     health = _compose(
         outputd=_outputd(progress_age_ms=30_000),
         transport={
@@ -259,26 +232,6 @@ def test_setup_hint_fires_for_absent_or_non_alsa_output(outputd: dict | None) ->
 def test_setup_hint_fires_when_no_topology_was_ever_saved(monkeypatch, tmp_path) -> None:
     """#2812 B2: the feature's primary case -- a box that has NEVER saved a
     topology at all -- must still get the hint.
-
-    This is the false negative the round-2 gate proved live: adoption being
-    allowed (a ready record) guarantees ``new_topology_draft``'s missing-file
-    auto-seed matches the observed record exactly, so
-    ``declared_hardware_mismatch`` alone can never see "genuinely
-    undeclared" once hardware is ready -- the two conjuncts were mutually
-    exclusive with no topology file. Only
-    ``load_output_topology_snapshot``'s ``revision == "missing"`` can.
-
-    Proven through the REAL default output-hardware AND output-topology
-    probes (neither injected) against a genuinely absent
-    ``JASPER_OUTPUT_TOPOLOGY_PATH`` and a REAL, populated
-    ``JASPER_OUTPUT_HARDWARE_STATE_PATH``. Both must be real: an injected
-    ``output_hardware_probe`` would desync from ``new_topology_draft``'s OWN
-    internal ``load_output_hardware_state()`` read (which sees only the real
-    file, not this sampler's injected value) and mask the exact defect this
-    test exists to catch -- confirmed by mutation: replacing the revision
-    check with an unconditional branch still passed against an
-    injected-probe version of this test, because the auto-seed contamination
-    never actually happened without a matching real file underneath it.
     """
     monkeypatch.setenv(
         "JASPER_OUTPUT_TOPOLOGY_PATH", str(tmp_path / "never-saved.json")
@@ -469,11 +422,7 @@ def test_camilla_state_shapes_the_signal_path(
 
 
 def test_stopped_camilla_outranks_the_deafness_it_causes() -> None:
-    """The stopped DSP is the ring writer, so `output_deaf` is its symptom.
-
-    Naming the cause is strictly more useful than naming the silence, and
-    `output_deaf` is the one issue-status shape a stopped DSP displaces.
-    """
+    """The stopped DSP is the ring writer, so `output_deaf` is its symptom."""
     health = _compose_camilla(
         _CAMILLA_CLEAN_STOP, outputd=_outputd(content_deaf=True)
     )
@@ -482,13 +431,7 @@ def test_stopped_camilla_outranks_the_deafness_it_causes() -> None:
 
 
 def test_a_park_outranks_the_deafness_it_causes() -> None:
-    """A parked lane IS a lane with no producer, so it reads deaf by design.
-
-    `dac_content_marker_beside_bridge` parks a box outputd refuses to start,
-    so it zero-fills forever. Letting `output_deaf` stand would replace a
-    structural verdict carrying its own rebuild issue with "Try Restart
-    audio", which cannot clear it.
-    """
+    """A parked lane IS a lane with no producer, so it reads deaf by design."""
     for park in _live_parks():
         health = compose_audio_health(
             airplay=_airplay(),
@@ -527,11 +470,7 @@ def test_stopped_camilla_outranks_a_source_that_looks_like_it_is_playing() -> No
 
 
 def test_a_live_path_failure_still_outranks_a_stopped_camilla() -> None:
-    """Deference, not precedence: the override only claims a clean path.
-
-    Same `!= "issue"` guard `parked_signal` uses — a concrete failure that is
-    happening in fan-in or outputd keeps its own, more specific remedy.
-    """
+    """Deference, not precedence: the override only claims a clean path."""
     health = _compose_camilla(
         _CAMILLA_CLEAN_STOP,
         outputd=_outputd(progress_age_ms=audio_signal_path.OUTPUTD_STALE_MS + 1),

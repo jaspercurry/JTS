@@ -4,34 +4,6 @@
 
 """Issue #1857 — the flat-spec worst-band pointer, and the attribution split
 that stops it being read as "here is the peak to EQ".
-
-**The mechanism, stated once.** ``FlatSpecReport.reference_db`` is a power
-mean pooled over ``REFERENCE_BAND_HZ``, and every graded number is a
-distance from it. So a band INSIDE that span that is uniformly off drags the
-shared zero toward itself and inflates *every other* band's deviation. With
-the frame at its original 250 Hz–8 kHz, the 2026-07-29 corpus session
-produced a verdict reading "+4.84 dB @ 1339.6 Hz" — the woofer band —
-against a woofer flat to ±0.1 dB, because a ~5 dB dark tweeter had already
-pulled the frame ~3 dB down. The issue's own words for the cost: "A
-household reading this would EQ the wrong driver."
-
-:func:`_dark_tweeter` reproduces the shape synthetically, on the linear rfft
-bin axis the evaluator is actually handed (bin DENSITY was half the
-mechanism: 2–8 kHz carries ~3.4× the bins of 250 Hz–2 kHz on a linear axis,
-so a dark tweeter dominated the pooled mean by weight of numbers).
-
-**Q-E is decided, and these tests moved with it.** The frame is now
-``SPEC_BANDS[0]`` — the low-mid band alone — so no band above 2 kHz is
-pooled into the zero it is measured from.
-:func:`test_the_pointer_names_the_band_that_is_actually_dark` and
-:func:`test_darkening_only_the_tweeter_leaves_the_untouched_woofers_number_alone`
-were the red statements asserting the misattribution as it shipped; they now
-pin its absence. It is narrowed, not abolished: a defect inside 250 Hz–2 kHz
-still drags its own frame, which is why the attribution reading below is
-still the one to trust.
-
-That reading is each band's own level and its own ripple measured from that
-level.
 """
 from __future__ import annotations
 
@@ -235,13 +207,6 @@ def _power_mean_db(values_db: np.ndarray) -> float:
 def test_the_bands_that_are_actually_dark_are_the_ones_that_fail():
     """#1857's shape, against the low-mid anchor: the verdict blames the
     driver that is down.
-
-    This test used to assert the OPPOSITE — that the shipped pointer named
-    the flat woofer — because fixing it meant re-anchoring the reference,
-    which moves graded verdicts, and which anchor to use was an open owner
-    decision (Q-E). That is decided
-    (``flat_spec.REFERENCE_BAND_HZ``), so the standing reproduction becomes
-    the standing pin on the fix.
     """
     curve = _dark_tweeter(5.0)
     report = evaluate_flat_spec(_FREQS_HZ, curve)
@@ -265,11 +230,6 @@ def test_the_bands_that_are_actually_dark_are_the_ones_that_fail():
 def test_darkening_only_the_tweeter_leaves_the_untouched_woofers_number_alone():
     """The contamination, gone: the woofer's own bins never change, and now
     neither does its reported deviation.
-
-    This is the #1857 mechanism inverted. It used to grow monotonically with
-    a deficit somewhere else entirely, because the shared reference moved;
-    the low-mid frame contains no band above 2 kHz, so nothing above 2 kHz
-    can move it.
     """
     woofer_slice = _FREQS_HZ < 2000.0
     baseline = _dark_tweeter(0.0)
@@ -300,16 +260,6 @@ def test_darkening_only_the_tweeter_leaves_the_untouched_woofers_number_alone():
 def test_no_graded_number_moved_on_any_corpus_shape(shape):
     """Every graded figure equals :data:`VERDICT_GOLDEN`'s frozen baseline —
     shape for shape, band for band.
-
-    Originally this pinned #1857's load-bearing constraint mechanically: the
-    attribution split must not itself move a verdict, checked against a
-    pre-split ``origin/main`` capture. The corpus is now re-frozen at the
-    low-mid-anchored reference (the #1857 Q-E ruling), which deliberately
-    moved every figure here — see the comment above :data:`VERDICT_GOLDEN`
-    for why a diff there is not this test moving the goalposts. What this
-    test still guards is that no OTHER, unrelated change moves these numbers
-    again: a diff here means some verdict moved, and the change under review
-    should say why.
     """
     expected_reference_db, expected_bands, expected_overall = VERDICT_GOLDEN[shape]
     reference_db, bands, overall_within_target = _verdict_tuple(shape)
@@ -355,13 +305,6 @@ def test_the_corpus_covers_both_verdicts_and_every_band_outcome():
 def test_the_band_level_is_a_power_mean_not_a_dB_average():
     """The linear-dB-average trap ``_power_mean_db`` exists to prevent, now
     also guarding the split.
-
-    The band levels must be checked on a curve with a LARGE within-band
-    spread: on a nearly-flat band the two averages agree to a rounding error
-    and the shape proves nothing. The 9 dB notch shape separates them by
-    ~0.6 dB, well outside the tolerance below. The expected value comes from
-    :func:`_power_mean_db`, an independent re-implementation written in this
-    file, never from the module's own helper.
     """
     curve = np.zeros_like(_FREQS_HZ)
     curve[(_FREQS_HZ >= 700.0) & (_FREQS_HZ < 780.0)] -= 9.0
@@ -410,10 +353,7 @@ def test_the_split_adds_up_bin_for_bin():
 
 
 def test_module_constants_still_describe_the_shipped_frame():
-    """The frame this module reasons about is the one that ships. Q-E has
-    now been ruled once (the low-mid anchor) and this assertion moved with
-    it; if it is ever re-ruled, every claim in this file needs re-reading —
-    which is what this assertion is for."""
+    """The frame this module reasons about is the one that ships."""
     assert REFERENCE_BAND_HZ == (250.0, 2000.0)
     assert SPEC_BANDS == (
         (250.0, 2000.0, 1.5), (2000.0, 8000.0, 2.0), (8000.0, 16000.0, 2.5),

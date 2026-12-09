@@ -2,13 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Shared real-server fixture for `jasper.peering.uds` tests.
-
-tests/test_peering_uds.py and tests/test_peering_client.py both spin up a
-real `uds_mod.serve(...)` server and tear it down the same way; only the
-ARBITRATE handler (and, for test_peering_uds.py, the session-notice
-callbacks it wants to observe) differ between them.
-"""
+"""Shared real-server fixture for `jasper.peering.uds` tests."""
 from __future__ import annotations
 
 import os
@@ -38,11 +32,7 @@ async def peering_uds_server(
     notify_session_started: SessionStartedHandler = _noop_started,
     notify_session_ended: SessionEndedHandler = _noop_ended,
 ) -> AsyncIterator[str]:
-    """Run a real peering UDS server with the given ARBITRATE handler.
-
-    Yields the socket path; closes the server and unlinks the socket on
-    exit, even if the body raises.
-    """
+    """Run a real peering UDS server with the given ARBITRATE handler."""
     sock_path = _short_socket_path()
     server = await uds_mod.serve(
         path=sock_path,

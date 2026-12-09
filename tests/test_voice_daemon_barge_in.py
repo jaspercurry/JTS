@@ -268,11 +268,11 @@ def test_continuous_barge_in_uses_capture_time(monkeypatch):
 @pytest.mark.parametrize("owns_interruption, settle", [
     (False, None), (True, None), (True, "confirmed"), (True, "expired"),
 ])
-def test_continuous_barge_in_on_a_live_turn_measures_and_counts_nothing(caplog, owns_interruption, settle):
+def test_continuous_barge_in_on_a_live_turn_counts_only_a_confirm(caplog, owns_interruption, settle):
     """A provider that stops itself on the user's voice is only armed by the
-    host's detector, which also scores the assistant's echo: the arm and its
-    outcome are logged, and nothing is flushed or counted. One that does not
-    stop itself is flushed and counted at once."""
+    host's detector, which also scores the assistant's echo: it counts as a
+    barge-in once the turn confirms, never on the arm alone. One that does
+    not stop itself is flushed and counted at once."""
     wl = _continuous_loop(owns_interruption=owns_interruption)
     turn = wl._turns.turn
 
@@ -287,7 +287,7 @@ def test_continuous_barge_in_on_a_live_turn_measures_and_counts_nothing(caplog, 
                 held_audible_ms=90 if confirmed else None,
             )
 
-    counted = int(not owns_interruption)
+    counted = int(not owns_interruption or settle == "confirmed")
     assert turn.local_interrupt_calls == 1
     assert turn._interrupt_event.is_set() is (not owns_interruption)
     assert wl.session_status()["barge_in_count_session"] == counted

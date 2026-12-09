@@ -2,15 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Shared test doubles for jasper.multiroom.reconcile's test suite.
-
-Synthetic GroupingConfig builders, a CamillaDSP test double, and the
-main()-I/O / active-leader patch helpers. Consumed by
-tests/test_multiroom_reconcile.py, tests/test_multiroom_active_leader_config.py,
-tests/test_multiroom_follower_config.py, and by the cross-module
-decision-trace pin in docs/adr and PLAN documents for the reconcile.py
-split — all import these by name rather than redefining them.
-"""
+"""Shared test doubles for jasper.multiroom.reconcile's test suite."""
 
 from __future__ import annotations
 
@@ -114,14 +106,7 @@ class _FakeCamilla:
 
 
 def _patch_main_io(monkeypatch, tmp_path, cfg):
-    """Redirect ALL of main()'s side effects to a tmp dir + record order.
-
-    Patches: the args + outputd-env files into tmp_path; the box's resolved
-    outputd period to the ring's slot; load_config to the synthetic cfg;
-    _apply + _restart_outputd
-    to order-recording fakes; and the leader_config sync entrypoints to
-    spies (main from-imports them at call time, so patching the
-    leader_config MODULE attributes intercepts them)."""
+    """Redirect ALL of main()'s side effects to a tmp dir + record order."""
     import jasper.multiroom.leader_config as leader_config_mod
 
     target = tmp_path / "snapcast-args.env"

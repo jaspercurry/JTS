@@ -2,14 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the shared CamillaDSP emission primitives.
-
-These assert the EXACT strings the prior hand-rolled emitters produced
-in sound / correction / active_speaker. They are the contract that lets
-those subsystems migrate to the shared helpers with byte-identical
-output. If one of these changes, every generated config re-formats —
-so treat a diff here as load-bearing.
-"""
+"""Tests for the shared CamillaDSP emission primitives."""
 from __future__ import annotations
 
 import math

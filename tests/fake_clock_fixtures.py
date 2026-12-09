@@ -10,10 +10,7 @@ from __future__ import annotations
 
 
 class FakeClock:
-    """Stand-in for a module's ``time`` reference. Only ``monotonic()`` is
-    read by callers that advance the clock directly via ``.now``; callers
-    driving a bounded retry loop also await ``sleep()``, which advances the
-    clock by the requested delay instead of pausing wall time."""
+    """Stand-in for a module's ``time`` reference."""
 
     def __init__(self, start: float = 0.0) -> None:
         self.now = start

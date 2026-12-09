@@ -3,11 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Selecting banked takes: what a rescan reads off the files, and what it skips.
-
-``test_a_banked_take_is_findable_by`` is the pin that carries the suite: it
-fails if a take the store banked stops being selectable. There is no index file
-to reconcile any more (ADR-0198), so what used to be the rebuild-agrees-with-
-the-files claim is now structural — the files are the only thing read.
+See ADR-0198.
 """
 
 from __future__ import annotations
@@ -82,12 +78,7 @@ def _builder_take(**overrides: Any) -> dict[str, Any]:
 
 
 async def test_a_banked_walk_pose_carries_the_candidate_it_measured(store):
-    """The cycle's label reaches the reader through the WALK's own builder.
-
-    Two poses at one bearing, one candidate apart: a per-pose cycle is only
-    worth banking if a reader can afterwards tell one variant's takes from the
-    other's, and the pose record is where that label has to survive.
-    """
+    """The cycle's label reaches the reader through the WALK's own builder."""
     def _pose_record(index: int, candidate_id: str) -> dict[str, Any]:
         pose = LateralPose(
             pose_id=f"lateral_{index:02d}", index=index, attempt=1,
@@ -111,13 +102,7 @@ async def test_a_banked_walk_pose_carries_the_candidate_it_measured(store):
 
 @pytest.mark.parametrize("phase", [PHASE_LATERAL, PHASE_TIMING])
 async def test_the_phase_axis_selects_the_takes_that_ARE_that_phase(store, phase):
-    """What a take IS, beside what it MEASURES — two columns, two questions.
-
-    Two takes differing ONLY in phase, so a filter that narrowed by kind
-    instead would return both: the axis has to select one and exclude the
-    other, which is what the packet's lateral and entry-baseline blocks read
-    it for.
-    """
+    """What a take IS, beside what it MEASURES — two columns, two questions."""
     wanted = await store.bank(_builder_take(phase=phase, take_id="pose_00_a01"))
     await store.bank(_builder_take(phase=PHASE_CHECK, take_id="pose_00_a02"))
 
@@ -128,11 +113,7 @@ async def test_the_phase_axis_selects_the_takes_that_ARE_that_phase(store, phase
 
 
 async def test_a_read_writes_nothing_into_the_bundle(store):
-    """The reader has no side effect — no table, no file, nothing.
-
-    ``jasper-crossover-prescriber status`` is pinned to leave a banked corpus
-    byte-identical, which a reader that wrote an index could not promise.
-    """
+    """The reader has no side effect — no table, no file, nothing."""
     await store.bank(_builder_take())
     before = {
         p: p.stat().st_mtime_ns
@@ -164,12 +145,7 @@ async def test_a_read_writes_nothing_into_the_bundle(store):
     ],
 )
 async def test_the_read_clock_is_the_records_own(store, captured_at, expected):
-    """Two builder types normalize to one spelling; an absent one stays absent.
-
-    The types genuinely disagree upstream, and normalizing at the read rather
-    than at the builders is what keeps the store from rewriting records it
-    already wrote once.
-    """
+    """Two builder types normalize to one spelling; an absent one stays absent."""
     take = _take() if captured_at is None else _builder_take(
         captured_at=captured_at,
     )
@@ -190,11 +166,7 @@ async def test_an_artifact_that_is_not_a_measurement_is_not_selected(store):
 
 
 async def test_a_rescanned_nan_clock_reads_no_timestamp(store):
-    """``json.loads`` accepts a bare ``NaN``, so the rescan is where it lands.
-
-    The banked file is edited under the store rather than written through it,
-    because the store is what makes this shape unbankable in the first place.
-    """
+    """``json.loads`` accepts a bare ``NaN``, so the rescan is where it lands."""
     record_id = await store.bank(_builder_take())
     banked = _artifacts(store) / record_id
     document = json.loads(banked.read_text())
@@ -259,9 +231,7 @@ _SCANNERS = {
 def test_a_scanner_reads_only_the_takes_the_round_kept(tmp_path, scanner, intruder):
     """A third take at the same pose changes each scanner's answer when the
     round kept it, as a higher trusted floor, a newer driver pair, a third
-    pose or a third candidate. The scanner passes it over when it is of
-    another phase, of another purpose, refused, or not selected by the run
-    manifest, and still reads the two takes it should."""
+    pose or a third candidate."""
     spec = _SCANNERS[scanner]
     positions = _session(tmp_path) / ARTIFACTS / "crossover_v2" / "cap" / "positions"
     positions.mkdir(parents=True)

@@ -184,9 +184,10 @@ at the speaker, with the room quiet.
 
 #### Why this step exists
 
-The 6-channel bridge requires a matching XVF capture endpoint. Its capture
-lane is `MIC_CHANNEL_INDEX` (channel 1). Channels 2–5 expose raw mics 0–3;
-the separate raw0 leg uses channel 2. These are distinct inputs.
+The 6-channel bridge requires a matching XVF capture endpoint. It sends
+channel 0, the beam plan's first beam, as the voice beam; `MIC_CHANNEL_INDEX`
+(channel 1) paces its loop. Channels 2–5 carry raw mics 0–3, and channel 2
+feeds the USB microphone's raw choice.
 
 Two-channel firmware uses direct capture. Channels 0/1 depend on the
 firmware geometry and chip profile: the production square chip-AEC plan

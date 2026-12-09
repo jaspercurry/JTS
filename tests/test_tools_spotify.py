@@ -31,8 +31,7 @@ def test_play_airplay_short_circuits_to_sender_device():
     """When AirPlay is active and the title-match identifies the sender's
     account, start_playback targets that account's currently-playing
     Spotify Connect device (the sender's phone) — NOT the JTS librespot
-    endpoint. No renderer-stop. This is the bug fix for the 'no spotify
-    target device available' error during AirPlay-Spotify play-by-name."""
+    endpoint."""
     sp = FakeSpotify(
         playback={
             "is_playing": True,
@@ -180,9 +179,7 @@ def test_search_query_qualification(kind, result_title, query, expected):
 def test_track_kind_rejects_unrelated_result():
     """Defense-in-depth relevance gate: a misrouted recency query ("new song
     by X" that should have gone to spotify_play_latest_by_artist) lands on the
-    track path and Spotify returns an unrelated track. The WRatio gate refuses
-    rather than playing the wrong song. Regression for the 2026-05-23
-    "play the new song by Rainbow Kitten Surprise → Headshots" misroute."""
+    track path and Spotify returns an unrelated track."""
     sp = FakeSpotify(
         devices={"devices": [{"id": "renderer-id", "name": "JTS jasper"}]},
         search_results={"track": ("spotify:track:rando", "Headshots (4r da Locals)")},
@@ -378,10 +375,7 @@ def test_playlist_kind_uses_library_with_loose_threshold():
 
 def test_playlist_play_uses_context_uri_in_native_order():
     """Playlist playback hands off to Spotify via context_uri so the
-    playlist plays in its stored order. Shuffle is explicitly disabled.
-    Spotify's API has no sort/order parameter — there's no honest way
-    to play 'newest first' without rolling our own queue, which we
-    deliberately don't do."""
+    playlist plays in its stored order. Shuffle is explicitly disabled."""
     sp = FakeSpotify(
         devices={"devices": [{"id": "renderer-id", "name": "JTS jasper"}]},
         library=[("spotify:playlist:jaspany", "Jaspany Jamz")],
@@ -477,8 +471,7 @@ def test_playlist_kind_best_by_far_picks_top_below_threshold():
 def test_playlist_kind_best_by_far_does_not_fire_when_close():
     """Two playlists named similarly to the (mistranscribed) query: top
     score is borderline AND close to #2 — return clarification rather
-    than guess. Prevents 'Jaspany Jams' from accidentally beating
-    'Jaspeny Jams' when scores are within a few points."""
+    than guess."""
     sp = FakeSpotify(
         devices={"devices": [{"id": "renderer-id", "name": "JTS jasper"}]},
         library=[
@@ -586,8 +579,7 @@ def test_configured_playlist_resolves_when_library_misses():
 def test_configured_playlist_beats_same_named_library_entry():
     """If both the library and the configured map have a 'Discover Weekly'
     (e.g. a user-coined copy + the real pinned URI), the configured one
-    wins on ties via stable sort. The user paid the cost of configuring
-    it; that's a vote of confidence."""
+    wins on ties via stable sort."""
     sp = FakeSpotify(
         devices={"devices": [{"id": "renderer-id", "name": "JTS jasper"}]},
         library=[("spotify:playlist:user_copy", "Discover Weekly")],
@@ -613,8 +605,7 @@ def test_configured_playlist_beats_same_named_library_entry():
 def test_configured_playlist_picks_up_voice_to_text_mishears():
     """'Disco verbally' for 'Discover Weekly' — fuzzy match against the
     configured name should still catch it via the loose playlist
-    threshold + best-by-far rule. This is the same tolerance the library
-    path enjoys; configured entries shouldn't be stricter."""
+    threshold + best-by-far rule."""
     sp = FakeSpotify(
         devices={"devices": [{"id": "renderer-id", "name": "JTS jasper"}]},
         library=[],
@@ -641,8 +632,7 @@ def test_configured_playlist_picks_up_voice_to_text_mishears():
 def test_configured_playlist_works_in_auto_kind():
     """User says 'play Discover Weekly' without the word 'playlist'.
     Auto path fans out artist + track + album + library; the
-    configured map flows in via the library function. With no
-    artist/track/album hits, the playlist match should win on score."""
+    configured map flows in via the library function."""
     sp = FakeSpotify(
         devices={"devices": [{"id": "renderer-id", "name": "JTS jasper"}]},
         library=[],
@@ -691,9 +681,7 @@ def test_no_configured_playlist_does_not_break_existing_paths():
 def test_no_clients_still_registers_tools_with_setup_error():
     """When no Spotify accounts are configured, the tools must still
     register (so Gemini can call them) and short-circuit to a spoken
-    "go OAuth at <setup_url>" error. Previously returned []; that made
-    Gemini fall silent on 'play X' because it had no relevant tool to
-    offer."""
+    "go OAuth at <setup_url>" error."""
     router = FakeRouter()  # empty_reason defaults to "no_accounts"
     renderer = FakeRenderer()
     tools = _by_name(make_spotify_tools(
@@ -747,9 +735,7 @@ def test_revoked_token_returns_signed_out_message_with_account_name():
 
 def test_revoked_multi_account_names_all_revoked():
     """Two-household scenario: both household members' tokens revoked
-    at once (e.g. both reset their password in the same week). The
-    voice message should name BOTH so the user knows the scope of
-    re-linking required."""
+    at once (e.g. both reset their password in the same week)."""
     router = FakeRouter(
         empty_reason="revoked",
         revoked_names=["jasper", "brittany"],
@@ -793,17 +779,7 @@ def test_format_name_list_pluralization():
 def test_revoked_then_relinked_recovers_without_daemon_restart():
     """End-to-end pin for the recovery path. Uses a REAL `Router` (not
     the FakeRouter) so we test the actual `refresh_if_empty` logic, not
-    the test fake's mock of it.
-
-    Scenario: startup build_clients returned nothing (all revoked).
-    Between voice command 1 and voice command 2, the user re-links via
-    the wizard — modeled here by switching what `rebuild_fn` returns.
-    Voice command 2 must pick up the new client without a daemon
-    restart.
-
-    A bug in real Router.refresh_if_empty (mutation order, wrong
-    rate-limit comparison, statuses-not-propagated) would fail this
-    test where the prior FakeRouter version would pass."""
+    the test fake's mock of it."""
     from jasper.service_state.spotify_router import (
         ACCOUNT_OK, ACCOUNT_REVOKED, AccountClient, AccountStatus,
         BuildResult, Router,
@@ -1066,9 +1042,7 @@ def test_latest_returns_album_phrase_when_newest_release_is_album():
 
 def test_latest_handles_mixed_release_date_precisions():
     """Pad year-only/month-only release_dates to the START of their
-    period. A year-only '2026' must NOT outrank a day-precision
-    '2026-04-15' — without padding, lexicographic '2026' < '2026-04-15'
-    flips the sort and the year-only entry would win wrongly."""
+    period."""
     sp = FakeSpotify(
         devices={"devices": [{"id": "renderer-id", "name": "JTS jasper"}]},
         search_results={"artist": ("spotify:artist:abc", "Old Band")},
@@ -1173,13 +1147,7 @@ def test_latest_no_device_returns_device_error_before_search():
 
 def test_latest_paginates_and_picks_newest_across_pages():
     """The Spotify API caps `limit` at 10/page AND does not document a
-    sort order. Both constraints mean we MUST page through everything
-    and sort client-side — picking the newest from the first 10 items
-    in arbitrary order is wrong.
-
-    This scenario stages 15 releases (two pages of 10) with the newest
-    deliberately on the second page. If the tool stopped after one
-    page, or didn't sort, it would pick an older release.
+    sort order.
     """
     sp = FakeSpotify(
         devices={"devices": [{"id": "renderer-id", "name": "JTS jasper"}]},
@@ -1216,8 +1184,7 @@ def test_latest_paginates_and_picks_newest_across_pages():
 def test_latest_limit_must_not_exceed_api_max_of_10():
     """Regression pin for 2026-05-22 bug. The tool MUST request
     limit<=10; the fake's artist_albums raises if not, mirroring the
-    live API's HTTP 400 'Invalid limit'. If a future refactor
-    silently raises the limit, this test catches it."""
+    live API's HTTP 400 'Invalid limit'."""
     sp = FakeSpotify(
         devices={"devices": [{"id": "renderer-id", "name": "JTS jasper"}]},
         search_results={"artist": ("spotify:artist:abc", "X")},

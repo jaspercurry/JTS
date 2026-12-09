@@ -76,9 +76,7 @@ def test_dead_pipe_repair_spawns_the_runtime_contract_once_across_a_restart_burs
     tmp_path: Path, guard: Path,
 ) -> None:
     """Both camilla units are Restart=always/RestartSec=2, so a start that
-    keeps failing runs the guard once per start. The repair re-points the
-    statefile at a graph that is no longer pipe-shaped, so every later start in
-    the burst takes an early exit instead of re-spawning the interpreter.
+    keeps failing runs the guard once per start.
     """
     fifo = tmp_path / "snapfifo"  # never created: the measured dead-pipe mode
     statefile = write_statefile(tmp_path, write_pipe_config(tmp_path, fifo))

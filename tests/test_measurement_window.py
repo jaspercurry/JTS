@@ -46,13 +46,7 @@ def _stub_measurement_gate(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def hold_calls(monkeypatch):
-    """Stub the third lease's transport, and hand the log to any test.
-
-    Unstubbed, every window in this file would POST at a real jasper-control on
-    loopback — which is a wasted syscall on a laptop and an actual (brief) hold
-    on somebody's speaker if the suite is run on a Pi. The hold's own behaviour
-    is covered in tests/test_measurement_hold.py.
-    """
+    """Stub the third lease's transport, and hand the log to any test."""
     calls: list[tuple[str, dict]] = []
 
     async def fake_hold_command(path: str, body: dict) -> tuple[int, dict]:
@@ -64,12 +58,7 @@ def hold_calls(monkeypatch):
 
 
 async def test_skip_both_leaves_only_the_volume_hold(monkeypatch, hold_calls):
-    """With voice and music isolation skipped, no UDS traffic happens.
-
-    The volume hold is deliberately NOT skippable — no consumer wants a
-    measurement that lets the host slider walk the fader, so it gets no flag —
-    and it is the one thing this window still does here.
-    """
+    """With voice and music isolation skipped, no UDS traffic happens."""
     uds_calls: list[str] = []
 
     async def fake_uds(path, cmd, **kw):
@@ -352,44 +341,7 @@ async def test_custom_owner_lost_acquire_runs_owner_scoped_cleanup(monkeypatch):
 
 
 def test_mux_gate_abort_ladder_fires_before_mux_lease_expiry():
-    """Pin the ladder's worst-case abort time, not the constants' ordering.
-
-    ``_refresh_measurement_gate_lease`` only *checks* its deadline after an
-    acquire attempt fails, so the abort lands on the first check at or past
-    ``MEASUREMENT_GATE_ABORT_SEC`` — never exactly on it. Ordering alone
-    therefore proves nothing: at ``MEASUREMENT_GATE_ABORT_SEC = 55`` the old
-    assertion (``20 < 55 < 60``) stays green while the real abort lands only
-    once mux has already reopened household music into a live sweep. The
-    sibling test below reproduces exactly that — two of its schedules abort
-    at 60.0 s and 61.0 s against a 60 s lease.
-
-    Two invariants, both derived from the constants themselves:
-
-    * **Recovery.** A first failed acquire must land under the deadline, so a
-      transient mux blip gets at least one retry instead of killing the
-      window outright.
-    * **Safety.** The check before the aborting one was under the deadline by
-      definition, and the step that follows costs at most one back-off plus
-      one full mux round trip. So for *every* failure schedule the abort
-      fires strictly before ``ABORT + RETRY + COMMAND_TIMEOUT`` — measured
-      from the coordinator's ``last_confirmed``.
-
-      That is not yet the property we need. mux starts its lease *before*
-      it replies (``jasper/mux.py``: ``_test_fanin_expires_at`` is set ahead
-      of ``_fanin_select_label``, deliberately, so a lost response still
-      leaves a recoverable claim), while ``last_confirmed`` is stamped only
-      once the reply lands. mux's lease is therefore already ageing by up to
-      one round trip before the coordinator's clock starts. So the sum that
-      has to clear the lease carries ``COMMAND_TIMEOUT`` **twice**: once for
-      the acquire that carries the abort past the deadline, once for the
-      renewal round trip that set the reference point. Budget only one and
-      ``ABORT = 50`` stays green here while the real lease age reaches
-      60.6 s against a 60 s lease.
-
-    This test pins the arithmetic. Its sibling below,
-    ``test_gate_abort_ladder_stays_inside_its_modelled_bound``, pins the other
-    half — that the loop still behaves the way the arithmetic models it.
-    """
+    """Pin the ladder's worst-case abort time, not the constants' ordering."""
 
     refresh = coordinator.MEASUREMENT_GATE_REFRESH_SEC
     abort = coordinator.MEASUREMENT_GATE_ABORT_SEC
@@ -409,26 +361,7 @@ def test_mux_gate_abort_ladder_fires_before_mux_lease_expiry():
 
 
 def _simulate_gate_abort(monkeypatch, acquire_costs: tuple[float, ...]) -> float:
-    """Run the REAL refresh loop on a virtual clock; return the abort instant.
-
-    ``asyncio.sleep`` advances a modelled clock instead of sleeping and
-    ``time.monotonic`` reads it, so the answer is the loop's own decision
-    point in modelled seconds — exact, fast, and indifferent to how loaded
-    the test host is. Every acquire after the entering one burns the next
-    cost from ``acquire_costs`` (cycled) and then fails, which is how a mux
-    round trip that consumes part or all of its deadline is expressed.
-
-    **Only the GATE ladder's sleeps may move that clock.** One modelled clock
-    is shared by every task in the process, so a concurrent lease's ordinary
-    ``sleep`` would be *added* to the ladder's timeline and shift the very
-    decision point being measured — real sleeps overlap, this harness's single
-    counter makes them additive. The volume-hold lease renews on its own
-    schedule and is deliberately un-gated on its first acquire (a window must
-    keep retrying a restarting jasper-control), so it always has a live task
-    here. It is excluded by identifying its coroutine at creation; if that
-    coroutine is ever renamed, ``hold_task`` stays empty and the assertion
-    below fails loudly rather than the ladder silently mis-measuring.
-    """
+    """Run the REAL refresh loop on a virtual clock; return the abort instant."""
 
     clock = {"t": 0.0}
     aborted: list[float] = []
@@ -515,17 +448,7 @@ def _simulate_gate_abort(monkeypatch, acquire_costs: tuple[float, ...]) -> float
 def test_gate_abort_ladder_stays_inside_its_modelled_bound(
     monkeypatch, cost_fractions,
 ):
-    """The loop must still behave the way the arithmetic pin models it.
-
-    The sibling test above asserts ``ABORT + RETRY + COMMAND_TIMEOUT`` clears
-    mux's lease. That bound is only worth anything while the loop keeps its
-    current shape — one back-off plus one acquire between deadline checks.
-    Add a step to the ladder and the arithmetic would stay green while the
-    real abort slid later, which is the exact failure this pin exists to
-    stop. So drive the real loop and check the modelled abort against both
-    the bound and mux's lease, over several failure schedules including
-    mixed fast/slow ones (the worst case is not always the all-slow one).
-    """
+    """The loop must still behave the way the arithmetic pin models it."""
 
     command = coordinator.MEASUREMENT_GATE_COMMAND_TIMEOUT_SEC
     costs = tuple(fraction * command for fraction in cost_fractions)
@@ -875,8 +798,7 @@ async def test_window_cancellation_restores_voice_and_mux(monkeypatch):
 async def test_concurrent_measurement_window_is_rejected(monkeypatch):
     """Only one window may be open. A second concurrent window would let
     whichever exits first send MEASURE_RESUME + release the mux gate while the
-    other is still measuring, corrupting its capture. The second entry fails
-    fast; the flag is released when the first closes."""
+    other is still measuring, corrupting its capture."""
     monkeypatch.setattr(coordinator, "_window_active", False)  # clean slate
 
     async with measurement_window(skip_voice_pause=True, skip_music_isolation=True):
@@ -960,13 +882,7 @@ async def test_window_b_blocked_while_window_a_restore_in_flight(monkeypatch):
 
 
 def test_every_deferred_relative_import_resolves():
-    """The jasper-control reads are deferred, so nothing executes them here.
-
-    A relative level means a different package at a different module depth, and
-    every other test in this file stubs `_measurement_hold_command` out, so a
-    wrong level survives the suite and fails first on hardware, inside
-    `measurement_window()`'s entry, as an `ImportError` no caller classifies.
-    """
+    """The jasper-control reads are deferred, so nothing executes them here."""
     import ast
     import importlib.util
     from pathlib import Path

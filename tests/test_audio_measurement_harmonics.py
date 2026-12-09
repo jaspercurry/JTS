@@ -152,17 +152,7 @@ def test_tracking_error_is_level_offset_invariant():
 
 
 def test_the_notch_excluded_gate_is_level_offset_invariant_too():
-    """The VERIFY gate itself, not just its sibling (#1811).
-
-    ``crossover_v2_flow._consume_verify`` gates on ``max_db_notch_excluded``,
-    so THIS is the function that has to survive the apply boundary — the
-    applied graph charges its correction's boost as a pre-split attenuation
-    and every post-apply capture arrives that many dB down. It does: it shares
-    ``_offset_invariant_rms_and_max``'s mean-centering. Pinned here so the
-    delta probe's need for an explicit ``expected_offset_db`` stays a
-    statement about the delta probe alone, and a future change that quietly
-    dropped the centering here could not pass unnoticed.
-    """
+    """The VERIFY gate itself, not just its sibling (#1811)."""
     freqs = np.geomspace(1_000.0, 16_000.0, 300)
     predicted = -3.0 * np.log2(freqs / 4_000.0)
     ripple = 0.4 * np.sin(np.log(freqs))
@@ -202,10 +192,7 @@ def test_notch_excluded_tracking_passes_when_only_the_notch_disagrees():
     """Real destructive cancellation that deep is hypersensitive to phase, so
     the ACTUAL measured null lands at a different depth/position than the
     idealized prediction — but everywhere OUTSIDE the predicted notch's own
-    -12 dB-below-median interior, measured tracks predicted closely. The OLD
-    (raw) max fails hard on the notch-interior mismatch; the NEW
-    notch-excluded max passes because that mismatch is entirely inside the
-    excluded interior."""
+    -12 dB-below-median interior, measured tracks predicted closely."""
     freqs = np.geomspace(200.0, 20000.0, 4000)
     band = (500.0, 8000.0)
     mask = (freqs >= band[0]) & (freqs <= band[1])
@@ -258,14 +245,7 @@ def test_notch_excluded_tracking_still_fails_on_genuine_broadband_divergence():
 
 
 def test_measured_notch_at_predicted_flat_bins_still_fails():
-    """W6.7 gate case A — pins the measured-side asymmetry. The exclusion key
-    MUST be the PREDICTED level, never the measured one: a deep MEASURED
-    notch where the prediction is FLAT is the wrong-polarity/wrong-alignment
-    discriminant — real evidence the applied graph does not sum the way the
-    candidate predicted — and must count in full. If the exclusion key were
-    ever flipped to the measured level, this fixture's measured notch would
-    be excluded and the gate would silently pass a broken apply; the failing
-    assertions below are the guard against that flip."""
+    """W6.7 gate case A — pins the measured-side asymmetry."""
     freqs = np.geomspace(200.0, 20000.0, 4000)
     band = (500.0, 8000.0)
     ripple = 0.2 * np.sin(np.log(freqs) * 7.0)
@@ -288,13 +268,7 @@ def test_measured_notch_at_predicted_flat_bins_still_fails():
 
 
 def test_full_interference_inversion_still_fails():
-    """W6.7 gate case B — a polarity inversion of the applied sum. Two-tap
-    comb model: the predicted (in-phase) sum nulls at k·2000 Hz; the
-    inverted-polarity measured sum fills those nulls and nulls instead at
-    the half-period offsets (1000/3000/5000 Hz…) where the prediction is
-    FLAT. Exclusion (keyed on the prediction) removes only the PREDICTED
-    null interiors; the measured nulls at predicted-flat bins remain fully
-    counted and fail the gate by a wide margin."""
+    """W6.7 gate case B — a polarity inversion of the applied sum."""
     freqs = np.geomspace(200.0, 20000.0, 4000)
     band = (500.0, 8000.0)
     tau = 1.0 / 2000.0
@@ -322,15 +296,7 @@ def _notched_prediction(freqs, *, center_hz, depth_db=25.0, width_oct=1.0 / 12.0
 
 
 def test_the_mask_is_the_bin_set_the_notch_excluded_comparator_grades():
-    """One owner for the bin choice, pinned by identity, not by inspection.
-
-    ``notch_excluded_band_mask`` was extracted so a second consumer — rung P1's
-    frame fit — can estimate its ``(offset, tilt)`` from the bins this
-    comparison TRUSTS, without re-deriving the exclusion rule. If the two ever
-    disagree the frame would be fitted on bins the gate refuses to grade, which
-    is exactly the defect the extraction exists to prevent. So: grading the
-    masked bins by hand must reproduce the comparator's own answer exactly.
-    """
+    """One owner for the bin choice, pinned by identity, not by inspection."""
     freqs = np.geomspace(500.0, 8000.0, 3000)
     band = (800.0, 6000.0)
     predicted_db = _notched_prediction(freqs, center_hz=2000.0)

@@ -2,11 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Synthesize prompt audio via OpenAI TTS and cache it on disk.
-
-Reuse each complete prompt so prompt variation does not confound comparisons
-of the assistant. The cache key includes text, voice, model and output rate.
-"""
+"""Synthesize prompt audio via OpenAI TTS and cache it on disk."""
 from __future__ import annotations
 
 import asyncio

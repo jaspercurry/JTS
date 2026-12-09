@@ -2,25 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pin the jasper-camilla-crossover.service (camilla#2) unit invariants.
-
-camilla#2 is the endpoint-crossover CamillaDSP instance on an active
-leader. It coexists with
-the always-on camilla#1 and is enabled only by grouping reconcile while the
-box is a bonded active leader. The load-bearing safety invariants this file
-moats against:
-  - **NO StartLimitAction=reboot.** camilla#1 owns a separate bounded
-    recovery/forensics path; camilla#2 is a secondary, reconciler-gated
-    instance whose crash must fail CLOSED to silence, NEVER reboot the
-    household speaker.
-  - **A LIGHTER OOM posture than camilla#1.** Under RAM pressure the kernel
-    must reclaim camilla#2 before the always-on camilla#1 (less-negative
-    OOMScoreAdjust).
-  - **Distinct port (1235) + statefile (crossover-statefile.yml)** so it
-    never collides with camilla#1 (:1234, outputd-statefile.yml).
-  - **No positional CONFIGFILE** (the v4 statefile-clobber trap), and the
-    crossover guard wired as ExecStartPre with the `-` fail-open prefix.
-"""
+"""Pin the jasper-camilla-crossover.service (camilla#2) unit invariants."""
 from __future__ import annotations
 
 from pathlib import Path

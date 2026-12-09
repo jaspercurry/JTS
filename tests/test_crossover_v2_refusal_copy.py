@@ -261,10 +261,7 @@ def test_every_code_a_gap_or_refusal_names_has_registry_copy_and_a_next_action()
     """Guards a recurrence: the scan behind #5928 found dozens of codes raised through the gap
     shape, the evidence exception, the prescription refusals, the round bank or a CLI's
     ``failed()`` and ``refused()`` with no registry row, so a reader got a code with neither
-    copy nor a next action. A code that reaches a gap or a refusal through a variable is listed
-    above. An exception class is found by its constructor when a ``jasper/cli`` module names it in
-    an ``except``; a class a CLI reaches only through a base class is not seen. Each code the scan
-    reads keeps an action of its own: a template's action is for a fault a run reports at run time."""
+    copy nor a next action."""
     raised = _codes_raised_by_name()
     assert {"gate_sweep_mixed_graphs", evidence_reasons.TAKE_CURVES_NOT_BANKED, "alignment_no_crossover_region",
             "driver_filter_malformed", "prescription_polarity_invalid", "composition_base_required",

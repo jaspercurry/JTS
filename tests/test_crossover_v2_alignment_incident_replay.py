@@ -1,57 +1,4 @@
-"""Incident replay: the alignment that committed a commanded null (issue #2598).
-
-**Characterization tests of a located defect.** On 2026-08-15/16 a jts3
-commissioning session applied, fourteen rounds running, an LR4 crossover at
-1648.7 Hz with the tweeter branch INVERTED and delayed 96.0 us — while the
-preset it was graded against declares both drivers non-inverted. A
-Linkwitz-Riley pair sums flat only in matched polarity; inverted, it commands a
-null. Three rounds of trims and linearization then tried to fit around a dip the
-alignment itself had ordered.
-
-The root cause, from the same evidence: polarity was the SIGN OF A GCC-PHAT
-CORRELATION PEAK, evaluated at -292 us while the applied delay was +96 us, on a
-tweeter impulse response whose own capture verdict was ``insufficient`` SNR
-(-1.2 dB; the woofer's was 44.0 dB / ``ok``). The flat-sum discriminator that
-would have caught it was computed every round and thrown away.
-
-What the fixture banks, and what this module builds
----------------------------------------------------
-The fixture is the round as it happened: the preset's declared crossover
-region, the per-branch capture-SNR verdicts, the alignment scalars the applied
-candidate froze, one more MEASURE capture's diagnostic (the defect is
-deterministic, so a second round is a second witness), and the three 511-bin
-VERIFY curves the round retained.
-
-The branch pair is BUILT, not banked, and built from the DECLARED DESIGN: the
-production Linkwitz-Riley transfers
-(``jasper.active_speaker.branch_chain.crossover_response_complex``) at the
-banked corner, with the tweeter set the banked level-match trim hot — which is
-what that trim measured. Two reasons it is built rather than replayed: the
-retained evidence holds summed magnitude curves, not the complex per-branch
-transfer functions the selector reads; and the declared design is what VERIFY
-grades against, so a defect visible in it is a defect in the shipped intent, not
-an artifact of one room.
-``test_the_declared_design_model_reproduces_the_incident_at_scale`` is what
-earns that substitution, and it earns it AT SCALE, not at precision: compared in
-the frame the box shipped, the model says 14.2 dB and the box said 10.5, and
-both dwarf the sub-dB the declared polarity would have left. An ideal filter
-pair is not this speaker's drivers; a fixture that claimed decimal agreement
-between them would be claiming something it had not measured.
-
-Nothing here is tuned to jts3. Every number that could be is read from the
-fixture; the model is the preset's own filter math; the assertions are about a
-mechanism (an inverted LR pair nulls at its corner) that holds at any corner, in
-any room, for any driver pair.
-
-Injection surface: NONE. No seam, stub, spy or monkeypatch — these tests call
-``_select_alignment_pair`` and ``_build_candidate`` directly on arrays built
-here. Re-derivation: the fixture's sources are a LIVE speaker's runtime state
-(``/var/lib/jasper/...`` on jts3, read-only over ssh, each source's sha256 in
-the fixture's ``_provenance``), not a retained capture bundle, so there is no
-``--check`` re-derivation script of the kind
-``scripts/derive-crossover-incident-fixture.py`` provides for the 2026-08-10
-incident; the provenance hashes are the audit trail instead.
-"""
+"""Incident replay: the alignment that committed a commanded null (issue #2598)."""
 
 from __future__ import annotations
 
@@ -129,13 +76,7 @@ SR = 48_000
 
 
 def _declared_branches(n_bins: int = 8193, f_max_hz: float = 24_000.0):
-    """``(freqs, W, T)`` for the preset's DECLARED crossover at the banked corner.
-
-    The production section builder, so the filters are the ones the emitted
-    graph runs. The tweeter carries ``-trim_t`` dB of gain: the level match
-    measured that gap and the trim cancels it, so a model that omits it would
-    be scoring a pair the trim then un-levels.
-    """
+    """``(freqs, W, T)`` for the preset's DECLARED crossover at the banked corner."""
     region = SimpleNamespace(
         fc_hz=REGION["fc_hz"],
         order=REGION["order"],
@@ -204,21 +145,7 @@ def test_the_fixture_is_the_incident_as_banked():
 
 
 def test_the_declared_design_model_reproduces_the_incident_at_scale():
-    """The substitution this module rests on, stated at the precision it has.
-
-    An ideal model of the DECLARED design, carrying the banked pair AT THE
-    BANKED DELAY, and the box's own number for that same pair and that same
-    frame: 14.2 dB against 10.5 dB. They agree that the committed pair leaves
-    more than 10 dB of ripple in the blend, which is the finding; they do not
-    agree to a fraction of a dB, and nothing here needs them to.
-
-    An earlier version of this test claimed 0.10 dB. That comparison was
-    CROSS-FRAME (#2607 review C2): it put the model at +34.1 us of residual
-    beside ``predicted_ripple_db``, which is the box's ZERO-RESIDUAL quantity.
-    Matched up properly the two frames disagree by +3.8 dB (here) and +46 dB
-    (at zero residual) — an ideal filter pair is not this speaker's drivers,
-    and a tolerance of 0.15 dB was really pinning +/-0.63 us of delay.
-    """
+    """The substitution this module rests on, stated at the precision it has."""
     freqs, W, T = _declared_branches()
     lo, hi = SESSION_CONTEXT["crossover_region_hz"]
     band = (freqs >= lo) & (freqs <= hi)
@@ -241,12 +168,7 @@ def test_the_declared_design_model_reproduces_the_incident_at_scale():
 
 
 def test_the_committed_pair_is_a_commanded_null():
-    """The defect, in one comparison: same branches, same delay, one sign.
-
-    Inverted — what shipped — the blend collapses inside the crossover region.
-    Non-inverted, it is flat to a fraction of a dB. So the dip three rounds
-    chased was ordered by the alignment, not left over by the drivers.
-    """
+    """The defect, in one comparison: same branches, same delay, one sign."""
     freqs, W, T = _declared_branches()
     lo, hi = SESSION_CONTEXT["crossover_region_hz"]
     band = (freqs >= lo) & (freqs <= hi)
@@ -308,15 +230,6 @@ def test_the_flat_sum_selector_rejects_the_commanded_null():
 def test_a_delay_alone_cannot_rescue_the_inverted_pair():
     """Why polarity and delay are ONE decision, and why the objective needs
     both axes rather than a polarity fix bolted onto the old delay search.
-
-    A delay can very nearly fake a polarity: half a period at the corner is
-    180 degrees, so the inverted pair does have a best case. Two things are
-    wrong with it, and this pins both. It is still measurably worse than the
-    declared pair — by more than the search's own flat-minimum epsilon, which
-    is what stops the regularization from keeping correlation's sign — and it
-    buys that flatness with a delay a QUARTER MILLISECOND away from the
-    physical peak gap, a time offset the arrival measurement does not support.
-    The declared pair is flat at the anchor itself.
     """
     freqs, W, T = _declared_branches()
     lo, hi = SESSION_CONTEXT["crossover_region_hz"]
@@ -356,13 +269,6 @@ def test_the_production_candidate_build_ships_the_committed_pair():
     responses, the incident's seed as the ``AlignmentEstimate``, and the
     candidate that comes out carries the declared polarity plus the evidence a
     reader needs to see that correlation disagreed.
-
-    The dB scale is smaller here than in the analytic tests above and that is
-    expected, not a weaker claim: ``_aligned_branch_tf`` puts each branch
-    through the production arrival window and reflection gate, and truncating
-    an ideal Linkwitz-Riley tail partially fills in an ideal null. The
-    magnitudes live in the analytic tests; what this one pins is that the
-    production build reads the selector's answer and persists its evidence.
     """
     n_fft = 16_384
     freqs = np.fft.rfftfreq(n_fft, 1.0 / SR)

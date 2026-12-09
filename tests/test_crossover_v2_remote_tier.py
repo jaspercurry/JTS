@@ -2,22 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The remote commission tier — Full's walk, driven by an external positioner.
-
-Hardware-free. Three things are being pinned, and they are deliberately
-separate concerns:
-
-* the SHAPE (a fixed (N, M) whose M drops exactly the axis a positioner cannot
-  reach) and the ANGLES derived from the same prompt table the hand-walked
-  tiers read;
-* the position GATE, which replaces the tap a hand-walked pose gets — held on
-  the shipped ``CaptureBeginDeferred`` soft-hold, so no browser change is
-  required; and
-* the promise that adding all of it changed NOTHING for ``full`` / ``express``.
-  That last one is load-bearing: the golden wire digests in
-  ``tests/crossover_v2_fixtures`` already prove byte-identity, and the pins here
-  say in words what those digests say in hashes.
-"""
+"""The remote commission tier — Full's walk, driven by an external positioner."""
 
 from __future__ import annotations
 
@@ -106,10 +91,7 @@ def _entry(degrees, role=POSITION_ROLE_ONAX):
 
 
 def test_an_unsigned_lateral_pose_is_refused():
-    """S4b. A pose built by hand with an offset and NO side must not read back
-    as 0°, "already on the design axis": a driver would be told to stay put for
-    a capture the plan believed was 75 cm off-axis, and the evidence would
-    record an offset the microphone never had."""
+    """S4b."""
     unsigned = capture_plan.CloudPositionPrompt(
         headline="Same measurement, wider spot.",
         offset_cm=75.0,
@@ -196,8 +178,7 @@ def test_an_unmatched_release_is_refused_without_admitting_a_future_pose(stale):
 def test_a_hold_whose_driver_never_answers_expires_loudly():
     """A hold is unbounded as far as the transport is concerned — the phone
     re-posts forever and rearms the runner's clock — so a dead driver would pin
-    the measurement volume, the paused voice, and the capture slot indefinitely.
-    The gate ends it instead of holding for good."""
+    the measurement volume, the paused voice, and the capture slot indefinitely."""
     now = {"t": 0.0}
     gate = PositionGate(clock=lambda: now["t"])
     entry = _entry(-22, POSITION_ROLE_OFFAX)
@@ -216,15 +197,7 @@ def test_a_hold_whose_driver_never_answers_expires_loudly():
 
 
 def test_a_walk_that_outlives_its_ceiling_is_named_rather_than_left_generic():
-    """The CUMULATIVE bound, named (issue #2506).
-
-    ``REMOTE_POSITION_HOLD_BUDGET_S`` catches a driver that STOPPED. It cannot
-    catch one that answers every position too slowly to finish: stage 1 gates
-    nine begins under a 2520 s ceiling, so ~280 s a move exhausts the session
-    with no single hold anywhere near 600 s. That death used to limp on to the
-    capture session's own expiry and reach the household as ``capture_timeout`` — a
-    claim about a transport that never failed. It ends here instead, by name.
-    """
+    """The CUMULATIVE bound, named (issue #2506)."""
     now = {"t": 0.0}
     gate = PositionGate(clock=lambda: now["t"])
     entry = _entry(-7, POSITION_ROLE_ONAX)
@@ -246,15 +219,7 @@ def test_a_walk_that_outlives_its_ceiling_is_named_rather_than_left_generic():
 
 
 def test_the_modal_ceiling_death_announces_no_hold_it_is_about_to_refuse(caplog):
-    """The shape a real slow-driver run actually dies in.
-
-    The ceiling is crossed while the session is BETWEEN holds far more often
-    than during one: the driver releases position N, the page posts the begin
-    for N+1, and that begin is the first thing to meet the latch. Deciding the
-    refusal before publishing keeps the journal honest — one
-    ``session_ceiling_expired``, rather than a ``position_pending`` announcing
-    a hold that is refused in the same breath and never waited a second.
-    """
+    """The shape a real slow-driver run actually dies in."""
     logger_name = "jasper.active_speaker.crossover_v2.position_gate"
     # POSITIVE CONTROL FIRST. ``position_pending`` is an INFO line, so a
     # WARNING-level capture would swallow it and the absence assertion below
@@ -280,10 +245,7 @@ def test_the_modal_ceiling_death_announces_no_hold_it_is_about_to_refuse(caplog)
 
 
 def test_a_stalled_driver_keeps_its_own_name_when_both_bounds_are_past():
-    """Order is load-bearing. On a walk long enough to reach the ceiling BOTH
-    bounds can be past at once, and "nothing answered this position" is the
-    more actionable of the two sentences — so the per-hold budget is tested
-    first and the cumulative name never absorbs a genuine stall."""
+    """Order is load-bearing."""
     now = {"t": 0.0}
     gate = PositionGate(clock=lambda: now["t"])
     entry = _entry(22, POSITION_ROLE_OFFAX)
@@ -297,13 +259,7 @@ def test_a_stalled_driver_keeps_its_own_name_when_both_bounds_are_past():
 
 
 def test_the_ceiling_latch_leaves_an_already_released_begin_alone():
-    """The latch ends a HOLD; it is not a second admission check.
-
-    A begin the driver already released is past this gate, and the measurement
-    volume is the thing that fails closed on a session past its ceiling
-    (``SessionVolumePlan.assert_ready`` refuses a stale-active plan). Refusing
-    here as well would put a second owner on that decision.
-    """
+    """The latch ends a HOLD; it is not a second admission check."""
     gate = PositionGate()
     entry = _entry(0)
     with pytest.raises(CaptureBeginDeferred):
@@ -325,10 +281,6 @@ def test_the_release_label_signs_a_bearing_but_never_signs_zero():
     """The two properties, not the sentence — this is a button a HOUSEHOLD
     presses now, so its wording will be edited and a frozen string would only
     be re-typed here.
-
-    The sign distinguishes the two off-axis sides, so it has to survive. At
-    the design axis it distinguishes nothing and "+0°" reads as a typo beside
-    a prompt that calls the same position the design axis.
     """
     assert "0" in _label_at(0)
     assert "+0" not in _label_at(0)
@@ -380,13 +332,7 @@ _MOVER_WORDS = ("positioner", "positioners", "driver", "drivers", "arm", "arms")
 
 
 def test_the_gates_three_refusals_name_neither_mover():
-    """The invariant three comments assert and nothing pinned.
-
-    Weakening this is a one-word edit — the copy this replaced said "once the
-    positioner is answering again" — and it fails on no test, reaches no
-    screen a suite renders, and is only wrong for the half of the readership
-    that is a person holding a microphone.
-    """
+    """The invariant three comments assert and nothing pinned."""
 
     pattern = re.compile(r"\b(" + "|".join(_MOVER_WORDS) + r")\b", re.IGNORECASE)
     for code in (POSITION_HOLD_EXPIRED_CODE, POSITION_TARGET_MISSING_CODE, SESSION_CEILING_EXPIRED_CODE):
@@ -443,13 +389,7 @@ _GOLDEN_REMOTE_PLAN_BYTES = {
 
 
 def _opened_conductor(monkeypatch, v2host, prepared):
-    """Run a prepared session's real ``_open`` and hand back its conductor.
-
-    ``tests.crossover_v2_fixtures._open_prepared`` does this by
-    stubbing the runner builder, which is also where it catches the conductor;
-    this is the same capture point, kept local so the two suites do not share
-    a harness across modules.
-    """
+    """Run a prepared session's real ``_open`` and hand back its conductor."""
     captured: dict = {}
 
     def _builder(conductor, **_kwargs):
@@ -550,15 +490,7 @@ def test_a_finished_session_stops_advertising_its_hold():
 
 
 def test_the_ceiling_detector_reaches_the_live_gate_and_only_when_it_fires():
-    """The wiring behind the cumulative name (issue #2506).
-
-    Detection has ONE owner — the lazy enforcement the wizard/driver poll
-    already runs, which is the only thing that reads the plan's ``opened_at``
-    against the stage's own stamped ceiling. It also DRAINS what it finds, so a
-    gate sampling the plan on its own 1.5 s cadence would race that drain and
-    lose the fact; it is told instead. This pins both directions: a poll that
-    finds nothing stale must not latch anything.
-    """
+    """The wiring behind the cumulative name (issue #2506)."""
     gate = PositionGate()
     quiet = SimpleNamespace(enforce_session_volume_ceiling_if_stale=lambda *_: False)
     stale = SimpleNamespace(enforce_session_volume_ceiling_if_stale=lambda *_: True)
@@ -579,15 +511,7 @@ def test_the_ceiling_detector_reaches_the_live_gate_and_only_when_it_fires():
 
 
 def test_an_abandoned_hold_stops_being_the_advertised_position():
-    """A hold whose begin nobody is running any more must not be published.
-
-    ``gate`` publishes a NEW ``pending`` only when no hold is open — the
-    idempotence that lets a re-posted begin re-enter its own hold without
-    restarting the clock. So a caller that walks AWAY from a held begin (the
-    wired runner, abandoning one to re-open the previous slot as a retake) has
-    to say so, or the next begin reads as a continuation and the envelope keeps
-    naming a position nothing is measuring.
-    """
+    """A hold whose begin nobody is running any more must not be published."""
     gate = PositionGate()
     with pytest.raises(CaptureBeginDeferred):
         gate.gate(2, 2, _entry(22, POSITION_ROLE_OFFAX))
@@ -618,16 +542,7 @@ def test_the_release_route_admits_the_pending_capture():
 
 @contextmanager
 def _serving():
-    """The REAL wizard server on a loopback port, plus a valid CSRF pair.
-
-    Route-level rather than handler-level on purpose. A handler-level
-    ``pytest.raises(BadRequest)`` pins what the *function* does and says nothing
-    about what the *client* receives — and the two disagreed: the re-raise
-    escaped ``do_POST`` into ``socketserver``'s error handler, which logs a
-    traceback and drops the connection with no response at all. Only a real
-    request over a real socket can tell "raised a 400-shaped error" apart from
-    "answered 400".
-    """
+    """The REAL wizard server on a loopback port, plus a valid CSRF pair."""
     from jasper.web import (
         correction_setup,
     )

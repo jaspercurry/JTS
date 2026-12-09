@@ -5,13 +5,6 @@
 """Tests for the shared env-file reader/quoting/writer lib
 (deploy/lib/jasper-env-file.sh) and the drift guards that keep its
 deploy/bin consumers on it.
-
-The `printf %q` bug class this lib exists to kill: bash 5.2 escapes
-commas (`hw:CARD=A\\,DEV=0`), which systemd's EnvironmentFile= parser
-keeps literally — corrupting ALSA device specs and breaking the
-reconcilers' read-back idempotence (restart churn on every pass).
-PR #534 fixed it in jasper-audio-hardware-reconcile; the shared lib
-makes the fix the single implementation for every env-file writer.
 """
 from __future__ import annotations
 
@@ -106,11 +99,7 @@ def test_shell_writer_round_trips_through_all_readers(tmp_path: Path, value: str
 
 
 def test_env_file_set_waits_out_a_concurrent_holder(tmp_path: Path) -> None:
-    """A second writer must wait, not clobber.
-
-    An unlocked bash upsert landing inside the holder's read→write-back window
-    is lost. Removal condition: a single Python owner writes every env file.
-    """
+    """A second writer must wait, not clobber."""
     env_file = tmp_path / "jasper.env"
     env_file.write_text("SEED=1\n", encoding="utf-8")
 
@@ -124,14 +113,7 @@ def test_env_file_set_waits_out_a_concurrent_holder(tmp_path: Path) -> None:
 def test_env_file_seed_absent_keeps_a_concurrent_holders_value(
     tmp_path: Path,
 ) -> None:
-    """A seed must test presence INSIDE the lock, not before it.
-
-    The reconcilers back-fill build defaults into files jasper-control also
-    writes. A `grep -q KEY= || append` reads absence, waits for nothing, and
-    appends the default AFTER the holder published the operator's value — and
-    every reader of these files takes the LAST line, so the toggle silently
-    reverts. Removal condition: a single Python owner writes every env file.
-    """
+    """A seed must test presence INSIDE the lock, not before it."""
     env_file = tmp_path / "aec_mode.env"
     env_file.write_text("SEED=1\n", encoding="utf-8")
 
@@ -176,14 +158,7 @@ def test_env_file_seed_absent_noop_leaves_the_inode_unchanged(
 def test_env_file_seed_absent_reports_a_refused_lock_apart_from_a_failed_write(
     tmp_path: Path,
 ) -> None:
-    """A refused lock is EX_TEMPFAIL, not a write failure.
-
-    jasper-aec-reconcile tolerates only the refusal: every reader of
-    aec_mode.env carries the same build defaults, so a pass that could not take
-    the lock loses nothing, while a pass that could not WRITE has to fail.
-    One code for both would make that distinction unexpressible. Removal
-    condition: a single Python owner writes every env file.
-    """
+    """A refused lock is EX_TEMPFAIL, not a write failure."""
     env_file = tmp_path / "aec_mode.env"
     env_file.write_text("KEEP=1\n", encoding="utf-8")
     os.mkfifo(tmp_path / f".{env_file.name}.lock")
@@ -231,15 +206,7 @@ def test_env_file_seed_absent_reports_a_failed_write_apart_from_a_refusal(
 def test_env_file_writers_never_publish_a_truncated_render(
     tmp_path: Path, call: str, strict: bool
 ) -> None:
-    """A render that failed mid-write must not be renamed over the good file.
-
-    Both single-key writers build the new content with `awk ... > $tmp`. A
-    redirect that runs out of space leaves $tmp short but complete-looking, and
-    an unguarded publish then installs that truncation atomically over a file
-    every reader trusts. Both callers run under `set -euo pipefail`, so the
-    guard is pinned there too. Removal condition: the bash env-file writers are
-    replaced by the Python owner.
-    """
+    """A render that failed mid-write must not be renamed over the good file."""
     bindir = tmp_path / "bin"
     bindir.mkdir()
     fake_awk = bindir / "awk"
@@ -279,14 +246,7 @@ def test_env_lock_path_matches_atomic_io(tmp_path: Path) -> None:
 )
 def test_env_file_set_refuses_a_planted_lock(tmp_path: Path, plant: str) -> None:
     """/var/lib/jasper is group-writable, so a jasper-group process can plant
-    anything at the lock path, and bash has no O_NOFOLLOW. Nothing may be
-    created or re-moded BY NAME: a live symlink must not carry the lock's 0660
-    onto its target (transit.env, household_secret live in that directory), a
-    dangling one must not make root create the target, and a device must not be
-    re-moded — bash adds O_EXCL under noclobber only when its pre-open stat
-    FAILS, so a device is opened and followed where a regular file is refused.
-    Removal condition: only jasper/platform/atomic_io.py, which opens O_NOFOLLOW, writes
-    these files.
+    anything at the lock path, and bash has no O_NOFOLLOW.
     """
     env_file = tmp_path / "jasper.env"
     env_file.write_text("A=1\n", encoding="utf-8")
@@ -374,13 +334,7 @@ def test_env_file_set_assigns_parent_group_before_publish(tmp_path: Path) -> Non
 def test_env_file_set_preserves_existing_ownership_before_rename(
     tmp_path: Path,
 ) -> None:
-    """Atomic rewrites must not drop a pre-existing group-readable owner/group.
-
-    On the Pi, /etc/jasper/jasper.env is root:jasper 0640 so non-root
-    jasper-control can fresh-read status after reconcilers mutate it.
-    A root-created tempfile renamed over it would become root:root unless the
-    writer copies ownership from the existing file first.
-    """
+    """Atomic rewrites must not drop a pre-existing group-readable owner/group."""
     env_file = tmp_path / "jasper.env"
     env_file.write_text("A=1\n")
     fake_bin = tmp_path / "bin"
@@ -473,11 +427,6 @@ def test_env_file_unset_removes_key(
 ) -> None:
     """jasper_env_file_unset must REMOVE the key (not write it empty), on
     every duplicate line, and no-op when the key is not present.
-
-    The #27 HIGH fix relies on the removal case: when an operator sets a
-    floor key in an earlier-loaded EnvironmentFile, the reconciler-owned
-    later file must DROP the key so an empty `KEY=` assignment can't
-    override the operator value.
     """
     env_file = tmp_path / "outputd.env"
     env_file.write_text(initial)

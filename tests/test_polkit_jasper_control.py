@@ -2,34 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pin the polkit rule that authorizes the non-root `jasper-control` service user.
-
-Once jasper-control drops to a non-root user, its in-process restart broker
-(which reboot/poweroff, the /system buttons, system_supervisor's recovery
-reboot, and shairport_supervisor's wedge restart all route through, falling
-back to a direct spawn only when the broker itself is unreachable) and its
-other supervisors (grouping/aec reconciler kicks) can only `systemctl`/reboot
-through polkit. The rule lives at deploy/polkit/49-jasper-control.rules and is
-installed to /etc/polkit-1/rules.d/ by install.sh's
-install_jasper_control_polkit.
-
-These tests pin the invariants that, if broken, silently disable a
-resilience-critical path (a unit the broker accepts gets polkit-denied, or the
-recovery reboot stops firing):
-
-* the rule's MANAGED_UNITS and START_ONLY_UNITS allowlists are **set-equal** to
-  the matching jasper.control.restart_broker constants (the broker docstring
-  promises these never drift — restart_broker.py "derives the polkit rule ...
-  from the same constants");
-* it grants manage-units (scoped per-unit) and the login1 reboot/power-off
-  actions (incl. the -multiple-sessions variants that fire when an operator is
-  SSH'd in — verified on hardware), and DELIBERATELY does NOT grant
-  manage-unit-files (it can't be unit-scoped on this systemd and `systemctl
-  restart` consults it, so a grant would re-open restart-of-any-unit);
-* it keys on `subject.user` ONLY (a sessionless daemon has subject.active ==
-  false, so gating on .active would never fire — the single most likely
-  implementation mistake);
-"""
+"""Pin the polkit rule that authorizes the non-root `jasper-control` service user."""
 from __future__ import annotations
 
 import re
@@ -121,9 +94,7 @@ def test_rule_does_not_grant_manage_unit_files():
     """manage-unit-files (enable/disable) is DELIBERATELY not granted: it can't
     be unit-scoped (systemd passes NULL details) and `systemctl restart`
     consults it, so granting it re-opens restart-of-any-unit — defeating the
-    manage-units allowlist (hardware-verified on systemd 257). Pin the decision
-    so a future edit can't silently re-add the YES branch. (The action id may be
-    named in an explanatory comment, but must not appear in the executable code.)"""
+    manage-units allowlist (hardware-verified on systemd 257)."""
     code = _code_only(_rule_text())
     assert "manage-unit-files" not in code, (
         "rule must NOT reference manage-unit-files in executable code — granting "
@@ -133,11 +104,7 @@ def test_rule_does_not_grant_manage_unit_files():
 
 def test_source_intent_reconcile_is_start_only_scoped():
     """The /sources enable/disable root helper (jasper-source-intent-reconcile)
-    is granted START-ONLY, mirroring the other fixed helpers. Pinning its exact
-    scope means a future edit that promotes it to general manage-units
-    (stop/restart) — or that reaches for manage-unit-files to persist the toggle
-    — fails CI. It is the AUTHORITY half of the /sources silent-no-op fix: a
-    root oneshot the non-root wizard may only `start`, never a broadened grant."""
+    is granted START-ONLY, mirroring the other fixed helpers."""
     from jasper.control.restart_broker import MANAGED_UNITS, START_ONLY_UNITS
 
     unit = "jasper-source-intent-reconcile.service"

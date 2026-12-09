@@ -29,14 +29,7 @@ from .audio_health_fixtures import (
 
 
 def test_a_deaf_output_never_displaces_the_cause_that_produced_it() -> None:
-    """Every upstream stall empties the ring, so `output_deaf` co-occurs.
-
-    It latches at 2 s while FANIN_STALE_MS trips at 5, so placing it ahead of
-    the fan-in watchdog would make `path_stalled` — and its
-    `path.fanin_watchdog_stale` row — unreachable for the whole outage.
-    Warmup is the same rule in time: outputd reads an empty ring before
-    CamillaDSP is producing, so a deploy's restart is not a deaf speaker.
-    """
+    """Every upstream stall empties the ring, so `output_deaf` co-occurs."""
     stalled_airplay = _airplay()
     stalled_airplay["current"]["fanin"]["watchdog"]["last_progress_age_ms"] = 60_000
     stalled = compose_audio_health(
@@ -272,13 +265,7 @@ def _household_shapes() -> dict[str, dict]:
 
 @pytest.mark.parametrize("shape", sorted(_household_shapes()))
 def test_every_household_sentence_stays_out_of_operator_register(shape: str) -> None:
-    """#2472: no sentence on the household's audio card names JTS's internals.
-
-    If this fails on copy you just wrote, the fix is the sentence — say what is
-    wrong with the household's sound and what they can do. The unit name, the
-    systemd state and the `journalctl` line belong in doctor, which fails on
-    the same facts and already carries all three.
-    """
+    """#2472: no sentence on the household's audio card names JTS's internals."""
     offenders = {
         where: text
         for where, text in _household_messages(_household_shapes()[shape])
@@ -290,17 +277,7 @@ def test_every_household_sentence_stays_out_of_operator_register(shape: str) -> 
 
 
 def test_the_household_shapes_cover_every_signal_path_code() -> None:
-    """The sweep above is only worth its keep if it reaches every shape.
-
-    Equality against `audio_signal_path.SIGNAL_PATH_CODES` — the module's own
-    vocabulary, declared beside the branches that emit it — rather than a
-    literal kept here. A literal only fails when a shape is RENAMED or
-    RETIRED; this fails in both directions, so registering a new shape's code
-    (the one edit a new branch cannot skip and still be legible) is what makes
-    the sweep demand a fixture for it. What it cannot see is a branch that
-    emits a code it never registered — which is exactly why the vocabulary
-    lives in the module with the producers and not in this file.
-    """
+    """The sweep above is only worth its keep if it reaches every shape."""
     swept = {
         snapshot["signal_path"]["code"]
         for snapshot in _household_shapes().values()
@@ -313,13 +290,7 @@ def test_the_household_shapes_cover_every_signal_path_code() -> None:
 
 
 def _every_incident_row() -> list[dict]:
-    """Every row `state_issues` can raise, over all of its branches.
-
-    The rows reach the same card as the sentences swept above but are built by
-    a second function, so they are swept from their own writer rather than
-    trusted to echo. Each signal-path shape is crossed with the service,
-    intent and latency states the other branches key on.
-    """
+    """Every row `state_issues` can raise, over all of its branches."""
     failed = {
         "load_state": "loaded", "active_state": "failed", "result": "exit-code",
     }
@@ -368,12 +339,7 @@ def _every_incident_row() -> list[dict]:
 
 
 def test_every_incident_row_stays_out_of_operator_register() -> None:
-    """#2472, for the incident rows: the same bar as the sentences above.
-
-    An audio incident is read by whoever opens the card, not by whoever can
-    read a unit file — the failing unit and its state stay in doctor, which
-    fails on the same facts.
-    """
+    """#2472, for the incident rows: the same bar as the sentences above."""
     rows = _every_incident_row()
     offenders = {
         row["key"]: text

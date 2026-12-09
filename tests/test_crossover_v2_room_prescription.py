@@ -89,12 +89,7 @@ def _bell(freq_hz: float, center_hz: float, depth_db: float, sigma: float) -> fl
 
 
 def _room_median(*, present: int = 5, window: str = "ungated", dip_hz: float = DIP_HZ) -> dict[str, Any]:
-    """One round's median document: 1/12-octave, 20 Hz to just under 400.
-
-    ``present`` is how many of the seats see the dip at ``dip_hz``; the
-    rest read it back to nearly flat, which is what an interference null looks
-    like across a cloud.
-    """
+    """One round's median document: 1/12-octave, 20 Hz to just under 400."""
     freqs = [
         freq for freq in (20.0 * 2.0 ** (step / 12.0) for step in range(52))
         if freq <= CEILING_HZ

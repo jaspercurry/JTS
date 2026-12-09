@@ -16,19 +16,7 @@ from tests.crossover_v2_fixtures import (
 
 
 def test_measure_priors_carry_the_ambient_report_check_measured():
-    """#1830 — MEASURE grades its per-driver SNR against CHECK's room floor.
-
-    ``driver_response`` computes the SNR verdict only when it is handed an
-    ambient report, and ``_measure_priors`` used to build priors without one —
-    so ``DriverResponse.snr`` was ``None`` on every v2 session ever run while
-    the evidence to compute it sat in the same session's ``check.json``.
-
-    Asserted THROUGH the conductor on purpose. ``test_measure_uses_check_
-    ambient_for_snr_verdicts`` in the program-analysis suite already pins the
-    analyzer half, but it constructs ``MeasurementPriors(ambient_report=...)``
-    by hand — which is exactly why it stayed green for the entire life of the
-    bug. The production gap was the conductor never putting the report there.
-    """
+    """#1830 — MEASURE grades its per-driver SNR against CHECK's room floor."""
     fakes = FakeSeams()
     c = _conductor(fakes)
     _run_phase(c, 1, 1)   # CHECK
@@ -45,13 +33,7 @@ def test_measure_priors_carry_the_ambient_report_check_measured():
 
 
 def test_measure_priors_carry_no_ambient_when_check_never_ran():
-    """#1830, the other half: absence stays honest.
-
-    A conductor that plays MEASURE with a gain plan but no CHECK of its own has
-    no ambient: a noise floor is a claim about this room at this mic position.
-    So the SNR verdict stays absent rather than being graded against a floor
-    measured somewhere else.
-    """
+    """#1830, the other half: absence stays honest."""
     fakes = FakeSeams()
     c = _conductor(fakes, gain_plan_db={"woofer": -11.0, "tweeter": -13.0})
     _run_phase(c, 2, 2)   # MEASURE, with no CHECK consumed by THIS conductor

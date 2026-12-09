@@ -2,13 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for jasper.peering.state.
-
-The state machine is the heart of arbitration. These tests drive it
-with synthetic event sequences (no I/O, no real timers) and assert on
-the Actions it returns. Each test is a short story — wake fires here,
-peer claims there, what does our machine do?
-"""
+"""Unit tests for jasper.peering.state."""
 from __future__ import annotations
 
 from jasper.peering.rank import WakeReport
@@ -225,11 +219,6 @@ def test_active_session_not_clobbered_by_unrelated_foreign_claim():
     """DA-0021: a foreign CLAIM for an *unrelated* epoch — a different
     wake elsewhere in the house, since the multicast group is shared
     household-wide — must NOT tear down our live ACTIVE session.
-
-    Before the ACTIVE guard, ANY foreign claim forced SUPPRESSED. That
-    silently clobbered the live session's bookkeeping: the heartbeat
-    timer stopped rescheduling and the real session's END broadcast was
-    dropped by _on_voice_ended's ACTIVE guard.
     """
     m = _make("alice")
     m.handle(LocalWake(score=0.8, snr_db=20.0, rms_dbfs=-20.0, can_serve=True, now=1.0))
@@ -256,9 +245,7 @@ def test_active_session_not_clobbered_by_unrelated_foreign_claim():
 
 def test_active_session_keeps_heartbeating_through_unrelated_claim():
     """Companion to the above: the heartbeat-send loop keeps running
-    through an unrelated foreign claim. The old clobber-to-SUPPRESSED
-    made the next heartbeat tick hit _send_heartbeat_and_reschedule's
-    `state is not ACTIVE` guard and silently stop the loop."""
+    through an unrelated foreign claim."""
     m = _make("alice")
     m.handle(LocalWake(score=0.8, snr_db=20.0, rms_dbfs=-20.0, can_serve=True, now=1.0))
     m.handle(TimerFired(timer_id=TIMER_ARB_WINDOW, now=1.15))
@@ -281,18 +268,6 @@ def test_active_session_keeps_heartbeating_through_unrelated_claim():
 def test_wake_propagation_picks_exactly_one_winner_and_suppresses_rest():
     """Guard for README's 'peering picks exactly one winner per wake
     event so they [don't] all answer at once.'
-
-    Scenario: one speaker physically hears the wake and multicasts its
-    WAKE; the other N-1 speakers adopt the foreign epoch from the
-    multicast (they never local-waked) and, when their arb window
-    closes, rank the single report and concede. Exactly one peer
-    reaches WINNER; every other peer is SUPPRESSED.
-
-    This is the *single physical waker* case, which the state machine
-    enforces. The concurrent *multi-waker* race (several speakers
-    local-wake on the same utterance) is a separate, reported
-    enforcement gap — see the audit report / items_skipped — so it is
-    deliberately NOT asserted here as green.
     """
     peers = {pid: _make(pid) for pid in ("alice", "bob", "carol", "dave")}
     t = 1.0

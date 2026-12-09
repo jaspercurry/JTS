@@ -2,12 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Threshold invariants for the /system/ dashboard status colours.
-
-The page logic lives in browser ES modules, so these tests keep the risky
-threshold math visible from Python CI. When Node is available we execute the
-pure formatter module; static checks still guard the important wiring.
-"""
+"""Threshold invariants for the /system/ dashboard status colours."""
 from __future__ import annotations
 
 import json
@@ -31,13 +26,7 @@ FORMAT_JS = SYSTEM_JS / "format.js"
 
 
 def _psi_bounds() -> tuple[float, float]:
-    """The dashboard's ``(warn, danger)`` PSI bounds, read from the JS itself.
-
-    The warn bound has a Python owner (:data:`MEM_PSI_WARN_AVG60`) because
-    jasper-doctor bands against it too; the danger bound is dashboard-only, so
-    it is parsed rather than duplicated here. Either way the probe values below
-    are derived, never typed twice.
-    """
+    """The dashboard's ``(warn, danger)`` PSI bounds, read from the JS itself."""
     found = re.search(
         r"toneForPercent\(psi,\s*([\d.]+),\s*([\d.]+)\)", FORMAT_JS.read_text()
     )
@@ -200,15 +189,6 @@ def test_system_threshold_helpers_scale_by_capacity_with_low_ram_floors() -> Non
 def test_dashboard_memory_disk_thresholds_match_jasper_doctor() -> None:
     """Drift guard: the dashboard's memory + disk tone thresholds MUST equal
     jasper-doctor's, so the two surfaces never disagree.
-
-    The original bug was exactly this drift — the /system/ memory tile used a
-    fixed 150 MB danger cutoff while ``check_memory_headroom`` used
-    percentage-of-RAM, so a healthy small board showed RED on the dashboard but
-    OK in the doctor. This test computes the doctor's thresholds in Python and
-    the dashboard's in JS and asserts they're identical, so a future change to
-    one side fails CI until both move together. Memory's source of truth is
-    ``jasper.platform.memory_policy.memory_headroom_thresholds``; disk's is
-    ``DISK_WARN_PERCENT`` / ``DISK_FAIL_PERCENT`` in the same module.
     """
     node = shutil.which("node")
     if not node:

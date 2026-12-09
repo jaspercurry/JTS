@@ -2,14 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Ring (shm_ring) wire agreement + statefile seeding (P2).
-
-Ring-B eligibility itself is pinned in ``tests/test_output_contract.py``. Here:
-  1. the topology side's stereo width agrees with Ring A's declaration.
-  2. safe_graph_for_current_topology() re-seeds the RING flat
-     config on a ring-armed box, not the loopback flat config — audit finding 5's
-     built-in-revert dies here.
-"""
+"""Ring (shm_ring) wire agreement + statefile seeding (P2)."""
 
 from __future__ import annotations
 
@@ -25,13 +18,7 @@ from tests.active_speaker_fixtures import _active_topology, _full_range_stereo, 
 
 
 def test_ring_stereo_program_channels_agrees_with_the_ring_a_declaration():
-    """One number, reached from the topology side and from the wire side.
-
-    ``RING_STEREO_PROGRAM_CHANNELS`` (output_contract) and ``RING_A_CHANNELS``
-    (jasper.dsp_control.fanin_coupling) are the same fact — the program upstream of
-    CamillaDSP is stereo — declared where each side needs it. Pin them equal so
-    a change to one is a failing test, not a shear on the wire.
-    """
+    """One number, reached from the topology side and from the wire side."""
     from jasper.dsp_control.fanin_coupling import RING_A_CHANNELS
 
     assert RING_STEREO_PROGRAM_CHANNELS == RING_A_CHANNELS
@@ -41,13 +28,7 @@ def test_ring_stereo_program_channels_agrees_with_the_ring_a_declaration():
 
 
 def test_the_one_flat_graph_is_seeded(tmp_path: Path):
-    """ADR-0100: the flat startup graph IS the ring graph.
-
-    It used to pick between a loopback flat config and a ring sibling by the
-    persisted coupling; with one transport there is nothing to pick, and no
-    declaration left that could seed a box onto a graph its transport cannot
-    serve.
-    """
+    """ADR-0100: the flat startup graph IS the ring graph."""
     flat = tmp_path / "outputd-cutover.yml"
     emit_flat_outputd_cutover_config(out_path=flat)
 

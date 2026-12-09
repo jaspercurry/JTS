@@ -2,18 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The volume seam filled: what the adapter owes that the owner does not.
-
-The owner's own arbitration is pinned by ``tests/test_volume_owner.py`` and is
-not re-asserted here. What this file pins is the three places the handle-free
-seam and the handle-carrying owner could disagree: a raised acquire must leave
-nothing to give back, a second release must not hand a stale handle back, and a
-preempted claim must prove as ``None`` rather than as its declared level.
-
-The fader double is local rather than imported from the owner's suite — a
-fixture library that reaches into a test file is the edge ``tests/engine_twin``
-was written to avoid, and this one is fifteen lines.
-"""
+"""The volume seam filled: what the adapter owes that the owner does not."""
 
 from __future__ import annotations
 
@@ -67,14 +56,7 @@ async def _owner(fader: _Fader) -> VolumeOwner:
 
 
 async def test_a_release_after_an_acquire_that_raised_gives_nothing_back():
-    """The seam calls release on the failure path unconditionally.
-
-    The owner is fail-closed: an unconfirmable write raises and leaves no claim
-    held, so there is nothing for the adapter to hand back. Without its own
-    nothing-held guard the adapter would take a ``None`` handle to the owner
-    and fail on the way in — turning a contracted no-op into the second
-    exception on an unwind that already has one.
-    """
+    """The seam calls release on the failure path unconditionally."""
     fader = _Fader()
     owner = await _owner(fader)
     fader.accept = False
@@ -105,13 +87,7 @@ async def test_a_second_release_is_a_no_op_and_hands_back_no_stale_handle():
 
 
 async def test_a_preempted_claim_proves_as_none_rather_than_its_own_level():
-    """Rank 1 is shared and rank 2 outranks it, mid-walk.
-
-    Commissioning (rank 2) takes the fader over a live session claim (rank 1).
-    The session's level is no longer in effect, so ``prove`` must refuse rather
-    than report the level this claim was acquired at — which is the number a
-    record would otherwise be stamped with while the speaker played at another.
-    """
+    """Rank 1 is shared and rank 2 outranks it, mid-walk."""
     fader = _Fader()
     owner = await _owner(fader)
     claim = MeasurementVolumeClaim(owner)
@@ -138,14 +114,7 @@ async def test_a_claim_proves_its_level_while_it_is_the_one_in_effect():
 
 
 async def test_a_real_session_drives_the_adapter_through_the_seam():
-    """The seam is satisfied by SHAPE, so the proof is the call working.
-
-    ``mypy`` cannot check that here — it reads ``jasper/`` and nothing has
-    assigned this into an ``EngineSeams`` slot until the wave that wires the
-    session to a front end. So the conformance evidence is a whole session
-    lifetime driven over the real owner: opened, one stimulus proven and
-    banked, closed, and the fader back where the household left it.
-    """
+    """The seam is satisfied by SHAPE, so the proof is the call working."""
     fader = _Fader()
     owner = await _owner(fader)
     fakes = FakeSeams().replace(volume=MeasurementVolumeClaim(owner))
@@ -171,14 +140,7 @@ def _owner_over(fader: _Fader) -> VolumeOwner:
 
 
 async def test_a_second_acquire_at_the_same_level_is_the_claim_it_already_holds():
-    """Two callers, one session, one claim — and no conflict with itself.
-
-    The plan's door establishes through this adapter and
-    ``TuningSession.open`` takes the session's slot through it. Sending the
-    second ask to the owner would raise ``VolumeClaimConflict`` against this
-    session's OWN claim, which is not the collision the same-kind rule exists
-    to catch.
-    """
+    """Two callers, one session, one claim — and no conflict with itself."""
     fader = _Fader(HOUSEHOLD_DB)
     claim = MeasurementVolumeClaim(_owner_over(fader))
 
@@ -190,12 +152,7 @@ async def test_a_second_acquire_at_the_same_level_is_the_claim_it_already_holds(
 
 
 async def test_a_second_acquire_at_a_DIFFERENT_level_is_refused():
-    """One declared level per session. A quiet re-level would hide the defect.
-
-    Moving a held claim is ``VolumeOwner.relevel`` and is deliberately not this
-    seam's verb — five overlapping notions of "the level" is what the
-    one-declared-level rule exists to delete.
-    """
+    """One declared level per session. A quiet re-level would hide the defect."""
     fader = _Fader(HOUSEHOLD_DB)
     claim = MeasurementVolumeClaim(_owner_over(fader))
     await claim.acquire(MEASUREMENT_DB)
@@ -207,11 +164,7 @@ async def test_a_second_acquire_at_a_DIFFERENT_level_is_refused():
 
 
 async def test_another_holders_same_kind_claim_still_conflicts():
-    """The rule stays sharp for the holders it is actually about.
-
-    Level-match, autolevel and the balance guard share this process and this
-    kind. A stale one must refuse the session with a NAMED reason, not merge.
-    """
+    """The rule stays sharp for the holders it is actually about."""
     fader = _Fader(HOUSEHOLD_DB)
     owner = _owner_over(fader)
     await owner.acquire_level(ClaimKind.SESSION_MEASUREMENT, -9.0)
@@ -233,13 +186,7 @@ async def test_another_holders_same_kind_claim_still_conflicts():
 async def test_the_door_separates_a_conflict_from_an_unconfirmed_write(
     case, expected_reason, caplog,
 ):
-    """F2's honest surfacing: a reasoned refusal, never a bare failure.
-
-    "CamillaDSP would not confirm" and "another wizard never gave the fader
-    back" have opposite fixes, so ``reason=`` has to tell them apart. Both
-    paths report the same ``kind=`` — the owner keeps no holder identity
-    beyond the kind of claim this door tried to take.
-    """
+    """F2's honest surfacing: a reasoned refusal, never a bare failure."""
     fader = _Fader(HOUSEHOLD_DB)
     owner = _owner_over(fader)
     if case == "conflict":
@@ -269,14 +216,7 @@ async def test_a_door_with_no_claim_cannot_establish_and_says_so():
 
 
 async def test_the_doors_restore_refuses_a_declaration_the_fader_did_not_take():
-    """THE C3 RULING, at the door: declare_ok AND the fader actually landed.
-
-    ``declare_household_level_db`` answers ``True`` for a legitimate deferral
-    to a higher-ranked claim — the level is recorded and the fader is not
-    written. Passing that through would make the plan report a restore that
-    never happened and clear its durable intent over a speaker still at
-    measurement level.
-    """
+    """THE C3 RULING, at the door: declare_ok AND the fader actually landed."""
     fader = _Fader(HOUSEHOLD_DB)
     owner = _owner_over(fader)
     await owner.declare_household_level_db(HOUSEHOLD_DB)
@@ -296,15 +236,7 @@ async def test_the_doors_restore_refuses_a_declaration_the_fader_did_not_take():
 
 
 async def test_the_ladder_stops_on_a_deferral_and_leaves_the_exact_level_standing():
-    """B1+B2, as one pin: ONE surviving owner, a real live claim, no clobber.
-
-    The two blockers shared a root cause — a deferral read as a failed write.
-    The drain then walked to its emergency rung, declared −60 dB, and left the
-    FLOOR standing as the owner's household level for the moment the claim
-    released. This drives the whole ladder through one owner that outlives it,
-    with the deferral caused by a genuinely held rank-1 claim rather than by an
-    unconfirmable write, and asserts all four consequences at once.
-    """
+    """B1+B2, as one pin: ONE surviving owner, a real live claim, no clobber."""
     from jasper.active_speaker.session_volume_plan import (
         SessionVolumeOpenResult,
         SessionVolumePlan,

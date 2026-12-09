@@ -2,15 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""One owner arbitrates the main fader; 18 writers had nothing between them.
-
-The subject is ``jasper.audio_resources.volume_owner``. What is pinned here is the arbitration
-a fader with 18 writers never had: which claim wins, what a release lands on,
-and when a level counts as proven. The 0 dB ceiling is deliberately NOT pinned
-here — it belongs to ``jasper.audio_control.camilla._coerce_main_volume_db`` and its own
-suite, and the property this file asserts instead is that the owner reaches the
-fader only through the injected door, so that clamp cannot be routed around.
-"""
+"""One owner arbitrates the main fader; 18 writers had nothing between them."""
 
 from __future__ import annotations
 
@@ -37,14 +29,7 @@ MEASUREMENT_DB = -12.5
 
 
 class _DoorRaised(Exception):
-    """A door that raises something the fail-closed set does not name.
-
-    ``CamillaUnavailable`` is exactly this shape: an ``Exception`` outside
-    :data:`~jasper.platform.volume_latch.FADER_IO_ERRORS`, which
-    ``set_and_confirm_volume`` therefore does not swallow. Holders are
-    contracted to bind ``best_effort=True`` doors so it never escapes; this is
-    what happens when one does not.
-    """
+    """A door that raises something the fail-closed set does not name."""
 
 
 class _Fader:
@@ -127,11 +112,7 @@ async def test_household_declared_under_a_claim_records_but_never_writes():
 async def test_the_release_lands_on_the_household_level_declared_meanwhile(
     declared,
 ):
-    """A deferred household intent is not lost — it is what the release gives.
-
-    Both directions: the twist that lands mid-session may be quieter or louder
-    than the level the session was holding.
-    """
+    """A deferred household intent is not lost — it is what the release gives."""
     fader = _Fader()
     owner = await _household(fader)
     claim = await owner.acquire_level(
@@ -148,13 +129,7 @@ async def test_the_release_lands_on_the_household_level_declared_meanwhile(
 async def test_a_level_release_restores_outright_and_is_not_clamped_to_now(
     level,
 ):
-    """Level releases are not duck releases: clamping strands the fader.
-
-    ``min(reference, current)`` is right for a duck, which may give back only
-    what it took, and wrong here in BOTH directions — a claim held below the
-    household level (the emergency floor is one) would keep the speaker at the
-    level being given up rather than handing it back.
-    """
+    """Level releases are not duck releases: clamping strands the fader."""
     fader = _Fader()
     owner = await _household(fader)
     claim = await owner.acquire_level(ClaimKind.SESSION_MEASUREMENT, level)
@@ -178,17 +153,7 @@ async def test_commissioning_outranks_a_live_measurement_claim():
 
 
 async def test_a_claim_recorded_under_a_higher_one_is_held_without_writing():
-    """A claim that only asked to be RECORDED cannot fail to be established.
-
-    It never asked for the fader, so a fader that cannot be written must not
-    refuse it — the level it declares is what the higher claim's release will
-    land on, and losing it there is how a measurement ends at the wrong level.
-
-    This is the ONE thing that separates the rank short-circuit from letting
-    the settle re-derive the same target: the target is identical either way,
-    so only the failure path can tell them apart. The fader below is both
-    drifted AND unwritable, which is what makes the difference observable.
-    """
+    """A claim that only asked to be RECORDED cannot fail to be established."""
     fader = _Fader()
     owner = await _household(fader)
     await owner.acquire_level(ClaimKind.COMMISSIONING, -6.0)
@@ -307,12 +272,7 @@ async def test_the_positive_proof_line_says_the_proof_ran(caplog):
 async def test_an_empty_observed_db_means_the_fader_could_not_be_read(
     caplog, readable, observed_is_empty,
 ):
-    """#2085: the one clean discriminator on a refusal line.
-
-    It is a real observation on every line only because the proving read is
-    unconditional — a short-circuit ahead of it would report "unreadable" for
-    a claim that was merely preempted.
-    """
+    """#2085: the one clean discriminator on a refusal line."""
     fader = _Fader()
     owner = await _household(fader)
     claim = await owner.acquire_level(
@@ -358,12 +318,7 @@ async def test_a_household_declaration_that_cannot_be_confirmed_says_so():
 async def test_a_setter_that_reports_success_without_moving_is_not_believed(
     kind,
 ):
-    """Every write confirms through an independent readback.
-
-    A write that did not land is an alarm at the write boundary.
-    ``set_volume_db`` returning ``True`` means the command was accepted, never
-    that the fader moved.
-    """
+    """Every write confirms through an independent readback."""
     fader = _Fader()
     owner = await _household(fader)
     fader.lies = True
@@ -377,11 +332,7 @@ async def test_a_setter_that_reports_success_without_moving_is_not_believed(
 
 
 async def test_the_owner_does_not_rewrite_a_level_the_fader_already_carries():
-    """Arbitration re-derives the whole target; that must not become churn.
-
-    CamillaDSP ramps every volume change over 400 ms, so a re-declared level
-    that lands where the fader already sits has to cost nothing audible.
-    """
+    """Arbitration re-derives the whole target; that must not become churn."""
     fader = _Fader()
     owner = await _household(fader)
     fader.writes.clear()
@@ -392,11 +343,7 @@ async def test_the_owner_does_not_rewrite_a_level_the_fader_already_carries():
 
 
 async def test_a_fader_that_drifted_off_the_level_is_repaired_not_skipped():
-    """Skipping a redundant write must never mean skipping the check.
-
-    The owner reads before it decides, so drift is repaired at the next claim
-    boundary.
-    """
+    """Skipping a redundant write must never mean skipping the check."""
     fader = _Fader()
     owner = await _household(fader)
     fader.db = HOUSEHOLD_DB - 9.0
@@ -409,12 +356,7 @@ async def test_a_fader_that_drifted_off_the_level_is_repaired_not_skipped():
 
 
 async def test_a_refused_claim_hands_the_fader_back_instead_of_stranding_it():
-    """The clamp shape: the write lands somewhere else and cannot confirm.
-
-    The caller holds nothing after the raise, so its own release cannot put
-    the fader back — the owner has to, or the speaker sits at a level no claim
-    asked for.
-    """
+    """The clamp shape: the write lands somewhere else and cannot confirm."""
     fader = _Fader()
     owner = await _household(fader)
     # Below the measurement level, above the household one — so the refused
@@ -431,14 +373,7 @@ async def test_a_refused_claim_hands_the_fader_back_instead_of_stranding_it():
 
 
 async def test_a_door_that_raises_leaves_no_claim_stranded_in_the_ledger():
-    """B1. A raise from the injected door must not leave a claim held.
-
-    The ledger entry goes in before the fader is touched, so an escape between
-    those two — the shape a door that raises instead of reporting produces —
-    used to leave a claim nobody holds. Every later arbitration then answered
-    against a level with no owner, and the next release would land there
-    rather than on the household level.
-    """
+    """B1. A raise from the injected door must not leave a claim held."""
     fader = _Fader()
     owner = await _household(fader)
     fader.raise_on_write = True
@@ -466,12 +401,7 @@ async def test_release_is_idempotent_and_safe_against_nothing_held():
 
 
 async def test_every_write_the_owner_makes_goes_through_the_injected_door():
-    """The clamp cannot be routed around: there is no second write path.
-
-    ``_coerce_main_volume_db`` stays the defence-in-depth boundary and the
-    owner is its only caller, so this asserts the owner opens no door of its
-    own — every dB it lands is one the injected setter saw.
-    """
+    """The clamp cannot be routed around: there is no second write path."""
     fader = _Fader()
     owner = await _household(fader)
     claim = await owner.acquire_level(
@@ -487,12 +417,7 @@ async def test_every_write_the_owner_makes_goes_through_the_injected_door():
 
 
 def test_no_owner_is_registered_until_a_process_installs_one():
-    """``None`` is an honest answer, not a hole to plug.
-
-    A caller that gets it is somewhere no owner was installed; minting one on
-    the spot would make it the second, which is the arbitration failure this
-    whole wave deletes wearing a new name.
-    """
+    """``None`` is an honest answer, not a hole to plug."""
     assert volume_owner() is None
 
 
@@ -515,11 +440,7 @@ async def test_the_registration_replaces_rather_than_stacks():
 
 
 async def test_the_registered_owner_is_the_one_that_arbitrates():
-    """Registration hands back a live owner, not a copy of one.
-
-    The point of reaching for it at all is that a wizard's request handler and
-    whatever else claims the fader in that process land on ONE ledger.
-    """
+    """Registration hands back a live owner, not a copy of one."""
     assert volume_owner() is None
     fader = _Fader()
     install_volume_owner(await _household(fader))
@@ -537,12 +458,7 @@ async def test_the_registered_owner_is_the_one_that_arbitrates():
 
 
 def test_request_threads_on_their_own_event_loops_share_one_owner():
-    """jasper-web runs each request's ``asyncio.run`` on its own thread.
-
-    A household declaration that lands while another loop's commissioning
-    claim is mid-write must wait its turn: neither request hangs, neither
-    raises, and the ledger ends on the declared level with the claim gone.
-    """
+    """jasper-web runs each request's ``asyncio.run`` on its own thread."""
     fader = _Fader()
     owner = _owner(fader)
     asyncio.run(owner.declare_household_level_db(HOUSEHOLD_DB))
@@ -597,11 +513,7 @@ def test_request_threads_on_their_own_event_loops_share_one_owner():
 
 
 async def test_relevel_moves_a_held_claim_in_one_write():
-    """The floor-tone slider shape: the claim outlives the level it was taken at.
-
-    Release-then-reacquire would step through the household level on the way,
-    so the speaker would jump up and back down between two floors. One settle.
-    """
+    """The floor-tone slider shape: the claim outlives the level it was taken at."""
     fader = _Fader()
     owner = await _household(fader)
     claim = await owner.acquire_level(ClaimKind.COMMISSIONING, -24.0)
@@ -637,15 +549,7 @@ async def test_relevelling_a_claim_nobody_holds_is_refused():
 
 
 async def test_a_relevel_that_cannot_be_established_keeps_the_claim():
-    """FAIL-CLOSED HERE MEANS FAIL QUIET, and this is why it is not an unwind.
-
-    A relevel's holder is mid-act with audio out, at a level QUIETER than the
-    household one an unwind would hand back to. These very numbers say it:
-    the claim sits at −24.0 and ``HOUSEHOLD_DB`` is −21.212124, so unwinding
-    would raise the speaker 2.8 dB under a live tone. The claim therefore
-    stays at the level it last CONFIRMED, and the caller — not a jump —
-    decides abort or retry off the raise.
-    """
+    """FAIL-CLOSED HERE MEANS FAIL QUIET, and this is why it is not an unwind."""
     fader = _Fader()
     owner = await _household(fader)
     claim = await owner.acquire_level(ClaimKind.COMMISSIONING, -24.0)
@@ -706,14 +610,7 @@ async def test_interrupted_relevel_retains_the_callers_claim(failure):
 async def test_an_unconfirmed_relevel_never_raises_the_effective_level(
     held_db, requested_db
 ):
-    """THE PROPERTY, stated over the whole direction space rather than a case.
-
-    Whatever was asked for and whichever way it pointed, a relevel that could
-    not be confirmed must never leave the speaker louder than it already was.
-    This is the pin that makes the unwind unreachable: restoring the old
-    ``_unwind`` on the failure path turns the louder-request rows red, because
-    the effective level would jump to the household claim underneath.
-    """
+    """THE PROPERTY, stated over the whole direction space rather than a case."""
     fader = _Fader()
     owner = await _household(fader)
     claim = await owner.acquire_level(ClaimKind.COMMISSIONING, held_db)

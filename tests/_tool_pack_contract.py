@@ -82,15 +82,7 @@ def transit_tool_stubs() -> list[Any]:
 
 
 def full_tool_deps(**overrides: Any) -> ToolDeps:
-    """Gate-satisfying sentinel deps for the complete shipped registry.
-
-    Tool factories capture deps lazily, so these stubs build the same
-    definitions a live daemon would without touching hardware, network, or
-    user state. Delegates to jasper.tools.catalog's sentinel builder (the
-    same one build_catalog's full-registry enumeration uses) so this file
-    and the production catalog can't hand-sync two copies of the same
-    ToolDeps literal.
-    """
+    """Gate-satisfying sentinel deps for the complete shipped registry."""
     deps = _sentinel_tool_deps()
     return replace(deps, **overrides) if overrides else deps
 
@@ -176,13 +168,7 @@ def assert_capability_pack_contract(
     expected_timeouts: Mapping[str, float],
     expected_risk_flags: Mapping[str, dict[str, bool]],
 ) -> None:
-    """Checklist for the source-neutral pack boundary.
-
-    This intentionally stays close to the public surfaces: internal pack
-    metadata, ToolDefinition-derived manifest entries, catalog payloads, and
-    registry pack indexes. It should make a pack test easier to scan, not hide
-    the behavior behind a bespoke fixture language.
-    """
+    """Checklist for the source-neutral pack boundary."""
     assert pack.name == expected_pack_name
     assert pack.category == expected_category
     assert pack.catalog_pack is not None

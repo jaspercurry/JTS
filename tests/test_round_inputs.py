@@ -169,10 +169,8 @@ def _trial(name, base, candidate, *, preset="rear/seat", kind="seat"):
         "cardioid-seed-then-room-applied-without-a-trial"])
 def test_a_trial_round_names_the_set_its_program_can_design_on(tmp_path, monkeypatch, trials, applied, named, action):
     """A seat trial plays the applied tune and a candidate. Until an apply its base set is current; once the
-    candidate is applied, its set is current too, and a current round comes before a newer stale one. The
-    pointer names a current set whose takes played bass and room off, so a room document previews on it, and
-    copies the room prompt on it, with ``upstream_changed`` when a layer under room changed since the stack the
-    round was banked on (ADR-0437)."""
+    candidate is applied, its set is current too, and a current round comes before a newer stale one.
+    See ADR-0437."""
     monkeypatch.setattr(bundles, "sessions_dir", lambda: tmp_path / "sessions")
     banked = {}
     for age, (name, preset, sets, kind) in enumerate(trials):

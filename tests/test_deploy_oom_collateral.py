@@ -4,23 +4,6 @@
 
 """Tests for the deploy-side OOM-collateral surfacing (Workstream B,
 problems #2 and #5).
-
-On jts2 (2026-06-21) a source build OOM-killed nginx AND jasper-voice and
-the deploy tooling exited silently — the collateral was only discoverable
-by SSHing in to read the journal. deploy-to-pi.sh now scans the kernel log
-for the install window and surfaces what was killed, gating the deploy
-when a *live production daemon* was the victim.
-
-Two layers are pinned here:
-
-* the pure ``oom_killed_units`` / ``oom_killed_comms`` /
-  ``oom_unit_is_production`` parsers in scripts/_lib.sh, sourced under
-  bash against captured kernel-log text (with the ``set -o pipefail``
-  posture deploy-to-pi.sh runs under); and
-* the real ``report_oom_collateral`` body from deploy-to-pi.sh, extracted
-  and driven with the ssh read stubbed, to pin that it classifies a
-  production-daemon kill (sets OOM_PRODUCTION_HIT) vs a build-tool kill
-  and stays silent when there was no OOM.
 """
 from __future__ import annotations
 

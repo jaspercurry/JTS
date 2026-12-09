@@ -200,10 +200,7 @@ def test_dayton_fetch_posts_form_and_follows_calibration_link():
 def test_dayton_fetch_follows_query_param_download_link():
     """Regression: Dayton's tool returns the calibration filename only in a
     query parameter (…/Download?CalibrationFileName=cmm31555.txt&…), not in
-    the URL path. _extract_links must detect that; otherwise every real
-    Dayton serial lookup fails with "did not return a parseable calibration
-    file" even though the form found the file. Reproduces the cmm31555 iMM-6C
-    failure observed on hardware 2026-06-04.
+    the URL path.
     """
     calls: list[urllib.request.Request | str] = []
 
@@ -314,9 +311,7 @@ def test_minidsp_fetch_prefers_90deg_file_when_requested():
 def test_minidsp_requests_carry_a_non_default_user_agent():
     """miniDSP blanket-blocks urllib's default Python-urllib/x.y User-Agent
     site-wide (verified live 2026-07-15: HTTP 403 on both the /images/ and
-    /scripts/ families). Every candidate request must carry an explicit
-    header so the fetch doesn't get bot-blocked before it even reaches a
-    real 404-vs-200 outcome.
+    /scripts/ families).
     """
     seen_headers: list[dict] = []
 
@@ -339,13 +334,7 @@ def test_minidsp_requests_carry_a_non_default_user_agent():
 
 
 def test_minidsp_umik2_candidates_try_scripts_endpoints_first():
-    """The 2026-07-15 bug: every /images/umik... candidate 404s for UMIK-2.
-    Verified live against a real UMIK-2 that the actual endpoints are the
-    per-orientation PHP scripts, and that each script only accepts its own
-    suffix (umik.php <-> "<serial>.txt", umik90.php <-> "<serial>_90deg.txt").
-    Scripts endpoints must be probed first, with one legacy /images/ dir kept
-    only as a trailing fallback.
-    """
+    """The 2026-07-15 bug: every /images/umik... candidate 404s for UMIK-2."""
     urls = vendor._minidsp_candidate_urls(
         "umik-2", "810-1234", orientation="unknown",
     )
@@ -389,9 +378,7 @@ def test_minidsp_umik2_fetch_uses_scripts_endpoint():
 def test_minidsp_umik2_fetch_rejects_http_200_error_page():
     """The scripts endpoints return HTTP 200 with an HTML "Unable to locate
     calibration data" page for an unknown serial (verified live 2026-07-15),
-    never a 404. _looks_like_calibration must reject that body so the fetch
-    falls through the remaining candidates; with the legacy fallbacks
-    404ing, the outcome is CalibrationNotFoundError, not a stored HTML page.
+    never a 404.
     """
     seen: list[str] = []
     error_page = (
@@ -497,8 +484,7 @@ def test_fetch_vendor_calibration_stamps_real_orientation_regardless_of_hint(
 def test_fetch_vendor_calibration_dayton_orientation_unaffected(tmp_path: Path):
     """Scoped to the minidsp provider branch only -- Dayton iMM-6/UMM-6 have
     no 0deg/90deg file concept, so fetch_dayton_calibration_text has no
-    orientation parameter at all. The Dayton branch must keep echoing
-    whatever hint the caller passed, unchanged by this fix."""
+    orientation parameter at all."""
     def fake_open(req, timeout):
         return b"20 -1\n100 0\n1000 1\n"
 
@@ -521,10 +507,7 @@ def test_model_label_aliases_default_and_unknown():
 
 
 def test_supported_models_every_entry_declares_usb_ids():
-    """Shape contract. An entry that forgot the key would make
-    `spec["usb_ids"]` a KeyError for any future direct reader, and the empty
-    tuple is a deliberate statement ("this project has not measured this
-    model's id"), not an oversight."""
+    """Shape contract."""
     for key, spec in calibration.SUPPORTED_MODELS.items():
         assert "usb_ids" in spec, key
         usb_ids = spec["usb_ids"]
@@ -538,10 +521,7 @@ def test_supported_models_every_entry_declares_usb_ids():
 
 def test_umik2_usb_id_is_the_measured_value():
     """Measured on the live JTS3 unit 2026-08-18: the mic enumerates as ALSA
-    card `UMIK2` and /proc/asound/UMIK2/usbid holds this value. Pinned because
-    the reconciler's exclusion is only as good as this literal, and a UMIK-2's
-    USB serial descriptor is the constant "00000" — there is no second
-    identity to fall back on."""
+    card `UMIK2` and /proc/asound/UMIK2/usbid holds this value."""
     assert calibration.SUPPORTED_MODELS["minidsp_umik2"]["usb_ids"] == (
         "2752:002b",
     )
@@ -656,10 +636,7 @@ def test_find_stored_calibration_unknown_query_matches_any_stored_orientation(
     phone-capture flow, which never declares an orientation) must NOT
     permanently miss a "0deg"/"90deg"-tagged record — that would silently
     turn every phone-flow visit into a live vendor re-fetch instead of a
-    cache hit. "unknown" means "caller doesn't know/care", so it matches
-    ANY stored orientation; a caller that explicitly wants "90deg" still
-    gets exact matching (test_find_stored_calibration_respects_orientation
-    above, unchanged)."""
+    cache hit."""
     calibration.store_calibration(
         sign_convention="correction",
         text="20 -1\n1000 0\n20000 1\n", provider="minidsp",
@@ -814,17 +791,7 @@ def test_vendor_fetched_umik_is_stored_as_the_negated_response(tmp_path: Path):
 
 
 def test_vendor_fetched_dayton_is_also_stored_as_a_response_curve(tmp_path: Path):
-    """Scope decision, recorded as a test: Dayton is on the same convention.
-
-    No Dayton file has ever been inspected by this project -- unlike miniDSP
-    there is no 0/90-degree pair to reason from -- so the evidence is the
-    ecosystem contract both vendors publish these files for: REW's own help
-    says a cal file holds the meter/microphone's response and REW subtracts
-    it, with no per-vendor sign switch. If a real Dayton file ever
-    contradicts that, the registry edit (SUPPORTED_MODELS) fixes future
-    fetches, and already-stored records need their own migration: the vendor
-    cache serves stored records ahead of a re-fetch.
-    """
+    """Scope decision, recorded as a test: Dayton is on the same convention."""
     def fake_open(req, timeout):
         return b"20 -1\n1000 0\n20000 2\n"
 
@@ -838,40 +805,13 @@ def test_vendor_fetched_dayton_is_also_stored_as_a_response_curve(tmp_path: Path
 
 
 def test_supported_models_declare_a_sign_convention():
-    """Every registry entry states its vendor's convention explicitly.
-
-    The bug was one hardcoded literal standing in for four vendors. A new mic
-    must make this a decision, not inherit one.
-    """
+    """Every registry entry states its vendor's convention explicitly."""
     for key, spec in calibration.SUPPORTED_MODELS.items():
         assert spec.get("sign_convention") in ("correction", "response"), key
 
 
 def test_no_repo_caller_leaves_the_calibration_sign_convention_implicit():
-    """Call-site audit: nobody inherits the parser's bare default.
-
-    `parse_calibration_text`'s default is "correction", which is the wrong
-    reading of every vendor file we know of. Every caller that turns a real
-    calibration file into a stored or applied curve must SAY which
-    convention that file uses — including the S0 corpus helper, which says
-    "correction" on purpose to reproduce the 2026-07-25 analysis and
-    explains itself in place. The only exempt caller is the parse-validity
-    probe, which asks "is this text a calibration file at all" and never
-    keeps the numbers.
-
-    That the PRODUCT's answer is "response" is pinned separately, by the
-    vendor-fetch and upload tests above — this one only guarantees no call
-    site is silent.
-
-    Scope, verified by mutation: this walks calls lexically inside function
-    bodies and matches on the callee's plain name, so three shapes are
-    outside its sight and would NOT be caught — a call at module level or in
-    a class body (no enclosing FunctionDef), a call reached through an import
-    alias or a rebound name, and a call built dynamically (getattr /
-    functools.partial). Every real call site today is a plain named call
-    inside a function; this is a ratchet against the ordinary regression, not
-    a proof of absence.
-    """
+    """Call-site audit: nobody inherits the parser's bare default."""
     import ast
 
     repo = Path(__file__).resolve().parents[1]

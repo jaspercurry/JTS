@@ -2,12 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for jasper.audio_control.renderer.RendererClient.
-
-Mocks at the I/O boundary: tmp_path-backed librespot state file
-(which the --onevent hook would write), asyncio.create_subprocess_exec for
-busctl, and the BlueZ A2DP probe.
-"""
+"""Tests for jasper.audio_control.renderer.RendererClient."""
 from __future__ import annotations
 
 import asyncio
@@ -120,11 +115,7 @@ async def test_selected_source_reads_mux_effective_source(
 
 
 async def test_selected_source_times_out_on_stalled_connect(renderer):
-    """A wedged mux listener must not hang the connect past its 1s bound.
-
-    VolumeObserver polls selected_source() every tick through a
-    cancellation-only chain (_tick -> active_source -> audible_source ->
-    here); an unbounded connect would make that loop immortal (#2003)."""
+    """A wedged mux listener must not hang the connect past its 1s bound."""
     async def _hang(*_a, **_kw):
         await asyncio.Event().wait()
 
@@ -174,8 +165,7 @@ async def test_active_renderers_resilient_to_missing_state_file(renderer):
     """If librespot state file is absent (daemon not started yet, or
     session never connected), the spotify probe returns False rather
     than raising — same fail-soft contract as the busctl and BlueZ
-    probes. (Direct probe-level coverage lives in test_source_state.py;
-    here we just pin the integration behaviour through active_renderers.)"""
+    probes."""
     with patch(
         "asyncio.create_subprocess_exec",
         new=_mock_subprocess(stdout=b""),
@@ -284,8 +274,7 @@ def test_parse_mpris_metadata_empty_input():
 async def test_active_renderers_when_busctl_missing(renderer):
     """If busctl can't be found (FileNotFoundError), the airplay probe
     must return False rather than propagating — same fail-soft contract
-    as the other probes. Probe-level coverage in test_source_state.py;
-    here we verify active_renderers stays consistent end-to-end."""
+    as the other probes."""
     # No librespot state file → spotify inactive
     with patch(
         "asyncio.create_subprocess_exec",

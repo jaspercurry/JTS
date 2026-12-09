@@ -5,8 +5,7 @@
 """`jasper.voice.control_socket.serve` — the six commands that had no pin
 against the real socket before this file (START, END, STATUS, CUE_PLAY,
 MUTE, UNMUTE), plus the unknown-command and handler-exception wire shapes
-and the 0660 socket mode. MEASURE_PAUSE/MEASURE_RESUME are already pinned
-against the real socket in test_voice_daemon_measurement_inflight.py.
+and the 0660 socket mode.
 """
 from __future__ import annotations
 

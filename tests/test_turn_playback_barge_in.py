@@ -22,9 +22,7 @@ async def _play_responses(*args, **kwargs):
 
 class _FakeTurn:
     """Yields a fixed burst of audio chunks; carries the interrupt event
-    the daemon would set via request_local_interrupt(). Generator-backed, so
-    the `Interruptible` reconcile half is a no-op here (`_QueueTurn` and
-    `_SeamTurn` below model the buffered and reconciling shapes)."""
+    the daemon would set via request_local_interrupt()."""
 
     def __init__(self, n_chunks: int = 3) -> None:
         self._chunks = [bytes(8) for _ in range(n_chunks)]
@@ -61,9 +59,7 @@ class _FakeTurn:
 class _QueueTurn:
     """Burst-delivery model: chunks sit in a queue (like the OpenAI/Grok
     adapter's ``_audio_q``) so ``drop_pending_audio`` can actually drain the
-    backlog. A plain generator (``_FakeTurn``) cannot model the post-flush
-    replay that A1 fixes, which is why the chunk-loop test above could pass
-    while the assistant talked over the user."""
+    backlog."""
 
     def __init__(self, n_chunks: int = 5) -> None:
         self._q: asyncio.Queue = asyncio.Queue()
@@ -282,15 +278,7 @@ def test_local_barge_in_chunk_loop_flushes():
 
 def test_local_barge_in_drops_buffered_audio_no_replay():
     """A1 regression: after a local-barge flush, the play loop must NOT
-    resume writing the provider's already-buffered backlog.
-
-    Burst-delivery providers (OpenAI/Grok) enqueue the whole response up
-    front, so without ``drop_pending_audio`` the flush is cosmetic — the loop
-    keeps writing the queued chunks and the assistant audibly talks over the
-    user. With the bug every queued chunk reaches the speaker (write_calls ==
-    5); the fix drains the backlog so only the pre-interrupt boundary chunk(s)
-    land (write_calls <= 2 — the +1 is the single chunk that can race through
-    before the interrupt branch is taken)."""
+    resume writing the provider's already-buffered backlog."""
     turn = _QueueTurn(n_chunks=5)
     tts = _chunk_barge_tts(turn)  # trips the interrupt during the first write
 
@@ -512,10 +500,7 @@ async def test_flush_exception_still_cancels_generation():
 class _NonInterruptibleTurn:
     """A provider that stops generation on the user's own voice
     (`owns_interruption`, e.g. OpenAI Live) implements NEITHER
-    `Interruptible` member — no no-op bodies, per ADR-0294. Unlike
-    `_SeamTurn`, this fake never defines `cancel_response` /
-    `truncate_assistant_audio` at all, so `isinstance(turn, Interruptible)`
-    is False and calling either would raise AttributeError."""
+    `Interruptible` member — no no-op bodies, per ADR-0294."""
 
     def __init__(self) -> None:
         self.cleared = 0
@@ -531,9 +516,7 @@ class _NonInterruptibleTurn:
 
 async def test_flush_for_interrupt_skips_the_seam_when_not_interruptible():
     """`_flush_for_interrupt` gates the reconcile on
-    `isinstance(turn, Interruptible)`. A turn shaped like OpenAI Live has
-    no seam methods at all, so if the gate were ever dropped this would
-    raise AttributeError instead of silently no-opping."""
+    `isinstance(turn, Interruptible)`."""
     turn = _NonInterruptibleTurn()
     tts = _tts()
 
@@ -559,12 +542,7 @@ def _completed_turn(pending: int) -> BaseLiveTurn:
 
 
 class _PollClock:
-    """The monotonic clock `idle_watchdog` reads once per poll.
-
-    Each read jumps `step` seconds, so every gap the watchdog measures is
-    far past the `response_stall_timeout` the test passes it, and
-    `on_poll` models what the playout consumer did in that gap. Real time
-    then plays no part in the verdict — only the poll ORDER does."""
+    """The monotonic clock `idle_watchdog` reads once per poll."""
 
     def __init__(self, *, step: float, on_poll=None) -> None:
         self._now = 0.0

@@ -2,12 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Integration tests for jasper.peering.daemon.
-
-Exercises the orchestrator end-to-end with a mocked transport: we
-monkey-patch the multicast transport so tests don't open real sockets.
-The state machine and dispatch logic run unmodified.
-"""
+"""Integration tests for jasper.peering.daemon."""
 from __future__ import annotations
 
 import asyncio
@@ -94,11 +89,7 @@ class _FakeTransport:
 
 
 async def _await_pending_epoch(d, timeout: float = 2.0) -> None:
-    """Block until the daemon publishes a pending epoch.
-
-    Raises TimeoutError if it never appears, so an arbitration that
-    fails to start fails the test loudly instead of racing a sleep.
-    """
+    """Block until the daemon publishes a pending epoch."""
     async def _poll() -> None:
         while d._pending_epoch is None:
             await asyncio.sleep(0)
@@ -107,12 +98,7 @@ async def _await_pending_epoch(d, timeout: float = 2.0) -> None:
 
 
 async def _await_state(d, want, timeout: float = 2.0) -> None:
-    """Block until the state machine reaches `want`.
-
-    The arb-window decision lands independently of the ARBITRATE RPC
-    (which can fail open first), so arming a state means waiting for
-    the machine, not for the RPC reply.
-    """
+    """Block until the state machine reaches `want`."""
     async def _poll() -> None:
         while d._sm.state is not want:
             await asyncio.sleep(0.001)
@@ -157,10 +143,7 @@ async def test_start_failure_unwinds_exactly_what_it_acquired(
     transport_torn_down,
 ):
     """However far start() got, stop() releases exactly that and no
-    more. The advert always goes: stop() is the only caller of
-    avahi.uninstall(), so whatever it skips leaves the box advertising
-    _jasper-peer._udp for a daemon that cannot arbitrate, until someone
-    edits it by hand."""
+    more."""
     bind_fails = interrupt_at == "multicast_bind"
     transport = _FakeTransport(
         raise_on_start=OSError("address in use") if bind_fails else None,
@@ -450,10 +433,7 @@ async def test_session_started_then_ended(daemon_setup):
 async def test_own_datagram_is_dropped_before_dispatch(daemon_setup):
     """IP_MULTICAST_LOOP=1 echoes every send back to us. A datagram whose
     sender is this speaker must not reach the state machine, or a peer
-    would ingest its own WAKE as a foreign report and self-CLAIM.
-
-    Pinned per verb because the sender id sits at a different attribute
-    path for WAKE (nested in the report) than for the flat verbs."""
+    would ingest its own WAKE as a foreign report and self-CLAIM."""
     d, transport = daemon_setup
     own = d._cfg.peer_id
     before = d._sm.state
@@ -516,10 +496,6 @@ async def test_terminal_wake_paths_resolve_arbitrate_as_lose(
     """Every wake path that declines to arbitrate must still resolve
     the ARBITRATE RPC as LOSE, without leaking a WAKE for a round we
     are not bidding in.
-
-    Leaving the future unresolved fails open to WIN once
-    ARBITRATE_RPC_TIMEOUT_SEC elapses, so the speaker that should have
-    stayed quiet answers alongside the one that won the round.
     """
     d, transport = daemon_setup
     if arm is not None:
@@ -595,10 +571,7 @@ async def test_arbitrate_timeout_fails_open_as_win(monkeypatch, daemon_setup):
 def test_arbitrate_rpc_timeout_strictly_above_max_arb_window():
     """DA-0020: the fail-open ARBITRATE RPC timeout must sit strictly
     ABOVE the widest configured arb window (the clamp ceiling), not
-    merely equal it. The state machine only emits StartSession/StandDown
-    when the arb-window timer fires; a timeout equal to the window max
-    (the old hardcoded 0.5 s == 500 ms clamp) could race the real
-    decision at the window boundary and fail open with a stale WIN."""
+    merely equal it."""
     from jasper.peering.config import ARBITRATE_RPC_MARGIN_SEC, MAX_ARB_WINDOW_MS
 
     assert daemon_mod.ARBITRATE_RPC_TIMEOUT_SEC > MAX_ARB_WINDOW_MS / 1000.0

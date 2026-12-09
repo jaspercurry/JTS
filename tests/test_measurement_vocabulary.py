@@ -2,33 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The measurement flow's household-facing vocabulary: the actor is the microphone.
-
-Issue #1941 R4, design principle 6: *"The actor is the microphone. Never 'the
-phone' in household-facing copy."* The instrument a household holds in front of
-the speaker is whatever browser can reach the wizard — the 2026-07-30 bench ran a
-**UMIK-2** while the wizard told the household its *phone* had drifted (#1924).
-A laptop is equally legal. So the copy names the microphone, or the measurement
-page, and never the shape of the device.
-
-**This guard is a curated constant list, deliberately NOT a repo-wide grep.**
-Roughly 800 occurrences of "phone" across the tree are internal and must stay:
-protocol keys (``phone-event``), wire error strings (``phone never armed``),
-element ids (``phone-mic-select``), mic-tier vocabulary (``MIC_TIERS``), and
-every source-of-a-phone surface that genuinely means a phone
-(Spotify Connect, Bluetooth pairing, AirPlay senders, OAuth hand-offs). A blanket
-scan would either fail on all of those or be silenced into uselessness.
-
-What it does instead: over an enumerated set of swept files it extracts **string
-literals only** — never comments, never docstrings, never identifiers — and fails
-on any standalone "phone"/"phones" that is not in an explicit allowlist of
-non-copy literals. Adding household copy that says "phone" to a swept surface
-therefore fails; renaming an internal identifier does not.
-
-Extending this: a new measurement surface with household copy belongs in
-``SWEPT_SURFACES``. A new protocol key or element id that must contain "phone"
-belongs in ``ALLOWED_PHONE_LITERALS`` *with a reason*.
-"""
+"""The measurement flow's household-facing vocabulary: the actor is the microphone."""
 
 from __future__ import annotations
 
@@ -125,11 +99,7 @@ ALLOWED_PHONE_LITERALS: dict[str, str] = {
 
 
 def _python_string_literals(source: str) -> list[str]:
-    """Every ``str`` constant in ``source`` except module/class/function docstrings.
-
-    Comments never reach the AST at all, so this cannot trip on decision
-    archaeology in a ``#`` block — only on something a surface can render.
-    """
+    """Every ``str`` constant in ``source`` except module/class/function docstrings."""
     tree = ast.parse(source)
     docstrings: set[int] = set()
     for node in ast.walk(tree):
@@ -157,12 +127,7 @@ _JS_STRING_RE = re.compile(
 
 
 def _blank_js_comments(source: str) -> str:
-    """Replace comment bodies with spaces, preserving every other character.
-
-    A character scanner rather than a line filter, because these modules carry
-    long ``//`` rationale blocks *and* trailing comments, and a naive filter
-    would either miss the trailing ones or eat code.
-    """
+    """Replace comment bodies with spaces, preserving every other character."""
     out = list(source)
     i, n = 0, len(source)
     state: str | None = None
@@ -220,14 +185,7 @@ _HTML_VISIBLE_ATTR_RE = re.compile(
 
 
 def _html_rendered_text(source: str) -> list[str]:
-    """What a household actually reads on the page.
-
-    Element text with ``<script>``/``<style>`` bodies dropped, plus the
-    attributes a browser surfaces (``aria-label``, ``title``, ``placeholder``,
-    ``alt``) — a screen-reader label is household copy as surely as a heading.
-    Inline script string literals are deliberately NOT scanned here: a page that
-    needs them scanned belongs in the JS list as its own module.
-    """
+    """What a household actually reads on the page."""
     body = _HTML_INERT_RE.sub(" ", source)
     return [
         _HTML_TAG_RE.sub(" ", body),
@@ -293,10 +251,6 @@ def test_allowlist_entries_are_still_used():
     """An exemption that no longer matches anything is stale — it outlived the
     string it excused, and a stale exemption is how a real offender slips in
     later under a name someone already agreed to ignore.
-
-    Matched against the EXTRACTED strings, not the raw file text: an exemption
-    whose only remaining home is a comment exempts nothing a household can read,
-    and should read as stale rather than as still-earning-its-keep.
     """
     corpus = "\n".join(
         text for name in SWEPT_SURFACES for text in _readable_strings(name)

@@ -3,28 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """#2291 Phase 5a-ii: what a session plays, how loud, and for which phase.
-
-Level policy and program composition live in
-:mod:`jasper.active_speaker.crossover_v2.programs`.  Two kinds of pin, in the
-order a reviewer should read them:
-
-1. **Regression pins.** The composed programs' current ``stimulus_id``s and
-   segment gains, written as literals rather than recomputed, because a pin
-   that derives its expectation from the code under test pins nothing.  A
-   ``stimulus_id`` hashes the schedule and every segment's gain but not the
-   session fader (#5012); a change that moves one recomputes it by composing
-   this fixture and says why.
-2. **The courtesy-prelude rule** (#1677, ADR-0417) — the prelude announces a
-   run, not a capture, so it rides only the take that opens one.  Pinned against
-   the goldens in both directions: restoring the prelude reproduces the
-   shipped id byte for byte, which is what makes "only the prelude moved" a
-   measurement rather than a claim.
-
-The fixture deliberately covers BOTH level regimes, because they are
-discriminating in opposite directions: at the deep-cap corner (the JTS3 shape,
-tweeter at −65 dBFS) the min-cap clamp binds and swallows ``extra_backoff_db``
-entirely, so a dropped backoff would be invisible there; at the unclamped corner
-it shows through.  A pin at one corner only would pass over half the policy.
+See ADR-0417.
 """
 
 from __future__ import annotations
@@ -238,11 +217,6 @@ def test_a_summed_retake_plays_the_peak_it_asks_for(asked_db, played_db):
 def test_only_the_prelude_moved_under_an_unannounced_take(phase, scope, announced):
     """An unannounced take ships its own id, and announcing it gives the
     announced one: MEASURE's old id, and a summed pose VERIFY's.
-
-    The rule's whole scope claim, measured. Announcing the take must reproduce
-    the ``GOLDEN_DEEP_CAP`` id byte for byte — a SHA-256 over the entire
-    schedule including every segment's gain — so no frequency, duration, or
-    level moved with the prelude.
     """
     def composed(courtesy_prelude: bool) -> str:
         spec = MeasureSpec(kind="baseline", program_phase=phase, graph_scope=scope,
@@ -253,15 +227,7 @@ def test_only_the_prelude_moved_under_an_unannounced_take(phase, scope, announce
 
 
 def test_the_summed_sweep_is_clamped_to_the_most_restrictive_cap():
-    """The one level guard on the post-apply sweep, asserted as a number.
-
-    VERIFY plays through the applied production graph with no play-time
-    admission gate, so this clamp is the only thing between a deep-cap
-    compression driver and the shared reference base. With the tweeter at
-    −65 dBFS and the session at −20, the admissible digital gain is
-    ``−65 − (−20) − 0.01`` = −45.01 dBFS, and every level in the program —
-    sweep and both pilots — must sit at or under it.
-    """
+    """The one level guard on the post-apply sweep, asserted as a number."""
     program = _excitation(CAPS).verify_program(courtesy_prelude=True)
     gains = [seg.gain_db for seg in program.segments if seg.gain_db]
 
@@ -309,12 +275,7 @@ def test_the_clamp_holds_the_effective_peak_under_the_cap(
 
 
 def test_the_backoff_is_swallowed_when_the_cap_already_binds():
-    """A retry's extra backoff cannot make a clamped program louder OR quieter.
-
-    Recorded because it surprised the extraction's own dual-run: at the deep-cap
-    corner the clip-retry rearm composes a byte-identical program, so a pin that
-    only looked here would pass over a DELETED ``extra_backoff_db``.
-    """
+    """A retry's extra backoff cannot make a clamped program louder OR quieter."""
     ex = _excitation(CAPS)
 
     assert (
@@ -451,10 +412,6 @@ def test_a_branch_take_the_plan_host_composes_is_admitted(tmp_path, row):
     """The PRODUCTION composer, not the builder. ``compose_plan_program`` is what
     ``bind_production_play`` plays, and the same session's admission has to
     accept what it composed.
-
-    The registry row decides WHICH two targets sound: ``front_rear`` excites the
-    two woofers and leaves the tweeter alone, and it reaches the composer and the
-    emitted graph through the spec, never through the box's acoustic roles.
     """
     from jasper.active_speaker.program_admission import readmit_summed_program_from_wav
     from jasper.audio_measurement.program import write_program_wav
@@ -613,9 +570,7 @@ def test_a_near_field_take_plays_the_peak_it_asks_never_above_its_ceiling(cap_db
 def test_a_driver_poses_first_play_is_its_level_probe(cap_dbfs, scope_gains_db, stimulus, band_hz):
     """With no level asked, a driver pose plays its level probe: its take's band,
     bursts rising at most MAX_STEP_DB from −60 dBFS at the output to its take's
-    own ceiling, no two of one length (ADR-0365, ADR-0403 §4). A near-field take
-    sweeps to 2 kHz; a far-field one sweeps MEASURE's band (#5696), both inside
-    the driver's own."""
+    own ceiling, no two of one length (ADR-0365, ADR-0403 §4)."""
     excitation, spec = _near_field_rear(cap_dbfs, stimulus)
     spec = replace(spec, scope_gains_db=scope_gains_db)
     probe = program_for_spec(spec, excitation, None)
@@ -701,10 +656,8 @@ def test_the_seam_reserves_the_bass_boost_on_each_bass_output_a_branch_plays(lay
 def test_a_branch_take_finds_its_level_from_a_drivers_probe_of_each_branch(take_band_hz, probe_bands_hz):
     """A branch set's first take plays each branch alone first: the probe a
     driver's pose plays, on the drivers graph, measuring no candidate, over the
-    take's own band within that driver's, down to its floor. A take that states
-    no band sweeps every role's whole band, so its probes sweep their drivers'.
-    The take has no probe of its own and plays at its ceiling until a level is
-    asked (ADR-0403 §3)."""
+    take's own band within that driver's, down to its floor.
+    See ADR-0403."""
     targets = ("woofer", "woofer:rear")
     bands = dict(zip(targets, (FrequencyBand(20.0, 4000.0), FrequencyBand(30.0, 3000.0))))
     excitation = SessionExcitation((RoleBand("woofer", 0, bands["woofer"]),), dict.fromkeys(targets, 0.0), -20.0,
@@ -732,8 +685,7 @@ def test_a_branch_take_finds_its_level_from_a_drivers_probe_of_each_branch(take_
 def test_a_one_driver_take_routes_its_target_alone(rear, target):
     """The protected neutral graph a one-driver take plays through sources that
     target's output from program channel 0 and parks every other declared
-    output. An unfitted rear keeps its terminal mute unless it is the target.
-    The capture stays at the ring's width and the volume ceiling at 0 dB."""
+    output. An unfitted rear keeps its terminal mute unless it is the target."""
     topology, safety, targets = _profile_and_targets(rear=rear, woofer_floor=20, woofer_upper=4000)
     preset = _rear_pair("mono")[0] if rear else _preset()
     profile = MeasurementGraphProfile(
@@ -791,13 +743,8 @@ def test_no_take_plays_above_its_ceiling_at_any_level_asked(fader_db):
     scale under that driver's cap, since the seat-equivalent cap is removed
     (ADR-0403 §4); each MEASURE driver at or under its own CHECK plan, moved with
     the level asked, under its cap; and every other take at or under the
-    seat-equivalent level under the tightest cap. CHECK, whose graph's level is
-    unknown, stays its blind cut lower.
-
-    Every probe's first burst plays at −60 dBFS at the output, or at its ceiling
-    when that is lower, and each burst at most 6 dB over the one before. On fake
-    chains from a seat to 15 mm, its first burst reads under the ramp bound (76 dB
-    under the 85 dB stop), which ends the bursts after it (ADR-0405)."""
+    seat-equivalent level under the tightest cap.
+    See ADR-0405."""
     topology, safety, targets = _profile_and_targets(rear=True, woofer_floor=30, woofer_upper=4000,
                                                      max_sweep_duration_s=8)
     bands = {target: resolve_driver_excitation_ceilings(safety, fingerprint, program_admission=True)[0]

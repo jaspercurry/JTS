@@ -29,13 +29,7 @@ def _parse_env_example():
 
 @pytest.fixture(autouse=True)
 def _default_voice_provider(monkeypatch):
-    """Set JASPER_VOICE_PROVIDER=gemini for every test in this module.
-
-    The Config no longer has an implicit "gemini" default — production
-    forces the wizard to write the value to
-    /var/lib/jasper/voice_provider.env. Tests that explicitly delenv
-    or setenv `JASPER_VOICE_PROVIDER` override this fixture, which is
-    what the "unset" assertion tests want."""
+    """Set JASPER_VOICE_PROVIDER=gemini for every test in this module."""
     monkeypatch.setenv("JASPER_VOICE_PROVIDER", "gemini")
 
 
@@ -205,14 +199,7 @@ def test_an_unusable_voice_provider_raises_the_setup_exception(
     provider, key, monkeypatch,
 ):
     """The type is the routing: `daemon_main.main()` catches
-    VoiceProviderNotConfigured, cues the voice-wizard park and exits 78. A
-    bare RuntimeError for any of these shapes would traceback to exit 1
-    instead, and jasper-voice.service climbs Restart=on-failure to
-    StartLimitAction=reboot with nothing spoken (non-negotiable 6).
-
-    A provider chosen with its key left blank is the same fact as no
-    provider — first-time setup did not finish — so it takes the wizard cue
-    rather than the generic diagnostics one."""
+    VoiceProviderNotConfigured, cues the voice-wizard park and exits 78."""
     if provider is None:
         monkeypatch.delenv("JASPER_VOICE_PROVIDER", raising=False)
     else:
@@ -350,8 +337,7 @@ def test_tts_outputd_socket_env(monkeypatch):
 def test_spend_cap_safety_multiplier_below_one_raises(monkeypatch):
     """A safety multiplier < 1.0 would weaken the cap — reject it loudly
     at startup so a typo (or 0, which would otherwise silently disable
-    the breaker) surfaces instead of quietly degrading spend protection.
-    Disabling the cap is solely JASPER_DAILY_SPEND_CAP_USD=0's job."""
+    the breaker) surfaces instead of quietly degrading spend protection."""
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
     monkeypatch.setenv("JASPER_DAILY_SPEND_CAP_SAFETY_MULTIPLIER", "0")
     with pytest.raises(RuntimeError, match="SAFETY_MULTIPLIER"):
@@ -379,8 +365,7 @@ def test_wake_threshold_default_matches_env_example(monkeypatch):
     """install.sh seeds /etc/jasper/jasper.env from .env.example as the FIRST
     EnvironmentFile, so a code default that diverges from .env.example means
     production silently runs the .env.example value while code+docs claim the
-    code one. Guard the load-bearing wake threshold against that drift —
-    codify, don't memorise."""
+    code one."""
     for var in ["GEMINI_API_KEY", "JASPER_WAKE_THRESHOLD"]:
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
@@ -423,10 +408,7 @@ def test_secret_fields_excluded_from_repr(monkeypatch, render):
 
 
 def test_config_import_chain_does_not_require_httpx():
-    """Config and transit parser imports must not require httpx.
-
-    Run in a subprocess with httpx poisoned in sys.modules so an installed
-    copy cannot mask a module-level import."""
+    """Config and transit parser imports must not require httpx."""
     import subprocess
     import sys
 

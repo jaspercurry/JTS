@@ -183,12 +183,7 @@ def test_fsync_directory_tolerance_contract(
 
 @pytest.fixture
 def foreign_parent_gid(tmp_path, monkeypatch):
-    """Make ``tmp_path`` report a group the writing process is NOT in.
-
-    On a dev box a new file already inherits the test user's gid, so against
-    the real parent group neither the publish nor the denial path is
-    observable: the helper short-circuits before it ever chgrps.
-    """
+    """Make ``tmp_path`` report a group the writing process is NOT in."""
 
     gid = os.stat(tmp_path).st_gid + 1
     real_stat = os.stat
@@ -255,8 +250,7 @@ def test_writers_publish_parent_group_by_default(
 ):
     """Every publishing writer defaults to ``group_from_parent=True``, so a
     root-run wizard or installer cannot publish root:root into a state
-    directory a non-root daemon reads. Omitting the kwarg must behave exactly
-    like passing True."""
+    directory a non-root daemon reads."""
     path = tmp_path / "wizard.env"
     fchowns: list[tuple[int, int, int]] = []
     monkeypatch.setattr(
@@ -831,9 +825,7 @@ def test_locked_transform_absent_file_is_empty_dict(tmp_path):
 
 def test_locked_transform_serializes_concurrent_read_modify_writes(tmp_path):
     """N threads each add a distinct key via a read-modify-write with a sleep
-    between the (internal) read and write. The shared flock must serialize
-    them so NO update is lost — this is the exact two-writer shape weather.env
-    faces from weather_setup + transit_setup."""
+    between the (internal) read and write."""
     path = tmp_path / "weather.env"
     path.write_text("", encoding="utf-8")
     n = 12
@@ -865,9 +857,7 @@ def test_locked_upsert_preserves_the_targets_owner_and_surrounding_text(
     place: comments/order survive the edit, and so does the owner install gave
     it (``root:jasper 0640`` inside a ``root:root`` directory — republished by
     parent group alone it would revert to root and lock the non-root status
-    daemons out). The MODE is still asserted, which is what repairs a file
-    another writer left too narrow. Real chown needs root, so this pins the
-    CALL."""
+    daemons out)."""
 
     path = tmp_path / "outputd.env"
     path.write_text("# owned by the reconciler\nKEEP=yes\nDROP=1\n", encoding="utf-8")
@@ -941,8 +931,7 @@ def test_locked_upsert_publishes_an_emptied_file_unless_asked_to_delete_it(tmp_p
 def test_both_env_readers_resolve_one_written_file_identically(tmp_path, value):
     """``atomic_io`` and ``env_file`` are two doors onto the same
     ``EnvironmentFile``; a value written once must read back the same through
-    either. Quoted values are the case that divided them — the bash writer
-    (``deploy/lib/jasper-env-file.sh``) quotes, so they reach these files."""
+    either."""
 
     path = tmp_path / "shared.env"
     path.write_text(format_env_text({"K": value}), encoding="utf-8")

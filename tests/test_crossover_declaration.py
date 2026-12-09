@@ -1,22 +1,4 @@
-"""What ``/sound`` declares, what a candidate crosses at, and the difference.
-
-These pin ``jasper.active_speaker.crossover_declaration`` — the module that
-decides whether an apply owes the Sound declaration a write, and refuses one
-that would put a crossover below the protected driver's declared floor.
-
-Two properties are load-bearing enough to name:
-
-* **A candidate measured where Sound declares asks for nothing.** That is every
-  shipped session, and it is what keeps the apply path byte-identical to what
-  it did before this seam existed. A regression here would start writing the
-  declaration on ordinary applies.
-* **The preset/declaration vocabularies are inverses, verified rather than
-  asserted.** ``staging`` compiles ``filter_type``/``slope_db_per_octave`` into
-  ``target_type``/``order``; this module reads them back the other way. If the
-  two ever disagree, a declaration write would land a crossover that recompiles
-  into a different preset — and ``baseline_profile``'s whole-preset equality
-  guard would block the apply with nothing on screen explaining why.
-"""
+"""What ``/sound`` declares, what a candidate crosses at, and the difference."""
 
 from dataclasses import dataclass, replace
 
@@ -43,13 +25,7 @@ from jasper.active_speaker.declaration_vocabulary import (
 
 @dataclass(frozen=True)
 class _Preset:
-    """The two fields every reader in this module actually touches.
-
-    A real ``ActiveSpeakerPreset`` needs a topology, a channel map and a valid
-    driver set to construct; none of that participates in the crossover/floor
-    comparison, and building it would make these tests fail for reasons that
-    have nothing to do with what they assert.
-    """
+    """The two fields every reader in this module actually touches."""
 
     crossover_regions: tuple
     drivers: dict
@@ -95,14 +71,7 @@ def _draft(*, fc_hz=2500.0, slope=24.0, filter_type="Linkwitz-Riley",
 
 @pytest.mark.parametrize("order", [2, 4, 8])
 def test_declaration_slope_round_trips_through_stagings_own_compiler(order):
-    """The inverse is VERIFIED, not asserted.
-
-    ``order * 6`` is only the right declared slope while ``staging`` still
-    reads that number back as this order. Pinning the round trip rather than
-    the arithmetic means a change to the compiler's accepted set fails here
-    instead of silently producing a declaration that compiles to a different
-    filter.
-    """
+    """The inverse is VERIFIED, not asserted."""
     slope = declaration_slope_db_per_octave(order)
     assert slope == float(order) * 6.0
     assert _slope_to_lr_order(slope) == order
@@ -110,12 +79,7 @@ def test_declaration_slope_round_trips_through_stagings_own_compiler(order):
 
 @pytest.mark.parametrize("order", [0, 1, 3, 5, 6, -4, None, True, 4.0, "4"])
 def test_declaration_slope_refuses_an_order_staging_cannot_compile(order):
-    """An order outside 2 / 4 / 8 has no declared spelling — and gets none.
-
-    Inventing one would put a slope into ``/sound`` that the next compile
-    refuses, which surfaces to the household as a blocked apply with a correct
-    declaration on screen.
-    """
+    """An order outside 2 / 4 / 8 has no declared spelling — and gets none."""
     assert declaration_slope_db_per_octave(order) is None
 
 
@@ -129,12 +93,7 @@ def test_declaration_filter_type_round_trips_and_refuses_the_unsupported():
 
 @pytest.mark.parametrize("spelling", ["LR", "lr", "linkwitz riley", "Linkwitz-Riley"])
 def test_a_households_own_spelling_is_not_a_crossover_change(spelling):
-    """Every spelling `staging` compiles is the same filter to this seam.
-
-    Comparing the raw strings would make an ordinary apply rewrite `/sound` and
-    stash a change record for a change nobody made — a household who typed "LR"
-    into their draft would get their crossover "changed" to itself.
-    """
+    """Every spelling `staging` compiles is the same filter to this seam."""
     assert declaration_change_for_candidate(
         source_preset=_preset(_region()), design_draft=_draft(filter_type=spelling)
     ) is None
@@ -161,13 +120,7 @@ def test_preset_geometry_speaks_the_declarations_vocabulary():
     pytest.param(_preset(_region(target_type="Butterworth")), id="unknown_type"),
 ])
 def test_preset_geometry_refuses_what_it_cannot_state_as_a_declaration(preset):
-    """Each of these is a real refusal, not a gap.
-
-    A three-way's declaration has two entries and this seam writes one; an
-    order or type Sound has no spelling for cannot be declared at all. The
-    alternative to ``None`` in every case is guessing what ``/sound`` should
-    say, which is how a declaration stops describing the graph.
-    """
+    """Each of these is a real refusal, not a gap."""
     assert preset_crossover_geometry(preset) is None
 
 
@@ -196,12 +149,7 @@ def test_declared_geometry_reads_the_matching_entry():
     pytest.param(_draft(fc_hz=10**400), id="huge_int_frequency"),
 ])
 def test_declared_geometry_refuses_an_entry_it_cannot_fully_read(draft):
-    """An entry missing any of the three fields is left alone, not completed.
-
-    ``design_draft`` drops empty fields on save, so a partially-declared
-    crossover is a real shape — and the honest response to it is to write
-    nothing, because a slope nobody declared is a number nobody chose.
-    """
+    """An entry missing any of the three fields is left alone, not completed."""
     assert declared_crossover_geometry(draft, ("woofer", "tweeter")) is None
 
 
@@ -216,11 +164,7 @@ def test_two_entries_for_one_role_pair_are_ambiguous_not_first_wins():
 
 
 def test_a_candidate_measured_where_sound_declares_asks_for_nothing():
-    """The invariant that keeps every shipped apply unchanged.
-
-    If this ever returns a change, ordinary applies start writing ``/sound``
-    and stashing a change record for a change that was never made.
-    """
+    """The invariant that keeps every shipped apply unchanged."""
     assert declaration_change_for_candidate(
         source_preset=_preset(_region()), design_draft=_draft()
     ) is None
@@ -237,13 +181,7 @@ def test_a_frequency_the_declaration_does_not_carry_is_a_change():
 
 
 def test_a_slope_the_declaration_does_not_carry_is_also_a_change():
-    """The half with no route before this seam.
-
-    Slope compiles into ``CrossoverRegion.order``, which participates in
-    ``baseline_profile``'s whole-preset equality guard exactly as ``fc_hz``
-    does — so a candidate measured at another slope is as unapplyable as one
-    measured at another corner until the declaration carries it.
-    """
+    """The half with no route before this seam."""
     change = declaration_change_for_candidate(
         source_preset=_preset(_region(order=2)), design_draft=_draft()
     )
@@ -262,11 +200,7 @@ def test_a_frequency_inside_the_declared_tolerance_is_the_same_corner():
 
 
 def test_a_crossover_at_the_declared_floor_is_allowed():
-    """The 2026-08-17 owner ruling: a driver rated to cross at 2500 may.
-
-    A strict comparison here would refuse the very crossover the manufacturer
-    published, which is the nanny behaviour the never-nanny ruling excludes.
-    """
+    """The 2026-08-17 owner ruling: a driver rated to cross at 2500 may."""
     assert_crossover_honours_declared_floor(
         _preset(_region(fc_hz=2500.0), floor_hz=2500.0)
     )

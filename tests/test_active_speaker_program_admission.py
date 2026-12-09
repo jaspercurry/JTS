@@ -394,17 +394,7 @@ def test_asymmetric_caps_woofer_reaches_reference_while_tweeter_lands_at_cap():
 def test_jts3_derived_ceiling_flows_through_production_composition_and_admission():
     """W6.5: the JTS3 shape (woofer cap -8, the tweeter declaring no level
     limit) with the DECLARED sensitivities (woofer 83.3 dB, tweeter 108.5 dB --
-    25.2 dB delta). Caps are resolved the way the production conductor context
-    resolves them (``program_admission=True``), and the gain plan is clamped through the
-    production ``back_off_gain`` derivation against those caps -- NOT a
-    hand-fed number -- so this pins that the derived -33.2 ceiling
-    (-8 - 25.2, the sensitivity arithmetic with no hedge over it) actually
-    drives what gets composed, then admits end-to-end.
-
-    The provisional -35 dBFS absolute hedge that used to clamp this by a
-    further 1.8 dB was retired 2026-08-20; this is the end-to-end mutation
-    guard for that retirement -- restore the hedge and every number below
-    moves.
+    25.2 dB delta).
     """
     from jasper.active_speaker.crossover_v2.programs import back_off_gain
     from jasper.audio_measurement.program import BASE_STIMULUS_PEAK_DBFS
@@ -475,9 +465,7 @@ def test_channel_manifest_peak_mismatch_refuses():
 
 def test_courtesy_prelude_still_catches_energy_outside_both_stimulus_and_tone():
     """The fix narrows the mask to the tone's own window -- it must not
-    accidentally silence the out-of-segment check altogether. Energy leaked
-    into the courtesy_gap silence (AFTER the tone, before the rest of the
-    program) still refuses."""
+    accidentally silence the out-of-segment check altogether."""
     topology, profile, targets = _profile_and_targets()
     sv = SESSION_VOLUME_DB
     prog = _measure_program(sv, courtesy_prelude=True)
@@ -496,11 +484,7 @@ def test_courtesy_prelude_tampered_louder_than_cap_is_refused():
     """Defense in depth: the whole-file per-channel peak check reads the
     ACTUAL rendered bytes regardless of segment kind, so an (impossible via
     the real composer, but defensively tested) over-loud tone is still
-    caught the same way a tampered stimulus would be. Tampers the TWEETER
-    channel specifically -- its -65 dB cap is far tighter than the -20 dB
-    session volume alone would already enforce on the woofer channel (whose
-    0 dB cap a full-scale sample can't exceed once the session volume folds
-    in), so this is the channel that actually exercises CHANNEL_PEAK_OVER_CAP."""
+    caught the same way a tampered stimulus would be."""
     topology, profile, targets = _profile_and_targets()
     sv = SESSION_VOLUME_DB
     prog = _measure_program(sv, courtesy_prelude=True)
@@ -607,23 +591,7 @@ def test_readmit_wrong_shape_wav_is_refused(tmp_path):
 
 
 def test_solved_gain_at_a_deep_driver_cap_is_admitted_in_the_effective_frame():
-    """A solved MEASURE gain NUMERICALLY above a driver's cap is admissible.
-
-    The 2026-08-23 jts3 b0 walk refused with
-    ``program_segment_outside_limits`` and was triaged as "the woofer's solved
-    ``-6.0`` sits 2.0 dB over its declared ``max_effective_peak_dbfs`` of
-    ``-8.0``, so the level solver must learn about the cap". Those two numbers
-    are not comparable: a solved gain is a per-segment DIGITAL gain, and the
-    cap bounds the EFFECTIVE peak, which ``_driver_segment_peak_dbfs`` builds as
-    ``segment.gain_db + session_volume_db``. At that session's ``-12.5`` dB
-    volume the woofer segment lands at ``-18.5`` dBFS effective — 10.5 dB
-    UNDER its cap — and the program is ADMITTED.
-
-    Pinned so the comparison cannot be "fixed" into existence later: clamping a
-    solved gain directly to ``max_effective_peak_dbfs`` would drive MEASURE
-    quieter by exactly the session volume, which is the SNR collapse the level
-    solve exists to prevent.
-    """
+    """A solved MEASURE gain NUMERICALLY above a driver's cap is admissible."""
     from jasper.active_speaker.crossover_v2.programs import back_off_gain
 
     topology, profile, targets = _profile_and_targets(woofer_peak=-8.0)
@@ -1250,9 +1218,8 @@ def test_a_tweeter_without_a_declared_sensitivity_refuses_by_name_before_it_play
 
 def _cardioid_solo_take(monkeypatch, target, *, rear_peak=None, stimulus_dbfs=0.0):
     """A one-driver take composed the production way: the real conductor
-    context of a cardioid cabinet, its session excitation, the plan host. It
-    asks for the loudest level its ceiling allows; asking none composes the
-    pose's level probe (ADR-0365)."""
+    context of a cardioid cabinet, its session excitation, the plan host.
+    See ADR-0365."""
     from jasper.active_speaker.crossover_v2.journey import PHASE_LATERAL
     from jasper.web.correction_run_host import compose_plan_program
 
@@ -1283,8 +1250,7 @@ def test_a_one_driver_take_is_composed_from_its_own_target_and_admitted(tmp_path
     its pilots and three bit-identical sweeps on its target alone, on channel
     0 of a program as wide as its graph's capture, inside the band and
     duration limit the conductor resolved for THAT target, and is admitted
-    against that target's own declared caps, as is the pose's level probe.
-    Every silence after its first sound is short."""
+    against that target's own declared caps, as is the pose's level probe."""
     from jasper.audio_measurement.excitation import NEAR_FIELD_SILENCE_S
 
     topology, safety, context, spec, _excitation, program = _cardioid_solo_take(monkeypatch, target)
@@ -1494,8 +1460,7 @@ def _admit_rear_take(tmp_path, branch_channels, *, graph=None, layout="mono"):
 def test_rear_declared_topology_is_admitted_with_the_rear_parked(tmp_path):
     """A rear woofer is a THIRD physical target of a two-way speaker, so the
     admission map is 1:1 over targets and the crossover take is no longer
-    refused as unmapped. The rear, which no branch names, is admitted carrying
-    zero excitation — consistent with the terminal mute it still ends in."""
+    refused as unmapped."""
     targets, program, admission = _admit_rear_take(tmp_path, CROSSOVER_TAKE)
     assert set(targets) == {"woofer", "tweeter", "woofer:rear"}
     assert admission.allowed, admission.to_dict()
@@ -1540,10 +1505,7 @@ def test_a_stereo_cabinet_pair_cannot_be_admitted_through_one_group_map(tmp_path
 def test_a_rear_the_take_excites_is_emitted_and_admitted_un_muted(tmp_path, names_the_rear):
     """End to end on the REAL emitter path. A take measuring the rear drives it
     on its own program channel, so ADR-0316's terminal mute would record
-    silence, and there is no document yet — the take exists to author one. The
-    emitter leaves it un-muted only because the take named it; the same graph
-    with the mute back is refused, because a routed-but-muted branch measures
-    nothing."""
+    silence, and there is no document yet — the take exists to author one."""
     topology, safety, targets, graph = _rear_take_inputs(CARDIOID_TAKE)
     assert "as_out2_rear_pending_mute" not in yaml.safe_load(graph)["filters"]
     if not names_the_rear:
@@ -1707,9 +1669,7 @@ def _split_sources(graph_text, output_index):
 async def test_a_fresh_cardioid_base_admits_every_take_with_its_muted_rear_parked(tmp_path, monkeypatch, take):
     """#6113: on a cardioid whose rear stays muted until cardioid tuning is
     applied, each program's take is built, composed and admitted the production
-    way. A summed take excites the front drivers only; a take that measures the
-    rear plays it on its own; no other take feeds the rear. The park moves no
-    sound: each take's PCM is byte-identical to what the unparked graphs compose."""
+    way."""
     topology, safety, context, profile, candidate = _fresh_cardioid(monkeypatch)
     shape, excited = FRESH_CARDIOID_TAKES[take]
     spec = _fresh_take(shape, candidate.fingerprint)
@@ -1766,10 +1726,8 @@ ALONE_CEILINGS = {
 async def test_each_branch_alone_plays_under_the_ceiling_admission_holds_its_take_to(tmp_path, monkeypatch, case):
     """ADR-0407: a branch take composed and admitted the production way plays each
     branch alone at its own level, under the tightest cap of the take's two
-    branches less the bass reserve each output keeps. Admission holds every
-    channel of the take to that ceiling, so its sum plays under every driver's cap
-    less that reserve too (ADR-0408). The rear stage a pair take clears holds
-    neither branch (ADR-0386)."""
+    branches less the bass reserve each output keeps.
+    See ADR-0408, ADR-0386."""
     take, (woofer_cap, tweeter_cap), fader, levels, sum_dbfs, layers, alone, summed = ALONE_CEILINGS[case]
     topology, safety, context, profile, candidate = _fresh_cardioid(
         monkeypatch, woofer_peak=woofer_cap, tweeter_peak=tweeter_cap)

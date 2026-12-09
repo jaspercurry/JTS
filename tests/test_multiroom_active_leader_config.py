@@ -3,11 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Active-LEADER CamillaDSP apply/restore arm (distributed-active Stage B / Slice
-5). Pins the fail-closed GATE (build + RE-PROVE BOTH camilla#1's program bake AND
-camilla#2's driver-domain graph — either failing refuses the bond), the bake
-apply + stash, the crossover statefile re-seed (the never-flat guarantee for an
-armed camilla#2), and the unbond restore (always an ACTIVE graph, never passive,
-re-using the shared follower_config ladder)."""
+5)."""
 from __future__ import annotations
 
 from jasper.platform import atomic_io
@@ -149,9 +145,7 @@ def _fake_apply_dsp_config():
 def test_precheck_emits_reproves_both_configs(monkeypatch, tmp_path) -> None:
     """Happy path: precheck builds camilla#2's driver-domain graph AND camilla#1's
     program bake, RE-PROVES BOTH with the real classifier, and returns both
-    paths. The driver-domain config captures the grouping ring and carries
-    NO leader-baked program domain; the bake is a File sink writing the snapfifo
-    (NOT a DAC)."""
+    paths."""
     from jasper.multiroom.grouping_ring import (
         GROUPING_RING_FORMAT,
         GROUPING_RING_PCM,
@@ -480,10 +474,7 @@ def test_precheck_bad_channel_fails_closed_as_leader_error(monkeypatch, tmp_path
 
 def test_precheck_fails_closed_when_snapcast_missing(monkeypatch, tmp_path) -> None:
     """JTS5 incident (2026-06-23): an active leader hosts the wire (snapserver) +
-    plays its own channel (snapclient). With EITHER binary absent there is no FIFO
-    reader for camilla#1's bake, so the bake can't release the DAC and arming
-    camilla#2 onto the DAC would fight camilla#1 and exhaust its recovery
-    budget. Refuse the bond UP FRONT (stay solo-active)."""
+    plays its own channel (snapclient)."""
     topology = _dual_apple_topology()
     draft = _draft(topology)
     preview = build_crossover_preview(draft)

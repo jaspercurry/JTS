@@ -57,12 +57,7 @@ def test_single_flight_cache_does_not_cache_failures():
 
 
 def test_single_flight_cache_waiter_gives_up_on_a_wedged_compute():
-    """A waiter must not park past the compute's budget.
-
-    It serves the last value instead, because the alternative is holding a
-    bounded request worker — and, with enough waiters, the control plane —
-    on one compute that overran. Retire with the cache's wait timeout.
-    """
+    """A waiter must not park past the compute's budget."""
     cache = SingleFlightTTLCache(ttl_sec=0.0, wait_timeout_sec=0.05)
     assert cache.get_or_compute(lambda: "first") == "first"
 

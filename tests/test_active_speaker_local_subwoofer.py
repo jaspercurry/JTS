@@ -2,17 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Keystone safety net for the LOCAL subwoofer + bass-management feature.
-
-The emitter (``camilla_yaml``) and the matched graph re-proof
-(``runtime_contract.classify_camilla_graph`` via ``graph_safety``) are built
-together so they cannot drift: this module emits a sub-bearing baseline config,
-re-proves it against the saved topology (must be allowed), then TAMPERS each half
-of the single bass-management crossover and proves the re-proof fails closed.
-
-There is NO hardware validation for this subsystem — these emit<->re-proof
-round-trips ARE the safety net (a wrong crossover blows a driver).
-"""
+"""Keystone safety net for the LOCAL subwoofer + bass-management feature."""
 
 from __future__ import annotations
 
@@ -86,12 +76,7 @@ def _stereo_topology(
     subwoofer: bool = True,
     sub_crossover_fc_hz: float | None = None,
 ) -> OutputTopology:
-    """Stereo mains on the bench DAC8x, with an optional local sub.
-
-    NOT ``tests.active_speaker_fixtures.mono_output_topology``: every graph in
-    this module is stereo — one group per side, and a sub fed by the clip-safe
-    L+R sum — which that single-group builder cannot express.
-    """
+    """Stereo mains on the bench DAC8x, with an optional local sub."""
 
     roles = ["woofer", "tweeter"] if mode == "active_2_way" else ["full_range"]
     width = len(roles)
@@ -645,13 +630,7 @@ def test_sub_baseline_reproof_blocks_split_crossover_corner(topology_fn, preset_
 def test_commissioning_reproof_blocks_audible_sub_without_band_limit() -> None:
     """A subwoofer output that is UNMUTED (audible) in a commissioning/startup
     graph MUST be band-limited (LR4 low-pass) + excursion-limited — the
-    non-baseline analogue of the baseline sub guard. The honest emitter keeps the
-    sub muted in the commissioning sequence, but restore_active_camilla_solo loads
-    a guarded_commissioning graph off disk, so a corrupted/tampered statefile that
-    unmutes the sub AND drops its low-pass (a full-range feed to a powered sub)
-    must be rejected — mirroring the tweeter audible guard. (This is the
-    commissioning-path counterpart to the baseline sub-guard tamper tests above,
-    which only protect the durable-baseline class.)"""
+    non-baseline analogue of the baseline sub guard."""
     from jasper.active_speaker.camilla_yaml import (
         emit_active_speaker_commissioning_config,
     )
@@ -682,14 +661,7 @@ def test_commissioning_reproof_blocks_audible_sub_without_band_limit() -> None:
 
 
 def test_commissioning_reproof_blocks_audible_sub_with_high_corner() -> None:
-    """An audible sub's low-pass CORNER is bounded, not just its presence. A
-    degenerate high corner (a 20 kHz "low-pass" = effectively full-range to a bass
-    driver) must be rejected: for a sub LOW-pass a higher corner is LESS protective
-    (the opposite direction from a tweeter high-pass), so the commissioning guard
-    caps the corner at the legal sub-crossover ceiling. (The baseline class bounds
-    the corner via bass_management_corner_matched; this is its commissioning-path
-    counterpart.) Anchored single-filter tamper so ONLY the sub LP moves — a plain
-    "freq: 80" replace would also move the mains HP."""
+    """An audible sub's low-pass CORNER is bounded, not just its presence."""
     from jasper.active_speaker.camilla_yaml import (
         emit_active_speaker_commissioning_config,
     )

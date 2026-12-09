@@ -2,13 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""``jasper-mic-calibration`` — the door that registers the household mic.
-
-One behavior per verb: what each publishes, and that the two writing verbs
-are the only thing that moves the durable record
-(``jasper.audio_measurement.household_mic``). The vendor lookup is faked at
-the function boundary or at its opener, so no test here reaches the network.
-"""
+"""``jasper-mic-calibration`` — the door that registers the household mic."""
 from __future__ import annotations
 
 import io

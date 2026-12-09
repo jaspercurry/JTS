@@ -2,22 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Sweep + deconvolution math: synthetic-IR roundtrips.
-
-These tests validate the load-bearing audio math: if the sweep we
-generate, deconvolved against a known synthetic IR, doesn't recover
-the IR back, the entire room-correction loop is broken at the
-foundation. The rest of the pipeline (PEQ design, YAML emit,
-CamillaDSP reload) is downstream of these.
-
-Key invariants:
-  - synchronized_swept_sine produces the right length / amplitude /
-    monotonic instantaneous frequency.
-  - deconvolve(captured, sweep) recovers a delta IR within a sample
-    of the right offset, when captured = sweep convolved with delta.
-  - deconvolve recovers a known-magnitude bell-shaped IR's magnitude
-    response within ~1 dB at the peak.
-"""
+"""Sweep + deconvolution math: synthetic-IR roundtrips."""
 from __future__ import annotations
 
 import logging
@@ -247,9 +232,7 @@ def test_cap_capture_length_truncates_floors_and_disables(caplog):
 
 def test_deconv_caps_overlong_capture(caplog):
     """A capture far longer than the cap is truncated before the FFT,
-    so an oversized upload can't drive a multi-GB FFT working set. The
-    recovered IR is identical to deconvolving the pre-truncated capture,
-    and the truncation is logged (never silent)."""
+    so an oversized upload can't drive a multi-GB FFT working set."""
     sr = 8000
     sig, _ = sweep.synchronized_swept_sine(
         f1=20.0, f2=3500.0, duration_approx_s=1.0, sample_rate=sr,

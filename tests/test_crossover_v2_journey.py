@@ -21,16 +21,7 @@ FORBIDDEN_IMPORT_ROOTS = ("jasper.web", "crossover_v2_flow")
 
 
 def _forbidden_imports(module: Path) -> list[str]:
-    """Every real import in ``module`` naming a forbidden root.
-
-    Parsed rather than grepped. A line-regex reads the module's own PROSE — the
-    docstring sentence that states this very rule begins "import and nothing
-    from ...crossover_v2_flow" and matched, so the grep shape reported the
-    package's promise as its violation. ``ast`` sees import STATEMENTS only, at
-    any nesting depth, which is also what makes a lazy in-function import
-    (the shape a domain module would actually smuggle a host dependency
-    through) visible to this guard.
-    """
+    """Every real import in ``module`` naming a forbidden root."""
 
     tree = ast.parse(module.read_text(), filename=str(module))
     found: list[str] = []
@@ -55,12 +46,6 @@ def test_the_import_guard_sees_a_planted_violation(tmp_path):
     """The guard's own positive control. Without it, an ``ast`` walk that
     matched nothing — a changed node type, a typo'd root — would report every
     module clean and read exactly like compliance.
-
-    Planted in ``tmp_path`` rather than beside this file: the probes were
-    collectable ``tests/*.py`` modules for the length of the write, and a run
-    interrupted between the write and the ``unlink`` left them in the source
-    tree (#2291 Phase 5 ledger). The guard reads a path, so it neither knows
-    nor cares which directory.
     """
 
     planted = tmp_path / "_journey_guard_probe.py"
@@ -75,15 +60,7 @@ def test_the_import_guard_sees_a_planted_violation(tmp_path):
 
 
 def test_no_domain_module_imports_the_host_or_the_legacy_flow():
-    """#2291's dependency direction, asserted over the WHOLE package.
-
-    ``test_crossover_v2_verification.py`` pins the same rule for one file. This
-    walks the package instead, because the per-file shape cannot see a module
-    that does not exist yet — journey.py was exactly such a module, and Phase 5
-    adds more. Over-covering is free; the narrow guard is left where it is
-    rather than deleted, since a suite that stops asserting its own module's
-    purity is a worse trade than one redundant read.
-    """
+    """#2291's dependency direction, asserted over the WHOLE package."""
 
     package = (
         Path(__file__).resolve().parents[1]
@@ -102,32 +79,7 @@ def test_no_domain_module_imports_the_host_or_the_legacy_flow():
 
 
 def test_no_test_module_imports_the_conductor_test_file():
-    """#2291 5c-i's own result, held: the conductor test files have no importers.
-
-    It had eighteen. They reached it for twenty-five fixture symbols — including
-    all three Phase-0 characterization pins — which is what made a file of
-    conductor-specific tests undeletable while the conductor is being dissolved.
-    The fixtures now live in ``tests/crossover_v2_fixtures.py``; this asserts
-    nobody re-creates the blocker, when a new importer would be an easy and
-    invisible thing to add; the guard matches the whole
-    ``test_crossover_v2_conductor*`` family by prefix.
-
-    Prose mentions are fine and deliberately not matched — several modules cite
-    the file(s) in a docstring to say where a behaviour is pinned. Only a real
-    ``import`` counts.
-
-    **Every ``*.py`` under ``tests/``, not just ``test_*.py``.** The highest-
-    probability way to re-create the blocker is an import from
-    ``crossover_v2_fixtures.py`` itself — eighteen modules import that, so one
-    line there restores the blocker for all eighteen at once — and a
-    ``test_*`` glob cannot see it. Helper modules and ``conftest.py`` are in
-    scope for the same reason.
-
-    Both import spellings count: the absolute ``tests.test_crossover_v2_conductor*``
-    and the relative ``from .test_crossover_v2_conductor* import …``. The
-    relative form has no precedent in this suite, which is exactly why a guard
-    keyed only to the absolute one would be the easy thing to slip past.
-    """
+    """#2291 5c-i's own result, held: the conductor test files have no importers."""
 
     tests_dir = Path(__file__).resolve().parent
     modules = sorted(tests_dir.glob("*.py"))
@@ -185,21 +137,7 @@ def _package_suffix(dotted_name: str, package: str) -> list[str]:
 
 
 def _intra_package_edges(package: Path, dotted: str) -> dict[str, set[str]]:
-    """``{module: the sibling modules it imports}``, by bare module name.
-
-    Both spellings the package actually uses are read: the relative
-    ``from .contracts import X`` / ``from . import priors``, and the absolute
-    ``from jasper.active_speaker.crossover_v2.contracts import X`` that two
-    lazy in-function imports use today. A guard blind to the second would miss
-    the exact shape a cycle arrives in, since deferring an import into a
-    function body is how a developer works around one.
-
-    ``__init__.py`` is deliberately not a node. Importing any submodule
-    executes the package ``__init__``, and this one re-exports most of the
-    package — so a graph containing it is cyclic by construction and would say
-    nothing about whether the MODULES depend on each other in one direction.
-
-    """
+    """``{module: the sibling modules it imports}``, by bare module name."""
 
     modules = {path.stem for path in package.glob("*.py")} - {"__init__"}
     edges: dict[str, set[str]] = {}
@@ -241,16 +179,7 @@ def _import_cycle(edges: dict[str, set[str]]) -> tuple[str, ...] | None:
 
 
 def test_the_cycle_guard_sees_a_planted_cycle(tmp_path):
-    """The acyclicity guard's own positive control.
-
-    Two ways this guard could pass while asserting nothing, and the plant
-    catches both: an edge walk that matches no import shape returns an empty
-    graph, which is trivially acyclic and reads exactly like a healthy
-    package; and a cycle detector wired to the wrong end of the graph never
-    raises. The planted package uses ONE spelling per direction — relative one
-    way, absolute the other — so a walker that understands only one of them
-    finds a single edge and no cycle.
-    """
+    """The acyclicity guard's own positive control."""
 
     package = tmp_path / "tmpkg"
     package.mkdir()
@@ -264,20 +193,7 @@ def test_the_cycle_guard_sees_a_planted_cycle(tmp_path):
 
 
 def test_the_package_import_graph_stays_acyclic():
-    """#2662's G1: the DAG the package happens to be becomes the DAG it is.
-
-    ``test_no_domain_module_imports_the_host_or_the_legacy_flow`` above forbids
-    two imports by name. It says nothing about the package's INTERNAL shape,
-    so nothing stopped ``contracts`` — which eight nodes of this graph import
-    (nine files do; the package ``__init__`` is not a node) and which
-    imports none of them — from importing ``coordinator`` tomorrow. The
-    layering was an accident of how the extraction happened to land; this
-    makes it a contract, at the cost of one walk.
-
-    The edge floor is not decoration. An assertion that a graph has no cycle
-    is satisfied by a graph with no edges, so a walker broken by a Python
-    grammar change would report perfect health.
-    """
+    """#2662's G1: the DAG the package happens to be becomes the DAG it is."""
 
     package = (
         Path(__file__).resolve().parents[1]

@@ -438,11 +438,7 @@ def test_the_view_keeps_response_grades_when_spread_is_unknown(
 
 
 def _stamp_graph_scopes(round_dir: Path, scopes: Sequence[str]) -> None:
-    """Give this round's takes a graph scope, cycling through ``scopes``.
-
-    The take file is what ``bundle_measurements`` reads, and the spatial
-    writers this fixture goes through stamp no scope of their own.
-    """
+    """Give this round's takes a graph scope, cycling through ``scopes``."""
     bundle, = (round_dir / "bundle").iterdir()
     artifacts = bundle / EVIDENCE_ROOT / "artifacts"
     for index, row in enumerate(bundle_measurements(bundle)):

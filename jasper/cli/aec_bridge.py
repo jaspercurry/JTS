@@ -242,18 +242,7 @@ def _publish_capture_plan(
             f"{usb_mic_source['mode']}:{usb_mic_source['leg']}"
         )
     output_parts.append(f"aec_source={chip_aec_primary_leg}")
-    _bridge_stats.set_active_capture_plan(
-        mic_reference_identity={
-            "mic_device": config.mic_device,
-            "mic_channels": MIC_CHANNELS,
-            "mic_channel_index": MIC_CHANNEL_INDEX,
-            "ref_source": REF_SOURCE,
-            "outputd_ref_udp": (
-                f"{config.outputd_ref_udp_host}:{config.outputd_ref_udp_port}"
-            ),
-        },
-        usb_mic_source=usb_mic_source,
-    )
+    _bridge_stats.set_active_capture_plan(usb_mic_source=usb_mic_source)
     logger.info(
         "udp outputs: %s frame=%d samples (%d bytes)",
         " ".join(output_parts), OUT_FRAME_SAMPLES, OUT_FRAME_BYTES,

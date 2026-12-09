@@ -2,14 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for jasper.usbsink.volume_bridge.VolumeBridge.
-
-Hardware-free: discovery's amixer subprocess calls are mocked at the
-boundary (`subprocess.run`) and the Linux-only `alsaaudio` binding is
-injected as a fake module. Tests exercise the discovery → mixer event →
-post state machine and the corner cases around mute, range, and missing
-controls.
-"""
+"""Tests for jasper.usbsink.volume_bridge.VolumeBridge."""
 from __future__ import annotations
 
 import asyncio
@@ -70,14 +63,7 @@ def _set_range(bridge: VolumeBridge) -> None:
 
 class _FakeMixer:
     """One simple-mixer element backed by a real pipe, so the bridge's
-    `loop.add_reader` on `polldescriptors()` is exercised for real. The pipe
-    opens on first use, so a test that never reaches the bridge's `close()`
-    owns no descriptors.
-
-    `playback` models the merged "PCM" element's playback half, present
-    whenever the USB mic export is on. It sits above the 0..50 capture span
-    (IDX_MAX) so a getvolume() call that forgets `pcmtype` is caught rather
-    than coincidentally matching the capture value (#4209).
+    `loop.add_reader` on `polldescriptors()` is exercised for real.
     """
 
     def __init__(self, raw: int = 41, *, playback: int = 80) -> None:
@@ -186,12 +172,7 @@ def _cget_volume(
     tlv_min_db: float = TLV_DB_MIN,
     tlv_max_db: float = TLV_DB_MAX,
 ) -> str:
-    """Format an `amixer cget` for the PCM Capture Volume.
-
-    Mirrors the real u_audio shape: min/max are STEP INDICES (min=0), the
-    value is a step index, and (by default) a decoded DB_MINMAX TLV line
-    carries the physical dB endpoints.
-    """
+    """Format an `amixer cget` for the PCM Capture Volume."""
     out = (
         f"numid=1,iface=MIXER,name='PCM Capture Volume'\n"
         f"  ; type=INTEGER,access=rw---R--,values=1,"
@@ -355,8 +336,7 @@ def test_missing_alsa_binding_degrades_to_discovery_retry():
 async def test_mixer_reset_backs_off_before_rediscovery(monkeypatch):
     """A card that enumerates but whose reads always fail must not spin
     discovery: the reset pays the discovery retry interval, like any other
-    failure. Without it each turn costs two `amixer` subprocesses and two log
-    lines, as fast as the CPU allows."""
+    failure."""
     broken, healthy = _FakeMixer(), _FakeMixer()
     broken.fail = OSError(5, "EIO")
     bridge = _ready_bridge(broken, healthy, discovery_retry_interval_sec=7.0)
@@ -776,12 +756,7 @@ async def test_declined_host_move_retry_backoff_is_bounded(monkeypatch):
 async def test_declined_host_move_retry_abandons_after_the_cap(monkeypatch):
     """A move declined for the OTHER reason — volume_coordinator's
     inactive-source gate, which has no natural expiry — must not retry
-    every POST_RETRY_CEILING_SEC for the life of the process. Once the cap
-    elapses with no acceptance, the retry task completes on its own.
-
-    Elapsed time is wall-clock (time.monotonic()), so this drives it with a
-    FakeClock rather than real sleeps — real scheduler jitter around a
-    millisecond-scale cap would make the attempt count flaky."""
+    every POST_RETRY_CEILING_SEC for the life of the process."""
     monkeypatch.setattr("jasper.usbsink.volume_bridge.POST_RETRY_INTERVAL_SEC", 0.001)
     monkeypatch.setattr("jasper.usbsink.volume_bridge.POST_RETRY_CEILING_SEC", 0.001)
     monkeypatch.setattr("jasper.usbsink.volume_bridge.POST_RETRY_MAX_SEC", 0.005)
@@ -842,10 +817,7 @@ async def test_new_move_replaces_the_value_being_retried(monkeypatch):
 
 async def test_marks_only_unchanged_startup_snapshot_as_initial(monkeypatch):
     """A bridge restart labels discovery state, but a later host move is
-    intent — and only intent may clear a mute latched by another surface.
-    A move BACK to the startup value is still intent: once the host has been
-    seen moving the slider, nothing it does is discovery any more, and the
-    value must be retried rather than silently dropped."""
+    intent — and only intent may clear a mute latched by another surface."""
     mixer = _FakeMixer(raw=40)
     bridge = _ready_bridge(mixer)
     bridge._mixer = mixer

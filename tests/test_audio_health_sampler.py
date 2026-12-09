@@ -195,8 +195,6 @@ def test_sampler_wires_the_output_hardware_probe_into_the_setup_hint() -> None:
     """The sampler must actually call its output-hardware AND output-topology
     probes each tick / slow-cadence pass and thread both into
     ``compose_audio_health``, not just accept the constructor arguments.
-    Both probes are injected explicitly (never left to the real default
-    reader) so this cannot pass by accident depending on ambient host state.
     """
     sampler = AudioHealthSampler(
         airplay_sampler=_FakeAirPlay([_airplay()]),

@@ -175,11 +175,7 @@ def _bluetooth_runtime_units() -> set[str]:
 
 @pytest.fixture(autouse=True)
 def accessory_request_file(tmp_path, monkeypatch) -> Path:
-    """Redirect the accessory request file every Bluetooth transaction writes.
-
-    Autouse because the write is unconditional in `reconcile_accessories`; the
-    real path is `/var/lib/jasper`, which no test may touch.
-    """
+    """Redirect the accessory request file every Bluetooth transaction writes."""
     request = tmp_path / "accessory-reconcile.request"
     monkeypatch.setattr(
         accessory_reconcile,
@@ -800,14 +796,7 @@ def test_usb_enable_arms_direct_lane_before_advertising_audio(tmp_path):
 
 
 def test_a_failed_usb_on_leaves_the_transport_composed(tmp_path):
-    """ADR-0191: a failed On no longer withdraws the transport.
-
-    The old rollback disabled the readiness mirror, recomposed to NCM-only and
-    — when audio survived that — stopped the composite gadget, which takes the
-    NCM management network down with the audio function. Observed on jts3: an
-    unavailable DSP self-heal failed this transition and usb0 vanished from a
-    box that was playing fine.
-    """
+    """ADR-0191: a failed On no longer withdraws the transport."""
     host = _FakeHost(fail={("start", units.USB_COUPLING_UNIT)})
     env = _write(tmp_path, f"{_key(Source.USBSINK)}=enabled\n")
 
@@ -1037,11 +1026,7 @@ def test_usb_failed_to_off_resets_terminal_state(tmp_path):
 
 
 def test_reconcile_applies_usbsink_before_airplay_and_spotify_start(tmp_path):
-    """The gadget restart must land before shairport-sync/librespot start.
-
-    A late gadget restart re-creates usb0 mid-registration and strands the
-    AirPlay/Spotify mDNS adverts avahi already probed (`_usbsink_applies_first`).
-    """
+    """The gadget restart must land before shairport-sync/librespot start."""
     host = _FakeHost()
     env = _write(
         tmp_path,
@@ -1478,11 +1463,7 @@ def test_converge_sources_runs_fresh_pass_when_inactive(monkeypatch):
 
 
 def test_converge_sources_drains_old_activation_before_fresh_pass(monkeypatch):
-    """An activating oneshot may have read the old role before grouping applied.
-
-    A blocking start joins that job without interrupting it; only after it
-    returns may the second blocking start run the required fresh pass.
-    """
+    """An activating oneshot may have read the old role before grouping applied."""
     import subprocess as sp
 
     calls: list[tuple[list[str], dict]] = []
@@ -1608,7 +1589,7 @@ def test_converge_sources_barrier_gated_by_role_change(
     """The post-role source barrier forces a ~30s audio-hardware-reconcile pass
     (Wants=/After=), so it must run only when something for source-intent to
     react to actually happened: grouping is active, or the unit plan moved a
-    unit. A quiescent solo pass must not pay that cost every boot."""
+    unit."""
     import subprocess as sp
 
     calls: list[list[str]] = []

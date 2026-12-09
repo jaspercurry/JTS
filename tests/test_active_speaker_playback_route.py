@@ -141,18 +141,7 @@ def test_apple_dongle_capability_reads_width_two_outputd_active_lane() -> None:
 
 
 def test_innomaker_capability_reads_the_width_two_active_ring() -> None:
-    """The InnoMaker resolves the SAME width-2 active lane as the Apple dongle.
-
-    Mirrors ``test_apple_dongle_capability_reads_width_two_outputd_active_lane``
-    deliberately: the InnoMaker flip lands on that precedent's exact shape — one
-    coherent single ALSA device carrying a mono active 2-way — so the route half
-    must come out identical apart from the card identity.
-
-    #2285 P2 renamed this off ``..._outputd_active_lane``: the lane is now
-    carried by the ACTIVE RING, the one legal outputd ACTIVE endpoint. The
-    SOURCE token is unchanged, because it names the lane ROLE rather than the
-    transport.
-    """
+    """The InnoMaker resolves the SAME width-2 active lane as the Apple dongle."""
     topo = _topology(
         INNOMAKER_HIFI_AMP_PRO.id,
         2,
@@ -243,9 +232,6 @@ def test_roleful_layout_on_a_dac_without_an_active_lane_is_a_gap(monkeypatch) ->
 def test_innomaker_roleful_layout_is_no_longer_a_gap() -> None:
     """The InnoMaker declares the width-2 active lane, so the one predicate
     that would refuse this layout at save time stops firing for it.
-
-    This is the user-visible half of the flip: /sound/speaker/ refused a mono
-    active 2-way on this board, and the refusal resolved here.
     """
     topo = _topology(
         INNOMAKER_HIFI_AMP_PRO.id,
@@ -355,12 +341,7 @@ def _left_topology() -> OutputTopology:
 
 
 def test_active_playback_route_capability_resolves_dac8x_to_the_active_ring() -> None:
-    """#2285 P2 renamed this off ``..._resolves_dac8x_active_lane``.
-
-    The active lane is carried by the ACTIVE RING now — the one legal ACTIVE
-    outputd endpoint. The SOURCE token is asserted unchanged just below, because
-    it names the lane ROLE rather than the transport.
-    """
+    """#2285 P2 renamed this off ``..._resolves_dac8x_active_lane``."""
     topology = _left_topology()
 
     capability = active_playback_route_capability(topology)

@@ -115,11 +115,7 @@ class _FakeResponse:
 
 
 class _FakeOpener:
-    """Serves canned bodies by path suffix; records every request it saw.
-
-    ``envelopes`` is a queue consumed by the FIRST status reads, so a wait test
-    can age a session across polls before the steady page takes over.
-    """
+    """Serves canned bodies by path suffix; records every request it saw."""
 
     def __init__(
         self,
@@ -1431,8 +1427,7 @@ def test_run_refusals_keep_their_exit_and_code(
 ):
     """A dry run refuses on this speaker's facts with its report as the detail. A
     run posts its request, and the session door refuses on its own context and
-    facts, the arm's among them (#6155). Either way the answer keeps its exit
-    code, reason and action, and the arm never moves."""
+    facts, the arm's among them (#6155)."""
     arm_runtime.mover.available.return_value = available
     monkeypatch.setattr(_run_request, "read_preflight_facts", lambda plan, **kw: ready_facts(plan, **kw, **changes))
     opener = door(_opener())

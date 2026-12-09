@@ -17,13 +17,7 @@ def frames_bytes(values):
 
 
 class FakePcm:
-    """Deterministic capture PCM: a scripted sequence of read results.
-
-    Each script step is ``(frames, values)`` for a good read, the string
-    ``"overrun"`` for a −EPIPE read, ``"empty"``, or an exception the read
-    raises — pyalsaaudio semantics. After the script, reads block briefly and
-    return silence so the reader keeps running until stopped.
-    """
+    """Deterministic capture PCM: a scripted sequence of read results."""
 
     def __init__(self, script, *, idle_frames=64):
         self._script = list(script)

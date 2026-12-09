@@ -384,10 +384,7 @@ def test_a_feature_that_moves_with_angle_stays_uncorrected(speaker_round):
 
 async def test_a_six_spot_round_keeps_each_driver_in_one_set_that_every_angle_reader_reads(speaker_round, capsys):
     """ADR-0435: ``baseline_express``, composed and banked as a run plays it, keeps each
-    driver's mark takes and one-sweep spots in one set. Its design cloud holds six
-    positions, so the fit at the mark excludes a null that walks with angle; directivity
-    reads the five spots against the mark; the fit refuses a one-sweep spot by code, and
-    the packet carries that refusal."""
+    driver's mark takes and one-sweep spots in one set."""
     root, record, *_ = speaker_round
     inputs = round_inputs(root)
     directory, _ = round_artifact_dir(inputs.session_dir)

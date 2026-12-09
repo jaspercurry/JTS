@@ -657,7 +657,7 @@ def bank_capture_round(
     """One take per impulse response, banked as a record that names its
     recording and keeps its impulse as ``kept_role``'s (ADR-0354), origin at
     sample 0: ``None`` keeps none, and a driver role keeps no summed one, as a
-    MEASURE take does. No recording is written, so a reader that opens one fails."""
+    MEASURE take does."""
     bundle = root / "bundle" / "b0"
     records = bundle / CAPTURE_RECORDS
     records.mkdir(parents=True)
