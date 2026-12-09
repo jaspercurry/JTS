@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Mapping
+from typing import Any, Mapping
 
 from jasper.platform.log_event import log_event
 from jasper.active_speaker.crossover_preview import build_crossover_preview
@@ -37,9 +37,6 @@ from jasper.active_speaker._common import BASELINE_TOPOLOGY_CHANGED
 from jasper.active_speaker.design_inputs import declared_by_target
 from jasper.active_speaker.playback_route import resolve_active_playback_device
 from jasper.audio_measurement.program import RoleBand
-
-if TYPE_CHECKING:
-    from jasper.audio_measurement.program import FrequencyBand
 
 __all__ = [
     "V2ConductorContext",
@@ -107,13 +104,6 @@ class V2ConductorContext:
     measurement_band_hz_by_role: Mapping[str, tuple[float, float]] = field(
         default_factory=dict
     )
-
-    def declared_band(self, role: str) -> FrequencyBand | None:
-        """This role's declared ``FrequencyBand``, or ``None``."""
-        return next(
-            (entry.band for entry in self.roles_bands if entry.role == role),
-            None,
-        )
 
 
 def measurement_role_channels(preset: Any) -> dict[str, int]:

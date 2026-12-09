@@ -73,26 +73,21 @@ from .chrome import (
 from .volume_floor_tone import VOLUME_FLOOR_TONE_SESSION
 from . import sound_speaker_setup
 from .sound_active_speaker import (
-    OutputHardwareRequestConflict,
     _cardioid_compare_payload,
-    _output_topology_payload,
-    _repin_output_topology_payload,
-    _reset_output_topology_payload,
     _save_i2s_hat_payload,
-    _save_output_topology_payload,
 )
 
 # Builders are resolved by name so route calls use the current module binding.
 from .sound_active_speaker import (  # noqa: F401 - resolved by name
     _active_speaker_baseline_profile_payload,
     _active_speaker_tuning_handoff_payload,
+    _output_topology_payload,
 )
 
 from .sound_profile_apply import (
     _EQ_CARRIER_NOT_PROBED,
     _apply_profile,
     _apply_settings,
-    _audition_profile,
     _camilla,
     _carrier_refusal,
     _live_draft_profile,
@@ -103,7 +98,6 @@ logger = logging.getLogger(__name__)
 
 _FOLLOWER_BLOCKED_CONTENT_DSP_POSTS = frozenset({
         "/apply",
-        "/audition",
         "/live-draft",
         "/cardioid-compare",
         "/settings",
@@ -421,81 +415,6 @@ def _make_handler(
                         payload["error"] = str(error or "hardware apply failed")
                     self._send_json(payload, status=200 if result.get("ok") else 502)
                     return
-                if path == "/output-topology":
-                    try:
-                        self._send_json(
-                            _save_output_topology_payload(raw)
-                        )
-                    except (OSError, RuntimeError) as e:
-                        send_route_failure(
-                            self._send_json, e, logger=logger,
-                            event="sound.output_topology_save",
-                            error=type(e).__name__,
-                        )
-                    return
-                if path == "/output-topology/reset":
-                    try:
-                        self._send_json(_reset_output_topology_payload(raw))
-                    except ValueError as e:
-                        self._send_json(_error_body(e), status=HTTPStatus.BAD_REQUEST)
-                    except (OSError, RuntimeError) as e:
-                        log_event(
-                            logger,
-                            "sound.output_topology_reset",
-                            level=logging.ERROR,
-                            exc_info=True,
-                            result="error",
-                            error=type(e).__name__,
-                        )
-                        message = (
-                            "JTS could not confirm whether speaker setup was reset. "
-                            "Review the current setup and try again."
-                        )
-                        try:
-                            payload = _output_topology_payload()
-                        except (OSError, RuntimeError, ValueError):
-                            payload = {}
-                        payload["error"] = message
-                        payload["reset"] = {
-                            "status": "needs_attention",
-                            "message": message,
-                        }
-                        self._send_json(payload, status=502)
-                    return
-                if path == "/output-topology/repin":
-                    try:
-                        self._send_json(_repin_output_topology_payload(raw))
-                    except OutputHardwareRequestConflict as e:
-                        payload = _output_topology_payload()
-                        payload["error"] = str(e)
-                        payload["conflict"] = e.code
-                        self._send_json(payload, status=HTTPStatus.CONFLICT)
-                    except ValueError as e:
-                        self._send_json(_error_body(e), status=HTTPStatus.BAD_REQUEST)
-                    except (OSError, RuntimeError) as e:
-                        log_event(
-                            logger,
-                            "sound.output_topology_repin",
-                            level=logging.ERROR,
-                            exc_info=True,
-                            result="error",
-                            error=type(e).__name__,
-                        )
-                        message = (
-                            "JTS could not confirm whether the new DAC was pinned. "
-                            "Review the current setup and try again."
-                        )
-                        try:
-                            payload = _output_topology_payload()
-                        except (OSError, RuntimeError, ValueError):
-                            payload = {}
-                        payload["error"] = message
-                        payload["repin"] = {
-                            "status": "needs_attention",
-                            "message": message,
-                        }
-                        self._send_json(payload, status=502)
-                    return
                 if path == "/settings":
                     try:
                         payload = asyncio.run(
@@ -607,7 +526,7 @@ def _make_handler(
                         return
                     self._send_json(payload)
                     return
-                if path in {"/audition", "/live-draft"}:
+                if path == "/live-draft":
                     raw_profile = raw.get("profile", raw)
                 else:
                     raw_profile = raw
@@ -632,38 +551,23 @@ def _make_handler(
                 self._send_json(_state_payload(profile))
                 return
             try:
-                if path in {"/audition", "/live-draft"}:
-                    if path == "/live-draft":
-                        expected_epoch = raw.get("dsp_write_epoch")
-                        if not isinstance(expected_epoch, str) or not expected_epoch:
-                            self._send_json(
-                                {"error": "missing dsp_write_epoch"},
-                                status=400,
-                            )
-                            return
-                        payload = asyncio.run(
-                            _live_draft_profile(
-                                profile,
-                                expected_dsp_write_epoch=expected_epoch,
-                                config_dir=config_dir,
-                                profile_path=profile_path,
-                                camilla_factory=camilla_factory,
-                            )
+                if path == "/live-draft":
+                    expected_epoch = raw.get("dsp_write_epoch")
+                    if not isinstance(expected_epoch, str) or not expected_epoch:
+                        self._send_json(
+                            {"error": "missing dsp_write_epoch"},
+                            status=400,
                         )
-                    else:
-                        audition_mode = str(raw.get("mode") or "draft")
-                        if audition_mode not in {"bypass", "applied", "draft"}:
-                            audition_mode = "draft"
-                        payload = asyncio.run(
-                            _audition_profile(
-                                profile,
-                                audition_mode=audition_mode,
-                                profile_path=profile_path,
-                                library_path=library_path,
-                                config_dir=config_dir,
-                                camilla_factory=camilla_factory,
-                            )
+                        return
+                    payload = asyncio.run(
+                        _live_draft_profile(
+                            profile,
+                            expected_dsp_write_epoch=expected_epoch,
+                            config_dir=config_dir,
+                            profile_path=profile_path,
+                            camilla_factory=camilla_factory,
                         )
+                    )
                 else:
                     payload = asyncio.run(
                         _apply_profile(
@@ -726,15 +630,11 @@ def _make_handler(
                          "/setup/apply", "/setup/reset"), Handler._dispatch_post_route),
         "/cardioid-compare": Handler._dispatch_post_route,
         "/apply": Handler._dispatch_post_route,
-        "/audition": Handler._dispatch_post_route,
         "/live-draft": Handler._dispatch_post_route,
         "/preview": Handler._dispatch_post_route,
         "/settings": Handler._dispatch_post_route,
         "/volume-floor/audition": Handler._dispatch_post_route,
         "/volume-floor/stop": Handler._dispatch_post_route,
-        "/output-topology": Handler._dispatch_post_route,
-        "/output-topology/reset": Handler._dispatch_post_route,
-        "/output-topology/repin": Handler._dispatch_post_route,
         "/profiles/save": Handler._dispatch_post_route,
         "/profiles/rename": Handler._dispatch_post_route,
         "/profiles/delete": Handler._dispatch_post_route,

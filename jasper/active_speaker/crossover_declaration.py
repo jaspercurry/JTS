@@ -145,20 +145,6 @@ class CrossoverDeclarationChange:
     configured: CrossoverGeometry
     selected: CrossoverGeometry
 
-    @property
-    def changes_frequency(self) -> bool:
-        return not math.isclose(
-            self.configured.fc_hz, self.selected.fc_hz, abs_tol=FC_SAME_HZ_TOL
-        )
-
-    @property
-    def changes_slope(self) -> bool:
-        return not self.configured.same_filter_as(self.selected) or not math.isclose(
-            self.configured.slope_db_per_octave,
-            self.selected.slope_db_per_octave,
-            abs_tol=SLOPE_SAME_DB_TOL,
-        )
-
 
 def _finite_positive(value: Any) -> float | None:
     number = finite_float(value)

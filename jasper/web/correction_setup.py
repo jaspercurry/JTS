@@ -4,8 +4,8 @@
 
 """Measurement daemon behind the /sound/ measurement pages.
 
-It serves the active-crossover commissioning walk, the read-only
-measurements browser and the bass display page.
+It serves the active-crossover commissioning walk and the read-only
+measurements browser.
 
 Architecture:
   - stdlib `ThreadingHTTPServer` — same pattern as voice_setup,
@@ -448,24 +448,6 @@ def _get_crossover_envelope(handler: _Handler) -> None:
     handler._serve_json_route("/crossover/envelope", _crossover_envelope)
 
 
-def _get_bass(handler: _Handler) -> None:
-    from . import correction_bass_flow
-    ctx = begin_request(handler)
-    handler._send_html(
-        correction_bass_flow.render_page(
-            handler.hostname, ctx["csrf_token"],
-        )
-    )
-
-
-def _get_bass_status(handler: _Handler) -> None:
-    from . import correction_bass_flow
-    handler._serve_json_route(
-        "/bass/status",
-        lambda _handler: correction_bass_flow.handle_status(),
-    )
-
-
 def _run_post_route(handler: Any, route: RouteFn, path: str) -> None:
     """The seam's guarded-call hook (`run=`). Every POST route is a
     /crossover/* route that answers its own failures."""
@@ -486,8 +468,6 @@ _GET_ROUTES = {
     "/measurements/data": _get_measurements_data,
     "/crossover/status": _get_crossover_status,
     "/crossover/envelope": _get_crossover_envelope,
-    "/bass": _get_bass,
-    "/bass/status": _get_bass_status,
 }
 
 # Mutating routes this handler accepts. Membership gates the 404 above;

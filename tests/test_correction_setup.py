@@ -702,7 +702,7 @@ def test_read_json_body_rejects_invalid_content_length():
         correction_runtime.read_json_body(Handler())
 
 def _post_with_csrf(base: str, path: str, data: bytes, **kwargs):
-    kwargs.setdefault("session", make_csrf_session(base, page_path="/bass"))
+    kwargs.setdefault("session", make_csrf_session(base, page_path="/crossover"))
     return request_with_csrf(base, path, data, **kwargs)
 
 def _start_server() -> tuple[ThreadingHTTPServer, str]:
