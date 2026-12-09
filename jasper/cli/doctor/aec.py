@@ -5,27 +5,19 @@
 """jasper-doctor checks — aec domain."""
 from __future__ import annotations
 
-import math
 import os
 import time
-from dataclasses import replace
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, TypeGuard
 from jasper.service_state.aec_ready import aec_bridge_ready_marker_path, read_aec_bridge_ready
 from jasper.runtime_config.audio_profile_state import (
-    AEC_MODE_AUTO,
-    AEC_MODE_ENV,
-    AecIntent,
     MicProbe,
-    PROFILE_CUSTOM,
+    PROFILE_DIRECT_MIC,
     RuntimeAecEnv,
     audio_profile_status,
-    infer_audio_input_profile,
-    intent_from_env,
-    normalize_aec_mode,
-    normalize_audio_input_profile,
+    chip_aec_requested,
+    probe_xvf_mic,
     runtime_env_from_mapping,
-    validation_profile as _audio_validation_profile,
 )
 from jasper.runtime.audio_validation import CHIP_AEC_PROFILE
 from jasper.audio_control.audio_validation_probes import current_artifact_filter_kwargs as _audio_validation_filter_kwargs
@@ -34,7 +26,6 @@ from ...chip_aec.health import STATUS_READY
 from jasper.platform.env_load import (
     env_file_path,
     parse_env_file as _shared_parse_env_file,
-    DEFAULT_AEC_MODE_PATH,
 )
 from jasper.platform.json_fields import finite_float
 from jasper.platform.service_units import AEC_BRIDGE_SERVICE
@@ -44,6 +35,7 @@ from ...aec.bridge_config import (
     REF_SOURCE,
 )
 from ...aec.bridge_telemetry import (
+    BRIDGE_STATS_SCHEMA_VERSION,
     RMS_LOG_INTERVAL_SEC,
     RMS_WINDOW_HISTORY,
     read_bridge_stats,
@@ -70,7 +62,6 @@ REASON_VALIDATION_ADVISORY = "validation_advisory"
 
 REASON_BRIDGE_RUNNING = "bridge_running"
 REASON_BRIDGE_COMMISSIONING = "bridge_commissioning_in_progress"
-REASON_BRIDGE_MODE_DISABLED = "bridge_mode_disabled"
 REASON_BRIDGE_CHIP_ABSENT = "bridge_off_chip_absent"
 REASON_BRIDGE_WRONG_FIRMWARE = "bridge_off_wrong_firmware"
 REASON_BRIDGE_DOWN_READY_PRESENT = "bridge_down_ready_marker_present"
@@ -101,9 +92,8 @@ REASON_REF_RECEIVER_CURRENT = "ref_receiver_current"
 # `_assess_aec_bridge_output` + `check_aec_bridge_output_health`'s own branches.
 REASON_BRIDGE_OUTPUT_BRIDGE_NOT_RUNNING = "bridge_output_bridge_not_running"
 REASON_BRIDGE_OUTPUT_REF_SILENT_NO_MUSIC = "bridge_output_ref_silent_no_music"
-# The four `_aec_reference_failure_remediation` localization outcomes: which
+# The three `_aec_reference_failure_remediation` localization outcomes: which
 # hop the remediation could name, each pointing at a different fix.
-REASON_BRIDGE_OUTPUT_REF_SILENT = "bridge_output_ref_silent"
 REASON_BRIDGE_OUTPUT_REF_SILENT_TARGET_UNKNOWN = (
     "bridge_output_ref_silent_target_unknown"
 )
@@ -112,9 +102,7 @@ REASON_BRIDGE_OUTPUT_REF_SILENT_ENDPOINT_MISMATCH = (
 )
 REASON_BRIDGE_OUTPUT_REF_SILENT_UNCONFIRMED = "bridge_output_ref_silent_unconfirmed"
 REASON_BRIDGE_OUTPUT_NO_WINDOWS = "bridge_output_no_windows"
-# The bridge publishes no window this doctor can read: an older schema
-# (rolling deploy, skipped) or no readable block at all (missing evidence).
-REASON_BRIDGE_OUTPUT_WINDOWS_UNPUBLISHED = "bridge_output_windows_unpublished"
+# No stats snapshot of the current schema, so no window this doctor can read.
 REASON_BRIDGE_OUTPUT_WINDOWS_UNREADABLE = "bridge_output_windows_unreadable"
 REASON_BRIDGE_OUTPUT_REF_PROVEN_HEALTHY = "bridge_output_ref_proven_healthy"
 REASON_BRIDGE_OUTPUT_CHIP_ONLY = "bridge_output_chip_only"
@@ -127,23 +115,6 @@ REASON_XVF_MIXER_CGET_FAILED = "xvf_mixer_cget_failed"
 REASON_XVF_MIXER_DRIFT = "xvf_mixer_drift"
 
 
-def _aec_mode_env() -> dict[str, str]:
-    """The wizard-owned mode file, read fresh per call; missing or unreadable
-    reads as empty so each setting falls back to its reconcile_aec_state seed."""
-    return _shared_parse_env_file(str(DEFAULT_AEC_MODE_PATH))
-
-
-def _aec_mode_setting() -> str:
-    return _aec_mode_env().get(AEC_MODE_ENV) or "auto"
-
-
-def _aec_profile_setting() -> str:
-    """Empty string means pre-profile config; audio_profile_state infers the
-    nearest legacy profile from JASPER_AEC_MODE + leg booleans."""
-
-    return _aec_mode_env().get("JASPER_AUDIO_INPUT_PROFILE", "")
-
-
 def _doctor_env_file() -> dict[str, str]:
     """Parse the reconciler-applied runtime env fresh.
 
@@ -152,26 +123,6 @@ def _doctor_env_file() -> dict[str, str]:
     """
 
     return _shared_parse_env_file(env_file_path())
-
-
-def doctor_aec_intent() -> AecIntent:
-    """The operator-requested AEC state, from the wizard-owned mode file."""
-
-    return replace(
-        intent_from_env(_aec_mode_env()),
-        mode=_aec_mode_setting(),
-        profile_selection=_aec_profile_setting(),
-    )
-
-
-def _doctor_audio_input_selection() -> str:
-    """The profile this box is on — the same resolution /aec applies."""
-
-    intent = doctor_aec_intent()
-    return normalize_audio_input_profile(
-        intent.profile_selection,
-        default=infer_audio_input_profile(intent),
-    )
 
 
 def _audio_profile_status_for_doctor(
@@ -192,45 +143,41 @@ def _audio_profile_status_for_doctor(
     if env is None:
         env = _doctor_env_file()
     return audio_profile_status(
-        doctor_aec_intent(),
         runtime_env_from_mapping(env, process_env=os.environ),
         bridge_active=bridge_active,
         mic=mic_probe,
     )
 
 def _assess_audio_profile(status: dict) -> CheckResult:
-    profile = status.get("audio_profile") or {}
-    mic = status.get("microphone") or {}
-    raw_warnings = mic.get("warnings")
-    warnings = raw_warnings if isinstance(raw_warnings, list) else []
-    state = str(profile.get("state") or "unknown")
-    active = profile.get("active") or "none"
-    legs = mic.get("wake_legs")
-    if isinstance(legs, list) and legs:
-        legs_text = ", ".join(str(leg) for leg in legs)
-    else:
-        legs_text = "none"
-    detail = (
-        f"requested={profile.get('requested') or 'unknown'}, "
-        f"active={active}, state={state}; "
-        f"mode={mic.get('processing_mode') or 'unknown'}, "
-        f"session={mic.get('session_source') or 'unknown'}, "
-        f"legs={legs_text}"
-    )
-    if warnings:
-        detail += "; " + " ".join(str(w) for w in warnings)
+    """Render the `/aec` audio profile as one row.
 
-    if state in {"active", "disabled"} and not warnings:
-        result = "ok"
-        reason = REASON_AUDIO_PROFILE_OK
-    else:
-        result = "warn"
-        reason = REASON_AUDIO_PROFILE_NEEDS_ATTENTION
-    return CheckResult("Audio profile", result, detail, reason=reason)
+    ok when the chip is cancelling echo (`echo_cancelling`, the one answer)
+    or the mic runs direct by design (`disabled`), and nothing is warned.
+    """
+    profile = status["audio_profile"]
+    warnings = status["microphone"]["warnings"]
+    state = profile["state"]
+    detail = (
+        f"active={profile['active'] or 'none'}, state={state}, "
+        f"echo_cancelling={profile['echo_cancelling']}"
+    )
+    if profile["reason"]:
+        detail += f"; reason={profile['reason']}"
+    if profile["action"]:
+        detail += f"; action={profile['action']}"
+    if warnings:
+        detail += "; " + " ".join(warnings)
+    ok = (profile["echo_cancelling"] or state == "disabled") and not warnings
+    return CheckResult(
+        "Audio profile",
+        "ok" if ok else "warn",
+        detail,
+        reason=REASON_AUDIO_PROFILE_OK if ok else REASON_AUDIO_PROFILE_NEEDS_ATTENTION,
+    )
 
 @doctor_check()
 def check_audio_profile_runtime() -> CheckResult:
-    """Summarise requested vs applied mic/AEC profile runtime truth."""
+    """Report the `/aec` audio profile, as the wake page reads it."""
     parked = parked_follower_result("Audio profile")
     if parked is not None:
         return parked
@@ -238,44 +185,23 @@ def check_audio_profile_runtime() -> CheckResult:
     return _assess_audio_profile(_audio_profile_status_for_doctor())
 
 
-def _assess_chip_aec_alignment(
-    runtime: RuntimeAecEnv, selection: str,
-) -> CheckResult:
+def _assess_chip_aec_alignment(runtime: RuntimeAecEnv) -> CheckResult:
     """Render the published chip-AEC alignment record as one doctor row.
 
-    `jasper.chip_aec.health` judges the record and `AlignmentHealth.
-    applies_to` says which selection it answers for; this only reports what
-    they say. An absent or unowned record is not a fault: on `custom` the
-    chip arms on the live evidence `_wake_engine` checks, and on a managed
-    selection the profile stays pending until the reconciler publishes one.
-
-    Severity mirrors what the Audio profile row already gave these states:
-    ready is ok and every other status warns.
+    `jasper.chip_aec.health` judges the record; this only reports what it
+    says. An absent record is not a fault: the profile stays pending until
+    the reconciler publishes one. Ready is ok and every other status warns.
     """
 
     health = runtime.chip_aec_alignment
-    if not health.status or not health.applies_to(
-        selection, custom_profile=PROFILE_CUSTOM,
-    ):
+    if not health.status:
         return CheckResult(
             "Chip-AEC alignment", "ok",
-            f"no alignment verdict published for {selection or 'this profile'}",
+            "no alignment verdict published",
             reason=REASON_ALIGNMENT_NO_VERDICT,
         )
 
-    legs = [
-        name
-        for name, device in (
-            ("chip_aec_150", runtime.chip_aec_150_device),
-            ("chip_aec_210", runtime.chip_aec_210_device),
-        )
-        if device
-    ]
-    detail = (
-        f"state={health.status}, "
-        f"selection={health.selection or 'unstamped'}, "
-        f"armed={'+'.join(legs) if runtime.chip_enabled and legs else 'none'}"
-    )
+    detail = f"state={health.status}"
     if health.reason:
         detail += f"; {health.reason}"
     if health.status != STATUS_READY and health.action:
@@ -297,7 +223,6 @@ def check_chip_aec_alignment() -> CheckResult:
         return parked
     return _assess_chip_aec_alignment(
         runtime_env_from_mapping(_doctor_env_file(), process_env=os.environ),
-        _doctor_audio_input_selection(),
     )
 
 
@@ -400,10 +325,8 @@ def _chip_aec_passive_evidence_pair(
 def check_audio_validation_readiness() -> CheckResult:
     """Report latest schema-v1 validation artifact as advisory readiness."""
 
-    profile_status = _audio_profile_status_for_doctor().get("audio_profile") or {}
     requested_profile = (
-        profile_status.get("validation_profile")
-        or _audio_validation_profile(profile_status.get("requested"))
+        CHIP_AEC_PROFILE if chip_aec_requested(probe_xvf_mic()) else PROFILE_DIRECT_MIC
     )
     validation_filters = _audio_validation_filter_kwargs(
         requested_profile=requested_profile,
@@ -430,9 +353,7 @@ def check_aec_bridge_running() -> CheckResult:
     AEC is the *desired* state — wake word fires more cleanly and
     false wakes during music playback drop dramatically. So we treat
     any "AEC could be on but isn't" state as a warning (gentle
-    nudge), only suppressing it to ok when the operator explicitly
-    opted out via JASPER_AEC_MODE=disabled. A silent-disabled bridge
-    shows up as a hard fail."""
+    nudge). A silent-disabled bridge shows up as a hard fail."""
     parked = parked_follower_result("AEC bridge")
     if parked is not None:
         return parked
@@ -462,19 +383,9 @@ def check_aec_bridge_running() -> CheckResult:
             reason=REASON_BRIDGE_COMMISSIONING,
         )
 
-    aec_mode = _aec_mode_setting()
     capture_ch = xvf3800.capture_channels()
     chip_present = capture_ch is not None
     is_6ch = capture_ch == xvf3800.RECOMMENDED_CAPTURE_CHANNELS
-
-    if normalize_aec_mode(aec_mode) != AEC_MODE_AUTO:
-        # Explicit operator opt-out is fine; the message names the raw
-        # spelling the operator will find in the file.
-        return CheckResult(
-            "AEC bridge service", "ok",
-            f"disabled (JASPER_AEC_MODE={aec_mode})",
-            reason=REASON_BRIDGE_MODE_DISABLED,
-        )
 
     if not chip_present:
         return CheckResult(
@@ -520,7 +431,7 @@ def check_aec_bridge_running() -> CheckResult:
     return CheckResult(
         "AEC bridge service", "fail",
         f"is-active='{is_active}', is-enabled='{is_enabled}'. "
-        "AEC should be on (mode=auto, 6-ch firmware loaded) but the bridge "
+        "AEC should be on (6-ch firmware loaded) but the bridge "
         f"isn't running: {verdict}",
         reason=down_reason,
     )
@@ -552,35 +463,27 @@ class _RmsWindow(NamedTuple):
     mic: float
 
 
-def _bridge_stats_schema(stats: dict | None) -> int | None:
-    """The schema version a snapshot declares, or None when it declares none."""
-    version = stats.get("schema_version") if isinstance(stats, dict) else None
-    if isinstance(version, bool) or not isinstance(version, int):
-        return None
-    return version
+def _current_schema(stats: dict | None) -> TypeGuard[dict]:
+    """The bridge and this doctor deploy together, so only the current
+    schema is readable."""
+    return (
+        isinstance(stats, dict)
+        and stats.get("schema_version") == BRIDGE_STATS_SCHEMA_VERSION
+    )
 
 
-def _rms_window_entries(stats: dict | None) -> list | None:
-    """The raw `rms.windows` list a snapshot at schema
-    `_AEC_RMS_WINDOWS_SCHEMA_VERSION` or newer owes, or None when it declares
-    an older schema or carries no usable block.
-    """
-    if not isinstance(stats, dict):
-        return None
-    schema_version = _bridge_stats_schema(stats)
-    if schema_version is None or schema_version < _AEC_RMS_WINDOWS_SCHEMA_VERSION:
-        return None
+def _rms_window_entries(stats: dict) -> list | None:
+    """The raw `rms.windows` list, or None when there is no usable block."""
     rms = stats.get("rms")
     entries = rms.get("windows") if isinstance(rms, dict) else None
     return entries if isinstance(entries, list) else None
 
 
 def _rms_windows_from_stats(
-    stats: dict | None, now_monotonic: float,
+    stats: dict, now_monotonic: float,
 ) -> list[_RmsWindow] | None:
-    """The RMS windows the running bridge published, or None when there are
-    none to read: no snapshot, a schema older than
-    `_AEC_RMS_WINDOWS_SCHEMA_VERSION`, or no usable `rms.windows` block.
+    """The RMS windows the running bridge published, or None when there is
+    no usable `rms.windows` block.
 
     Windows older than `_AEC_RMS_WINDOW_SPAN_SEC` are dropped. The stats
     writer is its own thread, so a wedged processing loop keeps republishing
@@ -630,14 +533,6 @@ _AEC_RMS_WINDOW_SPAN_SEC = RMS_WINDOW_HISTORY * RMS_LOG_INTERVAL_SEC
 # this belongs to a stopped/wedged writer.
 _BRIDGE_STATS_FRESH_SEC = 30.0
 
-# Schema 4 added authoritative receiver-side progress for the reference input
-# (UDP send success is not delivery proof, so only the bridge's successful
-# conversion + bounded-queue enqueue advances it); schema 5 added the `rms`
-# windows. `reference_input` is unchanged between the two, so the freshness
-# contract accepts either and a rolling deploy keeps its authoritative
-# verdict; only the windows need the 5 floor.
-_AEC_REFERENCE_INPUT_SCHEMA_VERSIONS = frozenset({4, 5})
-_AEC_RMS_WINDOWS_SCHEMA_VERSION = 5
 # A bridge younger than this has not necessarily bound its receiver yet.
 _AEC_REFERENCE_INPUT_STARTUP_GRACE_SEC = 10.0
 # outputd publishes a 20 ms reference frame continuously, so a gap this long
@@ -691,22 +586,14 @@ def _assess_aec_reference_input_from_stats(
     expected_endpoint: str,
     outputd_status: dict[str, object] | None = None,
     outputd_status_error: str | None = None,
-) -> tuple[CheckResult, bool] | None:
+) -> tuple[CheckResult, bool]:
     """Assess current bridge-side reference receiver progress.
 
-    Returns ``(result, startup_grace)`` for every schema whose
-    ``reference_input`` block this doctor knows
-    (``_AEC_REFERENCE_INPUT_SCHEMA_VERSIONS``). ``None`` leaves the verdict
-    to the published RMS windows for missing and unknown-future schemas. A
-    malformed or stale snapshot of a known schema fails closed instead of
-    aging out of the contract. The second element lets the caller suppress
-    the window content assessment during the explicit startup grace.
-
+    Returns ``(result, startup_grace)`` for a current-schema snapshot. A
+    malformed or stale snapshot fails closed instead of aging out of the
+    contract. The second element lets the caller suppress the window content
+    assessment during the explicit startup grace.
     """
-    schema_version = _bridge_stats_schema(stats)
-    if schema_version not in _AEC_REFERENCE_INPUT_SCHEMA_VERSIONS:
-        return None
-
     localization = _outputd_reference_localization(
         outputd_status,
         expected_endpoint=expected_endpoint,
@@ -717,17 +604,15 @@ def _assess_aec_reference_input_from_stats(
         return (
             CheckResult(
                 "AEC bridge output", "fail",
-                f"bridge stats schema v{schema_version} is untrustworthy: "
+                f"bridge stats schema v{BRIDGE_STATS_SCHEMA_VERSION} is "
+                f"untrustworthy: "
                 f"{detail}. {localization}",
                 reason=reason,
             ),
             False,
         )
 
-    if (
-        schema_version >= _AEC_RMS_WINDOWS_SCHEMA_VERSION
-        and _rms_window_entries(stats) is None
-    ):
+    if _rms_window_entries(stats) is None:
         return fail_contract(
             "rms.windows is missing or not a list",
             REASON_REF_CONTRACT_MISSING_FIELD,
@@ -896,10 +781,8 @@ def _assess_aec_bridge_output(
     windows: list[_RmsWindow],
     music_chain_active: bool | None = None,
     *,
-    bridge_stats: dict | None = None,
-    trusted_reference_identity: tuple[str, str | None] | None = None,
+    trusted_reference_identity: tuple[str, str | None],
     outputd_status: dict | None = None,
-    now: float | None = None,
 ) -> CheckResult:
     """Pure-function assessment of the RMS windows the bridge published.
     Split out from `check_aec_bridge_output_health` so every verdict is
@@ -940,8 +823,7 @@ def _assess_aec_bridge_output(
         # plausibly be music (ambient is ~600 RMS, well below). ref <
         # silent-threshold = ref path silent in this window.
         # `mic` is the raw mic-0 channel, measured at ~1.2-1.8x the
-        # cancelled beams
-        # (docs/historical/AEC-DIAG-06-xvf-format-level-profile.md).
+        # cancelled beams.
         if w.mic > _AEC_MIC_MUSIC_THRESHOLD and w.ref < _AEC_REF_SILENT_THRESHOLD:
             silent_ref_count += 1
 
@@ -972,18 +854,15 @@ def _assess_aec_bridge_output(
                 reason=REASON_BRIDGE_OUTPUT_REF_SILENT_NO_MUSIC,
             )
         remediation_text, remediation_reason = _aec_reference_failure_remediation(
-            bridge_stats=bridge_stats,
             outputd_status=outputd_status,
-            now=time.time() if now is None else now,
             trusted_reference_identity=trusted_reference_identity,
         )
         return CheckResult(
             "AEC bridge output", "fail",
             f"{silent_ref_count} recent windows show mic>{_AEC_MIC_MUSIC_THRESHOLD} "
             f"RMS with ref<{_AEC_REF_SILENT_THRESHOLD} RMS and zero windows show "
-            f"ref signal — bridge's reference path is delivering silence "
-            f"while the mic captures audio. AEC can't cancel without a "
-            f"reference. " + remediation_text,
+            f"ref signal — the bridge receives speaker-monitor frames, but "
+            f"they are silent while the mic captures audio. " + remediation_text,
             reason=remediation_reason,
         )
 
@@ -1065,11 +944,9 @@ def check_aec_bridge_output_health() -> CheckResult:
     failure returns before the RMS windows or the USB-blind loopback
     heuristic can hide it. A freshness success proves only transport/queue
     admission, so the published windows are still assessed; a malformed or
-    stale snapshot of a known schema fails closed. A bridge predating the
-    windows publishes none (rolling deploy: install.sh restarts it minutes
-    after this code lands) — skipped, not a fault; a running bridge with no
-    readable windows on a schema that owes them is missing evidence — warn.
-    Both assessments are pure functions over the snapshot."""
+    stale snapshot fails closed. No snapshot of the current schema is
+    missing evidence — warn. Both assessments are pure functions over the
+    snapshot."""
     parked = parked_follower_result("AEC bridge output")
     if parked is not None:
         return parked
@@ -1091,133 +968,54 @@ def check_aec_bridge_output_health() -> CheckResult:
         f"{os.environ.get(OUTPUTD_REF_UDP_PORT_ENV, str(OUTPUTD_REF_UDP_PORT)).strip()}"
     )
     bridge_stats = _read_bridge_stats_snapshot()
+    if not _current_schema(bridge_stats):
+        return CheckResult(
+            "AEC bridge output", "warn",
+            "the running bridge's output content is unobserved: it published "
+            f"no readable stats snapshot of schema v{BRIDGE_STATS_SCHEMA_VERSION}",
+            reason=REASON_BRIDGE_OUTPUT_WINDOWS_UNREADABLE,
+        )
     now_monotonic = time.monotonic()
-
-    stats_assessment: tuple[CheckResult, bool] | None = None
-    trusted_reference_identity: tuple[str, str | None] | None = None
-    if isinstance(bridge_stats, dict):
-        stats_assessment = _assess_aec_reference_input_from_stats(
+    stats_result, startup_grace = _assess_aec_reference_input_from_stats(
+        bridge_stats,
+        now_monotonic,
+        expected_endpoint=expected_endpoint,
+    )
+    if stats_result.status == "fail":
+        return _assess_aec_reference_input_from_stats(
             bridge_stats,
             now_monotonic,
             expected_endpoint=expected_endpoint,
-        )
-    if stats_assessment is not None:
-        stats_result, startup_grace = stats_assessment
-        if stats_result.status == "fail":
-            localized = _assess_aec_reference_input_from_stats(
-                bridge_stats,
-                now_monotonic,
-                expected_endpoint=expected_endpoint,
-                outputd_status=_read_outputd_status_for_aec_reference(),
-            )
-            if localized is not None:
-                return localized[0]
-            return stats_result
-        if startup_grace:
-            return stats_result
-        # A non-startup OK from the reference assessor means it already
-        # proved that reference_input source/endpoint match this outputd
-        # route. Carry that identity into content remediation; do not re-rank
-        # it through the legacy epoch-based active_capture_plan fallback.
-        trusted_reference_identity = ("outputd_udp", expected_endpoint)
+            outputd_status=_read_outputd_status_for_aec_reference(),
+        )[0]
+    if startup_grace:
+        return stats_result
+    # The reference assessor proved that reference_input source/endpoint
+    # match this outputd route; carry that identity into content remediation.
+    trusted_reference_identity = ("outputd_udp", expected_endpoint)
 
-    windows = _rms_windows_from_stats(bridge_stats, now_monotonic)
-    if windows is None:
-        schema_version = _bridge_stats_schema(bridge_stats)
-        if (
-            schema_version is not None
-            and schema_version < _AEC_RMS_WINDOWS_SCHEMA_VERSION
-        ):
-            status, reason, cause = (
-                "skipped",
-                REASON_BRIDGE_OUTPUT_WINDOWS_UNPUBLISHED,
-                f"its snapshot declares schema v{schema_version}, which "
-                f"predates the v{_AEC_RMS_WINDOWS_SCHEMA_VERSION} RMS windows",
-            )
-        else:
-            status, reason, cause = (
-                "warn",
-                REASON_BRIDGE_OUTPUT_WINDOWS_UNREADABLE,
-                "it published no readable stats snapshot"
-                if bridge_stats is None
-                else "its snapshot carries no usable rms.windows block",
-            )
-        detail = f"the running bridge's output content is unobserved: {cause}"
-        if stats_assessment is not None:
-            detail += f"; {stats_assessment[0].detail}"
-        return CheckResult("AEC bridge output", status, detail, reason=reason)
-
-    now_epoch = time.time()
-    legacy_provenance = (
-        _bridge_reference_provenance(bridge_stats, now_epoch)
-        if trusted_reference_identity is None
-        else None
-    )
+    # The reference assessor already failed a missing `rms.windows` block.
+    windows = _rms_windows_from_stats(bridge_stats, now_monotonic) or []
     music_chain_active = _loopback_playback_active()
     content_result = _assess_aec_bridge_output(
         windows,
         music_chain_active=music_chain_active,
-        bridge_stats=bridge_stats,
         trusted_reference_identity=trusted_reference_identity,
-        now=now_epoch,
     )
-    if (
-        content_result.status == "fail"
-        and (
-            (
-                trusted_reference_identity is not None
-                and trusted_reference_identity[0] == "outputd_udp"
-            )
-            or (
-                legacy_provenance is not None
-                and legacy_provenance[0] == "outputd_udp"
-            )
-        )
-    ):
+    if content_result.status == "fail":
         content_result = _assess_aec_bridge_output(
             windows,
             music_chain_active=music_chain_active,
-            bridge_stats=bridge_stats,
             trusted_reference_identity=trusted_reference_identity,
             outputd_status=_read_outputd_status_for_aec_reference(),
-            now=now_epoch,
         )
-    if stats_assessment is not None:
-        content_result.detail += f"; {stats_assessment[0].detail}"
+    content_result.detail += f"; {stats_result.detail}"
     return content_result
 
 
 def _read_bridge_stats_snapshot() -> dict | None:
     """Read the bridge's one live stats snapshot source."""
     return read_bridge_stats()
-
-
-def _bridge_reference_provenance(
-    stats: dict | None,
-    now: float,
-) -> tuple[str, str | None] | None:
-    """Return trusted applied reference source/endpoint from fresh stats."""
-    if not isinstance(stats, dict):
-        return None
-    try:
-        updated = float(stats["updated_epoch_sec"])
-        identity = stats["active_capture_plan"]["mic_reference_identity"]
-        source = identity["ref_source"]
-    except (KeyError, OverflowError, TypeError, ValueError):
-        return None
-    age = now - updated
-    if not math.isfinite(updated) or age < 0 or age > _BRIDGE_STATS_FRESH_SEC:
-        return None
-    # outputd's UDP monitor is the bridge's only reference source since
-    # U4 / P7-1 retired the `alsa` (`pcm.jasper_ref`) fallback. Anything
-    # else is a source doctor cannot name a producer for, so it reports
-    # provenance as unavailable rather than guessing a hop.
-    if source != "outputd_udp":
-        return None
-    endpoint = identity.get("outputd_ref_udp")
-    if not _valid_udp_endpoint(endpoint):
-        return None
-    return source, endpoint
 
 
 def _valid_udp_endpoint(value: object) -> bool:
@@ -1238,38 +1036,16 @@ def _read_outputd_status_for_aec_reference() -> dict | None:
 
 def _aec_reference_failure_remediation(
     *,
-    bridge_stats: dict | None,
     outputd_status: dict | None,
-    now: float,
-    trusted_reference_identity: tuple[str, str | None] | None = None,
+    trusted_reference_identity: tuple[str, str | None],
 ) -> tuple[str, str]:
     """Return (advice text, reason) for the silent-reference FAIL row.
 
     The reason names which hop the localization could prove broken — each
     points at a different corrective action (restart outputd, reconcile both
-    ends, or restart the bridge to rebind its receiver), so it is distinct
-    from the generic REASON_BRIDGE_OUTPUT_REF_SILENT fallback used when no
-    hop can be named at all.
+    ends, or restart the bridge to rebind its receiver).
     """
-    provenance = trusted_reference_identity or _bridge_reference_provenance(
-        bridge_stats, now,
-    )
-    if provenance is None:
-        return (
-            "Runtime reference provenance is unavailable, malformed, stale, "
-            "or unknown, so doctor cannot safely name the failed hop. Inspect "
-            "a fresh /run/jasper/aec_bridge_stats.json to identify ref_source, "
-            "then inspect that producer; run `sudo systemctl start "
-            "jasper-aec-reconcile` and restart jasper-aec-bridge before "
-            "re-running doctor with program audio.",
-            REASON_BRIDGE_OUTPUT_REF_SILENT,
-        )
-
-    # Report the source the runtime actually published rather than a
-    # hard-coded literal: the caller can also hand us a trusted identity,
-    # and a remediation that names a source it did not read is the exact
-    # mis-attribution this function exists to avoid.
-    source, bridge_endpoint = provenance
+    source, bridge_endpoint = trusted_reference_identity
     references = (
         outputd_status.get("reference_outputs")
         if isinstance(outputd_status, dict)
@@ -1339,8 +1115,8 @@ def _aec_reference_failure_remediation(
 def check_xvf_firmware_6ch() -> CheckResult:
     """6-ch firmware exposes raw mics on channels 2-5 of the XVF
     capture endpoint. The bridge depends on the 6-channel endpoint
-    shape and reads channel 1 (ASR beam); channel 2 is the optional
-    raw0 leg."""
+    shape: channel 0 is the voice beam, channel 2 the USB mic's raw
+    choice."""
     from ...mics import xvf3800
     capture_ch = xvf3800.capture_channels()
     card = xvf3800.alsa_card_name()
@@ -1364,8 +1140,8 @@ def check_xvf_mixer_state() -> CheckResult:
     mid-bringup, ALSA assigns new slots for ch2-5 with defaults of
     off / 0 dB, and `alsactl restore` persists that across reboot —
     silently killing raw mics in spite of correct chip state. The
-    Bash reconciler self-heals via `ensure_capture_mixer_open`; this
-    check flags drift if anything sets them back."""
+    reconciler's `repair_mixer` heals it; this check flags drift if
+    anything sets them back."""
     from ...mics import xvf3800
     if not xvf3800.is_present():
         return CheckResult("XVF mixer state", "warn",

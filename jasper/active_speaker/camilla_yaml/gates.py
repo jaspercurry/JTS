@@ -199,8 +199,7 @@ def _assert_parked_outputs_muted(yaml_text: str, output_count: int) -> None:
 
 
 # --- channel-routed program graph ---------------------------------------- #
-# The v2 crossover measurement flow plays ONE continuous 2-channel program WAV
-# (docs/historical/crossover-measurement-productization-design.md §5.4):
+# The v2 crossover measurement flow plays ONE continuous 2-channel program WAV:
 # program capture ch0 carries the woofer stimulus, ch1 the tweeter stimulus,
 # sequenced in the WAV so the CamillaDSP graph stays static (no reload
 # mid-program). This graph

@@ -22,9 +22,8 @@ what's genuinely shared.
 Consumers today:
 - jasper.cli.doctor — reads constants, runs the per-profile checks
 - jasper.aec.bridge_capture — reads the mic channel index and count
-- jasper.cli.xvf_profile — import-cheap bridge that resolves profile
-  facts for deploy/bin/jasper-aec-reconcile, so bash consumes generated
-  env instead of owning XVF geometry/channel constants.
+- jasper.aec.reconcile — detects the profile, selects capture, repairs the
+  mixer and arms chip AEC
 
 What this package is NOT:
 - A general runtime mic-detection layer (it maps known USB IDs to the

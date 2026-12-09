@@ -4,8 +4,7 @@
 
 """Pure analysis of an excitation-program capture (crossover conductor W1).
 
-Synthetic-fixture round-trips for
-docs/historical/crossover-measurement-productization-design.md §5.6. A "capture" is
+Synthetic-fixture round-trips. A "capture" is
 composed by convolving each program channel with a distinct synthetic driver
 IR (a band-passed impulse at a known delay/amplitude/polarity), summing to
 mono, applying a known global offset + clock drift ε + additive noise, and —
@@ -690,8 +689,7 @@ def test_the_live_checkpoint_declarations_compose():
     # that analog value, and sags further as the floor rises: ON-GRID, 1.31052
     # at this 1600 Hz floor and 1.30859 at the 2000 Hz floor #1654 replaced.
     # Say which floor AND which basis: the same K solved CONTINUOUSLY at
-    # exactly 1600 Hz is 1.31053 (the figure the crossover-measurement-v2
-    # campaign record quotes), because the grid edge bin is 1602.54 Hz, not 1600.
+    # exactly 1600 Hz is 1.31053, because the grid edge bin is 1602.54 Hz, not 1600.
     # Both solved against the shipped response on the analysis grid: |P| at the
     # 1602.54 Hz edge bin hits the -12 dB floor at corner = 2100.15 Hz (it was
     # 2618.47 Hz before the sweep widened, which is why every row here moved).
@@ -6656,12 +6654,9 @@ def test_build_candidate_admits_a_polish_the_level_gate_can_grade(
 # function, which is what lets CHECK's gain plan drive the woofer and tweeter
 # at different digital levels without biasing the measurement.
 #
-# That invariance is load-bearing and, until this test, asserted only in prose
-# — canonically in docs/historical/crossover-measurement-v2-campaign-record.md gotcha #22, which
-# traced it while solving MEASURE's level per driver (#1825): the reading that
-# looked like a drive delta was a sensitivity delta, precisely because the
-# drive divides out. (docs/historical/linearization-campaign-2026-07.md:95-96 states the
-# same thing for the trim-vs-fit frame comparison.) Its consumer —
+# That invariance is load-bearing: solving MEASURE's level per driver (#1825),
+# the reading that looked like a drive delta was a sensitivity delta, precisely
+# because the drive divides out. Its consumer —
 # ``linearization_fit.fit_driver_linearization`` (reads ``DriverResponse``'s
 # own magnitude curve) — assumes it silently. Build the
 # reference at unit amplitude instead, or normalize the stimulus before

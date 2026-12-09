@@ -148,57 +148,34 @@ def test_check_openwakeword_model_hashes_an_active_external_model(
 
 
 # ---------------------------------------------------------------------------
-# _assess_wake_legs — configured intent vs runtime-armed legs
-# (the runtime cross-check added with /state.voice.wake_legs)
+# Wake leg — /state.voice.wake_legs says whether jasper-voice armed "on"
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
-    "kwargs, status, reason",
+    "voice, push_to_talk_only, status, reason",
     [
-        # AEC off: nothing to arm.
-        ({"aec_mode": "disabled", "armed_runtime": None},
-         "skipped", "REASON_WAKE_LEGS_AEC_MODE_OFF"),
-        # No chip AEC: the mic runs direct, so there are no additive legs.
-        ({"aec_mode": "auto", "armed_runtime": {"on"}},
-         "skipped", "REASON_WAKE_LEGS_AEC_MODE_OFF"),
-        ({"aec_mode": "auto", "armed_runtime": {"on"}, "chip_aec": True},
-         "ok", "REASON_WAKE_LEGS_MATCH"),
-        ({"aec_mode": "auto", "armed_runtime": {"on"}, "chip_aec": True,
-          "chip_aec_150": True, "chip_aec_210": True},
-         "warn", "REASON_WAKE_LEGS_MISSING"),
-        # Default chip-AEC arms only the primary beam; extra armed beams are
-        # resource burn.
-        ({"aec_mode": "auto", "armed_runtime": {"on", "chip_aec_150"},
-          "chip_aec": True},
-         "warn", "REASON_WAKE_LEGS_UNEXPECTED"),
-        # jasper-control down: fall back to configured intent rather than
-        # inventing a leg-skip warning.
-        ({"aec_mode": "auto", "armed_runtime": None, "chip_aec": True},
-         "ok", "REASON_WAKE_LEGS_INTENT_ONLY"),
-        # An EMPTY armed set is the design on a push-to-talk-only speaker:
-        # no room mic, a paired remote, therefore zero armed legs.
-        ({"aec_mode": "auto", "armed_runtime": set(), "chip_aec": True,
-          "push_to_talk_only": True},
-         "skipped", "REASON_WAKE_LEGS_PUSH_TO_TALK_ONLY"),
-        # The control: the same empty set on an ORDINARY speaker (a bridge
-        # that died, a leg that failed to open) still warns.
-        ({"aec_mode": "auto", "armed_runtime": set(), "chip_aec": True},
-         "warn", "REASON_WAKE_LEGS_MISSING"),
+        ({"reachable": True, "wake_legs": ["on"]}, False,
+         "ok", "REASON_WAKE_LEG_ARMED"),
+        # Voice up but deaf: the one leg did not arm.
+        ({"reachable": True, "wake_legs": []}, False,
+         "warn", "REASON_WAKE_LEG_NOT_ARMED"),
+        ({"reachable": False}, False, "skipped", "REASON_WAKE_LEG_UNKNOWN"),
+        # The same empty set is the design on a push-to-talk-only speaker.
+        ({"reachable": True, "wake_legs": []}, True,
+         "skipped", "REASON_WAKE_LEG_PUSH_TO_TALK_ONLY"),
     ],
-    ids=[
-        "aec-disabled",
-        "no-chip-direct",
-        "chip-primary-only",
-        "chip-extra-beams-unarmed",
-        "chip-unexpected-beam",
-        "chip-intent-only",
-        "push-to-talk",
-        "empty-armed-set",
-    ],
+    ids=["armed", "not-armed", "voice-unreachable", "push-to-talk"],
 )
-def test_assess_wake_legs_verdicts(kwargs, status, reason):
-    r = wake._assess_wake_legs(**kwargs)
+def test_check_wake_leg_armed_verdicts(
+    monkeypatch, voice, push_to_talk_only, status, reason
+):
+    from jasper.cli.doctor._evidence import StatusRead, evidence
+
+    monkeypatch.setattr(wake, "_push_to_talk_only_speaker", lambda: push_to_talk_only)
+    evidence.seed("control_state", StatusRead({"voice": voice}))
+
+    r = wake.check_wake_leg_armed()
 
     assert r.status == status
     assert r.reason == getattr(wake, reason)
@@ -263,7 +240,7 @@ def test_push_to_talk_only_speaker_needs_both_published_facts(
         # No wake legs by design (push-to-talk-only speaker): there is no
         # live wake path to report recency on.
         ({"reachable": True, "last_wake_at": None}, True,
-         "skipped", "REASON_WAKE_LEGS_PUSH_TO_TALK_ONLY"),
+         "skipped", "REASON_WAKE_LEG_PUSH_TO_TALK_ONLY"),
     ],
     ids=["fresh", "stale", "no-wake-since-start", "voice-unreachable", "no-legs"],
 )

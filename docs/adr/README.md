@@ -12,7 +12,7 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 |---|---|---|
 | [0001](0001-operating-model-reset.md) | Operating-model reset — hobbyist proportionality replaces production doctrine | accepted |
 | [0101](0101-proven-once-disclose-on-change.md) | Proven once, disclose on change — validity-proof gates stop parking working systems | amended by 0185, 0450 |
-| [0199](0199-the-handoff-doc-corpus-is-deleted.md) | The HANDOFF doc corpus is deleted | accepted |
+| [0199](0199-the-handoff-doc-corpus-is-deleted.md) | The HANDOFF doc corpus is deleted | accepted; its historical/research exclusion superseded by 0457 |
 | [0226](0226-constrained-hardware-doctrine-push-dont-pull-no-spawns-one-interpreter.md) | Constrained-hardware doctrine — push don't pull, no spawns, one interpreter | accepted |
 | [0227](0227-owner-rulings-the-prose-pass-surfaced.md) | Owner rulings the tuning prose pass surfaced with no ADR home | §9 amended by 0382; §§7–8 superseded by 0418; §10's site by 0426, its slope figure by 0446 |
 | [0228](0228-rulings-carried-out-of-refactor-tuning-on-its-retirement.md) | Rulings carried out of REFACTOR-TUNING-2026-08 on its retirement | amended by 0230, 0369; §7's `measure_spec.py` citation superseded by 0380 |
@@ -21,7 +21,7 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0334](0334-the-repository-root-holds-only-entry-points-and-build-contracts.md) | The repository root holds only entry points and build contracts | accepted |
 | [0347](0347-ci-tests-python-3-13-only.md) | CI tests Python 3.13 only | accepted |
 | [0351](0351-a-source-scan-test-stays-only-with-a-non-negotiable-tie.md) | A source-scan test stays only with a non-negotiable or recurrence tie; the tied set is locked | amended by 0378 |
-| [0369](0369-the-gating-v2-and-room-correction-regime-plans-are-archived.md) | The gating-v2 and room-correction regime plans are archived; D5's boost evidence lives in `room_limits.py` | accepted |
+| [0369](0369-the-gating-v2-and-room-correction-regime-plans-are-archived.md) | The gating-v2 and room-correction regime plans are archived; D5's boost evidence lives in `room_limits.py` | accepted; its archive folder deleted by 0457 |
 | [0378](0378-lock-the-test-environment-recurrence-pin.md) | Lock the existing test-environment setup recurrence pin | accepted |
 
 ## Deploy, install & system
@@ -168,7 +168,7 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0129](0129-wake-models-are-trained-per-leg-against-the-chain-they-run-on.md) | Wake models are trained per leg, against the chain that leg runs on | accepted |
 | [0130](0130-nothing-gets-veto-power-upstream-of-the-wake-or-gate.md) | Nothing gets veto power upstream of the wake OR-gate | accepted |
 | [0131](0131-the-wake-training-experiment-commits-its-revert-bars-in-advance.md) | The wake-training experiment commits its revert bars in advance | accepted |
-| [0132](0132-the-wake-or-gate-fires-now-and-the-false-positive-cost-is-measured.md) | The wake OR-gate fires now; the false-positive cost is measured, not pre-empted | amended by 0450 |
+| [0132](0132-the-wake-or-gate-fires-now-and-the-false-positive-cost-is-measured.md) | The wake OR-gate fires now; the false-positive cost is measured, not pre-empted | amended by 0450; partly superseded by 0458 |
 | [0133](0133-wake-event-rows-are-permanent-and-the-audio-is-a-small-ring.md) | Wake-event rows are permanent; the wake-event audio is a small ring | accepted |
 | [0134](0134-wake-labelling-is-post-hoc-never-real-time.md) | Wake labelling is post-hoc, never real-time | accepted |
 | [0135](0135-corpus-quality-analysis-ranks-for-review-it-never-rejects-a-clip.md) | Corpus quality analysis ranks clips for review; it never rejects one | accepted |
@@ -181,7 +181,7 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0152](0152-local-silero-on-the-aec-stream-is-the-endpointer-server-vad-stays-off.md) | Local Silero on the AEC stream is the endpointer; provider server VAD stays off | accepted |
 | [0153](0153-failure-cues-are-pre-rendered-and-content-addressed-never-streamed.md) | Failure cues are pre-rendered and content-addressed on disk, never streamed at play time | accepted |
 | [0154](0154-reactive-cues-never-cool-down-proactive-cues-are-rate-limited.md) | Reactive cues never cool down; proactive cues are rate-limited | amended by 0215 |
-| [0170](0170-a-selectable-audio-input-profile-owns-its-whole-wake-leg-set.md) | A selectable audio-input profile owns its whole wake-leg set | amended by 0450 |
+| [0170](0170-a-selectable-audio-input-profile-owns-its-whole-wake-leg-set.md) | A selectable audio-input profile owns its whole wake-leg set | superseded by 0458 |
 | [0190](0190-chip-aec-identity-keys-only-physics.md) | Chip-AEC alignment identity compares only physics | amended by 0223 |
 | [0217](0217-a-streambox-runs-the-assistant-only-while-a-mic-bearing-remote-is-paired.md) | A streambox runs the assistant only while a mic-bearing remote is paired | amended by 0363, 0372 |
 | [0223](0223-a-moved-reference-queue-is-what-k-absorbs.md) | A moved reference queue is what K absorbs, not a staleness signal | accepted |
@@ -430,3 +430,6 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0454](0454-the-measurement-gate-ends-at-the-declared-first-bounce.md) | The measurement gate ends at the declared first bounce: the gate window is the search bound (the declared geometry's first bounce, or 7 ms with no room declared); the reflection detector, its ledger and the gate disclosure are deleted; a gapped capture is the capture-overrun fault's concern | accepted |
 | [0455](0455-jasper-mux-owns-music-volume-convergence.md) | jasper-mux owns music-volume convergence: mux runs the one volume observer and the boot restore, and hands Camilla the idle level when a push-mode winner stops; the voice-side observer, its transition path and the voice-session gate go; a `held` measurement hold stops the reconciler in both directions, an `unreadable` one stops only a raise | accepted |
 | [0456](0456-live-talk-over-is-measured-before-it-flushes.md) | Live talk-over is measured before it flushes: the host's detector arms a Live turn, the turn confirms when its own output is quiet within 1.5 s (`TALKOVER_CONFIRM_SEC`), in either order, and `barge.live_talkover` logs each arm; stage 1 cuts and counts nothing; stage 2 (later, once the logs show the arm is trusted) flushes the held audio through the existing interrupt path and counts it | accepted |
+| [0457](0457-the-historical-and-research-doc-folders-are-deleted.md) | The historical and research doc folders are deleted: `docs/historical/` and `docs/research/` leave HEAD, the tag `archive/docs-historical-research-2026-12-09` keeps them, and a future archive goes to a tag, not a folder | accepted |
+| [0458](0458-there-is-one-audio-input-path.md) | There is one audio input path: the reconciler picks chip AEC or direct from the hardware alone and never reads `aec_mode.env`; the profile choice, `custom`, `JASPER_AEC_MODE=disabled` and the extra 150°/210° wake beams go; both chip beams stay in the plan; supersedes ADR-0170 and part of ADR-0132 | accepted |
+| [0459](0459-transit-has-one-enablement-owner.md) | Transit has one enablement owner: a configured provider is enabled and the `nyc-transit` tool pack at `/tools/` is the one off switch; `CityPack` and `JASPER_TRANSIT_CITIES` go | accepted |

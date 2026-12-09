@@ -39,7 +39,6 @@ from jasper.runtime.audio_validation import (
 from jasper.audio_control.audio_validation_probes import (
     outputd_socket_path,
     query_outputd_status,
-    read_mode_env,
     read_system_env,
     read_voice_wake_legs,
     service_state,
@@ -284,7 +283,6 @@ def _run_chip_aec_validation(
     duration_seconds: float, poll_interval_seconds: float,
     report_only: bool, force: bool, stdout: bool, now: datetime,
 ) -> HardwareValidationRun:
-    mode_env = read_mode_env()
     mic_probe = probe_xvf_mic()
     service_states = _collect_service_states()
     outputd_socket = outputd_socket_path(system_env)
@@ -296,7 +294,6 @@ def _run_chip_aec_validation(
         now=now,
         profile=profile,
         system_env=system_env,
-        mode_env=mode_env,
         mic_probe=mic_probe,
         service_states=service_states,
         outputd_status=first_outputd,
@@ -340,7 +337,6 @@ def _run_chip_aec_validation(
         now=now,
         profile=profile,
         system_env=system_env,
-        mode_env=mode_env,
         mic_probe=mic_probe,
         service_states=service_states,
         outputd_status=first_outputd,
@@ -396,7 +392,6 @@ def _run_chip_aec_validation(
         now=now,
         profile=profile,
         system_env=system_env,
-        mode_env=mode_env,
         mic_probe=mic_probe,
         service_states=service_states,
         outputd_status=first_outputd,

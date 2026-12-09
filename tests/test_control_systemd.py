@@ -5,7 +5,7 @@
 """Lock down the jasper-control.service systemd unit shape.
 
 jasper-control persists small state files under /var/lib/jasper — the
-wizard env files it owns (aec_mode.env, wake_model.env, debug.env),
+wizard env files it owns (wake_model.env, debug.env),
 speaker_volume.json, and the T5.2 SystemSupervisor's reboot rate-limit
 at /var/lib/jasper/system_supervisor_reboot.json. That last one is
 load-bearing: the persisted timestamp is what keeps a *permanent*

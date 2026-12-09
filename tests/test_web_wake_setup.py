@@ -7,7 +7,7 @@
 Covers the canonical-design migration (app.css link, .app-header, CSRF
 surfaces, ES-module script, no legacy chrome) and the preserved
 request/response behaviour (model save writes the env file + restarts
-voice; the layer/sensitivity routes proxy to jasper-control; CSRF is
+voice; the sensitivity and mic routes proxy to jasper-control; CSRF is
 enforced). Network (jasper-control proxy) and the daemon restart are
 mocked, mirroring the other web-wizard tests.
 
@@ -95,30 +95,6 @@ def test_render_loads_es_module_not_inline_script():
     html = _render()
     assert '<script type="module" src="/assets/wake/js/main.js">' in html
     assert "addEventListener" not in html
-
-
-def test_render_uses_canonical_toggle_for_each_layer():
-    html = _render()
-    for key in ("raw", "dtln", "chip_aec_150", "chip_aec_210"):
-        assert f'id="layer-{key}"' in html
-    assert 'id="layer-aec"' not in html
-    assert 'id="layer-chip_aec"' not in html
-    # toggle_html renders the shared checkbox toggle.
-    assert 'class="toggle"' in html
-
-
-def test_render_has_echo_choices_and_advanced_fusion():
-    html = _render()
-    assert "Echo cancellation" in html
-    assert 'id="echo-status-action"' in html
-    for profile in (
-        "auto",
-        "xvf_chip_aec",
-        "direct_mic",
-    ):
-        assert f'id="profile-{profile}"' in html
-    assert "Advanced wake fusion" in html
-    assert "Legacy hardware AEC test intent" not in html
 
 
 def test_render_has_server_hydrated_computer_microphone_source_select():
@@ -241,36 +217,6 @@ def test_get_detection_json_proxies_aec(tmp_path, monkeypatch):
     assert b'"mode":"auto"' in cap["body"]
 
 
-def test_post_profile_proxies_aec_profile(tmp_path, monkeypatch):
-    _make_request.state_path = str(tmp_path / "wake_model.env")
-    captured = {}
-
-    def fake_verify(handler, form=None):
-        return True
-
-    def fake_proxy_post(path, *, control_base, timeout, body=b""):
-        captured["path"] = path
-        captured["body"] = json.loads(body.decode())
-        return 200, b'{"profile":"xvf_chip_aec"}'
-
-    monkeypatch.setattr(_common, "guard_mutating_request", fake_verify)
-    monkeypatch.setattr(wake_setup, "proxy_post", fake_proxy_post)
-    h, cap = _make_request(
-        "POST",
-        "/profile",
-        body=b'{"profile":"xvf_chip_aec"}',
-        headers={"Content-Type": "application/json"},
-    )
-    h.do_POST()
-
-    assert captured == {
-        "path": "/aec/profile",
-        "body": {"profile": "xvf_chip_aec"},
-    }
-    assert cap["status"] == 200
-    assert b'"profile":"xvf_chip_aec"' in cap["body"]
-
-
 def test_post_usb_mic_proxies_boolean_to_control(tmp_path, monkeypatch):
     _make_request.state_path = str(tmp_path / "wake_model.env")
     captured = {}
@@ -375,43 +321,6 @@ def test_get_unknown_path_404(tmp_path):
 def test_post_unknown_path_404(tmp_path):
     _make_request.state_path = str(tmp_path / "wake_model.env")
     h, cap = _make_request("POST", "/nope")
-    h.do_POST()
-    assert cap["status"] == 404
-
-
-def test_post_layer_proxies_to_control(tmp_path, monkeypatch):
-    """A valid /layer/raw POST reaches _apply_layer with the parsed flag.
-
-    CSRF is bypassed (guard_mutating_request mocked True) so the test stays focused on
-    routing + body parsing + the proxy call shape."""
-    _make_request.state_path = str(tmp_path / "wake_model.env")
-    monkeypatch.setattr(_common, "guard_mutating_request", lambda *a, **k: True)
-    captured = {}
-
-    def fake_apply_layer(layer, enabled, *, control_base):
-        captured["layer"] = layer
-        captured["enabled"] = enabled
-        return 200, b'{"ok":true}'
-
-    monkeypatch.setattr(wake_setup, "_apply_layer", fake_apply_layer)
-    h, cap = _make_request(
-        "POST", "/layer/raw",
-        body=json.dumps({"enabled": True}).encode(),
-        headers={"Content-Type": "application/json"},
-    )
-    h.do_POST()
-    assert captured == {"layer": "raw", "enabled": True}
-    assert cap["status"] == 200
-
-
-def test_post_layer_unknown_layer_404(tmp_path, monkeypatch):
-    _make_request.state_path = str(tmp_path / "wake_model.env")
-    monkeypatch.setattr(_common, "guard_mutating_request", lambda *a, **k: True)
-    h, cap = _make_request(
-        "POST", "/layer/bogus",
-        body=json.dumps({"enabled": True}).encode(),
-        headers={"Content-Type": "application/json"},
-    )
     h.do_POST()
     assert cap["status"] == 404
 

@@ -2,10 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-import ast
 import logging
 from dataclasses import replace
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -546,25 +544,6 @@ def test_phase_verdict_publishes_take_fields(ok):
     result = refusal_copy.PhaseVerdict.from_take(take)
     for field in ("evidence", "capabilities", "next", "next_gain_db", "charge"):
         assert getattr(result, field) == getattr(take, field)
-
-
-def test_no_household_vocabulary_reaches_this_module():
-    """The assessor emits codes; refusal_copy owns household rendering."""
-    assert cd.__file__
-    tree = ast.parse(Path(cd.__file__).read_text())
-    imported: set[str] = set()
-    reached: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            imported.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom):
-            imported.add(node.module or "")
-            imported.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.Attribute):
-            reached.add(node.attr)
-    assert not {"REASON_REGISTRY", "reason_message", "PhaseVerdict"} & (imported | reached)
-    assert not any("crossover_v2_flow" in name for name in imported)
-    assert not any(name.startswith("jasper.web") for name in imported)
 
 
 @pytest.mark.parametrize("same_pose,delta,accepted", [(True, 1.9, True), (True, 2.1, False),

@@ -1023,9 +1023,7 @@ def check_fanin_coupling() -> CheckResult:
 # an offender.
 # ---------------------------------------------------------------------------
 
-#: procfs ALSA root. Overridable for tests through the same
-#: `JASPER_ASOUND_ROOT` hook deploy/bin/jasper-camilla-recover and
-#: jasper/cli/xvf_profile.py use.
+#: procfs ALSA root; `JASPER_ASOUND_ROOT` overrides it for tests.
 _ALOOP_PROC_ROOT_ENV = "JASPER_ASOUND_ROOT"
 _ALOOP_PROC_ROOT_DEFAULT = "/proc/asound"
 

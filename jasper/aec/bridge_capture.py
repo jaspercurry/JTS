@@ -52,20 +52,18 @@ def mic_thread(
     chip_beam_plan: _mic_profile.ChipBeamPlan | None = None,
     *,
     mic_device: str,
-    capture_latency: str,
     stats: BridgeStats,
     shutdown: threading.Event,
 ) -> None:
     """Capture 16 kHz 6-ch from the XVF chip, pluck channel
     MIC_CHANNEL_INDEX and push mono int16 frames into `mic_q`.
 
-    In chip-AEC mode `SHF_BYPASS=0` with `OP_L/R=[7,0]/[7,1]` makes channels
-    0/1 the fixed 150°/210° ASR beams; `SHF_BYPASS=1` (aec-init's bypass
-    after a deferred or failed bring-up) makes them raw-ish.
+    `SHF_BYPASS=0` with `OP_L/R=[7,0]/[7,1]` makes channels 0/1 the fixed
+    150°/210° ASR beams.
 
     When `raw0_q` is provided, channel 2 (raw mic 0, no chip DSP) is ALSO
-    extracted onto that queue for the "raw0" leg. Independent queue and
-    extraction so a backlog on one cannot stall the other.
+    extracted onto that queue. Independent queue and extraction so a backlog
+    on one cannot stall the other.
     """
     mic_drop_log = DropLogDebouncer()
 
@@ -109,30 +107,17 @@ def mic_thread(
                     stats.inc_nested("queue_drops", "chip")
                     pass
 
-    input_stream_kwargs = dict(
-        device=mic_device, samplerate=SAMPLE_RATE, channels=MIC_CHANNELS,
-        dtype="int16", blocksize=FRAME_SAMPLES, callback=cb,
-    )
-    if capture_latency:
-        input_stream_kwargs["latency"] = (
-            "low"
-            if capture_latency == "low"
-            else float(capture_latency)
-        )
     import sounddevice as sd  # Pi-side dep, lazy — see module top.
 
-    with sd.InputStream(**input_stream_kwargs) as stream:
+    with sd.InputStream(
+        device=mic_device, samplerate=SAMPLE_RATE, channels=MIC_CHANNELS,
+        dtype="int16", blocksize=FRAME_SAMPLES, callback=cb,
+    ) as stream:
         log_event(
             logger,
             "aec.mic_stream_latency",
             latency_s=stream.latency,
-            requested_latency=capture_latency or "default",
             samplerate=int(stream.samplerate),
             blocksize=int(stream.blocksize),
-        )
-        stats.set_capture_stream(
-            sample_rate_hz=int(stream.samplerate),
-            block_frames=int(stream.blocksize),
-            input_latency_seconds=float(stream.latency),
         )
         shutdown.wait()

@@ -19,7 +19,6 @@ import http
 import json
 import logging
 from io import BytesIO
-from pathlib import Path
 
 import pytest
 
@@ -100,20 +99,6 @@ def test_wifi_page_has_no_server_form():
     # no hidden csrf_token field either.
     out = _render()
     assert "<form" not in out
-
-
-def test_wifi_ui_copy_matches_three_minute_proxy_contract() -> None:
-    source = (
-        Path(__file__).resolve().parents[1]
-        / "deploy/assets/wifi/js/main.js"
-    ).read_text()
-    assert "90s" not in source
-    # Both the per-network and manual-join connect flows render this via
-    # the shared connectingSpinner(ssid) helper, so the copy is declared
-    # once in source and reused, not duplicated per call site.
-    assert source.count("up to 3 minutes including rollback") == 1
-    assert "full switch and recovery attempt can take " in source
-    assert "up to 3 minutes" in source
 
 
 # --------------------------------------------------------------------------

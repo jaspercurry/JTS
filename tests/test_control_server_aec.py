@@ -33,68 +33,13 @@ _IMPORTED_FIXTURES = (
 )
 
 
-def test_aec_leg_restarts_reconciler(monkeypatch, tmp_path, server_with_coordinator):
-    """Leg changes use the same restart kick as the profile toggle.
-
-    The kick is `--no-block`, so nothing here observes the reconciler finish:
-    the answer is 202 accepted, never a claim that it restarted."""
-    base, _ = server_with_coordinator
-
-    mode_file = tmp_path / "aec_mode.env"
-    mode_file.write_text("JASPER_AEC_MODE=auto\n")
-
-    monkeypatch.setattr(aec_endpoints, "AEC_MODE_FILE", str(mode_file))
-    monkeypatch.setattr(aec_endpoints, "aec_full_status", lambda: {"mode": "auto"})
-    calls = _record_broker(monkeypatch)
-
-    status, body = _post(
-        f"{base}/aec/leg",
-        {"leg": "chip_aec_150", "enabled": True},
-    )
-
-    assert status == 202
-    assert body == {"ok": True, "status": "accepted", "mode": "auto"}
-    assert "JASPER_WAKE_LEG_CHIP_AEC_150=1" in mode_file.read_text()
-    assert calls == [("restart", ["jasper-aec-reconcile.service"], 5.0, True)]
-
-
 def test_json_array_body_is_treated_as_empty_body(server_with_coordinator):
     base, _ = server_with_coordinator
 
-    status, body = _post_raw(f"{base}/aec/leg", b"[]")
+    status, body = _post_raw(f"{base}/aec/usb-mic", b"[]")
 
     assert status == 400
-    assert body["error"] == (
-        "leg must be one of: chip_aec_150, chip_aec_210, dtln, raw"
-    )
-
-
-def test_aec_profile_restarts_reconciler(
-    monkeypatch,
-    tmp_path,
-    server_with_coordinator,
-):
-    base, _ = server_with_coordinator
-    profile = "xvf_chip_aec"
-
-    mode_file = tmp_path / "aec_mode.env"
-    mode_file.write_text("JASPER_AEC_MODE=auto\n")
-
-    monkeypatch.setattr(aec_endpoints, "AEC_MODE_FILE", str(mode_file))
-    monkeypatch.setattr(aec_endpoints, "aec_full_status", lambda: {"profile": profile})
-    calls = _record_broker(monkeypatch)
-
-    status, body = _post(
-        f"{base}/aec/profile",
-        {"profile": profile},
-    )
-
-    assert status == 202
-    assert body == {"ok": True, "status": "accepted", "profile": profile}
-    text = mode_file.read_text()
-    assert f"JASPER_AUDIO_INPUT_PROFILE={profile}" in text
-    assert "JASPER_WAKE_LEG_CHIP_AEC=1" in text
-    assert calls == [("restart", ["jasper-aec-reconcile.service"], 5.0, True)]
+    assert "error" in body
 
 
 def test_aec_threshold_persists_and_restarts_voice(
@@ -117,52 +62,25 @@ def test_aec_threshold_persists_and_restarts_voice(
     assert calls == [("restart", ["jasper-voice.service"], 5.0, True)]
 
 
-@pytest.mark.parametrize(
-    "path, payload, code, extra_field",
-    [
-        (
-            "/aec/leg",
-            {"leg": "chip_aec_150", "enabled": True},
-            "leg_reconcile_failed",
-            {"requested_leg": "chip_aec_150", "requested_enabled": True},
-        ),
-        (
-            "/aec/profile",
-            {"profile": "xvf_chip_aec"},
-            "profile_reconcile_failed",
-            {"requested_profile": "xvf_chip_aec"},
-        ),
-        (
-            "/aec/threshold",
-            {"threshold": 0.42},
-            "wake_threshold_restart_failed",
-            {"threshold": 0.42},
-        ),
-    ],
-)
-def test_aec_restart_502s_when_the_broker_refuses(
-    monkeypatch, tmp_path, server_with_coordinator, path, payload, code, extra_field,
+def test_aec_threshold_502s_when_the_broker_refuses(
+    monkeypatch, tmp_path, server_with_coordinator,
 ):
-    """Every /aec persist-then-restart route reports a refused restart the
-    same way: the change is persisted, but 502 with a route-specific code —
-    never a silent 200 claiming the daemon picked it up."""
+    """A refused restart is reported: the change is persisted, but 502 with
+    a route-specific code — never a silent 200 claiming the daemon picked it
+    up."""
     base, _ = server_with_coordinator
-    mode_file = tmp_path / "aec_mode.env"
-    mode_file.write_text("JASPER_AEC_MODE=auto\n")
-    monkeypatch.setattr(aec_endpoints, "AEC_MODE_FILE", str(mode_file))
     model_file = tmp_path / "wake_model.env"
     model_file.write_text("JASPER_WAKE_MODEL=hey_jasper\n")
     monkeypatch.setattr(aec_endpoints, "_WAKE_MODEL_FILE", str(model_file))
     monkeypatch.setattr(wake_models, "WAKE_MODEL_FILE", str(model_file))
     _record_broker(monkeypatch, ok=False)
 
-    status, body = _post(f"{base}{path}", payload)
+    status, body = _post(f"{base}/aec/threshold", {"threshold": 0.42})
 
     assert status == 502
-    assert body["code"] == code
+    assert body["code"] == "wake_threshold_restart_failed"
     assert body["intent_saved"] is True
-    for key, value in extra_field.items():
-        assert body[key] == value
+    assert body["threshold"] == 0.42
     assert body.get("ok") is not True
 
 
@@ -303,7 +221,7 @@ def test_raw_usb_mic_leg_persists_then_restarts_only_aec_bridge(
     monkeypatch.setattr(
         aec_mod,
         "usb_mic_leg_choices",
-        lambda env: choices if env == {"JASPER_AUDIO_INPUT_PROFILE": "fresh"}
+        lambda env: choices if env == {"JASPER_MIC_DEVICE": "fresh"}
         else pytest.fail(
             "choice validation must use the fresh reconciled environment"
         ),
@@ -311,7 +229,7 @@ def test_raw_usb_mic_leg_persists_then_restarts_only_aec_bridge(
     monkeypatch.setattr(
         aec_endpoints,
         "fresh_jasper_env",
-        lambda: {"JASPER_AUDIO_INPUT_PROFILE": "fresh"},
+        lambda: {"JASPER_MIC_DEVICE": "fresh"},
     )
     monkeypatch.setattr(aec_mod, "read_usb_mic_leg", lambda: "primary")
     monkeypatch.setattr(
@@ -330,11 +248,6 @@ def test_raw_usb_mic_leg_persists_then_restarts_only_aec_bridge(
         aec_routes,
         "_schedule_usb_gadget_recompose",
         lambda: pytest.fail("source selection must not recompose the gadget"),
-    )
-    monkeypatch.setattr(
-        aec_routes,
-        "_kick_aec_reconciler",
-        lambda **_kw: pytest.fail("source selection must not run the reconciler"),
     )
 
     status, body = _post(

@@ -28,12 +28,6 @@ from jasper.chip_aec import shipped as shipped_alignment
 from jasper.audio_routes import output_hardware
 from jasper.platform.atomic_io import atomic_write_text
 from jasper.audio_hardware import dac as dac_registry
-from jasper.runtime_config.audio_profile_state import (
-    AEC_MODE_FILE_ENV,
-    PROFILE_CUSTOM,
-    normalize_audio_input_profile,
-)
-from jasper.platform.env_load import parse_env_file, DEFAULT_AEC_MODE_PATH
 
 # The declaration outputd loads through `EnvironmentFile=` (its runtime output
 # contract: sink, backend, active width, final-edge format). Imported, never
@@ -1035,20 +1029,6 @@ def resolve_banked_alignment(
     )
 
 
-def alignment_selection(env: Mapping[str, str] | None = None) -> str:
-    """The audio-input profile this alignment pass ran under.
-
-    The init unit does not load the operator's mode file, so read it here: the
-    record it stamps is what tells a consumer whether the verdict describes the
-    selection now in force.
-    """
-
-    source = os.environ if env is None else env
-    path = source.get(AEC_MODE_FILE_ENV) or str(DEFAULT_AEC_MODE_PATH)
-    raw = parse_env_file(path).get("JASPER_AUDIO_INPUT_PROFILE", "")
-    return normalize_audio_input_profile(raw, default="") or PROFILE_CUSTOM
-
-
 def publish_alignment_record(
     health: chip_aec_health.AlignmentHealth | None,
 ) -> None:
@@ -1079,7 +1059,6 @@ def publish_alignment_record(
 def main() -> int:
     configure_logging()
     dev = None
-    selection = alignment_selection()
     record: chip_aec_health.AlignmentHealth | None = None
     try:
         from jasper.xvf import xvf_host
@@ -1095,12 +1074,11 @@ def main() -> int:
         apply_profile(dev, plan, banked.sys_delay, card=card)
         if banked.k_samples is None:
             record = chip_aec_health.alignment_health(
-                chip_aec_health.COMMISSION_REQUIRED, selection=selection
+                chip_aec_health.COMMISSION_REQUIRED
             )
         else:
             record = chip_aec_health.alignment_health(
                 chip_aec_health.APPLIED,
-                selection=selection,
                 shipped_label=banked.shipped_label,
                 identity_diff=banked.identity_diff,
             )
@@ -1132,7 +1110,7 @@ def main() -> int:
         # the reconciler's disposition (and /state) names the ordering problem
         # instead of sending a household at the commissioner.
         record = chip_aec_health.alignment_health(
-            chip_aec_health.OUTPUTD_ENV_STALE, selection=selection
+            chip_aec_health.OUTPUTD_ENV_STALE
         )
         if dev is not None:
             _safe_bypass(dev)
@@ -1145,7 +1123,7 @@ def main() -> int:
         return OUTPUTD_ENV_STALE_EXIT
     except Exception as exc:  # noqa: BLE001
         record = chip_aec_health.alignment_health(
-            chip_aec_health.REAPPLY_FAILED, selection=selection
+            chip_aec_health.REAPPLY_FAILED
         )
         if dev is not None:
             _safe_bypass(dev)

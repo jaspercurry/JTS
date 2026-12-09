@@ -98,9 +98,9 @@ async def confirm_graph_is_live(cam: Any, submitted_yaml: str) -> None:
 
     Submitted TEXT cannot be compared against ``GetConfig``: a readback is a
     default-filled, normalized SUPERSET, so ``ReadConfig`` canonicalizes first
-    and strict equality applies to that. Evidence, and what was NOT measured:
-    ``docs/historical/crossover-measurement-v2-campaign-record.md``,
-    "Confirming a program graph is live".
+    and strict equality applies to that. A read-only probe on CamillaDSP 4.1.3
+    measured ``ReadConfig`` output equal to the ``GetConfig`` readback for
+    identical content; the ``SetConfig`` round trip itself was not measured.
     """
 
     try:

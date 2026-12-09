@@ -6,9 +6,10 @@
 
 `jasper-aec-init` resolves the banked K against the live chip-reference queue;
 this leaf turns that resolution into the single household-facing verdict —
-status, reason, action, selection — that `deploy/bin/jasper-aec-reconcile`
-publishes as the `JASPER_AEC_CHIP_AEC_ALIGNMENT_*` record and
-`jasper.runtime_config.audio_profile_state` reads back into `/state`.
+status, reason, action — that the reconciler (`jasper.aec.reconcile.runtime`)
+publishes as the `JASPER_AEC_CHIP_AEC_ALIGNMENT_*` record.
+`AlignmentHealth.echo_cancelling` is the one answer to "is the chip
+cancelling echo"; `/aec`, the wake page and jasper-voice read it.
 
 `status` and `action` are matched on: the ladder branches on the status, and
 `action` is decoded against `ACTION_RECOMMISSION` so surfaces gate on a boolean
@@ -128,8 +129,7 @@ def render_shell_assignments(values: Mapping[str, str]) -> str:
 STATUS_KEY = "JASPER_AEC_CHIP_AEC_ALIGNMENT_STATUS"
 REASON_KEY = "JASPER_AEC_CHIP_AEC_ALIGNMENT_REASON"
 ACTION_KEY = "JASPER_AEC_CHIP_AEC_ALIGNMENT_ACTION"
-SELECTION_KEY = "JASPER_AEC_CHIP_AEC_ALIGNMENT_SELECTION"
-ENV_KEYS = (STATUS_KEY, REASON_KEY, ACTION_KEY, SELECTION_KEY)
+ENV_KEYS = (STATUS_KEY, REASON_KEY, ACTION_KEY)
 
 
 @dataclass(frozen=True)
@@ -139,14 +139,27 @@ class AlignmentHealth:
     status: str
     reason: str = ""
     action: str = ""
-    selection: str = ""
+
+    @property
+    def echo_cancelling(self) -> bool:
+        """The chip is cancelling echo on the wake path.
+
+        `ready`, or `disclosed_stale` asking for a commission: the chip is
+        armed on a K that is not proven for this box (ADR-0101, ADR-0450).
+        Every other disclosure leaves the chip bypassed (outputd not loaded)
+        or the mic direct (2-channel firmware, no beam plan).
+        """
+
+        return self.status == STATUS_READY or (
+            self.status == STATUS_DISCLOSED_STALE
+            and self.action == ACTION_RECOMMISSION
+        )
 
     def to_env(self) -> dict[str, str]:
         return {
             STATUS_KEY: self.status,
             REASON_KEY: self.reason,
             ACTION_KEY: self.action,
-            SELECTION_KEY: self.selection,
         }
 
     def to_shell(self) -> str:
@@ -154,50 +167,26 @@ class AlignmentHealth:
 
         return render_shell_assignments(self.to_env())
 
-    def applies_to(self, selection: str, *, custom_profile: str) -> bool:
-        """Whether this record answers for `selection`.
-
-        The record is stamped with the selection it was written under and
-        serves ONLY that one.  The reconciler writes it on managed-XVF paths alone
-        and never clears it, so a record read under any other selection is a
-        leftover — an operator who toggles a leg lands on the custom profile
-        and must not keep reading the chip-AEC path's verdict.  A legacy
-        record carries no stamp; its only writers were managed selections, so
-        it answers for those and for no custom profile.
-
-        Both ids are compared as written: `selection` is the caller's already
-        normalized profile id, and the stamp is normalized by its writer. The profile
-        vocabulary itself belongs to `jasper.runtime_config.audio_profile_state`, which
-        consumes this module, so `custom_profile` is passed in rather than
-        imported back.
-        """
-
-        return self.selection == selection if self.selection else (
-            selection != custom_profile
-        )
-
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> AlignmentHealth:
         """Read a published record back, leniently.
 
-        The writer is shell on a box this build may not have written, so an
-        unknown status travels rather than raising: `/state` reports what the
-        reconciler said.  An absent record reads as an empty status, which is
-        what the ladder already treats as "no verdict for this selection".
+        The record may predate this build, so an unknown status travels
+        rather than raising: `/aec` reports what the reconciler said.  An
+        absent record reads as an empty status, which is what the ladder
+        already treats as "no verdict".
         """
 
         return cls(
             status=env.get(STATUS_KEY, ""),
             reason=env.get(REASON_KEY, ""),
             action=env.get(ACTION_KEY, ""),
-            selection=env.get(SELECTION_KEY, ""),
         )
 
 
 def alignment_health(
     disposition: str,
     *,
-    selection: str = "",
     reason: str = "",
     action: str = "",
     shipped_label: str = "",
@@ -223,7 +212,6 @@ def alignment_health(
             status,
             reason if fixed_reason is None else fixed_reason,
             action if fixed_action is None else fixed_action,
-            selection,
         )
     if disposition != APPLIED:
         raise ValueError(f"unknown alignment disposition: {disposition!r}")
@@ -251,5 +239,4 @@ def alignment_health(
         status=STATUS_DISCLOSED_STALE if disclosure else STATUS_READY,
         reason=disclosure or REASON_APPLIED,
         action=ACTION_RECOMMISSION if disclosure else "",
-        selection=selection,
     )

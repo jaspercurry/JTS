@@ -122,8 +122,7 @@ _INTEGRITY_SWEEP_NOT_HEARD = (
 
 DEFAULT_ALIGN_SEARCH_MS = 2.0  # geometry prior bound on |relative delay|
 
-# Gated local-peak snap radius, as a fraction of the crossover period at Fc
-# (docs/historical/crossover-measurement-reproducibility-plan.md §10).
+# Gated local-peak snap radius, as a fraction of the crossover period at Fc.
 # period/6 = lambda/6 is the GPS integer-ambiguity lobe-selection budget
 # (Teunissen): error <= lambda/6 picks the correct comb lobe with >=99.7%
 # probability. PROVISIONAL.

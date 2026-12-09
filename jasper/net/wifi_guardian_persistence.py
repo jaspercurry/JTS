@@ -13,7 +13,7 @@ The behavioural fix — graceful shutdown — is being adopted separately.
 This module is the software floor under it: a wizard-owned stash of
 ``(SSID, PSK, key_mgmt)`` that lets ``jasper-wifi-guardian`` recreate the
 NetworkManager keyfile on next boot if it ever disappears for any reason.
-File format mirrors ``aec_mode.env`` / ``wake_model.env`` / ``mic_mute.env``
+File format mirrors ``wake_model.env`` / ``mic_mute.env``
 (env-var style):
     JASPER_WIFI_SSID=MyNetwork
     JASPER_WIFI_PSK=correct horse battery staple

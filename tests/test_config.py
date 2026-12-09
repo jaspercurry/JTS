@@ -54,8 +54,6 @@ def test_defaults_with_only_gemini_key(monkeypatch):
         "JASPER_DEFAULT_LOCATION", "JASPER_WEATHER_LAT",
         "JASPER_WEATHER_LON", "JASPER_WEATHER_DISPLAY_NAME",
         "JASPER_WEATHER_UNITS",
-        "JASPER_TRANSIT_LAT", "JASPER_TRANSIT_LON",
-        "JASPER_TRANSIT_DISPLAY_NAME",
         "JASPER_SUBWAY_STATION_ID", "JASPER_SUBWAY_DEFAULT_DIRECTION",
         "SPOTIFY_CLIENT_ID",
     ]:
@@ -116,7 +114,7 @@ def test_defaults_with_only_gemini_key(monkeypatch):
     assert cfg.weather_prompt_location == ""
     assert cfg.weather_units == "celsius"
     # Transit config is no longer on Config (each jasper.transit provider
-    # parses its own env keys); see tests/test_transit_citypacks.py.
+    # parses its own env keys).
     assert cfg.spotify_enabled is False
     for dead_field in (
         "camilla2_host",
@@ -263,34 +261,6 @@ def test_weather_default_coordinates_from_weather_env(monkeypatch):
     assert cfg.weather_default_display_name == "Midtown, Manhattan"
     assert cfg.weather_prompt_location == "Midtown, Manhattan"
     assert cfg.weather_units == "fahrenheit"
-
-
-@pytest.mark.parametrize("lat, lon, expected", [
-    ("40.76", "-73.99", (40.76, -73.99, "350 Fifth Avenue, Manhattan")),
-    ("nan", "-73.99", (None, None, "")),
-    ("40.76", "-181", (None, None, "")),
-], ids=["usable", "nan", "out_of_range"])
-def test_weather_default_falls_back_to_a_usable_transit_location(
-    monkeypatch, lat, lon, expected,
-):
-    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
-    for var in (
-        "JASPER_WEATHER_LAT", "JASPER_WEATHER_LON",
-        "JASPER_WEATHER_DISPLAY_NAME", "JASPER_DEFAULT_LOCATION",
-    ):
-        monkeypatch.delenv(var, raising=False)
-    monkeypatch.setenv("JASPER_TRANSIT_LAT", lat)
-    monkeypatch.setenv("JASPER_TRANSIT_LON", lon)
-    monkeypatch.setenv(
-        "JASPER_TRANSIT_DISPLAY_NAME",
-        "350 Fifth Avenue, Manhattan",
-    )
-    cfg = Config.from_env()
-    assert (
-        cfg.weather_default_lat,
-        cfg.weather_default_lon,
-        cfg.weather_default_display_name,
-    ) == expected
 
 
 def test_weather_coordinate_pair_must_be_complete(monkeypatch):

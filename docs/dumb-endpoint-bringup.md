@@ -278,8 +278,6 @@ Do not let a Zero-class endpoint invent local dynamic timing policy for
 a stereo pair. The leader measures the group and decides
 which persistent knob owns the correction: endpoint-path baseline in
 Snapcast latency, room/pair arrival delta in the leader render graph.
-The source notes live in
-[research/balance-sync-calibration.md](research/balance-sync-calibration.md).
 
 ## Product contract
 
