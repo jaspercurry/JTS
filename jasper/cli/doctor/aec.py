@@ -1264,8 +1264,8 @@ def _aec_reference_failure_remediation(
 def check_xvf_firmware_6ch() -> CheckResult:
     """6-ch firmware exposes raw mics on channels 2-5 of the XVF
     capture endpoint. The bridge depends on the 6-channel endpoint
-    shape and reads channel 1 (ASR beam); channel 2 is the optional
-    raw0 leg."""
+    shape: channel 0 is the voice beam, channel 2 the USB mic's raw
+    choice."""
     from ...mics import xvf3800
     capture_ch = xvf3800.capture_channels()
     card = xvf3800.alsa_card_name()
@@ -1289,8 +1289,8 @@ def check_xvf_mixer_state() -> CheckResult:
     mid-bringup, ALSA assigns new slots for ch2-5 with defaults of
     off / 0 dB, and `alsactl restore` persists that across reboot —
     silently killing raw mics in spite of correct chip state. The
-    Bash reconciler self-heals via `ensure_capture_mixer_open`; this
-    check flags drift if anything sets them back."""
+    reconciler's `repair_mixer` heals it; this check flags drift if
+    anything sets them back."""
     from ...mics import xvf3800
     if not xvf3800.is_present():
         return CheckResult("XVF mixer state", "warn",
