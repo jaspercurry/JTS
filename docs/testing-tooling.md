@@ -318,18 +318,6 @@ If you write a forensic analyzer and use it more than twice, promote it to
 
 ---
 
-## Model conversion (TFLite → ONNX)
-
-[`scripts/convert-dtln-aec.sh`](../scripts/convert-dtln-aec.sh) downloads
-breizhn/DTLN-aec's TFLite models (128/256 unit, both stages) and converts them
-to ONNX for the Pi's `onnxruntime` (tflite-runtime has no Python 3.13 wheel).
-Uses `tf2onnx 1.17`; `tflite2onnx 0.4.1` fails on the SQUARE op DTLN-aec uses.
-
-Template for any future TFLite-only model: `tf2onnx --tflite` with `--opset 17`,
-sanity-check against the original on random input, ship the ONNX.
-
----
-
 ## USB microphone export latency
 
 `jasper-usbmic` measures its own `bridge_emit_to_alsa_write` age continuously and
