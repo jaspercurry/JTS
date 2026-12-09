@@ -16,7 +16,7 @@ import json
 import logging
 import time
 from collections import Counter
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, Callable
 
 from jasper.platform.backoff import reconnect_delay
 from jasper.platform.log_event import log_event
@@ -51,6 +51,12 @@ SILENCE_BRIDGE_SEC = 0.8
 # 250 ms absorbs measured 43–92 ms deficits with margin and adds at most
 # 250 ms of first-syllable latency per phrase-opening burst.
 PLAYOUT_RESERVE_SEC = 0.25
+
+# Seconds a host talk-over arm waits for Live's own output to go quiet
+# before it lapses with nothing cut. Live stops within about one 100 ms
+# delta of deciding the user spoke, but its VAD can decide well after the
+# host's 200 ms arm. See ADR-0456.
+TALKOVER_CONFIRM_SEC = 1.5
 
 # int16 RMS floor for "this delta carries speech" (about -60 dBFS).
 AUDIBLE_RMS_FLOOR = 32
@@ -103,7 +109,8 @@ class OpenAILiveTurn(BaseLiveTurn):
     continuous_input = True
     # Live's own VAD stops generation when the user talks over it, and the
     # protocol carries no frontend cancel/truncate command, so this turn is
-    # deliberately not `session.Interruptible`.
+    # deliberately not `session.Interruptible`. The host's own detector
+    # only arms a local flush of held audio; see `request_local_interrupt`.
     owns_interruption = True
 
     def __init__(self, conn, started_at):
@@ -120,6 +127,8 @@ class OpenAILiveTurn(BaseLiveTurn):
         self._quiet_discarded = 0
         self._last_delta_at = 0.0
         self._last_delta_audio_sec = 0.0
+        self._output_quiet = False
+        self._talkover: tuple[float, Callable[..., None] | None] | None = None
         self._playout_available = asyncio.Event()
         self._reserve_playout = True
         # Arm points can precede the end of a phrase; defer promotion until
@@ -202,6 +211,34 @@ class OpenAILiveTurn(BaseLiveTurn):
         self._playout_available.set()
         return dropped
 
+    def request_local_interrupt(self, on_settled: Callable[..., None] | None = None) -> None:
+        """Arm a talk-over: the host's detector also hears the assistant's
+        echo, so held audio drops only once Live's own output is quiet too,
+        in either order. See ADR-0456."""
+        now = time.monotonic()
+        if self._talkover is not None and now - self._talkover[0] > TALKOVER_CONFIRM_SEC:
+            self._settle_talkover(now, "expired")
+        if self._talkover is not None:
+            return
+        self._talkover = (now, on_settled)
+        if self._output_quiet:
+            self._settle_talkover(now, "flushed", order="quiet_first")
+
+    def _settle_talkover(self, now: float, action: str, *, order: str = "local_first") -> None:
+        assert self._talkover is not None
+        armed_at, on_settled = self._talkover
+        self._talkover = None
+        flushed = action == "flushed"
+        if flushed:
+            self._interrupt_event.set()
+        if on_settled is not None:
+            on_settled(
+                action=action, order=order,
+                arm_to_flush_ms=round((now - armed_at) * 1000) if flushed else None,
+                pending_ms=round(self._queued_bytes * 1000 / OUTPUT_PCM_BYTES_PER_SEC) if flushed else None,
+                window_ms=round(TALKOVER_CONFIRM_SEC * 1000),
+            )
+
     async def audio_out_chunks(self) -> AsyncIterator[AudioOutChunk]:
         try:
             while not self._released:
@@ -264,6 +301,8 @@ class OpenAILiveTurn(BaseLiveTurn):
         if self._released:
             return
         self._released = True
+        if self._talkover is not None:
+            self._settle_talkover(time.monotonic(), "expired")
         self.discard_input()
         self.drop_pending_audio(record_discard=True)
         await self._conn._cancel_task(self._sender)
@@ -322,6 +361,12 @@ class OpenAILiveTurn(BaseLiveTurn):
             return
         now = time.monotonic()
         audible = audioop.rms(pcm, 2) > AUDIBLE_RMS_FLOOR
+        self._output_quiet = not audible
+        if self._talkover is not None:
+            if now - self._talkover[0] > TALKOVER_CONFIRM_SEC:
+                self._settle_talkover(now, "expired")
+            elif not audible:
+                self._settle_talkover(now, "flushed")
         if audible:
             self._note_audio_chunk(now)
         elif self._last_chunk_at and now - self._last_chunk_at <= SILENCE_BRIDGE_SEC:

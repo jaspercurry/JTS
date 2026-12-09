@@ -1038,12 +1038,35 @@ class WakeLoop:
         report it identically: a barge-in only one of them counts is one
         nobody can debug from /state or the journal.
 
-        A turn whose provider owns acoustic interruption gets neither — it
-        stops itself when the user really talks over it, and what the local
-        detector scored here is as likely to be the assistant's own echo.
+        A turn whose provider owns acoustic interruption only arms here:
+        what the local detector scored is as likely to be the assistant's
+        own echo, so the turn flushes and this counts only once the
+        provider's own output agrees. See ADR-0456.
         """
-        if self._turns.turn.owns_interruption:
+        turn = self._turns.turn
+        if turn.owns_interruption:
+            turn.request_local_interrupt(
+                lambda **talkover: self._settle_live_talkover(silero, sustained, **talkover),
+            )
             return
+        self._record_barge_in(silero, sustained)
+        turn.request_local_interrupt()
+
+    def _settle_live_talkover(
+        self, silero: float, sustained: float, *, action: str, order: str,
+        arm_to_flush_ms: int | None, pending_ms: int | None, window_ms: int,
+    ) -> None:
+        held_ms = None
+        if action == "flushed":
+            self._record_barge_in(silero, sustained)
+            held_ms = (pending_ms or 0) + max(0, round((self._tts.expected_drain_at() - time.monotonic()) * 1000))
+        log_event(
+            logger, "barge.live_talkover", action=action, order=order,
+            speech_run_ms=int(sustained * 1000), arm_to_flush_ms=arm_to_flush_ms,
+            held_ms=held_ms, window_ms=window_ms,
+        )
+
+    def _record_barge_in(self, silero: float, sustained: float) -> None:
         self._barge_in_count += 1
         self._barge_in_last_leg = "on"
         self._barge_in_last_at = datetime.now(timezone.utc).isoformat(
@@ -1059,9 +1082,6 @@ class WakeLoop:
             # where a real-time provider may resume) — see _barge_in_reconcile.
             reconcile=self._barge_in_reconcile.value,
         )
-        # Set the turn's interrupt event. play_responses is awaiting
-        # wait_for_interrupt.
-        self._turns.turn.request_local_interrupt()
 
     async def _send_session_audio(self, frame) -> None:
         """Forward one frame to the live turn; end the turn if it refuses.

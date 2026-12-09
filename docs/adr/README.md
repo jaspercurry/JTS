@@ -155,7 +155,7 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0291](0291-research-feature-deleted.md) | The background research feature is deleted — the provider model answers, and searches natively | accepted |
 | [0292](0292-followup-windows-are-provider-owned.md) | Follow-up windows are provider-owned | accepted |
 | [0293](0293-the-no-provider-park-is-owned-by-the-voice-daemon.md) | The no-provider park is owned by the voice daemon — jasper-aec-reconcile no longer disables jasper-voice on that axis | accepted |
-| [0294](0294-interruptible-seam-is-exclusive-to-host-reconciled-adapters.md) | The `Interruptible` seam is exclusive to host-reconciled adapters | accepted |
+| [0294](0294-interruptible-seam-is-exclusive-to-host-reconciled-adapters.md) | The `Interruptible` seam is exclusive to host-reconciled adapters | amended by 0456 |
 
 ## Wake, mic & AEC
 
@@ -428,3 +428,4 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0447](0447-the-applied-source-names-no-declaration-hash.md) | The applied source names no declaration hash: `source.crossover_preview_fingerprint` goes, with the frozen `measurements_updated_at` and `measurement_summary_fingerprint`; every graph input stays in the identity through the snapshot, topology, protection and candidate fingerprints; every applied identity moves once, and a measured apply that rewrites the declared crossover no longer reads stale | accepted |
 | [0449](0449-a-speaker-change-applies-without-a-preview-by-default.md) | A speaker change applies without a preview by default: the default setup fits the speaker from the `speaker/mark` round and applies it with no preview and no trial, because a speaker `judge --preview` needs woofer, tweeter and sum in one take and a `speaker/mark` round refuses `round_role_not_recorded`; a preview needs a `branches/express` take, asked for like a trial | accepted |
 | [0454](0454-the-measurement-gate-ends-at-the-declared-first-bounce.md) | The measurement gate ends at the declared first bounce: the gate window is the search bound (the declared geometry's first bounce, or 7 ms with no room declared); the reflection detector, its ledger and the gate disclosure are deleted; a gapped capture is the capture-overrun fault's concern | accepted |
+| [0456](0456-live-talk-over-flushes-held-audio-once-live-goes-quiet.md) | Live talk-over flushes held audio once Live goes quiet: the host's detector only arms a Live turn; the turn sets its interrupt event when its own output delta is quiet inside 1.5 s (`TALKOVER_CONFIRM_SEC`), in either order; the existing flush path drops the held audio; no cancel or truncate; only a flush counts as a barge-in; `barge.live_talkover` logs each arm | accepted |

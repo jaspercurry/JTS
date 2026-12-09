@@ -34,7 +34,7 @@ from jasper.voice._supervisor import (
 )
 from jasper.voice.openai_live_session import SILENCE_BRIDGE_SEC, OpenAILiveConnection
 from jasper.voice.session import ConnectionState
-from jasper.voice.turn_playback import PlaybackReport, play_responses
+from jasper.voice.turn_playback import play_responses
 from tests._live_turn_fake import RecordingMeter
 from tests._async_wait import wait_signalled, wait_until
 from tests._log_events import event_field_maps, event_fields, event_records, leaked_lines
@@ -1121,24 +1121,63 @@ async def test_output_deficit_excludes_idle_between_answers(monkeypatch, caplog,
             assert int(fields["deficit_ms"]) == pytest.approx((gap_sec - 0.1) * 1000, abs=1.1)
 
 
-async def test_live_barge_in_reports_and_discards_queued_audio(monkeypatch, caplog):
+@pytest.mark.parametrize("case, settled, pending_after", [
+    ("local_first", {"order": "local_first", "arm_to_flush_ms": 500, "pending_ms": 15}, 0),
+    ("quiet_first", {"order": "quiet_first", "arm_to_flush_ms": 0, "pending_ms": 20}, 0),
+    ("expired", {"order": "local_first", "arm_to_flush_ms": None, "pending_ms": None}, 5),
+    ("pause_without_arm", None, 4),
+])
+async def test_live_talkover_drops_held_audio_only_once_live_goes_quiet(
+    monkeypatch, caplog, case, settled, pending_after,
+):
+    clock = FrozenClock()
+    monkeypatch.setattr(openai_live_session, "time", clock)
     monkeypatch.setattr(openai_live_session, "PLAYOUT_RESERVE_SEC", 0.0)
     caplog.set_level(logging.INFO)
+    outcomes: list[dict] = []
+    window = openai_live_session.TALKOVER_CONFIRM_SEC
     async with live_turn() as turn:
-        for _ in range(5):
-            await turn.on_event(output_audio(AUDIBLE_PCM))
-
-        async def accepted():
-            turn.request_local_interrupt()
-            await asyncio.Event().wait()
-
         tts = FakeTts()
-        report = PlaybackReport()
-        await asyncio.wait_for(play_responses(turn, tts, report=report, on_first_write=accepted), 1.0)
-        assert report.stop_reason == "barge_in"
-        assert len(tts.writes) == tts.flush_calls == 1
-        assert int(event_fields(caplog, "barge.dropped_pending_audio")["chunks"]) == 4
-        assert turn.audio_chunks_pending() == turn.audio_dropped_bytes() == 0
+        playback = asyncio.create_task(play_responses(
+            turn, tts, continuous=True, on_first_write=lambda: asyncio.Event().wait(),
+        ))
+        try:
+            await turn.on_event(output_audio(AUDIBLE_PCM))
+            await wait_until(lambda: len(tts.writes) == 1)
+            for _ in range(3):
+                await turn.on_event(output_audio(AUDIBLE_PCM))
+            if case == "local_first":
+                turn.request_local_interrupt(lambda **f: outcomes.append(f))
+                assert not outcomes and turn.audio_chunks_pending() == 3
+                clock.now += 0.5
+                await turn.on_event(output_audio(QUIET_PCM))
+            elif case == "quiet_first":
+                await turn.on_event(output_audio(QUIET_PCM))
+                turn.request_local_interrupt(lambda **f: outcomes.append(f))
+            elif case == "expired":
+                turn.request_local_interrupt(lambda **f: outcomes.append(f))
+                clock.now += window + 0.1
+                await turn.on_event(output_audio(AUDIBLE_PCM))
+                await turn.on_event(output_audio(QUIET_PCM))
+            else:
+                await turn.on_event(output_audio(QUIET_PCM))
+            await asyncio.sleep(0.05)
+            expected = [] if settled is None else [{
+                "action": "expired" if case == "expired" else "flushed",
+                "window_ms": round(window * 1000), **settled,
+            }]
+            assert outcomes == expected
+            assert turn.audio_chunks_pending() == pending_after
+            flushed = pending_after == 0
+            assert tts.flush_calls == int(flushed)
+            if flushed:
+                await turn.on_event(output_audio(AUDIBLE_PCM))
+                await wait_until(lambda: tts.writes[-1] == AUDIBLE_PCM and len(tts.writes) == 2)
+                # The reserve re-armed for the next answer: one wait per phrase opening.
+                assert len(event_records(caplog, "provider.playout_reserve")) == 2
+        finally:
+            playback.cancel()
+            await asyncio.gather(playback, return_exceptions=True)
 
 
 @pytest.mark.parametrize("count", [0, 5])
