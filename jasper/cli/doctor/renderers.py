@@ -24,7 +24,6 @@ from jasper.platform.service_units import LIBRESPOT_SERVICE
 from ._evidence import evidence
 from ._registry import doctor_check
 from ._shared import (
-    REASON_HOSTNAME_UNREADABLE,
     REASON_SOURCE_INTENT_INVALID,
     CheckResult,
     PROBE_FRAMES,
@@ -35,6 +34,7 @@ from ._shared import (
     systemctl_unavailable_result,
 )
 
+REASON_HOSTNAME_UNREADABLE = "hostname_unreadable"
 REASON_SOURCE_OFF = "source_off"
 REASON_SOURCE_OFF_DRIFT = "source_off_drift"
 REASON_BLUETOOTH_RADIO_UNVERIFIABLE = "bluetooth_radio_unverifiable"
