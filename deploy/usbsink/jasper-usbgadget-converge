@@ -47,9 +47,7 @@ REASON="${1:-unspecified}"
 # This script runs as jasper-usbmic-apply.service's ExecStartPost under
 # TimeoutStartSec=180s, sharing that budget with the ExecStart 0.35s sleep and
 # the ExecStartPost restart of jasper-aec-bridge.service ahead of it. Budgeted
-# at 60s for the gadget restart below (33.64s measured worst case, same
-# ceiling deploy/usbsink/jasper-usbgadget-snapshot's REPAIR_RESTART_TIMEOUT_SEC
-# uses) plus 2 x 50s for the refresh below: 160s, leaving ~20s margin for that
+# at 60s for the gadget restart below (33.64s measured worst case) plus 2 x 50s for the refresh below: 160s, leaving ~20s margin for that
 # sleep and the AEC-bridge restart.
 REFRESH_TIMEOUT_SEC=50
 

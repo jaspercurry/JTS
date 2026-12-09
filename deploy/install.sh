@@ -218,8 +218,6 @@ INSTALL_STEPS=(
     "park_build_units|both|park_low_memory_build_units|park audio/runtime daemons before the Rust builds"
     "deps|full|install_deps|apt-get update and the full-tier runtime/build packages"
     "deps|streambox|install_streambox_deps|apt-get update and the streambox renderer/DSP packages"
-    # install_alsa exports DONGLE_CARD, which install_systemd_units reads as
-    # APPLE_DONGLE_SERVICE_CARD.
     "alsa|both|install_alsa|render /etc/asound.conf and apply the snd-aloop options"
     "camilladsp|both|install_camilladsp|fetch and install the pinned CamillaDSP binary"
     "support_files|both|install_jasper_support_files|publish the shared shell libraries under /usr/local/lib/jasper"

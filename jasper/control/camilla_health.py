@@ -3,13 +3,12 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """CamillaDSP observation for the audio-health collector: the bounded runtime
-probe and the CamillaDSP journal scan, and the rate-storm detector they feed.
+probe and the CamillaDSP journal scan.
 
 CamillaDSP sits on every source's audio path, so none of this is AirPlay's.
 :class:`~jasper.control.airplay_health.AirPlayHealthSampler` composes one
-:class:`CamillaHealth`, publishes it as ``snapshot()["current"]["camilla"]``
-and ``snapshot()["storm"]``, and records its journal events in the AirPlay
-event bucket.
+:class:`CamillaHealth`, publishes it as ``snapshot()["current"]["camilla"]``,
+and records its journal events in the AirPlay event bucket.
 """
 from __future__ import annotations
 
@@ -27,10 +26,6 @@ from jasper.dsp_control.camilla_config_contract import (
     read_camilla_devices_config,
 )
 from jasper.control._health_fields import as_int
-from jasper.control.camilla_rate_storm import (
-    STORM_SAMPLE_INTERVAL_SEC,
-    CamillaRateStorm,
-)
 from jasper.platform.service_units import CAMILLA_SERVICE
 
 logger = logging.getLogger(__name__)
@@ -97,9 +92,8 @@ def classify_camilla_line(unit: str, line: str) -> dict[str, Any] | None:
 
 class CamillaHealth:
     """The CamillaDSP runtime probe (:meth:`sample`) and journal scan
-    (:meth:`scan_journal`), each run when due and each feeding the composed
-    :class:`~jasper.control.camilla_rate_storm.CamillaRateStorm`. ``time_fn``
-    starts the journal cursor.
+    (:meth:`scan_journal`), each run when due. ``time_fn`` starts the journal
+    cursor.
     """
 
     def __init__(
@@ -108,11 +102,9 @@ class CamillaHealth:
         probe: Callable[[], dict[str, Any] | None] | None = None,
         host: str = "127.0.0.1",
         port: int = DEFAULT_CAMILLA_PORT,
-        rate_storm: CamillaRateStorm | None = None,
         time_fn: Callable[[], float] = time.time,
     ) -> None:
         self._probe = probe or (lambda: self._read_camilla_state(host, port))
-        self._rate_storm = rate_storm or CamillaRateStorm()
         self._current: dict[str, Any] | None = None
         self._last_sample_at = 0.0
         self._last_scan_at = 0.0
@@ -124,19 +116,9 @@ class CamillaHealth:
         The live dict, not a copy: readers must not mutate it."""
         return self._current
 
-    def storm_snapshot(self) -> dict[str, Any]:
-        return self._rate_storm.snapshot()
-
     def sample(self, now: float) -> None:
-        """Probe CamillaDSP every :data:`CAMILLA_INTERVAL_SEC`. While storming,
-        probe at the faster storm cadence and append a trajectory row each
-        time (Tier 2).
-        """
-        interval = (
-            STORM_SAMPLE_INTERVAL_SEC
-            if self._rate_storm.active else CAMILLA_INTERVAL_SEC
-        )
-        if now - self._last_sample_at < interval:
+        """Probe CamillaDSP every :data:`CAMILLA_INTERVAL_SEC`."""
+        if now - self._last_sample_at < CAMILLA_INTERVAL_SEC:
             return
         try:
             current = self._probe()
@@ -145,8 +127,6 @@ class CamillaHealth:
             current = None
         self._current = current if isinstance(current, dict) else None
         self._last_sample_at = now
-        if self._rate_storm.active:
-            self._rate_storm.append_trajectory(now, self._current)
 
     def scan_journal(
         self,
@@ -158,12 +138,10 @@ class CamillaHealth:
             [str, float, float, Callable[[str, str], dict[str, Any] | None]],
             list[dict[str, Any]],
         ],
-        active_source: str | None,
     ) -> None:
         """Scan CamillaDSP's journal every ``interval_sec`` through the
         collector's ``scan(unit, since, now, classify)``, which records each
-        event and returns them, and feed the scan to the storm detector. A
-        suppressed tick skips its window instead.
+        event. A suppressed tick skips its window instead.
         """
         if suppress:
             self._journal_since = max(self._journal_since, now)
@@ -171,17 +149,9 @@ class CamillaHealth:
             return
         if now - self._last_scan_at < interval_sec:
             return
-        scan_window = now - self._last_scan_at if self._last_scan_at else 0.0
-        events = scan(CAMILLA_UNIT, self._journal_since, now, classify_camilla_line)
+        scan(CAMILLA_UNIT, self._journal_since, now, classify_camilla_line)
         self._journal_since = now
         self._last_scan_at = now
-        self._rate_storm.update(
-            now,
-            sum(event.get("type") == "camilla_short_read" for event in events),
-            scan_window,
-            camilla=self._current,
-            active_source=active_source,
-        )
 
     @staticmethod
     def _read_camilla_state(host: str, port: int) -> dict[str, Any] | None:

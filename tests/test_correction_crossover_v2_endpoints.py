@@ -1224,7 +1224,7 @@ def test_the_status_block_is_the_stored_failure_and_the_recovery_flag():
     assert v2status.crossover_v2_status_block() == {"failure": {"code": "clipped"}, "needs_recovery": True}
 
 
-def _linearization_summary(linearization=None, *, outcome=None, analysis=None):
+def _linearization_summary(linearization=None, *, analysis=None):
     """``_candidate_summary`` of a measured candidate — the projection itself.
 
     This is the hop from ``MeasuredCrossoverCandidate`` into the session-scoped
@@ -1239,8 +1239,6 @@ def _linearization_summary(linearization=None, *, outcome=None, analysis=None):
     extra = {}
     if linearization is not None:
         extra["linearization"] = linearization
-    if outcome is not None:
-        extra["linearization_outcome"] = outcome
     return v2durable.candidate_summary(
         MeasuredCrossoverCandidate(
             program_id="prog-abc",
@@ -1265,7 +1263,7 @@ _VERDICTS_WITHOUT_NUMBERS = {
 
 
 @pytest.mark.parametrize(
-    ("linearization", "outcome", "expected", "absent"),
+    ("linearization", "expected", "absent"),
     (
         # Gauge fix items 2/3: only the octave dict is threaded — the rest of
         # ``LinearizationFit.to_dict()``'s cargo stays out of this
@@ -1293,16 +1291,14 @@ _VERDICTS_WITHOUT_NUMBERS = {
                     },
                 },
             },
-            "fitted",
             {
-                "linearization_outcome": "fitted",
                 "linearization_octaves": {
                     "woofer": {"8000": -0.3, "12000": -1.1, "16000": -2.8},
                     "tweeter": {"8000": -0.1, "12000": -3.2, "16000": -9.4},
                 },
             },
             ("filters", "residual_rms_db"),
-            id="outcome-and-octaves",
+            id="octaves",
         ),
         # #2638: the number and the verdict travel together or not at all. A
         # stopband octave reads large and POSITIVE, and without its label it
@@ -1318,7 +1314,6 @@ _VERDICTS_WITHOUT_NUMBERS = {
                     },
                 },
             },
-            "fitted",
             {
                 "linearization_octaves": {"woofer": {"8000": -0.3, "16000": 23.0}},
                 "linearization_octave_reasons": {
@@ -1343,7 +1338,6 @@ _VERDICTS_WITHOUT_NUMBERS = {
                 },
                 "tweeter": _VERDICTS_WITHOUT_NUMBERS,
             },
-            "fitted",
             {
                 "linearization_octaves": {"woofer": {"8000": -0.3}},
                 "linearization_octave_reasons": {
@@ -1367,7 +1361,6 @@ _VERDICTS_WITHOUT_NUMBERS = {
                     "driver_class": "unknown",
                 },
             },
-            "fitted",
             {"linearization_driver_class": {"woofer": "unknown"}},
             (),
             id="declared-driver-class",
@@ -1376,16 +1369,13 @@ _VERDICTS_WITHOUT_NUMBERS = {
         # class with no octave row to sit beside is never displayed.
         pytest.param(
             {"tweeter": {**_VERDICTS_WITHOUT_NUMBERS, "driver_class": "soft_dome"}},
-            "fitted",
             {"linearization_driver_class": {}},
             (),
             id="no-numbers-persists-no-driver-class",
         ),
         pytest.param(
             None,
-            None,
             {
-                "linearization_outcome": "",
                 "linearization_octaves": {},
                 "linearization_octave_reasons": {},
                 "linearization_driver_class": {},
@@ -1396,31 +1386,13 @@ _VERDICTS_WITHOUT_NUMBERS = {
     ),
 )
 def test_candidate_summary_carries_the_linearization_disclosures(
-    linearization, outcome, expected, absent,
+    linearization, expected, absent,
 ):
-    summary = _linearization_summary(linearization, outcome=outcome)
+    summary = _linearization_summary(linearization)
     for key, value in expected.items():
         assert summary[key] == value, key
     for key in absent:
         assert key not in summary
-
-
-def test_candidate_summary_carries_whether_the_polarity_was_pinned():
-    """Persist whether the operator pinned polarity, including pre-field candidates."""
-    pinned = _linearization_summary(analysis={
-        "alignment_confidence": 0.9,
-        "alignment_objective": "explicit_prescription_committed",
-        "polarity_pinned": True,
-    })
-    assert pinned["polarity_pinned"] is True
-
-    # The same objective WITHOUT the bit — the discriminator the objective
-    # cannot supply, which is the whole reason this key exists.
-    unpinned = _linearization_summary(analysis={
-        "alignment_confidence": 0.9,
-        "alignment_objective": "explicit_prescription_committed",
-    })
-    assert unpinned["polarity_pinned"] is False
 
 
 def test_candidate_summary_none_candidate_returns_none():
@@ -2008,7 +1980,6 @@ def _boosting_candidate(preset, *, boost_db: float):
                 ],
             },
         },
-        linearization_outcome="fitted",
     )
 
 
@@ -2276,32 +2247,6 @@ def test_a_post_commit_write_outwaits_a_holder_a_request_gives_up_on(monkeypatch
         write()
 
     assert v2state.load_v2_state() != before
-
-
-def test_a_pre_pr6b_candidate_payload_still_applies(monkeypatch, tmp_path):
-    _topology, preset = _seed_baseline_apply_environment(monkeypatch, tmp_path)
-    candidate = _run6_measured_candidate(preset)
-
-    pre_pr6b_payload = dict(candidate.to_dict())
-    assert "exclusion_evidence" in pre_pr6b_payload
-    del pre_pr6b_payload["exclusion_evidence"]  # the pre-PR-6b persisted shape
-
-    v2state.save_v2_state({
-        "session_id": "cap_run6",
-        "candidate": {"fingerprint": candidate.fingerprint},
-    })
-
-    payload = _apply(
-        {
-            "expected_candidate_fingerprint": candidate.fingerprint,
-            "candidate": pre_pr6b_payload,
-        },
-        _bg_run_async,
-        _FakeApplyCam,
-    )
-
-    assert payload["status"] == "applied", payload.get("issues")
-    assert v2state.load_v2_state()["candidate"]["fingerprint"] == candidate.fingerprint
 
 
 def _prior_measured_candidate(preset):
@@ -3206,9 +3151,6 @@ def test_apply_record_preserves_domain_and_measured_level_evidence(monkeypatch, 
     assert applied["level_match"]["applied"] is measured
     if measured:
         assert {role: entry["gain_db"] for role, entry in applied["corrections"].items()} == candidate.role_attenuations_db
-        assert set(applied["corrections_source"].values()) == {"measured"}
-        assert set(applied["gain_provenance"].values()) == {"measured"}
-        assert all(set(fields.values()) == {baseline_profile.PROVENANCE_MEASURED} for fields in applied["corrections_provenance"].values())
     assert result["status"] == "applied"
 
 

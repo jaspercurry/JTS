@@ -33,16 +33,9 @@ logger = logging.getLogger("jasper.voice_daemon")
 #
 # 2.0 s is a ceiling, not a preference. The coordinator awaits this
 # command's reply with a VOICE_MEASURE_PAUSE_TIMEOUT_SEC (3.0 s) read
-# timeout. A transport-level timeout leaves an older permissive
-# coordinator unable to know that voice armed the pause, so it skips
-# MEASURE_RESUME and the daemon's auto-clear must recover. A completed
-# drain timeout is different: the daemon keeps ``result=ok`` for rolling
-# compatibility and adds ``drained=false``, so current strict callers can
-# fail closed while every old/new caller retains cleanup ownership.
-# install.sh restarts jasper-voice and jasper-web at different points of a
-# deploy, so an OLD coordinator can be talking to a NEW daemon — the bound
-# has to fit under the timeout that coordinator already shipped with. The
-# drain consumes only what remains of the aggregate setup budget below.
+# timeout. A drain timeout replies ``result=ok, drained=false``: the pause
+# stays armed, the coordinator refuses to capture and still owns RESUME.
+# The drain consumes only what remains of the aggregate setup budget below.
 # The 2.0 s ceiling covers fan-in's 1.2 s pace-ahead, one 250 ms IPC
 # chunk, the 85 ms drain tail, and Pi scheduler jitter. Pinned against the
 # aggregate/client arithmetic by
@@ -51,11 +44,10 @@ MEASUREMENT_INFLIGHT_DRAIN_SEC = 2.0
 
 # One daemon-side budget covers transition-lock acquisition, stale-backstop
 # join, volume-guard acquisition, the canonical outputd meter PAUSE, and the
-# in-flight drain. The coordinator's already-shipped read
-# timeout is 3.0 s. Keep 0.5 s outside our budget for UDS response scheduling
-# on a loaded 1 GB Pi; reserve the final 0.25 s *inside* our budget for local
-# rollback if setup cannot complete. These are compatibility constants, not
-# latency goals. Tests pin the exact arithmetic against the coordinator SSOT.
+# in-flight drain. The coordinator's read timeout is 3.0 s. Keep 0.5 s outside
+# our budget for UDS response scheduling on a loaded 1 GB Pi; reserve the final
+# 0.25 s *inside* our budget for local rollback if setup cannot complete. Tests
+# pin the exact arithmetic against the coordinator SSOT.
 MEASUREMENT_PAUSE_TOTAL_TIMEOUT_SEC = 2.5
 MEASUREMENT_PAUSE_REPLY_MARGIN_SEC = 0.5
 MEASUREMENT_PAUSE_ROLLBACK_RESERVE_SEC = 0.25
@@ -71,7 +63,7 @@ MEASUREMENT_PAUSE_SETUP_DRAIN_TIMEOUT_SEC = (
 # contract, not a local timeout — a legitimate window can outlive it (a
 # capture setup may wait minutes for a human), so the coordinator renews the
 # lease every `measurement_window.MEASUREMENT_LEASE_REFRESH_SEC`. That
-# interval must stay under this one with room for a retry, or a healthy
+# interval plus one renewal timeout must stay under this one, or a healthy
 # long window would un-gate mid-sweep and let household music back into the
 # capture. Pinned against the refresh interval by
 # tests/test_voice_daemon_measurement_inflight.py. It is the CEILING, not the
@@ -216,7 +208,7 @@ class MeasurementHold:
         *,
         autoclear_sec: float = MEASUREMENT_AUTOCLEAR_SEC,
     ) -> dict[str, object]:
-        """Open/renew a pause and include additive drain evidence on the wire."""
+        """Open/renew a pause; the reply carries ``drained`` unless refused."""
 
         result, drained = await self._pause_detailed(autoclear_sec)
         response: dict[str, object] = {"result": result}
@@ -250,10 +242,6 @@ class MeasurementHold:
         ("ok", False) when the pause is armed but prior output did not drain
         within the bound (the caller still owns RESUME); ("BUSY", None) when
         refused.
-
-        The scalar result stays ``ok`` whenever the pause is armed: older
-        coordinators branch only on that field and would otherwise skip lease
-        renewal and RESUME during a rolling deploy.
         """
         started = measurement_monotonic()
         total_deadline = started + MEASUREMENT_PAUSE_TOTAL_TIMEOUT_SEC

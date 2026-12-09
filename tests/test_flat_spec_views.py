@@ -7,18 +7,8 @@
 Every numeric expectation here is either hand-computed in the test from the
 formula in the module's docstring, or a structural invariant. The band counts
 and edges the fixtures use are the 2026-08-18 jts3 arm-run's real ones
-(1121 / 4096 / 5462 bins over 357.14-2000 / 2000-8000 / 8000-16000 Hz), so the
-weighting ratios these tests pin are the ratios that corpus actually produced
-— but no test reads the corpus, so none of them is gated on it being present.
-
-Two promises the module makes that these tests exist to hold:
-
-* **A view never grades.** No result type carries a pass/fail, and none is
-  allowed to grow one — `test_no_view_publishes_a_verdict` walks the
-  serialised output of all three and fails on a `passed` key.
-* **Not-evaluated never collapses.** A missing residual is `None` with a
-  reason attached, never `0.0` and never a pass: the first-class
-  not-evaluated outcome issue #1868 keeps distinct from both.
+(1121 / 4096 / 5462 bins over 357.14-2000 / 2000-8000 / 8000-16000 Hz), but
+no test reads the corpus, so none of them is gated on it being present.
 """
 from __future__ import annotations
 
@@ -28,12 +18,10 @@ import math
 import numpy as np
 import pytest
 
-from jasper.active_speaker.flat_spec import BandResult, ConvergenceResidual, FlatSpecReport
+from jasper.active_speaker.flat_spec import BandResult, FlatSpecReport
 from jasper.active_speaker.flat_spec_views import (
     PositionCurve,
     directivity_table,
-    log_pooled_residual,
-    role_split_flatness,
 )
 
 ONAX = "onax"
@@ -131,145 +119,6 @@ def _position(
     )
 
 
-# --------------------------------------------------------------------------
-# (a) the linear grid's per-octave overweight, and the log view removing it
-# --------------------------------------------------------------------------
-
-
-def test_linear_grid_overweights_the_top_octave_about_twelve_to_one() -> None:
-    """The skew, read straight off the band table.
-
-    5,462 bins in the one octave 8-16 kHz against 1,121 bins in the 2.485
-    graded octaves of 250 Hz-2 kHz is 5462 vs 451 bins per octave. That ratio
-    is what makes the shipped pooled number a top-octave number.
-    """
-    view = log_pooled_residual(_report((0.5, 0.5, 0.5)))
-    low, mid, high = view.bands
-    assert low.octaves == pytest.approx(math.log2(2000.0 / TRUSTED_FLOOR_HZ), rel=1e-9)
-    assert high.octaves == pytest.approx(1.0, rel=1e-9)
-    # Direction and rough magnitude, not a brittle decimal.
-    ratio = high.bins_per_octave / low.bins_per_octave
-    assert 11.0 < ratio < 13.0
-    # ...and the top octave outweighs the whole midrange outright on bin count,
-    # which is the reading a household's "it says not flat" comes from.
-    assert high.linear_share > low.linear_share * 4.0
-    # The log view inverts that: the midrange, spanning the most octaves, gets
-    # the most weight.
-    assert low.log_share > high.log_share
-
-
-def test_log_pooling_gives_every_octave_the_same_weight() -> None:
-    """``log_share`` is proportional to octaves, exactly — the whole claim."""
-    view = log_pooled_residual(_report((0.5, 0.5, 0.5)))
-    per_octave = {band.log_share / band.octaves for band in view.bands}
-    assert len(view.bands) == 3
-    assert max(per_octave) == pytest.approx(min(per_octave), rel=1e-12)
-    assert sum(band.log_share for band in view.bands) == pytest.approx(1.0, rel=1e-12)
-    assert sum(band.linear_share for band in view.bands) == pytest.approx(1.0, rel=1e-12)
-
-
-def test_a_top_octave_deviation_moves_the_linear_pool_about_twelve_times_harder() -> None:
-    """The headline claim, per octave of spectrum deviated.
-
-    Take a flat 0.5 dB baseline and raise ONE band to 1.5 dB. The pooled
-    mean-square rises by that band's weight share times ``1.5**2 - 0.5**2``,
-    so dividing the rise by the band's octave span gives the influence per
-    octave deviated — the only fair comparison between a 1-octave band and a
-    2.485-octave one.
-
-    Linear pooling hands the top octave about 12x the influence per octave;
-    log pooling hands both exactly the same, which is what "equal weight per
-    octave" means.
-    """
-    baseline = _report((0.5, 0.5, 0.5))
-    bumped_top = _report((0.5, 0.5, 1.5))
-    bumped_mid = _report((1.5, 0.5, 0.5))
-
-    def rise_per_octave(view_bumped, view_base, octaves: float) -> tuple[float, float]:
-        linear = (view_bumped.linear_rms_db ** 2 - view_base.linear_rms_db ** 2) / octaves
-        logged = (view_bumped.rms_db ** 2 - view_base.rms_db ** 2) / octaves
-        return linear, logged
-
-    base = log_pooled_residual(baseline)
-    top = log_pooled_residual(bumped_top)
-    mid = log_pooled_residual(bumped_mid)
-    top_octaves = base.bands[2].octaves
-    mid_octaves = base.bands[0].octaves
-
-    top_linear, top_log = rise_per_octave(top, base, top_octaves)
-    mid_linear, mid_log = rise_per_octave(mid, base, mid_octaves)
-
-    # Both deviations are real and both move both numbers up.
-    assert top_linear > 0 and mid_linear > 0 and top_log > 0 and mid_log > 0
-    # Linear: the top octave dominates, by roughly the bins-per-octave ratio.
-    assert 11.0 < top_linear / mid_linear < 13.0
-    # Log: the same deviation per octave counts the same wherever it sits.
-    assert top_log / mid_log == pytest.approx(1.0, rel=1e-9)
-
-
-def test_the_shipped_number_is_lifted_not_recomputed(monkeypatch: pytest.MonkeyPatch) -> None:
-    """``linear_rms_db`` is whatever the ONE pooler says, not a second sum.
-
-    Equality with the real `spec_convergence_residual` is necessary but not
-    sufficient — a faithful re-implementation would satisfy it and still be a
-    second owner. So the pooler is replaced with one returning a value no
-    arithmetic over this report could produce: if `linear_rms_db` follows it,
-    the view is genuinely *calling* the shipped pooler rather than agreeing
-    with it. The per-octave figure must NOT follow, because that one is this
-    module's own.
-    """
-    from jasper.active_speaker import flat_spec_views
-    from jasper.active_speaker.flat_spec import spec_convergence_residual
-
-    report = _report((0.7135, 0.5089, 0.9116))
-    honest = log_pooled_residual(report)
-    assert honest.linear_rms_db == spec_convergence_residual(report).rms_db
-
-    monkeypatch.setattr(
-        flat_spec_views,
-        "spec_convergence_residual",
-        lambda _report_arg: ConvergenceResidual(
-            rms_db=1234.5, n_bins=99, n_excluded=7, evaluable=True,
-        ),
-    )
-    patched = flat_spec_views.log_pooled_residual(report)
-    assert patched.linear_rms_db == 1234.5
-    # ...and the log pooling is untouched by it, being this module's own work.
-    assert patched.rms_db == honest.rms_db
-
-
-def test_log_pooling_is_hand_computable_from_the_band_table() -> None:
-    """One fully hand-computed value, so the identity is pinned and not just
-    self-consistent."""
-    report = _report((0.7135, 0.5089, 0.9116))
-    view = log_pooled_residual(report)
-    w_low = math.log2(2000.0 / TRUSTED_FLOOR_HZ)
-    expected = math.sqrt(
-        (w_low * 0.7135 ** 2 + 2.0 * 0.5089 ** 2 + 1.0 * 0.9116 ** 2) / (w_low + 2.0 + 1.0),
-    )
-    assert view.rms_db == pytest.approx(expected, rel=1e-12)
-    # ...and the shipped pooling over the same bands is a different number.
-    assert view.linear_rms_db is not None
-    assert abs(view.rms_db - view.linear_rms_db) > 0.05
-
-
-def test_the_log_view_is_not_a_flattering_machine() -> None:
-    """It can raise the residual, and must be allowed to.
-
-    When the MIDRANGE is the worst band, giving the midrange its honest octave
-    weight makes the number worse. A view that only ever improved the figure
-    would be a marketing device; this one reports what the weighting says.
-    """
-    view = log_pooled_residual(_report((2.1209, 1.1023, 1.0329)))
-    assert view.linear_rms_db is not None and view.rms_db is not None
-    assert view.rms_db > view.linear_rms_db
-
-
-# --------------------------------------------------------------------------
-# (b) an off-axis-only deviation must not touch the on-axis headline
-# --------------------------------------------------------------------------
-
-
 def _cloud(
     grid: np.ndarray, offax_bump_db: float, *, with_angles: bool = False,
 ) -> tuple[PositionCurve, ...]:
@@ -287,110 +136,9 @@ def _cloud(
     )
 
 
-def test_an_off_axis_deviation_leaves_the_on_axis_headline_untouched() -> None:
-    grid = _log_grid()
-    report = _report((0.7, 0.5, 0.9))
-    quiet = role_split_flatness(report, _cloud(grid, 0.0), primary_role=ONAX)
-    loud = role_split_flatness(report, _cloud(grid, 3.0), primary_role=ONAX)
-
-    assert quiet.primary is not None and loud.primary is not None
-    # The on-axis figure is IDENTICAL, not merely close: nothing off-axis feeds
-    # into it at all.
-    assert loud.primary.rms_db == quiet.primary.rms_db
-    assert loud.primary.log_rms_db == quiet.primary.log_rms_db
-    # ...while the off-axis figure moves a long way.
-    quiet_off = quiet.others[0].log_rms_db
-    loud_off = loud.others[0].log_rms_db
-    assert quiet_off is not None and loud_off is not None
-    assert loud_off > quiet_off + 1.0
-    # And the primary is never a blend of the two roles.
-    assert loud.primary.log_rms_db is not None
-    assert loud.primary.log_rms_db < loud_off
-
-
-def test_the_pooled_figure_travels_with_the_split_but_is_not_part_of_it() -> None:
-    """The split carries the number it is explaining, lifted from the report."""
-    report = _report((0.7135, 0.5089, 0.9116))
-    split = role_split_flatness(report, _cloud(_log_grid(), 1.0), primary_role=ONAX)
-    pooled = log_pooled_residual(report)
-    assert split.pooled_rms_db == pooled.linear_rms_db
-    assert split.pooled_log_rms_db == pooled.rms_db
-    # The roles are separate entries, never summed or averaged into one.
-    assert split.primary is not None
-    assert [role.role for role in split.others] == [OFFAX]
-
-
-def test_a_role_the_cloud_never_sampled_is_unsampled_not_flat() -> None:
-    grid = _log_grid()
-    onax_only = (_position("p_on", ONAX, grid, _flat_curve(grid)),)
-    split = role_split_flatness(_report((0.7, 0.5, 0.9)), onax_only, primary_role="xovr")
-    assert split.primary is None
-    assert split.primary_role == "xovr"
-    assert [role.role for role in split.others] == [ONAX]
-
-
 # --------------------------------------------------------------------------
-# (c) not-evaluated and missing data pass through visibly
+# not-evaluated and missing data pass through visibly
 # --------------------------------------------------------------------------
-
-
-def test_a_band_with_no_residual_is_counted_not_pooled_as_zero() -> None:
-    view = log_pooled_residual(_report((0.8, None, 0.8)))
-    assert view.n_bands_not_evaluated == 1
-    assert len(view.bands) == 2
-    assert view.evaluable is True
-    # Pooling two 0.8 dB bands gives 0.8, which a silently-zeroed third band
-    # would have dragged down.
-    assert view.rms_db == pytest.approx(0.8, rel=1e-12)
-
-
-def test_a_report_with_no_evaluable_band_has_no_residual_not_a_zero_one() -> None:
-    view = log_pooled_residual(_report((None, None, None)))
-    assert view.rms_db is None
-    assert view.evaluable is False
-    assert view.n_bands_not_evaluated == 3
-    assert view.bands == ()
-    assert view.n_bins == 0
-
-
-def test_a_position_the_evaluator_declines_keeps_its_place_and_its_reason() -> None:
-    """A position that cannot be graded is present, `None`, and explained.
-
-    Its grid stops below the report's trusted floor, so the reference band is
-    empty and the evaluator raises. That must become a visible not-evaluated
-    outcome, never a dropped row and never a 0.0 dB residual that would read as
-    a perfect position.
-    """
-    grid = _log_grid()
-    stunted = np.linspace(80.0, 300.0, 40)
-    positions = (
-        _position("p_on", ONAX, grid, _flat_curve(grid)),
-        _position("p_on_bad", ONAX, stunted, _flat_curve(stunted)),
-    )
-    split = role_split_flatness(_report((0.7, 0.5, 0.9)), positions, primary_role=ONAX)
-    assert split.primary is not None
-    assert split.primary.n_positions == 2
-    assert split.primary.n_evaluated == 1
-    assert split.n_not_evaluated == 1
-    bad = next(p for p in split.primary.positions if p.position_id == "p_on_bad")
-    assert bad.evaluable is False
-    assert bad.rms_db is None and bad.log_rms_db is None
-    # The distinction the whole rule is about: absent, not zero.
-    assert bad.rms_db != 0.0
-    assert bad.not_evaluated_reason != ""
-    # ...and the role's own pooled figure is built only from what was measured.
-    good = next(p for p in split.primary.positions if p.position_id == "p_on")
-    assert split.primary.rms_db == pytest.approx(good.rms_db, rel=1e-12)
-
-
-def test_a_role_whose_every_position_declined_has_no_figure() -> None:
-    stunted = np.linspace(80.0, 300.0, 40)
-    positions = (_position("p_on_bad", ONAX, stunted, _flat_curve(stunted)),)
-    split = role_split_flatness(_report((0.7, 0.5, 0.9)), positions, primary_role=ONAX)
-    assert split.primary is not None
-    assert split.primary.evaluable is False
-    assert split.primary.rms_db is None and split.primary.log_rms_db is None
-    assert split.primary.n_positions == 1 and split.primary.n_evaluated == 0
 
 
 def test_directivity_without_a_reference_role_keeps_every_row_and_says_why() -> None:
@@ -423,63 +171,21 @@ def test_a_position_off_the_shared_grid_is_reported_not_resampled() -> None:
     assert stray.normalized_db == ()
 
 
-def test_no_view_publishes_a_verdict() -> None:
-    """None of the three carries a pass/fail, and none may grow one.
-
-    The session has exactly one verdict and one producer of it. A view that
-    published its own would be a second grader by the back door — the failure
-    mode issue #1868 closed at claim level, guarded here at view level.
-    """
+def test_the_directivity_table_publishes_no_verdict() -> None:
+    """The session has exactly one verdict and one producer of it (#1868)."""
     grid = _log_grid()
     report = _report((0.7, 0.5, 0.9))
-    positions = _cloud(grid, 1.0)
-    payloads = [
-        log_pooled_residual(report).to_dict(),
-        role_split_flatness(report, positions, primary_role=ONAX).to_dict(),
-        directivity_table(report, positions, reference_role=ONAX).to_dict(),
-    ]
-    for payload in payloads:
-        blob = json.dumps(payload)
-        assert '"within_target"' not in blob
-        assert '"overall_within_target"' not in blob
-        assert '"tolerance_db"' not in blob
+    blob = json.dumps(
+        directivity_table(report, _cloud(grid, 1.0), reference_role=ONAX).to_dict(),
+    )
+    assert '"within_target"' not in blob
+    assert '"overall_within_target"' not in blob
+    assert '"tolerance_db"' not in blob
 
 
 # --------------------------------------------------------------------------
-# (d) angles are optional; without them the views degrade to role-only
+# angles are optional; without them the table is role-labelled only
 # --------------------------------------------------------------------------
-
-
-def test_angles_change_the_label_and_nothing_else() -> None:
-    """Every number is identical with and without a recorded angle.
-
-    The corpus predates the cloud banking an angle, so the angle arrives (if at
-    all) from a walk-log join that can fail. That must cost a label, never a
-    measurement.
-    """
-    grid = _log_grid()
-    report = _report((0.7, 0.5, 0.9))
-    without = _cloud(grid, 1.0, with_angles=False)
-    with_angles = _cloud(grid, 1.0, with_angles=True)
-
-    split_without = role_split_flatness(report, without, primary_role=ONAX).to_dict()
-    split_with = role_split_flatness(report, with_angles, primary_role=ONAX).to_dict()
-
-    def _strip(payload: dict) -> dict:
-        blob = json.loads(json.dumps(payload))
-        for role in [blob["primary"], *blob["others"]]:
-            for position in role["positions"]:
-                position.pop("degrees")
-        return blob
-
-    assert _strip(split_without) == _strip(split_with)
-    # ...and the angles really were absent in one and present in the other.
-    assert all(
-        p["degrees"] is None for p in split_without["primary"]["positions"]
-    )
-    assert all(
-        p["degrees"] is not None for p in split_with["primary"]["positions"]
-    )
 
 
 def test_the_directivity_table_says_whether_its_angles_are_complete() -> None:
@@ -636,42 +342,11 @@ def test_the_level_offset_is_a_power_mean_across_frequency_not_a_db_average() ->
 
 
 def test_the_reports_exclusion_intervals_are_applied_to_every_member_curve() -> None:
-    """A mid-band excluded span must remove bins from the per-position views.
-
-    The honesty screen's result is published as intervals, and the per-role
-    numbers are only comparable to the pooled one if they are graded over the
-    same region of spectrum. A view that ignored the intervals would grade the
-    interference-dominated bins the pooled figure dropped, silently, and the
-    two numbers would answer different questions.
-
-    1-2 kHz sits inside the 250 Hz-2 kHz band, so excluding it must show up as
-    a non-zero excluded count AND move the residual.
-    """
+    """The table grades over the same region of spectrum as the pooled report."""
     grid = _log_grid()
-    # A curve that is flat except for a large bump exactly where the mask bites,
-    # so removing those bins cannot fail to change the answer.
     bumped = _flat_curve(grid)
     bumped[(grid >= 1000.0) & (grid < 2000.0)] += 8.0
     positions = (_position("p_on", ONAX, grid, bumped),)
-
-    masked = role_split_flatness(
-        _report((0.7, 0.5, 0.9), intervals=((1000.0, 2000.0),)), positions, primary_role=ONAX,
-    )
-    unmasked = role_split_flatness(_report((0.7, 0.5, 0.9)), positions, primary_role=ONAX)
-    assert masked.primary is not None and unmasked.primary is not None
-    masked_position = masked.primary.positions[0]
-    unmasked_position = unmasked.primary.positions[0]
-
-    assert masked_position.n_excluded > 0
-    assert unmasked_position.n_excluded == 0
-    assert masked_position.n_bins < unmasked_position.n_bins
-    assert masked_position.rms_db is not None and unmasked_position.rms_db is not None
-    # The bump was the dominant deviation; dropping it must move the number a
-    # long way, not by a rounding error.
-    assert masked_position.rms_db < unmasked_position.rms_db - 1.0
-
-    # The directivity table applies the same intervals, so its band bin counts
-    # must shrink by the same evidence.
     table_masked = directivity_table(
         _report((0.7, 0.5, 0.9), intervals=((1000.0, 2000.0),)), positions, reference_role=ONAX,
     )

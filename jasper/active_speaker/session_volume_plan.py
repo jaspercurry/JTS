@@ -21,9 +21,8 @@ per-step lease does not:
 * a durable ``opened_at`` timestamp and a hard wall-clock ceiling (default
   1800 s ≈ 2× the session TTL), so a walked-away user cannot pin the speaker at
   measurement volume indefinitely;
-* abandon as a defined event set — explicit close, a session-death hook the
-  flow calls, and the wall-clock ceiling — each draining the same
-  restore-once path;
+* abandon as a defined event set — explicit close and the wall-clock
+  ceiling — each draining the same restore-once path;
 * self-owned stale-active handling via the timestamp. The pre-v2 per-step
   lease only ever turned a hydrated ``active`` state into ``unresolved`` on
   the NEXT process start (nothing drained it within the same process); this
@@ -71,7 +70,7 @@ STATE_KIND = "jts_crossover_session_volume"
 # The wall-clock ceiling on an open session's held measurement volume. ~2x the
 # session TTL: long enough that no legitimate CHECK->MEASURE->apply->VERIFY run is
 # cut short, short enough that a walked-away user's speaker returns to household
-# volume within a bounded window even if no close/session-death event fires.
+# volume within a bounded window even if no close fires.
 DEFAULT_WALL_CLOCK_CEILING_S = 1800.0
 
 # The hard cap on ANY ceiling, however a caller scales it
@@ -628,8 +627,8 @@ class SessionVolumePlan:
     ) -> SessionVolumeRestoreResult:
         """Resolve the one durable intent through confirmed readback (restore-once).
 
-        Every abandon event funnels here: explicit close, the session-death hook,
-        and the wall-clock ceiling. A stale-active session is force-drained here
+        Every abandon event funnels here: explicit close and the wall-clock
+        ceiling. A stale-active session is force-drained here
         (the ceiling is enforced by the timestamp, never by a process restart).
         Restores the exact original if confirmable, else the emergency floor;
         latches unresolved only when neither confirms.
@@ -699,15 +698,6 @@ class SessionVolumePlan:
         reason: str = "session_closed",
     ) -> SessionVolumeRestoreResult:
         """Restore the household volume exactly once and resolve (idempotent)."""
-        return await self._drain_restore(door, reason=reason)
-
-    async def abandon(
-        self,
-        door: VolumeDoor,
-        *,
-        reason: str = "session_abandoned",
-    ) -> SessionVolumeRestoreResult:
-        """Session-death observation hook — drains restore-once."""
         return await self._drain_restore(door, reason=reason)
 
     async def enforce_ceiling(

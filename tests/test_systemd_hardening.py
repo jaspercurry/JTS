@@ -19,7 +19,6 @@ exceptions are explicit, not silent.
 
 from __future__ import annotations
 
-import shlex
 from pathlib import Path, PurePosixPath
 
 import pytest
@@ -31,10 +30,6 @@ from jasper.audio_hardware.dac import APPLE_DONGLE_USB_ID
 from jasper.cli.doctor import drift as doctor_drift
 from jasper.multiroom import reconcile as multiroom_reconcile
 from tests.systemd_unit_helpers import (
-    exec_argv_for,
-    never_stays_complete,
-    pulled_ordered_dependencies,
-    seconds_for,
     value_for,
     values_for,
 )
@@ -78,10 +73,6 @@ RECONCILE_ONESHOT_TIMEOUTS = {
         int(multiroom_reconcile._RECONCILE_SYSTEMD_TIMEOUT_SEC)
     ),
     "jasper-source-intent-reconcile": str(int(units.RECONCILE_SYSTEMD_TIMEOUT_SECONDS)),
-    # The udev dongle recovery blocks on a chain of `systemctl start` clients;
-    # the arithmetic is derived and pinned by
-    # test_dongle_recover_timeout_covers_its_whole_blocking_start_chain below.
-    "jasper-dongle-recover": "550",
 }
 
 RECONCILE_ONESHOTS = {
@@ -99,7 +90,6 @@ RECONCILE_ONESHOTS = {
     "jasper-source-intent-reconcile": (
         ROOT / "deploy/systemd/jasper-source-intent-reconcile.service"
     ),
-    "jasper-dongle-recover": ROOT / "deploy/systemd/jasper-dongle-recover.service",
 }
 
 # Directives every Tier-A unit must carry (key -> required value, or None = any value).
@@ -297,24 +287,6 @@ def test_hotplug_burst_reconcilers_disable_start_rate_limit(unit, path):
     )
 
 
-def test_dongle_recover_reset_failed_covers_camillas_hard_dependency():
-    """jasper-camilla.service Requires=jasper-audio-hardware-reconcile.service,
-    so if the reconcile unit is parked failed, the unguarded
-    `systemctl start jasper-camilla.service` two lines below fails on its
-    dependency and the recovery unit locks itself out."""
-    unit_path = RECONCILE_ONESHOTS["jasper-dongle-recover"]
-    text = unit_path.read_text(encoding="utf-8")
-    reset_failed_argvs = [
-        argv
-        for argv in exec_argv_for(text, "ExecStart")
-        if argv
-        and PurePosixPath(argv[0]).name == "systemctl"
-        and argv[1:2] == ["reset-failed"]
-    ]
-    assert reset_failed_argvs, "expected one `systemctl reset-failed` ExecStart="
-    assert "jasper-audio-hardware-reconcile.service" in reset_failed_argvs[0]
-
-
 def test_grouping_timeout_covers_every_bounded_owner_handoff_step():
     """The outer oneshot must outlast its complete sequential child budget."""
     required_before_margin = (
@@ -346,96 +318,6 @@ def test_accessory_parallel_budget_matches_owner_and_caller_barriers():
     assert (
         units._OWNER_UNIT_ACTION_TIMEOUT_SEC[units._ACCESSORY_RECONCILE_UNIT]
         == owner_timeout + 5.0
-    )
-
-
-def _units_started_by(unit_text: str) -> list[str]:
-    """Unit names an ExecStart chain blocks on, in the order it starts them."""
-    started: list[str] = []
-    for argv in exec_argv_for(unit_text, "ExecStart"):
-        if not argv or PurePosixPath(argv[0]).name != "systemctl":
-            continue
-        if "--no-block" in argv:
-            continue
-        words = [word for word in argv[1:] if not word.startswith("-")]
-        if not words or words[0] != "start":
-            continue
-        for name in words[1:]:
-            assert (SYSTEMD_UNIT_DIR / name).is_file(), (
-                f"`{shlex.join(argv)}` starts {name}, which ships no unit file under "
-                "deploy/systemd/, so its start budget cannot be derived here"
-            )
-            started.append(name)
-    return started
-
-
-def _blocking_start_cost_sec(name: str, active: set[str]) -> float:
-    """Worst-case seconds a blocking `systemctl start <name>` holds its client.
-
-    PID 1 completes the start job only once the named unit *and* every unit it
-    pulls with Wants=/Requires=/BindsTo= while ordering itself After= them have
-    reported terminal, recursively -- the rule jasper.audio_routes.source_intent already
-    models for the USB gadget and AirPlay. Each unit's own ceiling is its
-    declared TimeoutStartSec, or the manager default when it declares none;
-    Type= does not shorten that, because an ExecStartPre= can hang a Type=simple
-    unit for the whole window (jasper-camilla.service has one).
-
-    ``active`` carries what earlier lines already started: those cost nothing on
-    a later line, except a Type=oneshot without RemainAfterExit, which is
-    inactive between runs and so is re-queued and charged every time. Mutually
-    unordered dependencies are summed rather than maxed, so this is a ceiling
-    rather than an expected wait.
-    """
-    total = 0.0
-    queue, charged = [name], set()
-    while queue:
-        current = queue.pop()
-        if current in charged:
-            continue
-        charged.add(current)
-        path = SYSTEMD_UNIT_DIR / current
-        if not path.is_file():
-            assert current.endswith(".target"), (
-                f"{name} pulls {current}, which ships no unit file and is not a "
-                "passive target, so its start budget cannot be derived here"
-            )
-            continue
-        text = path.read_text(encoding="utf-8")
-        if current not in active or never_stays_complete(text):
-            total += seconds_for(
-                text,
-                "TimeoutStartSec",
-                units._SYSTEMD_DEFAULT_TIMEOUT_START_SEC,
-            )
-        active.add(current)
-        queue.extend(pulled_ordered_dependencies(text))
-    return total
-
-
-def test_dongle_recover_timeout_covers_its_whole_blocking_start_chain():
-    """The udev recovery is a chain of BLOCKING systemctl clients, so its own
-    budget has to outlast the sum of theirs. Too small and PID 1 SIGTERMs the
-    client while the jobs it queued keep running: the unit reports failed for a
-    recovery that in fact completed. Pinned as the RELATIONSHIP, so raising an
-    inner unit's TimeoutStartSec, or adding a leg, re-derives the outer bound
-    instead of silently re-opening the gap.
-    """
-    unit_path = RECONCILE_ONESHOTS["jasper-dongle-recover"]
-    text = unit_path.read_text(encoding="utf-8")
-
-    started = _units_started_by(text)
-    assert started, "the recovery must still drive its legs through systemctl start"
-
-    active: set[str] = set()
-    per_leg = [_blocking_start_cost_sec(name, active) for name in started]
-    inner_budget = sum(per_leg)
-    assert inner_budget > 0
-
-    outer_budget = seconds_for(text, "TimeoutStartSec")
-    assert outer_budget > inner_budget, (
-        outer_budget,
-        inner_budget,
-        list(zip(started, per_leg)),
     )
 
 
@@ -813,7 +695,6 @@ DEFERRED_PRIVILEGED_SUPPORT_UNITS = {
     "jasper-audio-hardware-reconcile": (
         ROOT / "deploy/systemd/jasper-audio-hardware-reconcile.service"
     ),
-    "jasper-dongle-recover": ROOT / "deploy/systemd/jasper-dongle-recover.service",
     "jasper-wifi-guardian": ROOT / "deploy/systemd/jasper-wifi-guardian.service",
     "jasper-wifi-recover": ROOT / "deploy/systemd/jasper-wifi-recover.service",
     "jasper-wifi-scan-repair": (
@@ -842,9 +723,6 @@ DEFERRED_PRIVILEGED_SUPPORT_UNITS = {
 APPLE_DONGLE_UDEV_RULE = ROOT / "deploy/udev/99-jasper-apple-dongle.rules"
 TIER_B_DAC_MIXER_UNITS = {
     "jasper-dac-init": ROOT / "deploy/systemd/jasper-dac-init.service",
-    "jasper-headphone-monitor": (
-        ROOT / "deploy/systemd/jasper-headphone-monitor.service"
-    ),
 }
 
 
@@ -1074,7 +952,7 @@ def test_usb_network_plan_unit_allows_netlink_for_if_nameindex():
 
 @pytest.mark.parametrize("unit,path", sorted(TIER_B_DAC_MIXER_UNITS.items()))
 def test_dac_mixer_units_run_as_recon_user(unit, path):
-    """Tier-B DAC mixer slice: the service/daemon pin paths are non-root.
+    """Tier-B DAC mixer slice: the boot pin is non-root.
 
     The matching installer contract is below. The udev RUN+= fast path is tested
     separately because it deliberately remains root-owned for immediate hotplug
@@ -1120,9 +998,9 @@ def test_apple_dongle_udev_mixer_fast_path_remains_root_exception():
 
     `jasper-dac-init.service` is not the only root-owned Headphone=100% writer:
     the Apple dongle udev rule also runs amixer on sound-card add, and udev
-    RUN+= executes as root. The service and monitor paths now run as
-    jasper-recon, but this root fast path stays explicit until a fixed helper or
-    systemd oneshot replacement is hardware-validated against real replug.
+    RUN+= executes as root. The boot pin runs as jasper-recon, but this root
+    fast path stays explicit until a fixed helper or systemd oneshot
+    replacement is hardware-validated against real replug.
     """
     vendor, product = APPLE_DONGLE_USB_ID.split(":")
     text = APPLE_DONGLE_UDEV_RULE.read_text(encoding="utf-8")

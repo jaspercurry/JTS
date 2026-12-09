@@ -14,7 +14,7 @@ from jasper.active_speaker.crossover_v2.room_grade import grade_room_median, rea
 from jasper.active_speaker.crossover_v2.room_selection import SeatTake
 from jasper.active_speaker.linearization_envelope import DEFAULT_ENVELOPE_GRID_HZ, EnvelopeCurve
 from jasper.active_speaker.flat_spec import evaluate_flat_spec
-from jasper.active_speaker.flat_spec_views import directivity_table, log_pooled_residual
+from jasper.active_speaker.flat_spec_views import directivity_table
 from jasper.active_speaker.measurement_bass import bass_view
 from jasper.active_speaker.speaker_fit import _envelope_answer
 from jasper.audio_measurement.band_ladders import BAND_LADDERS, CROSSOVER_SNR_BANDS_HZ, SNR_BANDS_HZ
@@ -85,7 +85,6 @@ def test_ladder_edges_are_frozen_at_the_measured_values():
     ("room_grade", "room", "bands", ("lo_hz", "hi_hz")),
     ("rear_preview", "rear_level", "bands", ("band_hz",)),
     ("flat_spec", "speaker_spec", "bands", ("f_lo_hz", "f_hi_hz")),
-    ("log_pooled", "speaker_spec", "bands", ("f_lo_hz", "f_hi_hz")),
     ("directivity", "speaker_spec", "bands", ("f_lo_hz", "f_hi_hz")),
     ("gate_sweep", "speaker_spec", "bands", ("band_hz",)),
     ("ambient", "snr", "bands", ("band_hz",)),
@@ -135,14 +134,12 @@ def test_band_payloads_name_the_registry_edges(builder, ladder, rows_key, edge_k
         payload = grade_room_median(median).to_dict()
         bounds = (float(median.freqs_hz[0]), *expected, median.ceiling_hz)
         expected = tuple(zip(bounds, bounds[1:]))
-    elif builder in ("flat_spec", "log_pooled", "directivity"):
+    elif builder in ("flat_spec", "directivity"):
         grid = np.geomspace(250, 20000, 600)
         zero = np.zeros_like(grid)
         report = evaluate_flat_spec(grid, zero, np.zeros(grid.shape, dtype=bool))
         if builder == "flat_spec":
             payload = report.to_dict()
-        elif builder == "log_pooled":
-            payload = log_pooled_residual(report).to_dict()
         else:
             payload = directivity_table(report, (_position("axis", "axis", grid, zero),),
                                         reference_role="axis").rows[0].to_dict()

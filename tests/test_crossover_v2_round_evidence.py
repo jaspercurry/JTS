@@ -216,9 +216,7 @@ def test_a_floor_that_is_not_a_finite_number_screens_nothing(floor):
     """"No evidence of a floor" is not "the floor is at zero".
 
     Over-screening is not the safe direction here: it shrinks the graded
-    denominator the whole before/after comparison depends on, which is the
-    exact hazard ``spec_convergence_residual`` warns a loop about. ``True`` is
-    listed because it is an ``int`` and would otherwise clamp at 1 Hz.
+    denominator the whole before/after comparison depends on.
     """
     reduced = measured_response_from_analysis(
         _analysis(validity_floor_hz=floor), reference_mark=_MARK

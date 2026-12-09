@@ -515,9 +515,50 @@ def empty_protection(preset) -> dict:
     return {role: () for role in required_driver_roles(preset.way_count)}
 
 
+def snapshot_candidate(snapshot):
+    """The candidate an applied record's snapshot describes: its preset, trims, layers, and the
+    alignment whose driver corrections equal the snapshot's."""
+    from dataclasses import replace
+    from jasper.active_speaker.measured_crossover_candidate import (
+        MeasuredCrossoverAlignment, MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError, driver_corrections,
+    )
+    from jasper.active_speaker.profile import ActiveSpeakerPreset
+
+    preset = ActiveSpeakerPreset.from_mapping(snapshot["preset"])
+    corrections = snapshot["corrections"]
+    candidate = MeasuredCrossoverCandidate(
+        program_id="jts_saved_tune", analysis={"measurement_status": "unmeasured"}, source_preset=preset,
+        role_attenuations_db={role: values["gain_db"] for role, values in corrections.items()},
+        linearization={role: {"filters": list(filters)} for role, filters in snapshot.get("linearization", {}).items()},
+        blend_correction=snapshot.get("blend_correction", ()), room_correction=snapshot.get("room_correction", {}),
+        bass_extension=snapshot.get("bass_extension", {}), rear_calibration=snapshot.get("rear_calibration", {}),
+    )
+    for role, values in corrections.items():
+        for polarity in ("keep", "invert"):
+            if driver_corrections(candidate) == corrections:
+                return candidate
+            try:
+                candidate = replace(candidate, alignment=MeasuredCrossoverAlignment(values["delay_ms"] * 1000, role, polarity))
+            except MeasuredCrossoverCandidateError:
+                continue
+    assert driver_corrections(candidate) == corrections, "the snapshot's corrections have no candidate"
+    return candidate
+
+
+def bank_applied_fixture(applied, topology=None):
+    """The candidate ``applied`` names; one that names none gets its snapshot's candidate banked
+    and named on the record, as an apply does."""
+    from jasper.active_speaker.candidate_parts import candidate_from_applied_profile
+
+    if (applied.get("source") or {}).get("measured_candidate_fingerprint"):
+        return candidate_from_applied_profile(topology, applied)
+    banked = bank_candidate(snapshot_candidate(applied["recomposition_snapshot"]))
+    applied.setdefault("source", {})["measured_candidate_fingerprint"] = banked.fingerprint
+    return banked.candidate
+
+
 def applied_graph_fixture(topology, applied, *, playback_device=None):
     from jasper.active_speaker.branch_chain import confirmed_protection_sections
-    from jasper.active_speaker.candidate_parts import candidate_from_applied_profile
     from jasper.active_speaker.measurement_emit import MeasurementGraphProfile
     from jasper.active_speaker.profile import ActiveSpeakerPreset
 
@@ -526,7 +567,7 @@ def applied_graph_fixture(topology, applied, *, playback_device=None):
     protection = snapshot.get("driver_protection")
     declaration = MeasurementGraphProfile(preset, topology, {}, playback_device or snapshot["playback_device"],
         confirmed_protection_sections(protection) if protection else empty_protection(preset))
-    return declaration, candidate_from_applied_profile(topology, applied)
+    return declaration, bank_applied_fixture(applied, topology)
 
 
 def compile_applied_fixture(topology, *, applied_profile, playback_device=None,

@@ -122,7 +122,6 @@ def _airplay(
             "shairport_underruns": 0,
         },
         "summary_30m": {},
-        "storm": {"active": False},
         "events": events or [],
     }
 

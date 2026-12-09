@@ -728,12 +728,11 @@ async def test_level_reference_is_read_only_and_resolved_before_graph_install(tm
         applied["candidate_artifact_path"] = str(tmp_path / "stale.json")
     read = Mock(return_value=applied)
     read_draft = Mock(return_value={} if state == "undeclared" else draft)
-    publish, migrate, cam = Mock(), Mock(), Mock()
+    publish, cam = Mock(), Mock()
     monkeypatch.setattr(baseline_profile, "load_applied_baseline_profile_state", read)
     monkeypatch.setattr(door, "load_design_draft", read_draft)
     monkeypatch.setattr(candidate_bank, "publish_authored_candidate", publish)
     monkeypatch.setattr(candidate_parts, "publish_authored_candidate", publish)
-    monkeypatch.setattr(candidate_parts, "_migrate_applied_candidate", migrate)
     if state == "invalid_explicit":
         with pytest.raises(MeasurementGraphRefused) as refused:
             door.bind_measurement_graph(profile, camilla_factory=cam, config_dir=tmp_path,
@@ -776,4 +775,3 @@ async def test_level_reference_is_read_only_and_resolved_before_graph_install(tm
     assert read.call_count == (0 if state == "explicit" else 1)
     assert read_draft.call_count == (1 if state in {"absent", "bank_missing", "undeclared"} else 0)
     publish.assert_not_called()
-    migrate.assert_not_called()

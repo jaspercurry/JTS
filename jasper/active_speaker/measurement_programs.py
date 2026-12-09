@@ -72,7 +72,6 @@ _VERSIONED = ("kind", "artifact_schema_version")
 class CandidateField:
     name: str
     type: type
-    snapshot: bool = True
 
 
 @dataclass(frozen=True)
@@ -94,7 +93,6 @@ class TuningProgram:
     #: (ADR-0429); none: its default preset at its default layout.
     start: tuple[str, str] | None = None
     preview: tuple[int, str, tuple[str, ...]] | None = None
-    profile_fallback: bool = True
     graph_evidence: bool = False
     #: Applied layers every take of this purpose plays cleared, the further layers
     #: its base plays cleared, and whether its branches take also clears the
@@ -115,8 +113,7 @@ _PROGRAM_SECTIONS = (
          PrescriptionSection("blend", "jts_crossover_blend_prescription", 1, 1, envelope=(*_VERSIONED, "rationale")),
          PrescriptionSection("alignment", "jts_crossover_alignment_prescription", 2, 2, compose=False, envelope=_VERSIONED),
          PrescriptionSection("topology", "jts_crossover_topology_prescription", 3, 0, reset=False, envelope=_VERSIONED)),
-        (CandidateField("linearization", dict), CandidateField("linearization_outcome", str, False),
-         CandidateField("trim_decision", dict, False), CandidateField("exclusion_evidence", dict),
+        (CandidateField("linearization", dict), CandidateField("exclusion_evidence", dict),
          CandidateField("blend_correction", list)),
         (REGIME_PER_DRIVER, REGIME_SUMMED, REGIME_BRANCHES), 0,
         "Driver linearization and crossover", "Measure each driver and refine its response and crossover.",
@@ -133,7 +130,7 @@ _PROGRAM_SECTIONS = (
         run_headline=("JTS is measuring the rear woofer, to cut the wall bounce at your listening position. "
                       "Follow the step below."),
         trial=(("rear/seat", "seat_express"), ("rear/express", "rear_express")),
-        preview=(0, "rear_calibration", ("rear_calibration",)), profile_fallback=False, graph_evidence=True,
+        preview=(0, "rear_calibration", ("rear_calibration",)), graph_evidence=True,
         clears=("room_correction", "bass_extension"), branches_clear_own=True,
     ),
     TuningProgram(
