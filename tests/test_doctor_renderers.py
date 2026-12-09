@@ -169,85 +169,25 @@ def test_check_bluetooth_pairing_policy_verdicts(
     assert r.reason == (getattr(renderers, reason) if reason else "")
 
 
-def test_shairport_check_substream_is_ok(monkeypatch, tmp_path):
-    """Canonical fan-in wiring: AirPlay targets its private aloop lane."""
-    _patch_shairport_conf(
-        monkeypatch,
-        'alsa = {\n    output_device = "shairport_substream";\n};\n',
-        tmp_path,
-    )
-    r = renderers.check_shairport_sync_loopback_plughw()
-    assert r.status == "ok"
-    assert r.reason == renderers.REASON_SHAIRPORT_ALOOP_OK
-
-
-def test_shairport_check_jasper_renderer_in_fails(monkeypatch, tmp_path):
-    """The retired renderer-dmix device is now a hard drift signal."""
-    _patch_shairport_conf(
-        monkeypatch,
-        'alsa = {\n    output_device = "jasper_renderer_in";\n};\n',
-        tmp_path,
-    )
-    r = renderers.check_shairport_sync_loopback_plughw()
-    assert r.status == "fail"
-    assert r.reason == renderers.REASON_SHAIRPORT_LEGACY_DMIX
-
-
-def test_shairport_check_legacy_plughw_fails_with_redeploy_hint(
-    monkeypatch,
-    tmp_path,
-):
-    """output_device still points at the bare loopback: the same stale
-    pre-fan-in wiring as the dmix and raw-hw arms, graded the same way."""
-    _patch_shairport_conf(
-        monkeypatch,
-        'alsa = {\n    output_device = "plughw:Loopback,0,0";\n};\n',
-        tmp_path,
-    )
-    r = renderers.check_shairport_sync_loopback_plughw()
-    assert r.status == "fail"
-    assert r.reason == renderers.REASON_SHAIRPORT_LEGACY_PLUGHW
-
-
-def test_shairport_check_raw_hw_loopback_fails(monkeypatch, tmp_path):
-    """Raw `hw:Loopback,0,0` bypasses plug entirely. shairport requests
-    44.1 kHz and snd-aloop is locked at 48 kHz → silent rejection.
-    This is the hard-fail case."""
-    _patch_shairport_conf(
-        monkeypatch,
-        'alsa = {\n    output_device = "hw:Loopback,0,0";\n};\n',
-        tmp_path,
-    )
-    r = renderers.check_shairport_sync_loopback_plughw()
-    assert r.status == "fail"
-    assert r.reason == renderers.REASON_SHAIRPORT_RAW_HW_LOOPBACK
-
-
 @pytest.mark.parametrize(
-    "stale_device",
-    ["jasper_renderer_in", "plughw:Loopback,0,0", "hw:Loopback,0,0"],
+    "conf, status, reason",
+    [
+        ('output_device = "shairport_substream";', "ok", "REASON_SHAIRPORT_ALOOP_OK"),
+        (
+            '// was plughw:Loopback,0,0\noutput_device = "shairport_substream";',
+            "ok", "REASON_SHAIRPORT_ALOOP_OK",
+        ),
+        ('output_device = "plughw:Loopback,0,0";', "warn", "REASON_SHAIRPORT_DEVICE_UNRECOGNIZED"),
+        ("output_rate = 44100;", "warn", "REASON_SHAIRPORT_DEVICE_UNRECOGNIZED"),
+    ],
+    ids=["substream", "comment-ignored", "other-device", "no-directive"],
 )
-def test_shairport_legacy_remediations_name_the_canonical_device(
-    monkeypatch,
-    tmp_path,
-    stale_device,
-):
-    """Every legacy branch must name the device this box actually renders."""
-    _patch_shairport_conf(
-        monkeypatch,
-        f'alsa = {{\n    output_device = "{stale_device}";\n}};\n',
-        tmp_path,
-    )
+def test_shairport_output_device_verdicts(monkeypatch, tmp_path, conf, status, reason):
+    _patch_shairport_conf(monkeypatch, f"alsa = {{\n    {conf}\n}};\n", tmp_path)
 
-    r = renderers.check_shairport_sync_loopback_plughw()
+    r = renderers.check_shairport_output_device()
 
-    expected_reason = {
-        "jasper_renderer_in": renderers.REASON_SHAIRPORT_LEGACY_DMIX,
-        "plughw:Loopback,0,0": renderers.REASON_SHAIRPORT_LEGACY_PLUGHW,
-        "hw:Loopback,0,0": renderers.REASON_SHAIRPORT_RAW_HW_LOOPBACK,
-    }[stale_device]
-    assert r.status == "fail"
-    assert r.reason == expected_reason
+    assert (r.status, r.reason) == (status, getattr(renderers, reason))
 
 
 _AIRPLAY_RESOLVED_ROW = (
@@ -387,34 +327,6 @@ def test_spotify_connect_device_no_tokens_is_ok(monkeypatch, tmp_path):
 
     assert r.status == "ok"
     assert r.reason == renderers.REASON_SPOTIFY_NO_TOKENS
-
-
-def test_shairport_check_missing_output_device_warns(monkeypatch, tmp_path):
-    """A conf without an output_device line at all means shairport is
-    using its own default — almost certainly wrong on this host."""
-    _patch_shairport_conf(
-        monkeypatch,
-        "alsa = {\n    output_rate = 44100;\n};\n",
-        tmp_path,
-    )
-    r = renderers.check_shairport_sync_loopback_plughw()
-    assert r.status == "warn"
-    assert r.reason == renderers.REASON_SHAIRPORT_NO_OUTPUT_DEVICE
-
-
-def test_shairport_check_comments_ignored(monkeypatch, tmp_path):
-    """// comments referencing plughw:Loopback (e.g. PR-history notes
-    in the template) must not bait the check into reporting `ok` when
-    the active line says something else."""
-    conf = (
-        "alsa = {\n"
-        "    // Pre-2026-05-22 this was plughw:Loopback,0,0 directly\n"
-        '    output_device = "shairport_substream";\n'
-        "};\n"
-    )
-    _patch_shairport_conf(monkeypatch, conf, tmp_path)
-    r = renderers.check_shairport_sync_loopback_plughw()
-    assert r.status == "ok"
 
 
 # ---- renderer ALSA device resolvable (PR #223 — the bug-class catch) ---

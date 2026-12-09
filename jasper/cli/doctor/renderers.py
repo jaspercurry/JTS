@@ -75,10 +75,6 @@ REASON_SPOTIFY_DEVICE_NOT_VISIBLE = "spotify_device_not_visible"
 
 REASON_SHAIRPORT_CONF_MISSING = "shairport_conf_missing"
 REASON_SHAIRPORT_CONF_UNREADABLE = "shairport_conf_unreadable"
-REASON_SHAIRPORT_NO_OUTPUT_DEVICE = "shairport_no_output_device"
-REASON_SHAIRPORT_LEGACY_DMIX = "shairport_legacy_dmix"
-REASON_SHAIRPORT_LEGACY_PLUGHW = "shairport_legacy_plughw"
-REASON_SHAIRPORT_RAW_HW_LOOPBACK = "shairport_raw_hw_loopback"
 REASON_SHAIRPORT_DEVICE_UNRECOGNIZED = "shairport_device_unrecognized"
 REASON_SHAIRPORT_ALOOP_OK = "shairport_aloop_ok"
 
@@ -754,20 +750,11 @@ def check_spotify_connect_device(cfg: Config) -> CheckResult:
     )
 
 @doctor_check()
-def check_shairport_sync_loopback_plughw() -> CheckResult:
-    """Verify the deployed shairport-sync.conf uses a multi-writer-safe
-    renderer device.
-
-    Canonical is `shairport_substream` — AirPlay's private snd-aloop fan-in
-    lane, declared in `deploy/alsa/asoundrc.jasper`.
-
-    A stale `jasper_renderer_in` value means shairport is still pointed at
-    the retired renderer-side dmix path. Legacy `plughw:Loopback,0,0` and
-    raw `hw:Loopback,0,0` are both stale now; the raw form is additionally
-    broken because it bypasses ALSA's plug layer.
-
-    Check runs against the DEPLOYED file (not the repo) so it catches
-    both kinds of drift: branch not yet merged, and manual on-Pi edits."""
+def check_shairport_output_device() -> CheckResult:
+    """The DEPLOYED shairport-sync.conf renders to `shairport_substream`,
+    AirPlay's private snd-aloop fan-in lane (`deploy/alsa/asoundrc.jasper`).
+    Reads the deployed file, so it catches both an unmerged branch and a
+    manual on-Pi edit."""
     label = "shairport-sync.conf: output_device"
     p = Path("/etc/shairport-sync.conf")
     if not p.exists():
@@ -783,21 +770,12 @@ def check_shairport_sync_loopback_plughw() -> CheckResult:
             label, "warn", f"can't read {p}: {e}",
             reason=REASON_SHAIRPORT_CONF_UNREADABLE,
         )
-    # Look for an active (non-comment) output_device line. Comments in
-    # shairport-sync.conf use //; libconfig syntax. We tolerate the
-    # value being quoted or unquoted, single or double quotes.
-    active_lines = [
-        ln.strip() for ln in text.splitlines()
-        if ln.strip().startswith("output_device")
-    ]
-    if not active_lines:
-        return CheckResult(
-            label, "warn",
-            "no `output_device` directive found in alsa block; relying "
-            "on shairport-sync's default (probably wrong).",
-            reason=REASON_SHAIRPORT_NO_OUTPUT_DEVICE,
-        )
-    line = active_lines[0]
+    # libconfig comments start with //, so a stripped line that starts with
+    # the key is an active directive.
+    line = next(
+        (ln.strip() for ln in text.splitlines() if ln.strip().startswith("output_device")),
+        "",
+    )
     expected_device = "shairport_substream"
     if expected_device in line:
         return CheckResult(
@@ -805,35 +783,10 @@ def check_shairport_sync_loopback_plughw() -> CheckResult:
             f"{expected_device} (fan-in private AirPlay lane)",
             reason=REASON_SHAIRPORT_ALOOP_OK,
         )
-    if "jasper_renderer_in" in line:
-        return CheckResult(
-            label, "fail",
-            "jasper_renderer_in — stale retired dmix path. Re-run "
-            f"deploy/install.sh so shairport renders to {expected_device}.",
-            reason=REASON_SHAIRPORT_LEGACY_DMIX,
-        )
-    if 'plughw:Loopback' in line:
-        return CheckResult(
-            label, "fail",
-            "plughw:Loopback,0,0 — stale pre-fan-in wiring. Redeploy "
-            f"to render {expected_device}.",
-            reason=REASON_SHAIRPORT_LEGACY_PLUGHW,
-        )
-    if '"hw:Loopback' in line or "'hw:Loopback" in line:
-        return CheckResult(
-            label, "fail",
-            "output_device uses raw `hw:Loopback,0,0` — AirPlay sessions "
-            "will be silently rejected because Loopback is locked at "
-            "48 kHz and shairport requests 44.1 kHz. Symptom: iPhone / "
-            "Mac sees the speaker in the picker but can't establish a session. "
-            f"Fix: redeploy via `bash scripts/deploy-to-pi.sh` (this box "
-            f"renders {expected_device}). Source of truth: "
-            "deploy/shairport-sync.conf.template.",
-            reason=REASON_SHAIRPORT_RAW_HW_LOOPBACK,
-        )
     return CheckResult(
         label, "warn",
-        f"output_device value not recognized: {line!r}",
+        f"expected output_device {expected_device}, found {line or 'none'!r}. "
+        "Redeploy with `bash scripts/deploy-to-pi.sh`.",
         reason=REASON_SHAIRPORT_DEVICE_UNRECOGNIZED,
     )
 

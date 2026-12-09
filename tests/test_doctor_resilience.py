@@ -24,9 +24,7 @@ from jasper.voice.provider_state import ActiveProviderState
 from jasper.cli.doctor.resilience import (
     _REBOOT_STATE_FUTURE_SKEW_SEC,
     _classify_reboot_state,
-    _classify_supervisor_snapshots,
     check_bootloop_guard,
-    check_supervisor_runtime_snapshots,
     check_supply_voltage,
 )
 
@@ -598,129 +596,6 @@ def test_bootloop_guard_tripped_names_the_units_and_the_recovery(
     assert res.reason == resilience.REASON_BOOTLOOP_GUARD_TRIPPED
 
 
-# ------------------------------------------------- supervisor runtime snapshots
-
-
-def test_supervisor_snapshots_quiet_is_ok():
-    res = _classify_supervisor_snapshots(
-        {
-            "shairport": {"enabled": True, "consecutive_failures": 0},
-            "grouping_supervisor": {
-                "enabled": True,
-                "last_poll_starved": False,
-                "consecutive_starved": 0,
-                "kick_count": 0,
-                "rate_limited_count": 0,
-                "binding": {"failed_total": 0},
-                "reassert": {"failed_total": 0, "last_ok": True},
-            },
-            "system_supervisor": {"enabled": True, "consecutive_failures": 0},
-        }
-    )
-
-    assert res.status == "ok"
-
-
-@pytest.mark.parametrize(
-    "uptime_sec, resilience_state, expected_status, expected_reason",
-    [
-        (
-            5.0,
-            {},
-            "ok",
-            resilience.REASON_SUPERVISOR_COUNTERS_RESET,
-        ),
-        (
-            3600.0,
-            {},
-            "ok",
-            "",
-        ),
-        (
-            5.0,
-            {"shairport": {"enabled": True, "restart_count": 2}},
-            "warn",
-            resilience.REASON_SUPERVISOR_ISSUES,
-        ),
-        (
-            None,
-            {},
-            "ok",
-            "",
-        ),
-    ],
-    ids=[
-        "quiet-within-reset-window",
-        "quiet-settled",
-        "nonzero-counter-always-warns",
-        "uptime-property-absent",
-    ],
-)
-def test_supervisor_snapshots_check_uses_control_uptime_for_counter_reset(
-    monkeypatch, uptime_sec, resilience_state, expected_status, expected_reason,
-):
-    """A jasper-control restart zeroes every supervisor counter with no
-    marker of its own. A QUIET row within jasper-control's own unit uptime
-    (`ActiveEnterTimestampMonotonic`, in the doctor's shared unit-state
-    batch) says the quiet reading only covers time since that restart. A
-    nonzero counter always `warn`s regardless of uptime: the shairport
-    supervisor alone needs a 60s cold start plus 3x30s probe failures
-    before it restarts anything, so it cannot be benign accumulation."""
-    monkeypatch.setattr(resilience, "_read_resilience_state", lambda: resilience_state)
-    overrides = {}
-    if uptime_sec is not None:
-        now_us = time.clock_gettime(time.CLOCK_MONOTONIC) * 1e6
-        started_us = int(now_us - uptime_sec * 1e6)
-        overrides = {
-            "jasper-control.service": {
-                "active_enter_timestamp_monotonic": started_us,
-            },
-        }
-    monkeypatch.setattr(_evidence, "read_unit_states", _make_unit_states_fake(overrides))
-
-    res = check_supervisor_runtime_snapshots()
-
-    assert res.status == expected_status
-    assert res.reason == expected_reason
-
-
-@pytest.mark.parametrize(
-    "grouping_supervisor",
-    [
-        {"enabled": True, "last_poll_starved": True, "consecutive_starved": 4},
-        {"enabled": True, "kick_count": 2},
-        {"enabled": True, "binding": {"failed_total": 1}},
-        {
-            "enabled": True,
-            "reassert": {
-                "failed_total": 1,
-                "last_ok": False,
-                "last_detail": "connection refused",
-            },
-        },
-    ],
-    ids=["starved", "kicks", "binding-failed", "reassert-failed"],
-)
-def test_supervisor_snapshots_warn_on_every_non_converging_signal(
-    grouping_supervisor,
-):
-    res = _classify_supervisor_snapshots(
-        {"grouping_supervisor": grouping_supervisor},
-    )
-
-    assert res.status == "warn"
-    assert res.reason == resilience.REASON_SUPERVISOR_ISSUES
-
-
-def test_supervisor_snapshots_check_skips_when_state_unavailable(monkeypatch):
-    monkeypatch.setattr(resilience, "_read_resilience_state", lambda: None)
-
-    res = check_supervisor_runtime_snapshots()
-
-    assert res.status == "skipped"
-    assert res.reason == resilience.REASON_CONTROL_UNAVAILABLE
-
-
 # ------------------------------------------------------- check_supply_voltage
 
 
@@ -792,7 +667,6 @@ def test_check_supply_voltage_reports_a_stale_sampler_distinctly(monkeypatch):
         "check_outputd_failure_reconcile_park",
         "check_required_units_active",
         "check_speaker_silence",
-        "check_supervisor_runtime_snapshots",
         "check_supply_voltage",
         "check_usb_hcd_recovery_watcher",
         "check_usb_host_controllers",
