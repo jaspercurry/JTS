@@ -362,11 +362,11 @@ def _wake_loop_with_legs(*tokens):
     from unittest.mock import MagicMock
 
     from jasper.voice.wake_detect import LegRuntime
-    from jasper.playback_state.wake_legs import by_token
+    from jasper.service_state.wake_ports import ON_LEG
 
     return wake_loop_for_tests(legs=[
-        LegRuntime(by_token(token), MagicMock(), MagicMock(), None)
-        for token in tokens
+        LegRuntime(ON_LEG, MagicMock(), MagicMock(), None)
+        for _ in tokens
     ])
 
 
@@ -407,13 +407,13 @@ async def test_manual_mic_task_death_logs_leg_died(case, caplog):
     from unittest.mock import MagicMock
 
     from jasper.voice.wake_detect import LegRuntime
-    from jasper.playback_state.wake_legs import by_token
+    from jasper.service_state.wake_ports import ON_LEG
     from tests._log_events import event_fields, event_records
     from tests._manual_mics import remote_mic
 
     caplog.set_level(logging.INFO, logger="jasper.voice_daemon")
     wl = wake_loop_for_tests(
-        legs=[LegRuntime(by_token("on"), MagicMock(), MagicMock(), None)],
+        legs=[LegRuntime(ON_LEG, MagicMock(), MagicMock(), None)],
         manual_mics=[remote_mic()],
     )
     wl._heartbeat = None
