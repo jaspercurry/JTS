@@ -59,6 +59,11 @@ renderers, outputd/CamillaDSP, and the capability-filtered landing page,
 but no local wake word or mic/AEC. A paired remote with a microphone enables
 push-to-talk assistant use; see the [microphone reference](jasper/mics/README.md).
 
+Wake-word licences: the default "Jarvis" model is MIT. The stock
+openWakeWord models the installer also downloads (Hey Jarvis, Alexa,
+Hey Mycroft) are CC BY-NC-SA 4.0, so they are for non-commercial use
+only. See [LICENSE-third-party.md](LICENSE-third-party.md).
+
 ---
 
 ## Architecture

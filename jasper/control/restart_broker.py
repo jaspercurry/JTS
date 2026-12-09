@@ -45,8 +45,7 @@ tree's only ``systemctl``. Direct calls elsewhere are the design, not drift:
 - **jasper-control's own supervisors and endpoints**: they already run as the
   uid the broker would act as, so a direct ``systemctl`` call is not a
   privilege escape for them — see ``deploy/systemd/jasper-control.service``.
-  A plain direct call stays fine for simple cases (e.g. the diagnostics
-  oneshot in ``jasper.control.handlers.system``), but several route through
+  A plain direct call stays fine for simple cases, but several route through
   :func:`manage_units` / :func:`reset_then_manage` anyway —
   ``jasper.control.aec_endpoints``'s USB-mic/AEC-commission kicks,
   ``jasper.control.handlers.aec``'s AEC-bridge restart,
