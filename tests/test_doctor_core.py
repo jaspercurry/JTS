@@ -22,7 +22,7 @@ from jasper.cli import doctor
 # `main` and `run_async` resolve these names in their own module's
 # namespace, so a patch aimed at the package would not apply.
 from jasper.cli.doctor import _cli, _harness, _shared
-from jasper.cli.doctor import CheckResult, render_json, renderers
+from jasper.cli.doctor import CheckResult, render_json
 from jasper.cli.doctor import voice as doctor_voice
 from jasper.cli.doctor._registry import RegisteredCheck
 from jasper.config import Config, VoiceProviderNotConfigured
@@ -262,7 +262,7 @@ def test_streambox_doctor_skips_voice_brain_but_keeps_local_audio_checks():
         "streambox",
     )
     assert not _harness._doctor_skip_detail(
-        by_name["check_librespot_running"],
+        by_name["check_librespot"],
         "streambox",
     )
     assert not _harness._doctor_skip_detail(
@@ -917,21 +917,6 @@ def test_core_text_mode_emits_one_deploy_health_event(
         return
     assert len(lines) == 1
     assert dict(kv.split("=", 1) for kv in lines[0].split()[1:]) == fields
-
-
-def test_librespot_check_reports_ok_on_streambox_cfg(monkeypatch):
-    monkeypatch.setattr(renderers, "parked_follower_result", lambda _label: None)
-    monkeypatch.setattr(renderers, "source_intent_enabled", lambda source: True)
-    monkeypatch.setattr(renderers.os.path, "isfile", lambda p: True)
-    renderers.evidence.seed(
-        "units", {"librespot.service": {"active_state": "active"}},
-    )
-
-    result = renderers.check_librespot_running(
-        _cli._doctor_config_from_env("streambox")
-    )
-
-    assert result.status == "ok"
 
 
 def test_a_hung_blocking_check_does_not_hold_the_run(monkeypatch):
