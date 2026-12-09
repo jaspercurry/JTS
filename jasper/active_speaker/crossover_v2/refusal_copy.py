@@ -617,8 +617,6 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
                                                  "and one tweeter.",
         "region_unavailable": "The blend contract names no band, so a blend prescription has no band to check against.",
         "side_malformed": "The room document's sides are missing, repeated, or not the sides this speaker declares.",
-        "strict_reader_disagreement": "The reader that loads persisted corrections would not vouch for this filter list, "
-                                      "so it cannot be persisted.",
         "taper_violated": "The filters together boost the room past the taper the contract allows.",
         "topology_fc_invalid": "The crossover corner is missing, not a finite number, or not above zero.",
         "topology_malformed": "The topology cannot be checked: its document is malformed, or the declared drivers "

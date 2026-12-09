@@ -13,7 +13,7 @@ second opinion here about the physics. A cut past that floor is disclosed,
 never refused (`See ADR-0343`).
 
 Shape and posture are :mod:`.blend_prescription`'s, and what the two doors
-share is imported from it rather than restated: the prohibited-key walk, the
+share is imported from it or :mod:`._prescription_common` rather than restated: the prohibited-key walk, the
 intake readers, the filter record, the composed grid, the refusal values whose
 meaning is identical, and the exception class.
 
@@ -22,7 +22,7 @@ meaning is identical, and the exception class.
 
 from __future__ import annotations
 
-from ._prescription_common import read_prescriber, read_rationale, refuse
+from ._prescription_common import parse_peq, read_prescriber, read_rationale, refuse
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -69,9 +69,6 @@ from .blend_prescription import (
     # Renamed only to stay distinct from this module's own identifiers: the
     # VALUES are that door's, which is what makes one vocabulary cover both.
     BLEND_PRESCRIPTION_MALFORMED as PRESCRIPTION_MALFORMED,
-    # Shared with the blend door rather than re-typed: this door raises the
-    # same exception class and refuses under both readers' own values.
-    _FILTER_FIELDS,
 )
 from .room_analysis import RoomMedian, room_composition
 
@@ -457,39 +454,14 @@ def room_prescription_response_format() -> dict[str, Any]:
 # --------------------------------------------------------------------------- #
 
 
-def _number(value: Any, *, reason: str, field: str) -> float:
-    """One numeric field, strictly — no coercion, no bools, no strings."""
-    number = finite_float(value)
-    if number is None:
-        refuse(reason, f"{field} must be a finite number")
-    return float(number)
-
-
 def _parse_filter(side: str, position: int, entry: Any) -> dict[str, Any]:
-    """One filter's SHAPE, and none of its bounds."""
-    where = f"side {side!r} filter {position}"
-    if not isinstance(entry, Mapping):
-        refuse(FILTER_MALFORMED, f"{where} must be an object")
-    unknown = sorted(set(entry) - _FILTER_FIELDS)
-    if unknown:
-        refuse(
-            FILTER_MALFORMED, f"{where} carries unknown field(s): {', '.join(unknown)}"
-        )
-    if entry.get("biquad_type", "Peaking") != "Peaking":
-        refuse(
-            FILTER_MALFORMED,
-            f"{where} must be a Peaking biquad, got {entry.get('biquad_type')!r}",
-        )
-    freq = _number(entry.get("freq"), reason=FILTER_MALFORMED, field=f"{where} freq")
-    if freq <= 0.0:
-        refuse(FILTER_MALFORMED, f"{where} freq must be positive")
-    return {
-        "freq": freq,
-        "q": _number(entry.get("q"), reason=FILTER_MALFORMED, field=f"{where} q"),
-        "gain": _number(
-            entry.get("gain"), reason=FILTER_MALFORMED, field=f"{where} gain"
-        ),
-    }
+    """One filter's SHAPE, and none of its bounds; ``biquad_type`` is optional."""
+    peq = parse_peq(
+        entry, reason=FILTER_MALFORMED, where=f"side {side!r} filter {position}",
+        default_type="Peaking",
+    )
+    del peq["biquad_type"]
+    return peq
 
 
 def _parse_sides(raw: Any) -> dict[str, tuple[dict[str, Any], ...]]:

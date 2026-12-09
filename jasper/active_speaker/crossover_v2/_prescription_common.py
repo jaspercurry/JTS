@@ -6,10 +6,17 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any, NoReturn
 
+from jasper.platform.biquad import SHELF_Q
+
 RATIONALE_MAX_CHARS = 1_200
+
+#: The reduced filter record ``chain_response``, the emitter and
+#: ``blend_filters_from_mapping`` all speak.
+PEQ_FIELDS = frozenset({"biquad_type", "freq", "q", "gain"})
+_PEAKING_ONLY = frozenset({"Peaking"})
 
 #: The shape refusal every judge in this family raises under its own prefixed
 #: name (``ALIGNMENT_PRESCRIPTION_MALFORMED``, ``BLEND_PRESCRIPTION_MALFORMED``,
@@ -58,6 +65,47 @@ def finite_number(value: Any, *, reason: str, field: str) -> float:
     if not math.isfinite(number):
         refuse(reason, f"{field} must be finite, got {number!r}")
     return number
+
+
+def peq_list(raw: Any, *, reason: str) -> Sequence[Any]:
+    """A prescription's filter list: an array, never absent, an object or text."""
+    if raw is None:
+        refuse(reason, "a prescription must state a filters list")
+    if isinstance(raw, (Mapping, str, bytes)) or not isinstance(raw, Sequence):
+        refuse(reason, f"filters must be a list, got {type(raw).__name__}")
+    return raw
+
+
+def parse_peq(
+    entry: Any,
+    *,
+    reason: str,
+    where: str,
+    biquad_types: frozenset[str] = _PEAKING_ONLY,
+    extra_fields: frozenset[str] = frozenset(),
+    default_type: str | None = None,
+) -> dict[str, Any]:
+    """One filter's shape, and none of its bounds; every failure is ``reason``."""
+    if not isinstance(entry, Mapping):
+        refuse(reason, f"{where} must be an object, got {type(entry).__name__}")
+    unknown = sorted(set(entry) - PEQ_FIELDS - extra_fields)
+    if unknown:
+        refuse(reason, f"{where} carries unknown field(s): {', '.join(unknown)}")
+    biquad_type = entry.get("biquad_type", default_type)
+    if not isinstance(biquad_type, str) or biquad_type not in biquad_types:
+        refuse(reason, f"{where} must be one of {sorted(biquad_types)}, got {biquad_type!r}")
+    freq = finite_number(entry.get("freq"), reason=reason, field=f"{where} freq")
+    gain = finite_number(entry.get("gain"), reason=reason, field=f"{where} gain")
+    # A shelf has no steepness of its own: the emitter's shelf has no `q` and
+    # the evaluator forces SHELF_Q, so a stated one is replaced, not honoured.
+    # Written into the record because `_validated_biquad_entry` needs a `q`.
+    q = (
+        finite_number(entry.get("q"), reason=reason, field=f"{where} q")
+        if biquad_type == "Peaking" else SHELF_Q
+    )
+    if freq <= 0.0:
+        refuse(reason, f"{where} freq must be positive")
+    return {"biquad_type": biquad_type, "freq": freq, "q": q, "gain": gain}
 
 
 def read_prescriber(raw: Any) -> tuple[str, str]:
