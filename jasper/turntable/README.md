@@ -173,12 +173,19 @@ hardened template live in
 hand on the lab Pi (a deploy leaves them in place):
 
 ```sh
-sudo install -m 0644 deploy/lab/turntable/jasper-turntable-autostop@.service /etc/systemd/system/
-sudo install -m 0644 deploy/lab/turntable/99-jasper-turntable-autostop.rules /etc/udev/rules.d/
+sudo install -m 0644 /home/pi/jts/deploy/lab/turntable/jasper-turntable-autostop@.service /etc/systemd/system/
+sudo install -m 0644 /home/pi/jts/deploy/lab/turntable/99-jasper-turntable-autostop.rules /etc/udev/rules.d/
 sudo systemctl daemon-reload && sudo udevadm control --reload-rules
 ```
 
-To remove them, delete those two files and run the same two reloads. A speaker
+To remove them:
+
+```sh
+sudo rm -f /etc/systemd/system/jasper-turntable-autostop@.service /etc/udev/rules.d/99-jasper-turntable-autostop.rules
+sudo systemctl daemon-reload && sudo udevadm control --reload-rules
+```
+
+A speaker
 installed before this change still has both files until they are removed by
 hand.
 
