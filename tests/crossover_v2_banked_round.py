@@ -62,7 +62,10 @@ from jasper.active_speaker.crossover_v2.journey import (
 from jasper.active_speaker.crossover_v2.record_store import (
     BankedRecordStore,
 )
-from jasper.active_speaker.crossover_v2.round_inputs import PACKET_FILENAME, ROUND_PACKET_SCHEMA, round_inputs
+from jasper.active_speaker.crossover_v2.round_inputs import (
+    PACKET_FILENAME, ROUND_PACKET_SCHEMA, default_out, read_run_manifest, round_inputs, with_records,
+)
+from jasper.active_speaker.round_catalog import round_calls
 from jasper.active_speaker.round_packet import banked_evidence
 
 from tests.active_speaker_fixtures import mono_output_topology
@@ -743,3 +746,12 @@ def bank_executor_take(root, monkeypatch, *, program=None, raw_record=None, anal
             _, record_id = manifest.pending_records[0]
             return json.loads((store.bundle_dir / EVIDENCE_ROOT / "artifacts" / record_id).read_text())
         return asyncio.run(bank())
+
+
+def located_calls(round_dir: Path, *, set_id: str | None = None) -> list[dict[str, Any]]:
+    """Each call :func:`round_calls` fills on a round, with ``out``: where its artifact lies
+    beside the round, or ``None`` for a call that writes none."""
+    inputs = round_inputs(round_dir)
+    manifest = with_records(inputs.session_dir, read_run_manifest(inputs), disclose=True)
+    return [{**call, "out": default_out(inputs, round_dir, call["artifact"]) if call["artifact"] else None}
+            for call in round_calls(round_dir, manifest, set_id=set_id)]

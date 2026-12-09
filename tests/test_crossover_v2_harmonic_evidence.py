@@ -18,7 +18,8 @@ from tests.crossover_v2_banked_round import bank_executor_take
 from tests.crossover_v2_fixtures import FC_HZ
 from tests.test_crossover_v2_feature_classifier import _bundle as feature_bundle, _resonant_ir, RESONANCE_HZ
 from tests.run_manifest_fixture import write_bundle_manifest
-from jasper.cli.round_views import ARTIFACT_BY_VIEW, main
+from jasper.cli import tune
+from jasper.cli.round_views import ARTIFACT_BY_VIEW
 from jasper.cli._refusal import EXIT_REFUSED
 from jasper.active_speaker.bundles import mark_state
 from jasper.active_speaker.round_bank import bank_round
@@ -369,7 +370,7 @@ def test_a_driver_take_banks_the_reading_a_decode_of_its_recording_reads(banked_
     bundle, _ = _copied(banked_takes[branch], tmp_path)
     for recording in bundle.rglob("*.wav"):
         recording.unlink()
-    assert main(["distortion", str(bundle), "--out", str(tmp_path / "harmonics.json")]) == 0
+    assert tune.main(["view", "distortion", str(bundle), "--out", str(tmp_path / "harmonics.json")]) == 0
     answer = json.loads(capsys.readouterr().out)
     artifact = json.loads((tmp_path / "harmonics.json").read_text())
     label = {"status": "program_declared"} if branch else {
@@ -433,7 +434,7 @@ def test_a_take_banked_before_its_reading_refuses_the_view_by_that_field(banked_
     del document["analysis"]["distortion"]
     record.write_text(json.dumps(document))
 
-    assert main(["distortion", str(bundle), "--out", str(tmp_path / "harmonics.json")]) == EXIT_REFUSED
+    assert tune.main(["view", "distortion", str(bundle), "--out", str(tmp_path / "harmonics.json")]) == EXIT_REFUSED
     answer = json.loads(capsys.readouterr().out)
     assert (answer["reason"], json.loads(answer["detail"])["field"]) == (TAKE_CURVES_NOT_BANKED, "analysis.distortion")
 
@@ -485,7 +486,7 @@ def test_instruments_read_a_fresh_bank_in_either_order(tmp_path, capsys, monkeyp
         out = {}
         for command in (first, "classify-features" if first == "distortion" else "distortion"):
             flags = ["--at", str(RESONANCE_HZ)] if command == "classify-features" else []
-            assert main([command, str(bank.path), *flags]) == 0
+            assert tune.main(["view", command, str(bank.path), *flags]) == 0
             answer = json.loads(capsys.readouterr().out)
             assert answer["view"] == command
             out[command] = Path(answer["out"])

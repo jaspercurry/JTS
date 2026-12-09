@@ -29,7 +29,7 @@ from jasper.active_speaker.crossover_v2.take_reading import (
     REFUSE_COMPARE_NO_COMMON_BAND, REFUSE_COMPARE_NO_COMPARAND, REFUSE_TAKE_BAND_TOO_NARROW, TakeRead,
     compare_preview_report, compare_report, decay_report, group_delay_report, read_preview, read_take,
 )
-from jasper.cli import round_views
+from jasper.cli import tune
 from jasper.cli._refusal import EXIT_REFUSED
 from jasper.audio_measurement.program import ExcitationProgram
 from tests.crossover_v2_fixtures import CAPTURE_RECORDS, _roles, bank_capture_round, capture_record
@@ -311,7 +311,7 @@ def test_compare_with_one_take_reads_its_comparand_by_the_one_rule(
             shutil.rmtree(paths["r"])
             (b_round / "info.json").write_text(json.dumps({"started_at": parse_utc_iso(dates["r"])}))
 
-    code = round_views.main(["compare", str(b_round), *flags])
+    code = tune.main(["view", "compare", str(b_round), *flags])
     answer = json.loads(capsys.readouterr().out)
 
     if expected is None:

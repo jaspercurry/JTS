@@ -37,6 +37,7 @@ from tests.crossover_v2_banked_round import store_banked_evidence
 from jasper.audio_measurement.evidence_reasons import TAKE_CURVES_NOT_BANKED, unavailable
 from jasper.cli import crossover_prescriber as cli
 from jasper.cli import round_views
+from jasper.cli import tune
 
 from tests.test_active_speaker_measured_crossover_candidate import _candidate
 from tests.test_active_speaker_program_admission import _profile_and_targets
@@ -146,8 +147,8 @@ def test_status_finds_notes_and_current_evidence(
         "path": str(note), "present": True, "bytes": note.stat().st_size,
     }
     # No view run is a next step: a view changes no evidence, and the catalog lists them.
-    assert [shlex.split(command)[1] for command in status["next_commands"][:2]] == ["catalog", "contract"]
-    assert round_views.main(shlex.split(status["next_commands"][0])[1:]) == 0
+    assert [shlex.split(command)[1] for command in status["next_commands"][:2]] == ["view", "contract"]
+    assert tune.main(shlex.split(status["next_commands"][0])[1:]) == 0
     capsys.readouterr()
     assert "frozen_packet" not in status
 
@@ -667,7 +668,7 @@ def test_bare_status_offers_bounded_live_and_banked_history_without_selecting(
         assert entry["bundle_session_dir"] == str(bundle)
         status, catalog = map(shlex.split, entry["next"])
         assert status == [cli.PROG, "status", str(path)]
-        assert catalog == ["jasper-round-views", "catalog", str(path)]
+        assert catalog == ["jts-tune", "view", "--round", str(path)]
     selected = shlex.split(payload["recent_rounds"][0]["next"][0])
     assert cli.main(selected[1:]) == cli.EXIT_OK
     current = json.loads(capsys.readouterr().out)
@@ -675,9 +676,9 @@ def test_bare_status_offers_bounded_live_and_banked_history_without_selecting(
     assert current["packet_fingerprint"]
     assert _tree(tmp_path) == before
     catalog = shlex.split(payload["recent_rounds"][0]["next"][1])
-    assert round_views.main(catalog[1:]) == cli.EXIT_OK
-    tools = json.loads(capsys.readouterr().out)["tools"]
-    assert tools and all(str(paths[-1][0]) in call["argv"] for tool in tools for call in tool["calls"])
+    assert tune.main(catalog[1:]) == cli.EXIT_OK
+    listed = json.loads(capsys.readouterr().out)
+    assert listed["views"] and listed["parameters"]["round"] == str(paths[-1][0])
     assert _tree(tmp_path) == before
 
 

@@ -36,7 +36,7 @@ restate either.
 | Detect, probe, or move the USB turntable | [USB turntable](#usb-turntable) |
 | Pull a crossover-v2 round's evidence off the Pi | [Crossover-v2 round banking](#crossover-v2-round-banking) |
 | Run, read, prescribe or apply a speaker-tuning round | [Tuning tools](#tuning-tools) |
-| Fit the cardioid rear branches of a `jts_rear_calibration` document to an acoustic target on a banked `rear/pair` take | `jasper-round-views rear-fit` — inputs and exit codes in `--help` ([Tuning tools](#tuning-tools)) |
+| Fit the cardioid rear branches of a `jts_rear_calibration` document to an acoustic target on a banked `rear/pair` take | `jts-tune view rear-fit` — inputs and exit codes in `--help` ([Tuning tools](#tuning-tools)) |
 | Predict a woofer pair without a room (near-field takes x a Boundary Lab cabinet solve), or fit the rear stage for the seat | [`scripts/cabinet-model/README.md`](../scripts/cabinet-model/README.md) — optional; needs Boundary Lab and a solved case from the CAD repo |
 | Sweep for roadmap-dated phrasing that may have gone stale | [`scripts/tense-grep.sh`](../scripts/tense-grep.sh) — advisory, always exits 0; `--all` sweeps the whole repo |
 
@@ -441,8 +441,8 @@ tuning CLI.
 
 - `jasper-round` runs and trials measurement plans, banks, lists and shows
   rounds, and applies candidates. See `jasper-round --help`.
-- `jasper-round-views` reads the evidence of a banked round. See
-  `jasper-round-views --help`.
+- `jts-tune view` reads the evidence of a banked round. See
+  `jts-tune view --help`.
 - `jasper-crossover-prescriber` prints contracts, judges and composes
   prescription documents, and reports where the speaker stands. See
   `jasper-crossover-prescriber --help`.

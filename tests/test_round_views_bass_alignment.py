@@ -18,6 +18,8 @@ from jasper.audio_measurement.band_ladders import BASS_BANDS_HZ
 from jasper.audio_measurement.quality_model import DRIVER
 from jasper.audio_measurement.trusted_band import TrustedBand
 from jasper.cli import round_views
+from jasper.cli import tune
+from tests.crossover_v2_banked_round import located_calls
 from tests.run_manifest_fixture import write_manifest
 from tests.test_crossover_v2_nearfield_view import FREQS, _graph, _take
 
@@ -108,7 +110,7 @@ def test_each_driver_fits_at_its_nearest_placement_and_a_curve_that_cannot_place
         tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
 
-    assert round_views.main(["bass-alignment", str(nearfield_round(tmp_path))]) == round_views.EXIT_OK
+    assert tune.main(["view", "bass-alignment", str(nearfield_round(tmp_path))]) == round_views.EXIT_OK
 
     heard = capsys.readouterr()
     answer = json.loads(heard.out)
@@ -147,7 +149,7 @@ def test_a_takes_fit_reads_only_the_bins_its_bass_reading_qualifies(tmp_path, mo
     seat = 80.0 + np.where(FREQS < 50.0, np.random.default_rng(0).normal(-8.0, 4.0, FREQS.size), _box_db(84.0, 1.0))
     bundle = bass_round(tmp_path, seat.tolist(), noisy_below_hz=50.0)
 
-    assert round_views.main(["bass-alignment", str(bundle), "--take", "b0"]) == round_views.EXIT_OK
+    assert tune.main(["view", "bass-alignment", str(bundle), "--take", "b0"]) == round_views.EXIT_OK
 
     fit, = json.loads(capsys.readouterr().out)["fits"]
     assert (fit["source_hz"], fit["source_q"]) == (pytest.approx(84.0, abs=0.5), pytest.approx(1.0, abs=0.02))
@@ -156,19 +158,17 @@ def test_a_takes_fit_reads_only_the_bins_its_bass_reading_qualifies(tmp_path, mo
 
 def test_a_band_that_does_not_rise_from_above_zero_is_a_usage_error(tmp_path):
     with pytest.raises(SystemExit) as exit_:
-        round_views.main(["bass-alignment", str(nearfield_round(tmp_path)), "--band-hz", "300", "25"])
+        tune.main(["view", "bass-alignment", str(nearfield_round(tmp_path)), "--band-hz", "300", "25"])
     assert exit_.value.code == 2
 
 
-def test_a_bass_takes_catalog_call_fits_its_curve_as_played_and_files_where_the_catalog_says(
+def test_a_bass_takes_round_call_fits_its_curve_as_played_and_files_where_the_call_says(
         tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     bundle = bass_round(tmp_path, (80.0 + _box_db(55.0, 0.8)).tolist())
-    assert round_views.main(["catalog", str(bundle)]) == round_views.EXIT_OK
-    call, = (call for tool in json.loads(capsys.readouterr().out)["tools"]
-             if tool["tool"] == f"{PROG} bass-alignment --take" for call in tool["calls"])
+    call, = (call for call in located_calls(bundle) if call["tool"] == f"{PROG} bass-alignment --take")
 
-    assert round_views.main(call["argv"][1:]) == round_views.EXIT_OK
+    assert tune.main(call["argv"][1:]) == round_views.EXIT_OK
 
     heard = capsys.readouterr()
     answer = json.loads(heard.out)
@@ -176,7 +176,7 @@ def test_a_bass_takes_catalog_call_fits_its_curve_as_played_and_files_where_the_
     assert _states_its_quality(fit, heard.err)
     assert (fit["role"], fit["take_ids"], fit["source_hz"], fit["source_q"]) == (
         "summed", ["b0"], pytest.approx(55.0, abs=0.2), pytest.approx(0.8, abs=0.02))
-    assert (answer["subject"]["set_id"], answer["out"]) == ("bass", call["out"])
+    assert (answer["subject"]["set_id"], answer["out"]) == ("bass", str(call["out"]))
 
 
 def test_a_take_of_a_many_set_round_names_its_set(tmp_path, monkeypatch, capsys):
@@ -185,7 +185,7 @@ def test_a_take_of_a_many_set_round_names_its_set(tmp_path, monkeypatch, capsys)
     monkeypatch.chdir(tmp_path)
     bundle = many_set_round(tmp_path, (80.0 + _box_db(55.0, 0.8)).tolist())
 
-    assert round_views.main(["bass-alignment", str(bundle), "--take", "b2"]) == round_views.EXIT_OK
+    assert tune.main(["view", "bass-alignment", str(bundle), "--take", "b2"]) == round_views.EXIT_OK
 
     answer = json.loads(capsys.readouterr().out)
     assert (answer["subject"]["set_id"], answer["subject"]["take_ids"]) == ("set-2", ["b2"])
@@ -197,7 +197,7 @@ def test_a_take_that_no_named_set_holds_refuses_by_name(tmp_path, monkeypatch, c
     monkeypatch.chdir(tmp_path)
     bundle = many_set_round(tmp_path, (80.0 + _box_db(55.0, 0.8)).tolist())
 
-    assert round_views.main(["bass-alignment", str(bundle), *argv]) == round_views.EXIT_REFUSED
+    assert tune.main(["view", "bass-alignment", str(bundle), *argv]) == round_views.EXIT_REFUSED
 
     answer = json.loads(capsys.readouterr().out)
     assert (answer["status"], answer["reason"]) == ("refused", "round_take_unknown")

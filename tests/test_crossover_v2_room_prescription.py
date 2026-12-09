@@ -60,7 +60,7 @@ from jasper.active_speaker.round_bank import bank_round
 from jasper.active_speaker.round_bookkeeping import run_bookkeeping
 from jasper.platform.biquad import PeqFilter
 from jasper.cli import crossover_prescriber as cli
-from jasper.cli import round_views
+from jasper.cli import tune
 
 from tests.crossover_v2_banked_round import SEAT_GRID_HZ, bank_seat_round
 from tests.run_manifest_fixture import IN_ROOM_CLEARED, manifest_set, write_manifest
@@ -432,7 +432,7 @@ def _banked_room_views(bank: Path, view: str = "room") -> dict[str, Path]:
 
 def _rerun(capsys: pytest.CaptureFixture[str], bank: Path, view: str, *flags: str) -> Path:
     """Re-run ``view`` on ``bank`` and where it filed its answer."""
-    assert round_views.main([view, str(bank), *flags]) == 0
+    assert tune.main(["view", view, str(bank), *flags]) == 0
     return Path(json.loads(capsys.readouterr().out)["out"])
 
 

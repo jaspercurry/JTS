@@ -21,7 +21,7 @@ from jasper.audio_measurement.band_ladders import BAND_LADDERS, CROSSOVER_SNR_BA
 from jasper.platform.json_fields import sha256_file
 from jasper.audio_measurement.quality_model import DRIVER
 from jasper.audio_measurement.snr_policy import band_snr_verdicts, framed_ambient_band_report
-from jasper.cli.round_views import main
+from jasper.cli import tune
 from tests.active_speaker_fixtures import rear_seed_document
 from tests.room_median_fixture import room_median_document
 from tests.test_active_speaker_crossover_v2_round_views import gate_sweep_round as gate_sweep_round
@@ -147,7 +147,7 @@ def test_band_payloads_name_the_registry_edges(builder, ladder, rows_key, edge_k
         payload = request.getfixturevalue("direct_only_report")
     elif builder == "gate_sweep_cli":
         root = request.getfixturevalue("gate_sweep_round")
-        assert main(["sweep", "--scope", "round", str(root), "--rungs-ms", "5", "20"]) == 0
+        assert tune.main(["view", "sweep", "--scope", "round", str(root), "--rungs-ms", "5", "20"]) == 0
         payload = json.loads(capsys.readouterr().out)
     elif builder in ("replay", "bass_replay"):
         manifests = {}

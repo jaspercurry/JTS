@@ -30,6 +30,7 @@ from jasper.audio_measurement.evidence_reasons import (
     EvidenceUnavailable,
 )
 from jasper.cli import crossover_prescriber, round_views
+from jasper.cli import tune
 from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE
 from tests import test_round_views_rear
 from tests.active_speaker_fixtures import rear_seed_document
@@ -239,7 +240,7 @@ def _walled_diagnostic(gap_ms=_PAIR_GAP_MS):
 
 
 def _rear_fit(root, target, take=f"{_PARENT}-0-1"):
-    return round_views.main(["rear-fit", str(root), "--set", _PAIR_SET_ID, "--take", take, "--target", str(target)])
+    return tune.main(["view", "rear-fit", str(root), "--set", _PAIR_SET_ID, "--take", take, "--target", str(target)])
 
 
 @pytest.fixture(params=["ideal", "walled"])

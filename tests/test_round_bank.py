@@ -30,7 +30,7 @@ from jasper.active_speaker.frequency_view import FrequencyRun, build_frequency_v
 from jasper.active_speaker.crossover_v2 import evidence_packet
 from jasper.active_speaker.crossover_v2.evidence_packet import EVIDENCE_KEY, EVIDENCE_NOT_BANKED
 from jasper.cli import crossover_prescriber
-from jasper.cli.round_views import main as round_views_main
+from jasper.cli import tune
 from jasper.active_speaker.round_bookkeeping import run_bookkeeping
 from jasper.active_speaker.crossover_v2.position_cycle import take_artifact_path
 from jasper.active_speaker.crossover_v2.record_index import measurement_documents
@@ -60,7 +60,7 @@ from jasper.active_speaker.baseline_record import recomposition_snapshot_for
 from jasper.active_speaker.crossover_section import sections_by_role
 from jasper.active_speaker.measurement_emit import MeasurementGraphProfile
 from tests.active_speaker_fixtures import mono_output_topology
-from tests.crossover_v2_banked_round import bank_measure_round, bank_seat_round
+from tests.crossover_v2_banked_round import bank_measure_round, bank_seat_round, located_calls
 from tests.test_active_speaker_measured_crossover_candidate import _candidate, _room_correction
 from tests.test_crossover_v2_driver_prescription import _draft
 
@@ -323,18 +323,15 @@ def test_bank_runs_the_programs_registered_views(tmp_path, capsys, purpose, expe
         else:
             assert row["status"] == "unavailable" and row["reason"]
             assert row["reason"] not in {"inputs_required", "verb_not_registered"}
-    assert {row["view"] for row in views if row["status"] == "written"} <= _present(banked.path, capsys)
+    assert {row["view"] for row in views if row["status"] == "written"} <= _present(banked.path)
     if purpose == "speaker":
         packet = json.loads((banked.path / "packet.json").read_text())
         assert packet["room"] == packet["bass"] == []
 
 
-def _present(round_dir: Path, capsys: pytest.CaptureFixture[str]) -> set[str]:
-    """The views whose artifact ``catalog`` finds beside the round."""
-    capsys.readouterr()
-    assert round_views_main(["catalog", str(round_dir)]) == 0
-    return {call["argv"][1] for tool in json.loads(capsys.readouterr().out)["tools"]
-            for call in tool["calls"] if call["present"]}
+def _present(round_dir: Path) -> set[str]:
+    """The views whose artifact a round call names, found where the views file it beside the round."""
+    return {call["argv"][2] for call in located_calls(round_dir) if call["out"] and call["out"].is_file()}
 
 
 @pytest.mark.parametrize("purpose,base", [("room", False), ("room", True), ("speaker", True), ("rear/seat", True)])
@@ -389,7 +386,7 @@ def test_bank_fans_out_views_with_the_base(tmp_path, request, capsys, purpose, b
         for entry in packet["room"]:
             assert entry["median"]["n_positions"] == 3
             assert set(entry["median"]["evidence"]["take_ids"]) == {f"{entry['set_id']}-{index}" for index in range(3)}
-        assert _present(banked.path, capsys) >= {"room", "room-grade"}
+        assert _present(banked.path) >= {"room", "room-grade"}
 
 
 def test_the_in_room_round_files_the_room_and_the_bass_view_from_one_seat_set(tmp_path, request):
@@ -540,7 +537,7 @@ def test_a_one_set_bass_round_is_re_run_where_the_bank_filed_its_view(tmp_path, 
     set_id = resolve_set(round_inputs(banked.path)).set_id
     filed, = (Path(row["out"]) for row in json.loads((banked.path / "packet.json").read_text())["artifacts"]["bass_views"])
     for flags in ([], ["--set", set_id]):
-        assert round_views_main(["bass", str(banked.path), *flags]) == 0
+        assert tune.main(["view", "bass", str(banked.path), *flags]) == 0
         assert Path(json.loads(capsys.readouterr().out)["out"]) == filed
 
 
@@ -836,7 +833,7 @@ def test_candidates_reads_every_pose_and_window_of_a_banked_trial(request, tmp_p
     view = json.loads((root / "frequency_view.json").read_text())
     for wav in root.rglob("*.wav"):
         wav.unlink()
-    assert round_views_main(["candidates", str(root)]) == 0
+    assert tune.main(["view", "candidates", str(root)]) == 0
     document = json.loads((root / "candidates.json").read_text())
     assert document["summary"]["candidates"] == list(candidates)
     assert (document["summary"]["poses"], document["summary"]["pairs"]) == (3, 18)

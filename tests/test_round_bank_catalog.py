@@ -20,7 +20,7 @@ from jasper.active_speaker.round_bank import (
     REASON_ROUND_AMBIGUOUS, REASON_ROUND_NOT_FOUND, RoundBankError, bank_round, list_rounds, resolve_round,
     show_round,
 )
-from jasper.cli import round_views
+from jasper.cli import tune
 from jasper.platform.id_prefix import ID_AMBIGUOUS
 from jasper.platform.json_fields import parse_utc_iso
 from tests.crossover_v2_banked_round import bank_measure_round, bank_seat_round, bank_verify_round
@@ -157,11 +157,11 @@ def test_a_view_reads_a_round_by_id_as_by_its_path(campaign, tmp_path, monkeypat
     monkeypatch.chdir(tmp_path)
     answers = []
     for ref in ("r3", str(campaign / "r3")):
-        assert round_views.main(["catalog", ref]) == 0
+        assert tune.main(["view", "--round", ref]) == 0
         answers.append(json.loads(capsys.readouterr().out))
     assert answers[0] == answers[1]
 
     (tmp_path / "r3").mkdir()
     with pytest.raises(SystemExit) as usage:
-        round_views.main(["catalog", "r3"])
+        tune.main(["view", "--round", "r3"])
     assert usage.value.code == 2
