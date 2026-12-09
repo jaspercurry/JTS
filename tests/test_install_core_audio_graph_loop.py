@@ -229,14 +229,14 @@ install -m 0644 "{tmp_path / 'missing.service'}" "{new}"
     assert not transaction.exists()
 
 
-def test_usbgadget_forensics_units_both_roll_back_after_later_staging_failure(
+def test_usbsink_units_both_roll_back_after_later_staging_failure(
     tmp_path,
 ):
     systemd_dir = tmp_path / "systemd"
     transaction = tmp_path / "transaction"
     systemd_dir.mkdir()
-    service = systemd_dir / "jasper-usbgadget-forensics.service"
-    path = systemd_dir / "jasper-usbgadget-forensics.path"
+    service = systemd_dir / "jasper-usbgadget.service"
+    path = systemd_dir / "jasper-usbsink.service"
     service.write_text("old service generation\n", encoding="utf-8")
     path.write_text("old path generation\n", encoding="utf-8")
     script = f"""
@@ -278,8 +278,8 @@ install -m 0644 "{tmp_path / 'missing.service'}" \
     assert not (systemd_dir / "later.service").exists()
     assert sorted(item.name for item in systemd_dir.iterdir()) == [
         "NetworkManager.service.d",
-        "jasper-usbgadget-forensics.path",
-        "jasper-usbgadget-forensics.service",
+        "jasper-usbgadget.service",
+        "jasper-usbsink.service",
     ]
     assert list((systemd_dir / "NetworkManager.service.d").iterdir()) == []
     assert not transaction.exists()
@@ -511,7 +511,6 @@ SYSTEMD_DIR="{tmp_path}/systemd"
 STATE_DIR="{tmp_path}/state"
 INSTALL_DIR="{tmp_path}/opt/jasper"
 LOCAL_SBIN_DIR="{tmp_path}/usrlocalsbin"
-APPLE_DONGLE_SERVICE_CARD="auto"
 mkdir -p "$SYSTEMD_DIR" "$STATE_DIR" "$LOCAL_SBIN_DIR"
 {_RM_ESCAPE_GUARD_SHIM.format(tmp_path=tmp_path, rm_log=tmp_path / "rm.log")}
 source "{FRAGMENT}"
@@ -1370,7 +1369,7 @@ python3() {{
     if fault == "late":
         assert str(late) in copies
     if fault in ("verify", None):
-        assert str(systemd / "jasper-headphone-monitor.service") in copies
+        assert str(systemd / "jasper-dac-init.service") in copies
     issued = (tmp_path / "activation.log").read_text().splitlines()
     mutations = [call for call in issued if not call.endswith("systemctl daemon-reload")]
     assert all(call.startswith("committed ") for call in mutations), issued

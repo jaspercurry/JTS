@@ -361,8 +361,8 @@ _REQUIRED_ORDER = (
     # A rejected site conf is restored with its old :443 include, which
     # needs the old cert files still on disk.
     ("nginx_site", "retired_tls"),
-    # install_alsa exports DONGLE_CARD, which the unit install consumes as
-    # APPLE_DONGLE_SERVICE_CARD.
+    # install_alsa renders /etc/asound.conf, which the daemons the unit
+    # install restarts open.
     ("alsa", "systemd_units"),
     # jasper-control renders its advert from the template and reads peer_id at
     # startup, so both exist before the unit install restarts it.

@@ -825,16 +825,14 @@ def test_packet_and_speaker_fit_keep_saved_timing(speaker_round, held, declared,
                         "tweeter": {"verdict": "insufficient", "shortfall_db": 8.5}}}
     profile = {"kind": BASELINE_PROFILE_KIND, "artifact_schema_version": SCHEMA_VERSION, "status": "applied",
                "source": {"measured_candidate_fingerprint": "applied-candidate"}, "config": {"sha256": "a" * 64},
-               "corrections": {"woofer": {"delay_ms": 0, "inverted": False}, "tweeter": {"delay_ms": 0.12, "inverted": False}},
-               "corrections_provenance": {role: {"delay_ms": "manual", "inverted": "manual"} for role in expected["snr"]}}
-    corrections, provenance = profile["corrections"], profile["corrections_provenance"]
+               "corrections": {"woofer": {"delay_ms": 0, "inverted": False}, "tweeter": {"delay_ms": 0.12, "inverted": False}}}
+    corrections = profile["corrections"]
+    profile["recomposition_snapshot"] = {"corrections": corrections}
     if held:
-        profile["recomposition_snapshot"] = {"corrections": corrections if declared else {"tweeter": {"delay_ms": True}},
-                                              "corrections_provenance": provenance}
-        profile.update(corrections={"tweeter": {"delay_ms": 999, "inverted": True}},
-                       corrections_provenance={"tweeter": {"delay_ms": "measured", "inverted": "measured"}})
+        profile["recomposition_snapshot"] = {"corrections": corrections if declared else {"tweeter": {"delay_ms": True}}}
+        profile.update(corrections={"tweeter": {"delay_ms": 999, "inverted": True}})
         if not declared:
-            corrections = provenance = {role: dict.fromkeys(("delay_ms", "inverted")) for role in expected["snr"]}
+            corrections = {role: dict.fromkeys(("delay_ms", "inverted")) for role in expected["snr"]}
     (root / "applied-profile.json").write_text(json.dumps(profile))
     if declared:
         draft_path = root / "design-draft.json"

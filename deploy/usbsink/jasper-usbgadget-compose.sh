@@ -7,16 +7,13 @@
 # This fragment is sourced, never executed. The shebang exists only so the
 # static linter assumes bash (matches deploy/lib/jasper-core-graph-park-units.sh).
 #
-# THE COMPOSITION INTERFACE for the one composite USB gadget. Four consumers
+# THE COMPOSITION INTERFACE for the one composite USB gadget. Three consumers
 # share it so they can never disagree about what the gadget should carry (or
 # repeat a divergent copy of the post-rebuild refresh below):
 #
 #   jasper-usbgadget-wanted    the unit's ExecCondition (is anything wanted?)
 #   jasper-usbgadget-up        the ONLY ConfigFS writer
 #   jasper-usbgadget-converge  the ONLY caller-facing composition entry point
-#   jasper-usbgadget-snapshot  the /system forensics repair action (a forced
-#                              rebuild that bypasses converge -- see PHYSICS
-#                              beside jasper_usbgadget_refresh_consumers)
 #
 # jasper-usbsink-name-patch sources it for the IDENTITY READERS only
 # (jasper_usbgadget_speaker_name); it composes nothing and defines its own
@@ -50,10 +47,8 @@ GADGET_NAME=jts-usb-audio
 GADGET_DIR="${CONFIGFS}/usb_gadget/${GADGET_NAME}"
 JASPER_ENV_FILE="${JASPER_USBGADGET_ENV_FILE:-/etc/jasper/jasper.env}"
 
-# The systemctl seam: every caller-facing consumer of this fragment (converge,
-# the forensics repair action) needs to drive systemctl hermetically under
-# pytest, so this is defined once here rather than once per caller. Production
-# never sets the override; the units that run those callers strip it.
+# The systemctl seam: converge drives systemctl hermetically under pytest
+# through it. Production never sets the override.
 SYSTEMCTL="${JASPER_USBGADGET_SYSTEMCTL:-systemctl}"
 
 # The verdict is a marker file the source coordinator publishes (ADR-0221):
@@ -331,7 +326,7 @@ jasper_usbgadget_live() {
 
 # jasper_usbgadget_refresh_consumers <timeout_sec>
 #
-# PHYSICS, stated once for both callers. A real gadget rebuild unbinds the
+# PHYSICS. A real gadget rebuild unbinds the
 # UDC, so the host re-enumerates: the UAC2Gadget ALSA card is destroyed and
 # recreated, and every handle on it goes stale. jasper-fanin (deliberately
 # not PartOf= the gadget, it is the core mixer) and jasper-usbmic (whose
@@ -339,13 +334,13 @@ jasper_usbgadget_live() {
 # refreshed here, in data-path order, fan-in before usbmic.
 #
 # Call this ONLY for a rebuild that is verified to have actually happened
-# (converge reads ConfigFS back; the snapshot repair action does the same) --
+# (converge reads ConfigFS back) --
 # never for one that failed or that an ExecCondition skipped. There is no new
 # card for the consumers to pick up otherwise.
 #
-# Every caller times out at its own bound rather than leaving these as an
-# unbounded call in what is otherwise a fully-bounded chain -- see each
-# caller for its own derivation. Publishes REFRESH_FANIN_RESULT and
+# The caller times out at its own bound rather than leaving these as an
+# unbounded call in what is otherwise a fully-bounded chain -- see converge
+# for its derivation. Publishes REFRESH_FANIN_RESULT and
 # REFRESH_USBMIC_RESULT ("ok" or "failed") so the caller can report them in
 # its own event line; never raises -- a try-restart failure is reported, not
 # fatal, so the other unit's try-restart always still runs.

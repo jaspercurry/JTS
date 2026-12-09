@@ -43,7 +43,6 @@ JASPER_SERVICE_GROUPS = {
     "jasper-system-web.service": "Control",
     "jasper-input.service": "Hardware",
     "jasper-accessory-reconcile.service": "Hardware",
-    "jasper-headphone-monitor.service": "Hardware",
 }
 
 EXTRA_SERVICE_GROUPS = {

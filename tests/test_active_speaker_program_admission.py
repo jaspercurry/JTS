@@ -61,7 +61,6 @@ from jasper.active_speaker.measurement_programs import (
 from jasper.active_speaker.graph_safety import view_from_emitted_text
 from jasper.active_speaker.program_headroom import charge_db, graph_headroom_db
 from jasper.active_speaker.program_playback import ProgramPlaybackRefused
-from jasper.active_speaker.candidate_parts import candidate_from_applied_profile
 from jasper.active_speaker.profile import ActiveSpeakerPreset
 from jasper.active_speaker.program_admission import (
     _gate_leak_refusals,
@@ -89,6 +88,7 @@ from jasper.audio_measurement.program import (
 from tests._log_events import event_field_maps, event_fields, event_records
 from tests.active_speaker_fixtures import (
     empty_protection, full_band_rear_document, mono_output_topology, isolated_candidate_bank as isolated_candidate_bank,
+    snapshot_candidate,
 )
 from tests.test_active_speaker_audition import ACTIVE_PCM, _applied_profile
 from tests.test_crossover_v2_tuning_scope import BASS_EXTENSION, _trial_candidate
@@ -679,7 +679,7 @@ def test_summed_admission_proves_the_whole_graph_and_actual_audio(tmp_path, chan
     preset = ActiveSpeakerPreset.from_mapping(applied["recomposition_snapshot"]["preset"])
     graph_yaml = compile_tuning_graph(MeasurementGraphProfile(
         preset, topology, {"woofer": 0, "tweeter": 1}, ACTIVE_PCM, empty_protection(preset),
-    ), candidate=candidate_from_applied_profile(topology, applied))
+    ), candidate=snapshot_candidate(applied["recomposition_snapshot"]))
     program = SessionExcitation(
         roles=tuple(_roles()), caps_dbfs={"woofer": 0.0, "tweeter": -65.0},
         session_volume_db=-20.0, fc_hz=2000, summed_sweep_band_hz=(20, 20000),
@@ -870,7 +870,7 @@ def test_dynamic_bass_admission_proves_graph_and_reserves_its_maximum_lift(tmp_p
         topology, {"woofer": 0, "tweeter": 1}, ACTIVE_PCM,
         protection_sections_by_role=confirmed_protection_sections(safety, targets),
     )
-    text = compile_tuning_graph(measurement, candidate=candidate_from_applied_profile(topology, applied))
+    text = compile_tuning_graph(measurement, candidate=snapshot_candidate(applied["recomposition_snapshot"]))
     if change == "processor":
         text = text.replace("makeup_gain: 0.0", "makeup_gain: 3.0")
     program = build_verify_program(
@@ -1320,7 +1320,7 @@ def test_summed_room_band_uses_resolved_floor_without_adding_highpass(tmp_path, 
         topology, {"woofer": 0, "tweeter": 1}, ACTIVE_PCM,
         protection_sections_by_role=confirmed_protection_sections(safety, targets),
     )
-    graph = compile_tuning_graph(measurement, candidate=candidate_from_applied_profile(topology, applied))
+    graph = compile_tuning_graph(measurement, candidate=snapshot_candidate(applied["recomposition_snapshot"]))
     program = SessionExcitation(
         roles=tuple(_roles()), caps_dbfs={"woofer": 0, "tweeter": -65},
         session_volume_db=-20, fc_hz=1600,
@@ -1348,7 +1348,7 @@ def test_summed_segment_refusal_codes_and_fields(tmp_path, caplog, failed):
     preset = ActiveSpeakerPreset.from_mapping(applied["recomposition_snapshot"]["preset"])
     graph = compile_tuning_graph(MeasurementGraphProfile(
         preset, topology, {"woofer": 0, "tweeter": 1}, ACTIVE_PCM, empty_protection(preset),
-    ), candidate=candidate_from_applied_profile(topology, applied))
+    ), candidate=snapshot_candidate(applied["recomposition_snapshot"]))
     program = build_verify_program(
         1600, gain_db=-6, downstream_gain_db=-20, sweep_s=2,
         sweep_band_hz=(20, 20000),

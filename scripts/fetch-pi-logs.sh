@@ -115,7 +115,6 @@ units=(
     jasper-aec-reconcile
     jasper-audio-hardware-reconcile
     jasper-dac-init
-    jasper-headphone-monitor
     librespot
     shairport-sync
     nqptp
@@ -299,13 +298,6 @@ for sock in sys.argv[1:]:
     print(json.dumps(read_status_socket_or_none(sock), indent=2, sort_keys=True))
     print()
 PY
-# The rate-storm forensic artifact (jasper/control/camilla_rate_storm.py writes it
-# and nothing else reads it) — newest capture only, tail-bounded.
-newest_storm="$(ls -1t /var/lib/jasper/rate-storms/storm-*.csv 2>/dev/null | head -1)"
-if [ -n "$newest_storm" ]; then
-    echo "== ${newest_storm} (tail) =="
-    sudo -n tail -200 "$newest_storm" 2>&1
-fi
 true
 REMOTE
 

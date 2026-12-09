@@ -100,7 +100,6 @@ def _structural_axes_of(candidate: Mapping[str, Any]) -> dict[str, dict[str, Any
     """
     linearization = as_mapping(candidate.get("linearization"))
     alignment = as_mapping(candidate.get("alignment"))
-    analysis = as_mapping(candidate.get("analysis"))
     region = next(
         iter(
             as_mapping(candidate.get("source_preset")).get("crossover_regions") or ()
@@ -123,14 +122,7 @@ def _structural_axes_of(candidate: Mapping[str, Any]) -> dict[str, dict[str, Any
             },
         ),
         "delay_us": (finite_float(alignment.get("delay_us")), None),
-        "polarity": (
-            polarity if isinstance(polarity, str) and polarity else None,
-            (
-                bool(analysis.get("polarity_pinned"))
-                if "polarity_pinned" in analysis
-                else None
-            ),
-        ),
+        "polarity": (polarity if isinstance(polarity, str) and polarity else None, None),
         "crossover_fc_hz": (
             finite_float(as_mapping(region).get("fc_hz")), None,
         ),

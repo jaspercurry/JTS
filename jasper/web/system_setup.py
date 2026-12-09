@@ -116,7 +116,7 @@ def _make_handler(
         path = route_path(handler.path)
         body = None
         if path in (
-            "/audio-quality", "/usb-latency", "/usb-forensics",
+            "/audio-quality", "/usb-latency",
             "/optional-features/enhanced-aec/install",
         ):
             try:
@@ -128,11 +128,7 @@ def _make_handler(
                 handler.send_error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
                 return
             body = handler.rfile.read(length) if length else b"{}"
-        if path in (
-            "/usb-forensics",
-        ):
-            control_path = path
-        elif path == "/optional-features/enhanced-aec/install":
+        if path == "/optional-features/enhanced-aec/install":
             control_path = "/aec/enhanced-aec/install"
         else:
             control_path = "/system" + path
@@ -156,7 +152,6 @@ def _make_handler(
         "/poweroff": _post_proxy,
         "/audio-quality": _post_proxy,
         "/usb-latency": _post_proxy,
-        "/usb-forensics": _post_proxy,
         "/optional-features/enhanced-aec/install": _post_proxy,
     }
 
