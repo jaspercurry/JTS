@@ -25,7 +25,7 @@
 #   JTS_DIAG_OOM_SCORE_ADJ=500
 #   JTS_DIAG_CPU_WEIGHT=20
 #   JTS_DIAG_IO_WEIGHT=20
-#   JTS_DIAG_WORKDIR=/home/pi/jts
+#   JTS_DIAG_WORKDIR   (default: $HOME/jts of the SSH login, on the speaker)
 
 set -euo pipefail
 
@@ -58,7 +58,6 @@ RUNTIME_MAX="${JTS_DIAG_RUNTIME_MAX:-10min}"
 OOM_SCORE_ADJ="${JTS_DIAG_OOM_SCORE_ADJ:-500}"
 CPU_WEIGHT="${JTS_DIAG_CPU_WEIGHT:-20}"
 IO_WEIGHT="${JTS_DIAG_IO_WEIGHT:-20}"
-WORKDIR="${JTS_DIAG_WORKDIR:-/home/pi/jts}"
 
 TS="$(date -u +%Y%m%dT%H%M%SZ)"
 UNIT="jts-diagnostic-${TS}-$$"
@@ -73,10 +72,15 @@ props=(
     "--property=OOMScoreAdjust=${OOM_SCORE_ADJ}"
     "--property=CPUWeight=${CPU_WEIGHT}"
     "--property=IOWeight=${IO_WEIGHT}"
-    "--property=WorkingDirectory=${WORKDIR}"
 )
 
 prop_text="$(quote_args "${props[@]}")"
+if [[ -n "${JTS_DIAG_WORKDIR:-}" ]]; then
+    prop_text+=" $(quote_args "--property=WorkingDirectory=${JTS_DIAG_WORKDIR}")"
+else
+    # Expanded by the remote login shell: PI_USER's home, where deploy rsyncs.
+    prop_text+=' "--property=WorkingDirectory=${HOME}/jts"'
+fi
 
 echo "Running bounded diagnostic on ${PI_USER}@${PI_HOST} as ${UNIT}.service" >&2
 echo "  MemoryHigh=${MEMORY_HIGH} MemoryMax=${MEMORY_MAX} RuntimeMaxSec=${RUNTIME_MAX} OOMScoreAdjust=${OOM_SCORE_ADJ}" >&2

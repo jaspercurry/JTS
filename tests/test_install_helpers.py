@@ -1837,41 +1837,6 @@ def test_pip_toolchain_bootstrap_is_exact_pinned():
     assert 'install --upgrade pip wheel' not in text
 
 
-def _run_require_build_user(tmp_path: Path, getent_rc: int) -> subprocess.CompletedProcess[str]:
-    """Run require_build_user with a stub `getent` ahead of PATH so the
-    test controls whether the build user 'exists'."""
-    bindir = tmp_path / "bin"
-    bindir.mkdir(exist_ok=True)
-    stub = bindir / "getent"
-    stub.write_text(f"#!/usr/bin/env bash\nexit {getent_rc}\n", encoding="utf-8")
-    stub.chmod(0o755)
-    script = (
-        f"source {shlex.quote(str(_INSTALL_SH))} >/dev/null && "
-        f"export PATH={shlex.quote(str(bindir))}:$PATH && "
-        "require_build_user"
-    )
-    return run_bash(
-        ["-c", script],
-        timeout=5,
-    )
-
-
-def test_require_build_user_passes_when_user_exists(tmp_path):
-    result = _run_require_build_user(tmp_path, getent_rc=0)
-    assert result.returncode == 0, result.stderr
-
-
-def test_require_build_user_fails_fast_with_remediation(tmp_path):
-    """Missing 'pi' must fail with an actionable message — this runs
-    before any host mutation so a custom-user host stops at second zero
-    instead of 15 minutes in, mid-apt."""
-    result = _run_require_build_user(tmp_path, getent_rc=2)
-    assert result.returncode != 0
-    assert "build user 'pi' does not exist" in result.stderr
-    assert "adduser" in result.stderr
-    assert "before any packages or services were modified" in result.stderr
-
-
 # ----------------------------------------------------------------------
 # Pi-generated pip constraints (deploy/constraints-pi.pins)
 # ----------------------------------------------------------------------

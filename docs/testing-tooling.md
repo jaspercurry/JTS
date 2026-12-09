@@ -170,7 +170,7 @@ Live Pi state without modifying anything:
 | [`scripts/jasper-trace.sh`](../scripts/jasper-trace.sh) | Filtered live tail of `event=` lines only (duck transitions, source preempts, volume routing, wake/turn boundaries) |
 | [`scripts/airplay-latency-probe.sh`](../scripts/airplay-latency-probe.sh) | Read-only capture of the AirPlay latency budget + AP2 stream type a real sender negotiates, so you know whether a bonded leader's downstream delay fits. No config change, no restart |
 | [`scripts/jasper-pipe-probe`](../scripts/jasper-pipe-probe) | Renderer clock-integrity instrument: `gen-wav`/`gen-click` write the probe WAVs, `capture` pulls outputd's post-DSP `:9891` reference tap and writes an `OUT.raw.json` manifest (tap geometry, reject tallies, `all_zero`, `START_MONOTONIC_NS`), `analyze` prints per-second dominant frequency / THD+N / phase-glitch count / pitch-offset ppm (a meter — always exits 0), and `latency` measures one lane's launch-to-tap delay for before/after only. **Exits 4** unless `/var/lib/jasper/build.txt` names this checkout's commit (`--allow-skew` overrides) and **exits 3** when the instrument was blind; an all-zero tap is reported, not failed |
-| `ssh pi@jts.local sudo bash /home/pi/jts/scripts/pi-bundle.sh` | One-shot full diagnostic dump as a tarball |
+| `ssh pi@jts.local sudo bash jts/scripts/pi-bundle.sh` | One-shot full diagnostic dump as a tarball |
 
 Read-only `jasper-active-speaker` verbs (none of them plays sound):
 
