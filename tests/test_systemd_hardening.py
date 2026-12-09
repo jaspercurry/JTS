@@ -78,7 +78,7 @@ RECONCILE_ONESHOT_TIMEOUTS = {
     # The udev dongle recovery blocks on a chain of `systemctl start` clients;
     # the arithmetic is derived and pinned by
     # test_dongle_recover_timeout_covers_its_whole_blocking_start_chain below.
-    "jasper-dongle-recover": "550",
+    "jasper-dongle-recover": "640",
 }
 
 RECONCILE_ONESHOTS = {
