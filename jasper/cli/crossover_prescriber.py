@@ -25,7 +25,7 @@ from .round_views._common import (
 )
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
 from jasper.active_speaker.applied_identity import applied_identity
-from jasper.active_speaker.round_catalog import catalog_command
+from jasper.active_speaker.tuning_handoff import tune_call
 from jasper.active_speaker.round_view_artifacts import TAKES_THIS_ROUND, CatalogRow, view_rows
 from jasper.active_speaker.baseline_profile import applied_layer_names, load_applied_baseline_profile_state
 from jasper.active_speaker.commissioning_coordinator import next_program_action, programs_for_topology
@@ -540,7 +540,7 @@ def _next_commands(
     # Nothing that would fail for the reason already reported: these two read
     # the same evidence this verb just could not.
     if session_dir and not packet_gap:
-        commands.append(catalog_command(session_dir))
+        commands.append(tune_call("view", "--round", session_dir))
         commands.append(shlex.join([
             PROG, "contract", "--round", session_dir,
         ]))
@@ -584,7 +584,7 @@ def status_document(
                     "bundle_session_dir": str(bundle),
                     "next": [
                         shlex.join([PROG, "status", path]),
-                        catalog_command(path),
+                        tune_call("view", "--round", path),
                     ],
                 })
     except (CrossoverEvidencePacketError, OSError) as exc:
@@ -701,7 +701,7 @@ def build_parser(*, resolve_rounds: bool = True) -> argparse.ArgumentParser:
             command.add_argument("--vary", action="append", metavar="AXIS", help="PATH[,PATH...]=VALUE[,VALUE...] axis; repeat for a Cartesian grid")
             command.add_argument("--out-dir", metavar="DIR", help="write grid documents and full previews")
             command.add_argument("--out", metavar="FILE", help="write the full preview here and answer with its summary; "
-                                 "jasper-round-views compare --a-preview reads it")
+                                 "jts-tune view compare --a-preview reads it")
         command.add_argument("--root", help="candidate bank root")
         command.set_defaults(func=_cmd_document)
     status = sub.add_parser("status", help="read applied layers, last banked rounds and the next program; optionally inspect a round")

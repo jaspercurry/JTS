@@ -88,7 +88,7 @@ def help_from_rows(
     """
     modes = []
     for command, row in rows.items():
-        mode = " ".join(command.split()[2:])
+        mode = command.removeprefix(parser.prog).strip()
         modes.append(textwrap.fill(f"{mode}: {row.question}" if mode else row.question, _HELP_WIDTH) + "\n"
                      + textwrap.fill(f"Not for {row.avoid}.", _HELP_WIDTH, initial_indent="  ", subsequent_indent="  "))
     examples = [f"  {' '.join((command, *row.argv))}" for command, row in rows.items()]
@@ -121,7 +121,7 @@ def answered(document: Mapping[str, Any], line: str = "", *, sort_keys: bool = T
     """A verb's answer on stdout and, when given, its one human line on
     stderr (ADR-0237). A success document never carries ``status``."""
 
-    print(render_report(dict(document), sort_keys=sort_keys))
+    print(render_report(dict(document), sort_keys=sort_keys, compact=True))
     if line:
         print(line, file=sys.stderr)
     return EXIT_OK
@@ -186,7 +186,7 @@ def refused(
         next_action = _registered_action(code, reason)
     if next_action is not None:
         record["next_action"] = dict(next_action)
-    print(render_report(record))
+    print(render_report(record, compact=True))
     print(f"{status} ({reason}): {sentence}", file=sys.stderr)
     return exit_code
 

@@ -44,16 +44,20 @@ PROGRAM_NOTES = {**dict.fromkeys((PURPOSE_REAR, PURPOSE_ROOM), _CABINET_MODEL_NO
                                    " take); trial it only if I ask (ADR-0444).")}
 
 
-def catalog_command(program: str) -> str:
-    """What the agent can ask of this program's rounds (ADR-0393)."""
-    return f"sudo {_BIN}/jasper-round-views catalog --program {program}"
+#: The one tuning program (ADR-0460).
+TUNE = "jts-tune"
+
+
+def tune_call(*words: str, installed: bool = False) -> str:
+    """How a ``jts-tune`` call is spelled; ``installed`` spells it as an SSH session runs it."""
+    return shlex.join([*(("sudo", f"{_BIN}/{TUNE}") if installed else (TUNE,)), *words])
 
 
 def pointer_commands(program_id: str, round_dir: str | None = None, set_id: str | None = None) -> tuple[str, str, str]:
     """Where tuning stands, what the agent can ask, and what a document may write, its bounds
     evaluated on ``round_dir``, and its set ``set_id``, when there is one (#5928 TB6)."""
     on_round = (f" --round {shlex.quote(round_dir)}" if round_dir else "") + (f" --set {shlex.quote(set_id)}" if set_id else "")
-    return (f"{_PRESCRIBER} status", catalog_command(program_id), f"{_PRESCRIBER} contract{on_round} --section {program_id}")
+    return (f"{_PRESCRIBER} status", tune_call("view", "--program", program_id, installed=True), f"{_PRESCRIBER} contract{on_round} --section {program_id}")
 
 
 def _design_lines(round_dir: str, set_id: str) -> tuple[str, ...]:
@@ -172,7 +176,7 @@ def build_tuning_handoff_prompt(binding: Mapping[str, Any], program_id: str) -> 
         f"declaration revision: {binding.get('design_draft_revision')}",
         *(("declared components:", *map(json.dumps, components)) if components else ()),
         *(("one-driver presets:", *(f"{name}: {preset(name).use_when}" for name in presets),
-           f"Tools for their rounds: {catalog_command(PURPOSE_REFERENCE)}") if presets else ()),
+           f"Tools for their rounds: {tune_call('view', '--program', PURPOSE_REFERENCE, installed=True)}") if presets else ()),
         "",
         applied,
         *((f"Latest round directory: {latest_round}",) if latest_round else ()),

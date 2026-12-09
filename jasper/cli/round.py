@@ -439,7 +439,7 @@ def build_parser() -> argparse.ArgumentParser:
     listing.add_argument("--program", choices=RUNNABLE_PROGRAMS, help="only rounds that count for this program")
     listing.add_argument("--limit", type=_limit, default=20, help="at most this many rounds (default 20)")
     listing.set_defaults(func=_cmd_list)
-    show_help = "Show one round's sets and selected takes, by the ids every jasper-round-views verb accepts."
+    show_help = "Show one round's sets and selected takes, by the ids every jts-tune view accepts."
     show = sub.add_parser("show", help=show_help, description=show_help)
     show.add_argument("round", metavar="<round-id|path>", help="a banked round id from list, or a round directory")
     show.set_defaults(func=_cmd_show)

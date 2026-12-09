@@ -12,16 +12,11 @@ from typing import Any
 from .crossover_v2.position_cycle import OWN_WINDOW, take_curve
 from .crossover_v2.round_inputs import SetTakes, files_by_set, set_artifact_name, take_artifact_name
 from .measurement_programs import PURPOSES, run_purposes
-from .round_view_artifacts import CATALOG, PROG, TAKES_THIS_ROUND, CatalogRow
+from .round_view_artifacts import CATALOG, TAKES_THIS_ROUND, CatalogRow
 from .run_manifest import view_sets
 
 #: The placeholders a round fills; any other one names an input the round does not hold.
 _FILLED = frozenset({TAKES_THIS_ROUND, "<set-id>", "<take-id>", "<program>"})
-
-
-def catalog_command(round_dir: Path | str) -> str:
-    """The call that lists what to run next on a round (ADR-0393)."""
-    return shlex.join([PROG, "catalog", str(round_dir)])
 
 
 def _first_takes(group: SetTakes) -> list[Mapping[str, Any]]:

@@ -103,7 +103,7 @@ def build_parser() -> argparse.ArgumentParser:
             "the gate ends at the first declared bounce and "
             "entanglement_floor_hz has a provenance-labeled source "
             "(issue #3502, ADR-0427); the wall distances also feed "
-            "jasper-round-views room."
+            "jts-tune view room."
         ),
     )
     sub = parser.add_subparsers(dest="command", required=True)

@@ -16,8 +16,9 @@ from jasper.platform.json_fields import finite_float
 from .crossover_v2.round_frequency_view import position_label
 from .crossover_v2.round_inputs import PACKET_FILENAME
 from .measurement_programs import POSE_KIND_BEHIND, POSE_KIND_CLOSE
-from .round_catalog import catalog_command, round_calls
+from .round_catalog import round_calls
 from .round_copy import pose_name
+from .tuning_handoff import tune_call
 
 
 def gate_fields(curve: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -113,7 +114,7 @@ def rear_lines(entries: Sequence[Mapping[str, Any]]) -> list[str]:
 
 def packet_index(packet: Mapping[str, Any], target: Path, manifest: Mapping[str, Any]) -> str:
     """The round's readable index; its tools are :func:`~.round_catalog.round_calls` that need nothing else."""
-    commands = [catalog_command(target), *(shlex.join(call["argv"]) for call in round_calls(target, manifest)
+    commands = [tune_call("view", "--round", str(target)), *(shlex.join(call["argv"]) for call in round_calls(target, manifest)
                                            if not call["needs"])]
     decisions: dict[str, dict[str, list[str]]] = {}
     for set_id, limits in packet["limits"].items():

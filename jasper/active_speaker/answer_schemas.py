@@ -7,11 +7,11 @@ It imports nothing: ``jasper-round list|show`` read their rows, and must list a
 Pi Zero's rounds without loading the view stack (ADR-0226).
 """
 
-#: Keyed by command; a view's omits ``jasper-round-views``. A view that writes
+#: Keyed by command; a view's omits ``jts-tune view``. A view that writes
 #: an artifact answers under that artifact's row instead (ADR-0344 §4).
 #: ``trial`` answers under ``run``'s rows, and ``run|trial --wait`` under ``wait``'s (ADR-0389).
 ANSWER_SCHEMAS = {
-    "catalog": "jts_tool_catalog/2",
+    "view": "jts_view_list/1",
     "speaker-fit": "jts_speaker_fit/1",
     "repeat --set": "jts_repeat/1",
     "jasper-crossover-prescriber judge": "jts_prescription_judgement/4",

@@ -55,7 +55,7 @@ PARAMS = ("bass corner Hz", "bass delay ms", "cancel HP Hz", "cancel LP Hz", "ca
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--transfer", type=Path, required=True, help="bem-transfer.py output")
-    ap.add_argument("--nearfield", type=Path, required=True, help="jasper-round-views nearfield output (nearfield_view.json)")
+    ap.add_argument("--nearfield", type=Path, required=True, help="jts-tune view nearfield output (nearfield_view.json)")
     ap.add_argument("--out", type=Path, required=True, help="prescription JSON to write")
     ap.add_argument("--live", type=Path, help="the live graph YAML (or a document) to compare against")
     ap.add_argument("--wall-gap-m", type=float, default=0.2, help="cabinet back to the wall behind it")

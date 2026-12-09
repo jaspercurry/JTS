@@ -175,7 +175,7 @@ TUNING_TOOL_MODULES: tuple[str, ...] = (
     "jasper.cli.angle_capture",
     "jasper.cli.crossover_prescriber",
     "jasper.cli.round",
-    "jasper.cli.round_views",
+    "jasper.cli.tune",
     "jasper.cli.audition",
     "jasper.cli.declare_geometry",
 )
