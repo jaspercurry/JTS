@@ -100,7 +100,7 @@ class Interruptible(Protocol):
 
     Capability-based, never provider-name-based: each catalog provider
     declares a `catalog.InterruptReconcile` kind, and a provider that
-    stops on the user's own voice (`LiveTurn.owns_interruption`)
+    stops on the user's own voice (`LiveTurn.continuous_input`)
     implements NEITHER member — the host skips the reconcile at its own
     boundary instead of calling two no-ops. Gemini interrupts generation
     through manual activity but has no API for trimming history to JTS
@@ -188,15 +188,13 @@ class LiveTurn(ProviderTurn, Protocol):
     this object through follow-ups.
     """
 
-    # True when the provider stops generating on the user's own voice. The
-    # local detector scores the assistant's echo as well as the user, so the
-    # host never flushes on that alone: the turn flushes its held audio only
-    # once its own output also goes quiet (ADR-0456). The host still forwards mic audio. Such a turn is deliberately not `Interruptible`.
-    owns_interruption: bool
     # True when the adapter streams the microphone for the whole
-    # conversation instead of one endpointed utterance per turn. Must
-    # agree with the provider's `catalog.ProviderCatalogEntry` field of
-    # the same name.
+    # conversation, and the provider stops generating on the user's own
+    # voice. The local detector scores the assistant's echo as well as the
+    # user, so the host never flushes on that alone: the turn flushes its
+    # held audio only once its own output also goes quiet (ADR-0456). Such a
+    # turn is deliberately not `Interruptible`. Must agree with the
+    # provider's `catalog.ProviderCatalogEntry` field of the same name.
     continuous_input: bool
     # Acknowledged backend work gets a bounded wait beyond the idle window.
     backend_pending: bool
@@ -268,7 +266,7 @@ class LiveTurn(ProviderTurn, Protocol):
         spine: it deliberately does NOT truncate or cancel the provider's
         in-flight response — `Interruptible` owns that.
 
-        A turn that `owns_interruption` only arms here: it resolves the
+        A `continuous_input` turn only arms here: it resolves the
         interrupt once its own output agrees, and reports how the arm ended
         through `on_settled`. See ADR-0456."""
         ...
