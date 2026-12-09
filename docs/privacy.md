@@ -17,8 +17,8 @@ background traffic.
 | The same provider's text-to-speech | The text of the spoken cues, which can name the speaker's hostname | When a cue sound is missing for the current voice (install, voice-daemon start) | Choose no provider; cues fall back to a local chime |
 | The same provider's model list | The provider API key | Only when you press the refresh-models button on `/assistant/voice/` | Do not press it |
 | Open-Meteo (`geocoding-api.open-meteo.com`, `api.open-meteo.com`) | A place name you ask about; the coordinates of that place or of the saved location | When you ask about weather | Turn off the Weather pack at `/assistant/tools/` |
-| OpenStreetMap Nominatim, then Komoot Photon as a fallback | The address you type | Only when you submit an address on `/assistant/weather/` or `/assistant/transit/` | Enter coordinates by hand instead |
-| Google Routes | The saved home coordinates, the destination you say, your Routes API key | When you ask for travel time, after you save a key and a location on `/assistant/transit/` | Remove the key |
+| OpenStreetMap Nominatim, then Komoot Photon as a fallback | The address you type | Only when you submit an address on `/assistant/weather/` | Enter coordinates by hand instead |
+| Google Routes | The saved home coordinates, the destination you say, your Routes API key | When you ask for travel time, after you save a key on `/assistant/transit/` and a location on `/assistant/weather/` | Remove the key |
 | NYC transit: Subway Now, MTA feeds, MTA BusTime, Citi Bike | Subway: the station id. Bus: your BusTime key and the saved coordinates. Citi Bike: nothing about you (public feeds) | When you ask, after you set up transit | Clear the transit setup, or turn off the pack at `/assistant/tools/` |
 | Spotify Web API | Search text and playback commands for the linked account | After you link a Spotify account at `/spotify/` | Remove the account |
 | Spotify Connect (librespot) | What any Spotify Connect device sends: the account and stream of the phone that plays to the speaker | On by default as a playback source | Turn Spotify off at `/sources/` |

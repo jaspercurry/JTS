@@ -23,16 +23,12 @@ from .chrome import canonical_banner, canonical_header, canonical_page
 logger = logging.getLogger(__name__)
 
 
-# Owned by ..location_state / ..google_routes; transit_setup.py imports
-# these from here rather than redeclaring them. Values: JASPER_TRANSIT_LAT,
-# JASPER_TRANSIT_LON, JASPER_TRANSIT_DISPLAY_NAME — wizard-internal
-# coordinate scaffolding (written by the geocode handlers in
-# transit_setup.py), not an operator-facing .env.example knob.
-LAT_ENV = location_state.TRANSIT_LAT_ENV
-LON_ENV = location_state.TRANSIT_LON_ENV
-DISPLAY_NAME_ENV = location_state.TRANSIT_DISPLAY_NAME_ENV
+# Owned by ..google_routes; transit_setup.py imports these from here.
 TRAVEL_DEFAULT_MODE_ENV = google_routes.TRAVEL_DEFAULT_MODE_ENV
 GOOGLE_ROUTES_API_KEY_ENV = google_routes.GOOGLE_ROUTES_API_KEY_ENV
+
+# The weather page owns the home location; the transit page links there.
+HOME_LOCATION_HREF = "/assistant/weather/?return_to=/assistant/transit/"
 
 
 # Max distance (mi) to a nearest stop before we consider the provider
@@ -42,16 +38,7 @@ GOOGLE_ROUTES_API_KEY_ENV = google_routes.GOOGLE_ROUTES_API_KEY_ENV
 # misleading card.
 MAX_NEAREST_STOP_MILES = 5.0
 
-
-def _coords(state: dict[str, str]) -> tuple[float, float] | None:
-    """Parsed (lat, lon) or None if not geocoded yet."""
-    try:
-        return (
-            float(_value_for(state, LAT_ENV)),
-            float(_value_for(state, LON_ENV)),
-        )
-    except ValueError:
-        return None
+Coords = tuple[float, float]
 
 
 def _bus_key_source(state: dict[str, str]) -> str:
@@ -97,7 +84,7 @@ def _badge_html(configured: bool) -> str:
 
 
 # Page-specific CSS for the picker rows, cluster headings, locked-bus card,
-# geocode result panel, and no-coverage card lives in the static stylesheet
+# home location panel, and no-coverage card lives in the static stylesheet
 # served from /assets/ (cache-busted by build SHA via canonical_page). Shared
 # primitives (cards, fields, buttons, badges, banner, toggle) come from
 # app.css.
@@ -136,64 +123,24 @@ def wrap_transit_page(
     )
 
 
-def _address_section_html(state: dict[str, str], csrf_token: str) -> str:
-    coords = _coords(state)
-    display = _value_for(state, DISPLAY_NAME_ENV)
-    csrf = csrf_field_html(csrf_token)
-
-    if coords is not None:
-        lat, lon = coords
-        # "Found you here" panel with a Re-geocode form, revealed by the
-        # module's Change button (data-action="change-address").
+def _home_section_html(home: location_state.SavedLocation | None) -> str:
+    if home is not None:
         return f"""
 <p class="eyebrow">Where you are</p>
-<div class="address-result" id="address-result">
+<div class="address-result">
   <div class="label">
-    <strong>{html.escape(display) or "(saved location)"}</strong>
-    <span class="coords">{lat:.3f}, {lon:.3f} (~110&nbsp;m precision)</span>
+    <strong>{html.escape(home.display_name) or "(saved location)"}</strong>
+    <span class="coords">{home.lat:.3f}, {home.lon:.3f} (~110&nbsp;m precision)</span>
   </div>
-  <button type="button" class="btn btn--ghost" data-action="change-address">Change…</button>
-</div>
-<form method="post" action="geocode" id="redo-form" hidden>
-  {csrf}
-  <div class="field">
-    <label for="address-redo">New address</label>
-    <input id="address-redo" name="address" type="text"
-           placeholder="123 Main St, Brooklyn NY"
-           autocomplete="street-address">
-    <p class="form-hint">
-      Your address is sent to <a href="https://nominatim.openstreetmap.org/" target="_blank" rel="noopener">OpenStreetMap (Nominatim)</a>
-      to look up coordinates, only when you submit. This speaker saves the rounded coordinates (~110&nbsp;m) and the place name the lookup returns. That name can be your full address.
-      <a href="https://operations.osmfoundation.org/policies/nominatim/" target="_blank" rel="noopener">Policy ↗</a>
-    </p>
-  </div>
-  <div class="form-actions">
-    <button type="submit" class="btn btn--primary">Find nearby stops</button>
-  </div>
-</form>"""
+  <a class="btn btn--ghost" href="{HOME_LOCATION_HREF}">Change…</a>
+</div>"""
 
-    # Cold state — no coords yet. Big address input as the only thing
-    # the user can do.
     return f"""
 <p class="eyebrow">Where you are</p>
-<p class="form-hint">Enter your home address. We'll use it to find nearby transit stops.</p>
-<form method="post" action="geocode">
-  {csrf}
-  <div class="field">
-    <label for="address">Home address</label>
-    <input id="address" name="address" type="text"
-           placeholder="123 Main St, Brooklyn NY"
-           autocomplete="street-address" autofocus>
-    <p class="form-hint">
-      Your address is sent to <a href="https://nominatim.openstreetmap.org/" target="_blank" rel="noopener">OpenStreetMap (Nominatim)</a>
-      to look up coordinates, only when you submit. This speaker saves the rounded coordinates (~110&nbsp;m) and the place name the lookup returns. That name can be your full address.
-      <a href="https://operations.osmfoundation.org/policies/nominatim/" target="_blank" rel="noopener">Policy ↗</a>
-    </p>
-  </div>
-  <div class="form-actions">
-    <button type="submit" class="btn btn--primary">Find nearby stops</button>
-  </div>
-</form>"""
+<p class="form-hint">Set your home location on the Weather page to find nearby transit stops.</p>
+<div class="form-actions">
+  <a class="btn btn--primary" href="{HOME_LOCATION_HREF}">Set home location</a>
+</div>"""
 
 
 def _stop_picker_rows_html(
@@ -222,19 +169,8 @@ def _stop_picker_rows_html(
 
 
 def _subway_card_html(
-    provider: transit.TransitProvider, state: dict[str, str],
+    provider: transit.TransitProvider, state: dict[str, str], coords: Coords,
 ) -> str:
-    coords = _coords(state)
-    if coords is None:
-        return f"""
-<section class="info-card provider-card">
-  <div class="provider-card__head">
-    <h2 class="provider-card__title">{html.escape(provider.label)}</h2>
-    <span class="badge badge--idle">awaiting address</span>
-  </div>
-  <p class="provider-card__blurb">Enter your address above to find nearby subway stations.</p>
-</section>"""
-
     stops = provider.find_stops_near(*coords, count=5)
     if not stops or stops[0].distance_mi > MAX_NEAREST_STOP_MILES:
         return f"""
@@ -293,19 +229,8 @@ def _subway_card_html(
 
 
 def _bus_card_html(
-    provider: transit.TransitProvider, state: dict[str, str],
+    provider: transit.TransitProvider, state: dict[str, str], coords: Coords,
 ) -> str:
-    coords = _coords(state)
-    if coords is None:
-        return f"""
-<section class="info-card provider-card">
-  <div class="provider-card__head">
-    <h2 class="provider-card__title">{html.escape(provider.label)}</h2>
-    <span class="badge badge--idle">awaiting address</span>
-  </div>
-  <p class="provider-card__blurb">Enter your address above to find nearby bus stops.</p>
-</section>"""
-
     key_source = _bus_key_source(state)
 
     if key_source == "none":
@@ -547,7 +472,7 @@ def _bus_card_html(
 
 
 def _citibike_card_html(
-    provider: transit.TransitProvider, state: dict[str, str],
+    provider: transit.TransitProvider, state: dict[str, str], coords: Coords,
 ) -> str:
     """Citi Bike picker card.
 
@@ -557,17 +482,6 @@ def _citibike_card_html(
     Each station row shows a live snapshot (classic / ebikes / docks)
     so the user can pick informed; the voice tool re-fetches at
     every query so the snapshot is informational only."""
-    coords = _coords(state)
-    if coords is None:
-        return f"""
-<section class="info-card provider-card">
-  <div class="provider-card__head">
-    <h2 class="provider-card__title">{html.escape(provider.label)}</h2>
-    <span class="badge badge--idle">awaiting address</span>
-  </div>
-  <p class="provider-card__blurb">Enter your address above to find nearby Citi Bike stations.</p>
-</section>"""
-
     error: str | None = None
     stops: list[transit.Stop] = []
     try:
@@ -687,9 +601,7 @@ def _travel_routes_card_html(
     state: dict[str, str],
     routes_state: dict[str, str],
 ) -> str:
-    coords = _coords(state)
-    configured = coords is not None and bool(_routes_key_value(routes_state))
-    badge = _badge_html(configured)
+    badge = _badge_html(bool(_routes_key_value(routes_state)))
     current_mode = _value_for(
         state,
         TRAVEL_DEFAULT_MODE_ENV,
@@ -786,40 +698,16 @@ def _no_coverage_html() -> str:
 </section>"""
 
 
-def _advanced_section_html(state: dict[str, str], csrf_token: str) -> str:
-    """Manual stop IDs / lat-lon. Sits behind a `<details>` so the
-    median user never sees it; power users + recovery from a bad
-    save path can use it without re-doing the address step."""
-    lat, lon = "", ""
-    coords = _coords(state)
-    if coords is not None:
-        lat = f"{coords[0]:.3f}"
-        lon = f"{coords[1]:.3f}"
+def _advanced_section_html(state: dict[str, str]) -> str:
+    """Manual stop IDs. Sits behind a `<details>` so the median user
+    never sees it; power users + recovery from a bad save use it."""
     sub_stop = _value_for(state, "JASPER_SUBWAY_STATION_ID")
     bus_stops_raw = _value_for(state, "JASPER_BUS_STOPS")
     return f"""
-<details class="disclosure advanced-coords">
-  <summary>Advanced — enter coordinates or stop IDs manually</summary>
+<details class="disclosure advanced-stops">
+  <summary>Advanced — enter stop IDs manually</summary>
   <div class="disclosure__body">
-    <p class="form-hint">If you'd rather not geocode an address, paste coordinates from any map app. Three-decimal precision (~110&nbsp;m) is plenty.</p>
-    <form method="post" action="geocode">
-      {csrf_field_html(csrf_token)}
-      <div class="field">
-        <label for="manual_lat">Latitude</label>
-        <input id="manual_lat" name="manual_lat" type="text"
-               placeholder="40.646" value="{html.escape(lat)}">
-      </div>
-      <div class="field">
-        <label for="manual_lon">Longitude</label>
-        <input id="manual_lon" name="manual_lon" type="text"
-               placeholder="-73.994" value="{html.escape(lon)}">
-      </div>
-      <div class="form-actions">
-        <button type="submit" class="btn btn--default">Save coordinates</button>
-      </div>
-    </form>
-
-    <p class="form-hint">Or override the picked stops directly. Useful if your stop didn't show up in the nearest list.</p>
+    <p class="form-hint">Override the picked stops directly. Useful if your stop didn't show up in the nearest list.</p>
     <div class="field">
       <label for="adv_sub_stop">Subway station ID</label>
       <input id="adv_sub_stop" name="nyc_subway_stop" type="text"
@@ -847,23 +735,22 @@ def index_html(
     state: dict[str, str],
     csrf_token: str = "",
     *,
+    home: location_state.SavedLocation | None,
     routes_state: dict[str, str] | None = None,
     status_msg: str = "",
     back_href: str = "/assistant/",
 ) -> bytes:
-    coords = _coords(state)
     routes_state = routes_state or {}
 
-    if coords is None:
-        # No coords yet — only the address section is interactive.
+    if home is None:
         body = f"""
 <p class="form-hint">Configure travel and transit settings for the speaker.</p>
-{_address_section_html(state, csrf_token)}
-{_advanced_section_html(state, csrf_token)}"""
+{_home_section_html(home)}"""
         return wrap_transit_page(
             "Transit", body, status_msg=status_msg, back_href=back_href,
         )
 
+    coords = (home.lat, home.lon)
     providers_covering = transit.covering(*coords)
     if not providers_covering:
         save_form = f"""
@@ -879,10 +766,10 @@ def index_html(
 </form>"""
         body = f"""
 <p class="form-hint">Configure travel and transit settings.</p>
-{_address_section_html(state, csrf_token)}
+{_home_section_html(home)}
 {save_form}
 {_no_coverage_html()}
-{_advanced_section_html(state, csrf_token)}"""
+{_advanced_section_html(state)}"""
         return wrap_transit_page(
             "Transit", body, status_msg=status_msg, back_href=back_href,
         )
@@ -899,11 +786,11 @@ def index_html(
     cards: list[str] = [_travel_routes_card_html(state, routes_state)]
     for p in providers_covering:
         if p.id == "nyc_subway":
-            cards.append(_subway_card_html(p, state))
+            cards.append(_subway_card_html(p, state, coords))
         elif p.id == "nyc_bus":
-            cards.append(_bus_card_html(p, state))
+            cards.append(_bus_card_html(p, state, coords))
         elif p.id == "citibike":
-            cards.append(_citibike_card_html(p, state))
+            cards.append(_citibike_card_html(p, state, coords))
         else:
             cards.append(f"""
 <section class="info-card provider-card">
@@ -932,11 +819,11 @@ def index_html(
     body = f"""
 <p class="form-hint">Configure travel-time directions plus NYC subway and bus settings.</p>
 
-{_address_section_html(state, csrf_token)}
+{_home_section_html(home)}
 
 {save_form}
 
-{_advanced_section_html(state, csrf_token)}
+{_advanced_section_html(state)}
 
 <form method="post" action="clear" id="clear-form" class="clear-form"
       data-confirm="Clear all saved transit settings? Subway and bus tools will stop responding until reconfigured."

@@ -121,8 +121,6 @@ _CLEARED = tuple(env for env, _attr, _kind in _CASES) + (
     "GEMINI_API_KEY",
     "OPENAI_API_KEY",
     "XAI_API_KEY",
-    "JASPER_TRANSIT_LAT",
-    "JASPER_TRANSIT_LON",
 )
 
 

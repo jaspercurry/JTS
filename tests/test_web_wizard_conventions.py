@@ -442,7 +442,6 @@ _TABLED_WIZARD_FACTORIES = {
     ),
     "weather_setup": lambda: weather_setup._make_handler({
         "state_path": str(_SCRATCH / "weather.env"),
-        "transit_path": str(_SCRATCH / "weather-transit.env"),
     }),
     "wifi_setup": wifi_setup._make_handler,
 }

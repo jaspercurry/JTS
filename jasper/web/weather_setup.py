@@ -2,18 +2,16 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Weather default-location wizard at /assistant/weather/.
+"""Home location and weather units wizard at /assistant/weather/.
 
-The weather tool has two location paths:
+This page is the only writer of the speaker's home location
+(/var/lib/jasper/weather.env, read via ``location_state.parse_home_location``).
+Bare weather questions, the transit page's nearby stops, and the travel-time
+origin use it. Questions that name a city/place are resolved dynamically by
+jasper.service_state.weather through Open-Meteo geocoding.
 
-* Bare weather questions use the wizard-owned default in
-  /var/lib/jasper/weather.env.
-* Questions that name a city/place are resolved dynamically by
-  jasper.service_state.weather through Open-Meteo geocoding.
-
-This page owns only the bare-question default and units. It stores
-rounded coordinates (same privacy posture as /assistant/transit/) plus a display
-label; the raw address typed into the form is never persisted.
+It stores rounded coordinates plus a display label; the raw address typed
+into the form is never persisted.
 
 The page renders through ``canonical_page`` with page-specific CSS in
 ``/assets/weather/weather.css``. It is a plain server-rendered
@@ -25,7 +23,7 @@ from __future__ import annotations
 import functools
 import html
 import logging
-import os
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from jasper.control.service_restart import restart_voice_daemon
@@ -35,7 +33,7 @@ from jasper.platform.atomic_io import locked_transform_env_file
 from ..transit import geocode as geocode_mod
 from jasper.platform.log_event import log_event
 from jasper.platform.env_file import read_env_file
-from jasper.platform.env_load import TRANSIT_ENV_PATH, WEATHER_ENV_PATH
+from jasper.platform.env_load import WEATHER_ENV_PATH
 from ._common import (
     RESTART_CLAUSE,
     begin_request,
@@ -48,7 +46,13 @@ from ._common import (
     send_see_other,
     value_for_env as _value_for,
 )
-from .chrome import canonical_banner, canonical_header, canonical_page, return_to_href
+from .chrome import (
+    canonical_banner,
+    canonical_header,
+    canonical_page,
+    return_to_href,
+    safe_back_href,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +65,7 @@ DEFAULT_LOCATION_ENV = location_state.WEATHER_DEFAULT_LOCATION_ENV
 UNITS_ENV = location_state.WEATHER_UNITS_ENV
 
 VALID_UNITS = {"celsius", "fahrenheit"}
+DEFAULT_BACK_HREF = "/assistant/"
 
 
 def _owned_env_keys() -> set[str]:
@@ -82,67 +87,6 @@ def _units(state: dict[str, str]) -> str:
     return value if value in VALID_UNITS else "celsius"
 
 
-def _weather_location(state: dict[str, str]) -> location_state.SavedLocation | None:
-    loc = location_state.parse_weather_location(state)
-    if loc is not None:
-        return loc
-    env_state = {
-        LAT_ENV: os.environ.get(LAT_ENV, ""),
-        LON_ENV: os.environ.get(LON_ENV, ""),
-        DISPLAY_NAME_ENV: os.environ.get(DISPLAY_NAME_ENV, ""),
-    }
-    return location_state.parse_weather_location(env_state)
-
-
-def _transit_location(state: dict[str, str]) -> location_state.SavedLocation | None:
-    loc = location_state.parse_transit_location(state)
-    if loc is not None:
-        return loc
-    env_state = {
-        location_state.TRANSIT_LAT_ENV: os.environ.get(
-            location_state.TRANSIT_LAT_ENV, "",
-        ),
-        location_state.TRANSIT_LON_ENV: os.environ.get(
-            location_state.TRANSIT_LON_ENV, "",
-        ),
-        location_state.TRANSIT_DISPLAY_NAME_ENV: os.environ.get(
-            location_state.TRANSIT_DISPLAY_NAME_ENV, "",
-        ),
-    }
-    return location_state.parse_transit_location(env_state)
-
-
-def _seed_transit_from_weather_if_missing(
-    weather_state: dict[str, str],
-    *,
-    transit_path: str = TRANSIT_ENV_PATH,
-) -> bool:
-    loc = location_state.parse_weather_location(weather_state)
-    if loc is None:
-        return False
-    # transit.env is also written by transit_setup's own save/geocode/clear. Take the shared flock and re-read transit INSIDE the lock: the
-    # "transit already has coords → skip" decision and the write must be one
-    # atomic step, or a concurrent transit save can be clobbered (or this seed
-    # can overwrite coords the user just entered). The transit-to-weather
-    # seed uses the same lock discipline.
-    seeded = False
-
-    def _seed_transform(transit_state: dict[str, str]) -> dict[str, str] | None:
-        nonlocal seeded
-        if location_state.parse_transit_location(transit_state) is not None:
-            return transit_state  # already has coords — no-op under the lock
-        new_transit = dict(transit_state)
-        new_transit.update(location_state.transit_env_for_location(loc))
-        seeded = True
-        return new_transit
-
-    locked_transform_env_file(
-        transit_path, _seed_transform, mode=location_state.TRANSIT_FILE_MODE,
-        owner=location_state.TRANSIT_ENV_OWNER,
-    )
-    return seeded
-
-
 def _location_from_address(address: str) -> tuple[location_state.SavedLocation | None, str | None]:
     if not address:
         return None, None
@@ -160,8 +104,6 @@ def _location_from_address(address: str) -> tuple[location_state.SavedLocation |
 def _apply_save(
     form: dict[str, str],
     current: dict[str, str],
-    *,
-    transit_state: dict[str, str] | None = None,
 ) -> tuple[dict[str, str], str | None]:
     units = (form.get("units") or _units(current)).strip().lower()
     if units not in VALID_UNITS:
@@ -178,9 +120,7 @@ def _apply_save(
         if err is not None:
             return current, err
     if loc is None:
-        loc = _weather_location(current)
-    if loc is None and transit_state is not None:
-        loc = location_state.parse_transit_location(transit_state)
+        loc = location_state.parse_home_location(current)
 
     new = dict(current)
     for key in _owned_env_keys():
@@ -199,37 +139,17 @@ def _apply_save(
 WEATHER_PAGE_CSS_HREF = "/assets/weather/weather.css"
 
 
-def _current_location_html(
-    weather_state: dict[str, str],
-    transit_state: dict[str, str],
-) -> str:
-    loc = _weather_location(weather_state)
-    source = "weather"
-    if loc is None:
-        loc = _transit_location(transit_state)
-        source = "transit"
-
+def _current_location_html(weather_state: dict[str, str]) -> str:
+    loc = location_state.parse_home_location(weather_state)
     if loc is not None:
-        if source == "weather":
-            source_text = "Saved weather location."
-            badge_class = "badge--ok"
-            badge = "Saved"
-        else:
-            source_text = (
-                "Using the transit location until a "
-                "weather-specific location is saved."
-            )
-            badge_class = "badge--idle"
-            badge = "From transit"
         display = loc.display_name or "(saved location)"
         return f"""
 <div class="info-card info-card--accent">
   <div class="loc-head">
     <strong class="loc-name">{html.escape(display)}</strong>
-    <span class="badge {badge_class}">{badge}</span>
+    <span class="badge badge--ok">Saved</span>
   </div>
   <p class="loc-coords">{loc.lat:.3f}, {loc.lon:.3f} (~110&nbsp;m precision)</p>
-  <p class="info-card__hint">{html.escape(source_text)}</p>
 </div>"""
 
     legacy = _value_for(weather_state, DEFAULT_LOCATION_ENV).strip()
@@ -259,15 +179,18 @@ def _units_options_html(active: str) -> str:
 
 def _index_html(
     weather_state: dict[str, str],
-    transit_state: dict[str, str],
     csrf_token: str,
     *,
     status_msg: str = "",
-    back_href: str = "/assistant/",
+    back_href: str = DEFAULT_BACK_HREF,
     submitted: dict[str, str] | None = None,
 ) -> bytes:
     csrf = csrf_field_html(csrf_token)
-    current_html = _current_location_html(weather_state, transit_state)
+    return_to_field = (
+        f'<input type="hidden" name="return_to" value="{html.escape(back_href, quote=True)}">'
+        if back_href != DEFAULT_BACK_HREF else ""
+    )
+    current_html = _current_location_html(weather_state)
     sub = submitted or {}
     # A restored manual coordinate takes precedence over the address field,
     # so it must be visible and clearable rather than collapsed out of sight.
@@ -280,8 +203,8 @@ def _index_html(
 {canonical_header("Weather", back_href=back_href)}
 <main class="page">
   {canonical_banner(status_msg)}
-  <p class="form-hint">Default location used when the user asks for the
-  weather without naming a place.</p>
+  <p class="form-hint">Home location for weather questions that name no
+  place, travel time, and nearby transit stops.</p>
 
   <section class="section">
     <div class="section__head"><h2 class="section__title">Current default</h2></div>
@@ -290,11 +213,12 @@ def _index_html(
 
   <section class="section">
     <div class="section__head">
-      <h2 class="section__title">Set weather location</h2>
+      <h2 class="section__title">Set home location</h2>
     </div>
 
     <form method="post" action="./save">
       {csrf}
+      {return_to_field}
       <div class="field">
         <label for="location">Location</label>
         <input id="location" name="location" type="text"
@@ -342,7 +266,7 @@ def _index_html(
   </section>
 
   <form method="post" action="./clear" class="clear-form"
-        data-confirm="Clear the saved weather location and units? Bare weather questions will need a location again."
+        data-confirm="Clear the saved home location and units? Weather, travel time and transit stops will need a location again."
         data-confirm-danger="1">
     {csrf}
     <div class="form-actions">
@@ -364,14 +288,11 @@ def _make_handler(cfg: dict[str, str]) -> type[BaseHTTPRequestHandler]:
     # The route tables live in this closure so the bodies can read `cfg`.
     def _get_index(handler: BaseHTTPRequestHandler) -> None:
         ctx = begin_request(handler)
-        weather_state = _load_state(cfg["state_path"])
-        transit_state = read_env_file(cfg["transit_path"])
         send_html_response(handler, _index_html(
-            weather_state,
-            transit_state,
+            _load_state(cfg["state_path"]),
             ctx["csrf_token"],
             status_msg=ctx["flash"],
-            back_href=return_to_href(handler.path, default="/assistant/"),
+            back_href=return_to_href(handler.path, default=DEFAULT_BACK_HREF),
         ))
 
     @form_guarded
@@ -379,19 +300,16 @@ def _make_handler(cfg: dict[str, str]) -> type[BaseHTTPRequestHandler]:
         handler: BaseHTTPRequestHandler, form: dict[str, str],
     ) -> None:
         current = _load_state(cfg["state_path"])
-        transit_state = read_env_file(cfg["transit_path"])
+        back = safe_back_href(form.get("return_to"), default=DEFAULT_BACK_HREF)
         page = functools.partial(
-            _index_html, current, transit_state, submitted=form,
+            _index_html, current, submitted=form, back_href=back,
         )
-        new, err = _apply_save(form, current, transit_state=transit_state)
+        new, err = _apply_save(form, current)
         if err is not None:
             send_rejected_form(handler, page, flash=err)
             return
-        # weather.env has two writers in this process: this save/clear
-        # and transit_setup's _seed_weather_from_transit_if_missing. Both
-        # read-then-replace, so an unlocked write can lose a concurrent
-        # location write. Recompute the owned keys under the shared flock,
-        # preserving whatever non-owned keys the in-lock file carries.
+        # Recompute the owned keys under the flock, preserving whatever
+        # non-owned keys the in-lock file carries.
         owned = _owned_env_keys()
         owned_values = {k: v for k, v in new.items() if k in owned}
 
@@ -407,9 +325,6 @@ def _make_handler(cfg: dict[str, str]) -> type[BaseHTTPRequestHandler]:
                 cfg["state_path"], _save_transform, mode=WEATHER_FILE_MODE,
                 owner=location_state.WEATHER_ENV_OWNER,
             )
-            _seed_transit_from_weather_if_missing(
-                new, transit_path=cfg["transit_path"],
-            )
         except OSError as e:
             logger.exception("could not write weather.env")
             send_rejected_form(handler, page, flash=f"Could not save: {e}")
@@ -417,7 +332,10 @@ def _make_handler(cfg: dict[str, str]) -> type[BaseHTTPRequestHandler]:
         clause = RESTART_CLAUSE[restart_voice_daemon().outcome]
         # No coords in the log — they're the household's home location.
         log_event(logger, "weather.save", client=handler.address_string())
-        send_see_other(handler, "./", flash=f"Saved.{clause}")
+        location = "./"
+        if back != DEFAULT_BACK_HREF:
+            location += "?" + urllib.parse.urlencode({"return_to": back})
+        send_see_other(handler, location, flash=f"Saved.{clause}")
 
     @form_guarded
     def _post_clear(
@@ -431,9 +349,7 @@ def _make_handler(cfg: dict[str, str]) -> type[BaseHTTPRequestHandler]:
             remaining = {
                 k: v for k, v in current_locked.items() if k not in owned
             }
-            # None => delete the file (parity with delete_env_file when
-            # nothing non-owned remains); serialized under the same flock
-            # as the transit seed writer.
+            # None => delete the file when nothing non-owned remains.
             return remaining or None
 
         try:
@@ -472,7 +388,6 @@ def make_server(
     target,
     *,
     state_path: str = WEATHER_ENV_PATH,
-    transit_path: str = TRANSIT_ENV_PATH,
 ) -> ThreadingHTTPServer:
-    cfg = {"state_path": state_path, "transit_path": transit_path}
+    cfg = {"state_path": state_path}
     return systemd.make_http_server(target, _make_handler(cfg))
