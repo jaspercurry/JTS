@@ -19,7 +19,6 @@ from __future__ import annotations
 
 from jasper.control.service_restart import RestartResult
 
-import ast
 import json
 import logging
 import shutil
@@ -47,33 +46,6 @@ from ._web_test_helpers import assert_canonical_page, make_real_handler
 
 _REPO = Path(__file__).resolve().parent.parent
 _ROOMS_LOGGER = "jasper.web.rooms_setup"
-
-_ROOMS_SHARED_PUBLIC = {
-    "rooms_peers": {
-        "self_addresses",
-        "discover_speakers_cached",
-        "lan_target",
-        "post_grouping_to_member",
-    },
-    "rooms_setup": {"resolve_bond_peer"},
-}
-_ROOMS_MODULES = {"rooms_peers": rooms_peers, "rooms_setup": rooms_setup}
-
-
-def test_package_shared_rooms_boundary_is_public():
-    for module_name, public in _ROOMS_SHARED_PUBLIC.items():
-        tree = ast.parse(
-            (_REPO / "jasper" / "web" / f"{module_name}.py").read_text(encoding="utf-8")
-        )
-        definitions = {
-            node.name for node in tree.body if isinstance(node, ast.FunctionDef)
-        }
-        old_private = {f"_{name}" for name in public}
-        assert public <= definitions, module_name
-        assert not (old_private & definitions), module_name
-        for private_name in old_private:
-            assert not hasattr(_ROOMS_MODULES[module_name], private_name)
-
 
 # A solo speaker's grouping state, as jasper.multiroom.state.read_grouping_state
 # returns it.

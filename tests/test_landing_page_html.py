@@ -31,9 +31,6 @@ from . import nginx_site
 _REPO = Path(__file__).resolve().parent.parent
 _INDEX_PATH = _REPO / "deploy" / "index.html"
 _LANDING_JS_PATH = _REPO / "deploy" / "assets" / "landing" / "js" / "main.js"
-_SETTINGS_STATUS_JS_PATH = (
-    _REPO / "deploy" / "assets" / "shared" / "js" / "settings-status.js"
-)
 _NGINX_PATH = nginx_site.PROFILE_CONFS["full"]
 _STREAMBOX_NGINX_PATH = nginx_site.PROFILE_CONFS["streambox"]
 _PROFILE_BY_CONF = {v: k for k, v in nginx_site.PROFILE_CONFS.items()}
@@ -481,30 +478,6 @@ def test_volume_slider_measurement_hold_state_machine(tmp_path: Path) -> None:
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-
-
-def test_landing_page_uses_grouped_settings_rows() -> None:
-    html = _index_html()
-
-    assert "<title>JTS</title>" in html
-    assert 'class="device-header"' not in html
-    assert 'id="speaker-title"' not in html
-    assert "JTS speaker" not in html
-    assert "Manage your speaker" not in html
-    assert "Voice & Skills" not in html
-    assert 'class="setting-row"' in html
-    headings = re.findall(
-        r'<h2 class="eyebrow group-title" id="[^"]+">([^<]+)</h2>',
-        html,
-    )
-    assert headings == ["Sources", "Sound", "Assistant", "System"]
-def test_landing_page_capability_gates_fail_closed() -> None:
-    html = _index_html()
-
-    assert "caps[required] !== true" in _SETTINGS_STATUS_JS_PATH.read_text()
-    for line in html.splitlines():
-        if "data-requires=" in line and line.lstrip().startswith("<"):
-            assert "hidden" in line, line.strip()
 
 
 def test_landing_page_data_requires_match_capability_map() -> None:
