@@ -119,7 +119,7 @@ def restart_dac_init_for_record_change(run: Pass) -> None:
 def gate_role_services(run: Pass) -> None:
     # The pin is enabled on every box: which controls a DAC pins is the
     # registry's answer, and jasper-dac-init is where it is asked.
-    # --no-reload: neither unit's file is written by this pass, so the
+    # --no-reload: this pass does not write the unit's file, so the
     # implicit reload `enable` would otherwise trigger buys nothing and
     # only costs time under memory pressure (#3639, the same fix
     # jasper/audio_routes/source_intent.py's _UNIT_ENABLEMENT_VERBS already made).
