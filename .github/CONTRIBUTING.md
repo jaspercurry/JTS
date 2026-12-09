@@ -76,8 +76,9 @@ only `openwakeword==0.6.0` itself with `--no-deps`, mirroring the Pi
 installer's ONNX-only setup.
 
 Hardware-only work (audio playback, the AEC bridge, the wizards in a
-browser) is covered by [docs/bringup.md](../docs/bringup.md), which walks from
-blank SD card to working speaker.
+browser) is covered by [docs/quickstart.md](../docs/quickstart.md), which walks
+from blank SD card to working speaker, and [docs/bringup.md](../docs/bringup.md)
+(optional setup and troubleshooting).
 
 ## How to land a PR
 
@@ -242,7 +243,7 @@ The repo has a large Markdown corpus in a layered structure:
 - **[AGENTS.md](../AGENTS.md)** — operational rules for AI agents (and
   the de-facto reference for human contributors).
   [CLAUDE.md](../CLAUDE.md) is the same content via @-import.
-- **[docs/bringup.md](../docs/bringup.md)** — flash a fresh Pi to working speaker.
+- **[docs/quickstart.md](../docs/quickstart.md)** — flash a fresh Pi to working speaker.
 - **[PLAN.md](../PLAN.md)** — roadmap.
 
 ## Working on a sensitive subsystem
