@@ -51,7 +51,6 @@ from jasper.playback_state.music_sources import Source
 from ..platform.control_client import CONTROL_PORT
 from ..platform.status_socket import VOICE_CONTROL_SOCKET_PATH
 from . import (
-    debug_control,
     grouping_supervisor,
     measurement_hold,
     shairport_supervisor,
@@ -835,10 +834,6 @@ def _start_companion_services() -> Any:
     # Costs one grouping.env read per 30 s when solo. Off via
     # JASPER_GROUPING_SUPERVISOR=disabled.
     grouping_supervisor.start_supervisor()
-    # Runtime debug toggle: clear an expired session left on disk, or re-arm
-    # the auto-quiet timer if a debug session is still active across this
-    # restart. See jasper/control/debug_control.py.
-    debug_control.reconcile_on_startup()
     return restart_broker_server
 
 
