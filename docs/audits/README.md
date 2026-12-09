@@ -26,6 +26,7 @@ the tracking issue for anything current.
 | 2026-09-23 | `bdba966e4` | platform cleanup review — 6 Claude + 3 Codex read-only investigators outside the tuning zone; fixes built and merged the same night in 7 batch PRs | [2026-09-23-platform-cleanup-review.md](2026-09-23-platform-cleanup-review.md) | #5642 | investigator reports + second-vendor reviews as comments on #5642 | scoped review (platform) |
 | 2026-10-02 | `2290b8924` | cleanup and ownership review — 6 read-only investigators with conductor verification | [2026-10-02-cleanup-review.md](2026-10-02-cleanup-review.md) | [#6159](https://github.com/jaspercurry/JTS/issues/6159) | — | scoped review (cleanup) |
 | 2026-10-02 (measurement) | `084638bc7` | measurement program audit — sweeps, probe bursts and hold time per tuning program on jts3 (#6113 runs 2–3), 12 findings; read-only | [2026-10-02-measurement-program.md](2026-10-02-measurement-program.md) | [#6227](https://github.com/jaspercurry/JTS/issues/6227) | per-round counts as a comment on #6227 | scoped review (tuning) |
+| 2026-12-08 | `8e7cc62d8` | whole-repo cleanup review — 19 read-only investigators (mic and AEC, voice, six measurement lanes plus outside research, audio path, hardware and sources, control, web, CLI and doctor, Rust and C, deploy and CI, tests, docs and release, scripted cartography) with conductor verification | [2026-12-08-cleanup-review.md](2026-12-08-cleanup-review.md) | not yet filed | per-lane reports, to be attached to the tracking issue | current baseline |
 
 ## How to run the next one
 
