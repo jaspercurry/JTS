@@ -909,6 +909,65 @@ def test_a_six_channel_xvf_keeps_the_chip_lane_for_every_k_source(
     assert bounces[0] < lines.index("restart jasper-aec-init.service")
 
 
+@pytest.mark.parametrize(
+    "rerun",
+    [
+        chip_aec_health.APPLIED,
+        chip_aec_health.COMMISSION_REQUIRED,
+        chip_aec_health.REAPPLY_FAILED,
+    ],
+)
+def test_the_init_rerun_the_bridge_pulls_in_decides_the_lane(
+    tmp_path: Path, rerun: str
+) -> None:
+    # ADR-0450: init exits 3 (outputd env stale), the bridge restart re-runs it
+    # through Wants=, and that run's record decides: chip lane or direct mic.
+    env_file = _stage(tmp_path, "Array", profile="auto", channels=6)
+    stale = alignment_health(chip_aec_health.OUTPUTD_ENV_STALE, selection="auto")
+    second = alignment_health(rerun, selection="auto")
+    fake = _systemctl_double(
+        tmp_path,
+        f"init-rerun-{rerun}-systemctl",
+        "write_record() { printf '%s' \"$1\" > \"$JASPER_AEC_ALIGNMENT_RECORD_FILE\"; }\n"
+        "if [[ \"$*\" == 'restart jasper-aec-init.service' ]]; then\n"
+        f"  write_record {shlex.quote(stale.to_shell())}; exit 3\n"
+        "fi\n"
+        "if [[ \"$*\" == 'restart jasper-aec-bridge.service' ]]; then\n"
+        f"  write_record {shlex.quote(second.to_shell())}\n"
+        "fi\n",
+    )
+
+    result = _run_reconcile(
+        tmp_path, "--reason", "test", extra_env={"JASPER_SYSTEMCTL": str(fake)}
+    )
+
+    assert result.returncode == 0, result.stderr
+    values = parse_env_file(str(env_file))
+    lines = _systemctl_log(tmp_path).splitlines()
+    assert VOICE_RESTART_CMD in lines
+    assert not _marker(tmp_path).exists()
+    if rerun != chip_aec_health.REAPPLY_FAILED:
+        assert {key: values.get(key) for key in chip_aec_health.ENV_KEYS} == second.to_env()
+        assert values["JASPER_AEC_CHIP_AEC_ENABLED"] == "1"
+        assert values["JASPER_MIC_DEVICE"] == "udp:9876"
+        assert _ready_marker(tmp_path).exists()
+        return
+    assert {key: values.get(key) for key in chip_aec_health.ENV_KEYS} == (
+        alignment_health(chip_aec_health.REAPPLY_FAILED, selection="auto").to_env()
+    )
+    assert values["JASPER_MIC_DEVICE"] == "Array"
+    assert values["JASPER_AEC_CHIP_AEC_ENABLED"] == "0"
+    assert values["JASPER_MIC_DEVICE_RAW"] == ""
+    assert values["JASPER_OUTPUTD_REFERENCE_UDP_TARGET"] == ""
+    assert not _ready_marker(tmp_path).exists()
+    assert [d["disposition"] for d in stderr_events(
+        result.stderr, "aec_reconcile.chip_aec_fault"
+    )] == [chip_aec_health.REAPPLY_FAILED]
+    assert "stop jasper-voice.service jasper-aec-bridge.service" in lines
+    disabled = _unit_command_indices(lines, "disable", "jasper-aec-bridge.service")
+    assert disabled and max(disabled) < lines.index(VOICE_RESTART_CMD)
+
+
 def test_reconcile_discloses_an_applied_alignment_its_proof_no_longer_matches(
     tmp_path: Path,
 ) -> None:
