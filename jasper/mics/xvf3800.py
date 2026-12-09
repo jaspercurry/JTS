@@ -45,11 +45,9 @@ ALSA_CARD_NAMES = (
 )
 
 # The reconciler-owned env keys that name this mic: which ALSA card the AEC
-# bridge captures, whether its on-chip AEC runs, and which chip-AEC leg is
-# primary.
+# bridge captures, and whether its on-chip AEC runs.
 AEC_MIC_DEVICE_ENV = "JASPER_AEC_MIC_DEVICE"
 CHIP_AEC_ENABLED_ENV = "JASPER_AEC_CHIP_AEC_ENABLED"
-CHIP_AEC_PRIMARY_LEG_ENV = "JASPER_AEC_CHIP_AEC_PRIMARY_LEG"
 
 
 # ---------------------------------------------------------------------

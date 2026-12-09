@@ -120,7 +120,6 @@ def test_emit_sequence_pins_packets_and_stats_snapshot(
     stats.inc_nested("queue_drops", "mic", 3)
     stats.record_reference_frames(4)
     stats.set_active_capture_plan(
-        mic_reference_identity={"ref_source": "outputd_udp"},
         usb_mic_source={"selection": "primary", "mode": "raw0", "leg": "raw0"},
     )
     stats.set_usb_mic_effective_source(
@@ -160,7 +159,6 @@ def test_emit_sequence_pins_packets_and_stats_snapshot(
             "process_age_ms": 0,
         },
         "active_capture_plan": {
-            "mic_reference_identity": {"ref_source": "outputd_udp"},
             "usb_mic_source": {
                 "selection": "primary",
                 "mode": "chip_aec",

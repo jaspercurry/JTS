@@ -25,11 +25,7 @@ from jasper.chip_aec.health import (
 )
 from jasper.platform.env_load import parse_bool_value
 from jasper.mics import xvf3800
-from jasper.mics.xvf3800 import (
-    AEC_MIC_DEVICE_ENV,
-    CHIP_AEC_ENABLED_ENV,
-    CHIP_AEC_PRIMARY_LEG_ENV,
-)
+from jasper.mics.xvf3800 import AEC_MIC_DEVICE_ENV, CHIP_AEC_ENABLED_ENV
 
 
 # The `/aec` `audio_profile.active` values: the engine on the wake path.
@@ -47,7 +43,6 @@ class RuntimeAecEnv:
     mic_geometry: str = ""
     mic_display_name: str = ""
     chip_beam_plan: str = ""
-    chip_primary_leg: str = "chip_aec_150"
     chip_enabled: bool = False
     chip_aec_alignment: AlignmentHealth = AlignmentHealth("")
 
@@ -119,12 +114,6 @@ def runtime_env_from_mapping(
             "",
             process_env=process_env,
         ),
-        chip_primary_leg=env_value(
-            env,
-            CHIP_AEC_PRIMARY_LEG_ENV,
-            "chip_aec_150",
-            process_env=process_env,
-        ),
         chip_enabled=parse_bool_value(
             env_value(env, CHIP_AEC_ENABLED_ENV, "0", process_env=process_env),
             default=False,
@@ -155,22 +144,14 @@ def _direct_mic_configured(runtime: RuntimeAecEnv) -> bool:
     )
 
 
-def _chip_session_source(runtime: RuntimeAecEnv) -> str:
-    return (
-        "Chip AEC 210 beam via :9876"
-        if runtime.chip_primary_leg == "chip_aec_210"
-        else "Chip AEC 150 beam via :9876"
-    )
-
-
 # processing_mode, session_source, wake_legs, active profile.
 _Engine = tuple[str, str, list[str], str]
 
 
-def _chip_engine(runtime: RuntimeAecEnv) -> _Engine:
+def _chip_engine() -> _Engine:
     return (
         "Chip-AEC",
-        _chip_session_source(runtime),
+        "Chip AEC 150 beam via :9876",
         ["Primary chip beam"],
         PROFILE_XVF_CHIP_AEC,
     )
@@ -206,7 +187,7 @@ def _wake_engine(
         return _direct_mic_engine(runtime)
     carrier = runtime.primary_device.startswith("udp:")
     if chip_claimable and runtime.chip_enabled and bridge_active and carrier:
-        return _chip_engine(runtime)
+        return _chip_engine()
     if (
         runtime.primary_device
         and not carrier

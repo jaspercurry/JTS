@@ -157,21 +157,8 @@ def resolve_usb_mic_source(
 def _chip_aec_primary_leg(
     plan: _mic_profile.ChipBeamPlan | None,
 ) -> str:
-    allowed = set(plan.leg_tokens if plan else ("chip_aec_150", "chip_aec_210"))
-    fallback = next(iter(plan.leg_tokens), "chip_aec_150") if plan else "chip_aec_150"
-    value = os.environ.get(
-        _mic_profile.CHIP_AEC_PRIMARY_LEG_ENV, fallback,
-    ).strip()
-    if value in allowed:
-        return value
-    log_event(
-        logger,
-        "aec.primary_leg_invalid",
-        value=repr(value),
-        fallback=fallback,
-        level=logging.WARNING,
-    )
-    return fallback
+    """The primary leg is the beam plan's first leg."""
+    return plan.leg_tokens[0] if plan and plan.legs else "chip_aec_150"
 
 
 def validate_mic_device(config: BridgeConfig | None = None) -> None:
