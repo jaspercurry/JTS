@@ -19,7 +19,7 @@ _CASES = [
         "pi-run-diagnostic.sh",
         [],
         2,
-        ("ad-hoc Pi diagnostic", "JTS_DIAG_WORKDIR=~/jts"),
+        ("ad-hoc Pi diagnostic", "JTS_DIAG_WORKDIR"),
     ),
     (
         "xvf-interrogate.sh",

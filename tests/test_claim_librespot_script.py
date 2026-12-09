@@ -28,4 +28,6 @@ def test_claim_restore_rechecks_current_policy_instead_of_entry_snapshot():
     assert "CLAIM_STARTED" not in text
     assert "/tmp/.last-claim-pid" not in text
     assert "pkill -F ${CLAIM_PID_FILE}" in text
+    # The cache is 0700 librespot; the SSH login sees inside only via sudo.
+    assert "sudo test -e ${SYSTEM_CACHE}/credentials.json" in text
     assert "pkill -f 'librespot --enable-oauth'" not in text

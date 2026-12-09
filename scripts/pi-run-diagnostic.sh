@@ -25,7 +25,7 @@
 #   JTS_DIAG_OOM_SCORE_ADJ=500
 #   JTS_DIAG_CPU_WEIGHT=20
 #   JTS_DIAG_IO_WEIGHT=20
-#   JTS_DIAG_WORKDIR=~/jts   (default: the SSH login's deploy checkout)
+#   JTS_DIAG_WORKDIR   (default: $HOME/jts of the SSH login, on the speaker)
 
 set -euo pipefail
 

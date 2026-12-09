@@ -147,7 +147,7 @@ echo
 DEADLINE=$(( $(date +%s) + 300 ))
 SAVED=0
 while [[ $(date +%s) -lt $DEADLINE ]]; do
-    if ssh_pi "test -e ${SYSTEM_CACHE}/credentials.json"; then
+    if ssh_pi "sudo test -e ${SYSTEM_CACHE}/credentials.json"; then
         SAVED=1
         break
     fi
