@@ -32,7 +32,6 @@ from ..linearization_fit import (
     complex_correction_response,
     core_level_band_hz,
     fit_driver_linearization,
-    measurement_hole_bands_hz,
 )
 from ..profile import CrossoverRegion
 from jasper.audio_measurement.evidence_reasons import REASON_FIT_TOO_FEW_SWEEPS, EvidenceUnavailable
@@ -228,7 +227,6 @@ class BranchFits:
     fits: Mapping[str, LinearizationFit]
     radiating_bands_hz: Mapping[str, tuple[float, float]]
     core_bands_hz: Mapping[str, tuple[float, float] | None]
-    blind_bands_hz: tuple[tuple[float, float], ...]
 
 
 def fit_branches(
@@ -238,7 +236,7 @@ def fit_branches(
     sections: Mapping[str, Sequence[CrossoverSection]],
     cloud: CloudFitTerms | Mapping[str, CloudFitTerms] | None = None,
 ) -> BranchFits:
-    """Compose every envelope before fitting the shared measurement hole."""
+    """Compose every envelope, then fit each branch."""
     responses = {driver.role: driver.response for driver in drivers}
     radiating = {role: radiating_band_hz(sections.get(role, ())) for role in responses}
     envelopes = {}
@@ -260,17 +258,16 @@ def fit_branches(
             n_positions=role_cloud.n_positions if role_cloud else None,
         )
     core = {role: core_level_band_hz(envelopes[role], radiating_band_hz=radiating[role]) for role in responses}
-    blind = measurement_hole_bands_hz(list(core.values()))
     fits = {
         driver.role: fit_driver_linearization(
             driver.response, envelopes[driver.role],
             vocabulary=(vocabulary if isinstance(vocabulary, FitVocabulary) else vocabulary[driver.role])
             .with_budget(driver.fit_budget),
-            radiating_band_hz=radiating[driver.role], blind_bands_hz=blind,
+            radiating_band_hz=radiating[driver.role],
             target=branch_target(sections.get(driver.role, ()), envelopes[driver.role].freqs_hz),
         )
         for driver in drivers
     }
-    return BranchFits(envelopes, fits, radiating, core, blind)
+    return BranchFits(envelopes, fits, radiating, core)
 
 
