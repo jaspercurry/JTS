@@ -385,7 +385,9 @@ def test_the_ir_seam_is_the_whole_read_and_records_what_it_is_told():
 
 
 def _ir_layout(meta, rate: int = 48_000) -> tuple[np.ndarray, int]:
-    """An empty IR long enough for every window, with the peak placed for it."""
+    """An empty IR long enough for every window, with the peak placed for it.
+    0.5 s after the peak: the fundamental's window reaches 0.4·L·ln 2 ≈ 0.34 s past it.
+    """
     needed = required_pre_guard_s(meta, DEFAULT_HARMONIC_ORDERS)
     n = int((needed + 1.0) * rate)
     return np.zeros(n), n - int(0.5 * rate)

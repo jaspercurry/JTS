@@ -462,6 +462,7 @@ def _incident_program():
     """The 2026-08-16 CHECK program shape: two roles, the session's own per-role
     bases (-12.0 woofer / -45.01 tweeter), full-length pilots and gaps so the
     pilot spacing is the session's 1.310 s.
+    The ambient window is 2 s, not the shipped 12 s: only a floor estimate is needed.
     """
     return build_check_program(
         [

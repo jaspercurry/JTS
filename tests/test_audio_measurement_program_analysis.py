@@ -1335,7 +1335,9 @@ def _pre_d7_max_residual(prog, locations, epsilon):
 
 
 def test_integer_locate_lobe_hop_on_a_clean_capture_is_not_a_desync():
-    """D7 — the guard must not fire below the resolution of its own estimator."""
+    """D7 — the guard must not fire below the resolution of its own estimator.
+    abs=1e-5 keeps about 6x headroom over the worst measured movement, 1.65e-6 samples.
+    """
     prog = build_measure_program(
         {"woofer": -11.0, "tweeter": -13.0}, _roles(),
         sweep_durations={"woofer": 0.8, "tweeter": 0.6},

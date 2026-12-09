@@ -2387,7 +2387,9 @@ def test_the_measured_target_bound_reads_the_measurement_not_the_working_curve()
 
 
 def test_a_filter_centre_is_a_grid_bin_not_a_measurement():
-    """Why 434.0168 Hz reproduced across rounds 2 and 3, pinned."""
+    """Why 434.0168 Hz reproduced across rounds 2 and 3, pinned.
+    rel=1e-12, not equality: the two forms reassociate floats (measured 1.8e-15).
+    """
     grid_hz = np.asarray(DEFAULT_ENVELOPE_GRID_HZ, dtype=np.float64)
     closed_form = 150.0 * (20000.0 / 150.0) ** (np.arange(176) / 175.0)
     assert grid_hz == pytest.approx(closed_form, rel=1e-12)
