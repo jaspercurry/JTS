@@ -34,8 +34,10 @@ logger = logging.getLogger("jasper.measurement_window")
 
 
 # Renew the voice-side crash-recovery timer while a window is open; a capture
-# may wait up to eight minutes for a human. Must stay under the daemon's
-# auto-clear with room for a retry, and is also the volume hold's cadence.
+# may wait up to eight minutes for a human. This plus
+# VOICE_MEASURE_PAUSE_TIMEOUT_SEC must stay under the daemon's
+# voice.measurement_hold.MEASUREMENT_AUTOCLEAR_SEC. Also the volume hold's
+# cadence; only the volume hold and the mux gate retry a failed renewal.
 MEASUREMENT_LEASE_REFRESH_SEC = 60.0
 # Back-off before re-trying a failed mux-gate or volume-hold renewal; a failed
 # voice renewal aborts the window instead.
