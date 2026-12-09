@@ -19,10 +19,11 @@ names would pin the test's spelling instead of the product's.
 from __future__ import annotations
 
 from tests.active_speaker_fixtures import (
-    bank_applied_fixture, compile_applied_fixture, empty_protection, isolated_candidate_bank as isolated_candidate_bank, snapshot_candidate,
+    bank_applied_fixture, compile_applied_fixture, standard_design_draft, empty_protection, isolated_candidate_bank as isolated_candidate_bank, snapshot_candidate,
 )
 
 
+import json
 from copy import deepcopy
 from dataclasses import replace
 from typing import Sequence
@@ -50,7 +51,9 @@ from jasper.active_speaker.crossover_v2.summed_alignment import reference_from_g
 from jasper.active_speaker.crossover_v2.tuning_scope import tuning_scope_fingerprint
 from jasper.active_speaker.candidate_parts import candidate_from_applied_profile
 from jasper.active_speaker import angle_capture as ac, candidate_parts, measurement_programs as mp
-from jasper.active_speaker.candidate_bank import find_banked_candidate, publish_authored_candidate
+from jasper.active_speaker.candidate_bank import (
+    CandidateBankRefusal, find_banked_candidate, load_candidate_artifact, publish_authored_candidate,
+)
 from jasper.active_speaker.crossover_v2.refusal_copy import REASON_REGISTRY
 from jasper.active_speaker.measurement_emit import (
     MeasurementGraphProfile,
@@ -518,6 +521,28 @@ def test_program_base_is_banked_and_reopens_by_its_fingerprint(tuning_profile, t
     assert yaml.safe_load(compile_tuning_graph(tuning_profile, candidate=reopened)) == yaml.safe_load(
         compile_tuning_graph(tuning_profile, candidate=candidate)
     )
+
+
+def test_an_authored_file_that_no_longer_loads_is_rewritten(tuning_profile, monkeypatch):
+    topology = tuning_profile.topology
+    draft = standard_design_draft(topology)
+    candidate = candidate_parts.candidate_from_design_draft(topology, draft)
+    path = publish_authored_candidate(candidate).path
+    path.write_text(json.dumps({**candidate.to_dict(), "linearization_outcome": ""}))
+    assert load_candidate_artifact(path) is None
+    monkeypatch.setattr(candidate_parts, "load_output_topology_strict", lambda: topology)
+    monkeypatch.setattr(candidate_parts, "load_applied_baseline_profile_state", lambda: None)
+    monkeypatch.setattr("jasper.active_speaker.design_draft.load_design_draft", lambda **kw: draft)
+
+    assert candidate_parts.baseline_candidate_id() == candidate.fingerprint
+    reopened = load_candidate_artifact(path)
+    assert reopened is not None and reopened.fingerprint == candidate.fingerprint
+
+    other = replace(candidate, role_attenuations_db={**candidate.role_attenuations_db, "tweeter": -9.0})
+    path.write_text(json.dumps(other.to_dict()))
+    with pytest.raises(CandidateBankRefusal) as refused:
+        publish_authored_candidate(candidate)
+    assert refused.value.code == "authored_candidate_conflict"
 
 
 @pytest.mark.parametrize("fault", [OSError("unreadable"), ValueError("invalid")])
