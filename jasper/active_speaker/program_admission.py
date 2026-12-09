@@ -21,7 +21,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, BinaryIO, Mapping
 
-from jasper.audio_measurement.evidence_identity import json_fingerprint
+from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
 from jasper.audio_measurement.program import (
     PROGRAM_PHASE_CHECK,
     PROGRAM_PHASE_MEASURE,
@@ -36,6 +36,7 @@ from jasper.audio_measurement.program import (
 import yaml
 
 from jasper.audio_measurement.branch_program import is_branch_program
+from jasper.platform.json_fields import require_sha256_hex
 from jasper.platform.log_event import log_event
 from jasper.bass_extension.dynamic import DynamicBassDescriptor, dynamic_bass_gain_reserve_db
 from jasper.audio_routes.output_topology import OutputTopology
@@ -51,13 +52,10 @@ from .measurement import active_driver_targets
 from .test_signal_plan import MIN_DRIVER_TEST_FREQUENCY_HZ
 from .graph.bass_extension import desired_graph_approved, prove_desired_graph
 from .excitation_safety_plan import (
-    DriverSweepGeneratorPlan,
     ExcitationSafetyPlanError,
     ExcitationSafetyPlanRefusal,
-    PreparedDriverExcitationPlan,
-    RequestedDriverExcitationPlan,
-    prepare_driver_excitation_plan,
-    request_limit_rows,
+    driver_excitation_limits,
+    excitation_refusals,
     require_driver_measurement_inputs,
     resolve_driver_excitation_ceilings,
     effective_sweep_duration_limit_s,
@@ -210,43 +208,25 @@ class _ChannelRoleInconsistent(Exception):
         self.channel = channel
 
 
-def _requested_segment_plan(
-    segment: ProgramSegment,
-    *,
-    target_fingerprint: str,
-    session_volume_db: float,
-    stimulus_id: str,
-) -> RequestedDriverExcitationPlan:
-    assert segment.f1_hz is not None and segment.f2_hz is not None
-    # The band this segment ACTUALLY emits, gate included. `f1_hz`/`f2_hz` are
-    # the PARENT sweep's, which a gated channel keeps so the branches stay
-    # sample-identical where both play; judging a gated segment by them refuses
-    # a driver for frequencies the gate silences, and vice versa.
-    emitted_f1, emitted_f2 = segment_emitted_band_hz(segment)
-    amplitude = 10.0 ** (float(segment.gain_db) / 20.0)
-    duration_s = segment.n_samples / PROGRAM_SAMPLE_RATE_HZ
-    context = json_fingerprint(
-        {
-            "schema_version": 2,
-            "kind": "jts_active_program_segment_context",
-            "stimulus_id": stimulus_id,
-            "segment_id": segment.segment_id,
-            "session_volume_db": session_volume_db,
-        }
-    )
-    return RequestedDriverExcitationPlan(
-        target_fingerprint=target_fingerprint,
-        commissioning_context_fingerprint=context,
-        generator=DriverSweepGeneratorPlan(
-            f1_hz=emitted_f1,
-            f2_hz=emitted_f2,
-            amplitude=amplitude,
-            duration_s=duration_s,
-            repeat_count=1,
-            commissioning_gain_db=0.0,
-            main_volume_db=float(session_volume_db),
-        ),
-    )
+def _driver_segment_peak_dbfs(
+    band_hz: tuple[float, float], gain_db: float, duration_s: float, session_volume_db: float,
+) -> float:
+    """The segment's effective peak at the driver: its rendered amplitude plus
+    the session volume. Raises unless it is an increasing sweep of positive
+    length at non-positive gain and volume."""
+    amplitude = 10.0 ** (float(gain_db) / 20.0)
+    volume = float(session_volume_db)
+    if (
+        not all(math.isfinite(value) for value in (*band_hz, amplitude, duration_s, volume))
+        or not 0.0 < band_hz[0] < band_hz[1]
+        or not 0.0 < amplitude <= 1.0
+        or not duration_s > 0.0
+        or volume > 0.0
+    ):
+        raise ExcitationSafetyPlanError(
+            "a driver segment must be an increasing sweep at non-positive gain and volume"
+        )
+    return 20.0 * math.log10(amplitude) + volume
 
 
 def _gate_leak_ratio_ceiling(segment: ProgramSegment) -> float:
@@ -435,21 +415,20 @@ def _evaluate_program(
                 )
             )
             continue
-        requested = _requested_segment_plan(
-            segment,
-            target_fingerprint=target_fingerprint,
-            session_volume_db=session_volume_db,
-            stimulus_id=program.stimulus_id,
-        )
+        # The band this segment ACTUALLY emits, gate included. `f1_hz`/`f2_hz` are
+        # the PARENT sweep's, which a gated channel keeps so the branches stay
+        # sample-identical where both play; judging a gated segment by them refuses
+        # a driver for frequencies the gate silences, and vice versa.
+        band_hz = segment_emitted_band_hz(segment)
+        duration_s = segment.n_samples / PROGRAM_SAMPLE_RATE_HZ
+        peak = _driver_segment_peak_dbfs(band_hz, segment.gain_db, duration_s, session_volume_db)
+        require_sha256_hex(target_fingerprint, field="target_fingerprint", error=ExcitationSafetyPlanError)
         try:
-            # program_admission=True: a CHECK/MEASURE program's channel routing
+            # The proven-HP path: a CHECK/MEASURE program's channel routing
             # carries each driver's crossover filter (the tweeter's protective
-            # HP included) by construction — the proven-HP path.
-            prepared = prepare_driver_excitation_plan(
-                topology,
-                safety_profile,
-                requested,
-                program_admission=True,
+            # HP included) by construction.
+            permitted, cap, duration_limit = driver_excitation_limits(
+                topology, safety_profile, target_fingerprint, target_id=role,
             )
         except ExcitationSafetyPlanError as exc:
             reason = _map_safety_plan_error(exc)
@@ -466,8 +445,16 @@ def _evaluate_program(
                 )
             )
             continue
-        segments.append(_segment_admission(segment, prepared))
-        if not prepared.execution_allowed:
+        failed, detail = excitation_refusals(
+            band_hz=band_hz, band_ok=FrequencyBand(*band_hz).is_subset_of(permitted),
+            peak_dbfs=peak, duration_s=duration_s,
+            permitted_band=permitted, cap_dbfs=cap, duration_limit_s=duration_limit,
+        )
+        segments.append(SegmentAdmission(
+            segment.segment_id, role, int(segment.channel or 0), band_hz, peak,
+            not failed, failed, refusal_detail=detail,
+        ))
+        if failed:
             refusals.append(ProgramAdmissionRefusal.SEGMENT_OUTSIDE_LIMITS)
 
     # --- per-channel whole-file facts (recomputed from the PCM bytes) --------
@@ -540,23 +527,6 @@ def _log_program_refusal(admission: ProgramAdmission) -> None:
         segment_refusals=",".join(dict.fromkeys(
             code for segment in admission.segments for code in segment.refusals)),
         session_volume_db=admission.session_volume_db,
-    )
-
-
-def _segment_admission(
-    segment: ProgramSegment, prepared: PreparedDriverExcitationPlan
-) -> SegmentAdmission:
-    return SegmentAdmission(
-        segment_id=segment.segment_id,
-        role=segment.role or "",
-        channel=int(segment.channel or 0),
-        band=segment_emitted_band_hz(segment),
-        effective_peak_dbfs=float(prepared.requested_plan.effective_peak_dbfs),
-        execution_allowed=prepared.execution_allowed,
-        refusals=tuple(reason.value for reason in prepared.refusals),
-        refusal_detail={code.value: {"requested": value, "limit": limit}
-                        for code, value, limit, passed in request_limit_rows(prepared.request, prepared.limits)
-                        if not passed},
     )
 
 
@@ -811,21 +781,18 @@ def readmit_summed_program_from_wav(
                 for requirement in requirements
             ))
             peak = float(segment.gain_db) + session_volume_db + boost_db
-            rows = (
-                (ExcitationSafetyPlanRefusal.REQUEST_OUTSIDE_BAND.value, [low, high], [band.lower_hz, band.upper_hz], low_ok),
-                (ExcitationSafetyPlanRefusal.REQUEST_OUTSIDE_LEVEL.value, peak, cap, peak <= cap),
-                (ExcitationSafetyPlanRefusal.REQUEST_OUTSIDE_DURATION.value, segment.n_samples / program.sample_rate_hz, duration, segment.n_samples / program.sample_rate_hz <= duration),
+            failed, detail = excitation_refusals(
+                band_hz=(low, high), band_ok=low_ok, peak_dbfs=peak,
+                duration_s=segment.n_samples / program.sample_rate_hz,
+                permitted_band=band, cap_dbfs=cap, duration_limit_s=duration,
             )
-            failed = tuple(code for code, _, _, passed in rows if not passed)
-            allowed = not failed
             reasons = (ProgramAdmissionRefusal.SEGMENT_OUTSIDE_LIMITS.value, *failed) if failed else ()
             assert segment.channel is not None
             segments.append(SegmentAdmission(
-                segment.segment_id, target_id, segment.channel, (low, high), peak, allowed, reasons,
-                refusal_detail={code: {"requested": value, "limit": limit}
-                                for code, value, limit, passed in rows if not passed},
+                segment.segment_id, target_id, segment.channel, (low, high), peak, not failed, reasons,
+                refusal_detail=detail,
             ))
-            if not allowed:
+            if failed:
                 refusals.append(ProgramAdmissionRefusal.SEGMENT_OUTSIDE_LIMITS)
     channel_facts = []
     for channel in range(program.channels):

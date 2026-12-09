@@ -8,7 +8,7 @@ it against (#2921).
 A synchronized sweep realizes at the NEAREST phase-closing length, so a request
 that equals its ceiling can land just above it: 150-4000 Hz asked for the
 composer's nominal 4.0 s realizes 4.00577 s, 5.8 ms over a declared 4.0 s
-limit, and ``prepare_driver_excitation_plan`` refused the whole program
+limit, and program admission refused the whole program
 (``program_segment_outside_limits``). It was deterministic -- it killed the arm
 walk 2-for-2 on jts3 -- and no declaration edit could raise the tweeter's
 ceiling, whose effective limit is the CODE-side ``driver_sweep_duration_s``
