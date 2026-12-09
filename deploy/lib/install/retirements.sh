@@ -23,6 +23,8 @@ JASPER_RETIRED_FILES=(
     "/usr/local/lib/jasper/jasper-apple-dongle.sh"
     "/var/lib/jasper/wake_corpus_bridge.env"
     "/var/lib/jasper/control_token"
+    "/etc/systemd/system/jasper-turntable-autostop@.service"
+    "/etc/udev/rules.d/99-jasper-turntable-autostop.rules"
 )
 
 retire_leftovers() {

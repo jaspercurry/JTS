@@ -1479,10 +1479,6 @@ _stage_streambox_unit_files() {
     install_hid_accessory_unit_files
     install_voice_unit_files
     install_audio_output_recovery_unit_files
-    if [[ -f "${SYSTEMD_DIR}/jasper-turntable-autostop@.service" ]]; then
-        _install_file_rows \
-            "0644 deploy/systemd/jasper-turntable-autostop@.service ${SYSTEMD_DIR}/jasper-turntable-autostop@.service"
-    fi
 }
 
 install_streambox_systemd_units() {
@@ -1541,17 +1537,9 @@ _stage_full_unit_files() {
     install_grouping_unit_files
 
     install_audio_output_recovery_unit_files
-    # Microphone-rig guard: a CH340 tty hot-plug starts one
-    # bounded identity-check-and-stop attempt. It is never enabled or polled.
-    install -m 0644 \
-        "${REPO_DIR}/deploy/systemd/jasper-turntable-autostop@.service" \
-        "${SYSTEMD_DIR}/jasper-turntable-autostop@.service"
     install -m 0644 \
         "${REPO_DIR}/deploy/udev/99-jasper-aec-reconcile.rules" \
         /etc/udev/rules.d/99-jasper-aec-reconcile.rules
-    install -m 0644 \
-        "${REPO_DIR}/deploy/udev/99-jasper-turntable-autostop.rules" \
-        /etc/udev/rules.d/99-jasper-turntable-autostop.rules
 
     install_renderer_source_unit_files
 
