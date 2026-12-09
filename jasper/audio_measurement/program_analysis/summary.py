@@ -9,7 +9,6 @@ from __future__ import annotations
 import math
 from typing import Any, Mapping
 
-from jasper.audio_measurement import gate_disclosure
 from .check import channel_map_isolation_db
 from .model import DRIVER_SNR_ALIGNMENT_KEY, DriverResponse, TIMING_NEEDS_MEASUREMENT
 from .response import polarity_label
@@ -53,26 +52,11 @@ def _snr_verdict_of(block: Mapping[str, Any] | None) -> str | None:
 
 
 def _gate_floor_source_of(response: "DriverResponse | None") -> str | None:
-    """WHY this capture's gate window is what it is.
-
-    ``window_ms`` alone can't distinguish the two states, which print
-    identically: ``FLOOR_MEASURED`` (a reflection onset was found) vs
-    ``FLOOR_SEARCH_BOUND`` (the search ran to its bound without finding one
-    and was CAPPED). ``None`` for an ungateable capture.
-    """
+    """``FLOOR_SEARCH_BOUND`` for a gated capture; ``None`` for an ungateable one."""
     if response is None:
         return None
     source = response.gating.get("floor_source") if response.gating else None
     return str(source) if isinstance(source, str) else None
-
-
-def _gate_disclosure_of(response: "DriverResponse | None") -> str | None:
-    """The gate's provenance as a SENTENCE, for the retained sidecar
-    (rendered by the one writer, :func:`gate_disclosure.describe_gate`).
-    """
-    if response is None or not response.gating:
-        return None
-    return gate_disclosure.describe_gate(response.gating)
 
 
 def analysis_diagnostic_summary(analysis: Any) -> dict[str, Any]:
@@ -173,7 +157,6 @@ def analysis_diagnostic_summary(analysis: Any) -> dict[str, Any]:
         role = resp.role
         out[f"{role}_gate_window_ms"] = gate_window_ms(resp)
         out[f"{role}_gate_floor_source"] = _gate_floor_source_of(resp)
-        out[f"{role}_gate_disclosure"] = _gate_disclosure_of(resp)
         out[f"{role}_validity_floor_hz"] = resp.validity_floor_hz
         if resp.snr is not None:
             worst = resp.snr.get("worst_relevant") or {}
@@ -252,7 +235,6 @@ def analysis_diagnostic_summary(analysis: Any) -> dict[str, Any]:
     if summed_response is not None:
         out["verify_gate_window_ms"] = gate_window_ms(summed_response)
         out["verify_gate_floor_source"] = _gate_floor_source_of(summed_response)
-        out["verify_gate_disclosure"] = _gate_disclosure_of(summed_response)
         out["verify_validity_floor_hz"] = summed_response.validity_floor_hz
 
     tracking = getattr(analysis, "verify_tracking", None)

@@ -77,7 +77,7 @@ def gate(
 
     Deliberately not
     :func:`~jasper.audio_measurement.gating.gate_impulse_response`, whose
-    window is sized from a DETECTED reflection: the length here is the
+    window is sized from the declared room: the length here is the
     caller's, so a control's known answer and the capture it is injected into
     are read through the identical window. Same shape family — flat to the
     peak, decaying half-Hann after it, raised-cosine fade into any lead.
