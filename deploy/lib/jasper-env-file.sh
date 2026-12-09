@@ -187,7 +187,7 @@ jasper_env_lock_path() {
 #
 # NOTHING acts on the lock by name: a jasper-group process can swap a symlink
 # into that 0770 directory between two lookups, and a by-name `touch`/`chmod`
-# lands on its target (transit.env, control_token). So mode and group are only
+# lands on its target (transit.env, household_secret). So mode and group are only
 # ever published on a descriptor, and only on one this call created: bash adds
 # O_EXCL under noclobber solely when its pre-open stat FAILS, so a raced
 # symlink to a DEVICE is opened and followed, and the descriptor is re-checked

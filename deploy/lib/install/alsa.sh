@@ -27,7 +27,7 @@ select_audio_hardware_roles() {
     fi
     echo "  Output DAC: CARD=${OUTPUT_DAC_CARD}"
     echo "  Output DAC id: ${OUTPUT_DAC_ID}"
-    export DONGLE_CARD APPLE_DONGLE_PRESENT APPLE_DONGLE_SERVICE_CARD
+    export DONGLE_CARD APPLE_DONGLE_PRESENT
     export OUTPUT_DAC_CARD OUTPUT_DAC_ID OUTPUT_DAC_RECOGNIZED
 }
 

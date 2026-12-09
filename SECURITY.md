@@ -33,35 +33,42 @@ Include:
 
 ## Current Security Model
 
-JTS assumes a trusted household LAN and local physical ownership of the
-speaker. It does not currently ship full authentication or HTTPS for
-local setup pages.
+**The local network is the trust boundary.** The speaker has no login.
+Its web pages and its control API use plain HTTP. Any device on the same
+network can read the speaker's pages and control it: change settings,
+pause the assistant, restart, reboot or power it off. Put the speaker on
+a network you trust. [ADR-0451](docs/adr/0451-the-lan-is-the-trust-boundary.md)
+records this decision.
 
-The `jasper-control` API binds `0.0.0.0:8780` directly (LAN-reachable
-on all interfaces, not loopback-only — nginx additionally proxies a
-subset of routes for same-origin browser access) and rejects
-obvious browser-origin and DNS-rebinding abuse via
-`jasper/net/http_security.py` (`management_read_allowed` /
-`mutating_request_allowed`), caps request sizes, and avoids logging
-credentials. The nginx-fronted setup wizards under `jasper/web/` share
-those guards on state-changing requests and GET routes. A
-DNS-rebinding / cross-site browser should not be able to read masked
-wizard pages, write Wi-Fi PSKs, Home Assistant tokens, or API keys, or
-trigger reboots through a wizard.
+What the speaker does defend against is a hostile web page in a browser
+on that network. The `jasper-control` API binds `0.0.0.0:8780` directly
+(LAN-reachable on all interfaces, not loopback-only — nginx additionally
+proxies a subset of routes for same-origin browser access) and rejects
+cross-site and DNS-rebinding requests via `jasper/net/http_security.py`
+(`management_read_allowed` / `mutating_request_allowed`): every GET must
+pass the Host and Fetch Metadata checks, and every POST must pass the
+Host, Origin and Fetch Metadata checks, before any route runs. It also
+caps request sizes and avoids logging credentials. The nginx-fronted
+setup wizards under `jasper/web/` share those guards and add a
+double-submit CSRF token (SameSite=Strict cookie) on every state-changing
+request. A DNS-rebinding / cross-site browser should not be able to read
+masked wizard pages, write Wi-Fi PSKs, Home Assistant tokens, or API
+keys, or trigger reboots. The Origin must match the request's host and
+port. These guards do not stop a program on the LAN that sends its own
+requests (for example `curl`), nor a form POST from a very old browser
+that sends neither `Origin` nor `Sec-Fetch-Site`.
 
 ### Threat model — what network position gets you
 
-Any device already on the trusted LAN can use the low-impact management
-APIs without authentication: changing volume (`POST /volume/set`,
-`/volume/adjust`, `/volume/mute`) and AEC mode/profile/threshold (`POST
-/aec/leg`, `/aec/profile`, `/aec/threshold`). This is
-deliberate: supported accessories, Home Assistant, Shortcuts-style automations, and
-other household integrations use the same trusted-LAN posture. The
-highest-impact mutations — reboot / poweroff, voice/audio restart, the
-voice-assistant pause, live USB microphone export, and multiroom rewiring —
-require an auto-generated control token (see "Control token" below).
-Browser-origin attacks are a different class and are blocked with Host / Origin
-/ Fetch Metadata checks plus CSRF.
+Any device already on the LAN can use every `jasper-control` route
+without a credential, except `/grouping/set` on a paired speaker (see
+below): volume, transport and source; AEC mode, profile and
+threshold; the voice-assistant pause (`POST /mic/mute`); USB microphone
+export; microphone firmware update; restart, reboot and power-off; and
+the measurement hold. Supported accessories, Home Assistant and
+Shortcuts-style automations use the same access. Browser-origin attacks
+are a different class and are blocked with Host / Origin / Fetch
+Metadata checks plus CSRF, as above.
 
 Setup wizards submit API keys, Home Assistant tokens, and Wi-Fi PSKs
 over plain HTTP on the LAN. nginx serves the whole management UI over
@@ -83,76 +90,15 @@ reconnect without reopening pairing.
 
 The peering arbitration gossip (multicast UDP) is unauthenticated LAN
 traffic today; a device on the same LAN can spoof those messages. The
-cross-device multiroom **grouping** control path (`POST /grouping/set`)
-is separately authenticated by a shared **household credential** minted
-at the bond — a static bearer in an `X-JTS-Household` header (HMAC
-request-signing was considered and rejected for that HTTP path). A
-future HMAC over the peering gossip could reuse that same household
-secret.
-
-### Control token
-
-The highest-impact `jasper-control` mutations require a shared **control
-token**, and it is **on by default and invisible** to the household:
-`jasper-control` auto-generates the token at startup
-(`/var/lib/jasper/control_token`, mode `0640` group `jasper`, a
-`secrets.token_urlsafe(32)` value, never logged), and the management UI
-delivers it to the dashboard
-automatically (embedded in each page behind the read guard, read by
-`http.js`) — nobody sees or types anything. The gated routes:
-
-- `POST /system/poweroff` / `POST /system/reboot` — power off / reboot.
-- `POST /system/restart/voice` / `POST /system/restart/audio` — restart the
-  assistant / the audio chain.
-- `POST /system/audio-quality` — rewrites the resampler choice, re-renders
-  `asound.conf`, and restarts every music renderer.
-- `POST /system/usb-latency` — changes the USB buffer target and reconciles the
-  CamillaDSP coupling, pausing audio for every listener.
-- `POST /usb-forensics` — enable/disable the bounded USB sampler, freeze its
-  local evidence, or request the gadget-only repair restart.
-- `POST /mic/mute` — the legacy route behind the dashboard's Voice assistant
-  Pause/Resume control. It stops JTS wake detection and voice capture; it does
-  not stop an independently enabled USB microphone export.
-- `POST /aec/usb-mic` — exposes or removes the selected computer-microphone
-  source on the attached USB host.
-- `POST /aec/usb-mic-leg` — chooses which server-advertised
-  computer-microphone source reaches the attached USB host.
-- `POST /aec/firmware/update` — downloads and flashes microphone firmware
-  over DFU.
-- `POST /aec/commission` — starts the audible chip-AEC re-measurement
-  oneshot, which stops voice and the AEC stack for minutes.
-- `POST /measurement/hold` / `POST /measurement/release` — take or drop the
-  cross-process measurement mutex. A hold gates household volume observations
-  and locks out every other measurement; a release can un-gate somebody's live
-  capture mid-sweep.
-- `POST /grouping/set` — rewires multiroom output routing. This route
-  **additionally** accepts a distinct **household credential**
-  (`X-JTS-Household`) for the cross-device bond fan-out — a paired peer
-  or the autonomous re-group path authenticates with that instead of the
-  per-device token.
-
-A gated request without a matching `X-JTS-Token` header gets a `403
-{"error":"control_token_required"}` (compared in constant time via
-`hmac.compare_digest`). **Volume, transport, source, and ordinary AEC tuning
-knobs stay ungated** — low-impact accessory controls, which remotes rely on and
-which never call the gated routes. USB microphone export/source selection and
-the XVF3800 firmware-update route are the privacy/hardware-sensitive exceptions
-under `/aec`.
-
-**What it does and does not protect.** Because the token is auto-delivered to
-the dashboard over the same LAN, a determined device on the LAN that fetches the
-page can read it too. So the token is **defense-in-depth against drive-by, CSRF,
-and casual curl** of the destructive (annoyance-class) routes — not a hard
-boundary against a compromised LAN device, and not a substitute for network
-isolation or HTTPS. The serious threats (secret theft, persistence, pivot) are
-contained by the daemon hardening / privilege separation,
-not by this token.
-
-Operators can inspect or rotate the value with `sudo jasper-control-token
---show` / `--disable` (disabling reverts to the unauthenticated trusted-LAN
-posture until `jasper-control` starts and recreates it); curl, Home Assistant,
-and scripts pass `-H "X-JTS-Token: <token>"`.
-`jasper-doctor` reports the gate posture, never the secret.
+cross-device multiroom **grouping** route (`POST /grouping/set`) checks
+a shared **household credential** minted at the bond — a static bearer
+in an `X-JTS-Household` header, compared in constant time. A speaker
+that was never paired has no household credential, and its
+`/grouping/set` accepts any LAN caller until it is paired: the first
+bond hands out the credential over that same route. A paired speaker
+refuses a `/grouping/set` without the matching header with `403
+{"error":"household_credential_required"}`. A future HMAC over the
+peering gossip could reuse that same household secret.
 
 Diagnostic scripts redact environment-style secret assignments in their
 log/config snapshots before writing logs or bundles to disk. Wake-event
@@ -165,8 +111,8 @@ hand-authoring CamillaDSP configs — a prebuilt binary fetched unmodified
 from `HEnquist/camillagui-backend` releases, run root-backed
 (`ReadWritePaths=/etc/camilladsp /var/lib/camillagui /var/log`). It is a
 separate service chain from `jasper-control` and the `jasper/web/`
-wizards: nginx does not front it, so it carries none of the Host/Origin,
-CSRF, or control-token guards those surfaces share. Through it, an
+wizards: nginx does not front it, so it carries none of the Host/Origin
+or CSRF guards those surfaces share. Through it, an
 operator can author and live-apply any CamillaDSP config for any device,
 including one that omits or raises `devices.volume_limit` above JTS's
 0 dB safety ceiling — CamillaGUI has no knowledge of that convention.

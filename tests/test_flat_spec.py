@@ -25,7 +25,6 @@ Two vocabulary points the assertions lean on throughout:
 """
 from __future__ import annotations
 
-import inspect
 import json
 import math
 
@@ -38,10 +37,8 @@ from jasper.active_speaker.flat_spec import (
     REFERENCE_BAND_HZ,
     SPEC_BANDS,
     BandResult,
-    ConvergenceResidual,
     FlatSpecReport,
     evaluate_flat_spec,
-    spec_convergence_residual,
 )
 from jasper.audio_measurement import gating
 from jasper.audio_measurement.spatial_combine import merged_true_intervals
@@ -431,9 +428,6 @@ def test_to_dict_round_trip_stability_keys_and_types():
         # clamps above, but it clamps nothing -- it marks bands.
         "entanglement_floor_hz",
         "entanglement_floor_source",
-        # The frame the bands' gate fields are stated in. Stamped by a reader
-        # holding the round's captures, never by this module.
-        "gate_sweep_frame",
     }
     assert type(d["reference_db"]) is float
     assert type(d["overall_within_target"]) is bool
@@ -454,9 +448,6 @@ def test_to_dict_round_trip_stability_keys_and_types():
     # No entanglement floor supplied.
     assert d["entanglement_floor_hz"] is None
     assert d["entanglement_floor_source"] == gating.ENTANGLEMENT_SOURCE_UNKNOWN
-    # No sweep has read this report, so it carries no frame and no band
-    # carries a gate number -- pinned below beside the band keys.
-    assert d["gate_sweep_frame"] is None
 
     assert isinstance(d["bands"], list)
     assert len(d["bands"]) == len(SPEC_BANDS)
@@ -487,26 +478,7 @@ def test_to_dict_round_trip_stability_keys_and_types():
             # #3495: where inside this band the ROOM, not the window choice,
             # bounds what a gate can separate. Disclosure beside the grade.
             "room_entangled_below_hz",
-            # The gate ladder's read at THIS band's own worst bin -- room or
-            # speaker. Stamped afterwards by a reader holding the round's
-            # captures, so this module always emits them as None.
-            "gate_sensitivity_db",
-            "sigma_growth_ratio",
-            "n_valid_rungs",
-            "gate_sensitivity_note",
-            "gate_sensitivity_detail",
-            # #3564: the ladder's own room/speaker verdict at that same bin,
-            # beside the numbers it was read from.
-            "gate_window_verdict",
-            "gate_window_verdict_reasons",
         }
-        assert band_dict["gate_sensitivity_db"] is None
-        assert band_dict["sigma_growth_ratio"] is None
-        assert band_dict["n_valid_rungs"] is None
-        assert band_dict["gate_sensitivity_note"] is None
-        assert band_dict["gate_sensitivity_detail"] is None
-        assert band_dict["gate_window_verdict"] is None
-        assert band_dict["gate_window_verdict_reasons"] is None
         for key in (
             "f_lo_hz",
             "f_hi_hz",
@@ -546,103 +518,6 @@ def test_to_dict_round_trip_stability_keys_and_types():
     # happens to subclass float so it would NOT be caught here, which is
     # exactly why the `type(...) is float` checks above exist too).
     json.dumps(d)
-
-
-def test_from_dict_round_trips_and_field_count_is_pinned():
-    """The inverse of `to_dict`: `from_dict(report.to_dict()) == report`.
-
-    A caller that persists these reports (issue #2769's round-grading views
-    among them) needs one owner for this round trip rather than a private
-    per-caller rehydration -- the trap that motivated `from_dict` existing at
-    all was two independent copies of this exact logic already living in the
-    repo, each one more chance to drift from `to_dict`'s actual shape.
-
-    Two tripwires, not one: the field COUNT of each dataclass is pinned, so
-    a field added to `BandResult` or `FlatSpecReport` without a matching
-    `to_dict`/`from_dict` update fails this test immediately by count alone;
-    and every field is given a NON-DEFAULT value before the round trip, so a
-    field silently dropped by `to_dict` (and therefore invisible to
-    `from_dict`) produces a report that differs from the original rather
-    than one that happens to match by coincidence of a shared default.
-    """
-    import dataclasses
-
-    assert len(dataclasses.fields(BandResult)) == 24
-    assert len(dataclasses.fields(FlatSpecReport)) == 13
-
-    band = BandResult(
-        f_lo_hz=100.0, f_hi_hz=200.0, tolerance_db=1.5,
-        max_deviation_db=-2.0, max_deviation_hz=150.0, rms_deviation_db=1.0,
-        n_bins=10, n_excluded=1, evaluable=True, within_target=False,
-        level_deviation_db=0.5, max_ripple_db=-1.5, max_ripple_hz=160.0,
-        graded_lo_hz=110.0, graded_hi_hz=190.0, max_at_graded_edge=True,
-        room_entangled_below_hz=150.0,
-        gate_sensitivity_db=-1.25, sigma_growth_ratio=2.4, n_valid_rungs=5,
-        gate_sensitivity_note="short_rung_sigma_is_zero",
-        gate_sensitivity_detail={"reason": "round_no_captures", "round_dir": "/r"},
-        gate_window_verdict="moved",
-        gate_window_verdict_reasons=("sigma_growth", "depth_delta"),
-    )
-    report = FlatSpecReport(
-        reference_db=-20.0, bands=(band,), overall_within_target=False,
-        excluded_intervals=((300.0, 310.0),), best_effort_above_hz=16000.0,
-        smoothing_fraction=6, trusted_floor_hz=142.86,
-        reference_band_hz=(250.0, 8000.0),
-        trusted_ceiling_hz=15000.0,
-        graded_band_hz=(142.86, 15000.0),
-        entanglement_floor_hz=1000.0,
-        entanglement_floor_source=gating.ENTANGLEMENT_SOURCE_DECLARED,
-        gate_sweep_frame={"rungs_ms": [3.0, 20.0], "n_fft": 65536},
-    )
-    assert FlatSpecReport.from_dict(report.to_dict()) == report
-
-    # A report predating the #1857/#2551 optional fields (all five `None` on
-    # BandResult, `trusted_floor_hz=None`, default `reference_band_hz`)
-    # rehydrates to the dataclass's own defaults, not a fabricated value.
-    bare_band = BandResult(
-        f_lo_hz=100.0, f_hi_hz=200.0, tolerance_db=1.5,
-        max_deviation_db=-2.0, max_deviation_hz=150.0, rms_deviation_db=1.0,
-        n_bins=10, n_excluded=1, evaluable=True, within_target=False,
-    )
-    bare_report = FlatSpecReport(
-        reference_db=-20.0, bands=(bare_band,), overall_within_target=False,
-        excluded_intervals=(), best_effort_above_hz=16000.0, smoothing_fraction=3,
-    )
-    assert FlatSpecReport.from_dict(bare_report.to_dict()) == bare_report
-
-
-def test_from_dict_raises_on_a_document_missing_an_original_vintage_field():
-    """The mutation this guards against: an earlier version of ``from_dict``
-    read every field with ``.get()``, so a document missing an
-    original-vintage (#1741) field silently rehydrated a plausible-looking
-    default instead of raising -- ``excluded_intervals`` defaulted to ``()``
-    (reads as "nothing was excluded" when the truth is "the field was
-    lost"), and ``BandResult.within_target`` defaulted to ``None`` (reads as
-    "unevaluable" when the truth is the same). Both must now raise
-    ``KeyError``, not rehydrate.
-    """
-    band = BandResult(
-        f_lo_hz=100.0, f_hi_hz=200.0, tolerance_db=1.5,
-        max_deviation_db=-2.0, max_deviation_hz=150.0, rms_deviation_db=1.0,
-        n_bins=10, n_excluded=1, evaluable=True, within_target=False,
-    )
-    report = FlatSpecReport(
-        reference_db=-20.0, bands=(band,), overall_within_target=False,
-        excluded_intervals=((300.0, 310.0),), best_effort_above_hz=16000.0,
-        smoothing_fraction=3,
-    )
-    raw = report.to_dict()
-    assert "excluded_intervals" in raw  # sanity: the field really is there to remove
-
-    corrupted = dict(raw)
-    del corrupted["excluded_intervals"]
-    with pytest.raises(KeyError, match="excluded_intervals"):
-        FlatSpecReport.from_dict(corrupted)
-
-    band_raw = dict(raw["bands"][0])
-    del band_raw["within_target"]
-    with pytest.raises(KeyError, match="within_target"):
-        BandResult.from_dict(band_raw)
 
 
 # --------------------------------------------------------------------------- #
@@ -1094,138 +969,6 @@ def test_the_reference_cannot_be_moved_by_a_band_above_it():
 
 
 # --------------------------------------------------------------------------- #
-# spec_convergence_residual -- the S3 convergence guard (PR-6a)
-# --------------------------------------------------------------------------- #
-
-
-def _hand_pooled_rms(
-    spec_smoothed_db: np.ndarray, reference_db: float, indices: list[int]
-) -> float:
-    """Independent re-derivation of the pooled residual: RMS deviation over
-    the named bins, computed straight from the curve rather than from the
-    report's per-band figures the module reassembles."""
-    diffs = [float(spec_smoothed_db[i]) - reference_db for i in indices]
-    return math.sqrt(sum(d * d for d in diffs) / len(diffs))
-
-
-def test_convergence_residual_flat_curve_is_zero():
-    report = evaluate_flat_spec(_FREQS_HZ, _flat_db(-30.0))
-    residual = spec_convergence_residual(report)
-    assert isinstance(residual, ConvergenceResidual)
-    assert residual.evaluable is True
-    assert residual.rms_db == pytest.approx(0.0, abs=1e-12)
-    # Every spec-band bin counted, none excluded; the best-effort bins above
-    # 16 kHz are never in scope.
-    assert residual.n_bins == len(_BAND1_IDX + _BAND2_IDX + _BAND3_IDX) == 12
-    assert residual.n_excluded == 0
-
-
-def test_convergence_residual_matches_a_hand_computed_pooled_rms():
-    """The pooled figure equals the RMS over the union of the spec bands'
-    non-excluded bins, recomputed here from the curve. This is what pins the
-    ``sqrt(sum(n_b * rms_b**2) / sum(n_b))`` reassembly as exact rather than
-    approximately right."""
-    db = _flat_db(-30.0)
-    db[_BAND1_IDX[1]] += 2.0
-    db[_BAND2_IDX[2]] -= 3.0
-    db[_BAND3_IDX[0]] += 4.5
-    db[13] += 30.0  # best-effort region, must not move the answer
-
-    report = evaluate_flat_spec(_FREQS_HZ, db)
-    residual = spec_convergence_residual(report)
-    expected = _hand_pooled_rms(
-        db, report.reference_db, _BAND1_IDX + _BAND2_IDX + _BAND3_IDX
-    )
-    assert residual.rms_db == pytest.approx(expected, rel=1e-12)
-    assert residual.n_bins == 12
-
-
-def test_convergence_residual_honors_the_exclusion_mask():
-    """A masked bin is not merely down-weighted, it is absent -- so an
-    arbitrarily deep excluded dip cannot move the number, and the dropped
-    bins are reported."""
-    db = _flat_db(-30.0)
-    mask = np.zeros(_FREQS_HZ.shape, dtype=bool)
-    mask[_BAND3_IDX[1]] = True
-
-    clean = spec_convergence_residual(evaluate_flat_spec(_FREQS_HZ, db, mask))
-
-    db[_BAND3_IDX[1]] = -60.0
-    dipped = spec_convergence_residual(evaluate_flat_spec(_FREQS_HZ, db, mask))
-
-    assert dipped.rms_db == pytest.approx(clean.rms_db, rel=1e-12)
-    assert dipped.rms_db == pytest.approx(0.0, abs=1e-12)
-    assert dipped.n_bins == 11
-    assert dipped.n_excluded == 1
-
-
-def test_convergence_residual_counts_excluded_bins_of_an_unevaluable_band():
-    """A band the mask emptied contributes nothing to the RMS but its bins
-    still show up in ``n_excluded`` -- the whole point of carrying the
-    counts."""
-    db = _flat_db(-30.0)
-    mask = np.zeros(_FREQS_HZ.shape, dtype=bool)
-    mask[_BAND3_IDX] = True
-
-    report = evaluate_flat_spec(_FREQS_HZ, db, mask)
-    assert report.bands[2].evaluable is False
-
-    residual = spec_convergence_residual(report)
-    assert residual.evaluable is True
-    assert residual.n_bins == 8
-    assert residual.n_excluded == 4
-
-
-def test_convergence_residual_with_no_evaluable_band_is_none_not_zero():
-    """"Unevaluable is a first-class outcome" applies here too: no bins
-    means no residual, never a residual of 0.0 for a spectrum nothing was
-    measured in.
-
-    The report is built by hand because ``evaluate_flat_spec`` **cannot**
-    produce this state: :data:`REFERENCE_BAND_HZ` is exactly
-    ``SPEC_BANDS[0] union SPEC_BANDS[1]``, so a call that did not raise on
-    an empty reference band left at least one counted bin behind. The guard
-    exists for a report that arrives from somewhere else -- hand-built here,
-    rehydrated from persistence in the plan's PR-6b -- where a
-    ZeroDivisionError would be the alternative.
-    """
-    empty_band = BandResult(
-        f_lo_hz=250.0, f_hi_hz=2000.0, tolerance_db=1.5,
-        max_deviation_db=None, max_deviation_hz=None, rms_deviation_db=None,
-        n_bins=7, n_excluded=7, evaluable=False, within_target=None,
-    )
-    report = FlatSpecReport(
-        reference_db=-30.0,
-        bands=(empty_band,),
-        overall_within_target=False,
-        excluded_intervals=(),
-        best_effort_above_hz=BEST_EFFORT_ABOVE_HZ,
-        smoothing_fraction=3,
-    )
-    residual = spec_convergence_residual(report)
-    assert residual.rms_db is None
-    assert residual.evaluable is False
-    assert residual.n_bins == 0
-    assert residual.n_excluded == 7
-    assert residual.to_dict() == {
-        "rms_db": None, "n_bins": 0, "n_excluded": 7, "evaluable": False,
-    }
-
-
-def test_convergence_residual_ignores_the_best_effort_region():
-    """Bins at or above :data:`BEST_EFFORT_ABOVE_HZ` are never specced, so a
-    top octave the speaker cannot reach must not be able to stall the loop.
-    """
-    quiet_top = _flat_db(-30.0)
-    loud_top = quiet_top.copy()
-    loud_top[12:] += 25.0  # 16 k / 18 k / 20 k -- all best-effort
-
-    assert spec_convergence_residual(
-        evaluate_flat_spec(_FREQS_HZ, loud_top)
-    ) == spec_convergence_residual(evaluate_flat_spec(_FREQS_HZ, quiet_top))
-
-
-# --------------------------------------------------------------------------- #
 # #2599 -- an extremum sitting on the trusted floor's own cut edge
 # --------------------------------------------------------------------------- #
 
@@ -1433,134 +1176,3 @@ def test_evaluate_flat_spec_refuses_a_provenance_it_cannot_publish(floor_hz, sou
         )
 
 
-def test_a_pre_3495_document_rehydrates_as_unknown_and_unmarked():
-    """The keys are new, so every banked report predates them. Their absence
-    must read as UNKNOWN -- ``None`` floor, ``unknown`` source, no band marked
-    -- and never as a report that was evaluated and found clear of the room.
-    """
-    report = evaluate_flat_spec(
-        _FREQS_HZ,
-        _flat_db(),
-        entanglement_floor_hz=1000.0,
-        entanglement_floor_source=gating.ENTANGLEMENT_SOURCE_MEASURED,
-    )
-    raw = report.to_dict()
-    del raw["entanglement_floor_hz"]
-    del raw["entanglement_floor_source"]
-    for band in raw["bands"]:
-        del band["room_entangled_below_hz"]
-
-    older = FlatSpecReport.from_dict(raw)
-    assert older.entanglement_floor_hz is None
-    assert older.entanglement_floor_source == gating.ENTANGLEMENT_SOURCE_UNKNOWN
-    assert all(band.room_entangled_below_hz is None for band in older.bands)
-    assert older.overall_within_target == report.overall_within_target
-
-
-def test_a_pre_gate_sweep_document_rehydrates_as_never_swept():
-    """A banked report predating the gate fields must read as NOT MEASURED --
-    no numbers, no verdict and no note -- never as a round whose worst bins
-    were swept and found window-invariant.
-    """
-    report = evaluate_flat_spec(_FREQS_HZ, _flat_db())
-    raw = report.to_dict()
-    del raw["gate_sweep_frame"]
-    for band in raw["bands"]:
-        for key in (
-            "gate_sensitivity_db",
-            "sigma_growth_ratio",
-            "n_valid_rungs",
-            "gate_sensitivity_note",
-            "gate_window_verdict",
-            "gate_window_verdict_reasons",
-        ):
-            del band[key]
-
-    older = FlatSpecReport.from_dict(raw)
-    assert older.gate_sweep_frame is None
-    assert all(band.gate_sensitivity_db is None for band in older.bands)
-    assert all(band.sigma_growth_ratio is None for band in older.bands)
-    assert all(band.n_valid_rungs is None for band in older.bands)
-    assert all(band.gate_sensitivity_note is None for band in older.bands)
-    assert all(band.gate_window_verdict is None for band in older.bands)
-    assert all(band.gate_window_verdict_reasons is None for band in older.bands)
-    assert older.overall_within_target == report.overall_within_target
-
-
-@pytest.mark.parametrize("stored", [7.0, "a frame", ["rungs_ms"], True])
-def test_a_gate_sweep_frame_that_is_not_a_mapping_rehydrates_as_absent(stored):
-    """A frame no reader can index is the same evidence as no frame at all,
-    and must not rehydrate as one that looks present.
-    """
-    raw = evaluate_flat_spec(_FREQS_HZ, _flat_db()).to_dict()
-    raw["gate_sweep_frame"] = stored
-    assert FlatSpecReport.from_dict(raw).gate_sweep_frame is None
-
-
-@pytest.mark.parametrize(
-    ("floor_hz", "source"),
-    [
-        (None, gating.ENTANGLEMENT_SOURCE_DECLARED),
-        # A word outside the vocabulary leaves the source unknown; the number
-        # beside it must not survive that.
-        (1000.0, "surveyed"),
-    ],
-)
-def test_a_document_whose_floor_and_source_disagree_rehydrates_as_unknown(
-    floor_hz, source
-):
-    """This seam takes the LENIENT door, and what comes out survives the
-    strict one.
-
-    ``evaluate_flat_spec`` refuses a known floor with no provenance and a
-    provenance with no floor. A document carrying one is corrupt in exactly
-    that way, and rehydrating it verbatim would build a report that raises the
-    moment anything re-grades in its frame. Which pairs are refusable is
-    pinned on ``gating.EntanglementFloor``, not here.
-    """
-    raw = evaluate_flat_spec(
-        _FREQS_HZ,
-        _flat_db(),
-        entanglement_floor_hz=1000.0,
-        entanglement_floor_source=gating.ENTANGLEMENT_SOURCE_MEASURED,
-    ).to_dict()
-    raw["entanglement_floor_hz"] = floor_hz
-    raw["entanglement_floor_source"] = source
-
-    rehydrated = FlatSpecReport.from_dict(raw)
-
-    assert rehydrated.entanglement_floor_hz is None
-    assert rehydrated.entanglement_floor_source == gating.ENTANGLEMENT_SOURCE_UNKNOWN
-    # It survives the seam it was coerced for.
-    evaluate_flat_spec(_FREQS_HZ, _flat_db(), **rehydrated.frame_kwargs)
-
-
-def test_a_reports_frame_is_the_evaluators_own_clamp_and_floor_keywords():
-    """``frame_kwargs`` is splatted at every re-grade site, so its keys are a
-    contract with ``evaluate_flat_spec``'s signature rather than a convenience.
-
-    Asserted on the key SET, not on values: what a re-grade must not be able to
-    do is state three of the four and quietly take a default for the fourth.
-    """
-    report = evaluate_flat_spec(
-        _FREQS_HZ,
-        _flat_db(),
-        trusted_floor_hz=200.0,
-        trusted_ceiling_hz=16000.0,
-        entanglement_floor_hz=1000.0,
-        entanglement_floor_source=gating.ENTANGLEMENT_SOURCE_DECLARED,
-    )
-
-    assert set(report.frame_kwargs) == {
-        "trusted_floor_hz",
-        "trusted_ceiling_hz",
-        "entanglement_floor_hz",
-        "entanglement_floor_source",
-    }
-    assert set(report.frame_kwargs) <= set(
-        inspect.signature(evaluate_flat_spec).parameters
-    )
-    # A re-grade in this frame reports the same frame back.
-    assert evaluate_flat_spec(
-        _FREQS_HZ, _flat_db(), **report.frame_kwargs
-    ).frame_kwargs == report.frame_kwargs

@@ -8,14 +8,13 @@ Pure computation. One question: does this spatially-combined,
 1/3-oct-smoothed magnitude curve meet the flat-linearization spec? The
 caller supplies the curve, its axis and an optional exclusion mask;
 nothing here combines, smooths, detects interference, or holds gate
-policy. :func:`spec_convergence_residual` is a further reading of the SAME
-report, lifted from it rather than recomputed. See ADR-0194.
+policy. See ADR-0194.
 """
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Any, Mapping
+from typing import Any
 
 import numpy as np
 
@@ -58,18 +57,6 @@ class BandResult:
     its worst bin at that edge, so ``max_deviation_db`` is a lower bound
     (disclosure only). ``room_entangled_below_hz``: upper edge of this
     band's room-entangled sub-span, disclosure only.
-
-    The seven ``gate_*`` fields are DISCLOSURE ONLY, carried by a report
-    that was stamped with a gate sweep — nothing here computes or reads
-    them. ``gate_sensitivity_db``: the
-    gate sweep's null-model-corrected delta at this band's worst bin.
-    ``sigma_growth_ratio``: across-pose sigma at the longest
-    resolution-valid rung over the shortest, same bin. ``n_valid_rungs``:
-    how many ladder rungs were resolution-valid there. ``gate_sensitivity_note``:
-    why the three above are ``None``. ``gate_sensitivity_detail``: the
-    ``EvidenceUnavailable`` behind a capture-refusal note. ``gate_window_verdict``:
-    ``"stable"``/``"moved"``/``"unresolved"``, ``None`` only if never swept.
-    ``gate_window_verdict_reasons``: which routes produced it.
     """
 
     f_lo_hz: float
@@ -82,7 +69,7 @@ class BandResult:
     n_excluded: int
     evaluable: bool
     within_target: bool | None
-    # Defaulted: a report can be hand-built or rehydrated without these.
+    # Defaulted: a report can be hand-built without these.
     level_deviation_db: float | None = None
     max_ripple_db: float | None = None
     max_ripple_hz: float | None = None
@@ -90,15 +77,6 @@ class BandResult:
     graded_hi_hz: float | None = None
     max_at_graded_edge: bool | None = None
     room_entangled_below_hz: float | None = None
-    # Defaulted for a DIFFERENT reason: nothing here fills these in, so
-    # `None` means "no sweep has read this report".
-    gate_sensitivity_db: float | None = None
-    sigma_growth_ratio: float | None = None
-    n_valid_rungs: int | None = None
-    gate_sensitivity_note: str | None = None
-    gate_sensitivity_detail: dict | None = None
-    gate_window_verdict: str | None = None
-    gate_window_verdict_reasons: tuple[str, ...] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -119,52 +97,7 @@ class BandResult:
             "graded_hi_hz": self.graded_hi_hz,
             "max_at_graded_edge": self.max_at_graded_edge,
             "room_entangled_below_hz": self.room_entangled_below_hz,
-            "gate_sensitivity_db": self.gate_sensitivity_db,
-            "sigma_growth_ratio": self.sigma_growth_ratio,
-            "n_valid_rungs": self.n_valid_rungs,
-            "gate_sensitivity_note": self.gate_sensitivity_note,
-            "gate_sensitivity_detail": self.gate_sensitivity_detail,
-            "gate_window_verdict": self.gate_window_verdict,
-            "gate_window_verdict_reasons": (
-                None if self.gate_window_verdict_reasons is None
-                else list(self.gate_window_verdict_reasons)
-            ),
         }
-
-    @classmethod
-    def from_dict(cls, raw: Mapping[str, Any]) -> "BandResult":
-        """The exact inverse of :meth:`to_dict` — a rehydration, never a
-        re-derivation. ``f_lo_hz`` through ``within_target`` are read with hard
-        indexing (a document missing one is CORRUPT and raises); only the
-        dataclass-defaulted fields use :meth:`dict.get`.
-        """
-        reasons = raw.get("gate_window_verdict_reasons")
-        return cls(
-            f_lo_hz=float(raw["f_lo_hz"]),
-            f_hi_hz=float(raw["f_hi_hz"]),
-            tolerance_db=float(raw["tolerance_db"]),
-            max_deviation_db=raw["max_deviation_db"],
-            max_deviation_hz=raw["max_deviation_hz"],
-            rms_deviation_db=raw["rms_deviation_db"],
-            n_bins=int(raw["n_bins"]),
-            n_excluded=int(raw["n_excluded"]),
-            evaluable=bool(raw["evaluable"]),
-            within_target=raw["within_target"],
-            level_deviation_db=raw.get("level_deviation_db"),
-            max_ripple_db=raw.get("max_ripple_db"),
-            max_ripple_hz=raw.get("max_ripple_hz"),
-            graded_lo_hz=raw.get("graded_lo_hz"),
-            graded_hi_hz=raw.get("graded_hi_hz"),
-            max_at_graded_edge=raw.get("max_at_graded_edge"),
-            room_entangled_below_hz=raw.get("room_entangled_below_hz"),
-            gate_sensitivity_db=raw.get("gate_sensitivity_db"),
-            sigma_growth_ratio=raw.get("sigma_growth_ratio"),
-            n_valid_rungs=raw.get("n_valid_rungs"),
-            gate_sensitivity_note=raw.get("gate_sensitivity_note"),
-            gate_sensitivity_detail=raw.get("gate_sensitivity_detail"),
-            gate_window_verdict=raw.get("gate_window_verdict"),
-            gate_window_verdict_reasons=None if reasons is None else tuple(reasons),
-        )
 
 
 @dataclass(frozen=True)
@@ -182,9 +115,7 @@ class FlatSpecReport:
     the whole span graded (deviations are stated FROM the low-mid band but
     OVER the span to the trusted ceiling). ``entanglement_floor_hz``/
     ``_source`` are the ROOM's floor and provenance, clamping nothing —
-    they mark :attr:`BandResult.room_entangled_below_hz`. ``gate_sweep_frame``
-    is the frame every band's gate fields are stated in (#3495); ``None``
-    on every report this module builds.
+    they mark :attr:`BandResult.room_entangled_below_hz`.
     """
 
     reference_db: float
@@ -202,21 +133,6 @@ class FlatSpecReport:
     )
     entanglement_floor_hz: float | None = None
     entanglement_floor_source: str = gating.ENTANGLEMENT_SOURCE_UNKNOWN
-    gate_sweep_frame: dict[str, Any] | None = None
-
-    @property
-    def frame_kwargs(self) -> dict[str, Any]:
-        """This report's FRAME, as :func:`evaluate_flat_spec`'s own keywords.
-        Splatting one dict makes stating all four together structural.
-        Deliberately NOT ``smoothing_fraction`` — caller attestation about
-        ONE curve.
-        """
-        return {
-            "trusted_floor_hz": self.trusted_floor_hz,
-            "trusted_ceiling_hz": self.trusted_ceiling_hz,
-            "entanglement_floor_hz": self.entanglement_floor_hz,
-            "entanglement_floor_source": self.entanglement_floor_source,
-        }
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -233,49 +149,7 @@ class FlatSpecReport:
             "graded_band_hz": list(self.graded_band_hz),
             "entanglement_floor_hz": self.entanglement_floor_hz,
             "entanglement_floor_source": self.entanglement_floor_source,
-            "gate_sweep_frame": self.gate_sweep_frame,
         }
-
-    @classmethod
-    def from_dict(cls, raw: Mapping[str, Any]) -> "FlatSpecReport":
-        """The exact inverse of :meth:`to_dict` — a rehydration, never a
-        re-derivation. Same read rules as :meth:`BandResult.from_dict`;
-        ``excluded_intervals`` is read hard (missing it raises rather than
-        rehydrating an empty "nothing excluded" tuple). The entanglement
-        pair is read through
-        :meth:`~jasper.audio_measurement.gating.EntanglementFloor.coerce`
-        — the lenient door, where :func:`evaluate_flat_spec` takes the
-        strict one — so rehydration never re-grades into a refusal.
-        """
-        kwargs: dict[str, Any] = {}
-        reference_band = raw.get("reference_band_hz")
-        if reference_band is not None:
-            kwargs["reference_band_hz"] = (float(reference_band[0]), float(reference_band[1]))
-        graded_band = raw.get("graded_band_hz")
-        if graded_band is not None:
-            kwargs["graded_band_hz"] = (float(graded_band[0]), float(graded_band[1]))
-        raw_frame = raw.get("gate_sweep_frame")
-        gate_sweep_frame = dict(raw_frame) if isinstance(raw_frame, Mapping) else None
-        entanglement = gating.EntanglementFloor.coerce(
-            raw.get("entanglement_floor_hz"), raw.get("entanglement_floor_source")
-        )
-        return cls(
-            reference_db=float(raw["reference_db"]),
-            bands=tuple(BandResult.from_dict(b) for b in raw["bands"]),
-            overall_within_target=bool(raw["overall_within_target"]),
-            excluded_intervals=tuple(
-                (float(lo), float(hi)) for lo, hi in raw["excluded_intervals"]
-            ),
-            best_effort_above_hz=float(raw["best_effort_above_hz"]),
-            smoothing_fraction=int(raw["smoothing_fraction"]),
-            trusted_floor_hz=raw.get("trusted_floor_hz"),
-            trusted_ceiling_hz=raw.get("trusted_ceiling_hz"),
-            gate_sweep_frame=gate_sweep_frame,
-            entanglement_floor_hz=entanglement.hz,
-            entanglement_floor_source=entanglement.source,
-            **kwargs,
-        )
-
 
 def _graded_lo_hz(f_lo_hz: float, trusted_floor_hz: float | None) -> float:
     """``max(f_lo_hz, trusted_floor_hz)``. The single place this
@@ -530,63 +404,4 @@ def evaluate_flat_spec(
         ),
         entanglement_floor_hz=entanglement.hz,
         entanglement_floor_source=entanglement.source,
-    )
-
-
-@dataclass(frozen=True)
-class ConvergenceResidual:
-    """The S3 closed loop's residual metric for one evaluation. ``rms_db``
-    is RMS deviation over every non-excluded bin of every :data:`SPEC_BANDS`
-    band, pooled — ``None`` when no band was evaluable. ``n_bins`` is the
-    pooled bin count; ``n_excluded`` counts across ALL bands including any
-    left unevaluable. ``evaluable`` is ``n_bins > 0`` — False means no
-    residual, not a residual of zero.
-    """
-
-    rms_db: float | None
-    n_bins: int
-    n_excluded: int
-    evaluable: bool
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "rms_db": self.rms_db,
-            "n_bins": self.n_bins,
-            "n_excluded": self.n_excluded,
-            "evaluable": self.evaluable,
-        }
-
-
-def spec_convergence_residual(report: FlatSpecReport) -> ConvergenceResidual:
-    """The residual a closed correction loop converges on: RMS deviation
-    over the non-excluded bins of the spec bands, pooled across all three.
-    Holds no threshold, makes no verdict. Derived from the report, not
-    recomputed from the curve — reassembled as
-    ``sqrt(sum_b n_b * rms_b**2 / sum_b n_b)`` with
-    ``n_b = band.n_bins - band.n_excluded``, exactly the RMS over the union
-    of those bins. Bins at or above
-    :attr:`FlatSpecReport.best_effort_above_hz` never enter it. ``n_bins``/
-    ``n_excluded`` ride along so a residual that fell because the honesty
-    mask grew is not mistaken for convergence. With no evaluable band,
-    ``rms_db`` is ``None`` and ``evaluable`` is ``False`` rather than 0.0.
-    """
-    n_excluded = sum(band.n_excluded for band in report.bands)
-    # One pass, so numerator and denominator can't be assembled from
-    # different band sets.
-    measured = [
-        (band.n_bins - band.n_excluded, band.rms_deviation_db)
-        for band in report.bands
-        if band.rms_deviation_db is not None
-    ]
-    n_bins = sum(count for count, _rms_db in measured)
-    if n_bins <= 0:
-        return ConvergenceResidual(
-            rms_db=None, n_bins=0, n_excluded=n_excluded, evaluable=False,
-        )
-    sum_squares = sum(count * rms_db ** 2 for count, rms_db in measured)
-    return ConvergenceResidual(
-        rms_db=float(np.sqrt(sum_squares / n_bins)),
-        n_bins=n_bins,
-        n_excluded=n_excluded,
-        evaluable=True,
     )

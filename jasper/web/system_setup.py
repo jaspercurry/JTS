@@ -13,8 +13,8 @@ Data and mutations are proxied to jasper-control.
 
 Wake detection lives on /assistant/wake/ — the model picker, the AEC + per-leg
 toggles, and the sensitivity slider all share that page now since they
-share a restart cycle. /system/ carries no operational AEC controls; its
-Software card only offers the optional enhanced-engine installation.
+share a restart cycle. /system/ carries no AEC controls; its Software card
+shows the build, the uptime and the voice provider.
 
 This wizard's job is to render the page shell and proxy the JSON. The UI
 itself is the canonical design system: `canonical_page()` emits the shared
@@ -43,7 +43,6 @@ from ._common import (
     begin_request,
     dispatch_get,
     dispatch_post,
-    forward_control_token_headers,
     proxy_get,
     proxy_post,
     route_path,
@@ -110,7 +109,7 @@ def _make_handler(
     def _post_proxy(handler: BaseHTTPRequestHandler) -> None:
         path = route_path(handler.path)
         body = None
-        if path in ("/audio-quality", "/usb-latency", "/usb-forensics"):
+        if path in ("/audio-quality", "/usb-latency"):
             try:
                 length = int(handler.headers.get("Content-Length") or "0")
             except ValueError:
@@ -120,19 +119,9 @@ def _make_handler(
                 handler.send_error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
                 return
             body = handler.rfile.read(length) if length else b"{}"
-        # Forward a browser-supplied X-JTS-Token so the opt-in
-        # control-token gate sees it on /system/reboot|poweroff (the
-        # wizard proxies server-side; the header can't ride the browser
-        # fetch otherwise).
-        if path in (
-            "/usb-forensics",
-        ):
-            control_path = path
-        else:
-            control_path = "/system" + path
+        control_path = "/system" + path
         status, body = proxy_post(
             control_path, control_base=control_base, body=body,
-            headers=forward_control_token_headers(handler),
             timeout=120.0 if path == "/usb-latency" else 5.0,
         )
         send_proxy_json(handler, body, status=status)
@@ -150,7 +139,6 @@ def _make_handler(
         "/poweroff": _post_proxy,
         "/audio-quality": _post_proxy,
         "/usb-latency": _post_proxy,
-        "/usb-forensics": _post_proxy,
     }
 
     class Handler(BaseHTTPRequestHandler):

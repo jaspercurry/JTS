@@ -19,33 +19,6 @@ function csrfToken() {
   return meta ? meta.content : "";
 }
 
-// --- control token ---------------------------------------------------------
-// The shared token gates jasper-control's high-impact mutations (poweroff /
-// reboot / restart-voice|audio / mic-mute / grouping / firmware update) behind
-// an X-JTS-Token header; control answers those routes 403
-// {error:"control_token_required"}
-// without it. The page embeds the token in `meta[name=jts-control-token]`
-// (canonical_page), so the dashboard sends it on each destructive POST.
-// The token is never baked into this cached JS and never logged.
-function controlToken() {
-  // document may be absent under the node test harness — guard for it.
-  try {
-    const meta = (typeof document !== "undefined") &&
-      document.querySelector('meta[name="jts-control-token"]');
-    if (meta && meta.content) return meta.content;
-  } catch (_) { /* no DOM */ }
-  return "";
-}
-
-// True when a failed response is control's "you need the token" verdict:
-// this page's embedded token is stale, and a reload renders the current one.
-export function isControlTokenRequired(err) {
-  return !!(err && err.status === 403 && err.body &&
-            err.body.error === "control_token_required");
-}
-
-const CONTROL_TOKEN_REQUIRED_MESSAGE = "Access expired — reload the page and try again.";
-
 // True when a failed response is the mutating chokepoint's stale-session
 // rejection — jasper.web._common.reject_csrf (a stale/missing CSRF token) or
 // guard_mutating_host (a Host/Origin the allowlist no longer accepts). Both
@@ -53,8 +26,7 @@ const CONTROL_TOKEN_REQUIRED_MESSAGE = "Access expired — reload the page and t
 // idle long enough for the socket-activated wizard process to idle-exit and
 // respawn fresh (jasper/platform/systemd.py IdleShutdownTracker) before the next
 // click. `err.body === null` (JSON parsing failed) is what distinguishes this
-// from isControlTokenRequired's JSON shape above, and from any route's own
-// JSON {error:"..."} 403 (which keeps its own message via parseResponse's
+// from any route's own JSON {error:"..."} 403 (which keeps its own message via parseResponse's
 // first branch, untouched by this). A reload re-fetches the page fresh,
 // which mints a valid token, so "reload" genuinely fixes it (issue #1926).
 export function isStaleSessionRejection(err) {
@@ -84,15 +56,12 @@ function reloadForStaleSession() {
   return STALE_SESSION_MESSAGE;
 }
 
-// Add the X-CSRF-Token and X-JTS-Token headers (each when the page carries
-// one) to an existing headers object, returning it. Pass nothing to start
-// from a bare object.
+// Add the X-CSRF-Token header (when the page carries one) to an existing
+// headers object, returning it. Pass nothing to start from a bare object.
 export function csrfHeaders(headers) {
   const out = headers || {};
   const token = csrfToken();
   if (token) out["X-CSRF-Token"] = token;
-  const ctl = controlToken();
-  if (ctl) out["X-JTS-Token"] = ctl;
   return out;
 }
 
@@ -146,8 +115,6 @@ export async function postJSON(path, body, { keepalive = false } = {}) {
   } catch (err) {
     if (isStaleSessionRejection(err)) {
       err.message = reloadForStaleSession();
-    } else if (isControlTokenRequired(err)) {
-      err.message = CONTROL_TOKEN_REQUIRED_MESSAGE;
     }
     throw err;
   }
@@ -156,15 +123,11 @@ export async function postJSON(path, body, { keepalive = false } = {}) {
 // POST a parameterless control action (no JSON body), returning a flat
 // {ok, status, body} so callers that reflect raw status into a button label
 // (the /system/ restart / reboot / power-off buttons) don't each re-implement
-// the fetch + JSON-parse + control-token plumbing. `body` is the parsed JSON
-// response (or {} when non-JSON); a control-token refusal keeps its code in
-// `body.error` and adds the reload copy as `body.message`.
+// the fetch + JSON-parse plumbing. `body` is the parsed JSON response (or {}
+// when non-JSON).
 export async function postControlAction(path) {
   const r = await fetch(path, { method: "POST", headers: csrfHeaders() });
   const body = await r.json().catch(() => ({}));
-  if (isControlTokenRequired({ status: r.status, body })) {
-    body.message = CONTROL_TOKEN_REQUIRED_MESSAGE;
-  }
   return { ok: r.ok, status: r.status, body };
 }
 

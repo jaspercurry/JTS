@@ -13,8 +13,8 @@ import pytest
 import yaml as yaml_lib
 
 from jasper.active_speaker import baseline_record
-from jasper.active_speaker.candidate_bank import CandidateBankRefusal, bank_candidate, publish_authored_candidate
-from jasper.active_speaker.candidate_parts import candidate_from_applied_profile, compose_candidate
+from jasper.active_speaker.candidate_bank import bank_candidate, publish_authored_candidate
+from jasper.active_speaker.candidate_parts import compose_candidate
 from jasper.active_speaker.crossover_v2.planning import applied_profile_timing
 import jasper.active_speaker.baseline_profile as baseline_profile_mod
 from jasper.active_speaker import baseline_apply
@@ -42,7 +42,7 @@ from jasper.audio_routes.output_hardware import DUAL_APPLE_USB_C_DAC_4CH_DEVICE_
 from jasper.audio_routes.output_topology import OutputTopology
 from tests.active_speaker_fixtures import (
     current_research, declared_profile_fixture, declared_graph_fixture, research_design_draft, standard_design_draft,
-    mono_output_topology,
+    mono_output_topology, snapshot_candidate,
     valid_camilla_config as _valid_config,  # noqa: F401 - shared fixture export
 )
 from tests.test_active_speaker_profile import _two_way_preset
@@ -350,9 +350,6 @@ def test_frozen_applied_profile_carries_linearization_top_level():
         "source": {},
         "config": {},
         "corrections": {"woofer": {"gain_db": 0.0}},
-        "corrections_source": {},
-        "gain_provenance": {},
-        "corrections_provenance": {},
         "level_match": {},
         "tuning_owner": "automatic",
         "provisional": False,
@@ -384,9 +381,6 @@ def test_frozen_applied_profile_defaults_linearization_when_absent():
         "source": {},
         "config": {},
         "corrections": {},
-        "corrections_source": {},
-        "gain_provenance": {},
-        "corrections_provenance": {},
         "level_match": {},
         "tuning_owner": "automatic",
         "provisional": False,
@@ -395,70 +389,6 @@ def test_frozen_applied_profile_defaults_linearization_when_absent():
     frozen = _frozen_applied_profile(saved)
     assert frozen is not None
     assert frozen["linearization"] == {}
-
-
-def test_frozen_applied_profile_carries_linearization_outcome_top_level():
-    """Gauge fix (2026-07-24): mirrors
-    test_frozen_applied_profile_carries_linearization_top_level for the new
-    field — this is a field-by-field allowlist, so a candidate saved OVER
-    an applied, linearized profile must not silently lose
-    linearization_outcome from the retained applied_recomposition_profile
-    sidecar (the same Gap 3c bug class "linearization" itself was fixed
-    for)."""
-    saved = {
-        "status": "applied",
-        "artifact_schema_version": 1,
-        "kind": "jts_active_speaker_baseline_profile_candidate",
-        "baseline_id": "baseline-x",
-        "applied_at": "2026-07-23T00:00:00Z",
-        "source": {},
-        "config": {},
-        "corrections": {"woofer": {"gain_db": 0.0}},
-        "corrections_source": {},
-        "gain_provenance": {},
-        "corrections_provenance": {},
-        "level_match": {},
-        "tuning_owner": "automatic",
-        "provisional": False,
-        "linearization": {"woofer": [{"biquad_type": "Peaking"}]},
-        "linearization_outcome": "fitted",
-        "recomposition_snapshot": {
-            "schema_version": 1,
-            "linearization": {"woofer": [{"biquad_type": "Peaking"}]},
-        },
-    }
-    from jasper.active_speaker.baseline_profile import _frozen_applied_profile
-
-    frozen = _frozen_applied_profile(saved)
-    assert frozen is not None
-    assert frozen["linearization_outcome"] == "fitted"
-
-
-def test_frozen_applied_profile_defaults_linearization_outcome_when_absent():
-    """Era-tolerant: a pre-gauge-fix applied dict with no
-    "linearization_outcome" key at all must not raise, defaulting to ""."""
-    from jasper.active_speaker.baseline_profile import _frozen_applied_profile
-
-    saved = {
-        "status": "applied",
-        "artifact_schema_version": 1,
-        "kind": "jts_active_speaker_baseline_profile_candidate",
-        "baseline_id": "baseline-x",
-        "applied_at": "2026-07-23T00:00:00Z",
-        "source": {},
-        "config": {},
-        "corrections": {},
-        "corrections_source": {},
-        "gain_provenance": {},
-        "corrections_provenance": {},
-        "level_match": {},
-        "tuning_owner": "automatic",
-        "provisional": False,
-        "recomposition_snapshot": {"schema_version": 1},
-    }
-    frozen = _frozen_applied_profile(saved)
-    assert frozen is not None
-    assert frozen["linearization_outcome"] == ""
 
 
 @pytest.mark.parametrize("source", ["measured", "composed", "document", "saved", "cleared", "base"])
@@ -484,7 +414,6 @@ def test_timing_record_round_trip_apply_to_priors(tmp_path, source, delay):
     path = tmp_path / "applied.json"
     baseline_apply.persist_applied_baseline_profile(prepared, apply_state={"result": "success"}, state_path=path)
     applied = load_applied(path)
-    assert all(not ({"delay_ms", "inverted"} & set(values)) for values in applied["corrections_provenance"].values())
     if source in ("cleared", "base"):
         assert "timing" not in applied
         assert applied_profile_timing(applied) is None
@@ -569,10 +498,7 @@ def test_rear_calibration_rides_the_recomposition_snapshot(cardioid_declaration)
 
     assert prepared["recomposition_snapshot"]["rear_calibration"] == candidate.rear_calibration
 
-    def unbanked(fingerprint: str, root: Any = None) -> Any:
-        raise CandidateBankRefusal("not_found", fingerprint)
-
-    restored = candidate_from_applied_profile(topology, {**prepared, "status": "applied"}, find_candidate=unbanked)
+    restored = snapshot_candidate(prepared["recomposition_snapshot"])
     assert compile_candidate_config(restored, playback_device="null") == compile_candidate_config(
         candidate, playback_device="null")
 

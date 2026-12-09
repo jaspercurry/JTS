@@ -7,6 +7,14 @@
 # Reader-less files and directories from earlier installs. REMOVAL
 # CONDITION: every box has taken one install after this lands.
 JASPER_RETIRED_FILES=(
+    "/etc/systemd/system/jasper-dongle-recover.service"
+    "/etc/systemd/system/jasper-headphone-monitor.service"
+    "/etc/systemd/system/multi-user.target.wants/jasper-headphone-monitor.service"
+    "/usr/local/bin/jasper-headphone-monitor"
+    "/etc/systemd/system/jasper-usbgadget-forensics.path"
+    "/etc/systemd/system/jasper-usbgadget-forensics.service"
+    "/etc/systemd/system/multi-user.target.wants/jasper-usbgadget-forensics.path"
+    "/var/lib/jasper/usb_gadget_forensics.env"
     "/usr/local/lib/jasper/install/env-migrations.sh"
     "/usr/local/lib/jasper/install/first-party-runtime.sh"
     "/usr/local/lib/jasper/install/memory-resilience.sh"
@@ -18,6 +26,10 @@ JASPER_RETIRED_FILES=(
     "/usr/local/lib/jasper/install/service-users.sh"
     "/usr/local/lib/jasper/install/systemd-units.sh"
     "/usr/local/lib/jasper/install/web-assets.sh"
+    "/usr/local/lib/jasper/jasper-core-graph-park-units.sh"
+    "/usr/local/lib/jasper/jasper-apple-dongle.sh"
+    "/var/lib/jasper/wake_corpus_bridge.env"
+    "/var/lib/jasper/control_token"
     "/usr/local/lib/jasper/install"
     "/usr/local/sbin/jasper-contained-build"
     "/etc/systemd/system/jasper-enhanced-aec-install.service"
@@ -31,12 +43,25 @@ JASPER_RETIRED_FILES=(
     "/opt/jasper/.cache/enhanced-aec"
     "/opt/jasper/.cache/webrtc-aec3-v2"
     /opt/jasper/.venv/lib/python3*/site-packages/jasper_aec3/_aec3_v2*.so
-    "/usr/local/lib/jasper/jasper-core-graph-park-units.sh"
-    "/usr/local/lib/jasper/jasper-apple-dongle.sh"
-    "/var/lib/jasper/wake_corpus_bridge.env"
+)
+
+# Units of earlier installs. Each is stopped and disabled before its file is
+# removed, so none stays running or failed. REMOVAL CONDITION: every box has
+# taken one install after this lands.
+JASPER_RETIRED_UNITS=(
+    "jasper-dongle-recover.service"
+    "jasper-headphone-monitor.service"
+    "jasper-usbgadget-forensics.path"
+    "jasper-usbgadget-forensics.service"
+    "jasper-enhanced-aec-reconcile.path"
+    "jasper-enhanced-aec-install.service"
 )
 
 retire_leftovers() {
+    local unit
+    for unit in "${JASPER_RETIRED_UNITS[@]}"; do
+        systemctl disable --now "${unit}" >/dev/null 2>&1 || true
+    done
     rm -rf -- "${JASPER_RETIRED_FILES[@]}" || true
 }
 

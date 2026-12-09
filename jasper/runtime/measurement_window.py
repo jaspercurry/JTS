@@ -21,7 +21,6 @@ from collections.abc import Callable, Mapping
 from contextlib import asynccontextmanager, suppress
 from typing import Any, AsyncIterator
 
-from jasper.control import control_token
 from jasper.control.measurement_hold import MEASUREMENT_HOLD_TTL_SEC
 from jasper.platform import wire
 from jasper.platform.control_client import AsyncControlClient
@@ -34,11 +33,13 @@ logger = logging.getLogger("jasper.measurement_window")
 
 
 # Renew the voice-side crash-recovery timer while a window is open; a capture
-# may wait up to eight minutes for a human. Must stay under the daemon's
-# auto-clear with room for a retry, and is also the volume hold's cadence.
+# may wait up to eight minutes for a human. This plus
+# VOICE_MEASURE_PAUSE_TIMEOUT_SEC must stay under the daemon's
+# voice.measurement_hold.MEASUREMENT_AUTOCLEAR_SEC. Also the volume hold's
+# cadence; only the volume hold and the mux gate retry a failed renewal.
 MEASUREMENT_LEASE_REFRESH_SEC = 60.0
-# Back-off before re-trying a failed lease acquire/renewal. One policy shared
-# by all three leases an open window holds; retuning it is budgeted three times.
+# Back-off before re-trying a failed mux-gate or volume-hold renewal; a failed
+# voice renewal aborts the window instead.
 MEASUREMENT_LEASE_RETRY_SEC = 5.0
 # Deadline for the daemon's MEASURE_PAUSE reply — a contract, not a local
 # timeout: the daemon may hold it while draining in-flight assistant audio, so
@@ -221,16 +222,10 @@ async def _measurement_hold_command(path: str, body: dict) -> tuple[int, dict]:
     """One POST to jasper-control's measurement-hold surface.
 
     Returns ``(status, decoded-body)``; transport failures propagate and the
-    callers own the policy. The control token is read from this box's own token
-    file and presented as ``X-JTS-Token``; ``current_token()`` returns ``""``
-    when the gate is off or the file is unreadable, and the header is omitted.
+    callers own the policy.
     """
-    headers: dict[str, str] = {}
-    token = control_token.current_token()
-    if token:
-        headers["X-JTS-Token"] = token
     client = AsyncControlClient(timeout=MEASUREMENT_HOLD_COMMAND_TIMEOUT_SEC)
-    response = await client.post(path, body, headers=headers or None)
+    response = await client.post(path, body)
     try:
         payload = response.json()
     except (ValueError, UnicodeDecodeError):
@@ -362,40 +357,21 @@ async def _voice_uds_command(
     )
 
 
-async def _check_no_active_voice_session(
-    socket_path: str,
-    *,
-    require_voice_pause: bool = False,
-) -> None:
-    """Refuse to open a measurement window while a voice session is in progress.
-
-    Raises MeasurementWindowError if a session is active. UDS-unreachable is
-    treated as "voice daemon down, so no session".
-    """
+async def _check_no_active_voice_session(socket_path: str) -> None:
+    """Refuse to open a measurement window unless voice STATUS proves idle."""
     try:
         status = await _voice_uds_command(
             socket_path, wire.STATUS, timeout=2.0,
         )
-    except (FileNotFoundError, OSError, asyncio.TimeoutError) as e:
-        if require_voice_pause:
-            raise MeasurementWindowError(
-                f"Could not verify voice is idle: {e}",
-                reason="voice_status_unavailable",
-            ) from e
-        logger.info(
-            "voice daemon not reachable for STATUS check (%s) — "
-            "assuming no active session",
-            e,
-        )
-        return
-    except (RuntimeError, ValueError, TypeError, UnicodeError) as e:
-        if require_voice_pause:
-            raise MeasurementWindowError(
-                f"Could not verify voice is idle: {e}",
-                reason="voice_status_unavailable",
-            ) from e
-        raise
-    if require_voice_pause and status.get("state") not in {"WAKE", "SESSION"}:
+    except (
+        FileNotFoundError, OSError, asyncio.TimeoutError,
+        RuntimeError, ValueError, TypeError, UnicodeError,
+    ) as e:
+        raise MeasurementWindowError(
+            f"Could not verify voice is idle: {e}",
+            reason="voice_status_unavailable",
+        ) from e
+    if status.get("state") not in {"WAKE", "SESSION"}:
         raise MeasurementWindowError(
             "Voice STATUS did not provide a trustworthy WAKE/SESSION state.",
             reason="voice_status_invalid",
@@ -476,131 +452,66 @@ async def _refresh_measurement_gate_lease(
 _VOICE_LEASE_LOST = "Voice isolation could not be renewed; the measurement was stopped."
 
 
+_VOICE_ERRORS = (
+    FileNotFoundError, OSError, asyncio.TimeoutError,
+    RuntimeError, ValueError, TypeError, UnicodeError,
+)
+
+
+def _voice_paused(resp: object) -> bool:
+    return isinstance(resp, dict) and resp.get("result") == "ok" and resp.get("drained") is True
+
+
 async def _refresh_voice_lease(
-    voice_socket_path: str,
-    require_voice_pause: bool,
-    owner_task: "asyncio.Task[Any] | None",
+    voice_socket_path: str, owner_task: "asyncio.Task[Any] | None",
 ) -> MeasurementWindowError | None:
-    """Renew MEASURE_PAUSE until cancelled; a strict window whose renewal
-    fails is aborted."""
-    delay = MEASUREMENT_LEASE_REFRESH_SEC
+    """Renew MEASURE_PAUSE until cancelled; abort the window on a failed renewal."""
     while True:
-        await asyncio.sleep(delay)
+        await asyncio.sleep(MEASUREMENT_LEASE_REFRESH_SEC)
         try:
             renewal = await _voice_uds_command(
                 voice_socket_path, wire.VOICE_MEASURE_PAUSE, timeout=VOICE_MEASURE_PAUSE_TIMEOUT_SEC,
             )
-        except (
-            FileNotFoundError,
-            OSError,
-            asyncio.TimeoutError,
-            RuntimeError,
-            ValueError,
-            TypeError,
-            UnicodeError,
-        ) as exc:
+        except _VOICE_ERRORS as exc:
             logger.warning("measurement lease refresh failed: %s", exc)
-            if require_voice_pause:
-                return _abort_window(owner_task, _VOICE_LEASE_LOST, reason="voice_lease_lost")
-            delay = MEASUREMENT_LEASE_RETRY_SEC
-            continue
-        renewal_ok = (
-            isinstance(renewal, dict)
-            and renewal.get("result") == "ok"
-            and (not require_voice_pause or renewal.get("drained") is True)
-        )
-        if not renewal_ok:
+            return _abort_window(owner_task, _VOICE_LEASE_LOST, reason="voice_lease_lost")
+        if not _voice_paused(renewal):
             logger.warning("measurement lease refresh returned non-ok: %s", renewal)
-            if require_voice_pause:
-                return _abort_window(owner_task, _VOICE_LEASE_LOST, reason="voice_lease_lost")
-            delay = MEASUREMENT_LEASE_RETRY_SEC
-        else:
-            delay = MEASUREMENT_LEASE_REFRESH_SEC
+            return _abort_window(owner_task, _VOICE_LEASE_LOST, reason="voice_lease_lost")
 
 
 async def _pause_voice(
-    voice_socket_path: str,
-    require_voice_pause: bool,
-    owner_task: "asyncio.Task[Any] | None",
-) -> "asyncio.Task[MeasurementWindowError | None] | None":
-    """MEASURE_PAUSE the voice daemon. On "ok", start renewing the pause and
-    return that task; None when voice was not paused and the window may
-    proceed anyway (never in a strict window, which raises instead)."""
+    voice_socket_path: str, owner_task: "asyncio.Task[Any] | None",
+) -> "asyncio.Task[MeasurementWindowError | None]":
+    """MEASURE_PAUSE the voice daemon and start renewing it; raise unless the
+    daemon armed the pause and drained prior assistant audio."""
     try:
         resp = await _voice_uds_command(
             voice_socket_path, wire.VOICE_MEASURE_PAUSE, timeout=VOICE_MEASURE_PAUSE_TIMEOUT_SEC,
         )
-        pause_result = resp.get("result")
-        if pause_result == "ok":
-            drained = resp.get("drained")
-            if require_voice_pause and drained is not True:
-                raise MeasurementWindowError(
-                    "Voice pause was armed, but the daemon did not "
-                    "prove prior assistant audio drained.",
-                    reason="voice_pause_failed",
-                )
-            lease_task = asyncio.create_task(
-                _refresh_voice_lease(voice_socket_path, require_voice_pause, owner_task)
-            )
-            if drained is False:
-                logger.warning(
-                    "MEASURE_PAUSE timed out draining prior assistant "
-                    "audio — proceeding under the historical permissive "
-                    "correction policy; MEASURE_RESUME remains required"
-                )
-            return lease_task
-        if require_voice_pause:
-            raise MeasurementWindowError(
-                "Voice daemon refused MEASURE_PAUSE: "
-                f"{resp.get('result', 'missing result')}.",
-                reason="voice_pause_failed",
-            )
-        logger.warning(
-            "MEASURE_PAUSE returned non-ok: %s — proceeding "
-            "anyway, but the WakeLoop may still consume mic "
-            "during the sweep",
-            resp,
+    except _VOICE_ERRORS as e:
+        raise MeasurementWindowError(
+            f"Could not pause voice for measurement: {e}",
+            reason="voice_pause_failed",
+        ) from e
+    if not _voice_paused(resp):
+        raise MeasurementWindowError(
+            f"Voice daemon did not arm a drained MEASURE_PAUSE: {resp.get('result', 'missing result')}.",
+            reason="voice_pause_failed",
         )
-    except (FileNotFoundError, OSError, asyncio.TimeoutError) as e:
-        if require_voice_pause:
-            raise MeasurementWindowError(
-                f"Could not pause voice for measurement: {e}",
-                reason="voice_pause_failed",
-            ) from e
-        logger.warning(
-            "voice_daemon MEASURE_PAUSE failed (%s) — proceeding "
-            "without WakeLoop pause. The voice loop will probably "
-            "still work fine if the daemon is simply down.",
-            e,
-        )
-    except (RuntimeError, ValueError, TypeError, UnicodeError) as e:
-        if require_voice_pause:
-            raise MeasurementWindowError(
-                f"Could not pause voice for measurement: {e}",
-                reason="voice_pause_failed",
-            ) from e
-        raise
-    return None
+    return asyncio.create_task(_refresh_voice_lease(voice_socket_path, owner_task))
 
 
-async def _resume_voice(voice_socket_path: str, require_voice_pause: bool) -> None:
+async def _resume_voice(voice_socket_path: str) -> None:
     try:
         # A plain read deadline, NOT VOICE_MEASURE_PAUSE_TIMEOUT_SEC:
         # RESUME has no in-playout drain to wait out, and giving up
         # here is recoverable via the daemon's auto-clear.
         await _voice_uds_command(voice_socket_path, wire.VOICE_MEASURE_RESUME, timeout=3.0)
-    except (FileNotFoundError, OSError, asyncio.TimeoutError) as e:
+    except _VOICE_ERRORS as e:
         logger.error(
             "voice_daemon MEASURE_RESUME failed: %s — the "
             "daemon's auto-clear safety timer will recover",
-            e,
-        )
-    except (RuntimeError, ValueError, TypeError, UnicodeError) as e:
-        if not require_voice_pause:
-            raise
-        logger.error(
-            "voice_daemon MEASURE_RESUME returned malformed data: %s; "
-            "the daemon's auto-clear safety timer will recover",
             e,
         )
 
@@ -612,25 +523,20 @@ async def measurement_window(
     skip_voice_pause: bool = False,
     skip_music_isolation: bool = False,
     gate_owner: str = MEASUREMENT_GATE_OWNER,
-    require_voice_pause: bool = False,
 ) -> AsyncIterator[None]:
     """Isolate fan-in's correction lane and pause voice, yield, restore.
 
-    ``skip_voice_pause`` / ``skip_music_isolation`` are for tests.
-    An isolation loss cancels the task that entered the window.
-    ``gate_owner`` must be an owner mux has registered. ``require_voice_pause``
-    fails closed unless voice STATUS and MEASURE_PAUSE are both trustworthy.
-    Raises MeasurementWindowError when a precondition fails or mux isolation
-    cannot be proven or restored.
+    Voice fails closed: the window opens only when voice STATUS is trustworthy
+    and MEASURE_PAUSE armed a drained pause. ``skip_voice_pause`` is for a
+    caller whose jasper-voice is not running (parked, or stopped by the caller);
+    ``skip_music_isolation`` is for tests. An isolation loss cancels the task
+    that entered the window. ``gate_owner`` must be an owner mux has registered.
+    Raises MeasurementWindowError when a precondition fails or isolation cannot
+    be proven or restored.
     """
     # Mutual exclusion: check-and-set BEFORE the first await so it is atomic on
     # the single background loop. A second concurrent window fails fast.
     global _window_active
-    if require_voice_pause and skip_voice_pause:
-        raise MeasurementWindowError(
-            "strict voice isolation cannot be combined with skip_voice_pause",
-            reason="voice_pause_required",
-        )
     if _window_active:
         raise MeasurementWindowError(
             "a measurement is already in progress; wait for the current "
@@ -644,7 +550,6 @@ async def measurement_window(
     measurement_gate_refresh_task: asyncio.Task[MeasurementWindowError | None] | None = None
     hold_ours = asyncio.Event()
     hold_refresh_task: asyncio.Task[None] | None = None
-    voice_paused = False
     voice_pause_cleanup_required = False
     lease_refresh_task: asyncio.Task[MeasurementWindowError | None] | None = None
     measurement_owner_task = asyncio.current_task()
@@ -653,9 +558,7 @@ async def measurement_window(
         # Precondition: no active voice session. Inside the try so the window
         # flag is cleared even when this raises.
         if not skip_voice_pause:
-            await _check_no_active_voice_session(
-                voice_socket_path, require_voice_pause=require_voice_pause,
-            )
+            await _check_no_active_voice_session(voice_socket_path)
 
         # Taken BEFORE the mux gate and the voice pause so a conflicting second
         # measurement is refused before this window disturbs anything, and
@@ -682,16 +585,12 @@ async def measurement_window(
         if not skip_voice_pause:
             # Establish cleanup responsibility before PAUSE: a lost response may
             # still have armed the voice gate.
-            voice_pause_cleanup_required = require_voice_pause
-            lease_refresh_task = await _pause_voice(
-                voice_socket_path, require_voice_pause, measurement_owner_task,
-            )
-            if lease_refresh_task is not None:
-                voice_paused = voice_pause_cleanup_required = True
+            voice_pause_cleanup_required = True
+            lease_refresh_task = await _pause_voice(voice_socket_path, measurement_owner_task)
 
         logger.info(
             "measurement window OPEN (voice_paused=%s, volume_hold=%s)",
-            voice_paused, hold_ours.is_set(),
+            lease_refresh_task is not None, hold_ours.is_set(),
         )
         yield
     finally:
@@ -709,7 +608,7 @@ async def measurement_window(
             )
             # Restore voice first, then release mux's music-isolation gate.
             if voice_pause_cleanup_required:
-                await _resume_voice(voice_socket_path, require_voice_pause)
+                await _resume_voice(voice_socket_path)
             gate_release_error: MeasurementWindowError | None = None
             if measurement_gate_cleanup_required:
                 try:

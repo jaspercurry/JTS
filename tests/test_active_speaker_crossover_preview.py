@@ -100,9 +100,7 @@ def test_crossover_preview_does_not_require_optional_subwoofer_research() -> Non
     )
 
     assert draft["status"] == "ready_for_review"
-    assert draft["summary"]["topology_roles"] == ["woofer", "tweeter", "subwoofer"]
-    assert draft["summary"]["required_driver_info_roles"] == ["woofer", "tweeter"]
-    assert draft["summary"]["missing_driver_info_roles"] == []
+    assert draft["summary"]["missing_driver_info_target_ids"] == []
     assert payload["status"] == "ready_for_protected_staging"
 
 

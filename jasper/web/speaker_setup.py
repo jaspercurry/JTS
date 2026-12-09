@@ -108,8 +108,7 @@ SOURCE_TRY_RESTART_UNITS = [
 
 # 33.64 s is the worst FULL RESTART (Stopping -> Finished) measured for
 # jasper-usbgadget.service alone -- the same derivation
-# deploy/usbsink/jasper-usbgadget-snapshot's REPAIR_RESTART_TIMEOUT_SEC and
-# deploy/systemd/jasper-usbmic-apply.service's TimeoutStartSec document
+# deploy/systemd/jasper-usbmic-apply.service's TimeoutStartSec documents
 # (also see tests/test_source_intent_systemd.py). Every blocking restart in
 # this module needs the same "did it actually finish" answer, not merely
 # "did systemd accept the job", so they all share this one bound rather than

@@ -181,10 +181,25 @@ def is_loopback_name(host: str) -> bool:
     return bool(ip and ip.is_loopback)
 
 
-def _same_request_origin(request_host: str, origin_host: str) -> bool:
-    if request_host == origin_host:
-        return True
-    return is_loopback_name(request_host) and is_loopback_name(origin_host)
+def _same_request_origin(raw_host: str, origin: str) -> bool:
+    """Same host and same port. A Host with no port (nginx forwards `$host`)
+    matches an Origin on its scheme's default port; two explicit ports must
+    be equal. See ADR-0451."""
+    request_host, origin_host = normalize_host(raw_host), _origin_host(origin)
+    if request_host != origin_host and not (
+        is_loopback_name(request_host) and is_loopback_name(origin_host or "")
+    ):
+        return False
+    raw = raw_host.strip()
+    tail = raw.rpartition("]")[2] if raw.startswith("[") else raw
+    host_port = tail.rpartition(":")[2] if tail.count(":") == 1 else ""
+    parsed = urllib.parse.urlparse(origin.strip())
+    default = 443 if parsed.scheme == "https" else 80
+    try:
+        origin_port = parsed.port or default
+    except ValueError:
+        return False
+    return host_port == str(origin_port) if host_port else origin_port == default
 
 
 def _fetch_metadata_allowed(headers: Mapping[str, str]) -> tuple[bool, str]:
@@ -249,6 +264,6 @@ def mutating_request_allowed(
         extra_hosts=extra_hosts,
     ):
         return False, "origin_not_allowed"
-    if request_host and not _same_request_origin(request_host, origin_host):
+    if request_host and not _same_request_origin(_header(headers, "Host"), origin):
         return False, "origin_host_mismatch"
     return True, "ok"

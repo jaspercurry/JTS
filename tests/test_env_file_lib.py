@@ -281,7 +281,7 @@ def test_env_file_set_refuses_a_planted_lock(tmp_path: Path, plant: str) -> None
     """/var/lib/jasper is group-writable, so a jasper-group process can plant
     anything at the lock path, and bash has no O_NOFOLLOW. Nothing may be
     created or re-moded BY NAME: a live symlink must not carry the lock's 0660
-    onto its target (transit.env, control_token live in that directory), a
+    onto its target (transit.env, household_secret live in that directory), a
     dangling one must not make root create the target, and a device must not be
     re-moded — bash adds O_EXCL under noclobber only when its pre-open stat
     FAILS, so a device is opened and followed where a regular file is refused.

@@ -54,7 +54,7 @@ pytestmark = pytest.mark.skipif(_NODE is None, reason="node not on PATH")
 @pytest.mark.parametrize(
     ("harness", "min_passed"),
     [
-        ("http_stale_session_test.mjs", 16),
+        ("http_stale_session_test.mjs", 22),
         ("polling_test.mjs", 14),
         ("settings_status_test.mjs", 35),
     ],

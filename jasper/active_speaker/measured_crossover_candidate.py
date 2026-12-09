@@ -57,7 +57,7 @@ from .camilla_yaml import (
     role_polarity,
     emit_active_speaker_baseline_config,
 )
-from .crossover_v2.contracts import LINEARIZATION_OUTCOME_SINGLE_BRANCH, POLARITY_INVERT, POLARITY_KEEP
+from .crossover_v2.contracts import POLARITY_INVERT, POLARITY_KEEP
 from .crossover_v2.room_prescription import ROOM_MEDIAN_FIELD
 from .graph_safety import unprotected_tweeter_outputs, view_from_yaml_dict
 from .measurement_programs import PROGRAM_DOCUMENT_ORDER
@@ -81,20 +81,7 @@ CANDIDATE_KIND = "jts_measured_crossover_candidate_v2"
 
 _POLARITY_VALUES = frozenset({POLARITY_KEEP, POLARITY_INVERT})
 
-# The exact set the retired planner stamped onto this field; "" means
-# linearization was never evaluated this attempt.
-_LINEARIZATION_OUTCOME_VALUES = frozenset({
-    "",
-    "fitted",
-    LINEARIZATION_OUTCOME_SINGLE_BRANCH,
-    "trim_rejected",
-    "ineligible_mic_tier",
-    "ineligible_repeats",
-    "fit_failed",
-})
-
-
-# Shared by the unknown-field check, from_mapping persisted-core filter, and optional-field coverage test.
+# The optional fields: to_dict writes each one, empty or not, and from_mapping requires each one.
 _OPTIONAL_FIELD_TYPES = {field.name: field.type for row in PROGRAM_DOCUMENT_ORDER for field in row.candidate_fields}
 
 _ROOM_CORRECTION_KEYS = frozenset({
@@ -414,14 +401,7 @@ class MeasuredCrossoverCandidate:
     (``filters`` only: ``candidate_parts.compose_candidate`` keeps nothing
     else), so every reader must treat a fit-quality key as OPTIONAL rather than
     a shape guarantee. Only the compact fit result is persisted, never the
-    underlying ``EnvelopeCurve``. ``linearization_outcome`` is the WHY behind
-    the FITTED half only.
-
-    ``trim_decision`` is WHICH trim pair ``role_attenuations_db`` came from,
-    never those dB: ``{"strategy", "committed_side", "anchor_drift_db"}``. It
-    exists because ``linearization_outcome`` cannot tell an anchored commit
-    from a resolved one. Empty where no pair was committed, and where a trim
-    pin displaced the one that was.
+    underlying ``EnvelopeCurve``.
 
     ``exclusion_evidence`` is ``{"trusted_floor_hz"}``: the floor below which
     the speaker sections' gated woofer evidence is not trusted, so where the
@@ -449,9 +429,7 @@ class MeasuredCrossoverCandidate:
 
     Every optional field above is frozen through the same exact-JSON-data walk,
     participates in the fingerprint when non-empty, and is omitted from the
-    fingerprinted core when empty so a candidate from before the field existed
-    keeps its fingerprint. ``from_mapping`` accepts the key's outright absence
-    the same way.
+    fingerprinted core when empty.
     """
 
     program_id: str
@@ -460,17 +438,12 @@ class MeasuredCrossoverCandidate:
     role_attenuations_db: Mapping[str, float]
     alignment: MeasuredCrossoverAlignment = _NO_ALIGNMENT
     linearization: Mapping[str, Any] = field(default_factory=dict)
-    linearization_outcome: str = ""
-    trim_decision: Mapping[str, Any] = field(default_factory=dict)
     exclusion_evidence: Mapping[str, Any] = field(default_factory=dict)
     blend_correction: Sequence[Mapping[str, Any]] = ()
     room_correction: Mapping[str, Any] = field(default_factory=dict)
     bass_extension: Mapping[str, Any] = field(default_factory=dict)
     rear_calibration: Mapping[str, Any] = field(default_factory=dict)
     fingerprint: str = field(init=False, repr=False)
-    _persisted_core: DspPredecessor | None = field(
-        default=None, init=False, repr=False, compare=False,
-    )
 
     def __post_init__(self) -> None:
         if not isinstance(self.program_id, str) or not self.program_id.strip():
@@ -578,12 +551,6 @@ class MeasuredCrossoverCandidate:
                 f"blend_correction must be exact JSON data: {exc}",
             )
         object.__setattr__(self, "blend_correction", frozen_blend)
-        if self.linearization_outcome not in _LINEARIZATION_OUTCOME_VALUES:
-            _refuse(
-                "linearization_outcome_invalid",
-                "linearization_outcome must be one of "
-                f"{sorted(_LINEARIZATION_OUTCOME_VALUES)}",
-            )
         try:
             fingerprint = json_fingerprint(self._core())
         except EvidenceIdentityError as exc:
@@ -609,9 +576,6 @@ class MeasuredCrossoverCandidate:
         ).state["analysis"])
 
     def _core(self) -> dict[str, Any]:
-        """Stored identity survives preset schema changes; new identities use today's schema."""
-        if self._persisted_core is not None:
-            return self._persisted_core.state
         core: dict[str, Any] = {
             "schema_version": SCHEMA_VERSION,
             "kind": CANDIDATE_KIND,
@@ -623,10 +587,6 @@ class MeasuredCrossoverCandidate:
         }
         if self.linearization:
             core["linearization"] = dict(self.linearization)
-        if self.linearization_outcome:
-            core["linearization_outcome"] = self.linearization_outcome
-        if self.trim_decision:
-            core["trim_decision"] = dict(self.trim_decision)
         if self.exclusion_evidence:
             core["exclusion_evidence"] = dict(self.exclusion_evidence)
         if self.blend_correction:
@@ -655,10 +615,8 @@ class MeasuredCrossoverCandidate:
     def from_mapping(cls, raw: Any) -> "MeasuredCrossoverCandidate":
         """Strictly reopen one persisted candidate without re-deriving evidence.
 
-        A ``candidate.json`` written before an install can be reopened after it,
-        so each key in ``_OPTIONAL_FIELD_TYPES`` may be absent and means
-        exactly what its explicit empty value means. Every other field stays
-        strictly required.
+        Every field ``to_dict`` writes is required; the reopened candidate must
+        reproduce the persisted fingerprint.
         """
 
         required = {
@@ -670,10 +628,9 @@ class MeasuredCrossoverCandidate:
             "role_attenuations_db",
             "alignment",
             "fingerprint",
+            *_OPTIONAL_FIELD_TYPES,
         }
-        if not isinstance(raw, Mapping) or (
-            set(raw) - set(_OPTIONAL_FIELD_TYPES) != required
-        ):
+        if not isinstance(raw, Mapping) or set(raw) != required:
             _refuse(
                 "candidate_malformed",
                 "measured crossover candidate has unknown or missing fields",
@@ -693,102 +650,40 @@ class MeasuredCrossoverCandidate:
             "polarity",
         }:
             _refuse("alignment_malformed", "candidate alignment is malformed")
-        attenuations_raw = raw["role_attenuations_db"]
-        if not isinstance(attenuations_raw, Mapping):
+        if not isinstance(raw["role_attenuations_db"], Mapping):
             _refuse(
                 "role_attenuations_malformed", "candidate attenuations are malformed"
             )
-        # Absent -> {} (era tolerance); present -> validated as usual.
-        linearization_raw = raw.get("linearization", {})
-        if not isinstance(linearization_raw, Mapping):
-            _refuse(
-                "linearization_malformed", "candidate linearization is malformed"
-            )
-        # Absent -> "" (era tolerance); present -> validated by __post_init__.
-        linearization_outcome_raw = raw.get("linearization_outcome", "")
-        if not isinstance(linearization_outcome_raw, str):
-            _refuse(
-                "linearization_outcome_malformed",
-                "candidate linearization_outcome is malformed",
-            )
-        # Absent -> {} (era tolerance); present -> validated by __post_init__.
-        trim_decision_raw = raw.get("trim_decision", {})
-        if not isinstance(trim_decision_raw, Mapping):
-            _refuse("trim_decision_malformed", "candidate trim_decision is malformed")
-        # Absent -> {} (era tolerance); present -> validated by __post_init__.
-        exclusion_evidence_raw = raw.get("exclusion_evidence", {})
-        if not isinstance(exclusion_evidence_raw, Mapping):
-            _refuse(
-                "exclusion_evidence_malformed",
-                "candidate exclusion_evidence is malformed",
-            )
-        # Absent -> [] (era tolerance); present -> validated by __post_init__,
-        # and re-validated for cuts-only at the emitter boundary.
-        blend_correction_raw = raw.get("blend_correction", [])
-        if (
-            not isinstance(blend_correction_raw, Sequence)
-            or isinstance(blend_correction_raw, (str, bytes, Mapping))
-        ):
-            _refuse(
-                "blend_correction_malformed",
-                "candidate blend_correction is malformed",
-            )
-        # Absent -> {} (era tolerance); present -> validated by __post_init__.
-        room_correction_raw = raw.get("room_correction", {})
-        if not isinstance(room_correction_raw, Mapping):
-            _refuse(
-                "room_correction_malformed", "candidate room_correction is malformed"
-            )
-        bass_extension_raw = raw.get("bass_extension", {})
-        if not isinstance(bass_extension_raw, Mapping):
-            _refuse(
-                "bass_extension_malformed", "candidate bass_extension is malformed"
-            )
-        rear_calibration_raw = raw.get("rear_calibration", {})
-        if not isinstance(rear_calibration_raw, Mapping):
-            _refuse(
-                "rear_calibration_malformed", "candidate rear_calibration is malformed"
-            )
+        for name, kind in _OPTIONAL_FIELD_TYPES.items():
+            value = raw[name]
+            if kind is list:
+                if not isinstance(value, Sequence) or isinstance(value, (str, bytes, Mapping)):
+                    _refuse(f"{name}_malformed", f"candidate {name} is malformed")
+            elif not isinstance(value, Mapping):
+                _refuse(f"{name}_malformed", f"candidate {name} is malformed")
         try:
             candidate = cls(
                 program_id=str(raw["program_id"]),
                 analysis=raw["analysis"],
                 source_preset=ActiveSpeakerPreset.from_mapping(raw["source_preset"]),
-                role_attenuations_db=dict(attenuations_raw),
+                role_attenuations_db=dict(raw["role_attenuations_db"]),
                 alignment=MeasuredCrossoverAlignment(
                     delay_us=alignment_raw["delay_us"],
                     delay_role=alignment_raw["delay_role"],
                     polarity=alignment_raw["polarity"],
                 ),
-                linearization=dict(linearization_raw),
-                linearization_outcome=linearization_outcome_raw,
-                trim_decision=dict(trim_decision_raw),
-                exclusion_evidence=dict(exclusion_evidence_raw),
-                blend_correction=list(blend_correction_raw),
-                room_correction=dict(room_correction_raw),
-                bass_extension=dict(bass_extension_raw),
-                rear_calibration=dict(rear_calibration_raw),
+                **{name: kind(raw[name]) for name, kind in _OPTIONAL_FIELD_TYPES.items()},
             )
         except (TypeError, ActiveSpeakerConfigError) as exc:
             raise MeasuredCrossoverCandidateError(
                 "candidate_malformed", str(exc)
             ) from exc
-        core = {
-            key: value for key, value in raw.items()
-            if key != "fingerprint" and (key not in _OPTIONAL_FIELD_TYPES or value)
-        }
-        try:
-            fingerprint = json_fingerprint(core)
-        except EvidenceIdentityError as exc:
-            _refuse("candidate_invalid", str(exc))
-        if fingerprint != raw["fingerprint"]:
+        if candidate.fingerprint != raw["fingerprint"]:
             _refuse(
                 "candidate_tampered",
                 "persisted measured crossover candidate does not match its "
                 "declared result",
             )
-        object.__setattr__(candidate, "_persisted_core", DspPredecessor(core))
-        object.__setattr__(candidate, "fingerprint", fingerprint)
         return candidate
 
 

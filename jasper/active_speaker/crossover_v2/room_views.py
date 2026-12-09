@@ -265,7 +265,7 @@ def incumbent_room(
 ) -> tuple[dict[str, Any] | None, str]:
     profile = profile or {}
     snapshot = profile.get("recomposition_snapshot") or {}
-    correction = snapshot.get("room_correction", profile.get("room_correction")) or {}
+    correction = snapshot.get("room_correction") or {}
     basis = correction.get("basis") or {}
     matches = [row["set_id"] for row in view_sets(manifest) if row.get("base")]
     if len(matches) != 1:

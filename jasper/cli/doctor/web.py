@@ -11,7 +11,6 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from ...control import control_token
 from ...identity.reader import resolve_hostname
 from ._evidence import evidence
 from ._registry import doctor_check
@@ -27,9 +26,6 @@ REASON_WEB_ASSETS_VERIFIED = "web_assets_verified"
 REASON_MANAGEMENT_NOT_INSTALLED = "management_surface_not_installed"
 REASON_MANAGEMENT_NO_ANSWER = "management_surface_no_answer"
 REASON_MANAGEMENT_HTTP_ERROR = "management_surface_http_error"
-
-REASON_CONTROL_TOKEN_ENABLED = "control_token_enabled"
-REASON_CONTROL_TOKEN_DISABLED = "control_token_disabled"
 
 REASON_TOOL_CATALOG_NOT_CONFIGURED = "tool_catalog_not_configured"
 REASON_TOOL_CATALOG_ABSENT = "tool_catalog_absent"
@@ -183,28 +179,6 @@ def check_management_surface() -> CheckResult:
     return CheckResult(
         label, "fail", f"HTTP {status} ({detail}){hint}",
         reason=REASON_MANAGEMENT_HTTP_ERROR,
-    )
-
-
-@doctor_check()
-def check_control_token() -> CheckResult:
-    """Report the control-token gate posture (never the secret).
-
-    The control token (SECURITY.md) gates jasper-control's high-impact
-    mutations behind an X-JTS-Token header; disabled means the token file is
-    absent or unreadable. A *posture* line, not a health failure: ok either
-    way, and strictly secret-free — only whether a non-empty file exists."""
-    if control_token.token_enforced():
-        return CheckResult(
-            "control token gate", "ok",
-            "ENABLED (mutations require X-JTS-Token)",
-            reason=REASON_CONTROL_TOKEN_ENABLED,
-        )
-    return CheckResult(
-        "control token gate", "ok",
-        "disabled (token absent/unreadable; jasper-control startup normally "
-        "recreates it; see SECURITY.md)",
-        reason=REASON_CONTROL_TOKEN_DISABLED,
     )
 
 

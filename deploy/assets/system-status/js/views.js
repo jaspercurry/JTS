@@ -21,9 +21,8 @@ import {
   vitalsCards, softwareList, haBody, networkList, servicesTable, waitingNote,
   transportParkCard, transportParkBody,
 } from "./sections.js";
-import { outputAlert, outputAlertBody, usbSourceOff } from "./audio-sections.js";
+import { outputAlert, outputAlertBody } from "./audio-sections.js";
 import { buildDebugCard } from "./debug-card.js";
-import { buildUsbForensicsCard } from "./usb-forensics-card.js";
 
 export function buildSystemPanel(handlers) {
   const live = livePill();
@@ -103,12 +102,11 @@ export function buildSystemPanel(handlers) {
   // Debug logging — self-contained collapsible (built once; fetches its
   // own /debug state from control and self-manages). Not poll-driven.
   const debugCard = buildDebugCard();
-  const forensics = buildUsbForensicsCard();
 
   const panel = h("main.app-main", { "attr:data-status-view": "system" },
     live.el, audioAlert.section, parks.section, vitals, software.section,
     ha.section, network.section, actions.section,
-    diag.section, forensics.card, debugCard, services,
+    diag.section, debugCard, services,
   );
 
   const refs = {
@@ -118,7 +116,6 @@ export function buildSystemPanel(handlers) {
     vitals, software: softwareDetails, ha: ha.body,
     network: network.body, svc: svcBody,
     actionsStatus,
-    forensics,
     _memo: {},
   };
   return { panel, refs };
@@ -178,6 +175,4 @@ export function update(refs, snap) {
   renderSection(refs, "software", refs.software,
     { b: snap.build, u: cur.uptime_sec, p: snap.voice_provider }, () => softwareList(snap, cur));
   renderSection(refs, "ha", refs.ha, snap.home_assistant, () => haBody(snap.home_assistant));
-  refs.forensics.card.hidden = usbSourceOff(snap.audio_health);
-  refs.forensics.update(snap.usb_gadget_forensics || {});
 }
