@@ -4,9 +4,8 @@
 
 """Select banked takes from their saved identities and graph scopes.
 
-No index file exists (ADR-0198): every read rescans the banked takes and filters
-them in Python, so the take files are the single source of truth at the read
-side as well as the write side.
+No index file exists (ADR-0198): every read rescans the banked takes, so the
+take files are the single source of truth.
 """
 
 from __future__ import annotations
@@ -123,8 +122,7 @@ def played_graph_fingerprint(document: Mapping[str, Any]) -> str:
 def whole_degrees(value: Any) -> int | None:
     """A banked angle as a whole number, or ``None`` where none was recorded.
 
-    ``bool`` is an ``int`` subclass, so it is excluded rather than read as an
-    angle of 0 or 1.
+    ``bool`` is excluded (an ``int`` subclass, not an angle).
     """
     if isinstance(value, bool) or not isinstance(value, int):
         return None
@@ -135,8 +133,7 @@ def _captured_at(value: Any) -> str | None:
     """The take's own capture time as ISO-8601 UTC, or ``None``.
 
     The builders disagree about the type: the cloud position emits a Unix epoch
-    ``float`` where the lateral pose, the entry baseline and the phase capture
-    emit ``%Y-%m-%dT%H:%M:%SZ``.
+    ``float``, the others ``%Y-%m-%dT%H:%M:%SZ``.
     """
     if isinstance(value, str):
         return value or None
@@ -156,7 +153,7 @@ def _not_banked(document: Mapping[str, Any], field: str) -> EvidenceUnavailable:
 
 def take_pose_kind(document: Mapping[str, Any]) -> str:
     """The pose kind a take banked. A take that banked none refuses by that
-    field; no kind is assumed (#2902)."""
+    field; no kind is assumed."""
     kind = document.get("pose_kind")
     if not isinstance(kind, str) or not kind:
         raise _not_banked(document, "pose_kind")
@@ -166,7 +163,7 @@ def take_pose_kind(document: Mapping[str, Any]) -> str:
 def _row(path: str, document: Mapping[str, Any]) -> tuple[Any, ...] | None:
     """The identity fields from one banked file, or ``None`` if it is not a take.
     A take without a whole-degree ``vertical_deg`` or a ``pose_kind`` refuses by
-    that field (#2902)."""
+    that field."""
     if document.get("kind") != POSITION_EVIDENCE_KIND:
         return None
     vertical_deg = whole_degrees(document.get("vertical_deg"))
@@ -191,7 +188,7 @@ def _row(path: str, document: Mapping[str, Any]) -> tuple[Any, ...] | None:
 
 def take_purpose(row: Measurement, document: Mapping[str, Any]) -> str:
     """The purpose a banked take names. A take that names none refuses by that
-    field; no purpose is inferred from its pose (#2902)."""
+    field; no purpose is inferred from its pose."""
     purpose = document.get("measurement_purpose")
     if not isinstance(purpose, str) or not purpose:
         raise CodedFieldError(f"{row.path}: measurement_purpose is required", code="field_required")
@@ -220,12 +217,11 @@ def measurement_documents(bundle_dir: Path) -> Iterator[tuple[Measurement, Mappi
 
 
 def bundle_measurements(bundle_dir: Path, *, phase: str | None = None) -> tuple[Measurement, ...]:
-    """One bundle's takes, or only those of one ``phase`` — the offline reader's door.
+    """One bundle's takes, or only those of one ``phase``: the offline reader's door.
 
     ``phase`` is what a take IS (the walk pose, the entry baseline, a CHECK);
-    ``kind`` is what it MEASURES (baseline / candidate / verify). The rows
-    select; the take files still decide — every caller re-reads the file it was
-    pointed at through its own accept rule.
+    ``kind`` is what it MEASURES. The rows select; every caller re-reads the
+    file it was pointed at through its own accept rule.
     """
     return tuple(
         row for row, _ in measurement_documents(bundle_dir) if phase is None or row.phase == phase

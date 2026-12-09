@@ -26,11 +26,11 @@ def read_applied_profile(path: Path | None) -> tuple[dict[str, Any] | None, str,
     """The applied-profile SSOT, or the code for why there is none and the sentence behind it.
 
     One owner for "what is this speaker playing":
-    :func:`~jasper.active_speaker.baseline_profile.load_applied_baseline_profile_state`.
-    It collapses every failure into ``None``, so the REASON is read separately
-    on that path. A file that parsed but the loader rejected has three causes,
-    and rather than re-derive that verdict here the sentence ECHOES the
-    document's own three self-describing fields.
+    :func:`~jasper.active_speaker.baseline_profile.load_applied_baseline_profile_state`,
+    which collapses every failure into ``None``, so the REASON is read
+    separately. A file that parsed but the loader rejected has three causes;
+    the sentence ECHOES the document's own three self-describing fields rather
+    than re-deriving that verdict.
     """
 
     if path is None:
@@ -61,22 +61,21 @@ def read_candidate(round_dir: Path) -> Mapping[str, Any]:
     raw = read_json(round_dir / "candidate.json")[0]
     return as_mapping(raw)
 
+
 #: How many rounds of structural history are carried.
 STRUCTURAL_HISTORY_MAX_ROUNDS = 8
 
-#: How many recent bundles :func:`_structural_history_block` looks at before
-#: giving up on finding :data:`STRUCTURAL_HISTORY_MAX_ROUNDS` rounds that
-#: banked a candidate. Wider than the round count: commissioning and
-#: calibration bundles carry no ``candidate.json`` and are skipped rather than
-#: counted against the budget.
+#: How many recent bundles :func:`_structural_history_block` looks at while
+#: finding :data:`STRUCTURAL_HISTORY_MAX_ROUNDS` rounds that banked a candidate.
+#: Wider than the round count: commissioning and calibration bundles carry no
+#: ``candidate.json`` and do not count against the budget.
 _STRUCTURAL_HISTORY_BUNDLE_SCAN_LIMIT = 32
 
-#: EVERY structural axis a round re-derives, in report order — the axes the
-#: three prescription classes exist to pin (:mod:`.driver_prescription`'s
+#: EVERY structural axis a round re-derives, in report order: the axes the
+#: three prescription classes pin (:mod:`.driver_prescription`'s
 #: ``pinned_trim_db``, :mod:`.alignment_prescription`'s ``delay_us`` and
-#: ``polarity``, :mod:`.topology_prescription`'s corner). Declared once so the
-#: history below is a loop: an axis named here appears on every row, and an
-#: axis left out is a silent re-derivation.
+#: ``polarity``, :mod:`.topology_prescription`'s corner). An axis left out is a
+#: silent re-derivation.
 STRUCTURAL_HISTORY_AXES: tuple[str, ...] = (
     "trim_db",
     "delay_us",
@@ -88,15 +87,13 @@ STRUCTURAL_HISTORY_AXES: tuple[str, ...] = (
 def _structural_axes_of(candidate: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
     """One candidate's committed value for each :data:`STRUCTURAL_HISTORY_AXES`.
 
-    Every axis answers with the same two keys — ``value`` and ``pinned``
-    (``None`` where the candidate banks no such bit) — so a reader walks the
-    axes rather than learning a shape per axis.
+    Every axis answers with the same two keys, ``value`` and ``pinned``
+    (``None`` where the candidate banks no such bit).
 
     ONE frame per axis, never across artifacts: every value is read off
-    ``candidate.json``, so ``polarity`` stays the candidate's own action word,
-    a flip RELATIVE to the declared ``upper_polarity``. The applied profile's
-    ABSOLUTE per-role ``inverted`` flags would put two rows in two frames on
-    any speaker whose draft declares an inverted branch.
+    ``candidate.json``, so ``polarity`` stays the candidate's own action word, a
+    flip RELATIVE to the declared ``upper_polarity``; the applied profile's
+    ABSOLUTE per-role ``inverted`` flags would put two rows in two frames.
     """
     linearization = as_mapping(candidate.get("linearization"))
     alignment = as_mapping(candidate.get("alignment"))
@@ -202,36 +199,30 @@ def _incumbent_block(
     """What the speaker is PLAYING: the applied profile's ``blend_correction``
     (what the graph carried).
 
-    ``linearization`` is the same question asked of the other prescription
-    class, read through
+    ``linearization`` is the same question for the other prescription class,
+    read through
     :func:`~jasper.active_speaker.baseline_profile.profile_linearization`,
     which owns WHICH copy of that field is authoritative.
 
-    The applied-profile SSOT answers both halves. The flow state records no
-    applied graph, and an apply through a door that never touches v2 state
-    leaves it arbitrarily behind.
+    The applied-profile SSOT answers both halves; the flow state records no
+    applied graph and is arbitrarily behind after an apply through a door that
+    never touches v2 state. That is load-bearing: a per-driver prescription is a
+    TOTAL for every role it names, so a role's incumbent filters are DELETED by
+    any document that names the role and does not repeat them.
 
-    That is load-bearing because a per-driver prescription is a TOTAL for every
-    role it names, so a role's incumbent filters are DELETED by any document
-    that names the role and does not repeat them.
-
-    ``identity`` says WHICH profile the answer describes. ``config.path`` is
-    not among its fields — the packet excludes absolute paths, and
-    ``config.sha256`` names the same graph. Its ``applied_profile_displacement``
-    is the question one layer up (#2537, #3316): is this record still what the
-    speaker is PLAYING, answered against ``statefile_path`` — a CamillaDSP
-    statefile banked at the SAME time as the profile, never a live read, so a
-    packet rebuilt away from the box it describes reports what was true at
-    bank time and not the reading machine's own state. ``None`` (no statefile
-    supplied) reads as unknown, not as agreement.
+    ``identity`` says WHICH profile the answer describes (``config.sha256``
+    names the graph; the packet excludes absolute paths). Its
+    ``applied_profile_displacement`` asks whether this record is still what the
+    speaker is PLAYING, answered against ``statefile_path``, a CamillaDSP
+    statefile banked at the SAME time as the profile and never a live read.
+    ``None`` (no statefile supplied) reads as unknown, not as agreement.
 
     ``trim`` answers LEVEL rather than shape: see :func:`_incumbent_trim_block`.
     """
 
-    # ``profile_blend_correction`` and not an attribute read: it owns the same
-    # snapshot-first authority rule ``profile_linearization`` owns, and it
-    # keeps ``None`` (no readable profile) apart from ``()`` (a profile that
-    # applied none) — the distinction this block's two consumers both need.
+    # ``profile_blend_correction`` owns the same snapshot-first authority rule
+    # as ``profile_linearization``, and keeps ``None`` (no readable profile)
+    # apart from ``()`` (a profile that applied none).
     from_profile = profile_blend_correction(profile)
     linearization = profile_linearization(profile)
     trim = _incumbent_trim_block(profile, state)
@@ -239,10 +230,9 @@ def _incumbent_block(
         "from_applied_profile": (
             list(from_profile)
             if from_profile is not None
-            # ``profile_blend_correction`` returns ``()`` for a profile that
-            # applied no blend, so ``None`` beside a READABLE profile can only
-            # be a malformed record — a different fact from a missing one, and
-            # ``absence``'s bare ``field_null`` would spell them the same.
+            # ``()`` means a profile applied no blend, so ``None`` beside a
+            # READABLE profile is a malformed record, which ``absence``'s bare
+            # ``field_null`` would spell like a missing one.
             else absence(
                 profile_reason or FIELD_MALFORMED,
                 False,
@@ -282,12 +272,10 @@ def _incumbent_block(
             "correction the next round should apply, incumbent included"
         ),
         "linearization": {
-            # Keyed on the PROFILE, not on what it holds: an empty
-            # linearization says the branches carry nothing, and only a
-            # missing profile leaves the question unanswered. Filters are
-            # copied VERBATIM — the profile stores exactly
-            # `{biquad_type, freq, q, gain}`, and rounding would cost a reader
-            # the ability to reproduce the cascade the speaker is playing.
+            # Keyed on the PROFILE, not on what it holds: only a missing
+            # profile leaves the question unanswered. Filters are copied
+            # VERBATIM (`{biquad_type, freq, q, gain}`); rounding would cost a
+            # reader the ability to reproduce the cascade.
             "from_applied_profile": (
                 {
                     str(role): list(filters)
@@ -324,12 +312,10 @@ def _incumbent_trim_block(
     """Per role: what is APPLIED now, and what THIS round's own solve wants.
 
     ``applied_db`` reads the applied-profile SSOT's ``corrections`` (never the
-    flow state, as in :func:`_incumbent_block`). ``round_resolved_db`` reads
-    the flow state's own ``candidate.trims_db`` — the trim this round's
-    measurement produced —
-    except for a role a prescription pinned this round, where that field holds
-    the PIN rather than the solve it displaced; the solve is what
-    ``candidate.trims_pinned[role].displaced_db`` banks instead
+    flow state). ``round_resolved_db`` reads the flow state's
+    ``candidate.trims_db``, except for a role a prescription pinned this round,
+    where that field holds the PIN; the solve is then
+    ``candidate.trims_pinned[role].displaced_db``
     (``durable_state._candidate_pinned_trims``).
 
     A role missing either half reports ``None``, never a substituted 0.0.

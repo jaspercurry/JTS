@@ -6,16 +6,13 @@
 
 This door owns the room class: the per-side filter sets, the round's own
 spatial median as the evidence they are measured against, and the order the
-gates run in. Every limit it applies — the boost cap, the taper below the
-ceiling, and the evidence a boost must show — and the per-frequency cut floor
-it discloses against are :mod:`jasper.audio_measurement.room_limits`', never a
-second opinion here about the physics. A cut past that floor is disclosed,
-never refused (`See ADR-0343`).
+gates run in. Every limit it applies (boost cap, taper below the ceiling, the
+evidence a boost must show) and the per-frequency cut floor it discloses
+against are :mod:`jasper.audio_measurement.room_limits`'. A cut past that floor
+is disclosed, never refused (`See ADR-0343`).
 
-Shape and posture are :mod:`.blend_prescription`'s, and what the two doors
-share is imported from it or :mod:`._prescription_common` rather than restated: the prohibited-key walk, the
-intake readers, the filter record, the composed grid, the refusal values whose
-meaning is identical, and the exception class.
+Shape and posture are :mod:`.blend_prescription`'s; what the two doors share is
+imported from it or :mod:`._prescription_common`.
 
 `See ADR-0256` rules 1-2.
 """
@@ -66,8 +63,7 @@ from .blend_prescription import (
     RATIONALE_MAX_CHARS,
     BlendPrescriptionRefused,
     find_prohibited_keys,
-    # Renamed only to stay distinct from this module's own identifiers: the
-    # VALUES are that door's, which is what makes one vocabulary cover both.
+    # Renamed only to stay distinct from this module's own identifiers.
     BLEND_PRESCRIPTION_MALFORMED as PRESCRIPTION_MALFORMED,
 )
 from .room_analysis import RoomMedian, room_composition
@@ -92,12 +88,7 @@ __all__ = [
 ]
 
 
-# --------------------------------------------------------------------------- #
-# identity
-# --------------------------------------------------------------------------- #
-
-#: A proposal naming a version this build does not speak is refused, never
-#: best-effort parsed.
+#: A proposal naming a version this build does not speak is refused.
 ROOM_PRESCRIPTION_SCHEMA_VERSION = 1
 
 #: The ``kind`` discriminator, and what the CLI switches its evidence on.
@@ -106,15 +97,11 @@ ROOM_PRESCRIPTION_KIND = "jts_room_prescription"
 ROOM_MEDIAN_FIELD = "room_median_sha256"
 
 #: Slack, dB, on the COMPOSED cascade's per-frequency allowance. A Q >= 1 bell
-#: still leaves a skirt at the knee where the taper has closed the allowance to
-#: zero, so an exact bound would refuse a boost, or disclose a cut, for every
-#: filter placed near the ceiling for arithmetic that spends no audible level.
+#: leaves a skirt at the knee where the taper has closed the allowance to zero,
+#: so an exact bound would refuse a boost for arithmetic that spends no audible
+#: level.
 ROOM_COMPOSED_TOLERANCE_DB = 0.5
 
-
-# --------------------------------------------------------------------------- #
-# refusal vocabulary — closed, by slug, never by prose
-# --------------------------------------------------------------------------- #
 
 #: No median artifact, or one this door cannot read into limits.
 ROOM_MEDIAN_UNAVAILABLE = "room_median_unavailable"
@@ -146,13 +133,11 @@ ROOM_PRESCRIPTION_REFUSAL_REASONS = frozenset({
 #: The candidate field an accepted room prescription lands in.
 ROOM_CANDIDATE_FIELD = "room_correction"
 
-#: One refusal class for both doors, so the CLI's one handler and every
-#: ``except`` on the seam keep working.
+#: One refusal class for both doors.
 RoomPrescriptionRefused = BlendPrescriptionRefused
 
-#: Top-level fields a proposal may carry. Anything else is refused rather than
-#: ignored: a misspelled ``sides`` that silently dropped the prescription would
-#: leave the gate accepting an empty one.
+#: Top-level fields a proposal may carry. Anything else is refused, so a
+#: misspelled ``sides`` cannot leave the gate accepting an empty prescription.
 _PRESCRIPTION_FIELDS = frozenset({
     "artifact_schema_version",
     "kind",
@@ -161,11 +146,6 @@ _PRESCRIPTION_FIELDS = frozenset({
     "sides",
     "rationale",
 })
-
-
-# --------------------------------------------------------------------------- #
-# the evidence
-# --------------------------------------------------------------------------- #
 
 
 def _unavailable(detail: str, **evidence: Any) -> NoReturn:
@@ -190,13 +170,11 @@ def _median_array(raw: Any, field: str, *, length: int | None = None) -> np.ndar
 def read_room_median(raw: Mapping[str, Any]) -> RoomMedian:
     """The ``room.json`` median section as a value, or a refusal naming the fault.
 
-    Strict on everything a bound is computed from — one finite array per bin, a
-    strictly increasing grid that spans the whole prescribable band, one
-    deviation row per declared position — because a median read loosely would
-    make the limits a property of the artifact's mistakes. Every fault is
-    ``room_median_unavailable``: a median that cannot be read is evidence this
-    door does not have, whatever the reason. A banked round that holds no room
-    view is ``room_not_banked``.
+    Strict on everything a bound is computed from (one finite array per bin, a
+    strictly increasing grid spanning the whole prescribable band, one
+    deviation row per declared position). Every fault is
+    ``room_median_unavailable``; a banked round with no room view is
+    ``room_not_banked``.
     """
     if not isinstance(raw, Mapping):
         _unavailable(f"a room median must be a mapping, got {type(raw).__name__}")
@@ -272,9 +250,9 @@ def read_room_median(raw: Mapping[str, Any]) -> RoomMedian:
         if not np.allclose(span, [freqs[0], freqs[-1]], rtol=1e-8, atol=0):
             _unavailable("coverage_hz must match the supported grid endpoints")
         coverage = (float(span[0]), float(span[1]))
-    # The producer writes the median at measurement level; a room correction
-    # moves shape, never level, so the trend is read against its own robust
-    # level over the band and that reference is disclosed.
+    # The median is written at measurement level; a room correction moves
+    # shape, never level, so the trend is read against its own robust level
+    # over the band and that reference is disclosed.
     level_db = float(np.median(median_db))
     return RoomMedian(
         freqs_hz=freqs,
@@ -292,25 +270,18 @@ def read_room_median(raw: Mapping[str, Any]) -> RoomMedian:
     )
 
 
-# --------------------------------------------------------------------------- #
-# the prescription
-# --------------------------------------------------------------------------- #
-
-
 @dataclass(frozen=True)
 class RoomPrescription:
     """A validated room correction and the evidence that admits its boosts.
 
-    ``sides`` is a TOTAL per side, not a delta — the whole modal-band set the
-    next round applies.
+    ``sides`` is a TOTAL per side, not a delta.
     """
 
     #: Side name -> the prescribed biquads, in emission order, reduced to the
     #: record the candidate field and the emitter both speak.
     sides: Mapping[str, tuple[dict[str, Any], ...]]
     #: ``"cut"`` when every gain is non-positive, ``"boost"`` when any is
-    #: positive. The receipt's attribution key, spelled as the blend class
-    #: spells it.
+    #: positive; the receipt's attribution key.
     prescription_class: str
     room_median_sha256: str
     prescriber_model: str
@@ -324,8 +295,7 @@ class RoomPrescription:
     #: cut-class prescription.
     admissions: tuple[BoostAdmission, ...] = ()
     #: The largest per-side sum of positive gains, dB, and the level cost that
-    #: spend charges. They are equal by construction: a boost is paid for by
-    #: turning everything else down.
+    #: spend charges; equal by construction.
     boost_db_total: float = 0.0
     level_cost_db: float = 0.0
     #: dB past the spread-derived cut floor, keyed by ``(side, position)``,
@@ -383,9 +353,8 @@ class RoomPrescription:
 def room_prescription_response_format() -> dict[str, Any]:
     """The contract a room prescriber must satisfy, as data.
 
-    One owner for the instructions and the gate, so the two cannot describe
-    different shapes. A PURE CONSTANT: nothing measured or household-authored
-    reaches it.
+    One owner for the instructions and the gate. A PURE CONSTANT: nothing
+    measured or household-authored reaches it.
     """
     return {
         "artifact_schema_version": ROOM_PRESCRIPTION_SCHEMA_VERSION,
@@ -449,11 +418,6 @@ def room_prescription_response_format() -> dict[str, Any]:
     }
 
 
-# --------------------------------------------------------------------------- #
-# the request gate
-# --------------------------------------------------------------------------- #
-
-
 def _parse_filter(side: str, position: int, entry: Any) -> dict[str, Any]:
     """One filter's SHAPE, and none of its bounds; ``biquad_type`` is optional."""
     peq = parse_peq(
@@ -465,8 +429,7 @@ def _parse_filter(side: str, position: int, entry: Any) -> dict[str, Any]:
 
 
 def _parse_sides(raw: Any) -> dict[str, tuple[dict[str, Any], ...]]:
-    """The per-side filter lists' shape; the door checks the NAMES against the
-    layout's own sides once the shape is known."""
+    """The per-side filter lists' shape; the door checks the NAMES afterwards."""
     if not isinstance(raw, Mapping) or not raw:
         refuse(
             SIDE_MALFORMED,
@@ -503,8 +466,7 @@ def _parse_prescription(
             f"a prescription must be a mapping, got {type(raw).__name__}",
         )
     # BEFORE the unknown-field check: every prohibited key is also an unknown
-    # one, so checking shape first would report a prescriber reaching for
-    # `volume_db` as a typo.
+    # one, so `volume_db` would otherwise read as a typo.
     prohibited = sorted(set(find_prohibited_keys(raw)))
     if prohibited:
         refuse(
@@ -558,8 +520,8 @@ def _check_bounds(
 ) -> str:
     """Every per-filter bound, and the class the gains add up to.
 
-    The boost cap is per-FREQUENCY: ``room_limits``' cap, already tapered
-    toward the room ceiling. A cut's depth is never a bound here (`See ADR-0343`).
+    The boost cap is per-FREQUENCY (``room_limits``' cap, tapered toward the
+    room ceiling). A cut's depth is never a bound here (`See ADR-0343`).
     """
     lo, hi = median.band_hz
     boosts = 0
@@ -583,9 +545,8 @@ def _check_bounds(
                     q=q,
                     q_range=[ROOM_PEQ_Q_MIN, ROOM_PEQ_Q_MAX],
                 )
-            # BEFORE the underflow probe below, which OVERFLOWS above
-            # ~+12330 dB: a gain past the absolute cap can never be legal, so
-            # it refuses by slug rather than raising out of the arithmetic.
+            # BEFORE the underflow probe below, which OVERFLOWS above ~+12330
+            # dB: a gain past the absolute cap refuses by slug, not by raising.
             if gain > ROOM_MAX_FILTER_BOOST_DB:
                 refuse(
                     FILTER_BOOST_TOO_HIGH,
@@ -623,8 +584,8 @@ def _check_boosts(
 ) -> tuple[BoostAdmission, ...]:
     """The spatial bar, per boosting filter. **It refuses on the first miss.**
 
-    A GATE, because feeding an interference null spends headroom on a
-    cancellation that swallows it (``room_limits``' boost rule).
+    A GATE: a boost into an interference null spends headroom on a cancellation
+    that swallows it (``room_limits``' boost rule).
     """
     findings: list[BoostAdmission] = []
     for entries in sides.values():
@@ -758,8 +719,7 @@ def read_room_prescription(
         round_id=round_id.strip(),
         admissions=admissions,
         boost_db_total=boost_db_total,
-        # One number, two names: the boost is paid for by turning the whole
-        # graph down, so what it spends IS what the level costs.
+        # The boost is paid for by turning the whole graph down: spend IS level cost.
         level_cost_db=boost_db_total,
         cut_beyond_spread_db=cut_beyond_spread_db,
         rationale=rationale,
@@ -774,9 +734,8 @@ def room_prescription_to_candidate_fields(
 
     The value must enter at CANDIDATE-BUILD time:
     ``MeasuredCrossoverCandidate.fingerprint`` is ``field(init=False)``, so a
-    prescription applied after construction is either invisible to the
-    fingerprint or refused as ``candidate_tampered``. ``{}`` for ``None``, so a
-    caller can splat it unconditionally.
+    later application is invisible to it or refused as ``candidate_tampered``.
+    ``{}`` for ``None``, so a caller can splat it.
     """
     if prescription is None:
         return {}
