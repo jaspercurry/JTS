@@ -76,3 +76,9 @@ def test_content_activity_tracker_agrees_with_classify_condition():
     for dbfs in (MUSIC_FLOOR_DBFS - 1, MUSIC_FLOOR_DBFS + 1):
         tracker._last_dbfs = dbfs
         assert tracker.music_is_playing() == classify_condition(dbfs, None).music_active
+
+
+def test_conditions_taxonomy():
+    # Stored wake_events rows carry these labels (see the module's
+    # stability contract), so a change should fail loudly here.
+    assert CONDITIONS == ("quiet", "ambient", "music")
