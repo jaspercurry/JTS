@@ -7,7 +7,6 @@ from __future__ import annotations
 import json
 import shlex
 import subprocess
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -31,22 +30,18 @@ from jasper.audio_routes.output_topology import (
     OUTPUT_TOPOLOGY_KIND,
     OutputHardware,
     OutputTopology,
-    OutputTopologyError,
 )
 from jasper.dsp_control.output_topology_observation import (
     CLOCK_DOMAIN_REPORT_KIND,
     clock_domain_report,
-    composite_serial_repin_plan,
     declared_hardware_mismatch,
     dual_apple_runtime_mapping,
-    repin_composite_child_serials,
 )
 from jasper.audio_routes.output_topology_store import load_output_topology, new_topology_draft
 from tests.active_speaker_fixtures import _active_topology, _full_range_stereo
 from tests.output_topology_fixtures import (
     _dual_apple_hardware,
     _dual_apple_observation,
-    _passive_main,
     _topology,
 )
 
@@ -265,100 +260,6 @@ def _dual_apple_active_topology() -> OutputTopology:
     )
 
 
-def test_composite_repin_keeps_the_design_and_repins_only_the_swapped_child() -> None:
-    """A swapped dongle re-pins its own identity and nothing else.
-
-    The opposite of ``new_topology_draft``'s wipe: speaker groups, roles,
-    driver styles, physical-output assignment, protection status, routing and
-    the declaration-owned child fields all survive. Only the replaced unit's
-    observed identity is rewritten.
-    """
-
-    before = _dual_apple_active_topology()
-    observed = _dual_apple_observation(serial_b="NEW-DONGLE-SERIAL")
-
-    plan = composite_serial_repin_plan(before, observed)
-    assert plan is not None
-    assert (plan.child_count, plan.replaced_child_count) == (2, 1)
-
-    after = repin_composite_child_serials(before, observed)
-
-    # Re-pinned: the swapped unit's observed identity, and nothing else.
-    assert [child.serial for child in after.hardware.child_devices] == [
-        "DWH00000000000001",
-        "NEW-DONGLE-SERIAL",
-    ]
-    # Preserved: everything keyed to physical output index, not to a serial.
-    assert [child.child_id for child in after.hardware.child_devices] == [
-        "left_dac",
-        "right_dac",
-    ]
-    assert [
-        child.physical_output_indexes for child in after.hardware.child_devices
-    ] == [(0, 1), (2, 3)]
-    assert after.routing == before.routing
-    assert [group.mode for group in after.speaker_groups] == ["active_2_way"] * 2
-    assert [
-        (channel.role, channel.driver_style, channel.physical_output_index,
-         channel.startup_muted)
-        for group in after.speaker_groups
-        for channel in group.channels
-    ] == [
-        (channel.role, channel.driver_style, channel.physical_output_index,
-         channel.startup_muted)
-        for group in before.speaker_groups
-        for channel in group.channels
-    ]
-    # A re-pin is not a second offer: the same hardware now matches the save.
-    assert composite_serial_repin_plan(after, observed) is None
-
-
-def test_composite_repin_is_offered_only_for_the_same_shape() -> None:
-    """Same profile, same lanes, same ports — differing only in which units.
-
-    Each rejection below is a case where nothing reliable says which physical
-    unit landed on which lanes, so the full declaration ladder stays the honest
-    answer.
-    """
-
-    topology = _dual_apple_active_topology()
-
-    # The very same two units: there is nothing to re-pin.
-    assert composite_serial_repin_plan(topology, _dual_apple_observation()) is None
-    # A replacement DAC in a DIFFERENT port, still a ready pair: the port
-    # anchor is gone, so nothing says which unit owns which lanes.
-    moved = _dual_apple_observation(serial_b="NEW", port_b="usb1/1-3")
-    assert moved.status == "ready"
-    assert composite_serial_repin_plan(topology, moved) is None
-    # Two DACs on different USB buses: the classifier already blocks the pair.
-    assert composite_serial_repin_plan(
-        topology,
-        _dual_apple_observation(serial_b="NEW", same_bus=False),
-    ) is None
-    # A different profile and physical output count entirely.
-    assert composite_serial_repin_plan(
-        topology,
-        classify_output_cards([
-            OutputCardFact(
-                card_id="A",
-                device_id=APPLE_USB_C_DONGLE_DEVICE_ID,
-                serial="NEW",
-                usb_path="usb1/1-2",
-            ),
-        ]),
-    ) is None
-    # Hardware the classifier refuses to call ready is never adopted.
-    ready = _dual_apple_observation(serial_b="NEW")
-    assert ready.status == "ready"
-    assert composite_serial_repin_plan(topology, replace(ready, status="partial")) is None
-    assert composite_serial_repin_plan(topology, None) is None
-    # A single-DAC topology has no serial-keyed pairing contract to repair.
-    assert composite_serial_repin_plan(
-        _topology(groups=[_passive_main("mono", "mono", 0)]),
-        _dual_apple_observation(serial_b="NEW"),
-    ) is None
-
-
 def test_declared_hardware_mismatch_is_none_when_declared_matches_observed() -> None:
     """#2812 B1: an already-declared, already-armed box must not mismatch.
 
@@ -366,9 +267,7 @@ def test_declared_hardware_mismatch_is_none_when_declared_matches_observed() -> 
     unrelated outputd fault was told to "finish setup" for a setup that
     already happened, because the detector that reads this result checked
     only whether the DETECTED hardware was usable, never whether it already
-    matched the DECLARATION. Same fixtures ``composite_serial_repin_plan``
-    uses to prove "nothing to re-pin" (the very same two units) — the outer
-    conjunct must agree with the inner one that this box needs no action.
+    matched the DECLARATION.
     """
     topology = _dual_apple_active_topology()
     observed = _dual_apple_observation()
@@ -481,14 +380,6 @@ def test_declared_hardware_mismatch_is_none_with_nothing_observed_or_declared() 
     )
 
     assert declared_hardware_mismatch(topology, None) is None
-
-
-def test_composite_repin_refuses_to_mutate_without_an_offer() -> None:
-    """The mutation is not a second, laxer door onto the same change."""
-
-    topology = _dual_apple_active_topology()
-    with pytest.raises(OutputTopologyError):
-        repin_composite_child_serials(topology, _dual_apple_observation())
 
 
 def test_dual_apple_runtime_mapping_uses_saved_topology_order(

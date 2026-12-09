@@ -641,7 +641,7 @@ def _reenter(tmp_path, first: str, second: str):
     return graph, banked
 
 
-def test_a_preference_eq_save_between_two_captures_is_not_a_boundary(tmp_path):
+def test_a_preference_eq_save_between_two_captures_is_not_a_boundary(tmp_path, caplog):
     """The false boundary #3489 exists to prevent.
 
     The household saved taste EQ while the round was walking. Every byte of
@@ -649,15 +649,20 @@ def test_a_preference_eq_save_between_two_captures_is_not_a_boundary(tmp_path):
     session's captures either side of the save are still comparable and it says
     nothing.
     """
-    graph, banked = _reenter(
-        tmp_path,
-        household_graph(build_sound_filters(FLAT)),
-        household_graph(build_sound_filters(SAVED)),
-    )
+    with caplog.at_level(logging.INFO, logger=_LOGGER):
+        graph, banked = _reenter(
+            tmp_path,
+            household_graph(build_sound_filters(FLAT)),
+            household_graph(build_sound_filters(SAVED)),
+        )
 
     assert banked
     assert graph.entry_scope_fingerprint == banked
-    assert graph.comparability_boundary is False
+    assert not [
+        record
+        for record in event_records(caplog, "active_speaker.session_graph")
+        if parse_event(record.getMessage())[1]["result"] == COMPARABILITY_BOUNDARY
+    ]
 
 
 def test_a_tuning_layer_change_between_two_captures_latches_the_boundary(
@@ -679,7 +684,6 @@ def test_a_tuning_layer_change_between_two_captures_latches_the_boundary(
         )
 
     assert graph.entry_scope_fingerprint == banked
-    assert graph.comparability_boundary is True
     disclosed = [
         record
         for record in event_records(caplog, "active_speaker.session_graph")
@@ -700,7 +704,6 @@ def test_an_unnameable_entry_graph_makes_no_comparison_at_all(tmp_path):
 
     assert banked == ""
     assert graph.entry_scope_fingerprint == ""
-    assert graph.comparability_boundary is False
 
 
 @pytest.mark.parametrize("state", ["explicit", "invalid_explicit", "absent", "missing_path", "stale_path", "bank_missing", "undeclared"])

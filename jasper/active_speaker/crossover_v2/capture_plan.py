@@ -19,7 +19,6 @@ from typing import Sequence
 
 from jasper.audio_measurement.measurement_geometry import METERS_PER_INCH
 from jasper.playback_state.capture_protocol import CapturePlan, CapturePlanEntry, MAX_CAPTURE_PLAN_ATTEMPTS
-from jasper.platform.env_load import bounded_env_float
 from jasper.platform.speaker_layout import measurement_target_name
 from jasper.active_speaker.session_volume_plan import (
     DEFAULT_WALL_CLOCK_CEILING_S,
@@ -129,15 +128,6 @@ class CloudPositionPrompt:
     def wide(self) -> bool:
         """Whether this move carries the plan's ~30 cm-class LF-edge offset."""
         return float(self.offset_cm) >= WIDE_OFFSET_MIN_CM
-
-    @property
-    def at_mark(self) -> bool:
-        """Whether the pose asks for no move at all — on EITHER axis."""
-        return (
-            self.pose.kind == POSE_KIND_BEARING
-            and float(self.offset_cm) == 0.0
-            and float(self.vertical_offset_cm) == 0.0
-        )
 
     @property
     def mark_distance_m(self) -> float:
@@ -317,30 +307,6 @@ AUTO_ADVANCE_COUNTDOWN_S = 5
 # which is opaque to the schema.
 AUTO_ADVANCE_TAP = "tap"            # requires the user's tap (first capture)
 AUTO_ADVANCE_COUNTDOWN = "countdown"  # auto-begins behind a cancelable countdown
-
-# Phone-inactivity budget for the very FIRST begin of a v2 session, before any
-# capture: the microphone-check screen's placement instructions take longer to
-# read than the general 120 s ``DEFAULT_TIMEOUT_S``. Every later window keeps
-# the tight per-phase arm/upload backstop.
-V2_FIRST_BEGIN_TIMEOUT_S = 300.0
-
-
-def v2_first_begin_timeout_s() -> float:
-    """The first-begin budget in force — the constant above, env-overridable.
-
-    Out-of-range or unparseable ``JASPER_V2_FIRST_BEGIN_TIMEOUT_S`` values fall
-    back to the default. The ceiling is derived from
-    ``capture_protocol.MAX_TTL_S``: nothing outliving that sanity ceiling can be
-    honoured, whatever this knob says.
-    """
-
-    from jasper.playback_state.capture_protocol import MAX_TTL_S  # lazy: test_correction_crossover_v2_endpoints patches capture_protocol.MAX_TTL_S
-
-    return bounded_env_float(
-        "JASPER_V2_FIRST_BEGIN_TIMEOUT_S", V2_FIRST_BEGIN_TIMEOUT_S,
-        lo=30.0, hi=float(MAX_TTL_S),
-    )
-
 
 #: The per-entry screen keys that state an entry's TARGET POSITION in machine
 #: terms. The plan is the source of that pose; the position gate reads it back
