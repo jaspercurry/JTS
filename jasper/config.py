@@ -225,12 +225,6 @@ def _parse_wake_input_env() -> dict[str, Any]:
             "JASPER_MANUAL_MIC_SOURCES",
             "",
         ),
-        mic_device_raw=_env("JASPER_MIC_DEVICE_RAW", ""),
-        mic_device_dtln=_env("JASPER_MIC_DEVICE_DTLN", ""),
-        # Optional XVF3800 150°/210° ASR beams use UDP 9887/9888.
-        # The primary chip-AEC leg at :9876 does not imply these extra legs.
-        mic_device_chip_aec_150=_env("JASPER_MIC_DEVICE_CHIP_AEC_150", ""),
-        mic_device_chip_aec_210=_env("JASPER_MIC_DEVICE_CHIP_AEC_210", ""),
         aec_udp_port=_env_int("JASPER_AEC_UDP_PORT", DEFAULT_AEC_ON_PORT),
         aec_udp_host=_env("JASPER_AEC_UDP_HOST", DEFAULT_AEC_UDP_HOST),
         aec_chip_aec_enabled=env_bool(
@@ -511,18 +505,10 @@ class Config:
     # jasper-aec-reconcile's published half of "is there usable voice input":
     # True/False when it resolved local-microphone presence, None when it
     # deliberately did not (a custom JASPER_MIC_DEVICE) or never ran. Only an
-    # explicit False lets the leg planner drop the primary wake leg — see
+    # explicit False lets the leg planner drop the wake leg — see
     # `configured_wake_legs`.
     local_mic_present: bool | None
     manual_mic_sources: MappingProxyType[str, str]
-    mic_device_raw: str
-    mic_device_dtln: str
-    # Optional XVF3800 extra chip-AEC wake detector legs (the fixed 150°/210°
-    # ASR beams the bridge may forward on UDP 9887/9888). Empty by default →
-    # the leg is not built; the AEC reconciler sets these only from the
-    # per-beam JASPER_WAKE_LEG_CHIP_AEC_150/_210 custom toggles.
-    mic_device_chip_aec_150: str
-    mic_device_chip_aec_210: str
     aec_chip_aec_enabled: bool
     aec_udp_port: int
     aec_udp_host: str

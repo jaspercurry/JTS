@@ -104,14 +104,9 @@ class WakeLoop:
     the wake-word detector (WAKE state) or the active live turn (SESSION
     state).
 
-    `self._wake_legs` (voice/wake_detect.py) owns the configured legs and
-    decides which one heard the wake word. The primary "on" (chip beam) leg
-    drives this main loop and carries session audio plus the watchdog
-    heartbeat; optional "off" (chip-direct) and "dtln" legs run as
-    parallel `_wake_leg_loop` tasks. Secondary legs are
-    wake-detection-only: their frames don't populate pre-roll or flow into
-    sessions — the primary "on" stream stays the canonical session audio
-    source.
+    `self._wake_legs` (voice/wake_detect.py) owns wake detection on the one
+    leg, "on" (the chip's cleaned beam, or the direct mic). That leg drives
+    this main loop and carries session audio plus the watchdog heartbeat.
     """
 
     def __init__(
@@ -153,12 +148,12 @@ class WakeLoop:
             mic_muted=lambda: self._mic_muted,
         )
         self._push_to_talk = PushToTalk(
-            manual_mics or [], have_wake_legs=bool(self._wake_legs.legs),
+            manual_mics or [], have_wake_legs=self._wake_legs.on is not None,
         )
         # Absent on a push-to-talk-only speaker: no always-listening
-        # microphone, so `configured_wake_legs` planned no legs and `run()`
+        # microphone, so `configured_wake_legs` planned no leg and `run()`
         # branches to a keepalive loop instead of iterating frames.
-        _on = self._wake_legs.legs.get("on")
+        _on = self._wake_legs.on
         self._mic = _on.mic if _on is not None else None
         self._usage_store = usage_store
         self._spend_cap = spend_cap
@@ -180,19 +175,10 @@ class WakeLoop:
         self._vad: SpeechVAD | None = vad
         if self._vad is None and not self._push_to_talk.only:
             self._vad = SpeechVAD()
-        # Session-state shadow VAD for the chip-direct ("off") leg, when
-        # configured. Built by jasper.voice.daemon_main and carried on that
-        # leg's LegRuntime.
-        self._vad_off: SpeechVAD | None = (
-            self._wake_legs.legs["off"].shadow_vad
-            if "off" in self._wake_legs.legs else None
-        )
 
         self._fire_and_forget: set[asyncio.Task] = set()
-        # Populated by run() when it starts the leg/manual-mic consumer
-        # loops; emptied again by its finally sweep. session_status's
-        # wake_legs derives from _leg_tasks (see there).
-        self._leg_tasks: dict[str, asyncio.Task[None]] = {}
+        # Populated by run() when it starts the manual-mic consumer loops;
+        # emptied again by its finally sweep.
         self._manual_tasks: list[asyncio.Task[None]] = []
 
         # Room-correction measurement window. When set, mic frames are
@@ -316,7 +302,7 @@ class WakeLoop:
             acquire_anchor=lambda: (
                 self._input_admit_after if self._acquiring else 0.0
             ),
-            reset_input=lambda: self._reset_turn_input(),
+            reset_input=lambda: self._reset_session_input(),
             listening_chirp=lambda: self._play_listening_chirp(going_on=True),
             barge_in_reference=lambda: self._barge_in_reference_available,
             spawn=lambda coro, *, name: self._create_fire_and_forget_task(
@@ -440,14 +426,9 @@ class WakeLoop:
         return await self._assistant_output.play_cue(slug)
 
     def _leg_task_dead(self, task: "asyncio.Task[None]") -> bool:
-        """A leg or manual-mic consumer task that exited on its own — not
-        via cancellation, and not by returning cleanly because
-        `_stop_event` was set (the leg loop's normal shutdown path, not a
-        death). Shared by `_on_leg_task_done`'s wake.leg_died log, which
-        fires for legs and manual mics alike, and `session_status`'s
-        `wake_legs_dead`, which only iterates `_leg_tasks` — manual-mic
-        tasks never appear there.
-        """
+        """A manual-mic consumer task that exited on its own — not via
+        cancellation, and not by returning cleanly because `_stop_event` was
+        set (the loop's normal shutdown path, not a death)."""
         if not task.done() or task.cancelled():
             return False
         return not (task.exception() is None and self._stop_event.is_set())
@@ -455,15 +436,15 @@ class WakeLoop:
     def _on_leg_task_done(
         self, name: str, task: "asyncio.Task[None]",
     ) -> None:
-        """Log a leg/manual-mic consumer loop dying unexpectedly.
+        """Log a manual-mic consumer loop dying unexpectedly.
 
         Cancellation (shutdown) is not a death, and neither is returning
         cleanly once `_stop_event` is set — `_leg_task_dead` is the one
         place that rule lives. No restart, no cue — just the event, so a
-        leg going deaf is visible in the journal instead of surfacing only
-        as asyncio's silent "exception never retrieved" warning at task
-        GC. An `asyncio.TaskGroup` would cancel every sibling leg the
-        instant one fails; a dead leg must not take the others down, so
+        source going deaf is visible in the journal instead of surfacing
+        only as asyncio's silent "exception never retrieved" warning at task
+        GC. An `asyncio.TaskGroup` would cancel every sibling source the
+        instant one fails; a dead source must not take the others down, so
         each task is tracked and reaped independently instead.
         """
         if not self._leg_task_dead(task):
@@ -481,22 +462,9 @@ class WakeLoop:
         )
 
     async def run(self) -> None:
-        # One wake-only consumer per non-primary leg; the primary "on" leg
-        # is driven by this method's main loop below. A leg is in
-        # _wake_legs.legs only when both its mic and detector were
-        # configured, so there is no misconfiguration case to warn about.
-        self._leg_tasks = {}
-        for _leg_name in self._wake_legs.legs:
-            if _leg_name == "on":
-                continue
-            _leg_task = asyncio.create_task(
-                self._wake_leg_loop(_leg_name),
-                name=f"wake-leg-{_leg_name}",
-            )
-            _leg_task.add_done_callback(
-                lambda _t, _name=_leg_name: self._on_leg_task_done(_name, _t)
-            )
-            self._leg_tasks[_leg_name] = _leg_task
+        # The wake leg is this method's main loop below. A death there ends
+        # run(), so the unit exits and Restart= revives it; a stalled feed
+        # stops the heartbeat and WatchdogSec= does the same.
         self._manual_tasks = []
         for _source_id in self._push_to_talk.sources:
             _manual_task = asyncio.create_task(
@@ -507,11 +475,6 @@ class WakeLoop:
                 lambda _t, _name=_source_id: self._on_leg_task_done(_name, _t)
             )
             self._manual_tasks.append(_manual_task)
-        if self._leg_tasks:
-            logger.info(
-                "multi-leg wake enabled: %s",
-                " + ".join(self._wake_legs.legs.keys()),
-            )
         if self._manual_tasks:
             log_event(
                 logger,
@@ -606,20 +569,18 @@ class WakeLoop:
                     continue
 
                 if self._turns.state is State.WAKE:
-                    await self._handle_wake_frame(frame, leg="on")
+                    await self._handle_wake_frame(frame)
                 else:
                     if self._push_to_talk.active_source is not None:
                         continue
                     await self._handle_session_frame(frame, captured_at=captured_at)
         finally:
-            # Cancel + join every leg loop before sweeping tracked side-work.
-            # The leg loops are producers: while they are alive, a late wake
-            # frame can still enqueue acquire/finalize tasks into
+            # Cancel + join every manual-mic loop before sweeping tracked
+            # side-work. Those loops are producers: while they are alive, a
+            # late frame can still enqueue acquire tasks into
             # _fire_and_forget. Stop producers first so the cancellation sweep
             # below observes every task created during shutdown.
-            _all_tasks = (
-                *self._leg_tasks.values(), *self._manual_tasks,
-            )
+            _all_tasks = tuple(self._manual_tasks)
             for _t in _all_tasks:
                 _t.cancel()
             for _t in _all_tasks:
@@ -627,9 +588,6 @@ class WakeLoop:
                     await _t
                 except (asyncio.CancelledError, Exception):  # noqa: BLE001
                     pass
-            # Empty both containers so session_status's wake_legs falls back
-            # to the configured list, matching its state before run() started.
-            self._leg_tasks = {}
             self._manual_tasks = []
             await self._cancel_fire_and_forget_tasks()
 
@@ -652,54 +610,6 @@ class WakeLoop:
                 continue
             if self._turns.state is State.SESSION:
                 await self._handle_session_frame(frame, captured_at=captured_at)
-
-    async def _wake_leg_loop(self, leg_name: str) -> None:
-        """Parallel wake-only consumer for a non-primary leg.
-
-        Dispatches to `_handle_wake_frame(frame, leg=leg_name)`, which
-        shares the refractory + OR-gate lock with the primary loop so one
-        user attempt fires at most one wake event regardless of which
-        leg(s) cross threshold first.
-
-        Wake-detection-only: frames are NOT appended to pre-roll, NOT
-        routed to `_acquire_buffer` during the wake→turn-open window, and
-        NOT forwarded to live sessions. The primary "on" (AEC) stream
-        stays the canonical session audio source, so the LLM is never fed
-        mixed multi-leg audio.
-
-        Mirrors the primary-loop gating (measurement window, mic mute,
-        acquiring, state) so every "stop listening" signal is honored. In
-        SESSION state a leg with a shadow VAD (the AEC-OFF leg) feeds
-        `_shadow_vad_score_raw` for telemetry; other legs idle.
-        """
-        rt = self._wake_legs.legs[leg_name]
-        async for frame in rt.mic.frames():
-            if self._stop_event.is_set():
-                return
-            if self._measurement_active.is_set():
-                self._input_suspended.add(leg_name)
-                continue
-            # Mute is a privacy promise — do NOT record audio for the
-            # wake-events corpus when the user has muted the mic. Mirrors
-            # the primary loop: the capture ring fills only AFTER the
-            # mute / measurement gates.
-            if self._mic_muted:
-                self._input_suspended.add(leg_name)
-                continue
-            captured_at, _ = self._capture_input(rt.mic, leg_name)
-            if captured_at < self._input_admit_after:
-                continue
-            # Filled before the acquiring / WAKE-state checks so a wake
-            # fire's window has pre-fire context even when it overlaps the
-            # turn-open window.
-            if rt.capture_ring is not None:
-                rt.capture_ring.append(frame)
-            if self._acquiring:
-                continue
-            if self._turns.state is State.WAKE:
-                await self._handle_wake_frame(frame, leg=leg_name)
-            elif self._turns.state is State.SESSION and rt.shadow_vad is not None:
-                await self._shadow_vad_score_raw(frame)
 
     def _note_input_age(self, captured_at: float) -> None:
         self._input_last_age_ms = max(0, round((time.monotonic() - captured_at) * 1000))
@@ -728,12 +638,6 @@ class WakeLoop:
             self._vad.reset()
         self._turns.input.reset_gap()
 
-    def _reset_turn_input(self) -> None:
-        """Both VADs. The mid-session resets re-arm the primary leg only."""
-        self._reset_session_input()
-        if self._vad_off is not None:
-            self._vad_off.reset()
-
     async def _play_mute_click(self, *, going_on: bool) -> None:
         await self._assistant_output.play_mute_click(going_on=going_on)
 
@@ -749,7 +653,8 @@ class WakeLoop:
             self._turns.turn.discard_input()
         self._input_admit_after = time.monotonic()
         self._input_invalidation_reason = reason
-        self._input_suspended.update(self._wake_legs.legs)
+        if self._wake_legs.on is not None:
+            self._input_suspended.add("on")
         self._input_suspended.update(self._push_to_talk.sources)
         self._pre_roll.clear()
         self._frozen_pre_roll = None
@@ -790,17 +695,15 @@ class WakeLoop:
         """
         return self._content_activity.music_dbfs
 
-    async def _handle_wake_frame(self, frame, *, leg: str = "on") -> None:
-        """Dispatch one WAKE-state frame to the leg fan-in, and on a fire
-        hand the acquire window to `_arbitrate_acquire_drain`.
+    async def _handle_wake_frame(self, frame) -> None:
+        """Score one WAKE-state frame, and on a fire hand the acquire window
+        to `_arbitrate_acquire_drain`.
 
-        The fan-in owns the decision (which leg heard it, with what
-        evidence); what is left here is what a fire costs this loop — the
-        pre-roll freeze that preserves the user's first phoneme, and the
-        background task that opens the turn."""
-        fire = await self._wake_legs.score_frame(
+        `_wake_legs` owns the decision; what is left here is what a fire
+        costs this loop — the pre-roll freeze that preserves the user's
+        first phoneme, and the background task that opens the turn."""
+        fire = self._wake_legs.score_frame(
             frame,
-            leg=leg,
             capture_event=self._wake_telemetry.store is not None,
         )
         if fire is None:
@@ -1402,22 +1305,10 @@ class WakeLoop:
 
         ``duck_active`` is session telemetry, not a volume lock (ADR-0376).
         """
-        # Legs whose consumer loop is alive right now, not merely
-        # configured — /aec reports configured intent from aec_mode.env.
-        live_wake_legs = [
-            leg for leg in self._wake_legs.legs
-            if leg == "on"
-            or leg not in self._leg_tasks
-            or not self._leg_tasks[leg].done()
-        ]
-        _wake_legs_dead = [
-            leg for leg, task in self._leg_tasks.items()
-            if self._leg_task_dead(task)
-        ]
-        # Neither gate feeds the fan-in's condition refresh (see the
-        # dispatch sites in run() / _manual_mic_loop / _wake_leg_loop), so
-        # the level fields below go stale, not just missing, while either
-        # is set.
+        wake_leg = self._wake_legs.on
+        # Neither gate feeds the condition refresh (see the dispatch sites
+        # in run() / _manual_mic_loop), so the level fields below go stale,
+        # not just missing, while either is set.
         mic_feeding = not (self._mic_muted or self._measurement_active.is_set())
         return {
             "state": self._turns.state.name,
@@ -1430,7 +1321,7 @@ class WakeLoop:
                 "capture_dropped_frames": sum(
                     getattr(rt.mic, "dropped_frames", 0)
                     for rt in (
-                        *self._wake_legs.legs.values(),
+                        *((wake_leg,) if wake_leg is not None else ()),
                         *self._push_to_talk.sources.values(),
                     )
                 ),
@@ -1494,8 +1385,7 @@ class WakeLoop:
                 self._wake_legs.input_last_above_floor_at
                 if mic_feeding else None
             ),
-            "wake_legs": live_wake_legs,
-            "wake_legs_dead": _wake_legs_dead,
+            "wake_legs": ["on"] if wake_leg is not None else [],
             # Per-pack tool-registration outcomes (registered / skipped /
             # failed), same motivation as wake_legs: a tool family that
             # silently failed to build (event=tool_pack.build_failed) is
@@ -1515,27 +1405,6 @@ class WakeLoop:
             "barge_in_last_leg": self._barge_in_last_leg,
             "cues": self._cues.snapshot() if self._cues is not None else None,
         }
-
-    async def _shadow_vad_score_raw(self, frame) -> None:
-        """Score a raw-stream frame through the shadow Silero VAD.
-
-        Pure telemetry — records what raw-stream Silero sees during the
-        session but makes no endpointing decisions. The active endpointer
-        (AEC-stream Silero) is unaffected."""
-        if self._vad_off is None or self._turns.input.ended:
-            return
-        try:
-            speech_prob = self._vad_off.predict(frame)
-            elapsed_ms = self._turns.input.shadow_frame(speech_prob, asyncio.get_event_loop().time())
-            if elapsed_ms is not None:
-                log_event(
-                    logger,
-                    "shadow_vad.raw_armed",
-                    elapsed_ms=elapsed_ms,
-                    silero=f"{speech_prob:.2f}",
-                )
-        except Exception:  # noqa: BLE001
-            pass
 
     async def _begin_turn(
         self,
