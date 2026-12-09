@@ -71,8 +71,7 @@ CAPTURE_PLAN_TARGET = 3
 
 
 
-# docs/historical/linearization-campaign-2026-07.md fundamental 1: a spread of
-# ~30 cm or more supports the LF edge. At or past this distance a move is
+# A spread of ~30 cm or more supports the LF edge. At or past this distance a move is
 # "wide" (:attr:`CloudPositionPrompt.wide`).
 WIDE_OFFSET_MIN_CM = 30.0
 
