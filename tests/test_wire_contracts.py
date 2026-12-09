@@ -16,8 +16,10 @@ from pathlib import Path
 import pytest
 
 from jasper import mux as mux_module
+from jasper.audio_control.assistant_volume import EffectiveVolumeContext
 from jasper.platform import wire
 from jasper.cli.aec_init import RECENT_WRITES_KEY, _reference_writes
+from jasper.mux import _CONTROL_VERBS
 
 REPO = Path(__file__).resolve().parents[1]
 FANIN_STATE_RS = REPO / "rust" / "jasper-fanin" / "src" / "state.rs"
@@ -505,7 +507,7 @@ async def test_fanin_control_command_vocabulary_matches_mux(monkeypatch, tmp_pat
     verbs = {command.split(" ", 1)[0] for command, _ in sent}
     # The fan-in half of `jasper.platform.wire`, verb-only: that module owns
     # these spellings now, so the expected set is read from it rather than
-    # restated as literals (their bytes are pinned in tests/test_platform_wire.py).
+    # restated as literals (test_formatter_bytes_match_the_literal_they_replaced pins their bytes).
     assert verbs == {
         wire.FANIN_NONE,
         wire.fanin_select("label").split(" ", 1)[0],
@@ -943,3 +945,132 @@ def test_dashboard_transport_park_keys_exist_in_park_snapshot():
                 f"builds no {key!r} key — that row goes silently blank"
             )
     assert not problems, "\n".join(problems)
+
+
+TTS_PROTOCOL_RS = REPO / "rust" / "jasper-tts-protocol" / "src" / "lib.rs"
+VOICE_CONTROL_SOCKET_PY = REPO / "jasper" / "voice" / "control_socket.py"
+
+_CONTEXT = EffectiveVolumeContext(
+    canonical_db=-18.25,
+    downstream_db=-6.5,
+    tts_envelope_lufs=-21.0,
+    muted=True,
+    stamp_boot_ns=1234567890123,
+)
+
+
+@pytest.mark.parametrize("command, expected", [
+    # jasper-fanin control socket (mux's source gate).
+    (wire.STATUS, "STATUS"),
+    (wire.FANIN_NONE, "NONE"),
+    (wire.fanin_select("spotify"), "SELECT spotify"),
+    (wire.fanin_lane_mute("usbsink", muted=True), "MUTE usbsink"),
+    (wire.fanin_lane_mute("usbsink", muted=False), "UNMUTE usbsink"),
+    # jasper-mux control socket.
+    (wire.MUX_AUTO, "AUTO"),
+    (wire.mux_select("airplay"), "SELECT airplay"),
+    (wire.mux_preempt("airplay"), "PREEMPT airplay"),
+    (wire.mux_test_select("correction", "doctor"), "TEST_SELECT correction doctor"),
+    (wire.mux_test_release("doctor"), "TEST_RELEASE doctor"),
+    # TTS playout socket.
+    (wire.TTS_CLOSE, "CLOSE"),
+    (wire.TTS_FLUSH_SYNC, "FLUSH_SYNC"),
+    (wire.TTS_SEGMENT_END, "SEGMENT_END"),
+    (wire.TTS_CONTENT_METER_PAUSE, "CONTENT_METER_PAUSE"),
+    (wire.TTS_CONTENT_METER_RESUME, "CONTENT_METER_RESUME"),
+    (wire.tts_program_duck(True), "PROGRAM_DUCK_ON"),
+    (wire.tts_program_duck(False), "PROGRAM_DUCK_OFF"),
+    (wire.tts_audio(1920), "AUDIO32 1920"),
+    (wire.tts_segment_start("speech", "item-7", None), "SEGMENT_START speech item-7"),
+    (
+        wire.tts_segment_start("speech", "item-7", ("openai", "gpt", "cedar")),
+        "SEGMENT_START speech item-7 openai gpt cedar",
+    ),
+    (
+        wire.tts_volume_context(_CONTEXT),
+        "VOLUME_CONTEXT -18.250 -6.500 -21.000 1 1234567890123",
+    ),
+    (
+        wire.tts_prepare_assistant(
+            provider="openai", model="gpt", voice="cedar",
+            tts_envelope_lufs=-21.0,
+        ),
+        "PREPARE_ASSISTANT openai gpt cedar -21.00",
+    ),
+    (
+        wire.tts_prepare_assistant(
+            provider="openai", model="gpt", voice="cedar",
+            tts_envelope_lufs=-21.0, volume_context=_CONTEXT,
+        ),
+        "PREPARE_ASSISTANT openai gpt cedar -21.00 "
+        "-18.250 -6.500 -21.000 1 1234567890123",
+    ),
+    # jasper-voice control socket (external IPC into the wake loop).
+    (wire.STATUS, "STATUS"),
+    (wire.voice_start(), "START"),
+    (wire.voice_start("airplay"), "START airplay"),
+    (wire.VOICE_END, "END"),
+    (wire.voice_cue_play("doorbell"), "CUE_PLAY doorbell"),
+    (wire.voice_mic_mute(True), "MUTE"),
+    (wire.voice_mic_mute(False), "UNMUTE"),
+    (wire.VOICE_MEASURE_PAUSE, "MEASURE_PAUSE"),
+    (wire.VOICE_MEASURE_RESUME, "MEASURE_RESUME"),
+])
+def test_formatter_bytes_match_the_literal_they_replaced(command, expected):
+    assert command == expected
+    assert wire.encode(command) == (expected + "\n").encode("ascii")
+
+
+def test_unmuted_volume_context_carries_the_zero_token():
+    unmuted = EffectiveVolumeContext(
+        canonical_db=0.0, downstream_db=0.0, tts_envelope_lufs=0.0,
+        muted=False, stamp_boot_ns=0,
+    )
+    assert wire.tts_volume_context(unmuted) == "VOLUME_CONTEXT 0.000 0.000 0.000 0 0"
+
+
+@pytest.mark.parametrize("command, reader", [
+    (wire.STATUS, FANIN_STATE_RS),
+    (wire.FANIN_NONE, FANIN_STATE_RS),
+    (wire.fanin_select("x"), FANIN_STATE_RS),
+    (wire.fanin_lane_mute("x", muted=True), FANIN_STATE_RS),
+    (wire.fanin_lane_mute("x", muted=False), FANIN_STATE_RS),
+    (wire.TTS_CLOSE, TTS_PROTOCOL_RS),
+    (wire.TTS_FLUSH_SYNC, TTS_PROTOCOL_RS),
+    (wire.TTS_SEGMENT_END, TTS_PROTOCOL_RS),
+    (wire.TTS_CONTENT_METER_PAUSE, TTS_PROTOCOL_RS),
+    (wire.TTS_CONTENT_METER_RESUME, TTS_PROTOCOL_RS),
+    (wire.tts_program_duck(True), TTS_PROTOCOL_RS),
+    (wire.tts_program_duck(False), TTS_PROTOCOL_RS),
+    (wire.tts_audio(0), TTS_PROTOCOL_RS),
+    (wire.tts_segment_start("k", "i", None), TTS_PROTOCOL_RS),
+    (wire.tts_volume_context(_CONTEXT), TTS_PROTOCOL_RS),
+    (
+        wire.tts_prepare_assistant(
+            provider="p", model="m", voice="v", tts_envelope_lufs=0.0,
+        ),
+        TTS_PROTOCOL_RS,
+    ),
+    (wire.STATUS, _CONTROL_VERBS),
+    (wire.MUX_AUTO, _CONTROL_VERBS),
+    (wire.mux_select("x"), _CONTROL_VERBS),
+    (wire.mux_preempt("x"), _CONTROL_VERBS),
+    (wire.mux_test_select("l", "o"), _CONTROL_VERBS),
+    (wire.mux_test_release("o"), _CONTROL_VERBS),
+    (wire.STATUS, VOICE_CONTROL_SOCKET_PY),
+    (wire.voice_start(), VOICE_CONTROL_SOCKET_PY),
+    (wire.voice_start("airplay"), VOICE_CONTROL_SOCKET_PY),
+    (wire.VOICE_END, VOICE_CONTROL_SOCKET_PY),
+    (wire.voice_cue_play("doorbell"), VOICE_CONTROL_SOCKET_PY),
+    (wire.voice_mic_mute(True), VOICE_CONTROL_SOCKET_PY),
+    (wire.voice_mic_mute(False), VOICE_CONTROL_SOCKET_PY),
+    (wire.VOICE_MEASURE_PAUSE, VOICE_CONTROL_SOCKET_PY),
+    (wire.VOICE_MEASURE_RESUME, VOICE_CONTROL_SOCKET_PY),
+])
+def test_every_verb_is_still_handled_by_its_reader(command, reader):
+    verb = command.split(" ", 1)[0]
+    if reader is _CONTROL_VERBS:
+        assert verb in reader
+        return
+    handled = re.search(rf'"{re.escape(verb)}[" ]', reader.read_text())
+    assert handled, f"{reader.name} no longer handles {verb}"
