@@ -145,8 +145,8 @@ async def test_actual_fire_ids_and_delayed_observers_stay_with_their_turn(tmp_pa
     store = WakeEventStore(tmp_path)
     store.open()
     wl = wake_loop_for_tests(wake_event_store=store)
-    fire = dict(leg="on", score=0.9, now_loop=1.0, legs={}, firing_threshold=0.5,
-                fired_legs="on", condition=classify_condition(None, None), mic_muted=False)
+    fire = dict(score=0.9, mic_rms_dbfs=None, firing_threshold=0.5,
+                condition=classify_condition(None, None), mic_muted=False)
     try:
         await store._result(store._execute, "PRAGMA busy_timeout=5000", ())
         with closing(sqlite3.connect(store._db_path, isolation_level=None)) as lock:
@@ -221,7 +221,7 @@ async def test_wake_admission_and_arbitration_continue_with_sqlite_locked(tmp_pa
     store = WakeEventStore(tmp_path)
     store.open()
     wl = wake_loop_for_tests(wake_event_store=store)
-    wl._wake_legs.legs["on"].detector.score_frame = lambda _frame: 0.95
+    wl._wake_legs.on.detector.score_frame = lambda _frame: 0.95
     arbitrated = asyncio.Event()
     event_id = None
     async def lose(**_kwargs):
@@ -234,7 +234,7 @@ async def test_wake_admission_and_arbitration_continue_with_sqlite_locked(tmp_pa
         await store._result(store._execute, "PRAGMA busy_timeout=5000", ())
         with closing(sqlite3.connect(store._db_path, isolation_level=None)) as lock:
             lock.execute("BEGIN IMMEDIATE")
-            await wl._handle_wake_frame(silent_frame(), leg="on")
+            await wl._handle_wake_frame(silent_frame())
             await wait_signalled(arbitrated, "wake arbitration with SQLite held")
             assert event_id is not None
             lock.execute("ROLLBACK")

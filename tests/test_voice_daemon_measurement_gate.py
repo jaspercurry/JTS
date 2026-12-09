@@ -328,7 +328,7 @@ async def test_measurement_between_frames_discards_old_input_and_resets_history(
     wl._pre_roll.append(old)
     wl._wake_legs.capture_ring_on.append(old)
     wl._acquire_buffer.append(old, captured_at)
-    detector = wl._wake_legs.legs["on"].detector
+    detector = wl._wake_legs.on.detector
     detector.reset = Mock()
     wl._handle_wake_frame = AsyncMock()
 
@@ -339,7 +339,7 @@ async def test_measurement_between_frames_discards_old_input_and_resets_history(
         yield fresh
 
     mic = SimpleNamespace(frames=frames, last_frame=None)
-    wl._mic = wl._wake_legs.legs["on"].mic = mic
+    wl._mic = wl._wake_legs.on.mic = mic
     assert (await wl.measurement_hold.pause_response())["result"] == "ok"
     await wl.measurement_hold.resume()
     assert not wl._pre_roll
@@ -348,7 +348,7 @@ async def test_measurement_between_frames_discards_old_input_and_resets_history(
     await wl.run()
     assert len(wl._pre_roll) == 1
     assert wl._pre_roll[0] is fresh
-    wl._handle_wake_frame.assert_awaited_once_with(fresh, leg="on")
+    wl._handle_wake_frame.assert_awaited_once_with(fresh)
     detector.reset.assert_called_once_with()
 
 
