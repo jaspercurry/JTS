@@ -943,7 +943,6 @@ async def _open_assistant_output(
     """Everything assistant audio leaves through."""
     tts = await _aenter(stack, "tts", TtsPlayout(
         socket_path=cfg.tts_outputd_socket,
-        gain_db=0.0,
         drain_tail_sec=cfg.tts_drain_tail_sec,
         provider=cfg.voice_provider,
         model=cfg.active_voice_model,

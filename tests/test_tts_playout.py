@@ -2,14 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for TtsPlayout's gain handling AND its end-of-stream drain
-primitive.
-
-TtsPlayout.set_gain_db validates the legacy direct-device gain path:
-non-finite inputs are rejected, and extreme attenuation floors to a
-mute-equivalent minimum. The active runtime path no longer has a fixed
-max TTS gain clamp; assistant loudness is matched by fan-in/outputd and
-bounded by the peak-aware decision there.
+"""Tests for TtsPlayout's end-of-stream drain primitive and its wire
+transport.
 
 The drain primitive (``expected_drain_at`` / ``wait_drained``) is the
 load-bearing defense against the *opposite* failure: ending the turn
@@ -52,7 +46,7 @@ from ._playout import FakeOutputdStream, FakeTts, playout_over_fake_stream
 
 def _make() -> TtsPlayout:
     """Construct without entering the async context (no ALSA open)."""
-    return TtsPlayout(gain_db=-8.0)
+    return TtsPlayout()
 
 
 def _silence_pcm(*, sec: float, rate: int = TtsPlayout.INPUT_RATE) -> bytes:
@@ -61,70 +55,6 @@ def _silence_pcm(*, sec: float, rate: int = TtsPlayout.INPUT_RATE) -> bytes:
     fine."""
     n = int(round(sec * rate))
     return np.zeros(n, dtype=np.int16).tobytes()
-
-
-def test_constructor_clamps_through_set_gain_db():
-    """Whatever the env passes, the constructor routes it through the
-    same clamp/validate path as runtime updates."""
-    p = TtsPlayout(gain_db=-8.0)
-    assert p.gain_db == -8.0
-
-
-def test_positive_gain_passes_through():
-    p = _make()
-    p.set_gain_db(0.0)
-    assert p.gain_db == 0.0
-    p.set_gain_db(20.0)
-    assert p.gain_db == 20.0
-    p.set_gain_db(1000.0)
-    assert p.gain_db == 1000.0
-
-
-def test_min_gain_clamp():
-    """Floor exists so 'mute' / unreachable-Camilla can fall to silence
-    without integer-underflow into bizarre territory."""
-    p = _make()
-    p.set_gain_db(-100.0)
-    assert p.gain_db == TtsPlayout.MIN_TTS_GAIN_DB
-    p.set_gain_db(-1e6)
-    assert p.gain_db == TtsPlayout.MIN_TTS_GAIN_DB
-
-
-def test_in_range_passes_through():
-    p = _make()
-    p.set_gain_db(-12.5)
-    assert p.gain_db == -12.5
-    p.set_gain_db(-30.0)
-    assert p.gain_db == -30.0
-
-
-def test_non_finite_inputs_held():
-    """NaN / inf must not corrupt gain — hold the prior value."""
-    p = _make()
-    p.set_gain_db(-15.0)
-    p.set_gain_db(float("nan"))
-    assert p.gain_db == -15.0
-    p.set_gain_db(float("inf"))
-    assert p.gain_db == -15.0
-    p.set_gain_db(float("-inf"))
-    assert p.gain_db == -15.0
-
-
-def test_garbage_inputs_held():
-    p = _make()
-    p.set_gain_db(-12.0)
-    p.set_gain_db(None)  # type: ignore[arg-type]
-    assert p.gain_db == -12.0
-    p.set_gain_db("loud")  # type: ignore[arg-type]
-    assert p.gain_db == -12.0
-    p.set_gain_db([0.0])  # type: ignore[arg-type]
-    assert p.gain_db == -12.0
-
-
-def test_no_fixed_max_tts_gain_ceiling():
-    """Regression: the old -6 dB ceiling must not come back and fight
-    assistant loudness matching."""
-    assert not hasattr(TtsPlayout, "MAX_" + "TTS_GAIN_DB")
 
 
 # ---------------------------------------------------------------------------
@@ -318,7 +248,7 @@ async def test_chunked_upsample_matches_the_whole_signal_at_every_join():
     """
     chunk = int(TtsPlayout.INPUT_RATE * 0.095)
     source = _speech_like_24k(10, chunk)
-    p, stream = playout_over_fake_stream(gain_db=0.0)
+    p, stream = playout_over_fake_stream()
 
     for start in range(0, source.size, chunk):
         await p.write(source[start:start + chunk].tobytes())
@@ -338,7 +268,7 @@ async def test_a_finished_segment_starts_the_upsampler_from_silence(boundary):
     either way the next segment is different audio, so none of the last one
     may bleed into its leading interpolation."""
     chunk = int(TtsPlayout.INPUT_RATE * 0.095)
-    p, stream = playout_over_fake_stream(gain_db=0.0)
+    p, stream = playout_over_fake_stream()
 
     await p.write(_speech_like_24k(1, chunk).tobytes())
     await getattr(p, boundary)()
@@ -348,16 +278,13 @@ async def test_a_finished_segment_starts_the_upsampler_from_silence(boundary):
     assert not _played_mono(stream).any()
 
 
-async def test_outputd_transport_sends_gain_metadata_without_pregain(monkeypatch):
+async def test_outputd_transport_sends_audio_without_pregain(monkeypatch):
     monkeypatch.setattr(tts_mod, "upsample_2x", lambda arr: arr)
-    p, stream = playout_over_fake_stream(
-        gain_db=TtsPlayout.MIN_TTS_GAIN_DB,
-    )
+    p, stream = playout_over_fake_stream()
 
     mono = np.array([10000, -10000], dtype=np.int16)
     await p.write(mono.tobytes())
 
-    assert stream.gains == [TtsPlayout.MIN_TTS_GAIN_DB]
     assert stream.segments_started == [("assistant", None, None)]
     assert stream.writes == [
         (np.array([10000, 10000, -10000, -10000], dtype=np.int32) * tts_mod._SPINE_SCALE).tobytes()
@@ -375,7 +302,6 @@ async def test_outputd_transport_chunks_long_payloads_on_frame_boundaries(monkey
     await p.write(mono.tobytes())
 
     stereo = (np.repeat(mono.astype(np.int32), 2) * tts_mod._SPINE_SCALE).tobytes()
-    assert stream.gains == [-8.0]
     assert stream.writes == [stereo[:16], stereo[16:32], stereo[32:]]
 
 
@@ -439,7 +365,7 @@ async def test_cancelled_write_observes_accepted_chunk_before_exit():
     assert p.expected_drain_at() > 0
 
 
-@pytest.mark.parametrize("method", ["set_gain_db", "start_segment", "end_segment", "flush_sync"])
+@pytest.mark.parametrize("method", ["start_segment", "end_segment", "flush_sync"])
 async def test_cancelled_output_control_owns_its_thread(method):
     loop = asyncio.get_running_loop()
     entered, completed = asyncio.Event(), asyncio.Event()
@@ -672,7 +598,6 @@ async def test_outputd_flush_silences_before_saving_profile(monkeypatch):
 
     p = TtsPlayout(
         socket_path="/tmp/outputd-test.sock",
-        gain_db=-8.0,
         drain_tail_sec=0.0,
     )
     p._stream = _OrderingStream()  # type: ignore[assignment]
@@ -702,7 +627,6 @@ async def test_outputd_end_segment_marks_ended_before_saving_profile(monkeypatch
 
     p = TtsPlayout(
         socket_path="/tmp/outputd-test.sock",
-        gain_db=-8.0,
         drain_tail_sec=0.0,
     )
     stream = _OrderingStream()
@@ -747,7 +671,6 @@ async def test_outputd_end_segment_does_not_block_on_slow_meter_finish(monkeypat
 
     p = TtsPlayout(
         socket_path="/tmp/outputd-test.sock",
-        gain_db=-8.0,
         drain_tail_sec=0.0,
     )
     p._provider = "acme"
@@ -1094,7 +1017,6 @@ async def test_cancelled_nonreading_audio_write_is_bounded_and_reconnects(
     adapter = client_mod.TtsStream(parent)
     p = TtsPlayout(
         socket_path="/tmp/outputd-test.sock",
-        gain_db=-8.0,
         drain_tail_sec=0.0,
     )
     p._stream = adapter  # type: ignore[assignment]
@@ -1236,7 +1158,6 @@ async def test_outputd_transport_reconnects_after_closed_socket(monkeypatch):
     monkeypatch.setattr(tts_mod, "upsample_2x", lambda arr: arr)
     p = TtsPlayout(
         socket_path="/tmp/outputd-test.sock",
-        gain_db=-8.0,
         drain_tail_sec=0.0,
     )
     parent, child = socket.socketpair()
@@ -1260,7 +1181,6 @@ async def test_outputd_transport_reconnects_after_closed_socket(monkeypatch):
     )
 
     assert p._stream is replacement
-    assert replacement.gains == [-8.0]
     assert replacement.segments_started == [("assistant", "msg_abc123", None)]
     assert replacement.writes
 
@@ -1271,7 +1191,6 @@ async def test_outputd_transport_reconnects_and_retries_after_broken_pipe(
     monkeypatch.setattr(tts_mod, "upsample_2x", lambda arr: arr)
     p = TtsPlayout(
         socket_path="/tmp/outputd-test.sock",
-        gain_db=-8.0,
         drain_tail_sec=0.0,
     )
     parent, child = socket.socketpair()
@@ -1295,7 +1214,6 @@ async def test_outputd_transport_reconnects_and_retries_after_broken_pipe(
 
     assert broken_stream.closed
     assert p._stream is replacement
-    assert replacement.gains == [-8.0]
     assert replacement.segments_started == [("assistant", "msg_abc123", None)]
     assert replacement.writes
 
@@ -1305,7 +1223,6 @@ async def test_outputd_prepare_reconnects_and_retries_after_broken_pipe(
 ):
     p = TtsPlayout(
         socket_path="/tmp/outputd-test.sock",
-        gain_db=-8.0,
         drain_tail_sec=0.0,
     )
     parent, child = socket.socketpair()
@@ -1365,7 +1282,6 @@ async def test_outputd_prepare_reconnect_failure_is_best_effort(
 ):
     p = TtsPlayout(
         socket_path="/tmp/outputd-test.sock",
-        gain_db=-8.0,
         drain_tail_sec=0.0,
     )
     parent, child = socket.socketpair()
@@ -1394,7 +1310,6 @@ async def test_outputd_meter_control_reconnects_and_retries_after_broken_pipe(
 ):
     p = TtsPlayout(
         socket_path="/tmp/outputd-test.sock",
-        gain_db=-8.0,
         drain_tail_sec=0.0,
     )
     parent, child = socket.socketpair()
@@ -1421,7 +1336,6 @@ async def test_outputd_meter_control_reconnect_failure_is_best_effort(
 ):
     p = TtsPlayout(
         socket_path="/tmp/outputd-test.sock",
-        gain_db=-8.0,
         drain_tail_sec=0.0,
     )
     parent, child = socket.socketpair()

@@ -16,8 +16,8 @@
 //!
 //! This is the protocol-compatible twin of `rust/jasper-fanin/src/tts.rs`
 //! (whose own header states the match is intentional "so Python can keep
-//! one playout implementation"): newline-framed text commands (GAIN /
-//! VOLUME_CONTEXT / PREPARE_ASSISTANT / SEGMENT_START / AUDIO32 n + raw S32_LE bytes /
+//! one playout implementation"): newline-framed text commands
+//! (VOLUME_CONTEXT / PREPARE_ASSISTANT / SEGMENT_START / AUDIO32 n + raw S32_LE bytes /
 //! SEGMENT_END / PROGRAM_DUCK_* / CONTENT_METER_* / FLUSH_SYNC /
 //! CLOSE) with a one-line JSON ack for FLUSH_SYNC. `jasper-voice`'s
 //! `tts_playout.py` speaks it unchanged — the reconciler only flips the
@@ -318,10 +318,6 @@ impl TtsBridge {
             }
             let incoming = queued.command.audio_frames();
             match queued.command {
-                // Retained as an accepted legacy wire command. Per-segment
-                // loudness context is now the sole gain authority, so there is
-                // deliberately no mutable fallback-gain state to update.
-                TtsCommand::GainDb(_) => {}
                 TtsCommand::PrepareAssistant {
                     provider,
                     model,
@@ -569,9 +565,8 @@ mod tests {
     }
 
     #[test]
-    fn bridge_implicit_segment_for_legacy_gain_audio_cues() {
+    fn bridge_opens_an_implicit_segment_for_bare_audio() {
         let (mut bridge, mut core, tx, _ftx) = bridge_with_core();
-        send(&tx, 0, TtsCommand::GainDb(-9.0));
         send(&tx, 0, TtsCommand::AudioWide(vec![w(2000); 8]));
         bridge.drain(&mut core);
         assert!(core.pending_assistant_frames() > 0);

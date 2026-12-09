@@ -92,14 +92,14 @@ def _quantize_to_wire(arr):
 
 
 class TtsPlayout:
-    """Assistant-audio playout: gain validation, drain-deadline timing, and
-    the fan-in TTS IPC client.
+    """Assistant-audio playout: drain-deadline timing and the fan-in TTS IPC
+    client.
 
     Provider PCM enters as 24 kHz mono; write() polyphase-upsamples it 2x to
     the fan-in socket's fixed 48 kHz, duplicates mono to stereo, updates the
-    drain deadline, and writes bytes to this class's socket adapter. Gain
-    travels as metadata so the TTS IPC owner applies the final clamp at its
-    mix boundary.
+    drain deadline, and writes bytes to this class's socket adapter. The TTS
+    IPC owner decides the gain from segment loudness metadata and applies the
+    final clamp at its mix boundary.
     """
 
     # The two ends of this class's resample, published so callers that count
@@ -108,15 +108,9 @@ class TtsPlayout:
     INPUT_RATE = ASSISTANT_INPUT_RATE
     OUTPUT_RATE = _OUTPUTD_SAMPLE_RATE
 
-    # Floor — below this, TTS is effectively silent. Used when the
-    # user mutes, when Camilla is unreachable at startup, or when a
-    # volume reading looks malformed.
-    MIN_TTS_GAIN_DB = -60.0
-
     def __init__(
         self,
         socket_path: str = FANIN_TTS_SOCKET,
-        gain_db: float = 0.0,
         *,
         drain_tail_sec: float = 0.085,  # production wires from cfg.tts_drain_tail_sec
         provider: str = "",
@@ -124,11 +118,6 @@ class TtsPlayout:
         voice: str = "",
         profile_path: str = ASSISTANT_LOUDNESS_PROFILE_PATH,
     ) -> None:
-        # Initial value is the floor (effectively silent) so the daemon
-        # cannot accidentally play TTS loud during the brief window
-        # between construction and the first configured gain. Until
-        # then we'd rather have inaudible TTS than blast.
-        self._gain_db = self.MIN_TTS_GAIN_DB
         # Cumulative pacing-sleep time since the last take_paced_sec().
         self._paced_total_sec = 0.0
         self._stream: tts_client.TtsStream | None = None
@@ -146,7 +135,6 @@ class TtsPlayout:
         # Emission-time admission authority — see set_emission_admission.
         self._emission_admission: "Callable[[], str | None] | None" = None
         self._emission_refusal_logged = False
-        self.set_gain_db(gain_db)
         self._socket_path = socket_path
         self._provider = provider
         self._model = model
@@ -163,10 +151,6 @@ class TtsPlayout:
         # and audio callers can each connect after the same poisoned adapter
         # and leave one live but unreachable socket behind.
         self._reconnect_lock = asyncio.Lock()
-
-    @property
-    def gain_db(self) -> float:
-        return self._gain_db
 
     def set_emission_admission(
         self,
@@ -253,11 +237,6 @@ class TtsPlayout:
 
     async def _connect_stream(self) -> tts_client.TtsStream:
         stream = await tts_client.connect(self._socket_path)
-        try:
-            stream.set_gain_db(self.gain_db)
-        except OSError:
-            stream.close()
-            raise
         logger.info("fan-in TTS IPC connected: socket=%s", self._socket_path)
         return stream
 
@@ -293,46 +272,6 @@ class TtsPlayout:
                     return None
                 self._stream = stream
         return stream
-
-    def set_gain_db(self, db: float) -> None:
-        """Update TTS gain and push the wire-level value into the stream.
-
-        Non-finite inputs are rejected and very low finite values floor
-        to the mute-equivalent minimum. Single-float assignment is atomic
-        under the GIL, so no lock is needed for concurrent reads of
-        `gain_db`. The stream push below runs regardless of whether the
-        clamp step above actually changed anything, so a rejected input
-        still re-syncs the stream to the (unchanged) active gain.
-        """
-        try:
-            parsed = float(db)
-        except (TypeError, ValueError):
-            logger.warning("tts gain rejected (not a number): %r", db)
-        else:
-            if parsed != parsed or parsed in (float("inf"), float("-inf")):
-                logger.warning("tts gain rejected (non-finite): %r", db)
-            else:
-                clamped = max(self.MIN_TTS_GAIN_DB, parsed)
-                if clamped != self._gain_db:
-                    self._gain_db = clamped
-                    # DEBUG (not INFO): the active TTS IPC owner publishes
-                    # the richer assistant loudness decision telemetry, and
-                    # this low-level floor log is noisy.
-                    if clamped != parsed:
-                        logger.debug(
-                            "tts gain set: requested %.1f dB -> floored to "
-                            "%.1f dB",
-                            parsed, clamped,
-                        )
-                    else:
-                        logger.debug("tts gain set: %.1f dB", clamped)
-        stream = self._stream
-        if stream is None or stream.closed:
-            return
-        try:
-            stream.set_gain_db(self.gain_db)
-        except OSError as e:
-            logger.warning("fan-in TTS IPC gain update failed: %s", e)
 
     async def program_duck(self, on: bool) -> bool:
         """Switch fan-in's program duck on/off over this playout's connection.
@@ -549,7 +488,6 @@ class TtsPlayout:
         write_start = time.monotonic()
         for attempt in range(2):
             try:
-                await tts_client.run_io(stream, "set_gain_db", self.gain_db)
                 profile = self._profile_for_segment(
                     segment_kind, source_profile=source_profile,
                 )
