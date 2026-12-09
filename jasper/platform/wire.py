@@ -104,10 +104,6 @@ def tts_program_duck(on: bool) -> str:
     return "PROGRAM_DUCK_ON" if on else "PROGRAM_DUCK_OFF"
 
 
-def tts_gain(db: float) -> str:
-    return f"GAIN {db:.3f}"
-
-
 def tts_audio(byte_count: int) -> str:
     return f"{TTS_AUDIO_WIDE} {byte_count}"
 

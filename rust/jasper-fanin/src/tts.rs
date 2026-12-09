@@ -892,10 +892,6 @@ impl TtsMixer {
             }
             let incoming_frames = queued.command.audio_frames();
             match queued.command {
-                // Retained as an accepted legacy wire command. Per-segment
-                // loudness context is now the sole gain authority, so there is
-                // deliberately no mutable fallback-gain state to update.
-                TtsCommand::GainDb(_) => {}
                 TtsCommand::AudioWide(samples) => {
                     if samples.is_empty() {
                         continue;
@@ -1532,39 +1528,6 @@ mod tests {
     }
 
     #[test]
-    fn reads_outputd_compatible_gain_audio_and_flush() {
-        let mut reader = Cursor::new(
-            b"GAIN -12.5\nAUDIO32 16\n\0\0\x01\0\0\0\x02\0\0\0\x03\0\0\0\x04\0PROGRAM_DUCK_ON\nFLUSH_SYNC\nPROGRAM_DUCK_OFF\n".to_vec(),
-        );
-
-        assert_eq!(
-            read_command(&mut reader).unwrap(),
-            Some(TtsCommand::GainDb(-12.5))
-        );
-        assert_eq!(
-            read_command(&mut reader).unwrap(),
-            Some(TtsCommand::AudioWide(vec![
-                1 << 16,
-                2 << 16,
-                3 << 16,
-                4 << 16
-            ]))
-        );
-        assert_eq!(
-            read_command(&mut reader).unwrap(),
-            Some(TtsCommand::ProgramDuckOn)
-        );
-        assert_eq!(
-            read_command(&mut reader).unwrap(),
-            Some(TtsCommand::FlushSync)
-        );
-        assert_eq!(
-            read_command(&mut reader).unwrap(),
-            Some(TtsCommand::ProgramDuckOff)
-        );
-    }
-
-    #[test]
     fn reads_outputd_compatible_loudness_metadata() {
         let mut reader = Cursor::new(
             b"PREPARE_ASSISTANT openai gpt-realtime-2 marin -38.5\nSEGMENT_START assistant item_1 openai gpt-realtime-2 marin -25.0 -7.5 1.0\nSEGMENT_END\n".to_vec(),
@@ -1634,11 +1597,6 @@ mod tests {
             assistant_reference_tx: None,
             log_tx: None,
         });
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::GainDb(12.0),
-        })
-        .unwrap();
         tx.send(QueuedTtsCommand {
             epoch: 0,
             command: TtsCommand::AudioWide(vec![
