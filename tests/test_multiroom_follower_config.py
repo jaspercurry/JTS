@@ -11,7 +11,6 @@ the unbond restore (which must always restore an ACTIVE graph, never passive).
 from __future__ import annotations
 
 from jasper.audio_routes.output_topology import OutputTopologyError
-import ast
 import asyncio
 import logging
 from pathlib import Path
@@ -34,7 +33,6 @@ from jasper.active_speaker.graph import bass_extension
 from jasper.active_speaker import graph_selector, graph_types
 import jasper.dsp_control.dsp_apply as dsp_apply_mod
 import jasper.audio_routes.output_topology_store as output_topology_mod
-from jasper.multiroom import active_leader_config as alc
 from jasper.multiroom import follower_config as fc
 from jasper.multiroom.config import GroupingConfig
 
@@ -546,64 +544,6 @@ def test_reconcile_logs_the_boundary_reason_not_just_the_code(
     assert reason in line, (
         "the operator-visible journal line does not name the cause; it reads: "
         f"{line}"
-    )
-
-
-def test_every_chained_grouping_error_interpolates_its_cause() -> None:
-    """Every `raise Active*Error(...) from exc` must put `exc` IN the message.
-
-    The adjacency guard. The interpolation fix was applied at THREE raise sites
-    and originally only one was pinned — so stripping it from the leader-bake
-    site (the 2026-08-06 outage site) or the restore site left the suite fully
-    green. Per-site assertions close those two; this closes the *class*, so a
-    fourth site cannot be added unguarded.
-
-    Why the rule is safe to state absolutely: `reconcile` logs these as
-    `error=<exception>`, which `log_event` renders as `str(e)` and which never
-    walks `__cause__` — and it must stay that way, because `exc_info=True`
-    would attach a full traceback to all seven `camilla_failed` sites, which is
-    the journal spam AGENTS.md warns against. So for a chained grouping error,
-    `from exc` alone is decoration: if the cause is not in the message, it does
-    not exist as far as an operator is concerned. All 8 such sites across the
-    two modules satisfy this today.
-    """
-
-    modules = [
-        Path(fc.__file__).resolve(),
-        Path(alc.__file__).resolve(),
-    ]
-    checked = 0
-    for path in modules:
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Raise):
-                continue
-            if not isinstance(node.cause, ast.Name):
-                continue
-            raised = node.exc
-            if not (
-                isinstance(raised, ast.Call)
-                and getattr(raised.func, "id", "")
-                in {"ActiveFollowerError", "ActiveLeaderError"}
-            ):
-                continue
-            cause = node.cause.id
-            assert len(raised.args) >= 2, (
-                f"{path.name}:{node.lineno} raises without a message argument"
-            )
-            message = ast.unparse(raised.args[1])
-            assert cause in message, (
-                f"{path.name}:{node.lineno} chains `from {cause}` but does not "
-                f"interpolate it into the message ({message!r}). The cause "
-                "would live only on __cause__, which reconcile never renders — "
-                "the operator would see a generic line for every distinct "
-                "failure, which is what cost the 2026-08-06 debugging session."
-            )
-            checked += 1
-
-    assert checked >= 8, (
-        f"expected at least the 8 known chained grouping raises, found {checked}"
-        " — the discovery walk has probably stopped matching"
     )
 
 

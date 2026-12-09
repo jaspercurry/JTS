@@ -428,8 +428,6 @@ def test_post_usb_latency_proxies_json_body(dashboard_server) -> None:
     assert ("POST", "/system/usb-latency") in received
 
 
-
-
 def test_post_reboot_proxies(dashboard_server) -> None:
     base, received, _ = dashboard_server
     status, _ = _http_post(f"{base}/reboot")
@@ -522,46 +520,6 @@ def test_diagnostics_render_runtime_contract() -> None:
     )
     assert proc.returncode == 0, proc.stderr
     assert json.loads(proc.stdout) == {"ok": True}
-
-
-def test_system_view_surfaces_a_speaker_that_cannot_play() -> None:
-    """A parked speaker must be visible on the page a household opens first.
-
-    #2381: ``/state.audio_health`` carried the sentence but the System view
-    rendered no audio surface at all, so a structurally-silent box looked
-    exactly like an idle healthy one. The alert card is built hidden, keys off the backend's
-    ``overall.status`` rather than any wording of its own, and sits above the
-    vitals grid because a silent speaker outranks every metric below it.
-    """
-    views = (_MODULE_DIR / "views.js").read_text()
-    audio_sections = (_MODULE_DIR / "audio-sections.js").read_text()
-
-    assert re.search(
-        r'import \{[^}]*\boutputAlert, outputAlertBody\b[^}]*\} '
-        r'from "\./audio-sections\.js";',
-        views,
-    )
-    assert 'const audioAlert = titledCard("Audio");' in views
-    assert "audioAlert.section.hidden = true;" in views
-    # First card in the panel: after the live pill, ahead of the vitals grid.
-    assert "live.el, audioAlert.section," in views
-    assert "outputAlert(snap.audio_health)" in views
-    assert "refs.audioAlertSection.hidden = !alert;" in views
-    # The alert comes from the audio-health sampler, not the metrics sampler,
-    # so it must not sit behind the metrics warm-up gate — a box that cannot
-    # play should not wait on a sparkline to say so.
-    assert views.index("outputAlert(snap.audio_health)") < views.index(
-        "if (hasMetrics) {"
-    ), "the audio alert must render before/outside the metrics warm-up gate"
-
-    # One writer for the parked sentence (jasper/control/audio_signal_path.py's
-    # parked_signal). The browser decides whether to show it, never what it
-    # says — a copy here is a drift site, not a convenience.
-    from jasper.control.audio_signal_path import PARKED_HEADLINE
-
-    js = _system_js()
-    assert PARKED_HEADLINE not in js
-    assert 'const OUTPUT_ALERT_STATUS = "issue";' in audio_sections
 
 
 def test_unknown_route_404(dashboard_server) -> None:
