@@ -366,7 +366,7 @@ def _oauth_client_step_html(redirect_widget: str, creds_form: str) -> str:
           <li><strong>Authorized redirect URIs:</strong> click <strong>+ ADD URI</strong> and paste this URL:
             {redirect_widget}
             <div class="callout">
-              <strong>Why a github.io URL?</strong> Google's OAuth client requires redirect URIs to use a public TLD (<code>.com</code>, <code>.io</code>, …) or <code>localhost</code> — it rejects mDNS names like <code>jts.local</code> and bare LAN IPs outright. The URL above points at <a href="https://github.com/jaspercurry/google-oauth-callback" target="_blank" rel="noopener">a tiny static page</a> that reads <code>?host=jts.local</code> and bounces the browser back to this speaker. No data passes through it. Same trick the Spotify wizard uses.
+              <strong>Why a github.io URL?</strong> Google's OAuth client requires redirect URIs to use a public TLD (<code>.com</code>, <code>.io</code>, …) or <code>localhost</code> — it rejects mDNS names like <code>jts.local</code> and bare LAN IPs outright. The URL above points at <a href="https://github.com/jaspercurry/google-oauth-callback" target="_blank" rel="noopener">a tiny static page</a> that reads <code>?host=jts.local</code> and bounces the browser back to this speaker. Its address carries this speaker's hostname, the one-time sign-in code and a check value. The code alone is no use, because the key that redeems it never leaves this speaker. Same trick the Spotify wizard uses.
             </div>
           </li>
           <li>Click <strong>CREATE</strong> at the bottom of the form.</li>
@@ -404,7 +404,7 @@ def _redirect_uri_section_html(redirect_uri: str) -> str:
   <button type="button" class="btn btn--default" data-copy="redirect-uri">Copy</button>
 </div>
 
-<p class="form-hint redirect-hint">It's a github.io URL because Google rejects <code>.local</code> mDNS names and bare LAN IPs. The page at that URL is a tiny static bouncer (<a href="https://github.com/jaspercurry/google-oauth-callback" target="_blank" rel="noopener">source</a>) that redirects the browser back here. No data passes through it.</p>
+<p class="form-hint redirect-hint">It's a github.io URL because Google rejects <code>.local</code> mDNS names and bare LAN IPs. The page at that URL is a tiny static bouncer (<a href="https://github.com/jaspercurry/google-oauth-callback" target="_blank" rel="noopener">source</a>) that redirects the browser back here. Its address carries this speaker's hostname, the one-time sign-in code and a check value. The code alone is no use, because the key that redeems it never leaves this speaker.</p>
 
 <ol class="steps">
   <li>Open <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener">the Clients page ↗</a> and click your OAuth 2.0 Client ID. (If you bookmarked the old <code>/apis/credentials</code> URL, it still works — Google redirects it here.)</li>

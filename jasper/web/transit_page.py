@@ -163,7 +163,7 @@ def _address_section_html(state: dict[str, str], csrf_token: str) -> str:
            autocomplete="street-address">
     <p class="form-hint">
       Your address is sent to <a href="https://nominatim.openstreetmap.org/" target="_blank" rel="noopener">OpenStreetMap (Nominatim)</a>
-      to look up coordinates. Only the coordinates (rounded to ~110&nbsp;m) are saved on this speaker.
+      to look up coordinates, only when you submit. This speaker saves the rounded coordinates (~110&nbsp;m) and the place name the lookup returns. That name can be your full address.
       <a href="https://operations.osmfoundation.org/policies/nominatim/" target="_blank" rel="noopener">Policy ↗</a>
     </p>
   </div>
@@ -186,7 +186,7 @@ def _address_section_html(state: dict[str, str], csrf_token: str) -> str:
            autocomplete="street-address" autofocus>
     <p class="form-hint">
       Your address is sent to <a href="https://nominatim.openstreetmap.org/" target="_blank" rel="noopener">OpenStreetMap (Nominatim)</a>
-      to look up coordinates. Only the coordinates (rounded to ~110&nbsp;m) are saved on this speaker — never the address itself.
+      to look up coordinates, only when you submit. This speaker saves the rounded coordinates (~110&nbsp;m) and the place name the lookup returns. That name can be your full address.
       <a href="https://operations.osmfoundation.org/policies/nominatim/" target="_blank" rel="noopener">Policy ↗</a>
     </p>
   </div>
