@@ -421,10 +421,10 @@ class Mux:
         try:
             level, reason = await self._ensure_volume_coordinator().initialize()
         except Exception as e:  # noqa: BLE001
-            log_event(logger, "volume.boot_restore_failed", level=logging.WARNING,
+            log_event(logger, "mux.volume_restore_failed", level=logging.WARNING,
                       error=f"{type(e).__name__}: {e}")
             return
-        log_event(logger, "volume.boot_restored", reason=reason,
+        log_event(logger, "mux.volume_restored", reason=reason,
                   listening_level=level)
 
     def notify_source_changed(self, source: Source, via: str) -> None:
