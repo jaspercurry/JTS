@@ -12,18 +12,17 @@ import pytest
 from jasper.active_speaker.driver_protection import apply_driver_low_limit
 from jasper.active_speaker.driver_safety import compute_driver_safety_profile
 from jasper.active_speaker.excitation_safety_plan import (
-    DriverSweepGeneratorPlan,
     ExcitationSafetyPlanError,
     ExcitationSafetyPlanRefusal,
-    PreparedDriverExcitationPlan,
-    RequestedDriverExcitationPlan,
+    driver_excitation_limits,
     effective_sweep_duration_limit_s,
-    prepare_driver_excitation_plan,
+    excitation_refusals,
     resolve_driver_excitation_ceilings,
     resolve_driver_measurement_band_hz,
     resolve_driver_protection_slope_db_per_octave,
 )
 from jasper.active_speaker.measurement import active_driver_targets
+from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
 from tests._log_events import event_fields, event_records
 from tests.active_speaker_fixtures import mono_output_topology
 
@@ -116,24 +115,6 @@ def _profile_and_targets(
     return topology, profile, targets
 
 
-def _requested(target_fingerprint: str, **overrides):
-    values = {
-        "f1_hz": 1000,
-        "f2_hz": 4000,
-        "amplitude": 0.1,
-        "duration_s": 4,
-        "repeat_count": 3,
-        "commissioning_gain_db": -50,
-        "main_volume_db": 0,
-    }
-    values.update(overrides)
-    return RequestedDriverExcitationPlan(
-        target_fingerprint=target_fingerprint,
-        commissioning_context_fingerprint="a" * 64,
-        generator=DriverSweepGeneratorPlan(**values),
-    )
-
-
 def _tweeter_target(profile, targets) -> dict:
     fingerprint = targets["tweeter"]["target_fingerprint"]
     return next(
@@ -157,12 +138,7 @@ def test_the_gate_bounds_a_request_by_the_shared_duration_limit(monkeypatch):
         fingerprint = targets[role]["target_fingerprint"]
         shared = effective_sweep_duration_limit_s(profile, fingerprint)
         assert shared == 4.0
-        prepared = prepare_driver_excitation_plan(
-            topology=_topology,
-            safety_profile=profile,
-            requested_plan=_requested(fingerprint, f1_hz=2000, f2_hz=4000),
-        )
-        assert prepared.limits.maximum_duration_s == shared
+        assert driver_excitation_limits(_topology, profile, fingerprint, target_id=role)[2] == shared
 
 
 def test_the_shared_duration_limit_refuses_an_unknown_target():
@@ -251,49 +227,59 @@ def test_a_profile_stored_before_the_owner_pair_landed_reads_as_unpublished():
     ) is None
 
 
-def test_safety_plan_derives_closed_request_for_shared_admission():
-    topology, profile, targets = _profile_and_targets()
-    requested = _requested(targets["woofer"]["target_fingerprint"])
-    prepared = prepare_driver_excitation_plan(topology, profile, requested)
-    assert prepared.target_id == "mono:woofer"
-    assert prepared.target_role == "woofer"
-    assert prepared.execution_allowed is True
-    assert prepared.request.band == requested.generator.band
-    assert prepared.request.effective_peak_dbfs == pytest.approx(-70)
-    assert prepared.refusals == ()
-    assert prepared.to_dict()["accepts_protection_evidence"] is True
-    with pytest.raises(TypeError, match="prepare_driver_excitation_plan"):
-        PreparedDriverExcitationPlan()
+_BAND = ExcitationSafetyPlanRefusal.REQUEST_OUTSIDE_BAND.value
+_LEVEL = ExcitationSafetyPlanRefusal.REQUEST_OUTSIDE_LEVEL.value
+_DURATION = ExcitationSafetyPlanRefusal.REQUEST_OUTSIDE_DURATION.value
 
 
-@pytest.mark.parametrize("overrides, expected", [
-    ({"f1_hz": 10}, (ExcitationSafetyPlanRefusal.REQUEST_OUTSIDE_BAND,)),
-    ({"commissioning_gain_db": -40}, (ExcitationSafetyPlanRefusal.REQUEST_OUTSIDE_LEVEL,)),
-    ({"duration_s": 5}, (ExcitationSafetyPlanRefusal.REQUEST_OUTSIDE_DURATION,)),
-    ({"repeat_count": 4}, (ExcitationSafetyPlanRefusal.REQUEST_OUTSIDE_REPEATS,)),
-    ({"f1_hz": 10, "duration_s": 5}, (
-        ExcitationSafetyPlanRefusal.REQUEST_OUTSIDE_BAND,
-        ExcitationSafetyPlanRefusal.REQUEST_OUTSIDE_DURATION,
-    )),
-    ({"duration_s": 3, "repeat_count": 2}, ()),
-    ({"f1_hz": 20, "f2_hz": 20_000, "commissioning_gain_db": -45}, ()),
+@pytest.mark.parametrize("band, peak, duration, expected", [
+    ((1000, 4000), -70.0, 4.0, ()),
+    ((10, 4000), -70.0, 4.0, (_BAND,)),
+    ((1000, 4000), -60.0, 4.0, (_LEVEL,)),
+    ((1000, 4000), -70.0, 5.0, (_DURATION,)),
+    ((10, 4000), -70.0, 5.0, (_BAND, _DURATION)),
+    ((20, 20_000), -65.0, 4.0, ()),
 ])
-def test_request_refusals_name_each_binding_fact(overrides, expected):
+def test_driver_refusals_name_each_binding_fact(band, peak, duration, expected):
     topology, profile, targets = _profile_and_targets()
-    requested = _requested(targets["woofer"]["target_fingerprint"], **overrides)
-    prepared = prepare_driver_excitation_plan(topology, profile, requested)
-    assert prepared.execution_allowed is (not expected)
-    assert prepared.refusals == expected
+    permitted, cap, limit = driver_excitation_limits(
+        topology, profile, targets["woofer"]["target_fingerprint"], target_id="woofer",
+    )
+    assert (permitted.lower_hz, permitted.upper_hz, cap, limit) == (20.0, 20_000.0, -65.0, 4.0)
+    failed, detail = excitation_refusals(
+        band_hz=band, band_ok=FrequencyBand(*band).is_subset_of(permitted),
+        peak_dbfs=peak, duration_s=duration,
+        permitted_band=permitted, cap_dbfs=cap, duration_limit_s=limit,
+    )
+    assert failed == expected
+    assert set(detail) == set(expected)
 
 
-def test_closed_generator_rejects_positive_gain():
-    _topology, _profile, targets = _profile_and_targets()
-    with pytest.raises(ExcitationSafetyPlanError, match="non-positive"):
-        _requested(
-            targets["woofer"]["target_fingerprint"],
-            commissioning_gain_db=1,
+def test_driver_limits_refuse_a_target_the_topology_does_not_carry():
+    _topology, profile, targets = _profile_and_targets()
+    with pytest.raises(ExcitationSafetyPlanError) as refused:
+        driver_excitation_limits(
+            mono_output_topology(mode="active_3_way"), profile, targets["tweeter"]["target_fingerprint"],
+            target_id="tweeter",
         )
+    assert refused.value.code == ExcitationSafetyPlanRefusal.TARGET_NOT_CURRENT.value
 
+
+@pytest.mark.parametrize("patched, value", [
+    ("resolve_driver_excitation_ceilings", (FrequencyBand(20, 20_000), 0.1)),
+    ("resolve_driver_excitation_ceilings", (FrequencyBand(20, 20_000), float("nan"))),
+    ("effective_sweep_duration_limit_s", 0.0),
+])
+def test_driver_limits_raise_for_a_cap_above_full_scale_or_no_duration(monkeypatch, patched, value):
+    import jasper.active_speaker.excitation_safety_plan as plan
+
+    topology, profile, targets = _profile_and_targets()
+    monkeypatch.setattr(plan, patched, lambda *args, **kwargs: value)
+    with pytest.raises(ValueError) as raised:
+        driver_excitation_limits(
+            topology, profile, targets["woofer"]["target_fingerprint"], target_id="woofer",
+        )
+    assert not isinstance(raised.value, ExcitationSafetyPlanError)
 
 
 def test_the_level_ceiling_reports_where_its_number_came_from() -> None:
@@ -607,12 +593,6 @@ def test_resolve_driver_measurement_band_hz_differs_from_the_excitation_ceiling(
 
 
 def test_resolve_driver_measurement_band_hz_raises_when_the_field_is_missing():
-    # _target_for_request's own shape check is on the ``targets`` list, not
-    # ``profile["status"]`` (that gate belongs to
-    # prepare_driver_excitation_plan, a different caller) — so the way to
-    # reach PROFILE_NOT_CONFIRMED here is a target record missing the field
-    # itself, mirroring resolve_driver_excitation_ceilings' own identical
-    # check on the same record.
     _topology, profile, targets = _profile_and_targets()
     mutated = dict(profile)
     mutated["targets"] = [
