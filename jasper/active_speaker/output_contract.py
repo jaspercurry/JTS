@@ -319,9 +319,9 @@ def ring_channels_for_topology(topology: OutputTopology) -> int | None:
       carries the full-range stereo program and a composite drives four outputs
       across two child DACs. A ROLEFUL composite's post-crossover program rides
       the ACTIVE ring; a PASSIVE stereo composite resolves neither ring and
-      stays on loopback. Keyed on ``len(child_devices) >= 2`` — see
-      :func:`topology_sink_is_composite` for why a single child must not
-      disqualify the ring.
+      parks (``PARK_PASSIVE_STEREO_COMPOSITE``). Keyed on
+      ``len(child_devices) >= 2`` — see :func:`topology_sink_is_composite` for
+      why a single child must not disqualify the ring.
     """
     contract = classify_output_contract(topology)
     if contract.requires_roleful_graph:

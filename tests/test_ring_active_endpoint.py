@@ -562,8 +562,6 @@ def test_the_accepted_device_rides_the_decision_so_the_marker_derives_from_it():
         pytest.param("single", True, None, "", "", id="single-passive"),
         pytest.param("single", False, None, "", "", id="parked"),
         pytest.param("composite", True, RING_ACTIVE_PLAYBACK_DEVICE, "1", "1", id="composite-active"),
-        pytest.param("composite", True, ACTIVE_OUTPUTD_PLAYBACK_DEVICE, "", "", id="composite-aloop"),
-        pytest.param("composite", True, "unknown", "", "", id="composite-unknown"),
         pytest.param("single", True, "unknown", "1", "", id="single-unknown"),
         pytest.param("single", True, "", "1", "", id="single-empty"),
         pytest.param("single", True, RING_PLAYBACK_DEVICE, "1", "", id="single-stereo-ring"),

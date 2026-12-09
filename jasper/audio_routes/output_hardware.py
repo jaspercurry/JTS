@@ -46,7 +46,6 @@ SCHEMA_VERSION = 1
 OUTPUT_HARDWARE_STATE_KIND = "jts_output_hardware_state"
 
 APPLE_USB_C_DONGLE_DEVICE_ID = APPLE_USB_C_DONGLE_ID
-DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID = DUAL_APPLE_USB_C_DAC_4CH_ID
 
 APPLE_USB_VENDOR_ID, APPLE_USB_PRODUCT_ID = APPLE_USB_C_DONGLE.usb_ids[0].split(
     ":",
@@ -241,7 +240,7 @@ class OutputHardwareState:
         observed = self.observed_profile_id
         if observed is None:
             return None
-        if observed == DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID:
+        if observed == DUAL_APPLE_USB_C_DAC_4CH_ID:
             return observed
         if self.status == "ready" and self.selected_card_id:
             return observed
@@ -478,7 +477,7 @@ def classify_output_cards(
                 "dual Apple profile requires synchronous USB Audio playback endpoints",
             ))
         return OutputHardwareState(
-            profile_id=DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID,
+            profile_id=DUAL_APPLE_USB_C_DAC_4CH_ID,
             profile_label=DUAL_APPLE_USB_C_DAC_4CH.label,
             status=status,
             physical_output_count=DUAL_APPLE_USB_C_DAC_4CH.physical_output_count,

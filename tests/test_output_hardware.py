@@ -17,10 +17,10 @@ from jasper.audio_routes.output_hardware import (
 )
 
 from jasper.audio_hardware import dac
+from jasper.audio_hardware.dac import DUAL_APPLE_USB_C_DAC_4CH_ID
 from jasper.audio_hardware.usb_port_role import UsbPortRoleState
 from jasper.audio_routes.output_hardware import (
     APPLE_USB_C_DONGLE_DEVICE_ID,
-    DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID,
     OutputCardFact,
     OutputHardwareState,
     classify_output_cards,
@@ -225,7 +225,7 @@ def test_classify_registered_single_dac_uses_profile_contract(monkeypatch) -> No
 def test_classify_dual_apple_as_exact_four_channel_profile_on_same_bus() -> None:
     state = _dual_apple_observation()
 
-    assert state.profile_id == DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID
+    assert state.profile_id == DUAL_APPLE_USB_C_DAC_4CH_ID
     assert state.status == "ready"
     assert state.physical_output_count == 4
     assert state.selected_card_id is None
@@ -250,7 +250,7 @@ def test_classify_dual_apple_blocks_wrong_usb_bus() -> None:
         ),
     ])
 
-    assert state.profile_id == DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID
+    assert state.profile_id == DUAL_APPLE_USB_C_DAC_4CH_ID
     assert state.status == "partial"
     assert "dual_apple_usb_topology_mismatch" in {
         issue["code"] for issue in state.issues
@@ -273,7 +273,7 @@ def test_classify_dual_apple_blocks_missing_usb_topology_facts() -> None:
         ),
     ])
 
-    assert state.profile_id == DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID
+    assert state.profile_id == DUAL_APPLE_USB_C_DAC_4CH_ID
     assert state.status == "partial"
     assert "dual_apple_usb_topology_unknown" in {
         issue["code"] for issue in state.issues
@@ -391,15 +391,15 @@ def test_active_dac_profile_id_reads_only_the_reconciler_record(
     # or not, so observed and active agree here.
     write_state(
         OutputHardwareState(
-            profile_id=DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID, profile_label="Dual",
+            profile_id=DUAL_APPLE_USB_C_DAC_4CH_ID, profile_label="Dual",
             status="partial", physical_output_count=4,
         ),
         path,
     )
-    assert active_dac_profile_id(path) == DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID
+    assert active_dac_profile_id(path) == DUAL_APPLE_USB_C_DAC_4CH_ID
     assert (
         load_state(path).observed_profile_id
-        == DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID
+        == DUAL_APPLE_USB_C_DAC_4CH_ID
     )
 
     assert published_dac_id({}) == "unknown"
