@@ -92,6 +92,9 @@ ssh -fN -M -S "$TUNNEL_SOCK" "${SSH_OPTS[@]}" \
 
 echo "==> Stopping the regular librespot service"
 ssh_pi 'sudo systemctl stop librespot'
+# The unit's CacheDirectory= owns this tree only once librespot has started;
+# a source that stayed Off leaves it absent or owned by an earlier User=.
+ssh_pi "sudo install -d -m 0700 ${SYSTEM_CACHE} && sudo chown -R librespot:audio ${SYSTEM_CACHE}"
 
 echo "==> Starting librespot in OAuth mode (background, logging to ${CLAIM_LOG})"
 # nohup + background + record PID so cleanup can kill it cleanly.
