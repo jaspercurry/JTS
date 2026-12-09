@@ -7,9 +7,10 @@ from __future__ import annotations
 
 import pytest
 
-from jasper.cli.doctor import _evidence, _shared, units
+from jasper.cli.doctor import _evidence, _shared, renderers, units
 from jasper.cli.doctor._registry import registered_checks
 from jasper.platform import service_units
+from jasper.playback_state.music_sources import Source
 
 from .doctor_test_support import _make_unit_states_fake
 
@@ -91,13 +92,66 @@ def test_rows_cover_exactly_the_units_that_had_a_liveness_row():
     {"active_state": "inactive"},
     {"active_state": "inactive", "load_state": "not-found"},
     {"active_state": "failed"},
+    {"active_state": "activating"},
 ])
 def test_a_down_unit_fails_its_row_with_its_reason(unit_states, unit, state):
     unit_states({unit: state})
 
     result = units.judge_row(_ROW_OF[unit])
 
-    assert (result.status, result.reason) == ("fail", _DOWN_REASON[unit])
+    if _ROW_OF[unit].only_inactive and state["active_state"] != "inactive":
+        # The sweep owns failed and stuck states.
+        assert (result.status, result.reason) == ("ok", "")
+    else:
+        assert (result.status, result.reason) == ("fail", _DOWN_REASON[unit])
+
+
+@pytest.mark.parametrize(
+    "unit, state, reason",
+    [
+        ("jasper-input.service", "failed", units.REASON_UNITS_FAILED_OR_UNSTABLE),
+        ("jasper-input.service", "activating",
+         units.REASON_UNITS_FAILED_OR_UNSTABLE),
+        ("jasper-web.socket", "failed", units.REASON_UNITS_FAILED_OR_UNSTABLE),
+        ("jasper-input.service", "inactive", "required_unit_inactive"),
+    ],
+)
+def test_one_down_required_unit_is_one_core_fail_row(
+    unit_states, unit, state, reason,
+):
+    unit_states({unit: {"active_state": state}})
+
+    results = [
+        c.func() for c in registered_checks(core_only=True, only="units")
+    ]
+
+    assert [(r.status, r.reason) for r in results if r.status == "fail"] == [
+        ("fail", reason),
+    ]
+
+
+def test_a_row_with_no_unit_record_is_skipped(monkeypatch, unit_states):
+    unit_states()
+    monkeypatch.setattr(_evidence.evidence, "unit_state", lambda _unit: None)
+
+    result = units.judge_row(units.BLUEALSA)
+
+    assert (result.status, result.reason) == (
+        "skipped", _shared.REASON_SYSTEMCTL_UNAVAILABLE,
+    )
+
+
+def test_a_row_judges_the_units_it_has_records_for(monkeypatch, unit_states):
+    unit_states({"bluealsa.service": {"active_state": "inactive"}})
+    real = _evidence.evidence.unit_state
+    monkeypatch.setattr(
+        _evidence.evidence, "unit_state",
+        lambda unit: None if unit == "bluealsa-aplay.service" else real(unit),
+    )
+
+    result = units.judge_row(units.BLUEALSA)
+
+    assert (result.status, result.reason) == ("fail", "bluealsa_not_active")
 
 
 @pytest.mark.parametrize("unit", sorted(_DOWN_REASON))
@@ -140,19 +194,44 @@ def test_a_source_turned_off_is_ok_not_down(monkeypatch, unit_states, row):
     assert (result.status, result.reason) == ("ok", _shared.REASON_SOURCE_OFF)
 
 
-def test_an_unreadable_source_intent_fails(monkeypatch, unit_states):
+@pytest.mark.parametrize(
+    "source, fails",
+    # origin/main before the table: Spotify 1, AirPlay 3, Bluetooth 2. The
+    # third AirPlay row was nqptp's, which kept no other half.
+    [(Source.SPOTIFY, 1), (Source.AIRPLAY, 2), (Source.BLUETOOTH, 2)],
+)
+def test_an_unreadable_source_intent_fails_its_renderer_rows_only(
+    monkeypatch, unit_states, source, fails,
+):
     unit_states()
+    monkeypatch.setattr(renderers, "parked_follower_result", lambda _label: None)
 
-    def invalid(_source):
-        raise RuntimeError("bad source intent")
+    def intent(asked):
+        if asked == source:
+            raise RuntimeError("bad source intent")
+        return True
 
-    monkeypatch.setattr(units, "source_intent_enabled", invalid)
+    monkeypatch.setattr(units, "source_intent_enabled", intent)
+    monkeypatch.setattr(renderers, "source_intent_enabled", intent)
+    rows = {
+        Source.SPOTIFY: [renderers.check_librespot_binary],
+        Source.AIRPLAY: [
+            renderers.check_shairport_sync_ap2,
+            renderers.check_airplay_advert_resolves,
+        ],
+        Source.BLUETOOTH: [
+            renderers.check_bluetooth_radio,
+            renderers.check_bluetooth_pairing_policy,
+        ],
+    }[source]
+    results = [check() for check in rows] + [
+        units.judge_row(row) for row in dict.fromkeys(_ROW_OF.values())
+        if row.source == source
+    ]
 
-    result = units.judge_row(units.LIBRESPOT)
-
-    assert (result.status, result.reason) == (
-        "fail", _shared.REASON_SOURCE_INTENT_INVALID,
-    )
+    invalid = [r for r in results if r.reason == _shared.REASON_SOURCE_INTENT_INVALID]
+    assert [r.status for r in invalid].count("fail") == fails
+    assert {r.status for r in invalid} <= {"fail", "skipped"}
 
 
 @pytest.mark.parametrize("row", list(dict.fromkeys(_ROW_OF.values())),

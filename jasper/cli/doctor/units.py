@@ -34,6 +34,7 @@ from ._registry import doctor_check
 from ._shared import (
     REASON_SOURCE_INTENT_INVALID,
     REASON_SOURCE_OFF,
+    REASON_SYSTEMCTL_UNAVAILABLE,
     CheckResult,
     parked_follower_result,
     systemctl_unavailable_result,
@@ -56,13 +57,16 @@ class UnitRow:
     # Off in the household's source intent: not expected to run. Drift (still
     # running while off) is the renderer row's finding, not this one's.
     source: Source | None = None
+    # Only `inactive` is down: the sweep row owns failed and stuck states, so
+    # one down unit is one fail row.
+    only_inactive: bool = False
 
 
 REQUIRED = UnitRow(
     "required units active", "required_unit_inactive",
     "Run `systemctl status <unit>`; a not-found unit means the install did "
     "not finish, so re-run install.sh.",
-    core=True,
+    core=True, only_inactive=True,
 )
 MUX = UnitRow(
     "jasper-mux", "mux_not_active",
@@ -103,8 +107,8 @@ class Unit:
 
 
 # Every name must be on service_units.DOCTOR_UNIT_ROSTER, or the batched
-# state read never returns it. Audio-path daemons (fanin, camilla, outputd),
-# the wizard sockets and the voice unit have rows of their own.
+# state read never returns it. Audio-path daemons (fanin, camilla, outputd)
+# have rows of their own and stay out.
 UNITS: tuple[Unit, ...] = (
     Unit("nginx.service"),
     Unit(JASPER_VOICE_SERVICE),
@@ -186,8 +190,9 @@ def judge_row(row: UnitRow) -> CheckResult:
         try:
             enabled = source_intent_enabled(row.source)
         except RuntimeError as exc:
+            # The renderer row of this source fails on it; one fault, one fail.
             return CheckResult(
-                row.label, "fail",
+                row.label, "skipped",
                 f"source intent is invalid or unreadable: {exc}",
                 reason=REASON_SOURCE_INTENT_INVALID,
             )
@@ -200,23 +205,33 @@ def judge_row(row: UnitRow) -> CheckResult:
     if evidence.unit_states() is None:
         return systemctl_unavailable_result(row.label)
     down: list[str] = []
-    up: list[str] = []
+    fine: list[str] = []
+    unread: list[str] = []
     for unit in (u.name for u in UNITS if u.row is row):
         state = evidence.unit_state(unit)
         if state is None:
+            unread.append(unit)
             continue
         active = str(state.get("active_state") or "unknown")
-        if active == "active":
-            up.append(unit)
+        if active == "active" or (row.only_inactive and active != "inactive"):
+            fine.append(f"{unit}={active}")
             continue
         load = str(state.get("load_state") or "loaded")
         down.append(f"{unit} is {active}" + (f"/{load}" if load != "loaded" else ""))
+    unread_note = f"; no systemctl record for {', '.join(unread)}" if unread else ""
     if down:
         return CheckResult(
-            row.label, "fail", ", ".join(down) + ". " + row.remedy,
+            row.label, "fail",
+            ", ".join(down) + ". " + row.remedy + unread_note,
             reason=row.reason,
         )
-    return CheckResult(row.label, "ok", "active: " + ", ".join(up))
+    if not fine:
+        return CheckResult(
+            row.label, "skipped",
+            "no systemctl record for " + ", ".join(unread),
+            reason=REASON_SYSTEMCTL_UNAVAILABLE,
+        )
+    return CheckResult(row.label, "ok", ", ".join(fine) + unread_note)
 
 
 def _register(row: UnitRow) -> None:
