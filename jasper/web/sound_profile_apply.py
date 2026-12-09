@@ -47,7 +47,6 @@ from jasper.sound.settings import (
     output_trim_db as _output_trim,  # aliased so local `output_trim_db` vars don't shadow it
     save_sound_settings,
 )
-from jasper.audio_resources.volume_owner import volume_owner
 
 logger = logging.getLogger(__name__)
 
@@ -379,25 +378,11 @@ async def _reconcile_volume_curve_after_settings(
     (idle/AirPlay/USB), so changing the floor cannot unguard a
     Spotify/Bluetooth push-mode handoff. ``False`` when it stood down for a
     DSP writer or, before a louder write, a measurement; the floor then lands
-    on jasper-voice's next reconcile tick where that daemon runs, and otherwise
-    at the next volume change or the next save that changes the floor
-    (ADR-0368).
+    on jasper-mux's next reconcile tick (ADR-0368, ADR-0455).
     """
-    from jasper.playback_state import librespot_state
-    from jasper.audio_control.renderer import RendererClient
-    from jasper.audio_control.volume_coordinator import VolumeCoordinator
-    from jasper.service_state.volume_persistence import VolumePersistence
-    from jasper.service_state.volume_persistence import configured_path as volume_state_path
+    from jasper.audio_control.volume_coordinator import load_one_shot_coordinator  # lazy: import cost, the actuator graph loads only when a floor is saved
 
-    coord = VolumeCoordinator(
-        camilla=camilla_factory(),
-        persistence=VolumePersistence(volume_state_path()),
-        backend=RendererClient(
-            librespot_state_path=librespot_state.configured_path(),
-        ),
-        volume_owner=volume_owner(),
-    )
-    coord.load_persisted_level()
+    coord = load_one_shot_coordinator(camilla_factory())
     await coord.maybe_reconcile_camilla()
     return not coord.reconcile_deferred
 
