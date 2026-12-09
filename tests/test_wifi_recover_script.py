@@ -94,7 +94,7 @@ def _read(path: Path) -> str:
 def test_recover_service_is_not_guardian_stash_gated():
     unit = SERVICE.read_text(encoding="utf-8")
 
-    assert "ConditionPathExists=/var/lib/jasper/wifi_guardian.env" not in unit
+    assert "ConditionPathExists=/var/lib/jasper-secrets/wifi_guardian.env" not in unit
     assert "ExecStart=/usr/local/sbin/jasper-wifi-recover --reason systemd" in unit
 
 

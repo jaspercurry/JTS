@@ -21,7 +21,7 @@
 
 set -uo pipefail
 
-STASH_FILE="${JASPER_WIFI_STASH_FILE:-/var/lib/jasper/wifi_guardian.env}"
+STASH_FILE="${JASPER_WIFI_STASH_FILE:-/var/lib/jasper-secrets/wifi_guardian.env}"
 NMCLI="${JASPER_NMCLI:-nmcli}"
 JOURNALCTL="${JASPER_JOURNALCTL:-journalctl}"
 GUARDIAN="${JASPER_WIFI_GUARDIAN:-/usr/local/sbin/jasper-wifi-guardian}"

@@ -12,7 +12,7 @@
 # is unreachable on the LAN until someone recovers it over HDMI + keyboard.
 #
 # This script reads the stash that the /wifi/ wizard writes on every
-# successful connect (/var/lib/jasper/wifi_guardian.env) and reconciles
+# successful connect (/var/lib/jasper-secrets/wifi_guardian.env) and reconciles
 # four cases:
 #
 #   1. WiFi is up on the stashed SSID    -> steady state, no-op
@@ -29,7 +29,7 @@
 
 set -uo pipefail
 
-STASH_FILE="${JASPER_WIFI_STASH_FILE:-/var/lib/jasper/wifi_guardian.env}"
+STASH_FILE="${JASPER_WIFI_STASH_FILE:-/var/lib/jasper-secrets/wifi_guardian.env}"
 NMCLI="${JASPER_NMCLI:-nmcli}"
 REASON="manual"
 
@@ -38,7 +38,7 @@ usage() {
 Usage: jasper-wifi-guardian [--reason TEXT]
 
 Reconcile the WiFi profile from the wizard-owned stash. Reads
-/var/lib/jasper/wifi_guardian.env (override via JASPER_WIFI_STASH_FILE)
+/var/lib/jasper-secrets/wifi_guardian.env (override via JASPER_WIFI_STASH_FILE)
 and acts based on what NetworkManager currently sees:
 
   - Active WiFi matches stash       -> no-op (steady_state)

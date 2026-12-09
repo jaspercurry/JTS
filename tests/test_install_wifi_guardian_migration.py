@@ -4,14 +4,14 @@
 
 """Test the install.sh `migrate_wifi_guardian` shell helper.
 
-The helper seeds /var/lib/jasper/wifi_guardian.env from the currently-
+The helper seeds /var/lib/jasper-secrets/wifi_guardian.env from the currently-
 active NM WiFi profile during install, covering the SSH-driven setup
 case where the operator brought up WiFi via raspi-config or `nmcli`
 directly before ever opening the /wifi/ wizard.
 
 We exercise it by extracting the helper from its installer lib
 (deploy/lib/install/state-and-secrets.sh) under bash with a fake nmcli on
-PATH and JTS env vars (STATE_DIR, etc.) pointing at tmp_path.
+PATH and JTS env vars (SECRETS_DIR, etc.) pointing at tmp_path.
 """
 from __future__ import annotations
 
@@ -19,6 +19,8 @@ import os
 import shutil
 import subprocess
 from pathlib import Path
+
+import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -86,10 +88,10 @@ def _run_migrate(
     with_nmcli: bool = True,
 ) -> subprocess.CompletedProcess[str]:
     """Extract + run migrate_wifi_guardian against tmp_path."""
-    state_dir = tmp_path / "state"
-    state_dir.mkdir()
+    secrets_dir = tmp_path / "secrets"
+    secrets_dir.mkdir()
     if pre_stash is not None:
-        (state_dir / "wifi_guardian.env").write_text(pre_stash)
+        (secrets_dir / "wifi_guardian.env").write_text(pre_stash)
 
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -113,14 +115,14 @@ def _run_migrate(
         "couldn't extract helper from state-and-secrets.sh — has the "
         "function been renamed or restructured?"
     )
-    helper = 'ensure_state_dir() { install -d -m 0750 "${STATE_DIR}"; }\n' + helper
+    helper = "ensure_secrets_dir() { :; }\n" + helper
 
     # Run the helper with a hermetic PATH so a real Pi's /usr/bin/nmcli
     # cannot leak into the "nmcli missing" test case.
     path = str(bin_dir)
     env = {
         "PATH": path,
-        "STATE_DIR": str(state_dir),
+        "SECRETS_DIR": str(secrets_dir),
         "HOME": str(tmp_path),
     }
     return subprocess.run(
@@ -131,7 +133,7 @@ def _run_migrate(
 
 def _stash_lines(tmp_path: Path) -> dict[str, str]:
     """Parse the resulting stash into a dict for assertions."""
-    p = tmp_path / "state" / "wifi_guardian.env"
+    p = tmp_path / "secrets" / "wifi_guardian.env"
     if not p.exists():
         return {}
     out = {}
@@ -173,7 +175,7 @@ def test_migrate_wifi_guardian_seeded_file_is_mode_0600(tmp_path):
             "802-11-wireless-security.key-mgmt:wpa-psk\n"
         ),
     )
-    stash = tmp_path / "state" / "wifi_guardian.env"
+    stash = tmp_path / "secrets" / "wifi_guardian.env"
     mode = os.stat(stash).st_mode & 0o777
     assert mode == 0o600
 
@@ -206,7 +208,7 @@ def test_migrate_wifi_guardian_noop_without_nmcli(tmp_path):
     """nmcli missing → no-op, no error. Ethernet-only / headless-CI hosts."""
     proc = _run_migrate(tmp_path, with_nmcli=False)
     assert proc.returncode == 0
-    assert not (tmp_path / "state" / "wifi_guardian.env").exists()
+    assert not (tmp_path / "secrets" / "wifi_guardian.env").exists()
 
 
 def test_migrate_wifi_guardian_noop_without_active_wifi(tmp_path):
@@ -217,7 +219,7 @@ def test_migrate_wifi_guardian_noop_without_active_wifi(tmp_path):
         active="802-3-ethernet:eth0\n",
     )
     assert proc.returncode == 0
-    assert not (tmp_path / "state" / "wifi_guardian.env").exists()
+    assert not (tmp_path / "secrets" / "wifi_guardian.env").exists()
 
 
 def test_migrate_wifi_guardian_skips_enterprise(tmp_path):
@@ -233,7 +235,7 @@ def test_migrate_wifi_guardian_skips_enterprise(tmp_path):
         ),
     )
     assert proc.returncode == 0
-    assert not (tmp_path / "state" / "wifi_guardian.env").exists()
+    assert not (tmp_path / "secrets" / "wifi_guardian.env").exists()
 
 
 def test_migrate_wifi_guardian_unescapes_colon_in_profile_name(tmp_path):
@@ -280,4 +282,40 @@ def test_migrate_wifi_guardian_psk_not_in_stdout(tmp_path):
     assert secret_psk not in proc.stdout
     assert secret_psk not in proc.stderr
     # The file does contain it.
-    assert secret_psk in (tmp_path / "state" / "wifi_guardian.env").read_text()
+    assert secret_psk in (tmp_path / "secrets" / "wifi_guardian.env").read_text()
+
+
+@pytest.mark.parametrize("new_exists", [False, True])
+def test_move_wifi_guardian_stash_out_of_voice_state_dir(tmp_path, new_exists):
+    """An upgrade moves the voice-owned stash into the secrets compartment
+    with its mode kept, and never overwrites a stash already there."""
+    state_dir, secrets_dir = tmp_path / "state", tmp_path / "secrets"
+    state_dir.mkdir()
+    secrets_dir.mkdir()
+    old, new = state_dir / "wifi_guardian.env", secrets_dir / "wifi_guardian.env"
+    old.write_text("JASPER_WIFI_SSID=Old\n")
+    old.chmod(0o600)
+    if new_exists:
+        new.write_text("JASPER_WIFI_SSID=New\n")
+    helper = subprocess.run(
+        ["sed", "-n", "/^move_wifi_guardian_stash()/,/^}/p", str(MIGRATIONS_LIB)],
+        capture_output=True, text=True, check=True,
+    ).stdout
+    proc = subprocess.run(
+        ["/bin/bash", "-c", f"{helper}\nmove_wifi_guardian_stash"],
+        env={
+            "PATH": "/usr/bin:/bin",
+            "STATE_DIR": str(state_dir),
+            "SECRETS_DIR": str(secrets_dir),
+        },
+        capture_output=True, text=True,
+    )
+
+    assert proc.returncode == 0, proc.stderr
+    if new_exists:
+        assert old.exists()
+        assert _stash_lines(tmp_path)["JASPER_WIFI_SSID"] == "New"
+    else:
+        assert not old.exists()
+        assert _stash_lines(tmp_path)["JASPER_WIFI_SSID"] == "Old"
+        assert os.stat(new).st_mode & 0o777 == 0o600

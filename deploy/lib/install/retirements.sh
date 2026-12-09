@@ -23,6 +23,7 @@ JASPER_RETIRED_FILES=(
     "/usr/local/lib/jasper/jasper-apple-dongle.sh"
     "/var/lib/jasper/wake_corpus_bridge.env"
     "/var/lib/jasper/control_token"
+    "/var/lib/jasper/wifi_guardian.env"
 )
 
 retire_leftovers() {
