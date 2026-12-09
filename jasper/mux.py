@@ -143,6 +143,9 @@ FANIN_TEST_LEASE_SEC = 60.0
 
 
 ALERT_COALESCE_SEC = 0.05
+# Bound on each Spotify Web API step of a source-switch pause; past it the
+# librespot-restart fallback runs.
+SPOTIFY_PAUSE_TIMEOUT_SEC = 5.0
 # A transient unreadable probe must not synthesize stop/start flutter, but a
 # permanently dead adapter must not pin a vanished winner forever. Hold an
 # active last-known state for this bounded grace, then fail inactive until a
@@ -1646,7 +1649,14 @@ class Mux:
         just errors out of pause_playback, swallowed at debug level.
         """
         router = self._ensure_spotify_router()
-        if router is None or not await router.refresh_if_empty():
+        if router is None:
+            return False
+        try:
+            if not await asyncio.wait_for(
+                router.refresh_if_empty(), timeout=SPOTIFY_PAUSE_TIMEOUT_SEC,
+            ):
+                return False
+        except asyncio.TimeoutError:
             return False
         device_name = speaker_runtime_name()
         matches = await router.devices_named(device_name)
@@ -1659,7 +1669,7 @@ class Mux:
                     asyncio.to_thread(
                         ac.sp.pause_playback, device_id=d.get("id"),
                     ),
-                    timeout=5.0,
+                    timeout=SPOTIFY_PAUSE_TIMEOUT_SEC,
                 )
                 logger.info(
                     "spotify pause via Web API: "

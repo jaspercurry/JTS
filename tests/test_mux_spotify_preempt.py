@@ -344,3 +344,19 @@ async def test_web_api_pause_reaches_an_account_linked_after_an_empty_start(
     clients["primary"] = linked
     assert await mux._spotify_pause_via_web_api() is True
     assert linked.pause_calls == ["jts-1"]
+
+
+async def test_hung_router_refresh_falls_back_to_librespot_restart(mux, monkeypatch):
+    monkeypatch.setattr("jasper.mux.SPOTIFY_PAUSE_TIMEOUT_SEC", 0.05)
+    _attach_fake_router(mux, [])
+
+    async def never_returns() -> bool:
+        await asyncio.Event().wait()
+        return True
+
+    monkeypatch.setattr(mux._spotify_router, "refresh_if_empty", never_returns)
+    fake, captured = _mock_broker(ok=True)
+    with patch("jasper.control.restart_broker.manage_units", side_effect=fake):
+        await asyncio.wait_for(mux._pause(Source.SPOTIFY), timeout=1.0)
+
+    assert [kwargs["verb"] for _units, kwargs in captured["calls"]] == ["try-restart"]
