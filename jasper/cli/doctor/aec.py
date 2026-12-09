@@ -11,7 +11,6 @@ import time
 from dataclasses import replace
 from pathlib import Path
 from typing import NamedTuple
-from jasper.audio_routes import enhanced_aec
 from jasper.service_state.aec_ready import aec_bridge_ready_marker_path, read_aec_bridge_ready
 from jasper.runtime_config.audio_profile_state import (
     AEC_MODE_AUTO,
@@ -19,7 +18,6 @@ from jasper.runtime_config.audio_profile_state import (
     AecIntent,
     MicProbe,
     PROFILE_CUSTOM,
-    PROFILE_XVF_CHIP_AEC,
     RuntimeAecEnv,
     audio_profile_status,
     infer_audio_input_profile,
@@ -66,12 +64,6 @@ REASON_AUDIO_PROFILE_NEEDS_ATTENTION = "audio_profile_needs_attention"
 REASON_ALIGNMENT_NO_VERDICT = "alignment_no_verdict"
 REASON_ALIGNMENT_READY = "alignment_ready"
 REASON_ALIGNMENT_NOT_READY = "alignment_not_ready"
-
-REASON_ENHANCED_AEC_NOT_REQUESTED = "enhanced_aec_not_requested"
-REASON_ENHANCED_AEC_STATUS_UNAVAILABLE = "enhanced_aec_status_unavailable"
-REASON_ENHANCED_AEC_INSTALLED = "enhanced_aec_installed"
-REASON_ENHANCED_AEC_INSTALLING = "enhanced_aec_installing"
-REASON_ENHANCED_AEC_UNAVAILABLE = "enhanced_aec_unavailable"
 
 REASON_VALIDATION_NOT_CHIP_PROFILE = "validation_not_chip_profile"
 REASON_VALIDATION_CURRENT_PASS = "validation_current_pass"
@@ -325,82 +317,6 @@ def check_chip_aec_alignment() -> CheckResult:
         runtime_env_from_mapping(_doctor_env_file(), process_env=os.environ),
         _doctor_audio_input_selection(),
     )
-
-
-def _assess_enhanced_aec_status(payload: dict) -> CheckResult:
-    """Translate the optional install lifecycle into one advisory row."""
-
-    state = str(payload.get("state") or "unavailable")
-    detail = str(payload.get("detail") or payload.get("summary") or "").strip()
-    if state in {"installed", "not_needed"}:
-        return CheckResult(
-            "Enhanced AEC",
-            "ok",
-            detail or f"optional enhancement state={state}",
-            reason=REASON_ENHANCED_AEC_INSTALLED,
-        )
-    if state == "installing":
-        return CheckResult(
-            "Enhanced AEC",
-            "ok",
-            detail or "optional enhancement is installing in the background",
-            reason=REASON_ENHANCED_AEC_INSTALLING,
-        )
-    return CheckResult(
-        "Enhanced AEC",
-        "warn",
-        (
-            detail or f"requested optional enhancement state={state}"
-        )
-        + "; standard echo cancellation remains available — retry from /system/",
-        reason=REASON_ENHANCED_AEC_UNAVAILABLE,
-    )
-
-
-@doctor_check()
-def check_enhanced_aec() -> CheckResult:
-    """Report only an explicitly requested optional enhancement.
-
-    A missing intent is healthy and deliberately avoids fingerprinting native
-    inputs on every doctor run. Once requested, failure/staleness remains an
-    advisory because mandatory v1 is still the supported fallback.
-    """
-
-    if not enhanced_aec.read_intent()["requested"]:
-        return CheckResult(
-            "Enhanced AEC",
-            "ok",
-            "not requested; standard echo cancellation is installed",
-            reason=REASON_ENHANCED_AEC_NOT_REQUESTED,
-        )
-
-    chip_active = False
-    try:
-        audio_profile = (
-            _audio_profile_status_for_doctor().get("audio_profile") or {}
-        )
-        active_profile = normalize_audio_input_profile(
-            str(audio_profile.get("active") or ""),
-            default="",
-        )
-        chip_active = active_profile == PROFILE_XVF_CHIP_AEC
-        install_state = evidence.unit_state("jasper-enhanced-aec-install.service")
-        service_state = str((install_state or {}).get("active_state") or "")
-        payload = enhanced_aec.status(
-            chip_aec_active=chip_active,
-            service_active=service_state
-            in {"active", "activating", "reloading"},
-        )
-    except (OSError, RuntimeError, TypeError, ValueError) as exc:
-        return CheckResult(
-            "Enhanced AEC",
-            "skipped",
-            "requested optional enhancement status could not be inspected "
-            f"({type(exc).__name__}); standard echo cancellation remains "
-            "available — retry from /system/",
-            reason=REASON_ENHANCED_AEC_STATUS_UNAVAILABLE,
-        )
-    return _assess_enhanced_aec_status(payload)
 
 
 def _assess_audio_validation_summary(

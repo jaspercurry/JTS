@@ -26,7 +26,6 @@ from jasper.audio_routes.aec_sweep import (
     normalize_aec3_sweep_source,
     validate_aec3_sweep_config_payload,
     variant_metadata,
-    write_aec3_sweep_config,
     _normalize_knob_value,
 )
 
@@ -126,20 +125,6 @@ def test_invalid_runtime_config_falls_back_unless_strict(tmp_path) -> None:
     assert config.variants == DEFAULT_AEC3_SWEEP_VARIANTS
     with pytest.raises(Aec3SweepConfigError):
         load_aec3_sweep_config(path, strict=True)
-
-
-def test_write_runtime_config_is_atomic_and_metadata_ready(tmp_path) -> None:
-    path = tmp_path / "aec3_sweep_variants.json"
-    payload = aec3_sweep_config_payload()
-    payload["variants"][1]["label"] = "AEC3 test B"
-
-    config = write_aec3_sweep_config(payload, path)
-
-    assert config.source == "file"
-    assert path.exists()
-    assert not path.with_suffix(path.suffix + ".tmp").exists()
-    assert variant_metadata(config.variants)[1]["label"] == "AEC3 test B"
-    assert config_metadata(config)["hash"] == config.config_hash
 
 
 def test_sweep_source_normalization_and_metadata() -> None:

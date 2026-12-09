@@ -19,9 +19,6 @@ constexpr int kSampleRate = 16000;
 constexpr int kNumChannels = 1;
 constexpr int kFrameSamples10ms = 160;
 
-// The wire validation and render-before-capture loop are identical for the
-// distro AEC3 and vendored v2 bindings. Keeping them here prevents their Python
-// surfaces from drifting while the constructors remain version-specific.
 inline pybind11::bytes process_10ms(
     webrtc::AudioProcessing* apm,
     const webrtc::StreamConfig& stream_cfg,
