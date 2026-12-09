@@ -682,6 +682,9 @@ To pick a different wake phrase — Hey Jarvis, Alexa, Hey Mycroft —
 visit `http://jts.local/assistant/wake/` from any LAN device, or run
 `sudo /opt/jasper/.venv/bin/jasper-settings wake --model <key>` on the speaker. The model registry (and how to add one) lives in
 [`jasper/service_state/wake_models.py`](../jasper/service_state/wake_models.py).
+Licences: the default Jarvis model is MIT. The stock openWakeWord models
+(Hey Jarvis, Alexa, Hey Mycroft) are CC BY-NC-SA 4.0: non-commercial use
+only. See [LICENSE-third-party.md](../LICENSE-third-party.md).
 
 If wake isn't firing:
 
