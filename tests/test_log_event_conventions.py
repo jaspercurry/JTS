@@ -449,7 +449,7 @@ def test_event_names_are_domain_action():
 
 def test_provider_events_name_the_adapter_they_came_from():
     """The `provider.*` family is one vocabulary shared by every voice
-    adapter — OpenAI Realtime, Grok, Gemini Live — so the
+    adapter — OpenAI Realtime, Grok, Gemini Live, OpenAI Live — so the
     adapter is a field, never part of the name. A line without `provider=`
     would leave `journalctl | grep event=provider.` unable to say which
     adapter produced it, which is the whole reason the family is shared.

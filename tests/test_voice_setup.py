@@ -71,7 +71,7 @@ def test_catalog_defaults_are_listed_with_their_validation_status():
         model = next((m for m in provider.models if m.default), None)
         assert model is not None, f"{provider.id} model default missing"
         assert model.id == model_default
-        assert model.status is catalog.ModelStatus.TESTED
+        assert model.status is (catalog.ModelStatus.EXPERIMENTAL if provider.id == "openai_live" else catalog.ModelStatus.TESTED)
         voice = next((v for v in provider.voices if v.default), None)
         assert voice is not None, f"{provider.id} voice default missing"
         assert voice.id == voice_default
@@ -620,13 +620,13 @@ def test_e2e_spend_cap_save_writes_voice_env_and_restarts(
     server, base, _ = _start_server(tmp_path)
     try:
         status, location, _ = _post(f"{base}/spend-cap", {
-            "provider": "grok",
+            "provider": "openai_live",
             "daily_spend_cap_usd": "5",
             "daily_spend_cap_safety_multiplier": "1.1",
         })
         assert status == 303
         assert urllib.parse.urlsplit(location).path == "costs"
-        assert urllib.parse.parse_qs(urllib.parse.urlsplit(location).query)["provider"] == ["grok"]
+        assert urllib.parse.parse_qs(urllib.parse.urlsplit(location).query)["provider"] == ["openai_live"]
         assert "Saved spend cap" in urllib.parse.unquote(location)
         loaded = env_file.read_env_file(str(state_path))
         # WS1 Phase 4a — the key is preserved across a spend-cap save, but lives

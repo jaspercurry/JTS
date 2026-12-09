@@ -21,6 +21,8 @@ class SpeechActivity:
     peak: float = 0.0
     signalled: bool = False
     silence_started_at: float = 0.0
+    started_at: float = 0.0
+    last_at: float = 0.0
 
     def reset_run(self) -> None:
         self.run_started_at = self.peak = 0.0
@@ -36,3 +38,18 @@ class SpeechActivity:
             self.run_started_at = now
         self.peak = max(self.peak, score)
         return now - self.run_started_at >= SUSTAINED_SPEECH_TO_ARM_SEC and self.peak >= peak_min
+
+    def confirm(self, now: float) -> bool:
+        new_utterance = not self.started_at or now - self.last_at >= END_OF_UTTERANCE_SILENCE_SEC
+        if new_utterance:
+            self.started_at = self.run_started_at or now
+        self.last_at = now
+        return new_utterance
+
+    def confirming(self, now: float, poll_seconds: float) -> bool:
+        # Allow one watchdog tick for the 80 ms capture cadence to confirm
+        # an onset at the deadline. Unconfirmed noise cannot hold indefinitely.
+        return (
+            self.run_started_at > self.last_at
+            and now < self.run_started_at + SUSTAINED_SPEECH_TO_ARM_SEC + poll_seconds
+        )

@@ -11,11 +11,15 @@ After the wake word fires, the live voice turn sends microphone audio from the
 wake interaction, including up to about 0.6 seconds of audio captured
 immediately before the wake word fired, to the configured voice provider
 selected by `JASPER_VOICE_PROVIDER` in `/var/lib/jasper/voice_provider.env`
-(`gemini`, `openai`, or `grok`). That provider performs the realtime
+(`gemini`, `openai`, `openai_live`, or `grok`). That provider performs the realtime
 speech-to-speech turn.
 
-The conversation closes as soon as playback drains. The closing chirp marks
-listening ending.
+Endpointed adapters close the conversation as soon as playback drains. GPT-Live
+streams the admitted microphone during the active conversation, including pauses
+and assistant speech, waits up to five seconds for an answer to start after each
+user utterance, and holds it open for a follow-up after playback drains (two
+seconds by default; `JASPER_FOLLOWUP_TIMEOUT_SEC=0` skips this follow-up wait);
+its session closes when JTS ends that conversation. The closing chirp marks listening ending.
 
 Voice tools may also send tool results back to that same voice provider so it
 can answer the question. For example, Gmail and Calendar tools are read-only
@@ -80,7 +84,9 @@ there. This database stores no audio.
 Text comes from the active provider's native events; history adds no separate
 speech-to-text pass. OpenAI and Grok use the shared transcript path. Gemini
 requests input and output transcription and also records a `voice_turn` marker,
-a transcript-availability flag, and tool names when present. Missing provider text stays null; a turn can contain only
+a transcript-availability flag, and tool names when present. GPT-Live stores
+user/assistant transcript deltas with start/end times and voice-usage data in
+addition to the text. Missing provider text stays null; a turn can contain only
 metadata. The page displays that absence instead of inventing a transcript.
 
 Rows stay on the speaker; history has no upload or cloud-sync path. People on

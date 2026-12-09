@@ -588,7 +588,7 @@ def tool(
     """Tag a function for registration.
 
     `providers` may be an iterable of provider names (`"gemini"`,
-    `"openai"`, `"grok"`) — when set, the tool is hidden
+    `"openai"`, `"openai_live"`, `"grok"`) — when set, the tool is hidden
     from any provider not in the set. None (default) means visible to
     every provider.
 
@@ -777,8 +777,8 @@ async def dispatch_tool(
     the model should see back.
 
     This is the single, cross-provider home for the tool-dispatch
-    contract. Every session adapter — Gemini, OpenAI, and Grok via the OpenAI
-    subclass — routes through it, so the behaviour the
+    contract. Every session adapter — Gemini, OpenAI, Grok via the OpenAI
+    subclass, and OpenAI Live — routes through it, so the behaviour the
     model observes when a tool runs cannot drift between providers. Each
     adapter keeps only its genuinely provider-specific parts: parsing the
     call's arguments (Gemini hands us a dict, OpenAI a JSON string) and

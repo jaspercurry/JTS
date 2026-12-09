@@ -29,7 +29,7 @@ from typing import NoReturn
 
 from jasper.platform.log_event import log_event
 
-from jasper.service_state.usage import UsageStore
+from jasper.service_state.usage import SpendCap, UsageStore
 from ._tasks import (
     await_cleanup_owned, cancel_tracked_tasks, capture_cleanup_error, run_cleanup_phases,
 )
@@ -38,6 +38,7 @@ from .assistant_output import (
     AssistantOutput,
 )
 from .content_activity import ContentActivityTracker
+from .conversation import continuous_watchdog
 from .turn_input import TurnInputState
 from .conversation_capture import ConversationCapture
 from .output_gate import AssistantOutputEpisode
@@ -61,6 +62,7 @@ NO_ANSWER_CUE_SUPPRESSED_REASONS = frozenset({
     "stopping",
     "barge_in",
     "measurement_active",
+    "followup_timeout",
 })
 
 
@@ -95,6 +97,7 @@ class TurnLifecycle:
         connection: LiveConnection,
         content_activity: ContentActivityTracker,
         usage_store: UsageStore,
+        spend_cap: SpendCap,
         push_to_talk: PushToTalk,
         *,
         timeline: TurnTimeline,
@@ -117,6 +120,7 @@ class TurnLifecycle:
         self._connection = connection
         self._content_activity = content_activity
         self._usage_store = usage_store
+        self._spend_cap = spend_cap
         self._push_to_talk = push_to_talk
         self._timeline = timeline
         self._peering = peering
@@ -252,13 +256,20 @@ class TurnLifecycle:
             play_responses(
                 self.turn, self._output.tts, barge_in_enabled=self.barge_in_active,
                 report=self.playback_report,
+                continuous=self.turn.continuous_input,
                 admission_refusal=self._output.admission_refusal,
                 on_response_started=self._timeline.observer("first_response", event_stage="response_started"),
                 on_first_write=self._timeline.observer("first_write"),
             )
         )
+        continuous = self.turn.continuous_input
         idle = asyncio.create_task(
-            idle_watchdog(
+            continuous_watchdog(
+                self.turn, self._output.tts, followup_seconds=self._output.cfg.followup_timeout_sec,
+                stall_seconds=self._output.cfg.response_stall_timeout_sec,
+                speech=self.input.speech, playback=self.playback_report,
+                spend_allowed=self._spend_cap.allowed,
+            ) if continuous else idle_watchdog(
                 self.turn,
                 self._output.tts,
                 self._output.cfg.idle_timeout_sec,
@@ -476,6 +487,10 @@ class TurnLifecycle:
     async def finish_response(self, reason: str) -> None:
         if self.ending or self.turn is None:
             return
+        if reason == "spend_cap_reached":
+            await self.end(reason)
+            await self._play_cue(reason)
+            return
         await self.end(reason)
 
     def endpointer_label(self) -> str:
@@ -492,7 +507,8 @@ class TurnLifecycle:
         """
         if self.input.manual:
             return "push_to_talk"
-        return "silero_aec"
+        continuous = self.turn is not None and self.turn.continuous_input
+        return "continuous_audio" if continuous else "silero_aec"
 
     def corpus_endpointer_label(self, *, user_speech_seen: bool) -> str:
         """The wake-events ``endpointer`` value for the finished turn.
@@ -504,7 +520,7 @@ class TurnLifecycle:
         as a no-speech abort it never performed.
         """
         label = self.endpointer_label()
-        if label == "silero_aec" and not user_speech_seen:
+        if label in {"silero_aec", "continuous_audio"} and not user_speech_seen:
             return "no_speech_abort"
         return label
 
