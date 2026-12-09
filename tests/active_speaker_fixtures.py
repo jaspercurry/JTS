@@ -22,11 +22,10 @@ from jasper.active_speaker.profile import required_driver_roles
 from jasper.active_speaker.rear_seed import rear_seed
 from jasper.audio_measurement.measurement_geometry import DeclaredGeometry
 from jasper.audio_hardware import dac as dac_registry
-from jasper.audio_hardware.dac import DacProfile
+from jasper.audio_hardware.dac import DUAL_APPLE_USB_C_DAC_4CH_ID, DacProfile
 from jasper.dsp_control.camilla_config_contract import DRIVER_DOMAIN_PAIR_TRIM_FILTER
 from jasper.audio_routes.camilla_emit import CHANNEL_SELECT_MIXER, emit_channel_select_mixer, emit_gain_filter
 from jasper.dsp_control.dsp_apply import CamillaConfigValidationResult, ValidationStatus
-from jasper.audio_routes.output_hardware import DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID
 from jasper.audio_routes.output_topology import (
     OUTPUT_TOPOLOGY_KIND,
     OutputTopology,
@@ -378,7 +377,7 @@ def dual_apple_output_topology() -> OutputTopology:
     """Build the suite's standard two-DAC active-speaker topology."""
     return mono_output_topology(
         topology_name="Bench mono",
-        device_id=DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID,
+        device_id=DUAL_APPLE_USB_C_DAC_4CH_ID,
         device_label="Dual Apple USB-C DACs",
         physical_output_count=4,
         card_id="",

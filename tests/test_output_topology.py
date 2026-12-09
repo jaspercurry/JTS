@@ -11,8 +11,8 @@ import pytest
 from jasper.audio_routes import output_topology as output_topology_mod
 from jasper.audio_routes import output_topology_evaluation
 from jasper.audio_hardware import dac
+from jasper.audio_hardware.dac import DUAL_APPLE_USB_C_DAC_4CH_ID
 from jasper.audio_routes.output_hardware import (
-    DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID,
     OutputHardwareState,
 )
 from jasper.audio_routes.output_topology import (
@@ -669,6 +669,6 @@ def test_output_labels_use_registry_with_unknown_fallback(profile) -> None:
 def test_dual_apple_projection_keeps_the_four_declared_lanes() -> None:
     hardware = topology_hardware_from_state(_dual_apple_observation())
 
-    assert hardware["device_id"] == DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID
+    assert hardware["device_id"] == DUAL_APPLE_USB_C_DAC_4CH_ID
     assert hardware["child_devices"][0]["physical_output_indexes"] == [0, 1]
     assert hardware["child_devices"][1]["physical_output_indexes"] == [2, 3]

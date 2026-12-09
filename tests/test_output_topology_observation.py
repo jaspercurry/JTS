@@ -14,8 +14,8 @@ import jasper.audio_routes.output_hardware as output_hardware
 import jasper.dsp_control.output_topology_observation as output_topology_observation
 from jasper.audio_routes import output_topology_store as output_topology
 from jasper.audio_hardware import dac, output_probe
+from jasper.audio_hardware.dac import DUAL_APPLE_USB_C_DAC_4CH_ID
 from jasper.audio_routes.output_hardware import (
-    DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID,
     OutputCardFact,
     classify_output_cards,
 )
@@ -24,7 +24,6 @@ from jasper.audio_routes.output_hardware import (
 )
 from jasper.audio_routes.output_topology import (
     APPLE_USB_C_DONGLE_DEVICE_ID,
-    DUAL_APPLE_ACTIVE_DEVICE_ID,
     OUTPUT_TOPOLOGY_KIND,
     OutputHardware,
     OutputTopology,
@@ -325,7 +324,7 @@ def test_declared_hardware_mismatch_cannot_see_new_topology_drafts_auto_seed(
 
     draft = new_topology_draft()
 
-    assert draft.hardware.device_id == DUAL_APPLE_ACTIVE_DEVICE_ID
+    assert draft.hardware.device_id == DUAL_APPLE_USB_C_DAC_4CH_ID
     assert declared_hardware_mismatch(draft, observed) is None
 
 
@@ -415,7 +414,7 @@ def test_dual_apple_runtime_mapping_uses_saved_topology_order(
             "name": "Dual Apple",
             "status": "ready",
             "hardware": {
-                "device_id": DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID,
+                "device_id": DUAL_APPLE_USB_C_DAC_4CH_ID,
                 "device_label": "Dual Apple USB-C DAC 4-channel pair",
                 "physical_output_count": 4,
                 "outputs": [],
@@ -487,7 +486,7 @@ def test_dual_apple_runtime_mapping_uses_physical_usb_path_without_serials(
             "name": "Dual Apple",
             "status": "ready",
             "hardware": {
-                "device_id": DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID,
+                "device_id": DUAL_APPLE_USB_C_DAC_4CH_ID,
                 "device_label": "Dual Apple USB-C DAC 4-channel pair",
                 "physical_output_count": 4,
                 "outputs": [],
@@ -561,7 +560,7 @@ def test_dual_apple_runtime_mapping_blocks_saved_topology_identity_mismatch(
             "name": "Dual Apple",
             "status": "ready",
             "hardware": {
-                "device_id": DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID,
+                "device_id": DUAL_APPLE_USB_C_DAC_4CH_ID,
                 "device_label": "Dual Apple USB-C DAC 4-channel pair",
                 "physical_output_count": 4,
                 "outputs": [],
@@ -707,7 +706,7 @@ def _passive_composite_topology(tmp_path: Path) -> Path:
 
 def _saved_composite_hardware() -> dict:
     return {
-        "device_id": DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID,
+        "device_id": DUAL_APPLE_USB_C_DAC_4CH_ID,
         "device_label": "Dual Apple USB-C DAC 4-channel pair",
         "physical_output_count": 4,
         "child_devices": [
@@ -816,7 +815,7 @@ def test_saved_composite_with_both_children_present_is_untouched(
     )
 
     assert state == observed
-    assert state.profile_id == DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID
+    assert state.profile_id == DUAL_APPLE_USB_C_DAC_4CH_ID
     assert state.status == "ready"
 
 
@@ -1071,7 +1070,7 @@ def _apple_cards(*card_ids: str) -> tuple[OutputCardFact, ...]:
             APPLE_USB_C_DONGLE_DEVICE_ID, _apple_cards("A"), id="single-usb"
         ),
         pytest.param(
-            DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID,
+            DUAL_APPLE_USB_C_DAC_4CH_ID,
             _apple_cards("A", "A_1"),
             id="composite",
         ),

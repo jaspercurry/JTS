@@ -9,12 +9,11 @@ import os
 import re
 import shutil
 import socket
-from ...audio_hardware.dac import MixerControl, by_id as _dac_profile_for
+from ...audio_hardware.dac import DUAL_APPLE_USB_C_DAC_4CH_ID, MixerControl, by_id as _dac_profile_for
 from ...config import Config
 from ...mics import xvf3800
 from jasper.audio_routes.output_hardware import (
     APPLE_USB_C_DONGLE_DEVICE_ID,
-    DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID,
     OutputHardwareState,
     mixer_index_for_db as _mixer_index_for_db,
     mixer_pins_for_state as _mixer_pins_for_state,
@@ -563,7 +562,7 @@ def _observed_output_dac_id(state: OutputHardwareState | None) -> str:
 def _apple_output_profile_active(profile_id: str) -> bool:
     return profile_id in {
         APPLE_USB_C_DONGLE_DEVICE_ID,
-        DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID,
+        DUAL_APPLE_USB_C_DAC_4CH_ID,
     }
 
 
@@ -705,7 +704,7 @@ def check_apple_dongle_audio() -> CheckResult:
             "`sudo systemctl start jasper-audio-hardware-reconcile`.",
             reason=REASON_APPLE_DONGLE_NO_AUDIO_CARD,
         )
-    expected_count = 2 if dac_id == DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID else 1
+    expected_count = 2 if dac_id == DUAL_APPLE_USB_C_DAC_4CH_ID else 1
     if usb_count < expected_count:
         return CheckResult(
             "Apple dongle", "fail",

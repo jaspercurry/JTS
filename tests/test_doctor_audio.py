@@ -21,9 +21,9 @@ import pytest
 from jasper.cli.doctor import audio
 from jasper.cli.doctor._evidence import evidence
 from jasper.audio_control.mic_presence import MIC_ABSENT_NO_LOCAL_OR_ACCESSORY, MicPresence
+from jasper.audio_hardware.dac import DUAL_APPLE_USB_C_DAC_4CH_ID
 from jasper.audio_routes.output_hardware import (
     APPLE_USB_C_DONGLE_DEVICE_ID,
-    DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID,
     OutputCardFact,
     OutputHardwareState,
     classify_output_cards,
@@ -155,7 +155,7 @@ def test_apple_dongle_check_ok_for_a_partial_record_naming_its_card(monkeypatch)
 
 def test_dual_apple_dongle_check_requires_two_audio_cards(monkeypatch):
     state = OutputHardwareState(
-        profile_id=DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID,
+        profile_id=DUAL_APPLE_USB_C_DAC_4CH_ID,
         profile_label="Dual Apple USB-C DAC 4-channel pair",
         status="partial",
         physical_output_count=4,
@@ -198,7 +198,7 @@ def _dual_apple_topology():
             "name": "Dual Apple active pair",
             "status": "draft",
             "hardware": {
-                "device_id": DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID,
+                "device_id": DUAL_APPLE_USB_C_DAC_4CH_ID,
                 "device_label": "Dual Apple USB-C DAC 4-channel pair",
                 "physical_output_count": 4,
                 "child_devices": [
