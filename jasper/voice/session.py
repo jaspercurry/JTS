@@ -191,10 +191,10 @@ class LiveTurn(ProviderTurn, Protocol):
     # True when the adapter streams the microphone for the whole
     # conversation, and the provider stops generating on the user's own
     # voice. The local detector scores the assistant's echo as well as the
-    # user, so the host never flushes on that alone: the turn flushes its
-    # held audio only once its own output also goes quiet (ADR-0456). Such a
-    # turn is deliberately not `Interruptible`. Must agree with the
-    # provider's `catalog.ProviderCatalogEntry` field of the same name.
+    # user, so the host never flushes on that alone: it arms and measures a
+    # talk-over and cuts nothing (ADR-0456). Such a turn is deliberately not
+    # `Interruptible`. Must agree with the provider's
+    # `catalog.ProviderCatalogEntry` field of the same name.
     continuous_input: bool
     # Acknowledged backend work gets a bounded wait beyond the idle window.
     backend_pending: bool
@@ -266,9 +266,9 @@ class LiveTurn(ProviderTurn, Protocol):
         spine: it deliberately does NOT truncate or cancel the provider's
         in-flight response — `Interruptible` owns that.
 
-        A `continuous_input` turn only arms here: it resolves the
-        interrupt once its own output agrees, and reports how the arm ended
-        through `on_settled`. See ADR-0456."""
+        A `continuous_input` turn only arms and measures here: it reports
+        through `on_settled` whether its own output agreed, and cuts
+        nothing. See ADR-0456."""
         ...
 
     async def wait_for_interrupt(self) -> None:

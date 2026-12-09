@@ -245,10 +245,10 @@ def test_continuous_barge_in_uses_capture_time(monkeypatch):
 
 
 @pytest.mark.parametrize("settle", [None, "confirmed", "expired"])
-def test_continuous_barge_in_on_a_live_turn_counts_only_a_confirm(caplog, settle):
+def test_continuous_barge_in_on_a_live_turn_measures_and_counts_nothing(caplog, settle):
     """A provider that stops itself on the user's voice is only armed by the
-    host's detector, which also scores the assistant's echo: it counts as a
-    barge-in once the turn confirms, never on the arm alone."""
+    host's detector, which also scores the assistant's echo: the arm and its
+    outcome are logged, and nothing is flushed or counted."""
     wl = _continuous_loop()
     turn = wl._turns.turn
 
@@ -263,11 +263,10 @@ def test_continuous_barge_in_on_a_live_turn_counts_only_a_confirm(caplog, settle
                 held_audible_ms=90 if confirmed else None,
             )
 
-    counted = int(settle == "confirmed")
     assert turn.local_interrupt_calls == 1
     assert not turn._interrupt_event.is_set()
-    assert wl.session_status()["barge_in_count_session"] == counted
-    assert len(event_records(caplog, "barge.detected")) == counted
+    assert wl.session_status()["barge_in_count_session"] == 0
+    assert not event_records(caplog, "barge.detected")
     talkovers = event_records(caplog, "barge.live_talkover")
     assert len(talkovers) == int(settle is not None)
     if settle is not None:
