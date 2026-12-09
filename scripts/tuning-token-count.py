@@ -58,6 +58,7 @@ _FIXTURE_ENV = {
     "JASPER_OUTPUT_TOPOLOGY_PATH": "output_topology.json",
     "JASPER_CAMILLA_STATEFILE": "camilla-statefile.yml",
     "JASPER_CORRECTION_HOUSEHOLD_MIC_PATH": "household_mic.json",
+    "JASPER_IDENTITY_FILE": "identity.env",
 }
 
 
@@ -68,7 +69,7 @@ def _document(base: str) -> dict[str, Any]:
 
 def build_fixture(root: Path) -> tuple[Path, str]:
     """Bank one speaker round under ``root``; answer its directory and a judgeable base fingerprint."""
-    from jasper.active_speaker.bundles import mark_state  # lazy: env must point at the fixture first
+    from jasper.active_speaker.bundles import mark_state  # lazy: no jasper import before the fixture env is set
     from jasper.active_speaker.candidate_bank import publish_authored_candidate
     from jasper.active_speaker.crossover_v2.round_inputs import round_inputs
     from jasper.active_speaker.round_bank import bank_round
@@ -96,7 +97,7 @@ def build_fixture(root: Path) -> tuple[Path, str]:
 
 
 def newest_speaker_round() -> Path:
-    from jasper.active_speaker.crossover_v2.round_inputs import banked_rounds, packet_purposes  # lazy: import cost
+    from jasper.active_speaker.crossover_v2.round_inputs import banked_rounds, packet_purposes  # lazy: no jasper import before the fixture env is set
     from jasper.active_speaker.measurement_programs import PURPOSE_SPEAKER
 
     rows = [(at, d) for d, packet, at in banked_rounds() if PURPOSE_SPEAKER in packet_purposes(packet)]
@@ -106,7 +107,7 @@ def newest_speaker_round() -> Path:
 
 
 def prompt_text() -> str:
-    from jasper.active_speaker.commissioning_coordinator import load_commissioning_view  # lazy: import cost
+    from jasper.active_speaker.commissioning_coordinator import load_commissioning_view  # lazy: no jasper import before the fixture env is set
     from jasper.active_speaker.design_draft import load_design_draft
     from jasper.active_speaker.tuning_handoff import build_tuning_handoff_binding, build_tuning_handoff_prompt
 
@@ -115,7 +116,7 @@ def prompt_text() -> str:
 
 
 def documents_text() -> str:
-    from jasper.active_speaker.tuning_docs import READING_ORDER, doc_path  # lazy: import cost
+    from jasper.active_speaker.tuning_docs import READING_ORDER, doc_path  # lazy: no jasper import before the fixture env is set
 
     return "".join(Path(doc_path(name)).read_text() for _label, name, _gives in READING_ORDER)
 
@@ -152,7 +153,7 @@ def main(argv: list[str] | None = None) -> int:
     with tempfile.TemporaryDirectory() as scratch:
         root = Path(scratch).resolve()
         if args.live:
-            from jasper.identity.reader import resolve_hostname  # lazy: import cost
+            from jasper.identity.reader import resolve_hostname  # lazy: no jasper import before the fixture env is set
 
             round_dir, base = newest_speaker_round(), "saved"
             replacements = {str(root): STATE_ROOT, resolve_hostname(): HOSTNAME}
