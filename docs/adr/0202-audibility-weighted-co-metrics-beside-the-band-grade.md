@@ -6,7 +6,7 @@
 ## Context
 
 Deep-research reports 01 and 02 (banked under
-[`research/2026-08-31-tuning-methodology-deep-research/`](../research/2026-08-31-tuning-methodology-deep-research/00-adjudications.md))
+`research/2026-08-31-tuning-methodology-deep-research/` (`docs/research/2026-08-31-tuning-methodology-deep-research/00-adjudications.md`, deleted from HEAD; see tag archive/docs-historical-research-2026-12-09))
 establish that a flat ±dB tolerance is not audibility-shaped — detection
 thresholds depend strongly on Q (low-Q deviations audible near 0.25–1 dB,
 high-Q needing ~10 dB; Toole & Olive 1988) — and that the published

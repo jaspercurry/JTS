@@ -18,8 +18,7 @@ NEAR_FIELD_MAX_DISTANCE_M = 0.1
 
 # ka at which a circular piston is taken to be BEAMING outright, named by
 # #1675's owner ruling, disclosure only (ADR-0011). ka=2 is roughly -6 dB at
-# 45 deg off-axis (checked in
-# docs/research/2026-07-23-driver-linearization/03-fact-check.md claim L).
+# 45 deg off-axis.
 BEAMING_KA = 2.0
 
 
