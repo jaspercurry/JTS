@@ -4,14 +4,16 @@
 
 """Shared topology declarations and observed hardware inputs."""
 
-from jasper.audio_hardware.dac import DUAL_APPLE_USB_C_DAC_4CH_ID
+from jasper.audio_hardware.dac import (
+    APPLE_USB_C_DONGLE_ID,
+    DUAL_APPLE_USB_C_DAC_4CH_ID,
+)
 from jasper.audio_routes.output_hardware import (
     OutputCardFact,
     OutputHardwareState,
     classify_output_cards,
 )
 from jasper.audio_routes.output_topology import (
-    APPLE_USB_C_DONGLE_DEVICE_ID,
     OUTPUT_TOPOLOGY_KIND,
     OutputTopology,
 )
@@ -122,7 +124,7 @@ def _dual_apple_hardware() -> dict:
         "child_devices": [
             {
                 "child_id": "left_dac",
-                "device_id": APPLE_USB_C_DONGLE_DEVICE_ID,
+                "device_id": APPLE_USB_C_DONGLE_ID,
                 "device_label": "Apple USB-C audio adapter",
                 "serial": "DWH00000000000001",
                 "card_id": "A",
@@ -132,7 +134,7 @@ def _dual_apple_hardware() -> dict:
             },
             {
                 "child_id": "right_dac",
-                "device_id": APPLE_USB_C_DONGLE_DEVICE_ID,
+                "device_id": APPLE_USB_C_DONGLE_ID,
                 "device_label": "Apple USB-C audio adapter",
                 "serial": "DWH00000000000002",
                 "card_id": "A_1",
@@ -154,7 +156,7 @@ def _dual_apple_observation(
     return classify_output_cards([
         OutputCardFact(
             card_id="A",
-            device_id=APPLE_USB_C_DONGLE_DEVICE_ID,
+            device_id=APPLE_USB_C_DONGLE_ID,
             serial="DWH00000000000001",
             usb_path="usb1/1-2",
             busnum="1",
@@ -163,7 +165,7 @@ def _dual_apple_observation(
         ),
         OutputCardFact(
             card_id="A_1",
-            device_id=APPLE_USB_C_DONGLE_DEVICE_ID,
+            device_id=APPLE_USB_C_DONGLE_ID,
             serial="DWH00000000000002",
             usb_path="usb1/1-1" if same_bus else "usb3/3-1",
             busnum="1" if same_bus else "3",

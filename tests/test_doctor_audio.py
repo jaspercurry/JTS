@@ -19,9 +19,11 @@ import pytest
 from jasper.cli.doctor import audio
 from jasper.cli.doctor._evidence import evidence
 from jasper.audio_control.mic_presence import MIC_ABSENT_NO_LOCAL_OR_ACCESSORY, MicPresence
-from jasper.audio_hardware.dac import DUAL_APPLE_USB_C_DAC_4CH_ID
+from jasper.audio_hardware.dac import (
+    APPLE_USB_C_DONGLE_ID,
+    DUAL_APPLE_USB_C_DAC_4CH_ID,
+)
 from jasper.audio_routes.output_hardware import (
-    APPLE_USB_C_DONGLE_DEVICE_ID,
     OutputCardFact,
     OutputHardwareState,
     classify_output_cards,
@@ -161,7 +163,7 @@ def test_dual_apple_dongle_check_requires_two_audio_cards(monkeypatch):
         child_devices=(
             OutputCardFact(
                 card_id="A",
-                device_id=APPLE_USB_C_DONGLE_DEVICE_ID,
+                device_id=APPLE_USB_C_DONGLE_ID,
             ),
         ),
     )
@@ -202,14 +204,14 @@ def _dual_apple_topology():
                 "child_devices": [
                     {
                         "child_id": "left_dac",
-                        "device_id": APPLE_USB_C_DONGLE_DEVICE_ID,
+                        "device_id": APPLE_USB_C_DONGLE_ID,
                         "device_label": "Apple USB-C audio adapter",
                         "serial": "DWH00000000000001",
                         "physical_output_indexes": [0, 1],
                     },
                     {
                         "child_id": "right_dac",
-                        "device_id": APPLE_USB_C_DONGLE_DEVICE_ID,
+                        "device_id": APPLE_USB_C_DONGLE_ID,
                         "device_label": "Apple USB-C audio adapter",
                         "serial": "DWH00000000000002",
                         "physical_output_indexes": [2, 3],
@@ -265,7 +267,7 @@ def test_active_speaker_hardware_mismatch_is_separate_from_basic_output_health(
     monkeypatch.setenv("JASPER_OUTPUT_TOPOLOGY_PATH", str(topology_path))
 
     state = OutputHardwareState(
-        profile_id=APPLE_USB_C_DONGLE_DEVICE_ID,
+        profile_id=APPLE_USB_C_DONGLE_ID,
         profile_label="Apple USB-C audio adapter",
         status="ready",
         physical_output_count=2,
@@ -275,7 +277,7 @@ def test_active_speaker_hardware_mismatch_is_separate_from_basic_output_health(
         child_devices=(
             OutputCardFact(
                 card_id="A",
-                device_id=APPLE_USB_C_DONGLE_DEVICE_ID,
+                device_id=APPLE_USB_C_DONGLE_ID,
                 serial="DWH00000000000001",
             ),
         ),
@@ -309,7 +311,7 @@ def test_active_speaker_hardware_match_checks_dual_apple_child_serials(
             [
                 OutputCardFact(
                     card_id="A",
-                    device_id=APPLE_USB_C_DONGLE_DEVICE_ID,
+                    device_id=APPLE_USB_C_DONGLE_ID,
                     serial="WRONGLEFTSERIAL",
                     usb_path="usb1/1-2",
                     busnum="1",
@@ -318,7 +320,7 @@ def test_active_speaker_hardware_match_checks_dual_apple_child_serials(
                 ),
                 OutputCardFact(
                     card_id="A_1",
-                    device_id=APPLE_USB_C_DONGLE_DEVICE_ID,
+                    device_id=APPLE_USB_C_DONGLE_ID,
                     serial="WRONGRIGHTSERIAL",
                     usb_path="usb1/1-1",
                     busnum="1",
@@ -427,7 +429,7 @@ def test_output_hardware_stray_apple_dongle_ok_cases(case):
             _I2S_STATE, status="partial", profile_id="unknown", apple_dac_count=3
         ),
         "active_apple_profile": replace(
-            _I2S_STATE, profile_id=APPLE_USB_C_DONGLE_DEVICE_ID, apple_dac_count=1
+            _I2S_STATE, profile_id=APPLE_USB_C_DONGLE_ID, apple_dac_count=1
         ),
     }
     evidence.seed("output_hardware_state", states[case])
@@ -595,7 +597,7 @@ def test_check_mic_capture_fails_hard_when_daemon_inactive(monkeypatch):
 def _sync_mode_state(*syncs):
     """An OutputHardwareState with one Apple playback child per sync tag."""
     return OutputHardwareState(
-        profile_id=APPLE_USB_C_DONGLE_DEVICE_ID,
+        profile_id=APPLE_USB_C_DONGLE_ID,
         profile_label="Apple USB-C audio adapter",
         status="ready",
         physical_output_count=2,
@@ -603,7 +605,7 @@ def _sync_mode_state(*syncs):
         child_devices=tuple(
             OutputCardFact(
                 card_id=f"A{i or ''}",
-                device_id=APPLE_USB_C_DONGLE_DEVICE_ID,
+                device_id=APPLE_USB_C_DONGLE_ID,
                 endpoint_sync=tag,
                 has_playback=True,
             )

@@ -45,7 +45,10 @@ from jasper.audio_measurement import measurement_geometry
 from jasper.audio_measurement.program_analysis.model import MeasurementGeometry
 from jasper.active_speaker.runtime_convergence import PARK_SKIPPED, park_and_commit_topology
 from jasper.sound.flat_verifier import FLAT_PROGRAM_GRAPH_UNCONFIGURED
-from jasper.audio_hardware.dac import DUAL_APPLE_USB_C_DAC_4CH_ID, all_profiles as dac_all_profiles
+from jasper.audio_hardware.dac import (
+    APPLE_USB_C_DONGLE_ID,
+    DUAL_APPLE_USB_C_DAC_4CH_ID, all_profiles as dac_all_profiles,
+)
 from jasper.platform.biquad import PeqFilter
 from jasper.audio_control.camilla import CamillaController, CamillaUnavailable
 from jasper.control import measurement_hold
@@ -58,7 +61,6 @@ from jasper.dsp_control.dsp_apply import (
     record_dsp_apply_state,
 )
 from jasper.audio_routes.output_hardware import (
-    APPLE_USB_C_DONGLE_DEVICE_ID,
     OutputCardFact,
     OutputHardwareState,
     classify_output_cards,
@@ -1689,7 +1691,7 @@ def test_output_topology_payload_serializes_with_populated_hardware_state():
     card = OutputCardFact(
         card_id="A",
         pcm="hw:A,0",
-        device_id=APPLE_USB_C_DONGLE_DEVICE_ID,
+        device_id=APPLE_USB_C_DONGLE_ID,
         label="Apple USB-C dongle",
         has_playback=True,
     )
@@ -1889,7 +1891,7 @@ def _apple_cards(*serials: str) -> list[OutputCardFact]:
     return [
         OutputCardFact(
             card_id=card_id,
-            device_id=APPLE_USB_C_DONGLE_DEVICE_ID,
+            device_id=APPLE_USB_C_DONGLE_ID,
             serial=serial,
             usb_path=usb_path,
             busnum="1",
@@ -1994,7 +1996,7 @@ def test_sound_output_topology_payload_uses_observed_dual_apple_hardware_state()
     [
         pytest.param(
             (LEFT_APPLE_SERIAL,),
-            APPLE_USB_C_DONGLE_DEVICE_ID,
+            APPLE_USB_C_DONGLE_ID,
             2,
             "dual_apple_observed_profile_mismatch",
             id="one_unit_attached",
@@ -2125,7 +2127,7 @@ def test_sound_output_topology_get_route_serves_the_draft(tmp_path: Path):
 
 def _apple_dongle_detected() -> None:
     write_output_hardware_state(OutputHardwareState(
-        profile_id=APPLE_USB_C_DONGLE_DEVICE_ID,
+        profile_id=APPLE_USB_C_DONGLE_ID,
         profile_label="Apple USB-C audio adapter",
         status="ready",
         physical_output_count=2,

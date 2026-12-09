@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping
 
 from jasper.audio_hardware.dac import (
+    APPLE_USB_C_DONGLE_ID,
     DUAL_APPLE_USB_C_DAC_4CH_ID,
     by_id as _dac_profile_by_id,
     clock_domain_contract_for as _dac_clock_domain_contract_for,
@@ -28,7 +29,6 @@ from jasper.audio_routes.output_hardware import (
     normalize_output_device_id,
 )
 from jasper.audio_routes.output_topology import (
-    APPLE_USB_C_DONGLE_DEVICE_ID,
     SCHEMA_VERSION,
     OutputHardware,
     OutputTopology,
@@ -52,12 +52,12 @@ def _dual_apple_clock_issues(
     child_serials: list[str] = []
     mapped_outputs: list[int] = []
     for child in child_devices:
-        if child.device_id != APPLE_USB_C_DONGLE_DEVICE_ID:
+        if child.device_id != APPLE_USB_C_DONGLE_ID:
             issues.append(_issue(
                 "blocker",
                 "dual_apple_child_device_required",
                 f"{child.child_id} is {child.device_id}, not "
-                f"{APPLE_USB_C_DONGLE_DEVICE_ID}",
+                f"{APPLE_USB_C_DONGLE_ID}",
             ))
         if not child.serial:
             issues.append(_issue(
@@ -143,7 +143,7 @@ def _observed_dual_apple_hardware_issues(
     }
     observed_serials = {
         child.serial for child in observed.child_devices
-        if child.device_id == APPLE_USB_C_DONGLE_DEVICE_ID and child.serial
+        if child.device_id == APPLE_USB_C_DONGLE_ID and child.serial
     }
     if topology_serials:
         if len(observed_serials) != 2:

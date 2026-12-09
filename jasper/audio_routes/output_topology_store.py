@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from jasper.audio_hardware.dac import (
-    APPLE_USB_C_DONGLE_ID as APPLE_USB_C_DONGLE_DEVICE_ID,
+    APPLE_USB_C_DONGLE_ID,
     DUAL_APPLE_USB_C_DAC_4CH_ID,
     label_for as _dac_label_for,
 )
@@ -74,7 +74,7 @@ def topology_hardware_from_state(state: OutputHardwareState) -> dict[str, Any]:
         )
         child_devices.append({
             "child_id": f"apple_dac_{idx + 1}"
-            if child.device_id == APPLE_USB_C_DONGLE_DEVICE_ID
+            if child.device_id == APPLE_USB_C_DONGLE_ID
             else child.card_id,
             "device_id": child.device_id,
             "device_label": _dac_label_for(child.device_id) or child.label,

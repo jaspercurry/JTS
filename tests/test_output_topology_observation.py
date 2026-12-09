@@ -14,7 +14,10 @@ import jasper.audio_routes.output_hardware as output_hardware
 import jasper.dsp_control.output_topology_observation as output_topology_observation
 from jasper.audio_routes import output_topology_store as output_topology
 from jasper.audio_hardware import dac, output_probe
-from jasper.audio_hardware.dac import DUAL_APPLE_USB_C_DAC_4CH_ID
+from jasper.audio_hardware.dac import (
+    APPLE_USB_C_DONGLE_ID,
+    DUAL_APPLE_USB_C_DAC_4CH_ID,
+)
 from jasper.audio_routes.output_hardware import (
     OutputCardFact,
     classify_output_cards,
@@ -23,7 +26,6 @@ from jasper.audio_routes.output_hardware import (
     write_state as write_output_hardware_state,
 )
 from jasper.audio_routes.output_topology import (
-    APPLE_USB_C_DONGLE_DEVICE_ID,
     OUTPUT_TOPOLOGY_KIND,
     OutputHardware,
     OutputTopology,
@@ -313,7 +315,7 @@ def test_declared_hardware_mismatch_flags_an_output_count_change() -> None:
     topology = _topology(
         groups=[],
         hardware={
-            "device_id": APPLE_USB_C_DONGLE_DEVICE_ID,
+            "device_id": APPLE_USB_C_DONGLE_ID,
             "device_label": "Apple USB-C audio adapter",
             "physical_output_count": 2,
         },
@@ -362,7 +364,7 @@ def test_dual_apple_runtime_mapping_uses_saved_topology_order(
     state = classify_output_cards([
         OutputCardFact(
             card_id="B",
-            device_id=APPLE_USB_C_DONGLE_DEVICE_ID,
+            device_id=APPLE_USB_C_DONGLE_ID,
             serial="right",
             usb_path="1-1",
             busnum="1",
@@ -372,7 +374,7 @@ def test_dual_apple_runtime_mapping_uses_saved_topology_order(
         ),
         OutputCardFact(
             card_id="A",
-            device_id=APPLE_USB_C_DONGLE_DEVICE_ID,
+            device_id=APPLE_USB_C_DONGLE_ID,
             serial="left",
             usb_path="1-2",
             busnum="1",
@@ -397,14 +399,14 @@ def test_dual_apple_runtime_mapping_uses_saved_topology_order(
                 "child_devices": [
                     {
                         "child_id": "left",
-                        "device_id": APPLE_USB_C_DONGLE_DEVICE_ID,
+                        "device_id": APPLE_USB_C_DONGLE_ID,
                         "device_label": "Apple USB-C audio adapter",
                         "serial": "left",
                         "physical_output_indexes": [0, 1],
                     },
                     {
                         "child_id": "right",
-                        "device_id": APPLE_USB_C_DONGLE_DEVICE_ID,
+                        "device_id": APPLE_USB_C_DONGLE_ID,
                         "device_label": "Apple USB-C audio adapter",
                         "serial": "right",
                         "physical_output_indexes": [2, 3],
@@ -434,7 +436,7 @@ def test_dual_apple_runtime_mapping_uses_physical_usb_path_without_serials(
     state = classify_output_cards([
         OutputCardFact(
             card_id="B",
-            device_id=APPLE_USB_C_DONGLE_DEVICE_ID,
+            device_id=APPLE_USB_C_DONGLE_ID,
             stable_path="/sys/devices/platform/xhci-hcd.0/usb1/1-1",
             usb_path="1-1",
             busnum="1",
@@ -444,7 +446,7 @@ def test_dual_apple_runtime_mapping_uses_physical_usb_path_without_serials(
         ),
         OutputCardFact(
             card_id="A",
-            device_id=APPLE_USB_C_DONGLE_DEVICE_ID,
+            device_id=APPLE_USB_C_DONGLE_ID,
             stable_path="/sys/devices/platform/xhci-hcd.0/usb1/1-2",
             usb_path="1-2",
             busnum="1",
@@ -469,7 +471,7 @@ def test_dual_apple_runtime_mapping_uses_physical_usb_path_without_serials(
                 "child_devices": [
                     {
                         "child_id": "left",
-                        "device_id": APPLE_USB_C_DONGLE_DEVICE_ID,
+                        "device_id": APPLE_USB_C_DONGLE_ID,
                         "device_label": "Apple USB-C audio adapter",
                         "stable_path": "/sys/devices/platform/xhci-hcd.0/usb1/1-2",
                         "usb_path": "1-2",
@@ -477,7 +479,7 @@ def test_dual_apple_runtime_mapping_uses_physical_usb_path_without_serials(
                     },
                     {
                         "child_id": "right",
-                        "device_id": APPLE_USB_C_DONGLE_DEVICE_ID,
+                        "device_id": APPLE_USB_C_DONGLE_ID,
                         "device_label": "Apple USB-C audio adapter",
                         "stable_path": "/sys/devices/platform/xhci-hcd.0/usb1/1-1",
                         "usb_path": "1-1",
@@ -508,7 +510,7 @@ def test_dual_apple_runtime_mapping_blocks_saved_topology_identity_mismatch(
     state = classify_output_cards([
         OutputCardFact(
             card_id="A",
-            device_id=APPLE_USB_C_DONGLE_DEVICE_ID,
+            device_id=APPLE_USB_C_DONGLE_ID,
             serial="observed-a",
             usb_path="1-1",
             busnum="1",
@@ -518,7 +520,7 @@ def test_dual_apple_runtime_mapping_blocks_saved_topology_identity_mismatch(
         ),
         OutputCardFact(
             card_id="B",
-            device_id=APPLE_USB_C_DONGLE_DEVICE_ID,
+            device_id=APPLE_USB_C_DONGLE_ID,
             serial="observed-b",
             usb_path="1-2",
             busnum="1",
@@ -543,7 +545,7 @@ def test_dual_apple_runtime_mapping_blocks_saved_topology_identity_mismatch(
                 "child_devices": [
                     {
                         "child_id": "old-a",
-                        "device_id": APPLE_USB_C_DONGLE_DEVICE_ID,
+                        "device_id": APPLE_USB_C_DONGLE_ID,
                         "device_label": "Apple USB-C audio adapter",
                         "serial": "old-a",
                         "usb_path": "9-1",
@@ -551,7 +553,7 @@ def test_dual_apple_runtime_mapping_blocks_saved_topology_identity_mismatch(
                     },
                     {
                         "child_id": "old-b",
-                        "device_id": APPLE_USB_C_DONGLE_DEVICE_ID,
+                        "device_id": APPLE_USB_C_DONGLE_ID,
                         "device_label": "Apple USB-C audio adapter",
                         "serial": "old-b",
                         "usb_path": "9-2",
@@ -600,7 +602,7 @@ def test_raw_hardware_and_saved_topology_read_the_same_selected_file(
 def _apple_child(card_id: str, serial: str, usb_path: str) -> OutputCardFact:
     return OutputCardFact(
         card_id=card_id,
-        device_id=APPLE_USB_C_DONGLE_DEVICE_ID,
+        device_id=APPLE_USB_C_DONGLE_ID,
         serial=serial,
         usb_path=usb_path,
         busnum="1",
@@ -664,14 +666,14 @@ def _saved_composite_hardware() -> dict:
         "child_devices": [
             {
                 "child_id": "left",
-                "device_id": APPLE_USB_C_DONGLE_DEVICE_ID,
+                "device_id": APPLE_USB_C_DONGLE_ID,
                 "device_label": "Apple USB-C audio adapter",
                 "serial": "left",
                 "physical_output_indexes": [0, 1],
             },
             {
                 "child_id": "right",
-                "device_id": APPLE_USB_C_DONGLE_DEVICE_ID,
+                "device_id": APPLE_USB_C_DONGLE_ID,
                 "device_label": "Apple USB-C audio adapter",
                 "serial": "right",
                 "physical_output_indexes": [2, 3],
@@ -689,7 +691,7 @@ def test_saved_composite_with_one_child_present_is_never_ready(
     cards = [_apple_child("A", "left", "1-1")]
     observed = classify_output_cards(cards)
     assert observed.status == "ready"
-    assert observed.profile_id == APPLE_USB_C_DONGLE_DEVICE_ID
+    assert observed.profile_id == APPLE_USB_C_DONGLE_ID
 
     state = output_topology_observation.apply_saved_topology_policy(
         observed,
@@ -698,7 +700,7 @@ def test_saved_composite_with_one_child_present_is_never_ready(
     )
 
     assert state.status == "partial"
-    assert state.profile_id == APPLE_USB_C_DONGLE_DEVICE_ID
+    assert state.profile_id == APPLE_USB_C_DONGLE_ID
     blockers = [
         issue for issue in state.issues if issue["severity"] == "blocker"
     ]
@@ -757,7 +759,7 @@ def test_saved_composite_with_both_children_present_is_untouched(
 
 def _saved_single_hardware() -> dict:
     return {
-        "device_id": APPLE_USB_C_DONGLE_DEVICE_ID,
+        "device_id": APPLE_USB_C_DONGLE_ID,
         "device_label": "Apple USB-C audio adapter",
         "physical_output_count": 2,
         "card_id": "A",
@@ -947,7 +949,7 @@ def test_published_record_carries_the_partial_composite_reason(
     capsys.readouterr()
     published = json.loads(state_file.read_text(encoding="utf-8"))
     assert published["status"] == "partial"
-    assert published["profile_id"] == APPLE_USB_C_DONGLE_DEVICE_ID
+    assert published["profile_id"] == APPLE_USB_C_DONGLE_ID
     assert [issue["code"] for issue in published["issues"]] == [
         "saved_composite_partially_present"
     ]
@@ -958,7 +960,7 @@ def _apple_cards(*card_ids: str) -> tuple[OutputCardFact, ...]:
         OutputCardFact(
             card_id=card_id,
             label="Apple USB-C to 3.5mm Headphone Jack Adapter",
-            device_id=APPLE_USB_C_DONGLE_DEVICE_ID,
+            device_id=APPLE_USB_C_DONGLE_ID,
             vendor_id="05ac",
             product_id="110a",
             pcm=f"hw:CARD={card_id},DEV=0",
@@ -971,7 +973,7 @@ def _apple_cards(*card_ids: str) -> tuple[OutputCardFact, ...]:
     ("profile_id", "cards"),
     [
         pytest.param(
-            APPLE_USB_C_DONGLE_DEVICE_ID, _apple_cards("A"), id="single-usb"
+            APPLE_USB_C_DONGLE_ID, _apple_cards("A"), id="single-usb"
         ),
         pytest.param(
             DUAL_APPLE_USB_C_DAC_4CH_ID,
