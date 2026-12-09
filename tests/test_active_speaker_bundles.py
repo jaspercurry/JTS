@@ -12,6 +12,8 @@ from pathlib import Path
 import pytest
 
 from jasper.active_speaker import bundles
+from jasper.active_speaker import bundles as active_bundles
+from jasper.audio_measurement import bundles as shared_bundles
 from jasper.audio_measurement.admission.excitation_artifacts import (
     ADMISSION_AUTHORITY_MARKER,
     AdmissionArtifactError,
@@ -445,3 +447,42 @@ def test_capture_artifact_relpath_is_unique_per_call() -> None:
     a = bundles.capture_artifact_relpath("summed", "mono")
     b = bundles.capture_artifact_relpath("summed", "mono")
     assert a != b
+
+
+def test_active_speaker_uses_neutral_manifest_primitives() -> None:
+    """Both halves of the contract: the writer AND the reader primitives."""
+
+    assert active_bundles.BundleError is shared_bundles.BundleError
+    assert active_bundles.record_artifact is shared_bundles.record_artifact
+    assert active_bundles.write_json_artifact is shared_bundles.write_json_artifact
+    assert active_bundles.sha256_file is shared_bundles.sha256_file
+
+
+def test_neutral_relative_artifact_path_is_the_public_reader_guard(
+    tmp_path: Path,
+) -> None:
+    bundle_dir = tmp_path / "bundle"
+    bundle_dir.mkdir()
+
+    assert (
+        shared_bundles.relative_artifact_path(bundle_dir, "captures/driver.wav")
+        == "captures/driver.wav"
+    )
+    with pytest.raises(shared_bundles.BundleError, match="outside bundle"):
+        shared_bundles.relative_artifact_path(bundle_dir, "../outside.wav")
+    with pytest.raises(shared_bundles.BundleError, match="cannot list itself"):
+        shared_bundles.relative_artifact_path(
+            bundle_dir,
+            shared_bundles.ARTIFACT_MANIFEST_NAME,
+        )
+
+
+def test_neutral_writer_requires_feature_owned_schema_without_info(
+    tmp_path: Path,
+) -> None:
+    artifact = tmp_path / "capture.wav"
+    artifact.write_bytes(b"capture")
+
+    with pytest.raises(shared_bundles.BundleError):
+        shared_bundles.record_artifact(tmp_path, artifact, kind="jts_test_capture")
+    assert not (tmp_path / shared_bundles.ARTIFACT_MANIFEST_NAME).exists()
