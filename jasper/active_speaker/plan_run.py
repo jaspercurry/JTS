@@ -317,7 +317,7 @@ async def run_plan(
                                     **position_screen_keys(resolved_stop.prompt), **screens.get(index + 1, {})})
             work.append(_Work(played_spec, stop, pose_index, config, len(expanded_rows), entry, rule, level_set))
     return await _run(work, session=session, door=door, level=level, manifest=manifest, analyze=analyze, gate=gate,
-                      aborts=aborts, signals=signals or RunSignals(),
+                      mover=request.mover, aborts=aborts, signals=signals or RunSignals(),
                       clock=clock, gain_ceiling_db=gain_ceiling_db, admit=admit, assessor=assessor, measure=measure)
 
 
@@ -349,7 +349,7 @@ async def _grant(gate: PositionGate | None, index: int, attempt: int, entry: Any
 
 async def _run(
     work: Sequence[_Work], *, session: TuningSession | None, manifest: RunManifest, analyze: Analyze,
-    door: RunDoor | None = None, level: float | None = None,
+    door: RunDoor | None = None, level: float | None = None, mover: str,
     gate: PositionGate | None, aborts: Mapping[type[BaseException], str], signals: RunSignals,
     clock: Callable[[], float], gain_ceiling_db: Mapping[str, float] | None,
     admit: Callable[[int, int, Any, SlotAttempts], None] | None = None,
@@ -470,7 +470,7 @@ async def _run(
     verdict: TakeVerdict | None = None
     schedule: dict[str, Any] = schedule_facts([(item.stop["pose"], playing[index] if index == probe_at else item.spec)
                                                for index, item in enumerate(work)], door.program_for_spec,
-                              mover=manifest.asked["mover"], program=manifest.preset or "") if door and door.program_for_spec else {"poses": len(ledgers)}
+                              mover=mover, program=manifest.preset or "") if door and door.program_for_spec else {"poses": len(ledgers)}
     sweep_offsets = list(accumulate(schedule.get("work_sweeps", [0] * len(work)), initial=0))
     progress: dict[str, Any] = {}
     stack, window = AsyncExitStack(), AsyncExitStack()
