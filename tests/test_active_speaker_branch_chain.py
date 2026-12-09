@@ -601,18 +601,10 @@ _HEADROOM_UNDER_READ_FLOOR_HZ = 22_000.0
 
 
 def _old_gate_composed_db(filters, band_hz):
-    """What the PRE-#2758 prescription gate read for these filters.
-
-    The gate's own `_composed_grid`, rebuilt on the old shared span — the
-    import is what makes this the gate's reading rather than a second opinion
-    about it.
-    """
-    from jasper.active_speaker.crossover_v2.driver_prescription import (
-        _COMPOSED_GRID_POINTS,
-    )
-
+    """What the PRE-#2758 prescription gate read for these filters: its
+    2048-point per-band sweep on the old shared span."""
     grid = _evaluation_grid(filters, np.concatenate([
-        _OLD_CHAIN_GRID_HZ, np.geomspace(band_hz[0], band_hz[1], _COMPOSED_GRID_POINTS),
+        _OLD_CHAIN_GRID_HZ, np.geomspace(band_hz[0], band_hz[1], 2048),
     ]))
     return float(np.max(
         20.0 * np.log10(np.maximum(np.abs(chain_response(filters, grid)), 1e-12))

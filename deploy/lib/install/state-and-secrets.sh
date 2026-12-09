@@ -55,10 +55,9 @@ ensure_state_dir() {
 # readable — and, where a writer modifies it in place, owned — by the new uid.
 #
 # Deliberately an ALLOWLIST, not a recursive chmod: a blanket `chmod -R g+w`
-# would also widen single-writer secrets that live in STATE_DIR — notably
-# wifi_guardian.env (mode 0600, the WiFi PSK) — to group-readable. Only the
-# known group-shared, multi-writer state is touched. Fresh installs no-op (the
-# files don't exist until a daemon first creates them).
+# would also widen single-writer files that live in STATE_DIR to
+# group-readable. Only the known group-shared, multi-writer state is touched.
+# Fresh installs no-op (the files don't exist until a daemon first creates them).
 heal_shared_state_modes() {
     # An old build could revive this stale preview after a rollback.
     rm -f "${STATE_DIR}/active_speaker_crossover_preview.json"
@@ -217,13 +216,26 @@ ensure_intsecrets_dir() {
     install -d -m 2770 -g jasper-intsecrets "${INTSECRETS_DIR}"
 }
 
+# One-time move of the WiFi PSK stash out of jasper-voice's StateDirectory,
+# whose restart re-chowns that tree to jasper-voice. migrate_wifi_guardian
+# cannot stand in for it: it re-seeds only when WiFi is up at install time.
+# A same-filesystem rename keeps the inode and mode 0600. The old path wins:
+# a file there can only come from an older build, so it is the newer one.
+# REMOVAL CONDITION: every box has taken one install after this lands.
+move_wifi_guardian_stash() {
+    local old="${STATE_DIR}/wifi_guardian.env" new="${SECRETS_DIR}/wifi_guardian.env"
+    [[ -f "${old}" && ! -L "${old}" ]] || return 0
+    mv -f -- "${old}" "${new}"
+}
+
 # Re-assert ownership and modes across the jasper-secrets
-# compartment (Google OAuth token tree + client secret + the LLM API keys) on
-# every deploy, and run the two key relocations that still have a producer.
+# compartment (Google OAuth token tree + client secret + the LLM API keys +
+# the WiFi guardian stash) on every deploy, and run the two key relocations
+# that still have a producer.
 #
-# This is a CONFIDENTIALITY re-assert, not a migration: nothing writes these
-# files under the broad /var/lib/jasper StateDirectory any more, so there is no
-# tree left to move. What remains is drift repair — a manual `chmod o+r`, a
+# This is a CONFIDENTIALITY re-assert. Apart from the one-time stash move
+# below, nothing is moved out of the broad /var/lib/jasper StateDirectory.
+# What remains is drift repair — a manual `chmod o+r`, a
 # backup restore, or a file an older build created under the wrong owner:group
 # would otherwise survive indefinitely, which is exactly what jasper-doctor's
 # check_jasper_secrets_compartment FAILs on.
@@ -232,9 +244,11 @@ ensure_intsecrets_dir() {
 reassert_secrets_compartment_perms() {
     getent group jasper-secrets >/dev/null 2>&1 || return 0
     ensure_secrets_dir
+    move_wifi_guardian_stash
 
     local new_google="${SECRETS_DIR}/google"
     local new_creds="${SECRETS_DIR}/google_credentials.env"
+    local stash="${SECRETS_DIR}/wifi_guardian.env"
 
     # (Re-)assert the tree layout + perms. setgid only affects NEW files, so an
     # explicit recursive chown to root:jasper-secrets is required to repair
@@ -247,6 +261,12 @@ reassert_secrets_compartment_perms() {
     chmod 0640 "${new_google}/accounts.json" 2>/dev/null || true
     find "${new_google}/tokens" -type f -name '*.json' \
         -exec chmod 0640 {} + 2>/dev/null || true
+    # The WiFi PSK stash: owned by its writer, the /wifi/ wizard (jasper-web),
+    # and 0600 so jasper-voice, the other group member, cannot read it.
+    if [[ -f "${stash}" && ! -L "${stash}" ]]; then
+        chmod 0600 "${stash}" 2>/dev/null || true
+        chown -h jasper-web "${stash}" 2>/dev/null || true
+    fi
 
     migrate_voice_keys_split
     migrate_google_routes_key
@@ -372,7 +392,7 @@ migrate_google_routes_key() {
     fi
 }
 
-# Seed /var/lib/jasper/wifi_guardian.env from the currently-active WiFi
+# Seed /var/lib/jasper-secrets/wifi_guardian.env from the currently-active WiFi
 # profile if no stash exists yet. This migration hook for the WiFi profile
 # guardian covers the SSH-driven setup case where the
 # operator brought up WiFi via raspi-config / nmcli before ever
@@ -384,7 +404,7 @@ migrate_google_routes_key() {
 #   - no active WiFi connection  -> no-op (Ethernet-only Pi)
 #   - active profile is WPA-EAP  -> no-op (enterprise out of scope)
 #
-# PSK redaction: the stash file is mode 0600 (root-only). The PSK lands
+# PSK redaction: the stash file is mode 0600, owned by jasper-web. The PSK lands
 # in it because NM's own keyfile is also plaintext at 0600 — encrypting
 # our copy while NM's stays plaintext is theatre against a root-equiv
 # attacker. The PSK does NOT appear in any `echo` from this function.
@@ -407,7 +427,7 @@ migrate_wifi_guardian() {
         printf '%s' "${1//\\:/:}"
     }
 
-    local stash="${STATE_DIR}/wifi_guardian.env"
+    local stash="${SECRETS_DIR}/wifi_guardian.env"
 
     # Stash already exists — wizard or a previous migrate seeded it.
     # Nothing to do.
@@ -463,9 +483,9 @@ migrate_wifi_guardian() {
     # in bash, not Python, so no fsync — the wizard does fsync on
     # its own writes, and seeding from install.sh is a one-time event
     # whose durability matters less than its idempotency.
-    ensure_state_dir
+    ensure_secrets_dir
     local tmp
-    tmp=$(mktemp "${STATE_DIR}/.wifi_guardian.XXXXXX")
+    tmp=$(mktemp "${SECRETS_DIR}/.wifi_guardian.XXXXXX")
     # umask + mode dance: write the file with the PSK never visible to
     # other processes via `ls`. The `chmod 0600` after write is the
     # belt; `umask 077` on the tempfile creation is the suspenders.
@@ -478,6 +498,7 @@ JASPER_WIFI_KEY_MGMT=${key_mgmt}
 EOF
     )
     chmod 0600 "${tmp}"
+    chown jasper-web "${tmp}" 2>/dev/null || true
     mv "${tmp}" "${stash}"
 
     # PSK redaction: the SSID is fine to log (visible in every nmcli

@@ -628,22 +628,9 @@ DUAL_APPLE_USB_C_DAC_4CH = DacProfile(
     # ``outputd_period_frames`` is 128 == ``RING_SLOT_FRAMES``, so this composite
     # clears the ``ring_slot_fixed_128`` refusal without needing issue #2147.
     # That equality is load-bearing and is pinned WITH ITS REASON by
-    # ``test_composite_floor_period_equals_ring_slot`` so the pin fails if
-    # either number moves.
-    #
-    # THIS CHANGES A LIVE ALOOP COMPOSITE TOO, AND THAT IS NOT COSMETIC. While
-    # this profile was floor-LESS the planner
-    # (``jasper.audio_control.audio_runtime_plan.outputd_latency_floor_actions``) emitted
-    # ``unset`` for the period/buffer keys, so a composite ran the PACKAGED
-    # defaults: period 1024 / dac_buffer 3072.
-    # Declaring the floor moves it to 128 / 256 — on the aloop lane, before any
-    # ring is armed. The numbers are the children's own measured floor, but
-    # measured on ONE dongle: "period 128 is stable on an Apple dongle" is
-    # evidence, not proof, for TWO of them sharing a bus. The single-dongle
-    # measurement that produced these values also found period 64 / buffer 128
-    # producing bridge xruns, so the margin below 128 is known to be thin.
-    # Item 6's on-box buffering-regime check owns confirming this on real
-    # hardware.
+    # ``test_composite_floor_period_equals_ring_slot_with_its_reason`` so the pin
+    # fails if either number moves. The floor was measured on ONE dongle;
+    # period 64 / buffer 128 gave bridge xruns there, so the margin is thin.
     latency_floor=LatencyFloor(
         outputd_period_frames=128,
         outputd_dac_buffer_frames=256,

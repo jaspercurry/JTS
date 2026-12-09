@@ -1456,6 +1456,23 @@ def test_a_boost_vocabulary_fills_a_dip_a_cut_only_fit_cannot():
     assert boosted.residual_max_db < cut_only.residual_max_db - 3.0
 
 
+def test_a_one_bin_lift_band_adds_no_boost():
+    """A radiating band that meets the fit band in one grid bin leaves the
+    boost designer a zero-width band: the fit returns its cut-only cascade."""
+    resp, envelope = _dip_response(depth_db=6.0, center_hz=150.0)
+    grid_hz = envelope.freqs_hz
+
+    def fit(top_bin: int, vocabulary: FitVocabulary) -> LinearizationFit:
+        band = (50.0, float(grid_hz[top_bin]) * 1.001)
+        return fit_driver_linearization(resp, envelope, vocabulary=vocabulary, radiating_band_hz=band)
+
+    # Premise: one bin wider, the same deficit draws a boost.
+    assert any(f.gain > 0.0 for f in fit(1, FitVocabulary(allow_boost=True)).filters)
+    one_bin = fit(0, FitVocabulary(allow_boost=True))
+    assert isinstance(one_bin, LinearizationFit)
+    assert one_bin.filters == fit(0, CUT_ONLY_VOCABULARY).filters
+
+
 def test_boost_cannot_fill_an_envelope_excluded_band():
     """Null-exclusion stays a measured fact. The lift is clamped per bin by the
     SAME ``allowed_depth_db`` the cut side honours, and that array is already

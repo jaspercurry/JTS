@@ -125,11 +125,8 @@ def test_adapters_agree_on_the_same_graph():
         assert gs.output_hard_muted_and_wired(
             view, 0, mute_name="as_out0_commission_mute", mute_gain_db=MUTE_GAIN
         )
-        assert gs.output_unmuted_and_wired(
-            view, 1, mute_name="as_out1_commission_mute"
-        )
-        # The tweeter protective-HP + limiter guard is composed by the staging
-        # evidence functions (and pinned by their tests) from this primitive;
+        # The tweeter protective-HP + limiter guard is composed by
+        # ``graph_evidence.software_guard_evidence`` from this primitive;
         # here we just confirm the adapters surface the wiring it relies on.
         assert gs.pipeline_contains_chain(
             view,
@@ -522,7 +519,6 @@ def test_view_from_yaml_dict_matches_other_adapters_on_emitted():
     assert gs.output_hard_muted_and_wired(
         view, 0, mute_name="as_out0_commission_mute", mute_gain_db=MUTE_GAIN
     )
-    assert gs.output_unmuted_and_wired(view, 1, mute_name="as_out1_commission_mute")
     assert gs.pipeline_contains_chain(
         view,
         channels={1},

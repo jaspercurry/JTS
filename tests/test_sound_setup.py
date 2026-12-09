@@ -45,7 +45,7 @@ from jasper.audio_measurement import measurement_geometry
 from jasper.audio_measurement.program_analysis.model import MeasurementGeometry
 from jasper.active_speaker.runtime_convergence import PARK_SKIPPED, park_and_commit_topology
 from jasper.sound.flat_verifier import FLAT_PROGRAM_GRAPH_UNCONFIGURED
-from jasper.audio_hardware.dac import all_profiles as dac_all_profiles
+from jasper.audio_hardware.dac import DUAL_APPLE_USB_C_DAC_4CH_ID, all_profiles as dac_all_profiles
 from jasper.platform.biquad import PeqFilter
 from jasper.audio_control.camilla import CamillaController, CamillaUnavailable
 from jasper.control import measurement_hold
@@ -59,7 +59,6 @@ from jasper.dsp_control.dsp_apply import (
 )
 from jasper.audio_routes.output_hardware import (
     APPLE_USB_C_DONGLE_DEVICE_ID,
-    DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID,
     OutputCardFact,
     OutputHardwareState,
     classify_output_cards,
@@ -116,7 +115,6 @@ from ._web_test_helpers import (
     make_csrf_session,
 )
 from jasper.audio_routes.output_topology import (
-    DUAL_APPLE_ACTIVE_DEVICE_ID,
     OUTPUT_TOPOLOGY_KIND,
     OutputTopology,
     OutputTopologyError,
@@ -1078,8 +1076,6 @@ _ACTIVE_SPEAKER_STATE_FILENAMES = {
     "JASPER_ACTIVE_SPEAKER_TONE_ARTIFACT_DIR": "tone-artifacts",
     "JASPER_ACTIVE_SPEAKER_STAGED_CONFIG_PATH": "active_staged.yml",
     "JASPER_ACTIVE_SPEAKER_STAGED_METADATA_PATH": "active_staged.json",
-    "JASPER_ACTIVE_SPEAKER_PATH_SAFETY_EVIDENCE": "path_safety.json",
-    "JASPER_ACTIVE_SPEAKER_STARTUP_LOAD_STATE": "startup_load.json",
     "JASPER_ACTIVE_SPEAKER_BASELINE_PROFILE_STATE": "baseline_profile.json",
     "JASPER_ACTIVE_SPEAKER_BASELINE_CONFIG_PATH": "active_speaker_baseline.yml",
 }
@@ -1990,7 +1986,7 @@ def _observe_apple_cards(*serials: str) -> None:
 
 def _dual_apple_hardware() -> dict:
     return {
-        "device_id": DUAL_APPLE_ACTIVE_DEVICE_ID,
+        "device_id": DUAL_APPLE_USB_C_DAC_4CH_ID,
         "physical_output_count": 4,
         "child_devices": [
             {
@@ -2061,7 +2057,7 @@ def test_sound_output_topology_payload_uses_observed_dual_apple_hardware_state()
     envelope = sound_setup._output_topology_payload()
     payload = envelope["output_topology"]
 
-    assert payload["hardware"]["device_id"] == DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID
+    assert payload["hardware"]["device_id"] == DUAL_APPLE_USB_C_DAC_4CH_ID
     assert payload["hardware"]["device_label"] == "Dual Apple USB-C DAC 4-channel pair"
     assert payload["hardware"]["physical_output_count"] == 4
     assert payload["hardware"]["child_devices"][0]["serial"] == LEFT_APPLE_SERIAL
@@ -2082,7 +2078,7 @@ def test_sound_output_topology_payload_uses_observed_dual_apple_hardware_state()
         ),
         pytest.param(
             ("WRONGLEFTSERIAL", "WRONGRIGHTSERIAL"),
-            DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID,
+            DUAL_APPLE_USB_C_DAC_4CH_ID,
             4,
             "dual_apple_observed_serial_mismatch",
             id="wrong_pair_attached",
@@ -2107,7 +2103,7 @@ def test_a_saved_dual_apple_pair_blocks_its_clock_on_the_hardware_it_observes(
     payload = envelope["output_topology"]
     clock = _clock_report()
 
-    assert payload["hardware"]["device_id"] == DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID
+    assert payload["hardware"]["device_id"] == DUAL_APPLE_USB_C_DAC_4CH_ID
     assert payload["hardware"]["physical_output_count"] == 4
     assert envelope["output_hardware"]["status"] == "ready"
     assert envelope["output_hardware"]["profile_id"] == observed_profile_id
@@ -2310,8 +2306,6 @@ def test_reset_after_a_normal_save_clears_the_layout(
 _RESET_UNLINKED_STATE_ENVS = (
     "JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE",
     "JASPER_ACTIVE_SPEAKER_STAGED_METADATA_PATH",
-    "JASPER_ACTIVE_SPEAKER_PATH_SAFETY_EVIDENCE",
-    "JASPER_ACTIVE_SPEAKER_STARTUP_LOAD_STATE",
     "JASPER_ACTIVE_SPEAKER_BASELINE_PROFILE_STATE",
 )
 

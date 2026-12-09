@@ -665,7 +665,7 @@ Speaker
 | Name | Value | Unit | Constant or function field |
 |---|---|---|---|
 | driver.passband | {} | Hz | contract.speaker.driver.bounds.passbands_hz |
-| driver.chain_scope | "for every role you name, prescribe the WHOLE per-driver correction that branch should carry, not a delta. A role you do not name is not changed. An empty filters list clears every role's chain; named trim pins still apply and other trims stay at the base" | rule | contract.speaker.driver.bounds.chain_scope |
+| driver.chain_scope | "for every role you name, prescribe the WHOLE per-driver correction that branch should carry, not a delta. A role you do not name is not changed. An empty filters list clears every role's chain; named trim pins still apply and other trims stay at the base. Keeping what a branch already carries means listing it again: read the packet's incumbent.linearization block and repeat what you mean to keep. The receipt's displaced_filters counts the incumbent filters the named roles replace, and displaced_boost_db is the worst amount the new cascade sits above the old one; a disclosure, never a refusal" | rule | contract.speaker.driver.bounds.chain_scope |
 | driver.trim_pin_scope | "{<role>: <dB, between -60.0 and 0>} -- pin that driver's LEVEL instead of letting this round re-solve it. Only for a role whose chain you replace or clear; filters: [] clears every role's chain and admits trim pins. Use it when the chain you are prescribing was shaped against a level this round will not re-derive: the trim is re-solved every round from a level-match datum, so a chain carried over from another round otherwise rides a level it was not shaped against. A trim you name is CARRIED, never re-solved, and it is never a measurement of this round" | rule | contract.speaker.driver.bounds.trim_pin_scope |
 | driver.cut_Q | [0.0001,1000000.0] | Q | contract.speaker.driver.bounds.q_range_cut |
 | driver.boost_Q_max | 8.0 | Q | contract.speaker.driver.bounds.q_max_boost |
@@ -674,7 +674,6 @@ Speaker
 | driver.filters_per_role | 8 | count | contract.speaker.driver.bounds.max_filters_per_role |
 | driver.shelf_rule | "leading a role's chain, or -- a Highshelf only -- ending it after a Lowshelf lead. Anywhere else the emitter cannot name the filter and the document is refused. Peaking sits anywhere" | rule | contract.speaker.driver.bounds.shelf_rule |
 | driver.shelf_Q | 0.7071067811865475 | Q | contract.speaker.driver.bounds.shelf_q |
-| driver.subaudible_below | 0.5 | dB | contract.speaker.driver.disclosures.subaudible_below_db |
 | driver.declared_tilt | {"type":"number","minimum":-3.0,"maximum":3.0} | dB/octave | contract.speaker.driver.schema.properties.declared_tilt_db_per_octave |
 | blend.passband | null | Hz | contract.speaker.blend.bounds.band_hz |
 | blend.cut_Q | [0.0001,1000000.0] | Q | contract.speaker.blend.bounds.q_range_cut |

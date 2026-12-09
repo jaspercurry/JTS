@@ -4,6 +4,7 @@
 
 """Shared topology declarations and observed hardware inputs."""
 
+from jasper.audio_hardware.dac import DUAL_APPLE_USB_C_DAC_4CH_ID
 from jasper.audio_routes.output_hardware import (
     OutputCardFact,
     OutputHardwareState,
@@ -11,7 +12,6 @@ from jasper.audio_routes.output_hardware import (
 )
 from jasper.audio_routes.output_topology import (
     APPLE_USB_C_DONGLE_DEVICE_ID,
-    DUAL_APPLE_ACTIVE_DEVICE_ID,
     OUTPUT_TOPOLOGY_KIND,
     OutputTopology,
 )
@@ -116,7 +116,7 @@ def _fingerprint_topology() -> OutputTopology:
 
 def _dual_apple_hardware() -> dict:
     hardware = {
-        "device_id": DUAL_APPLE_ACTIVE_DEVICE_ID,
+        "device_id": DUAL_APPLE_USB_C_DAC_4CH_ID,
         "device_label": "Dual Apple USB-C DAC 4-channel pair",
         "physical_output_count": 4,
         "child_devices": [

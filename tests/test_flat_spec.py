@@ -1101,11 +1101,11 @@ def test_an_unevaluable_band_states_no_edge_verdict():
         (1000.0, gating.ENTANGLEMENT_SOURCE_DECLARED, (1000.0, None, None)),
         # Exactly a shared band edge: band 1 is wholly entangled, band 2 wholly
         # clear of it -- the same inclusive-lower rule membership uses.
-        (2000.0, gating.ENTANGLEMENT_SOURCE_MEASURED, (2000.0, None, None)),
+        (2000.0, gating.ENTANGLEMENT_SOURCE_DECLARED, (2000.0, None, None)),
         # Above the whole graded span: every band is marked to its own top.
         (
             30000.0,
-            gating.ENTANGLEMENT_SOURCE_MEASURED,
+            gating.ENTANGLEMENT_SOURCE_DECLARED,
             (2000.0, 8000.0, BEST_EFFORT_ABOVE_HZ),
         ),
     ],

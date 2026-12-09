@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping
 
 from jasper.audio_hardware.dac import (
+    DUAL_APPLE_USB_C_DAC_4CH_ID,
     by_id as _dac_profile_by_id,
     clock_domain_contract_for as _dac_clock_domain_contract_for,
     kind_for,
@@ -28,7 +29,6 @@ from jasper.audio_routes.output_hardware import (
 )
 from jasper.audio_routes.output_topology import (
     APPLE_USB_C_DONGLE_DEVICE_ID,
-    DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID,
     SCHEMA_VERSION,
     OutputHardware,
     OutputTopology,
@@ -110,13 +110,13 @@ def _observed_dual_apple_hardware_issues(
                 "current dual-Apple output hardware state has not been observed",
             )
         ]
-    if observed.profile_id != DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID:
+    if observed.profile_id != DUAL_APPLE_USB_C_DAC_4CH_ID:
         return [
             _issue(
                 "blocker",
                 "dual_apple_observed_profile_mismatch",
                 f"current output hardware is {observed.profile_id}, not "
-                f"{DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID}",
+                f"{DUAL_APPLE_USB_C_DAC_4CH_ID}",
             )
         ]
 
@@ -173,7 +173,7 @@ def clock_domain_report(
     clock_contract = _dac_clock_domain_contract_for(hardware.device_id)
     if (
         clock_contract == "measured_sync_required"
-        and hardware.device_id == DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID
+        and hardware.device_id == DUAL_APPLE_USB_C_DAC_4CH_ID
     ):
         issues = _dual_apple_clock_issues(hardware)
         issues.extend(_observed_dual_apple_hardware_issues(hardware, observed))
@@ -480,7 +480,7 @@ def _load_dual_apple_topology_children(
     if hardware is None:
         return ()
     device_id = normalize_output_device_id(text(hardware.get("device_id")))
-    if device_id != DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID:
+    if device_id != DUAL_APPLE_USB_C_DAC_4CH_ID:
         return None
     children = hardware.get("child_devices") or []
     if not isinstance(children, list):
@@ -618,7 +618,7 @@ def dual_apple_runtime_mapping(
     2/3. ALSA card order is only safe before that topology exists.
     """
 
-    if state.profile_id != DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID:
+    if state.profile_id != DUAL_APPLE_USB_C_DAC_4CH_ID:
         return DualAppleRuntimeMapping(False, "not_dual_apple_profile")
     if state.status != "ready":
         return DualAppleRuntimeMapping(False, f"profile_status_{state.status}")

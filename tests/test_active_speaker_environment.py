@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import json
 import subprocess
 from pathlib import Path
 
@@ -19,13 +18,6 @@ from jasper.active_speaker.environment import (
     parse_camilla_statefile_config_path,
     probe_alsa_playback_devices,
     probe_active_speaker_environment,
-)
-from jasper.active_speaker.path_safety import (
-    HARDWARE_PROBE_EVIDENCE_SOURCE,
-    OPERATOR_EVIDENCE_SOURCE,
-    PATH_SAFETY_EVIDENCE_KIND,
-    path_safety_evidence_payload,
-    requirements_payload,
 )
 from tests.active_speaker_fixtures import valid_camilla_config as _valid_config
 from tests.test_active_speaker_profile import _two_way_preset
@@ -48,24 +40,6 @@ def _runner(
     assert list(argv) == ["aplay", "-l"]
     assert timeout > 0
     return subprocess.CompletedProcess(argv, 0, stdout=_APLAY_STDOUT, stderr="")
-
-
-def _path_safety_evidence(source: str) -> dict:
-    paths = {}
-    for requirement in requirements_payload()["requirements"]:
-        paths[requirement["id"]] = {check: True for check in requirement["checks"]}
-    return {
-        "artifact_schema_version": 1,
-        "kind": PATH_SAFETY_EVIDENCE_KIND,
-        "evidence_source": source,
-        "paths": paths,
-    }
-
-
-def _write_path_safety(tmp_path: Path, source: str) -> Path:
-    path = tmp_path / f"path-safety-{source}.json"
-    path.write_text(json.dumps(_path_safety_evidence(source)), encoding="utf-8")
-    return path
 
 
 def _active_config_text() -> str:
@@ -166,7 +140,7 @@ def test_classify_volume_limit_verdicts(tmp_path, limit_line, expected_db, expec
     else:
         config.write_text(_outputd_config_text().replace("  volume_limit: 0.0\n", limit_line))
     summary = probe_active_speaker_environment(
-        config_path=config, runner=_runner, validate=_valid_config, path_safety=path_safety_evidence_payload(None),
+        config_path=config, runner=_runner, validate=_valid_config,
     )["camilla_config"]
     codes = {issue["code"] for issue in summary["issues"]}
     assert codes == (set() if expected_code is None else {expected_code})
@@ -263,7 +237,7 @@ def test_alsa_probe_failure_has_stable_issue_count() -> None:
     assert report["issues"][0]["code"] == "aplay_missing"
 
 
-def test_probe_blocks_current_outputd_config_without_path_safety(
+def test_probe_blocks_current_outputd_config(
     tmp_path: Path,
 ) -> None:
     config = tmp_path / "outputd.yml"
@@ -273,73 +247,31 @@ def test_probe_blocks_current_outputd_config_without_path_safety(
 
     report = probe_active_speaker_environment(
         statefile_path=statefile,
-        path_safety=path_safety_evidence_payload(None),
         runner=_runner,
         validate=_valid_config,
     )
 
     assert report["status"] == "blocked"
     assert report["camilla_config"]["classification"] == "jts_outputd_stereo"
-    assert report["ok_to_load_active_config"] is False
-    assert report["safe_playback"]["playback_allowed"] is False
-    assert report["safe_playback"]["status"] == "not_implemented"
-    assert {issue["code"] for issue in report["issues"]} >= {
-        "path_safety_evidence_missing",
-        "active_startup_candidate_required",
-    }
-
-
-def test_probe_operator_path_safety_still_requires_hardware_probe(
-    tmp_path: Path,
-) -> None:
-    config = tmp_path / "active.yml"
-    config.write_text(_active_config_text(), encoding="utf-8")
-    evidence = _write_path_safety(tmp_path, OPERATOR_EVIDENCE_SOURCE)
-
-    report = probe_active_speaker_environment(
-        config_path=config,
-        path_safety=path_safety_evidence_payload(evidence),
-        runner=_runner,
-        validate=_valid_config,
-    )
-
-    assert report["status"] == "blocked"
-    assert report["load_gate"] == "hardware_probe_required"
-    assert report["ok_to_load_active_config"] is False
-    assert "path_safety_load_gate_not_ready" in {
+    assert "active_startup_candidate_required" in {
         issue["code"] for issue in report["issues"]
     }
 
 
-def test_probe_can_pass_when_active_config_and_hardware_evidence_are_valid(
+def test_probe_passes_a_valid_active_config(
     tmp_path: Path,
 ) -> None:
     config = tmp_path / "active.yml"
     config.write_text(_active_config_text(), encoding="utf-8")
-    evidence = _write_path_safety(tmp_path, HARDWARE_PROBE_EVIDENCE_SOURCE)
 
     report = probe_active_speaker_environment(
         config_path=config,
-        path_safety=path_safety_evidence_payload(evidence),
         runner=_runner,
         validate=_valid_config,
     )
 
     assert report["status"] == "pass"
-    assert report["load_gate"] == "ready"
-    assert report["ok_to_load_active_config"] is True
     assert report["blocker_count"] == 0
-    assert report["safe_playback"]["playback_allowed"] is False
-    assert report["safe_playback"]["load_gate"] == "ready"
-    assert {
-        gate["id"]: gate["passed"]
-        for gate in report["safe_playback"]["required_gates"]
-    } == {
-        "active_startup_candidate": True,
-        "validated_config": True,
-        "hardware_probe_path_safety": True,
-        "level_limited_tone_generator": False,
-    }
 
 
 def test_probe_custom_config_blocks_guided_active_flow(tmp_path: Path) -> None:
@@ -354,11 +286,9 @@ devices:
 """,
         encoding="utf-8",
     )
-    evidence = _write_path_safety(tmp_path, HARDWARE_PROBE_EVIDENCE_SOURCE)
 
     report = probe_active_speaker_environment(
         config_path=config,
-        path_safety=path_safety_evidence_payload(evidence),
         runner=_runner,
         validate=_valid_config,
     )

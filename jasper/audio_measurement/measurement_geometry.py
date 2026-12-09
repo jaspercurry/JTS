@@ -4,9 +4,9 @@
 
 """Operator-declared measurement rig geometry.
 
-On JTS's rig class the first bounce arrives only ~2.5-3 ms after the direct
-sound, so :mod:`.gating`'s reflection finder never fires and the entanglement
-floor is DERIVED from declared geometry instead (#3502).
+JTS never measures the first bounce: :mod:`.gating` ends its window at the
+bounce this geometry declares, and the entanglement floor is DERIVED from it
+(#3502).
 :meth:`DeclaredGeometry.save` is the single writer of :data:`DEFAULT_PATH`
 (``jasper-declare-geometry set`` and the speaker page's placement form call it);
 consumers read it at the point of use and never cache it.

@@ -11,7 +11,6 @@ from tests.active_speaker_fixtures import compile_applied_fixture, isolated_cand
 
 import dataclasses
 import json
-import logging
 from pathlib import Path
 from typing import Any
 
@@ -29,20 +28,15 @@ from jasper.dsp_control.camilla_config_contract import (
     DEFAULT_PLAYBACK_DEVICE,
     parse_camilla_devices_config,
 )
-from jasper.active_speaker.camilla_yaml import COMMISSIONING_HEADROOM_DB
 from jasper.dsp_control.fanin_coupling import (
     DEFAULT_PLAYBACK_FORMAT,
     RING_ACTIVE_PLAYBACK_DEVICE,
     RING_CAPTURE_DEVICE,
     RING_PLAYBACK_DEVICE,
-    TRANSPORT_RING,
 )
 from jasper.sound.profile import SimpleEq, SoundProfile, save_profile
-from tests._log_events import event_fields
 from tests.sound_camilla_fixtures import FakeCamilla
 from tests.transport_camilla_fixtures import RETIRED_ALOOP_CAPTURE_DEVICE
-
-STAGING_LOGGER = "jasper.active_speaker.staging"
 
 
 # --------------------------------------------------------------------------
@@ -114,10 +108,6 @@ def _codes(payload: dict) -> set[str]:
 
 def _issue(payload: dict, code: str) -> dict:
     return next(i for i in payload["issues"] if i.get("code") == code)
-
-
-def _gate(payload: dict, gate_id: str) -> dict:
-    return next(g for g in payload["required_gates"] if g.get("id") == gate_id)
 
 
 # --------------------------------------------------------------------------
@@ -302,16 +292,10 @@ async def test_sound_carrier_forwards_the_derived_endpoint(applied_box):
 
 
 # --------------------------------------------------------------------------
-# 5. #2344 / #2412 — the COMMISSIONING WIZARD's graphs on an armed box.
+# 5. #2344 / #2412 — the commissioning emitter's graphs on an armed box.
 #
-# The per-driver emit used to resolve the ring by NAME through the fresh-emit
-# chooser while forwarding none of the REST of the device contract, so it emitted
-# a ring sink over `plug:jasper_capture` — the tap fan-in stops feeding under
-# `shm_ring`. What replaces "nothing was emitted" as the safety property is the
-# PAIR: the sink is the ring the caller asked for AND the source is Ring A. A
-# refusal that fires before the emit must still leave nothing on disk for the
-# next reader, and one that fires earlier still must not invent a transport
-# failure for a box no owner refused.
+# The safety property is the PAIR: the sink is the ring the caller asked for AND
+# the source is Ring A.
 # --------------------------------------------------------------------------
 
 
@@ -332,28 +316,8 @@ def _recorded_commissioning_emit(monkeypatch) -> list[dict]:
     return calls
 
 
-def _prepare_commissioning(topology, preset, out_dir, device, *, role="woofer"):
-    from jasper.active_speaker.staging import prepare_driver_commissioning_config
-
-    return prepare_driver_commissioning_config(
-        topology,
-        speaker_group_id="mono",
-        role=role,
-        preset=preset,
-        playback_device=device,
-        config_dir=out_dir,
-        run_config_check=False,
-    )
-
-
 def _blockers(payload: dict) -> list[dict]:
     return [i for i in payload.get("issues") or [] if i.get("severity") == "blocker"]
-
-
-def _commissioning_yaml(topology, preset, out_dir, device) -> str:
-    payload = _prepare_commissioning(topology, preset, out_dir, device)
-    assert payload["status"] == "prepared" and not _blockers(payload), payload
-    return Path(payload["config"]["path"]).read_text(encoding="utf-8")
 
 
 def _anchor_yaml(topology, preset, out_dir, device) -> str:
@@ -379,42 +343,6 @@ def _anchor_yaml(topology, preset, out_dir, device) -> str:
     return Path(payload["config"]["path"]).read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("route", ["marker", "explicit", "unarmed"])
-async def test_driver_commissioning_emits_a_coherent_graph_on_the_active_ring(
-    commissioning_box, tmp_path, monkeypatch, route,
-):
-    """THE CAPABILITY (#2412 Wave 3): a ring box commissions, both ends agree.
-
-    Three routes to the ACTIVE ring — the production marker, an explicit lab
-    override, and an UNARMED box, the control that the verdict is keyed on the
-    graph's coherence rather than on the marker.
-    """
-    topology, preset = commissioning_box
-    emits = _recorded_commissioning_emit(monkeypatch)
-    monkeypatch.setattr(
-        "jasper.dsp_control.fanin_coupling.ring_active_endpoint_armed",
-        lambda env=None: route == "marker",
-    )
-
-    payload = _prepare_commissioning(
-        topology,
-        preset,
-        tmp_path / route,
-        RING_ACTIVE_PLAYBACK_DEVICE if route == "explicit" else None,
-    )
-
-    assert payload["status"] == "prepared" and not _blockers(payload), payload
-    assert len(emits) == 1, emits
-    assert emits[0]["kwargs"]["playback_device"] == RING_ACTIVE_PLAYBACK_DEVICE
-    assert emits[0]["kwargs"]["capture_device"] == RING_CAPTURE_DEVICE
-    assert _gate(payload, "commissioning_transport_supported")["passed"] is True
-    assert "commissioning_ring_transport_unsupported" not in _codes(payload), payload
-    # The artifact ON DISK carries the pair: that is what the gate re-reads and
-    # what CamillaDSP will open.
-    written = Path(payload["config"]["path"]).read_text(encoding="utf-8")
-    assert _both_halves(written) == (RING_CAPTURE_DEVICE, RING_ACTIVE_PLAYBACK_DEVICE)
-
-
 async def test_every_ring_pcm_shares_one_capture_transport():
     """Ring A is the source for EVERY ring sink, so a ring emit's pair is
     coherent whichever member it names (ADR-0100)."""
@@ -427,80 +355,15 @@ async def test_every_ring_pcm_shares_one_capture_transport():
         assert capture_device_for_playback(member) == RING_CAPTURE_DEVICE, member
 
 
-@pytest.mark.parametrize(
-    "scenario, code, gate_passed, wrote_config",
-    [
-        ("stereo_ring", "commissioning_config_generation_failed", True, False),
-        ("half_forwarded_block", "commissioning_transport_ends_disagree", False, True),
-        ("unknown_role", "commissioning_target_role_unknown", True, False),
-    ],
-)
-async def test_a_blocked_prepare_names_the_guard_that_actually_owns_it(
-    commissioning_box, tmp_path, monkeypatch, scenario, code, gate_passed, wrote_config,
-):
-    """Three refusals, three owners, none of them the retired transport rung.
-
-    ``half_forwarded_block`` mutates the capture DOWNSTREAM of the call site —
-    the shape ``test_ring_active_endpoint.py``'s field walk is blind to, so the
-    two guards are demonstrably not one guard twice. Its refusal is at the gate
-    rather than before the write because the gate is a re-read; what stops the
-    load is ``status``, which fails the preflight's ``prepared``.
-    """
-    from jasper.active_speaker import staging as staging_mod
-
-    topology, preset = commissioning_box
-    device = {"stereo_ring": RING_PLAYBACK_DEVICE}.get(
-        scenario, RING_ACTIVE_PLAYBACK_DEVICE
-    )
-    if scenario == "half_forwarded_block":
-        real = staging_mod.emit_active_speaker_commissioning_config
-        monkeypatch.setattr(
-            staging_mod,
-            "emit_active_speaker_commissioning_config",
-            # The pre-Wave-1 defect: ring sink, retired tap for a source.
-            lambda preset_arg, **kw: real(
-                preset_arg, **{**kw, "capture_device": RETIRED_ALOOP_CAPTURE_DEVICE}
-            ),
-        )
-
-    payload = _prepare_commissioning(
-        topology,
-        preset,
-        tmp_path / scenario,
-        device,
-        role="nosuchrole" if scenario == "unknown_role" else "woofer",
-    )
-
-    assert payload["status"] == "blocked", payload
-    codes = _codes(payload)
-    assert code in codes, payload["issues"]
-    assert "commissioning_ring_transport_unsupported" not in codes, payload
-    assert _gate(payload, "commissioning_transport_supported")["passed"] is gate_passed
-    assert payload["config"]["exists"] is wrote_config, payload["config"]
-    if scenario == "half_forwarded_block":
-        # The graph that reached disk really is the silent-sweep pair, so the
-        # assertions above cannot be satisfied by a broken emit.
-        capture, playback = _both_halves(
-            Path(payload["config"]["path"]).read_text(encoding="utf-8")
-        )
-        assert (playback, capture != RING_CAPTURE_DEVICE) == (
-            RING_ACTIVE_PLAYBACK_DEVICE,
-            True,
-        )
-    else:
-        assert "commissioning_transport_ends_disagree" not in codes, payload
-
-
 # --------------------------------------------------------------------------
-# 7. THE BOOT ANCHOR'S DEVICE BLOCK (#2364) and the audible emit's (#2412).
+# 7. THE BOOT ANCHOR'S DEVICE BLOCK (#2364).
 #
 # `stage_protected_startup_config` forwarded only the device NAME, so a box
 # re-staged at the ACTIVE ring got a ring sink over `plug:jasper_capture` — the
 # tap fan-in STOPS feeding under `shm_ring` — with the loopback chunk/target/
 # queue geometry, in the artifact it BOOTS from, and nothing downstream
-# inspected it. `prepare_driver_commissioning_config` is its twin: same module,
-# same emitter, same seven-field contract. Both now route through
-# `active_emit_devices`, the derivation the recomposer already reads.
+# inspected it. It now routes through `active_emit_devices`, the derivation the
+# recomposer already reads.
 # --------------------------------------------------------------------------
 
 
@@ -550,14 +413,13 @@ async def test_boot_anchor_derives_the_ring_device_block(
     assert "plug:jasper_capture" not in yaml, yaml
 
 
-@pytest.mark.parametrize("stage", ["boot_anchor", "driver_commissioning"])
 @pytest.mark.parametrize(
     "device",
     [ACTIVE_OUTPUTD_PLAYBACK_DEVICE, "hw:CARD=Lab,DEV=0"],
     ids=["aloop_active_lane", "lab_override"],
 )
 async def test_the_derived_device_block_is_byte_identical_off_the_ring(
-    commissioning_box, tmp_path, monkeypatch, stage, device,
+    commissioning_box, tmp_path, monkeypatch, device,
 ):
     """Off the ring the derived block reproduces the PRE-CHANGE bytes exactly.
 
@@ -573,9 +435,7 @@ async def test_the_derived_device_block_is_byte_identical_off_the_ring(
     assert device_fields, "ActiveEmitDevices lost its fields; this test is vacuous"
     topology, preset = commissioning_box
     emits = _recorded_commissioning_emit(monkeypatch)
-    build = _anchor_yaml if stage == "boot_anchor" else _commissioning_yaml
-
-    derived = build(topology, preset, tmp_path / "derived", device)
+    derived = _anchor_yaml(topology, preset, tmp_path / "derived", device)
 
     assert len(emits) == 1, "staging never reached the emitter; this proves nothing"
     replay = {
@@ -586,67 +446,7 @@ async def test_the_derived_device_block_is_byte_identical_off_the_ring(
     replay["out_path"] = tmp_path / "replay.yml"
     assert derived == emit_active_speaker_commissioning_config(
         emits[0]["preset"], **replay
-    ), f"the derived device block changed a NON-ring {stage} emit"
-
-
-# --------------------------------------------------------------------------
-# 8. #2412 Wave 4 — the transport is on the journal line.
-#
-# A commissioning graph whose sink was the ring while its source was still the
-# snd-aloop tap was invisible in the field even though the
-# `driver_commission_prepared` line already named the role and the outputs.
-# --------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "case, device, transport, capture, wire",
-    [
-        # `wire` None is read from the box's own declaration below, not a literal.
-        ("ring", RING_ACTIVE_PLAYBACK_DEVICE, TRANSPORT_RING, RING_CAPTURE_DEVICE, None),
-        # Not a ring end: ADR-0100 left one transport, so the line reports the
-        # journal's own "no answer" literal rather than a second name.
-        ("aloop", ACTIVE_OUTPUTD_PLAYBACK_DEVICE, "-", RING_CAPTURE_DEVICE, "-"),
-        ("unresolved", None, "-", "-", "-"),
-    ],
-)
-async def test_the_prepared_line_names_the_transport_it_actually_emitted(
-    commissioning_box, tmp_path, monkeypatch, caplog, case, device, transport,
-    capture, wire,
-):
-    """Every polarity on ONE record, each value from its owning constant.
-
-    One polarity would pass on a line that hard-coded either answer, and the
-    ring wire is per-box config an operator can roll back, so a literal would go
-    green against a line reporting the wrong wire on a narrow box.
-    ``unresolved`` must report ``-`` rather than invent a transport or take the
-    record down — never an empty value, which reads as the next field.
-    """
-    from jasper.active_speaker import staging as staging_mod
-    from jasper.dsp_control.fanin_coupling import resolve_ring_wire
-
-    topology, preset = commissioning_box
-    if wire is None:
-        wire = resolve_ring_wire(topology).sample_format
-        assert wire in ("S16_LE", "S32_LE"), wire
-
-    with caplog.at_level(logging.INFO, logger=STAGING_LOGGER):
-        if case == "unresolved":
-            monkeypatch.setattr(
-                staging_mod,
-                "resolve_active_playback_device",
-                lambda *a, **k: (None, "missing"),
-            )
-            _prepare_commissioning(topology, preset, tmp_path / case, device)
-        else:
-            _commissioning_yaml(topology, preset, tmp_path / case, device)
-
-    fields = event_fields(caplog, "active_speaker.driver_commission_prepared")
-    assert (fields["transport"], fields["capture"], fields["wire"]) == (
-        transport,
-        capture,
-        wire,
-    )
-    assert fields["playback"] == (device or "-")
+    ), "the derived device block changed a NON-ring boot anchor emit"
 
 
 # --------------------------------------------------------------------------
@@ -695,7 +495,7 @@ async def test_the_ring_emit_changes_the_transport_and_nothing_else(
     flat = {
         lane: _leaf_paths(
             yaml_parser.safe_load(
-                _commissioning_yaml(topology, preset, tmp_path / lane, sink)
+                _anchor_yaml(topology, preset, tmp_path / lane, sink)
             )
         )
         for lane, sink in (
@@ -735,52 +535,3 @@ async def test_the_ring_emit_changes_the_transport_and_nothing_else(
     # The ceiling is in the diff's complement, and named anyway because it is the
     # one value a hearing panel looks for by eye.
     assert ring["devices.volume_limit"] == aloop["devices.volume_limit"] == 0.0
-
-
-async def test_the_audible_evidence_holds_identically_on_a_ring_graph(
-    commissioning_box, tmp_path,
-):
-    """The attended-audible proof does not notice the transport (§1.6).
-
-    Both halves — off-device over the emitted YAML, and over the graph read back
-    from CamillaDSP — asserted as EQUALITY of the check dicts across transports:
-    a ring graph that passed for another reason, or ran fewer checks, satisfies
-    "the ring one passes". The gate rides along because its id is what
-    ``/sound/`` renders while the function is what decides it.
-    """
-    from jasper.active_speaker.staging import running_commission_evidence
-
-    topology, preset = commissioning_box
-
-    def _evidence(device, out_dir):
-        payload = _prepare_commissioning(topology, preset, out_dir, device)
-        assert payload["status"] == "prepared", payload
-        # The payload's OWN evidence, not a recomputation: staging binds the
-        # preset to the topology, so evidence rebuilt from the raw preset would
-        # answer about a different mask than the one the gate judged.
-        off_device = payload["audible_evidence"]
-        text = Path(payload["config"]["path"]).read_text(encoding="utf-8")
-        running = running_commission_evidence(
-            # CamillaDSP hands the graph back in its own YAML dialect.
-            yaml_parser.safe_dump(yaml_parser.safe_load(text), default_flow_style=False),
-            audible_outputs=off_device["audible_outputs"],
-            muted_outputs=off_device["muted_outputs"],
-            tweeter_outputs=off_device["tweeter_outputs"],
-            protective_hp_hz=off_device["protective_highpass_hz"],
-            expected_headroom_db=COMMISSIONING_HEADROOM_DB,
-        )
-        return off_device, running, _gate(payload, "driver_protection_while_audible")
-
-    aloop_off, aloop_live, aloop_gate = _evidence(
-        ACTIVE_OUTPUTD_PLAYBACK_DEVICE, tmp_path / "aloop"
-    )
-    ring_off, ring_live, ring_gate = _evidence(
-        RING_ACTIVE_PLAYBACK_DEVICE, tmp_path / "ring"
-    )
-
-    assert aloop_off["passed"] is True and aloop_live["passed"] is True
-    assert ring_off["checks"] == aloop_off["checks"], (ring_off, aloop_off)
-    assert ring_live["checks"] == aloop_live["checks"], (ring_live, aloop_live)
-    assert ring_off["audible_outputs"] == aloop_off["audible_outputs"]
-    assert ring_off["muted_outputs"] == aloop_off["muted_outputs"]
-    assert ring_gate["passed"] is aloop_gate["passed"] is True

@@ -488,19 +488,16 @@ def test_a_bank_input_the_currency_check_cannot_read_is_a_gap_with_a_registered_
 def test_each_state_comes_from_the_named_reader_its_gate_uses(
     tmp_path, capsys, monkeypatch, reader, replacement, section, expected
 ):
-    """The packet owns its layout; this verb asks it the gate's own questions.
+    """The packet owns its layout; this verb asks it through the named readers.
 
-    ``packet_driver_passbands_hz`` is what bounds a per-driver prescription, and
-    ``packet_feature_classifications`` is what the per-driver gate's
-    classification bar counts. Reading the blocks by hand instead would be a
-    second opinion about where in the document those live.
+    ``packet_driver_passbands_hz`` is what bounds a per-driver prescription.
+    Reading the blocks by hand instead would be a second opinion about where in
+    the document those live.
 
-    The third case is the one with a live consumer: the typed reader
-    deliberately DROPS a row it cannot type, so a hand-rolled ``len(verdicts)``
-    would count rows the gate will not honour and report a round as answerable
-    when it is not. A block that grows columns the typed reader ignores makes
-    the two numbers diverge silently, which is exactly when a status line is
-    read instead of the gate.
+    In the classification case the typed reader deliberately DROPS a row it
+    cannot type, so a hand-rolled ``len(verdicts)`` would count rows the reader
+    will not honour. A block that grows columns the typed reader ignores makes
+    the two numbers diverge silently.
     """
     session, _ = _speaker_dirs(tmp_path, draft=_draft(), classification=_classification())
     monkeypatch.setattr(cli, reader, replacement)

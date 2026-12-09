@@ -137,8 +137,6 @@ openwakeword-onnx = [
 
 [project.scripts]
 jasper-voice = "jasper.voice_daemon:main"
-jasper-spotify-auth = "jasper.cli.spotify_auth:main"
-jasper-google-auth = "jasper.cli.google_auth:main"
 jasper-doctor = "jasper.cli.doctor:main"
 jasper-control = "jasper.control.server:main"
 jasper-mux = "jasper.mux:main"
@@ -172,7 +170,6 @@ jasper-sound = "jasper.cli.sound:main"
 jasper-fanin-coupling-reconcile = "jasper.fanin.coupling_reconcile:main"
 jasper-system-web = "jasper.web.system_setup:main"
 jasper-chat-web = "jasper.web.chat_setup:main"
-jasper-system-soak = "jasper.cli.system_soak:main"
 jasper-declare-geometry = "jasper.cli.declare_geometry:main"
 jasper-mic-calibration = "jasper.cli.mic_calibration:main"
 jasper-settings = "jasper.cli.settings:main"
@@ -280,7 +277,6 @@ follow_imports = "skip"
 # Keep type debt explicit; remove entries as local type fixes land.
 module = [
     "jasper.accessories.bridge",
-    "jasper.active_speaker.calibration_level",
     "jasper.active_speaker.camilla_yaml",
     "jasper.active_speaker.commissioning_coordinator",
     "jasper.active_speaker.crossover_preview",

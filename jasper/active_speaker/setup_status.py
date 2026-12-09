@@ -15,7 +15,6 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Mapping
 
-from jasper.dsp_control.fanin_coupling import RING_PCM_DEVICES, TRANSPORT_RING
 from jasper.platform.json_fields import as_mapping
 from jasper.audio_routes.output_topology import OutputTopologyError
 from jasper.audio_routes.output_topology_store import load_output_topology_strict
@@ -64,49 +63,7 @@ def _idle_commissioning_summary() -> dict[str, Any]:
         "phase": "idle",
         "applied_profile_fingerprint": None,
         "last_failure_code": None,
-        # No topology resolved, so no transport to name (#2412): `null` rather
-        # than a guess, since asserting a transport for a box whose route could
-        # not be read is the half-fact this key exists to remove.
-        "transport": None,
     }
-
-
-def _commissioning_transport(topology: Any) -> str | None:
-    """Which transport this box's commissioning would emit on, or ``None``.
-
-    ONE token with the two ``driver_commission_*`` journal lines
-    (:data:`jasper.dsp_control.fanin_coupling.TRANSPORT_RING`), keyed on the same
-    :data:`~jasper.dsp_control.fanin_coupling.RING_PCM_DEVICES` membership and reading the
-    same chooser (``resolve_active_playback_device``). The shared thing is the
-    DERIVATION, not the input: ``prepare`` accepts a caller-supplied
-    ``playback_device=`` override, so the agreement is a convention this API
-    does not enforce.
-
-    SINGLE-TRANSPORT: this field is ``ring`` or ``None``, ADR-0100 having left
-    no second transport. ``None`` when the topology cannot be read or resolves
-    to no device — a device string that is not a ring end is reachable only
-    through an explicit lab/CI override. Rolefulness is deliberately NOT the
-    discriminator: a PASSIVE box resolves the active outputd lane and reports
-    ``ring`` exactly as a roleful one does, and the ACTIVE-endpoint marker takes
-    no part in the derivation at all.
-
-    The gate is the DAC PROFILE: ``resolve_output_layout`` names the ring when
-    the profile declares an active outputd lane. All five registered
-    ``DacProfile``s declare one, so the fall-through to no device is unreachable
-    from any shipped profile today.
-
-    ``AttributeError`` joins ``_READINESS_DERIVATION_ERRORS`` for this call
-    only: ``resolve_output_layout`` walks ``topology.hardware`` unguarded, so a
-    ``None`` or duck-typed topology raises a class no sibling derivation does,
-    and an observability field must never stop ``/system/snapshot`` answering.
-    """
-    from .playback_route import resolve_active_playback_device  # lazy: test_active_speaker_setup_status patches playback_route
-
-    try:
-        device, _source = resolve_active_playback_device(topology)
-    except (*_READINESS_DERIVATION_ERRORS, AttributeError):
-        return None
-    return TRANSPORT_RING if device in RING_PCM_DEVICES else None
 
 
 def _derive_commissioning_summary(
@@ -144,8 +101,6 @@ def _derive_commissioning_summary(
         "phase": phase,
         "applied_profile_fingerprint": applied_profile_fingerprint,
         "last_failure_code": last_failure_code,
-        # A device name without its transport is the half-fact behind #2412.
-        "transport": _commissioning_transport(topology),
     }
 
 

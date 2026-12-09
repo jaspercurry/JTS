@@ -2342,11 +2342,8 @@ def test_v2_session_start_ensures_preview_and_survives_start_over_then_reapply(
     # test_correction_crossover_reset.py's real-clear pattern). The other
     # measurement-journey artifacts route to tmp_path too so the real clear
     # never touches /var/lib/jasper.
-    for env_name in (
-        "JASPER_ACTIVE_SPEAKER_STAGED_METADATA_PATH",
-        "JASPER_ACTIVE_SPEAKER_PATH_SAFETY_EVIDENCE",
-    ):
-        monkeypatch.setenv(env_name, str(tmp_path / f"{env_name.lower()}.json"))
+    env_name = "JASPER_ACTIVE_SPEAKER_STAGED_METADATA_PATH"
+    monkeypatch.setenv(env_name, str(tmp_path / f"{env_name.lower()}.json"))
     monkeypatch.setattr(reset_flow, "handle_status", lambda *, capture=None: ({}, 200))
     monkeypatch.setattr(
         "jasper.web.correction_crossover_flow._build_envelope_logged",

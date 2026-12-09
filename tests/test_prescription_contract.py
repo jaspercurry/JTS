@@ -71,10 +71,10 @@ PLAIN_PROGRAMS = programs_for_topology(mono_output_topology())
 
 
 @pytest.mark.parametrize("layout,rear,digest", [
-    ("mono", False, "5bac4c18df6d352f522b3e8dae7428c34c91c14ee0753f38fdeccb67d7ae0eb1"),
-    ("mono", True, "026947b0b9f46278a2f103b41904747600a6abcddd9f3a3807ed73dcc0faf05c"),
-    ("stereo", False, "af9329fc0039b936cb9df1443d1d0b8a390070342bad301aa95a6baff82e1afc"),
-    ("stereo", True, "c4149f00fe19e93cd5c7c49e3a47d0f985dabc258e5bceda3240a1adcc4a7613"),
+    ("mono", False, "bdfa1d21b87eaed6226ecb00baeaa7480b9fb1705768bbb30044b731566b68d6"),
+    ("mono", True, "24008d77656d270444b37aeb3aaac8625c09e992e621f302b2be7894a8550333"),
+    ("stereo", False, "5da326c9cbd2641b616e15ccbef542ce5e3b63e7ab85d7fdb49c9c6d32aab228"),
+    ("stereo", True, "9871d862fb175d62e3b82328d02c689337cf5aa169db3827a518e78a1930bb75"),
 ])
 def test_contracts_publish_only_the_boxes_programs(round_bank, monkeypatch, capsys, layout, rear, digest):
     preset = _rear_pair(layout)[0].to_dict() if rear else _two_way_preset(layout)

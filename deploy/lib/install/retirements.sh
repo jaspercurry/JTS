@@ -30,6 +30,11 @@ JASPER_RETIRED_FILES=(
     "/usr/local/lib/jasper/jasper-apple-dongle.sh"
     "/var/lib/jasper/wake_corpus_bridge.env"
     "/var/lib/jasper/control_token"
+    "/etc/systemd/system/jasper-journal-review.service"
+    "/etc/systemd/system/jasper-journal-review.timer"
+    "/etc/systemd/system/timers.target.wants/jasper-journal-review.timer"
+    "/usr/local/sbin/jasper-journal-review"
+    "/var/lib/jasper/journal-review.state.json"
     "/usr/local/lib/jasper/install"
     "/usr/local/sbin/jasper-contained-build"
     "/opt/jasper/jasper_aec3"
@@ -46,6 +51,7 @@ JASPER_RETIRED_FILES=(
     "/var/lib/jasper-enhanced-aec"
     "/opt/jasper/.cache/enhanced-aec"
     "/opt/jasper/.cache/webrtc-aec3-v2"
+    "/var/lib/jasper/wifi_guardian.env"
     /opt/jasper/.venv/lib/python3*/site-packages/jasper_aec3
     /opt/jasper/.venv/lib/python3*/site-packages/jasper_aec3-*.dist-info
 )
@@ -60,6 +66,8 @@ JASPER_RETIRED_UNITS=(
     "jasper-usbgadget-forensics.service"
     "jasper-enhanced-aec-reconcile.path"
     "jasper-enhanced-aec-install.service"
+    "jasper-journal-review.timer"
+    "jasper-journal-review.service"
 )
 
 retire_leftovers() {

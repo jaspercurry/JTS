@@ -165,12 +165,10 @@ For a window of length T seconds, `1/T` is the nominal validity floor;
 numbers are not interchangeable. A capture's actual floor can exceed the
 nominal lower edge of a grading table.
 
-A detected reflection and a window capped at the search bound are different
-observations even if they produce the same window length. Keep `floor_source`,
-the early-feature ledger, and the pre/post-gate comparison visible. An early
-horn or baffle feature should not be assumed to be a room reflection. The
-historical P1a consult table and its tested detector parameters now live in
-[gating.py](../jasper/audio_measurement/gating.py); code owns those values.
+The window ends at the first bounce the declared rig geometry predicts, or at
+7 ms with no room declared; JTS does not search the impulse for a reflection.
+[gating.py](../jasper/audio_measurement/gating.py) owns those values. An early
+horn or baffle feature inside the window stays in the reading.
 
 Data below a gate's useful band cannot support a direct-sound flatness claim.
 That narrows the claim; it does not require an automatic near-field splice or

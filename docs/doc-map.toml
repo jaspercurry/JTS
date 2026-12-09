@@ -563,7 +563,6 @@ safety = "safe-ci"
 code = [
   "docs/testing-tooling.md",
   "jasper/cli/doctor/**",
-  "jasper/cli/system_soak.py",
   "jasper/tools/diagnostic.py",
   "scripts/fetch-pi-logs.sh",
   "scripts/tail-pi-logs.sh",

@@ -18,7 +18,7 @@ from typing import Any, Mapping, cast
 
 from jasper.audio_hardware.dac import (
     APPLE_USB_C_DONGLE_ID as APPLE_USB_C_DONGLE_DEVICE_ID,
-    DUAL_APPLE_USB_C_DAC_4CH_ID as DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID,
+    DUAL_APPLE_USB_C_DAC_4CH_ID,
     clock_domain_label_for as _dac_clock_domain_label_for,
     label_for as _dac_label_for,
     physical_output_count_for as _dac_physical_output_count_for,
@@ -44,9 +44,6 @@ from jasper.platform.speaker_layout import (
 SCHEMA_VERSION = 1
 
 OUTPUT_TOPOLOGY_KIND = "jts_output_topology"
-
-
-DUAL_APPLE_ACTIVE_DEVICE_ID = DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID
 
 OUTPUT_STATES = {"unused", "assigned", "blocked"}
 # Pure-data pairing intent recorded at commission time: "is this box meant to
@@ -94,7 +91,7 @@ def default_clock_domain_id(device_id: str, card_id: str | None = None) -> str:
     """
 
     device_id = normalize_output_device_id(device_id)
-    if device_id == DUAL_APPLE_USB_C_DAC_4CH_DEVICE_ID:
+    if device_id == DUAL_APPLE_USB_C_DAC_4CH_ID:
         return "profile:dual-apple-usb-c-dac-4ch"
     if card_id:
         return f"alsa:{_safe_id_fragment(card_id)}"

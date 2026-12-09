@@ -65,7 +65,6 @@ from jasper.active_speaker.crossover_v2.feature_classification import (
     LAB_ROW_UNCERTAINTY,
     ROOM,
     UNRESOLVED,
-    defect_boostable_at,
     read_feature_verdicts,
 )
 from jasper.active_speaker.crossover_v2.gate_sweep import (
@@ -1056,9 +1055,7 @@ def test_the_instrument_stamps_no_vertical_blindness_field(
         for row in artifact["rows"]:
             assert "vertical_blind" not in row
             assert "resolved_gates" in row
-    dip = read_feature_verdicts(dip_artifact)
-    vouching, _ = defect_boostable_at(dip, dip[0].freq_hz)
-    assert vouching is not None
+    assert read_feature_verdicts(dip_artifact)[0].classification == DEFECT_BOOSTABLE
 
 
 def test_the_artifact_states_every_threshold_it_used(peak_artifact):

@@ -232,8 +232,8 @@ def test_do_not_test_below_hz_is_retired_rather_than_derived() -> None:
 
     Collapsed onto the owner it would have fired on exactly the condition
     #2491 routes deliberately -- preview DISCLOSES a corner below the declared
-    floor, ``path_safety`` REFUSES it at load -- and blocking at preview makes
-    that load gate unreachable. What replaces it is strictly more reliable:
+    floor, the declared-floor gates REFUSE it at apply. What replaces it is
+    strictly more reliable:
     the disclosure and the gate both read one always-derived number, where the
     blocker only fired when a separate optional field happened to be declared
     (#2132's fail-open).
@@ -316,7 +316,7 @@ def test_a_code_default_may_unblock_but_never_refuses() -> None:
     """The never-nanny boundary (2026-08-14), kept intact under the new ruling.
 
     The stamped high-pass is what ``declared_protection_highpass_floor_hz``
-    reads into the preset clamp and the ``path_safety`` load gate. Inventing
+    reads into the preset clamp and the declared-floor gates. Inventing
     one where the operator declared nothing would refuse a design the household
     chose, on a number this module made up -- so a ``style_default`` limit is
     resolvable (above) but never stamped.

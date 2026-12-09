@@ -22,7 +22,7 @@ from jasper.audio_measurement.decay import (
 )
 from jasper.audio_measurement.deconv import DEFAULT_POST_ARRIVAL_MS
 from jasper.audio_measurement.excess_phase import GD_SPAN_OCT
-from jasper.audio_measurement.gating import FLOOR_MEASURED, PHASE_GATE_LEAD_MS, gate_impulse_response
+from jasper.audio_measurement.gating import PHASE_GATE_LEAD_MS
 from jasper.audio_measurement.analysis import smooth_fractional_octave
 from jasper.audio_measurement.program_analysis import polarity_label
 from jasper.audio_measurement.impulse_reading import (
@@ -97,11 +97,9 @@ def _number(value: float | None, digits: int) -> float | None:
 
 
 def impulse_report(read: TakeRead, *, span_ms: tuple[float, float] = (5.0, 100.0)) -> dict[str, Any]:
-    """The impulse around its arrival, its decay, and what its gate found."""
+    """The impulse around its arrival and its decay."""
     capture, rate = read.capture, read.capture.sample_rate
     shape = impulse_shape(capture.ir, rate, peak_index=capture.peak_idx)
-    _, fragment = gate_impulse_response(capture.ir, rate, direct_peak_idx=capture.peak_idx)
-    reflection = fragment.get("window_ms") if fragment.get("floor_source") == FLOOR_MEASURED else None
     start = max(0, shape.onset_index - round(span_ms[0] * rate / 1000))
     end = min(capture.ir.size, capture.peak_idx + round(span_ms[1] * rate / 1000) + 1)
     segment = capture.ir[start:end]
@@ -110,7 +108,6 @@ def impulse_report(read: TakeRead, *, span_ms: tuple[float, float] = (5.0, 100.0
         "onset_before_peak_ms": round(1000 * (capture.peak_idx - shape.onset_index) / rate, 3),
         "polarity": polarity_label(shape.polarity),
         "peak_to_noise_db": _number(shape.peak_to_noise_db, 1),
-        "reflection_free_ms": _number(reflection, 2),
         "etc_db": [{"ms": ms, "db": _number(db, 1)} for ms, db in shape.etc_db],
     }
     return {

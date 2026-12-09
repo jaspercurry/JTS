@@ -392,11 +392,6 @@ def cloud_position_record(
     session_id: str,
     gate_window_ms: float | None,
     gate_floor_source: str | None,
-    gate_disclosure: str | None,
-    gate_moved_rms_db: float | None,
-    gate_reflection_delay_ms: float | None,
-    gate_entanglement_floor_hz: float | None,
-    gate_entanglement_floor_source: str,
     validity_floor_hz: float | None,
     gating_applied: bool,
     summed_ripple_db: float | None,
@@ -410,27 +405,6 @@ def cloud_position_record(
 
     ``take_id`` is minted here so the session's evidence and the bundle's
     sidecar path name the same take.
-
-    ``gate_floor_source`` records WHY the gate window is what it is (#1966);
-    ``gating_applied`` alone cannot distinguish a window that stops at a found
-    reflection from one capped at the search bound. ``gate_disclosure`` is the
-    same fact as a sentence.
-
-    ``gate_moved_rms_db`` and ``gate_reflection_delay_ms`` are the two numbers
-    that sentence narrates, from the same
-    :mod:`~jasper.audio_measurement.gate_disclosure` record, so digits and
-    prose share a derivation. Both are ``None`` on an ungateable capture, and
-    the delay is ``None`` — never 0.0 — on a window capped at the search
-    ceiling. The delay is RELATIVE to the direct arrival, not the gating block's
-    absolute ``first_reflection_ms``.
-
-    ``gate_entanglement_floor_hz`` is the ROOM's floor at THIS seat and
-    ``gate_entanglement_floor_source`` says which of
-    :data:`~jasper.audio_measurement.gating.ENTANGLEMENT_SOURCES` timed it —
-    never one without the other (#3502). Banked per SEAT because it is derived
-    at the seat's own ``mark_distance_m``. ``unknown`` with a null floor is
-    ordinary on a rig whose first bounce lands while the direct sound is still
-    decaying.
 
     ``geometry`` is WHERE the microphone was, as fields rather than English:
     ``position_deg`` (``None`` where no bearing was commanded),
@@ -461,11 +435,6 @@ def cloud_position_record(
         "captured_at": captured_at,
         "gate_window_ms": gate_window_ms,
         "gate_floor_source": gate_floor_source,
-        "gate_disclosure": gate_disclosure,
-        "gate_moved_rms_db": gate_moved_rms_db,
-        "gate_reflection_delay_ms": gate_reflection_delay_ms,
-        "gate_entanglement_floor_hz": gate_entanglement_floor_hz,
-        "gate_entanglement_floor_source": gate_entanglement_floor_source,
         "validity_floor_hz": validity_floor_hz,
         "summed_ripple_db": summed_ripple_db,
         "glitch_detected": glitch_detected,

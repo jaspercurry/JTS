@@ -174,7 +174,6 @@ def test_audio_hardware_reconciler_is_installed_and_udev_triggered():
     unit = (REPO / "deploy" / "systemd" / "jasper-audio-hardware-reconcile.service").read_text()
     rule = (REPO / "deploy" / "udev" / "99-jasper-audio-hardware-reconcile.rules").read_text()
     outputd_active_lane = (REPO / "jasper" / "dsp_control" / "outputd_active_lane.py").read_text()
-    startup_load = (REPO / "jasper" / "active_speaker" / "startup_load.py").read_text()
     assert "deploy/systemd/jasper-audio-hardware-reconcile.service" in install_sh
     assert "deploy/bin/jasper-audio-hardware-reconcile" in install_sh
     assert "deploy/bin/jasper-output-hardware-hotplug" in install_sh
@@ -218,7 +217,6 @@ def test_audio_hardware_reconciler_is_installed_and_udev_triggered():
     # The cutover gate is width-aware and shared by the composite + single
     # active paths.
     assert "active_graph_width_out_of_range" in outputd_active_lane
-    assert "AUDIO_HARDWARE_RECONCILE_UNIT" in startup_load
 
 
 def test_voice_tts_socket_resolves_fanin_solo_and_outputd_when_bonded(monkeypatch):

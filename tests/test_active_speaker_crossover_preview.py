@@ -496,10 +496,9 @@ def test_a_corner_below_the_declared_low_limit_is_disclosed_here_and_refused_at_
     """#2491's architecture, now reached through ONE floor instead of two.
 
     This page is the household's confirm surface and stays advisory: it names
-    the conflict rather than blocking, and ``path_safety`` refuses the load
-    (pinned in tests/test_active_speaker_protection_floor.py). Blocking here
-    would make that gate unreachable, which is what removing the duplicate
-    do-not-test blocker avoids.
+    the conflict rather than blocking; the declared-floor gates refuse it at
+    apply (pinned in tests/test_active_speaker_protection_floor.py and
+    tests/test_crossover_declaration.py).
     """
 
     payload = build_crossover_preview(

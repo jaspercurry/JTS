@@ -128,8 +128,8 @@ def emit_active_speaker_baseline_config(
     preset.validate()
     # L0 emit gate (fail-closed), BEFORE any YAML is built: this is the graph
     # the routine apply transaction ships to a household, so a crossover below
-    # the tweeter's declared protection floor is refused here rather than left
-    # for the startup-load gate to catch on the next boot.
+    # the tweeter's declared protection floor is refused here, before any
+    # YAML exists.
     _assert_tweeter_crossover_honours_declared_floor(preset)
     linearization = linearization or {}
     playback_device = _yaml_string(playback_device, "playback_device")

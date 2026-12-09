@@ -449,7 +449,6 @@ jasper/service_state/spotify_router.py              Router.resolve_for_transport
                                        build_clients (PKCE)
 jasper/service_state/spotify_routing.py             resolve_target (cold-start device picker, normalise)
 jasper/web/spotify_setup.py           jasper-web HTTP service (PKCE wizard)
-jasper/cli/spotify_auth.py            CLI bootstrap (PKCE)
 jasper/tools/transport.py             AirPlay / Spotify / Bluetooth / no-source dispatch
 jasper/tools/spotify.py               spotify_play / spotify_queue (router-aware)
 deploy/nginx/jts-routes-common.conf   /spotify/ + /assistant/voice/ proxy

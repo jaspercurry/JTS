@@ -78,8 +78,8 @@ FC_SAME_HZ_TOL = 0.05
 SLOPE_SAME_DB_TOL = 0.005
 
 #: The role whose declared protection floor bounds a crossover corner, spelled
-#: as its three sibling gates spell it (``camilla_yaml``'s emit gate,
-#: ``path_safety``'s load gate, ``test_signal_plan``'s protective clamp).
+#: as its sibling gates spell it (``camilla_yaml``'s emit gate,
+#: ``test_signal_plan``'s protective clamp).
 _PROTECTED_ROLE = "tweeter"
 
 #: ``reason=`` slug of the apply path's below-floor refusal. Machine-readable
@@ -252,8 +252,8 @@ def declaration_change_for_candidate(
 def assert_crossover_honours_declared_floor(preset: Any) -> None:
     """Refuse a preset whose crossover is below the protected driver's floor.
 
-    The apply path's BOUNDARY re-check, on the same condition the emit gate and
-    the startup-load gate refuse, through the shared rule
+    The apply path's BOUNDARY re-check, on the same condition the emit gate
+    refuses, through the shared rule
     ``driver_protection.protection_highpass_floor_satisfied``: *at* the floor is
     legal, below it is refused, an undeclared floor is honoured unchanged, and a
     declared floor with no readable corner is refused.

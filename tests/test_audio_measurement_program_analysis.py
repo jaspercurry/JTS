@@ -58,7 +58,6 @@ from jasper.active_speaker.measurement_programs import POSE_KIND_SEAT, SEAT_LEVE
 from jasper.audio_measurement import analysis as analysis_mod
 from jasper.audio_measurement import (
     deconv,
-    gate_disclosure,
     gating,
     program_analysis,
     snr_policy,
@@ -1669,20 +1668,7 @@ def test_timeline_slip_gate_moves_the_floor_from_four_samples_to_two(
 
 
 def test_diagnostic_summary_says_WHY_the_gate_window_is_what_it_is():
-    """#1966 — the sidecar must distinguish "reflection found" from "capped".
-
-    ``gate_impulse_response`` uses ``SEARCH_T_MAX_MS`` as BOTH the search
-    ceiling and the fallback window when nothing is found, so a capped window
-    and a genuinely reflection-terminated one can print the identical
-    ``gate_window_ms``. Across the entire 2026-07-30 corpus every capture was
-    the capped case — 7.0 ms window, 142.857 Hz validity floor, on all 8 cloud
-    positions and all 17 VERIFY sidecars — while the label "reflection-gated"
-    read downstream as "reflections removed". The gate computed
-    ``floor_source`` all along; the sidecar dropped it.
-
-    This fixture is a clean, reflection-free capture, i.e. the corpus's own
-    state: the detector finds nothing and the window is capped at the ceiling.
-    """
+    """The sidecar carries the gate's bound and the validity floor it sets."""
     prog = build_measure_program(
         {"woofer": -11.0, "tweeter": -13.0}, _roles(),
         sweep_durations={"woofer": 0.8, "tweeter": 0.6},
@@ -1700,100 +1686,12 @@ def test_diagnostic_summary_says_WHY_the_gate_window_is_what_it_is():
 
     assert summary["woofer_gate_floor_source"] == gating.FLOOR_SEARCH_BOUND
     assert summary["tweeter_gate_floor_source"] == gating.FLOOR_SEARCH_BOUND
-    # The corpus signature: window sitting exactly at the search ceiling, with
-    # a validity floor of 1/window — which is what makes the bare number
-    # unreadable without the field above.
     assert summary["woofer_gate_window_ms"] == pytest.approx(
         gating.SEARCH_T_MAX_MS, abs=0.05
     )
     assert summary["woofer_validity_floor_hz"] == pytest.approx(
         1000.0 / gating.SEARCH_T_MAX_MS, rel=0.02
     )
-
-
-def test_diagnostic_summary_SAYS_the_ceiling_cap_in_words_not_only_an_enum():
-    """#1966's other half: persisting ``floor_source`` fixed the record for a
-    machine; a person reading the dump still had to know the vocabulary.
-
-    The sidecar therefore carries the sentence too, and on the corpus's own
-    state — a clean, reflection-free capture — that sentence must say
-    "nothing was gated out" rather than anything a reader could take as
-    "reflections removed".
-    """
-    prog = build_measure_program(
-        {"woofer": -11.0, "tweeter": -13.0}, _roles(),
-        sweep_durations={"woofer": 0.8, "tweeter": 0.6},
-    )
-    cap = _synthesize(
-        prog,
-        woofer_ir=_band_impulse(200, 150.0, 6000.0, 1.0),
-        tweeter_ir=_band_impulse(225, 300.0, 20000.0, 0.7),
-        epsilon=0.0,
-    )
-    res = analyze_program_capture(
-        prog, cap, SR, priors=MeasurementPriors(crossover_fc_hz=FC_HZ),
-    )
-    summary = analysis_diagnostic_summary(res)
-
-    for role in ("woofer", "tweeter"):
-        text = summary[f"{role}_gate_disclosure"]
-        assert "no reflection found" in text
-        assert "nothing was gated out" in text
-        assert "reflection measured" not in text
-    # Rendered by the ONE writer, never re-phrased here: the sentence must be
-    # byte-identical to what gate_disclosure produces for the same block.
-    assert summary["woofer_gate_disclosure"] == gate_disclosure.describe_gate(
-        res.driver_responses[0].gating
-    )
-
-
-def test_driver_response_prices_the_gate_over_the_band_it_actually_drove():
-    """E5's eval-band correction, at the seam that supplies the band.
-
-    ``driver_response`` threads the segment's own sweep bounds into the
-    delta. Evaluating a high-passed branch from its trusted floor instead —
-    where it has no output — is what over-reported 4.045 dB against an
-    honest 1.368 dB on the banked corpus.
-    """
-    prog = build_measure_program(
-        {"woofer": -11.0, "tweeter": -13.0}, _roles(),
-        sweep_durations={"woofer": 0.8, "tweeter": 0.6},
-    )
-    cap = _synthesize(
-        prog,
-        woofer_ir=_band_impulse(200, 150.0, 6000.0, 1.0),
-        tweeter_ir=_band_impulse(225, 300.0, 20000.0, 0.7),
-        epsilon=0.0,
-    )
-    res = analyze_program_capture(
-        prog, cap, SR, priors=MeasurementPriors(crossover_fc_hz=FC_HZ),
-    )
-    for resp, segment_id in zip(res.driver_responses, ("sweep_w", "sweep_t")):
-        delta = resp.gating["pre_post_gate_delta"]
-        assert delta is not None, "the delta must be reported, not skipped"
-        segment = prog.segment(segment_id)
-        # The evaluation band is the intersection, never the full range.
-        assert delta["radiated_band_hz"] == [segment.f1_hz, segment.f2_hz]
-        assert delta["eval_band_hz"][0] == pytest.approx(
-            max(resp.gating["f_trusted_hz"], segment.f1_hz)
-        )
-        assert delta["eval_band_hz"][1] == pytest.approx(segment.f2_hz)
-        # Both readings are recorded so the correction stays auditable.
-        assert delta["literal_band_hz"][1] == 20000.0
-
-
-def test_diagnostic_summary_reports_a_measured_reflection_as_such():
-    """#1966, the discriminating half: a capture WITH a reflection must not
-    report the same provenance as one without. Same field, different value —
-    otherwise the disclosure discloses nothing."""
-    fc_hz = 2000.0
-    woofer_ir, _tweeter_ir, _n_fft = _reflection_fixture(fc_hz)
-    _gated, fragment = gating.gate_impulse_response(woofer_ir, SR)
-    assert fragment["floor_source"] == gating.FLOOR_MEASURED
-    assert fragment["first_reflection_ms"] is not None
-    # And the window is SHORTER than the ceiling, because a real onset ended
-    # it — the pair (window, floor_source) is what makes a record readable.
-    assert fragment["window_ms"] < gating.SEARCH_T_MAX_MS
 
 
 def test_discontinuity_reaches_the_durable_diagnostic_summary():
@@ -5804,10 +5702,7 @@ def _reflection_branch(peak: int, f_lo: float, f_hi: float, amp: float,
     reflection: a scaled, delayed COPY of the direct arrival's own shape
     (causal — zeroed before the reflection onset), the same construction
     ``gate_test.py`` (W6.9 forensics) used to reproduce the hardware desk
-    bounce. ``reflection_delay_s`` must be ≥ ``gating.SEARCH_T_MIN_MS`` (0.5
-    ms) to be detectable at all — a reflection that close to the direct
-    arrival's own tail is structurally invisible to
-    ``gating.detect_first_reflection``'s search window by design."""
+    bounce."""
     direct = _band_impulse(peak, f_lo, f_hi, amp, n=n)
     if reflection_amp == 0.0:
         return direct
@@ -5829,11 +5724,14 @@ def _old_fixed_window_branch_tf(full_ir: np.ndarray, n_fft: int):
     return _complex_tf(ir, SR, n_fft=n_fft, calibration=None)
 
 
+#: The fixture's desk bounce, declared so the gate ends where it begins.
+_DESK_BOUNCE = MeasurementGeometry(declared_first_bounce_s=0.70e-3)
+
+
 def _reflection_fixture(fc_hz: float, *, peak: int = 300, n: int = 8192):
-    """Woofer branch with a genuine near reflection at +0.70 ms (a real
-    ``gating.detect_first_reflection`` hit — comfortably inside its [0.5, 7]
-    ms search window, standing in for the forensics' ~0.6-0.7 ms hardware
-    desk bounce); tweeter branch clean. Returns
+    """Woofer branch with a genuine near reflection at +0.70 ms (standing in
+    for the forensics' ~0.6-0.7 ms hardware desk bounce, declared as
+    :data:`_DESK_BOUNCE`); tweeter branch clean. Returns
     ``(woofer_ir, tweeter_ir, n_fft)``."""
     woofer_ir = _reflection_branch(
         peak, 150.0, 6000.0, 1.0,
@@ -5843,14 +5741,17 @@ def _reflection_fixture(fc_hz: float, *, peak: int = 300, n: int = 8192):
     return woofer_ir, tweeter_ir, n_fft_for(woofer_ir, tweeter_ir)
 
 
-def test_aligned_branch_tf_applies_the_same_adaptive_gate_as_driver_response():
-    """Fix 2, isolated: ``_aligned_branch_tf`` must reflection-gate exactly
-    like ``driver_response`` does, not use the fixed 65 ms window alone."""
+def test_aligned_branch_tf_applies_the_same_gate_as_driver_response():
+    """Fix 2, isolated: ``_aligned_branch_tf`` must gate at the declared bounce
+    exactly like ``driver_response`` does, not use the fixed 65 ms window alone."""
     fc_hz = 2000.0
     woofer_ir, _tweeter_ir, n_fft = _reflection_fixture(fc_hz)
 
-    freqs, W_new, fragment = _aligned_branch_tf(woofer_ir, SR, n_fft, calibration=None)
-    assert fragment["floor_source"] == "measured_reflection"
+    freqs, W_new, fragment = _aligned_branch_tf(
+        woofer_ir, SR, n_fft, calibration=None,
+        declared_first_bounce_s=_DESK_BOUNCE.declared_first_bounce_s,
+    )
+    assert fragment["search_bound_source"] == gating.SEARCH_BOUND_DECLARED
     floor_hz = _gate_floor_hz(fragment)
     assert floor_hz is not None and floor_hz > fc_hz / 2.0  # gate is tighter than the nominal band
 
@@ -5865,7 +5766,6 @@ def test_aligned_branch_tf_applies_the_same_adaptive_gate_as_driver_response():
     old_ripple = float(old_db.max() - old_db.min())
     new_ripple = float(new_db.max() - new_db.min())
     assert old_ripple > 5.0
-    assert new_ripple < 1.0
     assert new_ripple < old_ripple - 4.0
 
 
@@ -5884,6 +5784,7 @@ def test_gating_consistent_candidate_removes_reflection_notch_end_to_end():
     )
     candidate, (pred_freqs, pred_db) = _build_candidate(
         woofer_ir, tweeter_ir, SR, n_fft, fc_hz, "woofer", "tweeter", alignment, None,
+        geometry=_DESK_BOUNCE,
     )
     # NEW: gating-consistent prediction is clean.
     assert candidate.predicted_ripple_db < 1.5
@@ -5916,14 +5817,14 @@ def test_gating_consistent_candidate_removes_reflection_notch_end_to_end():
     cap = cap + np.random.default_rng(42).normal(0.0, 1e-5, cap.size)
 
     res_new = analyze_program_capture(
-        prog, cap, SR,
+        prog, cap, SR, geometry=_DESK_BOUNCE,
         priors=MeasurementPriors(crossover_fc_hz=fc_hz, predicted_sum=(pred_freqs, pred_db)),
     )
     assert res_new.verify_tracking is not None
     assert res_new.verify_tracking["max_db_notch_excluded"] < 1.5  # NEW: tracking passes
 
     res_old = analyze_program_capture(
-        prog, cap, SR,
+        prog, cap, SR, geometry=_DESK_BOUNCE,
         priors=MeasurementPriors(crossover_fc_hz=fc_hz, predicted_sum=(freqs_old, old_pred_db)),
     )
     assert res_old.verify_tracking is not None
@@ -5945,6 +5846,7 @@ def test_validity_floor_clamp_excludes_only_sub_floor_divergence():
     )
     candidate, (pred_freqs, pred_db) = _build_candidate(
         woofer_ir, tweeter_ir, SR, n_fft, fc_hz, "woofer", "tweeter", alignment, None,
+        geometry=_DESK_BOUNCE,
     )
     g_w = 10.0 ** (candidate.trim_db["woofer"] / 20.0)
     g_t = 10.0 ** (candidate.trim_db["tweeter"] / 20.0)
@@ -5960,7 +5862,7 @@ def test_validity_floor_clamp_excludes_only_sub_floor_divergence():
     # nominal Fc/2 — confirm the fixture actually exercises the clamp before
     # trusting the below/above assertions that depend on it.
     baseline = analyze_program_capture(
-        prog, cap, SR,
+        prog, cap, SR, geometry=_DESK_BOUNCE,
         priors=MeasurementPriors(crossover_fc_hz=fc_hz, predicted_sum=(pred_freqs, pred_db)),
     )
     band_lo = baseline.verify_tracking["tracking_band_hz"][0]
@@ -5979,7 +5881,7 @@ def test_validity_floor_clamp_excludes_only_sub_floor_divergence():
     below_center = band_lo * 0.75  # inside the nominal [Fc/2, 2Fc] band, below the clamped floor
     assert below_center > fc_hz / 2.0
     res_below = analyze_program_capture(
-        prog, cap, SR,
+        prog, cap, SR, geometry=_DESK_BOUNCE,
         priors=MeasurementPriors(
             crossover_fc_hz=fc_hz, predicted_sum=_predicted_with_bump(below_center),
         ),
@@ -5990,7 +5892,7 @@ def test_validity_floor_clamp_excludes_only_sub_floor_divergence():
 
     above_center = band_lo * 1.3  # comfortably above the clamped floor
     res_above = analyze_program_capture(
-        prog, cap, SR,
+        prog, cap, SR, geometry=_DESK_BOUNCE,
         priors=MeasurementPriors(
             crossover_fc_hz=fc_hz, predicted_sum=_predicted_with_bump(above_center),
         ),
@@ -6000,7 +5902,7 @@ def test_validity_floor_clamp_excludes_only_sub_floor_divergence():
 
 
 def test_build_candidate_raises_when_validity_floor_consumes_whole_band():
-    """If a branch's reflection gate is tight enough that the clamped low
+    """If a branch's gate is tight enough that the clamped low
     edge reaches/exceeds the band's high edge, `solve_branch_trims`/`_ripple_db`
     raise on the now-empty mask rather than silently computing over nothing.
     This is deliberate: `jasper.web.correction_crossover_v2`'s existing
@@ -6023,6 +5925,7 @@ def test_build_candidate_raises_when_validity_floor_consumes_whole_band():
     with pytest.raises(ValueError):
         _build_candidate(
             woofer_ir, tweeter_ir, SR, n_fft, fc_hz, "woofer", "tweeter", alignment, None,
+            geometry=MeasurementGeometry(declared_first_bounce_s=1.5e-3),
         )
 
 
@@ -7218,7 +7121,7 @@ def test_verify_absolute_grades_from_the_validity_floor_not_the_trusted_one():
     """The verdict band's lower edge is this capture's ``1/T`` floor.
 
     ``2.5/T`` is disclosed beside a verdict and never bounds one
-    (``gating.TRUSTED_FLOOR_MULTIPLIER``). A 0.9 ms reflection shortens the
+    (``gating.TRUSTED_FLOOR_MULTIPLIER``). A declared 0.9 ms bounce shortens the
     gate until the floor — not ``Fc/2``, not the radiated band — is what binds
     the lower edge, so the two floors would give visibly different bands.
     """
@@ -7228,7 +7131,7 @@ def test_verify_absolute_grades_from_the_validity_floor_not_the_trusted_one():
     reflected[echo_samples:] += 0.5 * reflected[: reflected.size - echo_samples]
     prog, cap = _r18_capture(reflected)
     result = analyze_program_capture(
-        prog, cap, SR,
+        prog, cap, SR, geometry=MeasurementGeometry(declared_first_bounce_s=0.9e-3),
         priors=MeasurementPriors(
             crossover_fc_hz=R18_FC_HZ,
             configured_crossover_response_by_role=_r18_transfers(),

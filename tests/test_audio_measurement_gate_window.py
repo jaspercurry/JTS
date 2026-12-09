@@ -30,10 +30,9 @@ def _synthetic_ir(
 ) -> np.ndarray:
     """Direct arrival, a baffle-scale early copy, a reflection, and a tail.
 
-    The early copy sits 0.25 ms after the peak — inside the window and below
-    :data:`~jasper.audio_measurement.gating.SEARCH_T_MIN_MS`, so it is never
-    gated out — which is what gives the gated spectrum structure for a
-    numeric pin to be about.
+    The early copy (0.25 ms) and the reflection (5 ms) both sit inside the
+    7 ms window, which gives the gated spectrum structure for a numeric pin
+    to be about.
     """
     ir = np.zeros(length, dtype=np.float32)
     ir[peak_idx] = 1.0
@@ -121,8 +120,8 @@ def test_gated_spectrum_of_a_known_ir_is_pinned() -> None:
     freqs = np.fft.rfftfreq(1 << 16, d=1.0 / RATE)
     db = 20.0 * np.log10(np.abs(spectrum))
 
-    assert fragment["window_ms"] == pytest.approx(4.9167, abs=1e-3)
-    assert fragment["floor_source"] == "measured_reflection"
-    for hz, expected_db in ((1000.0, 2.2552), (5000.0, 0.8998)):
+    assert fragment["window_ms"] == pytest.approx(7.0, abs=1e-3)
+    assert fragment["floor_source"] == "search_span_bound"
+    for hz, expected_db in ((1000.0, 3.6097), (5000.0, 2.8721)):
         index = int(np.argmin(np.abs(freqs - hz)))
         assert db[index] == pytest.approx(expected_db, abs=5e-3)
