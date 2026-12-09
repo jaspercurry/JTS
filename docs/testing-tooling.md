@@ -152,7 +152,7 @@ python3 scripts/check-provenance.py
   surface; host-specific no-op decisions still live inside each step.
 - `check-provenance.py` validates [`deploy/provenance.toml`](../deploy/provenance.toml)
   against `deploy/install.sh`, Python direct-URL dependencies, and the
-  wake/DTLN model registries. Run it when touching install/build downloads.
+  wake model registries. Run it when touching install/build downloads.
 
 ---
 
@@ -297,7 +297,7 @@ assumptions — score them offline instead of ingesting them here.
 
 Both use the AEC bridge's debug-record mode (`JASPER_AEC_DEBUG_RECORD_DIR`, see
 [`jasper/cli/aec_bridge.py`](../jasper/cli/aec_bridge.py) `_aec_loop` — three
-time-aligned WAVs: `mic_ch1` raw chip, `aec_output` post-AEC3, `ref` playback
+time-aligned WAVs: `mic_ch1` capture lane, `aec_output` pre-gain primary chip beam, `ref` playback
 reference) through one helper, `aec_debug_record_capture` in
 [`scripts/_lib.sh`](../scripts/_lib.sh), and stop `jasper-voice` during
 capture. Outputs are renamed `aec-off.wav` / `aec-on.wav` / `reference.wav`.
