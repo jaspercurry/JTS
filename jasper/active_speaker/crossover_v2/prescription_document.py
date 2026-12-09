@@ -18,7 +18,6 @@ from jasper.active_speaker.candidate_bank import BankedCandidate, CandidateBankR
 from jasper.active_speaker.alignment_evidence import commissioning_alignment, round_alignment
 from jasper.active_speaker.baseline_profile import load_applied_baseline_profile_state
 from jasper.active_speaker.candidate_parts import COMPOSITION_INVALID, candidate_from_applied_profile, compose_candidate, program_charge_db
-from jasper.active_speaker.linearization_fit import linearization_filters_by_role
 from ..measured_crossover_candidate import (
     MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError,
 )
@@ -42,7 +41,6 @@ from . import topology_prescription as topology
 from .capture_prediction import capture_prediction
 from .contracts import DRIVER_ROLE_WOOFER
 from .forward_model import ForwardModelError
-from .evidence_packet.readers import packet_feature_classifications
 from .journey import PHASE_MEASURE
 from .pose_curve import WINDOW_GATED
 from .position_cycle import take_curves
@@ -224,8 +222,6 @@ def _judge_section(name: str, raw: Mapping[str, Any], *, base: BankedCandidate,
             raw, packet_fingerprint=packet.get("packet_fingerprint"),
             passbands_hz=speaker["driver"]["bounds"]["passbands_hz"],
             speaker_roles=required_driver_roles(base.candidate.source_preset.way_count),
-            classifications=packet_feature_classifications(packet),
-            incumbent_filters=linearization_filters_by_role(base.candidate.linearization),
         )
         assert prescription is not None
         fields = driver.driver_prescription_to_candidate_fields(prescription, fitted=None)

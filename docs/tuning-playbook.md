@@ -674,7 +674,6 @@ Speaker
 | driver.filters_per_role | 8 | count | contract.speaker.driver.bounds.max_filters_per_role |
 | driver.shelf_rule | "leading a role's chain, or -- a Highshelf only -- ending it after a Lowshelf lead. Anywhere else the emitter cannot name the filter and the document is refused. Peaking sits anywhere" | rule | contract.speaker.driver.bounds.shelf_rule |
 | driver.shelf_Q | 0.7071067811865475 | Q | contract.speaker.driver.bounds.shelf_q |
-| driver.subaudible_below | 0.5 | dB | contract.speaker.driver.disclosures.subaudible_below_db |
 | driver.declared_tilt | {"type":"number","minimum":-3.0,"maximum":3.0} | dB/octave | contract.speaker.driver.schema.properties.declared_tilt_db_per_octave |
 | blend.passband | null | Hz | contract.speaker.blend.bounds.band_hz |
 | blend.cut_Q | [0.0001,1000000.0] | Q | contract.speaker.blend.bounds.q_range_cut |
