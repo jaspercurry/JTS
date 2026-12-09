@@ -391,7 +391,7 @@ def _wake_loop_with_legs(*tokens):
 def test_session_status_reports_armed_legs_triple():
     """session_status surfaces the actually-armed leg tokens (runtime
     truth, in jasper.playback_state.wake_legs order) so a startup leg-skip is visible in
-    /state.voice — /aec only shows configured intent from aec_mode.env."""
+    /state.voice."""
     wl = _wake_loop_with_legs("on", "off", "dtln")
     assert wl.session_status()["wake_legs"] == ["on", "off", "dtln"]
 

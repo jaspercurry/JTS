@@ -51,7 +51,6 @@ def test_flex_linear_6ch_variant_has_no_production_beam_plan(
     assert profile.geometry == "linear"
     assert profile.chip_beam_plan is None
     assert profile.chip_aec_supported is False
-    assert profile.recommended_profile == "xvf_chip_aec"
     assert "no validated production chip beam plan" in profile.reason
 
 

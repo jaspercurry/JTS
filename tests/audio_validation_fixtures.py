@@ -16,12 +16,6 @@ NOW = datetime(2026, 6, 1, 16, 0, tzinfo=timezone.utc)
 def _active_chip_inputs() -> dict:
     return {
         "now": NOW,
-        "mode_env": {
-            "JASPER_AEC_MODE": "auto",
-            "JASPER_WAKE_LEG_RAW": "1",
-            "JASPER_WAKE_LEG_DTLN": "0",
-            "JASPER_WAKE_LEG_CHIP_AEC": "1",
-        },
         "system_env": {
             "JASPER_MIC_DEVICE": "udp:9876",
             "JASPER_AEC_MIC_DEVICE": "Array",
