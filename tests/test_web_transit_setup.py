@@ -25,6 +25,7 @@ import urllib.parse
 import pytest
 
 from jasper.platform import atomic_io
+from jasper.service_state.location_state import parse_home_location
 from jasper.web import transit_page, transit_setup
 from jasper.web._common import RESTART_CLAUSE, RestartOutcome
 
@@ -36,16 +37,18 @@ TOKEN = "x" * 43
 
 # ---- Coords fixtures ------------------------------------------------------
 # Midtown Manhattan is inside the NYC bbox (subway + bus + Citi Bike cards render);
-# London is outside every provider's bbox (no-coverage card).
+# London is outside every provider's bbox (no-coverage card). `_render` reads
+# the home location from these weather keys, as the handler reads weather.env.
 NYC_STATE = {
-    "JASPER_TRANSIT_LAT": "40.76",
-    "JASPER_TRANSIT_LON": "-73.99",
-    "JASPER_TRANSIT_DISPLAY_NAME": "Midtown, Manhattan",
+    "JASPER_WEATHER_LAT": "40.76",
+    "JASPER_WEATHER_LON": "-73.99",
+    "JASPER_WEATHER_DISPLAY_NAME": "Midtown, Manhattan",
 }
+NYC_COORDS = (40.76, -73.99)
 LONDON_STATE = {
-    "JASPER_TRANSIT_LAT": "51.5",
-    "JASPER_TRANSIT_LON": "-0.1",
-    "JASPER_TRANSIT_DISPLAY_NAME": "London",
+    "JASPER_WEATHER_LAT": "51.5",
+    "JASPER_WEATHER_LON": "-0.1",
+    "JASPER_WEATHER_DISPLAY_NAME": "London",
 }
 
 
@@ -70,6 +73,7 @@ def _render(
     return transit_setup.index_html(
         state,
         TOKEN,
+        home=parse_home_location(state),
         routes_state=routes_state,
         status_msg=flash,
         back_href=back_href,
@@ -116,39 +120,29 @@ def test_transit_page_loads_es_module_not_inline_script():
 # ---- Forms keep CSRF + their POST actions ---------------------------------
 
 
-def test_geocode_form_carries_csrf_field():
-    out = _render({})  # cold state shows the address form
-    assert 'action="geocode"' in out
-    assert 'method="post"' in out
-    # csrf_field_html renders a hidden input named csrf_token.
-    assert 'name="csrf_token"' in out
-    assert 'value="' + TOKEN + '"' in out
-
-
 def test_save_and_clear_forms_carry_csrf(stub_gbfs):
     out = _render(NYC_STATE)
     assert 'action="save" id="save-form"' in out
     assert 'action="clear" id="clear-form"' in out
     # Both POST forms include the hidden CSRF field.
     assert out.count('name="csrf_token"') >= 2
+    assert 'value="' + TOKEN + '"' in out
 
 
-def test_forms_use_canonical_field_and_button_vocabulary():
-    out = _render({})
+def test_forms_use_canonical_field_and_button_vocabulary(stub_gbfs):
+    out = _render(NYC_STATE)
     assert 'class="field"' in out
-    assert 'class="form-actions"' in out
     assert 'class="btn btn--primary"' in out
 
 
 # ---- Provider cards + conditional logic preserved ------------------------
 
 
-def test_cold_state_shows_only_address_input():
+def test_no_home_location_shows_only_weather_page_link():
     out = _render({})
-    assert "Where you are" in out
-    assert 'name="address"' in out
-    # No provider cards before coords.
+    assert f'href="{transit_page.HOME_LOCATION_HREF}"' in out
     assert "provider-card" not in out
+    assert "<form" not in out
 
 
 def test_with_coords_renders_subway_card_and_locked_bus_card(stub_gbfs):
@@ -225,12 +219,11 @@ def test_outside_coverage_shows_no_coverage_card():
     assert "NYC Subway" not in out
 
 
-def test_advanced_section_present_in_every_state(stub_gbfs):
-    for state in ({}, NYC_STATE, LONDON_STATE):
+def test_advanced_stop_overrides_present_with_a_home_location(stub_gbfs):
+    for state in (NYC_STATE, LONDON_STATE):
         out = _render(state)
-        assert 'class="disclosure advanced-coords"' in out
-        # Manual lat/lon override form still posts to geocode.
-        assert 'name="manual_lat"' in out
+        assert 'class="disclosure advanced-stops"' in out
+        assert 'name="nyc_subway_stop"' in out
 
 
 def test_flash_renders_canonical_banner():
@@ -240,8 +233,8 @@ def test_flash_renders_canonical_banner():
     assert "banner--ok" in _render({}, flash="Saved. Voice daemon restarting.")
     assert "banner--ok" in _render({}, flash="Cleared transit settings. Voice restarting.")
     assert "banner--danger" in _render({}, flash="MTA BusTime rejected that key (probe failed).")
-    # A neutral flash (e.g. the geocode "Found location: …") -> info banner.
-    assert "banner--info" in _render({}, flash="Found location: Midtown")
+    # A neutral flash -> info banner.
+    assert "banner--info" in _render({}, flash="Default travel mode must be transit, drive, walk, or bicycle.")
     # No flash → no banner element.
     assert 'class="banner' not in _render({})
 
@@ -391,97 +384,6 @@ def test_post_clear_removes_routes_secret_file(tmp_path, monkeypatch):
     assert not (tmp_path / "google_routes.env").exists()
 
 
-# ---- City-pack toggle (PR2) -----------------------------------------------
-
-
-def test_cities_section_renders_with_nyc_toggle_on_by_default(stub_gbfs):
-    # Unset JASPER_TRANSIT_CITIES => all packs enabled (legacy default), so
-    # the NYC toggle renders checked and the provider cards show.
-    out = _render(NYC_STATE)
-    assert 'id="cities-form"' in out
-    assert 'name="city_nyc"' in out
-    # The NYC toggle is checked when the pack is enabled.
-    assert "checked" in out.split('name="city_nyc"')[1][:40]
-    assert "covers your location" in out
-    assert 'id="save-form"' in out  # provider cards render for the enabled city
-
-
-def test_cities_toggle_off_gates_provider_cards_and_shows_nudge():
-    # NYC present but turned off (explicit empty value => no packs).
-    state = {**NYC_STATE, "JASPER_TRANSIT_CITIES": ""}
-    out = _render(state)
-    assert 'id="cities-form"' in out
-    # Toggle renders UNchecked, and the geocode-driven "available here" nudge
-    # invites turning it on.
-    assert "checked" not in out.split('name="city_nyc"')[1][:40]
-    assert "available at your location" in out
-    # With the only covering city off, local provider cards are gated out, but
-    # the global Google Routes card remains configurable.
-    assert "Travel time" in out
-    assert "NYC Subway" not in out
-    assert 'id="save-form"' in out
-
-
-def test_cities_section_carries_csrf(stub_gbfs):
-    out = _render(NYC_STATE)
-    form = out.split('id="cities-form"')[1].split("</form>")[0]
-    assert "csrf_token" in form
-
-
-def test_post_cities_enables_pack_writes_env_and_restarts(tmp_path, monkeypatch):
-    restarts: list[None] = []
-    monkeypatch.setattr(
-        transit_setup, "restart_voice_daemon", lambda: RestartResult(restarts.append(None) or RestartOutcome.RAN),
-    )
-    # Seed coords so the round-trip preserves them alongside the new toggle.
-    atomic_io.write_env_file(
-        str(tmp_path / "transit.env"), dict(NYC_STATE), mode=0o640,
-    )
-    token = "z" * 64
-    body = ("csrf_token=" + token + "&city_nyc=on").encode()
-    h, _ = make_real_handler(_handler_cls(tmp_path), "/cities", body=body, headers={"Cookie": "jts_csrf=" + token})
-    h.do_POST()
-    assert h.status == int(http.HTTPStatus.SEE_OTHER)
-    assert restarts == [None]
-    saved = transit_setup._load_state(str(tmp_path / "transit.env"))
-    assert saved["JASPER_TRANSIT_CITIES"] == "nyc"
-    assert saved["JASPER_TRANSIT_LAT"] == NYC_STATE["JASPER_TRANSIT_LAT"]  # coords kept
-
-
-def test_post_cities_uncheck_all_writes_empty_value(tmp_path, monkeypatch):
-    # Unchecking every city must persist an EXPLICIT empty value (present, not
-    # absent) so enabled_pack_ids reads it as "no cities" rather than falling
-    # back to the absent-key "all" default. This is the toggle's whole point.
-    monkeypatch.setattr(transit_setup, "restart_voice_daemon", lambda: RestartResult(RestartOutcome.RAN))
-    atomic_io.write_env_file(
-        str(tmp_path / "transit.env"),
-        {**NYC_STATE, "JASPER_TRANSIT_CITIES": "nyc"},
-        mode=0o640,
-    )
-    token = "z" * 64
-    body = ("csrf_token=" + token).encode()  # no city_* fields => all off
-    h, _ = make_real_handler(_handler_cls(tmp_path), "/cities", body=body, headers={"Cookie": "jts_csrf=" + token})
-    h.do_POST()
-    assert h.status == int(http.HTTPStatus.SEE_OTHER)
-    saved = transit_setup._load_state(str(tmp_path / "transit.env"))
-    assert saved["JASPER_TRANSIT_CITIES"] == ""
-    # And that empty value resolves to zero enabled packs.
-    from jasper import transit
-    assert transit.enabled_pack_ids(saved) == ()
-
-
-def test_post_cities_rejects_bad_csrf(tmp_path, monkeypatch):
-    restarts: list[None] = []
-    monkeypatch.setattr(
-        transit_setup, "restart_voice_daemon", lambda: RestartResult(restarts.append(None) or RestartOutcome.RAN),
-    )
-    body = b"csrf_token=" + b"a" * 64 + b"&city_nyc=on"
-    h, _ = make_real_handler(_handler_cls(tmp_path), "/cities", body=body, headers={"Cookie": "jts_csrf=" + "b" * 64})
-    h.do_POST()
-    assert h.status == int(http.HTTPStatus.FORBIDDEN)
-    assert restarts == []
-
-
 # ---- Secret scrubbing on broad-except paths (DA-0035) ---------------------
 # An unanticipated (non-TransitError) exception whose repr embeds the live
 # BusTime key in a ?key=... URL must be scrubbed before it reaches either the
@@ -507,8 +409,8 @@ def _fake_bus_provider(exc: Exception) -> SimpleNamespace:
 
 def test_bus_card_scrubs_key_from_error_banner():
     provider = _fake_bus_provider(RuntimeError(f"boom {_LEAKY_URL}"))
-    state = {**NYC_STATE, "JASPER_MTA_BUSTIME_KEY": _SECRET_KEY}
-    html_out = transit_page._bus_card_html(provider, state)
+    state = {"JASPER_MTA_BUSTIME_KEY": _SECRET_KEY}
+    html_out = transit_page._bus_card_html(provider, state, NYC_COORDS)
     assert _SECRET_KEY not in html_out
     assert html.escape(transit_page.redact_secrets(_LEAKY_URL)) in html_out
 
@@ -529,9 +431,9 @@ def _assert_one_scrubbed_warning(caplog, logger_name: str) -> None:
 
 def test_bus_card_scrubs_key_from_log(caplog):
     provider = _fake_bus_provider(RuntimeError(f"boom {_LEAKY_URL}"))
-    state = {**NYC_STATE, "JASPER_MTA_BUSTIME_KEY": _SECRET_KEY}
+    state = {"JASPER_MTA_BUSTIME_KEY": _SECRET_KEY}
     with caplog.at_level("WARNING"):
-        transit_page._bus_card_html(provider, state)
+        transit_page._bus_card_html(provider, state, NYC_COORDS)
     _assert_one_scrubbed_warning(caplog, transit_page.logger.name)
 
 
@@ -556,6 +458,6 @@ def test_citibike_card_scrubs_url_from_error_banner(monkeypatch):
         credentials=[],
         find_stops_near=_raise,
     )
-    html_out = transit_page._citibike_card_html(provider, NYC_STATE)
+    html_out = transit_page._citibike_card_html(provider, {}, NYC_COORDS)
     assert _SECRET_KEY not in html_out
     assert html.escape(transit_page.redact_secrets(_LEAKY_URL)) in html_out

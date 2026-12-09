@@ -11,10 +11,15 @@ so the test suite stays offline.
 """
 from __future__ import annotations
 
+import asyncio
+from types import SimpleNamespace
+
 import httpx
 import pytest
 
 from jasper import transit
+from jasper.tools import ToolRegistry
+from jasper.tools.packs import TOOL_PACKS, register_packs
 from jasper.transit import base
 from jasper.transit.providers import nyc_bus, nyc_subway
 
@@ -424,3 +429,92 @@ def test_enumerate_live_routes_skips_visits_with_blank_line_names():
 # Tests for BusClient live in test_bus.py — this one verifies the
 # provider side hasn't regressed: validate_credentials must propagate
 # the error message without caching a False answer.
+
+
+# ---- Runtime: active_transit + the tool-pack switch (ADR-0459) -------------
+
+
+@pytest.mark.parametrize(("env", "disabled_packs", "registered"), [
+    ({"JASPER_SUBWAY_STATION_ID": "127"}, frozenset(), True),
+    ({}, frozenset(), False),
+    ({"JASPER_SUBWAY_STATION_ID": "127"}, frozenset({"nyc-transit"}), False),
+])
+def test_transit_tools_follow_provider_config_and_tool_pack(
+    env, disabled_packs, registered,
+):
+    active = transit.active_transit(env)
+    assert active.configured is bool(env)
+    reg = ToolRegistry()
+    transit_pack = next(p for p in TOOL_PACKS if p.name == "transit")
+    register_packs(
+        reg, SimpleNamespace(transit_tools=active.tools),
+        disabled=frozenset(), disabled_packs=disabled_packs,
+        packs=[transit_pack],
+    )
+    assert ("get_subway_arrivals" in reg.tools) is registered
+
+
+def test_active_transit_isolates_a_failing_provider(monkeypatch):
+    # The daemon builds transit before its main try/except: a provider whose
+    # build_client or make_tools raises must degrade to "no tools for that
+    # provider", not crash the daemon.
+    def _good_tool():
+        return None
+
+    class _Good:
+        id = "good"
+
+        def build_client(self, env):
+            return object()
+
+        def make_tools(self, client):
+            return [_good_tool]
+
+    class _BuildBoom:
+        id = "build_boom"
+
+        def build_client(self, env):
+            raise RuntimeError("build kaboom")
+
+        def make_tools(self, client):
+            return [_good_tool]
+
+    class _ToolsBoom:
+        id = "tools_boom"
+
+        def build_client(self, env):
+            return object()
+
+        def make_tools(self, client):
+            raise ImportError("lazy import kaboom")
+
+    monkeypatch.setattr(transit, "REGISTRY", (_BuildBoom(), _ToolsBoom(), _Good()))
+    result = transit.active_transit({})
+    assert result.tools == [_good_tool]
+    assert result.configured is True
+    # _ToolsBoom built a client before make_tools raised; it is still owned
+    # for cleanup.
+    assert result.provider_ids == ("tools_boom", "good")
+    assert len(result.clients) == 2
+
+
+def test_active_transit_aclose_is_duck_typed_and_failure_safe():
+    closed: list[str] = []
+
+    class _Pooled:
+        async def aclose(self):
+            closed.append("ok")
+
+    class _PerCall:
+        pass
+
+    class _Broken:
+        async def aclose(self):
+            raise RuntimeError("boom")
+
+    result = transit.ActiveTransit(
+        tools=[], configured=False,
+        clients=[_Pooled(), _PerCall(), _Broken()], provider_ids=(),
+    )
+    asyncio.run(result.aclose())
+    assert closed == ["ok"]

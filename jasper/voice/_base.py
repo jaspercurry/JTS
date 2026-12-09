@@ -404,7 +404,7 @@ class BaseLiveTurn:
     def clear_interrupted(self) -> None:
         self._interrupt_event.clear()
 
-    def request_local_interrupt(self) -> None:
+    def request_local_interrupt(self, on_settled: Callable[..., None] | None = None) -> None:
         self._interrupt_event.set()
 
     def audio_chunks_pending(self) -> int:

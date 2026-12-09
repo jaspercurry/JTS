@@ -35,7 +35,7 @@ from tests.volume_coordinator_fixtures import (
 )
 
 from jasper.device_probe import bluealsa_probe
-from jasper.audio_control import camilla, renderer, volume_process
+from jasper.audio_control import camilla, volume_process
 from jasper.service_state import spotify_router as spotify_router_mod
 from jasper.audio_control import volume_push_sources as vps_mod
 from jasper.service_state.accounts import Account
@@ -619,10 +619,10 @@ async def test_observe_revalidates_active_source_at_mutation_boundary(tmp_path):
 
 async def test_initialize_first_boot_uses_default(tmp_path):
     coord, cam, persistence = _coord(tmp_path, active={})
-    target, reason = await coord.initialize(first_boot_default_pct=42)
-    assert target == 42
+    target, reason = await coord.initialize()
+    assert target == FIRST_BOOT_DEFAULT_PCT
     assert "first-boot" in reason
-    _assert_persisted(persistence, level=42)
+    _assert_persisted(persistence, level=FIRST_BOOT_DEFAULT_PCT)
 
 
 async def test_initialize_does_not_bump_last_used_at(tmp_path):
@@ -639,11 +639,7 @@ async def test_initialize_does_not_bump_last_used_at(tmp_path):
         "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }))
 
-    await coord.initialize(
-        stale_after_sec=60.0,
-        safe_low_pct=20, safe_high_pct=70,
-        first_boot_default_pct=50,
-    )
+    await coord.initialize()
 
     rec = persistence.load()
     assert rec is not None
@@ -1073,9 +1069,12 @@ async def test_env_target_and_registered_provider_read_current_persisted_intent(
     tmp_path, monkeypatch,
 ):
     persistence = VolumePersistence(str(tmp_path / "speaker_volume.json"))
-    monkeypatch.setattr(volume_process, "volume_state_path", lambda: persistence.path)
+    monkeypatch.setenv("JASPER_VOLUME_STATE_PATH", persistence.path)
     monkeypatch.setattr(camilla, "primary_controller", lambda: _FakeCamilla())
-    monkeypatch.setattr(renderer, "RendererClient", lambda **_: _FakeBackend(active={"aplactive": True}))
+    monkeypatch.setattr(
+        "jasper.audio_control.volume_coordinator.RendererClient",
+        lambda **_: _FakeBackend(active={"aplactive": True}),
+    )
     volume_process.install_env_canonical_target_provider()
     for level in (35, 71):
         persistence.save_listening_level(level)
@@ -1095,7 +1094,10 @@ async def test_short_lived_coordinators_take_the_registered_owner(
     monkeypatch.setattr(
         camilla, "primary_controller", lambda: _FakeCamilla(db=percent_to_db(50)),
     )
-    monkeypatch.setattr(renderer, "RendererClient", lambda **_: _FakeBackend())
+    monkeypatch.setattr(
+        "jasper.audio_control.volume_coordinator.RendererClient",
+        lambda **_: _FakeBackend(),
+    )
     built: list[VolumeCoordinator] = []
 
     def recording(**kwargs) -> VolumeCoordinator:

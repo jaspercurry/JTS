@@ -106,13 +106,12 @@ pose gives `branch_gap_db`, `louder_role`, `null_ceiling_db`, `band_hz` and
 under that graph, so a shallower measured null is not a timing error.
 
 `crossover_band_spread[].sigma_db` near 1 dB or less over the crossover octave
-is a working cue, not a universal pass threshold (basis:
-`docs/research/2026-07-29-attribution/02-dissertation-measure-diagnose-prescribe.md`).
+is a working cue, not a universal pass threshold.
 Repeat spread and pose spread answer different questions. No fit filter should
 rest on its `budget.max_gain_db` rail. Measure the composed graph, then stop
 when it answers the question.
 
-Settle structure before response. Decide topology and trims in the same document. Re-derive filters fitted to another alignment (`0203-the-incumbent-tune-retires-recommissioning-is-structure-first.md`; `docs/research/2026-08-31-tuning-methodology-deep-research/00-adjudications.md`).
+Settle structure before response. Decide topology and trims in the same document. Re-derive filters fitted to another alignment (`0203-the-incumbent-tune-retires-recommissioning-is-structure-first.md`).
 `judge --preview <topology-doc> --round <branches/express round> --vary 'topology.fc_hz=<hz>,<hz>' --vary 'topology.order=<n>,<n>' --out-dir <dir>` forecasts each corner and order, and a corner the contract refuses carries its code.
 The rows come back in `rank` order: `rank` 1 has the smallest `flatness.rms_db`, the forecast's deviation from a flat line over `parameters.rank_band_hz` (ADR-0401).
 A predicted corner makes the shortlist; a trial measures the pick, and the same-round A/B decides.
@@ -121,19 +120,16 @@ Read packet `alignment` / `alignment_verdict` (ADR-0319) for timing. Use `delay-
 A 10 dB branch gap limits cancellation to about 3.3 dB relative to the louder branch: `−20·log10(1 − 10^(−Δ/20))` (derivation in `tuning-methodology.md`). That reference differs from shoulder-based null depth.
 
 Cut peaks; leave dips. A broad, low-Q peak can be audible near a quarter dB;
-a high-Q peak can need about 10 dB. These depend on the signal
-(`docs/research/2026-08-31-tuning-methodology-deep-research/01-correction-granularity-and-audibility.md`).
+a high-Q peak can need about 10 dB. These depend on the signal.
 A boost must be wide enough for `DRIVER_MAX_BOOST_Q`; a cut may be narrow.
 A feature that moves with pose or gate window suggests interference.
 Feature-frequency CV, the spread divided by its mean, below 3% suggests
-source-fixed; above 8% suggests position-variant; between is uncertain
-(`docs/research/2026-07-29-attribution/07-reanalysis-position-variance.md`).
+source-fixed; above 8% suggests position-variant; between is uncertain.
 `classify-features` and `sweep` use saved evidence.
 
 Read `gate_window_ms`, `validity_floor_hz`, `trusted_floor_hz` and `floor_source`
 per role. Nothing below the trusted floor, 2.5 divided by gate length in
-seconds, supports a speaker claim
-(`docs/research/2026-08-31-tuning-methodology-deep-research/03-gating-windowing-and-low-frequency-truth.md`).
+seconds, supports a speaker claim.
 Declare the placement on the speaker page first, every field
 ([runbook](tuning-operator-runbook.md#new-speaker)): the gate then ends at the
 earliest declared bounce, the wall behind the speaker included
@@ -615,18 +611,6 @@ then compose the room fit with `--set`, trial it and apply the chosen document.
    the same prescription document.
 
 ## Where the numbers came from
-
-Research files do not ship to the box. Cite their names. Under
-`docs/research/2026-07-29-attribution/`:
-
-- `02-dissertation-measure-diagnose-prescribe.md`: stability cue and null-depth heuristics.
-- `07-reanalysis-position-variance.md`: feature-frequency CV, measured on JTS.
-
-Under `docs/research/2026-08-31-tuning-methodology-deep-research/`:
-
-- `00-adjudications.md`: structure before response and the trusted floor.
-- `01-correction-granularity-and-audibility.md`: peak/dip asymmetry and Q-dependent audibility.
-- `03-gating-windowing-and-low-frequency-truth.md`: gate limits and room evidence.
 
 The full ADR file names appear beside their claims above:
 

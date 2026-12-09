@@ -35,7 +35,6 @@ from __future__ import annotations
 import logging
 import os
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Literal, overload
 
 from jasper.platform.env_file import parse_env_mapping, read_env_file_text
@@ -79,7 +78,6 @@ VOICE_GROUPING_ENV_FILE = "/var/lib/jasper/grouping-voice.env"
 VOICE_PROVIDER_ENV_PATH = "/var/lib/jasper/voice_provider.env"
 WAKE_MODEL_ENV_PATH = "/var/lib/jasper/wake_model.env"
 WEATHER_ENV_PATH = "/var/lib/jasper/weather.env"
-DEFAULT_AEC_MODE_PATH = Path("/var/lib/jasper/aec_mode.env")
 CONVERSATION_HISTORY_ENV_PATH = "/var/lib/jasper/conversation_history.env"
 
 
@@ -108,7 +106,6 @@ ENV_FILES = (
     TOOL_STATE_ENV_PATH,
     CONVERSATION_HISTORY_ENV_PATH,
     # ...plus persistent files sourced by OTHER units (control / aec / etc.):
-    str(DEFAULT_AEC_MODE_PATH),
     FANIN_ENV_PATH,
     GROUPING_ENV_FILE,
     OUTPUTD_GROUPING_ENV_FILE,

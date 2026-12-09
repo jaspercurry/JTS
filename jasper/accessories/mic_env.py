@@ -25,12 +25,8 @@ independently-owned facts —
 
 The gate marker (``jasper.voice.input_presence``) is the AND of their absences,
 so the reconciler that writes it and the status surfaces that read it both need
-the accessory half. Rather than let each of them re-derive the file path and the
-entry format, the writer and every reader share this module —
-``deploy/bin/jasper-aec-reconcile`` (bash) included: it shells out to this
-module's ``python -m`` entry point instead of parsing the file in shell, the
-same posture ``observe_mic_profile_state`` already uses for the mic-profile
-resolver and ``grouping_voice_parked`` uses for bond validity.
+the accessory half. The writer and every reader share this module for the
+file path and the entry format.
 
 Note the asymmetry with BlueZ: nothing here looks at pairing state. The
 published env file *is* the accessory verdict, already validated by its owner.
@@ -55,7 +51,6 @@ the two now agree about *why* a file is unusable and not merely that it is.
 from __future__ import annotations
 
 import os
-import sys
 from collections.abc import Mapping
 
 from jasper.platform.env_load import ACCESSORY_MIC_ENV_FILE as DEFAULT_ACCESSORY_MIC_ENV_FILE
@@ -194,39 +189,3 @@ def read_accessory_mic_sources(path: str | None = None) -> tuple[str, ...]:
         return ()
     return parse_manual_mic_sources(body)
 
-
-def main(argv: list[str] | None = None) -> int:
-    """Print published source ids, one comma-separated line; exit 0 when read.
-
-    The shell contract for ``deploy/bin/jasper-aec-reconcile``:
-
-    * **exit 0, non-empty stdout** — read succeeded, these sources are published.
-    * **exit 0, empty stdout** — read succeeded, nothing is published.
-    * **non-zero exit** — the probe could not answer (module unimportable,
-      unreadable file, **unparsable file**, killed). Never let this look like
-      "nothing is published": the caller must be able to say "I could not tell"
-      in the marker reason.
-
-    Exit status is deliberately *not* overloaded to carry the answer, because
-    Python already spends non-zero on its own failures — a missing module and
-    "no remote paired" both exited 1 under the previous contract, and the
-    reconciler reported the second when the first was true. Stack traces are
-    left on stderr for the journal.
-
-    A corrupt file gets a one-line message instead of a traceback: the parser
-    already knows exactly which of the three rules the content broke, and that
-    sentence is the remediation. Everything else keeps its traceback, where the
-    stack IS the diagnostic.
-    """
-    del argv
-    try:
-        sources = read_accessory_mic_sources()
-    except ManualMicSourcesError as exc:
-        sys.stderr.write(f"refusing to publish accessory mic sources: {exc}\n")
-        return 1
-    sys.stdout.write(",".join(sources) + "\n")
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

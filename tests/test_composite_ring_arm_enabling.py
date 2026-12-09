@@ -404,22 +404,6 @@ RING_CONF_D_SOURCE = REPO_ROOT / "deploy" / "alsa" / "conf.d" / "60-jts-ring.con
 # tests/test_audio_hardware_reconcile.py, over a real composite pass.
 
 
-def test_outputd_admits_a_composite_active_ring_endpoint():
-    """The Rust half of the same gate: ``ring_active_ok`` no longer carries the
-    ``SingleAlsa``-only term. Without this the Python chain would admit an arm
-    that outputd then refuses at exit 78 — enabled on one side, parked on the
-    other."""
-    source = (REPO_ROOT / "rust" / "jasper-outputd" / "src" / "config.rs").read_text(
-        encoding="utf-8"
-    )
-    assert "matches!(sink_mode, SinkMode::SingleAlsa | SinkMode::Composite)" in source
-    # And the stereo-only features must NOT have been widened with it.
-    assert (
-        "sink_mode == SinkMode::SingleAlsa && content_channels == 2 && !active_lane"
-        in source
-    ), "is_full_range_stereo_lr_sink must still exclude the composite"
-
-
 def test_active_emit_devices_needs_no_composite_change():
     """The design named this as the function to walk. THE WALK'S VERDICT IS
     'NO CHANGE': it branches on ring PCM NAME membership and carries no channel

@@ -731,13 +731,13 @@ fine, surface the exact fix when not):
   warns, jump to the DFU section below.
 - **XVF mixer state** — ch2-5 can be muted in the kernel ALSA mixer
   even on 6-ch firmware. Reconciler self-heals; doctor flags drift.
-- **Audio profile** — read-only intent-vs-runtime truth from the same
-  classifier as `/aec` and `/state.aec`: requested profile, active profile,
+- **Audio profile** — read-only runtime truth from the same
+  classifier as `/aec` and `/state.aec`: active profile,
   session source, wake legs, and whatever `reason=`/`action=` the reconciler
   disclosed. State table:
   [Step 5](#step-5--bring-aec-online-reconcile-then-commission).
 - **AEC bridge service** — active whenever a mic profile needs its UDP
-  outputs. `ok` while it runs (a chip beam forwarded) and under an explicit `JASPER_AEC_MODE` opt-out;
+  outputs. `ok` while it runs (a chip beam forwarded);
   `warn` with no XVF plugged in, or one still on 2-channel firmware; `fail`
   only when AEC should be on and the bridge isn't (a real bug — the row
   names the commands).
@@ -748,35 +748,24 @@ is `bash scripts/xvf-interrogate.sh --host
 
 ---
 
-## Optional: AEC bridge on/off
+## AEC bridge: how it is chosen
 
 `install.sh` runs `jasper-aec-reconcile`, which converges the AEC stack
 against the mic it detects and clears stale UDP mic config when the XVF
-is absent. The household control is the profile picker at
-`http://jts.local/assistant/wake/`; to make the reconciler look again after a
-firmware flash, `sudo systemctl start jasper-aec-reconcile`. On a managed
-XVF that selection carries intent only: the reconciler arms chip AEC on any
-6-channel XVF with a production beam plan, on the default delay until
-`jasper-aec-commission` banks one (ADR-0450). Otherwise it selects direct
-capture with no echo cancel, with a disclosure. `JASPER_AUDIO_INPUT_PROFILE=custom` is the one
-way to pin legs by hand.
+is absent. To make the reconciler look again after a firmware flash,
+`sudo systemctl start jasper-aec-reconcile`. There is no profile to choose
+(ADR-0458): the reconciler arms chip AEC on any 6-channel XVF with a
+production beam plan, on the default delay until `jasper-aec-commission`
+banks one (ADR-0450). Any other microphone runs direct capture with no echo
+cancel, with a disclosure.
 
 The bridge→voice transport is UDP localhost.
 
-**Rollback key only — `JASPER_AEC_MODE`.** Every managed profile branch
-overrides the key on each reconcile pass, so it is respected only under
-`custom`. `aec_mode.env` also carries `JASPER_AUDIO_INPUT_PROFILE` and the
-`JASPER_WAKE_LEG_*` keys, so edit the one key in place — overwriting the
-file with `tee` destroys the rest:
-
-```sh
-sudo sed -i '/^JASPER_AEC_MODE=/d' /var/lib/jasper/aec_mode.env
-echo 'JASPER_AEC_MODE=disabled' | sudo tee -a /var/lib/jasper/aec_mode.env
-sudo systemctl start jasper-aec-reconcile
-# Same two lines with `auto` to roll forward.
-```
-
-Verify with `sudo /opt/jasper/.venv/bin/jasper-doctor` either way.
+**No off switch.** The `JASPER_AEC_MODE=disabled` rollback is gone. A chip
+fault already falls back to the direct mic by itself (ADR-0450). To back out
+a bad chip-AEC change, deploy the previous build with
+`bash scripts/deploy-to-pi.sh`. Verify with
+`sudo /opt/jasper/.venv/bin/jasper-doctor`.
 
 ### XVF firmware: switch to 6-channel variant via DFU
 
@@ -794,10 +783,9 @@ Verify with `sudo /opt/jasper/.venv/bin/jasper-doctor` either way.
 
 #### Why this step exists
 
-The 6-channel bridge requires a matching XVF capture endpoint. Its main
-software-AEC input is `MIC_CHANNEL_INDEX` (channel 1), with chip
-`SHF_BYPASS=1`. Channels 2–5 expose raw mics 0–3; the separate raw0 leg
-uses channel 2. These are distinct inputs.
+The 6-channel bridge requires a matching XVF capture endpoint. Its capture
+lane is `MIC_CHANNEL_INDEX` (channel 1). Channels 2–5 expose raw mics 0–3;
+the separate raw0 leg uses channel 2. These are distinct inputs.
 
 Two-channel firmware uses direct capture. Channels 0/1 depend on the
 firmware geometry and chip profile: the production square chip-AEC plan
@@ -956,10 +944,9 @@ box with `sudo jasper-aec-commission --emit-class-entry` and paste it into
 
 On a fresh install, `deploy/install.sh` seeds `JASPER_MIC_DEVICE` from the
 detected card. Do not hand-pin `JASPER_AEC_MIC_DEVICE` when swapping between
-legacy square/circular (`Array`) and Flex LINEAR-4 (`L16K6Ch`) firmware: for
-selectable profiles the reconciler derives that bridge mic from the detected
-XVF profile and writes the current card back to `/etc/jasper/jasper.env`.
-`custom` remains the escape hatch for a deliberately hand-pinned mic.
+legacy square/circular (`Array`) and Flex LINEAR-4 (`L16K6Ch`) firmware: the
+reconciler derives that bridge mic from the detected XVF profile and writes
+the current card back to `/etc/jasper/jasper.env`.
 
 ```sh
 sudo systemctl start jasper-aec-reconcile
@@ -972,7 +959,7 @@ sudo /opt/jasper/.venv/bin/jasper-doctor | grep -E '(Audio profile|AEC bridge|XV
 ```
 
 Healthy box: every row "✓", with **Audio profile** reporting the chip-AEC
-profile (`xvf_chip_aec`) both requested and active, and **AEC bridge service**
+profile (`xvf_chip_aec`) active, and **AEC bridge service**
 forwarding the chip beam. Short of that, **Audio
 profile** reads `warn` and carries the reconciler's own `reason=` and
 `action=`. Do what `action=` says, then re-read the rows:

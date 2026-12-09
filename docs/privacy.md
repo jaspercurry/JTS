@@ -1,11 +1,65 @@
 # Privacy
 
-JTS is a household LAN speaker, not a cloud service. It has no project
-analytics, telemetry account, or background "phone home" channel. The
-integrations you configure still contact their own upstream services when you
-enable or use those features.
+JTS is a household LAN speaker, not a cloud service. It sends no analytics
+or telemetry to the project, and nothing goes to a project-run server. It does
+talk to outside services: the voice provider you pick, the integrations you
+set up, and a few public data services. The list below names each one. It
+covers what JTS sends; it does not cover the operating system's own
+background traffic.
 
 ## What Leaves The Device
+
+### When the feature is set up or in use
+
+| Service | What is sent | When | How to stop it |
+| --- | --- | --- | --- |
+| Voice provider (Google Gemini, OpenAI, OpenAI Live or xAI Grok) | Microphone audio of each voice turn; tool results; a system prompt with the local time and time zone, the saved weather location name, the linked Google account labels and the speaker's hostname | After a provider is chosen, on each wake | Pause the voice assistant, or choose no provider |
+| The same provider's text-to-speech | The text of the spoken cues, which can name the speaker's hostname | When a cue sound is missing for the current voice (install, voice-daemon start) | Choose no provider; cues fall back to a local chime |
+| The same provider's model list | The provider API key | Only when you press the refresh-models button on `/assistant/voice/` | Do not press it |
+| Open-Meteo (`geocoding-api.open-meteo.com`, `api.open-meteo.com`) | A place name you ask about; the coordinates of that place or of the saved location | When you ask about weather | Turn off the Weather pack at `/assistant/tools/` |
+| OpenStreetMap Nominatim, then Komoot Photon as a fallback | The address you type | Only when you submit an address on `/assistant/weather/` | Enter coordinates by hand instead |
+| Google Routes | The saved home coordinates, the destination you say, your Routes API key | When you ask for travel time, after you save a key on `/assistant/transit/` and a location on `/assistant/weather/` | Remove the key |
+| NYC transit: Subway Now, MTA feeds, MTA BusTime, Citi Bike | Subway: the station id. Bus: your BusTime key and the saved coordinates. Citi Bike: nothing about you (public feeds) | When you ask, after you set up transit | Clear the transit setup, or turn off the pack at `/assistant/tools/` |
+| Spotify Web API | Search text and playback commands for the linked account | After you link a Spotify account at `/spotify/` | Remove the account |
+| Spotify Connect (librespot) | What any Spotify Connect device sends: the account and stream of the phone that plays to the speaker | On by default as a playback source | Turn Spotify off at `/sources/` |
+| Google Gmail and Calendar | Read-only API calls; your account name and e-mail at link time | After you link a Google account at `/assistant/google/` | Remove the account |
+| Home Assistant | The command text you say, and your Home Assistant token | After you set it up at `/assistant/ha/`; it goes to the address you enter | Remove the setup |
+| GitHub (firmware) | A plain download | Only when you start an XVF3800 microphone firmware update | Do not start it |
+| Dayton Audio or miniDSP | The measurement microphone's model and serial number | Only when an operator runs `jasper-mic-calibration fetch` | Upload the calibration file instead |
+
+A saved location is the coordinates, rounded to 3 decimal places (about
+110 m), plus the place name the geocoder returned. For a street address that
+name can be the full address. The voice provider can see the name in tool
+results.
+
+The OAuth bounce pages: Google and Spotify do not accept a `.local` name or a
+LAN address as an OAuth redirect. So, by default, they send your browser to a
+static page on `jaspercurry.github.io` (`google-oauth-callback/` or
+`spotify-oauth-callback/`). That page sends the browser on to the speaker.
+The page's URL carries the speaker's hostname, the one-time authorization
+code and the flow's `state` value, so GitHub's servers see them. The code
+alone cannot be redeemed: the PKCE verifier that it needs stays in the
+speaker's memory. The pages' source is in their own public repositories,
+not in this one. To avoid them, use Spotify's "manual" mode on `/spotify/`,
+or set `GOOGLE_REDIRECT_URI` / `SPOTIFY_REDIRECT_URI` in
+`/etc/jasper/jasper.env` to a page you host (and register that URI with the
+provider).
+
+### Install time only
+
+The installer downloads Debian packages with `apt`, Python packages from
+PyPI, pinned release archives from GitHub (checked by SHA-256), and the wake
+word models. The web pages load no scripts, fonts or images from other sites.
+The installer masks the distribution's daily `apt` timers, so the speaker
+does not update itself in the background.
+
+### Laptop and operator tools
+
+Tools the owner runs send data only when run. One example:
+`scripts/make-wake-test-track.sh` sends the test phrase text to OpenAI
+text-to-speech.
+
+### The voice turn in detail
 
 After the wake word fires, the live voice turn sends microphone audio from the
 wake interaction, including up to about 0.6 seconds of audio captured
@@ -14,8 +68,8 @@ selected by `JASPER_VOICE_PROVIDER` in `/var/lib/jasper/voice_provider.env`
 (`gemini`, `openai`, `openai_live`, or `grok`). That provider performs the realtime
 speech-to-speech turn.
 
-Endpointed adapters close the conversation as soon as playback drains. GPT-Live
-streams the admitted microphone during the active conversation, including pauses
+Gemini, OpenAI and Grok close the conversation as soon as playback drains.
+OpenAI Live (`openai_live`) streams the admitted microphone during the active conversation, including pauses
 and assistant speech, waits up to five seconds for an answer to start after each
 user utterance, and holds it open for a follow-up after playback drains (two
 seconds by default; `JASPER_FOLLOWUP_TIMEOUT_SEC=0` skips this follow-up wait);
@@ -27,20 +81,14 @@ against Google, but matched message or event content can be included in the
 tool result that the voice provider sees. Home Assistant responses can also be
 included when the household enables that integration.
 
-Operator diagnostics can upload audio when explicitly run; those commands
-describe the provider and data path before capture or upload.
-
 ## What Stays On The Device
 
-Wake-event telemetry lives under `/var/lib/jasper/wake-events/`, including
+Wake-event telemetry is always on. It lives under
+`/var/lib/jasper/wake-events/`, including
 `wake-events.sqlite3` plus per-event WAVs. Audio is an oldest-first ring capped
 by `JASPER_WAKE_EVENTS_MAX_AUDIO_BYTES` (default 128 MiB). SQLite rows remain; WAV
 paths are marked rolled off when audio is pruned, and a row whose audio is gone
 is deleted at the first voice-daemon start after it turns a year old.
-
-Earlier releases could record raw wake clips, with member names in filenames,
-under `/var/lib/jasper/enrollment_positives/`. Nothing writes there now; clips
-already on a speaker stay until an operator deletes them.
 
 Spend accounting lives in `/var/lib/jasper/usage.db` by default
 (`JASPER_USAGE_DB`). It stores provider usage, token counts, estimated cost,
@@ -84,7 +132,7 @@ there. This database stores no audio.
 Text comes from the active provider's native events; history adds no separate
 speech-to-text pass. OpenAI and Grok use the shared transcript path. Gemini
 requests input and output transcription and also records a `voice_turn` marker,
-a transcript-availability flag, and tool names when present. GPT-Live stores
+a transcript-availability flag, and tool names when present. OpenAI Live stores
 user/assistant transcript deltas with start/end times and voice-usage data in
 addition to the text. Missing provider text stays null; a turn can contain only
 metadata. The page displays that absence instead of inventing a transcript.

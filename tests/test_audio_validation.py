@@ -243,25 +243,6 @@ def test_chip_aec_readiness_mic_detected_fails_for_unvalidated_beam_plan():
     assert artifact.checks["mic_detected"]["status"] == "fail"
 
 
-def test_chip_aec_readiness_accepts_explicit_extra_wake_beams():
-    inputs = _active_chip_inputs()
-    inputs["system_env"] = {
-        **inputs["system_env"],
-        "JASPER_MIC_DEVICE_CHIP_AEC_150": "udp:9887",
-        "JASPER_MIC_DEVICE_CHIP_AEC_210": "udp:9888",
-    }
-    inputs["voice_wake_legs"] = {"on", "chip_aec_150", "chip_aec_210"}
-
-    artifact = audio_validation.build_chip_aec_readiness_artifact(**inputs)
-
-    assert artifact.checks["wake_legs"]["status"] == "pass"
-    assert artifact.checks["wake_legs"]["expected"] == [
-        "chip_aec_150",
-        "chip_aec_210",
-        "on",
-    ]
-
-
 def test_chip_aec_readiness_fails_unexpected_extra_wake_beams():
     inputs = _active_chip_inputs()
     inputs["voice_wake_legs"] = {"on", "chip_aec_150"}
@@ -278,8 +259,6 @@ def test_chip_aec_readiness_names_stale_saved_aec_card():
         **inputs["system_env"],
         "JASPER_AEC_MIC_DEVICE": "L16K6Ch",
         "JASPER_AEC_CHIP_AEC_ENABLED": "0",
-        "JASPER_MIC_DEVICE_CHIP_AEC_150": "",
-        "JASPER_MIC_DEVICE_CHIP_AEC_210": "",
     }
     inputs["service_states"] = {
         **inputs["service_states"],
@@ -311,8 +290,6 @@ def test_chip_aec_readiness_requires_validated_mic_beam_plan():
     inputs["system_env"] = {
         **inputs["system_env"],
         "JASPER_AEC_CHIP_AEC_ENABLED": "0",
-        "JASPER_MIC_DEVICE_CHIP_AEC_150": "",
-        "JASPER_MIC_DEVICE_CHIP_AEC_210": "",
         "JASPER_XVF_VARIANT": "xvf3800_flex_linear_6ch",
         "JASPER_XVF_GEOMETRY": "linear",
         "JASPER_XVF_CHIP_BEAM_PLAN": "",

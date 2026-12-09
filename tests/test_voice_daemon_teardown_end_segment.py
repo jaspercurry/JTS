@@ -43,9 +43,6 @@ def _make_wakeloop(tts: FakeTts):
     from jasper.voice.turn_lifecycle import State
 
     class _Noop:
-        def note_voice_session(self, *_a, **_k):
-            return None
-
         def resume(self):
             return None
 
@@ -63,9 +60,7 @@ def _make_wakeloop(tts: FakeTts):
     wl._turns.bg_tasks = set()
     wl._turns.input.speech_seen = True
     wl._turns.input.max_silero_aec = 0.0
-    wl._turns.input.max_silero_raw = 0.0
     wl._turns.input.silero_aec_armed_at_ms = None
-    wl._turns.input.silero_raw_armed_at_ms = None
     wl._turns.input.ended = False
     wl._turns.ending = False
 

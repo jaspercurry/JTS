@@ -930,8 +930,8 @@ def test_state_voice_wake_legs_flows_from_session_status(
 ):
     """Regression for the curated-vs-passthrough drop: /state.voice is
     hand-built in get_state, so a session_status field (here wake_legs —
-    the runtime-armed legs jasper-doctor cross-checks against configured
-    intent) only reaches /state if it's explicitly pulled through. Before
+    the armed wake leg jasper-doctor reads) only reaches /state if it's
+    explicitly pulled through. Before
     that pull-through, wake_legs lived in session_status but was absent
     from /state.voice, silently disabling the doctor's runtime check."""
     base, _ = server_with_coordinator
@@ -942,14 +942,14 @@ def test_state_voice_wake_legs_flows_from_session_status(
             "state": "WAKE", "input_ended": False, "spend_allowed": True,
             "connection_paused": False, "mic_muted": False,
             "duck_active": False, "music_dbfs": -32.0,
-            "wake_legs": ["on", "off", "dtln"],
+            "wake_legs": ["on"],
         }
     monkeypatch.setattr(srv_mod, "_voice_socket_command", fake_status)
 
     status, body = _get(f"{base}/state")
     assert status == 200
     assert body["voice"]["reachable"] is True
-    assert body["voice"]["wake_legs"] == ["on", "off", "dtln"]
+    assert body["voice"]["wake_legs"] == ["on"]
     # Same pull-through, for the per-turn latency deltas.
     assert "last_turn_ms" in body["voice"]
 
@@ -1029,12 +1029,12 @@ def test_state_voice_push_to_talk_only_flows_from_session_status(
     push_to_talk_only: jasper-voice's session_status reports whether this
     box has no room mic of its own (every turn opened by an accessory
     button), and /state.voice must pull the field through — jasper-doctor's
-    `Wake legs` check does not read it: the doctor re-derives the same fact
+    `Wake leg` check does not read it: the doctor re-derives the same fact
     from the published env + accessory file to report `n/a` instead of a
     permanent yellow on such a box. Pinned here at the aggregator seam
     specifically: get_state hand-curates /state.voice field-by-field, so a
     key silently dropped from that dict literal is invisible to daemon-side
-    coverage of session_status() (tests/test_voice_daemon_wake_triple_stream.py)
+    coverage of session_status() (tests/test_voice_daemon_observability.py)
     and to source-level checks that the key is merely present somewhere in
     the module."""
     base, _ = server_with_coordinator

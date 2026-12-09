@@ -182,7 +182,7 @@ def usb_mic_leg_choices(env: Mapping[str, str]) -> list[dict[str, Any]]:
         "label": "Raw microphone (no echo cancellation)",
         "description": (
             "Comparison only — exports physical XVF microphone 0 without "
-            "chip or software echo cancellation or JTS voice gain. JTS "
+            "chip echo cancellation or JTS voice gain. JTS "
             "voice stays on its managed echo-cancelled source."
         ),
         "comparison_only": True,
@@ -304,7 +304,7 @@ def _blockers(
     if not microphone.get("detected"):
         blockers.append("Connect a supported microphone first.")
     if active_profile == "direct_mic":
-        blockers.append("Choose an echo-cancelled microphone mode first.")
+        blockers.append("The microphone runs without echo cancellation.")
     elif not aec_status.get("bridge_active"):
         blockers.append("Waiting for the echo-cancellation microphone path.")
     if source_enabled and not uac2_present:

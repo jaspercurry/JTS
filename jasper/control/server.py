@@ -51,7 +51,6 @@ from jasper.playback_state.music_sources import Source
 from ..platform.control_client import CONTROL_PORT
 from ..platform.status_socket import VOICE_CONTROL_SOCKET_PATH
 from . import (
-    debug_control,
     grouping_supervisor,
     measurement_hold,
     shairport_supervisor,
@@ -120,8 +119,6 @@ _POST_ROUTES: dict[str, tuple[str, Capability | None]] = {
     "/session/end": ("_post_session", None),
     "/cue/play": ("_post_cue_play", None),
     "/mic/mute": ("_post_mic_mute", Capability.WAKE_DETECTION),
-    "/aec/leg": ("_post_aec_leg", Capability.WAKE_DETECTION),
-    "/aec/profile": ("_post_aec_profile", Capability.WAKE_DETECTION),
     "/aec/usb-mic": ("_post_aec_usb_mic", Capability.WAKE_DETECTION),
     "/aec/usb-mic-leg": ("_post_aec_usb_mic_leg", Capability.WAKE_DETECTION),
     "/aec/threshold": ("_post_aec_threshold", Capability.WAKE_DETECTION),
@@ -837,10 +834,6 @@ def _start_companion_services() -> Any:
     # Costs one grouping.env read per 30 s when solo. Off via
     # JASPER_GROUPING_SUPERVISOR=disabled.
     grouping_supervisor.start_supervisor()
-    # Runtime debug toggle: clear an expired session left on disk, or re-arm
-    # the auto-quiet timer if a debug session is still active across this
-    # restart. See jasper/control/debug_control.py.
-    debug_control.reconcile_on_startup()
     return restart_broker_server
 
 

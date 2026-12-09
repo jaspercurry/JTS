@@ -54,8 +54,6 @@ def test_defaults_with_only_gemini_key(monkeypatch):
         "JASPER_DEFAULT_LOCATION", "JASPER_WEATHER_LAT",
         "JASPER_WEATHER_LON", "JASPER_WEATHER_DISPLAY_NAME",
         "JASPER_WEATHER_UNITS",
-        "JASPER_TRANSIT_LAT", "JASPER_TRANSIT_LON",
-        "JASPER_TRANSIT_DISPLAY_NAME",
         "JASPER_SUBWAY_STATION_ID", "JASPER_SUBWAY_DEFAULT_DIRECTION",
         "SPOTIFY_CLIENT_ID",
     ]:
@@ -102,10 +100,6 @@ def test_defaults_with_only_gemini_key(monkeypatch):
     )
     assert cfg.assistant_loudness_auto_seed is False
     assert cfg.volume_state_path == "/var/lib/jasper/speaker_volume.json"
-    assert cfg.volume_regress_after_sec == 1800.0
-    assert cfg.volume_regress_safe_low_pct == 20
-    assert cfg.volume_regress_safe_high_pct == 70
-    assert cfg.volume_first_boot_default_pct == 50
     assert cfg.gemini_voice == "Aoede"
     # Config owns the always-on camilla#1 endpoint used on the voice hot path.
     # The role-dependent camilla#2 process reads its own env at call time.
@@ -120,7 +114,7 @@ def test_defaults_with_only_gemini_key(monkeypatch):
     assert cfg.weather_prompt_location == ""
     assert cfg.weather_units == "celsius"
     # Transit config is no longer on Config (each jasper.transit provider
-    # parses its own env keys); see tests/test_transit_citypacks.py.
+    # parses its own env keys).
     assert cfg.spotify_enabled is False
     for dead_field in (
         "camilla2_host",
@@ -269,34 +263,6 @@ def test_weather_default_coordinates_from_weather_env(monkeypatch):
     assert cfg.weather_units == "fahrenheit"
 
 
-@pytest.mark.parametrize("lat, lon, expected", [
-    ("40.76", "-73.99", (40.76, -73.99, "350 Fifth Avenue, Manhattan")),
-    ("nan", "-73.99", (None, None, "")),
-    ("40.76", "-181", (None, None, "")),
-], ids=["usable", "nan", "out_of_range"])
-def test_weather_default_falls_back_to_a_usable_transit_location(
-    monkeypatch, lat, lon, expected,
-):
-    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
-    for var in (
-        "JASPER_WEATHER_LAT", "JASPER_WEATHER_LON",
-        "JASPER_WEATHER_DISPLAY_NAME", "JASPER_DEFAULT_LOCATION",
-    ):
-        monkeypatch.delenv(var, raising=False)
-    monkeypatch.setenv("JASPER_TRANSIT_LAT", lat)
-    monkeypatch.setenv("JASPER_TRANSIT_LON", lon)
-    monkeypatch.setenv(
-        "JASPER_TRANSIT_DISPLAY_NAME",
-        "350 Fifth Avenue, Manhattan",
-    )
-    cfg = Config.from_env()
-    assert (
-        cfg.weather_default_lat,
-        cfg.weather_default_lon,
-        cfg.weather_default_display_name,
-    ) == expected
-
-
 def test_weather_coordinate_pair_must_be_complete(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
     monkeypatch.setenv("JASPER_WEATHER_LAT", "40.76")
@@ -362,10 +328,6 @@ def test_google_setup_url_defaults_to_hostname(monkeypatch):
         ("JASPER_GEMINI_CONTEXT_RESET_SEC", "-1", "JASPER_GEMINI_CONTEXT_RESET_SEC"),
         ("JASPER_GROK_CONTEXT_RESET_SEC", "-1", "JASPER_GROK_CONTEXT_RESET_SEC"),
         ("JASPER_DAILY_SPEND_CAP_USD", "-1", "JASPER_DAILY_SPEND_CAP_USD"),
-        ("JASPER_VOLUME_REGRESS_AFTER_SEC", "0", "JASPER_VOLUME_REGRESS_AFTER_SEC"),
-        ("JASPER_VOLUME_REGRESS_SAFE_LOW_PCT", "150", "JASPER_VOLUME_REGRESS_SAFE_LOW_PCT"),
-        ("JASPER_VOLUME_REGRESS_SAFE_HIGH_PCT", "-1", "JASPER_VOLUME_REGRESS_SAFE_HIGH_PCT"),
-        ("JASPER_VOLUME_FIRST_BOOT_DEFAULT_PCT", "200", "JASPER_VOLUME_FIRST_BOOT_DEFAULT_PCT"),
     ],
 )
 def test_invalid_env_values_raise(monkeypatch, name, value, expected):

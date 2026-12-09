@@ -29,15 +29,13 @@ REFUSAL_SHOULDER_RUN_UP = "shoulder_run_up_too_short"
 #: Phase-overlay corridor. Convention layered on the summation math below, not
 #: a derived bound: van Veen's "555" mnemonic, whose mathematically clean
 #: +5 dB point sits at ~55 deg and whose 60 deg is the rounded, easily
-#: visualized tolerance (research 04,
-#: docs/research/2026-08-31-tuning-methodology-deep-research/
-#: 04-structure-alignment-and-automation-prior-art.md).
+#: visualized tolerance.
 PHASE_OVERLAY_TIGHT_DEG = 60.0
 
 #: The summation table's OWN additive boundary, not convention: at
 #: |dphi| = 120 deg two equal-level branches sum to exactly 0 dB, and past
 #: it the sum falls below one branch alone (McCarthy, "Sound Systems:
-#: Design and Optimization", Summation; same research citation as above).
+#: Design and Optimization", Summation).
 PHASE_OVERLAY_ADDITIVE_DEG = 120.0
 
 
@@ -339,9 +337,8 @@ def compute_landscape(
 ) -> DelayLandscape:
     """Walk the WHOLE fine grid offline and pick the three coordinates to play.
 
-    The fine grid is enumerated directly rather than through a
-    candidate-budget helper: a 25-candidate cap bounds AUDIBLE candidates,
-    and nothing here plays. Every coordinate still passes
+    The fine grid is enumerated directly: a 25-candidate cap bounds AUDIBLE
+    candidates, and nothing here plays. Every coordinate still passes
     ``fine_grid_coordinate``'s own physical bound and the 20 ms DSP ceiling.
     """
 
@@ -425,11 +422,9 @@ def landscape_from_bank(
     """The banked landscape both operator verbs read.
 
     Every way this cannot answer raises :class:`DelayLandscapeError` under its
-    own ``refusal_reason``, so the slugs a caller publishes have one owner
-    here rather than a second set beside the door. The CONFIRM half recomputes
-    through this rather than reading the proposal's artifact: a verdict must
-    grade the coordinates against the curves they were staged from, not
-    against whatever file happens to sit beside the round.
+    own ``refusal_reason``. The CONFIRM half recomputes through this rather
+    than reading the proposal's artifact: a verdict must grade the coordinates
+    against the curves they were staged from.
     """
 
     round_dir, why = round_artifact_dir(bundle_dir)
@@ -459,9 +454,8 @@ def landscape_from_bank(
 def optimum_line(landscape: DelayLandscape) -> str:
     """The answer and the basis it was read on, in one operator line.
 
-    Beside the optimum rather than further down the payload: a coordinate read
-    on clamped shoulders is weaker evidence than the same number read on the
-    canonical span, and nothing else on the line says which one this is.
+    A coordinate read on clamped shoulders is weaker evidence than the same
+    number read on the canonical span, and nothing else on the line says which.
     """
 
     span = landscape.shoulders

@@ -8,9 +8,9 @@ Harmonic images precede the linear IR by L·ln(order), so the distortion
 kernel uses a wider pre-guard than the normal response analysis. The reading
 deconvolves each per-driver sweep on the samples, anchors, drift and
 calibration its take's analysis read, and the view opens no recording
-(ADR-0394). The id leaves the fader out (#5012), so a MEASURE take's drive
-rests on the session volume it recorded, labelled so and checked against
-the fader readback it banked.
+(ADR-0394). The id leaves the fader out, so a MEASURE take's drive rests on
+the session volume it recorded, labelled so and checked against the fader
+readback it banked.
 """
 
 from __future__ import annotations
@@ -127,9 +127,9 @@ def _spread(values: Sequence[float]) -> float | None:
     """Sample standard deviation across in-capture repeats, or ``None``.
 
     ``None`` below two real values rather than 0.0: a sample standard
-    deviation is UNDEFINED at n=1 and a zero would say
-    the repeats agreed. ``statistics.stdev`` RAISES at n < 2 instead of
-    returning a silent NaN, and the ``len < 2`` guard stands in front of it.
+    deviation is UNDEFINED at n=1 and a zero would say the repeats agreed.
+    ``statistics.stdev`` raises at n < 2, so the ``len < 2`` guard stands in
+    front of it.
     """
     real = [value for value in values if math.isfinite(value)]
     if len(real) < 2:
@@ -153,16 +153,14 @@ def _nullable(value: float, decimals: int = _DB_DECIMALS) -> float | None:
 def _role_block(role: str, readings: list, orders: tuple[int, ...]) -> dict:
     """One (capture, role)'s rows, pooled over that role's in-capture sweeps.
 
-    **Pooling is per capture on purpose, and it is what makes the spread below
-    one kind.** A MEASURE capture is one pose, so the sweeps of one role
-    inside it are that pose's repeats and their scatter is the RANDOM
-    repeatability term — the statistic
-    ``linearization_envelope.compute_sigma_curve`` owns. Pooling across
-    CAPTURES would mix it with whatever differs between takes, which is the
-    unseparated case, so a round with two MEASURE captures publishes two
-    blocks. Pooling below is BY GRID INDEX, valid because every sweep of one
-    role shares one ``SweepMeta`` — asserted rather than assumed, because
-    pooling by index lies silently otherwise.
+    Pooling is per capture on purpose: a MEASURE capture is one pose, so the
+    sweeps of one role inside it are that pose's repeats and their scatter is
+    the RANDOM repeatability term (``linearization_envelope.compute_sigma_curve``
+    owns the statistic). Pooling across CAPTURES would mix in whatever differs
+    between takes (the unseparated case), so a round with two MEASURE captures
+    publishes two blocks. Pooling is BY GRID INDEX, valid because every sweep
+    of one role shares one ``SweepMeta``; asserted, because pooling by index
+    lies silently otherwise.
     """
     first = readings[0]
     if not all(np.array_equal(r.freqs_hz, first.freqs_hz) for r in readings):
@@ -264,8 +262,8 @@ def _session_volume_db(record: Mapping[str, Any]) -> float | None:
 
 
 def _recorded_volume_drive(record: Mapping[str, Any], volume_db: float | None) -> dict[str, Any]:
-    """A MEASURE take's drive status: the id does not prove its recorded volume (#5012),
-    so it is labelled as recorded and checked against the fader readback the take banked."""
+    """A MEASURE take's drive status: the id does not prove its recorded volume,
+    so it is labelled as recorded and checked against the fader readback."""
     if volume_db is None:
         return {"status": "unknown", "effective_peak_dbfs": None, "reason": "session_volume_unrecorded"}
     provenance = record.get("provenance")

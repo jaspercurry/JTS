@@ -7,12 +7,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import logging
-import math
 import os
 from pathlib import Path
 
-from jasper.playback_state import wake_legs
-from jasper.service_state.wake_ports import DEFAULT_AEC_UDP_HOST as OUT_HOST
+from jasper.service_state.wake_ports import (
+    DEFAULT_AEC_ON_PORT,
+    DEFAULT_AEC_UDP_HOST as OUT_HOST,
+)
 from jasper.platform.log_event import log_event
 from jasper.aec.bridge_telemetry import (
     BRIDGE_STATS_PATH,
@@ -32,10 +33,6 @@ from ..mics import xvf3800 as _mic_profile
 # `sounddevice` is imported inside the device validator, not here: the doctor
 # reads the env keys below. tests/test_lazy_imports.py pins it.
 
-def leg_default_port(token: str) -> int:
-    return wake_legs.by_token(token).udp_port
-
-
 OUTPUTD_REF_UDP_HOST = "127.0.0.1"
 OUTPUTD_REF_UDP_PORT = 9891
 # The bridge's only reference source: outputd's final speaker monitor.
@@ -46,16 +43,13 @@ REF_SOURCE = "outputd_udp"
 OUTPUTD_REF_UDP_HOST_ENV = "JASPER_AEC_OUTPUTD_REF_UDP_HOST"
 OUTPUTD_REF_UDP_PORT_ENV = "JASPER_AEC_OUTPUTD_REF_UDP_PORT"
 AEC_MIC_GAIN_DB_DEFAULT = "0"
-CAPTURE_LATENCY_MAX_SECONDS = 0.25
 
 
 @dataclass(frozen=True)
 class BridgeConfig:
     mic_device: str
-    capture_latency: str
     mic_gain_db: float
     stall_restart_sec: int
-    stall_drip_max_windows: int
     debug_record_dir: str
     chip_beam_plan: _mic_profile.ChipBeamPlan | None
     chip_aec_primary_leg: str
@@ -64,11 +58,6 @@ class BridgeConfig:
     mic_geometry: str
     out_host: str
     out_port: int
-    out_port_raw0: int
-    out_port_chip_aec_150: int
-    out_port_chip_aec_210: int
-    emit_chip_aec_150: bool
-    emit_chip_aec_210: bool
     out_port_usb_host_mic: int
     emit_usb_host_mic: bool
     usb_mic_leg: str
@@ -77,46 +66,15 @@ class BridgeConfig:
     bridge_stats_path: Path
 
     @classmethod
-    def from_env(
-        cls,
-        *,
-        logger_: logging.Logger | None = None,
-    ) -> "BridgeConfig":
-        log = logger_ or logger
-
-        def _env_leg_port(env_var: str, token: str) -> int:
-            return int(os.environ.get(env_var, str(leg_default_port(token))))
-
+    def from_env(cls) -> "BridgeConfig":
         chip_beam_plan = _mic_profile.chip_beam_plan_from_env(os.environ)
-        capture_latency = os.environ.get("JASPER_AEC_CAPTURE_LATENCY", "").strip()
-        if capture_latency and capture_latency.lower() != "low":
-            try:
-                capture_latency_seconds = float(capture_latency)
-            except ValueError:
-                capture_latency_seconds = 0.0
-            if (
-                not math.isfinite(capture_latency_seconds)
-                or capture_latency_seconds <= 0
-                or capture_latency_seconds > CAPTURE_LATENCY_MAX_SECONDS
-            ):
-                log_event(
-                    log,
-                    "aec.capture_latency_invalid",
-                    value=capture_latency,
-                    fallback="default",
-                    level=logging.WARNING,
-                )
-                capture_latency = ""
-
         return cls(
             mic_device=os.environ.get(
                 _mic_profile.AEC_MIC_DEVICE_ENV,
                 _mic_profile.alsa_card_name(),
             ),
-            capture_latency=capture_latency.lower(),
             mic_gain_db=float(os.environ.get("JASPER_AEC_MIC_GAIN_DB", AEC_MIC_GAIN_DB_DEFAULT)),
             stall_restart_sec=int(float(os.environ.get("JASPER_AEC_STALL_RESTART_SEC", "5"))),
-            stall_drip_max_windows=int(os.environ.get("JASPER_AEC_STALL_DRIP_MAX_WINDOWS", "3")),
             debug_record_dir=os.environ.get("JASPER_AEC_DEBUG_RECORD_DIR", "").strip(),
             chip_beam_plan=chip_beam_plan,
             chip_aec_primary_leg=_chip_aec_primary_leg(chip_beam_plan),
@@ -124,22 +82,7 @@ class BridgeConfig:
             mic_variant=os.environ.get("JASPER_XVF_VARIANT", "unknown"),
             mic_geometry=os.environ.get("JASPER_XVF_GEOMETRY", "unknown"),
             out_host=os.environ.get("JASPER_AEC_UDP_HOST", OUT_HOST),
-            out_port=_env_leg_port("JASPER_AEC_UDP_PORT", "on"),
-            out_port_raw0=_env_leg_port("JASPER_AEC_UDP_PORT_RAW0", "raw0"),
-            out_port_chip_aec_150=_env_leg_port(
-                "JASPER_AEC_UDP_PORT_CHIP_AEC_150",
-                "chip_aec_150",
-            ),
-            out_port_chip_aec_210=_env_leg_port(
-                "JASPER_AEC_UDP_PORT_CHIP_AEC_210",
-                "chip_aec_210",
-            ),
-            emit_chip_aec_150=bool(
-                os.environ.get("JASPER_MIC_DEVICE_CHIP_AEC_150", "").strip()
-            ),
-            emit_chip_aec_210=bool(
-                os.environ.get("JASPER_MIC_DEVICE_CHIP_AEC_210", "").strip()
-            ),
+            out_port=int(os.environ.get("JASPER_AEC_UDP_PORT", str(DEFAULT_AEC_ON_PORT))),
             # Product wiring, not an operator knob: the relay owns the paired
             # listener constant and accessories are regression-guarded from it.
             out_port_usb_host_mic=USB_HOST_MIC_UDP_PORT,

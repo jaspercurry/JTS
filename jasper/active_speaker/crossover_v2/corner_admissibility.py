@@ -5,8 +5,8 @@
 """Where this speaker may be crossed, and what its preset becomes there.
 
 The corner is executed, not hunted: nothing here ranks corners. Only the two
-drivers' declared hard excitation bands may refuse one — never a bound that
-cannot name the damage mechanism it protects (#2870).
+drivers' declared hard excitation bands may refuse one, never a bound that
+cannot name the damage mechanism it protects.
 """
 
 from __future__ import annotations

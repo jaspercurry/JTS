@@ -47,14 +47,13 @@ from ..round_captures import PoseCapture
 from ..take_reading import TakeRead
 from .captures import RoundPoseCurve
 
-#: A ladder of one rung. The window verdict compares the shortest and longest
-#: resolution-valid rung, so one rung compares with nothing. Not a refusal:
-#: it costs the window verdict and nothing else.
+#: A ladder of one rung: the window verdict compares the shortest and longest
+#: resolution-valid rung, so one rung compares with nothing. Costs only the
+#: window verdict.
 GATE_LADDER_NEEDS_TWO_RUNGS = "gate_ladder_needs_two_rungs"
 
-#: The engine declined this ladder or a bin on it for a reason of its own
-#: (:exc:`ValueError`), carried through rather than raised: the same trade as
-#: above, and for the same reason.
+#: The engine declined this ladder or a bin on it (:exc:`ValueError`); carried
+#: through rather than raised, like the rung above.
 GATE_LADDER_UNUSABLE = "gate_ladder_unusable"
 
 
@@ -64,17 +63,14 @@ GATE_LADDER_UNUSABLE = "gate_ladder_unusable"
 DIRECT_SOUND_HALF_WINDOW_MS = 1.0
 
 
-#: The drop time-to-decay is measured against. Named once so the field
-#: (``time_to_neg20_db_ms``) and the reachability test (``below_floor``) read
-#: the same number back rather than one of them drifting from the other.
+#: The drop time-to-decay is measured against; ``time_to_neg20_db_ms`` and
+#: ``below_floor`` read the same number.
 DECAY_TARGET_DROP_DB = 20.0
 
 #: How far beyond a feature's own +/-``FEATURE_HALF_OCT`` skirts a flanking
-#: decay band's matching skirt sits. One third-octave: the flanking reads
-#: show whether extended ringing is peculiar to the resonance or is the
-#: room's tail nearby — the campaign's ~48 ms on the 898 Hz ridge against
-#: ~6-10 ms a third-octave outside it. Each flank is the SAME width as the
-#: centre band.
+#: decay band's matching skirt sits: one third-octave, so the flanks show
+#: whether ringing is peculiar to the resonance or the room's tail nearby.
+#: Each flank is the SAME width as the centre band.
 DECAY_FLANK_SKIRT_OFFSET_OCT = 1.0 / 3.0
 
 
@@ -91,15 +87,10 @@ def _sweep_ladder(
     """Every feature through :func:`~.gate_sweep.sweep_features`, plus its frame.
 
     Returns ``(by_feature, frame, poses, refusal)``. ``refusal`` is ``None``
-    when the ladder ran; otherwise it names why it could not and
-    ``by_feature`` is empty — the LADDER is refused for the round, never the
-    classification. A round with one capture, or a ladder of one rung, still
-    gets its phase class, its decay reads and its per-pose facts, and every
-    row says so by name rather than reading :data:`GATE_STABLE` off a test
-    that never ran.
-
-    ``poses`` is who each pose row of every feature IS, banked once for the
-    round beside the frame, in the order those rows are in.
+    when the ladder ran; otherwise it names why and ``by_feature`` is empty:
+    the LADDER is refused for the round, never the classification, and every
+    row says so by name rather than reading :data:`GATE_STABLE` off a test that
+    never ran. ``poses`` is who each pose row of every feature IS, in row order.
     """
     rungs = tuple(sorted(float(rung) for rung in rungs_ms))
     frame = frame_descriptor(rungs, analysis_grid())
@@ -116,8 +107,7 @@ def _sweep_ladder(
         for pose in captures
     ]
     if len(rungs) < 2:
-        # The engine raises on this, and a ladder is not worth the round: a
-        # caller who asked for one rung still gets every other fact.
+        # The engine raises on this; a one-rung ladder still leaves every other fact.
         return (
             {},
             frame,
@@ -136,10 +126,9 @@ def _sweep_ladder(
     except EvidenceUnavailable as refusal:
         return {}, frame, banked_poses, {"reason": refusal.reason, **refusal.detail}
     except ValueError as exc:
-        # Anything else the engine's own input check refuses -- today only a bin off
-        # its 200-20000 Hz grid, which this caller can reach with a long enough
-        # `gate_ms`. Folded, not swallowed: the message rides the refusal into
-        # the artifact. Remove when the engine refuses by name instead.
+        # Anything else the engine's input check refuses; today only a bin off
+        # its 200-20000 Hz grid, reachable with a long enough `gate_ms`. The
+        # message rides the refusal into the artifact.
         return (
             {},
             frame,
@@ -163,13 +152,11 @@ def _timing_scatter(
 ) -> dict[str, Any]:
     """Arrival-time scatter between captures at the SAME pose.
 
-    Each raw arrival is read on its take's own clock, from its sweep's
-    scheduled start (ADR-0355), and those clocks differ between takes. The
-    SUB-SAMPLE residual is what survives into a phase comparison, measured by
-    cross-spectrum phase slope over the direct-sound window. It needs a pose
-    with a declared bearing visited twice; with no pair the result says NOT
-    RUN and carries no numbers, a dimension that did not run being a
-    different fact from one that measured zero.
+    Each raw arrival is read on its take's own clock (ADR-0355), and those
+    clocks differ between takes. The SUB-SAMPLE residual, measured by
+    cross-spectrum phase slope over the direct-sound window, is what survives
+    into a phase comparison. Needs a pose with a declared bearing visited
+    twice; with no pair the result says NOT RUN and carries no numbers.
     """
     arrivals: list[float] = []
     for capture in captures:
@@ -199,9 +186,9 @@ def _timing_scatter(
             for j in range(i + 1, len(indexes)):
                 a, b = _direct(indexes[i]), _direct(indexes[j])
                 if a.size != b.size:
-                    # One capture's peak sits inside the first millisecond, so
-                    # the two direct-sound windows are not the same shape and
-                    # differencing them would measure the truncation.
+                    # A peak inside the first millisecond makes the two
+                    # direct-sound windows differ in shape; differencing them
+                    # would measure the truncation.
                     continue
                 residuals.append(
                     _subsample_delay_us(a, b, sample_rate, trusted_band_hz)
@@ -262,9 +249,8 @@ def _extremum_reading(
 ) -> tuple[float, float]:
     """The extremum inside ``fc``'s centre-search window: (value, centre_hz).
 
-    The one implementation of "where is this feature's centre" — the gate
-    ladder and the pose-persistence read call it alike, so the same feature
-    can never grow two centres.
+    The one definition of "where is this feature's centre", shared by the gate
+    ladder and the pose-persistence read.
     """
     search = _centre_search_mask(freqs, fc)
     window = values[search]
@@ -277,15 +263,11 @@ def _pose_reading(
 ) -> dict[str, Any]:
     """One pose curve's own depth/centre near ``fc``, or NOT-RESOLVED.
 
-    Direct on the curve's own banked ``(freqs_hz, magnitude_db)``, never a
-    raw WAV, and detrended with this module's own :func:`detrend` so a
-    departure read here means what it means in the primary detector.
-
-    NOT-RESOLVED (``resolved=False``, both numbers ``None``) whenever this
-    pose cannot answer at all: ``fc``'s neighbourhood falls outside the
-    curve's driven ``band_hz``, or too few grid points land inside the
-    centre-search span. Never a fabricated 0 dB — absence is not zero.
-    ``detrended`` is computed once per curve by the caller.
+    Read on the curve's own banked ``(freqs_hz, magnitude_db)`` and detrended
+    with this module's :func:`detrend`. NOT-RESOLVED (``resolved=False``, both
+    numbers ``None``) when ``fc``'s neighbourhood is outside the curve's driven
+    ``band_hz`` or too few grid points land in the centre-search span; never a
+    fabricated 0 dB. ``detrended`` is computed once per curve by the caller.
     """
     lo = fc * 2**-NEIGHBOURHOOD_OCT
     hi = fc * 2**NEIGHBOURHOOD_OCT
@@ -308,14 +290,11 @@ def _pose_reading(
 
 
 def _pose_persistence_block(readings: list[dict[str, Any]]) -> dict[str, Any]:
-    """One feature's pose table, under the spread across the poses that
-    RESOLVED it, so the position question is a number rather than N rows.
+    """One feature's pose table, under the spread across the poses that RESOLVED it.
 
     ``sigma_pooled_db`` is the sample standard deviation (ddof=1) of those
-    rows' ``pooled_db``, and ``None`` under two of them, where it is
-    undefined: a fabricated 0.0 would read as a feature that held perfectly
-    across a walk nobody took. A statistic, never a verdict -- what a spread
-    means for a filter is the reader's, on the methodology's thresholds.
+    rows' ``pooled_db``, ``None`` under two of them (a fabricated 0.0 would
+    read as perfect agreement). A statistic, never a verdict.
     """
     resolved = [row["pooled_db"] for row in readings if row["resolved"]]
     return {
@@ -329,11 +308,11 @@ def _pose_persistence_block(readings: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def _pose_bank_block(pose_curves: Sequence[RoundPoseCurve]) -> dict[str, Any]:
-    """This round's lateral-pose bank, once -- what every row's
+    """This round's lateral-pose bank, once; what every row's
     ``pose_persistence`` table is read against.
 
-    Mirrors :func:`_timing_scatter`'s NOT-RUN shape: "no lateral poses
-    banked" is a different fact from "every pose read as not-resolved".
+    Same NOT-RUN shape as :func:`_timing_scatter`: no lateral poses banked is a
+    different fact from every pose reading not-resolved.
     """
     if not pose_curves:
         return {
@@ -354,11 +333,8 @@ def _pose_bank_block(pose_curves: Sequence[RoundPoseCurve]) -> dict[str, Any]:
 def _decay_bands_hz(fc: float) -> dict[str, tuple[float, float]]:
     """The centre band and its two flanks, every one ``FEATURE_HALF_OCT`` wide.
 
-    The centre band is :func:`read_feature`'s, restated so a magnitude read
-    and a decay read agree on what "the feature's own band" means. Each
-    flank is the SAME width, its own inner edge
-    :data:`DECAY_FLANK_SKIRT_OFFSET_OCT` beyond the centre band's matching
-    skirt, never narrower.
+    The centre band is :func:`read_feature`'s. Each flank has its inner edge
+    :data:`DECAY_FLANK_SKIRT_OFFSET_OCT` beyond the centre band's matching skirt.
     """
     half = FEATURE_HALF_OCT
     far = 3 * half + DECAY_FLANK_SKIRT_OFFSET_OCT
@@ -372,12 +348,8 @@ def _decay_bands_hz(fc: float) -> dict[str, tuple[float, float]]:
 
 @dataclass(frozen=True)
 class _DecayHost:
-    """One IR's forward FFT, computed once — every band read shares it — and
-    the noise before its arrival that every band's floor is read from.
-
-    The per-band work is only the mask and the inverse transform; the
-    spectrum itself is feature-independent, and a round reads three bands
-    per feature off the same host IR.
+    """One IR's forward FFT, computed once for every band read, and the noise
+    before its arrival that every band's floor is read from.
     """
 
     sample_rate: int
@@ -386,10 +358,9 @@ class _DecayHost:
 
     @classmethod
     def of(cls, ir: np.ndarray, sample_rate: int) -> "_DecayHost":
-        """``ir`` must hold :data:`NOISE_BEFORE_ONSET_MS` before its onset: a
-        kept impulse holds 250 ms before its sweep's scheduled start (ADR-0354).
-        Its tail is no floor, because a room can still be decaying there
-        (ADR-0392)."""
+        """``ir`` must hold :data:`NOISE_BEFORE_ONSET_MS` before its onset (a
+        kept impulse holds 250 ms before its sweep's scheduled start, ADR-0354).
+        Its tail is no floor: a room can still be decaying there (ADR-0392)."""
         onset = impulse_shape(ir, sample_rate).onset_index
         far, near = (round(ms * sample_rate / 1000) for ms in NOISE_BEFORE_ONSET_MS)
         if onset < far:
@@ -402,11 +373,7 @@ def _band_limited_envelope(
     transform: tuple[np.ndarray, int], sample_rate: int, band_hz: tuple[float, float]
 ) -> np.ndarray:
     """The analytic envelope of a signal, given its ``(rfft, length)``,
-    restricted to ``band_hz``.
-
-    An FFT-domain brick-wall mask, zero outside the band.
-    :func:`~jasper.audio_measurement.gating.analytic_envelope` is REUSED, not
-    duplicated.
+    restricted to ``band_hz`` by an FFT-domain brick-wall mask.
     """
     spectrum, n = transform
     freqs = np.fft.rfftfreq(n, d=1.0 / sample_rate)
@@ -418,11 +385,9 @@ def _decay_read(host: _DecayHost, band_hz: tuple[float, float]) -> dict[str, Any
     """Time-to-``DECAY_TARGET_DROP_DB`` in one band, or an honest non-answer.
 
     ``noise_floor_db`` is the band's level in the noise before the arrival, dB
-    relative to THIS band's own peak, so it is directly comparable to
-    :data:`DECAY_TARGET_DROP_DB`. ``below_floor`` is a property of that
-    number alone. ``time_to_neg20_db_ms`` is ``None`` whenever
-    ``below_floor`` is true OR the envelope never reaches the target within
-    the IR's own length — never a fabricated time.
+    relative to THIS band's own peak. ``time_to_neg20_db_ms`` is ``None``
+    when ``below_floor`` is true or the envelope never reaches the target
+    within the IR's length.
     """
     envelope = _band_limited_envelope(host.ir, host.sample_rate, band_hz)
     peak_idx = int(np.argmax(envelope))
@@ -448,28 +413,19 @@ def _decay_read(host: _DecayHost, band_hz: tuple[float, float]) -> dict[str, Any
 
 
 #: The two cycle counts research 03's Stage 3 names: a narrow one that best
-#: rejects reflections and a wide one closer to the shipped primary window's
-#: own length. ADR-0201 binds what this buys: re-analysis EVIDENCE only
-#: -- no FDW output here may feed a target or a grade, and the diagnostic
-#: reading rule (a dip that fills in under FDW but stays deep under the
-#: fixed gate is reflection-caused) is guide content, not code.
+#: rejects reflections and a wide one near the primary window's length.
+#: ADR-0201: re-analysis EVIDENCE only; no FDW output feeds a target or grade.
 FDW_CYCLES: tuple[float, ...] = (5.0, 15.0)
 
-#: Half-width of the band an FDW rung is read over. Reused rather than
-#: re-picked: :data:`NEIGHBOURHOOD_OCT` is already this module's standing
-#: "local context" width and both feature readers' search spans fit
-#: inside it, so they serve the FDW curve unmodified.
+#: Half-width of the band an FDW rung is read over: :data:`NEIGHBOURHOOD_OCT`,
+#: which both feature readers' search spans fit inside.
 FDW_BAND_OCT = NEIGHBOURHOOD_OCT
 
-#: Points across that band, log-spaced. Hundreds, not the ~2000/octave main
-#: analysis grid: FDW re-picks its window at EVERY point, so each point
-#: is its own direct frequency read rather than a shared FFT bin — an
-#: offline, twice-per-feature cost, not a global one.
+#: Points across that band, log-spaced. FDW re-picks its window at EVERY
+#: point (a direct read, not a shared FFT bin), so hundreds, not ~2000/octave.
 FDW_GRID_POINTS = 300
 
-#: Taper shape for the FDW window. Hann: it is already the family
-#: :func:`gate`'s own tail uses, so this instrument carries one taper family
-#: rather than introducing a second one for a diagnostic reading.
+#: Taper shape for the FDW window; Hann, the family :func:`gate`'s tail uses.
 FDW_TAPER = "hann"
 
 
@@ -479,10 +435,8 @@ def _fdw_read_hz(
     """One frequency's FDW magnitude, dB, from a window of ``cycles`` cycles
     of ``freq_hz`` (``cycles / freq_hz`` seconds) CENTRED on ``peak``.
 
-    A direct single-bin read: the window differs at every frequency, so no
-    one FFT serves the whole curve. :data:`FDW_TAPER`, then the
-    exact-frequency DFT term, normalised by the taper's own coherent gain so
-    a window-LENGTH change alone cannot move the level.
+    A single-bin DFT read (the window differs per frequency), normalised by the
+    taper's coherent gain so a window-LENGTH change alone cannot move the level.
     """
     half = max(1, int(round(cycles / freq_hz * sample_rate / 2.0)))
     start = max(0, peak - half)
@@ -503,11 +457,9 @@ def _fdw_read_hz(
 def _fdw_local_curve(
     ir: np.ndarray, sample_rate: int, peak: int, fc: float, cycles: float
 ) -> tuple[np.ndarray, np.ndarray]:
-    """One capture's FDW-``cycles`` curve across ``fc``'s own local band.
-
-    ``(grid, db)``, so the caller reuses :func:`detrend`, :func:`read_feature`
-    and :func:`_extremum_reading` unmodified, rather than a second "how big is
-    this feature" for one more window shape.
+    """One capture's FDW-``cycles`` curve across ``fc``'s own local band, as
+    ``(grid, db)`` so :func:`detrend`, :func:`read_feature` and
+    :func:`_extremum_reading` apply unmodified.
     """
     grid = np.geomspace(fc * 2**-FDW_BAND_OCT, fc * 2**FDW_BAND_OCT, FDW_GRID_POINTS)
     db = np.array(
@@ -525,10 +477,8 @@ def _fdw_rungs(
 ) -> dict[str, Any]:
     """This feature's :data:`FDW_CYCLES` variants, pooled like a gate rung.
 
-    Diagnostic only (ADR-0201) -- ``pooled_db`` / ``centre_hz`` per cycle
-    count, pooled across the round's own captures the identical way the
-    primary curve is. Never a target, never a grade: nothing downstream reads
-    this key for either.
+    Diagnostic only (ADR-0201): nothing downstream reads this key for a target
+    or a grade.
     """
     out: dict[str, Any] = {}
     for cycles in FDW_CYCLES:
@@ -547,9 +497,7 @@ def _fdw_rungs(
     return out
 
 
-#: The engine's three words in the register's own. A mapping, never a second
-#: rule: :mod:`.gate_sweep` decides what counts as the window having moved a
-#: feature, and ``unresolved`` — the test did not answer — becomes
+#: The engine's three words in the register's own. ``unresolved`` becomes
 #: :data:`UNRESOLVED`, never :data:`GATE_STABLE`, which is a finding.
 _GATE_VERDICT_OF = {WINDOW_STABLE: GATE_STABLE, WINDOW_MOVED: GATE_MOVED}
 
@@ -559,10 +507,8 @@ def _gate_call(
 ) -> dict[str, Any]:
     """One feature's window verdict and its working, off the engine's result.
 
-    The verdict is :data:`~.gate_sweep.WINDOW_MOVED` and friends translated
-    through :data:`_GATE_VERDICT_OF`; which routes fired, and the thresholds
-    they fired against, are the engine's and are carried through in
-    ``gate_sensitivity`` rather than re-derived here.
+    Which routes fired and their thresholds are the engine's, carried through
+    in ``gate_sensitivity`` rather than re-derived here.
     """
     notes: list[str] = []
     if refusal is not None:
@@ -632,10 +578,8 @@ def _gate_call(
 def _gate_rungs(sweep: Mapping[str, Any] | None) -> dict[str, Any]:
     """Every rung's own facts, additive to the verdict the ladder composed.
 
-    ``_gate_call`` carries only what the verdict turned on. A reader auditing
-    the ladder itself needs every rung, including the ones whose own
-    resolution bars them from bounding a sensitivity. The per-pose values are
-    in ``gate_sensitivity``; this is their pooled form.
+    Includes rungs whose resolution bars them from bounding a sensitivity; the
+    per-pose values are in ``gate_sensitivity``, this is their pooled form.
     """
     if sweep is None:
         return {}

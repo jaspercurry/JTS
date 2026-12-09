@@ -70,9 +70,8 @@ from jasper.voice.input_presence import (
     voice_parked_no_mic,
 )
 
-# Keep in lockstep with jasper.cli.xvf_profile.DEFAULT_STATE_PATH and the
-# reconciler's MIC_PROFILE_STATE_PATH default. JASPER_MIC_PROFILE_STATE_PATH
-# overrides all three (tests / nonstandard layouts).
+# Keep in lockstep with the reconciler's default (jasper/aec/reconcile/runtime.py).
+# JASPER_MIC_PROFILE_STATE_PATH overrides both.
 DEFAULT_MIC_PROFILE_STATE_PATH = "/run/jasper-mic-profile/xvf3800.json"
 
 
@@ -84,7 +83,7 @@ def mic_profile_state_path() -> str:
 
 
 # The gate marker's ``reason=`` vocabulary. ``jasper-aec-reconcile``'s
-# ``mark_voice_input_absent`` is its only writer and may write nothing outside
+# ``mark_absent`` is its only writer and may write nothing outside
 # this set; anything else read back (an older build, a hand-edited marker) is
 # ``MIC_ABSENT_UNKNOWN``. The operator prose these codes replaced is the
 # marker's ``detail=`` line — display text, matched on by nobody.
@@ -134,7 +133,6 @@ class MicPresence:
     variant: str = ""
     display_name: str = ""
     capture_channels: int | None = None
-    recommended_profile: str = ""
     chip_aec_supported: bool = False
 
     @property
@@ -284,7 +282,6 @@ def read_mic_presence(state_path: str | None = None) -> MicPresence:
             variant=str(payload.get("variant_id") or ""),
             display_name=str(payload.get("display_name") or ""),
             capture_channels=chan if isinstance(chan, int) else None,
-            recommended_profile=str(payload.get("recommended_profile") or ""),
             chip_aec_supported=bool(payload.get("chip_aec_supported")),
         )
     return MicPresence(present=True, accessory_sources=accessory_sources)

@@ -5,12 +5,9 @@
 """The stats identity every AEC-bridge suite stamps its `BridgeStats` with."""
 from __future__ import annotations
 
-from jasper.aec.bridge_capture import FRAME_SAMPLES, SAMPLE_RATE
 from jasper.aec.bridge_telemetry import StatsIdentity
 
 IDENTITY = StatsIdentity(
-    sample_rate_hz=SAMPLE_RATE,
-    frame_samples=FRAME_SAMPLES,
     reference_source="outputd_udp",
     reference_endpoint="127.0.0.1:9891",
 )

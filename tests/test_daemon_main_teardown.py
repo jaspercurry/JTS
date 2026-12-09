@@ -176,7 +176,6 @@ def teardown_trace(monkeypatch, tmp_path) -> _Trace:
     patch("WakeWordDetector", lambda *a, **k: SimpleNamespace())
     patch("FanInDucker", lambda *a, **k: SimpleNamespace())
     patch("RendererClient", lambda *a, **k: SimpleNamespace())
-    patch("VolumePersistence", lambda *a, **k: SimpleNamespace())
     patch("_build_router", lambda _cfg: None)
     patch("build_google_clients", lambda _cfg: None)
     patch("build_google_routes_client", lambda _env: None)
@@ -192,10 +191,6 @@ def teardown_trace(monkeypatch, tmp_path) -> _Trace:
         "jasper.tools.tool_prompt_overrides.read_prompt_overrides", lambda *a, **k: {},
     )
     monkeypatch.setattr("jasper.tools.catalog.write_catalog", lambda *a, **k: None)
-    monkeypatch.setattr(
-        "jasper.audio_control.assistant_volume.volume_context_publisher_for_runtime",
-        lambda _env: None,
-    )
 
     # --- traced resources, in construction order ---
     # No entry for camilla: `run()` registers no release for it (the
@@ -208,36 +203,21 @@ def teardown_trace(monkeypatch, tmp_path) -> _Trace:
     patch("WeatherClient", lambda *a, **k: _resource(
         trace, "weather", "aclose", is_async=True,
     ))
-    monkeypatch.setattr(daemon_main.transit, "enabled_pack_ids", lambda _e: [])
     monkeypatch.setattr(daemon_main.transit, "active_transit", lambda _e: _resource(
         trace, "transit", "aclose", is_async=True, tools=[], configured=False,
+        provider_ids=(),
     ))
     patch("build_ha_client", lambda _cfg: _resource(
         trace, "ha", "aclose", is_async=True, url="http://ha", agent_id="",
     ))
 
-    async def _initialize(**_kw):
-        return (42, "test")
-
     # No entry for volume_coordinator: `run()` registers no release for it
     # (the coordinator owns no async resource to close).
-    patch("VolumeCoordinator", lambda **k: _resource(
+    patch("build_volume_coordinator", lambda **k: _resource(
         trace, "volume_coordinator", "aclose", is_async=True, enter=False,
         volume_owner=SimpleNamespace(),
         get_camilla_target_db=lambda: 0.0,
-        initialize=_initialize,
     ))
-
-    def _volume_observer(*_a, **_kw):
-        obs = _resource(trace, "volume_observer", "stop", is_async=True,
-                        enter=False)
-
-        async def _start() -> None:
-            trace.append(("volume_observer", "enter"))
-        obs.start = _start
-        return obs
-
-    patch("VolumeObserver", _volume_observer)
 
     def _timer_scheduler(**_kw):
         sched = _resource(trace, "timer_scheduler", "stop", is_async=True,
@@ -453,5 +433,5 @@ async def test_an_early_raise_releases_what_was_registered_before_it(
         await _run_daemon_once(teardown_trace)
 
     assert teardown_trace.exited() == [
-        "volume_observer", "ha", "transit", "weather", "usage",
+        "ha", "transit", "weather", "usage",
     ]

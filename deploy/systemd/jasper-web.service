@@ -55,12 +55,11 @@ EnvironmentFile=-/var/lib/jasper-secrets/google_routes.env
 # save. Sourced AFTER jasper.env so wizard values win.
 EnvironmentFile=-/var/lib/jasper/wake_model.env
 # Optional file written by the weather wizard at /assistant/weather/ — holds
-# rounded coordinates + temperature units for default-location weather
-# questions. Sourced AFTER jasper.env so wizard values win.
+# the home location (rounded coordinates) + temperature units. Sourced
+# AFTER jasper.env so wizard values win.
 EnvironmentFile=-/var/lib/jasper/weather.env
 # Optional file written by the transit wizard at /assistant/transit/ — holds
-# geocoded coordinates + subway/bus stop selections + the BusTime API
-# key. Same override pattern: sourced AFTER jasper.env so the wizard's
+# subway/bus stop selections + the BusTime API key. Same override pattern: sourced AFTER jasper.env so the wizard's
 # picks win over operator-managed defaults.
 EnvironmentFile=-/var/lib/jasper/transit.env
 # Single Python process serves all wizards as separate threads:

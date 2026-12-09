@@ -69,6 +69,9 @@ DOCS_ROUTING_MAP = "docs/doc-map.toml"
 # directions -- an undiscoverable entry cannot arrive with no reason, and a
 # note cannot outlive the entry becoming discoverable.
 DOCS_HAND_REGISTERED_READERS = {
+    "tests/test_launch_blocker_docs_exist.py": (
+        "stats each document for existence and size; reads no text"
+    ),
     "tests/test_tuning_tool_menu_generator.py": (
         "RUNBOOK read via an attribute on an importlib-loaded script"
     ),
@@ -86,7 +89,6 @@ DOCS_TEST_FILES = (
     "tests/test_tuning_docs.py",
     "tests/test_tuning_tool_menu_generator.py",
     "tests/test_voice_eval_registry.py",
-    "tests/test_web_design_system.py",
 )
 # The bundle RUNS the routing-policy test, so every docs PR re-validates its
 # own registration guard.  Admitting it as a COMPANION as well would let a

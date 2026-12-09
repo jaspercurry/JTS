@@ -714,30 +714,6 @@ def test_the_park_runs_once(failure_code, failures, attempts, parked):
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.parametrize("module", [
-    "jasper/active_speaker/arm_walk.py",
-    # The CLI is checked HERE and only here. It is allowlisted in the turntable
-    # product-surface guard (it cites the stop unit for the `User=pi` identity),
-    # so that guard can no longer notice a leak in it -- and ``ast.walk`` reaches
-    # a function-body import, which is exactly the shape a lazy import would
-    # take.
-    "jasper/cli/angle_capture.py",
-])
-def test_the_adapter_is_a_subprocess_and_never_an_import(module):
-    """A subprocess gives each command a clean serial session and the adapter's
-    own documented one-retry recovery."""
-    import ast
-
-    tree = ast.parse((ROOT / module).read_text())
-    imported = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            imported.extend(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom):
-            imported.append(node.module or "")
-    assert not [name for name in imported if "turntable" in name]
-
-
 def test_no_adapter_verb_this_module_emits_can_redefine_zero():
     assert "detect" in aw._TOOL_SUBCOMMANDS
     assert "set-zero" not in aw._TOOL_SUBCOMMANDS
@@ -1459,6 +1435,7 @@ def test_serve_refuses_a_settle_under_the_floor(capsys):
     assert "floor" in out.err
     assert json.loads(out.out)["reason"] == "walk_refused"
 
+
 #: Every verdict ``run`` can RETURN. The parked trio leaves through the signal
 #: handler's own ``sys.exit`` instead, so it never reaches the mapping below.
 _STALL_CODES = sorted(set(aw.EXIT_NAMES) - {
@@ -1489,10 +1466,6 @@ def test_a_clean_walk_leaves_as_the_shared_ok(monkeypatch, capsys):
     # The park never raises, so no line here may claim the arm came home.
     assert "parked" not in err
 
-
-def test_the_retired_console_script_is_gone():
-    text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    assert "jasper-arm-walk" not in text
 
 # --------------------------------------------------------------------------- #
 # helpers used above

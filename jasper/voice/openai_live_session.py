@@ -16,13 +16,14 @@ import json
 import logging
 import time
 from collections import Counter
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, Callable
 
 from jasper.platform.backoff import reconnect_delay
 from jasper.platform.log_event import log_event
 from ._base import SESSION_CLOSE_TIMEOUT_SEC, BaseLiveConnection, BaseLiveTurn, ToolCall, upsample_16k_to_24k
-from ._supervisor import http_status, is_transient, openai_error_is_terminal
+from ._supervisor import http_status, is_transient
 from ._tasks import await_cleanup_owned
+from .openai_session import log_server_error
 from .session import AudioOutChunk, ConnectionState, TurnCapture, TurnUsage
 
 logger = logging.getLogger(__name__)
@@ -51,6 +52,12 @@ SILENCE_BRIDGE_SEC = 0.8
 # 250 ms absorbs measured 43–92 ms deficits with margin and adds at most
 # 250 ms of first-syllable latency per phrase-opening burst.
 PLAYOUT_RESERVE_SEC = 0.25
+
+# Seconds a host talk-over arm waits for Live's own output to go quiet
+# before it lapses. Live stops within about one 100 ms
+# delta of deciding the user spoke, but its VAD can decide well after the
+# host's 200 ms arm. See ADR-0456.
+TALKOVER_CONFIRM_SEC = 1.5
 
 # int16 RMS floor for "this delta carries speech" (about -60 dBFS).
 AUDIBLE_RMS_FLOOR = 32
@@ -103,7 +110,8 @@ class OpenAILiveTurn(BaseLiveTurn):
     continuous_input = True
     # Live's own VAD stops generation when the user talks over it, and the
     # protocol carries no frontend cancel/truncate command, so this turn is
-    # deliberately not `session.Interruptible`.
+    # deliberately not `session.Interruptible`. The host's own detector
+    # arms and measures a talk-over here; it cuts nothing yet (ADR-0456).
     owns_interruption = True
 
     def __init__(self, conn, started_at):
@@ -120,6 +128,9 @@ class OpenAILiveTurn(BaseLiveTurn):
         self._quiet_discarded = 0
         self._last_delta_at = 0.0
         self._last_delta_audio_sec = 0.0
+        self._output_quiet = False
+        self._talkover: tuple[float, int, Callable[..., None] | None] | None = None
+        self._queued_audible_bytes = 0
         self._playout_available = asyncio.Event()
         self._reserve_playout = True
         # Arm points can precede the end of a phrase; defer promotion until
@@ -186,7 +197,10 @@ class OpenAILiveTurn(BaseLiveTurn):
         self._end_input_at_monotonic = time.monotonic()
 
     def _enqueue_audio(self, chunk: AudioOutChunk) -> None:
+        before = self._queued_bytes
         super()._enqueue_audio(chunk)
+        if chunk.audible:
+            self._queued_audible_bytes += self._queued_bytes - before
         self._playout_available.set()
 
     def _on_connection_lost(self) -> None:
@@ -196,11 +210,39 @@ class OpenAILiveTurn(BaseLiveTurn):
     def drop_pending_audio(self, *, record_discard: bool = False) -> int:
         discarded_bytes = self._audio_dropped_bytes + self._queued_bytes
         dropped = super().drop_pending_audio()
+        self._queued_audible_bytes = 0
         if record_discard:
             self._audio_dropped_bytes = discarded_bytes
         self._reserve_playout = True
         self._playout_available.set()
         return dropped
+
+    def request_local_interrupt(self, on_settled: Callable[..., None] | None = None) -> None:
+        """Arm a talk-over and measure it: confirmed once Live's own output
+        is quiet too, in either order. Cuts nothing yet. See ADR-0456."""
+        now = time.monotonic()
+        if self._talkover is not None and now - self._talkover[0] > TALKOVER_CONFIRM_SEC:
+            self._settle_talkover(now, "expired")
+        if self._talkover is not None:
+            return
+        quiet_ms = round((now - self._last_chunk_at) * 1000) if self._output_quiet and self._last_chunk_at else 0
+        self._talkover = (now, quiet_ms, on_settled)
+        if self._output_quiet:
+            self._settle_talkover(now, "confirmed", order="quiet_first")
+
+    def _settle_talkover(self, now: float, action: str, *, order: str = "local_first") -> None:
+        assert self._talkover is not None
+        armed_at, quiet_ms, on_settled = self._talkover
+        self._talkover = None
+        confirmed = action == "confirmed"
+        if on_settled is not None:
+            on_settled(
+                action=action, order=order,
+                arm_to_confirm_ms=round((now - armed_at) * 1000) if confirmed else None,
+                pending_ms=round(self._queued_bytes * 1000 / OUTPUT_PCM_BYTES_PER_SEC) if confirmed else None,
+                held_audible_ms=round(self._queued_audible_bytes * 1000 / OUTPUT_PCM_BYTES_PER_SEC) if confirmed else None,
+                output_quiet_ms=quiet_ms, window_ms=round(TALKOVER_CONFIRM_SEC * 1000),
+            )
 
     async def audio_out_chunks(self) -> AsyncIterator[AudioOutChunk]:
         try:
@@ -240,6 +282,8 @@ class OpenAILiveTurn(BaseLiveTurn):
                 if chunk is None:
                     return
                 self._queued_bytes = max(0, self._queued_bytes - len(chunk.pcm))
+                if chunk.audible:
+                    self._queued_audible_bytes = max(0, self._queued_audible_bytes - len(chunk.pcm))
                 yield chunk
         finally:
             # Interrupt flushing owns the backlog and its barge-in count.
@@ -264,6 +308,8 @@ class OpenAILiveTurn(BaseLiveTurn):
         if self._released:
             return
         self._released = True
+        if self._talkover is not None:
+            self._settle_talkover(time.monotonic(), "expired")
         self.discard_input()
         self.drop_pending_audio(record_discard=True)
         await self._conn._cancel_task(self._sender)
@@ -322,6 +368,12 @@ class OpenAILiveTurn(BaseLiveTurn):
             return
         now = time.monotonic()
         audible = audioop.rms(pcm, 2) > AUDIBLE_RMS_FLOOR
+        self._output_quiet = not audible
+        if self._talkover is not None:
+            if now - self._talkover[0] > TALKOVER_CONFIRM_SEC:
+                self._settle_talkover(now, "expired")
+            elif not audible:
+                self._settle_talkover(now, "confirmed")
         if audible:
             self._note_audio_chunk(now)
         elif self._last_chunk_at and now - self._last_chunk_at <= SILENCE_BRIDGE_SEC:
@@ -502,13 +554,12 @@ class OpenAILiveConnection(BaseLiveConnection):
             raise RuntimeError("Live connection is stopping")
 
     def _build_client(self) -> None:
-        if self._connect is None:
-            from openai import AsyncOpenAI  # lazy — optional provider SDK
-            if self._client is None:
-                self._client = AsyncOpenAI(api_key=self._api_key)
-            # The SDK loads `.live` lazily; moving only the constructor
-            # would leave that cost on the first wake.
-            self._connect = self._client.live.connect
+        from openai import AsyncOpenAI  # lazy — optional provider SDK
+        if self._client is None:
+            self._client = AsyncOpenAI(api_key=self._api_key)
+        # The SDK loads `.live` lazily; moving only the constructor
+        # would leave that cost on the first wake.
+        self._connect = self._client.live.connect
 
     async def acquire_turn(self) -> OpenAILiveTurn:
         async with self._turn_lock:
@@ -631,11 +682,8 @@ class OpenAILiveConnection(BaseLiveConnection):
                 if event["type"] == "session.started":
                     self._started.set()
                 elif event["type"] == "error":
-                    error = event.get("error") or {}
-                    code, error_type, message = error.get("code"), error.get("type"), error.get("message") or ""
-                    self._log_server_error(code=code, error_type=error_type, message=message)
-                    turn._startup_terminal = openai_error_is_terminal(code=code, error_type=error_type)
-                    error_cls = ValueError if turn._startup_terminal else RuntimeError
+                    error_cls, code, error_type, _ = log_server_error(self, event)
+                    turn._startup_terminal = error_cls is ValueError
                     raise error_cls(f"Live command rejected: {code or '?'} {error_type or '?'}")
                 else:
                     await turn.on_event(event)

@@ -67,8 +67,7 @@ SESSIONS_DIR_ENV = "JASPER_ACTIVE_SPEAKER_SESSIONS_DIR"
 
 # Retention ceiling for the commissioning-bundle store. Sized so twelve cloud
 # sessions fit: a run retains one ~1-2 MiB capture WAV per prompted position,
-# around 30 MB. Full per-position WAVs are kept rather than derived summaries —
-# see docs/historical/linearization-campaign-2026-07.md.
+# around 30 MB. Full per-position WAVs are kept rather than derived summaries.
 #
 # A RETENTION budget only; the publish-time free-space precondition is
 # ``commissioning_evidence_store.MIN_FREE_SPACE_AFTER_PUBLISH_BYTES``.

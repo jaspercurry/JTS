@@ -63,7 +63,6 @@ from jasper.platform.env_load import (
     VOICE_PROVIDER_ENV_PATH,
     WAKE_MODEL_ENV_PATH,
     WEATHER_ENV_PATH,
-    DEFAULT_AEC_MODE_PATH,
 )
 from ...identity import identity_state
 from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR, DEFAULT_CAMILLA_STATEFILE
@@ -131,7 +130,6 @@ MANIFEST: tuple[DaemonReadSpec, ...] = (
             SPEAKER_NAME_ENV_PATH,
             TRANSIT_ENV_PATH,
             PEERING_ENV_PATH,
-            str(DEFAULT_AEC_MODE_PATH),
             PROFILE_PATH,
             SETTINGS_PATH,
             str(DEFAULT_CAMILLA_STATEFILE),
@@ -219,7 +217,7 @@ MANIFEST: tuple[DaemonReadSpec, ...] = (
         unit_file="deploy/systemd/jasper-mux.service",
         user="jasper-mux",
         group="jasper",
-        supplementary_groups=("jasper-intsecrets",),
+        supplementary_groups=("audio", "jasper-intsecrets"),
         paths=(
             mux_mode_persistence.DEFAULT_PATH,
             VolumePersistence.DEFAULT_PATH,

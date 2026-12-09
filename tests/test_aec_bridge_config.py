@@ -9,7 +9,6 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from jasper.aec import bridge_config
 from jasper.aec.bridge_config import (
     BridgeConfig,
     MicDeviceUnavailable,
@@ -78,35 +77,3 @@ def test_usb_mic_source_resolves_primary_stale_and_raw_modes() -> None:
         "raw0", plan=None, chip_aec_primary_leg="chip_aec_150",
     ) == chip_primary
 
-
-@pytest.mark.parametrize(
-    ("configured", "expected"),
-    [("low", "low"), ("0.04", "0.04"), ("", "")],
-)
-def test_capture_latency_parses_from_env(monkeypatch, configured, expected):
-    monkeypatch.setenv("JASPER_AEC_CAPTURE_LATENCY", configured)
-
-    config = BridgeConfig.from_env()
-
-    assert config.capture_latency == expected
-
-
-@pytest.mark.parametrize(
-    "configured", ["fast", "0", "-0.1", "0.251", "nan", "inf"]
-)
-def test_capture_latency_invalid_values_fall_back_to_default(monkeypatch, configured):
-    monkeypatch.setenv("JASPER_AEC_CAPTURE_LATENCY", configured)
-    event = MagicMock()
-    monkeypatch.setattr(bridge_config, "log_event", event)
-    test_logger = MagicMock()
-
-    config = BridgeConfig.from_env(logger_=test_logger)
-
-    assert config.capture_latency == ""
-    event.assert_called_once_with(
-        test_logger,
-        "aec.capture_latency_invalid",
-        value=configured,
-        fallback="default",
-        level=bridge_config.logging.WARNING,
-    )

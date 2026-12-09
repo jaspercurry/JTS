@@ -6,8 +6,6 @@
 
 Chip control library: jasper/xvf/xvf_host.py (JTS-owned USB
 vendor-control helper used for chip-side parameter reads/writes).
-
-The reconciler reads these facts through `python -m jasper.cli.xvf_profile`.
 """
 from __future__ import annotations
 
@@ -18,7 +16,6 @@ from typing import Any, Mapping
 
 from jasper.platform.env_load import parse_bool_value
 from jasper.platform.json_fields import json_fingerprint
-from jasper.mics.profile_ids import PROFILE_DIRECT_MIC, PROFILE_XVF_CHIP_AEC
 
 
 # ---------------------------------------------------------------------
@@ -48,11 +45,8 @@ ALSA_CARD_NAMES = (
 )
 
 # The reconciler-owned env keys that name this mic: which ALSA card the AEC
-# bridge captures, whether its on-chip AEC runs, and
-# which chip-AEC leg is primary. Single-sourced here so every Python reader
-# spells them the way `deploy/bin/jasper-aec-reconcile` writes them (bash
-# stays literal — that script is the cross-language edge;
-# tests/test_xvf3800_profile.py pins the two sides together).
+# bridge captures, whether its on-chip AEC runs, and which chip-AEC leg is
+# primary.
 AEC_MIC_DEVICE_ENV = "JASPER_AEC_MIC_DEVICE"
 CHIP_AEC_ENABLED_ENV = "JASPER_AEC_CHIP_AEC_ENABLED"
 CHIP_AEC_PRIMARY_LEG_ENV = "JASPER_AEC_CHIP_AEC_PRIMARY_LEG"
@@ -152,10 +146,6 @@ class RuntimeProfile:
     def chip_aec_supported(self) -> bool:
         return bool(self.chip_beam_plan and self.chip_beam_plan.production_validated)
 
-    @property
-    def recommended_profile(self) -> str:
-        return PROFILE_XVF_CHIP_AEC if self.present else PROFILE_DIRECT_MIC
-
     def as_dict(self) -> dict[str, Any]:
         return {
             "schema_version": 1,
@@ -190,7 +180,6 @@ class RuntimeProfile:
                 if self.chip_beam_plan else None
             ),
             "chip_aec_supported": self.chip_aec_supported,
-            "recommended_profile": self.recommended_profile,
             "reason": self.reason,
         }
 
@@ -560,10 +549,8 @@ FIRMWARE_UPDATE_TARGETS_BY_ID = {
 # ALSA assigns new per-channel mixer slots for ch2-5 with defaults
 # of off / 0. `alsactl restore` then persists that silently across
 # reboot, killing the raw mics in spite of correct chip-side state.
-# `deploy/bin/jasper-aec-reconcile::ensure_capture_mixer_open` resets both
-# controls to known-good values before arming the profile-managed six-channel
-# AEC path. The constants below are the only source for that Bash-owned
-# repair, which takes them from `jasper-xvf-profile --env` (ADR-0235).
+# The reconciler's `repair_mixer` resets both controls to known-good values
+# before arming the six-channel AEC path.
 #
 # These names are looked up via `amixer -c <card> cset name='...'`
 # (cset, not get — these controls aren't in any aggregated "simple

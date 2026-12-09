@@ -83,7 +83,7 @@ def analysis_json(analysis: ProgramAnalysis) -> dict[str, Any]:
         "trim_db": (
             {k: round(float(v), 4) for k, v in cand.trim_db.items()} if cand else None
         ),
-        # #1667: the band-average seed the ripple-optimal solve started from.
+        # The band-average seed the ripple-optimal solve started from.
         # Evidence only, and kept even when it coincides with ``trim_db``.
         "trim_band_average_db": (
             {k: round(float(v), 4) for k, v in cand.trim_band_average_db.items()}

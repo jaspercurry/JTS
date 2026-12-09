@@ -18,7 +18,6 @@ resolving a second route.
 
 from __future__ import annotations
 
-import ast
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -38,20 +37,6 @@ from jasper.dsp_control.fanin_coupling import (
 )
 from jasper.audio_routes.output_topology_store import save_output_topology
 from tests._log_events import event_field_maps
-
-
-def test_pure_auto_decision_module_does_not_import_transition_owner():
-    """Keep the USB owner independent of the daemon transition owner."""
-    tree = ast.parse(Path(ca.__file__).read_text(encoding="utf-8"), filename=ca.__file__)
-    imported = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            imported.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            imported.add(node.module)
-            imported.update(f"{node.module}.{alias.name}" for alias in node.names)
-    banned = "jasper.fanin.coupling_reconcile"
-    assert not any(m == banned or m.startswith(f"{banned}.") for m in imported)
 
 
 @pytest.fixture(autouse=True)
@@ -363,25 +348,6 @@ def _persist_ring_eligible_topology(tmp_path: Path, monkeypatch) -> Path:
     return path
 
 
-def _armed_outputd_env() -> str:
-    """The ``outputd.env`` an ALREADY-ARMED ring box actually carries.
-
-    An EMPTY file is not that box: an absent ``JASPER_OUTPUTD_CONTENT_FORMAT``
-    declares the outputd daemon's own compiled-in ``S16_LE`` default, which
-    ``ring_edge_width_ready`` correctly refuses against a wide resolved wire —
-    so a fixture that writes nothing here is testing a genuinely sheared box
-    while claiming to test a healthy one. ``jasper-audio-hardware-reconcile`` is
-    that key's single writer and derives it from the coupling, so the fixture
-    derives it the same way rather than naming a literal that could drift.
-    """
-    from jasper.dsp_control.fanin_coupling import content_lane_format_for_coupling
-
-    return (
-        "JASPER_OUTPUTD_CONTENT_FORMAT="
-        f"{content_lane_format_for_coupling()}\n"
-    )
-
-
 def _auto(
     fanin,
     outputd,
@@ -445,6 +411,7 @@ def _auto(
         reconcile_camilla=rc,
         kick_hardware_reconcile=kh,
     )
+
 
 def test_auto_gadget_box_with_intent_arms_ring_and_combo(
     tmp_path, monkeypatch

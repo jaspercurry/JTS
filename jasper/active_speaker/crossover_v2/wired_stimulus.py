@@ -75,7 +75,7 @@ class WiredStimulusCapture:
     spl_monitor: WiredSplMonitor
     recorder_factory: Callable[[int, float], Any] | None = None
     setup_reference: Callable[[], Mapping[str, Any] | None] | None = None
-    #: The playback route's STATUS, read before and after each take (#5684).
+    #: The playback route's STATUS, read before and after each take.
     read_route_health: Callable[[], Mapping[str, Any]] | None = None
     _pending: list[WiredCaptureAnswer] = field(default_factory=list)
 

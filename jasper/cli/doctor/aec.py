@@ -8,24 +8,17 @@ from __future__ import annotations
 import math
 import os
 import time
-from dataclasses import replace
 from pathlib import Path
 from typing import NamedTuple
 from jasper.service_state.aec_ready import aec_bridge_ready_marker_path, read_aec_bridge_ready
 from jasper.runtime_config.audio_profile_state import (
-    AEC_MODE_AUTO,
-    AEC_MODE_ENV,
-    AecIntent,
     MicProbe,
-    PROFILE_CUSTOM,
+    PROFILE_DIRECT_MIC,
     RuntimeAecEnv,
     audio_profile_status,
-    infer_audio_input_profile,
-    intent_from_env,
-    normalize_aec_mode,
-    normalize_audio_input_profile,
+    chip_aec_requested,
+    probe_xvf_mic,
     runtime_env_from_mapping,
-    validation_profile as _audio_validation_profile,
 )
 from jasper.runtime.audio_validation import CHIP_AEC_PROFILE
 from jasper.audio_control.audio_validation_probes import current_artifact_filter_kwargs as _audio_validation_filter_kwargs
@@ -34,7 +27,6 @@ from ...chip_aec.health import STATUS_READY
 from jasper.platform.env_load import (
     env_file_path,
     parse_env_file as _shared_parse_env_file,
-    DEFAULT_AEC_MODE_PATH,
 )
 from jasper.platform.json_fields import finite_float
 from jasper.platform.service_units import AEC_BRIDGE_SERVICE
@@ -70,7 +62,6 @@ REASON_VALIDATION_ADVISORY = "validation_advisory"
 
 REASON_BRIDGE_RUNNING = "bridge_running"
 REASON_BRIDGE_COMMISSIONING = "bridge_commissioning_in_progress"
-REASON_BRIDGE_MODE_DISABLED = "bridge_mode_disabled"
 REASON_BRIDGE_CHIP_ABSENT = "bridge_off_chip_absent"
 REASON_BRIDGE_WRONG_FIRMWARE = "bridge_off_wrong_firmware"
 REASON_BRIDGE_DOWN_READY_PRESENT = "bridge_down_ready_marker_present"
@@ -127,23 +118,6 @@ REASON_XVF_MIXER_CGET_FAILED = "xvf_mixer_cget_failed"
 REASON_XVF_MIXER_DRIFT = "xvf_mixer_drift"
 
 
-def _aec_mode_env() -> dict[str, str]:
-    """The wizard-owned mode file, read fresh per call; missing or unreadable
-    reads as empty so each setting falls back to its reconcile_aec_state seed."""
-    return _shared_parse_env_file(str(DEFAULT_AEC_MODE_PATH))
-
-
-def _aec_mode_setting() -> str:
-    return _aec_mode_env().get(AEC_MODE_ENV) or "auto"
-
-
-def _aec_profile_setting() -> str:
-    """Empty string means pre-profile config; audio_profile_state infers the
-    nearest legacy profile from JASPER_AEC_MODE + leg booleans."""
-
-    return _aec_mode_env().get("JASPER_AUDIO_INPUT_PROFILE", "")
-
-
 def _doctor_env_file() -> dict[str, str]:
     """Parse the reconciler-applied runtime env fresh.
 
@@ -152,26 +126,6 @@ def _doctor_env_file() -> dict[str, str]:
     """
 
     return _shared_parse_env_file(env_file_path())
-
-
-def doctor_aec_intent() -> AecIntent:
-    """The operator-requested AEC state, from the wizard-owned mode file."""
-
-    return replace(
-        intent_from_env(_aec_mode_env()),
-        mode=_aec_mode_setting(),
-        profile_selection=_aec_profile_setting(),
-    )
-
-
-def _doctor_audio_input_selection() -> str:
-    """The profile this box is on — the same resolution /aec applies."""
-
-    intent = doctor_aec_intent()
-    return normalize_audio_input_profile(
-        intent.profile_selection,
-        default=infer_audio_input_profile(intent),
-    )
 
 
 def _audio_profile_status_for_doctor(
@@ -192,7 +146,6 @@ def _audio_profile_status_for_doctor(
     if env is None:
         env = _doctor_env_file()
     return audio_profile_status(
-        doctor_aec_intent(),
         runtime_env_from_mapping(env, process_env=os.environ),
         bridge_active=bridge_active,
         mic=mic_probe,
@@ -211,7 +164,6 @@ def _assess_audio_profile(status: dict) -> CheckResult:
     else:
         legs_text = "none"
     detail = (
-        f"requested={profile.get('requested') or 'unknown'}, "
         f"active={active}, state={state}; "
         f"mode={mic.get('processing_mode') or 'unknown'}, "
         f"session={mic.get('session_source') or 'unknown'}, "
@@ -238,44 +190,26 @@ def check_audio_profile_runtime() -> CheckResult:
     return _assess_audio_profile(_audio_profile_status_for_doctor())
 
 
-def _assess_chip_aec_alignment(
-    runtime: RuntimeAecEnv, selection: str,
-) -> CheckResult:
+def _assess_chip_aec_alignment(runtime: RuntimeAecEnv) -> CheckResult:
     """Render the published chip-AEC alignment record as one doctor row.
 
-    `jasper.chip_aec.health` judges the record and `AlignmentHealth.
-    applies_to` says which selection it answers for; this only reports what
-    they say. An absent or unowned record is not a fault: on `custom` the
-    chip arms on the live evidence `_wake_engine` checks, and on a managed
-    selection the profile stays pending until the reconciler publishes one.
+    `jasper.chip_aec.health` judges the record; this only reports what it
+    says. An absent record is not a fault: the profile stays pending until
+    the reconciler publishes one.
 
     Severity mirrors what the Audio profile row already gave these states:
     ready is ok and every other status warns.
     """
 
     health = runtime.chip_aec_alignment
-    if not health.status or not health.applies_to(
-        selection, custom_profile=PROFILE_CUSTOM,
-    ):
+    if not health.status:
         return CheckResult(
             "Chip-AEC alignment", "ok",
-            f"no alignment verdict published for {selection or 'this profile'}",
+            "no alignment verdict published",
             reason=REASON_ALIGNMENT_NO_VERDICT,
         )
 
-    legs = [
-        name
-        for name, device in (
-            ("chip_aec_150", runtime.chip_aec_150_device),
-            ("chip_aec_210", runtime.chip_aec_210_device),
-        )
-        if device
-    ]
-    detail = (
-        f"state={health.status}, "
-        f"selection={health.selection or 'unstamped'}, "
-        f"armed={'+'.join(legs) if runtime.chip_enabled and legs else 'none'}"
-    )
+    detail = f"state={health.status}"
     if health.reason:
         detail += f"; {health.reason}"
     if health.status != STATUS_READY and health.action:
@@ -297,7 +231,6 @@ def check_chip_aec_alignment() -> CheckResult:
         return parked
     return _assess_chip_aec_alignment(
         runtime_env_from_mapping(_doctor_env_file(), process_env=os.environ),
-        _doctor_audio_input_selection(),
     )
 
 
@@ -400,10 +333,8 @@ def _chip_aec_passive_evidence_pair(
 def check_audio_validation_readiness() -> CheckResult:
     """Report latest schema-v1 validation artifact as advisory readiness."""
 
-    profile_status = _audio_profile_status_for_doctor().get("audio_profile") or {}
     requested_profile = (
-        profile_status.get("validation_profile")
-        or _audio_validation_profile(profile_status.get("requested"))
+        CHIP_AEC_PROFILE if chip_aec_requested(probe_xvf_mic()) else PROFILE_DIRECT_MIC
     )
     validation_filters = _audio_validation_filter_kwargs(
         requested_profile=requested_profile,
@@ -430,9 +361,7 @@ def check_aec_bridge_running() -> CheckResult:
     AEC is the *desired* state — wake word fires more cleanly and
     false wakes during music playback drop dramatically. So we treat
     any "AEC could be on but isn't" state as a warning (gentle
-    nudge), only suppressing it to ok when the operator explicitly
-    opted out via JASPER_AEC_MODE=disabled. A silent-disabled bridge
-    shows up as a hard fail."""
+    nudge). A silent-disabled bridge shows up as a hard fail."""
     parked = parked_follower_result("AEC bridge")
     if parked is not None:
         return parked
@@ -462,19 +391,9 @@ def check_aec_bridge_running() -> CheckResult:
             reason=REASON_BRIDGE_COMMISSIONING,
         )
 
-    aec_mode = _aec_mode_setting()
     capture_ch = xvf3800.capture_channels()
     chip_present = capture_ch is not None
     is_6ch = capture_ch == xvf3800.RECOMMENDED_CAPTURE_CHANNELS
-
-    if normalize_aec_mode(aec_mode) != AEC_MODE_AUTO:
-        # Explicit operator opt-out is fine; the message names the raw
-        # spelling the operator will find in the file.
-        return CheckResult(
-            "AEC bridge service", "ok",
-            f"disabled (JASPER_AEC_MODE={aec_mode})",
-            reason=REASON_BRIDGE_MODE_DISABLED,
-        )
 
     if not chip_present:
         return CheckResult(
@@ -520,7 +439,7 @@ def check_aec_bridge_running() -> CheckResult:
     return CheckResult(
         "AEC bridge service", "fail",
         f"is-active='{is_active}', is-enabled='{is_enabled}'. "
-        "AEC should be on (mode=auto, 6-ch firmware loaded) but the bridge "
+        "AEC should be on (6-ch firmware loaded) but the bridge "
         f"isn't running: {verdict}",
         reason=down_reason,
     )
@@ -940,8 +859,7 @@ def _assess_aec_bridge_output(
         # plausibly be music (ambient is ~600 RMS, well below). ref <
         # silent-threshold = ref path silent in this window.
         # `mic` is the raw mic-0 channel, measured at ~1.2-1.8x the
-        # cancelled beams
-        # (docs/historical/AEC-DIAG-06-xvf-format-level-profile.md).
+        # cancelled beams.
         if w.mic > _AEC_MIC_MUSIC_THRESHOLD and w.ref < _AEC_REF_SILENT_THRESHOLD:
             silent_ref_count += 1
 
@@ -1339,8 +1257,8 @@ def _aec_reference_failure_remediation(
 def check_xvf_firmware_6ch() -> CheckResult:
     """6-ch firmware exposes raw mics on channels 2-5 of the XVF
     capture endpoint. The bridge depends on the 6-channel endpoint
-    shape and reads channel 1 (ASR beam); channel 2 is the optional
-    raw0 leg."""
+    shape: channel 0 is the voice beam, channel 2 the USB mic's raw
+    choice."""
     from ...mics import xvf3800
     capture_ch = xvf3800.capture_channels()
     card = xvf3800.alsa_card_name()
@@ -1364,8 +1282,8 @@ def check_xvf_mixer_state() -> CheckResult:
     mid-bringup, ALSA assigns new slots for ch2-5 with defaults of
     off / 0 dB, and `alsactl restore` persists that across reboot —
     silently killing raw mics in spite of correct chip state. The
-    Bash reconciler self-heals via `ensure_capture_mixer_open`; this
-    check flags drift if anything sets them back."""
+    reconciler's `repair_mixer` heals it; this check flags drift if
+    anything sets them back."""
     from ...mics import xvf3800
     if not xvf3800.is_present():
         return CheckResult("XVF mixer state", "warn",

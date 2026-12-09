@@ -152,7 +152,6 @@ def test_capability_map_ignores_a_contradicting_environment(profile, monkeypatch
     monkeypatch.setenv("JASPER_INSTALL_PROFILE", other)
     monkeypatch.setenv("JASPER_VOICE_PROVIDER", "gemini")
     monkeypatch.setenv("JASPER_MIC_DEVICE", "udp:9876")
-    monkeypatch.setenv("JASPER_AUDIO_INPUT_PROFILE", "xvf_chip_aec")
 
     assert system_capabilities_for_profile(profile) == baseline
 

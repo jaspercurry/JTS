@@ -26,9 +26,9 @@ and ignored — this also covers a short stale-read window where a poll lands
 before the protocol surface has caught up with our write.
 
 This file is the dispatch layer. Inbound observers live in
-`volume_observers.py`, started by voice_daemon at boot; jasper-control's
-per-request coordinators share the same persistence file, so remote- and
-voice-driven changes converge.
+`volume_observers.py`, started by jasper-mux at boot (ADR-0455);
+jasper-control's per-request coordinators share the same persistence file, so
+remote- and voice-driven changes converge.
 """
 from __future__ import annotations
 
@@ -47,6 +47,7 @@ from jasper.audio_control.assistant_volume import (
 )
 from jasper.identity.speaker_name import runtime_name as speaker_runtime_name
 from jasper.platform.log_event import log_event
+from jasper.playback_state import librespot_state
 from jasper.playback_state.music_sources import Source, VolumeMode, volume_mode
 from jasper.audio_control import volume_push_sources
 from jasper.audio_control.renderer import RendererClient, audible_source
@@ -57,7 +58,7 @@ from jasper.audio_control.volume_echo import (
 )
 from jasper.audio_control.volume_carrier import CamillaCarrier
 from jasper.audio_control.volume_measurement_gate import MeasurementGate
-from jasper.audio_resources.volume_owner import VolumeOwner
+from jasper.audio_resources.volume_owner import VolumeOwner, volume_owner as registered_volume_owner
 from jasper.audio_control.volume_scales import native_to_listening_level
 from jasper.audio_routes.volume_curve import (
     canonical_target_db,
@@ -101,7 +102,7 @@ class VolumeCoordinator:
     avoids cross-daemon coordination of a shared loop.
 
     Inbound observers are separate ``VolumeObserver`` instances owned by
-    the voice daemon. The coordinator does not create or own observer tasks;
+    jasper-mux. The coordinator does not create or own observer tasks;
     short-lived control-daemon instances therefore need no observer cleanup.
 
     Short-lived builders in a process that registered a fader owner pass it
@@ -153,18 +154,11 @@ class VolumeCoordinator:
         # via UDS, observer) can race.
         self._lock = asyncio.Lock()
 
-        # Voice-session gate: while True, the source-transition
-        # handler is suppressed. Set/cleared by voice_daemon's WakeLoop
-        # via `note_voice_session(True/False)`. Only meaningful on
-        # the long-lived coordinator owned by jasper-voice; per-
-        # request coordinators in jasper-control always read False.
-        self._voice_session_active: bool = False
         self._measurement = MeasurementGate()
         self._reconciler = VolumeReconciler(
             carrier=self._carrier,
             measurement=self._measurement,
             graph_mutation_in_progress=lambda: camilla.graph_mutation_in_progress(),
-            voice_session_active=lambda: self._voice_session_active,
             active_source=lambda: self.active_source(),
             refresh=lambda: self._refresh_from_disk(),
             effective_level=lambda: self._effective_level(),
@@ -187,14 +181,7 @@ class VolumeCoordinator:
                 db, context=context, persist=persist,
             ),
             push_source=lambda source, level: self._push_source(source, level),
-            stamp_outbound=lambda source: self._stamp_outbound(source),
             write_level=lambda level: self._set_camilla(level),
-            voice_session_active=lambda: self._voice_session_active,
-            active_source=lambda: self.active_source(),
-            mux_last_handoff=lambda: self._backend.last_handoff(),
-            refresh=lambda: self._refresh_from_disk(),
-            mutation=lambda: self._mutation(),
-            publish=lambda: self.publish_volume_context(),
             handoff_settle_sec=handoff_settle_sec,
             push_settle_sec=push_settle_sec,
         )
@@ -283,20 +270,13 @@ class VolumeCoordinator:
     # Public API — initialize / boot
     # ------------------------------------------------------------------
 
-    async def initialize(
-        self,
-        *,
-        stale_after_sec: float = REGRESS_AFTER_SEC,
-        safe_low_pct: int = REGRESS_SAFE_LOW_PCT,
-        safe_high_pct: int = REGRESS_SAFE_HIGH_PCT,
-        first_boot_default_pct: int = FIRST_BOOT_DEFAULT_PCT,
-    ) -> tuple[int, str]:
+    async def initialize(self) -> tuple[int, str]:
         """Read persistence, compute the boot listening_level (with
         idle-reset / safety regression), apply it. Returns the
         (target_level, reason) for logging.
 
         Apply-side: if a source is already active when we boot (rare —
-        usually voice_daemon starts before any music), we still write
+        usually jasper-mux starts before any music), we still write
         through the dispatch path. If idle, we set camilla main_volume.
         Nothing is applied while a measurement may hold the fader.
 
@@ -308,10 +288,10 @@ class VolumeCoordinator:
         record = self._persistence.load()
         target_level, reason = regress_listening_level_if_stale(
             record,
-            stale_after_sec=stale_after_sec,
-            safe_low_pct=safe_low_pct,
-            safe_high_pct=safe_high_pct,
-            first_boot_default_pct=first_boot_default_pct,
+            stale_after_sec=REGRESS_AFTER_SEC,
+            safe_low_pct=REGRESS_SAFE_LOW_PCT,
+            safe_high_pct=REGRESS_SAFE_HIGH_PCT,
+            first_boot_default_pct=FIRST_BOOT_DEFAULT_PCT,
         )
         async with self._mutation():
             self._level = target_level
@@ -519,7 +499,7 @@ class VolumeCoordinator:
         """Sync in-memory state with the persistence file. Cheap (~1ms
         sync read of a small JSON file) and called on every public
         operation so cross-process writes (jasper-control via remote)
-        don't leave voice_daemon's coordinator with stale state.
+        don't leave a long-lived coordinator with stale state.
 
         Refreshes both `listening_level` and `pre_mute_level` — the
         latter so an unmute call on a per-request coordinator can see
@@ -856,19 +836,6 @@ class VolumeCoordinator:
     async def abort_source_handoff(self, handoff: SourceHandoff) -> bool:
         return await self._handoff.abort_source_handoff(handoff)
 
-    async def apply_active_source_transition(
-        self, prev_source: Source, current_source: Source,
-    ) -> None:
-        """The observer's source transition: :meth:`VolumeHandoff.apply_transition`."""
-        await self._handoff.apply_transition(prev_source, current_source)
-
-    def note_voice_session(self, active: bool) -> None:
-        """Called by voice_daemon's WakeLoop on session start/end. While a
-        session is active, `apply_active_source_transition` and
-        `maybe_reconcile_camilla` stand down; volume writes still land
-        (ADR-0376)."""
-        self._voice_session_active = bool(active)
-
     async def effective_volume_context(self) -> EffectiveVolumeContext:
         """The fan-in context snapshot: :meth:`VolumeContextPublication.snapshot`."""
         return await self._publication.snapshot()
@@ -1000,7 +967,8 @@ def build_volume_coordinator(
 ) -> VolumeCoordinator:
     """The daemon-side assembly (mux, jasper-control): persisted level loaded,
     speaker name and context publisher wired, around the actuators whose
-    acquisition differs per process. One-shot readers build their own."""
+    acquisition differs per process. One-shot readers use
+    `load_one_shot_coordinator`."""
     coordinator = VolumeCoordinator(
         camilla=camilla,
         persistence=VolumePersistence(volume_state_path()),
@@ -1009,6 +977,19 @@ def build_volume_coordinator(
         spotify_device_name=speaker_runtime_name(),
         volume_context_publisher=volume_context_publisher_for_runtime(os.environ),
         volume_owner=volume_owner,
+    )
+    coordinator.load_persisted_level()
+    return coordinator
+
+
+def load_one_shot_coordinator(camilla: "CamillaController") -> VolumeCoordinator:
+    """The one-shot reader assembly: persisted level loaded, the process's
+    registered fader owner, and no speaker name or context publisher."""
+    coordinator = VolumeCoordinator(
+        camilla=camilla,
+        persistence=VolumePersistence(volume_state_path()),
+        backend=RendererClient(librespot_state_path=librespot_state.configured_path()),
+        volume_owner=registered_volume_owner(),
     )
     coordinator.load_persisted_level()
     return coordinator

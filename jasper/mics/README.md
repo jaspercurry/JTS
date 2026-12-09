@@ -36,11 +36,8 @@ for flashing and commissioning.
 - [`jasper.aec.bridge_capture`](../aec/bridge_capture.py) reads capture
   geometry; [`jasper.cli.aec_bridge`](../cli/aec_bridge.py) also consumes
   chip beam plans.
-- [`jasper.cli.xvf_profile`](../cli/xvf_profile.py) publishes the detected
-  profile as JSON or shell-safe env assignments, including supported card
-  names and mixer controls.
-- [`jasper-aec-reconcile`](../../deploy/bin/jasper-aec-reconcile) consumes
-  that CLI output to select capture, repair the mixer and arm chip AEC.
+- [`jasper.aec.reconcile`](../aec/reconcile/runtime.py) detects the profile,
+  publishes it as JSON, selects capture, repairs the mixer and arms chip AEC.
 
 ## Adding a microphone
 
