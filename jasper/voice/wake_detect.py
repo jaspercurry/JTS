@@ -111,16 +111,11 @@ def _snapshot_ring(ring: deque, n_frames: int) -> bytes | None:
 
 
 class LegRuntime:
-    """The wake leg's mic, detector and capture ring.
-
-    ``shadow_vad`` is accepted and ignored: `jasper.voice.daemon_main` still
-    passes it.
-    """
+    """The wake leg's mic, detector and capture ring."""
 
     __slots__ = ("spec", "mic", "detector", "capture_ring")
 
-    def __init__(self, spec, mic, detector, capture_ring, shadow_vad=None):
-        del shadow_vad
+    def __init__(self, spec, mic, detector, capture_ring):
         self.spec = spec
         self.mic = mic
         self.detector = detector
