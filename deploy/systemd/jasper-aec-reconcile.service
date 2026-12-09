@@ -1,5 +1,5 @@
 [Unit]
-Description=Reconcile microphone and AEC input-profile state
+Description=Reconcile microphone and chip-AEC state
 After=sound.target jasper-camilla.service
 Wants=sound.target jasper-camilla.service
 # See #4123.
