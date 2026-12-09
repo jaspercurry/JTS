@@ -500,20 +500,24 @@ FIRMWARE_UPSTREAM_DIR_URL = (
     "https://github.com/respeaker/reSpeaker_XVF3800_USB_4MIC_ARRAY"
     "/tree/master/xmos_firmwares/usb"
 )
+# Download URLs pin an upstream commit because upstream moves files on its
+# default branch.
+FIRMWARE_XVF3800_COMMIT = "4b1ed0aefea83e51c328c735d7d9c3b953afae24"
+FIRMWARE_FLEX_COMMIT = "703d45b34227abd83304237f7b3c8c3dfdd62f9a"
 FIRMWARE_RAW_URL_6CH = (
     "https://github.com/respeaker/reSpeaker_XVF3800_USB_4MIC_ARRAY"
-    f"/raw/master/xmos_firmwares/usb/{FIRMWARE_BLOB_6CH}"
+    f"/raw/{FIRMWARE_XVF3800_COMMIT}/xmos_firmwares/usb/{FIRMWARE_BLOB_6CH}"
 )
 FIRMWARE_UPSTREAM_FLEX_DIR_URL = (
     "https://github.com/respeaker/reSpeaker_Flex/tree/main/xmos_firmwares/usb"
 )
 FIRMWARE_RAW_URL_FLEX_LINEAR_6CH = (
     "https://github.com/respeaker/reSpeaker_Flex"
-    f"/raw/main/xmos_firmwares/usb/{FIRMWARE_BLOB_FLEX_LINEAR_6CH}"
+    f"/raw/{FIRMWARE_FLEX_COMMIT}/xmos_firmwares/usb/{FIRMWARE_BLOB_FLEX_LINEAR_6CH}"
 )
 FIRMWARE_RAW_URL_FLEX_CIRCULAR_6CH = (
     "https://github.com/respeaker/reSpeaker_Flex"
-    f"/raw/main/xmos_firmwares/usb/{FIRMWARE_BLOB_FLEX_CIRCULAR_6CH}"
+    f"/raw/{FIRMWARE_FLEX_COMMIT}/xmos_firmwares/usb/{FIRMWARE_BLOB_FLEX_CIRCULAR_6CH}"
 )
 
 
