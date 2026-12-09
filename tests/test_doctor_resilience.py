@@ -18,7 +18,7 @@ import time
 import pytest
 
 from jasper.platform import service_units
-from jasper.cli.doctor import _evidence, _shared, resilience, web
+from jasper.cli.doctor import _evidence, _shared, resilience, units
 from jasper.audio_control.mic_presence import MicPresence
 from jasper.voice.provider_state import ActiveProviderState
 from jasper.cli.doctor.resilience import (
@@ -33,209 +33,6 @@ from .doctor_test_support import (
     _make_unit_states_fake,
     _registered_check_names,
 )
-
-# ------------------------------------------------- check_service_runtime_state
-
-
-def _systemctl_show(monkeypatch, stdout: str):
-    """Seed the evidence layer's unit-state batch from raw ``systemctl show``
-    block text, reusing the real parser for fidelity."""
-    parsed = service_units.parse_systemctl_show_units(stdout)
-    monkeypatch.setattr(
-        _evidence, "read_unit_states", lambda units, *, timeout: parsed,
-    )
-
-
-def _unit_block(unit: str, active: str, sub: str, restarts: int = 0) -> str:
-    return (
-        f"Id={unit}\n"
-        "LoadState=loaded\n"
-        f"ActiveState={active}\n"
-        f"SubState={sub}\n"
-        "Result=success\n"
-        f"NRestarts={restarts}\n"
-    )
-
-
-@pytest.mark.parametrize(
-    "blocks, status, reason",
-    [
-        (
-            [("librespot.service", "failed", "failed", 5)],
-            "fail",
-            resilience.REASON_UNITS_FAILED_OR_UNSTABLE,
-        ),
-        # NRestarts is cumulative until reset-failed or a reboot, so a unit
-        # that is up now must not latch a warn for the rest of the boot.
-        (
-            [("jasper-voice.service", "active", "running", 2)],
-            "ok",
-            resilience.REASON_UNITS_RESTARTED,
-        ),
-        # A parked coupling oneshot leaves its evidence only in
-        # `systemctl --failed` plus the journal (#1233 follow-up).
-        (
-            [("jasper-fanin-coupling-auto.service", "failed", "failed", 0)],
-            "fail",
-            resilience.REASON_UNITS_FAILED_OR_UNSTABLE,
-        ),
-        # #2802 item 3: a dead grouping/source-intent reconciler used to stay
-        # doctor-invisible except indirectly (via USB combo consistency).
-        (
-            [
-                ("jasper-grouping-reconcile.service", "failed", "failed", 0),
-                ("jasper-source-intent-reconcile.service", "failed", "failed", 0),
-            ],
-            "fail",
-            resilience.REASON_UNITS_FAILED_OR_UNSTABLE,
-        ),
-    ],
-    ids=["failed-unit", "restart-count", "failed-oneshot", "failed-reconcilers"],
-)
-def test_check_service_runtime_state_verdicts(
-    monkeypatch, blocks, status, reason
-):
-    _systemctl_show(monkeypatch, "\n".join(_unit_block(*b) for b in blocks))
-
-    r = resilience.check_service_runtime_state()
-
-    assert r.status == status
-    assert r.reason == reason
-
-
-def test_check_service_runtime_state_ignores_an_in_flight_oneshot(monkeypatch):
-    """`activating` is a oneshot's NORMAL mid-run state (a reconcile pass in
-    flight), not the stuck-start instability it signals on a long-running
-    daemon — a tick the doctor races must not read as a failure."""
-    _systemctl_show(
-        monkeypatch,
-        _unit_block("jasper-fanin-coupling-auto.service", "activating", "start"),
-    )
-
-    r = resilience.check_service_runtime_state()
-
-    assert r.status == "ok"
-
-
-def test_check_service_runtime_state_flags_a_non_oneshot_stuck_activating(
-    monkeypatch,
-):
-    """The same `activating` state on a long-running daemon still is a
-    finding — only the tracked oneshot is exempt."""
-    _systemctl_show(
-        monkeypatch, _unit_block("jasper-voice.service", "activating", "start"),
-    )
-
-    r = resilience.check_service_runtime_state()
-
-    assert r.status == "fail"
-    assert r.reason == resilience.REASON_UNITS_FAILED_OR_UNSTABLE
-
-
-def test_runtime_state_units_track_the_coupling_reconciler_oneshot():
-    assert "jasper-fanin-coupling-auto.service" in resilience._RUNTIME_STATE_UNITS
-
-
-def test_runtime_state_units_are_queryable_on_the_doctor_roster():
-    """#2802 item 3: `evidence.unit_states()` queries only
-    `service_units.DOCTOR_UNIT_ROSTER`, so a unit in `_RUNTIME_STATE_UNITS`
-    but missing from the roster never appears in the batch and this check
-    silently no-ops on it (the bug that motivated tracking these two)."""
-    for unit in resilience._RUNTIME_STATE_UNITS:
-        assert unit in service_units.DOCTOR_UNIT_ROSTER, unit
-
-
-def test_a_failed_camilla_is_exactly_one_fail_row(monkeypatch):
-    """One fact, one row: this check no longer tracks the units
-    `_shared.service_state_failure` already owns, so the failed camilla is
-    audio_runtime_camilla.check_camilla_service's row alone."""
-    monkeypatch.setattr(
-        _evidence, "read_unit_states",
-        _make_unit_states_fake({"jasper-camilla.service": {
-            "active_state": "failed", "sub_state": "failed", "result": "exit-code",
-        }}),
-    )
-
-    assert resilience.check_service_runtime_state().status == "ok"
-
-
-# ------------------------------------------------ check_required_units_active
-
-
-def test_every_required_unit_has_an_owner_for_its_failed_state():
-    """The row judges only `inactive` and defers every other state: the
-    services to check_service_runtime_state, the wizard sockets to
-    web.check_wizard_socket_start_limits. A required unit neither of those
-    reads falls through every row when it fails."""
-    owned = set(resilience._RUNTIME_STATE_UNITS) | {
-        f"{unit}.socket" for unit in web.WIZARD_UNITS
-    }
-    assert set(resilience._REQUIRED_ACTIVE_UNITS) <= owned
-
-
-@pytest.mark.parametrize(
-    "overrides, status, reason",
-    [
-        ({}, "ok", ""),
-        # The gap this row closes: `inactive` is neither failed nor unstable,
-        # so check_service_runtime_state saw nothing while the HID accessory
-        # bridge was simply gone.
-        (
-            {"jasper-input.service": {"active_state": "inactive"}},
-            "fail", resilience.REASON_REQUIRED_UNIT_INACTIVE,
-        ),
-        # An install that did not finish reads inactive/not-found, never failed.
-        (
-            {"jasper-accessory-reconcile.path": {
-                "active_state": "inactive", "load_state": "not-found",
-            }},
-            "fail", resilience.REASON_REQUIRED_UNIT_INACTIVE,
-        ),
-        # Every other state is someone else's: `failed` belongs to
-        # check_service_runtime_state (one down unit is one finding, not two),
-        # and a healthy unit mid-reload is no finding at all.
-        (
-            {"jasper-input.service": {"active_state": "failed"}}, "ok", "",
-        ),
-        (
-            {"jasper-input.service": {"active_state": "reloading"}}, "ok", "",
-        ),
-        # check_wizard_socket_start_limits reads an inactive wizard socket as
-        # "not installed on this profile", so a stopped listener on a profile
-        # that DOES install it is only ever this row's finding.
-        (
-            {"jasper-web.socket": {"active_state": "inactive"}},
-            "fail", resilience.REASON_REQUIRED_UNIT_INACTIVE,
-        ),
-    ],
-    ids=[
-        "all-active", "inactive", "not-found", "failed", "reloading",
-        "wizard-socket-inactive",
-    ],
-)
-def test_check_required_units_active_verdicts(
-    monkeypatch, overrides, status, reason,
-):
-    monkeypatch.setattr(
-        _evidence, "read_unit_states", _make_unit_states_fake(overrides),
-    )
-
-    result = resilience.check_required_units_active()
-
-    assert (result.status, result.reason) == (status, reason)
-
-
-def test_check_required_units_active_skips_without_systemctl(monkeypatch):
-    monkeypatch.setattr(
-        _evidence, "read_unit_states", _make_unit_states_fake(unavailable=True),
-    )
-
-    result = resilience.check_required_units_active()
-
-    assert (result.status, result.reason) == (
-        "skipped", _shared.REASON_SYSTEMCTL_UNAVAILABLE,
-    )
-
 
 # ----------------------------------------------------- check_accessory_bridges
 
@@ -665,7 +462,6 @@ def test_check_supply_voltage_reports_a_stale_sampler_distinctly(monkeypatch):
     [
         "check_bootloop_guard",
         "check_outputd_failure_reconcile_park",
-        "check_required_units_active",
         "check_speaker_silence",
         "check_supply_voltage",
         "check_usb_hcd_recovery_watcher",
@@ -785,13 +581,12 @@ def test_outputd_failure_reconcile_park_skips_without_systemctl(
 
 
 def test_a_failed_outputd_is_exactly_one_fail_row(tmp_path, monkeypatch):
-    """One fact, one row: check_service_runtime_state no longer tracks outputd,
+    """One fact, one row: check_service_runtime_state does not track outputd,
     so the park check is the only check that fails on it."""
     park = _park_check(monkeypatch, tmp_path, record=_PARK, unit=_FAILED)
-    generic = resilience.check_service_runtime_state()
+    generic = units.check_service_runtime_state()
     assert park.status == "fail"
     assert generic.status == "ok"
-    assert "jasper-outputd.service" not in resilience._RUNTIME_STATE_UNITS
 
 
 @pytest.mark.parametrize(

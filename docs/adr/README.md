@@ -12,7 +12,7 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 |---|---|---|
 | [0001](0001-operating-model-reset.md) | Operating-model reset — hobbyist proportionality replaces production doctrine | accepted |
 | [0101](0101-proven-once-disclose-on-change.md) | Proven once, disclose on change — validity-proof gates stop parking working systems | amended by 0185, 0450 |
-| [0199](0199-the-handoff-doc-corpus-is-deleted.md) | The HANDOFF doc corpus is deleted | accepted |
+| [0199](0199-the-handoff-doc-corpus-is-deleted.md) | The HANDOFF doc corpus is deleted | accepted; its historical/research exclusion superseded by 0457 |
 | [0226](0226-constrained-hardware-doctrine-push-dont-pull-no-spawns-one-interpreter.md) | Constrained-hardware doctrine — push don't pull, no spawns, one interpreter | accepted |
 | [0227](0227-owner-rulings-the-prose-pass-surfaced.md) | Owner rulings the tuning prose pass surfaced with no ADR home | §9 amended by 0382; §§7–8 superseded by 0418; §10's site by 0426, its slope figure by 0446 |
 | [0228](0228-rulings-carried-out-of-refactor-tuning-on-its-retirement.md) | Rulings carried out of REFACTOR-TUNING-2026-08 on its retirement | amended by 0230, 0369; §7's `measure_spec.py` citation superseded by 0380 |
@@ -21,7 +21,7 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0334](0334-the-repository-root-holds-only-entry-points-and-build-contracts.md) | The repository root holds only entry points and build contracts | accepted |
 | [0347](0347-ci-tests-python-3-13-only.md) | CI tests Python 3.13 only | accepted |
 | [0351](0351-a-source-scan-test-stays-only-with-a-non-negotiable-tie.md) | A source-scan test stays only with a non-negotiable or recurrence tie; the tied set is locked | amended by 0378 |
-| [0369](0369-the-gating-v2-and-room-correction-regime-plans-are-archived.md) | The gating-v2 and room-correction regime plans are archived; D5's boost evidence lives in `room_limits.py` | accepted |
+| [0369](0369-the-gating-v2-and-room-correction-regime-plans-are-archived.md) | The gating-v2 and room-correction regime plans are archived; D5's boost evidence lives in `room_limits.py` | accepted; its archive folder deleted by 0457 |
 | [0378](0378-lock-the-test-environment-recurrence-pin.md) | Lock the existing test-environment setup recurrence pin | accepted |
 
 ## Deploy, install & system
@@ -430,4 +430,5 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0454](0454-the-measurement-gate-ends-at-the-declared-first-bounce.md) | The measurement gate ends at the declared first bounce: the gate window is the search bound (the declared geometry's first bounce, or 7 ms with no room declared); the reflection detector, its ledger and the gate disclosure are deleted; a gapped capture is the capture-overrun fault's concern | accepted |
 | [0455](0455-jasper-mux-owns-music-volume-convergence.md) | jasper-mux owns music-volume convergence: mux runs the one volume observer and the boot restore, and hands Camilla the idle level when a push-mode winner stops; the voice-side observer, its transition path and the voice-session gate go; a `held` measurement hold stops the reconciler in both directions, an `unreadable` one stops only a raise | accepted |
 | [0456](0456-live-talk-over-is-measured-before-it-flushes.md) | Live talk-over is measured before it flushes: the host's detector arms a Live turn, the turn confirms when its own output is quiet within 1.5 s (`TALKOVER_CONFIRM_SEC`), in either order, and `barge.live_talkover` logs each arm; stage 1 cuts and counts nothing; stage 2 (later, once the logs show the arm is trusted) flushes the held audio through the existing interrupt path and counts it | accepted |
+| [0457](0457-the-historical-and-research-doc-folders-are-deleted.md) | The historical and research doc folders are deleted: `docs/historical/` and `docs/research/` leave HEAD, the tag `archive/docs-historical-research-2026-12-09` keeps them, and a future archive goes to a tag, not a folder | accepted |
 | [0459](0459-transit-has-one-enablement-owner.md) | Transit has one enablement owner: a configured provider is enabled and the `nyc-transit` tool pack at `/tools/` is the one off switch; `CityPack` and `JASPER_TRANSIT_CITIES` go | accepted |

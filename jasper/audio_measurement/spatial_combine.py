@@ -9,8 +9,6 @@
 :func:`merged_true_intervals` turns a per-bin mask into frequency intervals.
 
 Pure computation: no I/O, no logging, no globals, no randomness, no product policy.
-
-See docs/historical/linearization-campaign-2026-07.md.
 """
 from __future__ import annotations
 

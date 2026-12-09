@@ -195,7 +195,6 @@ stable. Do not copy the tables into another operating guide.
 
 ## Sources
 
-The original [driver-linearization research](research/2026-07-23-driver-linearization/README.md)
-is retained as research. Dated decisions remain in [adr/](adr/README.md).
+Dated decisions remain in [adr/](adr/README.md).
 For interpretation of gate floors, distortion, repeatability, and directivity,
 use [tuning-methodology.md](tuning-methodology.md) when the question needs it.

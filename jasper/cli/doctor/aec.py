@@ -940,8 +940,7 @@ def _assess_aec_bridge_output(
         # plausibly be music (ambient is ~600 RMS, well below). ref <
         # silent-threshold = ref path silent in this window.
         # `mic` is the raw mic-0 channel, measured at ~1.2-1.8x the
-        # cancelled beams
-        # (docs/historical/AEC-DIAG-06-xvf-format-level-profile.md).
+        # cancelled beams.
         if w.mic > _AEC_MIC_MUSIC_THRESHOLD and w.ref < _AEC_REF_SILENT_THRESHOLD:
             silent_ref_count += 1
 

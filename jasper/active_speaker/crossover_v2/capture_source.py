@@ -42,7 +42,7 @@ class CaptureBeginDeferred(RuntimeError):
     Distinct from :class:`CaptureBeginRefused`: the plan stays alive and the
     provider holds the capture in the SAME ``awaiting_begin`` phase, so the
     identical ``begin_capture {index, attempt}`` retries without spending the
-    attempt budget. See crossover-measurement-productization-design.md §5.7.
+    attempt budget.
     The runner dedupes retries on the (index, code) transition."""
 
     def __init__(self, code: str, user_message: str = "") -> None:
