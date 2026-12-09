@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import typing
 
+import pytest
+
 from jasper.tools import (
     DEFAULT_TOOL_TIMEOUT_SEC,
     PythonExecutor,
@@ -530,3 +532,25 @@ def test_user_prompt_override_updates_provider_serializers_only():
     assert reg.openai_tools()[0]["description"] == (
         "Use the user's custom volume prompt."
     )
+
+
+@pytest.mark.parametrize(
+    ("untrusted_output", "consequential"),
+    [
+        (False, False),
+        (True, False),
+        (False, True),
+        (True, True),
+    ],
+)
+def test_risk_flags_propagate_from_tool_to_built_tool(
+    untrusted_output: bool, consequential: bool,
+):
+    @tool(untrusted_output=untrusted_output, consequential=consequential)
+    async def flagged() -> dict:
+        """A tool declaring this case's risk flags."""
+        return {}
+
+    built = build_tool(flagged)
+    assert built.untrusted_output is untrusted_output
+    assert built.consequential is consequential

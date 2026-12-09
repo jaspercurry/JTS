@@ -191,7 +191,7 @@ connect, send, response and close; every command line is built by a helper in
 `jasper.platform.wire`. For the verbs `wire.py` owns — the fan-in select and
 mute verbs, the mux verbs and the TTS verbs — no caller spells one as a
 literal, so a rename is one edit in `wire.py` plus its dedicated wire-format
-pin, `tests/test_platform_wire.py`, which spells every verb as a literal on
+pin in `tests/test_wire_contracts.py`, which spells every verb as a literal on
 purpose so a formatter change that moves a byte on the wire fails there.
 
 ## Adding a new music source

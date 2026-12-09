@@ -46,3 +46,48 @@ def test_gemini_augmentation_preserves_load_bearing_base_rules():
     assert "Sorry, I didn't catch that" in gemini   # unclear-audio clarification
     assert "don't call any tool" in gemini           # unclear-audio tool guard
     assert "speak it verbatim" in gemini             # error-field meta-rule
+
+
+def test_unclear_audio_section_present():
+    from jasper.voice.prompt import build_system_instruction
+    prompt = build_system_instruction(location="")
+    # The section header concept (clarification request) must exist.
+    # We don't pin literal wording too tightly — phrasing may evolve —
+    # but the user-visible clarification line and the "no tool" rule
+    # must both be present.
+    assert "Sorry, I didn't catch that" in prompt
+    assert "don't call any tool" in prompt
+
+
+def test_unclear_audio_lists_fragment_trigger():
+    """The model needs the explicit 'fragment' trigger; without it, the
+    model perceives 'transcript came back, it's short' as 'audio was
+    clear and the user said exactly that one word' and then hallucinates
+    a tool call."""
+    from jasper.voice.prompt import build_system_instruction
+    prompt = build_system_instruction(location="")
+    assert "fragment" in prompt.lower()
+    assert "What?" in prompt
+    assert "That's" in prompt
+
+
+def test_unclear_audio_lists_empty_args_antipattern():
+    """The model is observed calling tools with empty-string args
+    (`{'direction': '', 'line': ''}`, `{'station_label': ''}`) as a
+    hallucination signature."""
+    from jasper.voice.prompt import build_system_instruction
+    prompt = build_system_instruction(location="")
+    assert "empty-string arguments" in prompt
+
+
+def test_system_instruction_speaks_error_field_verbatim():
+    """The "base expectation: `error` is itself speakable" claim
+    is grounded only if SYSTEM_INSTRUCTION still tells the model to
+    speak the `error` field verbatim."""
+    from jasper.voice.prompt import build_system_instruction
+
+    prompt = build_system_instruction(location="")
+    assert "`error` field" in prompt
+    assert "verbatim" in prompt
+    # The confirm sibling rule the cookbook also references.
+    assert "`confirm` field" in prompt
