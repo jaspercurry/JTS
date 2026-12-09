@@ -5,8 +5,8 @@
 """The AEC bridge's far-end reference transport.
 
 outputd's final speaker monitor arrives here as 48 kHz stereo UDP and leaves
-as the 16 kHz mono frames AEC3 subtracts from the mic. Conversion, the queue
-publish, and the clip accounting the RMS window reports all sit behind this
+as the 16 kHz mono frames the bridge's RMS window reports as `ref`.
+Conversion, the queue publish, and the clip accounting all sit behind this
 one surface.
 
 The process-wide `BridgeStats` this transport counts into arrives as an
@@ -16,7 +16,6 @@ signal and endpoint arrive from the caller that owns them.
 from __future__ import annotations
 
 from dataclasses import dataclass
-import os
 from queue import Full, Queue
 import socket
 import threading
@@ -25,7 +24,7 @@ import time
 import numpy as np
 
 from jasper.playback_state.dsp_numpy import butter2_highpass_sos, resample_poly, sosfilt
-from jasper.aec.bridge_engines import FRAME_SAMPLES, SAMPLE_RATE
+from jasper.aec.bridge_capture import FRAME_SAMPLES, SAMPLE_RATE
 from jasper.aec.bridge_telemetry import (
     DropLogDebouncer,
     BridgeStats,
@@ -34,14 +33,12 @@ from jasper.aec.bridge_telemetry import (
 
 # Wire geometry of the far-end reference. outputd sends its final speaker
 # monitor at this rate/channel count; `ReferenceFrameConverter` folds it to
-# the 16 kHz mono frames AEC3 consumes. The bridge has no other reference
-# transport.
+# 16 kHz mono frames. The bridge has no other reference transport.
 REF_RATE = 48000
 REF_CHANNELS = 2
-AEC_REF_GAIN_DB_DEFAULT = "0"
-AEC_REF_HPF_HZ_DEFAULT = "125"
+REF_HPF_HZ = 125.0
 
-# Clipping counters for the ref pre-clip stage (after JASPER_AEC_REF_GAIN_DB),
+# Clipping counters for the ref pre-clip stage,
 # module-level for cheap cross-thread access: a race between increment and
 # reset costs at most one frame in one log window's percentage.
 _ref_clipped_samples = 0
@@ -74,40 +71,23 @@ class ReferenceFrameConverter:
 
     Transport adapters own capture and lifecycle. This class owns only the
     shared DSP contract: stereo folding, exact-size accumulation, resampling,
-    stateful HPF, gain, clipping telemetry, and int16 framing.
+    stateful HPF, clipping telemetry, and int16 framing.
 
     L+R are summed, not left-only: the speakers radiate the sum into a single
-    mic and AEC3 is mono-reference, so an L-only reference would be blind to
-    whatever is panned right. (The XMOS chip's USB-IN AEC requires left-only
-    per datasheet §3.3, but that is the chip's own reference, not this one.)
+    mic. (The XMOS chip's USB-IN AEC requires left-only per datasheet §3.3,
+    but that is the chip's own reference, not this one.)
 
     Accumulate rather than convert per delivery: a transport can hand over
     partial or oversized buffers, so frames accumulate at 48 kHz and only
-    complete `capture_block`-sized chunks are emitted. WebRTC AEC3 strictly
-    enforces equal mic and reference lengths.
-
-    `JASPER_AEC_REF_GAIN_DB` boosts the digital reference before the engine
-    sees it. AEC3 is tuned for conferencing, where ref RMS ≈ mic RMS or
-    louder; here the digital reference is typically 25-30 dB *quieter* than
-    what the mic captures, because amp + speakers + room amplify the acoustic
-    path. The boost puts the adaptive filter back near its design point.
+    complete `capture_block`-sized chunks are emitted.
     """
 
-    def __init__(self, *, ref_gain_db: float, ref_hpf_hz: float) -> None:
-        self.ref_gain_db = float(ref_gain_db)
+    def __init__(self, *, ref_hpf_hz: float = REF_HPF_HZ) -> None:
         self.ref_hpf_hz = float(ref_hpf_hz)
         self.capture_block = FRAME_SAMPLES * (REF_RATE // SAMPLE_RATE)
-        self._ref_gain_lin = 10.0 ** (self.ref_gain_db / 20.0)
         self._hpf_sos = butter2_highpass_sos(self.ref_hpf_hz, SAMPLE_RATE)
         self._hpf_zi = np.zeros((self._hpf_sos.shape[0], 2), dtype=np.float64)
         self._accum_48 = np.empty(0, dtype=np.float32)
-
-    @classmethod
-    def from_env(cls) -> ReferenceFrameConverter:
-        return cls(
-            ref_gain_db=float(os.environ.get("JASPER_AEC_REF_GAIN_DB", AEC_REF_GAIN_DB_DEFAULT)),
-            ref_hpf_hz=float(os.environ.get("JASPER_AEC_REF_HPF_HZ", AEC_REF_HPF_HZ_DEFAULT)),
-        )
 
     def feed(self, interleaved: np.ndarray) -> ReferenceFrameBatch:
         arr = np.asarray(interleaved, dtype=np.int16).reshape(-1)
@@ -133,8 +113,6 @@ class ReferenceFrameConverter:
                 mono16,
                 zi=self._hpf_zi,
             )
-            if self._ref_gain_lin != 1.0:
-                mono16 = mono16 * self._ref_gain_lin
             clipped_samples += int(np.sum(np.abs(mono16) > 32767))
             total_samples += int(mono16.size)
             frames.append(
@@ -193,14 +171,12 @@ def outputd_ref_udp_thread(
     shutdown: threading.Event,
 ) -> None:
     """Receive outputd's final speaker-reference UDP tap and convert it
-    to the 16 kHz mono frames AEC3 consumes.
+    to 16 kHz mono frames.
 
     The bridge's only reference transport, and not a clocked ALSA capture
     loop: outputd sends the exact post-mix buffer it writes to the DAC.
-    Software AEC, chip-AEC, corpus, and diagnostics all read it, so they all
-    see the same final speaker reference.
     """
-    converter = ReferenceFrameConverter.from_env()
+    converter = ReferenceFrameConverter()
     drop_log = DropLogDebouncer()
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -208,11 +184,10 @@ def outputd_ref_udp_thread(
     sock.settimeout(0.5)
     logger.info(
         "outputd ref UDP opened: %s:%d @ %d Hz stereo -> %d Hz mono "
-        "(pre-AEC gain=%+.1f dB, HPF=%.0f Hz 2nd Butter)",
+        "(HPF=%.0f Hz 2nd Butter)",
         host, port,
         REF_RATE,
         SAMPLE_RATE,
-        converter.ref_gain_db,
         converter.ref_hpf_hz,
     )
     try:

@@ -59,7 +59,7 @@ Today, a transport endpoint has three supported shapes:
   from the Zero-class profile rather than quietly degrading DAC output.
 
 Do **not** run a bare full install on the Zero 2 W. The full profile
-builds AEC3 and installs the voice/assistant stack, which does not fit
+builds the Rust daemons and installs the voice/assistant stack, which does not fit
 the product role or memory envelope. Deploy the `streambox` profile —
 the default Zero role — by adopting the box and running the normal
 deploy with the profile set explicitly so the deploy log shows intent:
@@ -186,7 +186,7 @@ package, same control plane — for three reasons:
    on a machine where the parked components were never installed.
 3. **The real Zero blocker is install-time, not runtime.** What runs
    fits easily in 512 MB (jasper-control + snapclient ≈ 26 MB). What
-   breaks is *building*: webrtc-AEC3 and two Rust daemons compiled on
+   breaks is *building*: two Rust daemons compiled on
    512 MB (hours, OOM-prone) plus ~1.5 GB of voice/wake dependencies
    that would never execute. The fix is an **install profile** that
    skips those entirely — not a second codebase.
@@ -378,11 +378,11 @@ Target shape:
   extra carries local-renderer/DSP dependencies such as CamillaDSP,
   PortAudio/sounddevice, scipy/numpy, spotipy, dbus-next, and zeroconf.
   The heavy voice/wake/assistant dependencies (`onnxruntime`,
-  `openwakeword`, `jasper_aec3`, voice SDKs) stay behind the `[full]`
+  `openwakeword`, voice SDKs) stay behind the `[full]`
   extra that only the full tier installs.
 - **`install.sh` role gating** (e.g. `JASPER_INSTALL_PROFILE=endpoint`):
-  the satellite endpoint path skips the shairport/nqptp source builds, the
-  webrtc-AEC3 build, both Rust daemon builds, renderer/web/voice unit
+  the satellite endpoint path skips the shairport/nqptp source builds,
+  both Rust daemon builds, renderer/web/voice unit
   installation, and installs the core Python package, the managed
   snapclient unit, and the ALSA userland bits. `deploy/install.sh --dry-run`
   must show a brain-free plan under the endpoint profile. The
@@ -426,12 +426,11 @@ rejected on the strength of them:
   CI machines have everything installed. Starting blocklist (extend as
   found, never shrink silently): `onnxruntime`, `openwakeword`,
   `scipy`, `sounddevice` (imports the PortAudio C library at import
-  time — the classic way this breaks), `jasper_aec3` (a compiled
-  module that will not exist on the endpoint), and the voice SDKs
+  time — the classic way this breaks), and the voice SDKs
   (`google.genai`, `openai`, `websockets`), plus renderer/discovery
   extras such as `spotipy`, `zeroconf`, `evdev`, and `dbus_next`.
 - **Install-plan guard**: the endpoint profile's `--dry-run` plan
-  contains no cargo builds, no AEC3 build, no renderer source builds,
+  contains no cargo builds, no renderer source builds,
   and no voice/web units. The streambox profile's dry-run plan lists the
   local renderer/DSP step names and none of the full-tier-only ones.
   Extend the existing dry-run plan test surface
@@ -625,7 +624,7 @@ software path is implemented and still needs real Zero 2 W validation.
 Build:
 
 - pyproject extras split (`[full]` heavy deps out of the base install).
-- `install.sh` endpoint profile (skip AEC3/Rust/renderer/full-web/voice
+- `install.sh` endpoint profile (skip Rust/renderer/full-web/voice
   builds and units; install core Python + managed snapclient + ALSA +
   the shared JTS landing page plus endpoint-scoped nginx routes for
   `/system` and `/sources`).
@@ -657,7 +656,7 @@ Exit criteria:
 
 - A fresh Zero defaults to the streambox profile when it is not already
   bonded as a satellite; an explicit endpoint/satellite-only install
-  still completes in minutes, with no cargo, no AEC3 compile, and no
+  still completes in minutes, with no cargo and no
   voice/wake dependencies on disk.
 - All three boundary guards are in CI: import-cost, install-plan, and
   the full-profile byte-identical regression guard.

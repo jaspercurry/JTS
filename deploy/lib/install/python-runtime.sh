@@ -183,7 +183,7 @@ install_jasper() {
 
     # The build manifest is intentionally NOT written here. It is the verified-install success
     # marker and is stamped as the FINAL mutation in main() (write_build_manifest), so a
-    # failure anywhere downstream — the WebRTC/Rust builds, unit install, nginx config —
+    # failure anywhere downstream — the Rust builds, unit install, nginx config —
     # leaves the prior good manifest rather than a SHA the box isn't cleanly running. (See
     # ADR-0172.)
 
@@ -209,7 +209,7 @@ install_jasper() {
         --exclude='.venv' --exclude='__pycache__' --exclude='.git' \
         --exclude='tests' --exclude='deploy' \
         --exclude='build' --exclude='*.egg-info' \
-        "${REPO_DIR}/jasper" "${REPO_DIR}/jasper_aec3" \
+        "${REPO_DIR}/jasper" \
         "${REPO_DIR}/pyproject.toml" \
         "${staging}/"
 
@@ -266,36 +266,10 @@ install_jasper() {
     "${INSTALL_DIR}/.venv/bin/pip" install ${pip_constraints[@]+"${pip_constraints[@]}"} --no-deps \
         -e "${INSTALL_DIR}[${extra}]"
 
-    # jasper_aec3 — pybind11 binding for WebRTC AEC3, linked against Debian
-    # Trixie's apt-installed libwebrtc-audio-processing-1 (v1.3-3).
-    if [[ -d "${INSTALL_DIR}/jasper_aec3" ]]; then
-        local marker="${INSTALL_DIR}/.cache/jasper_aec3.installed.fingerprint"
-        local fingerprint
-        fingerprint="$(jasper_aec3_source_fingerprint)"
-
-        local needs_rebuild=1
-        if [[ -f "${marker}" ]] \
-           && [[ "$(cat "${marker}")" == "${fingerprint}" ]] \
-           && jasper_aec3_import_probe; then
-            echo "==> jasper_aec3 source + env unchanged, skipping rebuild"
-            echo "    (delete ${marker} to force)"
-            needs_rebuild=0
-        fi
-
-        if [[ "${needs_rebuild}" == "1" ]]; then
-            run_contained_build "jasper-aec3" -- \
-                "${INSTALL_DIR}/.venv/bin/pip" install --force-reinstall --no-deps \
-                "${INSTALL_DIR}/jasper_aec3"
-            mkdir -p "$(dirname "${marker}")"
-            echo "${fingerprint}" > "${marker}"
-        fi
-    fi
-
     # Stage runtime model assets through jasper.cli.model_downloads so the
     # exists/hash/download/failure-count logic stays unit-testable.
     stage_openwakeword_assets
     stage_wake_models
-    stage_dtln_models
     seed_default_wake_model_env
 
     if [[ ! -f "${ENV_DIR}/jasper.env" ]]; then
@@ -341,48 +315,6 @@ install_jasper() {
         echo "  audio DAC id: ${OUTPUT_DAC_ID}"
     fi
     render_voice_provider_ids_manifest
-}
-
-jasper_aec3_import_probe() {
-    "${INSTALL_DIR}/.venv/bin/python" - <<'PY' 2>/dev/null
-import importlib
-
-import jasper_aec3
-
-importlib.import_module("jasper_aec3._aec3")
-PY
-}
-
-jasper_aec3_source_fingerprint() {
-    # Content and ABI identity fingerprint for the compiled jasper_aec3
-    # extension. The old cache used mtimes after rsync, so every
-    # deploy could force a pybind rebuild on 1 GB Pis even when AEC3 source
-    # bytes were unchanged. Keep setup.py out of this key: build-policy edits
-    # such as lower optimization flags should not invalidate an already
-    # importable runtime binary.
-    (
-        if [[ -d "${INSTALL_DIR}/jasper_aec3" ]]; then
-            find "${INSTALL_DIR}/jasper_aec3" -type f \
-                \( -path '*/jasper_aec3/*.py' \
-                   -o -path '*/src/*.cpp' \
-                   -o -path '*/src/*.h' \
-                   -o -name 'pyproject.toml' \) \
-                -print 2>/dev/null \
-                | LC_ALL=C sort \
-                | while IFS= read -r path; do
-                    sha256sum "${path}"
-                done || true
-        fi
-        "${INSTALL_DIR}/.venv/bin/python" - <<'PY'
-import sys
-import sysconfig
-
-print(f"python={sys.version_info.major}.{sys.version_info.minor}")
-print(f"ext_suffix={sysconfig.get_config_var('EXT_SUFFIX') or ''}")
-PY
-        pkg-config --modversion webrtc-audio-processing-1 2>/dev/null \
-            | sed 's/^/webrtc1=/' || true
-    ) | sha256sum | awk '{print "content-v1:" $1}'
 }
 
 install_streambox_jasper() {

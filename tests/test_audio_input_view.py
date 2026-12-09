@@ -15,12 +15,6 @@ def _base_status() -> dict:
             "state": "active",
             "reason": "Chip-AEC runtime env is applied.",
         },
-        "software_aec3": {
-            "configured": False,
-            "active": False,
-            "bypassed": True,
-            "reason": "Chip-AEC profile selected.",
-        },
         "legs": {
             "raw": {"configured": False},
             "dtln": {"configured": False},
@@ -56,7 +50,6 @@ def test_chip_aec_status_becomes_simple_hardware_echo_view() -> None:
     assert view["mic"]["chip_aec_capable"] is True
     assert view["echo"]["mode"] == "hardware_chip_aec"
     assert "hardware echo cancellation" in view["echo"]["title"].lower()
-    assert view["echo"]["software_aec3"]["bypassed"] is True
     assert _choice(view, "xvf_chip_aec")["selected"] is True
     assert _choice(view, "xvf_chip_aec")["enabled"] is True
     assert view["fusion"]["summary"] == "Default hardware beam fusion"
@@ -81,11 +74,6 @@ def test_no_mic_disables_echo_choices() -> None:
         "warnings": ["XVF3800 mic is not detected."],
     }
     status["legs"]["chip_aec"] = {"configured": False, "available": False}
-    status["software_aec3"] = {
-        "configured": False,
-        "active": False,
-        "bypassed": False,
-    }
 
     view = build_microphone_settings_view(status)
 
@@ -105,11 +93,6 @@ def test_xvf_without_chip_plan_reads_as_direct_mic_with_the_chip_choice_shut() -
         "reason": "mic has no validated production chip-AEC beam plan",
         "action": "Run sudo jasper-aec-commission",
         "commission_recommended": True,
-    }
-    status["software_aec3"] = {
-        "configured": False,
-        "active": False,
-        "bypassed": False,
     }
     status["legs"] = {
         "raw": {"configured": False},
@@ -190,11 +173,6 @@ def test_direct_mic_view_keeps_no_aec_danger_choice_visible() -> None:
         "requested": "direct_mic",
         "active": "direct_mic",
         "state": "disabled",
-    }
-    status["software_aec3"] = {
-        "configured": False,
-        "active": False,
-        "bypassed": False,
     }
     status["microphone"].update({
         "name": "USB microphone",

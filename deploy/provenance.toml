@@ -176,24 +176,6 @@ download_url = "https://github.com/dscripka/openWakeWord/releases/download/v0.5.
 sha256 = "8441da8e746899e8d969528d5bad5651cdd563079c05962788f77753041f60e7"
 verification = "SHA-256 checked by deploy/install.sh before staging"
 
-[[artifact]]
-id = "dtln-aec-256-stage1"
-kind = "onnx-model"
-consumer = "jasper/aec_engines/dtln_models.py and deploy/install.sh"
-download_url = "https://github.com/jaspercurry/JTS/releases/download/dtln-models-v1/dtln_aec_256_1.onnx"
-version = "dtln-models-v1"
-sha256 = "06cda79efdb7764cfb1dd87b2d3bae94d951dc3d41a4e73b09f324ffdf8f9a4d"
-verification = "SHA-256 checked by deploy/install.sh before staging"
-
-[[artifact]]
-id = "dtln-aec-256-stage2"
-kind = "onnx-model"
-consumer = "jasper/aec_engines/dtln_models.py and deploy/install.sh"
-download_url = "https://github.com/jaspercurry/JTS/releases/download/dtln-models-v1/dtln_aec_256_2.onnx"
-version = "dtln-models-v1"
-sha256 = "06ce997599928ef181c3dbabfb63e27a00da9e47df73c80626fa82e9c43785a4"
-verification = "SHA-256 checked by deploy/install.sh before staging"
-
 [[surface]]
 id = "apt-packages"
 kind = "distro-packages"
@@ -204,9 +186,9 @@ notes = "Full-profile package names are listed in install_deps, streambox packag
 [[surface]]
 id = "python-runtime"
 kind = "pypi-resolution"
-consumer = "deploy/install.sh, pyproject.toml, and jasper_aec3/pyproject.toml"
+consumer = "deploy/install.sh and pyproject.toml"
 status = "accepted-gap"
-notes = "Python runtime dependencies and jasper_aec3 build requirements are resolved live during deploy; follow-up work should commit a lock or generated hash requirements and make deploy consume it. pycamilladsp is pinned by commit and sha256 in pyproject.toml but still uses pip's direct upstream GitHub commit archive because this install.sh mirror slice does not edit pyproject.toml."
+notes = "Python runtime dependencies are resolved live during deploy; follow-up work should commit a lock or generated hash requirements and make deploy consume it. pycamilladsp is pinned by commit and sha256 in pyproject.toml but still uses pip's direct upstream GitHub commit archive because this install.sh mirror slice does not edit pyproject.toml."
 
 [[surface]]
 id = "source-archive-mirroring"

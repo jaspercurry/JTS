@@ -410,7 +410,8 @@ def test_barge_in_requires_processing_on_the_selected_stream(
     monkeypatch.setenv("JASPER_VOICE_PROVIDER_FILE", str(path))
     wl = wake_loop_for_tests(cfg=Config.from_env())
     wl._turns._resolve_barge_in_for_turn()
-    assert wl._turns.barge_in_active is eligible
+    # Only the chip carrier on :9876 is echo-cancelled (ADR-0450).
+    assert wl._turns.barge_in_active is (eligible and chip)
 
 
 def test_disabled_branch_never_calls_playback_handler(monkeypatch):

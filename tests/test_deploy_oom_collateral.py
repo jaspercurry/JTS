@@ -49,7 +49,7 @@ _NGINX_OOM = (
     "nginx.service,task=nginx,pid=555,uid=33\n"
     "kernel: Memory cgroup out of memory: Killed process 555 (nginx) total-vm:90000kB\n"
 )
-# A compiler killed during the WebRTC build runs in the transient ssh
+# A compiler killed during a native build runs in the transient ssh
 # session scope, not a named .service.
 _CC1PLUS_OOM = (
     "kernel: oom-kill:constraint=CONSTRAINT_NONE,task_memcg=/user.slice/"

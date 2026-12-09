@@ -4,7 +4,7 @@
 
 """Pins for `jasper.aec.bridge_reference`.
 
-The far-end reference is what AEC3 subtracts from the mic. These pin the
+The far-end reference feeds the bridge's RMS telemetry. These pin the
 transport around the conversion — the queue publish that must drop rather
 than block when the AEC loop falls behind, and the clip and frame-age
 accounting it feeds. The conversion itself is pinned in
@@ -19,7 +19,7 @@ import numpy as np
 import pytest
 
 from jasper.aec import bridge_reference
-from jasper.aec.bridge_engines import FRAME_SAMPLES
+from jasper.aec.bridge_capture import FRAME_SAMPLES
 from jasper.aec.bridge_reference import (
     ReferenceFrameBatch,
     enqueue_reference_frames,

@@ -4,12 +4,9 @@
 
 """Import-time compatibility smoke for the shared protobuf runtime."""
 
-import os
 import subprocess
 import sys
-from pathlib import Path
 
-import pytest
 
 
 def test_all_protobuf_consumers_import_in_one_interpreter() -> None:
@@ -52,24 +49,3 @@ def test_google_generated_proto_and_proto_plus_round_trip() -> None:
 
     payload = Probe.serialize(Probe(value="ok"))
     assert Probe.deserialize(payload).value == "ok"
-
-
-def test_production_dtln_models_load_with_shared_protobuf_runtime() -> None:
-    """Load and execute the real two-stage DTLN bundle when provided.
-
-    The 15 MB release assets intentionally stay outside git. Point the test
-    at a downloaded bundle on a laptop or at /var/lib/jasper/dtln on a Pi:
-    ``JASPER_DTLN_TEST_MODEL_DIR=/path pytest tests/test_protobuf_consumers.py``.
-    """
-    model_dir_value = os.environ.get("JASPER_DTLN_TEST_MODEL_DIR")
-    if not model_dir_value:
-        pytest.skip("set JASPER_DTLN_TEST_MODEL_DIR to the production model bundle")
-
-    from jasper.aec_engines.dtln import BLOCK_SHIFT, DTLNEngine
-
-    engine = DTLNEngine(Path(model_dir_value))
-    try:
-        silence = bytes(BLOCK_SHIFT * 2)
-        assert len(engine.process(silence, silence)) == len(silence)
-    finally:
-        engine.close()

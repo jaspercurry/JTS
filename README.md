@@ -113,7 +113,7 @@ Phone (AirPlay / Spotify Connect / BT)      Computer (USB audio)
         │                                     │
         │                                     ▼
         │                            jasper-aec-bridge (6-channel profiles)
-        │                            - selected chip beam or software AEC3
+        │                            - selected chip-AEC beam
         │                                     │ UDP localhost
         │                                     ▼
         │                            jasper-voice
@@ -145,10 +145,9 @@ source's volume carrier safe, so switching between push-volume sources
 (Spotify/Bluetooth) and Camilla-master sources (AirPlay/USB) cannot expose
 a full-scale transient.
 
-`jasper-aec-bridge` is reconciler-managed. The XVF software-AEC path uses
-outputd's final-speaker UDP monitor as the WebRTC AEC3 reference. The chip-AEC
-path forwards the selected chip beam with AEC3 bypassed. Both feed
-`jasper-voice` over UDP localhost; direct capture bypasses the bridge. See the
+`jasper-aec-bridge` is reconciler-managed. It forwards the selected chip-AEC
+beam to `jasper-voice` over UDP localhost; direct capture bypasses the
+bridge. See the
 [microphone reference](jasper/mics/README.md) for capture support and evidence limits.
 
 Management surfaces are stdlib HTTP wizards behind nginx, socket-activated
@@ -197,7 +196,6 @@ jasper/            Product Python: daemons, wizards, CLIs, tool packs
 rust/              jasper-fanin (mixer), jasper-outputd (final output owner),
                      jasper-ring, jasper-resampler, jasper-clock and crates
 c/                 jts-ring-ioplug: ALSA shared-memory ring plugin
-jasper_aec3/       pybind11 binding for WebRTC AEC3 (optional built wheel)
 deploy/            install.sh + lib/install/, systemd units, nginx confs,
                      ALSA/CamillaDSP templates, web assets (app.css)
 scripts/           Laptop-side operator tools (deploy, logs, diagnostics)
@@ -245,8 +243,8 @@ microphone runs direct with no echo cancel, with a disclosure.
 
 On a 6-channel XVF the reconciler arms the chip whatever managed profile is
 stored; the chip sits in `SHF_BYPASS=1` only while `jasper-aec-init` cannot
-apply a delay. Chip-AEC profiles do not also arm software raw/DTLN wake legs. `/assistant/wake/` exposes the household-level profile
-choice (`auto`, `xvf_chip_aec`, `xvf_software_aec3`, `direct_mic`) and keeps the
+apply a delay. `/assistant/wake/` exposes the household-level profile
+choice (`auto`, `xvf_chip_aec`, `direct_mic`) and keeps the
 per-leg toggles as advanced custom controls. Changing either runs
 `jasper-aec-reconcile`, which restarts the affected services and updates
 `/state`, doctor, and the dashboard.

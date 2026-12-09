@@ -1019,8 +1019,8 @@ def check_aec_clock_drift() -> CheckResult:
     status = aec_clock.get("sro_estimator_status")
     sro_ppm = aec_clock.get("chip_ref_sro_ppm")
     reason = aec_clock.get("verdict_reason")
-    # Observe mode: the chip-ref writer was armed purely to MEASURE drift on the
-    # software-AEC3 mic path, not for production chip-AEC.
+    # Observe mode: the chip-ref writer was armed purely to MEASURE drift,
+    # not for production chip-AEC.
     observe = aec_clock.get("observe")
     latency = aec_clock.get("latency") or {}
     dac_ms = latency.get("dac_presentation_ms")

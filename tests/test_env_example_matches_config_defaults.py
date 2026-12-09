@@ -18,9 +18,7 @@ operator or a wizard must fill in): API keys, the hostname, weather
 coordinates / location, transit station ids, and the provider selection
 (which isn't in .env.example at all). Daemon-owned knobs read elsewhere
 (JASPER_OUTPUTD_*, JASPER_CONTROL_*, ...) are out of scope here — they have
-no `Config` field to compare against. The seeded `JASPER_AEC_*` rows are the
-exception: they have a machine-readable counterpart in `AEC3_LAB_KNOBS`, and
-get the same guard against it at the bottom of this file.
+no `Config` field to compare against.
 
 Defaults are read by constructing `Config.from_env()` under a cleaned
 environment (no JASPER_* / *_API_KEY set) rather than regex-parsing
@@ -33,7 +31,6 @@ from pathlib import Path
 
 import pytest
 
-from jasper.audio_routes.aec_sweep import AEC3_LAB_KNOBS, _normalize_knob_value
 from jasper.config import Config
 
 _ENV_EXAMPLE = Path(__file__).resolve().parent.parent / ".env.example"
@@ -189,24 +186,3 @@ def test_env_example_literal_matches_config_default(
         f"the two intentionally — do not just edit this test."
     )
 
-
-def test_env_example_aec3_rows_match_lab_pack_defaults() -> None:
-    """The seeded JASPER_AEC_* rows must equal the AEC3 lab pack's own
-    defaults. install.sh freezes .env.example into jasper.env, so a diverging
-    row would permanently pin an engine value that `AEC3_LAB_KNOBS` — and the
-    fallback `jasper/aec/bridge_engines.py` resolves when the var is unset —
-    both claim is something else."""
-    example = _parse_env_example()
-    seeded = {k: v for k, v in example.items() if k in AEC3_LAB_KNOBS}
-    assert seeded, "no AEC3 lab-pack rows found in .env.example"
-    mismatched = {
-        key: (literal, AEC3_LAB_KNOBS[key].default)
-        for key, literal in seeded.items()
-        if _normalize_knob_value(key, literal)
-        != _normalize_knob_value(key, AEC3_LAB_KNOBS[key].default)
-    }
-    assert not mismatched, (
-        "seeded .env.example rows diverge from AEC3_LAB_KNOBS defaults "
-        f"(env literal, pack default): {mismatched}. Reconcile the two "
-        "intentionally — do not just edit this test."
-    )

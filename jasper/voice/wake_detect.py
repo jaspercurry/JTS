@@ -186,7 +186,7 @@ def configured_wake_legs(
     """Decide which wake legs to build and each one's device string.
 
     Pure (no I/O) so it is unit-testable; run() layers mic-open and
-    AsyncExitStack lifecycle on top. The "on" (AEC3/primary) leg carries
+    AsyncExitStack lifecycle on top. The "on" (primary chip beam) leg carries
     session audio and the Tier-1 heartbeat and is normally always built; the
     AEC reconciler owns making its device present, or parking voice. Optional
     "off"/"dtln" legs are built only when their device var is non-empty, so

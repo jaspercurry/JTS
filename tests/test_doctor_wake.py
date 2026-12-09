@@ -157,59 +157,38 @@ def test_check_openwakeword_model_hashes_an_active_external_model(
     "kwargs, status, reason",
     [
         # AEC off: nothing to arm.
-        ({"aec_mode": "disabled", "raw": True, "dtln": False,
-          "armed_runtime": None}, "skipped", "REASON_WAKE_LEGS_AEC_MODE_OFF"),
-        # jasper-control down: fall back to configured intent rather than
-        # inventing a leg-skip warning.
-        ({"aec_mode": "auto", "raw": True, "dtln": False,
-          "armed_runtime": None}, "ok", "REASON_WAKE_LEGS_INTENT_ONLY"),
-        ({"aec_mode": "auto", "raw": True, "dtln": True,
-          "armed_runtime": {"on", "off", "dtln"}}, "ok", "REASON_WAKE_LEGS_MATCH"),
-        # raw is configured on (it maps to the chip-direct "off" token) but the
-        # daemon only opened the primary leg — a startup skip.
-        ({"aec_mode": "auto", "raw": True, "dtln": False,
-          "armed_runtime": {"on"}}, "warn", "REASON_WAKE_LEGS_MISSING"),
-        # DTLN configured but not armed: model OOM, or the bridge is not
-        # emitting on :9878.
-        ({"aec_mode": "auto", "raw": True, "dtln": True,
-          "armed_runtime": {"on", "off"}}, "warn", "REASON_WAKE_LEGS_MISSING"),
-        # Chip-AEC mutual exclusion: the reconciler clears the raw/DTLN DEVICE
-        # vars while preserving their booleans as wizard intent, so raw=True
-        # coexists with chip_aec=True and the armed set is the primary beam
-        # alone — no "off" leg, no extra beam detectors.
-        ({"aec_mode": "auto", "raw": True, "dtln": False,
-          "armed_runtime": {"on"}, "chip_aec": True},
+        ({"aec_mode": "disabled", "armed_runtime": None},
+         "skipped", "REASON_WAKE_LEGS_AEC_MODE_OFF"),
+        # No chip AEC: the mic runs direct, so there are no additive legs.
+        ({"aec_mode": "auto", "armed_runtime": {"on"}},
+         "skipped", "REASON_WAKE_LEGS_AEC_MODE_OFF"),
+        ({"aec_mode": "auto", "armed_runtime": {"on"}, "chip_aec": True},
          "ok", "REASON_WAKE_LEGS_MATCH"),
-        ({"aec_mode": "auto", "raw": True, "dtln": False,
-          "armed_runtime": {"on"}, "chip_aec": True, "chip_aec_150": True,
-          "chip_aec_210": True},
+        ({"aec_mode": "auto", "armed_runtime": {"on"}, "chip_aec": True,
+          "chip_aec_150": True, "chip_aec_210": True},
          "warn", "REASON_WAKE_LEGS_MISSING"),
         # Default chip-AEC arms only the primary beam; extra armed beams are
         # resource burn.
-        ({"aec_mode": "auto", "raw": True, "dtln": False,
-          "armed_runtime": {"on", "chip_aec_150"}, "chip_aec": True},
+        ({"aec_mode": "auto", "armed_runtime": {"on", "chip_aec_150"},
+          "chip_aec": True},
          "warn", "REASON_WAKE_LEGS_UNEXPECTED"),
-        ({"aec_mode": "auto", "raw": True, "dtln": False,
-          "armed_runtime": None, "chip_aec": True},
+        # jasper-control down: fall back to configured intent rather than
+        # inventing a leg-skip warning.
+        ({"aec_mode": "auto", "armed_runtime": None, "chip_aec": True},
          "ok", "REASON_WAKE_LEGS_INTENT_ONLY"),
-        # An EMPTY armed set is the design on a push-to-talk-only speaker
-        # (#2205), not a fault: no room mic, a paired remote, therefore zero
-        # armed legs. Pointing an operator at a bridge, firmware, or
-        # wake.leg_skipped would name causes that cannot exist there.
-        ({"aec_mode": "auto", "raw": True, "dtln": False,
-          "armed_runtime": set(), "push_to_talk_only": True},
+        # An EMPTY armed set is the design on a push-to-talk-only speaker:
+        # no room mic, a paired remote, therefore zero armed legs.
+        ({"aec_mode": "auto", "armed_runtime": set(), "chip_aec": True,
+          "push_to_talk_only": True},
          "skipped", "REASON_WAKE_LEGS_PUSH_TO_TALK_ONLY"),
         # The control: the same empty set on an ORDINARY speaker (a bridge
         # that died, a leg that failed to open) still warns.
-        ({"aec_mode": "auto", "raw": True, "dtln": False,
-          "armed_runtime": set()}, "warn", "REASON_WAKE_LEGS_MISSING"),
+        ({"aec_mode": "auto", "armed_runtime": set(), "chip_aec": True},
+         "warn", "REASON_WAKE_LEGS_MISSING"),
     ],
     ids=[
         "aec-disabled",
-        "daemon-unreachable",
-        "runtime-matches",
-        "raw-leg-skipped",
-        "dtln-skipped",
+        "no-chip-direct",
         "chip-primary-only",
         "chip-extra-beams-unarmed",
         "chip-unexpected-beam",

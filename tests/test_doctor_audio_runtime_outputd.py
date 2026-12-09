@@ -287,8 +287,7 @@ def _aec_clock_block(*, verdict: str, status: str, ppm, observe: bool = False) -
     [
         _aec_clock_block(verdict="coherent", status="locked", ppm=1.2),
         _aec_clock_block(verdict="compensable", status="locked", ppm=42.0),
-        # Observe mode: the chip-ref writer is armed purely to MEASURE drift on
-        # the software-AEC3 path.
+        # Observe mode: the chip-ref writer is armed purely to MEASURE drift.
         _aec_clock_block(
             verdict="compensable", status="locked", ppm=42.0, observe=True
         ),

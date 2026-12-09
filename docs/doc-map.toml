@@ -245,9 +245,7 @@ safety = "audio-input-risk"
 code = [
   "jasper/cli/aec_*.py",
   "jasper/aec/**",
-  "jasper_aec3/**",
   "jasper/cli/xvf_firmware_update.py",
-  "jasper/aec_engines/**",
   "jasper/runtime_config/audio_profile_state.py",
   "jasper/cli/audio_hw_validate.py",
   "jasper/runtime/audio_input_view.py",

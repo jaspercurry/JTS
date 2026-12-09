@@ -24,14 +24,8 @@ _EXPECTED_TOKEN_PORTS = {
     "off": 9877,
     "dtln": 9878,
     "raw0": 9879,
-    "ref": 9880,
-    "usb_raw": 9881,
-    "usb_webrtc": 9882,
-    "usb_dtln": 9883,
     "chip_aec_150": 9887,
     "chip_aec_210": 9888,
-    "xvf_raw0_webrtc_aec3": 9889,
-    "xvf_raw0_dtln": 9890,
 }
 
 
@@ -72,12 +66,8 @@ def test_chip_aec_beam_legs_are_wake_inputs():
         assert leg.kind is wake_legs.LegKind.HARDWARE_AEC
 
 
-def test_corpus_legs_are_not_wake_inputs():
-    for token in (
-        "raw0", "ref", "usb_raw", "usb_webrtc", "usb_dtln",
-        "xvf_raw0_webrtc_aec3", "xvf_raw0_dtln",
-    ):
-        assert wake_legs.by_token(token).wake_input is False
+def test_raw0_leg_is_not_a_wake_input():
+    assert wake_legs.by_token("raw0").wake_input is False
 
 
 def test_by_token_round_trip():

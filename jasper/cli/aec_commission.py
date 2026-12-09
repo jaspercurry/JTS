@@ -589,9 +589,9 @@ def run_commissioning(
             runtime.stop_services()
             # The reason routes the reconciler into its arm-only dispatch
             # (marker live): it publishes the final chip-reference vector and
-            # starts outputd on it. Without that vector the resting
-            # software-AEC3 env has no chip-ref writer and the
-            # reference-queue preflight cannot pass. The outermost finally
+            # starts outputd on it. Without that vector a resting env with
+            # no chip-ref writer cannot pass the reference-queue
+            # preflight. The outermost finally
             # re-runs it marker-free to restore the resting vector.
             runtime.reconcile(reason=ARM_RECONCILE_REASON)
             artifact, evidence = _commission(

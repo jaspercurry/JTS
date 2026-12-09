@@ -29,15 +29,6 @@ def test_provenance_manifest_covers_known_fetches() -> None:
 
     assert check_provenance.check_manifest() == []
 
-
-def test_provenance_check_scans_aec3_build_requirements() -> None:
-    check_provenance = _load_check_module()
-
-    discovered = check_provenance.discovered_fetch_urls()
-
-    assert "jasper_aec3/pyproject.toml" in discovered
-
-
 def test_provenance_check_detects_install_constant_drift() -> None:
     check_provenance = _load_check_module()
     data = copy.deepcopy(check_provenance.load_manifest())

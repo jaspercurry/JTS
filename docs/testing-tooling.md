@@ -151,7 +151,7 @@ python3 scripts/check-provenance.py
   surface; host-specific no-op decisions still live inside each step.
 - `check-provenance.py` validates [`deploy/provenance.toml`](../deploy/provenance.toml)
   against `deploy/install.sh`, Python direct-URL dependencies, and the
-  wake/DTLN model registries. Run it when touching install/build downloads.
+  wake model registries. Run it when touching install/build downloads.
 
 ---
 
@@ -270,7 +270,7 @@ assumptions — score them offline instead of ingesting them here.
 
 Both use the AEC bridge's debug-record mode (`JASPER_AEC_DEBUG_RECORD_DIR`, see
 [`jasper/cli/aec_bridge.py`](../jasper/cli/aec_bridge.py) `_aec_loop` — three
-time-aligned WAVs: `mic_ch1` raw chip, `aec_output` post-AEC3, `ref` playback
+time-aligned WAVs: `mic_ch1` capture lane, `aec_output` pre-gain primary chip beam, `ref` playback
 reference) through one helper, `aec_debug_record_capture` in
 [`scripts/_lib.sh`](../scripts/_lib.sh), and stop `jasper-voice` during
 capture. Outputs are renamed `aec-off.wav` / `aec-on.wav` / `reference.wav`.
@@ -315,18 +315,6 @@ time". Output lands at `logs/wake-test-track/<slug>/<slug>.wav`, which
 
 If you write a forensic analyzer and use it more than twice, promote it to
 `scripts/_analyze_*.py` and add a row here.
-
----
-
-## Model conversion (TFLite → ONNX)
-
-[`scripts/convert-dtln-aec.sh`](../scripts/convert-dtln-aec.sh) downloads
-breizhn/DTLN-aec's TFLite models (128/256 unit, both stages) and converts them
-to ONNX for the Pi's `onnxruntime` (tflite-runtime has no Python 3.13 wheel).
-Uses `tf2onnx 1.17`; `tflite2onnx 0.4.1` fails on the SQUARE op DTLN-aec uses.
-
-Template for any future TFLite-only model: `tf2onnx --tflite` with `--opset 17`,
-sanity-check against the original on random input, ship the ONNX.
 
 ---
 

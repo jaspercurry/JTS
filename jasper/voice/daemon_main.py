@@ -877,7 +877,7 @@ async def _open_wake_legs(
     transport) to UdpMicCapture and anything else (`Array` chip-direct, a
     `hw:` USB mic) to the PortAudio MicCapture.
 
-    Resilience asymmetry: the primary "on" (AEC3) leg carries session audio
+    Resilience asymmetry: the primary "on" (chip beam) leg carries session audio
     plus the Tier-1 heartbeat, so a mic-open failure there is fatal-but-CLEAN
     — re-raised as `InputDeviceUnavailable` so `main()` parks the unit rather
     than crash-loop toward StartLimitAction=reboot. It is the backstop for

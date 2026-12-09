@@ -58,7 +58,7 @@ def _rollup_status(checks: Mapping[str, Mapping[str, Any]]) -> str:
 def _readiness_recommendation(checks: Mapping[str, Mapping[str, Any]]) -> str:
     failed = [name for name, check in checks.items() if check.get("status") == "fail"]
     if "mic_detected" in failed:
-        return "use_software_aec3_until_xvf_6ch_available"
+        return "connect_xvf_6ch_for_chip_aec"
     if "runtime_profile" in failed or "runtime_env" in failed:
         return "run_reconciler_or_select_chip_aec_before_validating"
     if "dac_reference" in failed:

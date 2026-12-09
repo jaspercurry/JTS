@@ -5,8 +5,8 @@
 """CLI entry point for install.sh's model staging.
 
 jasper.audio_resources.model_downloads is a leaf: it owns the generic download/hash/retry
-primitives but knows nothing about wake models, openWakeWord assets, or
-DTLN bundles. This module is the composition root that wires a
+primitives but knows nothing about wake models or openWakeWord assets.
+This module is the composition root that wires a
 `--registry` name to the registry that builds its `StageAsset` list —
 `jasper.cli` sits above every registry, so it is free to import them
 where `jasper.audio_resources.model_downloads` is not. See #4726.
@@ -17,7 +17,6 @@ import argparse
 import os
 import sys
 
-from jasper.aec_engines.dtln_models import dtln_stage_assets
 from jasper.audio_resources.model_downloads import (
     DEFAULT_MAX_BYTES,
     DEFAULT_RETRIES,
@@ -43,8 +42,6 @@ def _stage_cli(args: argparse.Namespace) -> int:
         assets = openwakeword_stage_assets(models_dir, active_model=active_wake_model())
     elif args.registry == "wake":
         assets = wake_model_stage_assets(required=required)
-    elif args.registry == "dtln":
-        assets = dtln_stage_assets(required=required)
     else:  # pragma: no cover - argparse choices prevent this.
         raise SystemExit(f"unknown registry: {args.registry}")
 
@@ -71,7 +68,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Stage JTS model assets")
     subparsers = parser.add_subparsers(dest="command", required=True)
     stage = subparsers.add_parser("stage")
-    stage.add_argument("--registry", choices=("openwakeword", "wake", "dtln"), required=True)
+    stage.add_argument("--registry", choices=("openwakeword", "wake"), required=True)
     mode = stage.add_mutually_exclusive_group(required=True)
     mode.add_argument("--required", action="store_true")
     mode.add_argument("--optional", action="store_true")

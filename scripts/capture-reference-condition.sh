@@ -10,12 +10,11 @@
 # from scripts/wake-rate-test.sh):
 #
 #   aec-off.wav    raw chip mic 0 — pre-AEC (XVF ch 2 of 6-ch firmware)
-#   aec-on.wav     post-AEC3 output — what jasper-voice consumes today
+#   aec-on.wav     the chip's primary AEC beam — what jasper-voice consumes
 #   reference.wav  playback reference signal — the AEC far-end
 #
-# These form the stable A/B baseline for evaluating AEC engine
-# swaps (DTLN-aec, RS-tuned AEC3, etc.) and wake-word model swaps
-# offline. See docs/testing-tooling.md for the catalog of
+# These form the stable A/B baseline for evaluating chip-AEC tuning
+# and wake-word model swaps offline. See docs/testing-tooling.md for the catalog of
 # related scripts (scripts/wake-rate-test.sh covers the
 # fixed-phone-track case; this script covers the live-user-speech
 # case).
@@ -30,7 +29,7 @@
 #   bash scripts/capture-reference-condition.sh music-yell 40
 #
 # Music condition prerequisite: have music playing at your normal
-# listening volume for ~5-10 s BEFORE invoking, so AEC3 has
+# listening volume for ~5-10 s BEFORE invoking, so the chip AEC has
 # converged when the capture window opens.
 
 set -euo pipefail
@@ -102,7 +101,7 @@ if [[ "$CONDITION" == *music* ]]; then
     cat <<INFO
 ⚠ MUSIC condition prerequisite:
   Music must already be playing on the speaker at your normal
-  listening volume. AEC3 needs ~5 s to converge — give it that
+  listening volume. The chip AEC needs ~5 s to converge — give it that
   before pressing Enter.
 
 INFO

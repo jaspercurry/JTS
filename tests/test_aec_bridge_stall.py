@@ -27,7 +27,6 @@ These tests pin the contract:
 from __future__ import annotations
 
 from dataclasses import replace
-import json
 import logging
 import os
 from queue import Empty
@@ -44,10 +43,10 @@ from jasper.cli.aec_bridge import (
     _aec_loop,
     _shutdown,
 )
-from jasper.aec import bridge_engines, bridge_telemetry
+from jasper.aec.bridge_capture import FRAME_SAMPLES
 from jasper.aec.bridge_config import OUT_HOST, leg_default_port
-from jasper.aec.bridge_engines import FRAME_SAMPLES
 from jasper.aec.bridge_telemetry import OUT_FRAME_BYTES, BridgeStats
+from jasper.audio_routes.usb_mic import USB_MIC_HEADER_BYTES, USB_MIC_HEADER_STRUCT
 from jasper.cues.registry import (
     VOICE_ASSETS_MISSING_CUE_SLUG,
 )
@@ -55,6 +54,7 @@ from tests._log_events import event_fields
 from tests._sounddevice_stub import stub_sounddevice
 # The voice daemon's boot-park pins own these fakes; both parks now play
 # through the same jasper.cues.park seam, so they are shared, not re-rolled.
+from jasper.mics import xvf3800
 from tests._playout import FakeTts
 from tests.test_voice_input_gate import _ParkCues
 
@@ -62,12 +62,8 @@ from tests.test_voice_input_gate import _ParkCues
 # runtime, never module-level constants — compute the expected values the
 # same way the tests below assert against.
 OUT_PORT = leg_default_port("on")
-OUT_PORT_RAW = leg_default_port("off")
-
-
-def _sweep_ports(variants):
-    """Leg -> default UDP port, the shape the bridge's sweep path emits on."""
-    return {variant.leg: variant.default_port for variant in variants}
+OUT_PORT_RAW0 = leg_default_port("raw0")
+PLAN = xvf3800.SQUARE_FIXED_150_210_PLAN
 
 
 class _AlwaysEmptyQ:
@@ -172,70 +168,305 @@ def test_bridge_stats_reference_input_block_is_bounded_and_additive() -> None:
     assert isinstance(snapshot["counters"], dict)
 
 
+def _pcm(value: int) -> bytes:
+    return np.full(FRAME_SAMPLES, value, dtype=np.int16).tobytes()
+
+
+def _frames(base: int, n: int = 4) -> list[bytes]:
+    return [_pcm(base + i) for i in range(n)]
+
+
+def _run_loop(mic_script, *, chip150=None, chip210=None, raw0_q=None,
+              ref_q=None, config=None):
+    """Drive the real loop on the square plan with chip_aec_150 primary."""
+    _aec_loop(
+        ref_q or _AlwaysEmptyQ(),
+        _ScriptedMicQ(mic_script),
+        raw0_q=raw0_q,
+        chip_aec_qs={
+            "chip_aec_150": _ScriptedMicQ(chip150 or []),
+            "chip_aec_210": _ScriptedMicQ(chip210) if chip210 else _AlwaysEmptyQ(),
+        },
+        chip_beam_plan=PLAN,
+        chip_aec_primary_leg="chip_aec_150",
+        config=config,
+    )
+
+
+class _Sockets:
+    """`socket.socket` substitute; finds each leg's socket by destination."""
+
+    def __init__(self, monkeypatch):
+        import socket as real_socket
+
+        self.created: list[MagicMock] = []
+        self.fail_ports: set[int] = set()
+        monkeypatch.setattr(real_socket, "socket", self._make)
+
+    def _make(self, *_a, **_kw):
+        sock = MagicMock()
+        sock.sendto.side_effect = self._send
+        self.created.append(sock)
+        return sock
+
+    def _send(self, _packet, dest):
+        if dest[1] in self.fail_ports:
+            raise BlockingIOError("send buffer full")
+
+    def sent_to(self, port: int) -> list[bytes]:
+        return [
+            call.args[0]
+            for sock in self.created
+            for call in sock.sendto.call_args_list
+            if call.args[1] == (OUT_HOST, port)
+        ]
+
+
+@pytest.fixture
+def quiet_loop(monkeypatch):
+    monkeypatch.setenv("JASPER_AEC_STALL_RESTART_SEC", "0")
+    monkeypatch.delenv("JASPER_AEC_MIC_GAIN_DB", raising=False)
+    monkeypatch.delenv("JASPER_MIC_DEVICE_CHIP_AEC_150", raising=False)
+    monkeypatch.delenv("JASPER_MIC_DEVICE_CHIP_AEC_210", raising=False)
+    return _Sockets(monkeypatch)
+
+
 def test_raises_bridge_stalled_at_threshold(monkeypatch):
     """N consecutive empty-mic seconds = `BridgeStalled` raised,
     so `main()` returns 1 and systemd restarts us."""
     monkeypatch.setenv("JASPER_AEC_STALL_RESTART_SEC", "3")
-    engine = MagicMock()
 
     with pytest.raises(BridgeStalled) as excinfo:
-        _aec_loop(_AlwaysEmptyQ(), _AlwaysEmptyQ(), engine)
+        _aec_loop(_AlwaysEmptyQ(), _AlwaysEmptyQ(), chip_beam_plan=PLAN)
 
     assert "3s" in str(excinfo.value)
-    # No mic frame ever arrived, so the engine wasn't asked to process.
-    engine.process.assert_not_called()
+    assert aec_bridge._bridge_stats.snapshot()["counters"]["frames_processed"] == 0
 
 
-def test_counter_resets_on_successful_frame(monkeypatch):
+def test_counter_resets_on_successful_frame(monkeypatch, quiet_loop):
     """A 2-second stutter followed by a recovering mic stream must
-    NOT trip the 3-second threshold — the counter resets on each
-    real frame, so total empties = threshold doesn't matter; only
-    *consecutive* empties do."""
+    NOT trip the 3-second threshold — only *consecutive* empties count."""
     monkeypatch.setenv("JASPER_AEC_STALL_RESTART_SEC", "3")
 
-    frame = np.zeros(FRAME_SAMPLES, dtype=np.int16).tobytes()
-    # 3 total empties (= threshold) but interrupted by a frame in the
-    # middle. Without the counter reset, this would raise; with it,
-    # consecutive_empty_sec peaks at 2 in each run.
-    script = [Empty, Empty, frame, Empty]
+    _run_loop([Empty, Empty, _pcm(1), Empty], chip150=[_pcm(2)])
 
-    engine = MagicMock()
-    engine.process = MagicMock(return_value=frame)
-
-    # Returns normally — no BridgeStalled.
-    _aec_loop(_AlwaysEmptyQ(), _ScriptedMicQ(script), engine)
-    engine.process.assert_called_once()
+    assert aec_bridge._bridge_stats.snapshot()["counters"]["frames_processed"] == 1
 
 
-def test_disabled_when_threshold_is_zero(monkeypatch):
-    """Escape hatch for operators: `JASPER_AEC_STALL_RESTART_SEC=0`
-    preserves the legacy log-forever behaviour. Useful if a quirk
-    of the operator's hardware causes false-positive stalls and
-    they'd rather babysit the daemon manually."""
-    monkeypatch.setenv("JASPER_AEC_STALL_RESTART_SEC", "0")
+def test_disabled_when_threshold_is_zero(quiet_loop):
+    """`JASPER_AEC_STALL_RESTART_SEC=0` logs forever instead of exiting."""
+    _run_loop([Empty] * 10)
 
-    # Even with 10 consecutive empties, no raise — instead the
-    # script exhausts and _shutdown trips, returning cleanly.
-    script = [Empty] * 10
-    engine = MagicMock()
-
-    _aec_loop(_AlwaysEmptyQ(), _ScriptedMicQ(script), engine)
-    engine.process.assert_not_called()
+    assert aec_bridge._bridge_stats.snapshot()["counters"]["frames_processed"] == 0
 
 
-def test_main_exits_before_engine_init_when_mic_missing(monkeypatch):
-    """If the mic is absent, do not construct the AEC engine or start
-    the capture threads behind it."""
-    sd_mod = MagicMock()
-    sd_mod.query_devices.side_effect = ValueError(
-        "No input device matching 'Array'"
+def test_aec_loop_forwards_the_primary_chip_beam_only_by_default(quiet_loop):
+    """Four frames in -> one 1280-sample packet on :9876 carrying the primary
+    beam; no extra fixed-beam outputs open without the reconciler's opt-in."""
+    chip150, chip210 = _frames(1000), _frames(2000)
+
+    _run_loop(_frames(1), chip150=chip150, chip210=chip210)
+
+    assert quiet_loop.sent_to(OUT_PORT) == [b"".join(chip150)]
+    assert len(quiet_loop.sent_to(OUT_PORT)[0]) == OUT_FRAME_BYTES
+    assert quiet_loop.sent_to(leg_default_port("chip_aec_210")) == []
+    sent = aec_bridge._bridge_stats.snapshot()["counters"]["packets_sent_by_leg"]
+    assert {leg: n for leg, n in sent.items() if n} == {"on": 1}
+    assert all(sock.close.called for sock in quiet_loop.created)
+
+
+def test_aec_loop_skips_a_frame_with_no_primary_beam(quiet_loop, caplog):
+    caplog.set_level(logging.WARNING, logger="jasper.aec_bridge")
+
+    _run_loop(_frames(1), chip150=[], chip210=_frames(2000))
+
+    assert quiet_loop.sent_to(OUT_PORT) == []
+    assert event_fields(caplog, "aec_bridge.chip_primary_missing")["leg"] == "chip_aec_150"
+
+
+def test_raw0_sendto_failure_does_not_affect_the_primary_stream(quiet_loop):
+    """Independent sockets, independent failure domains."""
+    quiet_loop.fail_ports.add(OUT_PORT_RAW0)
+    chip150 = _frames(1000)
+
+    _run_loop(_frames(1), chip150=chip150, raw0_q=_ScriptedMicQ(_frames(3000)))
+
+    assert quiet_loop.sent_to(OUT_PORT) == [b"".join(chip150)]
+    assert len(quiet_loop.sent_to(OUT_PORT_RAW0)) == 1
+
+
+def test_aec_loop_emits_raw0_on_its_own_port(quiet_loop):
+    raw0_frames = _frames(3000)
+
+    _run_loop(_frames(1), chip150=_frames(1000), raw0_q=_ScriptedMicQ(raw0_frames))
+
+    assert quiet_loop.sent_to(OUT_PORT_RAW0) == [b"".join(raw0_frames)]
+
+
+@pytest.mark.parametrize(
+    "raw0_supplied", [True, False],
+    ids=["raw0-drained", "window-drained-no-raw0"],
+)
+def test_chip_rms_window_reports_the_raw_capture_level(
+    quiet_loop, caplog, raw0_supplied,
+):
+    """The chip beams are already cancelled, so doctor's near-end gate needs
+    the uncancelled capture channel. A window that drained no raw0 frames
+    publishes the capture lane rather than zero, so the gate never reads a
+    silent mic."""
+    # `last_log` starts at 0.0, so the first frame closes a window: each
+    # level below is the RMS of exactly one constant-amplitude frame.
+    near, raw0 = 800, 2_900
+    caplog.set_level(logging.INFO, logger="jasper.aec_bridge")
+
+    _run_loop(
+        [_pcm(near)] * 4,
+        chip150=[_pcm(300)] * 4,
+        chip210=[_pcm(near)] * 4,
+        raw0_q=_ScriptedMicQ([_pcm(raw0)] * 4) if raw0_supplied else None,
     )
-    stub_sounddevice(monkeypatch, sd_mod)
-    engine_cls = MagicMock()
-    monkeypatch.setattr(bridge_engines, "Aec3V1Engine", engine_cls)
 
-    assert aec_bridge.main() == os.EX_NOINPUT
-    engine_cls.assert_not_called()
+    rms_lines = [m for m in caplog.messages if m.startswith("chip_aec rms")]
+    window = aec_bridge._bridge_stats.snapshot()["rms"]["windows"][-1]
+
+    assert rms_lines, caplog.messages
+    assert window["mic"] == (raw0 if raw0_supplied else near)
+    assert raw0_supplied == all("raw0=" in m for m in rms_lines)
+
+
+def test_aec_loop_chip_aec_extra_beams_are_explicit_opt_in(monkeypatch, quiet_loop):
+    """The reconciler advertises optional chip-beam wake detector channels
+    with JASPER_MIC_DEVICE_CHIP_AEC_*; only then does the bridge emit them."""
+    monkeypatch.setenv("JASPER_MIC_DEVICE_CHIP_AEC_150", "udp:9887")
+    monkeypatch.setenv("JASPER_MIC_DEVICE_CHIP_AEC_210", "udp:9888")
+    chip150, chip210 = _frames(1000), _frames(2000)
+
+    _run_loop(_frames(1), chip150=chip150, chip210=chip210)
+
+    assert quiet_loop.sent_to(OUT_PORT) == [b"".join(chip150)]
+    assert quiet_loop.sent_to(leg_default_port("chip_aec_150")) == [b"".join(chip150)]
+    assert quiet_loop.sent_to(leg_default_port("chip_aec_210")) == [b"".join(chip210)]
+
+
+def _usb_config(monkeypatch, usb_mic_leg="primary"):
+    monkeypatch.setattr(
+        aec_bridge.time, "clock_gettime_ns", MagicMock(side_effect=(1, 2, 3, 4)),
+    )
+    return replace(
+        aec_bridge.BridgeConfig.from_env(),
+        emit_usb_host_mic=True,
+        usb_mic_leg=usb_mic_leg,
+    )
+
+
+def _usb_payloads(sockets, config) -> list[bytes]:
+    return [
+        packet[USB_MIC_HEADER_BYTES:]
+        for packet in sockets.sent_to(config.out_port_usb_host_mic)
+    ]
+
+
+def test_aec_loop_selects_timestamped_emitter_for_usb_host(monkeypatch, quiet_loop):
+    config = _usb_config(monkeypatch)
+    chip150 = _frames(1000)
+
+    _run_loop(_frames(1), chip150=chip150, config=config)
+
+    assert quiet_loop.sent_to(config.out_port) == [b"".join(chip150)]
+    packets = quiet_loop.sent_to(config.out_port_usb_host_mic)
+    assert [p[USB_MIC_HEADER_BYTES:] for p in packets] == chip150
+    assert [
+        struct.unpack(USB_MIC_HEADER_STRUCT, p[:USB_MIC_HEADER_BYTES])[3]
+        for p in packets
+    ] == [0, 1, 2, 3]
+
+
+def test_usb_host_mic_selects_plan_beam_without_changing_voice_gain(
+    monkeypatch, quiet_loop,
+):
+    monkeypatch.setenv("JASPER_AEC_MIC_GAIN_DB", "6")
+    config = _usb_config(monkeypatch, "chip_aec_210")
+    chip150, chip210 = _frames(1000), _frames(2000)
+
+    _run_loop(_frames(1), chip150=chip150, chip210=chip210, config=config)
+
+    gain_lin = 10.0 ** (6.0 / 20.0)
+    gained = lambda frames: [  # noqa: E731
+        aec_bridge._apply_mic_output_gain(f, gain_lin)[0] for f in frames
+    ]
+    assert quiet_loop.sent_to(config.out_port) == [b"".join(gained(chip150))]
+    assert _usb_payloads(quiet_loop, config) == gained(chip210)
+    assert aec_bridge._bridge_stats.snapshot()["active_capture_plan"][
+        "usb_mic_source"
+    ] == {
+        "selection": "chip_aec_210",
+        "mode": "chip_aec",
+        "leg": "chip_aec_210",
+        "fallback_active": False,
+    }
+
+
+def test_usb_host_mic_routes_existing_raw0_without_changing_managed_voice(
+    monkeypatch, quiet_loop,
+):
+    """Raw comparison export reuses channel 2 and leaves :9876 on chip AEC."""
+    monkeypatch.setenv("JASPER_AEC_MIC_GAIN_DB", "6")
+    config = _usb_config(monkeypatch, "raw0")
+    raw0_frames, chip150 = _frames(3000), _frames(1000)
+
+    _run_loop(
+        _frames(1), chip150=chip150, raw0_q=_ScriptedMicQ(raw0_frames),
+        config=config,
+    )
+
+    gain_lin = 10.0 ** (6.0 / 20.0)
+    assert quiet_loop.sent_to(config.out_port) == [b"".join(
+        aec_bridge._apply_mic_output_gain(f, gain_lin)[0] for f in chip150
+    )]
+    assert _usb_payloads(quiet_loop, config) == raw0_frames
+    assert quiet_loop.sent_to(config.out_port_raw0) == [b"".join(raw0_frames)]
+    stats = aec_bridge._bridge_stats.snapshot()
+    assert stats["active_capture_plan"]["usb_mic_source"] == {
+        "selection": "raw0",
+        "mode": "raw",
+        "leg": "raw0",
+        "fallback_active": False,
+    }
+    assert stats["active_capture_plan"]["beam_plan"]["primary_leg"] == "chip_aec_150"
+    assert stats["counters"]["usb_mic_source_fallback_frames"] == 0
+
+
+def test_usb_host_mic_raw0_never_falls_back_to_managed_voice(monkeypatch, quiet_loop):
+    """A missing comparison frame is skipped, not relabeled clean audio."""
+    config = _usb_config(monkeypatch, "raw0")
+    chip150 = _frames(1000)
+
+    _run_loop(_frames(1), chip150=chip150, raw0_q=_AlwaysEmptyQ(), config=config)
+
+    assert quiet_loop.sent_to(config.out_port) == [b"".join(chip150)]
+    assert _usb_payloads(quiet_loop, config) == []
+    stats = aec_bridge._bridge_stats.snapshot()
+    assert stats["active_capture_plan"]["usb_mic_source"]["fallback_active"] is False
+    assert stats["counters"]["usb_mic_source_fallback_frames"] == 0
+
+
+def test_usb_host_mic_missing_selected_beam_falls_back_to_primary(
+    monkeypatch, quiet_loop,
+):
+    config = _usb_config(monkeypatch, "chip_aec_210")
+    chip150 = _frames(1000)
+
+    _run_loop(_frames(1), chip150=chip150, config=config)
+
+    assert _usb_payloads(quiet_loop, config) == chip150
+    stats = aec_bridge._bridge_stats.snapshot()
+    assert stats["active_capture_plan"]["usb_mic_source"] == {
+        "selection": "chip_aec_210",
+        "mode": "chip_aec",
+        "leg": "chip_aec_150",
+        "fallback_active": True,
+    }
+    assert stats["counters"]["usb_mic_source_fallback_frames"] == len(chip150)
 
 
 # ---------------------------------------------------------------------------
@@ -243,16 +474,15 @@ def test_main_exits_before_engine_init_when_mic_missing(monkeypatch):
 #
 # jasper-aec-bridge.service carries RestartSec=5 / StartLimitBurst=4 /
 # StartLimitAction=reboot, so a fault systemd counts as a failure reboots the
-# box in ~20 s and comes back to the same fault. The five permanent faults exit
+# box in ~20 s and comes back to the same fault. The permanent faults exit
 # on codes the unit lists in SuccessExitStatus + RestartPreventExitStatus
 # (66 78) so the unit parks instead; BridgeStalled is transient and keeps 1.
 # ---------------------------------------------------------------------------
 
 _MIC_DEVICE = "test-array"
-_USB_MIC_DEVICE = "test-usb-mic"
 
 
-def _arm_main(monkeypatch, tmp_path, *, mic_ok=True, usb_ok=True):
+def _arm_main(monkeypatch, tmp_path, *, mic_ok=True):
     """Env + PortAudio stub that carry `main()` to the guard under test.
 
     Every toggle main() branches on is pinned here, so a shape below names
@@ -263,15 +493,13 @@ def _arm_main(monkeypatch, tmp_path, *, mic_ok=True, usb_ok=True):
         "JASPER_AEC_BRIDGE_STATS_PATH", str(tmp_path / "aec_bridge_stats.json")
     )
     monkeypatch.setenv("JASPER_AEC_MIC_DEVICE", _MIC_DEVICE)
-    monkeypatch.setenv("JASPER_AEC_USB_MIC_DEVICE", _USB_MIC_DEVICE)
-    monkeypatch.setenv("JASPER_AEC_CHIP_AEC_ENABLED", "0")
-    monkeypatch.setenv("JASPER_AEC_CORPUS_CHIP_AEC_ENABLED", "0")
-    monkeypatch.setenv("JASPER_AEC_CORPUS_USB_ENABLED", "0")
     monkeypatch.setenv("JASPER_OUTPUTD_CHIP_REF_PCM", "hw:Array,0")
-    present = {_MIC_DEVICE: mic_ok, _USB_MIC_DEVICE: usb_ok}
+    monkeypatch.setattr(
+        aec_bridge._mic_profile, "chip_beam_plan_from_env", lambda _env: PLAN,
+    )
 
     def _query_devices(device, kind):
-        if not present.get(device, True):
+        if device == _MIC_DEVICE and not mic_ok:
             raise ValueError(f"no input device matching {device!r}")
         return {"name": device}
 
@@ -291,28 +519,16 @@ def _arm_park_cue(monkeypatch, *, cue_result: bool | BaseException = True):
 
 def _shape_no_beam_plan(monkeypatch, tmp_path):
     _arm_main(monkeypatch, tmp_path)
-    monkeypatch.setenv("JASPER_AEC_CHIP_AEC_ENABLED", "1")
     monkeypatch.setattr(aec_bridge._mic_profile, "chip_beam_plan_from_env", lambda _env: None)
 
 
 def _shape_chip_aec_without_reference(monkeypatch, tmp_path):
     _arm_main(monkeypatch, tmp_path)
-    monkeypatch.setenv("JASPER_AEC_CHIP_AEC_ENABLED", "1")
     monkeypatch.setenv("JASPER_OUTPUTD_CHIP_REF_PCM", "")
-    monkeypatch.setattr(
-        aec_bridge._mic_profile,
-        "chip_beam_plan_from_env",
-        lambda _env: aec_bridge._mic_profile.SQUARE_FIXED_150_210_PLAN,
-    )
 
 
 def _shape_mic_absent(monkeypatch, tmp_path):
     _arm_main(monkeypatch, tmp_path, mic_ok=False)
-
-
-def _shape_corpus_usb_absent(monkeypatch, tmp_path):
-    _arm_main(monkeypatch, tmp_path, usb_ok=False)
-    monkeypatch.setenv("JASPER_AEC_CORPUS_USB_ENABLED", "1")
 
 
 @pytest.mark.parametrize(
@@ -335,12 +551,6 @@ def _shape_corpus_usb_absent(monkeypatch, tmp_path):
             os.EX_NOINPUT,
             "mic_device_unavailable",
             None,
-        ),
-        (
-            _shape_corpus_usb_absent,
-            os.EX_CONFIG,
-            "corpus_usb_mic_unavailable",
-            VOICE_ASSETS_MISSING_CUE_SLUG,
         ),
     ],
     ids=lambda value: getattr(value, "__name__", value),
@@ -387,7 +597,6 @@ def test_a_stalled_loop_still_exits_1_so_systemd_restarts_the_bridge(
     it must stay outside SuccessExitStatus and keep feeding Restart=on-failure.
     """
     _arm_main(monkeypatch, tmp_path)
-    monkeypatch.setattr(aec_bridge, "_select_engine", lambda: MagicMock())
     monkeypatch.setattr(aec_bridge, "Heartbeat", lambda **kw: MagicMock())
     for name in ("outputd_ref_udp_thread", "mic_thread", "_bridge_stats_writer"):
         monkeypatch.setattr(aec_bridge, name, lambda *a, **kw: None)
@@ -398,1214 +607,6 @@ def test_a_stalled_loop_still_exits_1_so_systemd_restarts_the_bridge(
     monkeypatch.setattr(aec_bridge, "_aec_loop", _stalled)
 
     assert aec_bridge.main() == 1
-
-
-# ---------------------------------------------------------------------------
-# Dual-stream UDP output (PR 1 of the wake-telemetry series).
-#
-# The bridge emits two UDP streams from `_aec_loop`:
-#   - OUT_PORT (default 9876) — post-AEC output (existing behaviour)
-#   - OUT_PORT_RAW (default 9877) — chip-direct mic (pre-AEC), the
-#     same near-end bytes AEC3 consumes for cancellation.
-# Both batched to OUT_FRAME_BYTES (1280-sample / 80 ms) packets so
-# the consumer (jasper-voice's UdpMicCapture) sees identical chunk
-# shapes.
-# ---------------------------------------------------------------------------
-
-
-def _mock_socket():
-    """A `socket.socket()` substitute with the methods _aec_loop calls."""
-    s = MagicMock()
-    s.setblocking = MagicMock()
-    s.sendto = MagicMock()
-    s.close = MagicMock()
-    return s
-
-
-def test_aec_loop_emits_both_streams(monkeypatch):
-    """Four mic frames in → one packet out on EACH port. AEC output
-    bytes go to OUT_PORT; chip-direct mic bytes go to OUT_PORT_RAW."""
-    import socket as real_socket
-    monkeypatch.setenv("JASPER_AEC_STALL_RESTART_SEC", "0")
-    # Disable post-AEC gain so engine output bytes == AEC packet bytes.
-    monkeypatch.delenv("JASPER_AEC_MIC_GAIN_DB", raising=False)
-
-    aec_sock = _mock_socket()
-    raw_sock = _mock_socket()
-    # 3rd socket for the raw mic 0 leg (OUT_PORT_RAW0). The bridge
-    # creates it unconditionally even when raw0_q is None (matches
-    # the always-create-raw pattern). Not exercised in this test
-    # since we don't pass a raw0_q; just needs to exist so the
-    # socket() factory doesn't StopIteration.
-    raw0_sock = _mock_socket()
-    socket_factory = MagicMock(side_effect=[aec_sock, raw_sock, raw0_sock])
-    monkeypatch.setattr(real_socket, "socket", socket_factory)
-
-    # 8 frames of 320 samples each = 20 ms × 8 = 2 full 1280-sample
-    # batches per leg. Each mic frame is byte-distinct so we can
-    # verify which bytes landed in which packet.
-    mic_frames = [
-        bytes([i & 0xff]) * (FRAME_SAMPLES * 2)
-        for i in range(1, 9)
-    ]
-    aec_frames = [
-        bytes([(i + 100) & 0xff]) * (FRAME_SAMPLES * 2)
-        for i in range(1, 9)
-    ]
-    engine = MagicMock()
-    engine.process.side_effect = aec_frames
-
-    _aec_loop(_AlwaysEmptyQ(), _ScriptedMicQ(mic_frames), engine)
-
-    # Three sockets created — AEC, chip-direct raw, truly-raw mic 0.
-    assert socket_factory.call_count == 3
-    aec_sock.setblocking.assert_called_once_with(False)
-    raw_sock.setblocking.assert_called_once_with(False)
-    raw0_sock.setblocking.assert_called_once_with(False)
-    # raw0_sock isn't fed (no raw0_q passed) — must NOT emit.
-    raw0_sock.sendto.assert_not_called()
-
-    # Each leg emitted exactly 2 packets (8 frames / 4 per packet).
-    assert aec_sock.sendto.call_count == 2
-    assert raw_sock.sendto.call_count == 2
-
-    # The loop's emitters count into the process singleton the stats writer
-    # reads.
-    sent = aec_bridge._bridge_stats.snapshot()["counters"]["packets_sent_by_leg"]
-    assert {leg: n for leg, n in sent.items() if n} == {"on": 2, "off": 2}
-
-    # Primary stream: bytes match engine output, destination = OUT_PORT.
-    expected_aec_p1 = b"".join(aec_frames[:4])
-    expected_aec_p2 = b"".join(aec_frames[4:])
-    aec_call_1, aec_call_2 = aec_sock.sendto.call_args_list
-    assert aec_call_1.args == (expected_aec_p1, (OUT_HOST, OUT_PORT))
-    assert aec_call_2.args == (expected_aec_p2, (OUT_HOST, OUT_PORT))
-    assert len(aec_call_1.args[0]) == OUT_FRAME_BYTES
-
-    # Raw stream: bytes match input mic, destination = OUT_PORT_RAW.
-    expected_raw_p1 = b"".join(mic_frames[:4])
-    expected_raw_p2 = b"".join(mic_frames[4:])
-    raw_call_1, raw_call_2 = raw_sock.sendto.call_args_list
-    assert raw_call_1.args == (expected_raw_p1, (OUT_HOST, OUT_PORT_RAW))
-    assert raw_call_2.args == (expected_raw_p2, (OUT_HOST, OUT_PORT_RAW))
-    assert len(raw_call_1.args[0]) == OUT_FRAME_BYTES
-
-    # All sockets closed on exit (finally block).
-    aec_sock.close.assert_called_once()
-    raw_sock.close.assert_called_once()
-    raw0_sock.close.assert_called_once()
-
-
-def test_raw_sendto_failure_does_not_affect_aec_stream(monkeypatch):
-    """BlockingIOError on the raw socket is swallowed and logged;
-    the primary AEC stream continues unaffected. Independent sockets,
-    independent failure domains."""
-    import socket as real_socket
-    monkeypatch.setenv("JASPER_AEC_STALL_RESTART_SEC", "0")
-    monkeypatch.delenv("JASPER_AEC_MIC_GAIN_DB", raising=False)
-
-    aec_sock = _mock_socket()
-    raw_sock = _mock_socket()
-    raw_sock.sendto.side_effect = BlockingIOError(
-        "simulated kernel UDP send buffer full"
-    )
-    # 3rd socket for raw mic 0 (always created, never fed in this test).
-    raw0_sock = _mock_socket()
-    socket_factory = MagicMock(side_effect=[aec_sock, raw_sock, raw0_sock])
-    monkeypatch.setattr(real_socket, "socket", socket_factory)
-
-    mic_frames = [bytes([i]) * (FRAME_SAMPLES * 2) for i in range(1, 5)]
-    aec_frames = [bytes([i + 100]) * (FRAME_SAMPLES * 2) for i in range(1, 5)]
-    engine = MagicMock()
-    engine.process.side_effect = aec_frames
-
-    _aec_loop(_AlwaysEmptyQ(), _ScriptedMicQ(mic_frames), engine)
-
-    # Raw attempted its single packet; the BlockingIOError did NOT
-    # propagate to the AEC stream, which sent its packet normally.
-    assert raw_sock.sendto.call_count == 1
-    assert aec_sock.sendto.call_count == 1
-    aec_sock.sendto.assert_called_once_with(
-        b"".join(aec_frames), (OUT_HOST, OUT_PORT),
-    )
-
-
-@pytest.mark.parametrize(
-    ("leg_kwarg", "sockets_before_leg", "leg_token", "frames_via_ref_q"),
-    [
-        pytest.param("raw0_q", 2, "raw0", False, id="raw0_q"),
-        pytest.param("emit_ref", 3, "ref", True, id="emit_ref"),
-    ],
-)
-def test_aec_loop_emits_single_opt_in_leg(
-    monkeypatch, leg_kwarg, sockets_before_leg, leg_token, frames_via_ref_q,
-):
-    """A single opt-in leg (raw0 / ref) emits exactly its own packet to its
-    own port, byte-distinct from the mic_q and primary-AEC frames so we can
-    verify the right bytes landed on the right socket.
-
-    `raw0_q` takes its frames via a dedicated kwarg queue; `emit_ref` is a
-    bool flag and instead reuses the loop's own `ref_q` positional arg —
-    hence the `frames_via_ref_q` switch.
-
-    Uses the top-of-file `_aec_loop` and `_ScriptedMicQ` to share
-    the same `_shutdown` Event the autouse fixture manages —
-    avoids the "prior reload-test left module-state diverged"
-    failure mode.
-    """
-    import socket as real_socket
-    monkeypatch.setenv("JASPER_AEC_STALL_RESTART_SEC", "0")
-    monkeypatch.delenv("JASPER_AEC_MIC_GAIN_DB", raising=False)
-
-    leading_socks = [_mock_socket() for _ in range(sockets_before_leg)]
-    leg_sock = _mock_socket()
-    socket_factory = MagicMock(side_effect=[*leading_socks, leg_sock])
-    monkeypatch.setattr(real_socket, "socket", socket_factory)
-
-    # 4 mic frames + 4 distinct leg frames → exactly 1 packet per leg.
-    mic_frames = [bytes([i]) * (FRAME_SAMPLES * 2) for i in range(1, 5)]
-    leg_frames = [bytes([i + 50]) * (FRAME_SAMPLES * 2) for i in range(1, 5)]
-    aec_frames = [bytes([i + 100]) * (FRAME_SAMPLES * 2) for i in range(1, 5)]
-    engine = MagicMock()
-    engine.process.side_effect = aec_frames
-
-    if frames_via_ref_q:
-        ref_q = _ScriptedMicQ(leg_frames)
-        extra_kwargs = {leg_kwarg: True}
-    else:
-        ref_q = _AlwaysEmptyQ()
-        extra_kwargs = {leg_kwarg: _ScriptedMicQ(leg_frames)}
-
-    _aec_loop(ref_q, _ScriptedMicQ(mic_frames), engine, **extra_kwargs)
-
-    port = leg_default_port(leg_token)
-    leg_sock.sendto.assert_called_once_with(
-        b"".join(leg_frames), (OUT_HOST, port),
-    )
-    assert len(leg_sock.sendto.call_args.args[0]) == OUT_FRAME_BYTES
-    leg_sock.close.assert_called_once()
-
-
-def test_aec_loop_chip_aec_mode_defaults_to_primary_only(monkeypatch):
-    """Production chip-AEC mode forwards the selected chip beam into
-    :9876 without opening extra fixed-beam wake detector outputs."""
-    import socket as real_socket
-    from jasper.mics import xvf3800
-
-    monkeypatch.setenv("JASPER_AEC_STALL_RESTART_SEC", "0")
-    monkeypatch.delenv("JASPER_AEC_MIC_GAIN_DB", raising=False)
-    monkeypatch.delenv("JASPER_MIC_DEVICE_CHIP_AEC_150", raising=False)
-    monkeypatch.delenv("JASPER_MIC_DEVICE_CHIP_AEC_210", raising=False)
-
-    aec_sock = _mock_socket()
-    raw_sock = _mock_socket()
-    raw0_sock = _mock_socket()
-    socket_factory = MagicMock(side_effect=[aec_sock, raw_sock, raw0_sock])
-    monkeypatch.setattr(real_socket, "socket", socket_factory)
-
-    mic_frames = [bytes([i]) * (FRAME_SAMPLES * 2) for i in range(1, 5)]
-    chip_150_frames = [
-        bytes([i + 100]) * (FRAME_SAMPLES * 2) for i in range(1, 5)
-    ]
-    chip_210_frames = [
-        bytes([i + 150]) * (FRAME_SAMPLES * 2) for i in range(1, 5)
-    ]
-    engine = MagicMock()
-
-    _aec_loop(
-        _AlwaysEmptyQ(),
-        _ScriptedMicQ(mic_frames),
-        engine,
-        chip_aec_qs={
-            "chip_aec_150": _ScriptedMicQ(chip_150_frames),
-            "chip_aec_210": _ScriptedMicQ(chip_210_frames),
-        },
-        chip_beam_plan=xvf3800.SQUARE_FIXED_150_210_PLAN,
-        production_chip_aec_enabled=True,
-        chip_aec_primary_leg="chip_aec_150",
-    )
-
-    engine.process.assert_not_called()
-    raw_sock.sendto.assert_not_called()
-    aec_sock.sendto.assert_called_once_with(
-        b"".join(chip_150_frames), (OUT_HOST, OUT_PORT),
-    )
-    assert socket_factory.call_count == 3
-
-
-@pytest.mark.parametrize(
-    "raw0_supplied", [True, False],
-    ids=["raw0-drained", "window-drained-no-raw0"],
-)
-def test_chip_rms_window_reports_the_raw_capture_level(
-    monkeypatch, caplog, raw0_supplied,
-):
-    """The chip RMS window's `near`/`primary` legs are both chip-cancelled,
-    so doctor's near-end gate needs the uncancelled capture channel. A window
-    that drained no raw0 frames must publish `near` rather than zero, so the
-    gate never reads a silent mic. Drives the real loop and reads back the
-    published snapshot window."""
-    import socket as real_socket
-    from jasper.mics import xvf3800
-
-    monkeypatch.setenv("JASPER_AEC_STALL_RESTART_SEC", "0")
-    monkeypatch.delenv("JASPER_AEC_MIC_GAIN_DB", raising=False)
-    monkeypatch.delenv("JASPER_MIC_DEVICE_CHIP_AEC_150", raising=False)
-    monkeypatch.delenv("JASPER_MIC_DEVICE_CHIP_AEC_210", raising=False)
-    monkeypatch.setattr(
-        real_socket, "socket", MagicMock(side_effect=lambda *a, **k: _mock_socket()),
-    )
-
-    def _pcm(amplitude):
-        return np.full(FRAME_SAMPLES, amplitude, dtype=np.int16).tobytes()
-
-    # `last_log` starts at 0.0, so the first frame closes a window: each
-    # level below is the RMS of exactly one constant-amplitude frame.
-    near, raw0 = 800, 2_900
-    caplog.set_level(logging.INFO, logger="jasper.aec_bridge")
-
-    _aec_loop(
-        _AlwaysEmptyQ(),
-        _ScriptedMicQ([_pcm(near)] * 4),
-        MagicMock(),
-        raw0_q=_ScriptedMicQ([_pcm(raw0)] * 4) if raw0_supplied else None,
-        chip_aec_qs={
-            "chip_aec_150": _ScriptedMicQ([_pcm(300)] * 4),
-            "chip_aec_210": _ScriptedMicQ([_pcm(near)] * 4),
-        },
-        chip_beam_plan=xvf3800.SQUARE_FIXED_150_210_PLAN,
-        production_chip_aec_enabled=True,
-        chip_aec_primary_leg="chip_aec_150",
-    )
-
-    rms_lines = [m for m in caplog.messages if m.startswith("chip_aec rms")]
-    window = aec_bridge._bridge_stats.snapshot()["rms"]["windows"][-1]
-
-    assert rms_lines, caplog.messages
-    assert window["chip"] is True
-    assert window["level_db"] is None
-    assert window["mic"] == (raw0 if raw0_supplied else near)
-    assert raw0_supplied == all("raw0=" in m for m in rms_lines)
-
-
-def test_aec_loop_chip_aec_extra_beams_are_explicit_opt_in(monkeypatch):
-    """The reconciler advertises optional chip-beam wake detector channels
-    with JASPER_MIC_DEVICE_CHIP_AEC_*; only then does the bridge emit them."""
-    import socket as real_socket
-    OUT_PORT_CHIP_AEC_150 = leg_default_port("chip_aec_150")
-    OUT_PORT_CHIP_AEC_210 = leg_default_port("chip_aec_210")
-    from jasper.mics import xvf3800
-
-    monkeypatch.setenv("JASPER_AEC_STALL_RESTART_SEC", "0")
-    monkeypatch.delenv("JASPER_AEC_MIC_GAIN_DB", raising=False)
-    monkeypatch.setenv("JASPER_MIC_DEVICE_CHIP_AEC_150", "udp:9887")
-    monkeypatch.setenv("JASPER_MIC_DEVICE_CHIP_AEC_210", "udp:9888")
-
-    aec_sock = _mock_socket()
-    raw_sock = _mock_socket()
-    raw0_sock = _mock_socket()
-    chip_150_sock = _mock_socket()
-    chip_210_sock = _mock_socket()
-    socket_factory = MagicMock(
-        side_effect=[
-            aec_sock, raw_sock, raw0_sock, chip_150_sock, chip_210_sock,
-        ],
-    )
-    monkeypatch.setattr(real_socket, "socket", socket_factory)
-
-    mic_frames = [bytes([i]) * (FRAME_SAMPLES * 2) for i in range(1, 5)]
-    chip_150_frames = [
-        bytes([i + 100]) * (FRAME_SAMPLES * 2) for i in range(1, 5)
-    ]
-    chip_210_frames = [
-        bytes([i + 150]) * (FRAME_SAMPLES * 2) for i in range(1, 5)
-    ]
-    engine = MagicMock()
-
-    _aec_loop(
-        _AlwaysEmptyQ(),
-        _ScriptedMicQ(mic_frames),
-        engine,
-        chip_aec_qs={
-            "chip_aec_150": _ScriptedMicQ(chip_150_frames),
-            "chip_aec_210": _ScriptedMicQ(chip_210_frames),
-        },
-        chip_beam_plan=xvf3800.SQUARE_FIXED_150_210_PLAN,
-        production_chip_aec_enabled=True,
-        chip_aec_primary_leg="chip_aec_150",
-    )
-
-    engine.process.assert_not_called()
-    raw_sock.sendto.assert_not_called()
-    aec_sock.sendto.assert_called_once_with(
-        b"".join(chip_150_frames), (OUT_HOST, OUT_PORT),
-    )
-    chip_150_sock.sendto.assert_called_once_with(
-        b"".join(chip_150_frames), (OUT_HOST, OUT_PORT_CHIP_AEC_150),
-    )
-    chip_210_sock.sendto.assert_called_once_with(
-        b"".join(chip_210_frames), (OUT_HOST, OUT_PORT_CHIP_AEC_210),
-    )
-
-
-def test_aec_loop_emits_usb_raw_and_webrtc_when_usb_queue_passed(monkeypatch):
-    """Corpus USB mode emits cheap-mic raw plus a second WebRTC AEC
-    output, without changing the primary XVF AEC/raw/raw0 packets."""
-    import socket as real_socket
-    from jasper.audio_routes.aec_sweep import USB_AEC3_CORPUS_OVERRIDES
-    OUT_PORT_USB_RAW = leg_default_port("usb_raw")
-    OUT_PORT_USB_WEBRTC = leg_default_port("usb_webrtc")
-
-    monkeypatch.setenv("JASPER_AEC_STALL_RESTART_SEC", "0")
-    monkeypatch.delenv("JASPER_AEC_MIC_GAIN_DB", raising=False)
-
-    aec_sock = _mock_socket()
-    raw_sock = _mock_socket()
-    raw0_sock = _mock_socket()
-    usb_raw_sock = _mock_socket()
-    usb_webrtc_sock = _mock_socket()
-    socket_factory = MagicMock(
-        side_effect=[
-            aec_sock, raw_sock, raw0_sock, usb_raw_sock, usb_webrtc_sock,
-        ],
-    )
-    monkeypatch.setattr(real_socket, "socket", socket_factory)
-
-    mic_frames = [bytes([i]) * (FRAME_SAMPLES * 2) for i in range(1, 5)]
-    usb_frames = [bytes([i + 20]) * (FRAME_SAMPLES * 2) for i in range(1, 5)]
-    aec_frames = [bytes([i + 100]) * (FRAME_SAMPLES * 2) for i in range(1, 5)]
-    usb_clean_frames = [
-        bytes([i + 150]) * (FRAME_SAMPLES * 2) for i in range(1, 5)
-    ]
-    engine = MagicMock()
-    engine.process.side_effect = aec_frames
-    usb_engine = MagicMock()
-    usb_engine.process.side_effect = usb_clean_frames
-    observed_overrides = []
-
-    def fake_select_engine(overrides=None, label=None):
-        observed_overrides.append((overrides, label))
-        return usb_engine
-
-    monkeypatch.setattr(aec_bridge, "_select_engine", fake_select_engine)
-
-    _aec_loop(
-        _AlwaysEmptyQ(),
-        _ScriptedMicQ(mic_frames),
-        engine,
-        usb_raw_q=_ScriptedMicQ(usb_frames),
-    )
-
-    usb_raw_sock.sendto.assert_called_once_with(
-        b"".join(usb_frames), (OUT_HOST, OUT_PORT_USB_RAW),
-    )
-    usb_webrtc_sock.sendto.assert_called_once_with(
-        b"".join(usb_clean_frames), (OUT_HOST, OUT_PORT_USB_WEBRTC),
-    )
-    assert observed_overrides == [
-        (USB_AEC3_CORPUS_OVERRIDES, "usb_webrtc/aec3_edge_combo_80"),
-    ]
-    usb_engine.close.assert_called_once()
-
-
-def test_aec_loop_emits_aec3_sweep_variants_when_enabled(monkeypatch):
-    """AEC3 corpus sweep runs three independent WebRTC engines on the
-    same mic/ref frames and emits each as its own UDP leg."""
-    import socket as real_socket
-    from jasper.audio_routes.aec_sweep import AEC3_SWEEP_ENV_FLAG, AEC3_SWEEP_VARIANTS
-
-    OUT_PORT_AEC3_SWEEP = _sweep_ports(AEC3_SWEEP_VARIANTS)
-
-    monkeypatch.setenv("JASPER_AEC_STALL_RESTART_SEC", "0")
-    monkeypatch.setenv(AEC3_SWEEP_ENV_FLAG, "1")
-    monkeypatch.delenv("JASPER_AEC_MIC_GAIN_DB", raising=False)
-
-    aec_sock = _mock_socket()
-    raw_sock = _mock_socket()
-    raw0_sock = _mock_socket()
-    sweep_socks = [_mock_socket() for _ in AEC3_SWEEP_VARIANTS]
-    socket_factory = MagicMock(
-        side_effect=[aec_sock, raw_sock, raw0_sock, *sweep_socks],
-    )
-    monkeypatch.setattr(real_socket, "socket", socket_factory)
-
-    mic_frames = [bytes([i]) * (FRAME_SAMPLES * 2) for i in range(1, 5)]
-    aec_frames = [bytes([i + 100]) * (FRAME_SAMPLES * 2) for i in range(1, 5)]
-    sweep_outputs = [
-        [bytes([i + offset]) * (FRAME_SAMPLES * 2) for i in range(1, 5)]
-        for offset in (130, 150, 170)
-    ]
-    engine = MagicMock()
-    engine.process.side_effect = aec_frames
-    sweep_engines = []
-    observed_overrides = []
-
-    for frames in sweep_outputs:
-        e = MagicMock()
-        e.process.side_effect = frames
-        sweep_engines.append(e)
-
-    def fake_select_engine(overrides=None, label=None):
-        observed_overrides.append((overrides, label))
-        return sweep_engines[len(observed_overrides) - 1]
-
-    monkeypatch.setattr(aec_bridge, "_select_engine", fake_select_engine)
-
-    _aec_loop(_AlwaysEmptyQ(), _ScriptedMicQ(mic_frames), engine)
-
-    assert socket_factory.call_count == 3 + len(AEC3_SWEEP_VARIANTS)
-    assert [item[0] for item in observed_overrides] == [
-        variant.env_overrides for variant in AEC3_SWEEP_VARIANTS
-    ]
-    for variant, sock, frames in zip(AEC3_SWEEP_VARIANTS, sweep_socks, sweep_outputs):
-        sock.sendto.assert_called_once_with(
-            b"".join(frames), (OUT_HOST, OUT_PORT_AEC3_SWEEP[variant.leg]),
-        )
-    for e in sweep_engines:
-        e.close.assert_called_once()
-
-
-def test_aec_loop_can_feed_aec3_sweep_from_usb_mic(monkeypatch):
-    """USB sweep mode reuses the stable variant UDP slots but feeds
-    those engines from the cheap USB mic instead of the XVF mic."""
-    import socket as real_socket
-    from jasper.audio_routes.aec_sweep import (
-        AEC3_SWEEP_ENV_FLAG,
-        AEC3_SWEEP_SOURCE_ENV,
-        AEC3_SWEEP_SOURCE_USB,
-        AEC3_SWEEP_VARIANTS,
-        USB_AEC3_SWEEP_BASELINE_OVERRIDES,
-    )
-    OUT_PORT_USB_WEBRTC = leg_default_port("usb_webrtc")
-    OUT_PORT_AEC3_SWEEP = _sweep_ports(AEC3_SWEEP_VARIANTS)
-
-    monkeypatch.setenv("JASPER_AEC_STALL_RESTART_SEC", "0")
-    monkeypatch.setenv(AEC3_SWEEP_ENV_FLAG, "1")
-    monkeypatch.setenv(AEC3_SWEEP_SOURCE_ENV, AEC3_SWEEP_SOURCE_USB)
-    monkeypatch.delenv("JASPER_AEC_MIC_GAIN_DB", raising=False)
-
-    aec_sock = _mock_socket()
-    raw_sock = _mock_socket()
-    raw0_sock = _mock_socket()
-    usb_raw_sock = _mock_socket()
-    usb_webrtc_sock = _mock_socket()
-    sweep_socks = [_mock_socket() for _ in AEC3_SWEEP_VARIANTS]
-    socket_factory = MagicMock(
-        side_effect=[
-            aec_sock, raw_sock, raw0_sock, usb_raw_sock, usb_webrtc_sock,
-            *sweep_socks,
-        ],
-    )
-    monkeypatch.setattr(real_socket, "socket", socket_factory)
-
-    mic_frames = [bytes([i]) * (FRAME_SAMPLES * 2) for i in range(1, 5)]
-    usb_frames = [bytes([i + 20]) * (FRAME_SAMPLES * 2) for i in range(1, 5)]
-    aec_frames = [bytes([i + 100]) * (FRAME_SAMPLES * 2) for i in range(1, 5)]
-    usb_clean_frames = [
-        bytes([i + 120]) * (FRAME_SAMPLES * 2) for i in range(1, 5)
-    ]
-    sweep_outputs = [
-        [bytes([i + offset]) * (FRAME_SAMPLES * 2) for i in range(1, 5)]
-        for offset in (130, 150, 170)
-    ]
-    engine = MagicMock()
-    engine.process.side_effect = aec_frames
-    usb_engine = MagicMock()
-    usb_engine.process.side_effect = usb_clean_frames
-    sweep_engines = []
-    observed_usb_webrtc_overrides = []
-    observed_variant_overrides = []
-
-    for frames in sweep_outputs:
-        e = MagicMock()
-        e.process.side_effect = frames
-        sweep_engines.append(e)
-
-    def fake_select_engine(overrides=None, label=None):
-        if overrides is None:
-            return usb_engine
-        if overrides == USB_AEC3_SWEEP_BASELINE_OVERRIDES:
-            observed_usb_webrtc_overrides.append((overrides, label))
-            return usb_engine
-        observed_variant_overrides.append((overrides, label))
-        return sweep_engines[len(observed_variant_overrides) - 1]
-
-    monkeypatch.setattr(aec_bridge, "_select_engine", fake_select_engine)
-
-    _aec_loop(
-        _AlwaysEmptyQ(),
-        _ScriptedMicQ(mic_frames),
-        engine,
-        usb_raw_q=_ScriptedMicQ(usb_frames),
-    )
-
-    assert socket_factory.call_count == 5 + len(AEC3_SWEEP_VARIANTS)
-    assert observed_usb_webrtc_overrides == [
-        (USB_AEC3_SWEEP_BASELINE_OVERRIDES, "usb_webrtc/aec3_sweep_delay_40"),
-    ]
-    assert [item[0] for item in observed_variant_overrides] == [
-        variant.env_overrides for variant in AEC3_SWEEP_VARIANTS
-    ]
-    usb_webrtc_sock.sendto.assert_called_once_with(
-        b"".join(usb_clean_frames), (OUT_HOST, OUT_PORT_USB_WEBRTC),
-    )
-    for e in sweep_engines:
-        assert [call.args[0] for call in e.process.call_args_list] == usb_frames
-    for variant, sock, frames in zip(AEC3_SWEEP_VARIANTS, sweep_socks, sweep_outputs):
-        sock.sendto.assert_called_once_with(
-            b"".join(frames), (OUT_HOST, OUT_PORT_AEC3_SWEEP[variant.leg]),
-        )
-
-
-def test_aec_loop_emits_usb_dtln_when_enabled(monkeypatch):
-    """USB DTLN is a separate opt-in neural leg, fed by cheap USB raw
-    plus the same reference frame as the WebRTC corpus path."""
-    import socket as real_socket
-    from jasper.aec_engines import dtln as dtln_mod
-
-    OUT_PORT_USB_DTLN = leg_default_port("usb_dtln")
-    OUT_PORT_USB_RAW = leg_default_port("usb_raw")
-    OUT_PORT_USB_WEBRTC = leg_default_port("usb_webrtc")
-
-    monkeypatch.setenv("JASPER_AEC_STALL_RESTART_SEC", "0")
-    monkeypatch.setenv("JASPER_AEC_CORPUS_USB_DTLN_ENABLED", "1")
-    monkeypatch.delenv("JASPER_AEC_MIC_GAIN_DB", raising=False)
-
-    aec_sock = _mock_socket()
-    raw_sock = _mock_socket()
-    raw0_sock = _mock_socket()
-    usb_raw_sock = _mock_socket()
-    usb_webrtc_sock = _mock_socket()
-    usb_dtln_sock = _mock_socket()
-    socket_factory = MagicMock(
-        side_effect=[
-            aec_sock, raw_sock, raw0_sock,
-            usb_raw_sock, usb_webrtc_sock, usb_dtln_sock,
-        ],
-    )
-    monkeypatch.setattr(real_socket, "socket", socket_factory)
-
-    mic_frames = [bytes([i]) * (FRAME_SAMPLES * 2) for i in range(1, 5)]
-    usb_frames = [bytes([i + 20]) * (FRAME_SAMPLES * 2) for i in range(1, 5)]
-    aec_frames = [bytes([i + 100]) * (FRAME_SAMPLES * 2) for i in range(1, 5)]
-    usb_clean_frames = [
-        bytes([i + 150]) * (FRAME_SAMPLES * 2) for i in range(1, 5)
-    ]
-    usb_dtln_frames = [
-        bytes([i + 180]) * (FRAME_SAMPLES * 2) for i in range(1, 5)
-    ]
-    engine = MagicMock()
-    engine.process.side_effect = aec_frames
-    usb_engine = MagicMock()
-    usb_engine.process.side_effect = usb_clean_frames
-    usb_dtln_engine = MagicMock()
-    usb_dtln_engine.process.side_effect = usb_dtln_frames
-    dtln_cls = MagicMock(return_value=usb_dtln_engine)
-
-    monkeypatch.setattr(
-        aec_bridge, "_select_engine",
-        lambda overrides=None, label=None: usb_engine,
-    )
-    monkeypatch.setattr(dtln_mod, "DTLNEngine", dtln_cls)
-    monkeypatch.setattr(dtln_mod, "default_model_dir", lambda: "/models")
-
-    _aec_loop(
-        _AlwaysEmptyQ(),
-        _ScriptedMicQ(mic_frames),
-        engine,
-        usb_raw_q=_ScriptedMicQ(usb_frames),
-    )
-
-    usb_raw_sock.sendto.assert_called_once_with(
-        b"".join(usb_frames), (OUT_HOST, OUT_PORT_USB_RAW),
-    )
-    usb_webrtc_sock.sendto.assert_called_once_with(
-        b"".join(usb_clean_frames), (OUT_HOST, OUT_PORT_USB_WEBRTC),
-    )
-    usb_dtln_sock.sendto.assert_called_once_with(
-        b"".join(usb_dtln_frames), (OUT_HOST, OUT_PORT_USB_DTLN),
-    )
-    dtln_cls.assert_called_once()
-    usb_dtln_engine.close.assert_called_once()
-    usb_engine.close.assert_called_once()
-
-
-def test_configured_legs_route_through_shared_emit_packet(monkeypatch):
-    """Every configured software/corpus leg uses the shared packet emitter.
-
-    The order here is the wire order on the fourth 20 ms frame, when each
-    1280-sample UDP packet first becomes ready.
-    """
-    import socket as real_socket
-    from jasper.aec_engines import dtln as dtln_mod
-    from jasper.audio_routes.aec_sweep import (
-        AEC3_SWEEP_ENV_FLAG,
-        AEC3_SWEEP_SOURCE_ENV,
-        AEC3_SWEEP_SOURCE_XVF,
-        AEC3_SWEEP_VARIANTS,
-    )
-
-    monkeypatch.setenv("JASPER_AEC_STALL_RESTART_SEC", "0")
-    monkeypatch.setenv("JASPER_AEC_DTLN_ENABLED", "1")
-    monkeypatch.setenv("JASPER_AEC_CORPUS_USB_DTLN_ENABLED", "1")
-    monkeypatch.setenv(AEC3_SWEEP_ENV_FLAG, "1")
-    monkeypatch.setenv(AEC3_SWEEP_SOURCE_ENV, AEC3_SWEEP_SOURCE_XVF)
-    monkeypatch.delenv("JASPER_AEC_MIC_GAIN_DB", raising=False)
-    monkeypatch.setattr(
-        real_socket,
-        "socket",
-        MagicMock(side_effect=lambda *args, **kwargs: _mock_socket()),
-    )
-
-    frame = lambda value: bytes([value]) * (FRAME_SAMPLES * 2)
-
-    def engine_returning(value):
-        engine = MagicMock()
-        engine.process.return_value = frame(value)
-        engine.close = MagicMock()
-        return engine
-
-    select_engines = [
-        engine_returning(120),  # xvf_raw0_webrtc_aec3
-        engine_returning(140),  # usb_webrtc
-        *[engine_returning(160 + i) for i, _variant in enumerate(AEC3_SWEEP_VARIANTS)],
-    ]
-    monkeypatch.setattr(aec_bridge, "_select_engine", MagicMock(side_effect=select_engines))
-
-    dtln_engines = [
-        engine_returning(130),  # xvf_raw0_dtln
-        engine_returning(150),  # usb_dtln
-        engine_returning(110),  # production dtln
-    ]
-    monkeypatch.setattr(dtln_mod, "DTLNEngine", MagicMock(side_effect=dtln_engines))
-    monkeypatch.setattr(dtln_mod, "default_model_dir", lambda: "/models")
-
-    emitted: list[str] = []
-    real_emit_packet = bridge_telemetry.emit_packet
-
-    def counting_emit_packet(**kwargs):
-        packet_ready = len(kwargs["batch"]) + len(kwargs["pcm"]) >= OUT_FRAME_BYTES
-        real_emit_packet(**kwargs)
-        if packet_ready:
-            emitted.append(kwargs["leg"])
-
-    monkeypatch.setattr(
-        bridge_telemetry, "emit_packet", counting_emit_packet,
-    )
-
-    engine = engine_returning(100)
-    _aec_loop(
-        _ScriptedMicQ([frame(i + 40) for i in range(4)]),
-        _ScriptedMicQ([frame(i + 1) for i in range(4)]),
-        engine,
-        raw0_q=_ScriptedMicQ([frame(i + 80) for i in range(4)]),
-        emit_ref=True,
-        usb_raw_q=_ScriptedMicQ([frame(i + 60) for i in range(4)]),
-        xvf_raw0_webrtc_enabled=True,
-        xvf_raw0_dtln_enabled=True,
-    )
-
-    assert emitted == [
-        "ref",
-        "off",
-        "raw0",
-        "xvf_raw0_webrtc_aec3",
-        "xvf_raw0_dtln",
-        "dtln",
-        *[variant.leg for variant in AEC3_SWEEP_VARIANTS],
-        "usb_raw",
-        "usb_webrtc",
-        "usb_dtln",
-        "on",
-    ]
-
-
-def test_aec_loop_selects_timestamped_emitter_for_usb_host(monkeypatch):
-    import socket as real_socket
-    from jasper.audio_routes.usb_mic import USB_MIC_HEADER_BYTES, USB_MIC_HEADER_STRUCT
-
-    monkeypatch.setenv("JASPER_AEC_STALL_RESTART_SEC", "0")
-    monkeypatch.delenv("JASPER_AEC_MIC_GAIN_DB", raising=False)
-    sockets = [_mock_socket() for _ in range(4)]
-    monkeypatch.setattr(
-        real_socket,
-        "socket",
-        MagicMock(side_effect=sockets),
-    )
-    monkeypatch.setattr(
-        aec_bridge.time,
-        "clock_gettime_ns",
-        MagicMock(side_effect=(1, 2, 3, 4)),
-    )
-    config = replace(
-        aec_bridge.BridgeConfig.from_env(),
-        emit_usb_host_mic=True,
-    )
-    mic_frames = [bytes([i]) * (FRAME_SAMPLES * 2) for i in range(1, 5)]
-    clean_frames = [bytes([i + 20]) * (FRAME_SAMPLES * 2) for i in range(1, 5)]
-    engine = MagicMock()
-    engine.process.side_effect = clean_frames
-
-    _aec_loop(
-        _AlwaysEmptyQ(),
-        _ScriptedMicQ(mic_frames),
-        engine,
-        config=config,
-    )
-
-    on_sock, usb_sock, _raw_sock, _raw0_sock = sockets
-    on_sock.sendto.assert_called_once_with(
-        b"".join(clean_frames),
-        (config.out_host, config.out_port),
-    )
-    assert usb_sock.sendto.call_count == 4
-    sequences = []
-    for call, clean in zip(usb_sock.sendto.call_args_list, clean_frames, strict=True):
-        packet = call.args[0]
-        header = struct.unpack(
-            USB_MIC_HEADER_STRUCT,
-            packet[:USB_MIC_HEADER_BYTES],
-        )
-        sequences.append(header[3])
-        assert packet[USB_MIC_HEADER_BYTES:] == clean
-    assert sequences == [0, 1, 2, 3]
-
-
-def test_usb_host_mic_marks_requested_chip_leg_fallback_in_software_mode(
-    monkeypatch,
-):
-    import socket as real_socket
-    from jasper.mics import xvf3800
-
-    monkeypatch.setenv("JASPER_AEC_STALL_RESTART_SEC", "0")
-    monkeypatch.delenv("JASPER_AEC_MIC_GAIN_DB", raising=False)
-    sockets = [_mock_socket() for _ in range(4)]
-    monkeypatch.setattr(real_socket, "socket", MagicMock(side_effect=sockets))
-    monkeypatch.setattr(
-        aec_bridge.time,
-        "clock_gettime_ns",
-        MagicMock(side_effect=(1, 2, 3, 4)),
-    )
-    config = replace(
-        aec_bridge.BridgeConfig.from_env(),
-        emit_usb_host_mic=True,
-        usb_mic_leg="chip_aec_210",
-    )
-    mic_frames = [bytes([i]) * (FRAME_SAMPLES * 2) for i in range(1, 5)]
-    clean_frames = [bytes([i + 20]) * (FRAME_SAMPLES * 2) for i in range(1, 5)]
-    engine = MagicMock()
-    engine.process.side_effect = clean_frames
-
-    _aec_loop(
-        _AlwaysEmptyQ(),
-        _ScriptedMicQ(mic_frames),
-        engine,
-        chip_beam_plan=xvf3800.SQUARE_FIXED_150_210_PLAN,
-        production_chip_aec_enabled=False,
-        chip_aec_primary_leg="chip_aec_150",
-        config=config,
-    )
-
-    stats = aec_bridge._bridge_stats.snapshot()
-    assert stats["active_capture_plan"]["usb_mic_source"] == {
-        "selection": "chip_aec_210",
-        "mode": "software_aec3",
-        "leg": "clean",
-        "fallback_active": True,
-    }
-    assert stats["counters"]["usb_mic_source_fallback_frames"] == len(
-        clean_frames
-    )
-
-
-def test_usb_host_mic_selects_plan_beam_without_changing_voice_gain(
-    monkeypatch,
-):
-    import socket as real_socket
-    from jasper.mics import xvf3800
-    from jasper.audio_routes.usb_mic import USB_MIC_HEADER_BYTES
-
-    monkeypatch.setenv("JASPER_AEC_STALL_RESTART_SEC", "0")
-    monkeypatch.setenv("JASPER_AEC_MIC_GAIN_DB", "6")
-    sockets = [_mock_socket() for _ in range(4)]
-    monkeypatch.setattr(real_socket, "socket", MagicMock(side_effect=sockets))
-    monkeypatch.setattr(
-        aec_bridge.time,
-        "clock_gettime_ns",
-        MagicMock(side_effect=(1, 2, 3, 4)),
-    )
-    config = replace(
-        aec_bridge.BridgeConfig.from_env(),
-        emit_usb_host_mic=True,
-        usb_mic_leg="chip_aec_210",
-    )
-    mic_frames = [bytes([i]) * (FRAME_SAMPLES * 2) for i in range(1, 5)]
-    chip_150_frames = [
-        (np.full(FRAME_SAMPLES, 1000 + i, dtype=np.int16)).tobytes()
-        for i in range(4)
-    ]
-    chip_210_frames = [
-        (np.full(FRAME_SAMPLES, 2000 + i, dtype=np.int16)).tobytes()
-        for i in range(4)
-    ]
-
-    _aec_loop(
-        _AlwaysEmptyQ(),
-        _ScriptedMicQ(mic_frames),
-        MagicMock(),
-        chip_aec_qs={
-            "chip_aec_150": _ScriptedMicQ(chip_150_frames),
-            "chip_aec_210": _ScriptedMicQ(chip_210_frames),
-        },
-        chip_beam_plan=xvf3800.SQUARE_FIXED_150_210_PLAN,
-        production_chip_aec_enabled=True,
-        chip_aec_primary_leg="chip_aec_150",
-        config=config,
-    )
-
-    gain_lin = 10.0 ** (6.0 / 20.0)
-    expected_voice = b"".join(
-        aec_bridge._apply_mic_output_gain(frame, gain_lin)[0]
-        for frame in chip_150_frames
-    )
-    on_sock, usb_sock, _raw_sock, _raw0_sock = sockets
-    on_sock.sendto.assert_called_once_with(
-        expected_voice,
-        (config.out_host, config.out_port),
-    )
-    assert [
-        call.args[0][USB_MIC_HEADER_BYTES:]
-        for call in usb_sock.sendto.call_args_list
-    ] == [
-        aec_bridge._apply_mic_output_gain(frame, gain_lin)[0]
-        for frame in chip_210_frames
-    ]
-    assert aec_bridge._bridge_stats.snapshot()["active_capture_plan"][
-        "usb_mic_source"
-    ] == {
-        "selection": "chip_aec_210",
-        "mode": "chip_aec",
-        "leg": "chip_aec_210",
-        "fallback_active": False,
-    }
-
-
-def test_usb_host_mic_routes_existing_raw0_without_changing_managed_voice(
-    monkeypatch,
-):
-    """Raw comparison export reuses channel 2 and leaves :9876 on chip AEC."""
-
-    import socket as real_socket
-    from jasper.mics import xvf3800
-    from jasper.audio_routes.usb_mic import USB_MIC_HEADER_BYTES
-
-    monkeypatch.setenv("JASPER_AEC_STALL_RESTART_SEC", "0")
-    monkeypatch.setenv("JASPER_AEC_MIC_GAIN_DB", "6")
-    sockets = [_mock_socket() for _ in range(4)]
-    monkeypatch.setattr(real_socket, "socket", MagicMock(side_effect=sockets))
-    monkeypatch.setattr(
-        aec_bridge.time,
-        "clock_gettime_ns",
-        MagicMock(side_effect=(1, 2, 3, 4)),
-    )
-    config = replace(
-        aec_bridge.BridgeConfig.from_env(),
-        emit_usb_host_mic=True,
-        usb_mic_leg="raw0",
-    )
-    mic_frames = [bytes([i]) * (FRAME_SAMPLES * 2) for i in range(1, 5)]
-    raw0_frames = [
-        (np.full(FRAME_SAMPLES, 3000 + i, dtype=np.int16)).tobytes()
-        for i in range(4)
-    ]
-    chip_150_frames = [
-        (np.full(FRAME_SAMPLES, 1000 + i, dtype=np.int16)).tobytes()
-        for i in range(4)
-    ]
-
-    _aec_loop(
-        _AlwaysEmptyQ(),
-        _ScriptedMicQ(mic_frames),
-        MagicMock(),
-        raw0_q=_ScriptedMicQ(raw0_frames),
-        chip_aec_qs={
-            "chip_aec_150": _ScriptedMicQ(chip_150_frames),
-            "chip_aec_210": _AlwaysEmptyQ(),
-        },
-        chip_beam_plan=xvf3800.SQUARE_FIXED_150_210_PLAN,
-        production_chip_aec_enabled=True,
-        chip_aec_primary_leg="chip_aec_150",
-        config=config,
-    )
-
-    gain_lin = 10.0 ** (6.0 / 20.0)
-    expected_voice = b"".join(
-        aec_bridge._apply_mic_output_gain(frame, gain_lin)[0]
-        for frame in chip_150_frames
-    )
-    on_sock, usb_sock, _raw_sock, raw0_sock = sockets
-    on_sock.sendto.assert_called_once_with(
-        expected_voice,
-        (config.out_host, config.out_port),
-    )
-    assert [
-        call.args[0][USB_MIC_HEADER_BYTES:]
-        for call in usb_sock.sendto.call_args_list
-    ] == raw0_frames
-    raw0_sock.sendto.assert_called_once_with(
-        b"".join(raw0_frames),
-        (config.out_host, config.out_port_raw0),
-    )
-    stats = aec_bridge._bridge_stats.snapshot()
-    assert stats["active_capture_plan"]["usb_mic_source"] == {
-        "selection": "raw0",
-        "mode": "raw",
-        "leg": "raw0",
-        "fallback_active": False,
-    }
-    assert stats["active_capture_plan"]["beam_plan"]["primary_leg"] == (
-        "chip_aec_150"
-    )
-    assert stats["counters"]["usb_mic_source_fallback_frames"] == 0
-
-
-def test_usb_host_mic_raw0_never_falls_back_to_managed_voice(monkeypatch):
-    """A missing comparison frame is skipped, not relabeled clean audio."""
-
-    import socket as real_socket
-    from jasper.mics import xvf3800
-
-    monkeypatch.setenv("JASPER_AEC_STALL_RESTART_SEC", "0")
-    monkeypatch.delenv("JASPER_AEC_MIC_GAIN_DB", raising=False)
-    sockets = [_mock_socket() for _ in range(4)]
-    monkeypatch.setattr(real_socket, "socket", MagicMock(side_effect=sockets))
-    config = replace(
-        aec_bridge.BridgeConfig.from_env(),
-        emit_usb_host_mic=True,
-        usb_mic_leg="raw0",
-    )
-    mic_frames = [bytes([i]) * (FRAME_SAMPLES * 2) for i in range(1, 5)]
-    primary_frames = [
-        bytes([i + 20]) * (FRAME_SAMPLES * 2) for i in range(1, 5)
-    ]
-
-    _aec_loop(
-        _AlwaysEmptyQ(),
-        _ScriptedMicQ(mic_frames),
-        MagicMock(),
-        raw0_q=_AlwaysEmptyQ(),
-        chip_aec_qs={
-            "chip_aec_150": _ScriptedMicQ(primary_frames),
-            "chip_aec_210": _AlwaysEmptyQ(),
-        },
-        chip_beam_plan=xvf3800.SQUARE_FIXED_150_210_PLAN,
-        production_chip_aec_enabled=True,
-        chip_aec_primary_leg="chip_aec_150",
-        config=config,
-    )
-
-    on_sock, usb_sock, _raw_sock, _raw0_sock = sockets
-    on_sock.sendto.assert_called_once_with(
-        b"".join(primary_frames),
-        (config.out_host, config.out_port),
-    )
-    usb_sock.sendto.assert_not_called()
-    stats = aec_bridge._bridge_stats.snapshot()
-    assert stats["active_capture_plan"]["usb_mic_source"] == {
-        "selection": "raw0",
-        "mode": "raw",
-        "leg": "raw0",
-        "fallback_active": False,
-    }
-    assert stats["counters"]["usb_mic_source_fallback_frames"] == 0
-
-
-def test_usb_host_mic_missing_selected_beam_falls_back_to_primary(monkeypatch):
-    import socket as real_socket
-    from jasper.mics import xvf3800
-    from jasper.audio_routes.usb_mic import USB_MIC_HEADER_BYTES
-
-    monkeypatch.setenv("JASPER_AEC_STALL_RESTART_SEC", "0")
-    monkeypatch.delenv("JASPER_AEC_MIC_GAIN_DB", raising=False)
-    sockets = [_mock_socket() for _ in range(4)]
-    monkeypatch.setattr(real_socket, "socket", MagicMock(side_effect=sockets))
-    monkeypatch.setattr(
-        aec_bridge.time,
-        "clock_gettime_ns",
-        MagicMock(side_effect=(1, 2, 3, 4)),
-    )
-    config = replace(
-        aec_bridge.BridgeConfig.from_env(),
-        emit_usb_host_mic=True,
-        usb_mic_leg="chip_aec_210",
-    )
-    mic_frames = [bytes([i]) * (FRAME_SAMPLES * 2) for i in range(1, 5)]
-    primary_frames = [
-        bytes([i + 20]) * (FRAME_SAMPLES * 2) for i in range(1, 5)
-    ]
-
-    _aec_loop(
-        _AlwaysEmptyQ(),
-        _ScriptedMicQ(mic_frames),
-        MagicMock(),
-        chip_aec_qs={
-            "chip_aec_150": _ScriptedMicQ(primary_frames),
-            "chip_aec_210": _AlwaysEmptyQ(),
-        },
-        chip_beam_plan=xvf3800.SQUARE_FIXED_150_210_PLAN,
-        production_chip_aec_enabled=True,
-        chip_aec_primary_leg="chip_aec_150",
-        config=config,
-    )
-
-    _on_sock, usb_sock, _raw_sock, _raw0_sock = sockets
-    assert [
-        call.args[0][USB_MIC_HEADER_BYTES:]
-        for call in usb_sock.sendto.call_args_list
-    ] == primary_frames
-    stats = aec_bridge._bridge_stats.snapshot()
-    assert stats["active_capture_plan"]["usb_mic_source"] == {
-        "selection": "chip_aec_210",
-        "mode": "chip_aec",
-        "leg": "chip_aec_150",
-        "fallback_active": True,
-    }
-    assert stats["counters"]["usb_mic_source_fallback_frames"] == len(
-        primary_frames
-    )
-
-
-def test_dtln_runtime_failure_degrades_once_and_primary_aec_continues(
-    monkeypatch, caplog, tmp_path,
-):
-    """A tertiary inference failure updates live health without flapping.
-
-    The primary AEC3 path must process every later frame, while DTLN is
-    attempted once, emits nothing, and reports one stable degradation event.
-    """
-    import socket as real_socket
-    from jasper.aec_engines import dtln as dtln_mod
-
-    monkeypatch.setenv("JASPER_AEC_STALL_RESTART_SEC", "0")
-    monkeypatch.setenv("JASPER_AEC_DTLN_ENABLED", "1")
-    monkeypatch.setenv("JASPER_WAKE_CORPUS_EXPECTED_LEGS", "on,dtln")
-    monkeypatch.delenv("JASPER_AEC_MIC_GAIN_DB", raising=False)
-
-    aec_sock = _mock_socket()
-    raw_sock = _mock_socket()
-    raw0_sock = _mock_socket()
-    dtln_sock = _mock_socket()
-    monkeypatch.setattr(
-        real_socket,
-        "socket",
-        MagicMock(side_effect=[aec_sock, raw_sock, raw0_sock, dtln_sock]),
-    )
-
-    frames = [
-        bytes([i]) * (FRAME_SAMPLES * 2)
-        for i in range(1, 9)
-    ]
-    primary_engine = MagicMock()
-    primary_engine.process.side_effect = frames
-    dtln_engine = MagicMock()
-    dtln_engine.process.side_effect = RuntimeError("inference failed")
-    monkeypatch.setattr(
-        dtln_mod, "DTLNEngine", MagicMock(return_value=dtln_engine),
-    )
-    monkeypatch.setattr(dtln_mod, "default_model_dir", lambda: tmp_path)
-
-    with caplog.at_level("WARNING", logger=aec_bridge.logger.name):
-        _aec_loop(_AlwaysEmptyQ(), _ScriptedMicQ(frames), primary_engine)
-
-    assert primary_engine.process.call_count == len(frames)
-    assert aec_sock.sendto.call_count == 2
-    dtln_engine.process.assert_called_once()
-    dtln_engine.close.assert_called_once()
-    dtln_sock.sendto.assert_not_called()
-    dtln_sock.close.assert_called_once()
-
-    stats_path = tmp_path / "stats.json"
-    aec_bridge._bridge_stats.write_snapshot(stats_path)
-    stats = json.loads(stats_path.read_text())
-    dtln_status = stats["leg_engines"]["dtln"]
-    assert dtln_status == {
-        "enabled": True,
-        "loaded": False,
-        "error": "inference failed",
-    }
-    assert "dtln" not in stats["active_capture_plan"]["emitted_legs"]
-    assert "dtln" not in stats["active_capture_plan"]["ports"]
-    assert stats["active_capture_plan"]["expected_legs"] == ["on", "dtln"]
-    degradation_events = [
-        record.message for record in caplog.records
-        if "event=aec_bridge.leg_degraded" in record.message
-        and "leg=dtln" in record.message
-    ]
-    assert len(degradation_events) == 1
-    assert "phase=process" in degradation_events[0]
-    assert "action=disable" in degradation_events[0]
-
-
-@pytest.mark.parametrize(
-    ("dtln_size", "constructor_error", "expected_error"),
-    [
-        ("malformed", None, "invalid literal"),
-        ("256", RuntimeError("invalid ONNX graph"), "invalid ONNX graph"),
-    ],
-)
-def test_dtln_startup_failure_degrades_without_restarting_primary_aec(
-    monkeypatch, caplog, tmp_path,
-    dtln_size, constructor_error, expected_error,
-):
-    """Malformed optional config/models cannot enter the reboot ladder."""
-    import socket as real_socket
-    from jasper.aec_engines import dtln as dtln_mod
-
-    monkeypatch.setenv("JASPER_AEC_STALL_RESTART_SEC", "0")
-    monkeypatch.setenv("JASPER_AEC_DTLN_ENABLED", "1")
-    monkeypatch.setenv("JASPER_AEC_DTLN_SIZE", dtln_size)
-    monkeypatch.delenv("JASPER_AEC_MIC_GAIN_DB", raising=False)
-
-    aec_sock = _mock_socket()
-    raw_sock = _mock_socket()
-    raw0_sock = _mock_socket()
-    monkeypatch.setattr(
-        real_socket,
-        "socket",
-        MagicMock(side_effect=[aec_sock, raw_sock, raw0_sock]),
-    )
-
-    frames = [
-        bytes([i]) * (FRAME_SAMPLES * 2)
-        for i in range(1, 5)
-    ]
-    primary_engine = MagicMock()
-    primary_engine.process.side_effect = frames
-    dtln_cls = MagicMock()
-    if constructor_error is not None:
-        dtln_cls.side_effect = constructor_error
-    monkeypatch.setattr(dtln_mod, "DTLNEngine", dtln_cls)
-    monkeypatch.setattr(dtln_mod, "default_model_dir", lambda: tmp_path)
-
-    with caplog.at_level("WARNING", logger=aec_bridge.logger.name):
-        _aec_loop(_AlwaysEmptyQ(), _ScriptedMicQ(frames), primary_engine)
-
-    assert primary_engine.process.call_count == len(frames)
-    aec_sock.sendto.assert_called_once()
-    stats_path = tmp_path / "stats.json"
-    aec_bridge._bridge_stats.write_snapshot(stats_path)
-    dtln_status = json.loads(stats_path.read_text())["leg_engines"]["dtln"]
-    assert dtln_status["enabled"] is True
-    assert dtln_status["loaded"] is False
-    assert expected_error in dtln_status["error"]
-    degradation_events = [
-        record.message for record in caplog.records
-        if "event=aec_bridge.leg_degraded" in record.message
-        and "leg=dtln" in record.message
-    ]
-    assert len(degradation_events) == 1
-    assert "phase=initialize" in degradation_events[0]
-    assert "action=continue_aec3" in degradation_events[0]
 
 
 # ---------------------------------------------------------------------------

@@ -1639,14 +1639,13 @@ def test_install_dry_run_env_alias_and_plan_flag_match():
 def test_model_downloads_are_bounded_and_split_by_runtime_need():
     """install.sh stages model assets through the bounded
     jasper.cli.model_downloads CLI, split by runtime need: required
-    openWakeWord assets, optional wake models, optional DTLN models."""
+    openWakeWord assets and optional wake models."""
     shell_text = "\n".join(_installer_shell_texts().values())
 
     assert "urllib.request.urlretrieve" not in shell_text
     assert "python\" -m jasper.cli.model_downloads" in shell_text
     assert "stage --registry openwakeword --required" in shell_text
     assert "stage --registry wake --optional" in shell_text
-    assert "stage --registry dtln --optional" in shell_text
 
 
 def test_install_help_is_clean_and_non_root():
@@ -2113,49 +2112,6 @@ def test_build_manifest_not_written_during_python_runtime_install():
         "install steps (it is main()'s final, verified-success step): "
         f"{call_lines}"
     )
-
-
-def test_aec3_fingerprint_is_content_based_not_mtime_based(tmp_path):
-    install_dir = tmp_path / "opt" / "jasper"
-    package_dir = install_dir / "jasper_aec3"
-    src_dir = package_dir / "src"
-    py_dir = package_dir / "jasper_aec3"
-    venv_bin = install_dir / ".venv" / "bin"
-    src_dir.mkdir(parents=True)
-    py_dir.mkdir(parents=True)
-    venv_bin.mkdir(parents=True)
-    (package_dir / "pyproject.toml").write_text("[project]\nname='x'\n")
-    (src_dir / "aec3_binding.cpp").write_text("int one = 1;\n")
-    (py_dir / "__init__.py").write_text("from ._aec3 import Aec3\n")
-    (venv_bin / "python").symlink_to(sys.executable)
-
-    first = _run_install_snippet(
-        "INSTALL_DIR="
-        + shlex.quote(str(install_dir))
-        + "; jasper_aec3_source_fingerprint",
-    )
-    assert first.returncode == 0, first.stderr
-    baseline = first.stdout.strip()
-    assert baseline.startswith("content-v1:")
-
-    os.utime(src_dir / "aec3_binding.cpp", None)
-    second = _run_install_snippet(
-        "INSTALL_DIR="
-        + shlex.quote(str(install_dir))
-        + "; jasper_aec3_source_fingerprint",
-    )
-    assert second.returncode == 0, second.stderr
-    assert second.stdout.strip() == baseline
-
-    (src_dir / "aec3_binding.cpp").write_text("int one = 2;\n")
-    changed = _run_install_snippet(
-        "INSTALL_DIR="
-        + shlex.quote(str(install_dir))
-        + "; jasper_aec3_source_fingerprint",
-    )
-    assert changed.returncode == 0, changed.stderr
-    assert changed.stdout.strip() != baseline
-
 
 def test_landing_page_app_css_version_uses_resolved_build_sha():
     """Now that build.txt is written last, the landing-page cache-bust must

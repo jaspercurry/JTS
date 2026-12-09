@@ -4,7 +4,6 @@
 
 """Unit tests for the jasper-doctor aec domain."""
 
-import hashlib
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -33,25 +32,10 @@ def _window(
     *,
     ref: int,
     mic: int,
-    level_db: float | None = None,
-    chip: bool = False,
     monotonic_ms: float = _WINDOW_MONOTONIC_MS,
 ) -> dict:
     """One entry of the bridge snapshot's `rms.windows` list."""
-    return {
-        "ref": ref,
-        "mic": mic,
-        "level_db": level_db,
-        "chip": chip,
-        "monotonic_ms": monotonic_ms,
-    }
-
-
-def _chip_window(*, ref: int, mic: int) -> dict:
-    """A window from the chip-AEC profile: the bridge resolves the raw
-    capture channel into `mic` and publishes no attenuation, because every
-    chip beam is cancelled upstream of it."""
-    return _window(ref=ref, mic=mic, level_db=None, chip=True)
+    return {"ref": ref, "mic": mic, "monotonic_ms": monotonic_ms}
 
 
 def _windows(entries: list[dict]) -> list:
@@ -99,11 +83,11 @@ def _outputd_reference_status(
 def _silent_ref_entries(count: int = 8) -> list[dict]:
     """Mic loud acoustically throughout, ref silent throughout: the PR #75
     dsnoop rate-lock signature, and the regression this check exists for."""
-    return [_window(ref=0, mic=2_500, level_db=-0.4)] * count
+    return [_window(ref=0, mic=2_500)] * count
 
 
 def _healthy_entries(count: int = 8) -> list[dict]:
-    return [_window(ref=1_200, mic=2_400, level_db=-24.1)] * count
+    return [_window(ref=1_200, mic=2_400)] * count
 
 
 @pytest.mark.parametrize(
@@ -117,7 +101,7 @@ def _healthy_entries(count: int = 8) -> list[dict]:
         (
             [
                 _window(
-                    ref=1_200, mic=2_400, level_db=-24.1,
+                    ref=1_200, mic=2_400,
                     monotonic_ms=_WINDOW_MONOTONIC_MS - 91_000,
                 )
             ],
@@ -126,22 +110,17 @@ def _healthy_entries(count: int = 8) -> list[dict]:
         ),
         # Mic and ref both quiet — the speaker has been idle.
         (
-            [_window(ref=0, mic=200, level_db=-16.5)] * 10,
+            [_window(ref=0, mic=200)] * 10,
             "ok",
-            aec.REASON_BRIDGE_OUTPUT_IDLE,
+            aec.REASON_BRIDGE_OUTPUT_CHIP_ONLY,
         ),
-        (_healthy_entries(), "ok", aec.REASON_BRIDGE_OUTPUT_HEALTHY_WORK),
-        (
-            [_window(ref=1_000, mic=3_000, level_db=0)] * 6,
-            "ok",
-            aec.REASON_BRIDGE_OUTPUT_ATTENUATION_UNPROVEN,
-        ),
+        (_healthy_entries(), "ok", aec.REASON_BRIDGE_OUTPUT_CHIP_ONLY),
         (_silent_ref_entries(), "fail", aec.REASON_BRIDGE_OUTPUT_REF_SILENT),
         # Exactly one healthy_ref window flips the silent-ref pattern from fail
         # to ok: if the ref chain proved itself once, it is trusted.
         (
             _silent_ref_entries(7)
-            + [_window(ref=300, mic=400, level_db=-14.0)],
+            + [_window(ref=300, mic=400)],
             "ok",
             aec.REASON_BRIDGE_OUTPUT_REF_PROVEN_HEALTHY,
         ),
@@ -149,38 +128,19 @@ def _healthy_entries(count: int = 8) -> list[dict]:
         # surfaced, so an intermittent glitch is visible before it tips over.
         (
             _healthy_entries(6)
-            + [_window(ref=0, mic=2_200, level_db=-0.4)] * 3,
-            "ok",
-            aec.REASON_BRIDGE_OUTPUT_HEALTHY_WORK,
-        ),
-        # All-chip: the chip cancels upstream, so no window carries an
-        # attenuation to threshold and the ref evidence is the whole verdict.
-        (
-            [_chip_window(ref=1_200, mic=2_400)] * 8,
+            + [_window(ref=0, mic=2_200)] * 3,
             "ok",
             aec.REASON_BRIDGE_OUTPUT_CHIP_ONLY,
         ),
     ],
-    ids=["empty", "aged-out", "idle", "healthy", "unattenuated", "silent-ref",
-         "one-healthy-window", "below-alarm", "chip-only"],
+    ids=["empty", "aged-out", "idle", "healthy", "silent-ref",
+         "one-healthy-window", "below-alarm"],
 )
 def test_assess_aec_bridge_output_verdicts(entries, status, reason):
     r = aec._assess_aec_bridge_output(_windows(entries))
 
     assert r.status == status
     assert r.reason == reason
-
-
-def test_one_chip_window_does_not_displace_the_aec3_assessment():
-    """A restart across a profile change leaves both profiles' windows in one
-    snapshot. The chip summary is for an all-chip snapshot; a mixed one still
-    owes the AEC3 verdict over its AEC3 windows."""
-    result = aec._assess_aec_bridge_output(
-        _windows(_healthy_entries(17) + [_chip_window(ref=1_200, mic=2_400)])
-    )
-
-    assert result.status == "ok"
-    assert result.reason == aec.REASON_BRIDGE_OUTPUT_HEALTHY_WORK
 
 
 def test_assess_aec_output_silent_ref_with_a_healthy_window_names_the_cause():
@@ -190,8 +150,8 @@ def test_assess_aec_output_silent_ref_with_a_healthy_window_names_the_cause():
         _windows(
             _silent_ref_entries(5)
             + [
-                _window(ref=800, mic=2_400, level_db=-21.6),
-                _window(ref=1_100, mic=2_800, level_db=-23.8),
+                _window(ref=800, mic=2_400),
+                _window(ref=1_100, mic=2_800),
             ]
         )
     )
@@ -363,7 +323,7 @@ def test_check_aec_output_health_skips_outputd_status_when_reference_is_healthy(
     result = aec.check_aec_bridge_output_health()
 
     assert result.status == "ok"
-    assert result.reason == aec.REASON_BRIDGE_OUTPUT_HEALTHY_WORK
+    assert result.reason == aec.REASON_BRIDGE_OUTPUT_CHIP_ONLY
 
 
 def test_check_aec_output_health_skips_when_bridge_not_running(monkeypatch):
@@ -832,7 +792,7 @@ def _install_reference_health_check_fakes(
             _reference_input_stats(
                 last_frame_age_ms=100,
                 rms_entries=_silent_ref_entries(5)
-                + [_window(ref=900, mic=2_500, level_db=-22.8)],
+                + [_window(ref=900, mic=2_500)],
             ),
             True, "ok", "REASON_BRIDGE_OUTPUT_REF_PROVEN_HEALTHY", 0,
         ),
@@ -1064,192 +1024,6 @@ def test_check_fresh_v4_identity_overrides_contradictory_legacy_plan(
     assert sum(command[0] == "outputd-status" for command in calls) == 1
 
 
-# ----------------------------------------- DTLN-aec engine health assessment
-
-
-def _dtln_loaded_line(size: int = 256) -> str:
-    """Synthesize the bridge's successful-load log line in journal
-    `--output=cat` format."""
-    return (
-        f"2026-05-23 12:47:29,197 INFO jasper.aec_bridge: "
-        f"DTLN-aec engine enabled: size={size}, udp out=127.0.0.1:9878"
-    )
-
-
-def _dtln_failed_line(reason: str = "No such file or directory") -> str:
-    """Synthesize the bridge's failed-load log line."""
-    return (
-        f"2026-05-23 12:47:29,197 WARNING jasper.aec_bridge: "
-        f"JASPER_AEC_DTLN_ENABLED set but DTLN couldn't load: {reason}. "
-        f"Continuing with AEC3 only."
-    )
-
-
-def test_assess_dtln_engine_loaded_returns_ok():
-    """Happy path: bridge logged a successful engine-init line."""
-    r = aec._assess_dtln_engine(_dtln_loaded_line(size=256))
-    assert r.status == "ok"
-    assert r.reason == aec.REASON_DTLN_LOADED_FROM_JOURNAL
-
-
-def test_assess_dtln_engine_load_failed_returns_fail():
-    """The regression we exist to catch: JASPER_AEC_DTLN_ENABLED=1
-    but the engine couldn't load (e.g. /var/lib/jasper/dtln/*.onnx
-    missing because install.sh's download failed and the manual SCP
-    step didn't happen). Without this check, the operator would
-    spend a week analyzing 'DTLN never fires' data without realizing
-    the engine never ran."""
-    r = aec._assess_dtln_engine(
-        _dtln_failed_line(reason="DTLN ONNX models missing in /var/lib/jasper/dtln")
-    )
-    assert r.status == "fail"
-    assert r.reason == aec.REASON_DTLN_LOAD_FAILED
-
-
-def test_assess_dtln_engine_no_marker_warns():
-    """Bridge running but no engine-init marker in the journal
-    window — probably means the bridge hasn't restarted since the
-    env var was set."""
-    r = aec._assess_dtln_engine("some unrelated log lines\nbridge boot\n")
-    assert r.status == "warn"
-    assert r.reason == aec.REASON_DTLN_NO_INIT_LINE
-
-
-def test_assess_dtln_engine_picks_most_recent_marker():
-    """If the journal window straddles a bridge restart that fixed
-    an earlier failure, the LATER successful-load line wins. Reverse
-    iteration in _assess_dtln_engine ensures we evaluate newest-first."""
-    journal = "\n".join(
-        [
-            _dtln_failed_line(reason="onnxruntime import failed"),
-            "(... operator fixed the venv ...)",
-            _dtln_loaded_line(size=256),
-        ]
-    )
-    r = aec._assess_dtln_engine(journal)
-    assert r.status == "ok"
-    assert r.reason == aec.REASON_DTLN_LOADED_FROM_JOURNAL
-
-
-def test_check_dtln_skips_when_env_disabled(monkeypatch):
-    """When JASPER_AEC_DTLN_ENABLED is unset (legacy dual-stream
-    config), the whole check should skip cleanly without running
-    journalctl. This is the common case for non-triple-stream
-    installs and must not flap."""
-    monkeypatch.delenv("JASPER_AEC_DTLN_ENABLED", raising=False)
-    r = aec.check_aec_bridge_dtln_engine()
-    assert r.status == "ok"
-    assert r.reason == aec.REASON_DTLN_DISABLED
-
-
-def _install_fake_dtln_registry(monkeypatch, tmp_path: Path):
-    from jasper.aec_engines import dtln_models
-
-    expected = hashlib.sha256(b"model").hexdigest()
-
-    class _FakeEntry:
-        def __init__(self, size: int):
-            self.size = size
-
-        def files(self, base_dir=tmp_path):
-            base = Path(base_dir)
-            return [
-                (
-                    base / f"dtln_aec_{self.size}_1.onnx",
-                    "https://example.invalid/1",
-                    expected,
-                ),
-                (
-                    base / f"dtln_aec_{self.size}_2.onnx",
-                    "https://example.invalid/2",
-                    expected,
-                ),
-            ]
-
-    entries = {
-        128: _FakeEntry(128),
-        256: _FakeEntry(256),
-    }
-    monkeypatch.setattr(dtln_models, "DEFAULT_SIZE", 256)
-    monkeypatch.setattr(dtln_models, "REGISTRY", tuple(entries.values()))
-    monkeypatch.setattr(dtln_models, "by_size", lambda size: entries.get(size))
-    monkeypatch.setenv("JASPER_DTLN_MODEL_DIR", str(tmp_path))
-
-
-def test_check_dtln_uses_configured_model_size(monkeypatch, tmp_path: Path):
-    _install_fake_dtln_registry(monkeypatch, tmp_path)
-    monkeypatch.setenv("JASPER_AEC_DTLN_ENABLED", "1")
-    monkeypatch.setenv("JASPER_AEC_DTLN_SIZE", "128")
-    _stub_unit_active_states(monkeypatch, {})
-    (tmp_path / "dtln_aec_128_1.onnx").write_bytes(b"model")
-    (tmp_path / "dtln_aec_128_2.onnx").write_bytes(b"model")
-
-    r = aec.check_aec_bridge_dtln_engine()
-
-    assert r.status == "skipped"
-    assert r.reason == aec.REASON_DTLN_BRIDGE_NOT_RUNNING
-
-
-def test_check_dtln_skips_when_journal_unreadable(monkeypatch, tmp_path: Path):
-    """`journalctl` failing (with no live stats snapshot to fall back on)
-    is the evidence channel breaking, not an observation about the DTLN
-    engine — skipped, not warn."""
-    _install_fake_dtln_registry(monkeypatch, tmp_path)
-    monkeypatch.setenv("JASPER_AEC_DTLN_ENABLED", "1")
-    (tmp_path / "dtln_aec_256_1.onnx").write_bytes(b"model")
-    (tmp_path / "dtln_aec_256_2.onnx").write_bytes(b"model")
-    _stub_unit_active_states(monkeypatch, {"jasper-aec-bridge.service": "active"})
-    monkeypatch.setattr(aec, "_read_bridge_stats_snapshot", lambda: None)
-    monkeypatch.setattr(
-        aec, "run", lambda *a, **k: _fake_journalctl_failure(),  # noqa: ARG005
-    )
-
-    r = aec.check_aec_bridge_dtln_engine()
-
-    assert r.status == "skipped"
-    assert r.reason == aec.REASON_DTLN_JOURNAL_UNREADABLE
-
-
-@pytest.mark.parametrize(
-    ("dtln_size", "files", "reason"),
-    [
-        (
-            None,
-            {"dtln_aec_256_1.onnx": b"model"},
-            "REASON_DTLN_MODEL_FILES_MISSING",
-        ),
-        (
-            None,
-            {
-                "dtln_aec_256_1.onnx": b"model",
-                "dtln_aec_256_2.onnx": b"wrong-model",
-            },
-            "REASON_DTLN_MODEL_HASH_MISMATCH",
-        ),
-        ("large", {}, "REASON_DTLN_SIZE_NOT_INTEGER"),
-        ("512", {}, "REASON_DTLN_SIZE_NOT_REGISTERED"),
-    ],
-    ids=["file-missing", "hash-mismatch", "size-not-integer", "size-not-registered"],
-)
-def test_check_dtln_fails_when_model_assets_or_size_are_bad(
-    monkeypatch,
-    tmp_path: Path,
-    dtln_size,
-    files,
-    reason,
-):
-    _install_fake_dtln_registry(monkeypatch, tmp_path)
-    monkeypatch.setenv("JASPER_AEC_DTLN_ENABLED", "1")
-    if dtln_size is not None:
-        monkeypatch.setenv("JASPER_AEC_DTLN_SIZE", dtln_size)
-    for name, content in files.items():
-        (tmp_path / name).write_bytes(content)
-
-    r = aec.check_aec_bridge_dtln_engine()
-
-    assert r.status == "fail"
-    assert r.reason == getattr(aec, reason)
-
 # --------------------------------- Chip-AEC alignment: the record, unaltered
 # ---------------------------------------------------------------------------
 
@@ -1311,7 +1085,7 @@ def test_chip_aec_alignment_row_follows_the_published_record(
     [
         ("xvf_chip_aec", "xvf_chip_aec", True),
         ("xvf_chip_aec", "custom", False),
-        ("xvf_chip_aec", "xvf_software_aec3", False),
+        ("xvf_chip_aec", "direct_mic", False),
         ("auto", "xvf_chip_aec", False),
         ("", "xvf_chip_aec", True),
         ("", "custom", False),
@@ -1592,7 +1366,7 @@ def test_audio_validation_advisory_ok_when_chip_aec_not_requested():
             "artifact_path": "/var/lib/jasper/audio-validation",
             "reason": "artifact not found",
         },
-        requested_profile="xvf_software_aec3",
+        requested_profile="direct_mic",
     )
 
     assert result.status == "ok"
@@ -1736,108 +1510,3 @@ def test_audio_validation_readiness_filters_current_hardware(monkeypatch):
         "mic_id": "xvf3800",
         "dac_id": "apple_usb_c_dongle",
     }
-
-
-# DTLN engine — bridge stats snapshot surface (journal-independent)
-# ---------------------------------------------------------------------------
-
-
-def _dtln_stats(enabled: bool, loaded: bool, error=None, age_sec: float = 1.0):
-    import time as _time
-
-    return {
-        "schema_version": 1,
-        "updated_epoch_sec": _time.time() - age_sec,
-        "leg_engines": {
-            "dtln": {"enabled": enabled, "loaded": loaded, "error": error},
-        },
-    }
-
-
-def test_assess_dtln_stats_loaded_returns_ok():
-    import time as _time
-
-    r = aec._assess_dtln_engine_from_stats(
-        _dtln_stats(enabled=True, loaded=True),
-        _time.time(),
-    )
-    assert r is not None and r.status == "ok"
-    assert r.reason == aec.REASON_DTLN_LOADED_FROM_STATS
-
-
-def test_assess_dtln_stats_load_failure_returns_fail():
-    import time as _time
-
-    r = aec._assess_dtln_engine_from_stats(
-        _dtln_stats(enabled=True, loaded=False, error="onnx missing"),
-        _time.time(),
-    )
-    assert r is not None and r.status == "fail"
-    assert r.reason == aec.REASON_DTLN_ENGINE_UNAVAILABLE
-
-
-def test_assess_dtln_stats_bridge_started_without_leg_warns():
-    """A hand-set JASPER_AEC_DTLN_ENABLED=1 under the chip-AEC profile is NOT
-    a stale-restart problem — the chip profile never loads DTLN — so it gets
-    its own reason rather than the generic not-restarted one."""
-    import time as _time
-
-    r = aec._assess_dtln_engine_from_stats(
-        _dtln_stats(enabled=False, loaded=False),
-        _time.time(),
-    )
-    assert r is not None and r.status == "warn"
-    assert r.reason == aec.REASON_DTLN_NOT_STARTED_WITH_LEG
-
-
-def test_assess_dtln_stats_stale_or_legacy_falls_back():
-    import time as _time
-
-    now = _time.time()
-    # Stale snapshot (dead/old bridge process) → journal fallback.
-    assert (
-        aec._assess_dtln_engine_from_stats(
-            _dtln_stats(enabled=True, loaded=True, age_sec=120.0),
-            now,
-        )
-        is None
-    )
-    # Pre-leg_engines bridge build → journal fallback.
-    assert (
-        aec._assess_dtln_engine_from_stats(
-            {"updated_epoch_sec": now},
-            now,
-        )
-        is None
-    )
-
-
-def test_check_dtln_prefers_stats_snapshot_over_journal(
-    monkeypatch,
-    tmp_path: Path,
-):
-    """End-to-end: with a fresh stats snapshot reporting a load
-    failure, the check fails from the snapshot and never shells out
-    to journalctl (whose 10-min window would miss an old failure)."""
-    _install_fake_dtln_registry(monkeypatch, tmp_path)
-    monkeypatch.setenv("JASPER_AEC_DTLN_ENABLED", "1")
-    (tmp_path / "dtln_aec_256_1.onnx").write_bytes(b"model")
-    (tmp_path / "dtln_aec_256_2.onnx").write_bytes(b"model")
-    stats_path = tmp_path / "aec_bridge_stats.json"
-    stats_path.write_text(
-        json.dumps(
-            _dtln_stats(enabled=True, loaded=False, error="no onnxruntime"),
-        )
-    )
-    monkeypatch.setenv("JASPER_AEC_BRIDGE_STATS_PATH", str(stats_path))
-    _stub_unit_active_states(monkeypatch, {"jasper-aec-bridge.service": "active"})
-
-    def _fake_run(cmd, **kwargs):
-        raise AssertionError(f"unexpected subprocess: {cmd}")
-
-    monkeypatch.setattr(aec, "run", _fake_run)
-
-    r = aec.check_aec_bridge_dtln_engine()
-
-    assert r.status == "fail"
-    assert r.reason == aec.REASON_DTLN_ENGINE_UNAVAILABLE

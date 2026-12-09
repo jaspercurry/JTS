@@ -48,7 +48,7 @@ def _xvf_json(state: Path, *, present: bool = True, **over: object) -> None:
         "display_name": "Seeed ReSpeaker XVF3800",
         "alsa_card_name": "Array",
         "capture_channels": 6,
-        "recommended_profile": "xvf_software_aec3",
+        "recommended_profile": "direct_mic",
         "chip_aec_supported": False,
         "reason": "",
     }

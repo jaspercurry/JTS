@@ -211,7 +211,6 @@ def pyproject_requirement_urls(path: Path) -> set[str]:
 
 def registry_urls() -> set[str]:
     sys.path.insert(0, str(ROOT))
-    from jasper.aec_engines.dtln_models import REGISTRY as DTLN_REGISTRY
     from jasper.service_state.wake_models import REGISTRY as WAKE_REGISTRY
     from jasper.service_state.wake_models import OPENWAKEWORD_ASSETS
 
@@ -223,9 +222,6 @@ def registry_urls() -> set[str]:
             urls.add(entry.download_url)
     for asset in OPENWAKEWORD_ASSETS:
         urls.add(asset.download_url)
-    for entry in DTLN_REGISTRY:
-        urls.add(entry.stage1_url)
-        urls.add(entry.stage2_url)
     return urls
 
 
@@ -245,9 +241,6 @@ def discovered_fetch_urls(root: Path = ROOT) -> dict[str, set[str]]:
             for path in installer_paths(root)
         },
         "pyproject.toml": pyproject_requirement_urls(root / "pyproject.toml"),
-        "jasper_aec3/pyproject.toml": pyproject_requirement_urls(
-            root / "jasper_aec3" / "pyproject.toml"
-        ),
         "model registries": registry_urls(),
     }
 
@@ -361,7 +354,6 @@ def _validate_model_registries(
     errors: list[str],
 ) -> None:
     sys.path.insert(0, str(root))
-    from jasper.aec_engines.dtln_models import REGISTRY as DTLN_REGISTRY
     from jasper.service_state.wake_models import REGISTRY as WAKE_REGISTRY
     from jasper.service_state.wake_models import OPENWAKEWORD_ASSETS
 
@@ -399,20 +391,6 @@ def _validate_model_registries(
             asset.download_sha256,
             f"jasper.wake_models OPENWAKEWORD_ASSETS {asset.filename}",
         )
-
-    for entry in DTLN_REGISTRY:
-        for path, url, expected_sha in entry.files():
-            artifact = _find_artifact(artifacts, "download_url", url)
-            if artifact is None:
-                errors.append(f"DTLN model {path.name}: {url} missing artifact")
-                continue
-            _expect(
-                errors,
-                artifact,
-                "sha256",
-                expected_sha,
-                f"jasper.aec_engines.dtln_models {path.name}",
-            )
 
 
 def _find_surface(data: dict[str, Any], surface_id: str) -> dict[str, Any] | None:

@@ -55,11 +55,9 @@ def test_flex_linear_6ch_variant_has_no_production_beam_plan(
     assert "no validated production chip beam plan" in profile.reason
 
 
-@pytest.mark.parametrize("flag", [
-    xvf3800.CHIP_AEC_ENABLED_ENV, xvf3800.CORPUS_CHIP_AEC_ENABLED_ENV,
-])
 @pytest.mark.parametrize("variant", xvf3800.FIRMWARE_VARIANTS)
-def test_known_variant_without_beam_plan_cannot_inherit_square_beams(flag, variant):
+def test_known_variant_without_beam_plan_cannot_inherit_square_beams(variant):
+    flag = xvf3800.CHIP_AEC_ENABLED_ENV
     env = {
         "JASPER_XVF_VARIANT": variant.variant_id,
         "JASPER_XVF_GEOMETRY": variant.geometry,

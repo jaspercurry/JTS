@@ -5,7 +5,7 @@
 """User-facing microphone settings view model.
 
 The storage/runtime vocabulary is intentionally precise:
-``xvf_chip_aec``, ``xvf_software_aec3`` and the wake-leg booleans all mean
+``xvf_chip_aec``, ``direct_mic`` and the wake-leg booleans all mean
 specific things to the reconciler. They are not, however,
 good primary UI language.
 
@@ -25,7 +25,6 @@ from jasper.runtime_config.audio_profile_state import (
     PROFILE_CUSTOM,
     PROFILE_DIRECT_MIC,
     PROFILE_XVF_CHIP_AEC,
-    PROFILE_XVF_SOFTWARE_AEC3,
 )
 from jasper.platform.json_fields import as_mapping as _mapping
 
@@ -83,16 +82,6 @@ _PROFILE_CHOICE_SPECS = (
         ),
     ),
     ProfileChoiceSpec(
-        profile=PROFILE_XVF_SOFTWARE_AEC3,
-        choice_id="software_aec3",
-        section="echo",
-        label="Software echo cancellation",
-        description=(
-            "Use WebRTC AEC3 on the host when hardware AEC is unavailable or disabled."
-        ),
-        badge="AEC3",
-    ),
-    ProfileChoiceSpec(
         profile=PROFILE_DIRECT_MIC,
         choice_id="direct_mic",
         section="echo",
@@ -140,7 +129,6 @@ def build_microphone_settings_view(status: Mapping[str, Any]) -> dict[str, Any]:
     profile = _mapping(status.get("audio_profile"))
     legs = _mapping(status.get("legs"))
     raw_intent = _mapping(status.get("raw_intent"))
-    software = _mapping(status.get("software_aec3"))
     firmware_update = _mapping(status.get("firmware_update"))
 
     chip_capable = bool(_mapping(legs.get("chip_aec")).get("available"))
@@ -150,7 +138,6 @@ def build_microphone_settings_view(status: Mapping[str, Any]) -> dict[str, Any]:
     echo_view = _echo_view(
         mic_view=mic_view,
         profile=profile,
-        software=software,
         bridge_active=bool(status.get("bridge_active")),
     )
     return {
@@ -162,7 +149,6 @@ def build_microphone_settings_view(status: Mapping[str, Any]) -> dict[str, Any]:
             mic=mic,
             legs=legs,
             raw_intent=raw_intent,
-            software=software,
             echo_mode=str(echo_view.get("mode") or ""),
         ),
         "advanced": {},
@@ -197,8 +183,6 @@ def _mic_view(mic: Mapping[str, Any], *, chip_capable: bool) -> dict[str, Any]:
     capabilities: list[str] = []
     if chip_capable:
         capabilities.append("hardware_aec")
-    if detected and kind != "xvf3800":
-        capabilities.append("software_aec")
     return {
         "detected": detected,
         "kind": kind,
@@ -217,7 +201,6 @@ def _echo_view(
     *,
     mic_view: Mapping[str, Any],
     profile: Mapping[str, Any],
-    software: Mapping[str, Any],
     bridge_active: bool,
 ) -> dict[str, Any]:
     detected = bool(mic_view.get("detected"))
@@ -239,7 +222,6 @@ def _echo_view(
     )
     chip_selected = managed_xvf or requested == PROFILE_XVF_CHIP_AEC
     chip_active = active == PROFILE_XVF_CHIP_AEC
-    software_active = active == PROFILE_XVF_SOFTWARE_AEC3
     direct_active = active == PROFILE_DIRECT_MIC or state == "disabled"
     chip_available = bool(mic_view.get("chip_aec_capable"))
 
@@ -250,19 +232,15 @@ def _echo_view(
     elif chip_active:
         mode = "hardware_chip_aec"
         title = "Using microphone hardware echo cancellation"
-        detail = "The XVF3800 chip is producing the voice stream; software AEC3 is bypassed."
-    elif software_active:
-        mode = "software_aec3"
-        title = "Using software echo cancellation"
-        detail = reason or "WebRTC AEC3 is processing the microphone stream."
+        detail = "The XVF3800 chip is producing the voice stream."
     elif direct_active:
         mode = "direct_mic"
         title = "Using direct microphone input"
         detail = reason or "No echo cancellation bridge is active."
     elif chip_selected:
         # Only a box with no engine on the wake path is still waiting for one:
-        # a managed XVF running a disclosed AEC3 or direct-mic fallback has
-        # settled (ADR-0101), and its disclosure rides reason/action.
+        # a managed XVF running a disclosed direct-mic fallback has settled
+        # (ADR-0450), and its disclosure rides reason/action.
         mode = "hardware_chip_aec_pending"
         title = "Hardware echo cancellation is selected"
         detail = reason or "Waiting for the reconciler to apply the hardware AEC path."
@@ -292,17 +270,6 @@ def _echo_view(
             ),
         ),
         _profile_choice(
-            _profile_spec(PROFILE_XVF_SOFTWARE_AEC3),
-            selected=selection == PROFILE_XVF_SOFTWARE_AEC3 and not managed_xvf,
-            enabled=detected,
-            visible=detected and mic_view.get("kind") != "xvf3800",
-            status=(
-                "active" if software_active
-                else "bypassed" if bool(software.get("bypassed"))
-                else "available"
-            ),
-        ),
-        _profile_choice(
             _profile_spec(PROFILE_DIRECT_MIC),
             selected=selection == PROFILE_DIRECT_MIC and not managed_xvf,
             enabled=detected,
@@ -322,13 +289,6 @@ def _echo_view(
             "available": chip_available,
             "active": bool(chip_active),
             "selected": bool(chip_selected),
-        },
-        "software_aec3": {
-            "available": detected,
-            "configured": bool(software.get("configured")),
-            "active": bool(software.get("active")),
-            "bypassed": bool(software.get("bypassed")),
-            "reason": str(software.get("reason") or ""),
         },
         "choices": choices,
     }
@@ -373,7 +333,6 @@ def _fusion_view(
     mic: Mapping[str, Any],
     legs: Mapping[str, Any],
     raw_intent: Mapping[str, Any],
-    software: Mapping[str, Any],
     echo_mode: str,
 ) -> dict[str, Any]:
     selection = str(profile.get("selection") or "")
@@ -386,8 +345,6 @@ def _fusion_view(
     bridge_unavailable = echo_mode in {"direct_mic", "no_mic"}
     if echo_mode == "hardware_chip_aec":
         summary = "Default hardware beam fusion"
-    elif echo_mode == "software_aec3":
-        summary = "Software AEC3 with optional wake streams"
     elif echo_mode == "direct_mic":
         summary = "Direct microphone only"
     elif custom:
@@ -396,7 +353,6 @@ def _fusion_view(
         summary = "Wake stream configuration pending"
 
     chip_on = bool(_mapping(legs.get("chip_aec")).get("configured"))
-    aec3_bypassed = bool(software.get("bypassed"))
     dtln_confirm = {
         "title": "Enable DTLN neural AEC?",
         "body": (
@@ -494,9 +450,6 @@ def _fusion_view(
             confirm=extra_chip_confirm,
         ),
     ]
-    if aec3_bypassed:
-        toggles[0]["disabled_reason"] = _SOFTWARE_STREAMS_BYPASSED
-        toggles[1]["disabled_reason"] = _SOFTWARE_STREAMS_BYPASSED
     return {
         "summary": summary,
         "custom": custom,

@@ -223,7 +223,7 @@ def test_parse_artifact_payload_accepts_optional_note_and_error_strings():
             "profile": "xvf_chip_aec",
             "status": "fail",
             "checks": {"drift_ppm_30m": 46.0},
-            "recommendation": "use_software_aec3",
+            "recommendation": "use_direct_mic",
             "notes": "old feeder path",
             "errors": ["drift exceeded gate"],
         }
@@ -287,7 +287,7 @@ def test_load_latest_artifact_picks_newest_matching_valid_payload(tmp_path):
     newest_other = _artifact(
         validated_at=NOW,
         dac_id="hifiberry_dac8x",
-        recommendation="use_software_aec3",
+        recommendation="use_direct_mic",
     )
     newest_match = _artifact(
         validated_at=NOW - timedelta(hours=1),
@@ -428,10 +428,10 @@ def test_latest_artifact_summary_falls_back_from_stale_mismatched_latest(
         validated_at=NOW - timedelta(days=31),
         mic_id="xvf3800",
         dac_id="apple_usb_c_dongle",
-        profile="xvf_software_aec3",
+        profile="direct_mic",
         status="pass",
         checks={"measured_drift_delay": {"status": "pass"}},
-        recommendation="use_software_aec3",
+        recommendation="use_direct_mic",
     )
     matching = make_artifact(
         validated_at=NOW,
@@ -501,7 +501,7 @@ def test_latest_artifact_summary_marks_stale_and_profile_mismatch(tmp_path):
     )
     mismatch = artifacts.latest_artifact_summary(
         path=artifact_path,
-        requested_profile="xvf_software_aec3",
+        requested_profile="direct_mic",
         now=NOW,
     )
 

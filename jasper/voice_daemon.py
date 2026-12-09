@@ -105,7 +105,7 @@ class WakeLoop:
     state).
 
     `self._wake_legs` (voice/wake_detect.py) owns the configured legs and
-    decides which one heard the wake word. The primary "on" (AEC3) leg
+    decides which one heard the wake word. The primary "on" (chip beam) leg
     drives this main loop and carries session audio plus the watchdog
     heartbeat; optional "off" (chip-direct) and "dtln" legs run as
     parallel `_wake_leg_loop` tasks. Secondary legs are

@@ -10,7 +10,7 @@ socket waits, no unbounded response bodies, and no staging without a
 hash check when a SHA-256 is available.
 
 A leaf module: it does not know which registries (wake models,
-openWakeWord assets, DTLN bundles, ...) exist. Each registry builds its
+openWakeWord assets, ...) exist. Each registry builds its
 own `list[StageAsset]` and calls `stage_model_assets`; the CLI wiring a
 `--registry` name to its provider lives in `jasper.cli.model_downloads`,
 which is free to import those registries. See #4726.

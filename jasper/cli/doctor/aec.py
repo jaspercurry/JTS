@@ -33,18 +33,16 @@ from jasper.audio_resources.audio_validation_artifacts import latest_artifact_su
 from ...chip_aec.health import STATUS_READY
 from jasper.platform.env_load import (
     env_file_path,
-    parse_bool_value,
     parse_env_file as _shared_parse_env_file,
     DEFAULT_AEC_MODE_PATH,
 )
-from jasper.platform.json_fields import finite_float, sha256_file
+from jasper.platform.json_fields import finite_float
 from jasper.platform.service_units import AEC_BRIDGE_SERVICE
 from ...aec.bridge_config import (
     OUTPUTD_REF_UDP_HOST_ENV,
     OUTPUTD_REF_UDP_PORT_ENV, OUTPUTD_REF_UDP_PORT,
     REF_SOURCE,
 )
-from ...aec.bridge_engines import DTLN_ENABLED_ENV
 from ...aec.bridge_telemetry import (
     RMS_LOG_INTERVAL_SEC,
     RMS_WINDOW_HISTORY,
@@ -120,23 +118,7 @@ REASON_BRIDGE_OUTPUT_WINDOWS_UNPUBLISHED = "bridge_output_windows_unpublished"
 REASON_BRIDGE_OUTPUT_WINDOWS_UNREADABLE = "bridge_output_windows_unreadable"
 REASON_BRIDGE_OUTPUT_REF_PROVEN_HEALTHY = "bridge_output_ref_proven_healthy"
 REASON_BRIDGE_OUTPUT_CHIP_ONLY = "bridge_output_chip_only"
-REASON_BRIDGE_OUTPUT_IDLE = "bridge_output_idle"
-REASON_BRIDGE_OUTPUT_HEALTHY_WORK = "bridge_output_healthy_work"
-REASON_BRIDGE_OUTPUT_ATTENUATION_UNPROVEN = "bridge_output_attenuation_unproven"
 
-REASON_DTLN_DISABLED = "dtln_disabled"
-REASON_DTLN_SIZE_NOT_INTEGER = "dtln_size_not_integer"
-REASON_DTLN_SIZE_NOT_REGISTERED = "dtln_size_not_registered"
-REASON_DTLN_MODEL_FILES_MISSING = "dtln_model_files_missing"
-REASON_DTLN_MODEL_HASH_MISMATCH = "dtln_model_hash_mismatch"
-REASON_DTLN_BRIDGE_NOT_RUNNING = "dtln_bridge_not_running"
-REASON_DTLN_JOURNAL_UNREADABLE = "dtln_journal_unreadable"
-REASON_DTLN_LOADED_FROM_STATS = "dtln_loaded_from_stats"
-REASON_DTLN_ENGINE_UNAVAILABLE = "dtln_engine_unavailable"
-REASON_DTLN_NOT_STARTED_WITH_LEG = "dtln_not_started_with_leg"
-REASON_DTLN_LOADED_FROM_JOURNAL = "dtln_loaded_from_journal"
-REASON_DTLN_LOAD_FAILED = "dtln_load_failed"
-REASON_DTLN_NO_INIT_LINE = "dtln_no_init_line"
 
 REASON_XVF_FIRMWARE_CARD_ABSENT = "xvf_firmware_card_absent"
 REASON_XVF_FIRMWARE_WRONG_CHANNELS = "xvf_firmware_wrong_channels"
@@ -441,11 +423,9 @@ def _dfu_flash_remedy() -> str:
 
 @doctor_check()
 def check_aec_bridge_running() -> CheckResult:
-    """jasper-aec-bridge runs WebRTC AEC3 echo cancellation on the XVF
-    chip's ASR-tap channel (1 of the 6-ch firmware, see
-    jasper/mics/xvf3800.py MIC_CHANNEL_INDEX), with the
-    renderer→camilla loopback as far-end reference. Output goes over
-    UDP localhost, which jasper-voice consumes as its mic source.
+    """jasper-aec-bridge carries the XVF chip's echo-cancelled primary
+    beam (6-ch firmware) over UDP localhost, which jasper-voice consumes
+    as its mic source (ADR-0450).
 
     AEC is the *desired* state — wake word fires more cleanly and
     false wakes during music playback drop dramatically. So we treat
@@ -565,15 +545,11 @@ class _RmsWindow(NamedTuple):
     """One finished RMS window as the bridge publishes it
     (`jasper/aec/bridge_telemetry.py`, `rms.windows`).
 
-    `mic` is the least-cancelled near-end level the running profile offers:
-    the AEC3 capture lane, or the chip's raw mic-0 channel. `level_db` is
-    AEC3 attenuation and is None on chip AEC, whose beam-to-beam delta
-    compares two beams the chip already cancelled."""
+    `mic` is the least-cancelled near-end level: the chip's raw mic-0
+    channel, or the capture lane when no raw frame arrived."""
 
     ref: float
     mic: float
-    level_db: float | None
-    chip: bool
 
 
 def _bridge_stats_schema(stats: dict | None) -> int | None:
@@ -619,7 +595,6 @@ def _rms_windows_from_stats(
     for entry in entries:
         if not isinstance(entry, dict):
             continue
-        level_db = entry.get("level_db")
         try:
             at_ms = _nonnegative_number(
                 entry.get("monotonic_ms"), "monotonic_ms",
@@ -627,12 +602,6 @@ def _rms_windows_from_stats(
             window = _RmsWindow(
                 ref=_nonnegative_number(entry.get("ref"), "ref"),
                 mic=_nonnegative_number(entry.get("mic"), "mic"),
-                level_db=(
-                    None
-                    if level_db is None
-                    else _finite_number(level_db, "level_db")
-                ),
-                chip=bool(entry.get("chip")),
             )
         except ValueError:
             continue
@@ -959,38 +928,22 @@ def _assess_aec_bridge_output(
     """
     silent_ref_count = 0
     healthy_ref_windows = 0
-    healthy_windows = 0
     total_windows = len(windows)
-    chip_windows = 0
 
     for w in windows:
-        if w.chip:
-            chip_windows += 1
         # ref ≥ silent-threshold = the reference chain delivered
         # real samples in this window. Any single occurrence proves the
-        # chain works end-to-end. Both profiles carry the same `ref`: the
-        # outputd speaker monitor, upstream of whichever AEC runs.
+        # chain works end-to-end. `ref` is the outputd speaker monitor.
         if w.ref >= _AEC_REF_SILENT_THRESHOLD:
             healthy_ref_windows += 1
         # mic > music-threshold = something acoustic was loud enough to
         # plausibly be music (ambient is ~600 RMS, well below). ref <
         # silent-threshold = ref path silent in this window.
-        # The threshold carries over to chip AEC because `mic` is the raw
-        # mic-0 channel there, measured at ~1.2-1.8x the cancelled beams
+        # `mic` is the raw mic-0 channel, measured at ~1.2-1.8x the
+        # cancelled beams
         # (docs/historical/AEC-DIAG-06-xvf-format-level-profile.md).
         if w.mic > _AEC_MIC_MUSIC_THRESHOLD and w.ref < _AEC_REF_SILENT_THRESHOLD:
             silent_ref_count += 1
-        # "Healthy AEC work" = music-loud mic + meaningful attenuation.
-        # Below the music threshold AEC output is just noise floor so we
-        # can't tell whether the attenuation number means anything.
-        # `level_db is None` excludes chip windows, which carry no
-        # attenuation-equivalent to threshold.
-        if (
-            w.level_db is not None
-            and w.mic > _AEC_MIC_MUSIC_THRESHOLD
-            and w.level_db <= -8.0
-        ):
-            healthy_windows += 1
 
     # Failure mode 1 — ref path broken. Only fail when NO window has ref
     # signal at all; otherwise the silent-ref windows are mic-only
@@ -1063,45 +1016,14 @@ def _assess_aec_bridge_output(
             reason=REASON_BRIDGE_OUTPUT_REF_PROVEN_HEALTHY,
         )
 
-    # Chip AEC: the bridge runs no canceller, so the line carries no
-    # attenuation-equivalent to evaluate. Report the evidence that does
-    # exist; the ref-path branches above remain the verdict-bearing part on
-    # this profile. Only when EVERY window is chip-shaped — a snapshot
-    # spanning a profile change still owes the AEC3 assessment.
-    if chip_windows == total_windows:
-        return CheckResult(
-            "AEC bridge output", "ok",
-            f"chip AEC: {total_windows} recent windows; ref carried signal "
-            f"in {healthy_ref_windows}/{total_windows} (the chip cancels "
-            f"upstream, so this profile logs no attenuation to evaluate)",
-            reason=REASON_BRIDGE_OUTPUT_CHIP_ONLY,
-        )
-
-    mixed = (
-        f"; {chip_windows}/{total_windows} windows are chip-shaped and carry "
-        f"no attenuation" if chip_windows else ""
-    )
-
-    if healthy_ref_windows == 0 and silent_ref_count == 0:
-        return CheckResult(
-            "AEC bridge output", "ok",
-            f"no music activity in last {_AEC_RMS_WINDOW_SPAN_SEC:g} s "
-            f"({total_windows} published windows; no AEC work to "
-            f"evaluate){mixed}",
-            reason=REASON_BRIDGE_OUTPUT_IDLE,
-        )
-
-    summary = (
-        f"{healthy_windows}/{total_windows} recent windows show real AEC "
-        f"work (mic>{_AEC_MIC_MUSIC_THRESHOLD} + attenuation≤-8 dB)"
-        if healthy_windows else "signal activity present; AEC attenuation unproven"
-    ) + mixed
-    if silent_ref_count:
-        summary += f"; silent-ref={silent_ref_count} (<5 = below alarm)"
+    # The bridge runs no canceller, so the line carries no attenuation to
+    # evaluate; the ref-path branches above are the verdict-bearing part.
     return CheckResult(
-        "AEC bridge output", "ok", summary,
-        reason=(REASON_BRIDGE_OUTPUT_HEALTHY_WORK if healthy_windows
-                else REASON_BRIDGE_OUTPUT_ATTENUATION_UNPROVEN),
+        "AEC bridge output", "ok",
+        f"chip AEC: {total_windows} recent windows; ref carried signal "
+        f"in {healthy_ref_windows}/{total_windows} (the chip cancels "
+        f"upstream, so this profile logs no attenuation to evaluate)",
+        reason=REASON_BRIDGE_OUTPUT_CHIP_ONLY,
     )
 
 def _loopback_playback_active() -> bool:
@@ -1413,229 +1335,12 @@ def _aec_reference_failure_remediation(
     ), REASON_BRIDGE_OUTPUT_REF_SILENT_UNCONFIRMED
 
 
-def _assess_dtln_engine_from_stats(
-    stats: dict, now: float,
-) -> CheckResult | None:
-    """Authoritative DTLN-leg verdict from the bridge's live stats
-    snapshot (/run/jasper/aec_bridge_stats.json, `leg_engines.dtln`,
-    maintained by jasper/cli/aec_bridge.py across initialization and
-    runtime failures). Returns None when the snapshot is stale or predates
-    the leg_engines field — caller falls back to journal parsing, which is
-    window-limited (a failure ages out of the 10-min journal window; this
-    surface doesn't)."""
-    try:
-        updated = float(stats.get("updated_epoch_sec", 0.0))
-        leg = stats["leg_engines"]["dtln"]
-        enabled = bool(leg["enabled"])
-        loaded = bool(leg["loaded"])
-        error = leg.get("error")
-    except (KeyError, TypeError, ValueError):
-        return None
-    if now - updated > _BRIDGE_STATS_FRESH_SEC:
-        return None
-    if enabled and loaded:
-        return CheckResult(
-            "DTLN-aec engine", "ok",
-            "loaded (per bridge stats snapshot; triple-stream tertiary "
-            "leg active)",
-            reason=REASON_DTLN_LOADED_FROM_STATS,
-        )
-    if enabled:
-        return CheckResult(
-            "DTLN-aec engine", "fail",
-            "JASPER_AEC_DTLN_ENABLED=1 but the running bridge reports "
-            f"the engine unavailable: {error or 'unknown error'}. Bridge "
-            "degraded to AEC3-only — triple-stream is "
-            "dual-stream and voice listens on an unfed :9878 leg. Check "
-            "/var/lib/jasper/dtln/ and `journalctl -u jasper-aec-bridge -e`.",
-            reason=REASON_DTLN_ENGINE_UNAVAILABLE,
-        )
-    return CheckResult(
-        "DTLN-aec engine", "warn",
-        "JASPER_AEC_DTLN_ENABLED=1 but the running bridge was started "
-        "without the DTLN leg. If the active input profile is chip-AEC "
-        "(xvf_chip_aec, or auto resolving to it), the bridge never "
-        "loads DTLN — check the profile via `curl -s "
-        "localhost:8780/aec` or http://jts.local/assistant/wake/. Otherwise the "
-        "bridge may not have restarted since the env changed — try: "
-        "sudo systemctl restart jasper-aec-bridge",
-        reason=REASON_DTLN_NOT_STARTED_WITH_LEG,
-    )
-
-def _assess_dtln_engine(journal_text: str) -> CheckResult:
-    """Pure-function parser for the bridge's DTLN-aec engine init
-    line. Split out from `check_aec_bridge_dtln_engine` so the
-    parsing logic is unit-testable without subprocess mocks.
-
-    Successful load line shape (emitted by jasper/cli/aec_bridge.py):
-        DTLN-aec engine enabled: size=256, udp out=...
-    Failed load line shape:
-        JASPER_AEC_DTLN_ENABLED set but DTLN couldn't load: <reason>.
-        Continuing with AEC3 only.
-    """
-    # Search newest-first — we want the most recent engine init,
-    # not the first one in the window (which may predate a restart).
-    for line in reversed(journal_text.splitlines()):
-        if "DTLN-aec engine enabled" in line:
-            size = "?"
-            if "size=" in line:
-                size = line.split("size=", 1)[1].split(",", 1)[0].strip()
-            return CheckResult(
-                "DTLN-aec engine", "ok",
-                f"loaded (size={size}, triple-stream tertiary leg active)",
-                reason=REASON_DTLN_LOADED_FROM_JOURNAL,
-            )
-        if "DTLN couldn't load" in line:
-            detail = line.split("couldn't load:", 1)[-1].strip()
-            return CheckResult(
-                "DTLN-aec engine", "fail",
-                f"JASPER_AEC_DTLN_ENABLED=1 but engine couldn't load: "
-                f"{detail}. Bridge degraded to AEC3-only — triple-stream "
-                f"is silently dual-stream. Check /var/lib/jasper/dtln/ "
-                f"and `journalctl -u jasper-aec-bridge -e`.",
-                reason=REASON_DTLN_LOAD_FAILED,
-            )
-
-    # Neither marker found. Either the bridge has been running long
-    # enough that the init line aged out (we use a 10-min window) or
-    # JASPER_AEC_DTLN_ENABLED was set after the last bridge start.
-    return CheckResult(
-        "DTLN-aec engine", "warn",
-        "JASPER_AEC_DTLN_ENABLED=1 but no engine-init line in last "
-        "10 min — bridge may not have restarted since the env var was "
-        "set. Try: sudo systemctl restart jasper-aec-bridge",
-        reason=REASON_DTLN_NO_INIT_LINE,
-    )
-
-@doctor_check()
-def check_aec_bridge_dtln_engine() -> CheckResult:
-    """Verify the DTLN-aec engine (triple-stream tertiary leg) is
-    actually running when `JASPER_AEC_DTLN_ENABLED=1`.
-
-    Without this check, a silent DTLN load failure would degrade
-    triple-stream to dual-stream invisibly. The wake_events DB
-    would just always have NULL DTLN scores, the analyzer would
-    show "DTLN never fires" (correctly — because it never ran),
-    and a week of data would lead to the wrong conclusion.
-
-    Skip cleanly when `JASPER_AEC_DTLN_ENABLED` is unset or 0 —
-    that's the legacy dual-stream / single-stream path, working
-    as intended. Journal parsing is delegated to
-    `_assess_dtln_engine` so it can be unit-tested in isolation."""
-    parked = parked_follower_result("DTLN engine")
-    if parked is not None:
-        return parked
-    if not parse_bool_value(os.environ.get(DTLN_ENABLED_ENV)):
-        return CheckResult(
-            "DTLN-aec engine", "ok",
-            "JASPER_AEC_DTLN_ENABLED not set (dual-stream mode)",
-            reason=REASON_DTLN_DISABLED,
-        )
-
-    model_result = _check_dtln_model_assets()
-    if model_result is not None:
-        return model_result
-
-    # Bridge must be running for the engine to mean anything.
-    is_active = str(
-        (evidence.unit_state(AEC_BRIDGE_SERVICE) or {}).get("active_state")
-        or ""
-    )
-    if is_active != "active":
-        return CheckResult(
-            "DTLN-aec engine", "skipped",
-            "(bridge not running — see AEC bridge service check above)",
-            reason=REASON_DTLN_BRIDGE_NOT_RUNNING,
-        )
-
-    # Prefer the bridge's live stats snapshot — authoritative and not
-    # journal-window-limited (a load failure at a bridge start >10 min
-    # ago is invisible to the journal path below).
-    stats = _read_bridge_stats_snapshot()
-    if stats is not None:
-        result = _assess_dtln_engine_from_stats(stats, time.time())
-        if result is not None:
-            return result
-
-    # 10-minute window covers a recent install.sh deploy + any
-    # post-deploy restarts. The engine init line is logged once at
-    # bridge startup, so we just need to look back far enough to
-    # find the most recent startup.
-    proc = run(
-        ["journalctl", "-u", AEC_BRIDGE_SERVICE,
-         "--since", "10 min ago", "--no-pager", "--output", "cat"],
-        timeout=8.0,
-    )
-    if proc.returncode != 0:
-        return CheckResult(
-            "DTLN-aec engine", "skipped",
-            f"could not read journal: {proc.stderr.strip() or 'unknown error'}",
-            reason=REASON_DTLN_JOURNAL_UNREADABLE,
-        )
-
-    return _assess_dtln_engine(proc.stdout)
-
-def _check_dtln_model_assets() -> CheckResult | None:
-    from jasper.aec_engines import dtln_models
-
-    raw_size = os.environ.get(
-        "JASPER_AEC_DTLN_SIZE", str(dtln_models.DEFAULT_SIZE)
-    ).strip()
-    try:
-        model_size = int(raw_size)
-    except ValueError:
-        return CheckResult(
-            "DTLN-aec engine", "fail",
-            "JASPER_AEC_DTLN_ENABLED=1 but JASPER_AEC_DTLN_SIZE is not "
-            f"an integer: {raw_size!r}",
-            reason=REASON_DTLN_SIZE_NOT_INTEGER,
-        )
-    model_entry = dtln_models.by_size(model_size)
-    if model_entry is None:
-        available = ", ".join(str(entry.size) for entry in dtln_models.REGISTRY)
-        if not available:
-            available = "none"
-        return CheckResult(
-            "DTLN-aec engine", "fail",
-            "JASPER_AEC_DTLN_ENABLED=1 but JASPER_AEC_DTLN_SIZE="
-            f"{model_size} is not registered in jasper/aec_engines/"
-            f"dtln_models.py (available: {available})",
-            reason=REASON_DTLN_SIZE_NOT_REGISTERED,
-        )
-    model_dir = Path(
-        os.environ.get("JASPER_DTLN_MODEL_DIR", dtln_models.DTLN_MODELS_DIR)
-    )
-    missing: list[str] = []
-    mismatched: list[str] = []
-    for path, _, expected_sha in model_entry.files(model_dir):
-        if not path.is_file() or path.stat().st_size <= 0:
-            missing.append(path.name)
-            continue
-        if sha256_file(path) != expected_sha:
-            mismatched.append(path.name)
-    if missing:
-        return CheckResult(
-            "DTLN-aec engine", "fail",
-            "JASPER_AEC_DTLN_ENABLED=1 but model files are missing: "
-            f"{', '.join(sorted(missing))} in {model_dir}; re-run deploy/install.sh",
-            reason=REASON_DTLN_MODEL_FILES_MISSING,
-        )
-    if mismatched:
-        return CheckResult(
-            "DTLN-aec engine", "fail",
-            "JASPER_AEC_DTLN_ENABLED=1 but model file hashes do not match "
-            "the registry: "
-            f"{', '.join(sorted(mismatched))} in {model_dir}; re-run deploy/install.sh",
-            reason=REASON_DTLN_MODEL_HASH_MISMATCH,
-        )
-    return None
-
 @doctor_check()
 def check_xvf_firmware_6ch() -> CheckResult:
     """6-ch firmware exposes raw mics on channels 2-5 of the XVF
     capture endpoint. The bridge depends on the 6-channel endpoint
     shape and reads channel 1 (ASR beam); channel 2 is the optional
-    raw0 corpus leg."""
+    raw0 leg."""
     from ...mics import xvf3800
     capture_ch = xvf3800.capture_channels()
     card = xvf3800.alsa_card_name()
@@ -1649,7 +1354,7 @@ def check_xvf_firmware_6ch() -> CheckResult:
                            f"capture is {target}-channel")
     return CheckResult("XVF firmware 6-ch", "warn",
                        f"capture is {capture_ch}-channel — re-flash for "
-                       f"software AEC. {_dfu_flash_remedy()}",
+                       f"chip AEC. {_dfu_flash_remedy()}",
                        reason=REASON_XVF_FIRMWARE_WRONG_CHANNELS)
 
 @doctor_check(exclusive_group="audio-probe")

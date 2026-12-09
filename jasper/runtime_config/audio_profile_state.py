@@ -10,8 +10,8 @@ systemd, write env files, or touch the XVF chip: the one probe it owns
 observed facts, and it turns them into the shared vocabulary that status
 surfaces can show consistently.
 
-Why this exists: `/aec`, `/assistant/wake/`, `jasper-doctor`, corpus mode, and
-future onboarding all need to distinguish operator intent from runtime
+Why this exists: `/aec`, `/assistant/wake/`, `jasper-doctor`, and future
+onboarding all need to distinguish operator intent from runtime
 truth. That classification should not live in one HTTP handler.
 """
 from __future__ import annotations
@@ -24,12 +24,11 @@ from jasper.chip_aec.health import (
     STATUS_READY,
     AlignmentHealth,
 )
-from jasper.aec.bridge_engines import DTLN_ENABLED_ENV
 from jasper.platform.env_load import parse_bool_value
 from jasper.mics import xvf3800
 from jasper.mics.profile_ids import (
     PROFILE_AUTO, PROFILE_CUSTOM, PROFILE_DIRECT_MIC,
-    PROFILE_XVF_CHIP_AEC, PROFILE_XVF_SOFTWARE_AEC3,
+    PROFILE_XVF_CHIP_AEC,
 )
 from jasper.mics.xvf3800 import (
     AEC_MIC_DEVICE_ENV,
@@ -42,9 +41,6 @@ AEC_MODE_ENV = "JASPER_AEC_MODE"
 AEC_MODE_FILE_ENV = "JASPER_AEC_MODE_FILE"
 AEC_MODE_AUTO = "auto"
 AEC_MODE_DISABLED = "disabled"
-# Opt-in lab observation of the chip reference path; never authorizes a
-# production DAC.
-CHIP_REF_OBSERVE_ENV = "JASPER_AEC_CHIP_REF_OBSERVE"
 
 # Per-leg defaults shared by the reconciler and control: (name, env key, default).
 # RAW is a cheap extra detector; DTLN and chip beams remain opt-in.
@@ -59,7 +55,6 @@ WAKE_LEG_DEFAULTS: tuple[tuple[str, str, bool], ...] = (
 SELECTABLE_PROFILES = (
     PROFILE_AUTO,
     PROFILE_XVF_CHIP_AEC,
-    PROFILE_XVF_SOFTWARE_AEC3,
     PROFILE_DIRECT_MIC,
 )
 ALL_PROFILES = SELECTABLE_PROFILES + (PROFILE_CUSTOM,)
@@ -92,7 +87,6 @@ class RuntimeAecEnv:
     chip_enabled: bool = False
     raw_device: str = ""
     dtln_device: str = ""
-    dtln_enabled: bool = False
     chip_aec_150_device: str = ""
     chip_aec_210_device: str = ""
     chip_aec_alignment: AlignmentHealth = AlignmentHealth("")
@@ -159,10 +153,13 @@ def normalize_audio_input_profile(raw: str, default: str = PROFILE_CUSTOM) -> st
         "chip_aec": PROFILE_XVF_CHIP_AEC,
         "chip": PROFILE_XVF_CHIP_AEC,
         "hardware_aec": PROFILE_XVF_CHIP_AEC,
-        "xvf_software": PROFILE_XVF_SOFTWARE_AEC3,
-        "software_aec3": PROFILE_XVF_SOFTWARE_AEC3,
-        "aec3": PROFILE_XVF_SOFTWARE_AEC3,
-        "software": PROFILE_XVF_SOFTWARE_AEC3,
+        # The retired software-AEC choice: the chip is the only echo
+        # canceller, so a stored one resolves like `auto` (ADR-0450).
+        "xvf_software_aec3": PROFILE_AUTO,
+        "xvf_software": PROFILE_AUTO,
+        "software_aec3": PROFILE_AUTO,
+        "aec3": PROFILE_AUTO,
+        "software": PROFILE_AUTO,
         "raw": PROFILE_DIRECT_MIC,
         "direct": PROFILE_DIRECT_MIC,
         "off": PROFILE_DIRECT_MIC,
@@ -183,7 +180,7 @@ def infer_audio_input_profile(intent: AecIntent) -> str:
     if intent.chip_aec_enabled:
         return PROFILE_XVF_CHIP_AEC
     if intent.raw_enabled and not intent.dtln_enabled:
-        return PROFILE_XVF_SOFTWARE_AEC3
+        return PROFILE_AUTO
     return PROFILE_CUSTOM
 
 
@@ -222,15 +219,6 @@ def profile_env_updates(profile: str) -> dict[str, str]:
             "JASPER_WAKE_LEG_RAW": "0",
             "JASPER_WAKE_LEG_DTLN": "0",
             "JASPER_WAKE_LEG_CHIP_AEC": "1",
-            "JASPER_WAKE_LEG_CHIP_AEC_150": "0",
-            "JASPER_WAKE_LEG_CHIP_AEC_210": "0",
-        })
-    elif normalized == PROFILE_XVF_SOFTWARE_AEC3:
-        updates.update({
-            AEC_MODE_ENV: AEC_MODE_AUTO,
-            "JASPER_WAKE_LEG_RAW": "1",
-            "JASPER_WAKE_LEG_DTLN": "0",
-            "JASPER_WAKE_LEG_CHIP_AEC": "0",
             "JASPER_WAKE_LEG_CHIP_AEC_150": "0",
             "JASPER_WAKE_LEG_CHIP_AEC_210": "0",
         })
@@ -304,16 +292,6 @@ def resolve_audio_input_intent(
             raw_enabled=False,
             dtln_enabled=False,
             chip_aec_enabled=True,
-            chip_aec_150_enabled=False,
-            chip_aec_210_enabled=False,
-            profile_selection=selection,
-        )
-    if selection == PROFILE_XVF_SOFTWARE_AEC3:
-        return AecIntent(
-            mode="auto",
-            raw_enabled=True,
-            dtln_enabled=False,
-            chip_aec_enabled=False,
             chip_aec_150_enabled=False,
             chip_aec_210_enabled=False,
             profile_selection=selection,
@@ -406,10 +384,6 @@ def runtime_env_from_mapping(
             "",
             process_env=process_env,
         ),
-        dtln_enabled=parse_bool_value(
-            env_value(env, DTLN_ENABLED_ENV, "0", process_env=process_env),
-            default=False,
-        ),
         chip_aec_150_device=env_value(
             env,
             "JASPER_MIC_DEVICE_CHIP_AEC_150",
@@ -469,15 +443,6 @@ def _chip_wake_legs(runtime: RuntimeAecEnv) -> list[str]:
 _Engine = tuple[str, str, list[str], str]
 
 
-def _software_aec3_engine(runtime: RuntimeAecEnv) -> _Engine:
-    legs = ["AEC3"]
-    if runtime.raw_device:
-        legs.append("Chip-direct raw")
-    if runtime.dtln_enabled or runtime.dtln_device:
-        legs.append("DTLN")
-    return "Software AEC3", "WebRTC AEC3 via :9876", legs, PROFILE_XVF_SOFTWARE_AEC3
-
-
 def _chip_engine(runtime: RuntimeAecEnv) -> _Engine:
     return (
         "Chip-AEC",
@@ -506,12 +471,11 @@ def _wake_engine(
 ) -> _Engine | None:
     """The engine carrying the wake path right now, or None if none is.
 
-    The single answer for every arm that names one — ready, software, direct,
-    disclosed — so one box cannot report chip-AEC on one surface and AEC3 on
+    The single answer for every arm that names one — ready, direct,
+    disclosed — so one box cannot report chip-AEC on one surface and direct on
     another from the same facts. ADR-0101 makes `disclosed_stale` a RUNNING
     state, so it may only be claimed on the same live evidence the other arms
-    use: a chip beam on the bridge's carrier, the bridge's own AEC3, or a real
-    card.
+    use: a chip beam on the bridge's carrier, or a real card.
     """
 
     if not aec_auto:
@@ -519,8 +483,6 @@ def _wake_engine(
     carrier = runtime.primary_device.startswith("udp:")
     if chip_claimable and runtime.chip_enabled and bridge_active and carrier:
         return _chip_engine(runtime)
-    if bridge_active and (carrier or runtime.raw_device):
-        return _software_aec3_engine(runtime)
     if (
         runtime.primary_device
         and not carrier
@@ -596,18 +558,12 @@ def build_audio_profile_status(
             if requested_intent.chip_aec_enabled
             else PROFILE_DIRECT_MIC
         )
-    elif selection in {
-        PROFILE_XVF_CHIP_AEC,
-        PROFILE_XVF_SOFTWARE_AEC3,
-        PROFILE_DIRECT_MIC,
-    }:
+    elif selection in {PROFILE_XVF_CHIP_AEC, PROFILE_DIRECT_MIC}:
         requested_profile = selection
-    elif requested_intent.mode != "auto":
-        requested_profile = PROFILE_DIRECT_MIC
-    elif requested_intent.chip_aec_enabled:
+    elif requested_intent.mode == "auto" and requested_intent.chip_aec_enabled:
         requested_profile = PROFILE_XVF_CHIP_AEC
     else:
-        requested_profile = PROFILE_XVF_SOFTWARE_AEC3
+        requested_profile = PROFILE_DIRECT_MIC
     if managed_xvf:
         requested_profile = PROFILE_XVF_CHIP_AEC
     direct_mic_configured = _direct_mic_configured(runtime)
@@ -676,16 +632,17 @@ def build_audio_profile_status(
         and alignment_status == STATUS_DISCLOSED_STALE
         else None
     )
-    direct_engine = running_engine if requested_intent.mode != "auto" else None
+    # A custom box with no chip leg runs the mic direct too (ADR-0450).
+    direct_engine = (
+        running_engine
+        if requested_intent.mode != "auto"
+        or (running_profile == PROFILE_DIRECT_MIC and not managed_xvf)
+        else None
+    )
     chip_engine = (
         running_engine
         if alignment_permits_chip
         and running_profile == PROFILE_XVF_CHIP_AEC
-        else None
-    )
-    software_engine = (
-        running_engine
-        if running_profile == PROFILE_XVF_SOFTWARE_AEC3 and not managed_xvf
         else None
     )
 
@@ -726,28 +683,19 @@ def build_audio_profile_status(
         processing_mode, session_source, wake_legs, active_profile = direct_engine
         profile_state = "disabled"
         profile_reason = (
-            "This mic has no chip AEC; it is captured directly."
-            if selection == PROFILE_AUTO else "AEC mode is disabled."
+            "AEC mode is disabled."
+            if normalize_aec_mode(intent.mode) != AEC_MODE_AUTO
+            else "This mic has no chip AEC; it is captured directly."
         )
     elif chip_engine is not None:
         processing_mode, session_source, wake_legs, active_profile = chip_engine
         profile_state = "active"
         profile_reason = "Chip-AEC runtime env is applied."
     else:
-        if software_engine is not None:
-            (
-                processing_mode,
-                session_source,
-                wake_legs,
-                active_profile,
-            ) = software_engine
-        else:
-            processing_mode = (
-                "Chip-AEC pending" if hardware_requested else "Software AEC3 pending"
-            )
-            session_source = "waiting for AEC runtime"
-            wake_legs = []
-            active_profile = None
+        processing_mode = "Chip-AEC pending" if hardware_requested else "Pending"
+        session_source = "waiting for AEC runtime"
+        wake_legs = []
+        active_profile = None
         if aec_device_mismatch:
             profile_state = "pending" if bridge_active else "waiting_bridge"
             profile_reason = (
@@ -774,12 +722,9 @@ def build_audio_profile_status(
                 "Hardware echo cancellation is selected; waiting for the "
                 "reconciler to apply and verify commissioned chip-AEC."
             )
-        elif software_engine is not None:
-            profile_state = "active"
-            profile_reason = "Software AEC3 bridge is active."
         else:
             profile_state = "pending"
-            profile_reason = "Software AEC3 is selected; waiting for runtime state."
+            profile_reason = "Waiting for runtime state."
 
     if requested_intent.mode == "auto" and not bridge_active:
         warnings.append("AEC bridge is not active yet.")
