@@ -590,8 +590,6 @@ activate_staged_unit_files() {
         fi
     done
     systemctl daemon-reload
-    # Remove after all pre-package turntable installs have been upgraded.
-    rm -rf -- "${INSTALL_DIR:?}/experiments/usb-turntable"
     reload_audio_recovery_udev_rules_for_install
     activate_usb_network
 }
