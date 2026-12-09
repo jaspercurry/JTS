@@ -14,6 +14,7 @@ from jasper.web import correction_crossover_v2_evidence as v2evidence
 from jasper.web import correction_crossover_v2_volume as v2volume
 
 import asyncio
+import hashlib
 import logging
 from types import SimpleNamespace
 from typing import Any
@@ -668,7 +669,7 @@ def _drive(
         camilla_factory=lambda: cam,
         evidence_store=SimpleNamespace(
             bundle_dir=tmp_path,
-            identify_artifact=lambda rel: SimpleNamespace(fingerprint="f"),
+            identify_artifact=lambda rel: SimpleNamespace(fingerprint="f", sha256=hashlib.sha256(b"").hexdigest()),
         ),
         capture_session_id="drift_probe",
         topology=object(), preset=object(),

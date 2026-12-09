@@ -14,6 +14,7 @@ constructs the same engine and must not pull the web host in.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import io
 import logging
 from dataclasses import replace
@@ -171,6 +172,15 @@ def bind_program_playback_seams(
 
     def _admit() -> tuple[bytes, Any]:
         wav = Path(wav_path).read_bytes()
+        # Capture provenance records ``artifact.sha256`` as the stimulus played.
+        read_sha256 = hashlib.sha256(wav).hexdigest()
+        if artifact is not None and read_sha256 != artifact.sha256:
+            log_event(
+                logger, "active_speaker.program_playback", level=logging.WARNING,
+                result="refused", reason="wav_identity_mismatch", stimulus_id=program.stimulus_id,
+                recorded_sha256=artifact.sha256[:12], read_sha256=read_sha256[:12],
+            )
+            raise ProgramPlaybackError("program WAV bytes differ from their recorded identity")
         arguments = dict(
             topology=topology,
             safety_profile=safety_profile,

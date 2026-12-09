@@ -64,7 +64,7 @@ async def verified_program_aplay(
     alsa_device: str | None = None,
     timeout_s: float,
 ) -> PlaybackResult:
-    """The production ``play_wav`` seam: aplay of the admitted program bytes ``wav``.
+    """The production ``play_wav`` seam: plays ``wav``, the bytes the admission allowed.
 
     ``alsa_device=None`` resolves the correction lane's CURRENT transport per
     call; a def-time default would freeze the device at import and ignore an arm.

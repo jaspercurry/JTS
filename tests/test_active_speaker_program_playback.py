@@ -18,13 +18,16 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from jasper.active_speaker.program_admission import ProgramAdmission, ProgramAdmissionRefusal
 from jasper.active_speaker.program_playback import (
+    ProgramPlaybackError,
     ProgramPlaybackRefused,
     play_program,
 )
@@ -143,30 +146,37 @@ def test_session_volume_not_ready_blocks_before_readmit():
     assert boundary.order == []  # assert_ready runs first, before readmit
 
 
-def test_aplay_plays_the_exact_bytes_the_admission_evaluated(tmp_path, monkeypatch):
-    """The bytes checked are the bytes played: a WAV replaced on disk after
-    admission does not reach aplay."""
+_ADMITTED = b"RIFF admitted bytes"
+
+
+class _ExitedAplay:
+    returncode = 0
+    stderr = None
+
+    async def wait(self):
+        return 0
+
+
+class _LiveGraph:
+    async def normalize_config_raw(self, text, **_kwargs):
+        return text
+
+    async def get_active_config_raw(self, **_kwargs):
+        return "program: graph\n"
+
+
+def _production_seams(tmp_path, monkeypatch, program, readmit):
+    """The real play seams over a WAV of ``_ADMITTED`` identified as rendered.
+
+    Returns the seams, the WAV path and the bytes each fake aplay spawn read.
+    """
     from jasper.active_speaker import program_admission
     from jasper.active_speaker.crossover_v2.composition import bind_program_playback_seams
     from jasper.dsp_control import dsp_apply
 
-    program = _program()
     wav_path = tmp_path / "program.wav"
-    wav_path.write_bytes(b"RIFF admitted bytes")
-    evaluated: list[bytes] = []
+    wav_path.write_bytes(_ADMITTED)
     played: list[bytes] = []
-
-    def readmit(_program, wav, **_kwargs):
-        evaluated.append(wav.read())
-        wav_path.write_bytes(b"RIFF louder bytes written after admission")
-        return _admission(program)
-
-    class _ExitedAplay:
-        returncode = 0
-        stderr = None
-
-        async def wait(self):
-            return 0
 
     async def aplay(*argv, pass_fds, **_kwargs):
         fd = int(argv[-1].removeprefix("/proc/self/fd/"))
@@ -174,22 +184,75 @@ def test_aplay_plays_the_exact_bytes_the_admission_evaluated(tmp_path, monkeypat
         played.append(os.pread(fd, 1 << 16, 0))
         return _ExitedAplay()
 
-    class Cam:
-        async def normalize_config_raw(self, text, **_kwargs):
-            return text
-
-        async def get_active_config_raw(self, **_kwargs):
-            return "program: graph\n"
-
     monkeypatch.setattr(program_admission, "readmit_program_from_wav", readmit)
     monkeypatch.setattr(dsp_apply, "dsp_writer_lock", lambda *a, **kw: contextlib.nullcontext())
     monkeypatch.setattr(asyncio, "create_subprocess_exec", aplay)
     seams = bind_program_playback_seams(
-        Cam(), artifact=object(), config_dir=str(tmp_path), program=program,
-        wav_path=str(wav_path), topology=object(), safety_profile={}, role_targets={},
-        session_volume_db=-65.0, graph_yaml="program: graph\n",
+        _LiveGraph(), artifact=SimpleNamespace(sha256=hashlib.sha256(_ADMITTED).hexdigest()),
+        config_dir=str(tmp_path), program=program, wav_path=str(wav_path), topology=object(),
+        safety_profile={}, role_targets={}, session_volume_db=-65.0, graph_yaml="program: graph\n",
     )
+    return seams, wav_path, played
+
+
+def test_aplay_plays_the_exact_bytes_the_admission_evaluated(tmp_path, monkeypatch):
+    """The bytes checked are the bytes played: a WAV replaced on disk after
+    admission does not reach aplay."""
+    program = _program()
+    evaluated: list[bytes] = []
+
+    def readmit(_program, wav, **_kwargs):
+        evaluated.append(wav.read())
+        (tmp_path / "program.wav").write_bytes(b"RIFF louder bytes written after admission")
+        return _admission(program)
+
+    seams, _wav_path, played = _production_seams(tmp_path, monkeypatch, program, readmit)
 
     asyncio.run(play_program(program, session_volume_plan=FakePlan(), **seams))
 
-    assert played == evaluated == [b"RIFF admitted bytes"]
+    assert played == evaluated == [_ADMITTED]
+
+
+def test_a_wav_replaced_after_its_identity_was_recorded_refuses_before_any_audio(tmp_path, monkeypatch):
+    """Provenance records the rendered identity as the stimulus played, so bytes
+    that no longer match it are neither admitted nor played."""
+    program = _program()
+    evaluated: list[bytes] = []
+
+    def readmit(_program, wav, **_kwargs):
+        evaluated.append(wav.read())
+        return _admission(program)
+
+    seams, wav_path, played = _production_seams(tmp_path, monkeypatch, program, readmit)
+    wav_path.write_bytes(b"RIFF louder bytes written after identification")
+
+    with pytest.raises(ProgramPlaybackError):
+        asyncio.run(play_program(program, session_volume_plan=FakePlan(), **seams))
+
+    assert evaluated == played == []
+
+
+@pytest.mark.parametrize("later", ["refused", "read_error"])
+def test_a_later_failed_readmission_leaves_no_admitted_bytes_to_play(tmp_path, monkeypatch, later):
+    """Bytes an earlier admission allowed are not played after a later one fails."""
+    program = _program()
+    verdicts = iter([True, False])
+
+    def readmit(_program, _wav, **_kwargs):
+        return _admission(program, allowed=next(verdicts))
+
+    seams, wav_path, played = _production_seams(tmp_path, monkeypatch, program, readmit)
+
+    async def run():
+        assert (await seams["readmit"]()).allowed
+        if later == "refused":
+            assert not (await seams["readmit"]()).allowed
+        else:
+            wav_path.unlink()
+            with pytest.raises(OSError):
+                await seams["readmit"]()
+        with pytest.raises(ProgramPlaybackError):
+            await seams["play_wav"]()
+
+    asyncio.run(run())
+    assert played == []

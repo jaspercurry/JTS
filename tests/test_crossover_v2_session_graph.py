@@ -473,7 +473,7 @@ async def test_scoped_startup_recovery_matches_real_graph_and_retained_anchor(
     monkeypatch.setattr(program_admission, "readmit_program_from_wav", lambda *a, **kw: SimpleNamespace(allowed=True))
     (tmp_path / "program.wav").write_bytes(b"RIFF")
     playback = bind_program_playback_seams(
-        cam, artifact=object(), config_dir=str(tmp_path),
+        cam, artifact=SimpleNamespace(sha256=hashlib.sha256(b"RIFF").hexdigest()), config_dir=str(tmp_path),
         program=object(), wav_path=str(tmp_path / "program.wav"), topology=object(),
         safety_profile={}, role_targets={}, session_volume_db=-30.0,
         graph_yaml=graph.installed_graph_yaml(),
