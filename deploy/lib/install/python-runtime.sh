@@ -203,43 +203,6 @@ install_jasper() {
     # reassert_intsecrets_compartment_perms, re-narrows its ownership/modes.
     ensure_intsecrets_dir
 
-    # Stop optional work before mutating the live source/venv. Its compiler
-    # children remain in the oneshot cgroup, so a cgroup-wide KILL drains the
-    # whole tree without making a core deploy wait for nonessential work. The
-    # final manifest PathChanged event retries the still-durable intent.
-    local enhanced_aec_state
-    enhanced_aec_state="$(
-        systemctl is-active jasper-enhanced-aec-install.service 2>/dev/null \
-            || true
-    )"
-    case "${enhanced_aec_state}" in
-        active|activating|reloading|deactivating)
-            echo "  pausing optional enhanced-AEC work for core deploy"
-            systemctl kill --kill-whom=all --signal=KILL \
-                jasper-enhanced-aec-install.service 2>/dev/null || true
-            systemctl stop --no-block jasper-enhanced-aec-install.service \
-                >/dev/null 2>&1 || true
-            ;;
-    esac
-
-    # Serialize the remaining short source/package mutation with enhanced-AEC
-    # snapshot/activation. The optional build itself never holds this lock.
-    # This lock authorizes root package mutation, so its parent is deliberately
-    # outside group-writable /var/lib/jasper. Creating/healing the root-only
-    # parent before shell redirection prevents a jasper-group process from
-    # substituting a symlink or holding the deploy lock.
-    install -d -m 0755 -o root -g root /var/lib/jasper-enhanced-aec
-    local enhanced_aec_lock_fd
-    exec {enhanced_aec_lock_fd}>"/var/lib/jasper-enhanced-aec/.install.lock"
-    chmod 0600 /var/lib/jasper-enhanced-aec/.install.lock
-    if ! flock -n "${enhanced_aec_lock_fd}"; then
-        echo "  waiting for enhanced-AEC activation to finish stopping"
-    fi
-    if ! flock -w 2 "${enhanced_aec_lock_fd}"; then
-        echo "  ERROR: unmanaged root process still holds the enhanced-AEC package mutation lock" >&2
-        return 1
-    fi
-
     local staging="${INSTALL_DIR}/.staging" extra=full
     stage_install_tree
     rsync -a --link-dest="${INSTALL_DIR}" \
@@ -303,15 +266,8 @@ install_jasper() {
     "${INSTALL_DIR}/.venv/bin/pip" install ${pip_constraints[@]+"${pip_constraints[@]}"} --no-deps \
         -e "${INSTALL_DIR}[${extra}]"
 
-    # jasper_aec3 — pybind11 bindings for WebRTC AEC3. Two engines:
-    #   - _aec3      → links against Debian Trixie's apt-installed
-    #                  libwebrtc-audio-processing-1 (v1.3-3). Legacy
-    #                  fallback engine.
-    #   - _aec3_v2   → optional enhanced engine installed later by
-    #                  jasper-enhanced-aec-install. A normal deploy never
-    #                  downloads or compiles it.
-    # See docs/research/2026-05-22-aec3-tuning.md for the BEST_A
-    # canonical config + per-knob rationale.
+    # jasper_aec3 — pybind11 binding for WebRTC AEC3, linked against Debian
+    # Trixie's apt-installed libwebrtc-audio-processing-1 (v1.3-3).
     if [[ -d "${INSTALL_DIR}/jasper_aec3" ]]; then
         local marker="${INSTALL_DIR}/.cache/jasper_aec3.installed.fingerprint"
         local fingerprint
@@ -327,20 +283,13 @@ install_jasper() {
         fi
 
         if [[ "${needs_rebuild}" == "1" ]]; then
-            # Build only mandatory v1. The optional root job builds a v2-only
-            # wheel in staging and atomically installs its one extension, so a
-            # failed enhancement can never uninstall or damage this fallback.
             run_contained_build "jasper-aec3" -- \
-                env "JASPER_AEC3_BUILD_MODE=v1-only" \
                 "${INSTALL_DIR}/.venv/bin/pip" install --force-reinstall --no-deps \
                 "${INSTALL_DIR}/jasper_aec3"
             mkdir -p "$(dirname "${marker}")"
             echo "${fingerprint}" > "${marker}"
         fi
     fi
-
-    flock -u "${enhanced_aec_lock_fd}"
-    exec {enhanced_aec_lock_fd}>&-
 
     # Stage runtime model assets through jasper.cli.model_downloads so the
     # exists/hash/download/failure-count logic stays unit-testable.
@@ -405,8 +354,8 @@ PY
 }
 
 jasper_aec3_source_fingerprint() {
-    # Content, ABI, and vendored-source identity fingerprint for the compiled
-    # jasper_aec3 extensions. The old cache used mtimes after rsync, so every
+    # Content and ABI identity fingerprint for the compiled jasper_aec3
+    # extension. The old cache used mtimes after rsync, so every
     # deploy could force a pybind rebuild on 1 GB Pis even when AEC3 source
     # bytes were unchanged. Keep setup.py out of this key: build-policy edits
     # such as lower optimization flags should not invalidate an already
@@ -433,8 +382,6 @@ print(f"ext_suffix={sysconfig.get_config_var('EXT_SUFFIX') or ''}")
 PY
         pkg-config --modversion webrtc-audio-processing-1 2>/dev/null \
             | sed 's/^/webrtc1=/' || true
-        sha256sum "${INSTALL_DIR}/jasper_aec3/enhanced-aec-source.env" \
-            2>/dev/null || true
     ) | sha256sum | awk '{print "content-v1:" $1}'
 }
 

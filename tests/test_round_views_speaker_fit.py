@@ -36,7 +36,7 @@ from jasper.active_speaker.crossover_v2.round_views import response_from_banked_
 from jasper.active_speaker.crossover_v2.spatial import _primary_sweep_bands, analysis_curve_records
 from jasper.active_speaker.linearization_envelope import compose_envelope
 from jasper.active_speaker.linearization_fit import (
-    FitVocabulary, LinearizationFilter, complex_correction_response, core_level_band_hz, fit_driver_linearization, measurement_hole_bands_hz,
+    FitVocabulary, LinearizationFilter, complex_correction_response, fit_driver_linearization,
 )
 from jasper.active_speaker.measurement_programs import run_preset
 from jasper.active_speaker.profile import ActiveSpeakerPreset, CrossoverRegion, required_driver_roles
@@ -151,13 +151,10 @@ def test_speaker_fit_matches_explicit_math_and_banked_decisions(speaker_round, c
                                   tier="reference", valid_band_hz=bands[role]),
     ) for role, response in responses.items()}
     radiating = {role: radiating_band_hz(sections[role]) for role in responses}
-    blind = measurement_hole_bands_hz([
-        core_level_band_hz(envelopes[role], radiating_band_hz=radiating[role]) for role in responses
-    ])
     for role, response in responses.items():
         fit = fit_driver_linearization(response, envelopes[role],
                                        vocabulary=FitVocabulary(allow_boost=True, per_filter_boost_cap_db=40),
-                                       radiating_band_hz=radiating[role], blind_bands_hz=blind,
+                                       radiating_band_hz=radiating[role],
                                        target=branch_target(sections[role], envelopes[role].freqs_hz))
         assert result["linearization"][role]["fit"] == json.loads(json.dumps(fit.to_dict()))
         assert result["linearization"][role]["excited_band_hz"] == list(bands[role])
@@ -825,16 +822,14 @@ def test_packet_and_speaker_fit_keep_saved_timing(speaker_round, held, declared,
                         "tweeter": {"verdict": "insufficient", "shortfall_db": 8.5}}}
     profile = {"kind": BASELINE_PROFILE_KIND, "artifact_schema_version": SCHEMA_VERSION, "status": "applied",
                "source": {"measured_candidate_fingerprint": "applied-candidate"}, "config": {"sha256": "a" * 64},
-               "corrections": {"woofer": {"delay_ms": 0, "inverted": False}, "tweeter": {"delay_ms": 0.12, "inverted": False}},
-               "corrections_provenance": {role: {"delay_ms": "manual", "inverted": "manual"} for role in expected["snr"]}}
-    corrections, provenance = profile["corrections"], profile["corrections_provenance"]
+               "corrections": {"woofer": {"delay_ms": 0, "inverted": False}, "tweeter": {"delay_ms": 0.12, "inverted": False}}}
+    corrections = profile["corrections"]
+    profile["recomposition_snapshot"] = {"corrections": corrections}
     if held:
-        profile["recomposition_snapshot"] = {"corrections": corrections if declared else {"tweeter": {"delay_ms": True}},
-                                              "corrections_provenance": provenance}
-        profile.update(corrections={"tweeter": {"delay_ms": 999, "inverted": True}},
-                       corrections_provenance={"tweeter": {"delay_ms": "measured", "inverted": "measured"}})
+        profile["recomposition_snapshot"] = {"corrections": corrections if declared else {"tweeter": {"delay_ms": True}}}
+        profile.update(corrections={"tweeter": {"delay_ms": 999, "inverted": True}})
         if not declared:
-            corrections = provenance = {role: dict.fromkeys(("delay_ms", "inverted")) for role in expected["snr"]}
+            corrections = {role: dict.fromkeys(("delay_ms", "inverted")) for role in expected["snr"]}
     (root / "applied-profile.json").write_text(json.dumps(profile))
     if declared:
         draft_path = root / "design-draft.json"

@@ -43,7 +43,6 @@ JASPER_SERVICE_GROUPS = {
     "jasper-system-web.service": "Control",
     "jasper-input.service": "Hardware",
     "jasper-accessory-reconcile.service": "Hardware",
-    "jasper-headphone-monitor.service": "Hardware",
 }
 
 EXTRA_SERVICE_GROUPS = {
@@ -71,7 +70,6 @@ DOCTOR_EXTRA_UNITS = (
     GROUPING_RECONCILE_SERVICE,
     "jasper-source-intent-reconcile.service",
     "jasper-aec-commission.service",
-    "jasper-enhanced-aec-install.service",
     "jasper-usbnet-dhcp.service",
     "jasper-camilla-crossover.service",
     "jasper-snapclient.service",

@@ -361,8 +361,8 @@ _REQUIRED_ORDER = (
     # A rejected site conf is restored with its old :443 include, which
     # needs the old cert files still on disk.
     ("nginx_site", "retired_tls"),
-    # install_alsa exports DONGLE_CARD, which the unit install consumes as
-    # APPLE_DONGLE_SERVICE_CARD.
+    # install_alsa renders /etc/asound.conf, which the daemons the unit
+    # install restarts open.
     ("alsa", "systemd_units"),
     # jasper-control renders its advert from the template and reads peer_id at
     # startup, so both exist before the unit install restarts it.
@@ -567,11 +567,6 @@ def test_streambox_parking_disables_brain_units():
     parking = text.split("park_streambox_brain_units() {", 1)[1].split("\n}", 1)[0]
     assert "jasper-voice.service" in parking
     assert "systemctl disable --now" in parking
-    # #3697 (ADR-0226): the only path a streambox can carry these enabled is
-    # a full->streambox conversion, since install_streambox_systemd_units
-    # never stages or enables them itself.
-    assert "jasper-enhanced-aec-install.service" in parking
-    assert "jasper-enhanced-aec-reconcile.path" in parking
     # #4139: the USB host-microphone relay is PartOf=/WantedBy= the AEC bridge
     # parked above and gates its own ExecCondition on that bridge being active,
     # so it cannot survive the conversion either.

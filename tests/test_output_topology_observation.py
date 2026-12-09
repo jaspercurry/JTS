@@ -5,8 +5,6 @@
 from __future__ import annotations
 
 import json
-import shlex
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -36,6 +34,7 @@ from jasper.dsp_control.output_topology_observation import (
     clock_domain_report,
     declared_hardware_mismatch,
     dual_apple_runtime_mapping,
+    observed_output,
 )
 from jasper.audio_routes.output_topology_store import load_output_topology, new_topology_draft
 from tests.active_speaker_fixtures import _active_topology, _full_range_stereo
@@ -1051,80 +1050,6 @@ def test_published_record_carries_the_partial_composite_reason(
     ]
 
 
-_ENV_CONTRACT_KEYS = {
-    "OBSERVED_OUTPUT_PROFILE_ID",
-    "OBSERVED_OUTPUT_PROFILE_STATUS",
-    "OBSERVED_OUTPUT_PROFILE_KIND",
-    "OBSERVED_OUTPUT_HEADPHONE_CONTROL",
-    "OBSERVED_OUTPUT_SELECTED_CARD_ID",
-    "OBSERVED_OUTPUT_CHILD_DEVICE_IDS",
-    "OBSERVED_OUTPUT_APPLE_CARD_IDS",
-    "OBSERVED_OUTPUT_BLOCKER_CODES",
-    "OBSERVED_OUTPUT_RECORD_CHANGED",
-    "OBSERVED_OUTPUT_USB_MANAGEMENT_TRANSPORT_AVAILABLE",
-    "OBSERVED_OUTPUT_DUAL_MAPPING_OK",
-    "OBSERVED_OUTPUT_DUAL_MAPPING_REASON",
-    "OBSERVED_OUTPUT_DUAL_ORDER_SOURCE",
-    "OBSERVED_OUTPUT_DUAL_DAC_A_PCM",
-    "OBSERVED_OUTPUT_DUAL_DAC_B_PCM",
-}
-
-
-def _emitted_env(payload: str) -> dict[str, str]:
-    emitted = {}
-    for line in payload.splitlines():
-        key, _, quoted = line.partition("=")
-        parts = shlex.split(quoted)
-        emitted[key] = parts[0] if parts else ""
-    return emitted
-
-
-@pytest.mark.parametrize(
-    "card_id",
-    ["A", "two words", "it's \"quoted\"", "$(touch pwned) `id` ; rm -rf /"],
-    ids=["plain", "space", "quotes", "injection"],
-)
-def test_env_emitter_hands_bash_the_whole_contract_and_nothing_it_must_parse(
-    card_id: str, tmp_path: Path,
-) -> None:
-    """What Python quotes, bash evals — for every key, whatever the card is.
-
-    A card id is hardware-supplied text that reaches a shell owner, so the
-    round trip is asserted through a real `bash -u` eval rather than by
-    re-reading the quoting rule. `-u` also proves the emitter defines every
-    key: a missing one is an unbound-variable failure, not an empty string.
-    """
-    card = OutputCardFact(
-        card_id=card_id,
-        label="Apple USB-C to 3.5mm Headphone Jack Adapter",
-        device_id=APPLE_USB_C_DONGLE_DEVICE_ID,
-        vendor_id="05ac",
-        product_id="110a",
-        pcm=f"hw:CARD={card_id},DEV=0",
-    )
-    state = classify_output_cards((card,))
-    payload = output_hardware_cli.env_lines(state, (card,), record_changed=True)
-
-    emitted = _emitted_env(payload)
-    assert set(emitted) == _ENV_CONTRACT_KEYS
-    assert emitted["OBSERVED_OUTPUT_SELECTED_CARD_ID"] == card_id
-    assert emitted["OBSERVED_OUTPUT_APPLE_CARD_IDS"] == card_id
-    assert emitted["OBSERVED_OUTPUT_RECORD_CHANGED"] == "1"
-
-    keys = sorted(_ENV_CONTRACT_KEYS)
-    reader = "; ".join(f'printf "%s\\n" "${{{key}}}"' for key in keys)
-    seen = subprocess.run(
-        ["bash", "-uc", f'eval "$1"; {reader}', "bash", payload],
-        check=False,
-        capture_output=True,
-        text=True,
-        cwd=tmp_path,
-    )
-    assert seen.returncode == 0, seen.stderr
-    assert seen.stdout.splitlines() == [emitted[key] for key in keys]
-    assert not (tmp_path / "pwned").exists()
-
-
 def _apple_cards(*card_ids: str) -> tuple[OutputCardFact, ...]:
     return tuple(
         OutputCardFact(
@@ -1137,25 +1062,6 @@ def _apple_cards(*card_ids: str) -> tuple[OutputCardFact, ...]:
         )
         for card_id in card_ids
     )
-
-
-def _declared_percent_control(profile_id: str) -> str:
-    """The registry row's own percent-pinned control name, re-derived here
-    off the raw dataclass fields (a composite inherits its children's) so the
-    pin cannot pass by agreeing with the accessor it is pinning."""
-    profile = dac.by_id(profile_id)
-    assert profile is not None
-    rows = [profile] if profile.kind == "single" else [
-        dac.by_id(child_id) for child_id in profile.child_profile_ids
-    ]
-    names = {
-        control.name
-        for row in rows
-        if row is not None
-        for control in row.mixer_controls
-        if control.target_percent is not None
-    }
-    return names.pop() if len(names) == 1 else ""
 
 
 @pytest.mark.parametrize(
@@ -1183,21 +1089,16 @@ def _declared_percent_control(profile_id: str) -> str:
         ),
     ],
 )
-def test_the_emitter_answers_shape_and_mixer_control_from_the_registry(
+def test_observed_output_answers_shape_from_the_registry(
     profile_id: str, cards: tuple[OutputCardFact, ...],
 ) -> None:
-    """The two facts the shell owner branches on: which DAC shape to route
-    (a composite goes to the paired sink) and which mixer control the drift
-    monitor pins (no control, no monitor). A composite answers both while
-    still PARKED, which is exactly when the shell has to name it.
+    """A composite is routed onto the paired sink through ``kind``, and it
+    answers that while still PARKED, which is exactly when the reconciler
+    has to name it.
     """
     state = classify_output_cards(cards)
-    emitted = _emitted_env(output_hardware_cli.env_lines(state, cards))
     profile = dac.by_id(profile_id)
     assert profile is not None
 
     assert state.profile_id == profile_id
-    assert emitted["OBSERVED_OUTPUT_PROFILE_KIND"] == profile.kind
-    assert emitted["OBSERVED_OUTPUT_HEADPHONE_CONTROL"] == (
-        _declared_percent_control(profile_id)
-    )
+    assert observed_output(state, cards).kind == profile.kind

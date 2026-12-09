@@ -33,7 +33,6 @@ __all__ = [
     "DRIVER_ROLES",
     "DRIVER_ROLE_TWEETER",
     "DRIVER_ROLE_WOOFER",
-    "LINEARIZATION_OUTCOME_SINGLE_BRANCH",
     "MEASURE_KINDS",
     "MEASURE_KIND_BASELINE",
     "MEASURE_KIND_CANDIDATE",
@@ -270,11 +269,6 @@ class CandidateAcousticContext(FingerprintedRecord):
             },
         }
 
-
-#: A candidate's ``linearization_outcome`` when its speaker has ONE branch. A
-#: sibling of ``"fitted"`` rather than that value, which would claim a
-#: committed trim pair for a speaker that solved none.
-LINEARIZATION_OUTCOME_SINGLE_BRANCH = "fitted_single_branch"
 
 #: The spot CHECK asks the household to stand the microphone on. An identity,
 #: not a coordinate: nothing measures where the mark physically is.

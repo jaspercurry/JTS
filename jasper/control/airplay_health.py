@@ -55,9 +55,9 @@ JOURNAL_INTERVAL_SEC = 30.0
 # JOURNAL_IDLE_THRESHOLD_SEC, SHAIRPORT's scan widens to
 # JOURNAL_IDLE_INTERVAL_SEC; the connect-grace re-arm on the next
 # idle->active transition (_tick) puts the 30 s cadence right back for the
-# session that follows. CAMILLA's scan is unaffected — its short-read storm
-# detector fires on any source's audio path, not only AirPlay's, so it
-# always runs at JOURNAL_INTERVAL_SEC.
+# session that follows. CAMILLA's scan is unaffected — CamillaDSP sits on
+# every source's audio path, not only AirPlay's, so it always runs at
+# JOURNAL_INTERVAL_SEC.
 JOURNAL_IDLE_THRESHOLD_SEC = 5 * 60.0
 JOURNAL_IDLE_INTERVAL_SEC = 120.0
 MPRIS_INTERVAL_SEC = 30.0
@@ -437,7 +437,6 @@ class AirPlayHealthSampler:
                 },
                 "summary_5m": summary_5m,
                 "summary_30m": summary_30m,
-                "storm": self._camilla.storm_snapshot(),
                 "events": [dict(event) for event in self._events],
             }
 
@@ -478,9 +477,8 @@ class AirPlayHealthSampler:
         # R21 (#4416): no AirPlay session in sight for a while widens
         # SHAIRPORT's scan cadence — the next idle->active transition
         # re-arms the connect grace above, which covers the 30 s cadence
-        # resuming for it. Camilla's scan feeds the short-read storm
-        # detector, which fires on any source's audio path, so it stays on
-        # the base cadence regardless of AirPlay activity.
+        # resuming for it. CamillaDSP sits on every source's audio path, so
+        # its scan stays on the base cadence regardless of AirPlay activity.
         shairport_interval = (
             self._journal_idle_interval
             if now - self._last_airplay_active_at >= self._journal_idle_threshold
@@ -501,7 +499,6 @@ class AirPlayHealthSampler:
             suppress=suppress_base,  # not the connect grace: that is shairport's
             interval_sec=self._journal_interval,
             scan=self._scan_journal,
-            active_source=self._active_source_hint(),
         )
 
         if suppress_until is not None:
@@ -736,13 +733,6 @@ class AirPlayHealthSampler:
                 self._record_event(now, event)
                 events.append(event)
         return events
-
-    def _active_source_hint(self) -> str | None:
-        fanin = self._fanin.current or {}
-        selected = fanin.get("selected_input")
-        if selected:
-            return str(selected)
-        return "airplay" if self.airplay_streaming() else None
 
     def _read_maintenance_suppress_until(self, now: float) -> float | None:
         path = self._maintenance_suppress_path

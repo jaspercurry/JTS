@@ -265,14 +265,7 @@ def test_a_refused_reemit_does_not_kick(box):
     assert box.kicks == []
 
 
-def test_no_automated_path_can_pass_force(monkeypatch):
-    """The safety here is an ABSENCE.
-
-    ``reemit_staged_startup_anchor`` refuses while a per-driver commissioning
-    load is active, because moving the anchor mid-load re-points the operator's
-    own stop control. This caller's safety IS that refusal, so ``--force`` is
-    not threaded through.
-    """
+def test_convergence_reemits_through_the_operator_verb(monkeypatch):
     seen: list[list[str]] = []
     monkeypatch.setattr(
         "jasper.cli.active_speaker.main", lambda argv: seen.append(list(argv)) or 0
@@ -281,7 +274,6 @@ def test_no_automated_path_can_pass_force(monkeypatch):
     assert _REAL_REEMIT() == (True, "")
     (argv,) = seen
     assert argv[:3] == ["baseline-reemit", "--endpoint", "ring"]
-    assert not any("force" in arg for arg in argv)
 
 
 def test_the_explicit_operator_arm_is_untouched(monkeypatch):

@@ -70,22 +70,6 @@ def _compute_min_free_kbytes(memtotal_kb: int) -> int:
     return int(result.stdout.strip())
 
 
-def _cpp_compile_jobs(memtotal_kb: int, ncpu: int) -> int:
-    """Invoke the canonical C++ job-budget policy used by the runtime helper."""
-    result = run_bash(
-        ["-c",
-         f"source {_BUILD_SANDBOX_LIB} >/dev/null && "
-         f"_ram_bounded_jobs {memtotal_kb} {ncpu} "
-         '"${BUILD_SANDBOX_KB_PER_JOB_CPP}"'],
-        timeout=5,
-    )
-    if result.returncode != 0:
-        raise RuntimeError(
-            f"helper failed (rc={result.returncode}): {result.stderr}"
-        )
-    return int(result.stdout.strip())
-
-
 def _render_install_asound_template(
     tmp_path: Path,
     *,
@@ -468,47 +452,6 @@ def test_detect_card_names_the_first_matching_hint_or_the_fallback(
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout == f"{expected}\n"
-
-
-# --- optional enhanced-AEC: canonical C++ build parallelism -----------
-# Regression: the unbounded `meson compile` fanned out to nproc (4 on a
-# Pi 5) -O3 cc1plus jobs and the OOM killer aborted the deploy on a 1 GB
-# Pi (jts2, 2026-06-21), taking nginx + jasper-voice down with it. The optional
-# installer now calls jasper-contained-build, which owns this same shared
-# ~1.5 GB/job budget and clamps to [1, nproc].
-
-def test_enhanced_aec_jobs_1gb_pi_is_single_job():
-    """The load-bearing case: a 1 GB Pi must build at -j1 (the OOM we
-    fixed). 991 MB / 1.5 GB-per-job floors to 0 → clamped up to 1."""
-    assert _cpp_compile_jobs(_PI5_1GB_MEMTOTAL_KB, 4) == 1
-
-
-def test_enhanced_aec_jobs_2gb_pi_is_single_job():
-    """2 GB / 1.5 GB-per-job = 1."""
-    assert _cpp_compile_jobs(_PI5_2GB_MEMTOTAL_KB, 4) == 1
-
-
-def test_enhanced_aec_jobs_4gb_pi_is_two_jobs():
-    """4 GB / 1.5 GB-per-job = 2 (under the 4-core cap)."""
-    assert _cpp_compile_jobs(_PI5_4GB_MEMTOTAL_KB, 4) == 2
-
-
-def test_enhanced_aec_jobs_8gb_pi_uses_full_nproc():
-    """A roomy Pi isn't throttled: 8 GB budgets 5 jobs, clamped to the
-    4 cores available."""
-    assert _cpp_compile_jobs(_PI5_8GB_MEMTOTAL_KB, 4) == 4
-
-
-def test_enhanced_aec_jobs_clamped_to_nproc_not_ram():
-    """RAM allows more jobs than cores → clamp to nproc."""
-    assert _cpp_compile_jobs(_PI5_16GB_MEMTOTAL_KB, 2) == 2
-
-
-def test_enhanced_aec_jobs_never_zero_on_garbage_input():
-    """A meson `-j0` would be invalid (or unbounded). Zero/garbage
-    MemTotal must still floor to 1 job."""
-    assert _cpp_compile_jobs(0, 4) == 1
-    assert _cpp_compile_jobs(1024, 4) == 1
 
 
 def test_ensure_state_dir_uses_voice_state_directory_mode(tmp_path):
@@ -1346,41 +1289,6 @@ def test_mask_distro_background_units_masks_present_timers_only(tmp_path):
     assert reset == masked
 
 
-def test_restart_headphone_monitor_after_deploy_try_restarts(tmp_path):
-    """New deploy/bin/jasper-headphone-monitor code must replace the running
-    Restart=always poll loop, not wait for a manual restart (2026-09-10
-    finding: deploy installed the binary but left the old loop running).
-    try-restart is the no-op-when-inactive primitive already used for
-    jasper-camilla, so a disabled/never-started unit (streambox profile,
-    no Apple dongle) is untouched even when systemctl itself errors on it."""
-    bindir = tmp_path / "bin"
-    bindir.mkdir()
-    log = tmp_path / "systemctl.log"
-    stub = bindir / "systemctl"
-    stub.write_text(
-        "#!/usr/bin/env bash\n"
-        f'printf "%s\\n" "$*" >> {shlex.quote(str(log))}\n'
-        "exit 1\n",
-        encoding="utf-8",
-    )
-    stub.chmod(0o755)
-
-    result = run_bash(
-        [
-            "-c",
-            f"export PATH={shlex.quote(str(bindir))}:$PATH && "
-            f"source {_SYSTEMD_UNITS_LIB} >/dev/null 2>&1 && "
-            "restart_headphone_monitor_after_deploy",
-        ],
-        timeout=15,
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert log.read_text(encoding="utf-8").splitlines() == [
-        "try-restart jasper-headphone-monitor.service"
-    ]
-
-
 def _run_tune_nginx_worker_processes(conf: Path) -> None:
     result = run_bash(
         [
@@ -1695,7 +1603,6 @@ def test_install_enables_wifi_recover_timer_with_now():
     assert "jasper-wifi-recover.timer" in install_sh
     assert "jasper-wifi-scan-repair.service" in install_sh
     assert "systemctl enable --now jasper-wifi-recover.timer" in install_sh
-
 
 
 def test_install_dry_run_exits_before_the_root_check():
@@ -2219,17 +2126,13 @@ def test_aec3_fingerprint_is_content_based_not_mtime_based(tmp_path):
     venv_bin.mkdir(parents=True)
     (package_dir / "pyproject.toml").write_text("[project]\nname='x'\n")
     (src_dir / "aec3_binding.cpp").write_text("int one = 1;\n")
-    (py_dir / "__init__.py").write_text("HAS_V2 = True\n")
+    (py_dir / "__init__.py").write_text("from ._aec3 import Aec3\n")
     (venv_bin / "python").symlink_to(sys.executable)
 
     first = _run_install_snippet(
         "INSTALL_DIR="
         + shlex.quote(str(install_dir))
         + "; jasper_aec3_source_fingerprint",
-        deploy_env={
-            "WEBRTC_AEC3_COMMIT": "commit",
-            "WEBRTC_AEC3_SHA256": "sha",
-        },
     )
     assert first.returncode == 0, first.stderr
     baseline = first.stdout.strip()
@@ -2240,10 +2143,6 @@ def test_aec3_fingerprint_is_content_based_not_mtime_based(tmp_path):
         "INSTALL_DIR="
         + shlex.quote(str(install_dir))
         + "; jasper_aec3_source_fingerprint",
-        deploy_env={
-            "WEBRTC_AEC3_COMMIT": "commit",
-            "WEBRTC_AEC3_SHA256": "sha",
-        },
     )
     assert second.returncode == 0, second.stderr
     assert second.stdout.strip() == baseline
@@ -2253,10 +2152,6 @@ def test_aec3_fingerprint_is_content_based_not_mtime_based(tmp_path):
         "INSTALL_DIR="
         + shlex.quote(str(install_dir))
         + "; jasper_aec3_source_fingerprint",
-        deploy_env={
-            "WEBRTC_AEC3_COMMIT": "commit",
-            "WEBRTC_AEC3_SHA256": "sha",
-        },
     )
     assert changed.returncode == 0, changed.stderr
     assert changed.stdout.strip() != baseline
@@ -2337,14 +2232,6 @@ def _run_contained_build(
 
 # --- _ram_bounded_jobs: generalized RAM-aware parallelism --------------
 
-def test_ram_bounded_jobs_cpp_budget_matches_webrtc_pin():
-    """C++ -O3 budget (1.5 GB/job): the exact PR #899 values, now via the
-    generalized helper."""
-    assert _ram_bounded_jobs(_PI5_1GB_MEMTOTAL_KB, 4, 1_500_000) == 1
-    assert _ram_bounded_jobs(_PI5_4GB_MEMTOTAL_KB, 4, 1_500_000) == 2
-    assert _ram_bounded_jobs(_PI5_8GB_MEMTOTAL_KB, 4, 1_500_000) == 4
-
-
 def test_ram_bounded_jobs_c_budget_is_gentler_than_old_j4_on_1gb():
     """C autotools budget (0.4 GB/job): a 1 GB Pi builds shairport at -j2,
     not the old hardcoded -j4 that helped drive the OOM. A ~400 MB
@@ -2358,15 +2245,6 @@ def test_ram_bounded_jobs_clamps_to_nproc_and_floors_to_one():
     assert _ram_bounded_jobs(_PI5_16GB_MEMTOTAL_KB, 2, 1_500_000) == 2
     assert _ram_bounded_jobs(0, 4, 400_000) == 1
     assert _ram_bounded_jobs(1024, 4, 1_500_000) == 1
-
-
-def test_enhanced_aec_jobs_use_the_shared_cpp_budget():
-    """The runtime helper stays value-identical to the shared C++ policy."""
-    for m in (
-        _PI5_1GB_MEMTOTAL_KB, _PI5_2GB_MEMTOTAL_KB,
-        _PI5_4GB_MEMTOTAL_KB, _PI5_8GB_MEMTOTAL_KB,
-    ):
-        assert _cpp_compile_jobs(m, 4) == _ram_bounded_jobs(m, 4, 1_500_000)
 
 
 # --- build_sandbox_props: the inverse-of-audio-daemon policy -----------
@@ -2597,17 +2475,11 @@ def test_build_sandbox_propagates_failure_without_double_run():
 
 
 def test_build_sandbox_budget_constants_are_named_once():
-    """The per-toolchain RAM/job budgets are the policy — named once in the
-    lib, like RUST_LOW_MEMORY_BUILD_THRESHOLD_KB, not bare literals scattered
-    across call sites."""
+    """The RAM/job budget is the policy — named once in the lib, like
+    RUST_LOW_MEMORY_BUILD_THRESHOLD_KB, not bare literals scattered across
+    call sites."""
     lib = _BUILD_SANDBOX_LIB.read_text(encoding="utf-8")
-    assert "BUILD_SANDBOX_KB_PER_JOB_CPP=1500000" in lib
     assert "BUILD_SANDBOX_KB_PER_JOB_C=400000" in lib
-    # The installed helper uses the named C++ budget, not a bare literal.
-    helper = (
-        REPO_ROOT / "deploy" / "bin" / "jasper-contained-build"
-    ).read_text(encoding="utf-8")
-    assert 'BUILD_SANDBOX_KB_PER_JOB_CPP' in helper
 
 
 def test_build_sandbox_lib_parses():
@@ -2645,9 +2517,6 @@ def test_build_sandbox_jobs_reads_injected_meminfo_and_nproc(tmp_path):
         '"${BUILD_SANDBOX_KB_PER_JOB_C}"', 1_014_768, 4, tmp_path) == 2
     assert _build_sandbox_jobs(
         '"${BUILD_SANDBOX_KB_PER_JOB_C}"', 1_014_768, 1, tmp_path) == 1
-    # C++ budget on the same box -> 1 job (the OOM we fixed).
-    assert _build_sandbox_jobs(
-        '"${BUILD_SANDBOX_KB_PER_JOB_CPP}"', 1_014_768, 4, tmp_path) == 1
 
 
 def test_run_contained_build_invokes_systemd_run_scope_with_policy(tmp_path):
@@ -3444,6 +3313,7 @@ def test_retire_steps_remove_only_listed_paths_and_are_idempotent(tmp_path, arra
         [
             "-euc",
             f"source {shlex.quote(str(_INSTALL_LIB_DIR / 'retirements.sh'))}\n"
+            "systemctl() { :; }\n"
             f"{array}=({' '.join(shlex.quote(str(p)) for p in paths)})\n"
             f"{step}\n{step}\n",
         ],
@@ -3453,3 +3323,26 @@ def test_retire_steps_remove_only_listed_paths_and_are_idempotent(tmp_path, arra
     assert result.returncode == 0, result.stderr
     assert not any(p.exists() for p in paths)
     assert current.read_text() == "current"
+
+
+def test_every_retired_unit_file_has_its_unit_stopped_first():
+    result = run_bash(
+        [
+            "-euc",
+            f"source {shlex.quote(str(_INSTALL_LIB_DIR / 'retirements.sh'))}\n"
+            'printf "%s\\n" "${JASPER_RETIRED_FILES[@]}"\n'
+            'printf -- "--\\n"\n'
+            'printf "%s\\n" "${JASPER_RETIRED_UNITS[@]}"\n',
+        ],
+        timeout=15,
+    )
+    assert result.returncode == 0, result.stderr
+    files, units = result.stdout.split("--\n")
+    unit_files = {
+        Path(row).name
+        for row in files.splitlines()
+        if row.startswith("/etc/systemd/system/")
+        and row.endswith((".service", ".path", ".timer"))
+    }
+    assert unit_files
+    assert unit_files == set(units.splitlines())

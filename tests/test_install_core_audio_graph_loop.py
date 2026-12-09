@@ -18,7 +18,6 @@ import pytest
 from jasper.platform import source_intent_units as units
 from jasper.fanin.coupling_reconcile import ENTRY_LOCK_PATH
 from jasper.local_sources.registry import local_source_audio_refresh_units
-from tests.install_surface import installer_shell_paths
 
 ROOT = Path(__file__).resolve().parents[1]
 FRAGMENT = ROOT / "deploy" / "lib" / "install" / "systemd-units.sh"
@@ -229,14 +228,14 @@ install -m 0644 "{tmp_path / 'missing.service'}" "{new}"
     assert not transaction.exists()
 
 
-def test_usbgadget_forensics_units_both_roll_back_after_later_staging_failure(
+def test_usbsink_units_both_roll_back_after_later_staging_failure(
     tmp_path,
 ):
     systemd_dir = tmp_path / "systemd"
     transaction = tmp_path / "transaction"
     systemd_dir.mkdir()
-    service = systemd_dir / "jasper-usbgadget-forensics.service"
-    path = systemd_dir / "jasper-usbgadget-forensics.path"
+    service = systemd_dir / "jasper-usbgadget.service"
+    path = systemd_dir / "jasper-usbsink.service"
     service.write_text("old service generation\n", encoding="utf-8")
     path.write_text("old path generation\n", encoding="utf-8")
     script = f"""
@@ -278,8 +277,8 @@ install -m 0644 "{tmp_path / 'missing.service'}" \
     assert not (systemd_dir / "later.service").exists()
     assert sorted(item.name for item in systemd_dir.iterdir()) == [
         "NetworkManager.service.d",
-        "jasper-usbgadget-forensics.path",
-        "jasper-usbgadget-forensics.service",
+        "jasper-usbgadget.service",
+        "jasper-usbsink.service",
     ]
     assert list((systemd_dir / "NetworkManager.service.d").iterdir()) == []
     assert not transaction.exists()
@@ -511,7 +510,6 @@ SYSTEMD_DIR="{tmp_path}/systemd"
 STATE_DIR="{tmp_path}/state"
 INSTALL_DIR="{tmp_path}/opt/jasper"
 LOCAL_SBIN_DIR="{tmp_path}/usrlocalsbin"
-APPLE_DONGLE_SERVICE_CARD="auto"
 mkdir -p "$SYSTEMD_DIR" "$STATE_DIR" "$LOCAL_SBIN_DIR"
 {_RM_ESCAPE_GUARD_SHIM.format(tmp_path=tmp_path, rm_log=tmp_path / "rm.log")}
 source "{FRAGMENT}"
@@ -1231,7 +1229,7 @@ _with_unit_install_transaction {stage}
             "_stage_full_unit_files",
             "jasper-voice.service",
             "jasper-input.service",
-            "jasper-enhanced-aec-reconcile.path",
+            "jasper-aec-reconcile.service",
         ),
         (
             "_stage_streambox_unit_files",
@@ -1441,7 +1439,7 @@ python3() {{
     if fault == "late":
         assert str(late) in copies
     if fault in ("verify", None):
-        assert str(systemd / "jasper-headphone-monitor.service") in copies
+        assert str(systemd / "jasper-dac-init.service") in copies
     issued = (tmp_path / "activation.log").read_text().splitlines()
     mutations = [call for call in issued if not call.endswith("systemctl daemon-reload")]
     assert all(call.startswith("committed ") for call in mutations), issued
@@ -1567,14 +1565,7 @@ def _destinations(tmp_path: Path, function: str) -> set[str]:
     }
 
 
-def test_only_the_contained_builder_policy_lands_in_the_install_lib_dir(tmp_path):
-    landed = {
-        Path(destination).name
-        for destination in _destinations(tmp_path, "install_jasper_support_files")
-        if destination.startswith("/usr/local/lib/jasper/install/")
-    }
-    assert landed == {"build-sandbox.sh"}
-    assert landed < {path.name for path in installer_shell_paths()}
+def test_support_files_land_with_the_guardian_first(tmp_path):
     support = _destinations(
         tmp_path / "support", "install_jasper_support_files"
     )

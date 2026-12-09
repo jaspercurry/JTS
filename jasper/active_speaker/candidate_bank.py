@@ -174,11 +174,12 @@ def publish_authored_candidate(candidate: Any, *, root: Path | None = None) -> B
     destination = next((store for store in stores if store.name == state_paths.DEFAULT_CAMPAIGN_ROOT.name), stores[0])
     path = destination / CANDIDATE_ARTIFACT_GLOB.replace("*", bundle_id, 1).replace("*", "authored", 1)
     bundle = path.parents[5]
-    if path.exists():
-        existing = load_candidate_artifact(path)
-        if existing is None or existing.fingerprint != candidate.fingerprint:
+    existing = load_candidate_artifact(path) if path.exists() else None
+    if existing is not None:
+        if existing.fingerprint != candidate.fingerprint:
             raise CandidateBankRefusal("authored_candidate_conflict", f"cannot reuse {path}")
         return BankedCandidate(existing, bundle_id, "authored", path)
+    # A file that no longer loads (an older shape) is rewritten: the path is this candidate's identity.
     info: dict[str, Any] = {
         "bundle_schema_version": BUNDLE_SCHEMA_VERSION,
         "kind": "jts_authored_candidate_bundle",

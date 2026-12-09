@@ -212,10 +212,9 @@ class AssistantOutput:
 
         `MeasurementHold` caps `timeout_sec` at
         `MEASUREMENT_INFLIGHT_DRAIN_SEC`. On timeout the pause and
-        cleanup ownership stay armed and the detailed response reports
-        ``drained=false`` while preserving ``result=ok`` for old callers.
-        Strict callers refuse to capture; the correction caller may keep its
-        explicit proceed-anyway policy and still sends RESUME.
+        cleanup ownership stay armed and the response reports
+        ``drained=false``; the coordinator refuses to capture and still
+        sends RESUME.
 
         Returns without yielding to the event loop when the gate is idle.
         """

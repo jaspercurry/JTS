@@ -172,8 +172,7 @@ Live Pi state without modifying anything:
 | [`scripts/jasper-pipe-probe`](../scripts/jasper-pipe-probe) | Renderer clock-integrity instrument: `gen-wav`/`gen-click` write the probe WAVs, `capture` pulls outputd's post-DSP `:9891` reference tap and writes an `OUT.raw.json` manifest (tap geometry, reject tallies, `all_zero`, `START_MONOTONIC_NS`), `analyze` prints per-second dominant frequency / THD+N / phase-glitch count / pitch-offset ppm (a meter — always exits 0), and `latency` measures one lane's launch-to-tap delay for before/after only. **Exits 4** unless `/var/lib/jasper/build.txt` names this checkout's commit (`--allow-skew` overrides) and **exits 3** when the instrument was blind; an all-zero tap is reported, not failed |
 | `ssh pi@jts.local sudo bash /home/pi/jts/scripts/pi-bundle.sh` | One-shot full diagnostic dump as a tarball |
 
-Read-only `jasper-active-speaker` verbs (the audible commissioning verbs are the
-[operator runbook](tuning-operator-runbook.md)'s):
+Read-only `jasper-active-speaker` verbs (none of them plays sound):
 
 | Verb | What it gives you |
 |---|---|
@@ -182,12 +181,9 @@ Read-only `jasper-active-speaker` verbs (the audible commissioning verbs are the
 | `path-audit --requirements` / `path-audit <evidence.json>` | List or evaluate the audible-path safety checklist. Operator evidence never permits active config loading — `ok_to_load_active_config` stays false without hardware-probe-backed evidence |
 | `path-probe [--current-config <f.yml>] [--output <f>]` | No-audio path-safety evidence. **Omitting `--current-config` writes blocked evidence**, so the gate stays shut rather than passing without a rollback target |
 | `environment-probe [--config <f.yml>] [--json]` | Read ALSA devices and the current/provided config shape, with no playback, reload or mutation |
-| `commission-ramp status [--json]` | Read-only commission-load / ramp / per-driver floor state |
 
 `baseline-reemit`'s **`--endpoint ring` is the FIRST step of the active-ring arm
-and has no rollback**; `--out` is its preview. `--force` there re-stages the
-all-muted anchor mid-commission and is refused by default, because that anchor
-is what `commission-rollback` and `ack --outcome too_loud` reload.
+and has no rollback**; `--out` is its preview.
 
 The [sound server](../jasper/web/sound_setup.py) owns the active-speaker web
 routes. Follow the [operator runbook](tuning-operator-runbook.md) for measurement.

@@ -4,21 +4,20 @@ After=sound.target jasper-camilla.service
 Wants=sound.target jasper-camilla.service
 # See #4123.
 ConditionPathExists=!/run/jasper-install/in_progress
-# jasper-dongle-recover and udev sound-card events can both restart this unit
-# within one hot-plug burst; the default 5-start budget must not be spent
+# udev sound-card events can restart this unit several times within one
+# hot-plug burst; the default 5-start budget must not be spent
 # before the terminal pass that finds the hardware present runs.
 StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
-# activate_managed_chip_aec runs `systemctl restart jasper-aec-init.service`
-# BLOCKING, so aec-init's whole runtime is spent inside this budget. Worst case
-# there is ~55 s (see the derivation at jasper/cli/aec_init.py's
-# OUTPUTD_ENV_SETTLE_SEC), and a SIGTERM here is not a clean park: this script
-# has no trap, so the box would be left deaf with the alignment status stuck at
-# `checking` and the persistent voice-input-absent marker in place.
+# activate_chip runs jasper-aec-init BLOCKING up to twice per pass: run 1
+# (<= 55 s, jasper/cli/aec_init.py OUTPUTD_ENV_SETTLE_SEC) and, after an
+# outputd_env_stale exit, the run the bridge restart pulls in (<= 90 s, its
+# TimeoutStartSec). 55 + 90 + 60 s for the rest of the pass <= 210. A SIGTERM
+# here leaves voice stopped behind the chip_aec_validating marker.
 # tests/test_aec_init.py pins this against the inner bounds.
-TimeoutStartSec=120
+TimeoutStartSec=210
 EnvironmentFile=-/etc/jasper/jasper.env
 EnvironmentFile=-/var/lib/jasper/aec_mode.env
 ExecStart=/usr/local/sbin/jasper-aec-reconcile --reason systemd

@@ -59,7 +59,6 @@ AUDITION_SCHEMA_VERSION = 1
 REFUSE_NO_APPLIED_PROFILE = "audition_no_applied_profile"
 REFUSE_PROFILE_DISPLACED = "audition_applied_profile_displaced"
 REFUSE_MEASUREMENT_ACTIVE = "audition_measurement_session_active"
-REFUSE_COMMISSION_LOAD_ACTIVE = "audition_commission_load_active"
 REFUSE_NO_DURABLE_ANCHOR = "audition_no_durable_anchor"
 REFUSE_EMIT = "audition_emit_refused"
 REFUSE_LOAD = "audition_load_refused"
@@ -178,17 +177,10 @@ def _refuse_if_graph_is_claimed() -> None:
     """
 
     from jasper.active_speaker.session_volume_plan import live_measurement_session  # lazy: import cost — jasper-control and jasper-web load this module
-    from jasper.active_speaker.startup_load import load_commission_load_state  # lazy: the load transaction imports the graph proof
 
     refusal = live_measurement_session(action="auditioning")
     if refusal is not None:
         raise AuditionRefused(REFUSE_MEASUREMENT_ACTIVE, refusal)
-    if load_commission_load_state().get("status") == "loaded":
-        raise AuditionRefused(
-            REFUSE_COMMISSION_LOAD_ACTIVE,
-            "a per-driver commissioning config is armed, so the applied baseline "
-            "is not what is playing; run `jasper-active-speaker commission-rollback` first",
-        )
 
 
 def build_reduced_yaml(

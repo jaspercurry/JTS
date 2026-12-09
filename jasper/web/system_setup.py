@@ -13,8 +13,8 @@ Data and mutations are proxied to jasper-control.
 
 Wake detection lives on /assistant/wake/ — the model picker, the AEC + per-leg
 toggles, and the sensitivity slider all share that page now since they
-share a restart cycle. /system/ carries no operational AEC controls; its
-Software card only offers the optional enhanced-engine installation.
+share a restart cycle. /system/ carries no AEC controls; its Software card
+shows the build, the uptime and the voice provider.
 
 This wizard's job is to render the page shell and proxy the JSON. The UI
 itself is the canonical design system: `canonical_page()` emits the shared
@@ -106,19 +106,10 @@ def _make_handler(
         )
         send_proxy_json(handler, body, status=status)
 
-    def _get_enhanced_aec(handler: BaseHTTPRequestHandler) -> None:
-        status, body = proxy_get(
-            "/aec/enhanced-aec", control_base=control_base, timeout=5.0,
-        )
-        send_proxy_json(handler, body, status=status)
-
     def _post_proxy(handler: BaseHTTPRequestHandler) -> None:
         path = route_path(handler.path)
         body = None
-        if path in (
-            "/audio-quality", "/usb-latency", "/usb-forensics",
-            "/optional-features/enhanced-aec/install",
-        ):
+        if path in ("/audio-quality", "/usb-latency"):
             try:
                 length = int(handler.headers.get("Content-Length") or "0")
             except ValueError:
@@ -128,14 +119,7 @@ def _make_handler(
                 handler.send_error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
                 return
             body = handler.rfile.read(length) if length else b"{}"
-        if path in (
-            "/usb-forensics",
-        ):
-            control_path = path
-        elif path == "/optional-features/enhanced-aec/install":
-            control_path = "/aec/enhanced-aec/install"
-        else:
-            control_path = "/system" + path
+        control_path = "/system" + path
         status, body = proxy_post(
             control_path, control_base=control_base, body=body,
             timeout=120.0 if path == "/usb-latency" else 5.0,
@@ -147,7 +131,6 @@ def _make_handler(
         "/audio": _get_index,
         "/data.json": _get_data,
         "/diagnostics.json": _get_diagnostics,
-        "/optional-features/enhanced-aec": _get_enhanced_aec,
     }
     _POST_ROUTES = {
         "/restart/voice": _post_proxy,
@@ -156,8 +139,6 @@ def _make_handler(
         "/poweroff": _post_proxy,
         "/audio-quality": _post_proxy,
         "/usb-latency": _post_proxy,
-        "/usb-forensics": _post_proxy,
-        "/optional-features/enhanced-aec/install": _post_proxy,
     }
 
     class Handler(BaseHTTPRequestHandler):

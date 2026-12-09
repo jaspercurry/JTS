@@ -535,10 +535,6 @@ class ObservedOutput:
     #: The registry's SHAPE for the observed profile. A composite is routed
     #: onto the paired sink through this, so no profile id is spelled there.
     kind: str = ""
-    #: The mixer control ``jasper-headphone-monitor`` re-pins, taken off the
-    #: profile the box DRIVES. Empty means that profile pins none, which is
-    #: also how the reconciler decides not to run the monitor at all.
-    headphone_control: str = ""
     selected_card_id: str = ""
     child_device_ids: tuple[str, ...] = ()
     apple_card_ids: tuple[str, ...] = ()

@@ -508,7 +508,6 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
         "authored_candidate_conflict": "A different candidate is already banked under this identity.",
         "candidate_malformed": "The candidate is malformed, so it cannot be read.",
         "composition_base_required": "The document names no base: it needs a banked candidate fingerprint, or saved.",
-        "composition_saved_tune_unrepresentable": "The saved driver corrections cannot be rebuilt as a candidate.",
         "gate_sweep_mixed_graphs": "The takes played more than one candidate or graph, so their windows cannot compare.",
     },
     ("measure_bass", "Measure a bass round"): {
@@ -525,7 +524,6 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
         "mic_calibration_vendor_unreachable": "The vendor could not be reached, so nothing was fetched.",
     },
     ("speaker_setup", "Finish the protected speaker setup"): {
-        "audition_commission_load_active": "A per-driver setup config is loaded, so the applied tune is not what plays.",
         "audition_no_applied_profile": "No speaker tune is applied, so there is no graph to reduce.",
         "composition_saved_tune_unavailable": "The saved tune is not available to build on.",
         "driver_passband_unavailable": "The speaker declares no band for its drivers, so a per-driver prescription "
@@ -557,11 +555,10 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
             "candidate_invalid", "candidate_schema_unsupported", "candidate_tampered", "delay_role_ambiguous",
             "delay_role_invalid", "delay_role_unknown", "delay_us_invalid", "delay_us_out_of_range",
             "effective_preset_invalid", "exclusion_evidence_invalid", "exclusion_evidence_malformed",
-            "linearization_invalid", "linearization_malformed", "linearization_outcome_invalid",
-            "linearization_outcome_malformed", "polarity_invalid", "program_id_invalid",
+            "linearization_invalid", "linearization_malformed", "polarity_invalid", "program_id_invalid",
             "rear_calibration_case_unsupported", "rear_calibration_malformed", "rear_calibration_mode_unsupported",
             "role_attenuations_incomplete", "role_attenuations_malformed", "room_correction_invalid",
-            "room_correction_malformed", "source_preset_invalid", "trim_decision_invalid", "trim_decision_malformed",
+            "room_correction_malformed", "source_preset_invalid",
         )},
     },
     ("read_contract", "Read the section's contract"): {
