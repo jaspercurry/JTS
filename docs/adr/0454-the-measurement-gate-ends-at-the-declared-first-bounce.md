@@ -35,8 +35,9 @@
   - The operator declares the rig with `jasper-declare-geometry set` to get a gate from known
     distances.
   - The geometry model holds the room's walls, floor and ceiling only. An arrival from a surface
-    under the speaker or from the cabinet itself (seen at 1.0 to 1.7 ms on the woofer) is inside the
-    gate on both the old and the new code, unless that surface is removed.
+    under the speaker or from the cabinet itself (seen at 1.0 to 1.7 ms on the woofer) comes before
+    the declared first bounce, so it is inside the gate. The old detector ended the window at it on
+    some takes and not on others. To keep it out of a reading, remove the surface.
   - Old banked rounds with `floor_source: measured_reflection` still load; the field is display only.
   - Open measurement questions, for a real session: what the woofer's 1.25 ms (0°) / 1.6 ms (20°)
     arrival is (move the mic 10 to 15 cm in height; absorb or move the surface under the speaker:
