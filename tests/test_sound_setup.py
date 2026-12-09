@@ -2502,15 +2502,41 @@ async def test_active_speaker_baseline_apply_converges_route_before_source_auto(
         assert payload["issues"][-1]["code"] == "output_route_not_ready"
 
 
-async def test_active_speaker_finish_validates_the_graph_before_loading(monkeypatch):
-    apply_calls, _ = _stub_baseline_apply(monkeypatch)
+async def test_setup_apply_refuses_an_invalid_graph_before_any_load(monkeypatch, tmp_path):
+    from jasper.active_speaker.candidate_parts import candidate_from_design_draft
+    from jasper.dsp_control.dsp_apply import CamillaConfigValidationResult, ValidationStatus
+    from jasper.web import correction_crossover_v2_apply as apply_host
+    from tests.test_correction_crossover_v2_endpoints import _FakeApplyCam, _seed_baseline_apply_environment
 
-    payload = await sound_active_speaker._active_speaker_finish_commissioning_payload(
-        candidate=object(), camilla_factory=lambda: FakeCamilla("/tmp/prior.yml"),
-    )
+    topology, _ = _seed_baseline_apply_environment(monkeypatch, tmp_path)
+    monkeypatch.setattr("jasper.sound.settings.saved_sound_layers", lambda: ([], 0.0))
+    events: list[str] = []
 
-    assert payload["status"] == "applied"
-    assert [call["validate_before_load"] for call in apply_calls] == [True]
+    def invalid(path):
+        events.append("validated")
+        return CamillaConfigValidationResult(ValidationStatus.INVALID_CONFIG, str(path))
+
+    class RecordingCam(_FakeApplyCam):
+        async def set_config_file_path(self, path, *, best_effort=False):
+            events.append("loaded")
+            return await super().set_config_file_path(path, best_effort=best_effort)
+
+        async def set_active_config_raw(self, text, *, best_effort=False):
+            events.append("loaded")
+            return True
+
+    monkeypatch.setattr(apply_host, "validate_camilla_config", invalid)
+    cam = RecordingCam()
+    candidate = candidate_from_design_draft(topology, load_design_draft(topology=topology))
+
+    with pytest.raises(CrossoverV2Refused) as refused:
+        await sound_active_speaker._active_speaker_finish_commissioning_payload(
+            candidate=candidate, camilla_factory=lambda: cam,
+        )
+
+    assert refused.value.code == "baseline_config_validation_failed"
+    assert events == ["validated"]
+    assert cam.path is None
 
 
 @pytest.fixture(scope="module")
