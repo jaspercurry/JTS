@@ -26,9 +26,8 @@ from jasper.active_speaker.crossover_v2.gate_sweep import REFUSE_SINGLE_POSE
 from jasper.active_speaker.crossover_v2.round_captures import REFUSE_CAPTURE_UNREADABLE, REFUSE_NO_CAPTURES
 from jasper.active_speaker.measurement_programs import PURPOSE_SPEAKER
 from jasper.active_speaker.repeat_floor import derive_repeat_floor
-from jasper.active_speaker.round_packet import store_banked_evidence
 
-from tests.crossover_v2_banked_round import bank_measure_round
+from tests.crossover_v2_banked_round import bank_measure_round, store_banked_evidence
 from tests.crossover_v2_fixtures import CAPTURE_RECORDS, bank_capture_round
 from tests.run_manifest_fixture import manifest_set, write_bundle_manifest, write_manifest
 # The gate sweep's own pose IRs, reused rather than copied, so a deconvolved
@@ -44,7 +43,7 @@ GRID = np.geomspace(280.0, 16000.0, 90)
 
 
 def _make_round_dir(tmp_path: Path, name: str, *, take: bool = False) -> Path:
-    """One banked round directory, in the tree ``bank-crossover-round.sh``
+    """One banked round directory, in the tree ``round_bank.bank_round``
     produces: ``<round-dir>/bundle/<session>/evidence/v1/artifacts/crossover_v2/<capture>/``.
     ``take`` banks one design-axis take with its summed curve."""
     round_dir = tmp_path / name

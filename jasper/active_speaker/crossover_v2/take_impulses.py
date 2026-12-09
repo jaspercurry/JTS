@@ -78,8 +78,7 @@ def write_take_impulses(
     relative = f"{IMPULSES_DIR}/{take_id}.npz"
     atomic_write_bytes(bundle_dir / relative, buffer.getvalue(), mode=BUNDLE_FILE_MODE)
     entry = record_artifact(
-        bundle_dir, relative, kind=IMPULSES_KIND, sensitivity="derived", recomputable=True,
-        generated_by=__name__, dependencies=[recording] if recording else (),
+        bundle_dir, relative, kind=IMPULSES_KIND, dependencies=[recording] if recording else (),
     )
     return {
         "schema": IMPULSES_SCHEMA,

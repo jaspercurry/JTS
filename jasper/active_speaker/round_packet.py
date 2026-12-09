@@ -55,18 +55,6 @@ def banked_evidence(inputs: RoundInputs) -> tuple[dict[str, Any], Exception | No
     return {"packet_fingerprint": evidence.get("packet_fingerprint"), EVIDENCE_KEY: fingerprinted(evidence)}, None
 
 
-def store_banked_evidence(round_dir: Path) -> Exception | None:
-    """Store a round's evidence in its ``packet.json`` when a bank other than
-    :func:`write_round_packet` banks it, keeping what the file already holds.
-    It names its round as that bank does: a packet's bass evidence binds on ``round_id``.
-    A file it creates takes this build's ``schema``; one another bank wrote keeps its own."""
-    stored, error = banked_evidence(round_inputs(round_dir))
-    path = round_dir / PACKET_FILENAME
-    packet = json.loads(path.read_text()) if path.is_file() else {}
-    atomic_write_json(path, {"schema": ROUND_PACKET_SCHEMA, "round_id": round_dir.name, **packet, **stored})
-    return error
-
-
 def _refusal_code(exc: Exception, fallback: str) -> str:
     return getattr(exc, "reason", None) or getattr(exc, "code", None) or fallback
 

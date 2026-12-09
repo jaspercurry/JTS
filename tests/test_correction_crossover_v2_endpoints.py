@@ -45,7 +45,7 @@ from unittest.mock import AsyncMock
 import numpy as np
 import pytest
 
-from jasper.active_speaker.bundles import CAPTURE_KIND_SEQUENTIAL, open_bundle
+from jasper.active_speaker.bundles import open_bundle
 from jasper.platform.atomic_io import env_lock_path, flock_held
 from jasper.active_speaker.crossover_v2.door import IsolationHold, level_window
 from jasper.active_speaker.session_volume_plan import SessionVolumeOpenResult, SessionVolumeRestoreResult
@@ -57,7 +57,6 @@ from jasper.audio_measurement.evidence_identity import json_fingerprint
 from jasper.active_speaker.crossover_v2.conductor_context import V2ConductorContext
 from jasper.active_speaker.crossover_v2.journey import (
     PHASE_CHECK,
-    PHASE_LATERAL,
     PHASE_MEASURE,
     PHASE_VERIFY,
 )
@@ -296,14 +295,7 @@ def test_position_retention_survives_a_retake_through_the_real_evidence_store(
 def test_retained_position_is_recorded_in_the_bundle_it_was_written_into(
     tmp_path,
 ):
-    """A retained take is findable from the bundle's own metadata.
-
-    Before this, the seam wrote the WAV straight to the bundle-relative path
-    it minted and registered it nowhere: ``info.json`` reported
-    ``summed_captures: []`` and ``artifact_manifest.json`` listed only
-    ``info.json`` itself, so a bundle carrying tens of MB of real audio did
-    not describe any of it.
-    """
+    """A retained take's WAV is entered in the bundle's artifact manifest."""
     from jasper.active_speaker.bundles import open_bundle
     from jasper.active_speaker.commissioning_evidence_store import (
         CommissioningEvidenceStore,
@@ -337,23 +329,12 @@ def test_retained_position_is_recorded_in_the_bundle_it_was_written_into(
     )
 
     assert bank_id, "the record must bank, or the WAV assertions below are vacuous"
-    entries = json.loads((bundle_dir / "info.json").read_text())["summed_captures"]
-    assert len(entries) == 1
-    entry = entries[0]
-    assert entry["group"] == f"{PHASE_VERIFY}_04_a04"
-    assert (bundle_dir / entry["artifact_path"]).read_bytes() == take
-    assert (bundle_dir / entry["capture_json_path"]).is_file()
-
     manifest = json.loads((bundle_dir / "artifact_manifest.json").read_text())
-    recorded = {
-        artifact["path"]: artifact for artifact in manifest["artifacts"]
-    }
-    assert entry["artifact_path"] in recorded
-    assert entry["capture_json_path"] in recorded
-    assert recorded[entry["artifact_path"]]["byte_size"] == len(take)
-    assert recorded[entry["artifact_path"]]["sha256"] == hashlib.sha256(
-        take
-    ).hexdigest()
+    wav, = (artifact for artifact in manifest["artifacts"]
+            if artifact["kind"] == "jts_active_speaker_capture_wav")
+    assert (bundle_dir / wav["path"]).read_bytes() == take
+    assert wav["byte_size"] == len(take)
+    assert wav["sha256"] == hashlib.sha256(take).hexdigest()
 
 
 def _bundle_store(tmp_path):
@@ -374,62 +355,6 @@ def _bundle_store(tmp_path):
     return CommissioningEvidenceStore.open(
         Path(info["bundle_dir"]), expected_session_id=info["session_id"]
     )
-
-
-@pytest.mark.parametrize(
-    ("phase", "expected_kind"),
-    [
-        (PHASE_CHECK, CAPTURE_KIND_SEQUENTIAL),
-        (PHASE_MEASURE, CAPTURE_KIND_SEQUENTIAL),
-        (PHASE_LATERAL, CAPTURE_KIND_SEQUENTIAL),
-        (PHASE_VERIFY, "summed"),
-    ],
-)
-def test_a_banked_take_records_the_kind_its_phase_actually_played(
-    tmp_path: Path, phase: str, expected_kind: str,
-) -> None:
-    """CHECK, MEASURE and LATERAL play ONE recording that steps through every
-    driver in turn, which is neither a single driver nor a simultaneous sum.
-    They were banked as ``summed`` only because the taxonomy had no third
-    value; now they are banked as what they are. A lateral pose's drivers take
-    belongs with the other two: it plays MEASURE's composer, the same stimulus
-    under a third name. VERIFY really does play one summed sweep and keeps the
-    old label.
-    """
-
-    store = _bundle_store(tmp_path)
-    bundle_dir = Path(store.bundle_dir)
-    bank = retained_take_writer(store, "cap_kind_session", asyncio.run)
-
-    class _Result:
-        wav = b"take-bytes"
-
-    # A lateral pose names its prompted spot ``pose_id``; every other phase
-    # calls it ``position_id``. The two vocabularies
-    # ``crossover_v2_banked_round._take_identity`` keeps apart, so the lateral
-    # row drives the shape a pose really banks.
-    id_key = "pose_id" if phase == PHASE_LATERAL else "position_id"
-    bank(
-        _Result(),
-        {
-            id_key: f"{phase}_00",
-            "phase": phase,
-            "index": 0,
-            "attempt": 1,
-            "take_id": f"{phase}_00_a01",
-            "measure_kind": "",
-            "prompt": "",
-            "wide": False,
-            "captured_at": 1.0,
-            "session_id": "cap_kind_session",
-            "wav_sha256": "d" * 64,
-        },
-    )
-
-    info = json.loads((bundle_dir / "info.json").read_text())
-    # Every kind here shares one list — the recorded kind is the only thing
-    # that tells the three apart, which is why it is written at all.
-    assert [e["kind"] for e in info["summed_captures"]] == [expected_kind]
 
 
 def test_an_old_state_file_with_retired_blocks_loads_and_drops_them(monkeypatch):

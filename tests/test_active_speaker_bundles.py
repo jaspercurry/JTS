@@ -5,7 +5,7 @@
 """Tests for the active-speaker commissioning bundle (jasper/active_speaker/bundles.py).
 
 Covers: info.json's required fields, artifact manifest mechanics (owned by
-jasper.audio_measurement.bundles), the capture/apply write paths, retention,
+jasper.audio_measurement.bundles), the capture write path, retention,
 and the fail-soft contract — a bundle write failure must never block the
 capture/apply path recording it.
 """
@@ -43,50 +43,14 @@ def _open(tmp_path: Path, **kwargs):
     )
 
 
-def _summed_payload(*, group: str = "mono", fc_hz: float = 2500.0) -> dict:
-    return {
-        "verdict": "blend_ok",
-        "outcome": "blend_ok",
-        "recorded": True,
-        "skipped_reason": None,
-        "crossover_fc_hz": fc_hz,
-        "acoustic": {
-            "kind": "jts_active_speaker_summed_acoustics",
-            "verdict": "blend_ok",
-        },
-        "excitation": {
-            "schema_version": 1,
-            "scope": "sweep_plus_applied_full_layer_a_graph",
-        },
-        "placement_proof": {
-            "schema_version": 1,
-            "policy_id": "summed_listening_position_v1",
-        },
-        "measurement": {
-            "validation_id": "val-1",
-            "speaker_group_id": group,
-            "validated": True,
-        },
-    }
-
-
-def _register(
-    bundle_dir: Path,
-    *,
-    kind: str,
-    payload: dict,
-    relative_path: str | None = None,
-    wav_bytes: int = 64,
-) -> dict | None:
+def _register(bundle_dir: Path) -> dict | None:
     """Write a WAV into the bundle, as a wired take does, then register it."""
 
-    relative = relative_path or bundles.capture_artifact_relpath(kind, "mono")
+    relative = bundles.capture_artifact_relpath("summed", "mono")
     wav = bundle_dir / relative
     wav.parent.mkdir(parents=True, exist_ok=True)
-    wav.write_bytes(b"\x00" * wav_bytes)
-    return bundles.register_capture(
-        bundle_dir, kind=kind, relative_path=relative, payload=payload
-    )
+    wav.write_bytes(b"\x00" * 64)
+    return bundles.register_capture(bundle_dir, relative_path=relative)
 
 
 # --------------------------------------------------------------------------
@@ -123,7 +87,6 @@ def test_open_bundle_writes_every_required_info_field(tmp_path: Path) -> None:
         "policy_id": "driver_same_distance_v1",
         "acknowledged": False,
     }
-    assert info["summed_captures"] == []
     assert info["verification"] is None
 
     # Persisted to disk, not just returned in-memory.
@@ -143,8 +106,7 @@ def test_open_bundle_info_json_is_a_manifest_artifact(tmp_path: Path) -> None:
     paths = {entry["path"] for entry in manifest["artifacts"]}
     assert "info.json" in paths
     entry = next(e for e in manifest["artifacts"] if e["path"] == "info.json")
-    assert entry["kind"] == "metadata"
-    assert entry["sensitivity"] == "config"
+    assert entry["kind"] == "jts_active_speaker_bundle_info"
     assert len(entry["sha256"]) == 64
     assert entry["byte_size"] == (bundle_dir / "info.json").stat().st_size
 
@@ -257,37 +219,8 @@ def test_open_bundle_returns_none_and_warns_on_write_failure(
 
 
 # --------------------------------------------------------------------------
-# attach_comparison_set / mark_state
+# mark_state
 # --------------------------------------------------------------------------
-
-
-def test_attach_comparison_set_backfills_fingerprint(tmp_path: Path) -> None:
-    info = _open(tmp_path)
-    bundle_dir = Path(info["bundle_dir"])
-
-    updated = bundles.attach_comparison_set(
-        bundle_dir,
-        comparison_set_id="cs-1",
-        comparison_set_fingerprint="f" * 64,
-    )
-
-    assert updated["fingerprints"]["comparison_set_id"] == "cs-1"
-    assert updated["fingerprints"]["comparison_set_fingerprint"] == "f" * 64
-    reloaded = bundles._read_info(bundle_dir)
-    assert reloaded["fingerprints"]["comparison_set_fingerprint"] == "f" * 64
-
-
-def test_attach_comparison_set_is_fail_soft_for_missing_bundle(
-    tmp_path: Path, caplog
-) -> None:
-    with caplog.at_level(logging.WARNING):
-        result = bundles.attach_comparison_set(
-            tmp_path / "does-not-exist",
-            comparison_set_id="cs-1",
-            comparison_set_fingerprint="f" * 64,
-        )
-    assert result is None
-    event_fields(caplog, "active_speaker.bundle_write_failed")
 
 
 @pytest.mark.parametrize("state", ["proposal_ready", "closed"])
@@ -308,143 +241,40 @@ def test_mark_state_validates_enum(tmp_path: Path, state: str) -> None:
 # --------------------------------------------------------------------------
 
 
-def test_register_capture_records_wav_and_json_with_dependencies(
+def test_register_capture_enters_the_wav_in_the_manifest_and_leaves_info_alone(
     tmp_path: Path,
 ) -> None:
     info = _open(tmp_path)
     bundle_dir = Path(info["bundle_dir"])
-    relative = "summed/pre_minted_name.wav"
+    before = (bundle_dir / "info.json").read_bytes()
 
-    entry = _register(
-        bundle_dir, kind="summed", payload=_summed_payload(), relative_path=relative
-    )
+    entry = _register(bundle_dir)
 
     assert entry is not None
-    assert entry["artifact_path"] == relative
-    wav_path = bundle_dir / entry["artifact_path"]
-    json_path = bundle_dir / entry["capture_json_path"]
-    assert json_path.is_file()
-
-    manifest = read_artifact_manifest(bundle_dir)
-    assert manifest["bundle_schema_version"] == bundles.BUNDLE_SCHEMA_VERSION
-    by_path = {a["path"]: a for a in manifest["artifacts"]}
-    assert entry["artifact_path"] in by_path
-    wav_entry = by_path[entry["artifact_path"]]
-    assert wav_entry["kind"] == "capture_wav"
-    assert wav_entry["sensitivity"] == "private_raw_audio"
-    assert wav_entry["byte_size"] == wav_path.stat().st_size
-    assert len(wav_entry["sha256"]) == 64
-
-    json_entry = by_path[entry["capture_json_path"]]
-    assert json_entry["kind"] == "capture_analysis"
-    assert json_entry["sensitivity"] == "derived"
-    assert json_entry["dependencies"] == [entry["artifact_path"]]
-
-
-def test_register_capture_appends_compact_entry_to_summed_captures(
-    tmp_path: Path,
-) -> None:
-    info = _open(tmp_path)
-    bundle_dir = Path(info["bundle_dir"])
-    payload = _summed_payload(fc_hz=2500.0)
-    payload["placement_proof"].update(
-        {"accepted": True, "policy_id": info["placement"]["policy_id"]}
-    )
-
-    entry = _register(bundle_dir, kind="summed", payload=payload)
-
-    reloaded = bundles._read_info(bundle_dir)
-    assert reloaded["summed_captures"] == [entry]
-    assert entry["kind"] == "summed"
-    assert entry["group"] == "mono"
-    assert entry["verdict"] == "blend_ok"
-    assert entry["outcome"] == "blend_ok"
-    assert entry["quality"] == payload["acoustic"]
-    assert entry["excitation"] == payload["excitation"]
-    assert entry["placement_ack"] == payload["placement_proof"]
-    assert entry["measurement_id"] == "val-1"
-    assert entry["crossover_fc_hz"] == 2500.0
-    assert entry["artifact_path"].startswith("summed/")
-    assert reloaded["placement"]["acknowledged"] is True
-
-
-def test_register_capture_does_not_acknowledge_unaccepted_or_wrong_policy_proof(
-    tmp_path: Path,
-) -> None:
-    for suffix, accepted, policy in (
-        ("unaccepted", False, "driver_same_distance_v1"),
-        ("wrong-policy", True, "summed_listening_position_v1"),
-    ):
-        info = _open(tmp_path / suffix)
-        bundle_dir = Path(info["bundle_dir"])
-        payload = _summed_payload()
-        payload["placement_proof"].update(
-            {
-                "accepted": accepted,
-                "policy_id": policy,
-            }
-        )
-        _register(bundle_dir, kind="summed", payload=payload)
-
-        assert bundles._read_info(bundle_dir)["placement"]["acknowledged"] is False
-
-
-def test_register_capture_resolves_group_from_top_level_without_a_nested_measurement(
-    tmp_path: Path,
-) -> None:
-    """A wired take registers its group at the top level with no nested
-    measurement record; register_capture must still file it under that group."""
-
-    info = _open(tmp_path)
-    bundle_dir = Path(info["bundle_dir"])
-    payload = {
-        "speaker_group_id": "mono",
-        "phase": "measure",
-        "measurement_status": "captured",
-    }
-
-    entry = _register(
-        bundle_dir, kind=bundles.CAPTURE_KIND_SEQUENTIAL, payload=payload
-    )
-
-    assert entry is not None
-    assert entry["kind"] == bundles.CAPTURE_KIND_SEQUENTIAL
-    assert entry["group"] == "mono"
-    assert entry["outcome"] is None
-    assert entry["measurement_id"] is None
-
-
-def test_register_capture_rejects_unsupported_kind(tmp_path: Path) -> None:
-    info = _open(tmp_path)
-    bundle_dir = Path(info["bundle_dir"])
-
-    result = _register(bundle_dir, kind="bogus", payload=_summed_payload())
-    assert result is None
+    by_path = {a["path"]: a for a in read_artifact_manifest(bundle_dir)["artifacts"]}
+    assert by_path[entry["path"]] == entry
+    assert entry["kind"] == "jts_active_speaker_capture_wav"
+    assert entry["byte_size"] == (bundle_dir / entry["path"]).stat().st_size
+    assert len(entry["sha256"]) == 64
+    assert (bundle_dir / "info.json").read_bytes() == before
 
 
 def test_register_capture_is_fail_soft_when_info_json_is_missing(
     tmp_path: Path, caplog
 ) -> None:
-    """The pinned promise: a bundle-dir write failure never blocks the
-    capture path. Here the bundle directory exists (so the WAV's manifest
-    entry succeeds) but has no info.json — register_capture must still
-    return None + WARN, mid-write, rather than raise once it reaches the
-    sidecar/info.json step."""
+    """A bundle-dir write failure never blocks the capture path: a directory
+    with no info.json has no bundle schema, so the WAV is not entered."""
 
     bundle_dir = tmp_path / "partial-bundle"
     bundle_dir.mkdir()
 
     with caplog.at_level(logging.WARNING):
-        result = _register(bundle_dir, kind="summed", payload=_summed_payload())
+        result = _register(bundle_dir)
 
     assert result is None
     fields = event_fields(caplog, "active_speaker.bundle_write_failed")
     assert fields["op"] == "register_capture"
-    assert (
-        read_artifact_manifest(bundle_dir)["bundle_schema_version"]
-        == bundles.LEGACY_PARTIAL_BUNDLE_SCHEMA_VERSION
-        == 5
-    )
+    assert not (bundle_dir / "artifact_manifest.json").exists()
 
 
 # --------------------------------------------------------------------------
@@ -489,21 +319,6 @@ def test_list_bundles_treats_missing_sessions_dir_as_empty(
     tmp_path: Path,
 ) -> None:
     assert bundles.list_bundles(tmp_path / "missing") == []
-
-
-def test_summarize_bundle_reports_counts_and_size(tmp_path: Path) -> None:
-    info = _open(tmp_path)
-    bundle_dir = Path(info["bundle_dir"])
-    _register(
-        bundle_dir, kind="summed", payload=_summed_payload(), wav_bytes=256 * 1024
-    )
-
-    summary = bundles.summarize_bundle(bundle_dir)
-
-    assert summary["summed_capture_count"] == 1
-    assert summary["bundle_size_bytes"] >= 256 * 1024
-    assert summary["has_artifact_manifest"] is True
-    assert summary["artifact_count"] >= 2  # info.json + the WAV (+ its JSON)
 
 
 def test_summarize_bundle_raises_for_non_directory(tmp_path: Path) -> None:

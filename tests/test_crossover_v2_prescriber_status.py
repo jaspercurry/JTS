@@ -47,7 +47,7 @@ from jasper.active_speaker.crossover_v2.evidence_packet import CLASSIFICATION_AR
 from jasper.active_speaker.crossover_v2.refusal_copy import REASON_REGISTRY
 from jasper.active_speaker.driver_safety import DriverSafetyProfileError
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverAlignment
-from jasper.active_speaker.round_packet import store_banked_evidence
+from tests.crossover_v2_banked_round import store_banked_evidence
 from jasper.audio_measurement.evidence_reasons import TAKE_CURVES_NOT_BANKED, unavailable
 from jasper.cli import crossover_prescriber as cli
 from jasper.cli import round_views

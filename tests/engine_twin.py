@@ -393,8 +393,7 @@ def retained_take_writer(store, capture_session_id, run_async):
     records = CapturedRecordStore(_record_store(store, capture_session_id), None)
     def bank(result, metadata):
         answer = place_wired_answer(
-            Path(store.bundle_dir), WiredCaptureAnswer(wav=result.wav),
-            phase=metadata.get("phase", ""), group=metadata.get("take_id", ""),
+            Path(store.bundle_dir), WiredCaptureAnswer(wav=result.wav), group=metadata.get("take_id", ""),
         ) if isinstance(getattr(result, "wav", None), bytes) else None
         return run_async(records.bank_answer(metadata, answer))
     return bank

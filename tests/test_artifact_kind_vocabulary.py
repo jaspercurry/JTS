@@ -8,9 +8,7 @@
 into one flat space. This holds both halves of the rule
 :mod:`jasper.audio_measurement.bundles` now states:
 
-* a NEW kind carries its owner (``jts_<owner>_<name>``), while the kinds
-  written before the rule are grandfathered and never renamed — banked
-  bundles are durable evidence with no migration mechanism;
+* a kind carries its owner (``jts_<owner>_<name>``);
 * a reader that meets an unknown kind degrades readably and never raises,
   which is what makes tightening the write side safe without touching a
   single bundle on disk.
@@ -91,13 +89,6 @@ def test_unnamespaced_new_kinds_are_refused(kind: str) -> None:
     assert "jts_<owner>_<name>" in str(excinfo.value)
 
 
-@pytest.mark.parametrize("kind", sorted(bundles.LEGACY_UNNAMESPACED_KINDS))
-def test_every_grandfathered_kind_is_still_writable(kind: str) -> None:
-    """The exemption is what keeps banked bundles un-migrated."""
-
-    assert bundles.validate_artifact_kind(kind) == kind
-
-
 @pytest.mark.parametrize("kind", ["", None, 7])
 def test_a_kind_must_be_a_non_empty_string(kind: object) -> None:
     with pytest.raises(bundles.BundleError):
@@ -138,7 +129,7 @@ def _kind_literals_written_under(package: Path) -> dict[str, str]:
 
 
 def test_no_production_writer_adds_an_unnamespaced_kind() -> None:
-    """The closed legacy set stays closed, across paths no test runs."""
+    """Every literal kind is namespaced, across paths no test runs."""
 
     written = _kind_literals_written_under(REPO_ROOT / "jasper")
     assert written, "found no kind= writers — the AST walk is looking wrong"
@@ -147,22 +138,11 @@ def test_no_production_writer_adds_an_unnamespaced_kind() -> None:
         kind: site
         for kind, site in written.items()
         if not bundles.is_namespaced_kind(kind)
-        and kind not in bundles.LEGACY_UNNAMESPACED_KINDS
     }
     assert offenders == {}, (
-        "new artifact kinds must be namespaced as jts_<owner>_<name>: "
+        "artifact kinds must be namespaced as jts_<owner>_<name>: "
         + ", ".join(f"{kind!r} at {site}" for kind, site in sorted(offenders.items()))
     )
-
-
-def test_the_legacy_set_has_no_entry_nothing_writes() -> None:
-    """Grandfathering a kind no writer emits would be dead vocabulary."""
-
-    written = set(_kind_literals_written_under(REPO_ROOT / "jasper"))
-    unwritten = {
-        kind for kind in bundles.LEGACY_UNNAMESPACED_KINDS if kind not in written
-    }
-    assert unwritten == set(), f"grandfathered but never written: {sorted(unwritten)}"
 
 
 # --------------------------------------------------------------------------
@@ -180,20 +160,10 @@ def _bundle_with_unknown_kind(tmp_path: Path) -> Path:
         "info.json",
         {"bundle_schema_version": 5},
         kind="jts_active_speaker_metadata",
-        sensitivity="debug_safe",
-        recomputable=False,
-        generated_by="tests",
     )
     payload = bundle / "mystery.json"
     payload.write_text(json.dumps({"from": "a newer JTS"}))
-    bundles.record_artifact(
-        bundle,
-        payload,
-        kind=UNKNOWN_KIND,
-        sensitivity="debug_safe",
-        recomputable=True,
-        generated_by="tests",
-    )
+    bundles.record_artifact(bundle, payload, kind=UNKNOWN_KIND)
     return bundle
 
 

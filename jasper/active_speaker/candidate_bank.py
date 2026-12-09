@@ -187,14 +187,11 @@ def publish_authored_candidate(candidate: Any, *, root: Path | None = None) -> B
         "started_at": time.time(),
         "measurement_status": "unmeasured",
         "purpose": "candidate_composition",
-        "summed_captures": [],
         "verification": None,
     }
     for relative, payload in (("info.json", info), (str(path.relative_to(bundle)), candidate.to_dict())):
         write_json_artifact(
             bundle, relative, payload, kind=payload["kind"],
-            sensitivity="config", recomputable=False,
-            generated_by="active_speaker.candidate_parts",
             schema_version=BUNDLE_SCHEMA_VERSION, file_mode=BUNDLE_FILE_MODE,
         )
     reopened = load_candidate_artifact(path)

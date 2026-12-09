@@ -41,7 +41,6 @@ from jasper.active_speaker.commissioning_evidence_store import EVIDENCE_ROOT
 from jasper.active_speaker.wizard_client import WizardClient
 from jasper.active_speaker.crossover_v2 import harmonic_evidence, prescription_document, room_selection
 from jasper.active_speaker.crossover_v2.refusal_copy import refusal_copy_for
-from jasper.active_speaker.round_packet import store_banked_evidence
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
 from jasper.active_speaker.round_view_artifacts import CATALOG
 from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable
@@ -52,6 +51,7 @@ from tests.crossover_v2_banked_round import (
     bank_measure_round,
     bank_seat_round,
     bank_verify_round,
+    store_banked_evidence,
 )
 from jasper.platform.json_fields import sha256_file
 from tests.crossover_v2_fixtures import bank_capture_round

@@ -10,8 +10,7 @@ the round-views and forward-model suites.
 
 **The two shapes are DISJOINT, and that is the finding they exist to hold.**
 ``jasper.web.correction_crossover_v2``'s own words: *"stage 2 opens a new
-bundle under a new capture session id"*. So one ``bank-crossover-round.sh`` run
-banks ONE stage, and:
+bundle under a new capture session id"*. So one bank banks ONE stage, and:
 
 * :func:`bank_measure_round` — stage 1. CHECK, the design-axis MEASURE take
   carrying both per-driver solos, the lateral walk pose(s), and the ENTRY BASELINE.
@@ -50,6 +49,7 @@ from typing import Any, Mapping, Sequence
 import numpy as np
 
 from jasper.audio_measurement.bundles import record_artifact
+from jasper.platform.atomic_io import atomic_write_json
 from jasper.audio_measurement.calibration import store_calibration
 from jasper.audio_measurement.wired_capture import WiredMicDevice, WiredRecording, mint_wired_answer
 from jasper.active_speaker.capture_provenance import CaptureProvenance, CaptureProvenanceRecorder
@@ -89,6 +89,8 @@ from jasper.active_speaker.crossover_v2.journey import (
 from jasper.active_speaker.crossover_v2.record_store import (
     BankedRecordStore,
 )
+from jasper.active_speaker.crossover_v2.round_inputs import PACKET_FILENAME, ROUND_PACKET_SCHEMA, round_inputs
+from jasper.active_speaker.round_packet import banked_evidence
 
 from tests.active_speaker_fixtures import mono_output_topology
 
@@ -107,6 +109,7 @@ __all__ = [
     "bank_measure_round",
     "bank_seat_round",
     "bank_verify_round",
+    "store_banked_evidence",
 ]
 
 
@@ -202,9 +205,9 @@ def _open_round(
 ) -> tuple[Path, BankedRecordStore, str]:
     """``<round-dir>/bundle/<round_id>/`` with a real evidence store on it.
 
-    The directory layout is ``bank-crossover-round.sh``'s: the whole session
-    bundle untarred under ``bundle/``, with the flow state written beside it
-    by the callers below. ``round_id`` is the bundle's session id, the name
+    The directory layout is ``round_bank.bank_round``'s: the whole session
+    bundle under ``bundle/``, with the flow state written beside it by the
+    callers below. ``round_id`` is the bundle's session id, the name
     ``round_bank.bank_round`` files the round under.
     """
     round_dir = Path(root) / name
@@ -234,8 +237,18 @@ def _bank(store: BankedRecordStore, *records: Mapping[str, Any]) -> None:
 
 
 def _state() -> dict[str, Any]:
-    """The flow state ``bank-crossover-round.sh`` drops beside the bundle."""
+    """The flow state a bank drops beside the bundle."""
     return {"session_id": _CAPTURE_SESSION_ID}
+
+
+def store_banked_evidence(round_dir: Path) -> Exception | None:
+    """Store a fixture round's evidence in its ``packet.json``, keeping what the
+    file already holds, as ``round_packet.write_round_packet`` names it."""
+    stored, error = banked_evidence(round_inputs(round_dir))
+    path = round_dir / PACKET_FILENAME
+    packet = json.loads(path.read_text()) if path.is_file() else {}
+    atomic_write_json(path, {"schema": ROUND_PACKET_SCHEMA, "round_id": round_dir.name, **packet, **stored})
+    return error
 
 
 # --------------------------------------------------------------------------- #
@@ -729,8 +742,7 @@ def _seat_capture(
     signal = np.concatenate((np.zeros(800), signal, np.zeros(5000)))
     wav, _ = encode_wav_s32((signal * (2**31 - 1)).astype(np.int32), sample_rate_hz=program.sample_rate_hz)
     artifact = store.evidence.publish_raw_artifact(f"seat-{index}.wav", wav)
-    record_artifact(store.evidence.bundle_dir, artifact.relative_path, kind="jts_measurement_capture",
-                    sensitivity="raw_audio", recomputable=False, generated_by=__name__)
+    record_artifact(store.evidence.bundle_dir, artifact.relative_path, kind="jts_measurement_capture")
     return {"wav_path": artifact.relative_path, "wav_sha256": artifact.sha256,
             "program": program.to_dict(), "measurement_status": "captured",
             "graph_scope": "candidate", "candidate_id": "fixture-speaker"}
@@ -855,7 +867,7 @@ def bank_executor_take(root, monkeypatch, *, program=None, raw_record=None, anal
                                   model_key="minidsp_umik2", model_label="miniDSP UMIK-2"),
             setup={"calibration": {"mode": "stored", "calibration_id": calibration.calibration_id,
                                     "model": calibration.model}}), program=program.to_dict())
-        answer = place_wired_answer(store.bundle_dir, answer, phase=program.phase, group=program.phase)
+        answer = place_wired_answer(store.bundle_dir, answer, group=program.phase)
         provenance = CaptureProvenanceRecorder()
 
         def take_answer():

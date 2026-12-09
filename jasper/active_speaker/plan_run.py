@@ -10,7 +10,7 @@ import logging
 import sys
 import time
 from contextlib import AbstractAsyncContextManager, AsyncExitStack
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import dataclass, field, replace
 from itertools import accumulate, groupby
 from collections import Counter
 from functools import partial
@@ -19,7 +19,6 @@ from types import SimpleNamespace
 from typing import Any, Awaitable, Callable, Mapping, Sequence
 
 from jasper.platform.log_event import log_event
-from jasper.audio_measurement.evidence_identity import json_fingerprint
 from jasper.audio_measurement.mic_identity import SUPPORTED_MODELS
 from jasper.audio_measurement.program import ExcitationProgram, KIND_PILOT, KIND_SUMMED_SWEEP, KIND_SWEEP, is_level_probe
 from jasper.audio_measurement.program_analysis import ProgramAnalysis
@@ -96,15 +95,6 @@ def spl_watch(*, ceiling_db_spl: float, sensitivity: Any | None, device: Any) ->
         )
     channel = int(SUPPORTED_MODELS[device.model_key].get("capture_channel", 0))
     return WiredSplMonitor(sensitivity, ceiling_db_spl, channel), spl_monitor_note(ceiling_db_spl)
-
-
-def request_fingerprint(request: AngleCaptureRequest) -> str:
-    """This walk's identity: sha256 over ``AngleCaptureRequest.to_dict()``.
-
-    The inline plan and manifest use the same document without a clock, so
-    two runs of one walk fingerprint alike, and an edited stop does not.
-    """
-    return json_fingerprint(request.to_dict())
 
 
 @dataclass
@@ -269,14 +259,8 @@ async def run_plan(
 ) -> RunManifest:
     from .candidate_parts import baseline_candidate_id  # lazy: baseline composition loads DSP analysis
 
-    manifest.request_fingerprint = request_fingerprint(request)
     manifest.preset, manifest.layout = request.program, request.layout
     manifest.spl_monitor = spl_monitor
-    manifest.asked = {
-        "poses": list({stop.pose.place: _pose(stop) for stop in request.stops}.values()),
-        "candidates": list(request.candidates or ("base",)),
-        "mover": request.mover, "level": asdict(request.level),
-    }
     manifest.planned = [_planned_row(index, stop) for index, stop in enumerate(request.stops, 1)]
     try:
         resolve_request(request)
@@ -333,7 +317,7 @@ async def run_plan(
                                     **position_screen_keys(resolved_stop.prompt), **screens.get(index + 1, {})})
             work.append(_Work(played_spec, stop, pose_index, config, len(expanded_rows), entry, rule, level_set))
     return await _run(work, session=session, door=door, level=level, manifest=manifest, analyze=analyze, gate=gate,
-                      aborts=aborts, signals=signals or RunSignals(),
+                      mover=request.mover, aborts=aborts, signals=signals or RunSignals(),
                       clock=clock, gain_ceiling_db=gain_ceiling_db, admit=admit, assessor=assessor, measure=measure)
 
 
@@ -365,7 +349,7 @@ async def _grant(gate: PositionGate | None, index: int, attempt: int, entry: Any
 
 async def _run(
     work: Sequence[_Work], *, session: TuningSession | None, manifest: RunManifest, analyze: Analyze,
-    door: RunDoor | None = None, level: float | None = None,
+    door: RunDoor | None = None, level: float | None = None, mover: str,
     gate: PositionGate | None, aborts: Mapping[type[BaseException], str], signals: RunSignals,
     clock: Callable[[], float], gain_ceiling_db: Mapping[str, float] | None,
     admit: Callable[[int, int, Any, SlotAttempts], None] | None = None,
@@ -486,7 +470,7 @@ async def _run(
     verdict: TakeVerdict | None = None
     schedule: dict[str, Any] = schedule_facts([(item.stop["pose"], playing[index] if index == probe_at else item.spec)
                                                for index, item in enumerate(work)], door.program_for_spec,
-                              mover=manifest.asked["mover"], program=manifest.preset or "") if door and door.program_for_spec else {"poses": len(ledgers)}
+                              mover=mover, program=manifest.preset or "") if door and door.program_for_spec else {"poses": len(ledgers)}
     sweep_offsets = list(accumulate(schedule.get("work_sweeps", [0] * len(work)), initial=0))
     progress: dict[str, Any] = {}
     stack, window = AsyncExitStack(), AsyncExitStack()

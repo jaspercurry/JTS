@@ -426,9 +426,9 @@ CH340-attached turntable. Read the adapter's
 
 ## Crossover-v2 round banking
 
-`bash scripts/bank-crossover-round.sh <dest-dir> [session-id]` pulls one
-round's evidence off the Pi into a new directory. The header of the script
-states its usage and exit codes.
+The Pi banks each round itself (`jasper-round wait`, or the web page) under
+`/var/lib/jasper/active_speaker/campaigns/<round-id>/`. To read a round on a
+laptop, copy that directory.
 
 ---
 

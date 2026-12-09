@@ -2,59 +2,33 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Derive and read the pose index from banked measurement evidence."""
+"""Read banked take records: their paths, curves and pose pairs."""
 
 from __future__ import annotations
 
 import json
 from collections import Counter
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal, Mapping, NamedTuple, overload
 
 import numpy as np
 
-from jasper.platform.atomic_io import atomic_write_text
 from jasper.audio_measurement.evidence_reasons import TAKE_CURVES_NOT_BANKED, EvidenceUnavailable
 from jasper.audio_measurement.trusted_band import TrustedBand, banked_band
 
 from ..commissioning_evidence_store import EVIDENCE_ROOT
 from ..measurement_programs import PURPOSE_BASS, PURPOSE_REAR, PURPOSE_ROOM, PURPOSE_SPEAKER
 from ..run_manifest import kept_measurements
-from .contracts import BANKED_TAKE_GLOB, POSITION_EVIDENCE_KIND
+from .contracts import POSITION_EVIDENCE_KIND
 from .journey import PHASE_LATERAL
 from .pose_curve import WINDOW_GATED, WINDOW_UNGATED
-from .record_index import Measurement, bundle_measurements
+from .record_index import Measurement
 
-#: The index's own name, so a reader that finds this document anywhere knows
-#: what it is holding without knowing which tool wrote it.
-POSITION_CYCLE_KIND = "jts_crossover_v2_position_cycle"
-SCHEMA_VERSION = 3
-
-#: The file a round banks it as, inside the round directory.
-POSITION_CYCLE_FILENAME = "position_cycle.json"
-
-#: Where ``bank-crossover-round.sh`` untars each bundle inside the round
-#: directory. This is what :func:`_banked_take_records` walks; the takes
-#: THEMSELVES are selected out of each bundle's measurement index, which
-#: rescans :data:`BANKED_TAKE_GLOB` from the same tree.
-_BANKED_BUNDLE_GLOB = "bundle/*"
-
-#: Where a take lives, spelled whole for the refusal that names it. Composed,
-#: never a second literal.
-_BANKED_POSITIONS_GLOB = (
-    f"{_BANKED_BUNDLE_GLOB}/{EVIDENCE_ROOT}/artifacts/{BANKED_TAKE_GLOB}"
-)
-
-#: What each take contributes to the index: the identity, the pose, the
-#: verifier and the candidate. The banked record holds the rest, which is why
-#: the document names its ``sources``. ``candidate_id`` tells apart the takes a
-#: cycled pose measures at ONE bearing.
+#: What a lateral take contributes: the identity, the pose, the verifier and
+#: the candidate. ``candidate_id`` tells apart the takes a cycled pose measures
+#: at ONE bearing.
 _TAKE_FIELDS = ("index", "attempt", "take_id", "position_deg", "role",
                 "wav_sha256", "vertical_deg", "candidate_id")
-
-class PositionCycleError(ValueError):
-    """The index cannot be derived, or cannot be read."""
 
 
 def take_artifact_path(bundle_dir: str | Path, take_path: str) -> Path:
@@ -87,11 +61,9 @@ def read_lateral_take(path: Path) -> dict[str, Any] | None:
     nothing here raises; what is MISSING is decided by the caller, from what
     came back.
 
-    Public because it is the accept rule two readers share:
-    :func:`position_cycle_document` below, and
+    The accept rule of
     :func:`~.evidence_packet.build_crossover_evidence_packet`'s
-    ``lateral_poses`` block. A second reader with its own idea of what a
-    lateral take is would disagree with this one silently.
+    ``lateral_poses`` block.
 
     Returns the record narrowed to :data:`_TAKE_FIELDS`, as banked.
     """
@@ -318,108 +290,4 @@ def parse_curve_complex(
         return None
     tf = 10.0 ** (magnitude_db / 20.0) * np.exp(1j * np.radians(phase_deg))
     return freqs, tf, swept
-
-
-def _banked_take_records(round_dir: Path) -> tuple[list[dict[str, Any]], list[str]]:
-    """Every lateral take the bundle banked, with the directories they came from.
-
-    Selected through the measurement index rather than by globbing the tree:
-    one place decides what a banked take is and where it lives, and it is the
-    place the store writes. :func:`read_lateral_take` still opens every
-    selected file and applies its own accept rule, so the index narrows the
-    candidates and the record itself decides.
-    """
-    records: list[dict[str, Any]] = []
-    sources: set[str] = set()
-    for bundle in sorted(
-        path for path in round_dir.glob(_BANKED_BUNDLE_GLOB) if path.is_dir()
-    ):
-        for row in bundle_measurements(bundle, phase=PHASE_LATERAL):
-            path = take_artifact_path(bundle, row.path)
-            take = read_lateral_take(path)
-            if take is None:
-                continue
-            records.append(take)
-            sources.add(path.parent.relative_to(round_dir).as_posix())
-    return records, sorted(sources)
-
-
-def position_cycle_document(
-    round_dir: str | Path, *, derived_at: datetime | None = None,
-) -> dict[str, Any]:
-    """The index for one banked round, derived from its own evidence.
-
-    Raises :class:`PositionCycleError` naming exactly what the bundle did not
-    carry — never a document assembled from what the round meant to stage.
-
-    ``takes`` is sorted by ``(index, attempt)``, the order the walk served them
-    and the order a retake follows the take it replaced. Both survivors and
-    superseded takes are listed, because the speaker keeps both on disk
-    deliberately ("the superseded one stays on disk as the honest walk record")
-    and an index that hid one would be a third opinion about which take counted.
-    """
-    root = Path(round_dir)
-    if not (root / "bundle").is_dir():
-        raise PositionCycleError(
-            f"{root}: no bundle/ was banked, so no take records exist to index"
-        )
-    records, sources = _banked_take_records(root)
-    if not records:
-        raise PositionCycleError(
-            f"{root}: the banked bundle carries no {PHASE_LATERAL} take records "
-            f"under {_BANKED_POSITIONS_GLOB} — this round's walk was refused at "
-            f"take time, or its poses were never accepted"
-        )
-    lacking = sorted(str(take["take_id"]) for take in records if type(take["candidate_id"]) is not str)
-    if lacking:
-        raise PositionCycleError(f"{root}: takes {lacking} carry no candidate_id")
-    try:
-        takes = sorted(
-            records,
-            key=lambda take: (int(take["index"] or 0), int(take["attempt"] or 0)),
-        )
-    except (TypeError, ValueError) as exc:
-        # Named, not coerced: this module's callers all handle its own error,
-        # and one that escaped as a bare ValueError would unwind whatever the
-        # caller was in the middle of (a bank, for one).
-        raise PositionCycleError(
-            f"{root}: a banked take carries a non-numeric index or attempt "
-            f"({exc}), so the walk order cannot be derived"
-        ) from exc
-    stamp = derived_at or datetime.now(timezone.utc)
-    return {
-        "kind": POSITION_CYCLE_KIND,
-        "schema_version": SCHEMA_VERSION,
-        "derived_at": stamp.astimezone(timezone.utc).isoformat(
-            timespec="seconds"
-        ).replace("+00:00", "Z"),
-        "sources": sources,
-        "takes": takes,
-    }
-
-
-def write_position_cycle(
-    round_dir: str | Path,
-) -> tuple[Path, dict[str, Any]]:
-    """Derive the index for a banked round and write it INTO that round.
-
-    The ONE writer of :data:`POSITION_CYCLE_FILENAME`, shared by the on-box
-    bank and the laptop transport, so a round carries the same index at the
-    same name however it was banked. Returns the path written and the document
-    written there, so a caller reporting on it never re-reads the file.
-
-    Written atomically, so a reader never finds a torn index at a path
-    ``provenance.json`` may be about to call absent.
-
-    Raises exactly two things, which is what lets both callers treat it as
-    best-effort with one handler: :class:`PositionCycleError` for a round with
-    nothing to index (the ordinary shape of a round that ran no lateral walk,
-    and of one whose records are corrupt) and :class:`OSError` for a
-    destination that would not take the file. A round that measured is not
-    un-measured by an index that could not be derived.
-    """
-    document = position_cycle_document(round_dir)
-    path = Path(round_dir) / POSITION_CYCLE_FILENAME
-    atomic_write_text(path, json.dumps(document, indent=2) + "\n")
-    return path, document
 

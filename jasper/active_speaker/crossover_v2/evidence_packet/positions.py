@@ -67,8 +67,7 @@ def _lateral_poses_block(
 ) -> dict[str, Any]:
     """The signed bearings a lateral walk banked, one row per accepted take.
 
-    Read through :func:`~.position_cycle.read_lateral_take`, the same accept
-    rule :func:`~.position_cycle.position_cycle_document` uses for these files.
+    Read through :func:`~.position_cycle.read_lateral_take`.
 
     ``position_deg`` is the SIGNED whole-degree bearing, negative LEFT of the
     design axis: a commanded pose recorded verbatim, not a measurement with a
