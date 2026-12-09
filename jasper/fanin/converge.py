@@ -163,11 +163,6 @@ def _reemit_graph_at_ring() -> tuple[bool, str]:
     Through the CLI's own ``main`` so what this publishes is byte-identical to
     what an operator's ``baseline-reemit`` publishes.
 
-    ``--force`` is never passed, and the absence is load-bearing:
-    ``reemit_staged_startup_anchor`` refuses while a per-driver commissioning
-    load is active, because moving the anchor mid-load re-points the operator's
-    own stop control. That refusal is this caller's safety.
-
     ``--statefile`` is passed from the resolver ``applied_profile_displacement``
     reads, so the divergence check and the re-emit name one statefile.
     """

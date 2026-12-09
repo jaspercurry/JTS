@@ -36,7 +36,7 @@ from jasper.active_speaker.crossover_v2.round_views import response_from_banked_
 from jasper.active_speaker.crossover_v2.spatial import _primary_sweep_bands, analysis_curve_records
 from jasper.active_speaker.linearization_envelope import compose_envelope
 from jasper.active_speaker.linearization_fit import (
-    FitVocabulary, LinearizationFilter, complex_correction_response, core_level_band_hz, fit_driver_linearization, measurement_hole_bands_hz,
+    FitVocabulary, LinearizationFilter, complex_correction_response, fit_driver_linearization,
 )
 from jasper.active_speaker.measurement_programs import run_preset
 from jasper.active_speaker.profile import ActiveSpeakerPreset, CrossoverRegion, required_driver_roles
@@ -151,13 +151,10 @@ def test_speaker_fit_matches_explicit_math_and_banked_decisions(speaker_round, c
                                   tier="reference", valid_band_hz=bands[role]),
     ) for role, response in responses.items()}
     radiating = {role: radiating_band_hz(sections[role]) for role in responses}
-    blind = measurement_hole_bands_hz([
-        core_level_band_hz(envelopes[role], radiating_band_hz=radiating[role]) for role in responses
-    ])
     for role, response in responses.items():
         fit = fit_driver_linearization(response, envelopes[role],
                                        vocabulary=FitVocabulary(allow_boost=True, per_filter_boost_cap_db=40),
-                                       radiating_band_hz=radiating[role], blind_bands_hz=blind,
+                                       radiating_band_hz=radiating[role],
                                        target=branch_target(sections[role], envelopes[role].freqs_hz))
         assert result["linearization"][role]["fit"] == json.loads(json.dumps(fit.to_dict()))
         assert result["linearization"][role]["excited_band_hz"] == list(bands[role])
