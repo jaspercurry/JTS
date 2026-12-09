@@ -283,15 +283,12 @@ def test_a_flat_driver_behind_its_crossover_attracts_no_correction():
     graded against. Both numbers say "this branch already IS its target"; the
     smaller one says it over the span the fit actually solved.
 
-    VERIFY narrows WITH it and is not a second opinion on the dropped bins: it
-    is defined as an octave past the fit band's own top, so it moved 5195.9 ->
-    4518.0 Hz. **OBSERVE is the layer that still covers everything** — it is
-    whole-grid by construction, independent of both bands, and it is what keeps
-    the deep stopband disclosed rather than merely unsolved.
+    **OBSERVE is the layer that still covers everything** — it is whole-grid
+    by construction, independent of the band, and it is what keeps the deep
+    stopband disclosed rather than merely unsolved.
     """
     shaped = _perfect_branch_fit(shaped=True)
     assert shaped.filters == ()
-    assert shaped.lift_requested_db == 0.0
     assert shaped.residual_rms_db == pytest.approx(0.0124, abs=0.002)
 
 
@@ -430,9 +427,9 @@ def test_the_guard_is_load_bearing_a_boost_skirt_does_reach_the_stopband():
     :func:`test_a_mask_limited_guard_would_miss_these_bins_entirely`.
     """
     grid_hz, target, band_mask, unguarded = _run_lift(guarded=False)
-    assert unguarded.filters, "the fixture must emit a boost to mean anything"
+    assert unguarded, "the fixture must emit a boost to mean anything"
 
-    realized_db = _realized_db(unguarded.filters, grid_hz)
+    realized_db = _realized_db(unguarded, grid_hz)
     stopband = ~target.gain_permitted
     worst_db = float(np.max(realized_db[stopband]))
     assert worst_db > SIGNIFICANT_GAIN_DB, (
@@ -459,7 +456,7 @@ def test_a_mask_limited_guard_would_miss_these_bins_entirely():
     built so that it cannot.
     """
     grid_hz, target, band_mask, unguarded = _run_lift(guarded=False)
-    realized_db = _realized_db(unguarded.filters, grid_hz)
+    realized_db = _realized_db(unguarded, grid_hz)
     stopband = ~target.gain_permitted
 
     shipped = realized_db[stopband] > SIGNIFICANT_GAIN_DB
@@ -476,8 +473,8 @@ def test_a_mask_limited_guard_would_miss_these_bins_entirely():
 
 
 def test_the_guard_refuses_the_cascade_that_would_have_put_gain_there():
-    """The same inputs WITH the mask: the stage refuses, names why, and emits
-    no boost at all rather than a trimmed one.
+    """The same inputs WITH the mask: the stage refuses and emits no boost
+    at all rather than a trimmed one.
 
     Refusing outright (rather than shrinking) is the conservative arm and
     matches the stage's two existing realization refusals — a cascade the
@@ -485,9 +482,7 @@ def test_the_guard_refuses_the_cascade_that_would_have_put_gain_there():
     re-deriving it under the constraint is a search this stage does not run.
     """
     _grid_hz, _target, _band_mask, guarded = _run_lift(guarded=True)
-    assert guarded.suppressed_reason == "stopband_gain"
-    assert guarded.from_boost_db == 0.0
-    assert all(f.gain <= 0.0 for f in guarded.filters)
+    assert all(f.gain <= 0.0 for f in guarded)
 
 
 def _lift_with(*, deficit_hz: float, contribution: bool):
@@ -510,8 +505,11 @@ def _lift_with(*, deficit_hz: float, contribution: bool):
         measured_db=shape_db + dip,
         lift_mask=band_mask,
         contribution=target.contribution if contribution else None,
-        gain_permitted=target.gain_permitted,
     )
+
+
+def _boost_db(filters) -> float:
+    return max((f.gain for f in filters), default=0.0)
 
 
 def test_contribution_weighting_shrinks_a_low_contribution_deficit():
@@ -525,18 +523,18 @@ def test_contribution_weighting_shrinks_a_low_contribution_deficit():
     the stage asks for — which is the whole point: headroom spent where the
     listener barely hears it is headroom wasted.
     """
-    passband_on = _lift_with(deficit_hz=400.0, contribution=True)
-    passband_off = _lift_with(deficit_hz=400.0, contribution=False)
-    assert passband_on.requested_db == pytest.approx(
-        passband_off.requested_db, rel=0.02
-    ), "in the passband the weight should be ~inert"
+    passband_on = _boost_db(_lift_with(deficit_hz=400.0, contribution=True))
+    passband_off = _boost_db(_lift_with(deficit_hz=400.0, contribution=False))
+    assert passband_on == pytest.approx(passband_off, rel=0.02), (
+        "in the passband the weight should be ~inert"
+    )
 
-    edge_on = _lift_with(deficit_hz=1500.0, contribution=True)
-    edge_off = _lift_with(deficit_hz=1500.0, contribution=False)
-    assert edge_off.requested_db > 0.0
-    assert edge_on.requested_db < 0.8 * edge_off.requested_db, (
-        f"weighted {edge_on.requested_db:.3f} dB vs unweighted "
-        f"{edge_off.requested_db:.3f} dB — the weight is not biting"
+    edge_on = _boost_db(_lift_with(deficit_hz=1500.0, contribution=True))
+    edge_off = _boost_db(_lift_with(deficit_hz=1500.0, contribution=False))
+    assert edge_off > 0.0
+    assert edge_on < 0.8 * edge_off, (
+        f"weighted {edge_on:.3f} dB vs unweighted {edge_off:.3f} dB — "
+        "the weight is not biting"
     )
 
 
