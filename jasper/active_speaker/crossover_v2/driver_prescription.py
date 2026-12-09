@@ -15,7 +15,7 @@ The band bounds a boost only (ADR-0367).
 from __future__ import annotations
 
 from ._prescription_common import (
-    RATIONALE_MAX_CHARS, refuse, finite_number, read_prescriber, read_rationale,
+    RATIONALE_MAX_CHARS, parse_peq, peq_list, refuse, read_prescriber, read_rationale,
 )
 
 import math
@@ -27,7 +27,7 @@ import numpy as np
 
 from jasper.platform.json_fields import finite_float
 from jasper.platform.biquad import (
-    EVALUABLE_HZ_MAX, EVALUABLE_HZ_MIN, EVALUABLE_Q_MAX, EVALUABLE_Q_MIN, RESPONSE_NYQUIST_HZ, SHELF_Q,
+    EVALUABLE_HZ_MAX, EVALUABLE_HZ_MIN, EVALUABLE_Q_MAX, EVALUABLE_Q_MIN, RESPONSE_NYQUIST_HZ,
 )
 
 from jasper.active_speaker.branch_chain import (
@@ -209,12 +209,12 @@ _PRESCRIPTION_FIELDS = frozenset({
     "displaced_boost_role",
 })
 
-#: Fields ONE filter may carry. ``role`` is the addition that makes this class
-#: what it is — and note that ``role_attenuations_db`` stays PROHIBITED. A
-#: prescriber may PIN one role's trim, through :data:`_PRESCRIPTION_FIELDS`'
-#: ``pinned_trim_db`` and nowhere else; what it may not do is write the solver's
-#: own output field, or reach a level through a FILTER.
-_FILTER_FIELDS = frozenset({"role", "biquad_type", "freq", "q", "gain"})
+#: The field ONE filter carries beyond the shared PEQ record. Note that
+#: ``role_attenuations_db`` stays PROHIBITED. A prescriber may PIN one role's
+#: trim, through :data:`_PRESCRIPTION_FIELDS`' ``pinned_trim_db`` and nowhere
+#: else; what it may not do is write the solver's own output field, or reach a
+#: level through a FILTER.
+_ROLE_FIELD = frozenset({"role"})
 
 
 @dataclass(frozen=True)
@@ -405,26 +405,15 @@ def check_driver_document_size(payload: bytes) -> None:
 
 def _parse_filters(raw: Any) -> tuple[dict[str, Any], ...]:
     """Parse the filter list and its per-role count."""
-    if raw is None:
-        refuse(FILTER_MALFORMED, "a prescription must state a filters list")
-    if isinstance(raw, Mapping) or isinstance(raw, (str, bytes)):
-        refuse(FILTER_MALFORMED, f"filters must be a list, got {type(raw).__name__}")
-    if not isinstance(raw, Sequence):
-        refuse(FILTER_MALFORMED, f"filters must be a list, got {type(raw).__name__}")
     out: list[dict[str, Any]] = []
     per_role: dict[str, int] = {}
-    for position, entry in enumerate(raw):
-        if not isinstance(entry, Mapping):
-            refuse(
-                FILTER_MALFORMED,
-                f"filter {position} must be an object, got {type(entry).__name__}",
-            )
-        unknown = sorted(set(entry) - _FILTER_FIELDS)
-        if unknown:
-            refuse(
-                FILTER_MALFORMED,
-                f"filter {position} carries unknown field(s): {', '.join(unknown)}",
-            )
+    for position, entry in enumerate(peq_list(raw, reason=FILTER_MALFORMED)):
+        # The EMITTER's type set, so a type outside it cannot be accepted here
+        # and raise at emission.
+        peq = parse_peq(
+            entry, reason=FILTER_MALFORMED, where=f"filter {position}",
+            biquad_types=LINEARIZATION_BIQUAD_TYPES, extra_fields=_ROLE_FIELD,
+        )
         role = entry.get("role")
         if not isinstance(role, str) or not role.strip():
             refuse(
@@ -432,28 +421,6 @@ def _parse_filters(raw: Any) -> tuple[dict[str, Any], ...]:
                 f"filter {position} must name the driver role it belongs to",
             )
         role = role.strip()
-        biquad_type = entry.get("biquad_type")
-        if biquad_type not in LINEARIZATION_BIQUAD_TYPES:
-            # The EMITTER's set, consumed: what the graph can be built out of,
-            # so a type outside it cannot be accepted here and raise at
-            # emission.
-            refuse(
-                FILTER_MALFORMED,
-                f"filter {position} must be one of "
-                f"{sorted(LINEARIZATION_BIQUAD_TYPES)}, got {biquad_type!r}",
-            )
-        freq = finite_number(entry.get("freq"), reason=FILTER_MALFORMED, field=f"filter {position} freq")
-        gain = finite_number(entry.get("gain"), reason=FILTER_MALFORMED, field=f"filter {position} gain")
-        if biquad_type == "Peaking":
-            q = finite_number(entry.get("q"), reason=FILTER_MALFORMED, field=f"filter {position} q")
-        else:
-            # A SHELF carries no steepness of its own: the emitter's shelf
-            # `FilterSpec` has no `q` and the evaluator forces this number, so
-            # a stated one is REPLACED rather than honoured. Written into the
-            # record because `_validated_biquad_entry` requires a positive `q`.
-            q = SHELF_Q
-        if freq <= 0.0:
-            refuse(FILTER_MALFORMED, f"filter {position} freq must be positive")
         per_role[role] = per_role.get(role, 0) + 1
         if per_role[role] > DRIVER_MAX_FILTERS_PER_ROLE:
             refuse(
@@ -464,15 +431,7 @@ def _parse_filters(raw: Any) -> tuple[dict[str, Any], ...]:
                 n_filters=per_role[role],
                 max_filters=DRIVER_MAX_FILTERS_PER_ROLE,
             )
-        out.append(
-            {
-                "role": role,
-                "biquad_type": biquad_type,
-                "freq": freq,
-                "q": q,
-                "gain": gain,
-            }
-        )
+        out.append({"role": role, **peq})
     _check_shelf_placement(out)
     return tuple(out)
 

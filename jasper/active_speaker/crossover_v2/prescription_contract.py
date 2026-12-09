@@ -41,7 +41,7 @@ from jasper.audio_measurement.measurement_geometry import DeclaredGeometry
 from jasper.bass_extension import dynamic as bass
 from jasper.dsp_control.camilla_config_contract import DEFAULT_SAMPLE_RATE
 from jasper.platform.driver_gain import DRIVER_TRIM_MIN_DB
-from jasper.platform.biquad import HEADROOM_MARGIN_DB, PEAK_EPS_DB
+from jasper.platform.biquad import HEADROOM_MARGIN_DB, PEAK_EPS_DB, SHELF_Q
 from jasper.platform.json_fields import as_mapping, finite_float
 from jasper.audio_routes.output_topology import OutputTopology, SpeakerChannel, SpeakerGroup, unknown_output_hardware
 from jasper.platform.speaker_layout import WAY_COUNT_BY_MAIN_MODE
@@ -289,7 +289,7 @@ def _speaker(draft: Mapping[str, Any], preset: ActiveSpeakerPreset | None,
                 "boost_headroom_rule": (f"Program headroom spent must not exceed {MAX_PROGRAM_HEADROOM_DB:g} dB; "
                                         f"composition refuses {PROGRAM_HEADROOM_EXHAUSTED} past it"),
                 "shelf_rule": driver_format["bounds"]["where_a_shelf_may_sit"],
-                "shelf_q": driver.SHELF_Q,
+                "shelf_q": SHELF_Q,
             },
             "refusal_codes": sorted(driver.DRIVER_PRESCRIPTION_REFUSAL_REASONS),
             "prohibited_keys": sorted(blend.PROHIBITED_PRESCRIPTION_KEYS),

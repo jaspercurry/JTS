@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from ._prescription_common import (
     PRESCRIPTION_MALFORMED as _PRESCRIPTION_MALFORMED,
-    RATIONALE_MAX_CHARS, BlendPrescriptionRefused, refuse, finite_number, read_prescriber, read_rationale,
+    RATIONALE_MAX_CHARS, BlendPrescriptionRefused, parse_peq, peq_list, refuse, read_prescriber, read_rationale,
 )
 
 import hashlib
@@ -33,10 +33,7 @@ from typing import Any
 # cannot drift apart.
 from jasper.platform.biquad import EVALUABLE_Q_MAX, EVALUABLE_Q_MIN
 
-from .blend_correction import (
-    BLEND_MAX_FILTERS,
-    blend_filters_from_mapping,
-)
+from .blend_correction import BLEND_MAX_FILTERS
 
 __all__ = [
     "BLEND_CANDIDATE_FIELD",
@@ -119,7 +116,6 @@ FILTER_Q_OUT_OF_RANGE = "filter_q_out_of_range"
 FILTER_BOOST_TOO_HIGH = "filter_boost_too_high"
 COMPOSED_BOOST_EXCEEDED = "composed_boost_exceeded"
 REGION_UNAVAILABLE = "region_unavailable"
-STRICT_READER_DISAGREEMENT = "strict_reader_disagreement"
 
 #: Any positive gain. The blend stage is cuts only (the emitter refuses a
 #: positive gain, ``camilla_yaml.filters.MAX_BLEND_CORRECTION_GAIN_DB``), and a
@@ -137,7 +133,6 @@ BLEND_PRESCRIPTION_REFUSAL_REASONS = frozenset({
     FILTER_OUTSIDE_REGION,
     FILTER_Q_OUT_OF_RANGE,
     REGION_UNAVAILABLE,
-    STRICT_READER_DISAGREEMENT,
     BOOST_ROUTE_UNAVAILABLE,
 })
 
@@ -164,11 +159,6 @@ _PRESCRIPTION_FIELDS = frozenset({
     "band_hz",
     "rationale_dropped_chars",
 })
-
-#: Fields ONE filter may carry — the reduced record ``chain_response``, the
-#: emitter and ``blend_filters_from_mapping`` all speak, so there is no
-#: translation layer here to get wrong.
-_FILTER_FIELDS = frozenset({"biquad_type", "freq", "q", "gain"})
 
 #: Keys no proposal may contain at any depth: a model reaching past "numbers
 #: into a fixed shape" toward config, coefficients, or execution. Public because
@@ -346,17 +336,8 @@ def find_prohibited_keys(value: Any, *, depth: int = 0) -> list[str]:
 
 
 def _parse_filters(raw: Any) -> tuple[dict[str, Any], ...]:
-    """The filter list's SHAPE, and none of its bounds.
-
-    The shape is what a durable read-back must also re-check; the bounds are
-    what only the request boundary applies.
-    """
-    if raw is None:
-        refuse(FILTER_MALFORMED, "a prescription must state a filters list")
-    if isinstance(raw, Mapping) or isinstance(raw, (str, bytes)):
-        refuse(FILTER_MALFORMED, f"filters must be a list, got {type(raw).__name__}")
-    if not isinstance(raw, Sequence):
-        refuse(FILTER_MALFORMED, f"filters must be a list, got {type(raw).__name__}")
+    """The filter list's SHAPE, and none of its bounds."""
+    raw = peq_list(raw, reason=FILTER_MALFORMED)
     if len(raw) > BLEND_MAX_FILTERS:
         refuse(
             FILTER_COUNT_EXCEEDED,
@@ -365,40 +346,12 @@ def _parse_filters(raw: Any) -> tuple[dict[str, Any], ...]:
             n_filters=len(raw),
             max_filters=BLEND_MAX_FILTERS,
         )
-    out: list[dict[str, Any]] = []
-    for position, entry in enumerate(raw):
-        if not isinstance(entry, Mapping):
-            refuse(
-                FILTER_MALFORMED,
-                f"filter {position} must be an object, got {type(entry).__name__}",
-            )
-        unknown = sorted(set(entry) - _FILTER_FIELDS)
-        if unknown:
-            refuse(
-                FILTER_MALFORMED,
-                f"filter {position} carries unknown field(s): {', '.join(unknown)}",
-            )
-        if entry.get("biquad_type") != "Peaking":
-            # Peaking only, matching the emitter's own type allowlist. A shelf
-            # across the blend region re-levels it, which is the trim's fact.
-            refuse(
-                FILTER_MALFORMED,
-                f"filter {position} must be a Peaking biquad, got "
-                f"{entry.get('biquad_type')!r}",
-            )
-        freq = finite_number(
-            entry.get("freq"), reason=FILTER_MALFORMED, field=f"filter {position} freq"
-        )
-        q = finite_number(
-            entry.get("q"), reason=FILTER_MALFORMED, field=f"filter {position} q"
-        )
-        gain = finite_number(
-            entry.get("gain"), reason=FILTER_MALFORMED, field=f"filter {position} gain"
-        )
-        if freq <= 0.0:
-            refuse(FILTER_MALFORMED, f"filter {position} freq must be positive")
-        out.append({"biquad_type": "Peaking", "freq": freq, "q": q, "gain": gain})
-    return tuple(out)
+    # Peaking only (the default): a shelf across the blend region re-levels it,
+    # which is the trim's fact.
+    return tuple(
+        parse_peq(entry, reason=FILTER_MALFORMED, where=f"filter {position}")
+        for position, entry in enumerate(raw)
+    )
 
 
 def _check_bounds(
@@ -536,9 +489,8 @@ def read_blend_prescription(
     the only inputs a prescriber willing to lie cannot forge, so a caller that
     forgot one would lose the evidence's opinion and never know.
 
-    Order is deliberate — shape, identity, region, per-filter bounds, and last
-    the shipped strict reader — because each stage sends a prescriber
-    somewhere different. The bounds are INCLUSIVE, so a round's legality does
+    Order is deliberate — shape, identity, region, then per-filter bounds —
+    because each stage sends a prescriber somewhere different. The bounds are INCLUSIVE, so a round's legality does
     not turn on float noise.
     """
     if raw is None:
@@ -568,18 +520,6 @@ def read_blend_prescription(
         rationale=rationale,
         rationale_dropped_chars=rationale_dropped,
     )
-
-    # The authority on whether a cut list is acceptable stays
-    # `blend_filters_from_mapping`; everything above is the diagnostic layer
-    # that says WHY. Asked LAST, so this module can never accept a cut the
-    # shipped reader would refuse, however its own bounds drift.
-    vouched = blend_filters_from_mapping([dict(f) for f in filters])
-    if vouched is None or [dict(f) for f in vouched] != [dict(f) for f in filters]:
-        refuse(
-            STRICT_READER_DISAGREEMENT,
-            "the shipped persisted-correction reader would not vouch for "
-            "this filter list, so it is not one this system can persist",
-        )
     return prescription
 
 

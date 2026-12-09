@@ -657,3 +657,36 @@ def test_the_producers_spatial_support_sets_the_disclosed_cut_floor(tmp_path, n_
     # One position earns only the -6 dB envelope floor; three earn the -10 dB one.
     beyond = [entry.get("cut_beyond_spread_db") for entry in accepted.to_dict()["sides"]["mono"]]
     assert beyond == [pytest.approx(-6.0 - gain * count, abs=0.01) if discloses else None] * count
+
+
+_CUT = {"freq": MODE_HZ, "q": 3.0, "gain": -2.0}
+
+
+@pytest.mark.parametrize("filters,expected", [
+    ([], []),
+    ([{**_CUT, "biquad_type": "Peaking", "freq": 33, "q": 3, "gain": -2}], [_CUT]),
+    ([_CUT, {**_CUT, "freq": 60.0}], [_CUT, {**_CUT, "freq": 60.0}]),
+    ("Peaking", SIDE_MALFORMED),
+    ({"0": _CUT}, SIDE_MALFORMED),
+    (["junk"], "filter_malformed"),
+    ([{k: v for k, v in _CUT.items() if k != "gain"}], "filter_malformed"),
+    ([{**_CUT, "biquad_type": None}], "filter_malformed"),
+    ([{**_CUT, "biquad_type": "Lowshelf"}], "filter_malformed"),
+    ([{**_CUT, "role": "woofer"}], "filter_malformed"),
+    ([{**_CUT, "q": "3"}], "filter_malformed"),
+    ([{**_CUT, "gain": True}], "filter_malformed"),
+    ([{**_CUT, "freq": 10**400}], "filter_malformed"),
+    ([{**_CUT, "freq": 0.0}], "filter_malformed"),
+    ([_CUT] * 9, FILTER_COUNT_EXCEEDED),
+    ([_CUT] * 9 + ["junk"], "filter_malformed"),
+    ([{**_CUT, "q": 0.1}], FILTER_Q_OUT_OF_RANGE),
+    ([{**_CUT, "freq": 380.0}], FILTER_OUTSIDE_REGION),
+])
+def test_the_room_filter_list_parses_to_this_or_refuses_with_this_code(filters, expected):
+    if isinstance(expected, str):
+        with pytest.raises(RoomPrescriptionRefused) as excinfo:
+            _read(_document(filters=filters))
+        assert excinfo.value.reason == expected
+    else:
+        accepted = _read(_document(filters=filters))
+        assert [list(f.items()) for f in accepted.sides["mono"]] == [list(f.items()) for f in expected]

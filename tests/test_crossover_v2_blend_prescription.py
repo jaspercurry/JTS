@@ -1326,3 +1326,42 @@ def test_the_builder_reads_a_real_banked_round():
         _document([_cut(-1.1, freq=992.4)], packet),
     )
     assert accepted.prescription_class == "cut"
+
+
+_PEAK = {"biquad_type": "Peaking", "freq": 1000.0, "q": 2.0, "gain": -1.5}
+
+
+@pytest.mark.parametrize("filters,expected", [
+    ([], []),
+    ([_PEAK, {**_PEAK, "freq": 1500, "q": 4, "gain": 0}],
+     [_PEAK, {**_PEAK, "freq": 1500.0, "q": 4.0, "gain": 0.0}]),
+    (None, "filter_malformed"),
+    ({"0": _PEAK}, "filter_malformed"),
+    ("Peaking", "filter_malformed"),
+    ([_PEAK] * 3, "filter_count_exceeded"),
+    ([_PEAK, _PEAK, "junk"], "filter_count_exceeded"),
+    (["junk"], "filter_malformed"),
+    ([{k: v for k, v in _PEAK.items() if k != "q"}], "filter_malformed"),
+    ([{k: v for k, v in _PEAK.items() if k != "biquad_type"}], "filter_malformed"),
+    ([{**_PEAK, "role": "woofer"}], "filter_malformed"),
+    ([{**_PEAK, "biquad_type": "Lowshelf"}], "filter_malformed"),
+    ([{**_PEAK, "q": "2"}], "filter_malformed"),
+    ([{**_PEAK, "gain": True}], "filter_malformed"),
+    ([{**_PEAK, "freq": math.nan}], "filter_malformed"),
+    ([{**_PEAK, "freq": 10**400}], "filter_malformed"),
+    ([{**_PEAK, "freq": 0.0}], "filter_malformed"),
+    ([{**_PEAK, "q": 1e-5}], "filter_malformed"),
+    ([{**_PEAK, "q": 1e9}], "filter_q_out_of_range"),
+    ([{**_PEAK, "gain": -20000.0}], "filter_malformed"),
+    ([{**_PEAK, "gain": 0.5}], "boost_route_unavailable"),
+    ([{**_PEAK, "freq": 100.0}], "filter_outside_region"),
+])
+def test_the_blend_filter_list_parses_to_this_or_refuses_with_this_code(filters, expected):
+    document = _document(filters, {"packet_fingerprint": "fp"})
+    if isinstance(expected, str):
+        with pytest.raises(BlendPrescriptionRefused) as excinfo:
+            read_blend_prescription(document, packet_fingerprint="fp", band_hz=BAND)
+        assert excinfo.value.reason == expected
+    else:
+        accepted = read_blend_prescription(document, packet_fingerprint="fp", band_hz=BAND)
+        assert [list(f.items()) for f in accepted.filters] == [list(f.items()) for f in expected]
