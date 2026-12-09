@@ -116,7 +116,7 @@ def test_defaults_with_only_gemini_key(monkeypatch):
     assert cfg.weather_prompt_location == ""
     assert cfg.weather_units == "celsius"
     # Transit config is no longer on Config (each jasper.transit provider
-    # parses its own env keys); see tests/test_transit_citypacks.py.
+    # parses its own env keys).
     assert cfg.spotify_enabled is False
     for dead_field in (
         "camilla2_host",

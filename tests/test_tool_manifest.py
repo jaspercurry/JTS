@@ -117,8 +117,7 @@ def test_manifest_providers_none_for_universal_tool():
 
 
 def test_transit_tools_carry_city_and_mode_labels():
-    """The transit city is a label on the tool (not a CityPack toggle) —
-    the catalog will filter/sort on these. Declared order is preserved.
+    """The transit city is a label on the tool — the catalog will filter/sort on these. Declared order is preserved.
     See docs/extensibility.md."""
     by_name = manifest_by_name(_full_registry())
     assert by_name["get_subway_arrivals"]["labels"] == ["transit", "nyc", "subway"]

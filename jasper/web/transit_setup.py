@@ -7,25 +7,18 @@
 UX (single page):
 
   1. Address — user types a free-form address. Server geocodes via
-     OSM Nominatim (Photon fallback) and stores coordinates in
-     `/var/lib/jasper/transit.env`. Only coords land on disk; the
-     address itself never persists.
+     OSM Nominatim (Photon fallback) and stores the coordinates and the
+     geocoder's display name in `/var/lib/jasper/transit.env`; the typed
+     address itself is not stored.
 
-  2. Cities — one on/off toggle per `jasper.transit.CityPack` that
-     covers the user's coords (today just New York City). Writes
-     `JASPER_TRANSIT_CITIES` and is the master switch for a city's
-     transit: the provider cards below render only for enabled cities.
-     A covering-but-off city shows an "available here" nudge — the
-     geocode-driven suggestion to turn the detected city on.
-
-  3. One card per provider whose pack is ENABLED and whose bounding box
-     covers the user's coords. The subway card is keyless and renders
+  2. One card per provider whose bounding box covers the user's
+     coords. The subway card is keyless and renders
      nearest stops immediately. The bus card is locked until the user
      pastes a BusTime API key — that's a hard prerequisite (the
      stops-lookup endpoint itself requires a key), so the locked card
      shows ONLY a register link + key input.
 
-  4. Advanced — collapsed `<details>` with raw stop-ID / line / route
+  3. Advanced — collapsed `<details>` with raw stop-ID / line / route
      inputs for power users and recovery from a misconfigured save.
 
 Persistence: all transit env vars live in `/var/lib/jasper/transit.env`
@@ -33,9 +26,9 @@ at mode 0640. The systemd unit for jasper-voice sources this file
 AFTER `/etc/jasper/jasper.env`, so wizard-written values win — same
 pattern as `voice_provider.env` and `wake_model.env`.
 
-Modularity: `jasper.transit.CITY_PACKS` owns the provider registry and
+Modularity: `jasper.transit.REGISTRY` owns the provider registry and
 `jasper.transit.__init__` owns the provider contribution checklist. The
-wizard renders providers whose enabled pack covers the saved coordinates.
+on/off switch for transit is the tool pack at `/tools/` (ADR-0459).
 
 Restart: every successful save kicks `systemctl restart jasper-voice`
 (non-blocking, see `control.service_restart.restart_voice_daemon`). The transit tools
@@ -45,10 +38,9 @@ URL surface (after nginx strips /assistant/transit/):
   GET  /             page render (geocodes once on Submit, never on render)
   POST /geocode      address → coords; redirects back
   POST /save         persist picks; restart voice; redirects back
-  POST /cities       persist city-pack on/off toggles; restart voice
   POST /clear        wipe transit config; restart voice; redirects back
 
-Page rendering — the canonical page shell, address/cities sections, and
+Page rendering — the canonical page shell, address section, and
 provider cards — lives in jasper/web/transit_page.py; this module owns
 the handler, routes, and save logic.
 """
@@ -118,7 +110,6 @@ def _owned_env_keys() -> set[str]:
     return {
         LAT_ENV, LON_ENV, DISPLAY_NAME_ENV,
         TRAVEL_DEFAULT_MODE_ENV,
-        transit.TRANSIT_CITIES_ENV,  # city-pack on/off toggle
         *transit.all_env_keys(),
     }
 
@@ -374,47 +365,11 @@ def _apply_routes_save(
 
 
 def _apply_clear(current: dict[str, str]) -> dict[str, str]:
-    """Drop every wizard-owned key, then record JASPER_TRANSIT_CITIES="" so
-    "Clear all transit settings" means transit is OFF. Foreign keys survive.
-
-    The explicit empty value is the one owned key Clear writes rather than
-    drops. An ABSENT key reads as "all packs eligible" (the fresh-install
-    default), so after an explicit Clear every city would show "enabled" on
-    /state and the dashboard with nothing configured — misleading today, and a
-    real wrong-state once a second city ships ("Clear all" → both cities ON).
-    Present-empty reads as "no cities", so post-Clear the wizard shows each
-    covering city as "available — turn on" and /state reports them disabled,
-    matching the user's intent. (Re-enabling a city is then an explicit step
-    when reconfiguring — consistent with having cleared the toggle.)"""
-    kept = {
+    """Drop every wizard-owned key. Foreign keys survive."""
+    return {
         k: v for k, v in current.items()
         if k not in _owned_env_keys()
     }
-    kept[transit.TRANSIT_CITIES_ENV] = ""
-    return kept
-
-
-def _apply_cities(
-    form: dict[str, str], current: dict[str, str],
-) -> dict[str, str]:
-    """Apply the city-pack on/off toggles to state.
-
-    Each pack renders a checkbox named ``city_<pack.id>``; HTML form
-    semantics omit an unchecked checkbox, so a present field means "on". We
-    write the *explicit* comma-separated enabled list to
-    ``JASPER_TRANSIT_CITIES`` — always explicit (the wizard owns the value),
-    and an empty string when nothing is checked. ``enabled_pack_ids`` reads a
-    present-but-empty value as "no cities" (distinct from an absent key,
-    which is the legacy "all" default), so unchecking everything genuinely
-    turns transit off rather than silently re-enabling all packs.
-    """
-    new = dict(current)
-    enabled = [
-        pack.id for pack in transit.CITY_PACKS
-        if form.get(f"city_{pack.id}", "").strip()
-    ]
-    new[transit.TRANSIT_CITIES_ENV] = ",".join(enabled)
-    return new
 
 
 # ----------------------------------------------------------------------
@@ -511,41 +466,11 @@ def _post_save(
     send_see_other(handler, "./", flash=f"Saved.{clause}")
 
 
-def _post_cities(
-    cfg: dict[str, Any], handler: BaseHTTPRequestHandler, form: dict[str, str],
-) -> None:
-    current = _load_state(cfg["state_path"])
-    new = _apply_cities(form, current)
-    # _apply_cities always sets JASPER_TRANSIT_CITIES (possibly empty),
-    # so `new` is never an empty dict — write, never delete. (Coords are
-    # normally present too, since the cities form only renders with
-    # coords; a hand-crafted coords-less POST just persists the toggle,
-    # which is harmless.)
-    try:
-        _locked_apply(cfg["state_path"], current, new)
-    except OSError as e:
-        logger.exception("could not write transit.env after cities save")
-        flash_error(handler, "Could not save", e)
-        return
-    log_event(
-        logger,
-        "transit.cities",
-        cities=new.get(transit.TRANSIT_CITIES_ENV, ""),
-        client=handler.address_string(),
-    )
-    clause = RESTART_CLAUSE[restart_voice_daemon().outcome]
-    send_see_other(handler, "./", flash=f"Saved cities.{clause}")
-
-
 def _post_clear(
     cfg: dict[str, Any], handler: BaseHTTPRequestHandler, _form: dict[str, str],
 ) -> None:
     current = _load_state(cfg["state_path"])
     new = _apply_clear(current)
-    # _apply_clear always records JASPER_TRANSIT_CITIES="" (present-empty
-    # = "no cities"), so `new` is never empty — always write, never
-    # delete. Deleting would drop the key back to ABSENT, which reads as
-    # "all packs eligible" and would wrongly re-enable every city.
     try:
         _locked_apply(cfg["state_path"], current, new)
         delete_env_file(cfg["routes_secret_path"])
@@ -574,7 +499,6 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
     _POST_ROUTES = {
         "/geocode": form_guarded(functools.partial(_post_geocode, cfg)),
         "/save": form_guarded(functools.partial(_post_save, cfg)),
-        "/cities": form_guarded(functools.partial(_post_cities, cfg)),
         "/clear": form_guarded(functools.partial(_post_clear, cfg)),
     }
 

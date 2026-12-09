@@ -294,8 +294,9 @@ def build_system_instruction(
         # right speaker URL ("jts2.local/assistant/transit/") rather than
         # the default. cfg.hostname is the canonical source.
         # City-agnostic copy: the available transit modes/cities are
-        # data-driven (CityPacks), so don't name NYC-specific tools here —
-        # a future city would make hardcoded "subway, bus, Citi Bike" wrong.
+        # data-driven (jasper.transit.REGISTRY), so don't name NYC-specific
+        # tools here — a future city would make hardcoded "subway, bus,
+        # Citi Bike" wrong.
         addendum += (
             " Transit tools aren't set up on this speaker yet — no transit "
             "tool is available. If the user asks about transit (the next "

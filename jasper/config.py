@@ -625,7 +625,7 @@ class Config:
     weather_default_display_name: str
     weather_units: str
 
-    # Transit (NYC subway / bus / Citi Bike, and future city packs) is NOT
+    # Transit (NYC subway / bus / Citi Bike) is NOT
     # a Config field: each provider under jasper.transit.providers parses its
     # OWN env keys in build_client(env), so adding a city/mode needs no edit
     # here. The doctor + voice-eval read the same env keys directly.
