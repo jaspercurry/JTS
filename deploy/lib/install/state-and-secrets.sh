@@ -219,12 +219,13 @@ ensure_intsecrets_dir() {
 # One-time move of the WiFi PSK stash out of jasper-voice's StateDirectory,
 # whose restart re-chowns that tree to jasper-voice. migrate_wifi_guardian
 # cannot stand in for it: it re-seeds only when WiFi is up at install time.
-# A same-filesystem rename keeps the inode and mode 0600 and moves a link as
-# a link. REMOVAL CONDITION: every box has taken one install after this lands.
+# A same-filesystem rename keeps the inode and mode 0600. The old path wins:
+# a file there can only come from an older build, so it is the newer one.
+# REMOVAL CONDITION: every box has taken one install after this lands.
 move_wifi_guardian_stash() {
     local old="${STATE_DIR}/wifi_guardian.env" new="${SECRETS_DIR}/wifi_guardian.env"
-    [[ -f "${old}" && ! -L "${old}" && ! -e "${new}" && ! -L "${new}" ]] || return 0
-    mv -- "${old}" "${new}"
+    [[ -f "${old}" && ! -L "${old}" ]] || return 0
+    mv -f -- "${old}" "${new}"
 }
 
 # Re-assert ownership and modes across the jasper-secrets
