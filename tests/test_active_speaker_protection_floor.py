@@ -425,9 +425,7 @@ def test_baseline_emit_refuses_a_below_floor_crossover_by_name(caplog) -> None:
     with pytest.raises(ActiveSpeakerConfigError) as excinfo:
         emit_active_speaker_baseline_config(preset, playback_device=ACTIVE_PCM)
 
-    # The operator sentence names BOTH numbers and the remedy -- the same three
-    # things the startup-load gate's refusal names, because a household that
-    # hits one should not get a worse message than one that hits the other.
+    # The operator sentence names BOTH numbers and the remedy.
     message = str(excinfo.value)
     assert "2000 Hz" in message
     assert "5000 Hz" in message
@@ -442,13 +440,12 @@ def test_baseline_emit_refuses_a_below_floor_crossover_by_name(caplog) -> None:
 
 
 def test_baseline_emit_accepts_a_crossover_exactly_at_the_declared_floor() -> None:
-    """The boundary, matched to the startup gate's rather than chosen afresh.
+    """The boundary, matched to the shared predicate rather than chosen afresh.
 
     ``>=``: a driver rated to cross at 5000 Hz may cross at 5000 Hz (owner
-    ruling 2026-08-17). Both layers reach that answer through the SAME shared
-    predicate, which is what makes the pin below meaningful -- were the emit
-    gate to grow its own comparison, an apply could refuse a graph the startup
-    load accepts, or worse, accept one it refuses.
+    ruling 2026-08-17). The emit gate and the apply-path re-check reach that
+    answer through the SAME shared predicate,
+    ``driver_protection.protection_highpass_floor_satisfied``.
     """
 
     topology = mono_output_topology()
@@ -477,9 +474,8 @@ def test_baseline_emit_invents_no_floor_where_the_operator_declared_none() -> No
     """The never-nanny direction, and the one place this gate could over-block.
 
     An undeclared floor is ``None``, and the shared predicate honours it. That
-    is NOT a hole: it is the same present-and-``None`` case the startup-load
-    gate calls "the honest undeclared case", and substituting the class-default
-    code policy here would invent a bound the operator never declared (the
+    is NOT a hole: substituting the class-default code policy here would
+    invent a bound the operator never declared (the
     2026-08-14 never-nanny ruling). A 2000 Hz crossover with no declared floor
     is exactly what it was before this gate existed.
     """
@@ -571,9 +567,10 @@ def test_the_ungated_emitters_still_emit_a_below_floor_graph(emitter: str) -> No
 
     The test above reaches only the emitter STAGING happens to call. Widening
     the gate to the other one would leave it green, so each is called here
-    directly with the same below-floor preset. Both must emit: the startup-load
-    gate owns the refusal for these graphs, and it can only judge an artifact
-    that was allowed to exist.
+    directly with the same below-floor preset. Both must emit: the staged
+    anchor is all-muted and its protective high-pass is clamped to the declared
+    floor; a below-floor design is refused on the apply path
+    (``crossover_declaration.assert_crossover_honours_declared_floor``).
     """
 
     topology = mono_output_topology()

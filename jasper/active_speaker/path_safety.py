@@ -2,8 +2,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Target identity of a topology and of a staged startup config, and the
-software-guard readiness the runtime contract reads off staged metadata."""
+"""Target-identity helpers for ``runtime_contract``: the targets of a topology
+and of a staged startup config, and the software-guard readiness read off
+staged metadata."""
 
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ from ._common import software_guard_needed
 
 
 def topology_target_signature(topology: OutputTopology) -> list[dict[str, Any]]:
-    """Return the path-safety-relevant target identity for a topology."""
+    """Return the sorted target identity of every channel in a topology."""
 
     targets: list[dict[str, Any]] = []
     for group in topology.speaker_groups:
@@ -32,7 +33,7 @@ def topology_target_signature(topology: OutputTopology) -> list[dict[str, Any]]:
 
 
 def staged_target_signature(staged_config: dict[str, Any]) -> list[dict[str, Any]]:
-    """Return the staged startup config's path-safety-relevant target identity."""
+    """Return the target identity recorded in a staged startup config."""
 
     targets = staged_config.get("targets")
     if not isinstance(targets, list):

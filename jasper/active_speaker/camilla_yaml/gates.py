@@ -37,8 +37,7 @@ from .topology import _channels_for_role
 #: ``result=`` slug of the L0 emit gate's below-declared-floor refusal
 #: (:func:`_assert_tweeter_crossover_honours_declared_floor`). The
 #: machine-readable half of a hearing-safety refusal: the operator sentence may
-#: be reworded, this may not. Sibling of the startup gate's
-#: ``tweeter_crossover_below_declared_protection_floor`` blocker code.
+#: be reworded, this may not.
 EMIT_GATE_TWEETER_CROSSOVER_BELOW_DECLARED_FLOOR = (
     "blocked_tweeter_crossover_below_declared_floor"
 )
