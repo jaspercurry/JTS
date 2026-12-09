@@ -217,9 +217,6 @@ def _run_reconcile(
             "JASPER_VOICE_RESTART_STAMP": str(
                 tmp_path / "run" / "voice-restart.stamp"
             ),
-            "JASPER_VOICE_RESTART_INTENT_MARKER": str(
-                tmp_path / "run" / "voice-restart-intent"
-            ),
             "JASPER_AEC_BRIDGE_READY_MARKER": str(
                 tmp_path / "run" / "aec-bridge-ready"
             ),
@@ -845,7 +842,7 @@ def test_a_killed_init_faults_rather_than_reading_back_the_previous_pass(
 def _failed_init_systemctl(tmp_path: Path, disposition: str) -> Path:
     """A systemctl double whose jasper-aec-init restart fails after publishing
     `disposition`'s record — what the real oneshot leaves behind on a non-zero
-    exit."""
+    exit. A bridge restart re-runs the failed init (Wants=) to the same end."""
     record = alignment_health(
         disposition,
         selection=aec_init.alignment_selection(
@@ -855,11 +852,12 @@ def _failed_init_systemctl(tmp_path: Path, disposition: str) -> Path:
     return _systemctl_double(
         tmp_path,
         f"init-{disposition}-systemctl",
-        "if [[ \"$*\" == 'restart jasper-aec-init.service' ]]; then\n"
+        "if [[ \"$*\" == 'restart jasper-aec-init.service'"
+        " || \"$*\" == 'restart jasper-aec-bridge.service' ]]; then\n"
         "cat > \"$JASPER_AEC_ALIGNMENT_RECORD_FILE\" <<'JTSRECORD'\n"
         f"{record}"
         "JTSRECORD\n"
-        "exit 1\n"
+        "[[ \"$*\" == 'restart jasper-aec-init.service' ]] && exit 1\n"
         "fi\n",
     )
 
@@ -907,6 +905,66 @@ def test_a_six_channel_xvf_keeps_the_chip_lane_for_every_k_source(
     bounces = _unit_command_indices(lines, "restart", "jasper-outputd.service")
     assert len(bounces) == 1
     assert bounces[0] < lines.index("restart jasper-aec-init.service")
+
+
+@pytest.mark.parametrize(
+    "rerun",
+    [
+        chip_aec_health.APPLIED,
+        chip_aec_health.COMMISSION_REQUIRED,
+        chip_aec_health.REAPPLY_FAILED,
+        None,  # the re-run was killed or never ran: no record
+    ],
+)
+def test_the_init_rerun_the_bridge_pulls_in_decides_the_lane(
+    tmp_path: Path, rerun: str | None
+) -> None:
+    # ADR-0450: init exits 3 (outputd env stale), the bridge restart re-runs it
+    # through Wants=, and that run's record decides: chip lane or direct mic.
+    env_file = _stage(tmp_path, "Array", profile="auto", channels=6)
+    stale = alignment_health(chip_aec_health.OUTPUTD_ENV_STALE, selection="auto")
+    second = alignment_health(rerun, selection="auto") if rerun else None
+    fake = _systemctl_double(
+        tmp_path,
+        f"init-rerun-{rerun}-systemctl",
+        "write_record() { printf '%s' \"$1\" > \"$JASPER_AEC_ALIGNMENT_RECORD_FILE\"; }\n"
+        "if [[ \"$*\" == 'restart jasper-aec-init.service' ]]; then\n"
+        f"  write_record {shlex.quote(stale.to_shell())}; exit 3\n"
+        "fi\n"
+        "if [[ \"$*\" == 'restart jasper-aec-bridge.service' ]]; then\n"
+        f"  {'write_record ' + shlex.quote(second.to_shell()) if second else ':'}\n"
+        "fi\n",
+    )
+
+    result = _run_reconcile(
+        tmp_path, "--reason", "test", extra_env={"JASPER_SYSTEMCTL": str(fake)}
+    )
+
+    assert result.returncode == 0, result.stderr
+    values = parse_env_file(str(env_file))
+    lines = _systemctl_log(tmp_path).splitlines()
+    assert lines.count(VOICE_RESTART_CMD) == 1
+    assert not _marker(tmp_path).exists()
+    if second and second.status != chip_aec_health.STATUS_FAULT:
+        assert {key: values.get(key) for key in chip_aec_health.ENV_KEYS} == second.to_env()
+        assert values["JASPER_AEC_CHIP_AEC_ENABLED"] == "1"
+        assert values["JASPER_MIC_DEVICE"] == "udp:9876"
+        assert _ready_marker(tmp_path).exists()
+        return
+    assert {key: values.get(key) for key in chip_aec_health.ENV_KEYS} == (
+        alignment_health(chip_aec_health.REAPPLY_FAILED, selection="auto").to_env()
+    )
+    assert values["JASPER_MIC_DEVICE"] == "Array"
+    assert values["JASPER_AEC_CHIP_AEC_ENABLED"] == "0"
+    assert values["JASPER_MIC_DEVICE_RAW"] == ""
+    assert values["JASPER_OUTPUTD_REFERENCE_UDP_TARGET"] == ""
+    assert not _ready_marker(tmp_path).exists()
+    assert [d["disposition"] for d in stderr_events(
+        result.stderr, "aec_reconcile.chip_aec_fault"
+    )] == [chip_aec_health.REAPPLY_FAILED]
+    assert "stop jasper-voice.service jasper-aec-bridge.service" in lines
+    disabled = _unit_command_indices(lines, "disable", "jasper-aec-bridge.service")
+    assert disabled and max(disabled) < lines.index(VOICE_RESTART_CMD)
 
 
 def test_reconcile_discloses_an_applied_alignment_its_proof_no_longer_matches(
@@ -3336,33 +3394,6 @@ def test_a_repeat_install_pass_still_restarts_voice(tmp_path: Path) -> None:
         in result.stderr
     )
     assert VOICE_RESTART_CMD in _systemctl_log(tmp_path)
-
-
-def test_a_declared_intent_marker_defeats_the_gate_once(tmp_path: Path) -> None:
-    """The enhanced-AEC v2 activation changes nothing the gate inspects (the
-    verified engine lives in a venv), and its systemctl kick can carry no
-    arguments — so it declares intent through the one-shot marker. The pass
-    that acts on it consumes it: the next unchanged pass skips again."""
-    _armed_chip_aec_box(tmp_path)
-    marker = tmp_path / "run" / "voice-restart-intent"
-    marker.parent.mkdir(parents=True, exist_ok=True)
-    marker.write_text("enhanced_aec_v2_activation\n")
-
-    result = _run_reconcile(tmp_path, "--reason", "systemd")
-
-    assert result.returncode == 0, result.stderr
-    assert (
-        "event=aec_reconcile.voice_restart_intent reason=enhanced_aec_v2_activation"
-        in result.stderr
-    )
-    assert VOICE_RESTART_CMD in _systemctl_log(tmp_path)
-    assert not marker.exists()
-
-    _clear_systemctl_log(tmp_path)
-    result = _run_reconcile(tmp_path, "--reason", "systemd")
-    assert result.returncode == 0, result.stderr
-    assert VOICE_RESTART_CMD not in _systemctl_log(tmp_path)
-
 
 
 def test_resolver_detected_hardware_drift_on_disk_still_restarts_voice(

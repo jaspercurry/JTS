@@ -80,7 +80,6 @@ install_deps() {
         libsndfile1 curl ca-certificates rsync \
         dfu-util \
         libwebrtc-audio-processing-dev \
-        meson ninja-build \
         nginx-light \
         dnsmasq-base \
         rustc cargo
@@ -91,10 +90,6 @@ install_deps() {
     # rustc + cargo are required to build the Rust audio daemons (rust/jasper-fanin/,
     # rust/jasper-outputd/). Trixie ships rustc 1.85; the effective floor is 1.82
     # (jasper-daemon, jasper-tts-protocol).
-    # meson + ninja-build are installed ahead of time for the optional
-    # enhanced-AEC root oneshot. A normal deploy builds only the quick v1
-    # binding; an explicit Advanced → Software action compiles v2 later in a
-    # contained background job.
     # libasound2-plugins is REQUIRED for the rate_converter line in
     # deploy/alsa/asoundrc.jasper. Without it ALSA silently falls back
     # to the linear resampler which loses ~12 dB of 4-8 kHz content

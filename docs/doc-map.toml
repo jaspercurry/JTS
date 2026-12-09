@@ -245,8 +245,6 @@ safety = "audio-input-risk"
 code = [
   "jasper/cli/aec_*.py",
   "jasper/aec/**",
-  "jasper/cli/enhanced_aec_install.py",
-  "jasper/audio_routes/enhanced_aec.py",
   "jasper_aec3/**",
   "jasper/cli/xvf_firmware_update.py",
   "jasper/aec_engines/**",
@@ -264,7 +262,6 @@ code = [
   "deploy/bin/jasper-aec-reconcile",
   "deploy/lib/jasper-env-file.sh",
   "deploy/systemd/jasper-aec-*.service",
-  "deploy/systemd/jasper-enhanced-aec-*",
   "deploy/systemd/jasper-xvf-firmware-update.service",
   "deploy/systemd/jts-mic.slice",
   "deploy/udev/99-jasper-aec-reconcile.rules",

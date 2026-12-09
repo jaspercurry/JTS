@@ -73,10 +73,6 @@ source "${REPO_DIR}/deploy/lib/install/build-manifest.sh"
 source "${REPO_DIR}/deploy/lib/install/journald.sh"
 source "${REPO_DIR}/deploy/lib/install/cues.sh"
 source "${REPO_DIR}/deploy/lib/install/doctor.sh"
-# Hash-pinned vendored source for the optional enhanced AEC engine. This file
-# is also parsed by jasper.audio_routes.enhanced_aec; do not duplicate these values here.
-# shellcheck source=jasper_aec3/enhanced-aec-source.env
-source "${REPO_DIR}/jasper_aec3/enhanced-aec-source.env"
 
 CAMILLA_VERSION="v4.1.3"
 CAMILLA_TARBALL="camilladsp-linux-aarch64.tar.gz"
@@ -106,9 +102,9 @@ SHAIRPORT_SYNC_ARCHIVE_URL="https://github.com/jaspercurry/JTS/releases/download
 SHAIRPORT_SYNC_SHA256="c8d860c68723d78aea3d3eef0861bfbd01aa2f52d81c768c4e359ccabf42cbb5"
 # One structured journald line for the installer, tagged so a deploy can be
 # replayed with `journalctl -t jasper-install`. Best-effort: never fails a run.
-# _mem_log and _build_sandbox_log keep their own copies of this call: their
-# libs are sourced standalone (deploy/bin/jasper-contained-build, and tests),
-# where a function install.sh defines does not exist.
+# _mem_log and _build_sandbox_log keep their own copies of this call: tests
+# source their libs standalone, where a function install.sh defines does not
+# exist.
 jasper_install_log() {
     logger -t jasper-install -- "$*" 2>/dev/null || true
 }
