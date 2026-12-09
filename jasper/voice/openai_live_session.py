@@ -53,7 +53,7 @@ SILENCE_BRIDGE_SEC = 0.8
 PLAYOUT_RESERVE_SEC = 0.25
 
 # Seconds a host talk-over arm waits for Live's own output to go quiet
-# before it lapses with nothing cut. Live stops within about one 100 ms
+# before it lapses. Live stops within about one 100 ms
 # delta of deciding the user spoke, but its VAD can decide well after the
 # host's 200 ms arm. See ADR-0456.
 TALKOVER_CONFIRM_SEC = 1.5
@@ -110,7 +110,7 @@ class OpenAILiveTurn(BaseLiveTurn):
     # Live's own VAD stops generation when the user talks over it, and the
     # protocol carries no frontend cancel/truncate command, so this turn is
     # deliberately not `session.Interruptible`. The host's own detector
-    # only arms a local flush of held audio; see `request_local_interrupt`.
+    # arms and measures a talk-over here; it cuts nothing yet (ADR-0456).
     owns_interruption = True
 
     def __init__(self, conn, started_at):
@@ -128,7 +128,8 @@ class OpenAILiveTurn(BaseLiveTurn):
         self._last_delta_at = 0.0
         self._last_delta_audio_sec = 0.0
         self._output_quiet = False
-        self._talkover: tuple[float, Callable[..., None] | None] | None = None
+        self._talkover: tuple[float, int, Callable[..., None] | None] | None = None
+        self._queued_audible_bytes = 0
         self._playout_available = asyncio.Event()
         self._reserve_playout = True
         # Arm points can precede the end of a phrase; defer promotion until
@@ -195,7 +196,10 @@ class OpenAILiveTurn(BaseLiveTurn):
         self._end_input_at_monotonic = time.monotonic()
 
     def _enqueue_audio(self, chunk: AudioOutChunk) -> None:
+        before = self._queued_bytes
         super()._enqueue_audio(chunk)
+        if chunk.audible:
+            self._queued_audible_bytes += self._queued_bytes - before
         self._playout_available.set()
 
     def _on_connection_lost(self) -> None:
@@ -205,6 +209,7 @@ class OpenAILiveTurn(BaseLiveTurn):
     def drop_pending_audio(self, *, record_discard: bool = False) -> int:
         discarded_bytes = self._audio_dropped_bytes + self._queued_bytes
         dropped = super().drop_pending_audio()
+        self._queued_audible_bytes = 0
         if record_discard:
             self._audio_dropped_bytes = discarded_bytes
         self._reserve_playout = True
@@ -212,31 +217,30 @@ class OpenAILiveTurn(BaseLiveTurn):
         return dropped
 
     def request_local_interrupt(self, on_settled: Callable[..., None] | None = None) -> None:
-        """Arm a talk-over: the host's detector also hears the assistant's
-        echo, so held audio drops only once Live's own output is quiet too,
-        in either order. See ADR-0456."""
+        """Arm a talk-over and measure it: confirmed once Live's own output
+        is quiet too, in either order. Cuts nothing yet. See ADR-0456."""
         now = time.monotonic()
         if self._talkover is not None and now - self._talkover[0] > TALKOVER_CONFIRM_SEC:
             self._settle_talkover(now, "expired")
         if self._talkover is not None:
             return
-        self._talkover = (now, on_settled)
+        quiet_ms = round((now - self._last_chunk_at) * 1000) if self._output_quiet and self._last_chunk_at else 0
+        self._talkover = (now, quiet_ms, on_settled)
         if self._output_quiet:
-            self._settle_talkover(now, "flushed", order="quiet_first")
+            self._settle_talkover(now, "confirmed", order="quiet_first")
 
     def _settle_talkover(self, now: float, action: str, *, order: str = "local_first") -> None:
         assert self._talkover is not None
-        armed_at, on_settled = self._talkover
+        armed_at, quiet_ms, on_settled = self._talkover
         self._talkover = None
-        flushed = action == "flushed"
-        if flushed:
-            self._interrupt_event.set()
+        confirmed = action == "confirmed"
         if on_settled is not None:
             on_settled(
                 action=action, order=order,
-                arm_to_flush_ms=round((now - armed_at) * 1000) if flushed else None,
-                pending_ms=round(self._queued_bytes * 1000 / OUTPUT_PCM_BYTES_PER_SEC) if flushed else None,
-                window_ms=round(TALKOVER_CONFIRM_SEC * 1000),
+                arm_to_confirm_ms=round((now - armed_at) * 1000) if confirmed else None,
+                pending_ms=round(self._queued_bytes * 1000 / OUTPUT_PCM_BYTES_PER_SEC) if confirmed else None,
+                held_audible_ms=round(self._queued_audible_bytes * 1000 / OUTPUT_PCM_BYTES_PER_SEC) if confirmed else None,
+                output_quiet_ms=quiet_ms, window_ms=round(TALKOVER_CONFIRM_SEC * 1000),
             )
 
     async def audio_out_chunks(self) -> AsyncIterator[AudioOutChunk]:
@@ -277,6 +281,8 @@ class OpenAILiveTurn(BaseLiveTurn):
                 if chunk is None:
                     return
                 self._queued_bytes = max(0, self._queued_bytes - len(chunk.pcm))
+                if chunk.audible:
+                    self._queued_audible_bytes = max(0, self._queued_audible_bytes - len(chunk.pcm))
                 yield chunk
         finally:
             # Interrupt flushing owns the backlog and its barge-in count.
@@ -366,7 +372,7 @@ class OpenAILiveTurn(BaseLiveTurn):
             if now - self._talkover[0] > TALKOVER_CONFIRM_SEC:
                 self._settle_talkover(now, "expired")
             elif not audible:
-                self._settle_talkover(now, "flushed")
+                self._settle_talkover(now, "confirmed")
         if audible:
             self._note_audio_chunk(now)
         elif self._last_chunk_at and now - self._last_chunk_at <= SILENCE_BRIDGE_SEC:

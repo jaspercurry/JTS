@@ -34,11 +34,9 @@ from jasper.voice._supervisor import (
 )
 from jasper.voice.openai_live_session import SILENCE_BRIDGE_SEC, OpenAILiveConnection
 from jasper.voice.session import ConnectionState
-from jasper.voice.turn_playback import play_responses
 from tests._live_turn_fake import RecordingMeter
 from tests._async_wait import wait_signalled, wait_until
 from tests._log_events import event_field_maps, event_fields, event_records, leaked_lines
-from tests._playout import FakeTts
 
 
 AUDIBLE_PCM = b"\x00\x40" * 120  # 5 ms of int16 tone at 24 kHz
@@ -1121,63 +1119,62 @@ async def test_output_deficit_excludes_idle_between_answers(monkeypatch, caplog,
             assert int(fields["deficit_ms"]) == pytest.approx((gap_sec - 0.1) * 1000, abs=1.1)
 
 
+def _confirmed(order, arm_ms, pending_ms, quiet_ms):
+    return {"action": "confirmed", "order": order, "arm_to_confirm_ms": arm_ms,
+            "pending_ms": pending_ms, "held_audible_ms": 20, "output_quiet_ms": quiet_ms}
+
+
+_EXPIRED = {"action": "expired", "order": "local_first", "arm_to_confirm_ms": None,
+            "pending_ms": None, "held_audible_ms": None, "output_quiet_ms": 0}
+
+
 @pytest.mark.parametrize("case, settled, pending_after", [
-    ("local_first", {"order": "local_first", "arm_to_flush_ms": 500, "pending_ms": 15}, 0),
-    ("quiet_first", {"order": "quiet_first", "arm_to_flush_ms": 0, "pending_ms": 20}, 0),
-    ("expired", {"order": "local_first", "arm_to_flush_ms": None, "pending_ms": None}, 5),
-    ("pause_without_arm", None, 4),
+    ("local_first", [_confirmed("local_first", 500, 20, 0)], 5),
+    ("quiet_first", [_confirmed("quiet_first", 0, 25, 200)], 5),
+    ("expired_by_delta", [_EXPIRED], 6),
+    ("expired_by_next_arm", [_EXPIRED], 4),
+    ("expired_by_release", [_EXPIRED], None),
+    ("pause_without_arm", [], 5),
 ])
-async def test_live_talkover_drops_held_audio_only_once_live_goes_quiet(
-    monkeypatch, caplog, case, settled, pending_after,
-):
+async def test_live_talkover_measures_and_cuts_nothing(monkeypatch, case, settled, pending_after):
     clock = FrozenClock()
     monkeypatch.setattr(openai_live_session, "time", clock)
-    monkeypatch.setattr(openai_live_session, "PLAYOUT_RESERVE_SEC", 0.0)
-    caplog.set_level(logging.INFO)
     outcomes: list[dict] = []
     window = openai_live_session.TALKOVER_CONFIRM_SEC
+
+    def arm():
+        turn.request_local_interrupt(lambda **f: outcomes.append(f))
+
     async with live_turn() as turn:
-        tts = FakeTts()
-        playback = asyncio.create_task(play_responses(
-            turn, tts, continuous=True, on_first_write=lambda: asyncio.Event().wait(),
-        ))
-        try:
+        for _ in range(4):
             await turn.on_event(output_audio(AUDIBLE_PCM))
-            await wait_until(lambda: len(tts.writes) == 1)
-            for _ in range(3):
-                await turn.on_event(output_audio(AUDIBLE_PCM))
-            if case == "local_first":
-                turn.request_local_interrupt(lambda **f: outcomes.append(f))
-                assert not outcomes and turn.audio_chunks_pending() == 3
-                clock.now += 0.5
-                await turn.on_event(output_audio(QUIET_PCM))
-            elif case == "quiet_first":
-                await turn.on_event(output_audio(QUIET_PCM))
-                turn.request_local_interrupt(lambda **f: outcomes.append(f))
-            elif case == "expired":
-                turn.request_local_interrupt(lambda **f: outcomes.append(f))
-                clock.now += window + 0.1
-                await turn.on_event(output_audio(AUDIBLE_PCM))
-                await turn.on_event(output_audio(QUIET_PCM))
-            else:
-                await turn.on_event(output_audio(QUIET_PCM))
-            await asyncio.sleep(0.05)
-            expected = [] if settled is None else [{
-                "action": "expired" if case == "expired" else "flushed",
-                "window_ms": round(window * 1000), **settled,
-            }]
-            assert outcomes == expected
+        if case == "local_first":
+            arm()
+            assert not outcomes
+            clock.now += 0.5
+            await turn.on_event(output_audio(QUIET_PCM))
+        elif case == "quiet_first":
+            clock.now += 0.2
+            await turn.on_event(output_audio(QUIET_PCM))
+            arm()
+        elif case == "expired_by_delta":
+            arm()
+            clock.now += window + 0.1
+            await turn.on_event(output_audio(AUDIBLE_PCM))
+            await turn.on_event(output_audio(QUIET_PCM))
+        elif case == "expired_by_next_arm":
+            arm()
+            clock.now += window + 0.1
+            arm()
+        elif case == "expired_by_release":
+            arm()
+            await turn.release()
+        else:
+            await turn.on_event(output_audio(QUIET_PCM))
+        assert outcomes == [dict(o, window_ms=round(window * 1000)) for o in settled]
+        assert not turn._interrupt_event.is_set()
+        if pending_after is not None:
             assert turn.audio_chunks_pending() == pending_after
-            flushed = pending_after == 0
-            assert tts.flush_calls == int(flushed)
-            if flushed:
-                await turn.on_event(output_audio(AUDIBLE_PCM))
-                await wait_until(lambda: tts.writes[-1] == AUDIBLE_PCM and len(tts.writes) == 2)
-                # The reserve re-armed for the next answer: one wait per phrase opening.
-                assert len(event_records(caplog, "provider.playout_reserve")) == 2
-        finally:
-            playback.cancel()
-            await asyncio.gather(playback, return_exceptions=True)
 
 
 @pytest.mark.parametrize("count", [0, 5])

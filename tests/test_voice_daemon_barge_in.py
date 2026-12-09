@@ -265,17 +265,14 @@ def test_continuous_barge_in_uses_capture_time(monkeypatch):
     assert wl._turns.turn.local_interrupt_calls == 1
 
 
-@pytest.mark.parametrize("owns_interruption, settle, counted", [
-    (False, None, 1),
-    (True, None, 0),
-    (True, "flushed", 1),
-    (True, "expired", 0),
+@pytest.mark.parametrize("owns_interruption, settle", [
+    (False, None), (True, None), (True, "confirmed"), (True, "expired"),
 ])
-def test_continuous_barge_in_counts_only_a_flush(caplog, owns_interruption, settle, counted):
+def test_continuous_barge_in_on_a_live_turn_measures_and_counts_nothing(caplog, owns_interruption, settle):
     """A provider that stops itself on the user's voice is only armed by the
-    host's detector, which also scores the assistant's echo: it counts as a
-    barge-in once the turn reports the flush, never on the arm alone. One
-    that does not stop itself is flushed and counted at once."""
+    host's detector, which also scores the assistant's echo: the arm and its
+    outcome are logged, and nothing is flushed or counted. One that does not
+    stop itself is flushed and counted at once."""
     wl = _continuous_loop(owns_interruption=owns_interruption)
     turn = wl._turns.turn
 
@@ -283,12 +280,14 @@ def test_continuous_barge_in_counts_only_a_flush(caplog, owns_interruption, sett
         asyncio.run(_drive_sustained_speech(wl))
         if settle is not None:
             (on_settled,) = turn.armed
-            flushed = settle == "flushed"
+            confirmed = settle == "confirmed"
             on_settled(
-                action=settle, order="local_first", window_ms=1500,
-                arm_to_flush_ms=300 if flushed else None, pending_ms=120 if flushed else None,
+                action=settle, order="local_first", window_ms=1500, output_quiet_ms=0,
+                arm_to_confirm_ms=300 if confirmed else None, pending_ms=120 if confirmed else None,
+                held_audible_ms=90 if confirmed else None,
             )
 
+    counted = int(not owns_interruption)
     assert turn.local_interrupt_calls == 1
     assert turn._interrupt_event.is_set() is (not owns_interruption)
     assert wl.session_status()["barge_in_count_session"] == counted
@@ -299,9 +298,11 @@ def test_continuous_barge_in_counts_only_a_flush(caplog, owns_interruption, sett
         fields = event_fields(caplog, "barge.live_talkover")
         assert int(fields.pop("speech_run_ms")) >= 200
         assert fields == {
-            "action": settle, "order": "local_first",
-            "arm_to_flush_ms": "300" if flushed else "null",
-            "held_ms": "120" if flushed else "null", "window_ms": "1500",
+            "action": settle, "order": "local_first", "silero": "0.90",
+            "arm_to_confirm_ms": "300" if confirmed else "null",
+            "held_ms": "120" if confirmed else "null",
+            "held_audible_ms": "90" if confirmed else "null",
+            "output_quiet_ms": "0", "window_ms": "1500",
         }
     # Either way the user's audio keeps reaching the provider.
     assert turn.send_audio_calls == 2
