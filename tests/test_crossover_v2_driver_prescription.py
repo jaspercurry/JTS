@@ -20,6 +20,7 @@ from jasper.active_speaker.camilla_yaml.filters import (
     _validated_linearization,
     MAX_LINEARIZATION_FILTERS_PER_DRIVER,
 )
+from jasper.active_speaker.camilla_yaml import LINEARIZATION_BIQUAD_TYPES
 from jasper.active_speaker.design_draft import build_design_draft, design_draft_view
 from tests.active_speaker_fixtures import mono_output_topology
 from jasper.active_speaker.candidate_parts import program_charge_db
@@ -73,6 +74,7 @@ from jasper.active_speaker.linearization_fit import (
     linearization_filters_by_role,
 )
 from jasper.platform.biquad import RESPONSE_SAMPLE_RATE_HZ, SHELF_Q
+from jasper.platform.json_fields import as_mapping
 
 from tests.test_crossover_v2_blend_prescription import _bundle
 from tests.test_active_speaker_measured_crossover_candidate import _candidate
@@ -241,6 +243,79 @@ def packet(tmp_path: Path) -> dict[str, Any]:
     return _speaker(tmp_path)
 
 
+def packet_incumbent_linearization(
+    packet: Any,
+) -> dict[str, tuple[dict[str, Any], ...]] | None:
+    """The per-driver correction the graph is already carrying, or ``None``.
+
+    A reader rather than an attribute access: the packet owns its own layout.
+
+    ``None`` ("this packet does not say") and ``{}`` ("it says the graph
+    carries none") are DIFFERENT and both callers must keep them apart — a
+    document that replaces a role it cannot see is the defect this reader
+    exists to expose.
+
+    Strict, and it fails the WHOLE map rather than a filter: a partial read
+    would understate the displacement, the one direction this number must never
+    err in. Permitted biquad types are the emitter's own
+    ``camilla_yaml.LINEARIZATION_BIQUAD_TYPES``, consumed rather than restated.
+
+    Entries come back in the reduced ``{biquad_type, freq, q, gain}`` shape
+    :func:`~jasper.active_speaker.branch_chain.chain_response` takes.
+    """
+
+    if not isinstance(packet, dict):
+        return None
+    block = as_mapping(packet.get("incumbent")).get("linearization")
+    if not isinstance(block, dict):
+        return None
+    roles = block.get("from_applied_profile")
+    if not isinstance(roles, dict):
+        return None
+    # The builder writes an ``absence`` here when no profile reached it, and
+    # that shape is checked by name rather than inferred from its contents —
+    # ``_incumbent_record``'s rule, for the same reason: an absence and a role
+    # map are both dicts, and telling them apart by duck-typing would make a
+    # banked role called ``status`` change the answer.
+    if roles.get("status") == "unavailable":
+        return None
+    out: dict[str, tuple[dict[str, Any], ...]] = {}
+    for role, filters in roles.items():
+        if not isinstance(role, str) or not role.strip():
+            return None
+        if isinstance(filters, (str, bytes)) or not isinstance(filters, list):
+            return None
+        entries: list[dict[str, Any]] = []
+        for entry in filters:
+            if not isinstance(entry, dict):
+                return None
+            if entry.get("biquad_type") not in LINEARIZATION_BIQUAD_TYPES:
+                return None
+            # Real numbers, NOT anything ``float()`` will coerce, and ``bool``
+            # excluded because it is an ``int`` subclass — the same test
+            # ``blend_filters_from_mapping`` applies, for the same reason: this
+            # system writes floats, so a string here is by definition a record
+            # something else wrote.
+            numbers: list[float] = []
+            for value in (entry.get("freq"), entry.get("q"), entry.get("gain")):
+                if not isinstance(value, (int, float)) or isinstance(value, bool):
+                    return None
+                numbers.append(float(value))
+            freq, q, gain = numbers
+            if not all(map(math.isfinite, numbers)):
+                return None
+            if freq <= 0.0 or q <= 0.0:
+                return None
+            entries.append({
+                "biquad_type": str(entry["biquad_type"]),
+                "freq": freq,
+                "q": q,
+                "gain": gain,
+            })
+        out[role.strip()] = tuple(entries)
+    return out
+
+
 SPEAKER_ROLES = ("woofer", "tweeter")
 
 
@@ -249,6 +324,7 @@ def _gate(packet: dict[str, Any], document: Any, *, roles=SPEAKER_ROLES) -> Any:
         document,
         packet_fingerprint=packet.get("packet_fingerprint"),
         passbands_hz=packet_driver_passbands_hz(packet),
+        incumbent_filters=packet_incumbent_linearization(packet),
         speaker_roles=roles,
     )
 
@@ -423,7 +499,7 @@ def test_a_missing_classification_is_reported_not_papered_over(tmp_path):
 
 
 def test_an_unreadable_verdict_row_is_dropped_not_admitted_as_ambiguous(tmp_path):
-    """Fail-closed: a row that cannot be typed can never vouch for anything.
+    """Fail-closed: a row that cannot be typed is dropped, never read as a verdict.
 
     Both counts are published so the drop is visible rather than a denominator
     that moved silently.
@@ -460,7 +536,7 @@ def test_the_packet_carries_the_whole_lab_row_beside_the_gate_view(tmp_path):
     """Both views, neither one standing in for the other.
 
     ``verdicts[]`` stays exactly the seven keys the register types — that is
-    what a gate acts on and widening it would put the classifier's working in
+    what the typed reader returns and widening it would put the classifier's working in
     front of a decision the classifier already made. ``lab_rows[]`` carries the
     artifact's own row, column for column, for a READER auditing how the
     verdict was reached.
@@ -502,12 +578,11 @@ def test_a_lab_column_outside_the_allowlist_is_withheld_and_named(tmp_path):
 def test_a_row_the_typed_reader_dropped_keeps_its_working_and_reaches_no_gate(
     tmp_path,
 ):
-    """Why a row was dropped is readable; the dropped row still vouches for nothing.
+    """Why a row was dropped is readable; the dropped row never becomes a verdict.
 
     ``lab_rows`` is the artifact's record and carries a row the typed reader
-    refused, which is how a reader sees WHAT was wrong with it. It reaches no
-    gate because no gate reads that key — ``packet_feature_classifications`` is
-    the one door, and it goes through ``verdicts``.
+    refused, which is how a reader sees WHAT was wrong with it.
+    ``packet_feature_classifications`` reads ``verdicts``, never that key.
     """
     packet = _speaker(tmp_path, classification=_classification([
         _lab_row(TWEETER_FEATURE_HZ),
@@ -841,7 +916,8 @@ def test_the_declared_band_bounds_a_boost_and_discloses_a_cut(filters, passbands
     Every filter, in band or not, stays inside the evaluator's domain and Q range (ADR-0374).
     """
     document = _document(filters, {"packet_fingerprint": "fp"}, pinned_trim_db=pins)
-    args = dict(packet_fingerprint="fp", passbands_hz=passbands, speaker_roles=SPEAKER_ROLES)
+    args = dict(packet_fingerprint="fp", passbands_hz=passbands,
+                incumbent_filters={"tweeter": INCUMBENT_TWEETER}, speaker_roles=SPEAKER_ROLES)
     if reason is not None:
         with pytest.raises(BlendPrescriptionRefused) as excinfo:
             read_driver_prescription(document, **args)
@@ -1207,7 +1283,7 @@ def test_a_malformed_declared_tilt_is_refused_by_name(packet, value):
     assert dp.DRIVER_EXPECTATION_MALFORMED in DRIVER_PRESCRIPTION_REFUSAL_REASONS
 
 
-@pytest.mark.parametrize("field", ["expected_delta_db", "unvouched_filters", "displaced_filters"])
+@pytest.mark.parametrize("field", ["expected_delta_db", "unvouched_filters", "subaudible_filters"])
 def test_a_retired_field_is_refused_as_unknown(packet, field):
     with pytest.raises(BlendPrescriptionRefused) as excinfo:
         _gate(packet, _document([_cut()], packet, **{field: 0}))
@@ -1897,7 +1973,7 @@ def test_a_new_class_does_not_bump_the_blend_classs_schema_version(tmp_path):
 
 
 # --------------------------------------------------------------------------- #
-# the incumbent a document replaces, and shelves
+# what a document DISPLACES (#2863)
 # --------------------------------------------------------------------------- #
 
 
@@ -1916,6 +1992,10 @@ def test_the_packet_enumerates_the_incumbent_linearization_a_document_replaces(
     assert block["from_applied_profile"]["tweeter"] == INCUMBENT_TWEETER
     assert "DELETED" in block["note"]
     assert "applied_baseline_profile" in block["source"]
+    # The reader the door is handed, over the block the packet published.
+    assert packet_incumbent_linearization(packet) == {
+        "tweeter": tuple(INCUMBENT_TWEETER),
+    }
 
 
 #: A stash that is NOT what the speaker is playing: one filter where the live
@@ -1950,13 +2030,14 @@ def test_the_incumbent_is_the_applied_profile_never_the_undo_stash(
 
     block = packet["incumbent"]
     if live_profile:
-        assert block["linearization"]["from_applied_profile"] == {
-            "tweeter": INCUMBENT_TWEETER,
+        assert packet_incumbent_linearization(packet) == {
+            "tweeter": tuple(INCUMBENT_TWEETER),
         }
         assert block["identity"]["config_sha256"] == "0" * 64
         assert isinstance(block["identity"]["candidate_fingerprint"], str)
         assert block["identity"]["candidate_fingerprint"]
     else:
+        assert packet_incumbent_linearization(packet) is None
         assert block["identity"]["status"] == "unavailable"
         assert block["linearization"]["from_applied_profile"]["status"] == "unavailable"
         assert "incumbent" in {
@@ -1999,9 +2080,107 @@ def test_incumbent_identity_carries_applied_profile_displacement(
         assert field == expected
 
 
+def test_a_document_displaces_the_filters_the_graph_is_actually_carrying(tmp_path):
+    """The door's number, over the same divergence — the #2863 consequence.
+
+    A per-driver document is a TOTAL for every role it names, so the count this
+    reports is how many filters staging deletes. Reading it off the stash would
+    have told the 2026-08-29 operator that a fully corrected tweeter carried
+    one filter, or none at all.
+    """
+    packet = _speaker(
+        tmp_path,
+        incumbent={"tweeter": INCUMBENT_TWEETER},
+        stash={"tweeter": STASH_TWEETER},
+    )
+
+    prescription = _gate(packet, _document([_cut()], packet))
+
+    assert prescription.displaced_filters == len(INCUMBENT_TWEETER)
+    assert prescription.displaced_boost_role == "tweeter"
+
+
+def test_the_incumbent_reader_keeps_unanswered_apart_from_empty(tmp_path):
+    """``None`` is "nobody knows"; ``{}`` is "the branches carry nothing".
+
+    A round banked without its applied profile cannot say what the graph holds,
+    and a document staged against it displaces an unknown. A profile that IS
+    there and linearizes nothing is a different, answered fact.
+    """
+    assert packet_incumbent_linearization(_speaker(tmp_path / "none")) is None
+    assert packet_incumbent_linearization(
+        _speaker(tmp_path / "empty", incumbent={})
+    ) == {}
+    assert packet_incumbent_linearization(
+        _speaker(tmp_path / "role", incumbent={"tweeter": []})
+    ) == {"tweeter": ()}
+
+
+def test_the_incumbent_reader_refuses_a_record_this_system_did_not_write(tmp_path):
+    """Strict, and it fails the WHOLE map — a partial read would under-report."""
+    for index, bad in enumerate((
+        {"biquad_type": "Bandpass", "freq": 5000.0, "gain": -3.0, "q": 2.0},
+        {"biquad_type": "Peaking", "freq": "5000", "gain": -3.0, "q": 2.0},
+        {"biquad_type": "Peaking", "freq": 5000.0, "gain": -3.0, "q": 0.0},
+    )):
+        packet = _speaker(tmp_path / str(index), incumbent={"tweeter": [bad]})
+        assert packet_incumbent_linearization(packet) is None
+
+
+def test_dropping_an_incumbent_lowshelf_is_charged_as_the_boost_it_is(tmp_path):
+    """The 2026-08-22 shape: cuts that silently delete a −6 dB shelf.
+
+    The document's own cascade never rises above unity, so ``_check_composed``
+    reads ``0.0`` — correctly, because that is what the emitter charges. What
+    the round actually did to the sound is the DELTA against what it replaced,
+    and only this number carries it.
+    """
+    packet = _speaker(tmp_path, incumbent={"tweeter": INCUMBENT_TWEETER})
+    document = _document([_cut(freq=TWEETER_FEATURE_HZ, gain=-1.0, q=8.0)], packet)
+
+    prescription = _gate(packet, document)
+
+    assert prescription.composed_boost_db == 0.0
+    assert prescription.displaced_filters == 4
+    assert prescription.displaced_boost_role == "tweeter"
+    # The incumbent cascade bottoms out at −8.015 dB near 3217 Hz — its
+    # Lowshelf's −6.074 dB floor plus the −2.059 dB bell at 3249 Hz — and the
+    # document's Q-8 bell at 5 kHz is ~0 dB that far away. Deleting the one and
+    # keeping the other is +8.0 dB of output the composed cap never sees.
+    assert prescription.displaced_boost_db == pytest.approx(7.998, abs=0.01)
+    assert prescription.to_dict()["displaced_boost_db"] == (
+        prescription.displaced_boost_db
+    )
+
+
+def test_repeating_the_incumbent_leaves_the_true_small_delta(tmp_path):
+    """The same document, authored as the total it is, reads as what it is."""
+    peaking = [
+        entry for entry in INCUMBENT_TWEETER if entry["biquad_type"] == "Peaking"
+    ]
+    packet = _speaker(tmp_path, incumbent={"tweeter": peaking})
+    kept = [
+        {"role": "tweeter", **entry} for entry in peaking
+    ] + [_cut(freq=TWEETER_FEATURE_HZ, gain=-1.0, q=8.0)]
+
+    prescription = _gate(packet, _document(kept, packet))
+
+    assert prescription.displaced_filters == 3
+    # Only the document's own added bell separates the two cascades, and a
+    # −1.0 dB cut can only make the prescribed side QUIETER — so nothing rises
+    # above the incumbent anywhere.
+    assert prescription.displaced_boost_db == 0.0
+    assert prescription.displaced_boost_role is None
+
+
 def test_the_real_incumbent_shelf_can_be_repeated_and_the_role_keeps_it(tmp_path):
     """The whole four-filter tweeter chain the round was playing, repeated as
-    the TOTAL it is, with one bell moved, keeps its leading Lowshelf (#2863)."""
+    the TOTAL it is, with one bell moved, keeps its leading Lowshelf (#2863).
+
+    The delta is +1.863 dB and it is exactly the gain change: the other three
+    filters are identical, so the two cascades differ only at 7309.7 Hz, where
+    one carries −1.0 dB and the other −2.863 dB.
+    """
     packet = _speaker(tmp_path, incumbent={"tweeter": INCUMBENT_TWEETER})
     kept = [{"role": "tweeter", **entry} for entry in INCUMBENT_TWEETER]
     kept[2] = dict(kept[2], gain=-1.0)
@@ -2011,6 +2190,9 @@ def test_the_real_incumbent_shelf_can_be_repeated_and_the_role_keeps_it(tmp_path
     assert [f["biquad_type"] for f in prescription.filters] == [
         "Lowshelf", "Peaking", "Peaking", "Peaking",
     ]
+    assert prescription.displaced_filters == 4
+    assert prescription.displaced_boost_db == pytest.approx(1.863, abs=0.01)
+    assert prescription.displaced_boost_role == "tweeter"
     # …and the packet says the shelf may be repeated, where the shelf is
     # listed, so a prescriber meets the rule beside the filter it applies to.
     # The claim and the gate that makes it true are pinned together — the note
@@ -2157,3 +2339,31 @@ def test_jts3_hf_compensation_spends_no_program_headroom(packet):
     fields = driver_prescription_to_candidate_fields(prescription, fitted=None)
     candidate = _candidate(trims={"woofer": 0.0, "tweeter": -9.52}, linearization=fields[LINEARIZATION_CANDIDATE_FIELD])
     assert program_charge_db(candidate) == 0.0
+
+
+def test_a_displaced_incumbent_is_disclosed_and_never_refused(tmp_path):
+    """``docs/measurement-loop-doctrine.md`` §4/§5, pinned.
+
+    Deleting a deep incumbent cut is a reversible experiment with no
+    component-damage mechanism behind it: the emitted cascade is what spends
+    headroom, and a driver's protective corners are not in this map at all. So
+    the gate reports the number and accepts the document.
+    """
+    deep = [{"biquad_type": "Peaking", "freq": 5000.0, "gain": -11.0, "q": 2.0}]
+    packet = _speaker(tmp_path, incumbent={"tweeter": deep})
+
+    prescription = _gate(packet, _document([_cut(gain=-0.5)], packet))
+
+    assert prescription.displaced_boost_db > 12.0 - 2.0
+    assert prescription.prescription_class == "cut"
+
+
+def test_without_an_incumbent_record_the_displacement_is_unknown_not_zero(tmp_path):
+    """A packet with no flow state says nothing, and the receipt says so too."""
+    packet = _speaker(tmp_path)
+
+    prescription = _gate(packet, _document([_cut()], packet))
+
+    assert prescription.displaced_filters is None
+    assert prescription.displaced_boost_db is None
+    assert prescription.displaced_boost_role is None

@@ -30,7 +30,12 @@ from jasper.platform.biquad import (
     EVALUABLE_HZ_MAX, EVALUABLE_HZ_MIN, EVALUABLE_Q_MAX, EVALUABLE_Q_MIN, RESPONSE_NYQUIST_HZ, SHELF_Q,
 )
 
-from jasper.active_speaker.branch_chain import branch_chain_peak_db
+from jasper.active_speaker.branch_chain import (
+    CHAIN_GRID_HZ,
+    branch_chain_peak_db,
+    _evaluation_grid,
+    chain_response,
+)
 from jasper.active_speaker.camilla_yaml import (
     LINEARIZATION_BIQUAD_TYPES,
     linearization_slot,
@@ -199,6 +204,9 @@ _PRESCRIPTION_FIELDS = frozenset({
     "cuts_outside_passband",
     "composed_boost_db",
     "composed_boost_role",
+    "displaced_filters",
+    "displaced_boost_db",
+    "displaced_boost_role",
 })
 
 #: Fields ONE filter may carry. ``role`` is the addition that makes this class
@@ -217,7 +225,10 @@ class DriverPrescription:
     document does not name is not mentioned and is not changed.
 
     Every ``int | None`` / ``float | None`` disclosure below separates "nobody
-    computed this" (``None``) from "computed, and the answer is none" (``0``).
+    computed this" (``None``) from "computed, and the answer is none" (``0``);
+    a receipt that spelled them the same would claim a measurement it never
+    made. The ``displaced_*`` fields also report it after a request whenever
+    the evidence carried no incumbent.
     """
 
     #: The prescribed biquads, in emission order, each naming its own role.
@@ -243,6 +254,13 @@ class DriverPrescription:
     #: Which role carried it. The emitter folds by worst BRANCH, so the number
     #: alone cannot say where the spend went.
     composed_boost_role: str | None = None
+    #: How many incumbent filters the named roles REPLACE — see
+    #: :func:`_check_displaced`.
+    displaced_filters: int | None = None
+    #: The worst amount the prescribed cascade sits ABOVE the incumbent one,
+    #: dB, and the role that carried it (first role wins a tie).
+    displaced_boost_db: float | None = None
+    displaced_boost_role: str | None = None
     #: Roles whose trim this document NAMES, as ``((role, db), ...)`` sorted by
     #: role. Empty is the ordinary case and leaves every trim to the solver.
     #:
@@ -303,6 +321,9 @@ class DriverPrescription:
             "cuts_outside_passband": self.cuts_outside_passband,
             "composed_boost_db": self.composed_boost_db,
             "composed_boost_role": self.composed_boost_role,
+            "displaced_filters": self.displaced_filters,
+            "displaced_boost_db": self.displaced_boost_db,
+            "displaced_boost_role": self.displaced_boost_role,
             DECLARED_TILT_FIELD: self.declared_tilt_db_per_octave,
             "rationale": self.rationale,
         }
@@ -610,6 +631,29 @@ def _check_bounds(
     return prescription_class
 
 
+#: How densely one role's band is sampled before the filter centres go in.
+#: 2048 points over a 3.6-octave band is ~0.0018 octaves, two orders inside a
+#: Q-8 filter's own half-power width; it is the BACKGROUND sampling, and
+#: :func:`_composed_grid` is what makes a narrow filter's peak visible.
+_COMPOSED_GRID_POINTS = 2048
+
+
+def _composed_grid(
+    role_filters: Sequence[Mapping[str, Any]], lo: float, hi: float
+) -> np.ndarray:
+    """Full-spectrum grid for comparing a replacement with its incumbent.
+
+    Mixed-sign cascades can peak outside their declared band. The dense
+    per-band sweep also resolves narrow differences between two cascades.
+    """
+    return _evaluation_grid(
+        role_filters,
+        np.concatenate([
+            CHAIN_GRID_HZ, np.geomspace(lo, hi, _COMPOSED_GRID_POINTS),
+        ]),
+    )
+
+
 def _check_composed(
     filters: tuple[dict[str, Any], ...], passbands: DriverPassbands,
 ) -> tuple[float, str | None]:
@@ -630,6 +674,63 @@ def _check_composed(
         if peak_boost > 0.0 and (worst_role is None or peak_boost > worst_boost):
             worst_boost, worst_role = peak_boost, role
     return worst_boost, worst_role
+
+
+def _check_displaced(
+    filters: tuple[dict[str, Any], ...],
+    incumbent: Mapping[str, Sequence[Mapping[str, Any]]] | None,
+    passbands: DriverPassbands,
+) -> tuple[int | None, float | None, str | None]:
+    """What this document DELETES, and what deleting it changes. Never refuses.
+
+    Returns ``(incumbent filters the named roles replace, the worst amount the
+    prescribed cascade sits ABOVE the incumbent one in dB, the role that
+    carried it)``, or ``(None, None, None)`` when the evidence carries no
+    incumbent. ``filters`` is a TOTAL for every role it names, so an incumbent
+    filter a naming document does not repeat is deleted — a change
+    :func:`_check_composed` cannot see, and one that measured a 6.065 dB tilt
+    step (#2863).
+
+    It DISCLOSES and never refuses: dropping an incumbent cut adds nothing to
+    the cascade the emitter charges, and a driver's protective corners are not
+    in this map at all — they are declared as ``required_protection_filters``
+    and enforced by ``graph_safety``, ``path_safety`` and
+    ``excitation_safety_plan``, so no document routed here can delete one.
+
+    Measured against the INCUMBENT, which at authoring time is what the speaker
+    is playing rather than the fit this document will displace: the same
+    question asked one round apart. It is also a PER-BRANCH number — removing
+    an incumbent BOOST additionally releases the pre-split attenuation it was
+    charged, a whole-speaker step this does not report.
+    """
+    if incumbent is None:
+        return None, None, None
+    displaced = 0
+    worst_boost = 0.0
+    worst_role: str | None = None
+    for role in sorted({str(entry["role"]) for entry in filters} or incumbent.keys()):
+        previous = [dict(entry) for entry in incumbent.get(role) or ()]
+        displaced += len(previous)
+        if not previous:
+            continue
+        role_filters = [
+            {key: value for key, value in entry.items() if key != "role"}
+            for entry in filters
+            if entry["role"] == role
+        ]
+        lo, hi = passbands.get(role, (EVALUABLE_HZ_MIN, EVALUABLE_HZ_MAX))
+        # One grid over BOTH cascades, so neither extremum falls between the
+        # other's sample points.
+        grid = _composed_grid(role_filters + previous, lo, hi)
+        delta = 20.0 * np.log10(
+            np.maximum(np.abs(np.asarray(chain_response(role_filters, grid))), 1e-12)
+            / np.maximum(np.abs(np.asarray(chain_response(previous, grid))), 1e-12)
+        )
+        peak = max(0.0, float(np.max(delta)))
+        # `> 0.0` and first-role-wins, both read off `_check_composed`.
+        if peak > 0.0 and (worst_role is None or peak > worst_boost):
+            worst_boost, worst_role = peak, role
+    return displaced, worst_boost, worst_role
 
 
 def _declared_tilt(raw: Mapping[str, Any]) -> float | None:
@@ -770,6 +871,7 @@ def read_driver_prescription(
     *,
     packet_fingerprint: Any,
     passbands_hz: DriverPassbands | None,
+    incumbent_filters: Mapping[str, Sequence[Mapping[str, Any]]] | None,
     speaker_roles: Collection[str],
 ) -> DriverPrescription | None:
     """Validate total role replacements for a speaker with ``speaker_roles``.
@@ -794,6 +896,9 @@ def read_driver_prescription(
             refuse(ROLE_UNKNOWN, "unknown speaker role", role=role,
                     speaker_roles=sorted(set(passbands) | set(speaker_roles)))
     composed_boost_db, composed_boost_role = _check_composed(filters, passbands)
+    displaced_filters, displaced_boost_db, displaced_boost_role = _check_displaced(
+        filters, incumbent_filters, passbands
+    )
 
     return DriverPrescription(
         filters=filters,
@@ -810,6 +915,9 @@ def read_driver_prescription(
         cuts_outside_passband=_cuts_outside_passband(filters, passbands),
         composed_boost_db=composed_boost_db,
         composed_boost_role=composed_boost_role,
+        displaced_filters=displaced_filters,
+        displaced_boost_db=displaced_boost_db,
+        displaced_boost_role=displaced_boost_role,
         rationale=rationale,
         declared_tilt_db_per_octave=declared_tilt,
     )
@@ -941,7 +1049,13 @@ def driver_prescription_response_format() -> dict[str, Any]:
             "for every role you name, prescribe the WHOLE per-driver "
             "correction that branch should carry, not a delta. A role you do "
             "not name is not changed. An empty filters list clears every role's "
-            "chain; named trim pins still apply and other trims stay at the base"
+            "chain; named trim pins still apply and other trims stay at the base. "
+            "Keeping what a branch already carries means listing it again: read "
+            "the packet's incumbent.linearization block and repeat what you mean "
+            "to keep. The receipt's displaced_filters counts the incumbent "
+            "filters the named roles replace, and displaced_boost_db is the worst "
+            "amount the new cascade sits above the old one; a disclosure, never "
+            "a refusal"
         ),
         "bounds": {
             "max_filters_per_role": DRIVER_MAX_FILTERS_PER_ROLE,

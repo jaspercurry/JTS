@@ -21,6 +21,7 @@ from jasper.active_speaker.candidate_parts import COMPOSITION_INVALID, candidate
 from ..measured_crossover_candidate import (
     MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError,
 )
+from jasper.active_speaker.linearization_fit import linearization_filters_by_role
 from jasper.active_speaker.measurement_programs import PRESCRIPTION_SECTIONS, PROGRAM_DOCUMENT_ORDER, PURPOSE_SPEAKER, prescription_sections
 from jasper.active_speaker.profile import SIDES_BY_LAYOUT, required_driver_roles
 from jasper.active_speaker.state_paths import baseline_profile_state_path
@@ -221,6 +222,7 @@ def _judge_section(name: str, raw: Mapping[str, Any], *, base: BankedCandidate,
         prescription = driver.read_driver_prescription(
             raw, packet_fingerprint=packet.get("packet_fingerprint"),
             passbands_hz=speaker["driver"]["bounds"]["passbands_hz"],
+            incumbent_filters=linearization_filters_by_role(base.candidate.linearization),
             speaker_roles=required_driver_roles(base.candidate.source_preset.way_count),
         )
         assert prescription is not None

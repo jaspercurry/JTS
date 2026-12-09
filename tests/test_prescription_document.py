@@ -327,10 +327,13 @@ def test_empty_driver_chain_clears_all_roles_and_keeps_trim_context(base, bank, 
                            for freq in freqs]}
         for role, freqs in (("woofer", (500, 700)), ("tweeter", (3000, 4000, 5000)))
     }), root=bank)
-    evidence = replace(evidence, sources={**evidence.sources, **({} if banded else {"draft": {}})})
+    evidence = replace(evidence, packet={**evidence.packet, "incumbent": {"linearization": {
+        "from_applied_profile": {role: entry["filters"] for role, entry in base.candidate.linearization.items()},
+    }}}, sources={**evidence.sources, **({} if banded else {"draft": {}})})
     raw = driver_document([], dict(evidence.packet), pinned_trim_db=pin)
     child = judge_prescription_document(document(base.fingerprint, {"driver": raw}), base=base, evidence=evidence)
     assert child.analysis["resolution"]["driver"] == "document"
+    assert child.analysis["evidence"]["prescriptions"]["driver"]["displaced_filters"] == 5
     assert child.linearization == {}
     assert child.role_attenuations_db == {**base.candidate.role_attenuations_db, **pin}
     assert child.role_attenuations_db["woofer"] == 0.0
@@ -834,7 +837,7 @@ def test_cli_round_evidence_judges_and_banks_one_combined_document(base, bank, t
     assert crossover_prescriber.main(["judge", str(path), "--round", str(round_dir), "--root", str(bank)]) == 0
     preview = json.loads(capsys.readouterr().out)
     assert set(preview["sections"]) == set(raw["sections"])
-    assert "cuts_outside_passband" in preview["sections"]["driver"]
+    assert "displaced_filters" in preview["sections"]["driver"]
     ceiling = preview["sections"]["topology"]["beaming_ceiling_hz"]
     assert ceiling == (None if diameter is None else pytest.approx(beaming_onset_hz(diameter)))
     assert len(banked_candidates(root=bank)) == 1
