@@ -18,19 +18,12 @@ from jasper.aec.bridge_config import OUTPUTD_REF_UDP_PORT
 from jasper.aec.reconcile.observe import card_id, observe
 from jasper.service_state.aec_ready import aec_bridge_ready_marker_path
 from jasper.platform.atomic_io import atomic_write_json, locked_upsert_env_file
-from jasper.runtime_config.audio_profile_state import (
-    WAKE_LEG_DEFAULTS, infer_audio_input_profile, intent_from_env,
-    normalize_aec_mode, normalize_audio_input_profile,
-    resolve_profile_wake_legs,
-)
 from jasper.chip_aec.health import (
     ACTION_KEY, ACTION_WAIT_FOR_OUTPUTD, STATUS_DISCLOSED_STALE, STATUS_KEY, STATUS_READY,
     AlignmentHealth, alignment_health,
 )
-from jasper.platform.env_file import parse_env_mapping, quote_env_value, read_env_file, read_env_file_text
+from jasper.platform.env_file import quote_env_value, read_env_file, read_env_file_text
 from jasper.platform.env_load import (
-    parse_bool_value,
-    DEFAULT_AEC_MODE_PATH,
     VOICE_GROUPING_ENV_FILE,
     VOICE_PROVIDER_ENV_PATH,
 )
@@ -42,10 +35,9 @@ from jasper.voice.catalog import PROVIDER_IDS_MANIFEST_FILE
 
 
 VOICE_IRRELEVANT_ENV_KEYS = frozenset({
-    "JASPER_XVF_DISPLAY_NAME", "JASPER_XVF_REASON", "JASPER_XVF_RECOMMENDED_PROFILE",
+    "JASPER_XVF_DISPLAY_NAME", "JASPER_XVF_REASON",
     "JASPER_AEC_CHIP_AEC_ALIGNMENT_STATUS",
     "JASPER_AEC_CHIP_AEC_ALIGNMENT_REASON", "JASPER_AEC_CHIP_AEC_ALIGNMENT_ACTION",
-    "JASPER_AEC_CHIP_AEC_ALIGNMENT_SELECTION",
 })
 XVF_2CH_DISCLOSURE = "echo cancellation unavailable until DFU flash to 6-channel firmware"
 XVF_2CH_ACTION = "Re-flash the XVF to 6-channel firmware; docs/bringup.md 'XVF firmware: switch to 6-channel variant via DFU' has the procedure"
@@ -75,7 +67,6 @@ class Reconcile:
     def __init__(self, reason: str):
         self.reason = reason
         self.env_path = _path("JASPER_ENV_FILE", "/etc/jasper/jasper.env")
-        self.mode_path = _path("JASPER_AEC_MODE_FILE", str(DEFAULT_AEC_MODE_PATH))
         self.absent_marker = Path(voice_input_absent_marker_path())
         self.ready_marker = Path(aec_bridge_ready_marker_path())
         self.alignment_path = _path("JASPER_AEC_ALIGNMENT_RECORD_FILE", "/run/jasper-aec-init/alignment")
@@ -121,21 +112,6 @@ class Reconcile:
             mode=0o640, dir_mode=0o755,
         )
         self.values.update(updates)
-
-    def seed_mode(self) -> None:
-        def seeds(text: str):
-            values = parse_env_mapping(text)
-            defaults = {key: str(int(default)) for _, key, default in WAKE_LEG_DEFAULTS}
-            if self.mode_path.exists():
-                intent = replace(intent_from_env(values), mode=values.get("JASPER_AEC_MODE", ""))
-                defaults["JASPER_AUDIO_INPUT_PROFILE"] = infer_audio_input_profile(intent)
-            else:
-                defaults.update(JASPER_AEC_MODE="auto", JASPER_AUDIO_INPUT_PROFILE="auto")
-            return ((key, value) for key, value in defaults.items() if key not in values)
-        try:
-            locked_upsert_env_file(self.mode_path, seeds, mode=0o644, dir_mode=0o755)
-        except TimeoutError as exc:
-            self.log(f"event=aec_reconcile.mode_seed status=unavailable error={exc}")
 
     def commission_active(self) -> bool:
         marker = _path("JASPER_AEC_COMMISSION_MARKER", "/run/jasper-chip-aec-commission/active")
@@ -193,7 +169,7 @@ class Reconcile:
 
     def restart_voice(self) -> None:
         if self.voice_skip():
-            self.log(f"event=aec_reconcile.voice_restart_skipped reason=no_voice_relevant_change profile={self.profile} mic={self.current_mic or '<unset>'}")
+            self.log(f"event=aec_reconcile.voice_restart_skipped reason=no_voice_relevant_change mic={self.current_mic or '<unset>'}")
             return
         self.clear_absent()
         providers = _text(_path("JASPER_VOICE_PROVIDER_IDS_FILE", PROVIDER_IDS_MANIFEST_FILE)).splitlines()
@@ -236,16 +212,12 @@ class Reconcile:
             self.outputd_restart_needed = False
         return success or not strict
 
-    def write_legs(self, bridge: str, chip150: bool = False, chip210: bool = False) -> None:
+    def write_legs(self, bridge: str) -> None:
         # The bridge only ever runs as the chip-AEC carrier (ADR-0450).
         running = bridge == "1"
         chip = running or bridge == "reference"
         port = self.values.get("JASPER_AEC_OUTPUTD_REF_UDP_PORT") or str(OUTPUTD_REF_UDP_PORT)
         updates = {
-            "JASPER_MIC_DEVICE_RAW": "",
-            "JASPER_MIC_DEVICE_DTLN": "",
-            "JASPER_MIC_DEVICE_CHIP_AEC_150": f"udp:{self.values.get('JASPER_AEC_UDP_PORT_CHIP_AEC_150') or '9887'}" if running and chip150 else "",
-            "JASPER_MIC_DEVICE_CHIP_AEC_210": f"udp:{self.values.get('JASPER_AEC_UDP_PORT_CHIP_AEC_210') or '9888'}" if running and chip210 else "",
             "JASPER_AEC_CHIP_AEC_ENABLED": str(int(chip)),
             "JASPER_AEC_OUTPUTD_REF_UDP_HOST": "127.0.0.1",
             "JASPER_AEC_OUTPUTD_REF_UDP_PORT": port,
@@ -293,7 +265,7 @@ class Reconcile:
         self.log(f"managed XVF parked: {reason}")
 
     def alignment(self, disposition: str, **kwargs: str) -> None:
-        self.commit_alignment(alignment_health(disposition, selection=self.profile, **kwargs))
+        self.commit_alignment(alignment_health(disposition, **kwargs))
 
     def commit_alignment(self, health: AlignmentHealth) -> None:
         health = replace(health, reason=" ".join(health.reason.split()).replace("'", "")[:400])
@@ -341,7 +313,7 @@ class Reconcile:
         )
         if settled and self.aec_skip():
             self.ready(True)
-            self.log(f"event=aec_reconcile.chip_aec_bounce_skipped reason=no_voice_relevant_change alignment={self.values.get('JASPER_AEC_CHIP_AEC_ALIGNMENT_STATUS')} profile={self.profile} mic={self.current_mic}")
+            self.log(f"event=aec_reconcile.chip_aec_bounce_skipped reason=no_voice_relevant_change alignment={self.values.get('JASPER_AEC_CHIP_AEC_ALIGNMENT_STATUS')} mic={self.current_mic}")
             return
         self.voice_restart_needed = True
         self.alignment("checking")
@@ -426,41 +398,27 @@ class Reconcile:
         self.ready(False)
         if self.commission_active() and not self.arm:
             return 0
-        if not self.arm:
-            self.seed_mode()
-            if self.reason == "install":
-                self.voice_restart_needed = True
-                self.log(f"event=aec_reconcile.voice_restart_intent reason={self.reason}")
-        self.values.update(read_env_file(self.mode_path))
-        raw_profile = self.values.get("JASPER_AUDIO_INPUT_PROFILE", "custom")
-        self.profile = normalize_audio_input_profile(raw_profile)
-        self.values["JASPER_AUDIO_INPUT_PROFILE"] = self.profile
-        self.mode = normalize_aec_mode(self.values.get("JASPER_AEC_MODE", "auto"))
-        self.legs = [parse_bool_value(self.values.get(key) or str(int(default)), default) for _, key, default in WAKE_LEG_DEFAULTS]
-        normalized = {"JASPER_AEC_MODE": self.mode}
-        normalized.update({key: str(int(leg)) for (_, key, _), leg in zip(WAKE_LEG_DEFAULTS, self.legs)})
-        for key, value in normalized.items():
-            raw = self.values.get(key, "")
-            if raw and raw != value:
-                self.log(f"event=audio_input_profile.normalized key={key} raw={shlex.quote(raw)} value={value}")
+        if not self.arm and self.reason == "install":
+            self.voice_restart_needed = True
+            self.log(f"event=aec_reconcile.voice_restart_intent reason={self.reason}")
         self.facts = observe(self.values, _path("JASPER_ASOUND_ROOT", "/proc/asound"), self.log)
         mic = self.facts.mic
         self.aec_mic = self.values.get("JASPER_AEC_MIC_DEVICE", "")
         default_candidates = ",".join((mic.alsa_card_name if mic else "", self.aec_mic, *xvf3800.ALSA_CARD_NAMES))
         self.candidates = list(dict.fromkeys((self.values.get("JASPER_MIC_DEVICE_CANDIDATES") or default_candidates).replace(",", " ").split()))
-        if self.profile != "custom" and mic and card_id(mic.alsa_card_name) in self.facts.channels:
+        if mic and card_id(mic.alsa_card_name) in self.facts.channels:
             old = self.aec_mic
             self.aec_mic = mic.alsa_card_name
             if self.aec_mic not in self.candidates:
                 self.candidates.insert(0, self.aec_mic)
             if old != self.aec_mic:
                 event = "rederived" if old else "derived"
-                self.log(f"event=aec_reconcile.aec_mic_device_{event} profile={self.profile} old={old} new={self.aec_mic} variant={mic.variant_id} reason=detected_xvf_profile_wins")
+                self.log(f"event=aec_reconcile.aec_mic_device_{event} old={old} new={self.aec_mic} variant={mic.variant_id} reason=detected_xvf_profile_wins")
         self.fallback_mic = next((candidate for candidate in self.candidates if card_id(candidate) not in self.facts.measurement_cards), xvf3800.ALSA_CARD_NAMES[0])
         self.present_mic = next((candidate for candidate in self.candidates if self.voice_mic(candidate)), "")
         self.aec_mic = self.aec_mic or self.present_mic or self.fallback_mic
         self.chip_ref_pcm = f"{xvf3800.CHIP_AEC_REFERENCE_PCM_ACCESS}:CARD={self.aec_mic},DEV={xvf3800.CHIP_AEC_REFERENCE_DEVICE_INDEX}"
-        if self.profile == "custom" or not mic or not mic.alsa_card_name:
+        if not mic or not mic.alsa_card_name:
             self.chip_ref_pcm = self.values.get("JASPER_OUTPUTD_CHIP_REF_PCM") or self.chip_ref_pcm
         self.current_mic = self.values.get("JASPER_MIC_DEVICE", "")
         self.udp_device = f"udp:{self.values.get('JASPER_AEC_UDP_PORT') or '9876'}"
@@ -474,18 +432,15 @@ class Reconcile:
                 self.log(f"event=aec_reconcile.mic_state status=failed error={exc}")
         self.publish_mic()
         self.publish({"JASPER_LOCAL_MIC_PRESENT": str(int(bool(self.present_mic))) if self.owned_mic() else "unknown"})
-        if self.profile != "custom":
-            self.publish({"JASPER_AEC_MIC_DEVICE": self.aec_mic})
-        managed = self.profile != "custom" and (mic is None or mic.present)
+        self.publish({"JASPER_AEC_MIC_DEVICE": self.aec_mic})
+        managed = mic is None or mic.present
         chip_available = bool(mic and mic.chip_aec_supported and mic.chip_beam_plan_id)
-        if mic and not mic.present and self.profile.startswith("xvf_"):
-            self.alignment("xvf_absent")
         if "JASPER_GROUPING_VOICE_PARK=1" in (self.group_text or "").splitlines():
             self.system("disable", "--now", "jasper-voice.service")
             self.reset("jasper-voice.service")
             self.stop_aec()
             return 0
-        self.log(f"event=aec_reconcile.pass profile={self.profile} mode={self.mode} current_mic={self.current_mic or '<unset>'} aec_mic={self.aec_mic} candidates={' '.join(self.candidates)} legs={','.join(str(int(leg)) for leg in self.legs)}")
+        self.log(f"event=aec_reconcile.pass current_mic={self.current_mic or '<unset>'} aec_mic={self.aec_mic} candidates={' '.join(self.candidates)}")
         if managed:
             if self.aec_ready():
                 self.repair_mixer()
@@ -504,27 +459,10 @@ class Reconcile:
                     self.alignment("disclosed", reason="mic profile resolver failed" if mic is None else mic.reason)
                 self.direct()
             return 0
-        if self.profile != "custom":
-            updates = resolve_profile_wake_legs(self.profile, chip_available=chip_available and (self.profile != "auto" or self.aec_ready()))
-            self.mode = updates.get("JASPER_AEC_MODE", self.mode)
-            self.legs = [updates.get(key, "0") == "1" for _, key, _ in WAKE_LEG_DEFAULTS]
-        elif self.legs[2] and not (mic and mic.chip_aec_supported and mic.chip_beam_plan_id):
-            self.legs[2:] = [False, False, False]
+        # Another microphone, or none: captured directly, no echo cancel (ADR-0458).
         if not self.owned_mic():
             self.clear_absent()
             self.stop_aec()
-            return 0
-        if self.mode != "disabled" and self.aec_ready() and self.legs[2]:
-            self.repair_mixer()
-            self.publish({"JASPER_MIC_DEVICE": self.udp_device})
-            self.write_legs("1", chip150=self.legs[3], chip210=self.legs[4])
-            self.outputd_restart()
-            if self.aec_skip():
-                self.ready(True)
-                self.log(f"event=aec_reconcile.aec_stack_bounce_skipped reason=no_voice_relevant_change profile={self.profile}")
-            else:
-                self.start_aec()
-            self.restart_voice()
             return 0
         if not self.present_mic:
             self.stop_voice()
@@ -532,11 +470,10 @@ class Reconcile:
         if self.present_mic:
             changed = self.current_mic != self.present_mic
             self.publish({"JASPER_MIC_DEVICE": self.present_mic})
-            reason = "aec_disabled" if self.mode == "disabled" else "no_chip_aec" if self.aec_ready() else "not_6_channel"
-            self.log(f"event=aec_reconcile.direct_mic_selected reason={reason} mic={self.present_mic} changed={int(changed)}")
+            self.log(f"event=aec_reconcile.direct_mic_selected reason=no_chip_aec mic={self.present_mic} changed={int(changed)}")
             self.restart_voice()
         else:
-            stale = not self.current_mic or self.current_mic.startswith("udp:") or (self.mode != "disabled" and bool(re.fullmatch(r"hw:[0-9]+,1", self.current_mic)))
+            stale = not self.current_mic or self.current_mic.startswith("udp:")
             if stale:
                 self.publish({"JASPER_MIC_DEVICE": self.fallback_mic})
             self.log(f"event=aec_reconcile.no_candidate_mic current={self.current_mic} fallback={self.fallback_mic} cleared={int(stale)}")
@@ -555,7 +492,6 @@ class Reconcile:
             "JASPER_XVF_CAPTURE_CHANNELS": str(mic.capture_channels) if mic and mic.capture_channels is not None else "",
             "JASPER_XVF_CHIP_BEAM_PLAN": mic.chip_beam_plan_id if mic else "",
             "JASPER_XVF_CHIP_AEC_SUPPORTED": str(int(bool(mic and mic.chip_aec_supported))),
-            "JASPER_XVF_RECOMMENDED_PROFILE": mic.recommended_profile if mic else "",
             "JASPER_XVF_REASON": mic.reason if mic else "mic profile resolver failed",
             "JASPER_XVF_SUPPORTED_ALSA_CARDS": ",".join(xvf3800.ALSA_CARD_NAMES),
             "JASPER_XVF_RECOMMENDED_CHANNELS": str(xvf3800.RECOMMENDED_CAPTURE_CHANNELS),

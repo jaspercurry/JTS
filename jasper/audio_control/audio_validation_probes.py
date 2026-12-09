@@ -13,12 +13,11 @@ from typing import Any, Mapping
 
 from jasper.audio_resources import audio_validation_artifacts as artifacts
 from jasper.runtime_config.audio_profile_state import (
-    AEC_MODE_FILE_ENV,
     MicProbe,
     probe_xvf_mic as _probe_xvf_mic,
 )
 from jasper.platform import control_client as control
-from jasper.platform.env_load import env_file_path, parse_env_file, DEFAULT_AEC_MODE_PATH
+from jasper.platform.env_load import env_file_path, parse_env_file
 from jasper.platform.log_event import log_event
 from jasper.platform.systemd_probe import UNKNOWN as UNKNOWN_STATE, unit_states
 from jasper.audio_routes.output_hardware import published_dac_id
@@ -32,17 +31,6 @@ logger = logging.getLogger("jasper.audio_validation")
 
 # Bound on the is-active probe in the validation report.
 _SERVICE_PROBE_TIMEOUT_SEC = 2.0
-
-
-def _env_path(name: str, default: Path) -> Path:
-    raw = os.environ.get(name, "").strip()
-    return Path(raw) if raw else default
-
-
-def read_mode_env(path: Path | None = None) -> dict[str, str]:
-    return parse_env_file(
-        str(path or _env_path(AEC_MODE_FILE_ENV, DEFAULT_AEC_MODE_PATH))
-    )
 
 
 def read_system_env(path: Path | None = None) -> dict[str, str]:

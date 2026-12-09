@@ -45,7 +45,6 @@ def _env_lines(payload: dict[str, object]) -> str:
         "JASPER_XVF_CHIP_AEC_SUPPORTED": (
             "1" if payload["chip_aec_supported"] else "0"
         ),
-        "JASPER_XVF_RECOMMENDED_PROFILE": str(payload["recommended_profile"] or ""),
         "JASPER_XVF_REASON": str(payload["reason"] or ""),
         "JASPER_XVF_CHIP_REF_PCM_ACCESS": xvf3800.CHIP_AEC_REFERENCE_PCM_ACCESS,
         "JASPER_XVF_CHIP_REF_DEVICE": str(

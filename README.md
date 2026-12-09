@@ -231,22 +231,18 @@ A speaker that plays music and listens for a wake word hears its own
 output. AEC uses a playback reference to reduce that echo before wake
 detection and speech capture.
 
-Fresh installs default to `JASPER_AUDIO_INPUT_PROFILE=auto`. The XVF3800 chip
-is the only echo canceller (ADR-0450). On any 6-channel XVF with a registered
-production chip beam plan, `auto` resolves to the chip-AEC profile:
-`jasper-outputd` fans the final speaker buffer out to the XVF3800 USB-IN
+There is one audio input path (ADR-0458). The XVF3800 chip is the only echo
+canceller (ADR-0450). On any 6-channel XVF with a registered production chip
+beam plan, the reconciler arms chip AEC: `jasper-outputd` fans the final speaker buffer out to the XVF3800 USB-IN
 reference, the chip emits its fixed AEC beams, and the bridge forwards the
 selected beam to `jasper-voice`. Until `sudo jasper-aec-commission` measures
 the alignment (or a shipped row covers the hardware class), the chip runs on
 its default delay and the status says so. A 2-channel XVF or any other
 microphone runs direct with no echo cancel, with a disclosure.
 
-On a 6-channel XVF the reconciler arms the chip whatever managed profile is
-stored; the chip sits in `SHF_BYPASS=1` only while `jasper-aec-init` cannot
-apply a delay. `/assistant/wake/` exposes the household-level profile
-choice (`auto`, `xvf_chip_aec`, `direct_mic`) and keeps the
-per-leg toggles as advanced custom controls. Changing either runs
-`jasper-aec-reconcile`, which restarts the affected services and updates
+The chip sits in `SHF_BYPASS=1` only while `jasper-aec-init` cannot apply a
+delay. There is no profile choice and no off switch: `jasper-aec-reconcile`
+runs at boot and on install, restarts the affected services and updates
 `/state`, doctor, and the dashboard.
 
 The bridge opens a 6-channel XVF capture endpoint; 2-channel firmware uses

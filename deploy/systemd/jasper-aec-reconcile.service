@@ -19,7 +19,6 @@ Type=oneshot
 # tests/test_aec_init.py pins this against the inner bounds.
 TimeoutStartSec=210
 EnvironmentFile=-/etc/jasper/jasper.env
-EnvironmentFile=-/var/lib/jasper/aec_mode.env
 ExecStart=/usr/local/sbin/jasper-aec-reconcile --reason systemd
 StandardOutput=journal
 StandardError=journal

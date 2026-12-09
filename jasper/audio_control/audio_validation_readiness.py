@@ -12,7 +12,6 @@ from datetime import datetime
 from typing import Any, Mapping
 
 from jasper.audio_resources import audio_validation_artifacts as artifacts
-from jasper.runtime_config.audio_profile_state import RuntimeAecEnv
 from jasper.platform.env_load import parse_env_file
 from jasper.platform.service_units import (
     AEC_BRIDGE_SERVICE,
@@ -103,23 +102,19 @@ def _runtime_profile_check(
 ) -> dict[str, artifacts.JsonValue]:
     audio_profile = profile_status.get("audio_profile") or {}
     observed = {
-        "requested": audio_profile.get("requested"),
         "active": audio_profile.get("active"),
         "state": audio_profile.get("state"),
         "reason": audio_profile.get("reason"),
     }
-    if (
-        audio_profile.get("requested") == profile
-        and audio_profile.get("active") == profile
-    ):
+    if audio_profile.get("active") == profile:
         return _check(
-            "pass", summary="Requested chip-AEC profile is active.", observed=observed
+            "pass", summary="Chip-AEC profile is active.", observed=observed
         )
     return _check(
         "fail",
         summary="Chip-AEC profile is not the active runtime profile.",
         observed=observed,
-        expected={"requested": profile, "active": profile},
+        expected={"active": profile},
     )
 
 
@@ -128,8 +123,6 @@ def _runtime_env_check(runtime: Any) -> dict[str, artifacts.JsonValue]:
         "primary_device": getattr(runtime, "primary_device", ""),
         "aec_device": getattr(runtime, "aec_device", ""),
         "chip_enabled": getattr(runtime, "chip_enabled", False),
-        "chip_aec_150_device": getattr(runtime, "chip_aec_150_device", ""),
-        "chip_aec_210_device": getattr(runtime, "chip_aec_210_device", ""),
         "chip_primary_leg": getattr(runtime, "chip_primary_leg", ""),
     }
     if observed["chip_enabled"] and str(observed["primary_device"]).startswith("udp:"):
@@ -223,20 +216,10 @@ def _dac_reference_check(
     )
 
 
-def _expected_chip_wake_legs(runtime: RuntimeAecEnv) -> set[str]:
-    expected = set(DEFAULT_CHIP_WAKE_LEGS)
-    if runtime.chip_aec_150_device:
-        expected.add("chip_aec_150")
-    if runtime.chip_aec_210_device:
-        expected.add("chip_aec_210")
-    return expected
-
-
 def _wake_legs_check(
-    runtime: RuntimeAecEnv,
     voice_wake_legs: set[str] | None,
 ) -> dict[str, artifacts.JsonValue]:
-    expected = _expected_chip_wake_legs(runtime)
+    expected = set(DEFAULT_CHIP_WAKE_LEGS)
     if voice_wake_legs is None:
         return _check(
             "unknown",
