@@ -139,7 +139,7 @@ def default_travel_mode(env: Mapping[str, str]) -> tuple[str, bool]:
 
 def config_status(env: Mapping[str, str] | None = None) -> GoogleRoutesConfigStatus:
     source = os.environ if env is None else env
-    origin = location_state.parse_transit_location(dict(source))
+    origin = location_state.parse_home_location(dict(source))
     mode, valid = default_travel_mode(source)
     return GoogleRoutesConfigStatus(
         api_key_present=bool((source.get(GOOGLE_ROUTES_API_KEY_ENV) or "").strip()),
@@ -157,7 +157,7 @@ def build_google_routes_client(
 ) -> "GoogleRoutesClient | None":
     source = os.environ if env is None else env
     api_key = (source.get(GOOGLE_ROUTES_API_KEY_ENV) or "").strip()
-    origin = location_state.parse_transit_location(dict(source))
+    origin = location_state.parse_home_location(dict(source))
     if not api_key or origin is None:
         return None
     mode, _valid = default_travel_mode(source)

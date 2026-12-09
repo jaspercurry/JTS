@@ -6,13 +6,12 @@
 
 UX (single page):
 
-  1. Address — user types a free-form address. Server geocodes via
-     OSM Nominatim (Photon fallback) and stores the coordinates and the
-     geocoder's display name in `/var/lib/jasper/transit.env`; the typed
-     address itself is not stored.
+  1. Home location — read from `weather.env`, which the weather wizard
+     at /assistant/weather/ owns. This page shows it and links there to
+     change it.
 
-  2. One card per provider whose bounding box covers the user's
-     coords. The subway card is keyless and renders
+  2. One card per provider whose bounding box covers the home
+     location. The subway card is keyless and renders
      nearest stops immediately. The bus card is locked until the user
      pastes a BusTime API key — that's a hard prerequisite (the
      stops-lookup endpoint itself requires a key), so the locked card
@@ -35,9 +34,8 @@ Restart: every successful save kicks `systemctl restart jasper-voice`
 re-register on the daemon's next boot based on the new env values.
 
 URL surface (after nginx strips /assistant/transit/):
-  GET  /             page render (geocodes once on Submit, never on render)
-  POST /geocode      address → coords; redirects back
-  POST /save         persist picks; restart voice; redirects back
+  GET  /             page render
+  POST /save        persist picks; restart voice; redirects back
   POST /clear        wipe transit config; restart voice; redirects back
 
 Page rendering — the canonical page shell, address section, and
@@ -49,7 +47,6 @@ from __future__ import annotations
 import functools
 import html
 import logging
-import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
@@ -59,7 +56,6 @@ from jasper.runtime import google_routes
 from jasper.service_state import location_state
 from .. import transit
 from jasper.platform.atomic_io import locked_transform_env_file, write_env_file
-from ..transit import geocode as geocode_mod
 from jasper.platform.secret_redaction import redact_secrets
 from jasper.platform.log_event import log_event
 from jasper.platform.env_file import delete_env_file, read_env_file
@@ -78,13 +74,9 @@ from ._common import (
 )
 from .chrome import return_to_href
 # Rendering helpers resolve names in transit_page's globals: patch
-# transit_page.<name>, not these aliases. transit_page also owns the
-# LAT_ENV/etc. constants below; import rather than redeclare.
+# transit_page.<name>, not these aliases.
 from .transit_page import (
-    DISPLAY_NAME_ENV,
     GOOGLE_ROUTES_API_KEY_ENV,
-    LAT_ENV,
-    LON_ENV,
     TRAVEL_DEFAULT_MODE_ENV,
     index_html,
     wrap_transit_page,
@@ -95,7 +87,8 @@ logger = logging.getLogger(__name__)
 
 # Mode 0640 — the BusTime key is mildly sensitive but not as critical as an
 # OAuth token.
-TRANSIT_FILE_MODE = location_state.TRANSIT_FILE_MODE
+TRANSIT_FILE_MODE = 0o640
+TRANSIT_ENV_OWNER = "JTS /assistant/transit wizard"
 GOOGLE_ROUTES_SECRET_FILE = GOOGLE_ROUTES_ENV_PATH
 
 # ----------------------------------------------------------------------
@@ -108,7 +101,6 @@ def _owned_env_keys() -> set[str]:
     on save so foreign keys an operator placed in transit.env (rare)
     survive unchanged."""
     return {
-        LAT_ENV, LON_ENV, DISPLAY_NAME_ENV,
         TRAVEL_DEFAULT_MODE_ENV,
         *transit.all_env_keys(),
     }
@@ -119,17 +111,11 @@ def _load_state(path: str = TRANSIT_ENV_PATH) -> dict[str, str]:
 
 
 def _locked_apply(state_path: str, current: dict[str, str], new: dict[str, str]) -> None:
-    """Serialize a transit.env read-modify-write under the shared flock.
+    """Serialize a transit.env read-modify-write under the flock.
 
-    transit.env has two writers in one jasper-web process: these wizard
-    handlers and weather_setup's _seed_transit_from_weather_if_missing. An
-    unlocked read-then-whole-file-replace can lose a concurrent write. Rather
-    than replay the handler's pre-lock snapshot verbatim, replay only the
-    (``current`` -> ``new``) diff onto the file as re-read INSIDE the lock:
-    keys ``new`` changed are applied, keys it dropped are removed, and every
-    other key — foreign keys, or a key a concurrent writer just set — is
-    preserved. Deletes the file when the merged result is empty. The weather
-    writer uses the same advisory flock.
+    Replays only the (``current`` -> ``new``) diff onto the file as re-read
+    INSIDE the lock, so a concurrent request's keys and foreign keys
+    survive. Deletes the file when the merged result is empty.
     """
     changed = {k: v for k, v in new.items() if current.get(k) != v}
     dropped = [k for k in current if k not in new]
@@ -143,51 +129,8 @@ def _locked_apply(state_path: str, current: dict[str, str], new: dict[str, str])
 
     locked_transform_env_file(
         state_path, _transform, mode=TRANSIT_FILE_MODE,
-        owner=location_state.TRANSIT_ENV_OWNER,
+        owner=TRANSIT_ENV_OWNER,
     )
-
-
-def _seed_weather_from_transit_if_missing(
-    transit_state: dict[str, str],
-    *,
-    weather_path: str = WEATHER_ENV_PATH,
-) -> bool:
-    """Copy transit coords into weather.env when weather has no coords.
-
-    Weather and transit stay independent after this seed. Existing
-    weather coordinates win so a household can keep different values.
-    """
-    loc = location_state.parse_transit_location(transit_state)
-    if loc is None:
-        return False
-    # weather.env is also written by weather_setup's own save/clear. Take the
-    # shared flock and re-read weather INSIDE the lock: the
-    # "weather already has coords → skip" decision and the write must be one
-    # atomic step, or a concurrent weather save can be clobbered (or this seed
-    # can overwrite coords the user just entered).
-    seeded = False
-
-    def _seed_transform(weather_state: dict[str, str]) -> dict[str, str] | None:
-        nonlocal seeded
-        if location_state.parse_weather_location(weather_state) is not None:
-            return weather_state  # already has coords — no-op under the lock
-        units = (
-            weather_state.get(location_state.WEATHER_UNITS_ENV, "").strip()
-            or os.environ.get(location_state.WEATHER_UNITS_ENV, "").strip()
-            or None
-        )
-        new_weather = dict(weather_state)
-        new_weather.update(
-            location_state.weather_env_for_location(loc, units=units)
-        )
-        seeded = True
-        return new_weather
-
-    locked_transform_env_file(
-        weather_path, _seed_transform, mode=location_state.WEATHER_FILE_MODE,
-        owner=location_state.WEATHER_ENV_OWNER,
-    )
-    return seeded
 
 
 def _validate_google_routes_key(key: str) -> str | None:
@@ -206,33 +149,6 @@ def _validate_google_routes_key(key: str) -> str | None:
 # ----------------------------------------------------------------------
 # Save logic — pure where possible.
 # ----------------------------------------------------------------------
-
-
-def _apply_geocode(
-    form: dict[str, str], current: dict[str, str],
-) -> tuple[dict[str, str], str | None]:
-    address = (form.get("address") or "").strip()
-    try:
-        loc = location_state.parse_manual_coordinates(
-            form.get("manual_lat") or "", form.get("manual_lon") or "",
-        )
-    except location_state.CoordinateError as exc:
-        return current, str(exc)
-    new = dict(current)
-    if loc is not None:
-        new.update(location_state.transit_env_for_location(loc))
-        return new, None
-
-    if not address:
-        return current, "Enter an address."
-    try:
-        result = geocode_mod.geocode(address)
-    except geocode_mod.GeocodeError as e:
-        return current, f"Couldn't geocode that — {e}"
-    new[LAT_ENV] = f"{location_state.round_coord(result.lat):.3f}"
-    new[LON_ENV] = f"{location_state.round_coord(result.lon):.3f}"
-    new[DISPLAY_NAME_ENV] = result.display_name
-    return new, None
 
 
 def _apply_save(
@@ -387,6 +303,9 @@ def _get_index(cfg: dict[str, Any], handler: BaseHTTPRequestHandler) -> None:
         body = index_html(
             state,
             ctx["csrf_token"],
+            home=location_state.parse_home_location(
+                read_env_file(cfg["weather_path"]),
+            ),
             routes_state=routes_state,
             status_msg=ctx["flash"],
             back_href=return_to_href(handler.path, default="/assistant/"),
@@ -401,30 +320,6 @@ def _get_index(cfg: dict[str, Any], handler: BaseHTTPRequestHandler) -> None:
             f'(<code>journalctl -u jasper-web</code>).</div>',
         )
     send_html_response(handler, body)
-
-
-def _post_geocode(
-    cfg: dict[str, Any], handler: BaseHTTPRequestHandler, form: dict[str, str],
-) -> None:
-    current = _load_state(cfg["state_path"])
-    new, err = _apply_geocode(form, current)
-    if err is not None:
-        send_see_other(handler, "./", flash=err)
-        return
-    try:
-        _locked_apply(cfg["state_path"], current, new)
-        _seed_weather_from_transit_if_missing(
-            new, weather_path=cfg["weather_path"],
-        )
-    except OSError as e:
-        logger.exception("could not write transit.env after geocode")
-        flash_error(handler, "Could not save", e)
-        return
-    display = new.get(DISPLAY_NAME_ENV, "")
-    # Geocoded coordinates and display names reveal the household's
-    # location, so record only that a successful mutation landed.
-    log_event(logger, "transit.geocode", client=handler.address_string())
-    send_see_other(handler, "./", flash=f"Found location: {display}")
 
 
 def _post_save(
@@ -442,16 +337,12 @@ def _post_save(
         return
     try:
         _locked_apply(cfg["state_path"], current, new)
-        if new:
-            _seed_weather_from_transit_if_missing(
-                new, weather_path=cfg["weather_path"],
-            )
         if routes_new:
             write_env_file(
                 cfg["routes_secret_path"],
                 routes_new,
                 mode=SECRET_ENV_MODE,
-                owner=location_state.TRANSIT_ENV_OWNER,
+                owner=TRANSIT_ENV_OWNER,
             )
         else:
             delete_env_file(cfg["routes_secret_path"])
@@ -497,7 +388,6 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
     # The tables live in this closure because they bind each route body to `cfg`.
     _GET_ROUTES = {"/": functools.partial(_get_index, cfg)}
     _POST_ROUTES = {
-        "/geocode": form_guarded(functools.partial(_post_geocode, cfg)),
         "/save": form_guarded(functools.partial(_post_save, cfg)),
         "/clear": form_guarded(functools.partial(_post_clear, cfg)),
     }

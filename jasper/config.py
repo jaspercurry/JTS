@@ -22,7 +22,6 @@ from jasper.service_state.location_state import (
     WEATHER_LAT_ENV,
     WEATHER_LON_ENV,
     WEATHER_UNITS_ENV,
-    parse_transit_location,
 )
 from .mics.xvf3800 import CHIP_AEC_ENABLED_ENV
 from .platform.status_socket import VOICE_CONTROL_SOCKET_PATH
@@ -161,18 +160,11 @@ def _env_mapping(name: str, default: str) -> MappingProxyType[str, str]:
 
 def _weather_defaults() -> tuple[str, float | None, float | None, str]:
     """``(location, lat, lon, display_name)`` for a weather question that names
-    no place. With neither weather coordinate set, the saved transit location
-    stands in (its display name too, when none is set); an unset display name
-    falls back to ``location``."""
+    no place; an unset display name falls back to ``location``."""
     location = _env(WEATHER_DEFAULT_LOCATION_ENV, "").strip()
     lat = _env_optional_float(WEATHER_LAT_ENV)
     lon = _env_optional_float(WEATHER_LON_ENV)
     display_name = _env(WEATHER_DISPLAY_NAME_ENV, "").strip()
-    if lat is None and lon is None:
-        transit = parse_transit_location(dict(os.environ))
-        if transit is not None:
-            lat, lon = transit.lat, transit.lon
-            display_name = display_name or transit.display_name
     return location, lat, lon, display_name or location
 
 

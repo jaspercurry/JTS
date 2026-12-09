@@ -46,7 +46,7 @@ logical edit point:
      `nyc_subway` / `nyc_bus` / `citibike` cases). The unknown-id
      fallback there renders a "no UI yet" placeholder so the page
      still works while a contributor wires the rest up.
-  4. Bespoke card renderer: write the `_<slug>_card_html(p, state)`
+  4. Bespoke card renderer: write the `_<slug>_card_html(p, state, coords)`
      function that item 3 dispatches to. There is no generic card —
      each provider's is hand-written (`_subway_card_html` has a
      direction radio, `_bus_card_html` has the locked-until-keyed

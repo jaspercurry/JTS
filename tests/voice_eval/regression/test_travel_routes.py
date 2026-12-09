@@ -21,12 +21,12 @@ PASS_K = 1
 def _require_routes_configured() -> None:
     if not (
         os.environ.get("GOOGLE_ROUTES_API_KEY", "").strip()
-        and os.environ.get("JASPER_TRANSIT_LAT", "").strip()
-        and os.environ.get("JASPER_TRANSIT_LON", "").strip()
+        and os.environ.get("JASPER_WEATHER_LAT", "").strip()
+        and os.environ.get("JASPER_WEATHER_LON", "").strip()
     ):
         pytest.skip(
             "voice-eval: Google Routes not configured "
-            "(GOOGLE_ROUTES_API_KEY + JASPER_TRANSIT_LAT/LON required)",
+            "(GOOGLE_ROUTES_API_KEY + JASPER_WEATHER_LAT/LON required)",
         )
 
 

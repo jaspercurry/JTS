@@ -87,8 +87,8 @@
 .locked-card p { margin: 0 0 0.6rem; line-height: 1.5; }
 .locked-card p:last-child { margin-bottom: 0; }
 
-/* Geocode result panel — the "found you here" confirmation with a Change
-   button. Accent border to read as a settled/positive state. */
+/* Home location panel with a Change link to the weather page. Accent border
+   to read as a settled/positive state. */
 .address-result {
   display: flex;
   align-items: flex-start;
@@ -107,7 +107,6 @@
   font-size: 0.8125rem;
   font-variant-numeric: tabular-nums;
 }
-.address-result form { margin: 0; }
 
 /* No-coverage card — dashed, muted; the area isn't supported yet. */
 .no-coverage {
@@ -147,10 +146,10 @@
    save form above it. */
 .clear-form { margin-top: 2rem; }
 
-/* The "Advanced — enter coordinates or stop IDs manually" section uses the
-   shared .disclosure primitive (app.css); margin-top: 1.25rem to clear the
-   stop picker above it. */
-.advanced-coords { margin-top: 1.25rem; }
+/* The "Advanced — enter stop IDs manually" section uses the shared
+   .disclosure primitive (app.css); margin-top: 1.25rem to clear the stop
+   picker above it. */
+.advanced-stops { margin-top: 1.25rem; }
 
 /* "Replace API key" mini-disclosure inside the unlocked bus card. */
 details.replace-key { margin-top: 1rem; }
