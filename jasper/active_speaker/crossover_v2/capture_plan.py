@@ -71,8 +71,8 @@ CAPTURE_PLAN_TARGET = 3
 
 
 
-# A spread of ~30 cm or more supports the LF edge. At or past this distance a move is
-# "wide" (:attr:`CloudPositionPrompt.wide`).
+# A spread of ~30 cm or more supports the LF edge. At or past this distance a
+# move is "wide" (:attr:`CloudPositionPrompt.wide`).
 WIDE_OFFSET_MIN_CM = 30.0
 
 
