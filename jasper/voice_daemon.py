@@ -1034,15 +1034,11 @@ class WakeLoop:
     def _signal_barge_in(self, *, silero: float, sustained: float) -> None:
         """Flush local TTS for one detected barge-in, and record that it fired.
 
-        Both endpointer paths score the same AEC-cleaned "on" leg, so both
-        report it identically: a barge-in only one of them counts is one
-        nobody can debug from /state or the journal.
-
-        A turn whose provider owns acoustic interruption gets neither — it
-        stops itself when the user really talks over it, and what the local
-        detector scored here is as likely to be the assistant's own echo.
+        A continuous turn gets neither: its provider stops itself when the
+        user really talks over it, and what the local detector scored here
+        is as likely to be the assistant's own echo.
         """
-        if self._turns.turn.owns_interruption:
+        if self._turns.turn.continuous_input:
             return
         self._barge_in_count += 1
         self._barge_in_last_leg = "on"
@@ -1151,21 +1147,13 @@ class WakeLoop:
         speaking = (self._turns.turn.audio_chunks_pending() > 0
                     or self._tts.expected_drain_at() > now)
         if speaking and not self._barge_in_reference_available:
-            # Digital silence keeps the HOST's own endpointer off this
-            # unreferenced echo, but a turn that owns interruption is only
-            # stoppable by the provider's VAD, which needs the real room.
-            if self._turns.turn.owns_interruption:
-                await self._send_session_audio(frame)
-            else:
-                await self._turns.turn.send_audio(bytes(frame.nbytes))
+            # The host cannot score this unreferenced echo, but the provider's
+            # VAD is the only stop path and needs the real room.
+            await self._send_session_audio(frame)
             return
         score = self._vad.predict(frame)
         threshold = self._cfg.vad_barge_in_threshold if speaking else END_OF_UTTERANCE_SPEECH_THRESHOLD
-        event = self._turns.input.continuous_frame(score, threshold, now)
-        if event == "utterance" and speaking and self._turns.barge_in_active:
-            speech = self._turns.input.speech
-            self._signal_barge_in(silero=speech.peak, sustained=now - speech.run_started_at)
-        elif event == "pause":
+        if self._turns.input.continuous_frame(score, threshold, now):
             await self._end_session_input("continuous speech pause")
         await self._send_session_audio(frame)
 

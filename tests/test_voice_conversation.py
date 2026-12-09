@@ -110,7 +110,7 @@ async def test_speech_at_the_followup_deadline_gets_time_to_qualify(monkeypatch,
     now = 101.75
     loop = answered_loop()
     turn = loop._turns.turn
-    turn.continuous_input = turn.owns_interruption = True
+    turn.continuous_input = True
     loop._turns.input.ended = True
     loop._turns.input.speech = SpeechActivity(started_at=89.0, last_at=90.0)
     report = PlaybackReport(last_accepted_at=99.5, audible_drain_at=100.0)
@@ -399,7 +399,7 @@ async def test_connection_loss_drains_received_audio_but_bounds_stuck_playout(
         return accepted
 
     tts.write_segment = write
-    playback = asyncio.create_task(play_responses(turn, tts, continuous=True, report=report))
+    playback = asyncio.create_task(play_responses(turn, tts, report=report))
     try:
         await wait_signalled(writing, "first tail write", producer=playback)
         if not lost_before_playback:

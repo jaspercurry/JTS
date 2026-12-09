@@ -100,11 +100,10 @@ def _parse_call(call: dict) -> ToolCall:
 
 
 class OpenAILiveTurn(BaseLiveTurn):
-    continuous_input = True
     # Live's own VAD stops generation when the user talks over it, and the
     # protocol carries no frontend cancel/truncate command, so this turn is
     # deliberately not `session.Interruptible`.
-    owns_interruption = True
+    continuous_input = True
 
     def __init__(self, conn, started_at):
         super().__init__(conn, started_at)
@@ -193,11 +192,10 @@ class OpenAILiveTurn(BaseLiveTurn):
         super()._on_connection_lost()
         self._playout_available.set()
 
-    def drop_pending_audio(self, *, record_discard: bool = False) -> int:
+    def drop_pending_audio(self) -> int:
         discarded_bytes = self._audio_dropped_bytes + self._queued_bytes
         dropped = super().drop_pending_audio()
-        if record_discard:
-            self._audio_dropped_bytes = discarded_bytes
+        self._audio_dropped_bytes = discarded_bytes
         self._reserve_playout = True
         self._playout_available.set()
         return dropped
@@ -242,9 +240,7 @@ class OpenAILiveTurn(BaseLiveTurn):
                 self._queued_bytes = max(0, self._queued_bytes - len(chunk.pcm))
                 yield chunk
         finally:
-            # Interrupt flushing owns the backlog and its barge-in count.
-            if not self._interrupt_event.is_set():
-                self.drop_pending_audio(record_discard=True)
+            self.drop_pending_audio()
 
     def usage(self) -> TurnUsage:
         # Live bills the frontend session per minute, not per token, so
@@ -265,7 +261,7 @@ class OpenAILiveTurn(BaseLiveTurn):
             return
         self._released = True
         self.discard_input()
-        self.drop_pending_audio(record_discard=True)
+        self.drop_pending_audio()
         await self._conn._cancel_task(self._sender)
         self._cancel_tools()
         try:

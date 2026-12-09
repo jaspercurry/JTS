@@ -74,18 +74,16 @@ class TurnInputState:
 
     def continuous_frame(
         self, score: float, threshold: float, now: float,
-    ) -> Literal["utterance", "pause"] | None:
+    ) -> bool:
+        """True when this frame ends the user's speech with a pause."""
         self.max_silero_aec = max(self.max_silero_aec, score)
         if self.speech.update(score, threshold, now):
-            new_utterance = self.speech.confirm(now)
+            self.speech.confirm(now)
             self.speech_seen = True
             self.ended = False
-            if new_utterance:
-                return "utterance"
-        elif (score < threshold and self.speech_seen and not self.ended
-              and now - self.speech.last_at >= END_OF_UTTERANCE_SILENCE_SEC):
-            return "pause"
-        return None
+            return False
+        return (score < threshold and self.speech_seen and not self.ended
+                and now - self.speech.last_at >= END_OF_UTTERANCE_SILENCE_SEC)
 
     def playback_frame(self, score: float, threshold: float, now: float) -> bool:
         if not self.speech.update(score, threshold, now, peak_min=0.0) or self.speech.signalled:

@@ -100,7 +100,7 @@ class Interruptible(Protocol):
 
     Capability-based, never provider-name-based: each catalog provider
     declares a `catalog.InterruptReconcile` kind, and a provider that
-    stops on the user's own voice (`LiveTurn.owns_interruption`)
+    stops on the user's own voice (`LiveTurn.continuous_input`)
     implements NEITHER member — the host skips the reconcile at its own
     boundary instead of calling two no-ops. Gemini interrupts generation
     through manual activity but has no API for trimming history to JTS
@@ -188,16 +188,13 @@ class LiveTurn(ProviderTurn, Protocol):
     this object through follow-ups.
     """
 
-    # True when the provider stops generating on the user's own voice, so
-    # the host must never issue its own barge-in flush for this turn: the
-    # local detector scores the assistant's echo as well as the user, and
-    # flushing the fan-in lane on that chops the reply mid-word. The host
-    # still forwards mic audio. Such a turn is deliberately not `Interruptible`.
-    owns_interruption: bool
     # True when the adapter streams the microphone for the whole
-    # conversation instead of one endpointed utterance per turn. Must
-    # agree with the provider's `catalog.ProviderCatalogEntry` field of
-    # the same name.
+    # conversation, and the provider owns interruption: it stops generating
+    # on the user's own voice, so the host never issues its own barge-in
+    # flush (the local detector scores the assistant's echo as well as the
+    # user, and a flush chops the reply mid-word). Such a turn is
+    # deliberately not `Interruptible`. Must agree with the provider's
+    # `catalog.ProviderCatalogEntry` property of the same name.
     continuous_input: bool
     # Acknowledged backend work gets a bounded wait beyond the idle window.
     backend_pending: bool

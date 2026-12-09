@@ -36,11 +36,9 @@ class _SpyTurn:
         self,
         *,
         continuous_input: bool = False,
-        owns_interruption: bool = False,
         chunks_pending: int = 0,
     ) -> None:
         self.continuous_input = continuous_input
-        self.owns_interruption = owns_interruption
         self._chunks_pending = chunks_pending
         self._interrupt_event = asyncio.Event()
         self._interrupted = False
@@ -216,25 +214,23 @@ def test_flag_on_threshold_respected():
     assert wl._turns.input.speech.run_started_at == 0.0
 
 
-# --- The provider that owns interruption gets no host flush ------------
+# --- A continuous turn gets no host flush ------------------------------
 
 
-def _continuous_loop(*, owns_interruption: bool, score: float = 0.9, ref_ok: bool = True):
+def _continuous_loop(*, score: float = 0.9, ref_ok: bool = True, manual: bool = False):
     """A WakeLoop mid-turn on a continuous-input provider that is speaking."""
     from jasper.voice.turn_lifecycle import State
 
     wl = wake_loop_for_tests()
     wl._turns.state = State.SESSION
-    wl._turns.turn = _SpyTurn(
-        continuous_input=True,
-        owns_interruption=owns_interruption,
-        # Assistant audio still queued => the daemon reads the turn as speaking.
-        chunks_pending=1,
-    )
+    # Assistant audio still queued => the daemon reads the turn as speaking.
+    wl._turns.turn = _SpyTurn(continuous_input=True, chunks_pending=1)
     wl._vad = _FixedVad(score)
     wl._turns.bg_tasks = set()
     wl._turns.barge_in_active = True
     wl._barge_in_reference_available = ref_ok
+    # Push-to-talk on a continuous provider reaches the playback path.
+    wl._turns.input.manual = wl._turns.input.ended = manual
     return wl
 
 
@@ -246,8 +242,8 @@ async def _drive_sustained_speech(wl) -> None:
     await wl._handle_session_frame(silent_frame())
 
 
-def test_continuous_barge_in_uses_capture_time(monkeypatch):
-    wl = _continuous_loop(owns_interruption=False)
+def test_continuous_speech_uses_capture_time(monkeypatch):
+    wl = _continuous_loop()
     monkeypatch.setattr("jasper.voice_daemon.time.monotonic", lambda: 100.0)
 
     async def drive() -> None:
@@ -258,37 +254,31 @@ def test_continuous_barge_in_uses_capture_time(monkeypatch):
 
     assert wl._turns.input.speech.started_at == 10.0
     assert wl._turns.input.speech.last_at == 11.0
-    assert wl._turns.turn.local_interrupt_calls == 1
 
 
-@pytest.mark.parametrize("owns_interruption", [False, True])
-def test_continuous_barge_in_flushes_only_when_the_host_owns_interruption(
-    caplog, owns_interruption,
-):
+@pytest.mark.parametrize("manual", [False, True])
+def test_continuous_turn_gets_no_host_flush(caplog, manual):
     """A provider that stops itself on the user's voice must not be flushed
     by the host: local detection scores the assistant's own echo too, and the
-    flush chops the reply mid-word. One that does not stop itself keeps the
-    flush AND becomes observable — the continuous path used to interrupt with
-    no event and no counter at all."""
-    wl = _continuous_loop(owns_interruption=owns_interruption)
+    flush chops the reply mid-word."""
+    wl = _continuous_loop(manual=manual)
     turn = wl._turns.turn
 
     with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
         asyncio.run(_drive_sustained_speech(wl))
 
-    expected = 0 if owns_interruption else 1
-    assert turn.local_interrupt_calls == expected
-    assert turn._interrupt_event.is_set() is (not owns_interruption)
-    assert wl.session_status()["barge_in_count_session"] == expected
-    assert len(event_records(caplog, "barge.detected")) == expected
-    # Either way the user's audio keeps reaching the provider.
-    assert turn.send_audio_calls == 2
+    assert turn.local_interrupt_calls == 0
+    assert not turn._interrupt_event.is_set()
+    assert wl.session_status()["barge_in_count_session"] == 0
+    assert event_records(caplog, "barge.detected") == []
+    if not manual:
+        # The user's audio keeps reaching the provider.
+        assert turn.send_audio_calls == 2
 
 
-def test_continuous_barge_in_reports_the_same_fields_as_the_playback_path(caplog):
-    """One vocabulary for both endpointer paths, so /state and the journal
-    describe a barge-in the same way whichever path detected it."""
-    wl = _continuous_loop(owns_interruption=False)
+def test_barge_in_reports_its_fields(caplog):
+    """/state and the journal describe a barge-in with one vocabulary."""
+    wl = _playback_loop(score=0.9, active=True)
 
     with caplog.at_level(logging.INFO, logger="jasper.voice_daemon"):
         asyncio.run(_drive_sustained_speech(wl))
@@ -303,22 +293,18 @@ def test_continuous_barge_in_reports_the_same_fields_as_the_playback_path(caplog
     assert isinstance(status["barge_in_last_at"], str) and status["barge_in_last_at"]
 
 
-@pytest.mark.parametrize("owns_interruption", [False, True])
-def test_unreferenced_speech_reaches_a_turn_that_owns_interruption(
-    owns_interruption,
-):
-    """On a profile with no AEC reference the host substitutes digital
-    silence so its own endpointer cannot score the echo. A turn whose
-    provider owns interruption has no other stop path, so it gets the real
-    room audio instead — otherwise the answer cannot be interrupted at all."""
-    wl = _continuous_loop(owns_interruption=owns_interruption, ref_ok=False)
+def test_unreferenced_speech_reaches_a_continuous_turn():
+    """On a profile with no AEC reference the host cannot score the echo,
+    but the provider's VAD is the turn's only stop path, so it gets the real
+    room audio — otherwise the answer cannot be interrupted at all."""
+    wl = _continuous_loop(ref_ok=False)
     frame = silent_frame()
     frame[:8] = 1000
 
     asyncio.run(wl._handle_session_frame(frame))
 
     (sent,) = wl._turns.turn.sent
-    assert sent == (frame.tobytes() if owns_interruption else bytes(frame.nbytes))
+    assert sent == frame.tobytes()
 
 
 # --- Self-interrupt-loop guard -----------------------------------------

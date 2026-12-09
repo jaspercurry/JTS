@@ -121,11 +121,16 @@ class ProviderCatalogEntry:
     # tests/test_voice_provider_runtime_imports.py pins both halves against
     # the code they describe.
     runtime_imports: tuple[str, ...]
-    continuous_input: bool = False
     barge_in_default: bool = False
     extras: tuple[ProviderExtra, ...] = ()
     pricing_url: str = ""
     pricing_buckets: tuple[str, ...] = ()
+
+    @property
+    def continuous_input(self) -> bool:
+        """Streams the microphone for the whole conversation, and the
+        provider owns interruption."""
+        return self.interrupt_reconcile is InterruptReconcile.NATIVE_CONTINUOUS
 
 
 PROVIDERS: tuple[ProviderCatalogEntry, ...] = (
@@ -274,7 +279,6 @@ PROVIDERS: tuple[ProviderCatalogEntry, ...] = (
     ProviderCatalogEntry(
         id="openai_live",
         barge_in_default=True,
-        continuous_input=True,
         label="OpenAI Live",
         vendor="OpenAI",
         key_env="OPENAI_API_KEY",

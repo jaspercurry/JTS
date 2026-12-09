@@ -43,6 +43,23 @@ def test_auto_disables_openai_noise_reduction_for_chip_aec_input():
     assert policy.warnings == ()
 
 
+@pytest.mark.parametrize("provider, endpointing", [
+    ("openai_live", "continuous_audio"),
+    ("openai", "manual_silero"),
+    ("gemini", "manual_silero"),
+    ("grok", "manual_silero"),
+])
+def test_only_live_streams_continuous_audio_on_the_chip_carrier(provider, endpointing):
+    policy = build_effective_speech_input_policy(_cfg(
+        voice_provider=provider, mic_device="udp:9876", aec_chip_aec_enabled=True,
+    ))
+
+    assert policy.provider == provider
+    assert policy.input_contract.profile == "xvf_chip_aec"
+    assert policy.input_contract.source == "udp:9876"
+    assert policy.endpointing == endpointing
+
+
 @pytest.mark.parametrize("chip", [False, True])
 @pytest.mark.parametrize("device,port,host,processed", [
     ("udp:9876", None, None, True),

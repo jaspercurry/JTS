@@ -511,7 +511,7 @@ async def test_flush_exception_still_cancels_generation():
 
 class _NonInterruptibleTurn:
     """A provider that stops generation on the user's own voice
-    (`owns_interruption`, e.g. OpenAI Live) implements NEITHER
+    (`continuous_input`, e.g. OpenAI Live) implements NEITHER
     `Interruptible` member — no no-op bodies, per ADR-0294. Unlike
     `_SeamTurn`, this fake never defines `cancel_response` /
     `truncate_assistant_audio` at all, so `isinstance(turn, Interruptible)`
