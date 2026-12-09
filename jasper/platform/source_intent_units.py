@@ -191,7 +191,7 @@ _CAMILLA_START_TIMEOUT_SEC = (
 # callers have different stakes, so they pass different bounds.
 #
 # The ENDPOINT-CONVERGENCE kick (``jasper.fanin.converge``) keeps 15 s — the
-# same bound the topology save/reset/repin wizard surfaces use
+# same bound the topology save/reset wizard surfaces use
 # (``jasper.runtime.output_topology_runtime.trigger_reconcile``) — because a timeout
 # there costs only a delayed marker re-derivation, which the next
 # udev/boot/deploy event converges anyway.

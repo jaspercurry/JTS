@@ -607,7 +607,6 @@ def test_both_nginx_profiles_have_canonical_sound_route_parity() -> None:
     # Public prefix -> what nginx leaves of it for the measurement backend.
     measurement_routes = {
         "speaker/crossover/": "crossover/",
-        "bass/": "bass/",
         "measurements/": "measurements/",
     }
     for path in (_NGINX_PATH, _STREAMBOX_NGINX_PATH):

@@ -125,7 +125,6 @@ class MeasurementSessionGraph:
         self._entry_config_path: str | None = None
         self._entry_yaml: str | None = None
         self._entry_scope_fingerprint: str | None = None
-        self._comparability_boundary = False
 
     @property
     def installed(self) -> bool:
@@ -140,17 +139,6 @@ class MeasurementSessionGraph:
         every restore/re-install afterwards. ``""`` when it could not be named.
         """
         return self._entry_scope_fingerprint or ""
-
-    @property
-    def comparability_boundary(self) -> bool:
-        """Has the graph under this session's captures changed since entry?
-
-        Latched, never cleared: two captures that went through different tuning
-        layers are not comparable, and a later re-entry that happens to match
-        again does not repair the pair already banked. Provenance for the round
-        to disclose, never a gate.
-        """
-        return self._comparability_boundary
 
     def select_scope(
         self, scope: str, candidate_id: str = "",
@@ -302,7 +290,6 @@ class MeasurementSessionGraph:
             return
         if current == self._entry_scope_fingerprint:
             return
-        self._comparability_boundary = True
         log_event(
             logger,
             "active_speaker.session_graph",

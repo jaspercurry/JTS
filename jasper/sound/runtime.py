@@ -200,7 +200,6 @@ def materialise_saved_dsp_on_carrier(
     *,
     profile_path: str | Path = PROFILE_PATH,
     config_dir: str | Path = DEFAULT_CONFIG_DIR,
-    coupling: str | None = None,
 ) -> Path:
     """Write saved program DSP onto a proved carrier and return its path.
 
@@ -212,14 +211,8 @@ def materialise_saved_dsp_on_carrier(
     Carrier incompatibility raises
     :class:`jasper.sound.graph_carrier.CarrierCannotHostEq`; I/O failures are
     allowed to propagate. There is no flat-graph fallback.
-
-    ``coupling`` selects nothing — one transport (ADR-0100), so the capture
-    kwargs are the ring whatever any token says. It is accepted only because
-    :func:`jasper.active_speaker.runtime_convergence.compose_selected_flat_graph`
-    still passes one; remove it with that caller's own coupling thread.
     """
 
-    del coupling
     return _render_saved_dsp_on_carrier(
         base_config_path,
         profile_path=profile_path,

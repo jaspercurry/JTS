@@ -29,12 +29,10 @@ from jasper.audio_routes.output_topology import (
     OutputTopology,
     OutputTopologyError,
     TopologyRouting,
-    subwoofer_speaker_groups,
     topology_config_fingerprint,
     unknown_output_hardware,
 )
 from jasper.platform.paths import OUTPUT_TOPOLOGY_PATH as DEFAULT_TOPOLOGY_PATH
-from jasper.platform.speaker_layout import DEFAULT_SUB_CROSSOVER_HZ
 from jasper.platform.transition_log import TransitionLog
 
 logger = logging.getLogger("jasper.output_topology_store")
@@ -467,24 +465,3 @@ def save_output_topology(
     # daemons.
     atomic_write_text(target, data, mode=0o640, durable=True)
     return "sha256:" + hashlib.sha256(data.encode("utf-8")).hexdigest()
-
-
-def bass_management_corner_hz() -> float | None:
-    """This speaker's live bass-management crossover corner (Hz), or ``None``
-    when it declares no subwoofer.
-
-    Fail-soft through :func:`load_output_topology`: an unreadable topology
-    resolves to "no subwoofer", never a raise, because a display and a room
-    correction must both survive a momentarily unreadable state file. A
-    subwoofer group with no explicit per-channel corner runs at the default
-    corner the active-speaker emitter falls back to.
-    """
-
-    groups = subwoofer_speaker_groups(load_output_topology())
-    if not groups:
-        return None
-    for group in groups:
-        for channel in group.channels:
-            if channel.crossover_fc_hz is not None:
-                return float(channel.crossover_fc_hz)
-    return float(DEFAULT_SUB_CROSSOVER_HZ)

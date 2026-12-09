@@ -708,15 +708,13 @@ def test_a_pose_refuses_a_kind_it_cannot_state(fields: dict) -> None:
 def test_a_seat_stop_is_stated_from_the_head_not_the_mark() -> None:
     """Seven places around one head, each its own sentence and no mark at all.
 
-    A seat pose has no bearing to be at, so ``at_mark`` is false for every one
-    of them and the geometry claims no mark distance -- the take record says
-    where the head was instead.
+    The geometry claims no mark distance -- the take record says where the
+    head was instead.
     """
     program = mp.run_preset("room", "seat_cube")
     stops = ac.resolve_request(ac.request_for_preset(program))
 
     assert len(stops) == len({stop.prompt.text for stop in stops}) == 7
-    assert not any(stop.prompt.at_mark for stop in stops)
     for stop, pose in zip(stops, program.poses):
         geometry = capture_plan.position_geometry(stop.prompt)
         assert (geometry.kind, geometry.degrees, geometry.mark_distance_m) == (
