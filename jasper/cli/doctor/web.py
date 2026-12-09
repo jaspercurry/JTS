@@ -113,10 +113,10 @@ MANAGEMENT_PROBE_URL = "http://127.0.0.1/system/data.json"
 # which probes the same /system/ chain over the USB fallback address.
 MANAGEMENT_502_HINT = (
     " — two hops produce this identically: the socket-activated "
-    "jasper-system-web wizard (nginx got no answer) or jasper-control behind "
+    "jasper-web wizard (nginx got no answer) or jasper-control behind "
     "it (the wizard answered but could not reach it). This run's `wizard "
     "socket start limits` check covers the commonest wizard cause; "
-    "`systemctl status jasper-system-web.service jasper-control` separates "
+    "`systemctl status jasper-web.service jasper-control` separates "
     "the rest"
 )
 
@@ -261,10 +261,7 @@ def check_conversation_history() -> CheckResult:
 # streambox installs its web units under the same names), so no profile branch.
 WIZARD_UNITS = (
     "jasper-web",
-    "jasper-bluetooth-web",
     "jasper-correction-web",
-    "jasper-system-web",
-    "jasper-chat-web",
 )
 
 # systemd's own name for "I gave up starting the service this socket

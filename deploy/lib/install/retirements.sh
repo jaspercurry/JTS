@@ -60,6 +60,15 @@ JASPER_RETIRED_FILES=(
     "/etc/camillagui"
     "/var/lib/camillagui"
     "/var/log/camillagui.log"
+    "/etc/systemd/system/jasper-system-web.service"
+    "/etc/systemd/system/jasper-system-web.socket"
+    "/etc/systemd/system/sockets.target.wants/jasper-system-web.socket"
+    "/etc/systemd/system/jasper-chat-web.service"
+    "/etc/systemd/system/jasper-chat-web.socket"
+    "/etc/systemd/system/sockets.target.wants/jasper-chat-web.socket"
+    "/etc/systemd/system/jasper-bluetooth-web.service"
+    "/etc/systemd/system/jasper-bluetooth-web.socket"
+    "/etc/systemd/system/sockets.target.wants/jasper-bluetooth-web.socket"
     /opt/jasper/.venv/lib/python3*/site-packages/jasper_aec3
     /opt/jasper/.venv/lib/python3*/site-packages/jasper_aec3-*.dist-info
 )
@@ -79,12 +88,21 @@ JASPER_RETIRED_UNITS=(
     "camillagui.socket"
     "camillagui-proxy.service"
     "camillagui.service"
+    # Folded into jasper-web; each socket must release its port before
+    # install_systemd_units restarts jasper-web.socket.
+    "jasper-system-web.socket"
+    "jasper-system-web.service"
+    "jasper-chat-web.socket"
+    "jasper-chat-web.service"
+    "jasper-bluetooth-web.socket"
+    "jasper-bluetooth-web.service"
 )
 
 retire_leftovers() {
     local unit
     for unit in "${JASPER_RETIRED_UNITS[@]}"; do
         systemctl disable --now "${unit}" >/dev/null 2>&1 || true
+        systemctl reset-failed "${unit}" 2>/dev/null || true
     done
     rm -rf -- "${JASPER_RETIRED_FILES[@]}" || true
 }

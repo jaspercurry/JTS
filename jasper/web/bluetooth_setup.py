@@ -31,7 +31,6 @@ from dbus_next.errors import (  # type: ignore
 )
 
 from ..platform import systemd
-from . import _wizard_cli
 from ..bluetooth.availability import (
     BLUETOOTH_CONTROL_PLANE_UNIT,
     BluetoothAvailability,
@@ -57,7 +56,6 @@ from ._common import (
 )
 from .chrome import canonical_header, canonical_page, toggle_html
 from ..bluetooth.adapter import (
-    DISCOVERABLE_AUTO_OFF_SEC,
     set_discoverable,
     state as adapter_state,
 )
@@ -423,14 +421,20 @@ class _AsyncDispatcher:
         return self._engine
 
 
-# Module-level singleton populated in `main()`.
+# Started on first use, so only /bluetooth/ waits for the BlueZ bootstrap
+# (up to ~15 s); the other jasper-web pages never do.
 DISPATCH: _AsyncDispatcher | None = None
+_DISPATCH_LOCK = threading.Lock()
 
 
 def _dispatch() -> _AsyncDispatcher:
-    if DISPATCH is None:
-        raise RuntimeError("bluetooth dispatcher not initialised")
-    return DISPATCH
+    global DISPATCH
+    with _DISPATCH_LOCK:
+        if DISPATCH is None:
+            dispatcher = _AsyncDispatcher()
+            dispatcher.start()
+            DISPATCH = dispatcher
+        return DISPATCH
 
 
 # ============================================================
@@ -1296,32 +1300,3 @@ def make_server(target, *, idle_hold=systemd.no_hold) -> ThreadingHTTPServer:
     """Build the /bluetooth server. `target` is a socket / (host, port) tuple
     / int port per systemd.make_http_server's contract."""
     return systemd.make_http_server(target, _make_handler(idle_hold=idle_hold))
-
-
-def _start_dispatcher(_args, tracker) -> dict[str, Any]:
-    global DISPATCH
-    DISPATCH = _AsyncDispatcher()
-    DISPATCH.start()
-    return {"idle_hold": tracker.hold}
-
-
-def main(argv: list[str] | None = None) -> int:
-    # Idle-exit (the runner's default) after 10 min of no requests so the
-    # resident set goes to zero between admin sessions; ~17 MB Pss saved when
-    # idle.
-    return _wizard_cli.run_wizard_cli(
-        "jasper-bluetooth-web",
-        "Generic Bluetooth control panel at /bluetooth/",
-        8769,
-        argv,
-        make_server=make_server,
-        start=_start_dispatcher,
-        detail=lambda _args: (
-            f"pairing mode auto-off after {DISCOVERABLE_AUTO_OFF_SEC}s "
-            f"when toggled on"
-        ),
-    )
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

@@ -662,8 +662,12 @@ def test_main_drains_exactly_the_ports_no_granted_wizard_claimed(
 
     served, unserved = _listener(), _listener()
     drained: list[list[socket.socket]] = []
+    # getsockname() is how main() maps an fd to a wizard, so point the spec at
+    # the fake listener's real port.
     granted = dataclasses.replace(
-        web_main.WIZARD_SPECS[0], make_server=lambda target: _FakeServer(),
+        web_main.WIZARD_SPECS[0],
+        port=served.getsockname()[1],
+        make_server=lambda target: _FakeServer(),
     )
 
     monkeypatch.setattr(
@@ -686,9 +690,6 @@ def test_main_drains_exactly_the_ports_no_granted_wizard_claimed(
     monkeypatch.setattr(
         web_main._systemd.IdleShutdownTracker, "start", lambda self: None,
     )
-    # getsockname() is how main() maps an fd to a wizard, so point the spec at
-    # the fake listener's real port through the env override it already honours.
-    monkeypatch.setenv(granted.env_var, str(served.getsockname()[1]))
 
     try:
         assert web_main.main() == 0

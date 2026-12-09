@@ -17,10 +17,7 @@ source "${REPO_DIR}/deploy/lib/jasper-core-graph-park-units.sh"
 
 WIZARD_UNITS=(
     jasper-web
-    jasper-bluetooth-web
     jasper-correction-web
-    jasper-system-web
-    jasper-chat-web
 )
 
 OUTPUTD_FAILURE_PARK_RECORD="/run/jasper-outputd-failure-reconcile.park"
@@ -847,7 +844,7 @@ JASPER_LOW_MEMORY_BUILD_PARK_UNITS=(
     jasper-camilla.service
     jasper-camilla-crossover.service
     jasper-control.service
-    jasper-system-web.service
+    jasper-web.service
     jasper-input.service
     jasper-accessory-reconcile.service
     jasper-aec-init.service

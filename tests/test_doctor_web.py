@@ -276,7 +276,7 @@ def test_start_limited_wizard_socket_fails_with_its_own_remedy(monkeypatch, unit
     """Each wizard's wedged socket is named, with the command that clears it.
 
     Parametrized from the installer's family, so narrowing the sweep back to
-    jasper-correction-web FAILS the other four rather than deselecting them.
+    jasper-correction-web FAILS the rest rather than deselecting them.
     """
     monkeypatch.setattr(
         _evidence, "read_unit_states", _socket_states({unit: _START_LIMITED}),

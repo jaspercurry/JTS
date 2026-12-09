@@ -164,19 +164,13 @@ MANIFEST: tuple[DaemonReadSpec, ...] = (
             PROFILE_PATH,
             SETTINGS_PATH,
             str(DEFAULT_DESIGN_DRAFT_PATH),
-        ),
-    ),
-    DaemonReadSpec(
-        unit="jasper-chat-web",
-        unit_file="deploy/systemd/jasper-chat-web.service",
-        user="jasper-web",
-        group="jasper",
-        supplementary_groups=(),
-        paths=(
-            # /assistant/chat/ re-reads these fresh so the browser toggle takes effect
-            # without restarting jasper-voice or jasper-chat-web.
+            # /assistant/chat/ re-reads these fresh so the browser toggle takes
+            # effect without restarting jasper-voice or jasper-web.
             conversation_history.DEFAULT_SETTINGS_PATH,
             conversation_history.DEFAULT_DB_PATH,
+            # The shared source-intent SSOT the Bluetooth power switch and
+            # /sources/ both drive.
+            SOURCE_INTENT_ENV,
         ),
     ),
     DaemonReadSpec(
@@ -190,27 +184,6 @@ MANIFEST: tuple[DaemonReadSpec, ...] = (
             str(CANONICAL_CAMILLA_CONFIG_DIR / "*.yml"),
             str(DEFAULT_DESIGN_DRAFT_PATH),
         ),
-    ),
-    DaemonReadSpec(
-        unit="jasper-bluetooth-web",
-        unit_file="deploy/systemd/jasper-bluetooth-web.service",
-        user="jasper-web",
-        group="jasper",
-        supplementary_groups=("bluetooth",),
-        paths=(
-            # The shared source-intent SSOT the Bluetooth power switch and
-            # /sources/ both drive.
-            SOURCE_INTENT_ENV,
-        ),
-    ),
-    DaemonReadSpec(
-        unit="jasper-system-web",
-        unit_file="deploy/systemd/jasper-system-web.service",
-        user="jasper-web",
-        group="jasper",
-        supplementary_groups=(),
-        # The dashboard writes nothing and proxies the rest to jasper-control.
-        paths=(),
     ),
     DaemonReadSpec(
         unit="jasper-mux",
