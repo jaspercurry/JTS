@@ -2,30 +2,18 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Shared operator-surface wiring for per-driver commissioning + the Stage-5 ramp.
-
-Owns the glue the ``jasper-active-speaker`` CLI and the ``/sound/`` commission
-card both need for ``commission_load.load_driver_commissioning_config`` /
-``commission_ramp.ramp_audible_step``: the inline CamillaController seams, the
-computed crossover-preview resolution, and fresh path-safety evidence.
-"""
+"""Resolve the protected preset and the commissioning SPL stop for capture surfaces."""
 
 from __future__ import annotations
 
 import os
 from collections.abc import Mapping
-from pathlib import Path
-from typing import Any, Awaitable, Callable
+from typing import Any
 
-from jasper.active_speaker.calibration_level import load_calibration_level_state
 from jasper.active_speaker.crossover_preview import current_crossover_preview
 from jasper.audio_routes.output_topology import OutputTopology, topology_is_passive_mains
 
 from ._common import coerce_finite_float
-
-PathLoader = Callable[[str], Awaitable[bool]]
-RunningConfigReader = Callable[[], Awaitable[str | None]]
-ConfigPathReader = Callable[[], Awaitable[str | None]]
 
 
 class CommissionPresetResolutionError(ValueError):
@@ -44,47 +32,8 @@ class CommissionPresetResolutionError(ValueError):
         )
 
 
-def commission_load_config(cam: Any) -> PathLoader:
-    """The inline loader seam: apply a candidate file as the running graph.
-
-    ``set_active_config_raw`` is CamillaDSP's ``SetConfig``: it leaves
-    ``config_file_path`` (the outputd statefile boot anchor) untouched, so a
-    reboot still comes up on the all-muted staged boot config. Never load via
-    ``set_config_file_path`` here — that repoints the statefile.
-    """
-
-    async def _load(path: str) -> bool:
-        text = Path(path).read_text(encoding="utf-8")
-        return await cam.set_active_config_raw(text, best_effort=False)
-
-    return _load
-
-
-def commission_seams(
-    cam: Any,
-) -> tuple[PathLoader, RunningConfigReader, ConfigPathReader]:
-    """``(load_config, read_running_config, get_current_config_path)``."""
-    return (
-        commission_load_config(cam),
-        lambda: cam.get_active_config_raw(best_effort=False),
-        lambda: cam.get_config_file_path(best_effort=False),
-    )
-
-
-async def read_current_config_path(cam: Any) -> tuple[str | None, str | None]:
-    """Read the persisted config path, fail-soft: ``(path, error_type_name)``."""
-    try:
-        return (await cam.get_config_file_path(best_effort=False)), None
-    except Exception as exc:  # noqa: BLE001
-        return None, type(exc).__name__
-
-
 def resolve_commission_inputs(preset: Any = None) -> tuple[Any, dict[str, Any] | None]:
-    """Resolve ``(preset, crossover_preview)`` for a per-driver commissioning load.
-
-    Staging compiles from the current design draft, so the load must use the
-    SAME source or its mask/crossover would not match the active all-muted graph.
-    """
+    """Resolve ``(preset, crossover_preview)`` from the current design draft, as staging does."""
     if preset is not None:
         return preset, None
 
@@ -179,29 +128,3 @@ def resolve_commission_preset(
     return load_active_speaker_preset(
         os.environ.get("JASPER_ACTIVE_SPEAKER_PRESET") or None
     )
-
-
-def write_commission_path_safety(
-    topology: Any,
-    staged: dict[str, Any],
-    current_config_path: str | None,
-    current_config_error: str | None,
-) -> str:
-    """Persist fresh no-audio path-safety evidence for the current config.
-
-    ``build_startup_load_preflight`` binds to this evidence to prove the
-    all-muted staged config is a valid rollback anchor.
-    """
-    from jasper.active_speaker.path_safety import (  # lazy: import cost — jasper-web loads this module
-        build_startup_load_path_safety_evidence,
-        write_path_safety_evidence,
-    )
-
-    evidence = build_startup_load_path_safety_evidence(
-        topology,
-        staged_config=staged,
-        calibration_level=load_calibration_level_state(),
-        current_config_path=current_config_path,
-        current_config_error=current_config_error,
-    )
-    return str(write_path_safety_evidence(evidence))

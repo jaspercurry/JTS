@@ -80,13 +80,12 @@ def _cfg_bool(
 
 
 class Aec3V1Engine:
-    """WebRTC AEC3 via the jasper_aec3 v1.3-3 (legacy) pybind11 binding.
+    """WebRTC AEC3 via the jasper_aec3 v1.3-3 pybind11 binding.
 
     Splits each FRAME_SAMPLES (20 ms) buffer into 2× 10 ms windows, calls
     ProcessReverseStream + ProcessStream per window, and returns the joined
     AEC'd capture. Top-level AudioProcessing::Config knobs only — no deep
-    EchoCanceller3Config access. The mandatory fallback engine when the v2
-    binding is unavailable or unverified.
+    EchoCanceller3Config access.
     """
 
     def __init__(
@@ -98,8 +97,7 @@ class Aec3V1Engine:
 
         ns_enabled = _cfg_bool(NS_ENABLED_ENV, overrides)
         ns_level = _cfg_value(NS_LEVEL_ENV, overrides).strip().lower()
-        # The v1 binding's AGC1 stays off by default; the v2 binding turns
-        # it on, so this one default cannot come from the pack.
+        # AGC1 stays off by default; the lab pack's default is on.
         agc1_enabled = _cfg_bool(AGC1_ENABLED_ENV, overrides, default="0")
         agc1_target_dbfs = int(_cfg_value(AGC1_TARGET_DBFS_ENV, overrides))
         agc1_max_gain_db = int(_cfg_value(AGC1_MAX_GAIN_DB_ENV, overrides))
@@ -136,186 +134,9 @@ class Aec3V1Engine:
         pass
 
 
-class Aec3V2Engine:
-    """WebRTC AEC3 via the jasper_aec3 v2.1 vendored-static binding.
-
-    Exposes the deep EchoCanceller3Config knobs the v1 binding cannot reach.
-    Every default comes from the AEC3 lab pack (`jasper.audio_routes.aec_sweep`), which
-    carries the BEST_A canonical config the Aec3V2 constructor's own
-    defaults also carry; each knob is individually overridable by the
-    `JASPER_AEC_*` env var of the same name.
-    """
-
-    def __init__(
-        self,
-        overrides: dict[str, str] | None = None,
-        label: str = "aec3_v2(BEST_A)",
-    ) -> None:
-        from jasper_aec3 import Aec3V2
-
-        # Top-level, shared with v1
-        ns_enabled = _cfg_bool(NS_ENABLED_ENV, overrides)
-        ns_level = _cfg_value(NS_LEVEL_ENV, overrides).strip().lower()
-        agc1_enabled = _cfg_bool(AGC1_ENABLED_ENV, overrides)
-        agc1_target_dbfs = int(_cfg_value(AGC1_TARGET_DBFS_ENV, overrides))
-        agc1_max_gain_db = int(_cfg_value(AGC1_MAX_GAIN_DB_ENV, overrides))
-        enable_agc2 = _cfg_bool("JASPER_AEC_AGC2", overrides)
-
-        # Deep EchoCanceller3Config
-        filter_length = int(_cfg_value("JASPER_AEC_FILTER_LENGTH", overrides))
-        bounded_erl = _cfg_bool("JASPER_AEC_BOUNDED_ERL", overrides)
-        default_gain = float(_cfg_value("JASPER_AEC_DEFAULT_GAIN", overrides))
-        erle_max_l = float(_cfg_value("JASPER_AEC_ERLE_MAX_L", overrides))
-        erle_max_h = float(_cfg_value("JASPER_AEC_ERLE_MAX_H", overrides))
-        erle_onset = _cfg_bool("JASPER_AEC_ERLE_ONSET", overrides)
-        use_stationarity = _cfg_bool("JASPER_AEC_USE_STATIONARITY", overrides)
-        conservative_hf = _cfg_bool("JASPER_AEC_CONSERVATIVE_HF", overrides)
-        mask_hf_enr_t = float(_cfg_value("JASPER_AEC_MASK_HF_ENR_T", overrides))
-        mask_hf_enr_s = float(_cfg_value("JASPER_AEC_MASK_HF_ENR_S", overrides))
-        mask_hf_emr_t = float(_cfg_value("JASPER_AEC_MASK_HF_EMR_T", overrides))
-        max_dec_lf = float(_cfg_value("JASPER_AEC_MAX_DEC_LF", overrides))
-        nearend_avg_blocks = int(_cfg_value(
-            "JASPER_AEC_NEAREND_AVERAGE_BLOCKS", overrides,
-        ))
-        nearend_mask_hf_enr_t = float(_cfg_value(
-            "JASPER_AEC_NEAREND_MASK_HF_ENR_T", overrides,
-        ))
-        nearend_mask_hf_enr_s = float(_cfg_value(
-            "JASPER_AEC_NEAREND_MASK_HF_ENR_S", overrides,
-        ))
-        nearend_mask_hf_emr_t = float(_cfg_value(
-            "JASPER_AEC_NEAREND_MASK_HF_EMR_T", overrides,
-        ))
-        nearend_max_dec_lf = float(_cfg_value(
-            "JASPER_AEC_NEAREND_MAX_DEC_LF", overrides,
-        ))
-        nearend_max_inc = float(_cfg_value(
-            "JASPER_AEC_NEAREND_MAX_INC", overrides,
-        ))
-        dnd_snr_threshold = float(_cfg_value(
-            "JASPER_AEC_DND_SNR_THRESHOLD", overrides,
-        ))
-        dnd_hold_duration = int(_cfg_value(
-            "JASPER_AEC_DND_HOLD_DURATION", overrides,
-        ))
-        dnd_enr_threshold = float(_cfg_value(
-            "JASPER_AEC_DND_ENR_THRESHOLD", overrides,
-        ))
-        dnd_trigger_threshold = int(_cfg_value(
-            "JASPER_AEC_DND_TRIGGER_THRESHOLD", overrides,
-        ))
-        stream_delay_ms = int(_cfg_value(
-            "JASPER_AEC_STREAM_DELAY_MS", overrides,
-        ))
-
-        self._aec = Aec3V2(
-            stream_delay_ms=stream_delay_ms,
-            enable_agc2=enable_agc2,
-            ns_enabled=ns_enabled,
-            ns_level=ns_level,
-            agc1_enabled=agc1_enabled,
-            agc1_target_dbfs=agc1_target_dbfs,
-            agc1_max_gain_db=agc1_max_gain_db,
-            filter_refined_length_blocks=filter_length,
-            ep_strength_bounded_erl=bounded_erl,
-            ep_strength_default_gain=default_gain,
-            erle_max_l=erle_max_l,
-            erle_max_h=erle_max_h,
-            erle_onset_detection=erle_onset,
-            use_stationarity_properties=use_stationarity,
-            conservative_hf_suppression=conservative_hf,
-            normal_mask_hf_enr_transparent=mask_hf_enr_t,
-            normal_mask_hf_enr_suppress=mask_hf_enr_s,
-            normal_mask_hf_emr_transparent=mask_hf_emr_t,
-            normal_max_dec_factor_lf=max_dec_lf,
-            nearend_average_blocks=nearend_avg_blocks,
-            nearend_mask_hf_enr_transparent=nearend_mask_hf_enr_t,
-            nearend_mask_hf_enr_suppress=nearend_mask_hf_enr_s,
-            nearend_mask_hf_emr_transparent=nearend_mask_hf_emr_t,
-            nearend_max_dec_factor_lf=nearend_max_dec_lf,
-            nearend_max_inc_factor=nearend_max_inc,
-            dominant_nearend_snr_threshold=dnd_snr_threshold,
-            dominant_nearend_hold_duration=dnd_hold_duration,
-            dominant_nearend_enr_threshold=dnd_enr_threshold,
-            dominant_nearend_trigger_threshold=dnd_trigger_threshold,
-        )
-        logger.info(
-            "engine=%s ns=%s/%s agc1=%s(target=%d,max=%ddB) "
-            "agc2=%s stream_delay_ms=%d filter_len=%d bounded_erl=%s "
-            "default_gain=%.2f "
-            "erle=%.2f/%.2f onset=%s stationarity=%s conservative_hf=%s "
-            "mask_hf=%.2f/%.2f/%.2f max_dec_lf=%.3f "
-            "nearend_avg=%d nearend_mask_hf=%.2f/%.2f/%.2f "
-            "nearend_max_dec_lf=%.3f nearend_max_inc=%.2f "
-            "dnd=snr%.1f/enr%.2f/hold%d/trigger%d",
-            label,
-            "on" if ns_enabled else "off", ns_level,
-            "on" if agc1_enabled else "off",
-            agc1_target_dbfs, agc1_max_gain_db,
-            "on" if enable_agc2 else "off", stream_delay_ms,
-            filter_length, bounded_erl, default_gain,
-            erle_max_l, erle_max_h,
-            "on" if erle_onset else "off",
-            "on" if use_stationarity else "off",
-            "on" if conservative_hf else "off",
-            mask_hf_enr_t, mask_hf_enr_s, mask_hf_emr_t,
-            max_dec_lf,
-            nearend_avg_blocks,
-            nearend_mask_hf_enr_t, nearend_mask_hf_enr_s,
-            nearend_mask_hf_emr_t,
-            nearend_max_dec_lf, nearend_max_inc,
-            dnd_snr_threshold, dnd_enr_threshold,
-            dnd_hold_duration, dnd_trigger_threshold,
-        )
-
-    def process(self, mic: bytes, ref: bytes) -> bytes:
-        return self._aec.process(mic, ref)
-
-    def close(self) -> None:
-        pass
-
-
 def select_engine(
     overrides: dict[str, str] | None = None,
     label: str | None = None,
 ) -> Aec3Engine:
-    """Pick the AEC engine and return it ready to `.process()`.
-
-    JASPER_AEC_BINDING=v2 prefers v2; =v1 forces v1; default (=auto) tries v2
-    first. Both v2 modes require the activation marker, source fingerprint,
-    and extension digest to agree — an orphan or stale native module is never
-    imported. Any unavailable or unverified v2 path falls back to the
-    mandatory v1 binding.
-    """
-    pref = os.environ.get("JASPER_AEC_BINDING", "auto").strip().lower()
-    if pref == "v1":
-        return Aec3V1Engine(overrides=overrides, label=label or "aec3_v1")
-    v2_verified = False
-    if pref in {"auto", "v2"}:
-        try:
-            from jasper.audio_routes.enhanced_aec import runtime_v2_verified
-
-            v2_verified = runtime_v2_verified()
-        except (ImportError, OSError):
-            v2_verified = False
-    if v2_verified:
-        try:
-            import jasper_aec3
-            if jasper_aec3.HAS_V2:
-                return Aec3V2Engine(
-                    overrides=overrides,
-                    label=label or "aec3_v2(BEST_A)",
-                )
-        except ImportError:
-            pass
-    if pref == "v2":
-        logger.warning(
-            "JASPER_AEC_BINDING=v2 requested but no verified enhanced "
-            "AEC activation is available — falling back to v1 binding"
-        )
-    else:
-        logger.info(
-            "verified jasper_aec3._aec3_v2 not available — falling back "
-            "to v1 binding"
-        )
+    """Return the WebRTC AEC3 engine ready to `.process()`."""
     return Aec3V1Engine(overrides=overrides, label=label or "aec3_v1")

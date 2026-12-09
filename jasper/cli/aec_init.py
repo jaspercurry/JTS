@@ -77,18 +77,14 @@ OUTPUTD_UNIT = OUTPUTD_SERVICE
 # How long to let a queued outputd restart land before refusing to commission.
 # Generous next to a Type=notify restart (TimeoutStopSec=5s plus one ALSA open).
 #
-# The binding budget is the CALLER's, not this oneshot's own
-# DefaultTimeoutStartSec: jasper-aec-reconcile's activate_managed_chip_aec runs
-# `systemctl restart jasper-aec-init.service` BLOCKING, so aec-init's whole
-# runtime is spent inside jasper-aec-reconcile.service's TimeoutStartSec. A
-# SIGTERM there is not a clean park — the reconciler has no trap, so the box is
-# left deaf with the alignment status stuck at `checking` and the persistent
-# voice-input-absent marker in place. Worst case inside aec-init:
+# The reconciler's activate_chip restarts this unit BLOCKING, so aec-init runs
+# inside jasper-aec-reconcile.service's TimeoutStartSec. Worst case inside
+# aec-init:
 #   _find_device            <= 10 s
 #   this settle wait        <= 10 s + one SYSTEMCTL_QUERY_TIMEOUT_SEC overrun
 #   collect_reference_queue <= 30 s
-# = <= 55 s, against the 120 s the reconciler unit now allows. Move either
-# number and re-derive both; tests/test_aec_init.py pins the relationship.
+# = <= 55 s, under this unit's own TimeoutStartSec. The reconciler's budget
+# covers this run plus one re-run to that timeout; tests/test_aec_init.py pins it.
 OUTPUTD_ENV_SETTLE_SEC = 10.0
 # Per-call bound on the `systemctl show` probe so a wedged systemd cannot hold
 # the settle wait open past its own deadline. A timeout is treated as STALE, not

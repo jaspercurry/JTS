@@ -84,7 +84,7 @@ async def test_accepted_candidate_can_compile_without_a_banked_candidate_id(tmp_
     lookup.assert_not_called()
 
 
-async def test_commissioning_validates_then_verifies_under_lock_before_loading(monkeypatch, commissioning_box):
+async def test_commissioning_validates_before_loading(monkeypatch, commissioning_box):
     from jasper.web import correction_crossover_v2_apply as apply_host
     from jasper.web import sound_active_speaker as web
 
@@ -98,17 +98,11 @@ async def test_commissioning_validates_then_verifies_under_lock_before_loading(m
     async def loaded(path, **kwargs):
         events.append("loaded")
         return await load(path, **kwargs)
-    async def verified():
-        from jasper.dsp_control.dsp_apply import _DSP_LOCK_OWNERSHIP
-        assert _DSP_LOCK_OWNERSHIP.get() is not None
-        events.append("verified")
     monkeypatch.setattr(apply_host, "validate_camilla_config", checked)
     monkeypatch.setattr(cam, "set_config_file_path", loaded)
-    result = await web._active_speaker_baseline_profile_apply_payload(
-        on_candidate_verified=verified, camilla_factory=lambda: cam,
-    )
+    result = await web._active_speaker_baseline_profile_apply_payload(camilla_factory=lambda: cam)
     assert result["status"] == "applied"
-    assert events == ["validated", "verified", "loaded"]
+    assert events == ["validated", "loaded"]
 
 
 def test_commissioning_review_compiles_without_writing_the_config(commissioning_box):
@@ -125,7 +119,7 @@ def test_commissioning_review_compiles_without_writing_the_config(commissioning_
     ("protection", "tweeter:required_highpass_missing"),
     ("validation", "baseline_config_validation_failed"),
 ])
-async def test_commissioning_uses_current_draft_and_checks_protection_before_cleanup(tmp_path, monkeypatch, commissioning_box, change, code):
+async def test_commissioning_uses_current_draft_and_checks_protection_before_loading(tmp_path, monkeypatch, commissioning_box, change, code):
     from jasper.active_speaker import baseline_profile
     from jasper.dsp_control.dsp_apply import CamillaConfigValidationResult, ValidationStatus
     from jasper.web import correction_crossover_v2_apply as apply_host
@@ -147,20 +141,15 @@ async def test_commissioning_uses_current_draft_and_checks_protection_before_cle
         else:
             draft["manual_settings"]["drivers"][1]["gain_offset_db"] = -12.0
         path.write_text(json.dumps(draft))
-    verified = AsyncMock()
-    result = await web._active_speaker_baseline_profile_apply_payload(
-        on_candidate_verified=verified, camilla_factory=lambda: cam,
-    )
+    result = await web._active_speaker_baseline_profile_apply_payload(camilla_factory=lambda: cam)
     if code is None:
         assert result["status"] == "applied"
         assert result["profile"]["recomposition_snapshot"]["corrections"]["tweeter"]["gain_db"] == -12.0
-        verified.assert_awaited_once()
         return
     assert result["status"] == "blocked"
     assert code in {issue["code"] for issue in result["issues"]}
     assert cam.path is None
     assert baseline_profile.load_applied_baseline_profile_state() is None
-    verified.assert_not_awaited()
 
 
 @pytest.mark.parametrize("route,code", [
@@ -192,15 +181,11 @@ async def test_commissioning_and_declaration_refuse_unusable_routes(monkeypatch,
     else:
         assert load_tuning_declaration(topology).playback_device == declaration.playback_device
     reviewed = web._active_speaker_baseline_profile_payload()
-    verified = AsyncMock()
-    result = await web._active_speaker_baseline_profile_apply_payload(
-        on_candidate_verified=verified, camilla_factory=lambda: cam,
-    )
+    result = await web._active_speaker_baseline_profile_apply_payload(camilla_factory=lambda: cam)
     if code:
         assert reviewed["status"] == result["status"] == "blocked"
         assert code in {issue["code"] for issue in result["issues"]}
         assert cam.path is None
-        verified.assert_not_awaited()
     else:
         assert result["status"] == "applied"
 
@@ -235,14 +220,10 @@ async def test_commissioning_maps_composer_refusals(monkeypatch, commissioning_b
         assert refused["issues"][0]["code"] == code
     else:
         monkeypatch.setattr(apply_host, "load_tuning_declaration", Mock(side_effect=error))
-    verified = AsyncMock()
-    result = await web._active_speaker_baseline_profile_apply_payload(
-        on_candidate_verified=verified, camilla_factory=lambda: cam,
-    )
+    result = await web._active_speaker_baseline_profile_apply_payload(camilla_factory=lambda: cam)
     assert result["status"] == "blocked"
     assert result["issues"][0]["code"] == code
     assert cam.path is None
-    verified.assert_not_awaited()
 
 
 @pytest.mark.parametrize("outcome", ["applied", "apply_failed"])

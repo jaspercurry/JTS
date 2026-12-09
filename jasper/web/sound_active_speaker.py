@@ -15,17 +15,16 @@ import json
 import logging
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Awaitable, Callable, Mapping
+from typing import TYPE_CHECKING, Any, Callable, Mapping
 
 if TYPE_CHECKING:
     from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverCandidate
 
-from jasper.active_speaker import calibration_level, commissioning_coordinator, design_draft as design_draft_store
+from jasper.active_speaker import commissioning_coordinator, design_draft as design_draft_store
 from jasper.active_speaker.playback_route import (
     ActiveLaneCapabilityGap, UnrecognizedDacProfile,
     active_lane_capability_gap, active_playback_route_capability,
 )
-from jasper.active_speaker.safe_playback import stop_safe_playback_session
 from jasper.active_speaker.tuning_handoff import build_tuning_handoff
 from jasper.active_speaker.measurement_programs import program_entries
 
@@ -62,9 +61,6 @@ from jasper.audio_routes.output_hardware import (
     load_state as load_output_hardware_state,
 )
 from jasper.runtime.output_topology_runtime import trigger_reconcile
-from jasper.active_speaker.commission_wiring import (
-    commission_seams,
-)
 
 from .sound_profile_apply import _sound_state_write_lock
 
@@ -257,7 +253,6 @@ def _save_output_topology_payload(raw: dict[str, Any]) -> dict[str, Any]:
         topology = OutputTopology.from_mapping(raw_topology)
         _refuse_duplicate_physical_outputs(topology)
         _refuse_undrivable_layout(topology)
-        safe_stop = _active_speaker_stop_payload()
         def commit_topology() -> OutputTopology:
             mutation.save(topology)
             return topology
@@ -291,7 +286,6 @@ def _save_output_topology_payload(raw: dict[str, Any]) -> dict[str, Any]:
         parked=runtime.parked.live_applied,
         reconcile_ok=reconcile.get("ok"),
         reconcile_converging=reconcile.get("converging"),
-        safe_stop=str(safe_stop.get("status")),
     )
     needs_attention_save = {
         "status": "needs_attention",
@@ -342,7 +336,6 @@ def _reset_output_topology_payload(raw: Mapping[str, Any]) -> dict[str, Any]:
 
     with output_topology_mutation() as mutation:
         snapshot = mutation.snapshot()
-        safe_stop = _active_speaker_stop_payload()
         setup_reset: dict[str, Any]
         saved_revision: str
 
@@ -416,7 +409,6 @@ def _reset_output_topology_payload(raw: Mapping[str, Any]) -> dict[str, Any]:
         runtime_convergence_ok=runtime.convergence.ok,
         reconcile_ok=str(bool(reconcile.get("ok"))),
         reconcile_converging=str(bool(reconcile.get("converging"))),
-        safe_stop=str(safe_stop.get("status")),
     )
     payload = _output_topology_payload()
     payload["reset"] = reset_result
@@ -424,38 +416,6 @@ def _reset_output_topology_payload(raw: Mapping[str, Any]) -> dict[str, Any]:
     payload["runtime_convergence"] = runtime.convergence.to_dict()
     payload["reconcile"] = reconcile
     return payload
-
-
-def _active_speaker_stop_payload() -> dict[str, Any]:
-    """Stop the no-audio safety session."""
-
-    state = dict(stop_safe_playback_session())
-    try:
-        state["calibration_level"] = calibration_level.update_calibration_level_state(
-            action="stop", run_id=state.get("session_id")
-        )
-    except Exception as e:  # noqa: BLE001
-        log_event(
-            logger,
-            "sound.active_speaker_calibration_level",
-            level=logging.WARNING,
-            action="stop_reset",
-            result="error",
-            error=type(e).__name__,
-        )
-        state["calibration_level"] = {
-            "status": "reset_failed",
-            "error": str(e),
-        }
-    log_event(
-        logger,
-        "sound.active_speaker_safe_playback",
-        action="stop",
-        status=str(state.get("status")),
-        session_id=str(state.get("session_id")),
-        level_status=str(state.get("calibration_level", {}).get("status")),
-    )
-    return state
 
 
 def _active_speaker_tuning_handoff_payload(program_id: str = "speaker") -> dict[str, Any]:
@@ -511,26 +471,6 @@ async def _active_speaker_restore_auto_source(*, reason: str) -> dict[str, Any]:
     }
 
 
-async def _active_speaker_commission_ramp_abort_payload(
-    *,
-    camilla_factory: Callable[[], Any],
-) -> dict[str, Any]:
-    """Hard Stop: roll back to the all-muted staged config and reset the ramp."""
-
-    from jasper.active_speaker.commission_ramp import abort_ramp
-
-    cam = camilla_factory()
-    load_config, _, _ = commission_seams(cam)
-    payload = await abort_ramp(load_config=load_config)
-    log_event(
-        logger,
-        "sound.active_speaker_commission",
-        action="ramp_abort",
-        status=str(payload.get("status")),
-    )
-    return payload
-
-
 def _active_speaker_baseline_profile_payload() -> dict[str, Any]:
     from jasper.active_speaker.applied_tune import compile_commissioning_profile  # lazy: graph compilation imports NumPy
     from jasper.active_speaker.baseline_profile import load_applied_baseline_profile_state  # lazy: graph compilation imports NumPy
@@ -552,7 +492,6 @@ def _active_speaker_baseline_profile_payload() -> dict[str, Any]:
 async def _active_speaker_baseline_profile_apply_payload(
     *,
     candidate: "MeasuredCrossoverCandidate | None" = None,
-    on_candidate_verified: Callable[[], Awaitable[None]] | None = None,
     camilla_factory: Callable[[], Any],
 ) -> dict[str, Any]:
     """Apply the active-speaker baseline profile through DSP apply."""
@@ -562,7 +501,7 @@ async def _active_speaker_baseline_profile_apply_payload(
     payload = await apply_candidate(
         candidate,
         camilla_factory=camilla_factory,
-        on_candidate_verified=on_candidate_verified,
+        validate_before_load=True,
     )
     if (payload.get("apply") or {}).get("result") == "success":
         payload["reconcile"] = await asyncio.to_thread(trigger_reconcile, reason="baseline_apply")
@@ -613,41 +552,10 @@ async def _active_speaker_finish_commissioning_payload(
     between "saved" and "applied".
     """
 
-    commissioning_cleanup: dict[str, Any] = {"status": "not_attempted"}
-
-    async def cleanup_after_locked_proof() -> None:
-        nonlocal commissioning_cleanup
-        try:
-            from jasper.active_speaker.commission_ramp import load_ramp_state
-            from jasper.active_speaker.startup_load import load_commission_load_state  # lazy: import cost
-
-            ramp_state = load_ramp_state()
-            commission_load = load_commission_load_state()
-            cleanup_needed = isinstance(ramp_state.get("pending"), dict) or (
-                commission_load.get("status") == "loaded"
-            )
-            if cleanup_needed:
-                ramp_cleanup = await _active_speaker_commission_ramp_abort_payload(
-                    camilla_factory=camilla_factory,
-                )
-            else:
-                ramp_cleanup = {
-                    "status": "idle",
-                    "ramp": ramp_state,
-                    "commission_load": commission_load,
-                }
-        except (OSError, RuntimeError, ValueError) as exc:
-            ramp_cleanup = {"status": "error", "error": str(exc)}
-        commissioning_cleanup = {
-            "ramp": ramp_cleanup,
-        }
-
     payload = await _active_speaker_baseline_profile_apply_payload(
         candidate=candidate,
-        on_candidate_verified=cleanup_after_locked_proof,
         camilla_factory=camilla_factory,
     )
-    payload["commissioning_cleanup"] = commissioning_cleanup
     profile = payload.get("profile") if isinstance(payload.get("profile"), dict) else {}
     apply_state = payload.get("apply") if isinstance(payload.get("apply"), dict) else {}
     config = profile.get("config") if isinstance(profile.get("config"), dict) else {}

@@ -212,7 +212,6 @@ START_ONLY_UNITS = frozenset({
     # at an unrelated Bluetooth device.
     "jasper-wiim-remote-ce.service",
     "jasper-xvf-firmware-update.service",
-    "jasper-enhanced-aec-install.service",
     # Root oneshot running the audible chip-AEC re-measurement
     # (jasper.cli.aec_commission). The non-root jasper-control starts it
     # directly (POST /aec/commission) under the polkit manage-units grant this
