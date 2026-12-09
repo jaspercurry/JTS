@@ -255,8 +255,6 @@ def upstream_control():
                 },
             },
             "voice_provider": "gemini",
-            "usb_gadget_forensics": {"enabled": False, "running": False,
-                                       "ram_cap_bytes": 524288},
         },
         "/system/diagnostics": {
             "fails": 0, "warns": 0, "results": [
@@ -304,8 +302,6 @@ def upstream_control():
         "/system/restart/voice": {"ok": True, "action": "restart-voice"},
         "/system/restart/audio": {"ok": True, "action": "restart-audio"},
         "/system/audio-quality": {"ok": True, "action": "audio-quality"},
-        "/usb-forensics": {"enabled": True, "running": False,
-                             "ram_cap_bytes": 524288},
         "/system/reboot": {"ok": True, "action": "reboot"},
         "/system/poweroff": {"ok": True, "action": "poweroff"},
     }
@@ -505,18 +501,6 @@ def test_post_usb_latency_proxies_json_body(dashboard_server) -> None:
     assert ("POST", "/system/usb-latency") in received
 
 
-def test_post_usb_forensics_proxies_json_body(dashboard_server) -> None:
-    base, received, _ = dashboard_server
-    status, body = _http_post_json(
-        f"{base}/usb-forensics", {"action": "set_enabled", "enabled": True},
-    )
-    assert status == 200
-    assert json.loads(body)["received_body"] == {
-        "action": "set_enabled", "enabled": True,
-    }
-    assert ("POST", "/usb-forensics") in received
-
-
 def test_post_enhanced_aec_install_proxies_json_body(
     dashboard_server,
 ) -> None:
@@ -579,7 +563,7 @@ _SHARED_DOM_JS = _ASSETS_DIR / "shared" / "js" / "dom.js"
 # in via _system_js() below rather than listed here.
 _EXPECTED_MODULES = (
     "format", "charts", "components", "sections", "audio-sections", "audio-view",
-    "views", "usb-forensics-card", "optional-features-card", "actions",
+    "views", "optional-features-card", "actions",
     "main",
 )
 

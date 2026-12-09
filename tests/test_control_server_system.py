@@ -31,7 +31,7 @@ from jasper.accessories import status as accessory_status
 from jasper.runtime.measurement_window import MEASUREMENT_FANIN_LABEL
 from jasper.platform.service_units import JASPER_VOICE_SERVICE
 from jasper.platform.source_intent_units import USB_COUPLING_UNIT, unit_action_timeout_sec
-from jasper.control import state_aggregate, usb_gadget_forensics
+from jasper.control import state_aggregate
 from jasper.control.server import _make_handler
 
 from tests._cue_spy import SpyCues
@@ -493,76 +493,6 @@ def test_system_usb_latency_saves_the_mode_then_starts_the_coupling_unit(
         )
 
 
-def test_usb_forensics_persists_intent_and_queues_fixed_action(
-    monkeypatch, tmp_path, server_with_coordinator,
-):
-    from jasper.control import usb_gadget_forensics as forensics
-
-    enabled = tmp_path / "forensics.env"
-    runtime = tmp_path / "run"
-    runtime.mkdir()
-    monkeypatch.setattr(forensics, "ENABLED_FILE", str(enabled))
-    monkeypatch.setattr(forensics, "RUNTIME_DIR", str(runtime))
-    base, _ = server_with_coordinator
-
-    status, body = _post(
-        f"{base}/usb-forensics", {"action": "set_enabled", "enabled": True},
-    )
-    assert status == 200
-    assert body["enabled"] is True
-    assert "JASPER_USB_GADGET_FORENSICS=1" in enabled.read_text()
-
-    (runtime / "status.json").write_text(json.dumps({
-        "running": True, "last_sample_at": time.time(), "sample_count": 2,
-    }))
-    status, body = _post(f"{base}/usb-forensics", {"action": "capture"})
-    assert status == 202
-    assert body["running"] is True
-    assert body["pending_action"] == "capture"
-    assert (runtime / "request.capture").exists()
-
-
-@pytest.mark.parametrize(
-    "elapsed_sec, expect_running",
-    [
-        # A legally slow repair (deploy/usbsink/jasper-usbgadget-snapshot's
-        # REPAIR_RESTART_TIMEOUT_SEC-bounded restart plus its two
-        # jasper_usbgadget_refresh_consumers try-restarts) blocks status.json
-        # from being rewritten for up to REPAIR_WORST_CASE_SEC. That must
-        # still read "running", not false-alarm.
-        (usb_gadget_forensics.REPAIR_WORST_CASE_SEC - 10.0, True),
-        # Genuine staleness beyond the widened window must still be caught.
-        (usb_gadget_forensics.REPAIR_WORST_CASE_SEC + 40.0, False),
-    ],
-)
-def test_usb_forensics_freshness_tolerates_a_slow_repair(
-    monkeypatch, tmp_path, elapsed_sec, expect_running,
-):
-    monkeypatch.setattr(usb_gadget_forensics, "ENABLED_FILE", str(tmp_path / "forensics.env"))
-    (tmp_path / "forensics.env").write_text("JASPER_USB_GADGET_FORENSICS=1\n")
-    runtime = tmp_path / "run"
-    runtime.mkdir()
-    monkeypatch.setattr(usb_gadget_forensics, "RUNTIME_DIR", str(runtime))
-    (runtime / "status.json").write_text(json.dumps({
-        "running": True,
-        "sample_interval_sec": 10,
-        "last_sample_at": time.time() - elapsed_sec,
-    }))
-
-    assert usb_gadget_forensics.snapshot()["running"] is expect_running
-
-
-def test_usb_forensics_rejects_malformed_toggle(
-    server_with_coordinator,
-):
-    base, _ = server_with_coordinator
-    status, body = _post(
-        f"{base}/usb-forensics", {"action": "set_enabled", "enabled": "yes"},
-    )
-    assert status == 400
-    assert body["error"] == "enabled must be a boolean"
-
-
 @pytest.mark.parametrize("verb", ["reboot", "poweroff"])
 def test_system_action_reboot_audits_and_asks_the_broker(
     monkeypatch,
@@ -700,7 +630,6 @@ def test_system_snapshot_shares_the_samplers_health_and_reads_outputd_once() -> 
         ),
         ("jasper.voice.provider_state", "read_active_provider", "voice_provider"),
         ("jasper.control.state_aggregate", "speaker_name_section", "speaker_name"),
-        ("jasper.control.usb_gadget_forensics", "snapshot", "usb_gadget_forensics"),
     ],
 )
 def test_system_snapshot_one_failing_section_does_not_drop_the_payload(

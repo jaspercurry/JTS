@@ -54,9 +54,8 @@ FINAL_EDGE_FORMATS: tuple[str, ...] = ("S16_LE", "S24_3LE", "S32_LE")
 class MixerControl:
     """A mixer control policy a runtime owner may enforce.
 
-    The registry only declares intent. Scripts such as
-    ``jasper-dac-init`` and ``jasper-headphone-monitor`` remain the
-    components that actually apply or monitor mixer state.
+    The registry only declares intent. ``jasper-dac-init`` and the Apple
+    dongle's udev rule are what apply it.
 
     Exactly one target is declared, and the target KIND also picks the ALSA
     namespace ``name`` is resolved in — the two are not independent knobs.
@@ -942,26 +941,3 @@ def mixer_control_groups_for(
             return None
         groups.append(child.mixer_controls)
     return tuple(groups)
-
-
-def percent_pinned_control_for(profile_id: str) -> str | None:
-    """The simple-mixer control a drift monitor re-pins for this profile.
-
-    The one ``target_percent`` control name declared across every child
-    group, or None when the profile declares none or its children disagree
-    on which: ``jasper-headphone-monitor`` watches exactly one name, and the
-    reconciler reads the absence of one as "this DAC needs no monitor".
-    """
-
-    groups = mixer_control_groups_for(profile_id)
-    if groups is None:
-        return None
-    names = {
-        control.name
-        for group in groups
-        for control in group
-        if control.target_percent is not None
-    }
-    if len(names) != 1:
-        return None
-    return names.pop()

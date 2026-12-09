@@ -16,7 +16,6 @@ from jasper.audio_hardware.dac import (
     clock_domain_contract_for as _dac_clock_domain_contract_for,
     kind_for,
     output_identity_id,
-    percent_pinned_control_for,
 )
 from jasper.platform.json_fields import issue as _issue
 from jasper.audio_routes.output_hardware import (
@@ -395,9 +394,6 @@ def observed_output(
         profile_id=state.profile_id,
         status=state.status,
         kind=kind_for(state.profile_id) or "",
-        headphone_control=(
-            percent_pinned_control_for(state.active_profile_id or "") or ""
-        ),
         selected_card_id=state.selected_card_id or "",
         child_device_ids=tuple(child.device_id for child in state.child_devices),
         apple_card_ids=tuple(apple_output_card_ids(cards)),

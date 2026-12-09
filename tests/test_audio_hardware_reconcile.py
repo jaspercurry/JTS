@@ -1233,7 +1233,6 @@ def test_a_failed_classification_leaves_every_observed_fact_at_its_absent_value(
         result.stdout,
         "DONGLE_CARD=A",
         "APPLE_DONGLE_PRESENT=0",
-        "APPLE_DONGLE_SERVICE_CARD=auto",
         "OUTPUT_DAC_ID=unknown",
         "OUTPUT_DAC_RECOGNIZED=0",
     )
@@ -1246,7 +1245,6 @@ def test_a_failed_classification_leaves_every_observed_fact_at_its_absent_value(
 _PRINT_ENV_NO_DAC = {
     "DONGLE_CARD": "A",
     "APPLE_DONGLE_PRESENT": "0",
-    "APPLE_DONGLE_SERVICE_CARD": "auto",
     "OUTPUT_DAC_CARD": "A",
     "OUTPUT_DAC_ID": "unknown",
     "OUTPUT_DAC_RECOGNIZED": "0",
@@ -1273,7 +1271,6 @@ def _parse_print_env(stdout: str) -> dict[str, str]:
             {
                 "DONGLE_CARD": "A",
                 "APPLE_DONGLE_PRESENT": "1",
-                "APPLE_DONGLE_SERVICE_CARD": "auto",
                 "OUTPUT_DAC_CARD": "sndrpihifiberry",
                 "OUTPUT_DAC_ID": "hifiberry_dac8x",
                 "OUTPUT_DAC_RECOGNIZED": "1",
@@ -1285,7 +1282,6 @@ def _parse_print_env(stdout: str) -> dict[str, str]:
             {
                 "DONGLE_CARD": "A",
                 "APPLE_DONGLE_PRESENT": "1",
-                "APPLE_DONGLE_SERVICE_CARD": "auto",
                 "OUTPUT_DAC_CARD": "A",
                 "OUTPUT_DAC_ID": "apple_usb_c_dongle",
                 "OUTPUT_DAC_RECOGNIZED": "1",
@@ -1298,7 +1294,6 @@ def _parse_print_env(stdout: str) -> dict[str, str]:
             {
                 "DONGLE_CARD": "A",
                 "APPLE_DONGLE_PRESENT": "0",
-                "APPLE_DONGLE_SERVICE_CARD": "auto",
                 "OUTPUT_DAC_CARD": "DAC8XStudio",
                 "OUTPUT_DAC_ID": "hifiberry_dac8x_studio",
                 "OUTPUT_DAC_RECOGNIZED": "1",
@@ -1323,31 +1318,29 @@ def test_print_env_pins_the_install_contract(
 
 
 @pytest.mark.parametrize(
-    ("listing", "dac_id", "dac_card", "dac_format", "apple_output"),
+    ("listing", "dac_id", "dac_card", "dac_format"),
     [
         pytest.param(
             INNOMAKER_LISTING, "innomaker_hifi_amp_pro", "sndrpimerusamp",
-            "S32_LE", False, id="innomaker",
+            "S32_LE", id="innomaker",
         ),
         # The dongle's USB descriptor advertises S16_LE and S24_3LE; the packed
-        # 24-bit edge is the widest it will install. It is also the only
-        # profile declaring the mixer control the drift monitor re-pins.
+        # 24-bit edge is the widest it will install.
         pytest.param(
-            APPLE_LISTING, "apple_usb_c_dongle", "A", "S24_3LE", True, id="apple",
+            APPLE_LISTING, "apple_usb_c_dongle", "A", "S24_3LE", id="apple",
         ),
         # An Apple card is PRESENT here and still does not drive: the DAC8x
-        # wins the role, and the monitor follows the profile that drives.
+        # wins the role.
         pytest.param(
             DAC8X_AND_APPLE_LISTING, "hifiberry_dac8x", "sndrpihifiberry",
-            "S32_LE", False, id="dac8x-with-apple-present",
+            "S32_LE", id="dac8x-with-apple-present",
         ),
         # The Studio driver writes no mixer defaults of its own, so its profile
-        # declares pins — and the boot pin is enabled for it — while the
-        # Apple-only drift monitor stays off. Its edge is the base DAC8x's
-        # measured S32_LE: one silicon (ADR-0448).
+        # declares pins and the boot pin is enabled for it. Its edge is the
+        # base DAC8x's measured S32_LE: one silicon (ADR-0448).
         pytest.param(
             DAC8X_STUDIO_LISTING, "hifiberry_dac8x_studio", "DAC8XStudio",
-            "S32_LE", False, id="dac8x-studio",
+            "S32_LE", id="dac8x-studio",
         ),
     ],
 )
@@ -1357,7 +1350,6 @@ def test_reconcile_arms_each_recognized_single_dac_role(
     dac_id: str,
     dac_card: str,
     dac_format: str,
-    apple_output: bool,
 ):
     result = _run_reconcile(tmp_path, listing, "--reason", "test")
 
@@ -1405,21 +1397,6 @@ def test_reconcile_arms_each_recognized_single_dac_role(
         "--no-block restart jasper-outputd.service",
         "--no-block restart jasper-aec-reconcile.service",
     )
-    if apple_output:
-        # The monitor is ensured idempotently, never restarted: this gate runs
-        # on every udev/reconcile pass and a deploy fires it repeatedly inside
-        # the unit's StartLimitIntervalSec, so a restart-per-pass burns
-        # StartLimitBurst and parks it 'start-limit-hit'.
-        _assert_states(
-            commands,
-            "enable --no-reload jasper-headphone-monitor.service",
-            "reset-failed jasper-headphone-monitor.service",
-            "start jasper-headphone-monitor.service",
-        )
-        _assert_omits(commands, "restart jasper-headphone-monitor.service")
-    else:
-        assert "disable --now jasper-headphone-monitor.service" in commands
-        _assert_omits(commands, "enable --no-reload jasper-headphone-monitor.service")
 
 
 @pytest.mark.parametrize("locked_env", ["jasper.env", "fanin.env"])
@@ -1461,7 +1438,6 @@ def test_reconcile_unknown_role_renders_null_outputd_dac(tmp_path: Path):
     _assert_parked_outputd_dac_template(_template(tmp_path))
     assert _render_log(tmp_path) == "render\n"
     commands = _systemctl_log(tmp_path).splitlines()
-    assert "disable --now jasper-headphone-monitor.service" in commands
     assert "--no-block stop jasper-voice.service jasper-outputd.service" in commands
     assert "reset-failed jasper-voice.service jasper-outputd.service" in commands
     assert not any(
@@ -2233,7 +2209,6 @@ def test_reconcile_dual_apple_records_profile_and_parks_until_dual_sink(
     assert _render_log(tmp_path) == "render\n"
     commands = _systemctl_log(tmp_path)
     assert "enable --no-reload jasper-dac-init.service" in commands
-    assert "enable --no-reload jasper-headphone-monitor.service" in commands
     assert "--no-block stop jasper-voice.service jasper-outputd.service" in commands
     assert stderr_event(result.stderr, "audio_hardware_reconcile.dual_apple_detected")["status"] == "ready"
     assert stderr_event(result.stderr, "hardware.usb_role_resolved") == {
@@ -2242,7 +2217,7 @@ def test_reconcile_dual_apple_records_profile_and_parks_until_dual_sink(
         "management_transport_available": "true", "reason": "available",
     }
     _assert_publications_agree(tmp_path)
-    # --print-env's DONGLE_CARD truncates OBSERVED_OUTPUT_APPLE_CARD_IDS to
+    # --print-env's DONGLE_CARD truncates the observed Apple card ids to
     # its first id ("A", not "A_1") on this same dual-Apple pair.
     print_env_dir = tmp_path / "print_env"
     print_env_dir.mkdir()
@@ -2438,7 +2413,6 @@ def test_reconcile_saved_single_topology_still_takes_the_single_dongle(
     assert "JASPER_AUDIO_DAC_CARD=A" in env_text
     commands = _systemctl_log(tmp_path)
     assert "enable --no-reload jasper-dac-init.service" in commands
-    assert "enable --no-reload jasper-headphone-monitor.service" in commands
     assert (
         "--no-block stop jasper-voice.service jasper-outputd.service" not in commands
     )
