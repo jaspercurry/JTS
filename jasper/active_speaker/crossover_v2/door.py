@@ -154,14 +154,13 @@ async def level_window(
         body_error = raised
         raise
     finally:
-        # ``plan.open`` is INSIDE this guard: it persists its durable
-        # ``active`` intent before the first volume mutation, so a
-        # cancellation landing in that gap would otherwise leave a record no
-        # later process drains, and every operator door would read a live
-        # measurement for the whole wall-clock ceiling. A ``finally`` on a
-        # flag rather than an ``except``, because a ``CancelledError`` is not
-        # an ``Exception``. SHIELDED: a cancel inside the give-back would
-        # strand the fader at measurement level with nothing latched.
+        # ``plan.open`` is INSIDE this guard: it persists its durable ``active``
+        # intent before the first volume mutation, so a cancellation in that gap
+        # would leave a record no later process drains, and every operator door
+        # would read a live measurement for the whole wall-clock ceiling. A
+        # ``finally`` on a flag, not an ``except``, because ``CancelledError``
+        # is not an ``Exception``. SHIELDED: a cancel inside the give-back would
+        # strand the fader at measurement level.
         try:
             result = await resilient_restore(_give_back(
                 claim, plan, hold.volume_door,
@@ -255,7 +254,7 @@ def bind_measurement_graph(
         if scope in CANDIDATE_SCOPES:
             selected = (reference if reference is not None and candidate_id == reference.fingerprint else
                         candidate if candidate is not None else find_banked_candidate(candidate_id).candidate)
-        # A take plays nothing into an output its graph keeps muted for good (#6113).
+        # A take plays nothing into an output its graph keeps muted for good.
         return park_muted_outputs(compile_tuning_graph(
             profile,
             scope=cast(TuningGraphScope, scope),

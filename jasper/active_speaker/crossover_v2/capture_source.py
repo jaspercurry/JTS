@@ -28,8 +28,7 @@ class CaptureBeginRefused(RuntimeError):
     """The conductor refused a provider's ``begin_capture`` request.
 
     Admission stays conductor-owned (ADR-0231 §1). ``code`` is the stable
-    machine reason; ``user_message`` is the operator-facing copy
-    (refusal-naming pattern, #1534)."""
+    machine reason; ``user_message`` is the operator-facing copy."""
 
     def __init__(self, code: str, user_message: str = "") -> None:
         super().__init__(user_message or code)
@@ -44,9 +43,7 @@ class CaptureBeginDeferred(RuntimeError):
     provider holds the capture in the SAME ``awaiting_begin`` phase, so the
     identical ``begin_capture {index, attempt}`` retries without spending the
     attempt budget. See crossover-measurement-productization-design.md §5.7.
-    ``code``/``user_message`` mirror ``CaptureBeginRefused``. The runner
-    dedupes retries on the (index, code) transition: one INFO log per state
-    change, DEBUG for identical repeats."""
+    The runner dedupes retries on the (index, code) transition."""
 
     def __init__(self, code: str, user_message: str = "") -> None:
         super().__init__(user_message or code)

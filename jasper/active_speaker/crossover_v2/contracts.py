@@ -86,10 +86,6 @@ class CandidateFcDisagreementError(CrossoverV2ContractError):
     refusal_reason = "candidate_fc_disagreement"
 
 
-# --------------------------------------------------------------------------
-# small validators
-# --------------------------------------------------------------------------
-
 
 def _finite(value: Any, *, field_name: str) -> float:
     return require_finite(value, field=field_name, error=CrossoverV2ContractError)
@@ -106,10 +102,6 @@ def _text(value: Any, *, field_name: str) -> str:
         )
     return value
 
-
-# --------------------------------------------------------------------------
-# response curves
-# --------------------------------------------------------------------------
 
 
 @dataclass(frozen=True, init=False)
@@ -143,25 +135,19 @@ class ResponseCurve:
         return {"hz": list(self.hz), "db": list(self.db)}
 
 
-# --------------------------------------------------------------------------
-# candidate acoustic context — the one Fc owner
-# --------------------------------------------------------------------------
-
 
 @dataclass(frozen=True, init=False)
 class CandidateAcousticContext(FingerprintedRecord):
     """One candidate preset's crossover corner and the sections that realize it.
 
     A context owns the corner AND the sections together, so a planner holding
-    one cannot ask a second question about which crossover it is planning — the
-    dual-Fc defect, made impossible.
+    one cannot ask a second question about which crossover it is planning.
 
     Agreement is checked at construction and is EXACT, not toleranced: these
     sections are built in-process from a single float, so any inequality is a
-    real disagreement (``REGION_FC_MATCH_TOLERANCE_HZ`` answers a different
-    question, about a corner round-tripped through persisted JSON). A role with
-    no sections is legitimate and preserved — a driver with no crossover region
-    runs full range — but at least one section must exist overall.
+    real disagreement. A role with no sections is legitimate (a driver with no
+    crossover region runs full range), but at least one section must exist
+    overall.
     """
 
     fc_hz: float
@@ -275,18 +261,11 @@ class CandidateAcousticContext(FingerprintedRecord):
 REFERENCE_MARK_DESIGN_AXIS = "design_axis_mark"
 
 
-# --------------------------------------------------------------------------- #
-# The engine's measure/analyze parameter vocabulary
-# (ruling S12 -- see ADR-0228)
-# --------------------------------------------------------------------------- #
-#
-# These live HERE rather than beside the engine's `MeasureSpec` for the reason
-# this package's `__init__` gives for keeping its numpy-heavy modules
-# unexported: quoting the vocabulary from its owning modules costs ~1,100
-# modules of import, declared here it costs none.
-# `tests/test_crossover_v2_engine_skeleton.py` pins every one of them equal to
-# its owner's spelling so the cheap copy cannot drift.
-
+# The engine's measure/analyze parameter vocabulary (ruling S12, ADR-0228).
+# Declared here, not beside `MeasureSpec`, because quoting the vocabulary from
+# its owning modules costs ~1,100 modules of import.
+# `tests/test_crossover_v2_engine_skeleton.py` pins every one equal to its
+# owner's spelling.
 #: The three parameterizations of the one `measure` verb (ruling S1). A
 #: baseline, a candidate check and a re-measure differ by this word and by
 #: nothing else in the code that runs them.
@@ -301,24 +280,19 @@ MEASURE_KINDS = (
 
 #: ``kind`` on the speaker's own per-take record, stamped by
 #: `record_store.BankedRecordStore.bank`. Records without it are not a take
-#: reader's input, whatever else is in the directory. Here rather than in
-#: `position_cycle` because `record_store` writes it and `record_index` reads
-#: it, and an owner either had to import would put a cycle in the package graph.
+#: reader's input. Here because `record_store` writes it and `record_index`
+#: reads it; either owning it would put a cycle in the package graph.
 POSITION_EVIDENCE_KIND = "jts_crossover_v2_position_evidence"
 
 #: Where `bank` publishes one JSON record per accepted take, RELATIVE to the
-#: evidence store's artifacts root — the store's own namespace, without any
-#: reader's prefix onto it. A record does not land at the relative path its
-#: writer passes: `publish_json_artifact` runs it through `_artifact_path`,
-#: which prefixes `{EVIDENCE_ROOT}/artifacts/`. Getting that wrong is silent —
-#: the glob matches nothing — which is what
-#: `test_the_glob_matches_a_record_the_REAL_store_wrote` exists for.
+#: evidence store's artifacts root. A record does not land at the relative path
+#: its writer passes: `publish_json_artifact` prefixes
+#: `{EVIDENCE_ROOT}/artifacts/`. A wrong glob matches nothing, silently.
 BANKED_TAKE_GLOB = "crossover_v2/*/positions/*.json"
 
 #: The key a banked file carries its MEASUREMENT kind under. A record's own
-#: `kind` is its ARTIFACT kind, which `position_cycle`'s readers gate on, while
-#: a take selection filters by the measurement kind: two questions, two keys.
-#: Spelled here because `record_store` writes it and `record_index` reads it.
+#: `kind` is its ARTIFACT kind, which `position_cycle`'s readers gate on; a
+#: take selection filters by the measurement kind.
 MEASURE_KIND_KEY = "measure_kind"
 
 #: Candidate polarity names the action.

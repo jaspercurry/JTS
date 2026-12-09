@@ -66,8 +66,7 @@ class V2ConductorContext:
     fc_hz: float | None
     driver_caps_dbfs: dict[str, float]
     # Per-target longest admissible ONE sweep, in seconds, from the SAME owner
-    # the admission gate reads (``effective_sweep_duration_limit_s``), so a
-    # MEASURE segment cannot overshoot the ceiling admission judges it against.
+    # the admission gate reads (``effective_sweep_duration_limit_s``).
     driver_sweep_duration_limits_s: dict[str, float]
     #: Measurement target id (``measurement_target_id``) -> target fingerprint,
     #: one entry per physical driver output. The EMITTER map below
@@ -93,14 +92,11 @@ class V2ConductorContext:
     #: from; keyed like :attr:`role_targets`, so a rear woofer has its own.
     driver_bands: dict[str, Any] = field(default_factory=dict)
     # Per-target declared radiating diameter in mm, the ka/beaming prior:
-    # disclosure, never a bound. A target absent here gets no beaming prior,
-    # disclosed as such rather than an assumed diameter.
+    # disclosure, never a bound.
     radiating_diameter_mm_by_target: dict[str, float] = field(default_factory=dict)
-    # Per-role confirmed ``measurement_band_hz`` in Hz — the contract-derived
-    # echo/null analysis band the cloud-group pipeline reads in place of
-    # DEFAULT_ECHO_BAND_HZ's flat constant. A role missing here degrades to
-    # that module default, never a refused session: a declared-metadata gap is
-    # not a reason to block a measurement the household is entitled to run.
+    # Per-role confirmed ``measurement_band_hz`` in Hz, the echo/null analysis
+    # band the cloud-group pipeline reads in place of DEFAULT_ECHO_BAND_HZ. A
+    # role missing here degrades to that default, never a refused session.
     measurement_band_hz_by_role: Mapping[str, tuple[float, float]] = field(
         default_factory=dict
     )
@@ -176,7 +172,7 @@ def declaration_refusals(safety_profile: Mapping[str, Any]) -> list[CrossoverV2R
 
 
 def resolve_conductor_context(status: Mapping[str, Any], *, topology: Any = None) -> V2ConductorContext:
-    """Resolve confirmed limits before capture starts, not at play time (#1821)."""
+    """Resolve confirmed limits before capture starts, not at play time."""
     from jasper.active_speaker.commission_wiring import resolve_capture_preset, resolve_commission_preset  # lazy: test_correction_crossover_v2_conductor_context patches commission_wiring
     from jasper.active_speaker.design_draft import load_design_draft  # lazy: reader boundary is patched by conductor tests
     from jasper.active_speaker.excitation_safety_plan import (  # lazy: test_correction_crossover_v2_conductor_context patches excitation_safety_plan
@@ -282,9 +278,9 @@ def resolve_conductor_context(status: Mapping[str, Any], *, topology: Any = None
             raise _cap_refused(target_id, exc) from exc
     measurement_bands: dict[str, tuple[float, float]] = {}
     for channel, role in enumerate(roles):
-        # Flat-linearization plan PR-4: this role's confirmed measurement band.
-        # Its OWN except arm: a declared-metadata gap on this optional surface
-        # must never refuse a session.
+        # This role's confirmed measurement band. Its OWN except arm: a
+        # declared-metadata gap on this optional surface must never refuse a
+        # session.
         try:
             measurement_bands[role] = resolve_driver_measurement_band_hz(
                 safety_profile, role_targets[role],
@@ -316,14 +312,13 @@ def resolve_conductor_context(status: Mapping[str, Any], *, topology: Any = None
         driver_sweep_duration_limits_s=sweep_duration_limits_s,
         role_targets=role_targets,
         safety_profile=safety_profile,
-        # #1864: threaded from the declaration (design_draft.py), never a
-        # default. ``None`` when undeclared -- a missing parallax correction
-        # is SELF-CANCELLING at the mic position (the same geometric excess is
-        # baked into both MEASURE and VERIFY), so VERIFY passes while the
-        # LISTENING POSITION still carries the full error (~23° at 2 kHz for
-        # 15 cm spacing measured at 1 m). The correction only ever claims the
-        # on-axis-tweeter §5.2 aim assumption -- it is not a toe-in or
-        # vertical-offset model.
+        # Threaded from the declaration (design_draft.py), never a default.
+        # ``None`` when undeclared. A missing parallax correction is
+        # SELF-CANCELLING at the mic position (the same excess is baked into
+        # MEASURE and VERIFY), so VERIFY passes while the LISTENING POSITION
+        # still carries the full error (~23 deg at 2 kHz for 15 cm spacing at
+        # 1 m). The correction assumes an on-axis tweeter (§5.2); it is not a
+        # toe-in or vertical-offset model.
         driver_spacing_m=driver_spacing_m,
         driver_spacing_source=driver_spacing_source(draft),
         topology=topology,

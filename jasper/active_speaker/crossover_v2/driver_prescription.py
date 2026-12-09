@@ -5,11 +5,10 @@
 """ONE driver's full-band shape correction, prescribed from outside.
 
 The per-driver intake for the prescriber loop; :mod:`.blend_prescription`
-owns the sibling door onto the SUMMED region — same lifecycle, exception
-type and packet-fingerprint anchoring. Every admission bar is SHAPE. The band is the
-DRIVER's declared band (:func:`driver_passbands_from_safety_profile`), not
-the crossover region — a cut past the handoff still spends no headroom (#2523).
-The band bounds a boost only (ADR-0367).
+owns the sibling door onto the SUMMED region (same lifecycle, exception type
+and packet-fingerprint anchoring). Every admission bar is SHAPE. The band is
+the DRIVER's declared band (:func:`driver_passbands_from_safety_profile`), not
+the crossover region. The band bounds a boost only (ADR-0367).
 """
 
 from __future__ import annotations
@@ -79,33 +78,23 @@ __all__ = [
 ]
 
 
-# --------------------------------------------------------------------------- #
-# identity
-# --------------------------------------------------------------------------- #
-
-#: This class's own version, not a bump of the blend class's: a NEW kind is a
-#: new contract, and versioning them together would make every change to either
+#: Own version, not the blend class's: versioning them together would
 #: invalidate the other's in-flight documents.
 DRIVER_PRESCRIPTION_SCHEMA_VERSION = 1
 
 DRIVER_PRESCRIPTION_KIND = "jts_crossover_driver_prescription"
 
-#: The byte ceiling on ONE per-driver document, applied once its class is known
-#: — a CONTENT bound, unlike the family's
-#: :data:`~.blend_prescription.PRESCRIPTION_MAX_BYTES` (64 KiB), which must run
-#: before the document names its kind and so cannot belong to a class
-#: vocabulary.
-#:
-#: 32 KiB is five times the largest legitimate document: 8 filters × 4 roles
-#: plus a full provenance block and a 1,200-character rationale measures
-#: 6,046 bytes pretty-printed at indent 2. The test re-derives that from the
-#: schema's own constants rather than trusting this comment.
+#: The byte ceiling on ONE per-driver document, applied once its class is
+#: known: a CONTENT bound, unlike the family's
+#: :data:`~.blend_prescription.PRESCRIPTION_MAX_BYTES` (64 KiB), which runs
+#: before the document names its kind. 32 KiB is five times the largest
+#: legitimate document (8 filters x 4 roles, full provenance and a
+#: 1,200-character rationale: ~6 KiB pretty-printed).
 DRIVER_PRESCRIPTION_MAX_BYTES = 32 * 1024
 
 #: The candidate field a per-driver prescription lands in: the role-keyed
-#: ``MeasuredCrossoverCandidate.linearization`` the Layer-1a fit already
-#: writes, re-validated by ``camilla_yaml.filters._validated_linearization`` before any
-#: of it reaches CamillaDSP.
+#: ``MeasuredCrossoverCandidate.linearization``, re-validated by
+#: ``camilla_yaml.filters._validated_linearization`` before CamillaDSP.
 LINEARIZATION_CANDIDATE_FIELD = "linearization"
 
 DECLARED_TILT_FIELD = "declared_tilt_db_per_octave"
@@ -114,10 +103,6 @@ DECLARED_TILT_FIELD = "declared_tilt_db_per_octave"
 DECLARED_TILT_BOUND_DB_PER_OCTAVE = 3.0
 
 
-# --------------------------------------------------------------------------- #
-# bounds — every one restored from the engine that already emits into this seam
-# --------------------------------------------------------------------------- #
-
 # Q; bounds between-bin residue in the composed peak evaluator.
 DRIVER_MAX_BOOST_Q = 8.0
 
@@ -125,12 +110,10 @@ def driver_max_q_for_gain(gain_db: float) -> float:
     """The widest Q one prescribed filter may use, by the SIGN of its gain.
 
     A boost gets :data:`DRIVER_MAX_BOOST_Q`, a POLICY ceiling; everything else
-    — ``0.0`` included — gets :data:`~jasper.platform.biquad.EVALUABLE_Q_MAX`, an
-    INSTRUMENT-fidelity one (past it the f64 biquad cascade stops evaluating
-    the filter asked for: measured +6.99 dB realized from a requested Q 8e14 on
-    an admitted -3.0 dB cut). Same predicate :func:`_check_bounds` derives
-    :attr:`DriverPrescription.prescription_class` from, so a filter cannot be a
-    cut for the receipt and a boost for its Q bound.
+    (``0.0`` included) gets :data:`~jasper.platform.biquad.EVALUABLE_Q_MAX`, an
+    INSTRUMENT-fidelity one: past it the f64 biquad cascade stops evaluating
+    the filter asked for. Same predicate :func:`_check_bounds` derives
+    :attr:`DriverPrescription.prescription_class` from.
     """
     return DRIVER_MAX_BOOST_Q if gain_db > 0.0 else EVALUABLE_Q_MAX
 
@@ -141,10 +124,6 @@ def driver_max_q_for_gain(gain_db: float) -> float:
 #: past it cannot be accepted here and refused at emission.
 DRIVER_MAX_FILTERS_PER_ROLE = 8
 
-
-# --------------------------------------------------------------------------- #
-# the refusal vocabulary — its own closed set, by slug, never by prose
-# --------------------------------------------------------------------------- #
 
 # A SECOND set beside the blend gate's: `filter_outside_region` and
 # `filter_outside_passband` name different bands with different owners, so a
@@ -164,9 +143,6 @@ FILTER_Q_OUT_OF_RANGE = "driver_filter_q_out_of_range"
 TRIM_PIN_MALFORMED = "driver_trim_pin_malformed"
 DRIVER_EXPECTATION_MALFORMED = "driver_expectation_malformed"
 
-# A refusal this door can no longer give is DELETED from this set rather than
-# left registered-but-unreachable, because a prescriber reads it as
-# `refusal_reasons`.
 
 DRIVER_PRESCRIPTION_REFUSAL_REASONS = frozenset({
     DRIVER_PRESCRIPTION_TOO_LARGE,
@@ -183,9 +159,9 @@ DRIVER_PRESCRIPTION_REFUSAL_REASONS = frozenset({
     DRIVER_EXPECTATION_MALFORMED,
 })
 
-#: Top-level fields a proposal may carry. Anything else is refused rather than
-#: ignored, on the family's rule: a misspelled ``filters`` that silently dropped
-#: the whole prescription would leave the gate cheerfully accepting an empty one.
+#: Top-level fields a proposal may carry. Anything else is refused rather
+#: than ignored: a misspelled ``filters`` that silently dropped the whole
+#: prescription would be accepted as an empty one.
 _PRESCRIPTION_FIELDS = frozenset({
     "artifact_schema_version",
     "kind",
@@ -196,8 +172,7 @@ _PRESCRIPTION_FIELDS = frozenset({
     "pinned_trim_db",
     DECLARED_TILT_FIELD,
     "rationale",
-    # The gate re-derives these fields if a request supplies them. A field
-    # outside this set refuses: no tolerant reader, no legacy field list.
+    # The gate re-derives these fields if a request supplies them.
     "prescription_class",
     "passbands_hz",
     "rationale_dropped_chars",
@@ -209,11 +184,10 @@ _PRESCRIPTION_FIELDS = frozenset({
     "displaced_boost_role",
 })
 
-#: The field ONE filter carries beyond the shared PEQ record. Note that
-#: ``role_attenuations_db`` stays PROHIBITED. A prescriber may PIN one role's
-#: trim, through :data:`_PRESCRIPTION_FIELDS`' ``pinned_trim_db`` and nowhere
-#: else; what it may not do is write the solver's own output field, or reach a
-#: level through a FILTER.
+#: The field ONE filter carries beyond the shared PEQ record.
+#: ``role_attenuations_db`` stays PROHIBITED: a prescriber may PIN one role's
+#: trim through :data:`_PRESCRIPTION_FIELDS`' ``pinned_trim_db`` only, never
+#: write the solver's output field or reach a level through a FILTER.
 _ROLE_FIELD = frozenset({"role"})
 
 
@@ -221,13 +195,12 @@ _ROLE_FIELD = frozenset({"role"})
 class DriverPrescription:
     """A validated per-driver correction and the evidence that justifies it.
 
-    ``filters`` is a TOTAL for every role it names, not a delta. A role the
-    document does not name is not mentioned and is not changed.
+    ``filters`` is a TOTAL for every role it names, not a delta; a role the
+    document does not name is not changed.
 
     Every ``int | None`` / ``float | None`` disclosure below separates "nobody
-    computed this" (``None``) from "computed, and the answer is none" (``0``);
-    a receipt that spelled them the same would claim a measurement it never
-    made. The ``displaced_*`` fields also report it after a request whenever
+    computed this" (``None``) from "computed, and the answer is none" (``0``).
+    The ``displaced_*`` fields also report ``None`` after a request whenever
     the evidence carried no incumbent.
     """
 
@@ -262,19 +235,17 @@ class DriverPrescription:
     displaced_boost_db: float | None = None
     displaced_boost_role: str | None = None
     #: Roles whose trim this document NAMES, as ``((role, db), ...)`` sorted by
-    #: role. Empty is the ordinary case and leaves every trim to the solver.
+    #: role. Empty leaves every trim to the solver.
     #:
     #: A named trim is CARRIED, not re-solved: ``candidate_parts.compose_candidate``
-    #: folds it over the round's own solved value, so a transplanted filter
-    #: chain keeps the ABSOLUTE per-driver level it was shaped against. An
-    #: absolute pin does NOT promise to preserve the inter-driver delta — the
-    #: round's own common-mode reference still sets the other roles, and where
-    #: the two disagree the pinned branch leaves the ceiling under-used, which
-    #: is the safe direction and is charged honestly as headroom.
+    #: folds it over the round's solved value, so a transplanted filter chain
+    #: keeps the ABSOLUTE per-driver level it was shaped against. It does NOT
+    #: preserve the inter-driver delta; where the two disagree the pinned
+    #: branch leaves the ceiling under-used (the safe direction, charged as
+    #: headroom).
     #:
     #: Non-positive by the gate, the same bound ``MeasuredCrossoverCandidate``
-    #: re-proves: the emitted graph refuses a positive per-driver Gain, and a
-    #: pin is not a way past it.
+    #: re-proves: the emitted graph refuses a positive per-driver Gain.
     pinned_trim_db: tuple[tuple[str, float], ...] = ()
     #: The prescriber's own words. NEVER parsed for behaviour.
     rationale: str = ""
@@ -340,12 +311,10 @@ def driver_passbands_from_safety_profile(
     """Each role's own declared band, from the confirmed driver-safety profile.
 
     ``measurement_band_hz`` (the driver's published response range) narrowed by
-    the declared protective high-pass and low-pass, then clamped at
-    Nyquist. Neither protection edge is INVENTED where none
-    is declared — an undeclared floor leaves the published lower edge standing,
-    on ``declared_protection_highpass_floor_hz``'s never-nanny rule. A target
-    with no readable band, or whose composed edges cross, is OMITTED rather
-    than guessed.
+    the declared protective high-pass and low-pass, then clamped at Nyquist.
+    An undeclared protection edge is not invented (the published lower edge
+    stands). A target with no readable band, or whose composed edges cross, is
+    OMITTED rather than guessed.
     """
     targets = profile.get("targets") if isinstance(profile, Mapping) else None
     if not isinstance(targets, Sequence) or isinstance(targets, (str, bytes)):
@@ -381,17 +350,11 @@ def driver_passbands_from_safety_profile(
     return out
 
 
-# --------------------------------------------------------------------------- #
-# the request gate
-# --------------------------------------------------------------------------- #
-
 
 def check_driver_document_size(payload: bytes) -> None:
     """This class's own size bound, applied once the document has named itself.
 
-    The second of two: both call sites have already applied a stat-or-length
-    bound before parsing, and this is the one that can speak in this class's
-    vocabulary. See :data:`DRIVER_PRESCRIPTION_MAX_BYTES`.
+    See :data:`DRIVER_PRESCRIPTION_MAX_BYTES`.
     """
     if len(payload) > DRIVER_PRESCRIPTION_MAX_BYTES:
         refuse(
@@ -440,10 +403,9 @@ def _check_shelf_placement(filters: Sequence[dict[str, Any]]) -> None:
     """The other half of the emitter's filter vocabulary: WHERE a shelf may sit.
 
     ``camilla_yaml`` accepts a shelf leading a role's chain, or a trailing
-    ``Highshelf`` taper after a ``Lowshelf`` lead (#1668), and raises on any
-    other placement; ``linearization_slot`` is that classifier, consumed rather
-    than restated. Applied PER ROLE in document order, the order the merged
-    candidate field carries into the emitter.
+    ``Highshelf`` taper after a ``Lowshelf`` lead, and raises on any other
+    placement; ``linearization_slot`` is that classifier, consumed rather than
+    restated. Applied PER ROLE in document order.
     """
     for role in dict.fromkeys(str(entry["role"]) for entry in filters):
         indexed = [
@@ -500,13 +462,13 @@ def _check_bounds(
     """Every per-filter bound, and the class the gains add up to.
 
     Returns ``"boost"`` when any gain is positive, else ``"cut"`` — the one
-    producer of the receipt's class field. A document may mix signs; the class
-    names what it is capable of, and each filter is bounded by its OWN sign,
-    magnitude ceiling and width. Neither sign has a magnitude FLOOR.
+    producer of the receipt's class field. A document may mix signs; each
+    filter is bounded by its OWN sign, magnitude ceiling and width. Neither
+    sign has a magnitude FLOOR.
 
-    Only a boost is bounded by its role's declared band (ADR-0367). Every cut,
-    in band or not, is bounded to the evaluator's domain instead (#5795), and
-    where the speaker declares no band at all, ``branch_roles`` names its roles.
+    Only a boost is bounded by its role's declared band (ADR-0367). Every cut
+    is bounded to the evaluator's domain instead; where the speaker declares no
+    band at all, ``branch_roles`` names its roles.
     """
     prescription_class = "boost" if any(float(e["gain"]) > 0.0 for e in filters) else "cut"
     if prescription_class == "boost" and not passbands:
@@ -646,21 +608,18 @@ def _check_displaced(
     prescribed cascade sits ABOVE the incumbent one in dB, the role that
     carried it)``, or ``(None, None, None)`` when the evidence carries no
     incumbent. ``filters`` is a TOTAL for every role it names, so an incumbent
-    filter a naming document does not repeat is deleted — a change
-    :func:`_check_composed` cannot see, and one that measured a 6.065 dB tilt
-    step (#2863).
+    filter a naming document does not repeat is deleted, a change
+    :func:`_check_composed` cannot see.
 
     It DISCLOSES and never refuses: dropping an incumbent cut adds nothing to
     the cascade the emitter charges, and a driver's protective corners are not
-    in this map at all — they are declared as ``required_protection_filters``
-    and enforced by ``graph_safety``, ``path_safety`` and
-    ``excitation_safety_plan``, so no document routed here can delete one.
+    in this map at all (they are ``required_protection_filters``, enforced by
+    ``graph_safety``, ``path_safety`` and ``excitation_safety_plan``).
 
     Measured against the INCUMBENT, which at authoring time is what the speaker
-    is playing rather than the fit this document will displace: the same
-    question asked one round apart. It is also a PER-BRANCH number — removing
-    an incumbent BOOST additionally releases the pre-split attenuation it was
-    charged, a whole-speaker step this does not report.
+    is playing. A PER-BRANCH number: removing an incumbent BOOST also releases
+    the pre-split attenuation it was charged, a whole-speaker step this does
+    not report.
     """
     if incumbent is None:
         return None, None, None
@@ -836,7 +795,7 @@ def read_driver_prescription(
     """Validate total role replacements for a speaker with ``speaker_roles``.
 
     Unnamed roles keep their incumbent filters; an empty filter list clears all
-    roles. Composition judges the program headroom the result spends (#5909).
+    roles. Composition judges the program headroom the result spends.
     """
     if raw is None:
         return None
@@ -894,13 +853,10 @@ def driver_prescription_to_candidate_fields(
     value stamped on afterwards is refused as ``candidate_tampered``.
 
     Named roles replace those roles' filters; unnamed roles keep their fitted
-    ones. An explicitly empty filter list clears every role's chain.
-
-    The per-role value carries ``filters`` and nothing that would claim to be a FIT: a prescription has no fit band, residual or
-    reason to report, and emitting those zeroed would bank a fit-quality claim
-    nothing measured. The one exception is :data:`MIC_TIER_FIELD`, carried
-    forward from the replaced entry — it names the MICROPHONE that measured the
-    round, not this correction (#2649).
+    ones. An explicitly empty filter list clears every role's chain. The
+    per-role value carries ``filters`` and no fit-quality claim, except
+    :data:`MIC_TIER_FIELD`, carried forward from the replaced entry: it names
+    the MICROPHONE that measured the round.
 
     ``{}`` for a ``None`` prescription, whatever ``fitted`` holds.
     """
@@ -933,10 +889,6 @@ def driver_prescription_to_candidate_fields(
         merged[role] = entry
     return {field: merged}
 
-
-# --------------------------------------------------------------------------- #
-# the response format — ONE owner, two consumers
-# --------------------------------------------------------------------------- #
 
 
 def driver_prescription_response_format() -> dict[str, Any]:

@@ -81,7 +81,7 @@ PRESCRIPTION_DELAY_INVALID = "prescription_delay_invalid"
 PRESCRIPTION_FC_UNKNOWN = "prescription_fc_unknown"
 #: A way-1 speaker: no corner and no second driver, so nothing to align. Its
 #: own reason because an unknown corner is a number to go and derive while this
-#: one never exists (#3480).
+#: one never exists.
 ALIGNMENT_NO_CROSSOVER_REGION = "alignment_no_crossover_region"
 #: The preset's own declared delay window — the one bound here that does not
 #: depend on a number the operator supplied.
@@ -108,11 +108,9 @@ _PRESCRIPTION_FIELDS = frozenset({
     "basis_note",
     # Optional; absent is the automatic path.
     "polarity",
-    # Not required by the gate, but tolerated rather than refused as unknown:
-    # a request that echoes a receipt this gate already emitted is harmless,
-    # since the gate overwrites the first two with what it actually checked
-    # and ``residual_us``/``out_of_lobe`` are properties, so the values are
-    # never read.
+    # Not required by the gate, but tolerated: a request that echoes a receipt
+    # this gate emitted is harmless (the gate overwrites the first two, and
+    # ``residual_us``/``out_of_lobe`` are properties, never read).
     "checked_at_fc_hz",
     "lobe_us",
     "residual_us",
