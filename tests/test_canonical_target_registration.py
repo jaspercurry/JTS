@@ -100,7 +100,6 @@ _GRAPH_SWAP_MODULES = {
     # above). It never repoints the durable config path — that is what makes a
     # restart revert it — so its mutator is `set_active_config_raw` only.
     "jasper/active_speaker/audition.py",
-    "jasper/active_speaker/commission_wiring.py",
     # Wave 6b: the measurement swap moved OUT of ``crossover_v2_flow.py`` and
     # into the session graph. Same daemon (jasper-correction-web, entry
     # ``jasper/web/correction_crossover_v2.py`` below), same registration
