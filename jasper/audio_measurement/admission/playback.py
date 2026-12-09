@@ -467,7 +467,7 @@ def _anonymous_copy(wav: bytes) -> int:
         while view:
             view = view[os.write(fd, view):]
         os.lseek(fd, 0, os.SEEK_SET)
-    except BaseException:
+    except OSError:
         os.close(fd)
         raise
     return fd
