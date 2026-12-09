@@ -168,7 +168,7 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0129](0129-wake-models-are-trained-per-leg-against-the-chain-they-run-on.md) | Wake models are trained per leg, against the chain that leg runs on | accepted |
 | [0130](0130-nothing-gets-veto-power-upstream-of-the-wake-or-gate.md) | Nothing gets veto power upstream of the wake OR-gate | accepted |
 | [0131](0131-the-wake-training-experiment-commits-its-revert-bars-in-advance.md) | The wake-training experiment commits its revert bars in advance | accepted |
-| [0132](0132-the-wake-or-gate-fires-now-and-the-false-positive-cost-is-measured.md) | The wake OR-gate fires now; the false-positive cost is measured, not pre-empted | amended by 0450 |
+| [0132](0132-the-wake-or-gate-fires-now-and-the-false-positive-cost-is-measured.md) | The wake OR-gate fires now; the false-positive cost is measured, not pre-empted | amended by 0450; partly superseded by 0458 |
 | [0133](0133-wake-event-rows-are-permanent-and-the-audio-is-a-small-ring.md) | Wake-event rows are permanent; the wake-event audio is a small ring | accepted |
 | [0134](0134-wake-labelling-is-post-hoc-never-real-time.md) | Wake labelling is post-hoc, never real-time | accepted |
 | [0135](0135-corpus-quality-analysis-ranks-for-review-it-never-rejects-a-clip.md) | Corpus quality analysis ranks clips for review; it never rejects one | accepted |
@@ -181,7 +181,7 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0152](0152-local-silero-on-the-aec-stream-is-the-endpointer-server-vad-stays-off.md) | Local Silero on the AEC stream is the endpointer; provider server VAD stays off | accepted |
 | [0153](0153-failure-cues-are-pre-rendered-and-content-addressed-never-streamed.md) | Failure cues are pre-rendered and content-addressed on disk, never streamed at play time | accepted |
 | [0154](0154-reactive-cues-never-cool-down-proactive-cues-are-rate-limited.md) | Reactive cues never cool down; proactive cues are rate-limited | amended by 0215 |
-| [0170](0170-a-selectable-audio-input-profile-owns-its-whole-wake-leg-set.md) | A selectable audio-input profile owns its whole wake-leg set | amended by 0450 |
+| [0170](0170-a-selectable-audio-input-profile-owns-its-whole-wake-leg-set.md) | A selectable audio-input profile owns its whole wake-leg set | superseded by 0458 |
 | [0190](0190-chip-aec-identity-keys-only-physics.md) | Chip-AEC alignment identity compares only physics | amended by 0223 |
 | [0217](0217-a-streambox-runs-the-assistant-only-while-a-mic-bearing-remote-is-paired.md) | A streambox runs the assistant only while a mic-bearing remote is paired | amended by 0363, 0372 |
 | [0223](0223-a-moved-reference-queue-is-what-k-absorbs.md) | A moved reference queue is what K absorbs, not a staleness signal | accepted |

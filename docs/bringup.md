@@ -783,10 +783,9 @@ a bad chip-AEC change, deploy the previous build with
 
 #### Why this step exists
 
-The 6-channel bridge requires a matching XVF capture endpoint. Its main
-software-AEC input is `MIC_CHANNEL_INDEX` (channel 1), with chip
-`SHF_BYPASS=1`. Channels 2–5 expose raw mics 0–3; the separate raw0 leg
-uses channel 2. These are distinct inputs.
+The 6-channel bridge requires a matching XVF capture endpoint. Its capture
+lane is `MIC_CHANNEL_INDEX` (channel 1). Channels 2–5 expose raw mics 0–3;
+the separate raw0 leg uses channel 2. These are distinct inputs.
 
 Two-channel firmware uses direct capture. Channels 0/1 depend on the
 firmware geometry and chip profile: the production square chip-AEC plan

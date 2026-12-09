@@ -647,9 +647,7 @@ class TurnLifecycle:
             await self._telemetry.record_session_vad(
                 session_vad_eid,
                 max_silero_aec=self.input.max_silero_aec or None,
-                max_silero_raw=self.input.max_silero_raw or None,
                 silero_aec_armed_at_ms=self.input.silero_aec_armed_at_ms,
-                silero_raw_armed_at_ms=self.input.silero_raw_armed_at_ms,
                 endpointer=self.corpus_endpointer_label(
                     user_speech_seen=self.input.speech_seen,
                 ),
