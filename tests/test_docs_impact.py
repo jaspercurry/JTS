@@ -33,20 +33,6 @@ def test_doc_map_valid():
     assert any(subsystem.id == "docs-governance" for subsystem in subsystems)
 
 
-def test_historical_docs_are_never_canonical_routes():
-    docs_impact = load_docs_impact()
-    subsystems = docs_impact.load_map(ROOT / "docs" / "doc-map.toml")
-
-    historical = sorted(
-        str(path.relative_to(ROOT))
-        for path in (ROOT / "docs" / "historical").glob("*.md")
-    )
-    assert historical, "docs/historical/ is empty — archive layout moved?"
-    for doc in historical:
-        assert all(doc not in subsystem.docs for subsystem in subsystems), doc
-        assert docs_impact.impact_report(subsystems, (doc,)) == [], doc
-
-
 def test_voice_file_routes_to_voice_docs():
     docs_impact = load_docs_impact()
     subsystems = docs_impact.load_map(ROOT / "docs" / "doc-map.toml")

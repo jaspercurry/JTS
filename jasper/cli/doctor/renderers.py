@@ -25,6 +25,7 @@ from ._evidence import evidence
 from ._registry import doctor_check
 from ._shared import (
     REASON_SOURCE_INTENT_INVALID,
+    REASON_SOURCE_OFF,
     CheckResult,
     PROBE_FRAMES,
     exception_detail,
@@ -35,26 +36,17 @@ from ._shared import (
 )
 
 REASON_HOSTNAME_UNREADABLE = "hostname_unreadable"
-REASON_SOURCE_OFF = "source_off"
 REASON_SOURCE_OFF_DRIFT = "source_off_drift"
 REASON_BLUETOOTH_RADIO_UNVERIFIABLE = "bluetooth_radio_unverifiable"
 REASON_BLUETOOTH_RADIO_NOT_READY = "bluetooth_radio_not_ready"
 
 REASON_LIBRESPOT_BINARY_MISSING = "librespot_binary_missing"
-REASON_LIBRESPOT_NOT_ACTIVE = "librespot_not_active"
 
 REASON_SHAIRPORT_BINARY_MISSING = "shairport_binary_missing"
 REASON_SHAIRPORT_NOT_AP2 = "shairport_not_ap2"
-REASON_SHAIRPORT_NOT_ACTIVE = "shairport_not_active"
-
-REASON_NQPTP_NOT_ACTIVE = "nqptp_not_active"
 
 REASON_AIRPLAY_ADVERT_BROWSE_MISSING = "airplay_advert_browse_missing"
 REASON_AIRPLAY_ADVERT_NOT_RESOLVED = "airplay_advert_not_resolved"
-
-REASON_MUX_NOT_ACTIVE = "mux_not_active"
-
-REASON_BLUEALSA_NOT_ACTIVE = "bluealsa_not_active"
 
 REASON_BT_PAIRING_AGENT_NOT_RUNNING = "bt_pairing_agent_not_running"
 REASON_BT_PAIRING_WRONG_AGENT = "bt_pairing_wrong_agent"
@@ -260,18 +252,16 @@ def _desired_bluetooth_radio_failure(label: str) -> CheckResult | None:
     )
 
 
-@doctor_check(label=LIBRESPOT_SERVICE, needs_cfg=True)
-def check_librespot_running(cfg: Config) -> CheckResult:
-    """Verify librespot is installed and the systemd unit is active.
-
-    librespot has no local control HTTP, so health is systemd state
-    plus binary presence."""
-    parked = parked_follower_result(LIBRESPOT_SERVICE)
+@doctor_check()
+def check_librespot_binary() -> CheckResult:
+    """librespot is installed. Its unit's liveness is ``units.LIBRESPOT``."""
+    label = "librespot binary"
+    parked = parked_follower_result(label)
     if parked is not None:
         return parked
     intentional_off = _intentional_source_off(
         Source.SPOTIFY,
-        LIBRESPOT_SERVICE,
+        label,
         units=(LIBRESPOT_SERVICE,),
     )
     if intentional_off is not None:
@@ -279,32 +269,19 @@ def check_librespot_running(cfg: Config) -> CheckResult:
     bin_path = "/usr/bin/librespot"
     if not os.path.isfile(bin_path):
         return CheckResult(
-            "librespot binary", "fail",
+            label, "fail",
             f"{bin_path} not present; redeploy "
             "(bash scripts/deploy-to-pi.sh) installs it",
             reason=REASON_LIBRESPOT_BINARY_MISSING,
         )
-    state = (evidence.unit_state(LIBRESPOT_SERVICE) or {}).get(
-        "active_state",
-    ) or "unknown"
-    if state != "active":
-        return CheckResult(
-            LIBRESPOT_SERVICE, "fail",
-            f"systemctl is-active = '{state}'. Check: "
-            "systemctl status librespot",
-            reason=REASON_LIBRESPOT_NOT_ACTIVE,
-        )
-    return CheckResult(
-        LIBRESPOT_SERVICE, "ok",
-        f"{bin_path} active (state file: {cfg.librespot_state_path})",
-    )
+    return CheckResult(label, "ok", f"{bin_path} present")
 
 @doctor_check()
 def check_shairport_sync_ap2() -> CheckResult:
-    """Verify shairport-sync is installed with AirPlay 2 support
-    AND the systemd unit is active. The Debian Trixie apt package
-    is AP1-only; the installer's source build emits a binary whose
-    `-V` output contains 'AirPlay2'."""
+    """Verify shairport-sync is installed with AirPlay 2 support. The Debian
+    Trixie apt package is AP1-only; the installer's source build emits a
+    binary whose `-V` output contains 'AirPlay2'. Its unit's liveness is
+    ``units.SHAIRPORT``."""
     parked = parked_follower_result("shairport-sync AP2")
     if parked is not None:
         return parked
@@ -330,43 +307,7 @@ def check_shairport_sync_ap2() -> CheckResult:
             "is AP1-only; redeploy (bash scripts/deploy-to-pi.sh) rebuilds it.",
             reason=REASON_SHAIRPORT_NOT_AP2,
         )
-    state = (evidence.unit_state("shairport-sync.service") or {}).get(
-        "active_state",
-    ) or "unknown"
-    if state != "active":
-        return CheckResult(
-            "shairport-sync AP2", "fail",
-            f"binary OK but systemd state={state}. "
-            f"Check: journalctl -u shairport-sync",
-            reason=REASON_SHAIRPORT_NOT_ACTIVE,
-        )
     return CheckResult("shairport-sync AP2", "ok", out)
-
-@doctor_check()
-def check_nqptp_running() -> CheckResult:
-    """nqptp is required for AirPlay 2 timing. Without it,
-    shairport-sync's AP2 path silently fails to handshake."""
-    parked = parked_follower_result("nqptp.service")
-    if parked is not None:
-        return parked
-    intentional_off = _intentional_source_off(
-        Source.AIRPLAY,
-        "nqptp.service",
-        units=("shairport-sync.service", "nqptp.service"),
-    )
-    if intentional_off is not None:
-        return intentional_off
-    state = (evidence.unit_state("nqptp.service") or {}).get(
-        "active_state",
-    ) or "unknown"
-    if state == "active":
-        return CheckResult("nqptp", "ok", "active (UDP 319/320)")
-    return CheckResult(
-        "nqptp", "fail",
-        f"state={state}. shairport-sync AP2 will not handshake "
-        f"without nqptp running.",
-        reason=REASON_NQPTP_NOT_ACTIVE,
-    )
 
 def _airplay_advert_resolved(avahi_browse_stdout: str, own_host: str) -> bool:
     """True iff a resolved (``=``) row's host-name field (7th, semicolon
@@ -434,64 +375,27 @@ def check_airplay_advert_resolves() -> CheckResult:
         reason=REASON_AIRPLAY_ADVERT_NOT_RESOLVED,
     )
 
-@doctor_check(core=True)
-def check_jasper_mux() -> CheckResult:
-    """jasper-mux arbitrates which renderer plays when. Without it,
-    source selection and guarded handoff stop working; if fan-in has
-    restarted into its safe NONE state, music may stay silent."""
-    parked = parked_follower_result("jasper-mux")
-    if parked is not None:
-        return parked
-    unit_state = evidence.unit_state("jasper-mux.service")
-    if unit_state is None:
-        return systemctl_unavailable_result("jasper-mux")
-    state = unit_state.get("active_state") or "unknown"
-    if state == "active":
-        return CheckResult(
-            "jasper-mux", "ok",
-            "active (source selection + latest-source-wins)",
-        )
-    return CheckResult(
-        "jasper-mux", "fail",
-        f"state={state}. Source selection and guarded handoff are "
-        f"unavailable; fan-in may remain silent until mux is restarted.",
-        reason=REASON_MUX_NOT_ACTIVE,
-    )
-
 @doctor_check()
-def check_bluealsa() -> CheckResult:
-    """bluealsa daemon registers the A2DP profile with bluez;
-    bluealsa-aplay forwards incoming A2DP audio to ALSA. Both
-    must be active for "phone-as-Bluetooth-source → speaker"
-    to work end-to-end."""
-    parked = parked_follower_result("bluealsa")
+def check_bluetooth_radio() -> CheckResult:
+    """With Bluetooth on, the radio is unblocked and BlueZ is powered; with it
+    off, the radio and the Bluetooth units are off too. The bluealsa units'
+    liveness is ``units.BLUEALSA``."""
+    label = "Bluetooth radio"
+    parked = parked_follower_result(label)
     if parked is not None:
         return parked
     intentional_off = _intentional_source_off(
         Source.BLUETOOTH,
-        "bluealsa",
+        label,
         units=("bluealsa.service", "bluealsa-aplay.service", "bt-agent.service"),
         check_bluetooth_radio=True,
     )
     if intentional_off is not None:
         return intentional_off
-    radio_failure = _desired_bluetooth_radio_failure("bluealsa")
+    radio_failure = _desired_bluetooth_radio_failure(label)
     if radio_failure is not None:
         return radio_failure
-    s1 = (evidence.unit_state("bluealsa.service") or {}).get(
-        "active_state",
-    ) or "unknown"
-    s2 = (evidence.unit_state("bluealsa-aplay.service") or {}).get(
-        "active_state",
-    ) or "unknown"
-    if s1 == "active" and s2 == "active":
-        return CheckResult("bluealsa", "ok", "daemon + aplay active")
-    return CheckResult(
-        "bluealsa", "fail",
-        f"bluealsa={s1}, bluealsa-aplay={s2}. "
-        f"Check: journalctl -u bluealsa",
-        reason=REASON_BLUEALSA_NOT_ACTIVE,
-    )
+    return CheckResult(label, "ok", "unblocked and powered")
 
 @doctor_check()
 def check_bluetooth_pairing_policy() -> CheckResult:
