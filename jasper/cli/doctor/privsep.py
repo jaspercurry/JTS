@@ -222,7 +222,7 @@ MANIFEST: tuple[DaemonReadSpec, ...] = (
         unit_file="deploy/systemd/jasper-mux.service",
         user="jasper-mux",
         group="jasper",
-        supplementary_groups=("jasper-intsecrets",),
+        supplementary_groups=("audio", "jasper-intsecrets"),
         paths=(
             mux_mode_persistence.DEFAULT_PATH,
             VolumePersistence.DEFAULT_PATH,

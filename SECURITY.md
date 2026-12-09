@@ -27,7 +27,7 @@ above rather than filing sensitive details in a public issue.
 Include:
 - the affected commit or approximate date of the checkout;
 - which surface is affected (`jasper-control`, a web wizard, deploy
-  scripts, diagnostics bundle, wake-event corpus, etc.);
+  scripts, diagnostics bundle, wake-event telemetry, etc.);
 - the impact and reproduction steps, with secrets redacted;
 - whether physical access, LAN access, or internet access is required.
 
@@ -75,9 +75,11 @@ over plain HTTP on the LAN. nginx serves the whole management UI over
 HTTP. Do setup from a trusted network. A guest VLAN,
 rogue access point, or hostile device on the same Wi-Fi can observe or
 send LAN traffic unless the network itself isolates it. Server-side,
-secrets are kept in root-owned files where possible, usually mode
-`0600` or group-readable `0640` when sibling non-root daemons must share
-them. A secret goes in but never comes back out: wizard pages show a
+secrets live in root-owned compartment directories
+(`/var/lib/jasper-secrets/`, `/var/lib/jasper-intsecrets/`, mode `2770`)
+that only the daemons in each group can enter. Files inside are mode
+`0600`, or group-readable `0640` when sibling daemons must share them.
+A secret goes in but never comes back out: wizard pages show a
 stored secret masked, and no wizard route returns its value.
 
 Bluetooth pairing uses Just Works auto-accept, but only inside an
@@ -103,36 +105,8 @@ peering gossip could reuse that same household secret.
 Diagnostic scripts redact environment-style secret assignments in their
 log/config snapshots before writing logs or bundles to disk. Wake-event
 audio stays local to the speaker unless an operator explicitly exports it.
-
-### CamillaGUI
-
-CamillaGUI (`deploy/systemd/camillagui*`) is a third-party web UI for
-hand-authoring CamillaDSP configs — a prebuilt binary fetched unmodified
-from `HEnquist/camillagui-backend` releases, run root-backed
-(`ReadWritePaths=/etc/camilladsp /var/lib/camillagui /var/log`). It is a
-separate service chain from `jasper-control` and the `jasper/web/`
-wizards: nginx does not front it, so it carries none of the Host/Origin
-or CSRF guards those surfaces share. Through it, an
-operator can author and live-apply any CamillaDSP config for any device,
-including one that omits or raises `devices.volume_limit` above JTS's
-0 dB safety ceiling — CamillaGUI has no knowledge of that convention.
-
-What bounds it: the listener (`systemd-socket-proxyd`, socket-activated)
-binds loopback-only, `127.0.0.1:5005`, proxying to a backend on
-`127.0.0.1:5006` (also socket-activated, so both idle-exit and reclaim
-their RAM between sessions) — since #2319, there is no LAN-wide bind, so
-reaching it from a laptop requires an explicit tunnel:
-`ssh -L 5005:localhost:5005 <pi-host>`, then `http://localhost:5005/`.
-`jasper-doctor`'s `CamillaDSP volume_limit` check (`jasper/cli/doctor/
-audio.py`) is the backstop: it fails when the *active* config on disk
-exceeds the 0 dB ceiling. It is detective, not preventive — a config
-applied through CamillaGUI reaches the DAC before the next doctor run
-notices it.
-
-Operator assumption: tunnelling to CamillaGUI is equivalent to a root
-shell on the audio path. Treat the tunnel like any other
-root-administrative access, and run `jasper-doctor` (or check
-`/system/`) after using it to confirm the safety floor still holds.
+What the speaker sends to outside services, including the OAuth bounce
+pages, is listed in [docs/privacy.md](docs/privacy.md).
 
 ## Out of Scope
 

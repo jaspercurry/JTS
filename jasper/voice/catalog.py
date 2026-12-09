@@ -128,8 +128,6 @@ class ProviderCatalogEntry:
 
     @property
     def continuous_input(self) -> bool:
-        """Streams the microphone for the whole conversation, and the
-        provider owns interruption."""
         return self.interrupt_reconcile is InterruptReconcile.NATIVE_CONTINUOUS
 
 

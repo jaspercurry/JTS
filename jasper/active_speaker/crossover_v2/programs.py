@@ -37,12 +37,9 @@ from jasper.platform.speaker_layout import measurement_target_parts
 from .measure_spec import branch_channels_for, solo_target
 from .journey import PHASE_CHECK
 
-# --------------------------------------------------------------------------- #
-# level policy
-# --------------------------------------------------------------------------- #
 
-#: The gain solver backs off this far below each driver's exact cap: testing
-#: found ``prepare_driver_excitation_plan``'s strict ``>`` can refuse an
+#: The gain solver backs off this far below each driver's exact cap: admission's
+#: level check (refuse at ``>``, in ``excitation_refusals``) can refuse an
 #: exactly-at-cap plan by one ulp.
 GAIN_CAP_BACKOFF_DB = 0.01
 
@@ -97,7 +94,7 @@ def _scope_backoff_db(spec: Any) -> float:
 def _stimulus_backoff_db(spec: Any, stimulus_dbfs: float | None) -> float:
     """How far under the base peak a summed take's stimulus plays: its graph's rise
     over the level anchor's, or the peak it asks for, whichever is lower. A retake
-    plays the peak it asks for, never above its first attempt's (#5709)."""
+    plays the peak it asks for, never above its first attempt's."""
     backoff = _scope_backoff_db(spec)
     return backoff if stimulus_dbfs is None else max(backoff, BASE_STIMULUS_PEAK_DBFS - stimulus_dbfs)
 
@@ -144,9 +141,9 @@ def _solo_take(excitation: SessionExcitation, spec: Any) -> tuple[RoleBand, floa
 
 def _solo_sweeps(spec: Any, role: str) -> dict[str, Any]:
     """A one-driver take plays its declared stimulus's band, sweep length and
-    silences (the near-field row: ADR-0360 §4, #5684); with none, the band its
-    spec states (a branch probe's: ADR-0403 §3), else MEASURE's band, with
-    MEASURE's spacing (#5696)."""
+    silences (the near-field row: ADR-0360 §4); with none, the band its
+    spec states (a branch probe's: ADR-0403 §3), else MEASURE's band,
+    with MEASURE's spacing."""
     if spec.stimulus is None:
         return {"sweep_band_hz": spec.sweep_band_hz or MEASURE_SWEEP_BAND_HZ}
     gap_s = spec.stimulus["gap_s"]
@@ -224,11 +221,6 @@ def compose_summed_probe(excitation: SessionExcitation, spec: Any) -> Excitation
         sweep_band_hz=spec.sweep_band_hz or measurement_band_hz(excitation.roles), gap_s=NEAR_FIELD_SILENCE_S,
         downstream_gain_db=excitation.session_volume_db,
     )
-
-
-# --------------------------------------------------------------------------- #
-# the session's own declarations, and the three programs they compose
-# --------------------------------------------------------------------------- #
 
 
 def measurement_band_hz(roles: Sequence[RoleBand]) -> tuple[float, float]:
@@ -316,11 +308,10 @@ class SessionExcitation:
         """MEASURE's per-driver sweeps, ``repeat_count`` of each, at the solved
         gains, clamped PER ROLE and fitted to each role's duration limit.
 
-        A sweep realizes at the nearest phase-closing length (#2921), so a
-        nominal 4 s woofer realizes 4.00577 s and admission refused the whole
-        program against a declared 4 s limit. :attr:`sweep_duration_limits_s`
-        makes the composer pick the longest phase-closing sweep AT OR BELOW that
-        limit; the admission comparison stays the independent tripwire.
+        A sweep realizes at the nearest phase-closing length (a nominal 4 s
+        woofer realizes 4.00577 s), so :attr:`sweep_duration_limits_s` makes the
+        composer pick the longest phase-closing sweep AT OR BELOW the limit;
+        admission's comparison stays the independent tripwire.
         """
         gains = {}
         for rb in self.roles:

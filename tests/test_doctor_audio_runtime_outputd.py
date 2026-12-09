@@ -267,13 +267,12 @@ def _outputd_aec_clock_payload(
     return json.dumps(payload).encode()
 
 
-def _aec_clock_block(*, verdict: str, status: str, ppm, observe: bool = False) -> dict:
+def _aec_clock_block(*, verdict: str, status: str, ppm) -> dict:
     return {
         "chip_ref_sro_ppm": ppm,
         "sro_estimator_status": status,
         "verdict": verdict,
         "verdict_reason": f"{verdict}/{status}",
-        "observe": observe,
         "latency": {
             "dac_presentation_ms": 21.3,
             "playback_queue_ms": 64.0,
@@ -287,10 +286,6 @@ def _aec_clock_block(*, verdict: str, status: str, ppm, observe: bool = False) -
     [
         _aec_clock_block(verdict="coherent", status="locked", ppm=1.2),
         _aec_clock_block(verdict="compensable", status="locked", ppm=42.0),
-        # Observe mode: the chip-ref writer is armed purely to MEASURE drift.
-        _aec_clock_block(
-            verdict="compensable", status="locked", ppm=42.0, observe=True
-        ),
         # The initial lock window. Warning here would cry wolf on every boot,
         # before the estimator has enough samples.
         _aec_clock_block(verdict="fallback", status="observing", ppm=None),

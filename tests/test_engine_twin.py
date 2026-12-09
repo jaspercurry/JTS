@@ -231,23 +231,6 @@ def test_uc3_a_declaration_the_signature_does_not_name_is_one_keyword_away():
 # --------------------------------------------------------------------------- #
 
 
-def test_uc4_the_declarations_module_imports_nothing():
-    """The cheap module stays cheap. A test that wants the corner should not
-    pay the engine's import cost — the lesson wave 1a's review learned about
-    ``measure_spec``'s vocabulary, applied to the test surface."""
-    import ast
-    from pathlib import Path
-
-    source = Path(decl.__file__).read_text(encoding="utf-8")
-    imported = [
-        node for node in ast.walk(ast.parse(source))
-        if isinstance(node, (ast.Import, ast.ImportFrom))
-        and not (isinstance(node, ast.ImportFrom) and node.module == "__future__")
-    ]
-
-    assert imported == []
-
-
 def test_uc4_the_declarations_are_internally_consistent():
     """Not a claim about any real driver — a claim that the fixture speaker is
     not self-contradicting, which is the only thing a fixture owes."""
@@ -315,56 +298,3 @@ async def test_uc6_every_kind_is_the_same_verb_through_the_twin(kind: str):
 # --------------------------------------------------------------------------- #
 
 
-def test_the_twin_imports_no_other_test_module_but_its_declarations():
-    """The edge the old fixture has and this one must not inherit.
-
-    ``crossover_v2_fixtures`` imports its preset from
-    ``tests/test_active_speaker_profile.py`` — a 1,950-line fixture library
-    depending on a 493-line TEST file that 39 other files import. The twin owns
-    its declarations instead.
-    """
-    import ast
-    from pathlib import Path
-
-    from tests import engine_twin
-
-    source = Path(engine_twin.__file__).read_text(encoding="utf-8")
-    reached = {
-        node.module for node in ast.walk(ast.parse(source))
-        if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("tests")
-    }
-
-    assert reached == {"tests.engine_declarations"}
-
-
-def test_the_twin_does_not_import_the_fixture_it_replaces():
-    """A twin that reached back into the thing it replaces would keep it alive
-    rather than retire it. The old fixture is NOT deleted here — its importers
-    migrate in waves 2 and 3, and it dies with its last one.
-
-    An AST walk, not a grep: both modules NAME the fixture and the flow in
-    prose, because saying what a module replaces is the docstring's job. What
-    must not exist is an import of either.
-    """
-    import ast
-    from pathlib import Path
-
-    from tests import engine_twin
-
-    forbidden = ("crossover_v2_fixtures", "crossover_v2_flow")
-    for module in (engine_twin, decl):
-        tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
-        reached: set[str] = set()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                reached.update(alias.name for alias in node.names)
-            elif isinstance(node, ast.ImportFrom):
-                reached.add(node.module or "")
-                reached.update(
-                    f"{node.module}.{alias.name}" for alias in node.names
-                )
-        offenders = [
-            name for name in reached
-            if any(bad in name for bad in forbidden)
-        ]
-        assert not offenders, (module.__name__, offenders)

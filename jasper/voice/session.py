@@ -189,12 +189,11 @@ class LiveTurn(ProviderTurn, Protocol):
     """
 
     # True when the adapter streams the microphone for the whole
-    # conversation, and the provider owns interruption: it stops generating
-    # on the user's own voice, so the host never issues its own barge-in
-    # flush (the local detector scores the assistant's echo as well as the
-    # user, and a flush chops the reply mid-word). Such a turn is
-    # deliberately not `Interruptible`. Must agree with the provider's
-    # `catalog.ProviderCatalogEntry` property of the same name.
+    # conversation, and the provider stops generating on the user's own
+    # voice. The local detector scores the assistant's echo as well as the
+    # user, so the host never flushes on that alone: it arms and measures a
+    # talk-over and cuts nothing yet (ADR-0456). Such a turn is deliberately
+    # not `Interruptible`. Must agree with `catalog.ProviderCatalogEntry`.
     continuous_input: bool
     # Acknowledged backend work gets a bounded wait beyond the idle window.
     backend_pending: bool
@@ -256,13 +255,19 @@ class LiveTurn(ProviderTurn, Protocol):
         gaps that look like idleness."""
         ...
 
-    def request_local_interrupt(self) -> None:
+    def request_local_interrupt(
+        self, on_settled: Callable[..., None] | None = None,
+    ) -> None:
         """Locally signal a user barge-in WITHOUT telling the provider.
 
         Resolves `wait_for_interrupt` so the playback path flushes local
         TTS immediately. This is the provider-agnostic detection + flush
         spine: it deliberately does NOT truncate or cancel the provider's
-        in-flight response — `Interruptible` owns that."""
+        in-flight response — `Interruptible` owns that.
+
+        A `continuous_input` turn only arms and measures here: it
+        reports through `on_settled` whether its own output agreed, and
+        cuts nothing yet. See ADR-0456."""
         ...
 
     async def wait_for_interrupt(self) -> None:

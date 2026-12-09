@@ -17,7 +17,6 @@ from jasper.service_state import wake_models
 from jasper.aec.bridge_telemetry import BRIDGE_STATS_PATH_ENV
 from jasper.cli.doctor import aec
 from jasper.control import aec_endpoints
-from jasper.control.handlers import aec as aec_routes
 from jasper.mics import xvf3800
 from jasper.web import wake_setup
 
@@ -203,130 +202,6 @@ def test_read_aec_state_ignores_comments_and_blanks(aec_mode_file):
     assert state["profile"] == "custom"
 
 
-# ---------- _write_aec_leg --------------------------------------------------
-
-
-def test_write_aec_leg_preserves_other_keys(aec_mode_file):
-    """The slider's POST writes one leg; mode + the other leg must
-    stay untouched (RMW pattern, not atomic replace)."""
-    aec_mode_file.write_text(
-        "JASPER_AEC_MODE=disabled\n"
-        "JASPER_WAKE_LEG_RAW=1\n"
-        "JASPER_WAKE_LEG_DTLN=0\n"
-    )
-    aec_routes._write_aec_leg("dtln", True)
-    body = aec_mode_file.read_text()
-    assert "JASPER_AEC_MODE=disabled" in body
-    assert "JASPER_WAKE_LEG_RAW=1" in body
-    assert "JASPER_WAKE_LEG_DTLN=1" in body
-    assert "JASPER_AUDIO_INPUT_PROFILE=custom" in body
-
-
-def test_write_aec_leg_creates_file_when_missing(aec_mode_file):
-    """A POST that fires before the reconciler has had a chance to
-    seed the file must still succeed — write_env_file creates the
-    file path's parent if needed."""
-    assert not aec_mode_file.exists()
-    aec_routes._write_aec_leg("raw", False)
-    state = aec_endpoints._read_aec_state()
-    assert state["leg_raw"] is False
-    assert state["profile"] == "custom"
-
-
-def test_write_aec_leg_rejects_invalid_leg(aec_mode_file):
-    with pytest.raises(ValueError, match="invalid leg"):
-        aec_routes._write_aec_leg("not-a-leg", True)
-
-
-def test_write_aec_leg_writes_zero_for_off(aec_mode_file):
-    """Off must be the literal string '0', not 'False' or '' — the
-    bash reconciler's normalize_bool reads these on the next pass
-    and "" would silently default to the type default rather than
-    the operator's explicit choice."""
-    aec_routes._write_aec_leg("dtln", False)
-    body = aec_mode_file.read_text()
-    assert "JASPER_WAKE_LEG_DTLN=0" in body
-    assert "JASPER_AUDIO_INPUT_PROFILE=custom" in body
-
-
-def test_write_audio_input_profile_writes_profile_and_legacy_keys(aec_mode_file):
-    aec_mode_file.write_text(
-        "JASPER_AEC_MODE=auto\n"
-        "JASPER_WAKE_LEG_RAW=1\n"
-        "JASPER_WAKE_LEG_DTLN=1\n"
-    )
-    aec_routes._write_audio_input_profile("xvf_chip_aec")
-    body = aec_mode_file.read_text()
-    assert "JASPER_AUDIO_INPUT_PROFILE=xvf_chip_aec" in body
-    assert "JASPER_AEC_MODE=auto" in body
-    assert "JASPER_WAKE_LEG_RAW=0" in body
-    assert "JASPER_WAKE_LEG_DTLN=0" in body
-    assert "JASPER_WAKE_LEG_CHIP_AEC=1" in body
-    assert "JASPER_WAKE_LEG_CHIP_AEC_150=0" in body
-    assert "JASPER_WAKE_LEG_CHIP_AEC_210=0" in body
-
-
-def test_write_audio_input_profile_rejects_custom(aec_mode_file):
-    with pytest.raises(ValueError, match="invalid profile"):
-        aec_routes._write_audio_input_profile("custom")
-
-
-def test_aec_mode_interleaved_writers_preserve_each_others_keys(
-    aec_mode_file, monkeypatch,
-):
-    """Two HTTP workers can toggle different AEC legs at once. The env
-    read-modify-write must be flocked so the later writer sees and preserves
-    the earlier writer's keys."""
-    real_atomic_write = atomic_io.atomic_write_text
-    first_write_paused = threading.Event()
-    release_first_write = threading.Event()
-    errors: list[BaseException] = []
-
-    def should_pause(text: str) -> bool:
-        return (
-            "JASPER_WAKE_LEG_RAW=0" in text
-            and not first_write_paused.is_set()
-        )
-
-    def pausing_atomic_write(path, text, **kwargs):
-        if should_pause(text):
-            first_write_paused.set()
-            assert release_first_write.wait(timeout=2)
-        return real_atomic_write(path, text, **kwargs)
-
-    def write_raw_off():
-        try:
-            aec_routes._write_aec_leg("raw", False)
-        except BaseException as e:  # noqa: BLE001
-            errors.append(e)
-
-    def write_dtln_on():
-        try:
-            aec_routes._write_aec_leg("dtln", True)
-        except BaseException as e:  # noqa: BLE001
-            errors.append(e)
-
-    monkeypatch.setattr(atomic_io, "atomic_write_text", pausing_atomic_write)
-    raw_thread = threading.Thread(target=write_raw_off)
-    raw_thread.start()
-    assert first_write_paused.wait(timeout=2)
-
-    dtln_thread = threading.Thread(target=write_dtln_on)
-    dtln_thread.start()
-    release_first_write.set()
-
-    raw_thread.join(timeout=2)
-    dtln_thread.join(timeout=2)
-
-    assert not raw_thread.is_alive()
-    assert not dtln_thread.is_alive()
-    assert not errors
-    body = aec_mode_file.read_text()
-    assert "JASPER_WAKE_LEG_RAW=0" in body
-    assert "JASPER_WAKE_LEG_DTLN=1" in body
-    assert "JASPER_AUDIO_INPUT_PROFILE=custom" in body
-
-
 def test_wake_model_and_threshold_interleaved_writers_preserve_both_keys(
     wake_model_file, monkeypatch,
 ):
@@ -379,27 +254,6 @@ def test_wake_model_and_threshold_interleaved_writers_preserve_both_keys(
         "JASPER_WAKE_MODEL": "alexa",
         "JASPER_WAKE_THRESHOLD": "0.42",
     }
-
-
-def test_toggle_to_token_maps_to_real_wake_input_legs():
-    """Every operator toggle name maps to one-or-more real wake_input leg
-    tokens in the registry — and "raw" specifically resolves to the
-    chip-direct "off" leg on UDP 9877, NOT the "raw0" corpus leg (the
-    easy-to-confuse footgun). Guards _TOGGLE_TO_TOKEN against drifting onto
-    the wrong leg if the registry is ever reorganized. Values are tuples
-    because one UI affordance can eventually map to several concrete legs."""
-    from jasper.playback_state.wake_legs import by_token, wake_input_legs
-    wake_tokens = {leg.token for leg in wake_input_legs()}
-    for toggle, tokens in aec_routes._TOGGLE_TO_TOKEN.items():
-        for token in tokens:
-            assert token in wake_tokens, (
-                f"toggle {toggle!r} -> {token!r} is not a wake_input leg"
-            )
-    # The collision the map exists to document: operator "raw" == "off".
-    assert aec_routes._TOGGLE_TO_TOKEN["raw"] == ("off",)
-    assert by_token("off").udp_port == 9877
-    assert aec_routes._TOGGLE_TO_TOKEN["chip_aec_150"] == ("chip_aec_150",)
-    assert aec_routes._TOGGLE_TO_TOKEN["chip_aec_210"] == ("chip_aec_210",)
 
 
 # ---------- _write_wake_threshold ------------------------------------------
@@ -783,10 +637,6 @@ def test_aec_full_status_with_disabled_aec(aec_mode_file, wake_model_file, monke
     assert status["microphone"]["processing_mode"] == "Direct mic"
     assert status["microphone"]["firmware"]["state"] == "absent"
     assert status["mic_settings"]["echo"]["mode"] == "no_mic"
-    assert all(
-        not choice["enabled"]
-        for choice in status["mic_settings"]["echo"]["choices"]
-    )
 
 
 def test_aec_full_status_surfaces_the_reconciler_bridge_verdict(
@@ -1050,51 +900,6 @@ def test_aec_full_status_auto_profile_resolves_chip_when_available(
     assert status["mic_settings"]["echo"]["mode"] == "hardware_chip_aec"
 
 
-def test_custom_chip_beam_toggle_uses_saved_intent_until_reconcile(
-    aec_mode_file, wake_model_file, monkeypatch,
-):
-    """After an advanced toggle POST, aec_mode.env is already saved while
-    jasper-aec-reconcile restarts asynchronously. The /assistant/wake/ checkbox must
-    reflect saved intent, not briefly flip back to the old runtime state."""
-
-    aec_mode_file.write_text(
-        "JASPER_AUDIO_INPUT_PROFILE=custom\n"
-        "JASPER_AEC_MODE=auto\n"
-        "JASPER_WAKE_LEG_RAW=0\n"
-        "JASPER_WAKE_LEG_DTLN=0\n"
-        "JASPER_WAKE_LEG_CHIP_AEC=1\n"
-        "JASPER_WAKE_LEG_CHIP_AEC_150=1\n"
-        "JASPER_WAKE_LEG_CHIP_AEC_210=0\n"
-    )
-    monkeypatch.setattr(aec_endpoints, "_aec_bridge_active", lambda: True)
-    _stub_xvf_runtime(monkeypatch)
-    monkeypatch.setattr(
-        aec_endpoints,
-        "fresh_jasper_env",
-        lambda: {
-            "JASPER_MIC_DEVICE": "udp:9876",
-            "JASPER_AEC_MIC_DEVICE": "Array",
-            "JASPER_AUDIO_DAC_ID": "apple_usb_c_dongle",
-            "JASPER_AEC_CHIP_AEC_ENABLED": "1",
-            # Reconciler has not yet published the optional 150 beam device.
-            "JASPER_MIC_DEVICE_CHIP_AEC_150": "",
-            "JASPER_MIC_DEVICE_CHIP_AEC_210": "",
-        },
-    )
-
-    status = aec_endpoints.aec_full_status()
-    toggles = {
-        toggle["id"]: toggle
-        for toggle in status["mic_settings"]["fusion"]["toggles"]
-    }
-
-    assert status["raw_intent"]["leg_chip_aec_150"] is True
-    assert status["legs"]["chip_aec_150"]["configured"] is False
-    assert toggles["chip_aec_150"]["checked"] is True
-    assert toggles["chip_aec_150"]["applied"] is False
-    assert toggles["chip_aec_150"]["status"] == "starting"
-
-
 def test_aec_full_status_flex_linear_auto_parks_without_software_fallback(
     aec_mode_file, wake_model_file, monkeypatch,
 ):
@@ -1301,19 +1106,3 @@ def test_aec_full_status_survives_firmware_probe_error(
     status = aec_endpoints.aec_full_status()
     assert status["legs"]["chip_aec"]["available"] is False
     assert "microphone" in status
-
-
-def test_write_aec_leg_chip_aec_150_writes_boolean(aec_mode_file):
-    """The /aec/leg POST for chip_aec_150 writes its per-beam boolean,
-    preserving the other leg keys (RMW)."""
-    aec_mode_file.write_text(
-        "JASPER_AEC_MODE=auto\n"
-        "JASPER_WAKE_LEG_RAW=1\n"
-        "JASPER_WAKE_LEG_DTLN=0\n"
-    )
-    aec_routes._write_aec_leg("chip_aec_150", True)
-    body = aec_mode_file.read_text()
-    assert "JASPER_WAKE_LEG_CHIP_AEC_150=1" in body
-    assert "JASPER_WAKE_LEG_RAW=1" in body   # preserved
-    assert "JASPER_AUDIO_INPUT_PROFILE=custom" in body
-    assert aec_endpoints._read_aec_state()["leg_chip_aec_150"] is True

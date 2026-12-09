@@ -28,10 +28,9 @@ if TYPE_CHECKING:
 logger = logging.getLogger("jasper.volume_reconcile")
 
 
-# The hold is read inside the measurement gate's write lock, which
-# MEASURE_PAUSE's `note_measurement_active` must take within the voice daemon's
-# setup budget (`voice.measurement_hold.MEASUREMENT_PAUSE_SETUP_DRAIN_TIMEOUT_SEC`,
-# 2.25 s); the control client's 2 s default would spend nearly all of it.
+# The hold is read inside the cross-daemon mutation lease that every user
+# volume command also waits on; the control client's 2 s default would hold
+# them that long.
 MEASUREMENT_HOLD_READ_TIMEOUT_S = 0.5
 
 
@@ -40,8 +39,7 @@ async def read_fader_hold() -> str | None:
     a measurement, else ``None``.
 
     The rule for a fader write made without this process's own MEASURE_PAUSE:
-    the reconciler's raise and the boot restore. An unreadable hold counts as
-    held, which costs only a late write (ADR-0177, ADR-0368).
+    the reconciler and the boot restore (ADR-0368, ADR-0455).
     """
     hold = await asyncio.to_thread(
         read_measurement_hold, timeout=MEASUREMENT_HOLD_READ_TIMEOUT_S,
@@ -85,7 +83,6 @@ class VolumeReconciler:
         carrier: "CamillaCarrier",
         measurement: "MeasurementGate",
         graph_mutation_in_progress: Callable[[], bool | None],
-        voice_session_active: Callable[[], bool],
         active_source: Callable[[], Awaitable[Source]],
         refresh: Callable[[], None],
         effective_level: Callable[[], int],
@@ -95,7 +92,6 @@ class VolumeReconciler:
         self._carrier = carrier
         self._measurement = measurement
         self._graph_mutation_in_progress = graph_mutation_in_progress
-        self._voice_session_active = voice_session_active
         self._active_source = active_source
         self._refresh_from_disk = refresh
         self._effective_level = effective_level
@@ -120,8 +116,9 @@ class VolumeReconciler:
 
         Gates (all must pass for a write to land):
 
-        1. No voice session or correction measurement is active — the
-           measurement's ramp owns camilla, and a write would clobber it.
+        1. No correction measurement is active in this process (voice's
+           MEASURE_PAUSE, mux's test lane) — the measurement's ramp owns
+           camilla, and a write would clobber it.
         2. Active source is camilla-as-master (idle / AirPlay / USBSINK).
            On push-mode sources camilla is pinned at 0 dB by design and
            listening_level lives on the source's own slider.
@@ -132,11 +129,10 @@ class VolumeReconciler:
            holds the graph-mutation lock (ADR-0213, ADR-0368). It defers a
            mute correction too: an unmute mid-swap is the loud write the
            graph-swap bracket exists to prevent (`_defer_for_dsp_writer`).
-        5. A write that makes the speaker louder also waits while
-           jasper-control holds the fader for a measurement, or cannot say:
-           the window whose MEASURE_PAUSE never reached this process. A
-           write that makes it quieter never waits on it
-           (`_defer_for_measurement_hold`).
+        5. jasper-control's measurement hold, the backstop to gate 1: while
+           it is ``held`` no write lands in either direction; while it is
+           ``unreadable`` a write that makes the speaker louder waits and a
+           quieter one does not (`_defer_for_measurement_hold`, ADR-0455).
 
         A write failure is non-fatal: WARN on the episode's first, then the
         observer keeps ticking (`volume.reconcile_write_failed`).
@@ -160,7 +156,7 @@ class VolumeReconciler:
     ) -> bool:
         """Whether this tick has a write to attempt, asked with no lease held."""
         self._measurement.lapse_stranded()
-        if self._voice_session_active() or self._measurement.active:
+        if self._measurement.active:
             return False
         # Refresh from disk on every tick, push-mode sources too: a remote twist
         # that landed via jasper-control must reach the coordinator's level (the
@@ -191,7 +187,7 @@ class VolumeReconciler:
     async def _write_under_lease(self, *, deferred: str | None) -> None:
         """Re-read every fact the preflight read, then write; the caller holds
         the mutation lease and the measurement gate's write lock."""
-        if self._voice_session_active() or self._measurement.active:
+        if self._measurement.active:
             return
         try:
             source = await self._active_source()
@@ -206,11 +202,7 @@ class VolumeReconciler:
         current_db, current_mute = (
             await self._carrier.read_volume_and_mute()
         )
-        if (
-            self._voice_session_active()
-            or self._measurement.active
-            or current_db is None
-        ):
+        if self._measurement.active or current_db is None:
             return
         drift = expected_db - current_db
         if converged(expected_db, expected_mute, current_db, current_mute):
@@ -218,8 +210,8 @@ class VolumeReconciler:
         louder = not expected_mute and (
             drift > RECONCILE_DRIFT_DB or current_mute is True
         )
-        if louder and await self._defer_for_measurement_hold(
-            reported=deferred,
+        if await self._defer_for_measurement_hold(
+            louder=louder, reported=deferred,
         ):
             return
         # Asked last, with no await before the write: a writer admitted
@@ -298,16 +290,18 @@ class VolumeReconciler:
             return False
         return self._defer("dsp_writer_lock", reported)
 
-    async def _defer_for_measurement_hold(self, *, reported: str | None) -> bool:
-        """Stand a louder write down while jasper-control holds the fader.
+    async def _defer_for_measurement_hold(
+        self, *, louder: bool, reported: str | None,
+    ) -> bool:
+        """Stand a write down while jasper-control holds the fader.
 
-        The backstop for a measurement whose MEASURE_PAUSE never landed here —
-        a window that went ahead without it, or whose renewal lapsed: the hold
-        is the window's copy that outlives both. A quieter write never asks, so
-        the safety correction stays live (ADR-0177, ADR-0368).
+        ``held``: the measurement owns the fader, its SPL stop and its own
+        restore, so no write lands in either direction. ``unreadable``: only a
+        louder write waits, so a lowering is never blocked by a daemon that is
+        down (ADR-0368, ADR-0455).
         """
         hold = await read_fader_hold()
-        if hold is None:
+        if hold is None or (hold == "unreadable" and not louder):
             return False
         return self._defer("measurement_hold", reported, hold=hold)
 

@@ -171,7 +171,10 @@ Ownership is deliberately split:
   already moved logs `event=source.handoff_finalize_failed` with that same
   `id`, and the terminal record carries `result=finalize_failed`. So a switch
   is correlatable across journal, dashboard and control API without
-  phase-by-phase log spam.
+  phase-by-phase log spam. When a Spotify or Bluetooth winner stops, mux runs
+  the same handoff to idle before the gate closes, so Camilla carries the
+  listening level again. Mux also runs the volume observer and the boot
+  restore (ADR-0455).
 - `jasper-fanin` owns the cheap audio gate and nothing above it. Its control
   socket takes `STATUS`, `SELECT <label>` (pass one renderer lane), `NONE`
   (pass none) and `MUTE`/`UNMUTE <label>` (mux's USB preemption). None of
@@ -283,7 +286,6 @@ introduces no second mixer, second output device or new volume model.
 | Source slider (iPhone, Spotify Connect, BT phone, host USB) | Renderer-side, before the fan-in lane | yes | no |
 | Source amplitude (PCM data) | The WAV / TTS PCM buffer | yes | yes |
 | Assistant loudness matcher (auto) | jasper-fanin + provider profiles | n/a | yes |
-| CamillaGUI (expert door) | Third-party GUI on loopback `127.0.0.1:5005`, reached over an ssh tunnel | yes | yes |
 | Apple dongle Headphone | Hardware mixer | (pinned 100%) | (pinned 100%) |
 | TPA3255 amp | Physical knob | yes | yes |
 
@@ -302,9 +304,6 @@ Notes:
   attenuation happens, logs its own
   transitions as `event=fanin.program_duck`, and takes the depth from
   `JASPER_FANIN_TTS_PROGRAM_DUCK_DB` (cues: `JASPER_FANIN_TTS_CUE_DUCK_DB`).
-- CamillaGUI is an operator escape hatch, not part of the product path: it can
-  live-apply a config that raises `devices.volume_limit` past the 0 dB hearing
-  ceiling. [SECURITY.md](../SECURITY.md) owns that boundary and the remedy.
 - `listening_level` is the canonical user-facing volume in the
   VolumeCoordinator. It maps to `main_volume` for IDLE, AirPlay, and
   USB; for Spotify and BT, `main_volume` stays pinned at 0 dB and
@@ -475,7 +474,9 @@ That module owns detection (ALSA card label, HAT EEPROM product, or the
 wizard's I2S HAT toggle), each row's `final_edge_format` and `latency_floor`,
 and the lookup functions the wizard, classifier and boot-config writer resolve
 rows through — so a new row needs no change outside it (ADR-0234). Its row
-comments are the registry's own documentation; read them there.
+comments are the registry's own documentation; read them there. A USB DAC
+that no row claims plays as the `generic_usb_stereo` row when it is the only
+one attached: stereo S16_LE at 48 kHz, no mixer pins, no active crossover.
 
 ## AEC bridge implications
 

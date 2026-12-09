@@ -5,7 +5,6 @@
 //! The chip reference has its own writer thread. A missing or failing device
 //! degrades this leg (background retry, STATUS counters), never the DAC path.
 
-use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::Arc;
@@ -18,7 +17,6 @@ use jasper_alsa::is_xrun_errno;
 
 use crate::alsa_backend::{open_playback_pcm, xrun_policy, XrunAction};
 use crate::state::{ChipRefWrite, OutputdState};
-use crate::types::i16_bytes;
 use crate::CHANNELS;
 
 const REF_OUTPUT_QUEUE_CAPACITY: usize = 32;
@@ -114,7 +112,6 @@ struct ChipRefWriterConfig<'a> {
     sample_rate: u32,
     period_frames: u32,
     buffer_frames: u32,
-    tee_path: Option<&'a str>,
 }
 
 pub fn spawn_chip_ref_writer(
@@ -122,7 +119,6 @@ pub fn spawn_chip_ref_writer(
     sample_rate: u32,
     period_frames: u32,
     buffer_frames: u32,
-    tee_path: Option<String>,
     shutdown: Arc<AtomicBool>,
     state: Arc<OutputdState>,
 ) -> Result<SyncSender<ChipRefPacket>> {
@@ -137,7 +133,6 @@ pub fn spawn_chip_ref_writer(
                     sample_rate,
                     period_frames,
                     buffer_frames,
-                    tee_path: tee_path.as_deref(),
                 },
                 &rx,
                 &shutdown,
@@ -263,7 +258,6 @@ fn run_chip_ref_writer_with<P, Open, WritePeriod>(
     Open: FnMut(&ChipRefWriterConfig<'_>) -> Result<P>,
     WritePeriod: FnMut(&P, &str, &[i16], &mut PlaybackWriteReport) -> Result<()>,
 {
-    let mut tee = open_chip_ref_tee(config.tee_path);
     let mut pcm: Option<P> = None;
     let mut retry_delay = timing.retry_initial;
     let mut retry_at = Instant::now();
@@ -314,7 +308,6 @@ fn run_chip_ref_writer_with<P, Open, WritePeriod>(
         match rx.recv_timeout(timing.poll) {
             Ok(packet) => {
                 state.mark_chip_ref_dequeued(packet.frames());
-                write_chip_ref_tee(&mut tee, &packet.samples);
                 if let Some(opened) = pcm.as_ref() {
                     let mut report = PlaybackWriteReport::default();
                     let result =
@@ -469,35 +462,6 @@ fn write_playback_period(
     Ok(())
 }
 
-fn open_chip_ref_tee(path: Option<&str>) -> Option<std::fs::File> {
-    let path = path?;
-    match std::fs::OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .open(path)
-    {
-        Ok(file) => {
-            eprintln!("event=outputd.chip_ref.tee.enabled path={path}");
-            Some(file)
-        }
-        Err(e) => {
-            eprintln!("event=outputd.chip_ref.tee.open_failed path={path} detail={e}");
-            None
-        }
-    }
-}
-
-fn write_chip_ref_tee(tee: &mut Option<std::fs::File>, samples: &[i16]) {
-    let Some(file) = tee.as_mut() else {
-        return;
-    };
-    if let Err(e) = file.write_all(i16_bytes(samples)) {
-        eprintln!("event=outputd.chip_ref.tee.write_failed detail={e}");
-        *tee = None;
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -639,7 +603,6 @@ mod tests {
         sample_rate: 16_000,
         period_frames: 320,
         buffer_frames: 1280,
-        tee_path: None,
     };
 
     const TEST_TIMING: ChipRefWorkerTiming = ChipRefWorkerTiming {

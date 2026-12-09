@@ -4,13 +4,12 @@
 
 """Unit tests for the jasper-doctor web domain.
 
-Verdicts plus the remediation targets a reader acts on (the missing path,
-the exposed address, the guard's error code). Detail prose is not pinned.
+Verdicts plus the remediation targets a reader acts on (the missing path
+and the guard's error code). Detail prose is not pinned.
 """
 from __future__ import annotations
 
 import re
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -113,125 +112,6 @@ def test_web_design_assets_skips_when_not_installed(monkeypatch, tmp_path: Path)
     r = doctor_web.check_web_design_assets()
     assert r.status == "skipped"
     assert r.reason == doctor_web.REASON_WEB_ASSETS_NOT_INSTALLED
-
-
-# ------------------------------------------------- CamillaGUI socket bind
-#
-# camillagui.socket used to bind 0.0.0.0:5005 — an unauthenticated,
-# root-backed listener reachable from any LAN device (#2319). The unit file
-# itself is pinned by tests/test_camillagui_systemd.py; these read the LIVE
-# kernel bind via a mocked `ss` so a botched restart is caught, not masked.
-
-
-def _fake_ss(*lines: str, returncode: int = 0):
-    stdout = "\n".join(lines) + "\n" if lines else ""
-
-    def run(cmd, timeout=5.0):
-        return subprocess.CompletedProcess(
-            args=cmd, returncode=returncode, stdout=stdout, stderr=""
-        )
-
-    return run
-
-
-@pytest.mark.parametrize(
-    "rows, status, reason",
-    [
-        (
-            ("LISTEN 0 128   127.0.0.1:5005   0.0.0.0:*",), "ok",
-            doctor_web.REASON_CAMILLAGUI_LOOPBACK_ONLY,
-        ),
-        (
-            ("LISTEN 0 128     0.0.0.0:5005   0.0.0.0:*",), "fail",
-            doctor_web.REASON_CAMILLAGUI_EXPOSED,
-        ),
-        # A loopback row alongside a wildcard one (mid-restart) still fails:
-        # "inspect only the first row" would pass this.
-        (
-            (
-                "LISTEN 0 128   127.0.0.1:5005   0.0.0.0:*",
-                "LISTEN 0 128     0.0.0.0:5005   0.0.0.0:*",
-            ),
-            "fail",
-            doctor_web.REASON_CAMILLAGUI_EXPOSED,
-        ),
-        (
-            ("LISTEN 0 128        [::1]:5005      [::]:*",), "ok",
-            doctor_web.REASON_CAMILLAGUI_LOOPBACK_ONLY,
-        ),
-        (
-            ("LISTEN 0 128         [::]:5005      [::]:*",), "fail",
-            doctor_web.REASON_CAMILLAGUI_EXPOSED,
-        ),
-        # Not listening at all — never installed, or administratively stopped.
-        # Neither is a live exposure.
-        ((), "ok", doctor_web.REASON_CAMILLAGUI_NOT_LISTENING),
-        # Non-loopback listeners on OTHER ports must not trip the check.
-        (
-            (
-                "LISTEN 0 128   127.0.0.1:5006   0.0.0.0:*",
-                "LISTEN 0 128     0.0.0.0:8780   0.0.0.0:*",
-            ),
-            "ok",
-            doctor_web.REASON_CAMILLAGUI_NOT_LISTENING,
-        ),
-        # Malformed/short rows and non-LISTEN states must not crash the parser.
-        (
-            ("", "garbage", "ESTAB 0 0   127.0.0.1:5005   127.0.0.1:9"), "ok",
-            doctor_web.REASON_CAMILLAGUI_NOT_LISTENING,
-        ),
-    ],
-    ids=[
-        "loopback",
-        "wildcard",
-        "both",
-        "ipv6-loopback",
-        "ipv6-wildcard",
-        "silent",
-        "other-ports",
-        "malformed",
-    ],
-)
-def test_camillagui_loopback_verdicts(monkeypatch, rows, status, reason):
-    monkeypatch.setattr(doctor_web, "run", _fake_ss(*rows))
-
-    r = doctor_web.check_camillagui_loopback()
-
-    assert r.status == status
-    # The reason discriminates the two `ok` branches (genuinely loopback-only
-    # vs. nothing listening) from one another, same as it discriminated on
-    # bind address before the reason vocabulary existed.
-    assert r.reason == reason
-
-
-@pytest.mark.parametrize(
-    "failure",
-    [
-        FileNotFoundError("ss not found"),
-        # PermissionError stands in for every plain OSError the narrower
-        # (SubprocessError, FileNotFoundError) clause would miss — including
-        # a fork failure (ENOMEM) under memory pressure.
-        PermissionError("ss not executable"),
-    ],
-    ids=["absent", "oserror"],
-)
-def test_camillagui_loopback_degrades_when_ss_unusable(monkeypatch, failure):
-    def raises(cmd, timeout=5.0):
-        raise failure
-
-    monkeypatch.setattr(doctor_web, "run", raises)
-
-    result = doctor_web.check_camillagui_loopback()
-    assert result.status == "skipped"
-    assert result.reason == doctor_web.REASON_CAMILLAGUI_PROBE_FAILED
-
-
-def test_camillagui_loopback_skips_when_ss_exits_nonzero(monkeypatch):
-    monkeypatch.setattr(doctor_web, "run", _fake_ss(returncode=1))
-
-    result = doctor_web.check_camillagui_loopback()
-    assert result.status == "skipped"
-    assert result.reason == doctor_web.REASON_CAMILLAGUI_PROBE_FAILED
 
 
 # ----------------------------------------------------------- tool catalog
@@ -521,7 +401,6 @@ def test_every_shipped_wizard_socket_is_swept():
     "check_name",
     [
         "check_web_design_assets",
-        "check_camillagui_loopback",
         "check_wizard_socket_start_limits",
     ],
 )

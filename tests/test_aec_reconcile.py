@@ -2104,7 +2104,6 @@ def test_explicit_chip_profile_uses_static_hifiberry_known_good(
     assert "JASPER_MIC_DEVICE_CHIP_AEC_210=udp:" not in body
     assert "JASPER_MIC_DEVICE_RAW=udp:" not in body
     assert "JASPER_OUTPUTD_CHIP_REF_PCM=hw:CARD=Array,DEV=0" in body
-    assert "JASPER_OUTPUTD_CHIP_REF_OBSERVE=0" in body
 
 
 # Every managed selection lands on the same chip-AEC vector once the hardware
@@ -2697,7 +2696,6 @@ def test_live_commission_marker_arm_reason_pass_arms_reference_vector_only(
     assert values["JASPER_OUTPUTD_CHIP_REF_PCM"] == "hw:CARD=Array,DEV=0"
     assert values["JASPER_OUTPUTD_REFERENCE_UDP_TARGET"] == "''"
     assert values["JASPER_AEC_CHIP_AEC_ENABLED"] == "1"
-    assert values["JASPER_OUTPUTD_CHIP_REF_OBSERVE"] == "0"
     assert values["JASPER_OUTPUTD_CHIP_REF_SAMPLE_RATE"] == "16000"
     assert values["JASPER_OUTPUTD_CHIP_REF_PERIOD_FRAMES"] == "128"
     assert values["JASPER_OUTPUTD_CHIP_REF_BUFFER_FRAMES"] == "256"

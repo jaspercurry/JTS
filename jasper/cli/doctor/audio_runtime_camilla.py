@@ -341,7 +341,7 @@ async def check_camilla_live_volume_limit() -> CheckResult:
     Non-negotiable #1's live half. ``check_camilla_volume_limit`` reads the
     persisted file; this one reads ``GetConfig`` back, which is the only
     surface that sees a graph installed by ``set_active_config_raw`` (no parse
-    on upload) or by CamillaGUI (a second writer on the same websocket).
+    on upload).
     """
     label = "CamillaDSP live volume_limit"
     controller: CamillaController | None = None

@@ -29,10 +29,10 @@ ACCEPTANCE_JUDGED = "judged_against_measured"
 def acceptance_block(judged_against: str | None) -> dict[str, Any]:
     """Whether a measurement judged this prediction, and which one.
 
-    ``judged_against`` is the measured comparand's own identity — the banked
-    round whose VERIFY sum the prediction was deltaed against — or ``None``,
-    which is what a prediction nothing measured is. Disclosure, never a gate
-    and never a grade: this module ships no acceptance tolerance (#3481).
+    ``judged_against`` is the measured comparand's own identity (the banked
+    round whose VERIFY sum the prediction was deltaed against) or ``None``.
+    Disclosure, never a gate and never a grade: this module ships no
+    acceptance tolerance.
     """
     return {
         "status": ACCEPTANCE_JUDGED if judged_against else ACCEPTANCE_NOT_RUN,

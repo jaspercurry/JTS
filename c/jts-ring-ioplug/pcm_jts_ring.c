@@ -39,6 +39,7 @@
 #define JTS_RING_DEFAULT_PATH "/dev/shm/jts-ring/content.ring"
 #define JTS_RING_DEFAULT_PERIOD 128
 #define JTS_RING_DEFAULT_SLOTS 2
+#define JTS_RING_PATH_BYTES 256
 // Wire defaults for a conf.d block that declares neither `format` nor
 // `channels`. They reproduce the pre-v2 pinned wire exactly, so an unmodified
 // /etc/alsa/conf.d/60-jts-ring.conf opens the same geometry, stages the same
@@ -53,7 +54,7 @@ typedef struct {
     //   CAPTURE  -> reader (Ring A: CamillaDSP reads  <- fanin writes)
     jts_ring_writer_t writer;
     jts_ring_reader_t reader;
-    char path[256];
+    char path[JTS_RING_PATH_BYTES];
     uint32_t period_frames;
     uint32_t n_slots;
     // The wire this PCM declares, from the conf.d block (defaults S16_LE / 2).
@@ -453,15 +454,6 @@ static int jts_ring_drain(snd_pcm_ioplug_t *io) {
     return 0;
 }
 
-static int jts_ring_hw_params(snd_pcm_ioplug_t *io, snd_pcm_hw_params_t *params) {
-    // The HW constraints advertise a single format/channels/rate — the values
-    // the conf.d declared — so alsa-lib can only negotiate that one shape and
-    // there is nothing left to validate here. (Kept as a hook.)
-    (void)io;
-    (void)params;
-    return 0;
-}
-
 static int jts_ring_close(snd_pcm_ioplug_t *io) {
     jts_ring_pcm_t *p = io->private_data;
     if (p->opened) {
@@ -847,14 +839,13 @@ static const snd_pcm_ioplug_callback_t jts_ring_callback = {
     .delay = jts_ring_delay,
     .drain = jts_ring_drain,
     .prepare = jts_ring_prepare,
-    .hw_params = jts_ring_hw_params,
     .close = jts_ring_close,
     .poll_descriptors_count = jts_ring_poll_descriptors_count,
     .poll_descriptors = jts_ring_poll_descriptors,
     .poll_revents = jts_ring_poll_revents,
 };
 
-// CAPTURE table (Ring A). start/stop/hw_params/close and the poll-descriptor
+// CAPTURE table (Ring A). start/stop/close and the poll-descriptor
 // pair are shared with playback (timer-based, stream-agnostic); the
 // direction-specific callbacks are the capture set. No `.drain`: draining a
 // capture stream has nothing to flush OUTWARD (the app pulls remaining frames
@@ -869,7 +860,6 @@ static const snd_pcm_ioplug_callback_t jts_ring_capture_callback = {
     .transfer = jts_ring_capture_transfer,
     .delay = jts_ring_capture_delay,
     .prepare = jts_ring_capture_prepare,
-    .hw_params = jts_ring_hw_params,
     .close = jts_ring_close,
     .poll_descriptors_count = jts_ring_poll_descriptors_count,
     .poll_descriptors = jts_ring_poll_descriptors,
@@ -1031,9 +1021,8 @@ SND_PCM_PLUGIN_DEFINE_FUNC(jts_ring) {
         // instead of on the wire. The ioplug build degrades to a warning (the
         // previous .so stays installed), so a conf.d that declares a field this
         // binary does not know about means the daemons are ahead of the plugin —
-        // camilla then fails to start and the reconciler recovers the box to
-        // loopback, rather than a stale plugin opening a geometry it would
-        // misread. Keep new fields OPTIONAL with defaults that reproduce the
+        // camilla then fails to start, rather than a stale plugin opening a
+        // geometry it would misread. Keep new fields OPTIONAL with defaults that reproduce the
         // prior wire, exactly as `format`/`channels` above do.
         SNDERR("jts_ring: unknown field %s", id);
         return -EINVAL;
@@ -1054,6 +1043,10 @@ SND_PCM_PLUGIN_DEFINE_FUNC(jts_ring) {
     if (pace_nominal != 0 && pace_nominal != 1) {
         SNDERR("jts_ring: pace_nominal must be 0 or 1");
         return -EINVAL;
+    }
+    if (strlen(path) >= JTS_RING_PATH_BYTES) {
+        SNDERR("jts_ring: path longer than %d bytes", JTS_RING_PATH_BYTES - 1);
+        return -ENAMETOOLONG;
     }
 
     jts_ring_pcm_t *p = calloc(1, sizeof(*p));

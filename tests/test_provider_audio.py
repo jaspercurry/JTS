@@ -107,8 +107,7 @@ async def test_dropping_pending_audio_frees_the_ceiling(provider, monkeypatch):
         turn._enqueue_audio(AudioOutChunk(b"after"))
 
         assert turn.audio_chunks_pending() == 1
-        # Live is never host-interrupted: its every drop is a counted discard.
-        assert turn.audio_dropped_bytes() == (11 if conn.PROVIDER_NAME == "openai_live" else 0)
+        assert turn.audio_dropped_bytes() == 0
     finally:
         await conn.stop()
 

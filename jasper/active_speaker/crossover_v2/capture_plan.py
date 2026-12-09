@@ -7,9 +7,9 @@
 microphone goes, in what order, with what words on the screen, and how many
 attempts each pose is allowed.
 
-It decides; it does not act — no I/O, no session state, no fader, no graph. Mover-agnostic
-(MS-17): positions are degrees and centimetres, and nothing here knows whether a
-human or an arm moves the microphone.
+It decides; it does not act: no I/O, no session state, no fader, no graph.
+Mover-agnostic (MS-17): positions are degrees and centimetres, and nothing
+here knows whether a human or an arm moves the microphone.
 """
 from __future__ import annotations
 
@@ -46,7 +46,7 @@ from .refusal_copy import CrossoverV2Refused
 
 def announce_run(specs: Sequence[MeasureSpec]) -> tuple[MeasureSpec, ...]:
     """A run announces itself once: its first take carries the courtesy prelude,
-    after the level probe that may open it (#1677, ADR-0417)."""
+    after the level probe that may open it (ADR-0417)."""
     return tuple(replace(spec, courtesy_prelude=index == 0) for index, spec in enumerate(specs))
 
 
@@ -70,10 +70,6 @@ def build_inline_session_spec(captures: Sequence[tuple[CloudPositionPrompt, str]
 CAPTURE_PLAN_TARGET = 3
 
 
-# --------------------------------------------------------------------------- #
-# position prompts
-# --------------------------------------------------------------------------- #
-
 
 # docs/historical/linearization-campaign-2026-07.md fundamental 1: a spread of
 # ~30 cm or more supports the LF edge. At or past this distance a move is
@@ -84,8 +80,8 @@ WIDE_OFFSET_MIN_CM = 30.0
 def format_position_distance(offset_cm: float) -> str:
     """One prompted distance, in inches with the metric value beside it.
 
-    Both units ride every prompt, and centimetres rather than metres because
-    every prompted move is between 0.1 m and 0.6 m (#1805).
+    Centimetres rather than metres: every prompted move is between 0.1 m and
+    0.6 m.
     """
     inches = round(float(offset_cm) / (METERS_PER_INCH * 100.0))
     return f"{inches:g} in ({float(offset_cm):g} cm)"
@@ -97,14 +93,12 @@ class CloudPositionPrompt:
 
     ``detail`` may be empty; ``text`` re-joins headline and detail for the
     durable evidence sidecar. ``offset_cm`` is the pose's SIDEWAYS displacement
-    in the mark's own plane — the perpendicular leg of a right triangle whose
-    other leg is :data:`MARK_DISTANCE_M` — so it says where a pose is relative
-    to the design axis and nothing about how the microphone got there. ``wide``
-    is computed from it, so the ~30 cm-class guarantee cannot be voided by
-    editing copy alone. ``role`` names the question the position answers
-    (:data:`POSITION_ROLES`). ``pose`` is where the move puts the microphone
-    (ADR-0366 §1), stated by every builder, never defaulted; the bearings
-    :func:`position_angle_deg` and :func:`position_elevation_deg` state are its own.
+    in the mark's own plane (the perpendicular leg of a right triangle whose
+    other leg is :data:`MARK_DISTANCE_M`). ``wide`` is computed from it, so the
+    ~30 cm-class guarantee cannot be voided by editing copy alone. ``role``
+    names the question the position answers (:data:`POSITION_ROLES`). ``pose``
+    is where the move puts the microphone (ADR-0366 §1), stated by every
+    builder, never defaulted.
     """
 
     headline: str
@@ -162,13 +156,13 @@ def elevation_clause(elevation_deg: int) -> str:
 
 
 def position_angle_deg(prompt: CloudPositionPrompt) -> int:
-    """The signed horizontal bearing of one lateral pose, in WHOLE degrees: its
-    pose's, so ``-7`` is 7° LEFT of the design axis. Whole degrees because the
-    offsets are tape-measure distances to a mark placed "about" 1 m out.
+    """The signed horizontal bearing of one lateral pose, in WHOLE degrees:
+    ``-7`` is 7 deg LEFT of the design axis. Whole degrees because the offsets
+    are tape-measure distances to a mark placed "about" 1 m out.
 
-    #2932 is open: a bearing is a TANGENT construction, which puts the capsule at
-    ``mark / cos(θ)`` rather than a constant radius — treat the bearing as sound
-    and the equidistance claim as unverified.
+    A bearing is a TANGENT construction, which puts the capsule at
+    ``mark / cos(theta)`` rather than a constant radius: the bearing is sound,
+    the equidistance claim unverified.
     """
     if float(prompt.offset_cm) != 0.0 and prompt.lateral_sign == 0:
         # An off-axis pose that declared no side would multiply out to 0° —
@@ -215,12 +209,9 @@ def position_geometry(prompt: CloudPositionPrompt) -> PositionGeometry:
 def remote_position_prompt(prompt: CloudPositionPrompt) -> CloudPositionPrompt:
     """One hand-walked pose, restated as the ANGLE a positioner turns to.
 
-    Same pose, same ``offset_cm``, same role — only the copy changes, so
-    everything downstream reads exactly what Full's walk records. A raise also
-    states its LENGTH, because the person holding the microphone has a tape
-    measure and no protractor. It names the mark distance beside it since that
-    is the standoff the height is derived at
-    (#2932: a bearing puts the capsule further out than that).
+    Same pose, offset and role; only the copy changes. A raise also states its
+    LENGTH, because the person holding the microphone has a tape measure and no
+    protractor, and names the mark distance the height is derived at.
     """
     pose = prompt.pose
     if pose.kind == POSE_KIND_SEAT:
@@ -296,10 +287,6 @@ def _seat_headline(offset_m: tuple[float, float, float] | None) -> str:
     return f"Move the microphone {' and '.join(moves)} the head centre{height}."
 
 
-# --------------------------------------------------------------------------- #
-# capture plan + session spec
-# --------------------------------------------------------------------------- #
-
 # The cancelable auto-advance countdown between an accepted CHECK and MEASURE.
 AUTO_ADVANCE_COUNTDOWN_S = 5
 
@@ -329,9 +316,8 @@ def pose_batch_screens(
     """Capture index -> the batch identity every capture of one POSE declares.
 
     Consecutive prompts at one ``place`` are one batch: the gate grants the
-    batch's first capture and carries that grant to the rest
-    (:meth:`~.position_gate.PositionGate.gate`), so the microphone moves once
-    per pose however many configs play there.
+    batch's first capture and carries the grant to the rest
+    (:meth:`~.position_gate.PositionGate.gate`).
     """
     if len(candidate_ids) != len(indexes) or any(not isinstance(cid, str) for cid in candidate_ids):
         raise CrossoverV2FlowError("candidate ids must name every lateral capture")

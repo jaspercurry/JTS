@@ -937,8 +937,8 @@ async def test_an_audible_delta_after_a_long_gap_rearms_silence_bridging(monkeyp
         assert turn.chunks_received() == 2
 
 
-@pytest.mark.parametrize("finish", ["filled", "short", "continuation", "late_clause", "cancel", "release", "lost"])
-async def test_playout_reserve_is_bounded(monkeypatch, finish):
+@pytest.mark.parametrize("finish", ["filled", "short", "continuation", "late_clause", "interrupt", "cancel", "release", "lost"])
+async def test_playout_reserve_is_bounded_and_rearms_after_interrupt(monkeypatch, finish):
     clock = FrozenClock()
     monkeypatch.setattr(openai_live_session, "time", clock)
     if finish in {"cancel", "release", "lost"}:
@@ -989,13 +989,20 @@ async def test_playout_reserve_is_bounded(monkeypatch, finish):
             assert (await asyncio.wait_for(pending, 0.2)).pcm == pcm
             assert (await anext(audio)).pcm == pcm
             assert turn.audio_chunks_pending() == 0
-            if finish in {"continuation", "late_clause"}:
+            if finish in {"continuation", "late_clause", "interrupt"}:
                 clock.now += 0.1 if finish == "continuation" else SILENCE_BRIDGE_SEC + 0.1
-                # A short trailing clause must arrive without a second fill wait.
-                monkeypatch.setattr(openai_live_session, "PLAYOUT_RESERVE_SEC", 10.0)
+                if finish == "interrupt":
+                    turn.drop_pending_audio()
+                else:
+                    # A short trailing clause must arrive without a second fill wait.
+                    monkeypatch.setattr(openai_live_session, "PLAYOUT_RESERVE_SEC", 10.0)
                 pending = asyncio.create_task(anext(audio))
                 await asyncio.sleep(0)
                 await turn.on_event(output_audio(pcm))
+                if finish == "interrupt":
+                    await asyncio.sleep(0.01)
+                    assert not pending.done()
+                    await turn.on_event(output_audio(pcm))
                 assert (await asyncio.wait_for(pending, 0.2)).pcm == pcm
         finally:
             pending.cancel()
@@ -1112,6 +1119,64 @@ async def test_output_deficit_excludes_idle_between_answers(monkeypatch, caplog,
             assert int(fields["deficit_ms"]) == pytest.approx((gap_sec - 0.1) * 1000, abs=1.1)
 
 
+def _confirmed(order, arm_ms, pending_ms, quiet_ms):
+    return {"action": "confirmed", "order": order, "arm_to_confirm_ms": arm_ms,
+            "pending_ms": pending_ms, "held_audible_ms": 20, "output_quiet_ms": quiet_ms}
+
+
+_EXPIRED = {"action": "expired", "order": "local_first", "arm_to_confirm_ms": None,
+            "pending_ms": None, "held_audible_ms": None, "output_quiet_ms": 0}
+
+
+@pytest.mark.parametrize("case, settled, pending_after", [
+    ("local_first", [_confirmed("local_first", 500, 20, 0)], 5),
+    ("quiet_first", [_confirmed("quiet_first", 0, 25, 200)], 5),
+    ("expired_by_delta", [_EXPIRED], 6),
+    ("expired_by_next_arm", [_EXPIRED], 4),
+    ("expired_by_release", [_EXPIRED], None),
+    ("pause_without_arm", [], 5),
+])
+async def test_live_talkover_measures_and_cuts_nothing(monkeypatch, case, settled, pending_after):
+    clock = FrozenClock()
+    monkeypatch.setattr(openai_live_session, "time", clock)
+    outcomes: list[dict] = []
+    window = openai_live_session.TALKOVER_CONFIRM_SEC
+
+    def arm():
+        turn.request_local_interrupt(lambda **f: outcomes.append(f))
+
+    async with live_turn() as turn:
+        for _ in range(4):
+            await turn.on_event(output_audio(AUDIBLE_PCM))
+        if case == "local_first":
+            arm()
+            assert not outcomes
+            clock.now += 0.5
+            await turn.on_event(output_audio(QUIET_PCM))
+        elif case == "quiet_first":
+            clock.now += 0.2
+            await turn.on_event(output_audio(QUIET_PCM))
+            arm()
+        elif case == "expired_by_delta":
+            arm()
+            clock.now += window + 0.1
+            await turn.on_event(output_audio(AUDIBLE_PCM))
+            await turn.on_event(output_audio(QUIET_PCM))
+        elif case == "expired_by_next_arm":
+            arm()
+            clock.now += window + 0.1
+            arm()
+        elif case == "expired_by_release":
+            arm()
+            await turn.release()
+        else:
+            await turn.on_event(output_audio(QUIET_PCM))
+        assert outcomes == [dict(o, window_ms=round(window * 1000)) for o in settled]
+        assert not turn._interrupt_event.is_set()
+        if pending_after is not None:
+            assert turn.audio_chunks_pending() == pending_after
+
+
 @pytest.mark.parametrize("count", [0, 5])
 async def test_connection_loss_drains_received_audio_without_waiting_for_a_reserve(monkeypatch, count):
     monkeypatch.setattr(openai_live_session, "PLAYOUT_RESERVE_SEC", 10.0)
@@ -1127,7 +1192,7 @@ async def test_connection_loss_drains_received_audio_without_waiting_for_a_reser
         assert turn.audio_dropped_bytes() == turn.audio_chunks_pending() == 0
 
 
-@pytest.mark.parametrize("finish", ["close", "lost"])
+@pytest.mark.parametrize("finish", ["close", "lost", "interrupt"])
 async def test_playback_cleanup_preserves_overflow_for_final_accounting(monkeypatch, finish):
     pcm = b"\x00\x40" * 2
     monkeypatch.setattr(_base, "AUDIO_OUT_QUEUE_MAX_BYTES", 2 * len(pcm))
@@ -1143,8 +1208,11 @@ async def test_playback_cleanup_preserves_overflow_for_final_accounting(monkeypa
                 turn._on_connection_lost()
             await audio.aclose()
             assert turn.audio_dropped_bytes() == 2 * len(pcm)
+            if finish == "interrupt":
+                turn.drop_pending_audio()
+            expected = 0 if finish == "interrupt" else 2 * len(pcm)
             await turn.release()
-            assert turn.audio_dropped_bytes() == 2 * len(pcm)
+            assert turn.audio_dropped_bytes() == expected
         finally:
             await audio.aclose()
 

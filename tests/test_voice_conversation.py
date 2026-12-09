@@ -399,7 +399,7 @@ async def test_connection_loss_drains_received_audio_but_bounds_stuck_playout(
         return accepted
 
     tts.write_segment = write
-    playback = asyncio.create_task(play_responses(turn, tts, report=report))
+    playback = asyncio.create_task(play_responses(turn, tts, continuous=True, report=report))
     try:
         await wait_signalled(writing, "first tail write", producer=playback)
         if not lost_before_playback:

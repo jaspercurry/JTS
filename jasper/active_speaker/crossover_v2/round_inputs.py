@@ -4,10 +4,10 @@
 
 """Resolve one round's captures, matching state and separate bank-time context.
 
-The capture owner's snapshot lives in the bundle. Legacy live or banked state
-is usable only when its capture ID matches the round's artifact directory.
-Design, applied profile, repeat floor, declared geometry and the CamillaDSP
-statefile retain their own current/bank-time meanings.
+The capture owner's snapshot lives in the bundle. Live or banked state is
+usable only when its capture ID matches the round's artifact directory. Design,
+applied profile, repeat floor, declared geometry and the CamillaDSP statefile
+keep their own current/bank-time meanings.
 """
 
 from __future__ import annotations
@@ -75,7 +75,7 @@ REPEAT_FLOOR_FILENAME = "repeat-floor.json"
 DECLARED_GEOMETRY_FILENAME = "declared-geometry.json"
 STATEFILE_FILENAME = "camilla-statefile.yml"
 PACKET_FILENAME = "packet.json"
-#: The ``schema`` of the ``packet.json`` this build writes. A packet of any other is stale (#2902).
+#: The ``schema`` of the ``packet.json`` this build writes. A packet of any other is stale.
 ROUND_PACKET_SCHEMA = "jts_round_packet/7"
 PICTURE_FILENAME = "frequency.png"
 INDEX_FILENAME = "index.md"
@@ -134,9 +134,8 @@ def state_matches_capture(state: object, capture_id: str) -> bool:
 
 
 def _read_json_mapping(path: Path) -> dict[str, Any] | None:
-    # Deliberately NOT atomic_io.read_json_mapping: that owner opens via
-    # builtin open(), not Path.open, and
-    # test_prescription_contract.py::test_round_context_is_read_once
+    # Deliberately NOT atomic_io.read_json_mapping: that opens via builtin
+    # open(), and test_prescription_contract.py::test_round_context_is_read_once
     # instruments Path.open to pin each evidence file read exactly once.
     try:
         raw = json.loads(path.read_text())
@@ -285,8 +284,8 @@ def banked_rounds(
 def packet_purposes(packet: Mapping[str, Any]) -> tuple[str, ...]:
     """The programs a banked packet counts for: its own, and room and bass when it carries their
     views, as the in-room round carries both (ADR-0429). A round that kept no take counts for
-    none. A round whose every take plays one driver alone counts for none but reference: it
-    holds no take its program's next step reads, until #5696 (ADR-0360 §2)."""
+    none. A round whose every take plays one driver alone counts for none but reference
+    (ADR-0360 §2)."""
     try:
         purpose = run_purpose(packet.get("preset"))
     except ValueError:
@@ -374,16 +373,12 @@ def default_out(inputs: RoundInputs, round_dir: Path, name: str, set_id: str | N
     """Where a view lands when the operator named no ``--out``.
 
     A BANKED round tree is the operator's own directory, so its views stay
-    beside the evidence they were computed from — including a view pointed at
-    the bundle INSIDE that tree, which is the only way the bundle-taking verbs
-    can be called: filing beside the caller there would leave every artifact
-    where ``catalog`` never looks. A LIVE session bundle is the daemon's
-    (``/var/lib/jasper/active_speaker/sessions/<id>``, written by the web host
-    as its own user): defaulting inside it made the ordinary invocation —
-    grade the round I just ran — raise ``PermissionError`` for the operator
-    this door was added for (#3498). So a live round's view lands beside the
-    caller instead, named by the session it came from so two sessions graded
-    in one directory do not overwrite each other.
+    beside the evidence, including a view pointed at the bundle INSIDE that tree
+    (filing beside the caller there would leave every artifact where ``catalog``
+    never looks). A LIVE session bundle is the daemon's
+    (``/var/lib/jasper/active_speaker/sessions/<id>``, written as its own user),
+    so defaulting inside it would raise ``PermissionError`` for the operator: a
+    live round's view lands beside the caller, named by its session.
     """
     name = set_artifact_name(name, set_id)
     root = round_dir if inputs.banked else banked_round_of(inputs.session_dir)
@@ -421,7 +416,7 @@ def bank_of(inputs: RoundInputs) -> Path | None:
 def banked_packet(inputs: RoundInputs) -> dict[str, Any]:
     """The ``packet.json`` the round's bank wrote, or ``{}`` for a round banked without one.
 
-    A packet another schema wrote refuses by name: its blocks mean what that schema meant (#2902).
+    A packet another schema wrote refuses by name: its blocks mean what that schema meant.
     """
     round_dir = bank_of(inputs)
     packet = (_read_json_mapping(round_dir / PACKET_FILENAME) or {}) if round_dir else {}

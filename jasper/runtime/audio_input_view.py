@@ -4,122 +4,20 @@
 
 """User-facing microphone settings view model.
 
-The storage/runtime vocabulary is intentionally precise:
-``xvf_chip_aec``, ``direct_mic`` and the wake-leg booleans all mean
-specific things to the reconciler. They are not, however,
-good primary UI language.
-
-This module is the translation boundary. It consumes the read-only
-``/aec`` status payload and produces task-oriented state for the
-``/assistant/wake/`` page: microphone, echo cancellation, wake word, and advanced
-fusion. It is side-effect-free so future mic families can add profile
-capabilities without pushing policy into browser JavaScript.
+This module is the translation boundary between the read-only ``/aec``
+status payload and the ``/assistant/wake/`` page's microphone and echo
+cards. It is side-effect-free so policy stays out of browser JavaScript.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import Any, Mapping
 
 from jasper.runtime_config.audio_profile_state import (
-    PROFILE_AUTO,
     PROFILE_CUSTOM,
     PROFILE_DIRECT_MIC,
     PROFILE_XVF_CHIP_AEC,
 )
 from jasper.platform.json_fields import as_mapping as _mapping
-
-
-@dataclass(frozen=True)
-class ProfileChoiceSpec:
-    """Stable copy/metadata for one selectable microphone input profile."""
-
-    profile: str
-    choice_id: str
-    section: str
-    label: str
-    description: str
-    badge: str
-    confirm_title: str = ""
-    confirm_body: str = ""
-    confirm_danger: bool = False
-    danger: bool = False
-
-    @property
-    def confirm(self) -> dict[str, Any] | None:
-        if not self.confirm_title:
-            return None
-        return {
-            "title": self.confirm_title,
-            "body": self.confirm_body,
-            "danger": self.confirm_danger,
-        }
-
-
-_PROFILE_CHOICE_SPECS = (
-    ProfileChoiceSpec(
-        profile=PROFILE_AUTO,
-        choice_id="best_available",
-        section="echo",
-        label="Best available",
-        description=(
-            "Automatically use the strongest supported path for this microphone "
-            "and output DAC."
-        ),
-        badge="Recommended",
-    ),
-    ProfileChoiceSpec(
-        profile=PROFILE_XVF_CHIP_AEC,
-        choice_id="hardware_aec",
-        section="echo",
-        label="Hardware echo cancellation",
-        description="Use the microphone array chip when this microphone supports it.",
-        badge="Chip AEC",
-        confirm_title="Use hardware echo cancellation?",
-        confirm_body=(
-            "This uses the active mic profile's validated hardware AEC beam "
-            "as the primary session path. Extra chip-beam wake detectors stay "
-            "off unless you enable them below."
-        ),
-    ),
-    ProfileChoiceSpec(
-        profile=PROFILE_DIRECT_MIC,
-        choice_id="direct_mic",
-        section="echo",
-        label="No echo cancellation",
-        description=(
-            "Use the microphone directly. Wake may be unreliable while audio is playing."
-        ),
-        badge="Direct",
-        confirm_title="Use the microphone with no echo cancellation?",
-        confirm_body=(
-            "This disables the AEC bridge. Wake while music is playing may be "
-            "unreliable until you choose an AEC profile again."
-        ),
-        confirm_danger=True,
-        danger=True,
-    ),
-)
-
-_ADVANCED_STREAMS_REQUIRE_BRIDGE = (
-    "Advanced wake streams require the AEC bridge."
-)
-_SOFTWARE_STREAMS_BYPASSED = (
-    "Software streams are bypassed by hardware AEC."
-)
-
-
-def profile_choice_specs(*, section: str | None = None) -> tuple[ProfileChoiceSpec, ...]:
-    """Return backend-owned profile choice metadata for render/validation."""
-
-    if section is None:
-        return _PROFILE_CHOICE_SPECS
-    return tuple(spec for spec in _PROFILE_CHOICE_SPECS if spec.section == section)
-
-
-def valid_profile_ids() -> frozenset[str]:
-    """Profiles the wake page may submit to jasper-control."""
-
-    return frozenset(spec.profile for spec in _PROFILE_CHOICE_SPECS)
 
 
 def build_microphone_settings_view(status: Mapping[str, Any]) -> dict[str, Any]:
@@ -128,7 +26,6 @@ def build_microphone_settings_view(status: Mapping[str, Any]) -> dict[str, Any]:
     mic = _mapping(status.get("microphone"))
     profile = _mapping(status.get("audio_profile"))
     legs = _mapping(status.get("legs"))
-    raw_intent = _mapping(status.get("raw_intent"))
     firmware_update = _mapping(status.get("firmware_update"))
 
     chip_capable = bool(_mapping(legs.get("chip_aec")).get("available"))
@@ -144,14 +41,6 @@ def build_microphone_settings_view(status: Mapping[str, Any]) -> dict[str, Any]:
         "schema_version": 1,
         "mic": mic_view,
         "echo": echo_view,
-        "fusion": _fusion_view(
-            profile=profile,
-            mic=mic,
-            legs=legs,
-            raw_intent=raw_intent,
-            echo_mode=str(echo_view.get("mode") or ""),
-        ),
-        "advanced": {},
     }
 
 
@@ -165,7 +54,7 @@ def _mic_view(mic: Mapping[str, Any], *, chip_capable: bool) -> dict[str, Any]:
     if not detected:
         kind = "none"
         title = "No microphone detected"
-        subtitle = "Connect a supported microphone before changing echo or wake input settings."
+        subtitle = "Connect a supported microphone."
     elif variant_id.startswith("xvf3800"):
         kind = "xvf3800"
         title = str(mic.get("name") or "XVF3800 microphone")
@@ -249,35 +138,6 @@ def _echo_view(
         title = "Microphone input is changing"
         detail = reason or "Waiting for runtime state to settle."
 
-    choices = [
-        _profile_choice(
-            _profile_spec(PROFILE_AUTO),
-            selected=selection == PROFILE_AUTO,
-            enabled=detected,
-            visible=True,
-            status="recommended",
-        ),
-        _profile_choice(
-            _profile_spec(PROFILE_XVF_CHIP_AEC),
-            selected=selection == PROFILE_XVF_CHIP_AEC
-            or (managed_xvf and selection != PROFILE_AUTO),
-            enabled=detected and chip_available,
-            visible=bool(mic_view.get("kind") == "xvf3800" or chip_selected),
-            status=(
-                "active" if chip_active
-                else "available" if chip_available
-                else "unavailable"
-            ),
-        ),
-        _profile_choice(
-            _profile_spec(PROFILE_DIRECT_MIC),
-            selected=selection == PROFILE_DIRECT_MIC and not managed_xvf,
-            enabled=detected,
-            visible=detected and mic_view.get("kind") != "xvf3800",
-            status="active" if direct_active else "available",
-        ),
-    ]
-
     return {
         "mode": mode,
         "title": title,
@@ -290,230 +150,4 @@ def _echo_view(
             "active": bool(chip_active),
             "selected": bool(chip_selected),
         },
-        "choices": choices,
     }
-
-
-def _profile_choice(
-    spec: ProfileChoiceSpec,
-    *,
-    selected: bool,
-    enabled: bool,
-    visible: bool,
-    status: str,
-) -> dict[str, Any]:
-    choice = {
-        "id": spec.choice_id,
-        "profile": spec.profile,
-        "label": spec.label,
-        "description": spec.description,
-        "badge": spec.badge,
-        "selected": selected,
-        "enabled": enabled,
-        "visible": visible or selected,
-        "status": status,
-        "danger": spec.danger,
-    }
-    confirm = spec.confirm
-    if confirm is not None:
-        choice["confirm"] = confirm
-    return choice
-
-
-def _profile_spec(profile: str) -> ProfileChoiceSpec:
-    for spec in _PROFILE_CHOICE_SPECS:
-        if spec.profile == profile:
-            return spec
-    raise KeyError(profile)
-
-
-def _fusion_view(
-    *,
-    profile: Mapping[str, Any],
-    mic: Mapping[str, Any],
-    legs: Mapping[str, Any],
-    raw_intent: Mapping[str, Any],
-    echo_mode: str,
-) -> dict[str, Any]:
-    selection = str(profile.get("selection") or "")
-    wake_legs = [
-        str(item)
-        for item in mic.get("wake_legs", [])
-        if str(item).strip()
-    ] if isinstance(mic.get("wake_legs"), list) else []
-    custom = selection == "custom"
-    bridge_unavailable = echo_mode in {"direct_mic", "no_mic"}
-    if echo_mode == "hardware_chip_aec":
-        summary = "Default hardware beam fusion"
-    elif echo_mode == "direct_mic":
-        summary = "Direct microphone only"
-    elif custom:
-        summary = "Custom wake stream configuration"
-    else:
-        summary = "Wake stream configuration pending"
-
-    chip_on = bool(_mapping(legs.get("chip_aec")).get("configured"))
-    dtln_confirm = {
-        "title": "Enable DTLN neural AEC?",
-        "body": (
-            "+~75 MB RAM, +~25% one core. Recommended for 2 GB Pis.\n"
-            "jasper-voice + bridge will restart (~15 s)."
-        ),
-        "danger": False,
-    }
-    extra_chip_confirm = {
-        "title": "Add an extra chip-AEC wake detector?",
-        "body": (
-            "The chip-AEC profile already uses the primary beam for session "
-            "audio. This starts another openWakeWord instance for experiments "
-            "and costs about 30 MB RAM.\n"
-            "jasper-voice + bridge will restart (~15 s)."
-        ),
-        "danger": False,
-    }
-    toggles = [
-        _fusion_toggle(
-            "raw",
-            "Chip-direct fallback",
-            "Adds the chip-direct mic as a parallel wake detector when software AEC3 is active.",
-            "~5 MB · negligible",
-            _mapping(legs.get("raw")),
-            checked=_custom_checked(
-                custom,
-                raw_intent,
-                "leg_raw",
-                _mapping(legs.get("raw")),
-            ),
-            enabled=not chip_on and not bridge_unavailable,
-            disabled_reason=_software_fusion_disabled_reason(
-                bridge_unavailable=bridge_unavailable,
-                chip_on=chip_on,
-            ),
-        ),
-        _fusion_toggle(
-            "dtln",
-            "DTLN neural AEC",
-            "Neural cleanup as an optional wake stream. Recommended only on 2 GB Pi.",
-            "~75 MB · ~25% core",
-            _mapping(legs.get("dtln")),
-            checked=_custom_checked(
-                custom,
-                raw_intent,
-                "leg_dtln",
-                _mapping(legs.get("dtln")),
-            ),
-            enabled=not chip_on and not bridge_unavailable,
-            disabled_reason=_software_fusion_disabled_reason(
-                bridge_unavailable=bridge_unavailable,
-                chip_on=chip_on,
-            ),
-            confirm=dtln_confirm,
-        ),
-        _fusion_toggle(
-            "chip_aec_150",
-            "Extra chip beam 150°",
-            "Adds a wake detector on the XVF3800 150° hardware-AEC beam.",
-            "~30 MB · light",
-            _mapping(legs.get("chip_aec_150")),
-            checked=_custom_checked(
-                custom,
-                raw_intent,
-                "leg_chip_aec_150",
-                _mapping(legs.get("chip_aec_150")),
-            ),
-            enabled=not bridge_unavailable and bool(_mapping(legs.get("chip_aec_150")).get("available")),
-            disabled_reason=(
-                _ADVANCED_STREAMS_REQUIRE_BRIDGE
-                if bridge_unavailable
-                else str(_mapping(legs.get("chip_aec_150")).get("disabled_reason") or "")
-            ),
-            confirm=extra_chip_confirm,
-        ),
-        _fusion_toggle(
-            "chip_aec_210",
-            "Extra chip beam 210°",
-            "Adds a wake detector on the XVF3800 210° hardware-AEC beam.",
-            "~30 MB · light",
-            _mapping(legs.get("chip_aec_210")),
-            checked=_custom_checked(
-                custom,
-                raw_intent,
-                "leg_chip_aec_210",
-                _mapping(legs.get("chip_aec_210")),
-            ),
-            enabled=not bridge_unavailable and bool(_mapping(legs.get("chip_aec_210")).get("available")),
-            disabled_reason=(
-                _ADVANCED_STREAMS_REQUIRE_BRIDGE
-                if bridge_unavailable
-                else str(_mapping(legs.get("chip_aec_210")).get("disabled_reason") or "")
-            ),
-            confirm=extra_chip_confirm,
-        ),
-    ]
-    return {
-        "summary": summary,
-        "custom": custom,
-        "wake_legs": wake_legs,
-        "toggles": toggles,
-    }
-
-
-def _software_fusion_disabled_reason(
-    *,
-    bridge_unavailable: bool,
-    chip_on: bool,
-) -> str:
-    if bridge_unavailable:
-        return _ADVANCED_STREAMS_REQUIRE_BRIDGE
-    if chip_on:
-        return _SOFTWARE_STREAMS_BYPASSED
-    return ""
-
-def _custom_checked(
-    custom: bool,
-    raw_intent: Mapping[str, Any],
-    key: str,
-    leg: Mapping[str, Any],
-) -> bool:
-    """Checkbox state: named profiles show applied defaults; custom shows intent."""
-
-    if custom and key in raw_intent:
-        return bool(raw_intent.get(key))
-    return bool(leg.get("configured"))
-
-
-def _fusion_toggle(
-    toggle_id: str,
-    label: str,
-    description: str,
-    cost: str,
-    leg: Mapping[str, Any],
-    *,
-    checked: bool | None = None,
-    enabled: bool,
-    disabled_reason: str,
-    confirm: Mapping[str, Any] | None = None,
-) -> dict[str, Any]:
-    applied = bool(leg.get("configured"))
-    if checked is None:
-        checked = applied
-    status = str(leg.get("status") or "")
-    if checked and not applied and status == "off":
-        status = "starting"
-    if not status:
-        status = "active" if leg.get("active") else "on" if checked else "off"
-    out = {
-        "id": toggle_id,
-        "label": label,
-        "description": description,
-        "cost": cost,
-        "checked": checked,
-        "applied": applied,
-        "enabled": enabled,
-        "active": bool(leg.get("active")),
-        "status": status,
-        "disabled_reason": disabled_reason,
-    }
-    if confirm is not None:
-        out["confirm"] = dict(confirm)
-    return out

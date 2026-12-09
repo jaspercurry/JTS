@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import os
-import subprocess
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -14,7 +13,7 @@ from pathlib import Path
 from ...identity.reader import resolve_hostname
 from ._evidence import evidence
 from ._registry import doctor_check
-from ._shared import CheckResult, run, systemctl_unavailable_result
+from ._shared import CheckResult, systemctl_unavailable_result
 
 # Machine-stable codes naming which branch of a web check produced a result
 # (AGENTS.md: tests pin status + reason, never detail prose).
@@ -34,11 +33,6 @@ REASON_TOOL_CATALOG_PRESENT = "tool_catalog_present"
 REASON_HISTORY_DISABLED = "conversation_history_capture_disabled"
 REASON_HISTORY_STORE_UNAVAILABLE = "conversation_history_store_unavailable"
 REASON_HISTORY_STATS_UNREADABLE = "conversation_history_stats_unreadable"
-
-REASON_CAMILLAGUI_PROBE_FAILED = "camillagui_probe_failed"
-REASON_CAMILLAGUI_NOT_LISTENING = "camillagui_not_listening"
-REASON_CAMILLAGUI_EXPOSED = "camillagui_exposed_non_loopback"
-REASON_CAMILLAGUI_LOOPBACK_ONLY = "camillagui_loopback_only"
 
 REASON_WIZARD_SOCKET_FINDING = "wizard_socket_finding"
 
@@ -256,93 +250,6 @@ def check_conversation_history() -> CheckResult:
     last = f"{age:.0f}s ago" if age is not None else "never"
     return CheckResult(
         label, "ok", f"{info['turn_count']} turns, last write {last}",
-    )
-
-
-# Probe target for check_camillagui_loopback; matches
-# deploy/systemd/camillagui.socket's ListenStream port.
-CAMILLAGUI_PORT = 5005
-_LOOPBACK_BIND_ADDRESSES = frozenset({"127.0.0.1", "[::1]"})
-
-
-def _camillagui_listen_addresses() -> list[str] | None:
-    """Local bind addresses of any live LISTEN socket on CAMILLAGUI_PORT.
-
-    Reads the kernel's socket table via `ss`, not the unit file:
-    `systemctl show camillagui.socket -p Listen` reflects the parsed
-    configuration and updates the instant `daemon-reload` re-reads a changed
-    ListenStream=, so it cannot distinguish a rebound listener from one still
-    holding its pre-upgrade fd — the exact failure this check exists to catch.
-
-    None when the `ss` probe itself fails, so the caller reports "can't
-    verify" rather than reading a failed probe as "nothing listening";
-    `OSError` is caught, not just `FileNotFoundError`, so a non-executable
-    `ss` or a fork failure under memory pressure degrades to a skip too.
-    ``[]`` when the probe ran cleanly and found no LISTEN socket — "never
-    installed" and "administratively stopped" alike, neither a live
-    exposure."""
-    try:
-        proc = run(["ss", "-H", "-ltn"], timeout=5.0)
-    except (subprocess.SubprocessError, FileNotFoundError, OSError):
-        return None
-    if proc.returncode != 0:
-        return None
-    addresses: list[str] = []
-    for line in proc.stdout.splitlines():
-        fields = line.split()
-        if len(fields) < 4 or fields[0] != "LISTEN":
-            continue
-        # "Local Address:Port" — rpartition on the LAST colon so a bracketed
-        # IPv6 address ("[::1]:5005") still splits into (addr, port).
-        addr, _, port = fields[3].rpartition(":")
-        if port == str(CAMILLAGUI_PORT):
-            addresses.append(addr)
-    return addresses
-
-
-@doctor_check(core=True)
-def check_camillagui_loopback() -> CheckResult:
-    """CamillaGUI's externally-reachable socket must bind loopback-only.
-
-    A non-loopback bind is an unauthenticated, root-backed listener
-    (ReadWritePaths=/etc/camilladsp) that can author CamillaDSP configs
-    naming any device and live-apply a graph, reachable from any LAN device
-    (#2319). The shipped unit binds 127.0.0.1:5005; reach the GUI with
-    `ssh -L 5005:localhost:5005 <pi-host>`.
-
-    Probes the live kernel-level bind via `_camillagui_listen_addresses`, not
-    the unit file, so a restart that fails to re-bind is caught. Not
-    currently listening is ok — neither "never installed" nor
-    "administratively stopped" is a live exposure."""
-    label = "CamillaGUI socket bind"
-    addresses = _camillagui_listen_addresses()
-    if addresses is None:
-        return CheckResult(
-            label, "skipped", "`ss` probe failed — can't verify bind posture",
-            reason=REASON_CAMILLAGUI_PROBE_FAILED,
-        )
-    if not addresses:
-        return CheckResult(
-            label, "ok", "not currently listening",
-            reason=REASON_CAMILLAGUI_NOT_LISTENING,
-        )
-    non_loopback = sorted({a for a in addresses if a not in _LOOPBACK_BIND_ADDRESSES})
-    if non_loopback:
-        shown = ", ".join(f"{a}:{CAMILLAGUI_PORT}" for a in non_loopback)
-        return CheckResult(
-            label, "fail",
-            f"listening on {shown}, not loopback-only — an unauthenticated, "
-            "root-backed CamillaDSP config editor is LAN-reachable (#2319); "
-            "redeploy, or `systemctl restart camillagui.socket`, to "
-            "re-apply the shipped 127.0.0.1 bind",
-            reason=REASON_CAMILLAGUI_EXPOSED,
-        )
-    # Derived from the observed bind, not hardcoded to "127.0.0.1": an
-    # [::1]-only bind is equally loopback-only.
-    shown = ", ".join(f"{a}:{CAMILLAGUI_PORT}" for a in sorted(set(addresses)))
-    return CheckResult(
-        label, "ok", f"loopback-only ({shown})",
-        reason=REASON_CAMILLAGUI_LOOPBACK_ONLY,
     )
 
 

@@ -827,7 +827,7 @@ def emit_flat_outputd_cutover_config(
 
 
 # The flat boot graph is read by whoever loads it (CamillaDSP, the runtime
-# contract's classifier, the camillagui config browser), not only by a
+# contract's classifier), not only by a
 # group-jasper daemon, so it is world-readable — wider than the 0640 the
 # ordinary sound configs get from `CONFIG_FILE_MODE`.
 FLAT_CUTOVER_MODE = 0o644

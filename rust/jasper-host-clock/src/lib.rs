@@ -164,8 +164,7 @@ pub const CORRECTION_PROBE_STEP_SECS: u64 = 15;
 pub const CORRECTION_PROBE_FLIP_DEADBAND_PPM: f64 = 150.0;
 
 // The ladder's nominal frame rate, in Hz: it scales its per-tick frame count as
-// `rate × Δt`. 48 kHz is the shipped fan-in rate (`JASPER_FANIN_SAMPLE_RATE`'s
-// default); the ladder does not read that knob.
+// `rate × Δt`. 48 kHz is fan-in's fixed rate.
 const NOMINAL_RATE_HZ: f64 = 48000.0;
 
 /// Ladder state — the lock authority: THIS enum decides whether the speaker
@@ -3690,10 +3689,8 @@ mod tests {
 
     // ---- state.json fragment (byte-exact fixture) --------------------------
 
-    /// BYTE-EXACT contract pin, and the ONLY one on this wire shape:
-    /// `tests/test_fanin_host_clock_contract.py` asserts that this function
-    /// still exists but never reads the literal, so a removed, renamed or
-    /// reordered key is caught here and nowhere else.
+    /// BYTE-EXACT contract pin, and the ONLY one on this wire shape: a
+    /// removed, renamed or reordered key is caught here and nowhere else.
     #[test]
     fn host_clock_fragment_shape_is_stable() {
         let mut cfg = enabled_cfg();

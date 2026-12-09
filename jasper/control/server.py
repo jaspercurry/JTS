@@ -120,8 +120,6 @@ _POST_ROUTES: dict[str, tuple[str, Capability | None]] = {
     "/session/end": ("_post_session", None),
     "/cue/play": ("_post_cue_play", None),
     "/mic/mute": ("_post_mic_mute", Capability.WAKE_DETECTION),
-    "/aec/leg": ("_post_aec_leg", Capability.WAKE_DETECTION),
-    "/aec/profile": ("_post_aec_profile", Capability.WAKE_DETECTION),
     "/aec/usb-mic": ("_post_aec_usb_mic", Capability.WAKE_DETECTION),
     "/aec/usb-mic-leg": ("_post_aec_usb_mic_leg", Capability.WAKE_DETECTION),
     "/aec/threshold": ("_post_aec_threshold", Capability.WAKE_DETECTION),

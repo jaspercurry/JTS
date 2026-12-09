@@ -256,6 +256,7 @@ class TurnLifecycle:
             play_responses(
                 self.turn, self._output.tts, barge_in_enabled=self.barge_in_active,
                 report=self.playback_report,
+                continuous=self.turn.continuous_input,
                 admission_refusal=self._output.admission_refusal,
                 on_response_started=self._timeline.observer("first_response", event_stage="response_started"),
                 on_first_write=self._timeline.observer("first_write"),

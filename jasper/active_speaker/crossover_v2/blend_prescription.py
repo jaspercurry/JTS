@@ -28,9 +28,8 @@ from dataclasses import dataclass
 from typing import Any
 
 # Leaf of the crossover_v2 DAG: no session, no flow, no web. Bounds are
-# imported from the ONE biquad evaluator and from the deterministic solver
-# rather than restated, so a door's ceiling and the arithmetic it protects
-# cannot drift apart.
+# imported from the ONE biquad evaluator and the deterministic solver, not
+# restated.
 from jasper.platform.biquad import EVALUABLE_Q_MAX, EVALUABLE_Q_MIN
 
 from .blend_correction import BLEND_MAX_FILTERS
@@ -56,54 +55,38 @@ __all__ = [
 ]
 
 
-# --------------------------------------------------------------------------- #
-# identity
-# --------------------------------------------------------------------------- #
-
 #: A proposal naming a version this build does not speak is refused, never
 #: best-effort parsed.
 PRESCRIPTION_SCHEMA_VERSION = 1
 
 #: The ``kind`` discriminator. This reader is pointed at operator-supplied
-#: files and stdin, where "that was the wrong file" is the likelier mistake.
+#: files and stdin, where "wrong file" is the likelier mistake.
 PRESCRIPTION_KIND = "jts_crossover_blend_prescription"
 
 PACKET_FINGERPRINT_FIELD = "packet_fingerprint"
 
-#: Byte ceiling on one proposal document, read before it is parsed. The largest
-#: legitimate proposal is under 1 KiB, so this is two orders of magnitude of
-#: slack: the job is to stop a pathological input being parsed at all. It lives
-#: with the reader, not the transport, because a file, stdin and a POST body
-#: all reach here.
+#: Byte ceiling on one proposal document, read before it is parsed. The
+#: largest legitimate proposal is under 1 KiB; the job is to stop a
+#: pathological input being parsed at all. It lives with the reader because a
+#: file, stdin and a POST body all reach here.
 PRESCRIPTION_MAX_BYTES = 64 * 1024
 
 
-# --------------------------------------------------------------------------- #
-# bounds
-# --------------------------------------------------------------------------- #
-
 # A prescribed CUT carries no depth ceiling and no composed ceiling
 # (ADR-0207): a cut only removes level and cannot clip, and the round's own
-# measured verify with auto-restore is the net. The deterministic solver keeps
-# its own caps in `blend_correction` — the envelope bounds the algorithm, never
-# the prescriber. What else bounds a cut here is the region
-# (`FILTER_OUTSIDE_REGION`), `BLEND_MAX_FILTERS`' slots, and the evaluable Q
-# range (`EVALUABLE_Q_MIN`, `EVALUABLE_Q_MAX`).
+# measured verify with auto-restore is the net. What else bounds a cut here is
+# the region (`FILTER_OUTSIDE_REGION`), `BLEND_MAX_FILTERS`' slots, and the
+# evaluable Q range (`EVALUABLE_Q_MIN`, `EVALUABLE_Q_MAX`).
 
 #: The highest gain one prescribed filter may carry, dB: cuts only
 #: (:data:`BOOST_ROUTE_UNAVAILABLE`).
 PRESCRIPTION_MAX_GAIN_DB = 0.0
 
 
-# --------------------------------------------------------------------------- #
-# refusal vocabulary — closed, by slug, never by prose
-# --------------------------------------------------------------------------- #
-
 PRESCRIPTION_TOO_LARGE = "prescription_too_large"
-#: ``BLEND_PRESCRIPTION_`` prefixed on this identifier so it does not collide
-#: with :mod:`.alignment_prescription`'s bare one. The VALUE is
-#: :data:`~._prescription_common.PRESCRIPTION_MALFORMED`, shared by the whole
-#: family rather than redefined here.
+#: ``BLEND_PRESCRIPTION_`` prefixed so it does not collide with
+#: :mod:`.alignment_prescription`'s bare one. The VALUE is
+#: :data:`~._prescription_common.PRESCRIPTION_MALFORMED`, shared by the family.
 BLEND_PRESCRIPTION_MALFORMED = _PRESCRIPTION_MALFORMED
 PRESCRIPTION_SCHEMA_UNSUPPORTED = "prescription_schema_unsupported"
 PRESCRIPTION_PROHIBITED_FIELD = "prescription_prohibited_field"
@@ -137,13 +120,11 @@ BLEND_PRESCRIPTION_REFUSAL_REASONS = frozenset({
 })
 
 #: The candidate field a cut-class prescription lands in: the flat, pre-split,
-#: common-mode list the deterministic solver writes, which is what a
-#: prescription of this region IS.
+#: common-mode list the deterministic solver writes.
 BLEND_CANDIDATE_FIELD = "blend_correction"
 
 #: Top-level fields a proposal may carry. Anything else is refused rather than
-#: ignored: a misspelled ``filters`` that silently dropped the prescription
-#: would leave the gate accepting an empty one.
+#: ignored: a misspelled ``filters`` would be accepted as an empty prescription.
 _PRESCRIPTION_FIELDS = frozenset({
     "artifact_schema_version",
     "kind",
@@ -152,18 +133,16 @@ _PRESCRIPTION_FIELDS = frozenset({
     "answers_packet",
     "filters",
     "rationale",
-    # Written BY the gate, accepted on the way back in so a durable block
-    # round-trips through this parser. A request that supplies them is
-    # harmless: the gate re-derives every one of them.
+    # Written BY the gate and accepted back so a durable block round-trips;
+    # the gate re-derives every one.
     "prescription_class",
     "band_hz",
     "rationale_dropped_chars",
 })
 
-#: Keys no proposal may contain at any depth: a model reaching past "numbers
-#: into a fixed shape" toward config, coefficients, or execution. Public because
+#: Keys no proposal may contain at any depth. Public because
 #: :mod:`.driver_prescription` gates the same class of attempt and a second
-#: hand-written blocklist is how one falls behind the other.
+#: blocklist would fall behind.
 PROHIBITED_PRESCRIPTION_KEYS = frozenset({
     "audio_bytes",
     "camilladsp_config",
@@ -234,19 +213,14 @@ class BlendPrescription:
         }
 
 
-# --------------------------------------------------------------------------- #
-# the response format — ONE owner, two consumers
-# --------------------------------------------------------------------------- #
-
 
 def prescription_response_format() -> dict[str, Any]:
     """The contract a prescriber must satisfy, as data.
 
     One owner for the instructions a prescriber is given and the gate it is
-    judged by, so the two cannot describe different shapes. It is a PURE
-    CONSTANT — nothing banked, measured, or household-authored reaches it,
-    which is what makes prompt injection through the packet structurally
-    impossible rather than filtered.
+    judged by. A PURE CONSTANT: nothing banked, measured, or
+    household-authored reaches it, which makes prompt injection through the
+    packet structurally impossible.
     """
     return {
         "artifact_schema_version": PRESCRIPTION_SCHEMA_VERSION,
@@ -308,18 +282,12 @@ def prescription_response_format() -> dict[str, Any]:
     }
 
 
-# --------------------------------------------------------------------------- #
-# the request gate
-# --------------------------------------------------------------------------- #
-
 
 def find_prohibited_keys(value: Any, *, depth: int = 0) -> list[str]:
     """Every blocked key anywhere in the document, at any depth.
 
-    Depth-bounded: this reader is pointed at operator-supplied files, and a
-    deeply nested document is a cheap way to spend a recursion limit. Public
-    for :data:`PROHIBITED_PRESCRIPTION_KEYS`' reason — the walk and the set it
-    walks against are one fact.
+    Depth-bounded: the reader is pointed at operator-supplied files, and a
+    deeply nested document is a cheap way to spend a recursion limit.
     """
     if depth > 12:
         return ["<nesting too deep>"]
@@ -415,8 +383,7 @@ def _parse_prescription(
 ) -> tuple[tuple[dict[str, Any], ...], str, str, str, str, int]:
     """Shape, identity and provenance — and none of the bounds.
 
-    Shared whole between the request gate and the durable read-back, so the
-    only thing that differs between those two is their gate policy.
+    Shared whole between the request gate and the durable read-back.
     """
     if not isinstance(raw, Mapping):
         refuse(
@@ -478,20 +445,19 @@ def read_blend_prescription(
 ) -> BlendPrescription | None:
     """THE request gate. One point, and the one place every bound is applied.
 
-    ``None`` when there is no prescription — the deterministic path, untouched.
-    Otherwise a validated :class:`BlendPrescription`, or
-    :class:`BlendPrescriptionRefused` naming which gate said no.
+    ``None`` when there is no prescription. Otherwise a validated
+    :class:`BlendPrescription`, or :class:`BlendPrescriptionRefused` naming
+    which gate said no.
 
     The two keywords are the evidence's answers: the packet's fingerprint and
-    the blend contract's ``bounds.band_hz``. Taking VALUES rather than the
-    packet keeps this module a leaf of the DAG (the packet imports the
-    response format from here). Both are required and undefaulted: they are
-    the only inputs a prescriber willing to lie cannot forge, so a caller that
-    forgot one would lose the evidence's opinion and never know.
+    the blend contract's ``bounds.band_hz``. Taking VALUES keeps this module a
+    leaf of the DAG. Both are required and undefaulted: a prescriber willing
+    to lie cannot forge them, and a caller that forgot one would lose the
+    evidence's opinion silently.
 
-    Order is deliberate — shape, identity, region, then per-filter bounds —
-    because each stage sends a prescriber somewhere different. The bounds are INCLUSIVE, so a round's legality does
-    not turn on float noise.
+    Order is deliberate (shape, identity, region, per-filter bounds): each
+    stage sends a prescriber somewhere different. The bounds are INCLUSIVE, so
+    legality does not turn on float noise.
     """
     if raw is None:
         return None
@@ -530,9 +496,8 @@ def blend_prescription_to_candidate_fields(
 
     The value must enter at CANDIDATE-BUILD time:
     ``MeasuredCrossoverCandidate.fingerprint`` is ``field(init=False)``, so a
-    prescription applied after construction is either invisible to the
-    fingerprint or refused as ``candidate_tampered``. ``{}`` for ``None``, so a
-    caller can splat it unconditionally.
+    later application is invisible to it or refused as ``candidate_tampered``.
+    ``{}`` for ``None``.
     """
     if prescription is None:
         return {}
@@ -542,8 +507,7 @@ def blend_prescription_to_candidate_fields(
 def read_prescription_bytes(payload: bytes) -> Mapping[str, Any]:
     """Decode one proposal document, treating every byte as hostile.
 
-    The size cap is applied to the BYTES, before ``json.loads`` sees them: a
-    cap enforced after parsing has already paid what it exists to avoid.
+    The size cap is applied to the BYTES, before ``json.loads`` sees them.
     """
     if len(payload) > PRESCRIPTION_MAX_BYTES:
         refuse(

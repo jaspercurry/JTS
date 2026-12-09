@@ -751,9 +751,10 @@ impl LaneResampler {
         self.publish_decay_gauges();
     }
 
-    pub fn tick_decay(&mut self, dll_l0_locked: bool) {
+    /// Advance the cushion decay one period; returns the refill edge to log.
+    pub fn tick_decay(&mut self, dll_l0_locked: bool) -> Option<RefillEdge> {
         if self.reopening {
-            return;
+            return None;
         }
         let was_refilling = self.decay.refilling();
         self.decay.tick(DecaySignals {
@@ -767,27 +768,26 @@ impl LaneResampler {
                 ),
         });
         self.publish_decay_gauges();
-        self.note_refill_edge(was_refilling);
+        self.note_refill_edge(was_refilling)
     }
 
-    fn note_refill_edge(&mut self, was_refilling: bool) {
+    fn note_refill_edge(&mut self, was_refilling: bool) -> Option<RefillEdge> {
         match (was_refilling, self.decay.refilling()) {
             (false, true) => {
                 self.refill_window_periods = 0;
-                log::info!(
-                    "event=fanin.decay_refill state=enter reason=not_l0 deficit_frames={}",
-                    (self.ceiling_fill_frames() as u64)
+                Some(RefillEdge::Enter {
+                    deficit_frames: (self.ceiling_fill_frames() as u64)
                         .saturating_sub(self.fill_frames.load(Ordering::Relaxed)),
-                );
+                })
             }
-            (true, false) => log::info!(
-                "event=fanin.decay_refill state=leave periods={}",
-                self.refill_window_periods,
-            ),
+            (true, false) => Some(RefillEdge::Leave {
+                periods: self.refill_window_periods,
+            }),
             (true, true) => {
-                self.refill_window_periods = self.refill_window_periods.saturating_add(1)
+                self.refill_window_periods = self.refill_window_periods.saturating_add(1);
+                None
             }
-            (false, false) => {}
+            (false, false) => None,
         }
     }
 
@@ -810,7 +810,14 @@ impl LaneResampler {
     }
 }
 
-#[path = "latency.rs"]
+/// A cushion-refill window edge, logged by `fanin-ring-log`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefillEdge {
+    Enter { deficit_frames: u64 },
+    Leave { periods: u64 },
+}
+
+#[path = "decay.rs"]
 mod decay;
 
 #[cfg(test)]
@@ -1582,7 +1589,7 @@ mod tests {
             // same pause/reset at 172s -- against the real `LaneResampler` +
             // `HostClock` in a standalone macOS-buildable harness built from
             // this file's own alsa-free source (`lane_resampler.rs` +
-            // `latency.rs` need no ALSA; only the `jasper-fanin` binary's
+            // `decay.rs` need no ALSA; only the `jasper-fanin` binary's
             // other modules do): `probe_retries()==0`, `probe_result()==Pass`,
             // `ladder()==L0Locked`, `first_low==44` (< 150). Every other row
             // in this table was measured the same way and its expected value

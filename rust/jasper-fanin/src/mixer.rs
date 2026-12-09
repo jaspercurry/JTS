@@ -42,7 +42,9 @@ use crate::config::{
     MEASUREMENT_LANE, RING_SLOT_FRAMES, USB_DIRECT_LANE,
 };
 use crate::lane_resampler::{LaneResampler, LaneResamplerObservability};
-use crate::log_writer::{run_ring_stall_log_writer, FaninLogEvent, FANIN_LOG_CHANNEL_CAPACITY};
+use crate::log_writer::{
+    run_ring_stall_log_writer, FaninLogEvent, LaneEvent, LaneLog, FANIN_LOG_CHANNEL_CAPACITY,
+};
 use crate::tts::{TtsInput, TtsMixer};
 use crate::watchdog::Heartbeat;
 
@@ -75,8 +77,8 @@ const CATCHUP_TARGET_PERIODS: i64 = 1;
 
 /// Per-input catch-up high-water, in WHOLE periods. A lane whose readable
 /// backlog exceeds this is treated as FREE-RUNNING relative to our DAC-paced
-/// drain (today only the USB lane: the host clock feeds it, while we read at
-/// the DAC rate) and bounded-resynced down to TARGET.
+/// drain and bounded-resynced down to TARGET. Only aloop lanes take this
+/// drain; the USB DIRECT lane is resampled to the DAC clock instead.
 ///
 /// The tuning constraint is two-sided, reasoned on ring OCCUPANCY (what
 /// `avail_update` reports on a capture PCM — frames readable), NOT inter-burst
@@ -112,6 +114,19 @@ const CATCHUP_MAX_DRAIN_PERIODS: i64 = 64;
 /// spam the journal. Count-based (not time-based) so the hot loop never
 /// reads a clock.
 const CATCHUP_LOG_EVERY: u64 = 64;
+
+/// An xrun after this much quiet on its lane logs at once; inside a storm only
+/// every [`CATCHUP_LOG_EVERY`]-th does, carrying the count it stood for, so a
+/// storm cannot crowd ring-stall and TTS lines out of the shared log channel.
+const XRUN_LOG_QUIET_MS: u64 = 1_000;
+
+/// Whether this lane's xrun logs: the first after a quiet window, then every
+/// [`CATCHUP_LOG_EVERY`]-th. `suppressed` counts the unlogged ones since the last line.
+fn xrun_log_due(prev_ms: u64, now_ms: u64, suppressed: u64) -> bool {
+    prev_ms == jasper_daemon::json::NEVER_MS
+        || now_ms.saturating_sub(prev_ms) >= XRUN_LOG_QUIET_MS
+        || suppressed + 1 >= CATCHUP_LOG_EVERY
+}
 
 /// USB DIRECT capture open envelope, hardware-proven on the UAC2 gadget and
 /// deliberately NOT fan-in's aloop-tuned `configure_pcm`: S32_LE 2ch 48k,
@@ -489,7 +504,7 @@ pub struct Input {
     pub rms_dbfs_x100: Arc<AtomicI32>,
     /// Cumulative frames DISCARDED by the bounded catch-up resync on this
     /// lane (see `drain_input_excess`). Non-zero only on a free-running
-    /// lane (the USB host-clock lane); stays 0 forever on DAC-locked lanes.
+    /// lane; stays 0 forever on DAC-locked lanes.
     /// A growing value is the operator's "this lane is drifting and we are
     /// drop-resyncing it" signal — surfaced via STATUS, never escalated.
     pub catchup_resync_frames: Arc<AtomicU64>,
@@ -519,6 +534,11 @@ pub struct Input {
     /// Silence is tracked before the selection gate and both windows are applied
     /// after it; inert on [`MEASUREMENT_LANE`].
     lane_fade: LaneFade,
+    /// This lane's sender into `fanin-ring-log`; `Mixer::new` sets it. The
+    /// mixer thread never writes a log line itself (ADR-0254).
+    log: Option<LaneLog>,
+    /// Xruns not logged since this lane's last xrun line ([`xrun_log_due`]).
+    xrun_log_suppressed: AtomicU64,
 }
 
 impl Mixer {
@@ -529,6 +549,22 @@ impl Mixer {
     pub fn new(config: &Config, tts: Option<TtsInput>) -> Result<Self> {
         let period_samples = (config.period_frames as usize) * (CHANNELS as usize);
 
+        // Ring-stall events are edge-triggered and rare, but when they DO fire
+        // it is because CamillaDSP is wedged — precisely when the mixer thread
+        // can least afford to allocate a String and write synchronously to
+        // journald's socket under CPUSchedulingPolicy=fifo. Hand the raw
+        // event to a dedicated thread instead. Lane edges and the TTS mixer
+        // thread share this SAME channel/thread (issue #4787).
+        let counters = RingCounters::new();
+        let (stall_log_tx, stall_log_rx) =
+            std::sync::mpsc::sync_channel::<FaninLogEvent>(FANIN_LOG_CHANNEL_CAPACITY);
+        let direct_device = config.usb_direct_device.clone();
+        let ring_stall_log_writer = std::thread::Builder::new()
+            .name("fanin-ring-log".into())
+            .stack_size(HELPER_STACK_BYTES)
+            .spawn(move || run_ring_stall_log_writer(stall_log_rx, direct_device))
+            .context("spawning fanin-ring-log thread")?;
+
         let mut inputs = Vec::with_capacity(INPUT_LANES.len());
         for (label, pcm_name) in INPUT_LANES {
             let source = planned_lane_source(config, pcm_name);
@@ -537,7 +573,7 @@ impl Mixer {
             } else {
                 None
             };
-            let input = match source {
+            let mut input = match source {
                 LaneSource::Direct => open_direct_input(label, config, resampler),
                 LaneSource::Disabled => disabled_input(label, config, resampler),
                 LaneSource::Lane => match open_input(pcm_name, label, config, resampler) {
@@ -560,6 +596,11 @@ impl Mixer {
                 config.input_buffer_frames,
                 input.lane_source().as_str(),
             );
+            input.log = Some(LaneLog {
+                label,
+                tx: stall_log_tx.clone(),
+                dropped: Arc::clone(&counters.stall_log_dropped),
+            });
             inputs.push(input);
         }
 
@@ -582,7 +623,6 @@ impl Mixer {
             .with_context(|| format!("opening fan-in→camilla SHM ring {}", config.ring_path))?;
         // NOTHING else is opened. The ring IS the program path: no ALSA playback
         // PCM is opened or fed (ADR-0100).
-        let counters = RingCounters::new();
         let period_ns = (config.period_frames as u64) * 1_000_000_000 / (config.sample_rate as u64);
         // The geometry this ring OBSERVABLY carries, read back from the header
         // the writer attached against — not echoed from config, so it is what
@@ -612,20 +652,6 @@ impl Mixer {
             clockless_paces: Arc::clone(&counters.clockless_paces),
             stall_log_dropped: Arc::clone(&counters.stall_log_dropped),
         };
-        // Ring-stall events are edge-triggered and rare, but when they DO fire
-        // it is because CamillaDSP is wedged — precisely when the mixer thread
-        // can least afford to allocate a String and write synchronously to
-        // journald's socket under CPUSchedulingPolicy=fifo. Hand the raw
-        // (`Copy`) event to a dedicated thread instead. The TTS mixer thread
-        // shares this SAME channel/thread for its own log events (issue
-        // #4787) — one clone of the sender, not a second writer thread.
-        let (stall_log_tx, stall_log_rx) =
-            std::sync::mpsc::sync_channel::<FaninLogEvent>(FANIN_LOG_CHANNEL_CAPACITY);
-        let ring_stall_log_writer = std::thread::Builder::new()
-            .name("fanin-ring-log".into())
-            .stack_size(HELPER_STACK_BYTES)
-            .spawn(move || run_ring_stall_log_writer(stall_log_rx))
-            .context("spawning fanin-ring-log thread")?;
         let tts_log_tx = stall_log_tx.clone();
         let output = RingOutput {
             writer,
@@ -821,8 +847,8 @@ impl Mixer {
                 read_direct_and_render(input, period_frames)
             } else {
                 // Bounded catch-up resync BEFORE the period read, for EVERY lane
-                // regardless of selection. A free-running lane (the USB host-clock
-                // lane) backs its capture ring up past the high-water; discarding
+                // regardless of selection. A free-running lane backs its capture
+                // ring up past the high-water; discarding
                 // the excess down to one period here keeps the upstream producer
                 // from overflowing so back-pressure can reach the host. A
                 // DAC-locked lane sits at one period and this is a single
@@ -857,15 +883,19 @@ impl Mixer {
                 .lane_fade
                 .observe(&input.read_buf[..active], self.period_frames);
             if woke {
-                info!("event=fanin.lane_wake_ramp label={}", input.label);
+                input.log(LaneEvent::WakeRamp);
             }
             // Advance the post-lock cushion decay one render period on this
             // lane's resampler. AFTER the render, so the tick sees this period's
             // fresh lock state, and independent of the selection gate below: the
             // held target is a property of the lane's clock reconciliation, not
             // of which source is passed to the sum.
-            if let Some(r) = input.resampler.as_mut() {
-                r.tick_decay(decay_l0);
+            if let Some(event) = input
+                .resampler
+                .as_mut()
+                .and_then(|r| r.tick_decay(decay_l0))
+            {
+                input.log(LaneEvent::DecayRefill(event));
             }
             // Selection AND mute gate, applied at the SUM only: the per-lane
             // telemetry above is already accounted, so a de-selected OR muted
@@ -951,12 +981,32 @@ impl Mixer {
 }
 
 impl Input {
-    /// Count one xrun on this lane and stamp when it happened, returning the new
-    /// cumulative count. The two gauges move together so `last_xrun_age_ms` can
-    /// never age out of step with `xrun_count`.
-    pub fn note_xrun(&self) -> u64 {
-        self.last_xrun_ms.store(event_stamp_ms(), Ordering::Relaxed);
-        self.xrun_count.fetch_add(1, Ordering::Relaxed) + 1
+    /// Count one xrun on this lane, stamp when it happened, and log it unless
+    /// rate-limited ([`xrun_log_due`]). The two gauges move together so
+    /// `last_xrun_age_ms` can never age out of step with `xrun_count`.
+    fn note_xrun(&self, op: Option<&'static str>) {
+        let now = event_stamp_ms();
+        let prev = self.last_xrun_ms.swap(now, Ordering::Relaxed);
+        let count = self.xrun_count.fetch_add(1, Ordering::Relaxed) + 1;
+        if !xrun_log_due(prev, now, self.xrun_log_suppressed.load(Ordering::Relaxed)) {
+            self.xrun_log_suppressed.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        let suppressed = self.xrun_log_suppressed.swap(0, Ordering::Relaxed);
+        self.log(match op {
+            None => LaneEvent::Xrun { count, suppressed },
+            Some(op) => LaneEvent::DirectXrun {
+                count,
+                op,
+                suppressed,
+            },
+        });
+    }
+
+    fn log(&self, event: LaneEvent) {
+        if let Some(log) = &self.log {
+            log.send(event);
+        }
     }
 
     /// The lane's resampler observability handles for STATUS, or `None` when no
@@ -1266,17 +1316,13 @@ fn drain_input_excess(input: &mut Input, period_frames: usize) {
         .fetch_add(discarded_frames, Ordering::Relaxed);
     let events = input.catchup_events.fetch_add(1, Ordering::Relaxed) + 1;
     if events == 1 || events % CATCHUP_LOG_EVERY == 0 {
-        warn!(
-            "event=fanin.input.catchup label={} discarded_frames={} avail_frames={} \
-             target_frames={} events={} total_resync_frames={} \
-             (free-running lane drop-resync; not drop-free)",
-            input.label,
+        input.log(LaneEvent::Catchup {
             discarded_frames,
-            avail,
-            period_frames * (CATCHUP_TARGET_PERIODS as usize),
+            avail_frames: avail,
+            target_frames: period_frames * (CATCHUP_TARGET_PERIODS as usize),
             events,
-            input.catchup_resync_frames.load(Ordering::Relaxed),
-        );
+            total_resync_frames: input.catchup_resync_frames.load(Ordering::Relaxed),
+        });
     }
 }
 
@@ -1335,11 +1381,7 @@ fn read_input(input: &mut Input, requested_frames: usize) -> Result<usize> {
             }
             PcmIoFate::Xrun => {
                 // Overrun: the renderer produced faster than we drained.
-                let count = input.note_xrun();
-                warn!(
-                    "event=fanin.xrun source=input label={} count={}",
-                    input.label, count,
-                );
+                input.note_xrun(None);
                 pcm.try_recover(e, true).context("recovering input xrun")?;
                 input.read_buf.fill(0);
                 Ok(0)
@@ -1801,6 +1843,22 @@ mod tests {
     //      exactly one period without inducing an underrun.
 
     const TEST_PERIOD: i64 = 256;
+
+    #[test]
+    fn xrun_logs_first_after_quiet_then_every_nth_in_a_storm() {
+        let never = jasper_daemon::json::NEVER_MS;
+        assert!(xrun_log_due(never, 5, 0), "the first xrun ever logs");
+        assert!(
+            xrun_log_due(1_000, 1_000 + XRUN_LOG_QUIET_MS, 0),
+            "after quiet"
+        );
+        assert!(!xrun_log_due(1_000, 1_005, 0), "inside a storm");
+        assert!(!xrun_log_due(1_000, 1_005, CATCHUP_LOG_EVERY - 2));
+        assert!(
+            xrun_log_due(1_000, 1_005, CATCHUP_LOG_EVERY - 1),
+            "every Nth"
+        );
+    }
 
     #[test]
     fn catchup_no_drain_at_or_below_high_water() {
