@@ -11,11 +11,8 @@ from typing import Any
 
 from jasper.active_speaker.applied_identity import applied_identity
 from jasper.active_speaker.baseline_profile import load_applied_baseline_profile_state
-from jasper.active_speaker.startup_load import load_commission_load_state
-from jasper.active_speaker.commission_ramp import load_ramp_state
 from jasper.active_speaker.setup_status import conductor_status
 from jasper.active_speaker.crossover_v2.round_inputs import latest_banked_rounds
-from jasper.active_speaker.safe_playback import load_safe_playback_state
 from jasper.active_speaker.timing_status import timing_status_lines
 from jasper.platform.log_event import log_event
 from jasper.audio_routes.output_topology_store import load_output_topology
@@ -103,11 +100,6 @@ def status_payload() -> dict[str, Any]:
     held = _run_snapshot
     snapshot = held if held is not None and held["key"] == (run, identity) else None
     payload = conductor_status(setup=snapshot["setup"] if snapshot else None)
-    payload["commission"] = {
-        "commission_load": load_commission_load_state(),
-        "ramp": load_ramp_state(),
-        "safe_playback": load_safe_playback_state(),
-    }
     targets_raw = payload.get("targets")
     targets: dict[str, Any] = targets_raw if isinstance(targets_raw, dict) else {}
     driver_count = len(targets.get("drivers") or [])

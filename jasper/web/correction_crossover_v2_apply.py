@@ -8,7 +8,7 @@ from jasper.web import correction_crossover_v2_state as v2state
 
 import logging
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Mapping
+from typing import Any, Callable, Mapping
 
 from jasper.active_speaker import applied_tune, baseline_apply, baseline_profile, baseline_record
 from jasper.active_speaker.graph import bass_extension
@@ -37,7 +37,7 @@ logger = logging.getLogger(__name__)
 async def apply_candidate(
     candidate: MeasuredCrossoverCandidate | str | None = None, *,
     camilla_factory: Callable[[], Any],
-    on_candidate_verified: Callable[[], Awaitable[None]] | None = None,
+    validate_before_load: bool = False,
 ) -> dict[str, Any]:
     from_saved_draft = candidate is None
     expected = candidate if isinstance(candidate, str) else ""
@@ -77,7 +77,7 @@ async def apply_candidate(
                 saved_timing=(incumbent or {}).get("timing"))
             prepared.update(issues=list(selected.analysis.get("issues") or []),
                             candidate_fingerprint=baseline_profile.baseline_candidate_fingerprint(prepared))
-            if from_saved_draft or on_candidate_verified is not None:
+            if from_saved_draft or validate_before_load:
                 atomic_write_text(target, text, mode=CONFIG_FILE_MODE)
                 if not validate_camilla_config(target).ok_to_apply:
                     raise CrossoverV2Refused("invalid configuration", code="baseline_config_validation_failed")
@@ -85,8 +85,6 @@ async def apply_candidate(
             offset = written_headroom_db(_persisted_text(incumbent)) - written_headroom_db(text)
             summary = v2durable.candidate_summary(selected, topology_pinned=True)
             change = declaration_change_for_candidate(source_preset=selected.source_preset, design_draft=draft)
-            if on_candidate_verified is not None:
-                await on_candidate_verified()
             load_config, get_current_config_path = v2state.baseline_apply_seams(camilla_factory())
             baseline_apply.apply_started(topology, prepared)
             async with baseline_apply.load_composed_graph(text, source="active_speaker_baseline_apply", profile=prepared,
