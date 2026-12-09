@@ -15,7 +15,7 @@ only thing standing between this repo and a third attempt at the same design.
 shairport-sync exposes `RemoteControl.SetAirplayVolume(double)`, which should
 forward a receiver-side volume change back to the sender over the legacy DACP
 back-channel. A 2026-05 redesign brief
-([historical/volume-control-redesign-2026-05.md](../historical/volume-control-redesign-2026-05.md))
+(historical/volume-control-redesign-2026-05.md (deleted from HEAD; see tag archive/docs-historical-research-2026-12-09))
 proposed building the whole volume architecture on it: every active renderer
 push-mode, Camilla demoted to correction/ducking/safety/idle. It read as the
 obviously correct product shape, and it passed in unit tests.
