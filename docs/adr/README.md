@@ -23,6 +23,7 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0351](0351-a-source-scan-test-stays-only-with-a-non-negotiable-tie.md) | A source-scan test stays only with a non-negotiable or recurrence tie; the tied set is locked | amended by 0378 |
 | [0369](0369-the-gating-v2-and-room-correction-regime-plans-are-archived.md) | The gating-v2 and room-correction regime plans are archived; D5's boost evidence lives in `room_limits.py` | accepted; its archive folder deleted by 0457 |
 | [0378](0378-lock-the-test-environment-recurrence-pin.md) | Lock the existing test-environment setup recurrence pin | accepted |
+| [0453](0453-the-2026-12-08-cleanup-review-is-closed.md) | The 2026-12-08 clean-up review is closed: its owner rulings stand (chip AEC only, one input path, one echo-cancel reader, no wake corpus, Live kept with its talk-over cut on, dual Apple DAC trimmed, one web server, multiroom parked, cardioid untouched); open work lives on its `audit` tracking issue | accepted |
 
 ## Deploy, install & system
 
@@ -108,7 +109,7 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0149](0149-a-blocking-unit-start-client-waits-past-pid-1s-legal-maximum.md) | A blocking unit-start client waits past PID 1's legal maximum, not a generic ceiling | accepted |
 | [0150](0150-source-adapters-hint-the-mux-reconciler-decides.md) | Source adapters hint; the mux reconciler decides | accepted |
 | [0151](0151-a-new-source-is-camilla-master-until-it-proves-an-observable-volume-surface.md) | A new source is Camilla-master until it proves an observable volume surface | accepted |
-| [0185](0185-latency-is-monitored-and-adapted-never-certified.md) | Latency is monitored and adapted, never certified | accepted |
+| [0185](0185-latency-is-monitored-and-adapted-never-certified.md) | Latency is monitored and adapted, never certified | accepted; its "Measured, on demand" bullet superseded by 0453 |
 | [0191](0191-usb-transport-is-not-gated-on-derived-state.md) | USB transport is not gated on derived state | accepted |
 | [0205](0205-the-airplay-offset-ledger-is-four-terms-not-three.md) | The AirPlay offset ledger is four terms, not three | amended by 0266 |
 | [0221](0221-source-start-gates-are-marker-files-published-by-the-coordinator.md) | Source start gates are marker files published by the coordinator | accepted |
@@ -155,7 +156,7 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0291](0291-research-feature-deleted.md) | The background research feature is deleted — the provider model answers, and searches natively | accepted |
 | [0292](0292-followup-windows-are-provider-owned.md) | Follow-up windows are provider-owned | accepted |
 | [0293](0293-the-no-provider-park-is-owned-by-the-voice-daemon.md) | The no-provider park is owned by the voice daemon — jasper-aec-reconcile no longer disables jasper-voice on that axis | accepted |
-| [0294](0294-interruptible-seam-is-exclusive-to-host-reconciled-adapters.md) | The `Interruptible` seam is exclusive to host-reconciled adapters | accepted; amended by 0456 stage 2 when it lands |
+| [0294](0294-interruptible-seam-is-exclusive-to-host-reconciled-adapters.md) | The `Interruptible` seam is exclusive to host-reconciled adapters | accepted; amended by 0456 stage 2 (#6370) |
 
 ## Wake, mic & AEC
 
@@ -429,7 +430,7 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0449](0449-a-speaker-change-applies-without-a-preview-by-default.md) | A speaker change applies without a preview by default: the default setup fits the speaker from the `speaker/mark` round and applies it with no preview and no trial, because a speaker `judge --preview` needs woofer, tweeter and sum in one take and a `speaker/mark` round refuses `round_role_not_recorded`; a preview needs a `branches/express` take, asked for like a trial | accepted |
 | [0454](0454-the-measurement-gate-ends-at-the-declared-first-bounce.md) | The measurement gate ends at the declared first bounce: the gate window is the search bound (the declared geometry's first bounce, or 7 ms with no room declared); the reflection detector, its ledger and the gate disclosure are deleted; a gapped capture is the capture-overrun fault's concern | accepted |
 | [0455](0455-jasper-mux-owns-music-volume-convergence.md) | jasper-mux owns music-volume convergence: mux runs the one volume observer and the boot restore, and hands Camilla the idle level when a push-mode winner stops; the voice-side observer, its transition path and the voice-session gate go; a `held` measurement hold stops the reconciler in both directions, an `unreadable` one stops only a raise | accepted |
-| [0456](0456-live-talk-over-is-measured-before-it-flushes.md) | Live talk-over is measured before it flushes: the host's detector arms a Live turn, the turn confirms when its own output is quiet within 1.5 s (`TALKOVER_CONFIRM_SEC`), in either order, and `barge.live_talkover` logs each arm; stage 1 cuts and counts nothing; stage 2 (later, once the logs show the arm is trusted) flushes the held audio through the existing interrupt path and counts it | accepted |
+| [0456](0456-live-talk-over-is-measured-before-it-flushes.md) | Live talk-over is measured before it flushes: the host's detector arms a Live turn, the turn confirms when its own output is quiet within 1.5 s (`TALKOVER_CONFIRM_SEC`), in either order, and `barge.live_talkover` logs each arm; stage 1 cuts and counts nothing; stage 2 (later, once the logs show the arm is trusted) flushes the held audio through the existing interrupt path and counts it | accepted; decision 5's gate amended by 0453 |
 | [0457](0457-the-historical-and-research-doc-folders-are-deleted.md) | The historical and research doc folders are deleted: `docs/historical/` and `docs/research/` leave HEAD, the tag `archive/docs-historical-research-2026-12-09` keeps them, and a future archive goes to a tag, not a folder | accepted |
 | [0458](0458-there-is-one-audio-input-path.md) | There is one audio input path: the reconciler picks chip AEC or direct from the hardware alone and never reads `aec_mode.env`; the profile choice, `custom`, `JASPER_AEC_MODE=disabled` and the extra 150°/210° wake beams go; both chip beams stay in the plan; supersedes ADR-0170 and part of ADR-0132 | accepted |
 | [0459](0459-transit-has-one-enablement-owner.md) | Transit has one enablement owner: a configured provider is enabled and the `nyc-transit` tool pack at `/tools/` is the one off switch; `CityPack` and `JASPER_TRANSIT_CITIES` go | accepted |
