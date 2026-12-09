@@ -5,7 +5,7 @@
 //! Configuration for the outputd daemon.
 
 use anyhow::{Context, Result};
-use jasper_env::{env_f32, env_i64, env_str, env_u32_positive_or_bail, env_u64};
+use jasper_env::{env_f32, env_str, env_u32_positive_or_bail, env_u64};
 use jasper_tts_protocol::{flush::DEFAULT_MAX_PENDING_FRAMES, loudness::AssistantLoudnessConfig};
 
 use crate::dac_content::ChannelPick;
@@ -510,17 +510,11 @@ fn parse_composite_dac(sink_mode: SinkMode) -> Result<(Option<String>, Option<St
             "JASPER_OUTPUTD_SINK=composite requires distinct JASPER_OUTPUTD_DUAL_DAC_A_PCM and JASPER_OUTPUTD_DUAL_DAC_B_PCM"
         );
     }
-    let dual_max_delay_delta_frames = env_i64(
-        "JASPER_OUTPUTD_DUAL_MAX_DELAY_DELTA_FRAMES",
+    Ok((
+        dual_dac_a_pcm,
+        dual_dac_b_pcm,
         DEFAULT_DUAL_MAX_DELAY_DELTA_FRAMES,
-    )?;
-    if dual_max_delay_delta_frames < 0 {
-        anyhow::bail!(
-            "JASPER_OUTPUTD_DUAL_MAX_DELAY_DELTA_FRAMES={} must be >= 0",
-            dual_max_delay_delta_frames
-        );
-    }
-    Ok((dual_dac_a_pcm, dual_dac_b_pcm, dual_max_delay_delta_frames))
+    ))
 }
 
 fn parse_dac_content(
@@ -1710,24 +1704,6 @@ mod tests {
             || {
                 let err = Config::from_env().unwrap_err();
                 assert!(err.to_string().contains("requires distinct"));
-            },
-        );
-    }
-
-    #[test]
-    fn dual_apple_sink_rejects_negative_delay_delta_budget() {
-        with_env(
-            &[
-                ("JASPER_OUTPUTD_SINK", Some("composite")),
-                ("JASPER_OUTPUTD_DUAL_DAC_A_PCM", Some("hw:CARD=A,DEV=0")),
-                ("JASPER_OUTPUTD_DUAL_DAC_B_PCM", Some("hw:CARD=B,DEV=0")),
-                ("JASPER_OUTPUTD_DUAL_MAX_DELAY_DELTA_FRAMES", Some("-1")),
-            ],
-            || {
-                let err = Config::from_env().unwrap_err();
-                assert!(err
-                    .to_string()
-                    .contains("JASPER_OUTPUTD_DUAL_MAX_DELAY_DELTA_FRAMES"));
             },
         );
     }

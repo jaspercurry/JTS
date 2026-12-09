@@ -2668,21 +2668,6 @@ mod tests {
     }
 
     #[test]
-    fn a_zero_tolerance_pair_may_only_relatch_at_exactly_its_old_offset() {
-        // `JASPER_OUTPUTD_DUAL_MAX_DELAY_DELTA_FRAMES=0` is a valid setting
-        // (config only refuses negatives). It must mean "no step at all", not
-        // "no bound".
-        assert_eq!(
-            baseline_relatch_decision(Some(7), 7, 0),
-            BaselineRelatch::Accept
-        );
-        assert_eq!(
-            baseline_relatch_decision(Some(7), 8, 0),
-            BaselineRelatch::Refuse
-        );
-    }
-
-    #[test]
     fn the_reprime_writes_silence_at_whichever_width_the_children_negotiated() {
         // The re-prime's payload comes from the children's OWN buffers, so it
         // cannot be the wrong width — and it is written in place, because the
