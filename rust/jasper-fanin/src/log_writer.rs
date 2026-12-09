@@ -77,10 +77,12 @@ pub(crate) enum FaninLogEvent {
 pub(crate) enum LaneEvent {
     Xrun {
         count: u64,
+        suppressed: u64,
     },
     DirectXrun {
         count: u64,
         op: &'static str,
+        suppressed: u64,
     },
     WakeRamp,
     Catchup {
@@ -180,12 +182,17 @@ pub(crate) fn run_ring_stall_log_writer(receiver: Receiver<FaninLogEvent>, direc
 
 fn log_lane_event(label: &str, device: &str, event: LaneEvent) {
     match event {
-        LaneEvent::Xrun { count } => {
-            warn!("event=fanin.xrun source=input label={} count={}", label, count);
-        }
-        LaneEvent::DirectXrun { count, op } => warn!(
-            "event=fanin.xrun source=input label={} count={} op={} (usb_direct lane)",
-            label, count, op,
+        LaneEvent::Xrun { count, suppressed } => warn!(
+            "event=fanin.xrun source=input label={} count={} suppressed={}",
+            label, count, suppressed,
+        ),
+        LaneEvent::DirectXrun {
+            count,
+            op,
+            suppressed,
+        } => warn!(
+            "event=fanin.xrun source=input label={} count={} op={} suppressed={} (usb_direct lane)",
+            label, count, op, suppressed,
         ),
         LaneEvent::WakeRamp => info!("event=fanin.lane_wake_ramp label={}", label),
         LaneEvent::Catchup {
@@ -280,14 +287,20 @@ mod tests {
             tx,
             dropped: Arc::new(AtomicU64::new(0)),
         };
-        log.send(LaneEvent::Xrun { count: 3 });
+        log.send(LaneEvent::Xrun {
+            count: 3,
+            suppressed: 0,
+        });
         log.send(LaneEvent::WakeRamp);
         assert_eq!(log.dropped.load(Ordering::Relaxed), 1);
         assert_eq!(
             rx.try_recv().unwrap(),
             FaninLogEvent::Lane {
                 label: "usbsink",
-                event: LaneEvent::Xrun { count: 3 },
+                event: LaneEvent::Xrun {
+                    count: 3,
+                    suppressed: 0,
+                },
             }
         );
     }

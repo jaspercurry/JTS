@@ -115,6 +115,19 @@ const CATCHUP_MAX_DRAIN_PERIODS: i64 = 64;
 /// reads a clock.
 const CATCHUP_LOG_EVERY: u64 = 64;
 
+/// An xrun after this much quiet on its lane logs at once; inside a storm only
+/// every [`CATCHUP_LOG_EVERY`]-th does, carrying the count it stood for, so a
+/// storm cannot crowd ring-stall and TTS lines out of the shared log channel.
+const XRUN_LOG_QUIET_MS: u64 = 1_000;
+
+/// Whether this lane's xrun logs: the first after a quiet window, then every
+/// [`CATCHUP_LOG_EVERY`]-th. `suppressed` counts the unlogged ones since the last line.
+fn xrun_log_due(prev_ms: u64, now_ms: u64, suppressed: u64) -> bool {
+    prev_ms == jasper_daemon::json::NEVER_MS
+        || now_ms.saturating_sub(prev_ms) >= XRUN_LOG_QUIET_MS
+        || suppressed + 1 >= CATCHUP_LOG_EVERY
+}
+
 /// USB DIRECT capture open envelope, hardware-proven on the UAC2 gadget and
 /// deliberately NOT fan-in's aloop-tuned `configure_pcm`: S32_LE 2ch 48k,
 /// period 256, buffer ~768 (near).
@@ -524,6 +537,8 @@ pub struct Input {
     /// This lane's sender into `fanin-ring-log`; `Mixer::new` sets it. The
     /// mixer thread never writes a log line itself (ADR-0254).
     log: Option<LaneLog>,
+    /// Xruns not logged since this lane's last xrun line ([`xrun_log_due`]).
+    xrun_log_suppressed: AtomicU64,
 }
 
 impl Mixer {
@@ -966,12 +981,26 @@ impl Mixer {
 }
 
 impl Input {
-    /// Count one xrun on this lane and stamp when it happened, returning the new
-    /// cumulative count. The two gauges move together so `last_xrun_age_ms` can
-    /// never age out of step with `xrun_count`.
-    pub fn note_xrun(&self) -> u64 {
-        self.last_xrun_ms.store(event_stamp_ms(), Ordering::Relaxed);
-        self.xrun_count.fetch_add(1, Ordering::Relaxed) + 1
+    /// Count one xrun on this lane, stamp when it happened, and log it unless
+    /// rate-limited ([`xrun_log_due`]). The two gauges move together so
+    /// `last_xrun_age_ms` can never age out of step with `xrun_count`.
+    fn note_xrun(&self, op: Option<&'static str>) {
+        let now = event_stamp_ms();
+        let prev = self.last_xrun_ms.swap(now, Ordering::Relaxed);
+        let count = self.xrun_count.fetch_add(1, Ordering::Relaxed) + 1;
+        if !xrun_log_due(prev, now, self.xrun_log_suppressed.load(Ordering::Relaxed)) {
+            self.xrun_log_suppressed.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        let suppressed = self.xrun_log_suppressed.swap(0, Ordering::Relaxed);
+        self.log(match op {
+            None => LaneEvent::Xrun { count, suppressed },
+            Some(op) => LaneEvent::DirectXrun {
+                count,
+                op,
+                suppressed,
+            },
+        });
     }
 
     fn log(&self, event: LaneEvent) {
@@ -1352,8 +1381,7 @@ fn read_input(input: &mut Input, requested_frames: usize) -> Result<usize> {
             }
             PcmIoFate::Xrun => {
                 // Overrun: the renderer produced faster than we drained.
-                let count = input.note_xrun();
-                input.log(LaneEvent::Xrun { count });
+                input.note_xrun(None);
                 pcm.try_recover(e, true).context("recovering input xrun")?;
                 input.read_buf.fill(0);
                 Ok(0)
@@ -1815,6 +1843,22 @@ mod tests {
     //      exactly one period without inducing an underrun.
 
     const TEST_PERIOD: i64 = 256;
+
+    #[test]
+    fn xrun_logs_first_after_quiet_then_every_nth_in_a_storm() {
+        let never = jasper_daemon::json::NEVER_MS;
+        assert!(xrun_log_due(never, 5, 0), "the first xrun ever logs");
+        assert!(
+            xrun_log_due(1_000, 1_000 + XRUN_LOG_QUIET_MS, 0),
+            "after quiet"
+        );
+        assert!(!xrun_log_due(1_000, 1_005, 0), "inside a storm");
+        assert!(!xrun_log_due(1_000, 1_005, CATCHUP_LOG_EVERY - 2));
+        assert!(
+            xrun_log_due(1_000, 1_005, CATCHUP_LOG_EVERY - 1),
+            "every Nth"
+        );
+    }
 
     #[test]
     fn catchup_no_drain_at_or_below_high_water() {

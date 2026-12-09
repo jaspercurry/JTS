@@ -682,8 +682,7 @@ fn record_drain_entry(input: &Input, avail: i64) {
 /// `avail_update` to re-observe (which will classify a hard failure as a device
 /// loss).
 fn recover_direct_xrun(pcm: &PCM, input: &mut Input, error: alsa::Error, op: &'static str) {
-    let count = input.note_xrun();
-    input.log(LaneEvent::DirectXrun { count, op });
+    input.note_xrun(Some(op));
     if pcm.try_recover(error, true).is_ok() && pcm.state() != State::Running {
         let _ = pcm.start();
     }

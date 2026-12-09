@@ -111,6 +111,7 @@ pub(super) fn lane_input(
         direct_obs: None,
         lane_fade: LaneFade::for_lane(label, sample_rate),
         log: None,
+        xrun_log_suppressed: AtomicU64::new(0),
     }
 }
 
