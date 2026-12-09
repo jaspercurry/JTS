@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import NamedTuple
 from jasper.service_state.aec_ready import aec_bridge_ready_marker_path, read_aec_bridge_ready
 from jasper.runtime_config.audio_profile_state import (
-    AecIntent,
     MicProbe,
     PROFILE_DIRECT_MIC,
     RuntimeAecEnv,
@@ -127,12 +126,6 @@ def _doctor_env_file() -> dict[str, str]:
     """
 
     return _shared_parse_env_file(env_file_path())
-
-
-def doctor_aec_intent() -> AecIntent:
-    """The intent the `Wake legs` row resolves (jasper/cli/doctor/wake.py)."""
-
-    return AecIntent()
 
 
 def _audio_profile_status_for_doctor(
