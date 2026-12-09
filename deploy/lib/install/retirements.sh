@@ -4,9 +4,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# Reader-less files from earlier installs. REMOVAL CONDITION: every
-# box has taken one install after this lands. build-sandbox.sh remains live:
-# deploy/bin/jasper-contained-build sources it alone.
+# Reader-less files and directories from earlier installs. REMOVAL
+# CONDITION: every box has taken one install after this lands.
 JASPER_RETIRED_FILES=(
     "/etc/systemd/system/jasper-dongle-recover.service"
     "/etc/systemd/system/jasper-headphone-monitor.service"
@@ -31,10 +30,39 @@ JASPER_RETIRED_FILES=(
     "/usr/local/lib/jasper/jasper-apple-dongle.sh"
     "/var/lib/jasper/wake_corpus_bridge.env"
     "/var/lib/jasper/control_token"
+    "/usr/local/lib/jasper/install"
+    "/usr/local/sbin/jasper-contained-build"
+    "/etc/systemd/system/jasper-enhanced-aec-install.service"
+    "/etc/systemd/system/jasper-enhanced-aec-reconcile.path"
+    "/etc/systemd/system/multi-user.target.wants/jasper-enhanced-aec-install.service"
+    "/etc/systemd/system/multi-user.target.wants/jasper-enhanced-aec-reconcile.path"
+    "/var/lib/jasper/enhanced-aec-intent.json"
+    "/var/lib/jasper/enhanced-aec-install.json"
+    "/var/lib/jasper/.enhanced-aec-state.lock"
+    "/var/lib/jasper-enhanced-aec"
+    "/opt/jasper/.cache/enhanced-aec"
+    "/opt/jasper/.cache/webrtc-aec3-v2"
+    /opt/jasper/.venv/lib/python3*/site-packages/jasper_aec3/_aec3_v2*.so
+)
+
+# Units of earlier installs. Each is stopped and disabled before its file is
+# removed, so none stays running or failed. REMOVAL CONDITION: every box has
+# taken one install after this lands.
+JASPER_RETIRED_UNITS=(
+    "jasper-dongle-recover.service"
+    "jasper-headphone-monitor.service"
+    "jasper-usbgadget-forensics.path"
+    "jasper-usbgadget-forensics.service"
+    "jasper-enhanced-aec-reconcile.path"
+    "jasper-enhanced-aec-install.service"
 )
 
 retire_leftovers() {
-    rm -f -- "${JASPER_RETIRED_FILES[@]}" || true
+    local unit
+    for unit in "${JASPER_RETIRED_UNITS[@]}"; do
+        systemctl disable --now "${unit}" >/dev/null 2>&1 || true
+    done
+    rm -rf -- "${JASPER_RETIRED_FILES[@]}" || true
 }
 
 # The private CA, server cert and :443 server of the deleted browser-mic

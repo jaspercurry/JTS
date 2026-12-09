@@ -13,7 +13,6 @@ from pathlib import Path
 import pytest
 
 from jasper.platform import atomic_io
-from jasper.audio_routes import enhanced_aec
 from jasper.service_state import wake_models
 from jasper.aec.bridge_telemetry import BRIDGE_STATS_PATH_ENV
 from jasper.cli.doctor import aec
@@ -23,7 +22,7 @@ from jasper.mics import xvf3800
 from jasper.web import wake_setup
 
 
-_MAINTENANCE_UNIT = "jasper-enhanced-aec-install.service"
+_MAINTENANCE_UNIT = aec_endpoints.AEC_COMMISSION_SERVICE
 
 
 @pytest.mark.parametrize(
@@ -561,15 +560,7 @@ def test_aec_full_status_includes_legs_and_threshold(
             "JASPER_AUDIO_DAC_ID": "apple_usb_c_dongle",
         },
     )
-    monkeypatch.setattr(
-        enhanced_aec,
-        "status",
-        lambda **_kwargs: pytest.fail(
-            "ordinary /aec polling must not inspect optional enhanced AEC"
-        ),
-    )
     status = aec_endpoints.aec_full_status()
-    assert "enhanced_aec" not in status
     assert status["mode"] == "auto"
     assert status["bridge_active"] is True
     assert status["bridge_role"] == "software_aec3"
