@@ -172,12 +172,6 @@ def read_artifact_manifest(bundle_dir: Path) -> dict[str, Any]:
     return _read_json(_manifest_path(bundle_dir))
 
 
-def _is_positive_int(value: object) -> bool:
-    """Whether ``value`` is a JSON-style positive integer, excluding bool."""
-
-    return type(value) is int and value > 0
-
-
 def _bundle_schema_version(bundle_dir: Path, info: dict[str, Any] | None = None) -> int:
     """The feature-owned bundle schema ``info.json`` states (``info`` when it
     is the payload about to be written there)."""
@@ -185,7 +179,7 @@ def _bundle_schema_version(bundle_dir: Path, info: dict[str, Any] | None = None)
     if info is None:
         info = _read_json(bundle_dir / "info.json")
     owner_schema = info.get("bundle_schema_version")
-    if not _is_positive_int(owner_schema):
+    if type(owner_schema) is not int or owner_schema <= 0:
         raise BundleError("info.json bundle_schema_version must be a positive integer")
     return owner_schema
 
