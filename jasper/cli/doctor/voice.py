@@ -104,8 +104,6 @@ REASON_SUBWAY_CONFIGURED = "subway_configured"
 REASON_BUS_NOT_CONFIGURED = "bus_not_configured"
 REASON_BUS_KEY_MISSING = "bus_key_missing"
 REASON_BUS_CONFIGURED = "bus_configured"
-REASON_WEATHER_NO_DEFAULT = "weather_no_default"
-REASON_WEATHER_CONFIGURED = "weather_configured"
 
 # check_provider_importable, check_tool_packs and check_pricing share
 # resilience.check_voice_unit_running's ADR-0217 gate (check_provider_key
@@ -668,19 +666,6 @@ def check_bus(cfg: Config) -> CheckResult:
     return CheckResult(
         "Bus", "ok", f"configured for {len(stops)} stops; live arrivals not probed",
         reason=REASON_BUS_CONFIGURED,
-    )
-
-
-@doctor_check(label="Weather", needs_cfg=True)
-def check_weather(cfg: Config) -> CheckResult:
-    if cfg.weather_default_lat is None and not cfg.weather_default_location.strip():
-        return CheckResult(
-            "Weather", "ok", "no saved default; weather requests need a location",
-            reason=REASON_WEATHER_NO_DEFAULT,
-        )
-    return CheckResult(
-        "Weather", "ok", "default location configured; live forecast not probed",
-        reason=REASON_WEATHER_CONFIGURED,
     )
 
 
