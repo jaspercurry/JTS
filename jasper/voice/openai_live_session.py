@@ -107,12 +107,11 @@ def _parse_call(call: dict) -> ToolCall:
 
 
 class OpenAILiveTurn(BaseLiveTurn):
-    continuous_input = True
     # Live's own VAD stops generation when the user talks over it, and the
     # protocol carries no frontend cancel/truncate command, so this turn is
     # deliberately not `session.Interruptible`. The host's own detector
     # arms a talk-over; held audio drops once Live's output agrees (ADR-0456).
-    owns_interruption = True
+    continuous_input = True
 
     def __init__(self, conn, started_at):
         super().__init__(conn, started_at)

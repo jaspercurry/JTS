@@ -947,7 +947,7 @@ class WakeLoop:
         provider's own output agrees. See ADR-0456.
         """
         turn = self._turns.turn
-        if turn.owns_interruption:
+        if turn.continuous_input:
             turn.request_local_interrupt(
                 lambda **talkover: self._settle_live_talkover(silero, sustained, **talkover),
             )
@@ -1076,13 +1076,9 @@ class WakeLoop:
         speaking = (self._turns.turn.audio_chunks_pending() > 0
                     or self._tts.expected_drain_at() > now)
         if speaking and not self._barge_in_reference_available:
-            # Digital silence keeps the HOST's own endpointer off this
-            # unreferenced echo, but a turn that owns interruption is only
-            # stoppable by the provider's VAD, which needs the real room.
-            if self._turns.turn.owns_interruption:
-                await self._send_session_audio(frame)
-            else:
-                await self._turns.turn.send_audio(bytes(frame.nbytes))
+            # The host cannot score this unreferenced echo, but the provider's
+            # VAD is the turn's only stop path and needs the real room.
+            await self._send_session_audio(frame)
             return
         score = self._vad.predict(frame)
         threshold = self._cfg.vad_barge_in_threshold if speaking else END_OF_UTTERANCE_SPEECH_THRESHOLD
