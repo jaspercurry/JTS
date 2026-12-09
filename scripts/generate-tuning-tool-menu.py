@@ -56,7 +56,6 @@ BOUND_SOURCES = {
         ("driver.filters_per_role", "count", "contract.speaker.driver.bounds.max_filters_per_role"),
         ("driver.shelf_rule", "rule", "contract.speaker.driver.bounds.shelf_rule"),
         ("driver.shelf_Q", "Q", "contract.speaker.driver.bounds.shelf_q"),
-        ("driver.subaudible_below", "dB", "contract.speaker.driver.disclosures.subaudible_below_db"),
         ("driver.declared_tilt", "dB/octave", "contract.speaker.driver.schema.properties.declared_tilt_db_per_octave"),
         ("blend.passband", "Hz", "contract.speaker.blend.bounds.band_hz"),
         ("blend.cut_Q", "Q", "contract.speaker.blend.bounds.q_range_cut"),

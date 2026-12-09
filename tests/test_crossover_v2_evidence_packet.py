@@ -22,6 +22,7 @@ from jasper.active_speaker.crossover_v2.contracts import (
 )
 from jasper.active_speaker.crossover_v2.evidence_packet import (
     NO_CANDIDATE_TAKES,
+    OPERATOR_NOTES_RULE,
     REPEAT_FLOOR_UNMEASURED,
     REPEAT_FLOOR_UNREADABLE,
     REPEAT_FLOOR_UNUSABLE,
@@ -50,8 +51,8 @@ def test_packet_json_bytes(tmp_path):
     session, _ = _bundle(tmp_path)
     packet = build_crossover_evidence_packet(session)
     assert sha256(json.dumps(packet, allow_nan=False).encode()).hexdigest() == (
-        "e515682bfa7e8a42f5adb3cf9c40cb3b5abc1ae76236d40a0b1acfd1d8583bd3")
-    assert packet["packet_fingerprint"] == "5c91e29eeb956b469e1e441a36a8da3a7c27e3b649ab7293699e1b570db4b5e8"
+        "71ef625980e3bf8b7a0d62a17550fb8a176d39ab19bf24c6f315c2411579bd1e")
+    assert packet["packet_fingerprint"] == "5569fe3ad80f70aa3008a96ffb66c56aa47abef0f4bdc84b77467ec9ec3ce169"
 
 
 def test_every_accuracy_budget_component_labels_its_own_kind(tmp_path):
@@ -603,3 +604,17 @@ def test_a_banked_draft_with_garbage_topology_keeps_the_packet_readable(tmp_path
     packet = build_crossover_evidence_packet(session, driver_draft_path=draft)
     assert packet["drivers"] == {"status": "unavailable",
                                  "reason": "field_null", "field": "driver_safety_profile.targets"}
+
+
+@pytest.mark.parametrize("notes", ["Horn-loaded tweeter on a waveguide.", "   ", None])
+def test_build_notes_reach_the_packet_verbatim_with_their_rule(tmp_path, notes):
+    session, _ = _bundle(tmp_path)
+    draft = tmp_path / "design-draft.json"
+    draft.write_text(json.dumps({"operator_inputs": {"notes": notes}}))
+    block = build_crossover_evidence_packet(session, driver_draft_path=draft)["operator_notes"]
+    assert block["rule"] == OPERATOR_NOTES_RULE
+    if notes and notes.strip():
+        assert (block["status"], block["build_notes"]) == ("available", notes)
+    else:
+        assert (block["status"], block["reason"]) == ("unavailable", "field_null")
+        assert "build_notes" not in block

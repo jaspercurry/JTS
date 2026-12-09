@@ -583,7 +583,7 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
         "composed_boost_exceeded": "The filters together boost more than the section's ceiling allows.",
         "composition_filters_invalid": "A driver's filters are not a list of filters for a driver role this speaker declares.",
         "composition_topology_required": "The hardware topology section cannot be cleared.",
-        "driver_expectation_malformed": "The expected change or the tilt is not a finite number inside its bound.",
+        "driver_expectation_malformed": "The declared tilt is not a finite number inside its bound.",
         "driver_filter_count_exceeded": "A driver role carries more filters than its branch may hold.",
         "driver_filter_malformed": "A driver filter, or the filter list, is not in the shape or the range the contract allows.",
         "driver_filter_outside_passband": "A driver filter boosts outside the band its driver declares.",

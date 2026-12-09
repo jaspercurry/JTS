@@ -275,7 +275,6 @@ def _speaker(draft: Mapping[str, Any], preset: ActiveSpeakerPreset | None,
                 "filters": {"type": "array", "items": _filter(driver_role=True)},
                 "pinned_trim_db": {"type": "object", "additionalProperties":
                                    _number(DRIVER_TRIM_MIN_DB, 0.0)},
-                driver.EXPECTED_DELTA_FIELD: _number(-driver.EXPECTED_DELTA_BOUND_DB, driver.EXPECTED_DELTA_BOUND_DB),
                 driver.DECLARED_TILT_FIELD: _number(-driver.DECLARED_TILT_BOUND_DB_PER_OCTAVE, driver.DECLARED_TILT_BOUND_DB_PER_OCTAVE),
             }),
             "bounds": {
@@ -294,7 +293,6 @@ def _speaker(draft: Mapping[str, Any], preset: ActiveSpeakerPreset | None,
             },
             "refusal_codes": sorted(driver.DRIVER_PRESCRIPTION_REFUSAL_REASONS),
             "prohibited_keys": sorted(blend.PROHIBITED_PRESCRIPTION_KEYS),
-            "disclosures": {"classification": "advisory", "subaudible_below_db": driver.DRIVER_MIN_CUT_DB},
         },
         "blend": {
             "filters_are_a_total": blend_format["filters_are_a_total"],
