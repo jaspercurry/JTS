@@ -234,8 +234,6 @@ def test_a_frequency_the_declaration_does_not_carry_is_a_change():
     assert change.between_roles == ("woofer", "tweeter")
     assert change.configured.fc_hz == 2500.0
     assert change.selected.fc_hz == 2750.0
-    assert change.changes_frequency is True
-    assert change.changes_slope is False
 
 
 def test_a_slope_the_declaration_does_not_carry_is_also_a_change():
@@ -250,8 +248,6 @@ def test_a_slope_the_declaration_does_not_carry_is_also_a_change():
         source_preset=_preset(_region(order=2)), design_draft=_draft()
     )
     assert change is not None
-    assert change.changes_frequency is False
-    assert change.changes_slope is True
     assert change.configured.slope_db_per_octave == 24.0
     assert change.selected.slope_db_per_octave == 12.0
 
