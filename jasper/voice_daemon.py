@@ -941,10 +941,10 @@ class WakeLoop:
         report it identically: a barge-in only one of them counts is one
         nobody can debug from /state or the journal.
 
-        A turn whose provider owns acoustic interruption only arms here:
-        what the local detector scored is as likely to be the assistant's
-        own echo, so the turn flushes and this counts only once the
-        provider's own output agrees. See ADR-0456.
+        A turn whose provider owns acoustic interruption only arms and
+        measures here: what the local detector scored is as likely to be the
+        assistant's own echo, so it cuts nothing and counts nothing.
+        See ADR-0456.
         """
         turn = self._turns.turn
         if turn.continuous_input:
@@ -962,7 +962,6 @@ class WakeLoop:
     ) -> None:
         held_ms = None
         if pending_ms is not None:
-            self._record_barge_in(silero, sustained)
             held_ms = pending_ms + max(0, round((self._tts.expected_drain_at() - time.monotonic()) * 1000))
         log_event(
             logger, "barge.live_talkover", action=action, order=order,
