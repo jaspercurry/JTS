@@ -21,7 +21,7 @@ from jasper.cli.doctor import (
 )
 from jasper.cli.doctor._evidence import evidence
 from jasper.platform.doctor_contract import summarize
-from jasper.audio_routes.output_hardware import APPLE_USB_C_DONGLE_DEVICE_ID
+from jasper.audio_hardware.dac import APPLE_USB_C_DONGLE_ID
 
 from ._doctor_audio_runtime_fixtures import (
     _patch_status_reader,
@@ -506,7 +506,7 @@ def test_audio_runtime_plan_doctor_warns_on_shadowed_knob(monkeypatch):
     plan = audio_runtime_plan.build_audio_runtime_plan(
         base_env={"JASPER_CAMILLA_CHUNKSIZE": "512"},
         outputd_env={"JASPER_CAMILLA_CHUNKSIZE": "256"},
-        profile_id=APPLE_USB_C_DONGLE_DEVICE_ID,
+        profile_id=APPLE_USB_C_DONGLE_ID,
         route_mode="solo",
     )
     monkeypatch.setattr(

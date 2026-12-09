@@ -17,7 +17,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Mapping, cast
 
 from jasper.audio_hardware.dac import (
-    APPLE_USB_C_DONGLE_ID as APPLE_USB_C_DONGLE_DEVICE_ID,
+    APPLE_USB_C_DONGLE_ID,
     DUAL_APPLE_USB_C_DAC_4CH_ID,
     clock_domain_label_for as _dac_clock_domain_label_for,
     label_for as _dac_label_for,
@@ -130,7 +130,7 @@ class OutputChildDevice:
             )
         )
         child_device_id = normalize_output_device_id(
-            raw.get("device_id", APPLE_USB_C_DONGLE_DEVICE_ID)
+            raw.get("device_id", APPLE_USB_C_DONGLE_ID)
         )
         return cls(
             child_id=_require_id(
