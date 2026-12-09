@@ -201,7 +201,7 @@ pub(super) struct RingCounters {
     /// not the DAC, is the metronome — the free-running-reader shape
     /// [`PeriodPacer`] exists for.
     pub(super) clockless_paces: Arc<AtomicU64>,
-    /// Ring-stall log events (see [`RingOutput::stall_log`]) dropped because
+    /// Ring-stall and lane log events (see [`RingOutput::stall_log`]) dropped because
     /// `fanin-ring-log` was not keeping up or had exited. Every `try_send`
     /// failure counts (ADR-0254): a stall going undetected because its log
     /// line was silently lost is worse than a gauge that occasionally ticks.

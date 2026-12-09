@@ -5,7 +5,7 @@
 //! Configuration for the outputd daemon.
 
 use anyhow::{Context, Result};
-use jasper_env::{env_f32, env_i64, env_str, env_u32_positive_or_bail, env_u64};
+use jasper_env::{env_f32, env_str, env_u32_positive_or_bail, env_u64};
 use jasper_tts_protocol::{flush::DEFAULT_MAX_PENDING_FRAMES, loudness::AssistantLoudnessConfig};
 
 use crate::dac_content::ChannelPick;
@@ -190,12 +190,6 @@ pub struct Config {
     pub chip_ref_sample_rate: u32,
     pub chip_ref_period_frames: u32,
     pub chip_ref_buffer_frames: u32,
-    /// Observe-only label: the reconciler armed the chip-ref writer FOR DRIFT
-    /// MEASUREMENT on the software-AEC3 path, not for production chip-AEC. It
-    /// changes NO outputd behavior — the writer keys off `chip_ref_pcm` — and
-    /// only lets `/state` self-describe why the writer is running.
-    pub chip_ref_observe: bool,
-    pub chip_ref_tee_path: Option<String>,
     pub reference_udp_target: Option<String>,
     pub control_socket_path: Option<String>,
     /// Bonded-member return ring, armed by `jasper-grouping-reconcile`
@@ -255,7 +249,7 @@ pub struct Config {
 impl Config {
     pub fn from_env() -> Result<Self> {
         let backend = parse_backend()?;
-        let sample_rate = parse_sample_rate()?;
+        let sample_rate = SAMPLE_RATE;
         let sink_mode = parse_sink_mode()?;
         let period_frames =
             env_u32_positive_or_bail("JASPER_OUTPUTD_PERIOD_FRAMES", DEFAULT_PERIOD_FRAMES)?;
@@ -315,7 +309,7 @@ impl Config {
             active_lane,
             sink_mode,
         )?;
-        let config = Self {
+        Ok(Self {
             backend,
             sink_mode,
             content_channels,
@@ -334,8 +328,6 @@ impl Config {
             chip_ref_sample_rate,
             chip_ref_period_frames,
             chip_ref_buffer_frames,
-            chip_ref_observe: env_bool("JASPER_OUTPUTD_CHIP_REF_OBSERVE", false)?,
-            chip_ref_tee_path: env_optional("JASPER_OUTPUTD_CHIP_REF_TEE_PATH"),
             reference_udp_target: env_optional("JASPER_OUTPUTD_REFERENCE_UDP_TARGET"),
             control_socket_path: env_optional("JASPER_OUTPUTD_CONTROL_SOCKET"),
             dac_content_ring,
@@ -347,11 +339,7 @@ impl Config {
             assistant_loudness: AssistantLoudnessConfig::from_env()?,
             active_lane,
             ring_active_endpoint,
-        };
-        if config.chip_ref_tee_path.is_some() && config.chip_ref_pcm.is_none() {
-            anyhow::bail!("JASPER_OUTPUTD_CHIP_REF_TEE_PATH requires JASPER_OUTPUTD_CHIP_REF_PCM");
-        }
-        Ok(config)
+        })
     }
 }
 
@@ -371,18 +359,6 @@ fn parse_backend() -> Result<BackendMode> {
         }
     };
     Ok(backend)
-}
-
-fn parse_sample_rate() -> Result<u32> {
-    let sample_rate = env_u32_positive_or_bail("JASPER_OUTPUTD_SAMPLE_RATE", SAMPLE_RATE)?;
-    if sample_rate != SAMPLE_RATE {
-        anyhow::bail!(
-            "JASPER_OUTPUTD_SAMPLE_RATE={} is unsupported; outputd core is fixed at {} Hz",
-            sample_rate,
-            SAMPLE_RATE
-        );
-    }
-    Ok(sample_rate)
 }
 
 fn parse_sink_mode() -> Result<SinkMode> {
@@ -447,7 +423,7 @@ fn parse_chip_ref_geometry(sample_rate: u32) -> Result<(u32, u32, u32)> {
     )?;
     if sample_rate % chip_ref_sample_rate != 0 {
         anyhow::bail!(
-            "JASPER_OUTPUTD_CHIP_REF_SAMPLE_RATE={} must divide JASPER_OUTPUTD_SAMPLE_RATE={} for exact chip-reference downsampling",
+            "JASPER_OUTPUTD_CHIP_REF_SAMPLE_RATE={} must divide the {} Hz core rate for exact chip-reference downsampling",
             chip_ref_sample_rate,
             sample_rate
         );
@@ -528,17 +504,11 @@ fn parse_composite_dac(sink_mode: SinkMode) -> Result<(Option<String>, Option<St
             "JASPER_OUTPUTD_SINK=composite requires distinct JASPER_OUTPUTD_DUAL_DAC_A_PCM and JASPER_OUTPUTD_DUAL_DAC_B_PCM"
         );
     }
-    let dual_max_delay_delta_frames = env_i64(
-        "JASPER_OUTPUTD_DUAL_MAX_DELAY_DELTA_FRAMES",
+    Ok((
+        dual_dac_a_pcm,
+        dual_dac_b_pcm,
         DEFAULT_DUAL_MAX_DELAY_DELTA_FRAMES,
-    )?;
-    if dual_max_delay_delta_frames < 0 {
-        anyhow::bail!(
-            "JASPER_OUTPUTD_DUAL_MAX_DELAY_DELTA_FRAMES={} must be >= 0",
-            dual_max_delay_delta_frames
-        );
-    }
-    Ok((dual_dac_a_pcm, dual_dac_b_pcm, dual_max_delay_delta_frames))
+    ))
 }
 
 fn parse_dac_content(
@@ -888,8 +858,6 @@ mod tests {
             assert_eq!(cfg.chip_ref_period_frames, DEFAULT_CHIP_REF_PERIOD_FRAMES);
             assert_eq!(cfg.chip_ref_buffer_frames, DEFAULT_CHIP_REF_BUFFER_FRAMES);
             assert!(cfg.chip_ref_pcm.is_none());
-            assert!(!cfg.chip_ref_observe);
-            assert!(cfg.chip_ref_tee_path.is_none());
             assert!(cfg.reference_udp_target.is_none());
             assert!(cfg.control_socket_path.is_none());
             // The solo contract: the round-trip lane is off.
@@ -1314,11 +1282,6 @@ mod tests {
                 ("JASPER_OUTPUTD_CHIP_REF_SAMPLE_RATE", Some("16000")),
                 ("JASPER_OUTPUTD_CHIP_REF_PERIOD_FRAMES", Some("320")),
                 ("JASPER_OUTPUTD_CHIP_REF_BUFFER_FRAMES", Some("1280")),
-                ("JASPER_OUTPUTD_CHIP_REF_OBSERVE", Some("1")),
-                (
-                    "JASPER_OUTPUTD_CHIP_REF_TEE_PATH",
-                    Some("/tmp/outputd-chip-ref.s16le"),
-                ),
                 (
                     "JASPER_OUTPUTD_REFERENCE_UDP_TARGET",
                     Some("127.0.0.1:9891"),
@@ -1335,30 +1298,7 @@ mod tests {
                 assert_eq!(cfg.chip_ref_sample_rate, 16_000);
                 assert_eq!(cfg.chip_ref_period_frames, 320);
                 assert_eq!(cfg.chip_ref_buffer_frames, 1280);
-                assert!(cfg.chip_ref_observe);
-                assert_eq!(
-                    cfg.chip_ref_tee_path.as_deref(),
-                    Some("/tmp/outputd-chip-ref.s16le")
-                );
                 assert_eq!(cfg.reference_udp_target.as_deref(), Some("127.0.0.1:9891"));
-            },
-        );
-    }
-
-    #[test]
-    fn chip_ref_tee_requires_chip_ref_pcm() {
-        with_env(
-            &[
-                ("JASPER_OUTPUTD_CHIP_REF_PCM", None),
-                (
-                    "JASPER_OUTPUTD_CHIP_REF_TEE_PATH",
-                    Some("/tmp/outputd-chip-ref.s16le"),
-                ),
-            ],
-            || {
-                let err = Config::from_env().unwrap_err().to_string();
-                assert!(err.contains("JASPER_OUTPUTD_CHIP_REF_TEE_PATH"), "{err}");
-                assert!(err.contains("JASPER_OUTPUTD_CHIP_REF_PCM"), "{err}");
             },
         );
     }
@@ -1400,16 +1340,18 @@ mod tests {
             ("OFF", false),
             ("", false),
         ] {
-            with_env(&[("JASPER_OUTPUTD_CHIP_REF_OBSERVE", Some(raw))], || {
-                let cfg = Config::from_env().unwrap();
-                assert_eq!(cfg.chip_ref_observe, want, "{raw:?}");
+            with_env(&[("JASPER_OUTPUTD_TEST_MARKER", Some(raw))], || {
+                assert_eq!(
+                    env_bool("JASPER_OUTPUTD_TEST_MARKER", false).unwrap(),
+                    want,
+                    "{raw:?}"
+                );
             });
         }
         for key in [
             "JASPER_OUTPUTD_DAC_CONTENT_LANE",
             "JASPER_OUTPUTD_ACTIVE_LANE",
             "JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT",
-            "JASPER_OUTPUTD_CHIP_REF_OBSERVE",
         ] {
             for bad in ["enabled", "2"] {
                 with_env(&[(key, Some(bad))], || {
@@ -1755,24 +1697,6 @@ mod tests {
             || {
                 let err = Config::from_env().unwrap_err();
                 assert!(err.to_string().contains("requires distinct"));
-            },
-        );
-    }
-
-    #[test]
-    fn dual_apple_sink_rejects_negative_delay_delta_budget() {
-        with_env(
-            &[
-                ("JASPER_OUTPUTD_SINK", Some("composite")),
-                ("JASPER_OUTPUTD_DUAL_DAC_A_PCM", Some("hw:CARD=A,DEV=0")),
-                ("JASPER_OUTPUTD_DUAL_DAC_B_PCM", Some("hw:CARD=B,DEV=0")),
-                ("JASPER_OUTPUTD_DUAL_MAX_DELAY_DELTA_FRAMES", Some("-1")),
-            ],
-            || {
-                let err = Config::from_env().unwrap_err();
-                assert!(err
-                    .to_string()
-                    .contains("JASPER_OUTPUTD_DUAL_MAX_DELAY_DELTA_FRAMES"));
             },
         );
     }

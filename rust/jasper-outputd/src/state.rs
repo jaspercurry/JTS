@@ -213,10 +213,9 @@ pub struct OutputdState {
     // ring's own health lives in the `shm_ring` block below and the return
     // lane's in `dac_content`.
     content_bridge_mode: String,
-    // PROTOTYPE (latency/ring-proto-shm): SHM ping-pong ring reader health.
-    // `shm_ring_path` is Some iff JASPER_OUTPUTD_CONTENT_BRIDGE=shm_ring; the
-    // block is enabled:false with no further fields otherwise (default-off,
-    // zero noise). Counters mirror jasper_ring::RingMetrics.
+    // SHM ping-pong ring reader health. `shm_ring_path` is Some iff the
+    // content source is the shm ring; the block is enabled:false with no
+    // further fields otherwise. Counters mirror jasper_ring::RingMetrics.
     shm_ring_path: Option<String>,
     shm_ring_slots: AtomicU64,
     shm_ring_slot_frames: AtomicU64,
@@ -300,12 +299,6 @@ pub struct OutputdState {
     // and the only contender is a /state read a couple of times a second which
     // copies out and releases before it formats anything.
     chip_ref_writes: Mutex<ChipRefWriteRing>,
-    // Observe-only label (chip-AEC Layer 0): true when the reconciler armed
-    // the chip-ref writer purely to MEASURE drift on the DAC playout clock (vs nominal)
-    // (not for production chip-AEC). Set once at construction from config;
-    // changes no behavior — surfaced in the aec_clock block so /state can
-    // self-describe why the chip-ref writer is running.
-    chip_ref_observe: bool,
     // Passive SRO (sample-rate-offset) drift estimator (chip-AEC Layer 0).
     // Ticked from `mark_chip_ref_write` — i.e. wherever the chip-ref delay is
     // already sampled — reading the already-stored DAC counters. Observe-only:
@@ -420,7 +413,6 @@ impl OutputdState {
             content_buffer_frames: AtomicU64::new(config.period_frames as u64),
             dac_buffer_frames: AtomicU64::new(config.dac_buffer_frames as u64),
             content_bridge_mode: config.content_bridge_mode.as_str().to_string(),
-            // PROTOTYPE SHM ring reader health.
             shm_ring_path: config.shm_ring.clone(),
             shm_ring_slots: AtomicU64::new(
                 config
@@ -480,7 +472,6 @@ impl OutputdState {
             chip_ref_last_enqueued_reference_sequence: AtomicU64::new(OPTIONAL_U64_NONE),
             chip_ref_last_written_reference_sequence: AtomicU64::new(OPTIONAL_U64_NONE),
             chip_ref_writes: Mutex::new(ChipRefWriteRing::new()),
-            chip_ref_observe: config.chip_ref_observe,
             sro_estimator: Mutex::new(SroEstimator::new()),
             sro_last_fed_chip_ref_frames: AtomicU64::new(0),
             content_frames_read: AtomicU64::new(0),
@@ -807,7 +798,7 @@ impl OutputdState {
             .store(metrics.fifo_periods, Ordering::Relaxed);
     }
 
-    /// PROTOTYPE (latency/ring-proto-shm): publish the SHM ring reader's
+    /// Publish the SHM ring reader's
     /// per-period metrics for `/state.shm_ring`. No-op cost when the ring is
     /// unconfigured (the caller only calls this in the ShmRing arm).
     pub fn mark_shm_ring(&self, metrics: RingMetrics) {
@@ -1022,8 +1013,6 @@ pub(crate) mod tests {
             chip_ref_sample_rate: 16_000,
             chip_ref_period_frames: 320,
             chip_ref_buffer_frames: 4096,
-            chip_ref_observe: false,
-            chip_ref_tee_path: None,
             reference_udp_target: None,
             control_socket_path: None,
             dac_content_ring: None,
@@ -1145,7 +1134,6 @@ pub(crate) mod tests {
                 shm_ring: Some("/dev/shm/jts-ring/active-content.ring".to_string()),
                 chip_ref_pcm: Some("hw:CARD=Array,DEV=0".to_string()),
                 reference_udp_target: Some("127.0.0.1:18200".to_string()),
-                chip_ref_observe: true,
                 ..dual_test_config()
             },
         ] {
@@ -1253,7 +1241,7 @@ pub(crate) mod tests {
             capture(&state);
         }
         assert!(expected.next().is_none());
-        assert_eq!(hash, 17_509_113_329_446_784_856);
+        assert_eq!(hash, 11_078_760_885_781_138_381);
     }
 
     #[test]
@@ -1437,12 +1425,11 @@ pub(crate) mod tests {
         // pinned on the Python side, by
         // `test_python_status_reads_match_the_rust_emitters_nesting` in
         // tests/test_wire_contracts.py. Built on the box shape
-        // that emits every optional block (chip-reference writer armed and
-        // observing, UDP reference target set) so no key is missing merely because
-        // its section was not reached.
+        // that emits every optional block (chip-reference writer armed, UDP
+        // reference target set) so no key is missing merely because its
+        // section was not reached.
         let cfg = Config {
             chip_ref_pcm: Some("plughw:CARD=Array,DEV=0".to_string()),
-            chip_ref_observe: true,
             reference_udp_target: Some("127.0.0.1:9891".to_string()),
             ..test_config()
         };
@@ -1513,7 +1500,6 @@ pub(crate) mod tests {
             "sro_estimator_status",
             "verdict",
             "verdict_reason",
-            "observe",
             "latency",
             "dac_presentation_ms",
             "playback_queue_ms",
@@ -2415,8 +2401,6 @@ pub(crate) mod tests {
             r#""aec_clock":{"chip_ref_sro_ppm":null"#,
             r#""sro_estimator_status":"observing""#,
             r#""verdict":"fallback""#,
-            // Observe mode is off in test_config (default).
-            r#""observe":false"#,
             r#""latency":{"dac_presentation_ms":null"#,
             // test_config dac_buffer_frames=3072 / 48000 → 64 ms.
             r#""playback_queue_ms":64.000"#,
@@ -2424,28 +2408,6 @@ pub(crate) mod tests {
         ] {
             assert!(j.contains(needle), "missing {needle} in {j}");
         }
-    }
-
-    #[test]
-    fn snapshot_json_aec_clock_observe_reflects_config() {
-        // The `observe` label is a pure passthrough of config.chip_ref_observe
-        // (set by the reconciler when it armed the chip-ref writer for drift
-        // MEASUREMENT on the DAC playout clock (vs nominal)). It changes no behavior; this
-        // pins both polarities so the wire contract can't silently drop it.
-        let off = OutputdState::new(&test_config());
-        assert!(
-            off.snapshot_json().contains(r#""observe":false"#),
-            "observe must be false when config.chip_ref_observe is off"
-        );
-        let cfg_on = Config {
-            chip_ref_observe: true,
-            ..test_config()
-        };
-        let on = OutputdState::new(&cfg_on);
-        assert!(
-            on.snapshot_json().contains(r#""observe":true"#),
-            "observe must be true when config.chip_ref_observe is on"
-        );
     }
 
     #[test]

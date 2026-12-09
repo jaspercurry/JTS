@@ -5,12 +5,14 @@
 //! The daemon's one off-thread log writer, `fanin-ring-log`. A SCHED_FIFO
 //! thread hands its log events here instead of formatting or writing them.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender};
 use std::sync::Arc;
 
 use jasper_tts_protocol::loudness::{AssistantGainDecision, SegmentKind};
 use log::{info, warn};
 
+use crate::lane_resampler::RefillEdge;
 use crate::mixer::ring_output::{format_ring_stall_event, RingStallEvent};
 use crate::tts::log_assistant_loudness_decision;
 
@@ -62,6 +64,73 @@ pub(crate) enum FaninLogEvent {
         segment: u64,
         queued_frames_at_resume: u64,
     },
+    /// A lane edge from the mixer thread; `label` is the lane's `INPUT_LANES` name.
+    Lane {
+        label: &'static str,
+        event: LaneEvent,
+    },
+}
+
+/// Mixer-thread lane edges: xruns, wake ramps, catch-up drops, USB direct
+/// transitions and cushion refill.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum LaneEvent {
+    Xrun {
+        count: u64,
+        suppressed: u64,
+    },
+    DirectXrun {
+        count: u64,
+        op: &'static str,
+        suppressed: u64,
+    },
+    WakeRamp,
+    Catchup {
+        discarded_frames: u64,
+        avail_frames: i64,
+        target_frames: usize,
+        events: u64,
+        total_resync_frames: u64,
+    },
+    DirectAbsent {
+        retry_periods: u64,
+    },
+    DirectZombieReopen {
+        reopens: u64,
+        zero_avail_periods: u64,
+    },
+    DirectCardGenerationReopen {
+        card_gen_reopens: u64,
+    },
+    DirectReopened {
+        buffer_frames: u32,
+        opens: u64,
+        retries: u64,
+    },
+    DirectDrainStats {
+        drains: u64,
+        mean_avail: f64,
+        max_avail: u64,
+        hist: [u64; 6],
+    },
+    DecayRefill(RefillEdge),
+}
+
+/// One lane's sender into `fanin-ring-log`. Drops count into the ring's
+/// `stall_log_dropped` gauge, the one drop gauge for mixer-thread events.
+pub(crate) struct LaneLog {
+    pub(crate) label: &'static str,
+    pub(crate) tx: SyncSender<FaninLogEvent>,
+    pub(crate) dropped: Arc<AtomicU64>,
+}
+
+impl LaneLog {
+    pub(crate) fn send(&self, event: LaneEvent) {
+        let label = self.label;
+        send_drop_counted(&self.tx, FaninLogEvent::Lane { label, event }, || {
+            self.dropped.fetch_add(1, Ordering::Relaxed);
+        });
+    }
 }
 
 /// Drain `RingOutput::stall_log` off the SCHED_FIFO mixer thread: format and
@@ -69,7 +138,7 @@ pub(crate) enum FaninLogEvent {
 /// allocation in [`format_ring_stall_event`]/`log_assistant_loudness_decision`
 /// and the synchronous write to journald's socket both happen here instead of
 /// on the audio thread (issue #4787).
-pub(crate) fn run_ring_stall_log_writer(receiver: Receiver<FaninLogEvent>) {
+pub(crate) fn run_ring_stall_log_writer(receiver: Receiver<FaninLogEvent>, direct_device: String) {
     for event in receiver {
         match event {
             FaninLogEvent::RingStall(
@@ -106,6 +175,77 @@ pub(crate) fn run_ring_stall_log_writer(receiver: Receiver<FaninLogEvent>) {
                     frames, ms, segment, queued_frames_at_resume,
                 );
             }
+            FaninLogEvent::Lane { label, event } => log_lane_event(label, &direct_device, event),
+        }
+    }
+}
+
+fn log_lane_event(label: &str, device: &str, event: LaneEvent) {
+    match event {
+        LaneEvent::Xrun { count, suppressed } => warn!(
+            "event=fanin.xrun source=input label={} count={} suppressed={}",
+            label, count, suppressed,
+        ),
+        LaneEvent::DirectXrun {
+            count,
+            op,
+            suppressed,
+        } => warn!(
+            "event=fanin.xrun source=input label={} count={} op={} suppressed={} (usb_direct lane)",
+            label, count, op, suppressed,
+        ),
+        LaneEvent::WakeRamp => info!("event=fanin.lane_wake_ramp label={}", label),
+        LaneEvent::Catchup {
+            discarded_frames,
+            avail_frames,
+            target_frames,
+            events,
+            total_resync_frames,
+        } => warn!(
+            "event=fanin.input.catchup label={} discarded_frames={} avail_frames={} \
+             target_frames={} events={} total_resync_frames={} \
+             (free-running lane drop-resync; not drop-free)",
+            label, discarded_frames, avail_frames, target_frames, events, total_resync_frames,
+        ),
+        LaneEvent::DirectAbsent { retry_periods } => warn!(
+            "event=fanin.usb_direct.absent device={} reason=runtime_loss (will retry ~every {} periods)",
+            device, retry_periods,
+        ),
+        LaneEvent::DirectZombieReopen {
+            reopens,
+            zero_avail_periods,
+        } => warn!(
+            "event=fanin.usb_direct.reopen device={} reason=zombie_handle reopens={} (avail=0 for ~{} periods after frames flowed; gadget rebuilt underneath — closing + re-opening the capture)",
+            device, reopens, zero_avail_periods,
+        ),
+        LaneEvent::DirectCardGenerationReopen { card_gen_reopens } => warn!(
+            "event=fanin.usb_direct.reopen device={} reason=card_generation card_gen_reopens={} (snd_pcm_status reported the open handle dead — ENODEV/Disconnected — while avail_update still returned Ok(0); gadget function rebuilt with no frames flowed — closing + re-opening the capture)",
+            device, card_gen_reopens,
+        ),
+        LaneEvent::DirectReopened {
+            buffer_frames,
+            opens,
+            retries,
+        } => info!(
+            "event=fanin.usb_direct.present device={} buffer_frames={} opens={} retries={} (reopened)",
+            device, buffer_frames, opens, retries,
+        ),
+        LaneEvent::DirectDrainStats {
+            drains,
+            mean_avail,
+            max_avail,
+            hist,
+        } => info!(
+            "event=fanin.direct.drain_stats device={} drains={} mean_avail={:.1} max_avail={} \
+             hist=[{},{},{},{},{},{}] (frames; buckets [0,64,128,192,256,320,+))",
+            device, drains, mean_avail, max_avail, hist[0], hist[1], hist[2], hist[3], hist[4], hist[5],
+        ),
+        LaneEvent::DecayRefill(RefillEdge::Enter { deficit_frames }) => info!(
+            "event=fanin.decay_refill state=enter reason=not_l0 deficit_frames={}",
+            deficit_frames,
+        ),
+        LaneEvent::DecayRefill(RefillEdge::Leave { periods }) => {
+            info!("event=fanin.decay_refill state=leave periods={}", periods);
         }
     }
 }
@@ -113,8 +253,6 @@ pub(crate) fn run_ring_stall_log_writer(receiver: Receiver<FaninLogEvent>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    use std::sync::atomic::{AtomicU64, Ordering};
 
     // ---- Bounded log channel (must never block the SCHED_FIFO work loop) ----
 
@@ -139,5 +277,31 @@ mod tests {
         drop(rx);
         send_drop_counted(&tx, event(), bump);
         assert_eq!(dropped.load(Ordering::Relaxed), 2);
+    }
+
+    #[test]
+    fn lane_log_ships_its_label_and_counts_a_full_channel() {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<FaninLogEvent>(1);
+        let log = LaneLog {
+            label: "usbsink",
+            tx,
+            dropped: Arc::new(AtomicU64::new(0)),
+        };
+        log.send(LaneEvent::Xrun {
+            count: 3,
+            suppressed: 0,
+        });
+        log.send(LaneEvent::WakeRamp);
+        assert_eq!(log.dropped.load(Ordering::Relaxed), 1);
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            FaninLogEvent::Lane {
+                label: "usbsink",
+                event: LaneEvent::Xrun {
+                    count: 3,
+                    suppressed: 0,
+                },
+            }
+        );
     }
 }

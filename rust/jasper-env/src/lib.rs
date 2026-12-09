@@ -60,16 +60,6 @@ pub fn env_i64(name: &str, default: i64) -> Result<i64> {
     env_parse(name, default, "an integer")
 }
 
-/// Read `name`, falling back to `fallback_name` when `name` is unset or blank,
-/// and to `default` when neither is set. The `u32` sibling of
-/// [`env_f32_fallback`], for a key that was renamed and kept its old spelling.
-pub fn env_u32_fallback(name: &str, fallback_name: &str, default: u32) -> Result<u32> {
-    match std::env::var(name) {
-        Ok(s) if !s.trim().is_empty() => env_u32(name, default),
-        _ => env_u32(fallback_name, default),
-    }
-}
-
 /// A strictly-positive dimension whose configured `0` fails the parse — both
 /// daemons' rates and frame counts, which each caller classes as EX_CONFIG.
 ///
@@ -208,31 +198,6 @@ mod tests {
         with_env("JTS_ENVCRATE_TEST_DIM", Some("-1"), || {
             assert!(env_u32_positive_or_bail("JTS_ENVCRATE_TEST_DIM", 256).is_err());
         });
-    }
-
-    #[test]
-    fn a_renamed_key_reads_its_fallback_spelling_only_while_unset_or_blank() {
-        for (new_raw, old_raw, expected) in [
-            (None, Some("11"), 11_u32),
-            (Some("  "), Some("11"), 11),
-            (Some("22"), Some("11"), 22),
-            (None, None, 33),
-        ] {
-            with_envs(
-                &[
-                    ("JTS_ENVCRATE_TEST_NEW", new_raw),
-                    ("JTS_ENVCRATE_TEST_OLD", old_raw),
-                ],
-                || {
-                    assert_eq!(
-                        env_u32_fallback("JTS_ENVCRATE_TEST_NEW", "JTS_ENVCRATE_TEST_OLD", 33)
-                            .unwrap(),
-                        expected,
-                        "new_raw={new_raw:?} old_raw={old_raw:?}"
-                    );
-                },
-            );
-        }
     }
 
     #[test]

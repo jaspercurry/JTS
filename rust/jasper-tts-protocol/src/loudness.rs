@@ -112,25 +112,21 @@ impl AssistantLoudnessConfig {
         }
 
         Ok(Self {
-            assistant_offset_lu: env_f32_fallback(
+            assistant_offset_lu: env_f32(
                 "JASPER_FANIN_ASSISTANT_OFFSET_LU",
-                "JASPER_OUTPUTD_ASSISTANT_OFFSET_LU",
                 loudness_defaults.assistant_offset_lu,
             )?,
             max_peak_dbfs,
-            fallback_source_lufs: env_f32_fallback(
+            fallback_source_lufs: env_f32(
                 "JASPER_FANIN_ASSISTANT_FALLBACK_SOURCE_LUFS",
-                "JASPER_OUTPUTD_ASSISTANT_FALLBACK_SOURCE_LUFS",
                 loudness_defaults.fallback_source_lufs,
             )?,
-            fallback_source_peak_dbfs: env_f32_fallback(
+            fallback_source_peak_dbfs: env_f32(
                 "JASPER_FANIN_ASSISTANT_FALLBACK_SOURCE_PEAK_DBFS",
-                "JASPER_OUTPUTD_ASSISTANT_FALLBACK_SOURCE_PEAK_DBFS",
                 loudness_defaults.fallback_source_peak_dbfs,
             )?,
-            default_tts_envelope_lufs: env_f32_fallback(
+            default_tts_envelope_lufs: env_f32(
                 "JASPER_FANIN_ASSISTANT_DEFAULT_TTS_ENVELOPE_LUFS",
-                "JASPER_OUTPUTD_ASSISTANT_DEFAULT_SILENCE_TARGET_LUFS",
                 loudness_defaults.default_tts_envelope_lufs,
             )?,
             content_silence_lufs: env_f32_fallback(
