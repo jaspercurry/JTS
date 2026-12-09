@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
 from pathlib import Path
 
 import pytest
@@ -140,3 +141,55 @@ def test_session_volume_not_ready_blocks_before_readmit():
     with pytest.raises(SessionVolumePlanError):
         _run(program, boundary, FakePlan(ready=False))
     assert boundary.order == []  # assert_ready runs first, before readmit
+
+
+def test_aplay_plays_the_exact_bytes_the_admission_evaluated(tmp_path, monkeypatch):
+    """The bytes checked are the bytes played: a WAV replaced on disk after
+    admission does not reach aplay."""
+    from jasper.active_speaker import program_admission
+    from jasper.active_speaker.crossover_v2.composition import bind_program_playback_seams
+    from jasper.dsp_control import dsp_apply
+
+    program = _program()
+    wav_path = tmp_path / "program.wav"
+    wav_path.write_bytes(b"RIFF admitted bytes")
+    evaluated: list[bytes] = []
+    played: list[bytes] = []
+
+    def readmit(_program, wav, **_kwargs):
+        evaluated.append(wav.read())
+        wav_path.write_bytes(b"RIFF louder bytes written after admission")
+        return _admission(program)
+
+    class _ExitedAplay:
+        returncode = 0
+        stderr = None
+
+        async def wait(self):
+            return 0
+
+    async def aplay(*argv, pass_fds, **_kwargs):
+        fd = int(argv[-1].removeprefix("/proc/self/fd/"))
+        assert fd in pass_fds
+        played.append(os.pread(fd, 1 << 16, 0))
+        return _ExitedAplay()
+
+    class Cam:
+        async def normalize_config_raw(self, text, **_kwargs):
+            return text
+
+        async def get_active_config_raw(self, **_kwargs):
+            return "program: graph\n"
+
+    monkeypatch.setattr(program_admission, "readmit_program_from_wav", readmit)
+    monkeypatch.setattr(dsp_apply, "dsp_writer_lock", lambda *a, **kw: contextlib.nullcontext())
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", aplay)
+    seams = bind_program_playback_seams(
+        Cam(), artifact=object(), config_dir=str(tmp_path), program=program,
+        wav_path=str(wav_path), topology=object(), safety_profile={}, role_targets={},
+        session_volume_db=-65.0, graph_yaml="program: graph\n",
+    )
+
+    asyncio.run(play_program(program, session_volume_plan=FakePlan(), **seams))
+
+    assert played == evaluated == [b"RIFF admitted bytes"]

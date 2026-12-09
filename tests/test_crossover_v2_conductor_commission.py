@@ -86,7 +86,6 @@ def test_bind_program_playback_seams_is_the_play_transaction_and_confirms_strict
     cam = _FakeCam()
     seams = bind_program_playback_seams(
         cam,
-        bundle_dir=str(tmp_path),
         artifact=object(),
         config_dir=str(tmp_path),
         program=_dummy_program(),

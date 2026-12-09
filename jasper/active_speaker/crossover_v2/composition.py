@@ -14,6 +14,7 @@ constructs the same engine and must not pull the web host in.
 from __future__ import annotations
 
 import asyncio
+import io
 import logging
 from dataclasses import replace
 from functools import partial
@@ -120,7 +121,6 @@ async def confirm_graph_is_live(cam: Any, submitted_yaml: str) -> None:
 def bind_program_playback_seams(
     cam: Any,
     *,
-    bundle_dir: str,
     artifact: Any,
     config_dir: str,
     program: "ExcitationProgram",
@@ -141,8 +141,9 @@ def bind_program_playback_seams(
     Returns the keyword mapping ``play_program(program,
     session_volume_plan=..., **bind_program_playback_seams(...))`` consumes.
     ``writer_lock`` is held across the play so no other DSP writer can replace
-    the measurement graph mid-capture; ``readmit`` re-reads the WAV bytes fresh
-    rather than trusting the composed program.
+    the measurement graph mid-capture. ``readmit`` reads the WAV once and admits
+    those bytes rather than the composed program; ``play_wav`` plays only bytes
+    an allowed admission read.
     """
     from jasper.dsp_control.dsp_apply import dsp_writer_lock  # lazy: test_crossover_v2_program_transaction patches dsp_apply.dsp_writer_lock
 
@@ -155,30 +156,40 @@ def bind_program_playback_seams(
     if not graph_yaml:
         raise ValueError("playback requires its installed measurement graph")
 
+    admitted: bytes | None = None
+
     async def _play_wav() -> Any:
+        wav = admitted
+        if wav is None:
+            raise ProgramPlaybackError("program bytes were not admitted")
         await confirm_graph_is_live(cam, graph_yaml)
         if before_play is not None:
             await before_play(program, artifact, phase or program.phase)
-        play = partial(verified_program_aplay, bundle_dir, artifact, timeout_s=timeout_s)
+        play = partial(verified_program_aplay, wav, wav_path, timeout_s=timeout_s)
         observer = playback_observer.get()
         return await observer(program, play) if observer else await play()
 
-    async def _readmit() -> Any:
+    def _admit() -> tuple[bytes, Any]:
+        wav = Path(wav_path).read_bytes()
         arguments = dict(
             topology=topology,
             safety_profile=safety_profile,
             role_targets=role_targets,
             session_volume_db=session_volume_db,
         )
-        readmit: Callable[[], Any]
         if not summed:
-            readmit = partial(readmit_program_from_wav, program, wav_path, **arguments)
-        else:
-            readmit = partial(
-                readmit_summed_program_from_wav, program, wav_path,
-                graph_yaml=graph_yaml, graph_evidence=graph_evidence, **arguments,
-            )
-        return await asyncio.to_thread(readmit)
+            return wav, readmit_program_from_wav(program, io.BytesIO(wav), **arguments)
+        return wav, readmit_summed_program_from_wav(
+            program, io.BytesIO(wav),
+            graph_yaml=graph_yaml, graph_evidence=graph_evidence, **arguments,
+        )
+
+    async def _readmit() -> Any:
+        nonlocal admitted
+        admitted = None
+        wav, admission = await asyncio.to_thread(_admit)
+        admitted = wav if admission.allowed else None
+        return admission
 
     return {
         "play_wav": _play_wav,
@@ -250,7 +261,7 @@ def bind_program_composer(
 
         artifact = await asyncio.to_thread(render)
         return ProgramForStimulus(program, bind_program_playback_seams(
-            cam_factory(), bundle_dir=str(bundle_dir), artifact=artifact,
+            cam_factory(), artifact=artifact,
             config_dir=config_dir, program=program, wav_path=str(wav_path),
             topology=topology, safety_profile=safety_profile,
             role_targets=role_targets, session_volume_db=level_db,

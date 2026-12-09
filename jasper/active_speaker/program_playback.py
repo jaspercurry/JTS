@@ -5,7 +5,7 @@
 """Play an admitted excitation artifact under the shared DSP writer lock.
 
 The session owns volume and graph selection. Bound playback seams prove the
-selected graph and fader live before emitting the verified WAV.
+selected graph and fader live before emitting the admitted WAV bytes.
 """
 
 from __future__ import annotations
@@ -17,11 +17,9 @@ from pathlib import Path
 from typing import Awaitable, Callable
 
 from jasper.audio_measurement.correction_lane import correction_play_device
-from jasper.audio_measurement.evidence_identity import ArtifactIdentity
 from jasper.audio_measurement.admission.playback import (
     PlaybackResult,
-    play_verified_wav,
-    verified_wav_source,
+    play_wav_bytes,
 )
 from jasper.audio_measurement.program import ExcitationProgram
 from jasper.platform.log_event import log_event
@@ -60,23 +58,22 @@ class ProgramPlaybackResult:
 
 
 async def verified_program_aplay(
-    bundle_dir: str | Path,
-    artifact: ArtifactIdentity,
+    wav: bytes,
+    wav_path: str | Path,
     *,
     alsa_device: str | None = None,
     timeout_s: float,
 ) -> PlaybackResult:
-    """The production ``play_wav`` seam: verified-aplay of the program WAV.
+    """The production ``play_wav`` seam: aplay of the admitted program bytes ``wav``.
 
     ``alsa_device=None`` resolves the correction lane's CURRENT transport per
     call; a def-time default would freeze the device at import and ignore an arm.
     """
     if alsa_device is None:
         alsa_device = correction_play_device()
-    async with verified_wav_source(bundle_dir, artifact) as source:
-        return await play_verified_wav(
-            source, alsa_device=alsa_device, timeout_s=timeout_s
-        )
+    return await play_wav_bytes(
+        wav, wav_path=Path(wav_path), alsa_device=alsa_device, timeout_s=timeout_s
+    )
 
 
 async def play_program(

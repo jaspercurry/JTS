@@ -640,7 +640,7 @@ def _drive(
     if played is None:
         played = []
 
-    async def emit(bundle_dir, artifact, *, timeout_s):
+    async def emit(wav, wav_path, *, timeout_s):
         assert cam.locked
         played.append(phase)
         if on_emit is not None:
@@ -650,7 +650,7 @@ def _drive(
     monkeypatch.setattr(program_playback, "verified_program_aplay", emit)
     monkeypatch.setattr(measurement_emit, "measurement_graph_evidence", lambda **kw: {})
     monkeypatch.setattr(dsp_apply, "dsp_writer_lock", lambda *a, **kw: _Window(cam))
-    monkeypatch.setattr(program_mod, "write_program_wav", lambda path, program: None)
+    monkeypatch.setattr(program_mod, "write_program_wav", lambda path, program: open(path, "wb").close())
     for name in ("readmit_program_from_wav", "readmit_summed_program_from_wav"):
         monkeypatch.setattr(
             program_admission, name,
