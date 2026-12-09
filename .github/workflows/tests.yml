@@ -178,11 +178,11 @@ jobs:
             shell_files+=("$f")
             bash -n "$f"
           done < <(git ls-files deploy scripts)
-          # Floor 95: losing a whole pathspec (scripts ~48 files,
-          # deploy ~54) lands well under it; small-path losses are
+          # Floor 70: losing a whole pathspec (scripts ~34 files,
+          # deploy ~60) lands well under it; small-path losses are
           # what the required pins below catch.
-          if (( ${#shell_files[@]} < 95 )); then
-            echo "expected at least 95 tracked shell files, found ${#shell_files[@]}" >&2
+          if (( ${#shell_files[@]} < 70 )); then
+            echo "expected at least 70 tracked shell files, found ${#shell_files[@]}" >&2
             printf 'selected: %s\n' "${shell_files[@]}" >&2
             exit 1
           fi

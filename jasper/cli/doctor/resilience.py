@@ -23,7 +23,6 @@ from jasper.platform.service_units import (
     SHAIRPORT_SYNC_SERVICE,
     USB_HCD_RECOVER_UNIT,
     unit_unstable,
-    unit_uptime_sec,
 )
 from ...voice.input_presence import voice_parked_no_mic
 from ...voice.provider_state import read_active_provider_state
@@ -65,15 +64,6 @@ REASON_VOICE_UNIT_INACTIVE_PAIRED_REMOTE = "voice_unit_inactive_paired_remote"
 REASON_VOICE_UNIT_NO_PROVIDER = "voice_unit_no_provider_configured"
 
 REASON_SIGNAL_PATH_UNOBSERVED = "signal_path_unobserved"
-
-REASON_SUPERVISOR_ISSUES = "supervisor_issues"
-REASON_CONTROL_UNAVAILABLE = "supervisor_snapshots_control_unavailable"
-REASON_SUPERVISOR_COUNTERS_RESET = "supervisor_counters_reset"
-
-# A jasper-control restart wipes every supervisor counter with no marker
-# of its own; within this window afterward, a quiet row says so instead
-# of reading as settled history. A nonzero counter gets no such grace.
-_RESET_WINDOW_SEC = 300.0
 
 REASON_SNAPSHOT_UNAVAILABLE = "supply_voltage_snapshot_unavailable"
 REASON_SUPPLY_VOLTAGE_SAMPLER_STALE = "supply_voltage_sampler_stale"
@@ -409,115 +399,6 @@ def check_voice_unit_running() -> CheckResult:
         "which of the parking exits it took (66 = mic could not be opened); "
         "otherwise `systemctl start jasper-voice`.",
         reason=REASON_VOICE_UNIT_INACTIVE,
-    )
-
-
-def _int_field(snapshot: dict[str, Any], key: str) -> int:
-    try:
-        return int(snapshot.get(key) or 0)
-    except (TypeError, ValueError):
-        return 0
-
-
-def _classify_supervisor_snapshots(
-    resilience: dict[str, Any], *, control_uptime_sec: float | None = None,
-) -> CheckResult:
-    """Classify ``/state.resilience`` supervisor snapshots, so a
-    non-converging repair loop is visible during one-shot diagnostics too.
-    """
-    issues: list[str] = []
-
-    shairport = resilience.get("shairport")
-    if isinstance(shairport, dict) and shairport.get("enabled") is not False:
-        consecutive = _int_field(shairport, "consecutive_failures")
-        restarts = _int_field(shairport, "restart_count")
-        suppressed = _int_field(shairport, "suppressed_count")
-        if consecutive:
-            issues.append(f"shairport probe failing consecutive={consecutive}")
-        if restarts:
-            issues.append(f"shairport supervisor restarts={restarts}")
-        if suppressed:
-            issues.append(f"shairport restart suppressed={suppressed}")
-
-    grouping = resilience.get("grouping_supervisor")
-    if isinstance(grouping, dict) and grouping.get("enabled") is not False:
-        consecutive = _int_field(grouping, "consecutive_starved")
-        if grouping.get("last_poll_starved") is True or consecutive:
-            issues.append(f"grouping lane starved consecutive={consecutive}")
-        kicks = _int_field(grouping, "kick_count")
-        rate_limited = _int_field(grouping, "rate_limited_count")
-        if kicks:
-            issues.append(f"grouping reconciler kicks={kicks}")
-        if rate_limited:
-            issues.append(f"grouping reconciler kick rate-limited={rate_limited}")
-        binding = grouping.get("binding")
-        if isinstance(binding, dict):
-            failed = _int_field(binding, "failed_total")
-            if failed:
-                issues.append(f"grouping snapcast binding repair failures={failed}")
-        reassert = grouping.get("reassert")
-        if isinstance(reassert, dict):
-            failed = _int_field(reassert, "failed_total")
-            if failed:
-                issues.append(f"grouping peer reassert failures={failed}")
-            if reassert.get("last_ok") is False:
-                detail = str(reassert.get("last_detail") or "failed")
-                issues.append(f"grouping peer reassert last failed: {detail}")
-
-    system = resilience.get("system_supervisor")
-    if isinstance(system, dict) and system.get("enabled") is not False:
-        consecutive = _int_field(system, "consecutive_failures")
-        reboots = _int_field(system, "reboot_count")
-        suppressed = _int_field(system, "suppressed_count")
-        failed_probe = str(system.get("last_failed_probe") or "")
-        if consecutive:
-            suffix = f" last_failed={failed_probe}" if failed_probe else ""
-            issues.append(f"system supervisor probe failing consecutive={consecutive}{suffix}")
-        if reboots:
-            issues.append(f"system supervisor reboots={reboots}")
-        if suppressed:
-            issues.append(f"system supervisor reboot suppressed={suppressed}")
-
-    if issues:
-        return CheckResult(
-            "supervisor runtime snapshots",
-            "warn",
-            "; ".join(issues),
-            reason=REASON_SUPERVISOR_ISSUES,
-        )
-    if control_uptime_sec is not None and control_uptime_sec < _RESET_WINDOW_SEC:
-        return CheckResult(
-            "supervisor runtime snapshots", "ok",
-            f"counters started {control_uptime_sec:.0f}s ago at the jasper-control "
-            "restart — history before it is not visible",
-            reason=REASON_SUPERVISOR_COUNTERS_RESET,
-        )
-    return CheckResult(
-        "supervisor runtime snapshots",
-        "ok",
-        "supervisor snapshots quiet",
-    )
-
-
-def _read_resilience_state() -> dict[str, Any] | None:
-    return nested_dict(evidence.control_state().payload, "resilience")
-
-
-@doctor_check()
-def check_supervisor_runtime_snapshots() -> CheckResult:
-    """Surface supervisor state that otherwise only appears in ``/state``."""
-    resilience = _read_resilience_state()
-    if resilience is None:
-        return CheckResult(
-            "supervisor runtime snapshots",
-            "skipped",
-            "jasper-control /state unavailable",
-            reason=REASON_CONTROL_UNAVAILABLE,
-        )
-    # jasper-control's own uptime, already in the doctor's unit-state batch.
-    control_uptime_sec = unit_uptime_sec(evidence.unit_state(_CONTROL_UNIT))
-    return _classify_supervisor_snapshots(
-        resilience, control_uptime_sec=control_uptime_sec,
     )
 
 

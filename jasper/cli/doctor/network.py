@@ -35,7 +35,7 @@ from jasper.net.wifi_guardian_persistence import (
 from . import web
 from ._evidence import evidence
 from ._registry import doctor_check
-from ._shared import REASON_HOSTNAME_UNREADABLE, CheckResult, run
+from ._shared import CheckResult, run
 
 REASON_REGDOM_PROBE_FAILED = "regdom_probe_failed"
 REASON_REGDOM_UNPARSEABLE = "regdom_unparseable"
@@ -59,11 +59,6 @@ REASON_RECOVER_TIMER_DISABLED = "recover_timer_disabled"
 
 REASON_AVAHI_DAEMON_NOT_INSTALLED = "avahi_daemon_not_installed"
 REASON_AVAHI_DAEMON_INACTIVE = "avahi_daemon_inactive"
-
-REASON_AVAHI_RESOLVE_MISSING = "avahi_resolve_missing"
-REASON_AVAHI_RESOLVE_FAILED = "avahi_resolve_failed"
-REASON_AVAHI_RESOLVE_UNEXPECTED_OUTPUT = "avahi_resolve_unexpected_output"
-REASON_HOSTNAME_COLLISION = "hostname_collision"
 
 REASON_AVAHI_BROWSE_MISSING = "avahi_browse_missing"
 REASON_AVAHI_BROWSE_PARTIAL_TIMEOUT = "avahi_browse_partial_timeout"
@@ -486,76 +481,6 @@ def check_avahi_daemon() -> CheckResult:
     )
 
 @doctor_check()
-def check_hostname_avahi_consistency() -> CheckResult:
-    """Detect Avahi's silent hostname suffix-resolve on collision.
-
-    When two devices on the same LAN both claim the same hostname,
-    Avahi's conflict-resolution renames the loser to `<hostname>-2`,
-    `<hostname>-3`, etc. — the OS-level `/etc/hostname` stays as the
-    user configured it, but `avahi-resolve` and outbound mDNS replies
-    use the suffixed form. The user has no UI surface that tells
-    them this happened; they just notice "my second speaker isn't
-    reachable as jts.local — what's going on?".
-
-    Approach: resolve `<sys_hostname>.local` via `avahi-resolve-host-name`
-    and compare the result to one of our own interface IPs. If the
-    name we configured resolves to someone *else's* IP, another
-    device on the LAN won the claim and we got suffix-resolved.
-    Decoupled from `_jasper-control._tcp` so it works before
-    jasper-control is up.
-    """
-    label = "hostname ↔ avahi consistency"
-    sys_hostname = run(["hostname", "-s"]).stdout.strip()
-    if not sys_hostname:
-        return CheckResult(
-            label, "skipped", "could not read system hostname",
-            reason=REASON_HOSTNAME_UNREADABLE,
-        )
-    bin_path = shutil.which("avahi-resolve-host-name")
-    if bin_path is None:
-        return CheckResult(
-            label, "skipped",
-            "avahi-resolve-host-name missing (apt install avahi-utils)",
-            reason=REASON_AVAHI_RESOLVE_MISSING,
-        )
-    # -4: IPv4 only. Output is one line: `<hostname>.local <IP>`.
-    proc = run([bin_path, "-4", f"{sys_hostname}.local"], timeout=4.0)
-    if proc.returncode != 0:
-        # Don't fail — check_avahi_daemon already reports the root
-        # cause if the daemon isn't running.
-        return CheckResult(
-            label, "warn",
-            f"avahi-resolve-host-name {sys_hostname}.local exited "
-            f"{proc.returncode}. Likely avahi-daemon not yet "
-            f"advertising us — check_avahi_daemon reports the cause.",
-            reason=REASON_AVAHI_RESOLVE_FAILED,
-        )
-    parts = proc.stdout.strip().split()
-    if len(parts) < 2:
-        return CheckResult(
-            label, "warn",
-            f"unexpected avahi-resolve output: {proc.stdout.strip()!r}",
-            reason=REASON_AVAHI_RESOLVE_UNEXPECTED_OUTPUT,
-        )
-    resolved_ip = parts[1]
-    # `hostname -I` prints space-separated IPs for all up interfaces.
-    own_ips = set(run(["hostname", "-I"]).stdout.split())
-    if resolved_ip in own_ips:
-        return CheckResult(
-            label, "ok",
-            f"`{sys_hostname}.local` resolves to us ({resolved_ip})",
-        )
-    return CheckResult(
-        label, "fail",
-        f"`{sys_hostname}.local` resolves to {resolved_ip}, but this "
-        f"Pi's IPs are {sorted(own_ips)}. Another device on the LAN "
-        f"is using your hostname; Avahi suffix-resolved us to "
-        f"`{sys_hostname}-N.local`. Pick a unique hostname: "
-        f"`sudo hostnamectl set-hostname <new>` then reboot.",
-        reason=REASON_HOSTNAME_COLLISION,
-    )
-
-@doctor_check()
 def check_avahi_jasper_control() -> CheckResult:
     """Verify avahi is advertising `_jasper-control._tcp` so supported
     clients can find us via mDNS-SD. avahi-browse with -t (terminate after a
@@ -623,10 +548,8 @@ def check_identity_coherence() -> CheckResult:
     file so the UI stays reachable at the renamed address, but the
     household should pick a unique name. A `drift` means
     JASPER_HOSTNAME no longer matches what the LAN resolves (stale env
-    after a manual hostnamectl rename). Complements
-    check_hostname_avahi_consistency, which probes live avahi-resolve:
-    this one also covers the configured-identity layer and flags a
-    stopped reconciler timer via snapshot staleness."""
+    after a manual hostnamectl rename). A stopped reconciler timer shows
+    as snapshot staleness."""
     from datetime import datetime, timedelta, timezone
 
     from ...identity import identity_state

@@ -79,7 +79,6 @@ _SHAPE = re.compile(r"^[a-z0-9]+(?:_[a-z0-9]+)*(?:\.[a-z0-9]+(?:_[a-z0-9]+)*)+$"
 _READER_PATHS = (
     "jasper/cli/doctor",
     "jasper/control",
-    "deploy/bin/journal-review.sh",
     "scripts/fetch-pi-logs.sh",
 )
 

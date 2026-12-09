@@ -24,7 +24,6 @@ restate either.
 | Preview what install.sh would mutate, or check provenance | [Install and provenance](#install-and-provenance) |
 | Check live Pi state (services, config, mic, renderer clock) | [Pi-side diagnostics](#pi-side-diagnostics) |
 | Diagnose one correction run with synchronized UMIK audio | [Correction capture diagnostic](#correction-capture-diagnostic) |
-| Characterize CPU/memory/journal behavior over time | [System soak artifacts](#system-soak-artifacts) |
 | Test the assistant's *behavior* (does it call the right tool) | [Voice-eval (paid LLM tests)](#voice-eval-paid-llm-tests) |
 | Count wake-word detections on captured audio offline | [Wake-word scoring (offline)](#wake-word-scoring-offline) |
 | Pull production wake events + clips off the Pi | [Wake-event telemetry (production)](#wake-event-telemetry-production) |
@@ -166,7 +165,6 @@ Live Pi state without modifying anything:
 | `curl -s http://jts.local/system/diagnostics.json \| jq` | Dashboard doctor snapshot: the last root-fidelity `jasper-doctor --json` result, refreshed in the background so the page never blocks |
 | `curl -s http://jts.local:8780/state \| jq` | The daemon's own in-process posture — voice, audio (incl. `output_hardware`), fanin/outputd/source_selection, resilience supervisors, cues, measurement, debug (ADR-0270). A health fact lives in `/system/diagnostics.json` or a doctor row instead |
 | [`scripts/fetch-pi-logs.sh`](../scripts/fetch-pi-logs.sh) | Journals + previous-boot OOM/watchdog/reboot forensics + boot timelines + configs + ALSA state into `./logs/`, redacting env-style secrets before write. Read the `*-latest.*` symlinks and `log-noise-summary-latest.txt` |
-| [`deploy/bin/journal-review.sh`](../deploy/bin/journal-review.sh) | Read-only journal-health digest run ON the Pi (`sudo jasper-journal-review`) over `--since` (default `7 days ago`): disk usage/retention, per-unit restart counts, warning+ volume, top `event=` keys with a week-over-week delta, OOM/watchdog and repeated-message fingerprints. `--json`; bounded, always exits 0. Also runs weekly from `jasper-journal-review.timer` (writes only its state file) |
 | [`scripts/pi-run-diagnostic.sh`](../scripts/pi-run-diagnostic.sh) | Safe lane for ad-hoc Pi-side diagnostics: wraps a command in `systemd-run` with `MemoryHigh`/`MemoryMax`/`MemorySwapMax=0`/`RuntimeMaxSec` and a positive `OOMScoreAdjust`. Laptop-side — it SSHes to `$PI_HOST` |
 | [`scripts/tail-pi-logs.sh`](../scripts/tail-pi-logs.sh) | Live tail of all `jasper-*` units |
 | [`scripts/jasper-trace.sh`](../scripts/jasper-trace.sh) | Filtered live tail of `event=` lines only (duck transitions, source preempts, volume routing, wake/turn boundaries) |
@@ -213,28 +211,6 @@ the actual tone frequency and policy thresholds to the *capture* command when
 they differ from its defaults — they ride the manifest and the analyzer consumes
 them rather than re-guessing. Canonical evidence-gathering recipes live in
 [AGENTS.md](../AGENTS.md)'s Evidence-first default.
-
----
-
-## System soak artifacts
-
-```sh
-bash scripts/pi-run-diagnostic.sh -- \
-  /opt/jasper/.venv/bin/jasper-system-soak --duration 30m --profile idle
-```
-
-Whole-system resource behavior over time: idle memory growth, CPU hot spots,
-service restart changes, outputd/fanin/voice STATUS drift, journal volume. A
-diagnostic artifact generator, not a daemon. Writes JSON under
-`/var/lib/jasper/diagnostics/system-soak/` and prints the artifact path.
-
-Artifact contract, schema v1: `samples[]` (per-unit systemd state, cgroup
-`cpu.stat`, `memory.events`, PSI where available, outputd/fanin/mux/voice
-STATUS) and `journal` (count/byte summary by unit and priority — deliberately
-**no raw message text**, which keeps the artifact out of the redaction
-business). `--include-pss` adds sparse `smaps_rollup` sums; use it for leak
-suspicion, leave it off for long baselines. Do not turn soak sampling into
-`/state` or `/system/snapshot`.
 
 ---
 

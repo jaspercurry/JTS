@@ -581,7 +581,6 @@ def test_control_socket_paths_agree_across_processes(monkeypatch):
     ``test_fanin_control_command_vocabulary_matches_mux`` owns the override.
     """
     from jasper import mux
-    from jasper.cli import system_soak
     from jasper.cli.doctor import audio_runtime_fanin, audio_runtime_outputd
     from jasper.control import grouping_supervisor
     from jasper.fanin import status as fanin_status
@@ -603,19 +602,16 @@ def test_control_socket_paths_agree_across_processes(monkeypatch):
         status_socket.FANIN_STATUS_SOCKET,
         fanin_status.FANIN_STATUS_SOCKET,
         audio_runtime_fanin.FANIN_STATUS_SOCKET,
-        system_soak.STATUS_SOCKETS["fanin"],
     } == {fanin_sock}
     assert {
         status_socket.OUTPUTD_STATUS_SOCKET,
         grouping_supervisor.OUTPUTD_CONTROL_SOCKET,
         audio_runtime_outputd.OUTPUTD_STATUS_SOCKET,
-        system_soak.STATUS_SOCKETS["outputd"],
     } == {outputd_sock}
     assert {
         status_socket.MUX_CONTROL_SOCKET_PATH,
         mux.MUX_CONTROL_SOCKET_PATH,
         uds.MUX_CONTROL_SOCKET_PATH,
-        system_soak.STATUS_SOCKETS["mux"],
     } == {mux_sock}
 
     # voice connects where jasper-control's peering daemon binds.
