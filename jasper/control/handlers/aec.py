@@ -12,10 +12,8 @@ import threading
 import time
 from typing import Any, cast
 
-from jasper.audio_routes import enhanced_aec
 from jasper.service_state import wake_models
 from jasper.runtime_config.audio_profile_state import (
-    PROFILE_XVF_CHIP_AEC,
     WAKE_LEG_DEFAULTS,
     normalize_audio_input_profile,
     profile_env_updates,
@@ -35,7 +33,6 @@ from ._base import ControlHandlerMixin, logger
 
 
 _USB_MIC_APPLY_UNIT = "jasper-usbmic-apply.service"
-_ENHANCED_AEC_INSTALL_SERVICE = "jasper-enhanced-aec-install.service"
 _maintenance_logger = logging.getLogger(aec_endpoints.__name__)
 # These kicks and the AEC-bridge restart answer a
 # POST jasper-web proxies with a `proxy_post` timeout
@@ -147,28 +144,6 @@ def _start_xvf_firmware_update() -> None:
     )
 
 
-def _enhanced_aec_status(
-    *,
-    aec_payload: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Optional-engine status using this domain's applied AEC truth."""
-
-    if aec_payload is None:
-        aec_payload = aec_endpoints.aec_full_status()
-    audio_profile = aec_payload.get("audio_profile")
-    active_profile = (
-        str(audio_profile.get("active") or "")
-        if isinstance(audio_profile, dict)
-        else ""
-    )
-    chip_active = active_profile == PROFILE_XVF_CHIP_AEC
-    return enhanced_aec.status(
-        chip_aec_active=chip_active,
-        service_active=aec_endpoints.unit_active(_ENHANCED_AEC_INSTALL_SERVICE),
-    )
-
-
-
 _USB_MIC_LEG_APPLY_COALESCE_SECONDS = 5.0
 _usb_mic_leg_apply_lock = threading.Lock()
 _usb_mic_leg_apply_pending: tuple[str, float] | None = None
@@ -275,9 +250,6 @@ class AecRoutes(ControlHandlerMixin):
         # which has check_aec_bridge_dtln_engine for the
         # silent-failure case.
         self._send_json(aec_endpoints.aec_full_status())
-
-    def _get_enhanced_aec(self) -> None:
-        self._send_json(_enhanced_aec_status())
 
     def _post_aec_leg(self) -> None:
         # Toggle one of the additive wake-detection legs
@@ -678,57 +650,4 @@ class AecRoutes(ControlHandlerMixin):
             else "",
         )
         self._send_accepted(**aec_endpoints.aec_full_status())
-        return
-
-    def _post_enhanced_aec_install(self) -> None:
-        current = _enhanced_aec_status()
-        if current.get("state") in {"installed", "installing"}:
-            self._send_json(current)
-            return
-        action = current.get("action")
-        if not isinstance(action, dict) or not action.get("enabled"):
-            self._send_json(
-                {
-                    "error": (
-                        action.get("reason")
-                        if isinstance(action, dict)
-                        else "enhanced echo cancellation is unavailable"
-                    ),
-                    "enhanced_aec": current,
-                },
-                status=409,
-            )
-            return
-        try:
-            enhanced_aec.request_install()
-        except (OSError, TimeoutError, ValueError) as exc:
-            self._send_json(
-                {"error": f"enhanced-AEC request could not be saved: {exc}"},
-                status=502,
-            )
-            return
-        started = restart_broker.manage_units(
-            "jasper-enhanced-aec-install.service",
-            verb="start",
-            reason="enhanced_aec_install",
-            no_block=True,
-            timeout=5.0,
-        )
-        if not started.get("ok"):
-            self._send_refused(
-                error=(
-                    "The preference was saved, but the background "
-                    "installer could not be started."
-                ),
-                code="enhanced_aec_start_failed",
-                intent_saved=True,
-                enhanced_aec=_enhanced_aec_status(),
-            )
-            return
-        log_event(
-            logger,
-            "aec.enhanced.install_start",
-            client=self.address_string(),
-        )
-        self._send_accepted(**_enhanced_aec_status())
         return

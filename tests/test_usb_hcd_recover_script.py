@@ -24,7 +24,7 @@ from tests.systemd_unit_helpers import exec_argv_for, value_for, values_for
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "deploy" / "bin" / "jasper-usb-hcd-recover"
 UNIT = ROOT / "deploy" / "systemd" / "jasper-usb-hcd-recover.service"
-AUTOSTOP_UNIT = ROOT / "deploy" / "systemd" / "jasper-turntable-autostop@.service"
+AUTOSTOP_UNIT = ROOT / "deploy" / "lab" / "turntable" / "jasper-turntable-autostop@.service"
 
 DEATH = "xhci-hcd xhci-hcd.0: HC died; cleaning up\n"
 REGISTERED = "xhci-hcd xhci-hcd.0: new USB bus registered, assigned bus number 1\n"

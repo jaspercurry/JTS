@@ -2,8 +2,7 @@
 
 Production controller for the USB turntable on JTS3. Positioning
 remains manual and opt-in: there is no voice tool, measurement scheduler, or
-permanent polling daemon. The sole automatic behavior is a bounded one-shot
-stop request when the turntable's USB serial adapter appears.
+permanent polling daemon, and nothing runs on hot-plug in the default install.
 
 JTS owns the operator-facing labels and Raspberry Pi power preflight in
 [`jts_turntable.py`](jts_turntable.py). The bundled upstream `usb_turntable`
@@ -31,9 +30,7 @@ serial link, so it can't raise this error at all. This never applies to
 
 ## Setup
 
-Use the Pi-side checkout, normally `/home/pi/jts`, for manual commands. The
-installer separately stages the same package under `/opt/jasper` for the
-hot-plug one-shot:
+Use the Pi-side checkout, normally `/home/pi/jts`, for manual commands:
 
 ```sh
 cd /home/pi/jts/jasper/turntable
@@ -170,9 +167,29 @@ Resolve the power problem instead whenever possible.
 
 ## Hot-plug stop
 
-A full JTS install stages
-`99-jasper-turntable-autostop.rules` and the hardened
-`jasper-turntable-autostop@.service` template. When a CH340 tty with USB ID
+The hot-plug STOP is lab-only. No install stages it. The rule and the
+hardened template live in
+[`deploy/lab/turntable/`](../../deploy/lab/turntable/). To install them by
+hand on the lab Pi (a deploy leaves them in place):
+
+```sh
+sudo install -m 0644 /home/pi/jts/deploy/lab/turntable/jasper-turntable-autostop@.service /etc/systemd/system/
+sudo install -m 0644 /home/pi/jts/deploy/lab/turntable/99-jasper-turntable-autostop.rules /etc/udev/rules.d/
+sudo systemctl daemon-reload && sudo udevadm control --reload-rules
+```
+
+To remove them:
+
+```sh
+sudo rm -f /etc/systemd/system/jasper-turntable-autostop@.service /etc/udev/rules.d/99-jasper-turntable-autostop.rules
+sudo systemctl daemon-reload && sudo udevadm control --reload-rules
+```
+
+A speaker
+installed before this change still has both files until they are removed by
+hand.
+
+When a CH340 tty with USB ID
 `1a86:7523` appears on any USB port, udev passes that event's exact
 `/dev/ttyUSB…` path to one systemd job. The helper opens only that path,
 verifies product `MT320RUBL40ProV3` in the same controller session, and sends

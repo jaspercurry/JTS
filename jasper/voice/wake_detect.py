@@ -370,7 +370,7 @@ class WakeLegs:
         capture_event: bool = False,
     ) -> WakeFire | None:
         """Score one frame on the named leg. Legs:
-          - 'on'   → post-AEC3 BEST_A (primary, the session audio source)
+          - 'on'   → the primary leg (the session audio source)
           - 'off'  → chip-direct raw mic (no AEC)
           - 'dtln' → DTLN-aec output
           - 'chip_aec_150' / 'chip_aec_210' → the XVF3800 hardware-AEC ASR

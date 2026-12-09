@@ -25,7 +25,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from jasper.platform.atomic_io import atomic_write_text
 from jasper.platform.env_load import parse_bool_value
 from jasper.platform.json_fields import canonical_json_bytes
 from jasper.platform.log_event import log_event
@@ -91,25 +90,25 @@ class Aec3SweepConfigError(ValueError):
     """Raised when a runtime sweep config is malformed or unsafe."""
 
 
-# Top-level Aec3V2Engine processing-toggle keys, also read directly by
-# jasper.aec.bridge_engines (the engines that apply them) and
-# jasper.voice_daemon (status reporting).
+# Top-level AEC3 processing-toggle keys, also read directly by
+# jasper.aec.bridge_engines (the engine that applies them) and
+# jasper.voice.wake_telemetry (status reporting).
 NS_ENABLED_ENV = "JASPER_AEC_NS_ENABLED"
 NS_LEVEL_ENV = "JASPER_AEC_NS_LEVEL"
 AGC1_ENABLED_ENV = "JASPER_AEC_AGC1_ENABLED"
 AGC1_TARGET_DBFS_ENV = "JASPER_AEC_AGC1_TARGET_DBFS"
 AGC1_MAX_GAIN_DB_ENV = "JASPER_AEC_AGC1_MAX_GAIN_DB"
 
-# The AEC3 lab pack: every `JASPER_AEC_*` tuning knob the bridge engines
-# accept, with its validator and its default. `jasper.aec.bridge_engines` is
-# the only module that turns a knob into engine configuration and it takes
-# the defaults from here; `jasper.voice.wake_telemetry` reads the five
-# seeded toggles through `knob_default` to stamp the wake-event row. A sweep
-# variant overrides them per leg. Defaults are the BEST_A canonical config
-# (see jasper_aec3 for per-knob rationale). Only the top-level toggles are
-# seeded into /etc/jasper/jasper.env; see .env.example "AEC3 lab pack".
+# The AEC3 lab pack: every `JASPER_AEC_*` tuning knob a sweep variant may
+# override, with its validator and its default. `jasper.aec.bridge_engines`
+# turns the top-level toggles into engine configuration and takes their
+# defaults from here; the v1.3-3 binding has no EchoCanceller3Config, so it
+# ignores the deeper knobs. `jasper.voice.wake_telemetry` reads the five
+# seeded toggles through `knob_default` to stamp the wake-event row. Only the
+# top-level toggles are seeded into /etc/jasper/jasper.env; see .env.example
+# "AEC3 lab pack".
 AEC3_LAB_KNOBS: dict[str, _KnobSpec] = {
-    # Top-level processing toggles exposed by Aec3V2Engine.
+    # Top-level processing toggles.
     NS_ENABLED_ENV: _KnobSpec("bool", "1"),
     # Ranges and choices are the bindings' own (jasper_aec3/src/*.cpp):
     # ns_level rejects anything outside these four; target_level_dbfs is
@@ -122,7 +121,7 @@ AEC3_LAB_KNOBS: dict[str, _KnobSpec] = {
     AGC1_MAX_GAIN_DB_ENV: _KnobSpec("int", "18", 0, 90),
     "JASPER_AEC_AGC2": _KnobSpec("bool", "0"),
     "JASPER_AEC_STREAM_DELAY_MS": _KnobSpec("int", "40", 0, 500),
-    # BEST_A / EchoCanceller3Config knobs.
+    # EchoCanceller3Config knobs (no engine reads them).
     "JASPER_AEC_FILTER_LENGTH": _KnobSpec("int", "30", 1, 128),
     "JASPER_AEC_BOUNDED_ERL": _KnobSpec("bool", "0"),
     "JASPER_AEC_DEFAULT_GAIN": _KnobSpec("float", "0.3", 0.0, 5.0),
@@ -404,7 +403,6 @@ def load_aec3_sweep_config(
     Missing config files fall back to the code defaults. Invalid config
     files also fall back unless ``strict`` is true; the bridge uses the
     non-strict path so a bad test file cannot strand production audio.
-    The apply/validate CLI uses strict mode before writing.
     """
     config_path = _config_path(path)
     if not config_path.exists():
@@ -446,23 +444,6 @@ def load_aec3_sweep_config(
             config_hash=_config_hash(variants),
             error=str(e),
         )
-
-
-def write_aec3_sweep_config(
-    payload: Any,
-    path: str | Path | None = None,
-) -> Aec3SweepConfig:
-    """Validate and atomically write a runtime sweep config file."""
-    config_path = _config_path(path)
-    variants = validate_aec3_sweep_config_payload(payload)
-    data = json.dumps(aec3_sweep_config_payload(variants), indent=2) + "\n"
-    atomic_write_text(config_path, data, mode=0o644)
-    return Aec3SweepConfig(
-        variants=variants,
-        source="file",
-        path=str(config_path),
-        config_hash=_config_hash(variants),
-    )
 
 
 def variant_metadata(
