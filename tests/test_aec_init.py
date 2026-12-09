@@ -38,18 +38,9 @@ _IMPORTED_FIXTURES = (_short_sock_path_fixture,)
 ROOT = Path(__file__).resolve().parents[1]
 
 
-_SELECTION = "xvf_chip_aec"
-
-
 @pytest.fixture(autouse=True)
 def alignment_record(tmp_path, monkeypatch) -> Path:
-    """Keep the published record off the host's /run for every test here, and
-    give every run one mode-file selection to stamp it with."""
-    mode_file = tmp_path / "aec_mode.env"
-    mode_file.write_text(
-        f"JASPER_AUDIO_INPUT_PROFILE={_SELECTION}\n", encoding="utf-8"
-    )
-    monkeypatch.setenv("JASPER_AEC_MODE_FILE", str(mode_file))
+    """Keep the published record off the host's /run for every test here."""
     path = tmp_path / "alignment"
     monkeypatch.setenv("JASPER_AEC_ALIGNMENT_RECORD_FILE", str(path))
     return path
@@ -198,9 +189,7 @@ def test_production_chip_profile_uses_chip_flag_and_delay(
     assert dev.dev.closed is True
     # An alignment that matched has nothing to disclose, so the record the
     # reconciler copies into jasper.env is `ready`.
-    assert _published(alignment_record) == alignment_health(
-        chip_aec_health.APPLIED, selection=_SELECTION
-    )
+    assert _published(alignment_record) == alignment_health(chip_aec_health.APPLIED)
 
 
 def _live_identity() -> AlignmentIdentity:
@@ -409,7 +398,7 @@ def test_an_unproven_delay_arms_the_chip_on_the_default_and_discloses(
         assert writes["SHF_BYPASS"] == [0]
         assert writes["AUDIO_MGR_SYS_DELAY"] == [sys_delay]
     published = _published(alignment_record)
-    assert published == alignment_health(disposition, selection=_SELECTION)
+    assert published == alignment_health(disposition)
     assert published.status == chip_aec_health.STATUS_DISCLOSED_STALE
 
 
@@ -431,9 +420,7 @@ def test_a_commissioned_artifact_outranks_the_row_shipped_for_its_class(
     assert aec_init.main() == 0
 
     assert _write_map(dev)["AUDIO_MGR_SYS_DELAY"] == [-38]
-    assert _published(alignment_record) == alignment_health(
-        chip_aec_health.APPLIED, selection=_SELECTION
-    )
+    assert _published(alignment_record) == alignment_health(chip_aec_health.APPLIED)
 
 
 def test_build_identity_binds_physical_xvf_and_usb_output() -> None:
@@ -1881,9 +1868,7 @@ def test_a_moved_live_queue_arms_the_delay_k_resolves_without_disclosure(
     writes = _write_map(dev)
     assert writes["SHF_BYPASS"] == [0]
     assert writes["AUDIO_MGR_SYS_DELAY"] == [245 - 266]
-    assert _published(alignment_record) == alignment_health(
-        chip_aec_health.APPLIED, selection=_SELECTION
-    )
+    assert _published(alignment_record) == alignment_health(chip_aec_health.APPLIED)
 
 
 def test_a_queue_that_resolves_past_the_driver_cap_leaves_the_chip_bypassed(

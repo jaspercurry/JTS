@@ -260,9 +260,11 @@ def test_disabled_when_threshold_is_zero(quiet_loop):
     assert aec_bridge._bridge_stats.snapshot()["counters"]["frames_processed"] == 0
 
 
-def test_aec_loop_forwards_the_primary_chip_beam_only_by_default(quiet_loop):
+def test_aec_loop_forwards_the_primary_chip_beam_only(monkeypatch, quiet_loop):
     """Four frames in -> one 1280-sample packet on :9876 carrying the primary
-    beam; no extra fixed-beam outputs open without the reconciler's opt-in."""
+    beam. No extra fixed-beam output opens, even with a stale per-beam device
+    left in the environment (ADR-0458)."""
+    monkeypatch.setenv("JASPER_MIC_DEVICE_CHIP_AEC_210", "udp:9888")
     chip150, chip210 = _frames(1000), _frames(2000)
 
     _run_loop(_frames(1), chip150=chip150, chip210=chip210)
@@ -332,20 +334,6 @@ def test_chip_rms_window_reports_the_raw_capture_level(
     assert rms_lines, caplog.messages
     assert window["mic"] == (raw0 if raw0_supplied else near)
     assert raw0_supplied == all("raw0=" in m for m in rms_lines)
-
-
-def test_aec_loop_chip_aec_extra_beams_are_explicit_opt_in(monkeypatch, quiet_loop):
-    """The reconciler advertises optional chip-beam wake detector channels
-    with JASPER_MIC_DEVICE_CHIP_AEC_*; only then does the bridge emit them."""
-    monkeypatch.setenv("JASPER_MIC_DEVICE_CHIP_AEC_150", "udp:9887")
-    monkeypatch.setenv("JASPER_MIC_DEVICE_CHIP_AEC_210", "udp:9888")
-    chip150, chip210 = _frames(1000), _frames(2000)
-
-    _run_loop(_frames(1), chip150=chip150, chip210=chip210)
-
-    assert quiet_loop.sent_to(OUT_PORT) == [b"".join(chip150)]
-    assert quiet_loop.sent_to(leg_default_port("chip_aec_150")) == [b"".join(chip150)]
-    assert quiet_loop.sent_to(leg_default_port("chip_aec_210")) == [b"".join(chip210)]
 
 
 def _usb_config(monkeypatch, usb_mic_leg="primary"):

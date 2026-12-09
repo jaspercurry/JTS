@@ -65,10 +65,6 @@ class BridgeConfig:
     out_host: str
     out_port: int
     out_port_raw0: int
-    out_port_chip_aec_150: int
-    out_port_chip_aec_210: int
-    emit_chip_aec_150: bool
-    emit_chip_aec_210: bool
     out_port_usb_host_mic: int
     emit_usb_host_mic: bool
     usb_mic_leg: str
@@ -126,20 +122,6 @@ class BridgeConfig:
             out_host=os.environ.get("JASPER_AEC_UDP_HOST", OUT_HOST),
             out_port=_env_leg_port("JASPER_AEC_UDP_PORT", "on"),
             out_port_raw0=_env_leg_port("JASPER_AEC_UDP_PORT_RAW0", "raw0"),
-            out_port_chip_aec_150=_env_leg_port(
-                "JASPER_AEC_UDP_PORT_CHIP_AEC_150",
-                "chip_aec_150",
-            ),
-            out_port_chip_aec_210=_env_leg_port(
-                "JASPER_AEC_UDP_PORT_CHIP_AEC_210",
-                "chip_aec_210",
-            ),
-            emit_chip_aec_150=bool(
-                os.environ.get("JASPER_MIC_DEVICE_CHIP_AEC_150", "").strip()
-            ),
-            emit_chip_aec_210=bool(
-                os.environ.get("JASPER_MIC_DEVICE_CHIP_AEC_210", "").strip()
-            ),
             # Product wiring, not an operator knob: the relay owns the paired
             # listener constant and accessories are regression-guarded from it.
             out_port_usb_host_mic=USB_HOST_MIC_UDP_PORT,

@@ -221,7 +221,7 @@ def test_raw_usb_mic_leg_persists_then_restarts_only_aec_bridge(
     monkeypatch.setattr(
         aec_mod,
         "usb_mic_leg_choices",
-        lambda env: choices if env == {"JASPER_AUDIO_INPUT_PROFILE": "fresh"}
+        lambda env: choices if env == {"JASPER_MIC_DEVICE": "fresh"}
         else pytest.fail(
             "choice validation must use the fresh reconciled environment"
         ),
@@ -229,7 +229,7 @@ def test_raw_usb_mic_leg_persists_then_restarts_only_aec_bridge(
     monkeypatch.setattr(
         aec_endpoints,
         "fresh_jasper_env",
-        lambda: {"JASPER_AUDIO_INPUT_PROFILE": "fresh"},
+        lambda: {"JASPER_MIC_DEVICE": "fresh"},
     )
     monkeypatch.setattr(aec_mod, "read_usb_mic_leg", lambda: "primary")
     monkeypatch.setattr(

@@ -348,8 +348,6 @@ echo
 # --- 10. Mic env that voice would use ---
 echo "----- 10. Voice mic env -----"
 grep -E '^JASPER_MIC|^JASPER_AEC' /etc/jasper/jasper.env 2>/dev/null | head -10
-echo "aec_mode.env:"
-cat /var/lib/jasper/aec_mode.env 2>&1 | head -5
 echo
 
 echo "===== XVF-INTERROGATE END ====="

@@ -160,8 +160,8 @@ ProtectHome=read-only
 PrivateTmp=true
 NoNewPrivileges=true
 # jasper-control writes:
-#   - /var/lib/jasper state: wizard env files it owns (aec_mode.env,
-#     wake_model.env, debug.env), speaker_volume.json, and the T5.2
+#   - /var/lib/jasper state: wizard env files it owns (wake_model.env,
+#     debug.env), speaker_volume.json, and the T5.2
 #     supervisor's reboot rate-limit at
 #     /var/lib/jasper/system_supervisor_reboot.json.
 #   - /var/lib/jasper-asound/asound.conf, rendered by jasper-render-asound-conf.
