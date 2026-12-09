@@ -8,10 +8,15 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
+import pytest
+
+from jasper.active_speaker.crossover_v2.evidence_packet.positions import banked_takes
 from jasper.active_speaker.crossover_v2.journey import PHASE_LATERAL
 from jasper.active_speaker.crossover_v2.position_cycle import (
     POSITION_EVIDENCE_KIND,
+    read_lateral_take,
     select_pose_curve_pair,
 )
 from jasper.active_speaker.measurement_programs import PURPOSE_SPEAKER
@@ -76,6 +81,29 @@ def _bank(root: Path, records, *, capture: str = "capture-1") -> Path:
         }
         (positions / f"{record['take_id']}.json").write_text(json.dumps(payload))
     return root
+
+
+@pytest.mark.parametrize("extra, expected", [
+    ({"notes.json": json.dumps({"phase": PHASE_LATERAL})}, [("lateral_01_a01", "cand-a", 20)]),
+    ({"lateral_03_a01.json": "{ truncated"}, [("lateral_01_a01", "cand-a", 20)]),
+    ({"cloud_02_a01.json": json.dumps({"kind": POSITION_EVIDENCE_KIND, "phase": "cloud_measure",
+                                       "take_id": "cloud_02_a01"})}, [("lateral_01_a01", "cand-a", 20)]),
+    ({}, [("lateral_01_a01", "cand-a", 20)]),
+], ids=["foreign_json", "corrupt_sidecar", "cloud_position", "carried_fields"])
+def test_the_lateral_accept_rule_keeps_only_real_takes_and_their_fields(tmp_path, extra, expected):
+    """``read_lateral_take`` refuses what is not a lateral take; ``banked_takes``
+    drops those and keeps every good take beside them."""
+    _bank(tmp_path, [_record(1, 7, vertical_deg=20, candidate_id="cand-a")])
+    positions = tmp_path / "bundle" / "sess-1" / _BANKED_ARTIFACTS / "capture-1" / "positions"
+    for name, text in extra.items():
+        (positions / name).write_text(text)
+    rows = [SimpleNamespace(path=path.relative_to(positions.parents[2]).as_posix(), phase=PHASE_LATERAL)
+            for path in sorted(positions.iterdir())]
+
+    takes = banked_takes(tmp_path / "bundle" / "sess-1", rows, PHASE_LATERAL, read_lateral_take)
+
+    assert [(t["take_id"], t["candidate_id"], t["vertical_deg"]) for t in takes] == expected
+    assert all(isinstance(t["position_deg"], int) for t in takes)
 
 
 def test_the_evidence_packet_finds_a_record_the_REAL_store_wrote(tmp_path):
