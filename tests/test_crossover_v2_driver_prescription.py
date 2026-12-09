@@ -2367,3 +2367,44 @@ def test_without_an_incumbent_record_the_displacement_is_unknown_not_zero(tmp_pa
     assert prescription.displaced_filters is None
     assert prescription.displaced_boost_db is None
     assert prescription.displaced_boost_role is None
+
+
+_PEAK = {"role": "tweeter", "biquad_type": "Peaking", "freq": 5000.0, "q": 5.0, "gain": -3.0}
+_SHELF = {"role": "woofer", "biquad_type": "Lowshelf", "freq": 100.0, "q": "ignored", "gain": -2.0}
+
+
+@pytest.mark.parametrize("filters,expected", [
+    ([], []),
+    ([{**_PEAK, "role": " tweeter ", "freq": 5000, "q": 5, "gain": 3}, _SHELF],
+     [{**_PEAK, "gain": 3.0}, {**_SHELF, "q": SHELF_Q}]),
+    ([{k: v for k, v in _SHELF.items() if k != "q"}], [{**_SHELF, "q": SHELF_Q}]),
+    (None, "driver_filter_malformed"),
+    ({"0": _PEAK}, "driver_filter_malformed"),
+    (["junk"], "driver_filter_malformed"),
+    ([{k: v for k, v in _PEAK.items() if k != "role"}], "driver_filter_malformed"),
+    ([{**_PEAK, "role": " "}], "driver_filter_malformed"),
+    ([{k: v for k, v in _PEAK.items() if k != "q"}], "driver_filter_malformed"),
+    ([{**_PEAK, "biquad_type": "Notch"}], "driver_filter_malformed"),
+    ([{**_PEAK, "extra": 1}], "driver_filter_malformed"),
+    ([{**_PEAK, "gain": False}], "driver_filter_malformed"),
+    ([{**_PEAK, "freq": "5000"}], "driver_filter_malformed"),
+    ([{**_PEAK, "freq": -1.0}], "driver_filter_malformed"),
+    ([{**_SHELF, "gain": math.inf}], "driver_filter_malformed"),
+    ([{**_PEAK, "role": "woofer", "freq": 900.0}, _SHELF], "driver_filter_malformed"),
+    ([_PEAK] * 9, "driver_filter_count_exceeded"),
+    ([_PEAK] * 9 + ["junk"], "driver_filter_count_exceeded"),
+    ([{**_PEAK, "q": 9.0, "gain": 1.0}], "driver_filter_q_out_of_range"),
+    ([{**_PEAK, "role": "mid"}], "driver_role_unknown"),
+])
+def test_the_driver_filter_list_parses_to_this_or_refuses_with_this_code(filters, expected):
+    def read() -> Any:
+        return read_driver_prescription(
+            _document(filters, {"packet_fingerprint": "fp"}), packet_fingerprint="fp",
+            passbands_hz=_BANDS, incumbent_filters=None, speaker_roles=SPEAKER_ROLES,
+        )
+    if isinstance(expected, str):
+        with pytest.raises(BlendPrescriptionRefused) as excinfo:
+            read()
+        assert excinfo.value.reason == expected
+    else:
+        assert [list(f.items()) for f in read().filters] == [list(f.items()) for f in expected]
