@@ -42,6 +42,7 @@ from jasper.cli._refusal import (
     stage,
 )
 from jasper.cli._report import write_report
+from jasper.platform.id_prefix import ID_AMBIGUOUS
 
 AUTHORITY_TIER = "advisory (`catalog` reads; the analysis views save artifacts)"
 _ROUND_TOOL_ERRORS = ROUND_INPUT_ERRORS
@@ -67,11 +68,12 @@ ROUND_ARGUMENTS = frozenset({
 def round_ref(convert: Callable[[str], Any], value: str) -> Any:
     """``value`` as ``convert`` reads it, a banked round id first swapped for
     its directory. A ref that names nothing passes as typed, so the view says
-    what it could not read; an id that is also another path is a usage error."""
+    what it could not read; an id that is also another path, or a start of
+    several ids, is a usage error."""
     try:
         return convert(str(round_bank.resolve_round(value)))
     except round_bank.RoundBankError as exc:
-        if exc.reason == round_bank.REASON_ROUND_AMBIGUOUS:
+        if exc.reason in (round_bank.REASON_ROUND_AMBIGUOUS, ID_AMBIGUOUS):
             raise argparse.ArgumentTypeError(str(exc)) from exc
         return convert(value)
 

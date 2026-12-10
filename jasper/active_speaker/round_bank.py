@@ -48,10 +48,12 @@ from typing import Any, Callable, Mapping, NamedTuple
 
 from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable, unavailable
 from jasper.platform.atomic_io import advisory_file_lock, atomic_write_json
+from jasper.platform.id_prefix import ID_AMBIGUOUS, ambiguity, ids_named
 from jasper.platform.log_event import log_event
 from jasper.platform.paths import camilla_statefile
 
 from .bundles import _UNFINISHED_STATES, _detect_build_sha
+from .candidate_bank import _directories
 from .state_paths import DEFAULT_CAMPAIGN_ROOT
 
 # The first-char class excludes ".", so it rejects ".", ".." and any
@@ -90,11 +92,12 @@ class BankedRound(NamedTuple):
 
 class RoundBankError(Exception):
     """A session could not be banked, or a round could not be named;
-    ``reason`` is the machine-readable slug."""
+    ``reason`` is the machine-readable slug, ``evidence`` its structured fields."""
 
-    def __init__(self, reason: str, detail: str) -> None:
+    def __init__(self, reason: str, detail: str, *, evidence: Mapping[str, Any] | None = None) -> None:
         super().__init__(detail)
         self.reason = reason
+        self.evidence = dict(evidence or {})
 
 
 def _ssot_documents(
@@ -397,18 +400,30 @@ def list_rounds(*, program: str | None = None, limit: int | None = None) -> list
 
 
 def resolve_round(ref: str) -> Path:
-    """The round ``ref`` names: a banked round id, or a path.
+    """The round ``ref`` names: a banked round id, a path, or else a unique
+    start of a banked round id (:func:`~jasper.platform.id_prefix.ids_named`).
 
-    Raises :class:`RoundBankError`: :data:`REASON_ROUND_NOT_FOUND` when neither
-    exists, :data:`REASON_ROUND_AMBIGUOUS` when the id is also another path
-    here (``./<id>`` names the path; the round's full path names the round).
+    Raises :class:`RoundBankError`: :data:`REASON_ROUND_NOT_FOUND` when none
+    exists, :data:`~jasper.platform.id_prefix.ID_AMBIGUOUS` when the start names
+    more than one round, :data:`REASON_ROUND_AMBIGUOUS` when the id is also
+    another path here (``./<id>`` names the path; the round's full path names
+    the round).
     """
     from .crossover_v2.round_inputs import round_stores  # lazy: the reader's import cost
 
     path = Path(ref)
     found = [path] if path.exists() else []
     if _ROUND_ID_RE.fullmatch(ref):
-        found += [store / ref for store in round_stores() if (store / ref / "bundle").is_dir()]
+        stores = round_stores()
+        found += [store / ref for store in stores if (store / ref / "bundle").is_dir()]
+        if not found:
+            started = ids_named(ref, {entry.name for store in stores for entry in _directories(store)
+                                      if (entry / "bundle").is_dir()})
+            if len(started) > 1:
+                shown = ambiguity(started)
+                raise RoundBankError(ID_AMBIGUOUS, f"{ref} starts {len(started)} banked round ids: "
+                                     f"{', '.join(shown['matches'])}", evidence=shown)
+            found = [store / name for name in started for store in stores if (store / name / "bundle").is_dir()]
     named = {candidate.resolve(): candidate for candidate in found}
     if len(named) == 1:
         return found[0]

@@ -837,7 +837,7 @@ def test_cli_round_evidence_judges_and_banks_one_combined_document(base, bank, t
     store_banked_evidence(round_dir)
     args = crossover_prescriber.build_parser().parse_args(["status", str(round_dir)])
     packet = crossover_prescriber._load_packet(args)
-    raw = document(base.fingerprint, {
+    raw = document(base.fingerprint[:12], {
         "bass": bass_document(bass_packet),
         "driver": driver_document([{"role": "woofer", "biquad_type": "Peaking", "freq": 900, "q": 1, "gain": -2}], packet),
         "room": room_document(filters=ROOM_CUTS, sha256=room_median_sha256(view["median"])),
@@ -857,6 +857,8 @@ def test_cli_round_evidence_judges_and_banks_one_combined_document(base, bank, t
     answer = json.loads(capsys.readouterr().out)
     assert answer["candidate_fingerprint"] == preview["candidate_fingerprint"]
     child = find_banked_candidate(answer["candidate_fingerprint"], root=bank).candidate
+    # A document names its base by a start of the fingerprint; the banked child keeps the whole one.
+    assert child.analysis["base"]["fingerprint"] == base.fingerprint
     assert child.analysis["evidence"]["packet_fingerprint"] == packet["packet_fingerprint"]
     assert preview["sections"]["room"]["round_id"] == round_dir.name
     assert preview["sections"]["bass"]["round_id"] == bass_round.name

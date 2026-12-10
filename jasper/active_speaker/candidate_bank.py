@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping
 
 from jasper.active_speaker import state_paths
+from jasper.platform.id_prefix import ID_AMBIGUOUS, ambiguity, ids_named
 from jasper.platform.log_event import log_event
 
 logger = logging.getLogger(__name__)
@@ -232,12 +233,34 @@ def load_candidate_artifact(path: Path) -> Any | None:
         return None
 
 
+def named_candidate_fingerprint(typed: str, *, root: Path | None = None) -> str:
+    """The full fingerprint of the one verified banked candidate that ``typed``
+    names (:func:`~jasper.platform.id_prefix.ids_named`), for an edge where an
+    id is typed. Refuses ``fingerprint_required``, ``not_found`` or
+    :data:`~jasper.platform.id_prefix.ID_AMBIGUOUS`."""
+    wanted = str(typed or "").strip()
+    if not wanted:
+        raise CandidateBankRefusal("fingerprint_required", "a candidate fingerprint is required")
+    named = ids_named(wanted, {row.fingerprint for path in _iter_candidate_paths(_bank_root(root))
+                               for row in _verified_candidates([path])})
+    if len(named) > 1:
+        shown = ambiguity(named)
+        raise CandidateBankRefusal(
+            ID_AMBIGUOUS, f"{wanted} starts {len(named)} banked candidate fingerprints: {', '.join(shown['matches'])}",
+            evidence=shown,
+        )
+    if not named:
+        raise CandidateBankRefusal("not_found", f"no banked candidate fingerprint starts {wanted}")
+    return named[0]
+
+
 def find_banked_candidate(
     fingerprint: str, *, root: Path | None = None
 ) -> BankedCandidate:
-    """The one banked candidate with this fingerprint, or a typed refusal:
-    ``fingerprint_required`` or ``not_found`` (no artifact both matches and
-    verifies).
+    """The one banked candidate with exactly this fingerprint, or a typed
+    refusal: ``fingerprint_required`` or ``not_found`` (no artifact both
+    matches and verifies). A typed start is expanded first, by
+    :func:`named_candidate_fingerprint`.
 
     Copies that carry the same fingerprint are the same candidate, not an
     ambiguity: the fingerprint hashes every field
