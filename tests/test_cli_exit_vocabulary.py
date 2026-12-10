@@ -71,11 +71,20 @@ SHARED_RULE = tuple(
 )
 
 
-def _sources(module_name: str) -> list[Path]:
-    """This tool's own source: one module, or every module of a package."""
+#: The packages a tool's verbs live in, beside its own module.
+_DISPATCHED = {"jasper.cli.tune": ("jasper.cli.round_views",)}
 
-    leaf = CLI_DIR / module_name.rsplit(".", 1)[-1]
-    return sorted(leaf.glob("*.py")) if leaf.is_dir() else [leaf.with_suffix(".py")]
+
+def _modules(module_name: str) -> tuple[str, ...]:
+    return (module_name, *_DISPATCHED.get(module_name, ()))
+
+
+def _sources(module_name: str) -> list[Path]:
+    """This tool's own source: one module, or every module of a package, and the packages it dispatches to."""
+
+    leaves = [CLI_DIR / name.rsplit(".", 1)[-1] for name in _modules(module_name)]
+    return sorted(path for leaf in leaves
+                  for path in (leaf.glob("*.py") if leaf.is_dir() else [leaf.with_suffix(".py")]))
 
 
 def _declared_exit_names(module_name: str) -> set[str]:
@@ -110,10 +119,9 @@ def test_no_tuning_cli_numbers_its_own_exits(module_name: str) -> None:
 def test_every_tuning_cli_exit_name_is_the_shared_constant(module_name: str) -> None:
     """The names a tool exposes are ``_refusal``'s, with its values."""
 
-    module = importlib.import_module(module_name)
-    names = {name for name in vars(module) if name.startswith("EXIT_")}
-    for name in names:
-        assert getattr(module, name) is getattr(_refusal, name)
+    for module in map(importlib.import_module, _modules(module_name)):
+        for name in (name for name in vars(module) if name.startswith("EXIT_")):
+            assert getattr(module, name) is getattr(_refusal, name)
 
 
 @pytest.mark.parametrize("module_name", sorted(_refusal.OWN_EXIT_VOCABULARY))

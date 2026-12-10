@@ -56,7 +56,7 @@ _ROUND_DIR_HELP = "a banked round id or directory, or a live session bundle"
 _ROUND_DIR_METAVAR = "<round-dir>"
 _BUNDLE_DIR_METAVAR = "<bundle-dir>"
 
-#: Every argument, by dest, that names a round; ``build_parser`` lets each take
+#: Every argument, by dest, that names a round; ``add_parser`` lets each take
 #: a banked round id through :func:`round_ref`.
 ROUND_ARGUMENTS = frozenset({
     "round_dir", "round_dirs", "baseline_dir", "target_dir", "bundle_dir",

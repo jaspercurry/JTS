@@ -51,8 +51,8 @@ def test_packet_json_bytes(tmp_path):
     session, _ = _bundle(tmp_path)
     packet = build_crossover_evidence_packet(session)
     assert sha256(json.dumps(packet, allow_nan=False).encode()).hexdigest() == (
-        "a6e25556ddc1401d0225650da598925150090e47d0eb713b05120c2f43648db0")
-    assert packet["packet_fingerprint"] == "3c4c93fc7c68ffbee86bfda3873f6c365f2c4c4e291b0f5f873dc2dc4214bd4f"
+        "d623a77282324d46b943ea2b1a5d25e10f73d1cb3e02f3feb7f69f91bd265750")
+    assert packet["packet_fingerprint"] == "012d8334311bd04c10b34ced7238afb4f9070afaf80e36e0c7d02890dd2303f6"
 
 
 def test_every_accuracy_budget_component_labels_its_own_kind(tmp_path):

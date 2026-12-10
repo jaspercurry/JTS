@@ -20,7 +20,7 @@ from jasper.active_speaker.round_catalog import round_calls
 from jasper.active_speaker.round_view_artifacts import CATALOG, PROG, READS, READS_LAPTOP, bookkeeping_views
 from jasper.active_speaker.tuning_handoff import TUNE, tune_call
 from jasper.cli import crossover_prescriber, round as round_cli, round_views, tune
-from tests.crossover_v2_banked_round import bank_seat_round
+from tests.crossover_v2_banked_round import bank_seat_round, located_calls
 from tests.run_manifest_fixture import write_manifest
 from tests.test_round_views_rear import packet_of
 
@@ -109,6 +109,10 @@ def test_a_rounds_index_and_its_view_list_name_what_reads_it_from_one_function(t
     assert {argv[2] for argv in calls if argv[:2] == first[:2]} | {"repeat", "compare"} == {
         name.split()[0] for name in answer["views"]}
 
+    view, = (call["out"] for call in located_calls(root) if call["tool"] == f"{PROG} frequency")
+    banked = view.read_bytes()
+    assert tune.main(["view", "frequency", str(root)]) == round_views.EXIT_OK
+    assert "out" not in json.loads(capsys.readouterr().out) and view.read_bytes() == banked
     grade = next(argv for argv in calls if argv[:3] == [*first[:2], "room-grade"])
     assert tune.main(grade[1:]) == round_views.EXIT_OK
     capsys.readouterr()
