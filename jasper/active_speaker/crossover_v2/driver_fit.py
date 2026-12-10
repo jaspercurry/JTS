@@ -143,7 +143,7 @@ def door_judge(role: str, passbands: Mapping[str, Any], floors: Mapping[str, flo
         verdicts[role] = []
         for one in filters:
             one = replace(one, freq=round(one.freq, 1), q=round(one.q, 3), gain=math.trunc(one.gain * 100) / 100)
-            verdict = ({"code": LEFT_BY_BRIEF} if any(low <= one.freq <= high for low, high in left)
+            verdict: dict[str, Any] | None = ({"code": LEFT_BY_BRIEF} if any(low <= one.freq <= high for low, high in left)
                        else refused([*kept, one]))
             if verdict is None:
                 kept.append(one)
