@@ -163,3 +163,55 @@ def test_a_round_with_no_box_fit_leads_to_the_near_field_run_and_the_fit_takes_n
     with pytest.raises(SystemExit) as usage:
         tune.main(["fit", "bass", "--round", str(bank), "--set", "x"])
     assert usage.value.code == 2
+
+
+def test_cost_is_null_without_a_target_and_the_targets_price_with_one(capsys, bass_round):
+    _, prices = _fit(capsys, bass_round)
+    _, fitted = _fit(capsys, bass_round, {"target_hz": 40, "threshold_dbfs": -18})
+
+    assert prices["cost"] is None
+    assert fitted["cost"]["reserve_db"] > 0 and [40, pytest.approx(5.2, abs=0.5)] in fitted["cost"]["boost_db"]
+
+
+def test_the_price_list_names_the_corners_the_fit_takes_when_the_brief_leaves_them_out(capsys, bass_round):
+    _, prices = _fit(capsys, bass_round)
+    _, by_default = _fit(capsys, bass_round, {"target_hz": 40, "threshold_dbfs": -18})
+    _, by_hand = _fit(capsys, bass_round, {"target_hz": 40, "threshold_dbfs": -18,
+                                           "detector_lowpass_hz": prices["optional"]["detector_lowpass_hz"],
+                                           "delta_highpass_hz": round(40 / 2 ** (1 / 3), 1)})
+    _, own = _fit(capsys, bass_round, {"detector_lowpass_hz": 80})
+
+    assert set(prices["optional"]) == {"detector_lowpass_hz", "delta_highpass_hz"}
+    assert isinstance(prices["optional"]["delta_highpass_hz"], str)
+    assert by_default["bass"] == by_hand["bass"] and by_default["cost"] == by_hand["cost"]
+    assert set(own["optional"]) == {"delta_highpass_hz"}
+
+
+def test_each_row_is_priced_with_the_briefs_own_corners(capsys, bass_round):
+    _, prices = _fit(capsys, bass_round)
+    rung = prices["table"]["rows"][2][0]
+    _, fitted = _fit(capsys, bass_round, {"target_hz": rung, "threshold_dbfs": -18, "delta_highpass_hz": 15})
+
+    assert dict(fitted["table"]["rows"])[rung] == fitted["cost"]["reserve_db"] != dict(prices["table"]["rows"])[rung]
+
+
+@pytest.mark.parametrize("source,stopped", [
+    ({"hz": 20, "q": 0.9}, {"at_hz": 10.0, "code": "bass_delta_highpass_hz_invalid"}),
+    ("median", None),
+], ids=["a ladder a rung stops", "a full ladder"])
+def test_the_table_names_the_rung_that_stopped_it(capsys, bass_round, source, stopped):
+    _, prices = _fit(capsys, bass_round, {"source": source})
+
+    assert prices["table"].get("stopped") == stopped
+    assert (len(prices["table"]["rows"]) < 5) == (stopped is not None)
+
+
+@pytest.mark.parametrize("source,calls", [("median", 2), ({"take": "b0"}, 1), ({"hz": 62, "q": 0.95}, 1)],
+                         ids=["the seat median", "one take", "the brief's own corner"])
+def test_a_source_from_the_seat_median_leads_to_the_near_field_run(capsys, bass_round, source, calls):
+    _, prices = _fit(capsys, bass_round, {"source": source})
+    words = [shlex.split(one["call"])[2:] for one in prices["next"]]
+
+    assert len(words) == calls and words[0][:2] == ["fit", "bass"]
+    if calls == 2:
+        assert words[1][:2] == ["plan", "--program"] and all(pose.near_field for pose in preset(words[1][2]).poses)
