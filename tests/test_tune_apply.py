@@ -259,7 +259,7 @@ def test_undo_restores_the_previous_tune_on_its_own_timing(two_tunes):
     _apply(cam, undo=True)
     again = baseline_profile.load_baseline_profile_state()
     assert again["source"]["measured_candidate_fingerprint"] == b
-    assert again["timing"] == record["timing"]
+    assert again["timing"] | {"measured": None} == record["timing"] | {"measured": None}  # its own measured timing, stamped anew
     assert _graph_delay_us(cam.path) == pytest.approx(record["timing"]["delay_us"])
 
 
