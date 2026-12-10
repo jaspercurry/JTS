@@ -22,7 +22,7 @@ from jasper.active_speaker.tuning_calls import BIN, TUNE
 from jasper.audio_routes.output_topology_store import save_output_topology
 from jasper.cli import tune, tune_apply
 from jasper.web import correction_crossover_v2 as v2host, correction_crossover_v2_state as v2state
-from tests.active_speaker_fixtures import _full_range_mono, _full_range_stereo, mono_output_topology, standard_design_draft
+from tests.active_speaker_fixtures import _full_range_stereo, mono_output_topology, standard_design_draft
 from tests.test_correction_crossover_v2_endpoints import _FakeApplyCam
 from tests.test_tune_apply import _apply
 from tests.test_tune_fit import _FEATURED, _bank_room_round
@@ -96,12 +96,11 @@ def _daemon(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(tune_apply, "WizardClient", partial(wc.WizardClient, opener=opener))
 
 
-@pytest.mark.parametrize(("stage", "topology", "first_round", "applies"), [
-    ("speaker", mono_output_topology, _first_speaker_round, True),
-    ("room", _full_range_mono, lambda tmp_path: _bank_room_round(tmp_path, _FEATURED), False),
+@pytest.mark.parametrize(("stage", "topology", "first_round"), [
+    ("speaker", mono_output_topology, _first_speaker_round),
+    ("room", _full_range_stereo, lambda tmp_path: _bank_room_round(tmp_path, _FEATURED)),
 ])
-def test_a_first_session_walks_to_its_tune_by_next_alone(stage, topology, first_round, applies, tmp_path, monkeypatch,
-                                                         capsys):
+def test_a_first_session_walks_to_its_tune_by_next_alone(stage, topology, first_round, tmp_path, monkeypatch, capsys):
     _speaker(tmp_path, monkeypatch, topology())
     first_round(tmp_path)
     _daemon(tmp_path, monkeypatch)
@@ -113,12 +112,11 @@ def test_a_first_session_walks_to_its_tune_by_next_alone(stage, topology, first_
     walk.next("fit", having=DOCUMENT)
     walk.next("check", having=str(walk.document))
     saved = walk.next("save")
-    if applies:
-        assert walk.next("apply")["base"] == {"source": "declared"}
-        status_after = walk.call(["status"])
-        assert (status_after["base"]["source"], status_after["stages"][stage]["applied"]) == ("applied", True)
+    assert walk.next("apply")["base"] == {"source": "declared"}
+    status_after = walk.call(["status"])
+    assert (status_after["base"]["source"], status_after["stages"][stage]["applied"]) == ("applied", True)
 
-    assert walk.verbs == ["status", "facts", "fit", "fit", "check", "save", *(["apply", "status"] if applies else [])]
+    assert walk.verbs == ["status", "facts", "fit", "fit", "check", "save", "apply", "status"]
     assert (status["base"]["source"], status["stages"][stage]["stale"]) == ("declared", False)
     assert [shlex.split(one["call"])[2] for one in saved["next"]] == ["measure", "apply"]
 
