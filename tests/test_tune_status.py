@@ -471,7 +471,8 @@ def test_status_reports_stages_tune_and_next(tmp_path, monkeypatch, capsys, rear
         channel = replace(group.channels[0], output_variant="rear", physical_output_index=2)
         topology = replace(topology, speaker_groups=(replace(group, channels=(*group.channels, channel)),))
     monkeypatch.setattr(tuning_status, "load_output_topology", lambda: topology)
-    profile = _applied_anchor(layers=layers)
+    previous = {"tune": "f" * 64, "at": "2026-12-08T12:00:00Z", "graph": "e" * 64, "timing": {"delay_us": 22}}
+    profile = {**_applied_anchor(layers=layers), **({"previous": previous} if stale else {})}
     _write_profile(tmp_path, monkeypatch, profile)
     programs = ("speaker", "rear", "bass", "room") if rear else ("speaker", "bass", "room")
     if stale:
@@ -499,6 +500,7 @@ def test_status_reports_stages_tune_and_next(tmp_path, monkeypatch, capsys, rear
     assert code == 0
     assert set(answer) == _SHORT_KEYS | _ENVELOPE
     assert answer["tune"]["id"] == "saved-speaker"
+    assert answer["tune"].get("previous") == ({"tune": "f" * 12, "at": previous["at"]} if stale else None)
     assert answer["tune"]["layers"] == ["driver" if name == "speaker" else name
                                         for name in ("speaker", "room", "bass", "rear") if name in layers]
     assert {name: stage["applied"] for name, stage in answer["stages"].items()} == {name: name in layers for name in programs}

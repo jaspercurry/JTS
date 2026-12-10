@@ -135,6 +135,16 @@ def test_a_first_apply_names_no_previous_tune_and_no_undo(monkeypatch, capsys):
     assert [_parsed(entry["call"]).verb for entry in body["next"]] == ["plan"]
 
 
+def test_apply_sends_no_explicit_host_header_by_default(monkeypatch, capsys):
+    """With no --hostname, urllib derives Host from base_url, and the management-host guard accepts loopback IPs
+    with no identity lookup."""
+    monkeypatch.setenv("JASPER_HOSTNAME", "other.local")
+    opener = _opener(apply=_applied_page(A))
+    code, _, _ = _apply_cli([A], opener, monkeypatch, capsys)
+    assert code == EXIT_OK and opener.requests
+    assert all(not request.has_header("Host") for request in opener.requests)
+
+
 @pytest.mark.parametrize("respond,code,reason", [
     ({"apply": _applied_page(A)}, EXIT_OK, None),
     ({"apply": json.dumps({"status": "apply_failed", "issue": {"code": "apply_failed", "message": "Load failed."}})},
