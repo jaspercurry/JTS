@@ -67,14 +67,14 @@ engineer's decision. This ADR does not bring it back.
    - With no banked gap between the drivers' arrivals, a sum cannot be predicted: the rows keep the travel
      only, and one advisory names the cause.
    - With no kept driver take the call refuses as the driver fit does.
-   - When the round's record of its own tune cannot be read, the call refuses as `check` does for a record it
-     cannot read.
+   - When the round's record of its own tune cannot be read, the call refuses (`evidence_unreadable`).
 4. **Linear, one spot, on axis.** The table predicts what is linear at the microphone's spot. It says nothing
    about distortion, power handling or the response off axis. Those are measured for the finalists
    (`branches/express`), as before. `check --preview` stays the measured forecast and is not changed here.
 5. **The door is not changed.** The ladder starts at the crossover floor that `check` enforces
    ([ADR-0468](0468-the-contract-that-schema-prints-is-the-contract-that-check-judges.md)) and ends at the
-   advisory ceiling. The base's own corner is always a row, also when it is below the floor: it is the
+   advisory ceiling or, with no declared ceiling, at the lower top edge of the two drivers' measured bands. The
+   base's own corner is always a row, also when it is below the floor: it is the
    reference, not a choice, and the door does not judge it. A corner that the brief asks for goes through the
    door: below the floor it is refused by the door's own code; above the advisory ceiling it is a row with the
    advisory.
