@@ -21,7 +21,7 @@ from jasper.active_speaker.crossover_v2.intervention import (
 )
 from jasper.active_speaker.crossover_v2.pose_curve import WINDOW_GATED
 from jasper.active_speaker.crossover_v2.position_cycle import take_curve
-from jasper.active_speaker.crossover_v2.round_inputs import RoundInputs, RoundViewsError, capture_identity, latest_measure_takes, prescription_sources, resolve_set
+from jasper.active_speaker.crossover_v2.round_inputs import RoundInputs, RoundViewsError, capture_identity, default_take, latest_measure_takes, prescription_sources, resolve_set, take_order
 from jasper.active_speaker.crossover_v2.round_views import response_from_banked_curve
 from jasper.active_speaker.crossover_v2.spatial import primary_sweep_bands
 from jasper.active_speaker.linearization_envelope import DEFAULT_ENVELOPE_GRID_HZ, ladder_smooth
@@ -30,7 +30,7 @@ from jasper.active_speaker.linearization_fit import (
     FitVocabulary, LinearizationFit, complex_correction_response, unavailable_fit,
 )
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError
-from jasper.active_speaker.measurement_programs import POSE_KIND_BEARING, REGIME_SUMMED
+from jasper.active_speaker.measurement_programs import POSE_KIND_BEARING, PURPOSE_SPEAKER, REGIME_SUMMED
 from jasper.active_speaker.profile import ActiveSpeakerConfigError, CrossoverRegion
 from jasper.active_speaker.run_manifest import view_sets
 from jasper.audio_measurement.evidence_reasons import REASON_FIT_NOT_FINITE, EvidenceUnavailable, unavailable
@@ -237,6 +237,20 @@ def solved_trims(drivers: Sequence[DriverEvidence], fits: Mapping[str, Lineariza
         return unavailable("handover_band_unmeasured")
 
 
+def kept_driver_takes(manifest: Mapping[str, Any], set_id: str | None) -> tuple[dict[str, str], int, str | None]:
+    """Each kept speaker take of a driver set, by id in capture order, with a set that holds it; how many takes
+    the driver sets hold; and the default take's id."""
+    rows = [(group, take) for group in view_sets(manifest) for take in group["takes"]
+            if (group["capture_basis"].get("role") or REGIME_SUMMED) != REGIME_SUMMED and set_id in (None, group["set_id"])]
+    latest = latest_measure_takes(rows, key=lambda _, take: (take["take_id"],) if take.get(
+        "measurement_purpose") == PURPOSE_SPEAKER else None)
+    kept = sorted(latest.values(), key=lambda row: take_order(row[1]))
+    # With no set named, the base set's default take: a trial's set is read only when named.
+    chosen = default_take([take for group, take in kept if group.get("base")] or [take for _, take in kept])
+    return ({take["take_id"]: group["set_id"] for group, take in kept}, len({take["take_id"] for _, take in rows}),
+            None if chosen is None else chosen["take_id"])
+
+
 def kept_positions(manifest: Mapping[str, Any], take_ids: Collection[str]) -> dict[str, int]:
     """Each driver role's distinct microphone positions that hold one of ``take_ids``, the mark included, from a
     manifest read with its records."""
@@ -250,12 +264,14 @@ def kept_positions(manifest: Mapping[str, Any], take_ids: Collection[str]) -> di
     return {role: len(held) for role, held in poses.items()}
 
 
-def few_position_boosts(fits: Mapping[str, LinearizationFit], positions: Mapping[str, int]) -> list[dict[str, Any]]:
-    """One advisory per role whose fit boosts on fewer microphone positions than a cloud needs."""
+def few_position_boosts(section: Mapping[str, Any], manifest: Mapping[str, Any], set_id: str | None) -> list[dict[str, Any]]:
+    """One advisory per role a driver section boosts whose kept takes hold fewer microphone positions than a
+    cloud needs, from a manifest read with its records."""
+    boosted = dict.fromkeys(entry["role"] for entry in section.get("filters", ()) if float(entry["gain"]) > 0.0)
+    positions = kept_positions(manifest, kept_driver_takes(manifest, set_id)[0]) if boosted else {}
     return [advise("driver", BOOST_ON_FEW_POSITIONS, {"role": role}, positions.get(role, 0), CLOUD_MIN_POSITIONS,
                    "positions").to_dict()
-            for role, fit in fits.items()
-            if positions.get(role, 0) < CLOUD_MIN_POSITIONS and any(one.gain > 0.0 for one in fit.filters)]
+            for role in boosted if positions.get(role, 0) < CLOUD_MIN_POSITIONS]
 
 
 def speaker_fit(

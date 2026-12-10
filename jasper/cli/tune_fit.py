@@ -63,20 +63,20 @@ from jasper.active_speaker.crossover_v2.driver_fit import (
 from jasper.active_speaker.crossover_v2.room_fit import BRIEF_FIELDS, BriefRefused, From, fit_room, room_brief
 from jasper.active_speaker.crossover_v2.room_prescription import RoomPrescriptionRefused
 from jasper.active_speaker.crossover_v2.round_inputs import (
-    DESIGN_DRAFT_FILENAME, RoundSetRefused, banked_packet, default_take, latest_measure_takes, named_set_id,
+    DESIGN_DRAFT_FILENAME, RoundSetRefused, banked_packet, default_take, named_set_id,
     named_take_id, prescription_sources,
-    read_run_manifest, round_inputs, take_order, with_records,
+    read_run_manifest, round_inputs, with_records,
 )
 from jasper.active_speaker.measured_crossover_candidate import ROOM_MEDIAN_FIELD, MeasuredCrossoverCandidateError
 from jasper.active_speaker.measurement_programs import (
-    PURPOSE_BASS, PURPOSE_REFERENCE, PURPOSE_SPEAKER, REGIME_SUMMED, available_presets, preset,
+    PURPOSE_BASS, PURPOSE_REFERENCE, PURPOSE_SPEAKER, available_presets, preset,
 )
 from jasper.active_speaker.profile import SIDES_BY_LAYOUT, required_driver_roles
 from jasper.active_speaker.round_facts import StageNotHeld, round_facts, sealed_advisories
 from jasper.active_speaker.round_view_artifacts import TAKES_THIS_ROUND, CatalogRow
 from jasper.active_speaker.run_manifest import view_sets
 from jasper.active_speaker.speaker_fit import (
-    design_clouds, few_position_boosts, fit_take, kept_positions, solved_trims, take_fit_terms,
+    design_clouds, few_position_boosts, fit_take, kept_driver_takes, solved_trims, take_fit_terms,
 )
 from jasper.active_speaker.tuning_calls import TUNE
 from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE, REASON_UNWRITABLE, EvidenceUnavailable
@@ -227,20 +227,6 @@ def _fit_room(args: argparse.Namespace, raw_brief: Any) -> int:
                   parameters={"stage": "room", "detail": args.detail}, **fields, **written)
 
 
-def _kept_driver_takes(manifest: Mapping[str, Any], set_id: str | None) -> tuple[dict[str, str], int, str | None]:
-    """Each kept speaker take of a driver set, by id in capture order, with a set that holds it; how many takes
-    the driver sets hold; and the default take's id."""
-    rows = [(group, take) for group in view_sets(manifest) for take in group["takes"]
-            if (group["capture_basis"].get("role") or REGIME_SUMMED) != REGIME_SUMMED and set_id in (None, group["set_id"])]
-    latest = latest_measure_takes(rows, key=lambda _, take: (take["take_id"],) if take.get(
-        "measurement_purpose") == PURPOSE_SPEAKER else None)
-    kept = sorted(latest.values(), key=lambda row: take_order(row[1]))
-    # With no set named, the base set's default take: a trial's set is read only when named.
-    chosen = default_take([take for group, take in kept if group.get("base")] or [take for _, take in kept])
-    return ({take["take_id"]: group["set_id"] for group, take in kept}, len({take["take_id"] for _, take in rows}),
-            None if chosen is None else chosen["take_id"])
-
-
 def _chosen_take(inputs: Any, manifest: Mapping[str, Any], set_id: str | None, kept: dict[str, str],
                  typed: str | None, sources: Mapping[str, Any], default: str) -> str:
     """The kept take ``typed`` names, or the default take; a take the round did not keep refuses with its
@@ -262,7 +248,7 @@ def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
                       code=reason, evidence=contract.get("detail"), next_call=_resolving(args, reason))
     manifest = with_records(inputs.session_dir, read_run_manifest(inputs), every_take=args.take is not None)
     set_id = named_set_id(inputs, args.set) if args.set else None
-    kept, takes, default = _kept_driver_takes(manifest, set_id)
+    kept, takes, default = kept_driver_takes(manifest, set_id)
     if default is None:
         return _no_kept_driver_take(manifest, "this round kept no driver take to fit", {"kept": 0, "takes": takes})
     base, _ = _document_base({"base": args.base} if args.base else {}, Path(args.root) if args.root else None)
@@ -317,7 +303,7 @@ def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
     fields: dict[str, Any] = {
         "stage": "driver", "take": take_id, "brief": brief, "driver": section, "roles": roles_fitted, "trust": trust,
         "cost": {"composed_boost_db": round(receipt.get("composed_boost_db") or 0.0, 2), "program_charge_db": program_charge_db(candidate)},
-        "advisories": [*receipt.get("advisories", []), *few_position_boosts(branches.fits, kept_positions(manifest, kept))],
+        "advisories": [*receipt.get("advisories", []), *few_position_boosts(section, manifest, set_id)],
         **({"trims_not_pinned": {"roles": unpinnable, "code": TRIM_ROLE_WITHOUT_FILTER}} if unpinnable else {}),
         "next": ([_next("check", str(out), *on, why="its verdict: check the fitted document")] if out else
                  [_next("fit", "driver", *on, *(("--take", args.take) if args.take else ()), *(("--base", args.base) if args.base else ()),
@@ -637,7 +623,7 @@ def _fit_topology(args: argparse.Namespace, raw_brief: Any) -> int:
         return failed(EXIT_UNREADABLE, "fit_brief_malformed", exc.detail, code="fit_brief_malformed",
                       evidence={"field": exc.field, **exc.failed}, next_call=table_call)
     manifest = with_records(inputs.session_dir, read_run_manifest(inputs))
-    kept, _, _ = _kept_driver_takes(manifest, named_set_id(inputs, args.set) if args.set else None)
+    kept, _, _ = kept_driver_takes(manifest, named_set_id(inputs, args.set) if args.set else None)
     held = {take["take_id"]: take for group in view_sets(manifest) for take in group["takes"] if take["take_id"] in kept}
     curves = {take_id: (w, t) for take_id, take in held.items()
               if (w := parse_curve_complex(take_curve(take, "woofer", WINDOW_UNGATED) or {})) is not None
