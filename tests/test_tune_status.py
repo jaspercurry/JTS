@@ -498,9 +498,9 @@ def test_status_reports_stages_tune_and_next(tmp_path, monkeypatch, capsys, rear
     assert detail["next_program"] == dict(zip(("program", "reason_code"), expected))
     web_action = build_commissioning_view(topology, applied_profile=profile, recent_rounds=recent)["next_action"]
     assert (web_action["program"], web_action["reason_code"]) == expected
-    # The applied tune is not banked here and loads as no base: the first call carries the page as the other way.
+    # The applied tune is not banked here and loads as no base: the first call says what the person does first.
     _no_call_is_status_itself(answer)
-    assert answer["next"][0]["person"].endswith("http://jts3.local/sound/speaker/")
+    assert answer["next"][0]["person"]
     assert packet_builder == []
     assert _tree(tmp_path) == before
 

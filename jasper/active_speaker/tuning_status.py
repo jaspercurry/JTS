@@ -293,8 +293,8 @@ class _Speaker:
             calls.append(_needs_round(program, f"{program} needs a new round ({action['reason_code']}); its first "
                                                f"run is {plan.preset} at {plan.layout}{first}"))
         if self.profile is not None and (page := self.base.get("person_saves_tune_at")):
-            calls[0] = {**calls[0], "person": f"no tune loads as a base ({self.base.get('reason')}): or save the "
-                                              f"starting tune on {page}"}
+            calls[0] = {**calls[0], "person": f"first save the starting tune on {page}: no saved tune "
+                                              f"loads ({self.base.get('reason')})"}
         return calls[:MAX_NEXT]
 
 
