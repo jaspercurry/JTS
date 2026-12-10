@@ -566,7 +566,7 @@ _STAGE_NOTES = {
                   "fit the commit rule passes, else the base). use fit pins the fit; check then advises on it."),
     "bass": ("Without both target_hz and threshold_dbfs the answer is the price list: the source and the table, "
              "no section. Table rows [target_hz, reserve_db] run from the source corner down in thirds of an octave, "
-             "each with the brief's source and target_q and its own default high-pass. The door judges the section; "
+             "each with the brief's source and target_q and every other field at its default. The door judges the section; "
              "a source or target it refuses exits 1."),
 }
 

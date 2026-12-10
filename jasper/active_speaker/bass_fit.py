@@ -140,7 +140,7 @@ def bass_enclosures(draft: Mapping[str, Any]) -> dict[str, str]:
 #: The bass brief, by key: its shape and its default, or the rule that sets it (``fit bass --help`` prints both).
 BASS_BRIEF: dict[str, tuple[str, Any]] = {
     "source": ('"median" | {"take": "<id start>"} | {"hz": n, "q": n}', "median"),
-    "target_hz": ("Hz, below the source corner", From("none: the answer is the price list")),
+    "target_hz": ("Hz, above 0 (the door takes it below the source corner)", From("none: the answer is the price list")),
     "target_q": ("Q, above 0", 0.707),
     "threshold_dbfs": (f"dBFS at the woofer output, at most {COMPRESSOR_THRESHOLD_DBFS_MAX:g}",
                        From("none: the engineer's, from the amplifier (docs bass)")),
@@ -149,7 +149,7 @@ BASS_BRIEF: dict[str, tuple[str, Any]] = {
 }
 #: The engineer's two choices: without both the answer prices targets and makes no section.
 BASS_CHOICES = ("target_hz", "threshold_dbfs")
-THIRD_OCTAVE = 2.0 ** (1.0 / 3.0)
+_THIRD_OCTAVE = 2.0 ** (1.0 / 3.0)
 _LADDER_ROWS = 5
 
 
@@ -170,11 +170,11 @@ def bass_brief(raw: Any) -> dict[str, Any]:
     numbers.update({f"source.{key}": source[key] for key in ("hz", "q")} if isinstance(source, Mapping) and "hz" in source else {})
     for key, value in numbers.items():
         limit = COMPRESSOR_THRESHOLD_DBFS_MAX if key == "threshold_dbfs" else 0.0
-        failed = {"value": value, "limit": limit, "valid": BASS_BRIEF.get(key, ("a number above 0",))[0]}
+        valid = BASS_BRIEF.get(key, ("a number above 0",))[0]
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
-            raise BriefRefused(key, f"{key} must be a finite number", failed)
+            raise BriefRefused(key, f"{key} must be a finite number", {"value": value, "valid": valid})
         if value > limit if key == "threshold_dbfs" else value <= limit:
-            raise BriefRefused(key, f"{key} is outside its range", failed)
+            raise BriefRefused(key, f"{key} is outside its range", {"value": value, "limit": limit, "valid": valid})
     return brief
 
 
@@ -202,7 +202,7 @@ def bass_section(source: Mapping[str, Any], brief: Mapping[str, Any]) -> dict[st
     return {"linkwitz_transform": {"source_hz": source["hz"], "source_q": source["q"],
                                    "target_hz": target, "target_q": brief["target_q"]},
             "detector_lowpass_hz": brief.get("detector_lowpass_hz", math.ceil(source["hz"])),
-            "delta_highpass_hz": brief.get("delta_highpass_hz", round(target / THIRD_OCTAVE, 1)),
+            "delta_highpass_hz": brief.get("delta_highpass_hz", round(target / _THIRD_OCTAVE, 1)),
             "compressor_threshold_dbfs": brief.get("threshold_dbfs"),
             **{field.name: field.default for field in fields(DynamicBassDescriptor) if field.name in OPTIONAL_FIELDS}}
 
@@ -230,17 +230,18 @@ def bass_cost(section: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def bass_ladder(source: Mapping[str, Any], brief: Mapping[str, Any]) -> list[list[float]]:
-    """``[target_hz, reserve_db]`` from the source corner (no extension) down in thirds of an octave, each with
-    the brief's source and ``target_q`` and its own default high-pass, to the first target the descriptor
-    refuses. A first rung it refuses raises :class:`BassRefused`: the source itself cannot be extended."""
+    """``[target_hz, reserve_db]`` from the source corner (no extension) down in thirds of an octave, each a
+    section of its own: the brief's source and ``target_q``, every other field at its default, to the first target
+    the descriptor refuses. A first rung whose transform it refuses raises :class:`BassRefused`: the source or
+    the Q cannot be extended."""
     table = [[source["hz"], 0.0]]
-    rule = {key: value for key, value in brief.items() if key != "delta_highpass_hz"}
     for step in range(1, _LADDER_ROWS):
-        target = round(source["hz"] / THIRD_OCTAVE ** step, 1)
+        target = round(source["hz"] / _THIRD_OCTAVE ** step, 1)
         try:
-            table.append([target, bass_cost(bass_section(source, {**rule, "target_hz": target}))["reserve_db"]])
-        except BassRefused:
-            if step == 1:
+            table.append([target, bass_cost(bass_section(source, {"target_q": brief["target_q"], "target_hz": target}))[
+                "reserve_db"]])
+        except BassRefused as exc:
+            if step == 1 and exc.field == "linkwitz_transform":
                 raise
             break
     return table

@@ -116,16 +116,28 @@ def test_the_fits_advisories_are_the_doors_verdict_on_its_section(capsys, bass_r
     assert door == verdict != []
 
 
+def test_a_detector_below_the_ladders_default_high_pass_still_makes_the_section_check_accepts(capsys, bass_round, tmp_path):
+    """The price list never decides whether the brief's own section is made."""
+    bank, root, _ = bass_round
+    out = tmp_path / "bass.json"
+    code, fitted = _fit(capsys, bass_round, {"target_hz": 20, "threshold_dbfs": -18, "detector_lowpass_hz": 30},
+                        "--out", str(out))
+
+    assert (code, fitted["bass"]["detector_lowpass_hz"], fitted["bass"]["delta_highpass_hz"]) == (0, 30, 15.9)
+    assert tune.main(["check", str(out), "--round", str(bank), "--root", str(root)]) == 0
+    capsys.readouterr()
+
+
 @pytest.mark.parametrize("brief,code,reason,evidence,failed", [
     ({"nope": 1}, 2, "fit_brief_malformed", {"field": "nope"}, None),
-    ({"target_q": "deep"}, 2, "fit_brief_malformed", {"field": "target_q"}, None),
+    ({"target_q": "deep"}, 2, "fit_brief_malformed", {"field": "target_q", "value": "deep"}, None),
     ({"threshold_dbfs": 3}, 2, "fit_brief_malformed", {"field": "threshold_dbfs"}, {"value": 3, "limit": 0.0}),
     ({"source": {"take": "zz"}}, 2, "fit_brief_malformed", {"field": "source", "valid": ["b0", "b1"]}, None),
     ({"target_hz": 70, "threshold_dbfs": -18}, 1, "bass_linkwitz_transform_invalid",
      {"at": "linkwitz_transform.target_hz", "section": "bass"}, {"value": 70, "limit": 62.0, "unit": "Hz"}),
     ({"source": {"hz": 62, "q": 1e-7}}, 1, "bass_linkwitz_transform_invalid",
      {"at": "linkwitz_transform.source_q"}, {"value": 1e-7, "limit": 1e-6, "unit": "Q"}),
-    ({"source": {"hz": 62, "q": 1.6}, "target_hz": 40, "threshold_dbfs": -18, "detector_lowpass_hz": 300}, 1,
+    ({"target_hz": 40, "threshold_dbfs": -18, "detector_lowpass_hz": 300}, 1,
      "bass_detector_lowpass_hz_invalid", {"field": "detector_lowpass_hz"}, None),
 ], ids=["unknown key", "wrong type", "above full scale", "a take no fit holds", "a target above the source",
         "a Q below the floor", "a detector above its ceiling names no transform bound"])
@@ -135,6 +147,7 @@ def test_a_brief_the_fit_cannot_take_is_refused_by_its_code(capsys, bass_round, 
     assert (got, refused["code"]) == (code, reason)
     assert {key: refused["evidence"][key] for key in evidence} == evidence
     assert ("valid" in refused["evidence"]) == (code == 2)
+    assert ("limit" in refused.get("failed", {})) == ("limit" in (failed or {}))
     if failed is None:
         assert "failed" not in refused or code == 2
     else:
