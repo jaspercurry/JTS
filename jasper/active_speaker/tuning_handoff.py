@@ -13,7 +13,7 @@ from jasper.active_speaker.commissioning_coordinator import VIEW_STATUS_NOT_REQU
 from jasper.active_speaker.design_inputs import declared_by_target
 from jasper.active_speaker.excitation_safety_plan import role_sensitivities
 from jasper.active_speaker.measurement_programs import (
-    IN_ROOM_OPTIONS, PROGRAM_ENTRIES, PURPOSE_BASS, PURPOSE_REAR, PURPOSE_REFERENCE, PURPOSE_ROOM, PURPOSE_SPEAKER,
+    IN_ROOM_OPTIONS, PROGRAM_DOCUMENT_ORDER, PROGRAM_ENTRIES, PURPOSE_BASS, PURPOSE_REAR, PURPOSE_REFERENCE, PURPOSE_ROOM, PURPOSE_SPEAKER,
     RUNNABLE_PROGRAMS, available_presets,
     first_plan, offered_here, preset,
 )
@@ -46,20 +46,21 @@ def pointer_commands(program_id: str, round_dir: str | None = None, set_id: str 
     """Where tuning stands, what the agent can ask, and what a document may write, its bounds
     evaluated on ``round_dir``, and its set ``set_id``, when there is one (#5928 TB6)."""
     on_round = (*(("--round", round_dir) if round_dir else ()), *(("--set", set_id) if set_id else ()))
+    section = next(row.sections[0].name for row in PROGRAM_DOCUMENT_ORDER if row.purpose == program_id)
     return (program_call(PRESCRIBER, "status", installed=True), tune_call("view", "--program", program_id, installed=True),
-            program_call(PRESCRIBER, "contract", *on_round, "--section", program_id, installed=True))
+            tune_call("schema", section, *on_round, installed=True))
 
 
 def _design_lines(round_dir: str, set_id: str) -> tuple[str, ...]:
     """The room or bass prompt's next step when the next-program pointer names an in-room round and set: design
     on that set, which measured the tune that plays with bass and room off, then trial the candidate (ADR-0437,
     ADR-0441)."""
-    on = f"--round {shlex.quote(round_dir)} --set {shlex.quote(set_id)}"
+    on = ("--round", round_dir, "--set", set_id)
     return (f"Design on round {round_dir}, set {set_id}: it measured the tune that plays, with bass and room off,"
             " so measure no new room round unless the speaker, the seats or the microphone moved.",
-            f"Preview: {_PRESCRIBER} judge --preview <document.json> {on}",
-            f"Bank: {_PRESCRIBER} compose <document.json> {on}",
-            f"Trial: sudo {_BIN}/{ROUND} trial <fingerprint>")
+            f"Preview: {tune_call('check', '<document.json>', '--preview', *on, installed=True)}",
+            f"Bank: {tune_call('save', '<document.json>', *on, installed=True)}",
+            f"Trial: {program_call(ROUND, 'trial', '<fingerprint>', installed=True)}")
 
 
 def _declared_components(design_draft: Mapping[str, Any]) -> list[dict[str, Any]]:

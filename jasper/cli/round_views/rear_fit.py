@@ -16,6 +16,7 @@ from jasper.active_speaker.crossover_v2.rear_views import pair_takes
 from jasper.active_speaker.crossover_v2.round_inputs import take_artifact_name
 from jasper.active_speaker.measurement_programs import PURPOSE_REAR
 from jasper.active_speaker.rear_calibration import read_rear_calibration
+from jasper.active_speaker.tuning_handoff import TUNE
 from jasper.active_speaker.rear_fit import (
     ASSUMPTIONS, FIT_BAND_HZ, FIT_POINTS, SUPPRESSION_FLOOR_DB, SUPPRESSION_SWEEP_HZ,
     acoustic_target, build_document, electrical_target, fit, fit_report, measured_ratio,
@@ -56,7 +57,7 @@ def _cmd_rear_fit(args: argparse.Namespace) -> int:
         f"Rear branches fitted by {PROG} rear-fit to {Path(args.target).name} on pair take {take_id}.",
     ), None, document_path)
     # The document is a muted seed, so its own preview shows no rear; this one unmutes it.
-    preview = ["jasper-crossover-prescriber", "judge", "--preview", str(document_path), "--round", str(round_dir),
+    preview = [TUNE, "check", "--preview", str(document_path), "--round", str(round_dir),
                "--vary", "rear_calibration.rear_muted=false", "--out-dir", str(out.with_name(f"{out.stem}.preview"))]
     parameters = {"fit_band_hz": [*FIT_BAND_HZ], "fit_points": FIT_POINTS,
                   "suppression_band_hz": [float(SUPPRESSION_SWEEP_HZ[0]), float(SUPPRESSION_SWEEP_HZ[-1])],
