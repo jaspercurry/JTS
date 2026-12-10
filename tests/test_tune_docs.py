@@ -64,7 +64,8 @@ def test_the_skill_page_stays_inside_its_budget():
     assert len(blob) <= 9500 and blob.count(b"\n") < 200
 
 
-@pytest.mark.parametrize("words", [("--help",), ("docs",), ("note", "--help"), ("setup", "--help"), ("bogus",)])
+@pytest.mark.parametrize("words", [("--help",), ("docs",), ("note", "--help"), ("setup", "--help"), ("bogus",),
+                                   ("setup", "mic", "models"), ("setup", "geometry", "show")])
 def test_a_call_that_needs_no_numeric_stack_imports_none(words):
     """ADR-0226: a call pays only for its own verb; on a Pi the numeric stack costs about 1.5 s a call (#6400)."""
     probe = ("import runpy, sys\nsys.argv = ['jts-tune', *sys.argv[1:]]\n"

@@ -237,7 +237,7 @@ def gated_segment(
     before ``peak_idx``."""
     import numpy as np  # lazy: import cost
 
-    span =int(round(gate_ms * 1e-3 * sample_rate))
+    span = int(round(gate_ms * 1e-3 * sample_rate))
     lead = int(round(lead_ms * 1e-3 * sample_rate))
     start = max(0, peak_idx - lead)
     lead = peak_idx - start
