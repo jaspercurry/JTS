@@ -57,7 +57,7 @@ from jasper.bass_extension.dynamic import DYNAMIC_BASS_REFUSAL_REASONS, expected
 from jasper.active_speaker.round_packet import write_round_packet
 from tests.run_manifest_fixture import IN_ROOM_CLEARED, write_manifest
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverAlignment, driver_corrections
-from jasper.active_speaker.tuning_calls import ROUND, program_call, tune_call
+from jasper.active_speaker.tuning_calls import PRESCRIBER, ROUND, program_call, tune_call
 from jasper.cli import crossover_prescriber, tune, tune_document
 from jasper.cli._refusal import EXIT_REFUSED
 from tests.active_speaker_fixtures import bank_applied_fixture, empty_protection, mono_output_topology
@@ -693,6 +693,32 @@ def test_the_short_bass_schema_keeps_the_program_headroom_limit_it_refuses_past(
     assert short["program_headroom"]["max_charge_db"] == MAX_PROGRAM_HEADROOM_DB
 
 
+@pytest.mark.parametrize("round_bank", [False, True], indirect=True, ids=["two_way", "rear_pair"])
+@pytest.mark.parametrize("bass", [False, True], ids=["crossover", "bass"])
+def test_each_printed_example_passes_its_own_sections_door(base, bank, tmp_path, capsys, monkeypatch, round_bank,
+                                                          bass_packet, bass):
+    """``schema <section>`` prints an example only when its own door accepts it, on every round kind here."""
+    round_dir = round_bank[0]
+    if bass:
+        bass_packet["round_id"] = round_dir.name
+        (round_dir / "packet.json").write_text(json.dumps(bass_packet))
+    monkeypatch.setattr(tune_document, "load_output_topology", lambda: _rear_pair("mono")[1])
+    assert tune.main(["schema", "--round", str(round_dir)]) == 0
+    printed = 0
+    for section in json.loads(capsys.readouterr().out)["sections"]:
+        assert tune.main(["schema", section, "--round", str(round_dir)]) == 0
+        example = json.loads(capsys.readouterr().out).get("example")
+        if example is None:
+            continue
+        printed += 1
+        path = tmp_path / f"{section}.json"
+        path.write_text(json.dumps(document(base.fingerprint, {section: example})))
+        code = tune.main(["check", str(path), "--root", str(bank), "--round", str(round_dir)])
+        answer = json.loads(capsys.readouterr().out)
+        assert code == 0 or answer.get("evidence", {}).get("section") != section, (section, answer["code"])
+    assert printed
+
+
 @pytest.mark.parametrize("verb,budget", [("check", 1000), ("save", 500)])
 def test_a_plain_answer_fits_its_token_budget_and_names_the_next_call(base, bank, tmp_path, capsys, bass_round,
                                                                        bass_packet, verb, budget):
@@ -707,6 +733,16 @@ def test_a_plain_answer_fits_its_token_budget_and_names_the_next_call(base, bank
     assert [entry["call"] for entry in answer["next"]] == (
         [tune_call("save", str(path), "--round", bass_round.name, installed=True)] if verb == "check" else
         [program_call(ROUND, step, fingerprint, installed=True) for step in ("trial", "apply")])
+
+
+@pytest.mark.parametrize("named, code", [("saved", "composition_saved_tune_unavailable"), ("f" * 64, "not_found")])
+def test_a_refused_base_names_status_not_schema(bank, tmp_path, capsys, named, code):
+    """``schema`` cannot resolve a base; status lists the banked tunes a document may name."""
+    path = tmp_path / "prescription.json"
+    path.write_text(json.dumps(document(named)))
+    assert tune.main(["check", str(path), "--root", str(bank)]) == EXIT_REFUSED
+    answer = json.loads(capsys.readouterr().out)
+    assert (answer["code"], answer["next"][0]["call"]) == (code, program_call(PRESCRIBER, "status", installed=True))
 
 
 @pytest.mark.parametrize("verb", ["check", "save"])

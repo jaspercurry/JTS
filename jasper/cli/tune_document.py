@@ -63,7 +63,8 @@ _PREVIEW_SCHEMA = ANSWER_SCHEMAS["check --preview"]
 
 #: A document's top level.
 DOCUMENT = {
-    "kind": DOCUMENT_KIND, "schema": 1, "base": "saved, or a banked tune's fingerprint or a unique start of it",
+    "kind": DOCUMENT_KIND, "schema": 1, "base": ("saved (the applied tune), or a banked tune's fingerprint or a unique start of it; "
+             "with no tune applied, name one that `jasper-crossover-prescriber status` lists"),
     "sections": {"<section>": "{...} sets it, null or {} clears it, left out keeps the base's"},
     "rationale": "why, in your words",
 }
@@ -288,7 +289,10 @@ def _cmd_preview(args: argparse.Namespace, document: Mapping[str, Any], inputs: 
 def _document_failure(args: argparse.Namespace, refusal: PrescriptionDocumentRefused, exit_code: int | None = None) -> int:
     if exit_code is None:
         exit_code = {REASON_UNREADABLE: EXIT_UNREADABLE, REASON_UNWRITABLE: EXIT_WRITE_FAILED}.get(refusal.code, EXIT_REFUSED)
-    if args.round and refusal.code.startswith(_SELECTION_CODES) or refusal.code in NEXT_CALLS:
+    # A refusal of no section and not of the document's shape (a base, the round, the evidence): `schema`
+    # cannot resolve it, so the call that can, else status.
+    shaped = refusal.section is not None or refusal.code.startswith("prescription_") or refusal.code == REASON_UNREADABLE
+    if not shaped or args.round and refusal.code.startswith(_SELECTION_CODES) or refusal.code in NEXT_CALLS:
         call = _resolving(args, refusal.code)
     else:
         words = ("schema", refusal.section) if refusal.section in SECTION_KINDS else ("schema",)

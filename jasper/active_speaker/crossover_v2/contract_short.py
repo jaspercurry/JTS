@@ -24,7 +24,7 @@ _LIMITS = (("exclusiveMinimum", ">"), ("minimum", ">="), ("exclusiveMaximum", "<
 
 
 class _Missing(Exception):
-    """A required part of the example that this round's bounds do not name."""
+    """A required part of the example the contract does not give; its text says which."""
 
 
 def is_available(contract: Mapping[str, Any]) -> bool:
@@ -109,10 +109,28 @@ def _hoisted(tree: Any) -> tuple[Any, dict[str, Any]]:
     return put(tree, top=True), {f"#{index}": part for index, part in enumerate(parts.values(), 1)}
 
 
-def _example(schema: Mapping[str, Any], bounds: Mapping[str, Any], name: str = "") -> Any:
+def _range(limits: Mapping[str, Any], name: str) -> tuple[Any, Any] | None:
+    """The ``[low, high]`` the contract names for number ``name``: a pair under its own name, else
+    ``max_<stem>_magnitude_<unit>`` either side of zero, else ``<stem>_floor_<unit>`` to ``<stem>_ceiling_<unit>``
+    (``fc_hz`` reads ``fc_floor_hz`` and ``fc_ceiling_hz``)."""
+    pair = limits.get(name)
+    if isinstance(pair, list) and len(pair) == 2 and None not in pair:
+        return pair[0], pair[1]
+    stem, _, unit = name.rpartition("_")
+    if not stem:
+        return None
+    if (magnitude := limits.get(f"max_{stem}_magnitude_{unit}")) is not None:
+        return -magnitude, magnitude
+    lo, hi = limits.get(f"{stem}_floor_{unit}"), limits.get(f"{stem}_ceiling_{unit}")
+    return (lo, hi) if lo is not None and hi is not None else None
+
+
+def _example(schema: Mapping[str, Any], limits: Mapping[str, Any], name: str = "") -> Any:
     """A minimal instance of ``schema``: its required fields, each at its default, its constant, the middle of
-    its choices or its range (the schema's, else the section's bound of the same name), or empty. A map whose
-    keys only this round's bounds can name raises :class:`_Missing` when they name none."""
+    its choices or its range (the schema's, else the one the contract names, see :func:`_range`), else its one
+    inclusive limit, or empty.
+    A required number with no range, or a map whose keys only the round can name, raises :class:`_Missing`:
+    an example never holds a value the contract does not give."""
     if "default" in schema:
         return schema["default"]
     if "const" in schema:
@@ -120,26 +138,28 @@ def _example(schema: Mapping[str, Any], bounds: Mapping[str, Any], name: str = "
     if "enum" in schema:
         return schema["enum"][len(schema["enum"]) // 2]
     if "oneOf" in schema:
-        return _example(schema["oneOf"][0], bounds, name)
+        return _example(schema["oneOf"][0], limits, name)
     if "properties" in schema:
-        return {key: _example(schema["properties"][key], bounds, key) for key in schema.get("required", ())}
+        return {key: _example(schema["properties"][key], limits, key) for key in schema.get("required", ())}
     if isinstance(extra := schema.get("additionalProperties"), Mapping):
-        keys = bounds.get(name)
+        keys = limits.get(name)
         if not (isinstance(keys, list) and keys):
-            raise _Missing(name)
-        return {key: _example(extra, bounds, key) for key in keys}
+            raise _Missing(f"this round's bounds name no {name}")
+        return {key: _example(extra, limits, key) for key in keys}
     kinds = schema.get("type")
     kinds = kinds if isinstance(kinds, list) else [kinds]
     if "null" in kinds:
         return None
     if "array" in kinds:
-        return [_example(schema["items"], bounds, name)] * schema.get("minItems", 0)
+        count = schema.get("minItems", 0)
+        return [_example(schema["items"], limits, name)] * count if count else []
     if "number" in kinds or "integer" in kinds:
         lo, hi = schema.get("minimum", schema.get("exclusiveMinimum")), schema.get("maximum", schema.get("exclusiveMaximum"))
-        hint = bounds.get(name)
-        if lo is None and hi is None and isinstance(hint, list) and len(hint) == 2:
-            lo, hi = hint
-        value = (lo + hi) / 2 if lo is not None and hi is not None else next((v for v in (lo, hi) if v is not None), 0)
+        span = (lo, hi) if lo is not None and hi is not None else _range(limits, name)
+        edge = schema.get("minimum", schema.get("maximum"))
+        if span is None and edge is None:
+            raise _Missing(f"this round's contract gives no range for {name}")
+        value = (span[0] + span[1]) / 2 if span is not None else edge
         return int(value) if "integer" in kinds else value
     return {"boolean": False, "string": "", "object": {}}.get(kinds[0])
 
@@ -176,7 +196,7 @@ def short_section(section: str, contract: Mapping[str, Any]) -> dict[str, Any]:
         short["no_example"] = f"the seed is {section_line(seed)}"
     else:
         try:
-            short["example"] = _example(authored, bounds)
+            short["example"] = _example(authored, {**(contract.get(ADVISORY_THRESHOLDS_KEY) or {}), **bounds})
         except _Missing as missing:
-            short["no_example"] = f"this round's bounds name no {missing}"
+            short["no_example"] = str(missing)
     return _rounded(short)
