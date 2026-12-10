@@ -21,6 +21,7 @@ from jasper.active_speaker.run_manifest import view_sets
 from jasper.active_speaker.tuning_calls import TUNE
 from jasper.audio_measurement.evidence_reasons import EVIDENCE_NOT_BANKED, REASON_UNREADABLE
 
+from . import tune_fit
 from ._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE, NextCall, answered, envelope, failed, help_from_rows
 from .round_views._common import round_ref
 
@@ -70,7 +71,8 @@ def run(args: argparse.Namespace) -> int:
         viewed = {row["set_id"] for row in view_sets(manifest)}
         unviewed = {row["set_id"]: _scope(row) for row in manifest.get("sets") or ()
                     if isinstance(row, dict) and isinstance(row.get("set_id"), str) and row["set_id"] not in viewed}
-        facts = round_facts(packet, banked_at=banked_at, stage=args.stage, detail=args.detail, unviewed=unviewed)
+        facts = round_facts(packet, banked_at=banked_at, stage=args.stage, detail=args.detail, unviewed=unviewed,
+                            fit_stages=tuple(tune_fit.STAGES))
     except StageNotHeld as exc:
         round_id = str(packet.get("round_id"))
         calls: list[NextCall] = [((TUNE, VERB, "--round", round_id, "--stage", stage), f"the round's {stage} facts")

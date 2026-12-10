@@ -232,6 +232,15 @@ def test_a_packet_that_does_not_parse_is_unreadable(speaker, capsys):
     assert json.loads(capsys.readouterr().out)["reason"] == "evidence_unreadable"
 
 
+def test_the_room_stage_names_its_fit_call_first(in_room, capsys):
+    assert tune.main(["facts", "--round", str(in_room), "--stage", "room"]) == EXIT_OK
+    calls = [entry["call"] for entry in json.loads(capsys.readouterr().out)["next"]]
+    assert calls[:2] == [f"{_INSTALLED}fit room --round {in_room.name}",
+                         f"{_INSTALLED}schema room --round {in_room.name}"]
+    for call in calls:
+        _parses(call)
+
+
 def test_a_twelve_character_set_id_from_facts_names_the_set_in_a_view(in_room, capsys):
     assert tune.main(["facts", "--round", str(in_room), "--stage", "room"]) == EXIT_OK
     short = json.loads(capsys.readouterr().out)["facts"]["rooms"][0]["set"]
