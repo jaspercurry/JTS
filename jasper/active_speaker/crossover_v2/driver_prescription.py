@@ -64,6 +64,7 @@ DriverPassbands = Mapping[str, tuple[float, float]]
 __all__ = [
     "DECLARED_TILT_BOUND_DB_PER_OCTAVE",
     "DRIVER_ADVISORY_CODES",
+    "DRIVER_TRIM_CHANGED",
     "DECLARED_TILT_FIELD",
     "DRIVER_MAX_BOOST_Q",
     "DRIVER_MAX_FILTERS_PER_ROLE",
@@ -126,6 +127,8 @@ GAIN_BELOW_PROTECTION_FLOOR = "driver_gain_below_protection_floor"
 FILTER_Q_OUT_OF_RANGE = "driver_filter_q_out_of_range"
 BOOST_ABOVE_PASSBAND = "driver_boost_above_passband"
 TRIM_PIN_MALFORMED = "driver_trim_pin_malformed"
+#: A pinned trim that differs from the base tune's; ``value`` is the change, dB. See ADR-0466.
+DRIVER_TRIM_CHANGED = "driver_trim_changed"
 DRIVER_EXPECTATION_MALFORMED = "driver_expectation_malformed"
 
 
@@ -143,7 +146,7 @@ DRIVER_PRESCRIPTION_REFUSAL_REASONS = frozenset({
     DRIVER_EXPECTATION_MALFORMED,
 })
 #: The driver's taste rules: each is reported, never refused. See ADR-0461.
-DRIVER_ADVISORY_CODES = frozenset({FILTER_COUNT_EXCEEDED, FILTER_Q_OUT_OF_RANGE, BOOST_ABOVE_PASSBAND})
+DRIVER_ADVISORY_CODES = frozenset({FILTER_COUNT_EXCEEDED, FILTER_Q_OUT_OF_RANGE, BOOST_ABOVE_PASSBAND, DRIVER_TRIM_CHANGED})
 
 #: Top-level fields a proposal may carry. Anything else is refused rather
 #: than ignored: a misspelled ``filters`` that silently dropped the whole

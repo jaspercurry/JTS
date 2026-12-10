@@ -43,7 +43,6 @@ def repeated_round(tmp_path):
     root = bank_measure_round(tmp_path)
     takes = [{**_mark_take(f"take-{i}", 0.5 * i),
               "analysis": {"delay_us": 100.0 + i, "polarity": "normal",
-                           "trim_db": {"woofer": 0.0, "tweeter": -3.0 + i * 0.1},
                            "predicted_ripple_db": 1.0 + i * 0.05}} for i in range(2)]
     group = {"set_id": "mark", "capture_basis": {"role": "woofer"}, "takes": takes}
     return root, group
@@ -61,29 +60,26 @@ def test_repeat_spreads_selected_take_values_and_their_mark_pairs(repeated_round
     assert tune.main(["view", "repeat", "--round", str(root), "--set", "mark"]) == 0
     result = json.loads(capsys.readouterr().out)
     assert result["take_ids"] == ["take-0", "take-1"]
-    assert all(set(metrics) == {"trim_db"} for metrics in result["roles"].values())
-    for metrics in [result["take"], *result["roles"].values()]:
-        for summary in metrics.values():
-            a, b = summary["values"]
-            assert summary["n"] == 2
-            assert summary["spread"] == pytest.approx(abs(a - b))
-            assert summary["median"] == pytest.approx((a + b) / 2)
+    assert "roles" not in result
+    for summary in result["take"].values():
+        a, b = summary["values"]
+        assert summary["n"] == 2
+        assert summary["spread"] == pytest.approx(abs(a - b))
+        assert summary["median"] == pytest.approx((a + b) / 2)
     assert result["floor"]["n_repeats"] == 2
-    assert result["floor"]["metrics"]["tweeter_trim_db"]["pairwise_abs_delta_p95_db"] == pytest.approx(
-        result["roles"]["tweeter"]["trim_db"]["spread"])
+    assert result["floor"]["metrics"]["ripple_db"]["pairwise_abs_delta_p95_db"] == pytest.approx(
+        result["take"]["ripple_db"]["spread"])
     assert result["mark_pairs"] == {"band_hz": [300.0, 12000.0], "repeat_spread_db": pytest.approx(0.5),
                                     "n_pairs": 1, "repeat_basis": "mark_pairs_max_rms", "reason": None}
 
 
-@pytest.mark.parametrize("bad", ["one", "no_analysis", "missing_role", "moved", "nonfinite"])
+@pytest.mark.parametrize("bad", ["one", "no_analysis", "moved", "nonfinite"])
 def test_repeat_refuses_unusable_takes_by_code(repeated_round, bad, capsys):
     root, group = repeated_round
     if bad == "one":
         group["takes"].pop()
     elif bad == "no_analysis":
         group["takes"][1].pop("analysis")
-    elif bad == "missing_role":
-        group["takes"][1]["analysis"]["trim_db"].pop("tweeter")
     elif bad == "moved":
         group["takes"][1]["pose"]["distance_m"] = 1.1
     else:

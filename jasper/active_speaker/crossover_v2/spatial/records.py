@@ -14,7 +14,7 @@ from ..contracts import POSITION_AXES
 from ..pose_curve import lateral_pose_curve, pose_curve_record
 
 
-def _primary_sweep_bands(program: Any) -> dict[str, tuple[float, float]]:
+def primary_sweep_bands(program: Any) -> dict[str, tuple[float, float]]:
     """Each role's PRIMARY sweep band, read off the program that played.
 
     ``kind == KIND_SWEEP`` matters: a MEASURE program opens with a leading
@@ -138,7 +138,7 @@ def analysis_curve_records(analysis: Any, program: Any) -> list[dict[str, Any]]:
     declare is SKIPPED (outside the driven band the samples are noise). An
     empty list means NO CURVE WAS BANKED, never "this capture was clean".
     """
-    bands = _primary_sweep_bands(program)
+    bands = primary_sweep_bands(program)
     primaries = [
         (response, bands[response.role]) for response in analysis.driver_responses
         if response.repeat_index is None and response.role in bands

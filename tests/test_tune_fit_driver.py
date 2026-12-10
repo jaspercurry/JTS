@@ -16,7 +16,8 @@ import numpy as np
 import pytest
 
 from jasper.active_speaker.bundles import mark_state
-from jasper.active_speaker.candidate_bank import publish_authored_candidate
+from jasper.active_speaker.candidate_bank import find_banked_candidate, publish_authored_candidate
+from jasper.active_speaker.crossover_v2.driver_prescription import DRIVER_TRIM_CHANGED
 from jasper.active_speaker.crossover_v2.planning import analysis_json
 from jasper.active_speaker.crossover_v2.record_index import measurement_documents
 from jasper.active_speaker.crossover_v2.round_inputs import (
@@ -26,12 +27,13 @@ from jasper.active_speaker.crossover_v2.spatial import analysis_curve_records
 from jasper.active_speaker.round_bank import bank_round
 from jasper.active_speaker.round_bookkeeping import run_bookkeeping
 from jasper.active_speaker.round_facts import round_facts
-from jasper.active_speaker.speaker_fit import speaker_fit
+from jasper.active_speaker.speaker_fit import BOOST_ON_FEW_POSITIONS, speaker_fit
 from jasper.active_speaker.tuning_calls import BIN, TUNE
 from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
 from jasper.audio_measurement.program import RoleBand, build_measure_program
 from jasper.audio_measurement.program_analysis import DriverResponse, ProgramAnalysis
 from jasper.cli import tune
+from jasper.cli.tune_fit import TRIM_ROLE_WITHOUT_FILTER
 
 from tests.active_speaker_fixtures import mono_output_topology
 from tests.crossover_v2_banked_round import bank_measure_round
@@ -53,7 +55,7 @@ SHAPES = {"woofer": _bump(700, 7, 0.18), "tweeter": _bump(5000, 6, 0.15) + _bump
 
 def _driver_round(tmp_path: Path, takes: list[dict[str, np.ndarray]], *, sweeps: int = 3,
                   floor_hz: float | None = None, tweeter: str = "soft_dome",
-                  not_kept: dict[str, Any] | None = None) -> tuple[Path, Path, str]:
+                  not_kept: dict[str, Any] | None = None, spots: bool = False) -> tuple[Path, Path, str]:
     """A banked speaker round whose kept MEASURE takes hold ``takes``' curves; the tune bank root; the base.
     With ``not_kept``, the last take is banked but not kept, its record carrying those fields."""
     root = bank_measure_round(tmp_path / "round")
@@ -74,7 +76,7 @@ def _driver_round(tmp_path: Path, takes: list[dict[str, np.ndarray]], *, sweeps:
                                    driver_responses=tuple(responses))
         take = {**record, "program": program.to_dict(), "stimulus_id": program.stimulus_id,
                 "curves": analysis_curve_records(analysis, program), "analysis": analysis_json(analysis),
-                "take_id": f"take-{index}", "measurement_purpose": "speaker",
+                "take_id": f"take-{index}", "measurement_purpose": "speaker", **({"position_deg": 30 * index} if spots else {}),
                 "capture_setup": {"calibration": {"model": "minidsp_umik2", "calibration_id": "mic-1"}},
                 "capture_calibration": {"applied": True, "calibration_id": "mic-1", "curve_fingerprint": "curve-1"},
                 **(not_kept or {} if index == len(takes) - 1 else {})}
@@ -113,6 +115,11 @@ def _fit(capsys, driver_round, *argv: str) -> tuple[int, dict[str, Any]]:
     return _run(capsys, "fit", "driver", "--round", str(round_dir), "--root", str(bank), "--base", base, *argv)
 
 
+def _door(answer: dict[str, Any]) -> list[dict[str, Any]]:
+    """The driver door's advisories: those the fit adds are left out."""
+    return [one for one in answer["advisories"] if one["code"] != BOOST_ON_FEW_POSITIONS]
+
+
 def _filters(answer: dict[str, Any], role: str) -> list[dict[str, Any]]:
     return [entry for entry in answer["driver"]["filters"] if entry["role"] == role]
 
@@ -123,7 +130,9 @@ def test_the_default_fit_is_the_packets_fit_and_check_accepts_it_with_no_advisor
     code, answer = _fit(capsys, driver_round, "--out", str(out))
     assert code == 0, answer
     assert len(json.dumps(answer)) < 6_000
-    assert answer["advisories"] == [] and json.loads(out.read_text())["sections"]["driver"] == answer["driver"]
+    assert _door(answer) == [] and json.loads(out.read_text())["sections"]["driver"] == answer["driver"]
+    assert "pinned_trim_db" not in answer["driver"] and answer["brief"]["trims"] == "keep"
+    assert {role: set(answer["roles"][role]["trim"]) for role in BANDS} == {role: {"solved_db", "n_takes", "base_db"} for role in BANDS}
     inputs = round_inputs(round_dir)
     packet_fit = speaker_fit(inputs, with_records(inputs.session_dir, read_run_manifest(inputs)), "woofer-set", "take-0")
     for role, proposal in packet_fit["linearization"].items():
@@ -169,7 +178,7 @@ def test_each_brief_field_moves_the_fit_its_way(capsys, tmp_path, brief, holds):
     code, answer = _fit(capsys, driver_round, "--brief", json.dumps(brief))
     assert code == 0, answer
     assert holds(answer) and not holds(default)
-    assert answer["advisories"] == []
+    assert _door(answer) == []
     if set(brief) == {"tweeter"}:
         assert _filters(answer, "woofer") == _filters(default, "woofer")
         assert answer["brief"]["woofer"] == default["brief"]["woofer"]
@@ -214,6 +223,7 @@ def test_a_role_under_three_sweeps_still_fits_and_says_no_spread(capsys, tmp_pat
     ('{"max_filters": -1}', "max_filters", None),
     ('{"q_range": [0.00001, 8]}', "q_range", None),
     ('{"boost": "maybe"}', "boost", ["none", "admitted", "any"]),
+    ('{"trims": "pin"}', "trims", ["keep", "solve"]),
 ])
 def test_a_brief_of_the_wrong_shape_is_refused_by_field(capsys, tmp_path, brief, field, valid):
     code, answer = _fit(capsys, _driver_round(tmp_path, [SHAPES]), "--brief", brief)
@@ -348,3 +358,42 @@ def test_a_boost_the_fit_held_back_is_listed_with_its_code_and_numbers(capsys, t
     assert code == 0, answer
     (row,) = [row for row in answer["roles"]["tweeter"]["held"] if row["code"] == "boost_against_measurement"]
     assert row["type"] == "Peaking" and row["kept_db"] is None and row["value"] <= row["limit"] == 0.0
+
+
+def test_the_solved_trim_shows_its_spread_and_is_pinned_only_when_the_brief_asks(capsys, tmp_path):
+    louder = {**SHAPES, "tweeter": SHAPES["tweeter"] + 1.5}
+    driver_round = round_dir, bank, base = _driver_round(tmp_path, [SHAPES, louder])
+    _, kept = _fit(capsys, driver_round)
+    out = tmp_path / "solved.json"
+    code, solved = _fit(capsys, driver_round, "--brief", '{"trims": "solve"}', "--out", str(out))
+    assert code == 0, solved
+    trims = solved["roles"]["tweeter"]["trim"]
+    assert trims == kept["roles"]["tweeter"]["trim"] and trims["n_takes"] == 2 and trims["spread_db"] > 0.5
+    assert trims["base_db"] == find_banked_candidate(base, root=bank).candidate.role_attenuations_db["tweeter"]
+    assert solved["driver"]["pinned_trim_db"] == {role: solved["roles"][role]["trim"]["solved_db"] for role in BANDS}
+    assert solved["driver"]["filters"] == kept["driver"]["filters"]
+    code, checked = _run(capsys, "check", str(out), "--round", str(round_dir), "--root", str(bank))
+    assert code == 0, checked
+    (moved,) = [one for one in checked["sections"]["driver"]["advisories"] if one["code"] == DRIVER_TRIM_CHANGED]
+    assert moved["value"] == pytest.approx(trims["solved_db"] - trims["base_db"], abs=0.011)
+
+
+def test_a_boost_on_fewer_than_two_microphone_positions_is_advised_with_the_count(capsys, tmp_path):
+    driver_round = _driver_round(tmp_path, [SHAPES])
+    _, boosted = _fit(capsys, driver_round)
+    assert [one for one in boosted["advisories"] if one["code"] == BOOST_ON_FEW_POSITIONS] == [
+        {"code": BOOST_ON_FEW_POSITIONS, "section": "driver", "at": {"role": "tweeter"}, "value": 1.0, "limit": 2.0,
+         "unit": "positions"}]
+    _, cut_only = _fit(capsys, driver_round, "--brief", '{"boost": "none"}')
+    assert cut_only["advisories"] == []
+    _, two = _fit(capsys, _driver_round(tmp_path / "two", [SHAPES, SHAPES], spots=True))
+    assert any(entry["gain"] > 0 for entry in _filters(two, "tweeter"))
+    assert BOOST_ON_FEW_POSITIONS not in {one["code"] for one in two["advisories"]}
+
+
+def test_solve_pins_no_trim_when_a_solved_role_has_no_filter_to_carry_its_pin(capsys, tmp_path):
+    code, answer = _fit(capsys, _driver_round(tmp_path, [SHAPES]), "--brief", '{"trims": "solve", "woofer": {"max_filters": 0}}')
+    assert code == 0, answer
+    assert "solved_db" in answer["roles"]["woofer"]["trim"] and not _filters(answer, "woofer")
+    assert "pinned_trim_db" not in answer["driver"]
+    assert answer["trims_not_pinned"] == {"roles": ["woofer"], "code": TRIM_ROLE_WITHOUT_FILTER}

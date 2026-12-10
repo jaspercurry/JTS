@@ -246,7 +246,6 @@ def _measure_analysis(
         ),
         alignment=alignment if alignment is not None else _alignment(),
         candidate=CrossoverCandidate(
-            trim_db={"woofer": -3.1, "tweeter": 0.0},
             polarity="normal", delay_us=150.0,
             predicted_ripple_db=predicted_ripple_db, confidence=0.8,
         ),

@@ -32,7 +32,9 @@ from tests.test_crossover_v2_blend_prescription import _document as blend_docume
 from jasper.active_speaker.crossover_v2.topology_prescription import candidate_topology
 from jasper.active_speaker.measured_crossover_candidate import compile_candidate_config, prove_candidate_config
 from tests.crossover_v2_banked_round import store_banked_evidence
+from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
 from jasper.audio_measurement.piston import beaming_onset_hz
+from jasper.audio_measurement.program import RoleBand, build_measure_program
 from jasper.active_speaker import candidate_parts
 from jasper.active_speaker.camilla_yaml import ProgramHeadroomExhausted
 from jasper.active_speaker.measured_crossover_candidate import (
@@ -271,8 +273,11 @@ def timing_evidence(base, *, saved=None, verdict="measured", axis=0):
             "takes": [{"take_id": "t2", "selected": True, "phase": "measure",
                 "pose": {"kind": "bearing", "azimuth_deg": axis, "elevation_deg": 0}, "record_id": "read.json",
                 "analysis": {"timing_verdict": verdict, "alignment_status": "ok", "delay_us": -37.5, "polarity": "inverted",
-                    "trim_db": {"woofer": 0, "tweeter": -9}, "margin_db": .6, "residual_rms_db": .2,
-                    "repeat_spread_db": .1, "repeat_spread_us": 2, "repeat_count": 3}}]}]}}, round_id="r1")
+                    "predicted_ripple_db": .3, "margin_db": .6, "residual_rms_db": .2,
+                    "repeat_spread_db": .1, "repeat_spread_us": 2, "repeat_count": 3},
+                "program": build_measure_program({"woofer": -20.0, "tweeter": -24.0}, [
+                    RoleBand("woofer", 0, FrequencyBand(150, 4000)), RoleBand("tweeter", 1, FrequencyBand(1600, 20000))]).to_dict(),
+            }]}]}}, round_id="r1")
 
 
 @pytest.mark.parametrize("source,saved,verdict,axis,has_round,base_name", [

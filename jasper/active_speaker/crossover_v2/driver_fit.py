@@ -32,6 +32,9 @@ from .room_fit import BOOST_MODES, BriefRefused, brief_band, brief_number, runs_
 
 #: Brief fields a role's override may also hold.
 FIELDS = ("boost", "max_boost_db", "max_cut_db", "max_filters", "q_range", "band_hz", "leave_hz", "stop_at_db")
+#: Brief fields only the whole brief holds, each with its values; the first is the default. ``trims``: ``keep``
+#: pins no trim, so the tune keeps the base's; ``solve`` pins each role's solved trim. See ADR-0466.
+WHOLE_BRIEF_FIELDS = {"trims": ("keep", "solve")}
 #: Why a stretch of a role's radiating band carries no correction: the brief left it, or the envelope's reason.
 LEFT_BY_BRIEF = "left_by_brief"
 #: A shelf the door may no longer place once the judge dropped the Lowshelf lead it trailed.
@@ -45,8 +48,9 @@ HELP_VOCABULARY = FitVocabulary(allow_boost=True)
 
 
 def brief_defaults(vocabulary: FitVocabulary = HELP_VOCABULARY) -> dict[str, Any]:
-    """A role's whole brief when the brief names nothing: its fit's own values."""
-    return {"boost": "admitted" if vocabulary.allow_boost else "none",
+    """The whole brief when it names nothing: each whole-brief field's first value, and a role's fit's own values."""
+    return {**{field: values[0] for field, values in WHOLE_BRIEF_FIELDS.items()},
+            "boost": "admitted" if vocabulary.allow_boost else "none",
             "max_boost_db": vocabulary.max_gain_db if vocabulary.max_boost_db is None else vocabulary.max_boost_db,
             "max_cut_db": vocabulary.max_gain_db, "max_filters": vocabulary.max_filters,
             "q_range": list(vocabulary.q_range), "band_hz": None, "leave_hz": [], "stop_at_db": vocabulary.stop_at_db}
@@ -77,23 +81,30 @@ def _field(field: str, value: Any) -> Any:
     return brief_number(field, value)
 
 
-def driver_brief(raw: Any, vocabularies: Mapping[str, FitVocabulary]) -> dict[str, dict[str, Any]]:
-    """Each role's whole brief, every field filled. A top-level field sets every role; a role's own object
-    overrides it for that role. ``vocabularies`` holds each role's fit as declared: the defaults."""
+def driver_brief(raw: Any, vocabularies: Mapping[str, FitVocabulary]) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
+    """The whole-brief fields, and each role's whole brief, every field filled. A top-level field sets every role;
+    a role's own object overrides it for that role. ``vocabularies`` holds each role's fit as declared: the defaults."""
     raw = {} if raw is None else raw
     if not isinstance(raw, Mapping):
         raise BriefRefused("brief", "a brief must be a JSON object")
-    valid = [*FIELDS, *vocabularies]
+    valid = [*WHOLE_BRIEF_FIELDS, *FIELDS, *vocabularies]
     if unknown := sorted(set(map(str, raw)) - set(valid)):
         raise BriefRefused(unknown[0], f"unknown brief field(s) or role(s): {', '.join(unknown)}", {"valid": valid})
+    whole = {field: raw.get(field, brief_defaults()[field]) for field in WHOLE_BRIEF_FIELDS}
+    for field, value in whole.items():
+        if value not in WHOLE_BRIEF_FIELDS[field]:
+            raise BriefRefused(field, f"{field} must be one of {', '.join(WHOLE_BRIEF_FIELDS[field])}",
+                               {"valid": list(WHOLE_BRIEF_FIELDS[field])})
     shared = {field: _field(field, value) for field, value in raw.items() if field in FIELDS}
     briefs = {}
     for role, vocabulary in vocabularies.items():
         own = raw.get(role, {})
         if not isinstance(own, Mapping) or (unknown := sorted(set(map(str, own)) - set(FIELDS))):
             raise BriefRefused(role, f"a role's brief holds brief fields only: {', '.join(FIELDS)}", {"valid": list(FIELDS)})
-        briefs[role] = {**brief_defaults(vocabulary), **shared, **{field: _field(field, value) for field, value in own.items()}}
-    return briefs
+        defaults = brief_defaults(vocabulary)
+        briefs[role] = {**{field: defaults[field] for field in FIELDS}, **shared,
+                        **{field: _field(field, value) for field, value in own.items()}}
+    return whole, briefs
 
 
 def leave_bands_hz(brief: Mapping[str, Any]) -> tuple[tuple[float, float], ...]:
@@ -233,6 +244,24 @@ def role_answers(branches: BranchFits, briefs: Mapping[str, Mapping[str, Any]], 
                             "largest_boost_db": max([0.0, *(one.gain for one in other.fits[role].filters)])}
                            for take, other in fits]}
     return roles, trust
+
+
+def role_trims(chosen: Mapping[str, Any] | None, takes: Sequence[Mapping[str, Any] | None],
+               base_db: Mapping[str, float], roles: Sequence[str]) -> dict[str, dict[str, Any]]:
+    """Each role's trim, dB: the one solver's after the chosen take's filters (``chosen``), its max minus min over
+    the kept takes solved with those same filters (``takes``), and the base tune's. See ADR-0466."""
+    solved = [one["committed_db"] for one in takes if one and "committed_db" in one]
+    rows = {}
+    for role in roles:
+        row: dict[str, Any] = {}
+        if chosen and "committed_db" in chosen:
+            values = [one[role] for one in solved]
+            row = {"solved_db": round(chosen["committed_db"][role], 2), "n_takes": len(values),
+                   **({"spread_db": round(max(values) - min(values), 2)} if len(values) > 1 else {})}
+        elif chosen:
+            row = {"reason": chosen["reason"]}
+        rows[role] = {**row, "base_db": round(float(base_db.get(role, 0.0)), 2)}
+    return rows
 
 
 def _changed_db(fit: LinearizationFit, band: tuple[float, float]) -> float:

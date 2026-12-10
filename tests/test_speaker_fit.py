@@ -34,7 +34,7 @@ from jasper.active_speaker.crossover_v2.round_inputs import (
     RoundViewsError, prescription_sources, read_run_manifest, round_artifact_dir, round_inputs, with_records,
 )
 from jasper.active_speaker.crossover_v2.round_views import response_from_banked_curve
-from jasper.active_speaker.crossover_v2.spatial import _primary_sweep_bands, analysis_curve_records
+from jasper.active_speaker.crossover_v2.spatial import primary_sweep_bands, analysis_curve_records
 from jasper.active_speaker.linearization_envelope import compose_envelope
 from jasper.active_speaker.linearization_fit import (
     FitVocabulary, LinearizationFilter, complex_correction_response, fit_driver_linearization,
@@ -116,7 +116,7 @@ def speaker_round(tmp_path):
         phase="measure", stimulus_id=program.stimulus_id, locations=(), driver_responses=tuple(responses),
         alignment=AlignmentEstimate(delay_us=157.5, raw_delay_us=162, parallax_us=4.5,
                                     polarity="inverted", polarity_sign=-1, confidence=0.9, seed_delay_us=-205, polarity_agrees_with_sum=False),
-        candidate=CrossoverCandidate(trim_db={"woofer": 0, "tweeter": -3}, polarity="inverted",
+        candidate=CrossoverCandidate(polarity="inverted",
                                      delay_us=157.5, predicted_ripple_db=1.25, confidence=0.9,
                                      seed_polarity_sign=1, alignment_seed_delay_us=120,
                                      alignment_objective="summed_fit_committed", timing_verdict="measured",
@@ -143,7 +143,7 @@ def test_speaker_fit_matches_explicit_math_and_banked_decisions(speaker_round):
     root, record, program, classes, region = speaker_round
     inputs = round_inputs(root)
     result = json.loads(json.dumps(speaker_fit(inputs, _joined(inputs), "speaker-set")))
-    bands = _primary_sweep_bands(program)
+    bands = primary_sweep_bands(program)
     responses = {curve["role"]: response_from_banked_curve(curve)[0] for curve in record["curves"]}
     sections = sections_by_role([CrossoverRegion.from_mapping(region)])
     envelopes = {role: compose_envelope(
@@ -210,9 +210,6 @@ def test_fit_resolves_trim_after_tweeter_cut(speaker_round, monkeypatch, cut_db)
         level = 10 if curve["role"] == "tweeter" else 0
         curve.update(magnitude_db=np.full_like(response.freqs_hz, level).tolist())
     raw_trim = {"woofer": 0, "tweeter": -10}
-    banked_trim = {"woofer": min(0, 10 - cut_db), "tweeter": min(0, -10 + cut_db)}
-    analysis = json.loads((directory / "candidate.json").read_text())["analysis"]
-    _bank_candidate(directory, {**analysis, "trim_db": banked_trim})
     original = fit_branches
 
     def controlled_fit(drivers, **kwargs):
@@ -751,7 +748,7 @@ def test_packet_keeps_saved_timing(speaker_round, held, declared, fault):
     root, record, program, *_ = speaker_round
     inputs = round_inputs(root)
     directory, _ = round_artifact_dir(inputs.session_dir)
-    candidate = CrossoverCandidate(trim_db={"woofer": 0, "tweeter": -3}, delay_us=120 if held else 191,
+    candidate = CrossoverCandidate(delay_us=120 if held else 191,
         polarity="normal" if held else "inverted", predicted_ripple_db=0.348, confidence=0 if held else 0.9,
         alignment_objective="saved_timing" if held else "summed_fit_committed",
         timing_fit=SummedFit(191, -1, 0.348, 1.1 if held else 2.12, (800.0, 3200.0), (RepeatFit(190, -1, .3),) * 2
@@ -970,7 +967,7 @@ def test_first_speaker_round_banks_its_timing_read_and_no_candidate(
     directory, _ = round_artifact_dir(inputs.session_dir)
     analysis = json.loads((directory / "candidate.json").read_text())["analysis"]
     assert analysis["alignment_status"] == ALIGNMENT_OK
-    analysis.update(delay_us=delay, polarity=polarity, trim_db={"woofer": 0, "tweeter": -3},
+    analysis.update(delay_us=delay, polarity=polarity,
                     alignment_seed_delay_us=seed, alignment_status=ALIGNMENT_OK, alignment_objective=objective,
                     alignment_confidence=confidence, timing_verdict="measured" if objective == "summed_fit_committed" else objective,
                     residual_rms_db=.2, margin_db=.4, repeat_spread_db=.1, repeat_spread_us=2,
@@ -998,7 +995,7 @@ def test_first_speaker_round_banks_its_timing_read_and_no_candidate(
     unselected = {**group["takes"][0], "take_id": "unselected", "selected": False, "captured_at": "2026-09-29T12:00:03Z"}
     older = {**group, "set_id": "older-set", "takes": [{**group["takes"][0], "take_id": "older", "attempt": 1,
                                                        "captured_at": "2026-09-29T12:00:02Z",
-             "analysis": {**analysis, "delay_us": 75, "alignment_seed_delay_us": 75, "trim_db": {"woofer": 0, "tweeter": -6}}}]}
+             "analysis": {**analysis, "delay_us": 75, "alignment_seed_delay_us": 75}}]}
     group["takes"].extend([off_axis, unselected, {**off_axis, "take_id": "verify", "phase": "verify",
                                                 "pose": group["takes"][0]["pose"]}])
     write_manifest(root, groups=[older, group] if trial else [group, older])
@@ -1010,7 +1007,6 @@ def test_first_speaker_round_banks_its_timing_read_and_no_candidate(
     assert not (banked.path.parent / "commissioning.json").exists()
     pair = next(row for row in packet["alignment"] if row["take_id"] == group["takes"][0]["take_id"])
     assert pair["committed"] == {"delay_us": delay, "polarity": polarity}
-    assert pair["trim_db"] == analysis["trim_db"]
     assert pair["graph_fingerprint"] == ("played-timing" if objective == "summed_fit_committed" else group["capture_basis"]["graph_fingerprint"])
     assert group["capture_basis"]["graph_fingerprint"] != "played-timing"
     assert not (tmp_path / "absent.json").exists()
@@ -1057,7 +1053,7 @@ def test_packet_timing_verification_and_next_action(speaker_round, verdict, resi
     profile_path.write_text(json.dumps({**profile, **({"timing": timing} if timing else {})}))
     group = manifest_set([(path, record)], set_id="timing")
     group["takes"] = [own_record(group["takes"][0], record, pose={"kind": "bearing", "azimuth_deg": 0, "elevation_deg": 0},
-        analysis={"trim_db": {"woofer": 0, "tweeter": -3}, "delay_us": 22, "polarity": "normal",
+        analysis={"predicted_ripple_db": 0.3, "delay_us": 22, "polarity": "normal",
                   "timing_saved": timing, "timing_verdict": verdict, "timing_verification": verification,
                   "timing_needs": {"reason": "no_summed_capture"} if verdict == "needs_measurement" else None})]
     group["takes"].append({**group["takes"][0], "take_id": "off-axis", "pose": {"kind": "bearing", "azimuth_deg": 20, "elevation_deg": 0},

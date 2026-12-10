@@ -68,8 +68,6 @@ SECTIONS = tuple(row.purpose for row in PROGRAM_DOCUMENT_ORDER)
 #: receipt's ``advisories`` and the thresholds behind them. See ADR-0461.
 ADVISORY_CODES_KEY = "advisory_codes"
 ADVISORY_THRESHOLDS_KEY = "advisory_thresholds"
-#: A driver receipt's advisory when the composed trim of a role differs from the base tune's (#6400).
-DRIVER_TRIM_CHANGED = "driver_trim_changed"
 #: The rear section's name and candidate field; unlike the other layers, no module owns a constant for it.
 _REAR_SECTION = "rear_calibration"
 
@@ -314,7 +312,7 @@ def _speaker(draft: Mapping[str, Any], preset: ActiveSpeakerPreset | None,
                 },
             },
             "refusal_codes": sorted(driver.DRIVER_PRESCRIPTION_REFUSAL_REASONS),
-            ADVISORY_CODES_KEY: sorted([*driver_format["advisory_codes"], DRIVER_TRIM_CHANGED]),
+            ADVISORY_CODES_KEY: driver_format["advisory_codes"],
             ADVISORY_THRESHOLDS_KEY: {key: value for key, value in driver_format["advisory_thresholds"].items()
                                       if not isinstance(value, str)},
             "prohibited_keys": sorted(blend.PROHIBITED_PRESCRIPTION_KEYS),
