@@ -14,7 +14,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from functools import partial
 from types import MappingProxyType
-from typing import Any, Callable, Iterable, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE, EvidenceUnavailable
 from jasper.audio_measurement.room_limits import BOOST_ADMISSION_BARS
@@ -24,6 +24,7 @@ from .alignment_evidence import commissioning_alignment, timing_numbers
 from .bass_fit import SEALED, take_alignment
 from .crossover_v2.room_analysis import RoomMedian, median_features
 from .crossover_v2.room_prescription import RoomPrescriptionRefused, read_room_median
+from .crossover_v2.round_inputs import default_take
 from .measurement_programs import (
     PURPOSE_BASS, PURPOSE_REAR, PURPOSE_ROOM, PURPOSE_SPEAKER, prescription_sections, run_purpose,
 )
@@ -169,12 +170,6 @@ def _set_row(group: Mapping[str, Any]) -> dict[str, Any]:
             "kept": sum(bool(take.get("selected")) for take in takes), "takes": len(takes)}
 
 
-def _on_axis_first(rows: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
-    """``rows`` with the 0°/0° pose first, as a set's selected take is its unique on-axis one."""
-    return sorted(rows, key=lambda row: not ((row.get("pose") or {}).get("azimuth_deg") == 0
-                                             and (row.get("pose") or {}).get("elevation_deg") == 0))
-
-
 def _stat(row: Mapping[str, Any] | None) -> Any:
     """A series statistic's value; ``None`` below the trusted floor, where it is not the speaker's."""
     return None if not row or row.get("below_trusted_floor") else _n(row.get("value"))
@@ -203,8 +198,13 @@ def _speaker(packet: Mapping[str, Any], round_id: str, unviewed: Mapping[str, st
     roles: dict[str, Any] = {}
     default: dict[str, Any] = {}
     viewed = _viewed_takes(packet, unviewed)
+    taken: dict[str, Any] = {}
+    # The default take is the base set's, as the run marks it; a trial's set is read only when named.
+    based = {group.get("set_id") for group in packet.get("sets") or () if group.get("base")}
     for role, rows in kept.items():
-        row = _on_axis_first([one for one in rows if one.get("window") == "gated"] or rows)[0]
+        taken[role] = (default_take([one for one in rows if one.get("set_id") in based] or rows) or {}).get("take_id")
+        mine = [one for one in rows if one.get("take_id") == taken[role]]
+        row = next((one for one in mine if one.get("window") == "gated"), mine[0])
         stats = row.get("stats") or {}
         flatness = stats.get("flatness_rms_db") or {}
         roles[role] = {
@@ -218,7 +218,7 @@ def _speaker(packet: Mapping[str, Any], round_id: str, unviewed: Mapping[str, st
             **_weakest_snr(packet, role),
         }
     for role, rows in fits.items():
-        fit = _on_axis_first(rows)[0]
+        fit = next((one for one in rows if one.get("take_id") == taken.get(role)), None) or default_take(rows) or rows[0]
         verdict = fit.get("verdict") or {}
         spread = fit.get("crossover_band_spread")
         roles.setdefault(role, {}).update({

@@ -109,6 +109,19 @@ def test_the_default_writes_no_section_and_carries_the_committed_fit_forward(cap
     assert code == 0 and checked["sections"]["alignment"]["advisories"] == [], checked
 
 
+def test_the_fit_sets_only_the_alignment_section_of_a_document(capsys, tmp_path, timing_round):
+    """``use: fit`` sets the section; the rule, which writes none, clears it; the rest of the document stays."""
+    made = timing_round(FIT)
+    out = tmp_path / "doc.json"
+    kept = {"kind": "jts_prescription", "schema": 1, "rationale": "mine", "sections": {"topology": {"fc_hz": 2000, "order": 4}}}
+    out.write_text(json.dumps(kept))
+    _, pinned = _fit(capsys, made, "--brief", '{"use": "fit"}', "--out", str(out))
+    assert pinned["sections"] == ["alignment", "topology"]
+    assert json.loads(out.read_text()) == {**kept, "sections": {**kept["sections"], "alignment": pinned["alignment"]}}
+    _, ruled = _fit(capsys, made, "--out", str(out))
+    assert (ruled["sections"], json.loads(out.read_text())) == (["topology"], kept)
+
+
 def test_a_held_fit_leaves_the_base_and_use_fit_pins_it_with_the_advisory(capsys, tmp_path, timing_round):
     made = timing_round(HELD)
     held = {"reason": FIT_MARGIN_NOT_ABOVE_SPREAD, "margin_db": 0.05, "spread_db": 0.1}

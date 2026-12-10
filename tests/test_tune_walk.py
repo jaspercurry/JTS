@@ -14,13 +14,14 @@ from typing import Any
 
 import pytest
 
-from jasper.active_speaker import wizard_client as wc
+from jasper.active_speaker import design_draft, wizard_client as wc
 from jasper.active_speaker.applied_tune import compile_commissioning_profile
 from jasper.active_speaker.bundles import SESSIONS_DIR_ENV
 from jasper.active_speaker.measurement_programs import first_plan, preset
 from jasper.active_speaker.tuning_calls import BIN, TUNE
 from jasper.audio_routes.output_topology_store import save_output_topology
 from jasper.cli import tune, tune_apply
+from jasper.identity.reader import SPEAKER_SETUP_PAGE_PATH, speaker_url
 from jasper.web import correction_crossover_v2 as v2host, correction_crossover_v2_state as v2state
 from tests.active_speaker_fixtures import _full_range_stereo, mono_output_topology, standard_design_draft
 from tests.test_correction_crossover_v2_endpoints import _FakeApplyCam
@@ -61,19 +62,20 @@ class _Walk:
         self.verbs.append(argv[0])
         return answer
 
-    def next(self, verb: str, *, having: str = "") -> dict[str, Any]:
+    def next(self, verb: str, *, having: str = "", brief: str = "") -> dict[str, Any]:
         """The newest answer's first ``next`` call of ``verb`` (holding ``having``), made as printed; only the
-        document placeholder is filled, as the agent names its own file."""
+        document placeholder is filled, as the agent names its own file, and its own ``brief`` added."""
         call = next(one["call"] for answer in reversed(self.answers) for one in answer["next"]
                     if shlex.split(one["call"])[2] == verb and having in one["call"])
         words = shlex.split(call.replace(DOCUMENT, str(self.document)))
         assert words[:2] == ["sudo", f"{BIN}/{TUNE}"]
-        return self.call(words[2:])
+        return self.call([*words[2:], *(("--brief", brief) if brief else ())])
 
 
 def _first_speaker_round(tmp_path: Path) -> None:
+    """A speaker round of two kept takes at the mark, as a run's repeat writes it."""
     (tmp_path / "draft.json").write_text(json.dumps(standard_design_draft(mono_output_topology())))
-    _driver_round(tmp_path, [SHAPES])
+    _driver_round(tmp_path, [SHAPES, {role: 1.1 * db for role, db in SHAPES.items()}])
 
 
 def _daemon(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -107,9 +109,9 @@ def test_a_first_session_walks_to_its_tune_by_next_alone(stage, topology, first_
     walk = _Walk(capsys, tmp_path / "work" / f"{stage}.json")
 
     status = walk.call(["status"])
-    walk.next("facts")
-    walk.next("fit")
-    walk.next("fit", having=DOCUMENT)
+    facts = walk.next("facts")
+    fit = walk.next("fit")
+    walk.next("fit", having=DOCUMENT, brief='{"max_filters": 4}')
     walk.next("check", having=str(walk.document))
     saved = walk.next("save")
     assert walk.next("apply")["base"] == {"source": "declared"}
@@ -119,6 +121,8 @@ def test_a_first_session_walks_to_its_tune_by_next_alone(stage, topology, first_
     assert walk.verbs == ["status", "facts", "fit", "fit", "check", "save", "apply", "status"]
     assert (status["base"]["source"], status["stages"][stage]["stale"]) == ("declared", False)
     assert [shlex.split(one["call"])[2] for one in saved["next"]] == ["measure", "apply"]
+    if stage == "speaker":
+        assert {role["take"] for role in facts["facts"]["roles"].values()} == {fit["take"]}
 
 
 def test_a_reset_with_nothing_applied_changes_no_stage_of_the_declared_tune(tmp_path, monkeypatch, capsys):
@@ -197,9 +201,11 @@ def test_a_hand_written_document_checks_on_the_base_status_names(named, refused,
     assert [shlex.split(one["call"])[2:] for one in answer["next"]] == [["status"]]
 
 
-def test_a_forecast_grid_that_fails_everywhere_is_refused_once(tmp_path, monkeypatch, capsys):
-    """Every variant fails: the grid exits as the round's refusal, counts each code once, names the run to plan,
-    and prints no store path."""
+@pytest.mark.parametrize("named", [(), ("--take", "no-such-take")])
+def test_a_forecast_grid_that_fails_everywhere_is_refused_once(named, tmp_path, monkeypatch, capsys):
+    """Every variant fails: the grid exits as the round's refusal, before any set or take it would read, counts
+    each code once, names the run to plan, and prints no store path. That plan, on a speaker whose driver limits
+    are not declared, names each missing limit and the page where the person sets it."""
     _speaker(tmp_path, monkeypatch, mono_output_topology())
     _first_speaker_round(tmp_path)
     document = tmp_path / "corner.json"
@@ -208,7 +214,7 @@ def test_a_forecast_grid_that_fails_everywhere_is_refused_once(tmp_path, monkeyp
     round_id = _status(capsys)["stages"]["speaker"]["round"]
 
     code = tune.main(["check", str(document), "--preview", "--round", round_id, "--vary", "topology.fc_hz=1800,3000",
-                      "--vary", "topology.order=2,4", "--out-dir", str(tmp_path / "grid")])
+                      "--vary", "topology.order=2,4", "--out-dir", str(tmp_path / "grid"), *named])
     printed = capsys.readouterr().out
     answer = json.loads(printed)
 
@@ -218,6 +224,29 @@ def test_a_forecast_grid_that_fails_everywhere_is_refused_once(tmp_path, monkeyp
     assert words == ["plan", "--program", "branches/express", "--candidates", answer["evidence"]["base"]]
     assert preset(words[2]).regime == "branches"
     assert str(tmp_path) not in printed
+
+    assert tune.main(words) == 1
+    plan = json.loads(capsys.readouterr().out)
+    assert plan["code"] == "program_measurement_inputs_invalid"
+    assert plan["evidence"]["person_sets_at"] == speaker_url(SPEAKER_SETUP_PAGE_PATH)
+    assert {issue.split(":")[0] for issue in plan["evidence"]["driver_issues"]} == {"woofer", "tweeter"}
+    assert [shlex.split(one["call"])[2:] for one in plan["next"]] == [words]
+
+
+def test_a_speaker_with_no_driver_profile_is_led_to_the_page_that_sets_it(tmp_path, monkeypatch, capsys):
+    """No driver safety profile at all: the plan refusal still names the page where the person sets the limits."""
+    _speaker(tmp_path, monkeypatch, mono_output_topology())
+    _first_speaker_round(tmp_path)
+    base = _status(capsys)["base"]["id"]
+    read = design_draft.load_design_draft
+    monkeypatch.setattr(design_draft, "load_design_draft",
+                        lambda *args, **kwargs: {**read(*args, **kwargs), "driver_safety_profile": None})
+
+    assert tune.main(["plan", "--program", "branches/express", "--candidates", base]) == 1
+    plan = json.loads(capsys.readouterr().out)
+    assert plan["code"] == "program_measurement_inputs_invalid"
+    assert {key: plan["evidence"][key] for key in ("driver_issues", "person_sets_at")} == {
+        "driver_issues": [], "person_sets_at": speaker_url(SPEAKER_SETUP_PAGE_PATH)}
 
 
 def test_a_forecast_on_an_applied_tune_that_no_longer_loads_is_refused(tmp_path, monkeypatch, capsys):
@@ -242,3 +271,32 @@ def test_a_forecast_on_an_applied_tune_that_no_longer_loads_is_refused(tmp_path,
 
     assert (code, answer["code"]) == (1, "measurement_baseline_unavailable")
     assert [shlex.split(one["call"])[2:] for one in answer["next"]] == [["status"]]
+
+
+def test_a_fit_sets_its_one_section_of_an_existing_document(tmp_path, monkeypatch, capsys):
+    """``fit … --out`` on a document: its own section is set, the wrapper and every other section stay, and the
+    answer lists the sections the file now holds; a file that is no document is refused and left as it was."""
+    _speaker(tmp_path, monkeypatch, mono_output_topology())
+    _first_speaker_round(tmp_path)
+    room = _bank_room_round(tmp_path, _FEATURED)
+    speaker = _status(capsys)["stages"]["speaker"]["round"]
+    document = tmp_path / "tune.json"
+    wrapper = {"kind": "jts_prescription", "schema": 1, "rationale": "mine"}
+    document.write_text(json.dumps({**wrapper, "sections": {"topology": {"fc_hz": 3000, "order": 4}}}))
+    walk = _Walk(capsys, document)
+
+    driver = walk.call(["fit", "driver", "--round", speaker, "--out", str(document)])
+    fitted = walk.call(["fit", "room", "--round", room.name, "--out", str(document)])
+    held = json.loads(document.read_text())
+
+    assert (driver["sections"], fitted["sections"]) == (["driver", "topology"], ["driver", "room", "topology"])
+    assert held == {**wrapper, "sections": {"topology": {"fc_hz": 3000, "order": 4}, "driver": driver["driver"],
+                                            "room": fitted["room"]}}
+    for text, code in (('{"not": "a document"}', "prescription_kind_unknown"), ("not json", "prescription_malformed")):
+        other = tmp_path / "other.json"
+        other.write_text(text)
+        assert tune.main(["fit", "room", "--round", room.name, "--out", str(other)]) == 1
+        assert json.loads(capsys.readouterr().out)["code"] == code
+        assert other.read_text() == text
+
+

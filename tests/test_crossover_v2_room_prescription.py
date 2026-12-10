@@ -554,7 +554,8 @@ def test_room_preview_reports_margins_and_residual_without_banking(tmp_path, cap
         return
     assert "ok" not in answer and answer["banked"] is answer["adopted"] is False
     preview = json.loads(out.read_text())["preview"]
-    assert answer["summary"] == preview["summary"]
+    befores = [row.pop("residual_rms_db_before") for row in answer["summary"]["sides"].values()]
+    assert answer["summary"] == preview["summary"] and all(isinstance(db, float) for db in befores)
     response = 20 * np.log10(np.abs(chain_response(filters, np.array(preview["freqs_hz"]))))
     side = preview["sides"]["mono"]
     np.testing.assert_allclose(side["composed_db"], response, atol=1e-10)
