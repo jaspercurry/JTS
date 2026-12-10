@@ -566,7 +566,7 @@ def test_the_carry_adds_curves_and_changes_nothing_else(builder):
 def test_a_take_states_which_phase_composition_its_curves_carry(
     analysis_phase, composed, protection_emitted, stamped,
 ):
-    """docs/tuning-methodology.md §4 step 1's question, answered by the record."""
+    """ADR-0319's phase-composition question, answered by the record."""
     record = _phase_record(
         phase=analysis_phase,
         claim=TakeClaim(

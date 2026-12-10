@@ -8,7 +8,7 @@
   [ADR-0420](0420-a-round-goes-stale-only-when-a-layer-under-it-changes.md) §5, and restates the
   premise of [ADR-0413](0413-one-resolver-the-door-resolves-every-run-request.md) §3, each quoted
   below. Rewrites the bass and room bullets of
-  [the measurement-loop doctrine](../measurement-loop-doctrine.md) §1a as one in-room bullet.
+  the measurement-loop doctrine (`docs/measurement-loop-doctrine.md`, deleted from HEAD; see 4eb31a356) §1a as one in-room bullet.
 
 ## Context
 

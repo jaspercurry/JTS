@@ -16,12 +16,6 @@ from jasper.cli._refusal import (
     EXIT_UNREADABLE, ArgumentRefused, failed, refuse_unreadable, refuse_unreadable_state, tune_answers,
 )
 
-AUTHORITY_TIER = ("mutating-with-gates (`status`, `view`, `schema`, `check`, `fit` and `plan` read; the analysis "
-                  "views save artifacts and `fit --out` a document; `save` banks a tune; `measure` plays a run and "
-                  "may move the arm; `wait` confirms placements, stops runs and banks rounds; `apply` loads a tune "
-                  "on the speaker; `setup geometry set` and `setup mic fetch|upload` store a setup fact; `note` "
-                  "appends a note)")
-
 
 class _Parser(argparse.ArgumentParser):
     """A usage error, and an argument's refusal by name, answer on stdout as a refusal; its sub-parsers share it."""

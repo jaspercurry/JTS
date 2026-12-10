@@ -129,7 +129,7 @@ class RoomComposition:
 
 
 def _residual_summary(median: RoomMedian, residual: Mapping[str, np.ndarray]) -> dict[str, Any]:
-    """The playbook's test over the fitted band: each side's predicted median
+    """The test over the fitted band: each side's predicted median
     residual against the seat spread that sets the cut floor, both as the room
     view's ``spread_rms_db`` reduces them."""
     band_hz = [median.band_hz[0], median.ceiling_hz]

@@ -166,7 +166,7 @@ def _estimate_alignment(
             search_window_ms=priors.align_search_ms,
         )
 
-    # Fine stage (methodology §10). The aligner OWNS the physical peak-gap
+    # Fine stage. The aligner OWNS the physical peak-gap
     # anchor (full-IR peak gap, drift+parallax-corrected); the peak is never
     # recomputed downstream so the snap center and the reported anchor cannot
     # desync. The snap moves the anchor to the nearest local maximum of the
