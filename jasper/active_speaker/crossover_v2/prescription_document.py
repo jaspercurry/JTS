@@ -256,6 +256,7 @@ def _judge_section(name: str, raw: Mapping[str, Any], *, base: BankedCandidate,
         assert topology_pin is not None
         return topology_pin, topology_pin.to_dict()
     if name == "room":
+        room.check_room_document_size(json.dumps(raw).encode())
         room_pin = room.read_room_prescription(
             raw, room_median=_seat_median(evidence, bass_layer, ("bass",) if bass_layer else ())[0],
             room_median_sha256=evidence.room_median_sha256, round_id=evidence.round_id,

@@ -595,6 +595,7 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
         "rear_calibration_topology_unsupported": "The declared layout has no cabinet of one front woofer, one rear woofer "
                                                  "and one tweeter.",
         "region_unavailable": "The blend contract names no band, so a blend prescription has no band to check against.",
+        "room_prescription_too_large": "The room document is larger than one room document may be.",
         "side_malformed": "The room document's sides are missing, repeated, or not the sides this speaker declares.",
         "topology_fc_invalid": "The crossover corner is missing, not a finite number, or not above zero.",
         "topology_malformed": "The topology cannot be checked: its document is malformed, or the declared drivers "

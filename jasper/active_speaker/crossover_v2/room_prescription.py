@@ -77,6 +77,7 @@ from .blend_prescription import (
     # Renamed only to stay distinct from this module's own identifiers.
     BLEND_PRESCRIPTION_MALFORMED as PRESCRIPTION_MALFORMED,
 )
+from .driver_prescription import DRIVER_PRESCRIPTION_MAX_BYTES
 from .room_analysis import RoomMedian, room_composition
 
 __all__ = [
@@ -91,6 +92,7 @@ __all__ = [
     "SIDE_MALFORMED",
     "TAPER_VIOLATED",
     "RoomMedian",
+    "check_room_document_size",
     "RoomPrescription",
     "RoomPrescriptionRefused",
     "read_room_median",
@@ -132,8 +134,12 @@ ROOM_ADVISORY_CODES = frozenset({
 })
 #: ``sides`` is not a mapping of side name to filter list.
 SIDE_MALFORMED = "side_malformed"
+#: The room section past the driver section's byte bound: with the filter count
+#: an advisory, this is what bounds the section's size.
+ROOM_PRESCRIPTION_TOO_LARGE = "room_prescription_too_large"
 
 ROOM_PRESCRIPTION_REFUSAL_REASONS = frozenset({
+    ROOM_PRESCRIPTION_TOO_LARGE,
     PRESCRIPTION_MALFORMED,
     PRESCRIPTION_SCHEMA_UNSUPPORTED,
     PRESCRIPTION_PROHIBITED_FIELD,
@@ -159,6 +165,14 @@ _PRESCRIPTION_FIELDS = frozenset({
     "sides",
     "rationale",
 })
+
+
+def check_room_document_size(payload: bytes) -> None:
+    """The room section's size bound, applied where the driver section's is."""
+    if len(payload) > DRIVER_PRESCRIPTION_MAX_BYTES:
+        refuse(ROOM_PRESCRIPTION_TOO_LARGE,
+               f"a room prescription may be at most {DRIVER_PRESCRIPTION_MAX_BYTES} bytes, got {len(payload)}",
+               max_bytes=DRIVER_PRESCRIPTION_MAX_BYTES, got_bytes=len(payload))
 
 
 def _unavailable(detail: str, **evidence: Any) -> NoReturn:
