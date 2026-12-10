@@ -868,6 +868,8 @@ def test_bass_compose_uses_saved_layers_without_reviving_old_candidate(bank, sav
     original = deepcopy(applied)
     monkeypatch.setattr(candidate_parts, "load_output_topology_strict", lambda: topology)
     monkeypatch.setattr(candidate_parts, "load_applied_baseline_profile_state", lambda: applied)
+    # The applied tune is the base, not the round's own candidate.
+    monkeypatch.setattr(tune_document, "unnamed_base", prescription_document_mod.unnamed_base)
     bass = tmp_path / "bass.json"
     base = None if base_kind == "saved" else publish_authored_candidate(
         candidate_from_applied_profile(topology, applied), root=bank,

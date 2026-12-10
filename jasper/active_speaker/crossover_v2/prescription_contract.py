@@ -33,6 +33,7 @@ from jasper.active_speaker.measured_crossover_candidate import (
     ROOM_MEDIAN_FIELD, MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError, linearization_filters_by_role,
 )
 from jasper.active_speaker.measurement_programs import PROGRAM_DOCUMENT_ORDER, programs_for_topology
+from jasper.active_speaker.test_signal_plan import declared_protection_floor_hz
 from jasper.active_speaker.tuning_calls import tune_call
 from jasper.active_speaker.profile import (
     ActiveSpeakerConfigError, ActiveSpeakerPreset, SIDES_BY_LAYOUT, SPL_RAISE_MARGIN_DB, required_driver_roles,
@@ -57,7 +58,6 @@ from ..driver_safety import driver_passbands_from_safety_profile
 from . import room_prescription as room
 from . import topology_prescription as topology
 from .feature_classification import UNCERTAINTY_RANDOM
-from .corner_admissibility import fc_rejection_scenarios
 from .journey import PHASE_MEASURE
 from .room_analysis import median_features
 from .pose_curve import WINDOW_GATED
@@ -242,34 +242,27 @@ def _speaker(draft: Mapping[str, Any], preset: ActiveSpeakerPreset | None,
     if preset is not None:
         delay = alignment.alignment_delay_search_bounds_us(preset)
     diameter = declared_by_target(draft, "radiating_diameter_mm").get("woofer")
+    # The higher of the emit gate's floor and the tweeter band's shared low edge (ADR-0468).
+    floors = [hz for hz in (declared_protection_floor_hz(preset, "tweeter") if preset else None,
+                            passbands.get("tweeter", (None,))[0]) if hz is not None]
     topology_bounds: dict[str, Any] = {
         "supported_orders": sorted(topology.SUPPORTED_LR_ORDERS),
-        "fc_floor_hz": None, "minimum_slope_db_per_octave": None,
-        # A stable rule id, not a module path: it is hashed into the contract
-        # digests every round packet carries, so it keeps its name across renames.
-        "fc_rejection_rule": "fc_sweep._fc_rejection",
-        "beaming_is_a_refusal": False,
+        "fc_floor_hz": max(floors, default=None), "minimum_slope_db_per_octave": None,
         "beaming_ceiling_hz": beaming_onset_hz(diameter) if diameter is not None else None,
+        "base": {"fc_hz": fc["fc_hz"], "order": fc["order"]} if fc else None,
     }
     topology_advisory: dict[str, Any] = {"fc_ceiling_hz": None}
     raw_targets = safety.get("targets")
     targets = {t.get("role"): t for t in (raw_targets if isinstance(raw_targets, list) else [])
                if isinstance(t, Mapping)}
     try:
-        lower = targets["woofer"]["target_fingerprint"]
-        upper = targets["tweeter"]["target_fingerprint"]
-        floor = resolve_driver_measurement_band_hz(safety, upper)[0]
-        ceiling = resolve_driver_measurement_band_hz(safety, lower)[1]
-        topology_bounds.update(
-            fc_floor_hz=floor,
-            minimum_slope_db_per_octave=resolve_driver_protection_slope_db_per_octave(safety, upper),
-            **fc_rejection_scenarios(floor, declared_fc_hz=corner),
-            slope_db_per_octave_by_order={
-                str(order): topology.TopologyPrescription(corner or floor, order, ()).slope_db_per_octave
-                for order in topology.SUPPORTED_LR_ORDERS
-            },
-        )
-        topology_advisory["fc_ceiling_hz"] = ceiling
+        topology_bounds["minimum_slope_db_per_octave"] = resolve_driver_protection_slope_db_per_octave(
+            safety, targets["tweeter"]["target_fingerprint"])
+    except (KeyError, TypeError, ValueError, ExcitationSafetyPlanError):
+        pass
+    try:
+        topology_advisory["fc_ceiling_hz"] = resolve_driver_measurement_band_hz(
+            safety, targets["woofer"]["target_fingerprint"])[1]
     except (KeyError, TypeError, ValueError, ExcitationSafetyPlanError):
         pass
     shared = {"basis_artifacts": {"type": "array", "items": {"type": "string"}}}
@@ -355,7 +348,7 @@ def _speaker(draft: Mapping[str, Any], preset: ActiveSpeakerPreset | None,
         },
         "topology": {
             **(unavailable(topology.TOPOLOGY_NO_CROSSOVER_REGION) if one_way else {"status": "available"}
-               if topology_advisory["fc_ceiling_hz"] else unavailable(topology.TOPOLOGY_MALFORMED)),
+               if topology_bounds["fc_floor_hz"] else unavailable(topology.TOPOLOGY_MALFORMED)),
             "schema": _request_schema(topology_format, topology.TOPOLOGY_PRESCRIPTION_KIND,
                                       topology.TOPOLOGY_PRESCRIPTION_SCHEMA_VERSION,
                                       {"fc_hz": _number(),

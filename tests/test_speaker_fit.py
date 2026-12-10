@@ -70,7 +70,7 @@ from tests.test_rear_output_foundation import _rear_document, _rear_pair
 from jasper.active_speaker.candidate_bank import find_banked_candidate
 from jasper.active_speaker import candidate_parts
 from jasper.active_speaker.candidate_parts import baseline_candidate_id, candidate_from_design_draft
-from tests.active_speaker_fixtures import mono_output_topology, standard_design_draft
+from tests.active_speaker_fixtures import base_is, mono_output_topology, standard_design_draft
 from tests.run_manifest_fixture import manifest_set, own_record, write_manifest
 from tests.crossover_v2_fixtures import _fixture_applied_profile, _one_way_preset
 
@@ -650,10 +650,11 @@ def test_speaker_fit_uses_executor_umik2_provenance(speaker_round, tmp_path, mon
     pytest.param(lambda raw: json.dumps(raw)[:-1], "candidate_malformed", id="unparseable"),
 ])
 def test_a_base_that_does_not_reopen_refuses_by_its_code_and_the_packet_still_builds(
-    speaker_round, capsys, damage, code,
+    speaker_round, capsys, monkeypatch, damage, code,
 ):
     """#5909: a round whose banked candidate does not reopen (an ADR-0352 bass section, ADR-0381)
-    is no base either judge charges; the bank still stores its packet."""
+    is no base either judge charges; the bank still stores its packet. ``schema`` builds on the base
+    (ADR-0468), so the round's own candidate does not stop it."""
     root, record, *_ = speaker_round
     inputs = round_inputs(root)
     directory, _ = round_artifact_dir(inputs.session_dir)
@@ -666,9 +667,10 @@ def test_a_base_that_does_not_reopen_refuses_by_its_code_and_the_packet_still_bu
     write_manifest(root, groups=[speaker])
     with pytest.raises(RoundViewsError) as refused:
         speaker_fit(inputs, _joined(inputs), "speaker-set")
-    assert tune.main(["schema", "--round", str(root)]) == round_views.EXIT_UNREADABLE
-    contract = json.loads(capsys.readouterr().out)
-    assert (refused.value.code, contract["status"], contract["code"]) == (code, "unreadable", code)
+    assert refused.value.code == code
+    base_is(monkeypatch, _candidate())
+    assert tune.main(["schema", "--round", str(root)]) == round_views.EXIT_OK
+    capsys.readouterr()
     assert tune.main(["schema", "room", "--round", str(root)]) == round_views.EXIT_OK
     assert json.loads(capsys.readouterr().out)["section"] == "room"
     packet = write_round_packet(root, str(directory / "run_manifest.json"), [])

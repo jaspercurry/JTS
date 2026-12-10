@@ -25,11 +25,11 @@ from jasper.active_speaker.crossover_v2.evidence_packet import (
     CrossoverEvidencePacketError, contract_currency, round_evidence,
 )
 from jasper.active_speaker.crossover_v2.contract_short import is_available, section_line, short_section
-from jasper.active_speaker.crossover_v2.prescription_contract import contract_programs, prescription_contracts
+from jasper.active_speaker.crossover_v2.prescription_contract import contract_programs
 from jasper.active_speaker.crossover_v2.refusal_copy import NEXT_CALLS
 from jasper.active_speaker.crossover_v2.prescription_document import (
-    DOCUMENT_KIND, SECTION_KINDS, SECTION_PROGRAMS, PrescriptionDocumentRefused, PrescriptionEvidence, blamed_section,
-    judge_prescription_document, parse_vary_axis, preview_kind, preview_prescription_document,
+    DOCUMENT_KIND, SECTION_KINDS, SECTION_PROGRAMS, PrescriptionDocumentRefused, PrescriptionEvidence, base_contracts,
+    blamed_section, judge_prescription_document, parse_vary_axis, preview_kind, preview_prescription_document,
     read_prescription_document, section_contract, unnamed_base, vary_document,
 )
 from jasper.active_speaker.crossover_v2.rear_preview import summary_rows
@@ -116,8 +116,12 @@ def _cmd_schema(args: argparse.Namespace) -> int:
     if section is not None and section not in offered:
         return failed(EXIT_REFUSED, "prescription_section_unavailable", f"this speaker offers no {section} section",
                       evidence={"sections": offered}, next_call=((TUNE, "schema", *on), "the sections offered here"))
+    try:
+        base, _ = unnamed_base()
+    except PrescriptionDocumentRefused as exc:
+        return _document_failure(args, exc)
     # A named section is built alone, so a section it never reads cannot refuse it.
-    contracts = prescription_contracts(programs=(SECTION_PROGRAMS[section],) if section else programs, **sources)
+    contracts = base_contracts(sources, base, (SECTION_PROGRAMS[section],) if section else programs)
     check = _next("check", "<document.json>", *on, why="check a document you wrote")
     fields: dict[str, Any]
     if section is None:

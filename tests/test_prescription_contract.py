@@ -28,10 +28,7 @@ from jasper.active_speaker.crossover_v2 import topology_prescription as topology
 from jasper.active_speaker.crossover_v2.evidence_packet import (
     DERIVED_VIEWS, EVIDENCE_KEY, build_crossover_evidence_packet, contract_currency,
 )
-from jasper.active_speaker.crossover_v2.corner_admissibility import (
-    FC_REJECT_BELOW_DECLARED_FLOOR,
-    fc_rejection_scenarios,
-)
+from jasper.active_speaker.crossover_v2.corner_admissibility import FC_REJECT_BELOW_DECLARED_FLOOR
 from jasper.active_speaker.crossover_v2.prescription_contract import (
     BASE_NOT_BANKED, CONTRACT_COMMAND, contract_digests, contract_json, contract_programs, prescription_contracts,
 )
@@ -65,7 +62,9 @@ from tests.test_crossover_v2_driver_prescription import _draft, applied_profile
 from tests.test_crossover_v2_room_prescription import _room_median
 from tests.test_crossover_v2_harmonic_evidence import _artifact, _bundle as harmonic_bundle
 from tests.run_manifest_fixture import write_manifest
-from tests.active_speaker_fixtures import REAR_SEED_DRAFT, bind_role_rows, mono_output_topology, rear_seed_document
+from tests.active_speaker_fixtures import (
+    REAR_SEED_DRAFT, base_is, bind_role_rows, mono_output_topology, rear_seed_document,
+)
 from jasper.active_speaker.crossover_v2.contract_short import short_section
 from jasper.active_speaker.crossover_v2.prescription_document import SECTION_PROGRAMS
 from tests.test_rear_output_foundation import _rear_document, _rear_pair
@@ -78,15 +77,17 @@ PLAIN_PROGRAMS = programs_for_topology(mono_output_topology())
 
 
 @pytest.mark.parametrize("layout,rear,digest", [
-    ("mono", False, "6354bc0bdfb4f7fe91840941af4c35bb82b5dc5615f15db75039f792d2b93b5a"),
-    ("mono", True, "9757bf96c6cf12e8e155465b815a2d2c28daa0a294d57b91d4ecec9945870ceb"),
-    ("stereo", False, "c5693a83235ba74451177a9e33b6ec9acc085eaa502c3a1744533fb138f012b3"),
-    ("stereo", True, "110db12009dd104029bd1d04d243052ec8761cfd90ff4c4d38ae98bb0a29e103"),
+    ("mono", False, "50df1d43e2b82a60782be32fb2d61711449ee0c1970e203e258b82d66664fbc9"),
+    ("mono", True, "c0116544d236e9e09ae38ed963c74a1b788e86ca26858117410b75e33c3e71c2"),
+    ("stereo", False, "84113ffb767fa753d009d946ec02af17e346280079582f44619a319f5d948a16"),
+    ("stereo", True, "a42e0fed30127e60baa26c6baf00ab4df7696b1e1b109af33130b869c4ccead6"),
 ])
 def test_contracts_publish_only_the_boxes_programs(round_bank, monkeypatch, capsys, layout, rear, digest):
     preset = _rear_pair(layout)[0].to_dict() if rear else _two_way_preset(layout)
     box = _rear_pair(layout)[1] if rear else _active_topology(layout, "active_2_way")
-    candidate = _candidate(preset=ActiveSpeakerPreset.from_mapping(preset)).to_dict()
+    base = _candidate(preset=ActiveSpeakerPreset.from_mapping(preset))
+    base_is(monkeypatch, base)
+    candidate = base.to_dict()
     programs = programs_for_topology(box)
     for sources in ({"draft": {"topology": box.to_dict()}}, {"candidate": candidate},
                     {"applied_profile": applied_profile(preset=preset)}):
@@ -126,7 +127,8 @@ def bass_packet():
 
 
 @pytest.fixture
-def round_bank(tmp_path, request):
+def round_bank(tmp_path, request, monkeypatch):
+    """A banked round whose candidate is also the base a call that names none reads (ADR-0465)."""
     bank = tmp_path / "round"
     session = _bundle(bank / "bundle")
     write_manifest(bank)
@@ -137,7 +139,9 @@ def round_bank(tmp_path, request):
         rear_preset, box = _rear_pair("mono")
         preset = rear_preset.to_dict()
         draft["topology"] = box.to_dict()
-    (artifact / "candidate.json").write_text(json.dumps(_candidate(preset=ActiveSpeakerPreset.from_mapping(preset)).to_dict()))
+    candidate = _candidate(preset=ActiveSpeakerPreset.from_mapping(preset))
+    (artifact / "candidate.json").write_text(json.dumps(candidate.to_dict()))
+    base_is(monkeypatch, candidate)
     draft["manual_settings"]["drivers"][1].update(
         recommended_highpass_hz=1000.0, recommended_highpass_slope_db_per_octave=12.0,
     )
@@ -243,11 +247,7 @@ def test_speaker_limits_come_from_the_declared_hardware_and_round(round_bank):
     assert (speaker["topology"]["bounds"]["fc_floor_hz"], speaker["topology"]["advisory_thresholds"]) == (
         1000.0, {"fc_ceiling_hz": 4000.0})
     assert speaker["topology"]["bounds"]["supported_orders"] == sorted(topology.SUPPORTED_LR_ORDERS)
-    assert speaker["topology"]["bounds"]["declared_fc_refusal"] is None
-    assert speaker["topology"]["bounds"]["fc_rejection"] == {
-        "below_minimum": FC_REJECT_BELOW_DECLARED_FLOOR,
-        "at_minimum": None,
-    }
+    assert speaker["topology"]["bounds"]["base"] == {"fc_hz": corner, "order": preset.crossover_regions[0].order}
 
 
 def measure_take(low_hz: float | None, high_hz: float | None, *, driver: str | None = None) -> dict:
@@ -274,15 +274,6 @@ def test_the_blend_band_is_the_corners_overlap_band_inside_every_far_measure_tak
     section = prescription_contracts(programs=("speaker",), candidate=_candidate().to_dict(),
                                      manifest=manifest)["speaker"]["blend"]
     assert (section["advisory_thresholds"]["band_hz"], {key: section.get(key) for key in status}) == (band, status)
-
-
-@pytest.mark.parametrize("corner,refusal", [
-    (None, None), (999.0, FC_REJECT_BELOW_DECLARED_FLOOR),
-    (1000.0, None), (4000.0, None), (4001.0, None),
-])
-def test_declared_corner_uses_the_same_rejection_rule_as_the_bounds(corner, refusal):
-    result = fc_rejection_scenarios(1000.0, declared_fc_hz=corner)
-    assert result["declared_fc_refusal"] == refusal
 
 
 @pytest.mark.parametrize("surface", ["contract", "packet"])
@@ -328,7 +319,9 @@ def test_served_contracts_digest_matches_packet_and_status(round_bank, capsys, s
     assert status["contracts"] == packet["contracts"]
 
 
-def test_contract_without_round_discloses_missing_evidence_and_bass_defaults(capsys):
+def test_contract_without_round_discloses_missing_evidence_and_bass_defaults(capsys, monkeypatch):
+    base = _candidate()
+    base_is(monkeypatch, base)
     assert tune.main(["schema", "--detail"]) == 0
     contracts = json.loads(capsys.readouterr().out)["contracts"]
     assert set(contracts) == set(PLAIN_PROGRAMS)
@@ -348,7 +341,8 @@ def test_contract_without_round_discloses_missing_evidence_and_bass_defaults(cap
     assert (contract["status"], contract["missing_evidence"]["reason"]) == ("available", bass.BASS_EVIDENCE_UNAVAILABLE)
     assert contract["advisory_codes"] == [bass.BASS_VALUE_OUT_OF_RANGE]
     assert contract["advisory_thresholds"] == {name: [lo, hi] for name, (lo, hi, _) in bass.ADVISED_RANGES.items()}
-    aligned = contracts["speaker"]["alignment"]
+    assert contracts["speaker"]["alignment"]["bounds"]["fc_hz"] == base.source_preset.crossover_regions[0].fc_hz
+    aligned = prescription_contracts(programs=("speaker",))["speaker"]["alignment"]
     assert (aligned["status"], aligned["missing_evidence"]["reason"]) == ("available", alignment.PRESCRIPTION_FC_UNKNOWN)
 
 
@@ -467,8 +461,7 @@ def test_live_contract_reads_the_view_writers_path(tmp_path, monkeypatch, capsys
     session = _bundle(tmp_path)
     output = default_out(round_inputs(session), session, "room.json")
     output.write_text(json.dumps({"median": _room_median()}))
-    assert tune.main(["schema", "--detail", "--round", str(session)]) == 0
-    served = json.loads(capsys.readouterr().out)["contracts"]
+    served = prescription_contracts(**prescription_sources(round_inputs(session)))
     assert served["room"]["status"] == "available"
     assert served["room"]["bounds"]["freqs_hz"] == _room_median()["freqs_hz"]
     packet = build_crossover_evidence_packet(session)
@@ -499,8 +492,7 @@ def test_applied_preset_fallback_matches_the_packets_reader(round_bank, capsys, 
         profile["kind"] = "unknown"
     path = bank / "applied-profile.json"
     path.write_text(json.dumps(profile))
-    assert tune.main(["schema", "--detail", "--round", str(bank)]) == 0
-    contracts = json.loads(capsys.readouterr().out)["contracts"]
+    contracts = prescription_contracts(programs=PLAIN_PROGRAMS, **prescription_sources(round_inputs(bank)))
     packet = build_crossover_evidence_packet(
         session, driver_draft_path=bank / "design-draft.json", applied_profile_path=path,
     )
@@ -782,7 +774,9 @@ def test_rear_document_agrees_with_the_validator_at_each_bound_edge(mutate, expe
 
 
 def test_contract_cli_rear_shares_rooms_top_level_shape(capsys, monkeypatch):
-    monkeypatch.setattr(tune_document, "load_output_topology", lambda: _rear_pair("mono")[1])
+    preset, box = _rear_pair("mono")
+    monkeypatch.setattr(tune_document, "load_output_topology", lambda: box)
+    base_is(monkeypatch, _candidate(preset=preset))
     assert tune.main(["schema", "rear_calibration", "--detail"]) == 0
     rear = json.loads(capsys.readouterr().out)["contract"]
     assert tune.main(["schema", "room", "--detail"]) == 0
@@ -794,12 +788,13 @@ def test_contract_cli_rear_shares_rooms_top_level_shape(capsys, monkeypatch):
 
 
 @pytest.mark.parametrize("manual_settings", [REAR_SEED_DRAFT["manual_settings"], {}], ids=["declared", "undeclared"])
-def test_a_pair_rounds_packet_and_contract_carry_one_rear_seed(tmp_path, capsys, manual_settings):
+def test_a_pair_rounds_packet_and_contract_carry_one_rear_seed(tmp_path, capsys, monkeypatch, manual_settings):
     """The seed reads the round's banked declarations and levels the rear woofer by its pair view; the bank's
     stored contract digest carries the seed ``contract --round`` shows (ADR-0425)."""
     root = pair_round(tmp_path)
     (root / DESIGN_DRAFT_FILENAME).write_text(json.dumps(
         {"topology": _rear_pair("mono")[1].to_dict(), "manual_settings": manual_settings}))
+    base_is(monkeypatch, _candidate(preset=_rear_pair("mono")[0]))
     packet, _views = packet_of(root)
     assert tune.main(["schema", "--detail", "--round", str(root)]) == 0
     rear = json.loads(capsys.readouterr().out)["contracts"]["rear"]
@@ -824,11 +819,9 @@ def test_a_pair_rounds_packet_and_contract_carry_one_rear_seed(tmp_path, capsys,
         assert "example" not in short and short["seed"] == {"status": "unavailable", "reason": REAR_SEED_GEOMETRY_UNDECLARED}
 
 
-def test_a_room_whose_round_names_no_sides_prints_no_example(capsys, monkeypatch):
+def test_a_room_whose_round_names_no_sides_prints_no_example():
     """``{"sides": {}}`` is refused ``side_malformed``: the short form names what is missing instead."""
-    monkeypatch.setattr(tune_document, "load_output_topology", mono_output_topology)
-    assert tune.main(["schema", "room", "--detail"]) == 0
-    contract = json.loads(capsys.readouterr().out)["contract"]
+    contract = prescription_contracts(programs=("room",))["room"]
     assert contract["bounds"]["sides"] is None
     short = short_section("room", {**contract, "status": "available"})
     assert "example" not in short and short["no_example"]

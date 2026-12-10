@@ -46,7 +46,7 @@ from jasper.cli.tune_fit import ALIGNMENT_BRIEF, _alignment_brief
 from jasper.platform.biquad import PeqFilter, total_positive_boost_db
 
 from tests.active_speaker_fixtures import (
-    _active_topology, _full_range_mono, _full_range_stereo, declared_graph_fixture, research_design_draft,
+    _active_topology, _full_range_mono, _full_range_stereo, base_is, declared_graph_fixture, research_design_draft,
     standard_design_draft,
 )
 from tests.crossover_v2_banked_round import SEAT_GRID_HZ, bank_seat_round
@@ -201,7 +201,8 @@ def test_a_band_outside_the_coverage_fits_nothing_and_says_so(capsys, tmp_path):
     assert answer["cost"]["filters"] == {"mono": 0} and any("coverage" in note for note in answer["notes"])
 
 
-def test_no_room_median_is_refused_with_the_call_schema_names(capsys):
+def test_no_room_median_is_refused_with_the_call_schema_names(capsys, monkeypatch):
+    base_is(monkeypatch, _candidate())
     code, answer = _run(capsys, "fit", "room")
     assert code == 1
     _, schema = _run(capsys, "schema", "room")
@@ -268,9 +269,11 @@ _TWO_SIDED = {
 
 
 @pytest.mark.parametrize("make_topology, equal", [(_full_range_stereo, True), (_full_range_mono, None)])
-def test_the_room_schema_says_a_two_sided_speakers_lists_must_be_equal(tmp_path, capsys, make_topology, equal):
+def test_the_room_schema_says_a_two_sided_speakers_lists_must_be_equal(tmp_path, capsys, monkeypatch, make_topology,
+                                                                      equal):
     topology = make_topology()
     _, base = declared_graph_fixture(topology, research_design_draft(topology, None))
+    base_is(monkeypatch, base)
     bank = _bank_room_round(tmp_path, _FEATURED)
     artifact_dir, _ = round_artifact_dir(round_inputs(bank).session_dir)
     (artifact_dir / "candidate.json").write_text(json.dumps(base.to_dict()))
@@ -337,9 +340,10 @@ def test_the_room_facts_list_the_features_of_the_curve_the_fit_cuts(capsys, tmp_
         assert (row["boost"] or {}).items() >= verdict.items() if row["db"] < 0 else row["boost"] is None
 
 
-def test_a_dip_judged_at_another_dips_bottom_names_that_bottom(capsys, tmp_path):
+def test_a_dip_judged_at_another_dips_bottom_names_that_bottom(capsys, tmp_path, monkeypatch):
     """A broad dip joined by a saddle at or below -3 dB to a deeper null takes the null's verdict, and its facts
     cell says where it was judged; the null's own cell carries no such key. The schema row says the same."""
+    base_is(monkeypatch, _candidate())
     bank = _bank_room_round(tmp_path, -30.0 + _bump(70.0, -12.0, 0.08) + _bump(90.0, -6.0, 0.25))
     _, facts = _run(capsys, "facts", "--round", str(bank))
     room, = facts["facts"]["rooms"]
