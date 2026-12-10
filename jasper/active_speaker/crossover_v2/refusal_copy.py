@@ -637,6 +637,7 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
         "unknown_provider": "The tool knows no voice provider with that name.",
         "unknown_voice": "The provider offers no voice with that name.",
         "unusable_value": "The value holds a character that a settings file cannot store.",
+        "usage": "The call names an argument the tool does not take, or leaves out one it needs.",
         "walk_refused": "The settle time is under the floor a landed arm needs, or the poll interval is not above zero.",
     },
     ("check_settings_file", "Check the settings file"): {

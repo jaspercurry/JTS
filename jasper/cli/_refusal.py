@@ -79,7 +79,7 @@ _TUNE_ANSWER: ContextVar[bool] = ContextVar("tune_answer", default=False)
 _NEXT_HELP = {False: 'with a "next_action" when its code\n  has one',
               True: 'with "evidence", the facts it read,\n  and "next", the call to make next'}
 
-#: The words and why of a call, spelled once by the tuning speller (:func:`_spelled`).
+#: A call's program and words, and why to make it; only the tuning speller spells it (``program_call``).
 NextCall = tuple[Sequence[str], str]
 
 
@@ -190,23 +190,17 @@ def _registered_action(*codes: str | None) -> Mapping[str, Any] | None:
     return next((spec.next_action for code in codes if code and (spec := REASON_REGISTRY.get(code)) and spec.next_action), None)
 
 
-def _spelled(calls: Iterable[NextCall]) -> list[dict[str, str]]:
-    from jasper.active_speaker.tuning_handoff import program_call  # lazy: import cost; only jts-tune spells calls
-
-    return [{"call": program_call(*words, installed=True), "why": why} for words, why in calls]
-
-
 def _tune_record(
     record: dict[str, Any], code: str | None, evidence: Mapping[str, Any] | None, next_call: NextCall | None,
 ) -> dict[str, Any]:
     """``record`` as ``jts-tune`` answers it: ``detail`` one sentence, the facts it carried in ``evidence``, a
     deciding ``{value, limit, unit}`` in ``failed``, and ``next``, never empty (ADR-0460 §6)."""
     from jasper.active_speaker.crossover_v2.refusal_copy import NEXT_CALLS, REASON_REGISTRY  # lazy: import cost (NumPy)
-    from jasper.active_speaker.tuning_handoff import PRESCRIBER  # lazy: import cost
+    from jasper.active_speaker.tuning_handoff import PRESCRIBER, program_call  # lazy: import cost; only jts-tune spells calls
 
     detail, reason = record["detail"], record["reason"]
     facts = (dict(detail) if isinstance(detail, Mapping) else {} if isinstance(detail, str) else {"detail": detail})
-    sentence = detail if isinstance(detail, str) else facts.pop("error", None)
+    sentence = detail if isinstance(detail, str) else facts.pop("error", None) or facts.pop("message", None)
     section = facts.pop("section", None)
     facts = {**(facts.pop("evidence", None) or {}), **facts, **(evidence or {})}
     if not isinstance(sentence, str):
@@ -222,7 +216,8 @@ def _tune_record(
     if next_call is None:
         next_call = next((NEXT_CALLS[one] for one in (code, reason) if one in NEXT_CALLS),
                          ((PRESCRIBER, "status"), "shows where tuning stands and what to do next"))
-    record["next"] = _spelled([next_call])
+    words, why = next_call
+    record["next"] = [{"call": program_call(*words, installed=True), "why": why}]
     return record
 
 
