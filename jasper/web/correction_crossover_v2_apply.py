@@ -17,7 +17,7 @@ from jasper.active_speaker.candidate_parts import candidate_from_applied_profile
 from jasper.active_speaker.crossover_declaration import (
     CrossoverBelowDeclaredFloor, assert_crossover_honours_declared_floor, declaration_change_for_candidate,
 )
-from jasper.active_speaker.crossover_v2.refusal_copy import CrossoverV2Refused
+from jasper.active_speaker.crossover_v2.refusal_copy import REASON_SAVED_TUNE_UNAVAILABLE, CrossoverV2Refused
 from jasper.active_speaker.design_draft import load_design_draft
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError, candidate_on_declaration
 from jasper.active_speaker.measurement_emit import MeasurementGraphRefused, compile_tuning_graph, load_tuning_declaration
@@ -53,7 +53,12 @@ async def apply_candidate(
             if restored is not None:
                 candidate = expected = str(restored["tune"])
             if isinstance(candidate, str):
-                banked = find_banked_candidate(candidate)
+                try:
+                    banked = find_banked_candidate(candidate)
+                except CandidateBankRefusal as exc:
+                    if restored is None or exc.code != "not_found":
+                        raise
+                    raise CandidateBankRefusal(REASON_SAVED_TUNE_UNAVAILABLE, "the tune applied before cannot be read") from exc
                 selected = banked.candidate
             else:
                 banked, selected = None, candidate

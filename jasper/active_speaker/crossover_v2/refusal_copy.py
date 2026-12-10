@@ -110,6 +110,8 @@ REASON_DRIVER_SENSITIVITY_UNDECLARED = "driver_sensitivity_undeclared"
 REASON_SPL_CEILING_EXCEEDED = SPL_CEILING_EXCEEDED
 
 REASON_MEASUREMENT_BASELINE_UNAVAILABLE = "measurement_baseline_unavailable"
+#: The applied tune does not load, as a change of its stored shape leaves it (ADR-0465).
+REASON_SAVED_TUNE_UNAVAILABLE = "composition_saved_tune_unavailable"
 REASON_MEASUREMENT_CANDIDATE_SPEAKER_MISMATCH = "measurement_candidate_speaker_mismatch"
 REASON_MEASUREMENT_CANDIDATE_REQUIRED = "measurement_candidate_required"
 REASON_MEASUREMENT_PROGRAM_NOT_OFFERED = "measurement_program_not_offered"
@@ -516,7 +518,7 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
     },
     ("speaker_setup", "Finish the protected speaker setup"): {
         "audition_no_applied_profile": "No speaker tune is applied, so there is no graph to reduce.",
-        "composition_saved_tune_unavailable": "The saved tune is not available to build on.",
+        REASON_SAVED_TUNE_UNAVAILABLE: "The saved tune is not available to build on.",
         "driver_passband_unavailable": "The speaker declares no band for this driver, so a boost on it has "
                                        "nothing to check against.",
         "prescription_fc_unknown": "The crossover corner is unknown, so an alignment cannot be checked at it.",
@@ -1257,6 +1259,9 @@ NEXT_CALLS: dict[str, tuple[tuple[str, ...], str]] = {
     evidence_reasons.ROOM_NOT_BANKED: _PRESETS,
     evidence_reasons.TAKE_CURVES_NOT_BANKED: _PRESETS,
     "round_no_captures": _PRESETS,
+    REASON_SAVED_TUNE_UNAVAILABLE: ((TUNE, "apply", "--reset", "all"),
+                                    "the tune that plays cannot be read (older software saved it): this plays the "
+                                    "declared starting tune; the rounds stay"),
 }
 
 

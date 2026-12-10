@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import shlex
+import time
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -16,8 +17,10 @@ import pytest
 
 from jasper.active_speaker import design_draft, wizard_client as wc
 from jasper.active_speaker.applied_tune import compile_commissioning_profile
-from jasper.active_speaker.bundles import SESSIONS_DIR_ENV
+from jasper.active_speaker.bundles import SESSIONS_DIR_ENV, mark_state, open_bundle
+from jasper.active_speaker.crossover_v2.refusal_copy import REASON_SAVED_TUNE_UNAVAILABLE, CrossoverV2Refused
 from jasper.active_speaker.measurement_programs import first_plan, preset
+from jasper.active_speaker.session_volume_plan import MAX_WALL_CLOCK_CEILING_S
 from jasper.active_speaker.tuning_calls import BIN, TUNE
 from jasper.audio_routes.output_topology_store import save_output_topology
 from jasper.cli import tune, tune_apply
@@ -25,7 +28,7 @@ from jasper.identity.reader import SPEAKER_SETUP_PAGE_PATH, speaker_url
 from jasper.web import correction_crossover_v2 as v2host, correction_crossover_v2_state as v2state
 from tests.active_speaker_fixtures import _full_range_stereo, mono_output_topology, standard_design_draft
 from tests.test_correction_crossover_v2_endpoints import _FakeApplyCam
-from tests.test_tune_apply import _apply
+from tests.test_tune_apply import _apply, _refusing
 from tests.test_tune_fit import _FEATURED, _bank_room_round
 from tests.test_tune_fit_driver import SHAPES, _driver_round
 from tests.test_tune_run import _opener
@@ -91,7 +94,12 @@ def _daemon(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
     def open_and_apply(request, timeout=None):
         if request.full_url.endswith(wc.APPLY_PATH):
-            opener.pages[wc.APPLY_PATH] = json.dumps(_apply(cam, json.loads(request.data)["expected_candidate_fingerprint"]))
+            posted = json.loads(request.data)
+            try:
+                opener.pages[wc.APPLY_PATH] = json.dumps(_apply(cam, posted.get("expected_candidate_fingerprint", ""),
+                                                                undo=posted.get("undo") is True))
+            except CrossoverV2Refused as exc:
+                raise _refusing(exc) from exc
         return served(request, timeout)
 
     opener.open = open_and_apply
@@ -269,8 +277,8 @@ def test_a_forecast_on_an_applied_tune_that_no_longer_loads_is_refused(tmp_path,
                       "--out-dir", str(tmp_path / "grid")])
     answer = json.loads(capsys.readouterr().out)
 
-    assert (code, answer["code"]) == (1, "measurement_baseline_unavailable")
-    assert [shlex.split(one["call"])[2:] for one in answer["next"]] == [["status"]]
+    assert (code, answer["code"]) == (1, REASON_SAVED_TUNE_UNAVAILABLE)
+    assert [shlex.split(one["call"])[2:] for one in answer["next"]] == [RESET_ALL]
 
 
 def test_a_fit_sets_its_one_section_of_an_existing_document(tmp_path, monkeypatch, capsys):
@@ -300,3 +308,103 @@ def test_a_fit_sets_its_one_section_of_an_existing_document(tmp_path, monkeypatc
         assert other.read_text() == text
 
 
+#: The call that leaves an applied tune that does not load: it plays the declared tune.
+RESET_ALL = ["apply", "--reset", "all"]
+
+
+def _stranded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> tuple[_Walk, str]:
+    """A speaker whose applied tune was saved in a shape this code no longer reads (no backward support), and the
+    walk that applied it; with the round it was designed on."""
+    _speaker(tmp_path, monkeypatch, mono_output_topology())
+    _first_speaker_round(tmp_path)
+    _daemon(tmp_path, monkeypatch)
+    walk = _Walk(capsys, tmp_path / "work" / "speaker.json")
+    round_id = walk.call(["status"])["stages"]["speaker"]["round"]
+    for verb, having in (("facts", ""), ("fit", ""), ("fit", DOCUMENT), ("check", str(walk.document)), ("save", ""),
+                         ("apply", "")):
+        walk.next(verb, having=having)
+    stored = Path(json.loads((tmp_path / "applied.json").read_text())["candidate_artifact_path"])
+    stored.write_text(json.dumps({**json.loads(stored.read_text()), "a_field_from_another_version": 1}))
+    return walk, round_id
+
+
+def _refused(argv: list[str], capsys: pytest.CaptureFixture[str]) -> dict[str, Any]:
+    assert tune.main(argv) == 1
+    return json.loads(capsys.readouterr().out)
+
+
+@pytest.mark.parametrize("first", ["status", "check"])
+def test_an_applied_tune_that_no_longer_loads_is_left_by_the_first_next_call(first, tmp_path, monkeypatch, capsys):
+    """``status`` and a refusal both lead to ``apply --reset all``; made as printed, it plays the declared tune and
+    ``status`` is healthy again, the rounds kept; ``--reset <stage>`` leads there too."""
+    walk, round_id = _stranded(tmp_path, monkeypatch, capsys)
+    if first == "status":
+        status = walk.call(["status"])
+        assert (status["base"]["source"], status["base"]["reason"]) == ("applied", REASON_SAVED_TUNE_UNAVAILABLE)
+        assert "person_saves_tune_at" not in status["base"] and "person" not in status["next"][0]
+        led = status
+    else:
+        led = _refused(["check", str(walk.document), "--round", round_id], capsys)
+        assert led["code"] == REASON_SAVED_TUNE_UNAVAILABLE
+        walk.answers.append(led)
+    assert shlex.split(led["next"][0]["call"])[2:] == RESET_ALL
+    for stage in (["--reset", "room"], [*RESET_ALL[1:], "--keep-timing"]):  # the timing cannot be kept from it
+        refused = _refused(["apply", *stage], capsys)
+        assert (refused["code"], shlex.split(refused["next"][0]["call"])[2:]) == (REASON_SAVED_TUNE_UNAVAILABLE, RESET_ALL)
+
+    reset = walk.next("apply")
+    healthy = walk.call(["status"])
+
+    assert reset["applied"]["tune"] == healthy["tune"]["id"] == walk.answers[0]["base"]["id"]
+    assert reset["base"] == {"source": "declared"} and "apply" not in [shlex.split(one["call"])[2] for one in reset["next"]]
+    assert healthy["base"]["source"] == "applied" and "reason" not in healthy["base"]
+    assert [shlex.split(one["call"])[2:4] for one in healthy["next"]] == [["facts", "--round"]]
+    assert healthy["stages"]["speaker"]["round"] == round_id
+    # The tune before the reset is the one that does not load: an undo refuses by that and leads to status.
+    undo = _refused(["apply", "--undo"], capsys)
+    assert undo["code"] == REASON_SAVED_TUNE_UNAVAILABLE
+    assert [shlex.split(one["call"])[2:] for one in undo["next"]] == [["status"]]
+
+
+def test_an_applied_tune_that_no_longer_loads_with_no_declared_tune_leads_to_the_page(tmp_path, monkeypatch, capsys):
+    """``apply --reset all`` cannot help when the declared tune cannot be made either: status keeps the page."""
+    _stranded(tmp_path, monkeypatch, capsys)
+    (tmp_path / "draft.json").unlink()
+
+    status = _status(capsys)
+
+    assert status["base"]["person_saves_tune_at"] and status["next"][0]["person"]
+    assert RESET_ALL not in [shlex.split(one["call"])[2:] for one in status["next"]]
+
+
+def test_a_reset_with_nothing_applied_and_no_declared_tune_refuses_to_status(tmp_path, monkeypatch, capsys):
+    _speaker(tmp_path, monkeypatch, mono_output_topology())
+
+    refused = _refused(RESET_ALL, capsys)
+
+    assert refused["code"] == "measurement_baseline_unavailable"
+    assert [shlex.split(one["call"])[2:] for one in refused["next"]] == [["status"]]
+
+
+@pytest.mark.parametrize("age_s", [0.0, MAX_WALL_CLOCK_CEILING_S + 60])
+def test_a_run_a_restart_cut_leads_status_to_wait(age_s, tmp_path, monkeypatch, capsys):
+    """A bundle left open on disk is a live run or a cut one while a run could still be held open: status names
+    it and asks ``wait`` first. Older than that, or closed, status is as before."""
+    _speaker(tmp_path, monkeypatch, mono_output_topology())
+    _first_speaker_round(tmp_path)
+    before = _status(capsys)
+    info = open_bundle(mono_output_topology(), calibration_id="", sessions_dir=tmp_path / "sessions",
+                       now=time.time() - age_s)
+    assert info is not None
+
+    opened = _status(capsys)
+    mark_state(Path(info["bundle_dir"]), "closed")
+    closed = _status(capsys)
+
+    if age_s:
+        assert "run" not in opened and opened["next"] == before["next"]
+    else:
+        assert opened["run"] == {"open": info["session_id"], "started_at": info["started_at"]}
+        assert shlex.split(opened["next"][0]["call"])[2:] == ["wait", "--timeout", "0"]
+        assert opened["next"][1:] == before["next"][:3]
+    assert "run" not in closed and closed["next"] == before["next"]

@@ -5,6 +5,7 @@
 """``jts-tune docs`` and the tuning Skill it reads (ADR-0463)."""
 from __future__ import annotations
 
+import ast
 import json
 import os
 import re
@@ -15,8 +16,11 @@ from pathlib import Path
 import pytest
 
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
+from jasper.active_speaker.bundles import SESSIONS_DIR_ENV
 from jasper.active_speaker.tuning_calls import tune_call
+from jasper.audio_routes.output_topology_store import save_output_topology
 from jasper.cli import _refusal, tune, tune_docs
+from tests.active_speaker_fixtures import mono_output_topology, standard_design_draft
 
 SKILL_MD = tune_docs.SKILL_DIR / "SKILL.md"
 ROOT = Path(__file__).resolve().parents[1]
@@ -69,9 +73,30 @@ def test_the_skill_page_stays_inside_its_budget():
                                    ("status",), ("status", "--detail"), ("status", "--rounds")])
 def test_a_call_that_needs_no_numeric_stack_imports_none(words):
     """ADR-0226: a call pays only for its own verb; on a Pi the numeric stack costs about 1.5 s a call (#6400)."""
+    assert _numeric_modules(words)[1] == set()
+
+
+def _numeric_modules(words: tuple[str, ...], env: dict[str, str] | None = None) -> tuple[str, set[str]]:
+    """A ``jts-tune`` call's stdout and the numeric-stack modules it loads, ``env`` over this process's."""
     probe = ("import runpy, sys\nsys.argv = ['jts-tune', *sys.argv[1:]]\n"
              "try:\n    runpy.run_module('jasper.cli.tune', run_name='__main__')\nexcept SystemExit:\n    pass\n"
              "sys.stderr.write(repr(sorted({'numpy', 'scipy', 'soundfile'} & set(sys.modules))))\n")
     ran = subprocess.run([sys.executable, "-c", probe, *words], cwd=ROOT, capture_output=True, text=True, timeout=60,
-                         env={**os.environ, "PYTHONPATH": str(ROOT)})
-    assert ran.stderr.splitlines()[-1] == "[]"
+                         env={**os.environ, "PYTHONPATH": str(ROOT), **(env or {})})
+    return ran.stdout, set(ast.literal_eval(ran.stderr.splitlines()[-1]))
+
+
+def test_status_on_a_declared_speaker_loads_no_scipy_and_no_soundfile(tmp_path):
+    """The declared tune is composed to name the base (numpy), but status reads no capture and fits nothing."""
+    topology = mono_output_topology()
+    save_output_topology(topology, tmp_path / "output_topology.json")
+    (tmp_path / "draft.json").write_text(json.dumps(standard_design_draft(topology)))
+    env = {"JASPER_OUTPUT_TOPOLOGY_PATH": str(tmp_path / "output_topology.json"),
+           "JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE": str(tmp_path / "draft.json"),
+           "JASPER_ACTIVE_SPEAKER_BASELINE_PROFILE_STATE": str(tmp_path / "applied.json"),
+           SESSIONS_DIR_ENV: str(tmp_path / "sessions")}
+
+    out, loaded = _numeric_modules(("status",), env)
+
+    assert json.loads(out)["base"]["source"] == "declared" and "id" in json.loads(out)["base"]
+    assert loaded.isdisjoint({"scipy", "soundfile"})
