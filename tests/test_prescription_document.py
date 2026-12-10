@@ -159,6 +159,8 @@ def test_room_grid_preserves_the_full_preview(base, bank, evidence, tmp_path, mo
     single = json.loads((tmp_path / "single.json").read_text())
     assert answer["sections"] == single["sections"] == ["room"]
     assert answer["parameters"] == {"window_ms": None, "band_hz": single["preview"]["summary"]["band_hz"]}
+    for row in answer["summary"]["sides"].values():
+        del row["residual_rms_db_before"]
     assert answer["summary"] == single["preview"]["summary"]
     assert single["preview"] == {**room_prescription.preview_room_prescription(
         {"rationale": prescription["rationale"], **prescription["sections"]["room"]},

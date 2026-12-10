@@ -291,20 +291,21 @@ def _cmd_vary(args: argparse.Namespace, document: Mapping[str, Any], inputs: Rou
 def _cmd_preview(args: argparse.Namespace, document: Mapping[str, Any], inputs: RoundInputs | None) -> int:
     """The whole preview to a file; the answer names it and keeps the preview's few numbers."""
     result, read = _preview_document(args, document, inputs)
-    if result["section"] == "room":
-        # The same preview of the base: its room filters, its bass (left out = the base's, ADR-0421).
-        base, _ = _document_base(document, Path(args.root) if args.root else None)
-        sides = base.candidate.room_correction.get("sides") or {
-            side: [] for side in SIDES_BY_LAYOUT[base.candidate.source_preset.channel_map.layout]}
-        before, _ = _preview_document(args, {**document, "sections": {"room": {"sides": sides}}}, inputs)
-        for side, row in result["preview"]["summary"]["sides"].items():
-            row["residual_rms_db_before"] = before["preview"]["summary"]["sides"][side]["residual_rms_db"]
     out = (Path(args.out) if args.out else default_out(inputs, Path(args.round), "preview.json", read.get("set_id"))
            if inputs is not None else Path.cwd() / "preview.json")
     try:
         atomic_write_json(out, {**result, "schema": _PREVIEW_SCHEMA})
     except OSError as exc:
         return failed(EXIT_WRITE_FAILED, REASON_UNWRITABLE, str(exc))
+    if result["section"] == "room":
+        # The same preview of the base: its room filters, its bass (left out = the base's, ADR-0421). The answer
+        # carries it; the file stays the preview of the document.
+        base, _ = _document_base(document, Path(args.root) if args.root else None)
+        sides = base.candidate.room_correction.get("sides") or {
+            side: [] for side in SIDES_BY_LAYOUT[base.candidate.source_preset.channel_map.layout]}
+        before, _ = _preview_document(args, {**document, "sections": {"room": {"sides": sides}}}, inputs)
+        for side, row in result["preview"]["summary"]["sides"].items():
+            row["residual_rms_db_before"] = before["preview"]["summary"]["sides"][side]["residual_rms_db"]
     return answer("check", schema=_PREVIEW_SCHEMA, subject=read, parameters=_preview_parameters(result), out=out, line="",
                   section=result["section"], sections=result["sections"], **_preview_summary(result),
                   adopted=False, banked=False, next=[_next("check", args.document, *_on(args, read), why="its verdict")])
