@@ -44,14 +44,14 @@ from .crossover_v2.round_inputs import (
     RoundInputs, banked_round_of, latest_banked_rounds, recent_round_sessions, round_inputs,
 )
 from .design_draft import ActiveSpeakerDesignDraftError, load_design_draft
-from .measurement_programs import first_plan
+from .measurement_programs import IN_ROOM_OPTIONS, PURPOSE_BASS, PURPOSE_ROOM, first_plan
 from .output_contract import classify_output_contract
 from .round_bank import RoundBankError, list_rounds, resolve_round
 from .tuning_calls import program_call, tune_call
 from .tuning_notes import read_notes
 
-#: The most calls ``next`` names, most useful first.
-MAX_NEXT = 3
+#: The most calls ``next`` names, most useful first, unless more rounds wait: three waiting rounds and a setup call.
+MAX_NEXT = 4
 #: The most banked tunes the short answer names; ``--detail`` lists every one.
 MAX_BASES = 3
 #: The last notes the short answer quotes, and ``--detail``'s.
@@ -287,29 +287,38 @@ class _Speaker:
             stages[name] = stage
         return stages
 
+    def _waiting(self) -> dict[str, str]:
+        """Each stage whose current round waits for its document, in tuning order, by its round id: a round the
+        stage can design on (an in-room round names its set) under a layer not yet applied, and the round
+        :func:`next_program_action` names."""
+        waiting = {name: row["round_id"] for name in self.programs if name not in IN_ROOM_OPTIONS
+                   and (row := self.rounds.get(name)) and not self.layers.get(name)
+                   and (row.get("set_id") if name == PURPOSE_ROOM else not row["stale"])}
+        if round_dir := self.action.get("round_dir"):
+            waiting.setdefault(str(self.action.get("program") or PURPOSE_BASS), Path(round_dir).name)
+        return waiting
+
     def next(self, setup: list[dict[str, str]]) -> list[dict[str, str]]:
-        """The one producer of status's ``next`` calls, from :func:`next_program_action`, each spelled as the
-        speaker runs it, with the ``setup`` calls a run needs. With no base, the first program call says how one
-        comes to exist."""
-        calls: list[dict[str, str]] = []
+        """The one producer of status's ``next`` calls: a ``facts`` call for each round that waits for its
+        document, then the ``setup`` calls a run needs, then the call :func:`next_program_action` leads to, each
+        spelled as the speaker runs it. With no base, the first call says how one comes to exist."""
+        calls = [_call("facts", "--round", round_id, *(("--stage", name) if name in IN_ROOM_OPTIONS else ()),
+                       why=f"design the {name} layer on this current round: its measured facts")
+                 for name, round_id in self._waiting().items()]
         action = self.action
-        program, round_dir, set_id = str(action.get("program")), action.get("round_dir"), action.get("set_id")
+        program = str(action.get("program"))
         if action["reason_code"] == "complete":
-            if set_id and round_dir:
-                calls.append(_call("facts", "--round", Path(round_dir).name, "--stage", "bass",
-                                   why="bass is designed on the in-room round's set, with no new round: its facts"))
-            calls.append(_call("status", "--rounds", why="every program is applied: the banked rounds"))
-        elif round_dir:
-            calls.append(_call("facts", "--round", Path(round_dir).name,
-                               why=f"design the {program} layer on this current round: its measured facts"))
+            tail = [_call("status", "--rounds", why="every program is applied: the banked rounds")]
+        elif action.get("round_dir"):
+            tail = []
         else:
             plan = first_plan(program)
-            calls.append(_needs_round(program, f"{program} needs a new round ({action['reason_code']}); its first "
-                                               f"run is {plan.preset} at {plan.layout}"))
-        if self.base.get("person_saves_tune_at"):
-            calls[0] = {**calls[0], "person": SAVE_STARTING_TUNE}
-        # A banked round that waits for its document is the work at hand; setup calls are for the next run.
-        return ([*calls, *setup] if set_id or round_dir else [*setup, *calls])[:MAX_NEXT]
+            tail = [_needs_round(program, f"{program} needs a new round ({action['reason_code']}); its first "
+                                          f"run is {plan.preset} at {plan.layout}")]
+        if self.base.get("person_saves_tune_at") and (first := calls or tail):
+            first[0] = {**first[0], "person": SAVE_STARTING_TUNE}
+        # A waiting round is the work at hand and is never cut; setup calls are for the next run.
+        return [*calls, *setup, *tail][:MAX_NEXT]
 
 
 def speaker_status(*, detail: bool = False) -> dict[str, Any]:

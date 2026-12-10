@@ -156,3 +156,18 @@ def test_a_round_on_the_declared_tune_stays_current_when_that_tune_is_applied(tm
     applied.write_text(json.dumps({**record, "status": "applied", "recomposition_snapshot": moved}))
     assert {key: _status(capsys)["stages"]["room"].get(key) for key in ("stale", "stale_by")} == {
         "stale": True, "stale_by": ["speaker"]}
+
+
+def test_status_leads_to_every_round_that_waits_for_its_document(tmp_path, monkeypatch, capsys):
+    """A speaker round and a room round wait, nothing applied: status offers a facts call for each, in tuning
+    order, and the room one runs as printed; no round id is copied by hand."""
+    _speaker(tmp_path, monkeypatch, mono_output_topology())
+    _first_speaker_round(tmp_path)
+    room = _bank_room_round(tmp_path, _FEATURED)
+    walk = _Walk(capsys, tmp_path / "room.json")
+
+    status = walk.call(["status"])
+    facts = [shlex.split(one["call"])[2:] for one in status["next"] if shlex.split(one["call"])[2] == "facts"]
+
+    assert facts == [["facts", "--round", status["stages"]["speaker"]["round"]], ["facts", "--round", room.name]]
+    assert walk.next("facts", having=room.name)["subject"]["round_id"] == room.name
