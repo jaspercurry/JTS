@@ -434,6 +434,7 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
         "not_a_bundle": "The directory is not a session bundle: it has no readable info.json object.",
         "round_ambiguous": "The id names a banked round and is also the name of another path.",
         "round_not_found": "The name is neither a banked round nor a live session bundle.",
+        "round_required": "The call reads a banked round and names none.",
     },
     ("name_frequencies", "Name the frequencies to classify"): {
         evidence_reasons.NO_FEATURES_DETECTED: "No feature in the pooled response rises above the scatter between recordings.",
