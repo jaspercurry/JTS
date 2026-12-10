@@ -22,8 +22,7 @@ from jasper.audio_measurement.program_analysis.response import (
 from jasper.audio_measurement.program_analysis.summed_fit import summed_fit_comparator
 from jasper.audio_measurement.series_stats import curve_difference, deviation_summary
 
-from ..branch_chain import crossover_response_complex
-from ..crossover_section import CrossoverSection
+from .priors import configured_crossover_transfers
 
 #: The corner ladder: one-sixth-octave steps from the floor, at most this many rows (ADR-0469).
 LADDER_STEP = 2.0 ** (1.0 / 6.0)
@@ -61,12 +60,17 @@ def rank_corners(
 
 
 def corner_ladder(floor_hz: float, ceiling_hz: float, base_hz: float) -> list[float]:
-    """The corners a table prices: one-sixth-octave steps from ``floor_hz`` to ``ceiling_hz``, whole Hz above the
-    floor, at most :data:`LADDER_ROWS`; the base's corner takes the place of the step nearest it."""
-    steps = [hz for hz in (floor_hz, *(float(round(floor_hz * LADDER_STEP ** k)) for k in range(1, LADDER_ROWS)))
-             if hz <= ceiling_hz]
-    nearest = min(range(len(steps)), key=lambda i: abs(np.log(steps[i] / base_hz)), default=None)
-    return sorted({*(hz for i, hz in enumerate(steps) if i != nearest), base_hz})
+    """The corners a table prices: the floor, then one-sixth-octave steps to the ceiling (wider steps that end at the
+    ceiling when the band needs more than :data:`LADDER_ROWS`), whole Hz above the floor; the base's corner is always
+    among them, at most :data:`LADDER_ROWS` rows, in place of the step nearest it but never of the floor."""
+    count = 1 if ceiling_hz <= floor_hz else min(LADDER_ROWS, int(np.log(ceiling_hz / floor_hz) / np.log(LADDER_STEP)) + 1)
+    ratio = LADDER_STEP if count < LADDER_ROWS else (ceiling_hz / floor_hz) ** (1.0 / (LADDER_ROWS - 1))
+    steps = [floor_hz, *(float(round(floor_hz * ratio ** k)) for k in range(1, count))]
+    if base_hz in steps:
+        return steps
+    if len(steps) == LADDER_ROWS:
+        steps.pop(min(range(1, len(steps)), key=lambda i: abs(np.log(steps[i] / base_hz))))
+    return sorted({*steps, base_hz})
 
 
 class Corner(NamedTuple):
@@ -74,9 +78,22 @@ class Corner(NamedTuple):
     order: int
 
 
+class Chain(NamedTuple):
+    """One transfer per driver on a pair's grid."""
+
+    woofer: np.ndarray
+    tweeter: np.ndarray
+
+
+def tune_crossover(freqs: np.ndarray, preset: Any) -> Chain:
+    """A tune's crossover with its polarity, from the one owner of it (the transfer MEASURE composes into a curve)."""
+    response, polarity = configured_crossover_transfers(preset)
+    return Chain(*(response[role](freqs) * polarity[role] for role in ("woofer", "tweeter")))
+
+
 class BankedPair(NamedTuple):
     """Both drivers' ungated banked complex curves of one take on one grid (``M·C_round/P``: the round's crossover
-    composed in), with their driven bands."""
+    composed in, its polarity included), with their driven bands."""
 
     freqs_hz: np.ndarray
     woofer: np.ndarray
@@ -85,75 +102,57 @@ class BankedPair(NamedTuple):
     tweeter_band_hz: tuple[float, float]
 
 
-def _crossover(freqs: np.ndarray, corner: Corner, highpass: bool) -> np.ndarray:
-    return crossover_response_complex(freqs, (CrossoverSection(corner.fc_hz, corner.order, highpass),))
-
-
-def moved(freqs: np.ndarray, curve: np.ndarray, measured: Corner, row: Corner, *, highpass: bool) -> np.ndarray:
-    """A banked curve moved from the crossover composed into it to the row's: ``S·C_row/C_round`` (exact filter
-    math)."""
-    if row == measured:
-        return curve
-    return curve * _crossover(freqs, row, highpass) / _crossover(freqs, measured, highpass)
-
-
-def tweeter_travel_db(freqs: np.ndarray, base: Corner, row: Corner) -> float:
+def tweeter_travel_db(freqs: np.ndarray, base: Chain, row: Chain) -> float:
     """The tweeter's cone travel for the same loudness at the row against the base, dB: travel goes as pressure
     over f² above the tweeter's resonance, so ``max |HP(f)|/f²`` of each crossover."""
-    def peak(corner: Corner) -> float:
-        return float(np.max(np.abs(_crossover(freqs, corner, True)) / freqs ** 2))
-    return 0.0 if row == base else float(20.0 * np.log10(peak(row) / peak(base)))
+    base_peak, row_peak = (float(np.max(np.abs(chain.tweeter) / freqs ** 2)) for chain in (base, row))
+    return float(20.0 * np.log10(row_peak / base_peak))
 
 
-class Timing(NamedTuple):
-    """The tune's delay pair on the banked curves: the signed applied delay (positive delays the tweeter), the
-    tweeter's polarity sign, and the take's arrival gap the curves are referenced to."""
-
-    delay_us: float
-    sign: int
-    anchor_delay_us: float
-
-
-def predicted_sum(pair: BankedPair, measured: Corner, row: Corner, trims_db: tuple[float, float], timing: Timing,
-                  sign: int) -> np.ndarray:
-    """The predicted complex sum at the row: both curves moved there, the ``(woofer, tweeter)`` trims, the delay of
-    ``timing`` and the tweeter's polarity ``sign``."""
-    freqs = pair.freqs_hz
-    return predicted_branch_sum(
-        moved(freqs, pair.woofer, measured, row, highpass=False), moved(freqs, pair.tweeter, measured, row, highpass=True),
-        *trims_db, sign, freqs_hz=freqs,
-        residual_delay_us=summed_model_residual_delay_us(timing.anchor_delay_us, timing.delay_us))
+def predicted_sum(pair: BankedPair, measured: Chain, played: Chain, trims_db: tuple[float, float], anchor_delay_us: float,
+                  sign: int = 1) -> np.ndarray:
+    """The predicted complex sum when ``played`` replaces the chain ``measured`` composed into the curves: the
+    ``(woofer, tweeter)`` trims, the tweeter times ``sign``, the take's arrival gap."""
+    return predicted_branch_sum(pair.woofer * played.woofer / measured.woofer, pair.tweeter * played.tweeter / measured.tweeter,
+                                *trims_db, sign, freqs_hz=pair.freqs_hz,
+                                residual_delay_us=summed_model_residual_delay_us(anchor_delay_us, 0.0))
 
 
 def _overlap(pair: BankedPair, fc_hz: float) -> tuple[float, float]:
     return overlap_band_hz(fc_hz, tweeter_sweep_lo_hz=pair.tweeter_band_hz[0], woofer_sweep_hi_hz=pair.woofer_band_hz[1])
 
 
-def corner_row(pair: BankedPair, measured: Corner, base: Corner, row: Corner, trims_db: tuple[float, float],
-               timing: Timing | None) -> dict[str, Any]:
-    """One row of the corner table: the tune with only its crossover moved to the row (the same trims and timing);
-    no ``timing`` leaves the sum metrics ``None``."""
+def corner_row(pair: BankedPair, measured: Chain, base: Chain, row: Corner, crossover: Chain, timing: Chain,
+               trims_db: tuple[float, float], anchor_delay_us: float | None) -> dict[str, Any]:
+    """One row of the corner table: the tune with only its ``crossover`` moved to the row, the same ``timing`` (each
+    driver's played delay and polarity) and trims. No arrival gap, or no measured bin in the overlap band, leaves the
+    sum metrics ``None``."""
     freqs = pair.freqs_hz
     figures: dict[str, Any] = {"fc_hz": row.fc_hz, "order": row.order, "flatness_db": None, "reverse_null_db": None,
-                               "tweeter_travel_db": round(tweeter_travel_db(freqs, base, row), 2)}
-    if timing is None:
+                               "tweeter_travel_db": round(tweeter_travel_db(freqs, base, crossover), 2)}
+    if anchor_delay_us is None:
         return figures
+    played = Chain(crossover.woofer * timing.woofer, crossover.tweeter * timing.tweeter)
 
     def db(sign: int) -> np.ndarray:
-        return 20.0 * np.log10(np.maximum(np.abs(predicted_sum(pair, measured, row, trims_db, timing, sign)), 1e-12))
+        assert anchor_delay_us is not None
+        return 20.0 * np.log10(np.maximum(np.abs(predicted_sum(pair, measured, played, trims_db, anchor_delay_us, sign)), 1e-12))
 
     band = _overlap(pair, row.fc_hz)
-    flat = sum_flatness(freqs, db(timing.sign), band)
+    flat = sum_flatness(freqs, db(1), band)
+    if flat is None:
+        return figures
     shoulders = shoulder_span(freqs, crossover_fc_hz=row.fc_hz, overlap_hz=band).used_hz
-    return {**figures, "flatness_db": None if flat is None else round(flat["rms_db"], 2),
-            "reverse_null_db": round(crossover_null_depth_db(freqs, db(-timing.sign), row.fc_hz, shoulders_hz=shoulders), 2)}
+    return {**figures, "flatness_db": round(flat["rms_db"], 2),
+            "reverse_null_db": round(crossover_null_depth_db(freqs, db(-1), row.fc_hz, shoulders_hz=shoulders), 2)}
 
 
-def model_error_db(pair: BankedPair, measured: Corner, anchor_delay_us: float, played: SummedAlignmentReference) -> float:
+def model_error_db(pair: BankedPair, measured_fc_hz: float, anchor_delay_us: float, played: SummedAlignmentReference) -> float:
     """How far the table's model, through the chain a timing take played (``played``: its crossover, trims, delay
-    and polarity), is from that take's measured sum over the overlap band: the timing fit's score (ADR-0464)."""
+    and polarity over the crossover composed into the curves), is from that take's measured sum over the overlap
+    band: the timing fit's score (ADR-0464)."""
     freqs = pair.freqs_hz
     score = summed_fit_comparator(freqs, pair.woofer * played.response_by_role["woofer"](freqs),
                                   pair.tweeter * played.response_by_role["tweeter"](freqs), played,
-                                  _overlap(pair, measured.fc_hz), anchor_delay_us)
+                                  _overlap(pair, measured_fc_hz), anchor_delay_us)
     return float(score(1, 0.0))

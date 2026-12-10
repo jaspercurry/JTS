@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -15,41 +16,48 @@ import pytest
 
 from jasper.active_speaker.branch_chain import crossover_response_complex
 from jasper.active_speaker.camilla_names import driver_baseline_gain_name, driver_delay_name
+from jasper.active_speaker.candidate_bank import publish_authored_candidate
 from jasper.active_speaker.crossover_section import CrossoverSection
 from jasper.active_speaker.crossover_v2.corner_rank import (
-    BankedPair, Corner, Timing, model_error_db, moved, predicted_sum, tweeter_travel_db,
+    BankedPair, corner_ladder, model_error_db, sum_flatness,
 )
 from jasper.active_speaker.crossover_v2.pose_curve import WINDOW_UNGATED, LateralPoseCurve, pose_curve_record
 from jasper.active_speaker.crossover_v2.position_cycle import parse_curve_complex
 from jasper.active_speaker.crossover_v2.prescription_document import DOCUMENT_KIND
-from jasper.active_speaker.crossover_v2.summed_alignment import played_reference
-from jasper.active_speaker.profile import SUPPORTED_LR_ORDERS
+from jasper.active_speaker.crossover_v2.summed_alignment import reference_from_graph
+from jasper.active_speaker.crossover_v2.priors import configured_crossover_transfers
+from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverAlignment
+from jasper.audio_measurement.analysis import crossover_null_depth_db, shoulder_span
 from jasper.audio_measurement.comparison_bands import overlap_band_hz
 from jasper.audio_measurement.evidence_grid import evidence_bins
 from jasper.cli import tune
+from jasper.cli.tune_document import _document_base
 from tests.active_speaker_fixtures import mono_output_topology
 from tests.crossover_v2_fixtures import _preset
 from tests.test_tune_walk import _first_speaker_round, _speaker
 
-MEASURED = Corner(2000.0, 4)
 BANDS = {"woofer": (40.0, 6000.0), "tweeter": (900.0, 20000.0)}
 #: Each driver's own arrival, s: the tweeter sits 0.3 ms nearer the microphone.
 ARRIVAL_S = {"woofer": 2.9e-3, "tweeter": 2.6e-3}
 ANCHOR_US = -(ARRIVAL_S["tweeter"] - ARRIVAL_S["woofer"]) * 1e6
 NATIVE = np.fft.rfftfreq(65536, 1 / 48000)[1:]
 GRID = NATIVE[evidence_bins(NATIVE)]
-TRIMS = (0.0, -3.0)
+#: The walk rig's declared crossover.
+BASE = (2500.0, 4)
 
 
 def _driver(freqs: np.ndarray, role: str) -> np.ndarray:
-    """A driver's own response M, no crossover: a second-order roll-off at each end of its band."""
+    """A driver's own response M, no crossover: a second-order roll-off at each end of its band, and a bump so the
+    two are not textbook."""
     lo, hi = BANDS[role]
     s = 1j * freqs
-    return (s / lo) ** 2 / (1 + s / (0.7 * lo) + (s / lo) ** 2) / (1 + s / (0.7 * hi) + (s / hi) ** 2)
+    f0 = 3000.0 if role == "woofer" else 2200.0
+    bump = (1 + s / (5 * f0) * 2.0 + (s / f0) ** 2) / (1 + s / (5 * f0) * 0.7 + (s / f0) ** 2)
+    return (s / lo) ** 2 / (1 + s / (0.7 * lo) + (s / lo) ** 2) / (1 + s / (0.7 * hi) + (s / hi) ** 2) * bump
 
 
-def _crossover(freqs: np.ndarray, corner: Corner, highpass: bool) -> np.ndarray:
-    return crossover_response_complex(freqs, (CrossoverSection(corner.fc_hz, corner.order, highpass),))
+def _lr(freqs: np.ndarray, fc_hz: float, order: int, highpass: bool) -> np.ndarray:
+    return crossover_response_complex(freqs, (CrossoverSection(fc_hz, order, highpass),))
 
 
 def _curve(role: str, tf: np.ndarray, band: tuple[float, float]) -> dict[str, Any]:
@@ -58,49 +66,12 @@ def _curve(role: str, tf: np.ndarray, band: tuple[float, float]) -> dict[str, An
             "validity_floor_hz": None, "repeat_curves": []}
 
 
-def _banked(measured: Corner) -> dict[str, dict[str, Any]]:
-    """Both drivers banked as MEASURE banks them, ``S = M·C_round`` with no protection filter, each phase referenced
-    to its own arrival."""
-    return {role: _curve(role, _driver(GRID, role) * _crossover(GRID, measured, role == "tweeter"), BANDS[role])
-            for role in ("woofer", "tweeter")}
-
-
-def _pair(measured: Corner) -> BankedPair:
-    (w, wt, wb), (_, tt, tb) = (parse_curve_complex(record) for record in _banked(measured).values())
-    return BankedPair(w, wt, tt, wb, tb)
-
-
-def _truth(row: Corner, trims: tuple[float, float], delay_us: float, sign: int) -> np.ndarray:
-    """The sum built directly from ``M·C_row``, both arrivals kept, the trims and the applied delay."""
-    woofer = _driver(GRID, "woofer") * _crossover(GRID, row, False) * 10 ** (trims[0] / 20)
-    lag_s = ARRIVAL_S["tweeter"] - ARRIVAL_S["woofer"] + delay_us * 1e-6
-    tweeter = _driver(GRID, "tweeter") * _crossover(GRID, row, True) * 10 ** (trims[1] / 20) * np.exp(-2j * np.pi * GRID * lag_s)
-    return woofer + sign * tweeter
-
-
-def test_the_measured_corner_moves_no_curve():
-    pair = _pair(MEASURED)
-
-    for curve, highpass in ((pair.woofer, False), (pair.tweeter, True)):
-        assert moved(pair.freqs_hz, curve, MEASURED, MEASURED, highpass=highpass) is curve
-    assert tweeter_travel_db(pair.freqs_hz, MEASURED, MEASURED) == 0.0
-
-
-@pytest.mark.parametrize("measured", [MEASURED, Corner(2520.0, 2)])
-@pytest.mark.parametrize("order", sorted(SUPPORTED_LR_ORDERS))
-@pytest.mark.parametrize("fc_hz", [1260.0, 2000.0, 3175.0])
-def test_a_row_is_the_sum_measured_at_its_own_corner(measured, fc_hz, order):
-    """Synthetic truth: two drivers with different arrivals, banked at the round's corner (which need not be the
-    base's); the row equals the sum built directly from ``M·C_row`` within 0.05 dB over the overlap band."""
-    pair, row = _pair(measured), Corner(fc_hz, order)
-    timing = Timing(40.0, -1, ANCHOR_US)
-
-    predicted = predicted_sum(pair, measured, row, TRIMS, timing, timing.sign)
-
-    lo, hi = overlap_band_hz(fc_hz, tweeter_sweep_lo_hz=BANDS["tweeter"][0], woofer_sweep_hi_hz=BANDS["woofer"][1])
-    band = (GRID >= lo) & (GRID <= hi)
-    truth = _truth(row, TRIMS, timing.delay_us, timing.sign)
-    assert np.abs(20 * np.log10(np.abs(predicted[band]) / np.abs(truth[band]))).max() < 0.05
+def _banked(fc_hz: float, order: int, tweeter_sign: int) -> dict[str, dict[str, Any]]:
+    """Both drivers banked as MEASURE banks them, ``S = M·C_round/P``, no protection filter: the round tune's
+    crossover and polarity composed in, each phase referenced to its own arrival."""
+    return {"woofer": _curve("woofer", _driver(GRID, "woofer") * _lr(GRID, fc_hz, order, False), BANDS["woofer"]),
+            "tweeter": _curve("tweeter", tweeter_sign * _driver(GRID, "tweeter") * _lr(GRID, fc_hz, order, True),
+                              BANDS["tweeter"])}
 
 
 def _played_graph(trims: tuple[float, float], delay_us: float, *, inverted: bool) -> dict[str, Any]:
@@ -118,60 +89,88 @@ def _played_graph(trims: tuple[float, float], delay_us: float, *, inverted: bool
 
 @pytest.mark.parametrize("inverted", [False, True])
 def test_the_error_is_the_model_against_the_sum_that_played(inverted):
-    """The table's model through the chain a timing take played (no crossover here, so ``C_round`` divides out)
-    rebuilds that take's measured sum: the error is near zero, and a wrong level is seen."""
+    """The table's model through the chain a timing take played rebuilds that take's measured sum: the error is near
+    zero with the played level, and a wrong level is seen."""
     preset = _preset()
-    measured = Corner(*next((r.fc_hz, r.order) for r in preset.crossover_regions))
-    pair = _pair(measured)
-    channels = preset.channel_map.primary_index_by_role
-    assert channels == {"woofer": 0, "tweeter": 1}
-    sign = -1 if inverted else 1
+    region, = preset.crossover_regions
+    records = _banked(region.fc_hz, region.order, 1)
+    (f, w, wb), (_, t, tb) = (parse_curve_complex(record) for record in records.values())
+    pair = BankedPair(f, w, t, wb, tb)
     # Three samples at 48 kHz: a Delay filter with no subsample plays whole samples.
     lag_s = ARRIVAL_S["tweeter"] - ARRIVAL_S["woofer"] + 62.5e-6
-    summed = (_driver(GRID, "woofer") + sign * _driver(GRID, "tweeter") * 10 ** (-4 / 20)
+    summed = (_driver(GRID, "woofer") + (-1 if inverted else 1) * _driver(GRID, "tweeter") * 10 ** (-4 / 20)
               * np.exp(-2j * np.pi * GRID * lag_s))
+    configured, polarity = configured_crossover_transfers(preset)
 
     def error(trims: tuple[float, float]) -> float:
-        played = played_reference(GRID, 20 * np.log10(np.abs(summed)), _played_graph(trims, 62.5, inverted=inverted),
-                                  preset, (0.0, np.inf))
+        played = reference_from_graph(GRID, 20 * np.log10(np.abs(summed)), _played_graph(trims, 62.5, inverted=inverted),
+                                      output_channels=preset.channel_map.primary_index_by_role,
+                                      configured_response_by_role=configured, configured_polarity_by_role=polarity,
+                                      band_hz=(0.0, np.inf), played=True)
         assert played is not None
-        return model_error_db(pair, measured, ANCHOR_US, played)
+        return model_error_db(pair, region.fc_hz, ANCHOR_US, played)
 
     assert error((0.0, -4.0)) < 0.05
     assert error((0.0, -10.0)) > 0.5
+
+
+def test_flatness_is_the_one_rule_of_rank_corners():
+    """An asymmetric curve: ADR-0358's median level, not the mean, sets the flat line."""
+    freqs = np.geomspace(1000, 4000, 41)
+    curve = np.where(freqs > 2500, 6.0, 0.0)
+    assert sum_flatness(freqs, curve, (1000.0, 4000.0))["rms_db"] == pytest.approx(
+        float(np.sqrt(np.mean((curve - np.median(curve)) ** 2))), abs=1e-9)
+
+
+@pytest.mark.parametrize(("floor", "ceiling", "base"), [(1000.0, 16000.0, 2500.0), (2500.0, 5000.0, 2500.0),
+                                                        (2500.0, 5000.0, 2000.0)])
+def test_the_ladder_keeps_its_floor_its_base_and_its_cap(floor, ceiling, base):
+    ladder = corner_ladder(floor, ceiling, base)
+    assert len(ladder) <= 9 and ladder[0] == min(floor, base) and floor in ladder and base in ladder
+    assert ladder == sorted(set(ladder)) and max(ladder) <= max(ceiling, base)
 
 
 def _round_dir(tmp_path: Path) -> Path:
     return next(tmp_path.glob("campaigns/*"))
 
 
-def _with_corner_evidence(tmp_path: Path, *, ungated: bool = True, gap: bool = True, timing_take: bool = True) -> None:
-    """The first round's banked driver takes given ungated curves and an arrival gap, and a kept timing take whose
-    banked sum played the base's chain, as MEASURE banks them."""
+def _with_corner_evidence(tmp_path: Path, *, ungated: bool = True, gap: bool = True, timing_take: bool = True,
+                          round_tune: tuple[float, int, bool] = (*BASE, False), floor_hz: float | None = None) -> None:
+    """The first round banked as a real round banks it: its design draft with the crossover MEASURE compiled
+    (here at ``round_tune``), each driver take's ungated curves and arrival gap, and a kept timing take whose banked sum
+    played a chain with no crossover filter."""
+    fc_hz, order, inverted = round_tune
+    banked = _round_dir(tmp_path) / "design-draft.json"
+    draft = {**json.loads(banked.read_text()),
+             "driver_research": json.loads((tmp_path / "draft.json").read_text())["driver_research"]}
+    candidate, = draft["driver_research"]["crossover_candidates"]
+    candidate.update(frequency_hz=fc_hz, slope_db_per_octave=6.0 * order,
+                     upper_polarity="inverted" if inverted else "non-inverted")
+    for driver in draft["manual_settings"]["drivers"] if floor_hz else ():
+        if driver["role"] == "tweeter":
+            driver.update(recommended_highpass_hz=floor_hz, required_protection_filters=[
+                {"kind": "highpass", "cutoff_hz": floor_hz, "minimum_slope_db_per_octave": 24.0}])
+    banked.write_text(json.dumps(draft))
     artifacts = next(tmp_path.glob("campaigns/*/bundle/*/evidence/v1/artifacts/crossover_v2/*"))
     for path in artifacts.glob("positions/take-*.json"):
         record = json.loads(path.read_text())
-        record["curves"] += list(_banked(MEASURED_FIXTURE).values()) if ungated else []
+        record["curves"] += list(_banked(fc_hz, order, -1 if inverted else 1).values()) if ungated else []
         record["analysis"]["anchor_delay_us"] = ANCHOR_US if gap else None
         path.write_text(json.dumps(record))
     if not timing_take:
         return
-    # The played chain holds no crossover filter: the sum of both bare drivers at their own arrivals.
-    played = _driver(GRID, "woofer") + _driver(GRID, "tweeter") * np.exp(
-        -2j * np.pi * GRID * (ARRIVAL_S["tweeter"] - ARRIVAL_S["woofer"]))
+    # The take played an inverted tweeter three samples late.
+    played = _driver(GRID, "woofer") - _driver(GRID, "tweeter") * np.exp(
+        -2j * np.pi * GRID * (ARRIVAL_S["tweeter"] - ARRIVAL_S["woofer"] + 62.5e-6))
     record = {"take_id": "timing-0", "graph_scope": "timing", "phase": "timing",
               "curves": [_curve("summed", played, (20.0, 20000.0))],
-              "provenance": {"graph": {"config": _played_graph((0.0, 0.0), 0.0, inverted=False)}}}
+              "provenance": {"graph": {"config": _played_graph((0.0, 0.0), 62.5, inverted=True)}}}
     (artifacts / "positions" / "timing-0.json").write_text(json.dumps(record))
     manifest = json.loads((artifacts / "run_manifest.json").read_text())
     manifest["sets"].append({"set_id": "timing-set", "capture_basis": {"graph_scope": "timing", "role": "summed"},
                              "takes": [{"take_id": "timing-0", "record_id": "crossover_v2/capture-1/positions/timing-0.json",
                                         "selected": True}]})
     (artifacts / "run_manifest.json").write_text(json.dumps(manifest))
-
-
-#: The walk rig's base corner, which its round composed into its curves.
-MEASURED_FIXTURE = Corner(2500.0, 4)
 
 
 @pytest.fixture
@@ -186,6 +185,45 @@ def _call(capsys: pytest.CaptureFixture[str], *argv: str) -> tuple[int, dict[str
     return code, json.loads(capsys.readouterr().out)
 
 
+#: A base unlike the round: other trims, a delay that is no whole number of samples, and its own polarity.
+TRIMS = (-1.0, -4.0)
+DELAY_US = 37.3
+
+
+@pytest.mark.parametrize(("round_inverted", "base_inverted", "alignment"), [
+    (False, True, "keep"), (True, False, "invert")])
+def test_each_row_is_the_base_tune_at_that_corner(first_round, capsys, round_inverted, base_inverted, alignment):
+    """Direct simulation: a round run with one tune (its own corner, order and polarity) and a base with another
+    (trims, a delay, a polarity). Each row's metrics are those of the sum the base would play at that corner, the
+    delay in whole samples, within 0.05 dB."""
+    _with_corner_evidence(first_round, round_tune=(2000.0, 8, round_inverted))
+    declared = _document_base({}, None)[0].candidate
+    region, = declared.source_preset.crossover_regions
+    preset = replace(declared.source_preset, crossover_regions=(
+        replace(region, upper_polarity="inverted" if base_inverted else "non-inverted"),))
+    base = publish_authored_candidate(replace(
+        declared, source_preset=preset, role_attenuations_db={"woofer": TRIMS[0], "tweeter": TRIMS[1]},
+        alignment=MeasuredCrossoverAlignment(DELAY_US, "tweeter", alignment),
+        analysis={"measurement_status": "unmeasured"}), root=first_round / "bank")
+
+    code, table = _call(capsys, "fit", "topology", "--round", _round_dir(first_round).name,
+                        "--root", str(first_round / "bank"), "--base", base.fingerprint)
+
+    assert code == 0, table
+    assert table["measured_at"] == {"fc_hz": 2000.0, "order": 8} and table["base"] == {"fc_hz": BASE[0], "order": BASE[1]}
+    sign = (-1 if base_inverted else 1) * (-1 if alignment == "invert" else 1)
+    lag_s = ARRIVAL_S["tweeter"] - ARRIVAL_S["woofer"] + round(DELAY_US * 48e-3) / 48000
+    for fc_hz, order, flatness, null, _ in table["table"]["rows"]:
+        woofer = _driver(GRID, "woofer") * _lr(GRID, fc_hz, order, False) * 10 ** (TRIMS[0] / 20)
+        tweeter = _driver(GRID, "tweeter") * _lr(GRID, fc_hz, order, True) * 10 ** (TRIMS[1] / 20) * np.exp(
+            -2j * np.pi * GRID * lag_s)
+        band = overlap_band_hz(fc_hz, tweeter_sweep_lo_hz=BANDS["tweeter"][0], woofer_sweep_hi_hz=BANDS["woofer"][1])
+        truth = sum_flatness(GRID, 20 * np.log10(np.abs(woofer + sign * tweeter)), band)["rms_db"]
+        shoulders = shoulder_span(GRID, crossover_fc_hz=fc_hz, overlap_hz=band).used_hz
+        null_truth = crossover_null_depth_db(GRID, 20 * np.log10(np.abs(woofer - sign * tweeter)), fc_hz, shoulders_hz=shoulders)
+        assert (flatness, null) == (pytest.approx(truth, abs=0.05), pytest.approx(null_truth, abs=0.05)), fc_hz
+
+
 def test_the_table_walks_from_status_to_a_checked_document(first_round, capsys):
     _with_corner_evidence(first_round)
     assert _call(capsys, "status")[0] == 0
@@ -197,7 +235,7 @@ def test_the_table_walks_from_status_to_a_checked_document(first_round, capsys):
 
     assert code == 0, table
     assert table["needs"] == ["fc_hz"] and table["advisories"] == []
-    assert table["base"] == MEASURED_FIXTURE._asdict() == table["measured_at"]
+    assert table["base"] == {"fc_hz": BASE[0], "order": BASE[1]} == table["measured_at"]
     assert table["error"]["sum_rms_db"] < 0.05
     columns, rows = table["table"]["columns"], table["table"]["rows"]
     assert columns == ["fc_hz", "order", "flatness_db", "reverse_null_db", "tweeter_travel_db"]
@@ -226,7 +264,7 @@ def test_a_table_says_what_it_lacks(first_round, capsys, evidence, outcome):
     code, answer = _call(capsys, "fit", "topology", "--round", _round_dir(first_round).name)
 
     if outcome == "fit_no_kept_driver_take":
-        assert (code, answer["code"]) == (1, outcome)
+        assert (code, answer["code"], answer["evidence"]) == (1, outcome, {"kept": 2, "with_ungated_curves": 0})
         return
     assert code == 0 and [one["code"] for one in answer["advisories"]] == [outcome]
     rows = answer["table"]["rows"]
@@ -238,13 +276,55 @@ def test_a_table_says_what_it_lacks(first_round, capsys, evidence, outcome):
         assert all(value is not None for row in rows for value in row)
 
 
-def test_a_malformed_brief_names_the_valid_keys(first_round, capsys):
+def test_a_round_whose_tune_record_is_unreadable_refuses(first_round, capsys):
+    _with_corner_evidence(first_round)
+    banked = _round_dir(first_round) / "design-draft.json"
+    banked.write_text(json.dumps({key: value for key, value in json.loads(banked.read_text()).items()
+                                  if key != "driver_research"}))
+
+    code, answer = _call(capsys, "fit", "topology", "--round", _round_dir(first_round).name)
+
+    assert (code, answer["code"]) == (1, "evidence_unreadable")
+
+
+@pytest.mark.parametrize(("brief", "code", "valid"), [
+    ('{"fc":2000}', "fit_brief_malformed", ["fc_hz", "order", "corners_hz", "orders"]),
+    ('{"fc_hz":3000,"order":3}', "topology_order_unsupported", [2, 4, 8]),
+])
+def test_a_brief_is_judged_by_its_own_owner(first_round, capsys, brief, code, valid):
     _with_corner_evidence(first_round)
 
-    code, answer = _call(capsys, "fit", "topology", "--round", _round_dir(first_round).name, "--brief", '{"fc":2000}')
+    exit_code, answer = _call(capsys, "fit", "topology", "--round", _round_dir(first_round).name, "--brief", brief)
 
-    assert (code, answer["code"]) == (2, "fit_brief_malformed")
-    assert answer["evidence"]["valid"] == ["fc_hz", "order", "corners_hz", "orders"]
+    assert answer["code"] == code and exit_code in (1, 2)
+    if valid:
+        assert answer["evidence"]["valid"] == valid
+
+
+def test_a_corner_with_no_measured_data_under_it_has_no_sum_metric(first_round, capsys):
+    _with_corner_evidence(first_round)
+
+    code, answer = _call(capsys, "fit", "topology", "--round", _round_dir(first_round).name,
+                         "--brief", '{"corners_hz":[12000]}')
+
+    row = next(row for row in answer["table"]["rows"] if row[0] == 12000.0)
+    assert code == 0 and row[2] is None and row[3] is None
+
+
+def test_the_base_row_is_a_reference_below_the_floor(first_round, capsys):
+    """A floor declared above the base corner: the base stays a row and is never judged; a brief that asks for it
+    is, and its refusal leads to the bare table."""
+    _with_corner_evidence(first_round, floor_hz=3000.0)
+    on = ("--round", _round_dir(first_round).name)
+
+    code, table = _call(capsys, "fit", "topology", *on)
+    assert code == 0, table
+    rows = [row[0] for row in table["table"]["rows"]]
+    assert rows[0] == BASE[0] < table["floor_hz"] == rows[1]
+
+    code, refused = _call(capsys, "fit", "topology", *on, "--brief", json.dumps({"fc_hz": BASE[0]}))
+    assert (code, refused["code"]) == (1, "below_declared_floor")
+    assert "--brief" not in refused["next"][0]["call"]
 
 
 def test_the_table_writes_what_check_judges_around_the_floor(first_round, capsys):
@@ -261,8 +341,8 @@ def test_the_table_writes_what_check_judges_around_the_floor(first_round, capsys
             check_code, check = _call(capsys, "check", str(document), "--round", round_id)
             assert (check_code, check.get("code")) == (0, None), (fc_hz, check)
         else:
-            document.write_text(json.dumps({"kind": DOCUMENT_KIND, "schema": 1,
-                                            "rationale": "door", "sections": {"topology": {"fc_hz": float(fc_hz), "order": 4}}}))
+            document.write_text(json.dumps({"kind": DOCUMENT_KIND, "schema": 1, "rationale": "door",
+                                            "sections": {"topology": {"fc_hz": float(fc_hz), "order": 4}}}))
             check_code, check = _call(capsys, "check", str(document), "--round", round_id)
             assert (check_code, check["code"]) == (fit_code, fit["code"]), (fc_hz, fit, check)
         assert (fit_code == 0) is bool(fc_hz >= floor)

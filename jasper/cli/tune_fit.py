@@ -31,23 +31,28 @@ from jasper.active_speaker.crossover_v2.alignment_prescription import (
 from jasper.active_speaker.crossover_v2.contract_short import is_available
 from jasper.active_speaker.crossover_v2.blend_prescription import BlendPrescriptionRefused, read_prescription_bytes
 from jasper.active_speaker.crossover_v2.contracts import POLARITY_INVERT, POLARITY_KEEP
+from jasper.active_speaker.commission_wiring import resolve_commission_preset
+from jasper.active_speaker.crossover_preview import build_crossover_preview
+from jasper.active_speaker.crossover_v2.corner_admissibility import recornered_preset
 from jasper.active_speaker.crossover_v2.corner_rank import (
-    BankedPair, Corner, Timing, corner_ladder, corner_row, model_error_db,
+    BankedPair, Chain, Corner, corner_ladder, corner_row, model_error_db, tune_crossover,
 )
-from jasper.active_speaker.crossover_v2.summed_alignment import played_reference
-from jasper.active_speaker.profile import ActiveSpeakerConfigError, ActiveSpeakerPreset
+from jasper.active_speaker.crossover_v2.priors import configured_crossover_transfers
+from jasper.active_speaker.crossover_v2.summed_alignment import played_delay, reference_from_graph
+from jasper.active_speaker.design_draft import design_draft_view
+from jasper.audio_routes.output_topology import OutputTopology
 from jasper.active_speaker.crossover_v2._prescription_common import advise
 from jasper.active_speaker.crossover_v2.pose_curve import WINDOW_UNGATED
 from jasper.active_speaker.crossover_v2.position_cycle import parse_curve_complex, take_curve
 from jasper.active_speaker.crossover_v2.topology_prescription import (
-    TOPOLOGY_PRESCRIPTION_KIND, TOPOLOGY_PRESCRIPTION_SCHEMA_VERSION, TopologyPrescriptionRefused,
-    read_topology_prescription,
+    TOPOLOGY_ORDER_UNSUPPORTED, TOPOLOGY_PRESCRIPTION_KIND, TOPOLOGY_PRESCRIPTION_SCHEMA_VERSION,
+    TopologyPrescriptionRefused,
 )
 from jasper.active_speaker.crossover_v2.evidence_packet import CrossoverEvidencePacketError
 from jasper.active_speaker.crossover_v2.prescription_contract import ADVISORY_THRESHOLDS_KEY, prescription_contracts
 from jasper.active_speaker.crossover_v2.prescription_document import (
     DOCUMENT_KIND, SECTION_PROGRAMS, PrescriptionDocumentRefused, base_contracts, judge_prescription_document,
-    read_prescription_document, section_contract,
+    judge_topology, read_prescription_document, section_contract,
 )
 from jasper.active_speaker.branch_chain import radiating_band_hz
 from jasper.active_speaker.crossover_section import sections_by_role
@@ -58,7 +63,8 @@ from jasper.active_speaker.crossover_v2.driver_fit import (
 from jasper.active_speaker.crossover_v2.room_fit import BRIEF_FIELDS, BriefRefused, From, fit_room, room_brief
 from jasper.active_speaker.crossover_v2.room_prescription import RoomPrescriptionRefused
 from jasper.active_speaker.crossover_v2.round_inputs import (
-    RoundSetRefused, banked_packet, default_take, latest_measure_takes, named_set_id, named_take_id, prescription_sources,
+    DESIGN_DRAFT_FILENAME, RoundSetRefused, banked_packet, default_take, latest_measure_takes, named_set_id,
+    named_take_id, prescription_sources,
     read_run_manifest, round_inputs, take_order, with_records,
 )
 from jasper.active_speaker.measured_crossover_candidate import ROOM_MEDIAN_FIELD, MeasuredCrossoverCandidateError
@@ -73,7 +79,7 @@ from jasper.active_speaker.speaker_fit import (
     design_clouds, few_position_boosts, fit_take, kept_positions, solved_trims, take_fit_terms,
 )
 from jasper.active_speaker.tuning_calls import TUNE
-from jasper.audio_measurement.evidence_reasons import REASON_UNWRITABLE, EvidenceUnavailable
+from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE, REASON_UNWRITABLE, EvidenceUnavailable
 from jasper.audio_measurement.program_analysis.model import FIT_SAVED_TIMING_KEPT
 from jasper.audio_measurement.timing_verification import timing_needs_hint
 from jasper.platform.atomic_io import atomic_write_json, read_json_mapping
@@ -258,11 +264,7 @@ def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
     set_id = named_set_id(inputs, args.set) if args.set else None
     kept, takes, default = _kept_driver_takes(manifest, set_id)
     if default is None:
-        program = str(manifest.get("preset") or "")
-        return failed(EXIT_REFUSED, NO_KEPT_DRIVER_TAKE, "this round kept no driver take to fit",
-                      code=NO_KEPT_DRIVER_TAKE, evidence={"kept": 0, "takes": takes},
-                      next_call=((TUNE, "plan", "--program", program if program.startswith(PURPOSE_SPEAKER) else PURPOSE_SPEAKER),
-                                 "plans a speaker round whose driver takes can be kept"))
+        return _no_kept_driver_take(manifest, "this round kept no driver take to fit", {"kept": 0, "takes": takes})
     base, _ = _document_base({"base": args.base} if args.base else {}, Path(args.root) if args.root else None)
     bounds = contract["bounds"]
     passbands, floors = bounds["passbands_hz"], bounds["boost_gain_below_protection_floor"]["floors_hz"]
@@ -530,7 +532,7 @@ TOPOLOGY_BRIEF = (("fc_hz", "number", From("none: the answer is the table, no se
                   ("orders", "[order, ...]", From("the order alone")))
 _TABLE_COLUMNS = ["fc_hz", "order", "flatness_db", "reverse_null_db", "tweeter_travel_db"]
 #: What a row is, said once in the answer.
-_ROW_IS = "the base's trims and timing; only the crossover moves"
+_ROW_IS = "the base's trims and timing; only the crossover moves; the base row is the reference, not judged"
 #: The take the table reads banked no arrival gap between the drivers: its rows carry no sum metric.
 TABLE_NO_ARRIVAL_GAP = "corner_table_no_arrival_gap"
 #: The round kept no timing take with a banked sum to score the table's model against.
@@ -538,6 +540,7 @@ TABLE_NO_MEASURED_SUM = "corner_table_no_measured_sum"
 
 
 def _topology_brief(raw: Any, orders: list[int]) -> dict[str, Any]:
+    """The brief's shape; the door judges each corner and order it asks for."""
     raw = {} if raw is None else raw
     if not isinstance(raw, Mapping):
         raise BriefRefused("brief", "a brief must be a JSON object")
@@ -549,7 +552,7 @@ def _topology_brief(raw: Any, orders: list[int]) -> dict[str, Any]:
         return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 < value < float("inf")
 
     def order(value: Any) -> bool:
-        return type(value) is int and value in orders
+        return type(value) is int
 
     for key, ok, valid in (("fc_hz", hz, None), ("order", order, orders),
                            ("corners_hz", lambda v: isinstance(v, list) and bool(v) and all(map(hz, v)), None),
@@ -560,35 +563,48 @@ def _topology_brief(raw: Any, orders: list[int]) -> dict[str, Any]:
     return dict(raw)
 
 
-def _round_preset(sources: Mapping[str, Any], base: Any) -> Any:
-    """The preset the round composed into its driver curves: the tune applied when it ran, else the base's."""
-    raw = ((sources.get("applied_profile") or {}).get("recomposition_snapshot") or {}).get("preset")
+class _RoundTuneUnreadable(Exception):
+    pass
+
+
+def _round_preset(draft: Mapping[str, Any]) -> tuple[Any, Corner]:
+    """The preset MEASURE composed into the round's driver curves: the crossover compiled from the design draft the
+    round banked, by the function the measurement used (``conductor_context.resolve_conductor_context``)."""
     try:
-        return ActiveSpeakerPreset.from_mapping(dict(raw or {}))
-    except (ActiveSpeakerConfigError, AttributeError, KeyError, TypeError, ValueError):
-        return base.candidate.source_preset
+        topology = OutputTopology.from_mapping(draft.get("topology"))
+        preset = resolve_commission_preset(topology, crossover_preview=build_crossover_preview(
+            design_draft_view(draft, topology=topology)))
+        region, = preset.crossover_regions
+    except (ValueError, TypeError, KeyError, AttributeError) as exc:
+        raise _RoundTuneUnreadable(str(exc)) from exc
+    return preset, Corner(float(region.fc_hz), int(region.order))
 
 
-def _one_corner(preset: Any) -> Corner:
-    region, = preset.crossover_regions
-    return Corner(float(region.fc_hz), int(region.order))
-
-
-def _model_error(manifest: Mapping[str, Any], pair: BankedPair, measured: Corner, anchor_us: float | None,
+def _model_error(manifest: Mapping[str, Any], pair: BankedPair, measured_fc_hz: float, anchor_us: float | None,
                  preset: Any) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """The table's model against the measured sum of the round's kept timing take, through the chain it played."""
     take = default_take(take for group in manifest.get("sets", ()) if group.get("capture_basis", {}).get("graph_scope") == "timing"
                         for take in group["takes"] if take.get("selected") and take_curve(take, "summed", WINDOW_UNGATED))
     graph = ((take or {}).get("provenance") or {}).get("graph", {}).get("config")
     parsed = parse_curve_complex(take_curve(take, "summed", WINDOW_UNGATED, required=True)) if take and graph else None
-    played = None if parsed is None else played_reference(parsed[0], 20.0 * np.log10(np.maximum(np.abs(parsed[1]), 1e-12)),
-                                                          graph, preset, (parsed[2][0], np.inf))
+    configured, polarity = configured_crossover_transfers(preset)
+    played = None if parsed is None else reference_from_graph(
+        parsed[0], 20.0 * np.log10(np.maximum(np.abs(parsed[1]), 1e-12)), graph,
+        output_channels=preset.channel_map.primary_index_by_role, configured_response_by_role=configured,
+        configured_polarity_by_role=polarity, band_hz=(parsed[2][0], np.inf), played=True)
     if take is None or played is None:
         return {"sum_rms_db": None}, [advise("topology", TABLE_NO_MEASURED_SUM, {"take": (take or {}).get("take_id")},
                                              0, 1, "takes").to_dict()]
     if anchor_us is None:
         return {"sum_rms_db": None}, []
-    return {"sum_rms_db": round(model_error_db(pair, measured, anchor_us, played), 2), "take": take["take_id"]}, []
+    return {"sum_rms_db": round(model_error_db(pair, measured_fc_hz, anchor_us, played), 2), "take": take["take_id"]}, []
+
+
+def _no_kept_driver_take(manifest: Mapping[str, Any], detail: str, evidence: Mapping[str, Any]) -> int:
+    program = str(manifest.get("preset") or "")
+    return failed(EXIT_REFUSED, NO_KEPT_DRIVER_TAKE, detail, code=NO_KEPT_DRIVER_TAKE, evidence=evidence,
+                  next_call=((TUNE, "plan", "--program", program if program.startswith(PURPOSE_SPEAKER) else PURPOSE_SPEAKER),
+                             "plans a speaker round whose driver takes can be kept"))
 
 
 def _fit_topology(args: argparse.Namespace, raw_brief: Any) -> int:
@@ -612,58 +628,58 @@ def _fit_topology(args: argparse.Namespace, raw_brief: Any) -> int:
                       evidence={"field": exc.field, **exc.failed}, next_call=table_call)
     manifest = with_records(inputs.session_dir, read_run_manifest(inputs))
     kept, _, _ = _kept_driver_takes(manifest, named_set_id(inputs, args.set) if args.set else None)
-    chosen = default_take(take for take in {take["take_id"]: take for group in view_sets(manifest)
-                                            for take in group["takes"] if take["take_id"] in kept}.values()
-                          if all(take_curve(take, role, WINDOW_UNGATED) for role in ("woofer", "tweeter")))
+    held = {take["take_id"]: take for group in view_sets(manifest) for take in group["takes"] if take["take_id"] in kept}
+    curves = {take_id: (w, t) for take_id, take in held.items()
+              if (w := parse_curve_complex(take_curve(take, "woofer", WINDOW_UNGATED) or {})) is not None
+              and (t := parse_curve_complex(take_curve(take, "tweeter", WINDOW_UNGATED) or {})) is not None}
+    chosen = default_take(held[take_id] for take_id in curves)
     if chosen is None:
-        program = str(manifest.get("preset") or "")
-        return failed(EXIT_REFUSED, NO_KEPT_DRIVER_TAKE, "this round kept no take of each driver to price a corner with",
-                      code=NO_KEPT_DRIVER_TAKE, evidence={"kept": 0},
-                      next_call=((TUNE, "plan", "--program", program if program.startswith(PURPOSE_SPEAKER) else PURPOSE_SPEAKER),
-                                 "plans a speaker round that measures each driver at the mark"))
-    w, t = (parse_curve_complex(take_curve(chosen, role, WINDOW_UNGATED, required=True)) for role in ("woofer", "tweeter"))
-    if w is None or t is None:
-        raise ValueError("a driver curve of the take does not parse")
-    pair, anchor_us = BankedPair(w[0], w[1], t[1], w[2], t[2]), (chosen.get("analysis") or {}).get("anchor_delay_us")
+        return _no_kept_driver_take(manifest, "this round kept no driver take with both ungated curves to price a corner with",
+                                    {"kept": len(held), "with_ungated_curves": 0})
+    try:
+        round_preset, measured = _round_preset(sources["draft"])
+    except _RoundTuneUnreadable as exc:
+        return failed(EXIT_REFUSED, REASON_UNREADABLE, "the round's record of the tune it was run with cannot be read",
+                      code=REASON_UNREADABLE, evidence={"record": DESIGN_DRAFT_FILENAME, "error": str(exc)},
+                      next_call=_resolving(args, REASON_UNREADABLE))
+    (w, t), anchor_us = curves[chosen["take_id"]], (chosen.get("analysis") or {}).get("anchor_delay_us")
+    pair = BankedPair(w[0], w[1], t[1], w[2], t[2])
     corner = Corner(float(bounds["base"]["fc_hz"]), int(bounds["base"]["order"]))
-    round_preset = _round_preset(sources, base)
-    measured = _one_corner(round_preset)
     ceiling_hz = float(ceiling) if ceiling is not None else min(w[2][1], t[2][1])
     order = brief.get("order", corner.order)
-    corners = brief.get("corners_hz") or ([brief["fc_hz"], corner.fc_hz] if "fc_hz" in brief else
+    corners = brief.get("corners_hz") or ([brief["fc_hz"]] if "fc_hz" in brief else
                                           corner_ladder(float(bounds["fc_floor_hz"]), ceiling_hz, corner.fc_hz))
-    rows = list(dict.fromkeys(Corner(float(hz), one) for one in brief.get("orders", [order]) for hz in corners))
-    error, advisories = _model_error(manifest, pair, measured, anchor_us, round_preset)
+    rows = [row for row in dict.fromkeys(Corner(float(hz), one) for one in brief.get("orders", [order]) for hz in corners)
+            if row != corner]
+    error, advisories = _model_error(manifest, pair, measured.fc_hz, anchor_us, round_preset)
     for row in rows:
         try:
-            pin = read_topology_prescription(
-                {"kind": TOPOLOGY_PRESCRIPTION_KIND, "artifact_schema_version": TOPOLOGY_PRESCRIPTION_SCHEMA_VERSION,
-                 "fc_hz": row.fc_hz, "order": row.order}, declared_floor_hz=bounds["fc_floor_hz"],
-                lower_driver_ceiling_hz=ceiling, minimum_slope_db_per_octave=bounds["minimum_slope_db_per_octave"],
-                beaming_ceiling_hz=bounds["beaming_ceiling_hz"], way_count=contract.get("way_count"))
+            pin = judge_topology({"kind": TOPOLOGY_PRESCRIPTION_KIND, "artifact_schema_version": TOPOLOGY_PRESCRIPTION_SCHEMA_VERSION,
+                                  "fc_hz": row.fc_hz, "order": row.order}, contract,
+                                 way_count=base.candidate.source_preset.way_count)
         except TopologyPrescriptionRefused as exc:
-            return failed(EXIT_REFUSED, exc.reason, exc.detail, code=exc.reason, evidence=exc.evidence, next_call=table_call)
-        advisories += [one.to_dict() for one in pin.advisories] if pin else []
+            valid = {"valid": bounds["supported_orders"]} if exc.reason == TOPOLOGY_ORDER_UNSUPPORTED else {}
+            return failed(EXIT_REFUSED, exc.reason, exc.detail, code=exc.reason, evidence={**(exc.evidence or {}), **valid},
+                          next_call=table_call)
+        advisories += [one.to_dict() for one in pin.advisories]
 
-    def document(fc_hz: float, one: int) -> dict[str, Any]:
+    def document(sections: Mapping[str, Any]) -> dict[str, Any]:
         return {"kind": DOCUMENT_KIND, "schema": 1, **({"base": args.base} if args.base else {}),
-                "rationale": f"{TUNE} fit topology, brief {json.dumps(brief, separators=(',', ':'))}",
-                "sections": {"topology": {"fc_hz": fc_hz, "order": one}}}
+                "rationale": f"{TUNE} fit topology, brief {json.dumps(brief, separators=(',', ':'))}", "sections": dict(sections)}
 
-    # A row is the tune a topology-only document composes: its trims and timing do not depend on the corner.
-    tune = judge_prescription_document(document(corner.fc_hz, corner.order), base=base,
-                                       evidence=_document_evidence(args, document(corner.fc_hz, corner.order), inputs))
+    # A row's trims and timing are those any topology-only document composes: the base's, whatever its corner.
+    tune = judge_prescription_document(document({}), base=base, evidence=_document_evidence(args, document({}), inputs))
     trims = (float(tune.role_attenuations_db.get("woofer", 0.0)), float(tune.role_attenuations_db.get("tweeter", 0.0)))
     alignment = tune.alignment
-    delay_us = (alignment.delay_us or 0.0) * (-1.0 if alignment.delay_role == "woofer" else 1.0)
-    sign = -1 if alignment.polarity == POLARITY_INVERT else 1
-    timing = None if anchor_us is None else Timing(delay_us, sign, float(anchor_us))
-    if timing is None:
+    delays = {role: played_delay(pair.freqs_hz, (alignment.delay_us or 0.0) / 1000.0 if alignment.delay_role == role else 0.0)
+              for role in ("woofer", "tweeter")}
+    timing = Chain(delays["woofer"], delays["tweeter"] * (-1 if alignment.polarity == POLARITY_INVERT else 1))
+    if anchor_us is None:
         advisories.append(advise("topology", TABLE_NO_ARRIVAL_GAP, {"take": chosen["take_id"]}, 0, 1, "gaps").to_dict())
     on = [*_on(args, {}), *(("--root", args.root) if args.root else ())]
     out, written, section = None, dict[str, Any](), None
     if "fc_hz" in brief:
-        written_document = document(brief["fc_hz"], order)
+        written_document = document({"topology": {"fc_hz": brief["fc_hz"], "order": order}})
         section = written_document["sections"]["topology"]
         judge_prescription_document(written_document, base=base, evidence=_document_evidence(args, written_document, inputs))
         out, written = _write_out(args, written_document, "topology")
@@ -672,16 +688,24 @@ def _fit_topology(args: argparse.Namespace, raw_brief: Any) -> int:
                _next("check", str(out), *on, why="its verdict: check the document")] if out else
               [_next("fit", "topology", *_again(args), "--brief", json.dumps(brief, separators=(",", ":")) if section else
                      '{"fc_hz":<hz>}', "--out", "<document.json>", why="writes the topology section for the corner you pick")])
+    measured_c = tune_crossover(pair.freqs_hz, round_preset)
+
+    def crossover(row: Corner) -> Chain:
+        return tune_crossover(pair.freqs_hz, recornered_preset(base.candidate.source_preset, fc_hz=row.fc_hz, order=row.order))
+
+    base_c = crossover(corner)
     fields: dict[str, Any] = {
         "stage": "topology", "brief": brief, "take": chosen["take_id"], "base": corner._asdict(),
         "measured_at": measured._asdict(), "floor_hz": bounds["fc_floor_hz"], "ceiling_hz": ceiling_hz,
         "supported_orders": bounds["supported_orders"],
-        "timing": {"delay_us": round(delay_us, 2), "polarity": alignment.polarity or POLARITY_KEEP,
-                   "source": tune.analysis["resolution"]["alignment"]},
+        "timing": {"delay_us": alignment.delay_us or 0.0, "delay_role": alignment.delay_role,
+                   "polarity": alignment.polarity or POLARITY_KEEP, "source": tune.analysis["resolution"]["alignment"]},
         "error": error,
-        "table": {"row": _ROW_IS, "columns": _TABLE_COLUMNS,
-                  "rows": [[corner_row(pair, measured, corner, row, trims, timing)[column] for column in _TABLE_COLUMNS]
-                           for row in sorted({corner, *rows})]},
+        "table": {"row": _ROW_IS, "columns": _TABLE_COLUMNS, "rows": [
+            [figures[column] for column in _TABLE_COLUMNS]
+            for row in sorted({corner, *rows})
+            for figures in (corner_row(pair, measured_c, base_c, row, base_c if row == corner else crossover(row), timing,
+                                       trims, anchor_us),)]},
         "topology": section, "advisories": advisories, **({} if section else {"needs": ["fc_hz"]}), "next": follow}
     return answer("fit", schema=ANSWER_SCHEMAS["fit"], subject={"round_id": Path(args.round).name}, out=out, line="",
                   parameters={"stage": "topology"}, **fields, **written)
