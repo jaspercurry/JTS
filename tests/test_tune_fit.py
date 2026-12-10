@@ -166,7 +166,7 @@ def test_each_stage_s_help_lists_every_field_its_brief_reader_takes(capsys, tmp_
     """``fit <stage> --help`` names each field the stage's default brief holds, and ``fit --help`` names none."""
     median = read_room_median(_room_median())
     contract = {"advisory_thresholds": {**room_prescription_response_format()["advisory_thresholds"],
-                                        "band_hz": list(median.band_hz), **room_analysis_bounds(median, {})},
+                                        "band_hz": list(median.band_hz), **room_analysis_bounds(median)},
                 "bounds": room_prescription_response_format()["bounds"]}
     fields = room_brief(None, contract, ("mono",))[0] if stage == "room" else DRIVER_FIELDS
     with pytest.raises(SystemExit):
@@ -183,7 +183,7 @@ def test_an_empty_brief_holds_the_defaults_the_help_prints():
     driver brief with nothing named is the help's vocabulary's own values."""
     median = read_room_median(_room_median())
     contract = {"advisory_thresholds": {**room_prescription_response_format()["advisory_thresholds"],
-                                        "band_hz": list(median.band_hz), **room_analysis_bounds(median, {})},
+                                        "band_hz": list(median.band_hz), **room_analysis_bounds(median)},
                 "bounds": room_prescription_response_format()["bounds"]}
     room, _ = room_brief({}, contract, ("mono",))
     fixed = {field: default for field, (_, default) in BRIEF_FIELDS.items() if not isinstance(default, From)}
