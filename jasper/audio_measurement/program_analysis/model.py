@@ -156,29 +156,6 @@ ALIGNMENT_SNR_REFUSAL_VERDICT = "insufficient"
 #: Where :func:`_driver_snr_block` files its ALIGNMENT-class verdict; read by :func:`driver_alignment_snr_verdict`.
 DRIVER_SNR_ALIGNMENT_KEY = "alignment"
 
-# Ripple-optimal trim POLISH: re-solve the tweeter trim for minimum ripple
-# over the seed +/- this window. A jts3 corpus (5 runs) observed a
-# 1.7-6.3 dB gap between seed and ripple optimum, so +/-10 dB is never
-# truncated at its own edge.
-RIPPLE_TRIM_SEARCH_WINDOW_DB = 10.0
-RIPPLE_TRIM_SEARCH_STEP_DB = 0.1
-
-# Flat-minimum regularization, dB: within this much of the scan's global
-# minimum, prefer whichever is closest to the seed (above the 0.1 dB grid
-# step so a sharp minimum isn't widened into a plateau by quantization).
-RIPPLE_TRIM_FLAT_MINIMUM_EPSILON_DB = 0.25
-
-# A trim is a passive level-match: never net gain.
-RIPPLE_TRIM_MAX_DB = 0.0
-
-# How far the two branches' realized levels (mirrored +/-1-octave
-# half-bands about Fc) may sit apart after the committed trim and still count
-# as level matched. Floor: five
-# archived JTS3 cdhorn captures agree to 0.51-1.30 dB. Ceiling: an
-# inter-branch error reaches flat_spec.SPEC_BANDS[1]'s 2.0 dB tolerance at
-# ~2.0 dB, so 2-3 dB errors are spec failures this does not flag.
-REALIZED_LEVEL_MATCH_TOLERANCE_DB = 3.0
-
 # Direct-arrival window, ms, isolating each driver's IR before deconvolution
 # magnitude / alignment (mirrors deconv defaults).
 IR_PRE_MS = 5.0
@@ -703,11 +680,9 @@ class CrossoverCandidate:
     it asks a capture-quality question (how coherently these branches sum at
     all) that feeds the disclosure-only ripple threshold (ADR-0181).
 
-    ``trim_db`` is the APPLIED trim (ripple-optimal where trusted, otherwise
-    the band-average fallback); ``trim_band_average_db`` preserves
-    ``solve_branch_trims``'s own seed result for forensics. A persisted
-    candidate is evidence, not config, and is never migrated across a frame
-    change.
+    ``trim_db`` is ``solve_branch_trims``'s answer, the one trim solver
+    (ADR-0466). A persisted candidate is evidence, not config, and is never
+    migrated across a frame change.
     """
 
     trim_db: Mapping[str, float]
@@ -719,17 +694,11 @@ class CrossoverCandidate:
     anchor_delay_us: float | None = None
     snap_delta_us: float | None = None
     snap_found: bool = False
-    trim_band_average_db: Mapping[str, float] | None = None
     alignment_objective: str = ""
     seed_polarity_sign: int | None = None
     left_anchor_lobe: bool = False
     #: Did correlation's polarity answer survive a committed timing fit? ``None`` when none committed.
     polarity_agrees_with_sum: bool | None = None
-    #: The ripple polish's SIGNED trim excursion, dB, when REJECTED; ``None``
-    #: when nothing was thrown away. Distinguishes a rejected polish from an
-    #: admitted no-op and a one-sided skip (all three share
-    #: ``trim_db[tweeter] == trim_band_average_db[tweeter]``).
-    ripple_polish_rejected_delta_db: float | None = None
     timing_fit: SummedFit | None = None
     timing_needs: Mapping[str, Any] | None = None
     timing_verdict: str = TIMING_NEEDS_MEASUREMENT

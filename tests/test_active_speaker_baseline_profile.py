@@ -51,7 +51,7 @@ from tests.test_rear_output_foundation import _rear_pair
 
 
 _MEASURE_EVIDENCE = {
-    "trim_band_average_db": {"woofer": 0.0, "tweeter": -12.4},
+    "trim_db": {"woofer": 0.0, "tweeter": -12.4},
     "alignment_confidence": 0.82,
 }
 

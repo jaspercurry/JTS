@@ -42,7 +42,6 @@ from jasper.active_speaker.measured_crossover_candidate import (
 from jasper.active_speaker.profile import ActiveSpeakerPreset
 from jasper.audio_measurement.program_analysis import ALIGNMENT_OK, MeasurementPriors, half_period_us
 from jasper.audio_measurement.program_analysis.model import (
-    REALIZED_LEVEL_MATCH_TOLERANCE_DB,
     AlignmentEstimate,
 )
 
@@ -436,29 +435,6 @@ def _analyzed():
         program, capture, SR,
         priors=MeasurementPriors(crossover_fc_hz=2000.0),
         geometry=MeasurementGeometry(),
-    )
-
-
-def test_a_rejected_ripple_polish_reaches_the_durable_candidate_evidence(monkeypatch):
-    """The disclosure's second hop, on the REAL analysis."""
-    from jasper.active_speaker.crossover_v2.planning import analysis_json
-    from jasper.audio_measurement import program_analysis as _pa
-
-    # A polish beyond the coupled bound, so the guard rejects it.
-    excursion_db = REALIZED_LEVEL_MATCH_TOLERANCE_DB + 1.0
-    monkeypatch.setattr(
-        _pa.dispatch, "solve_ripple_optimal_trim",
-        lambda *a, **kw: (kw["seed_trim_db"] + excursion_db, 0.0, kw["seed_trim_db"]),
-    )
-    analysis = _analyzed()
-    rejected = analysis.candidate.ripple_polish_rejected_delta_db
-    # Asserted, never skipped-if-absent: this fixture's ripple band straddles Fc
-    # so the polish genuinely runs, and a conditional skip here would turn a
-    # future fixture change into silent lost coverage.
-    assert rejected is not None, "the polish did not run — fixture no longer straddles Fc"
-    assert rejected == pytest.approx(excursion_db)
-    assert analysis_json(analysis)["ripple_polish_rejected_delta_db"] == pytest.approx(
-        excursion_db
     )
 
 
