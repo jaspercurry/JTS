@@ -45,7 +45,7 @@ from jasper.active_speaker.crossover_v2.round_inputs import (
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverCandidateError
 from jasper.active_speaker.output_contract import classify_output_contract, rear_cabinet_channels
 from jasper.active_speaker.round_view_artifacts import TAKES_THIS_ROUND, CatalogRow, view_rows
-from jasper.active_speaker.tuning_calls import ROUND, TUNE, program_call, tune_call
+from jasper.active_speaker.tuning_calls import TUNE, program_call, tune_call
 from jasper.audio_measurement.bundles import BundleError
 from jasper.audio_measurement.evidence_reasons import (
     REASON_UNREADABLE, REASON_UNWRITABLE, SET_REQUIRED, EvidenceUnavailable, evidence_code,
