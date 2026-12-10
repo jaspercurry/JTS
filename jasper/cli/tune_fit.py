@@ -31,11 +31,23 @@ from jasper.active_speaker.crossover_v2.alignment_prescription import (
 from jasper.active_speaker.crossover_v2.contract_short import is_available
 from jasper.active_speaker.crossover_v2.blend_prescription import BlendPrescriptionRefused, read_prescription_bytes
 from jasper.active_speaker.crossover_v2.contracts import POLARITY_INVERT, POLARITY_KEEP
+from jasper.active_speaker.crossover_v2.corner_rank import (
+    BankedPair, Corner, Timing, corner_ladder, corner_row, model_error_db,
+)
+from jasper.active_speaker.crossover_v2.summed_alignment import played_reference
+from jasper.active_speaker.profile import ActiveSpeakerConfigError, ActiveSpeakerPreset
+from jasper.active_speaker.crossover_v2._prescription_common import advise
+from jasper.active_speaker.crossover_v2.pose_curve import WINDOW_UNGATED
+from jasper.active_speaker.crossover_v2.position_cycle import parse_curve_complex, take_curve
+from jasper.active_speaker.crossover_v2.topology_prescription import (
+    TOPOLOGY_PRESCRIPTION_KIND, TOPOLOGY_PRESCRIPTION_SCHEMA_VERSION, TopologyPrescriptionRefused,
+    read_topology_prescription,
+)
 from jasper.active_speaker.crossover_v2.evidence_packet import CrossoverEvidencePacketError
-from jasper.active_speaker.crossover_v2.prescription_contract import prescription_contracts
+from jasper.active_speaker.crossover_v2.prescription_contract import ADVISORY_THRESHOLDS_KEY, prescription_contracts
 from jasper.active_speaker.crossover_v2.prescription_document import (
-    DOCUMENT_KIND, SECTION_PROGRAMS, PrescriptionDocumentRefused, judge_prescription_document, read_prescription_document,
-    section_contract,
+    DOCUMENT_KIND, SECTION_PROGRAMS, PrescriptionDocumentRefused, base_contracts, judge_prescription_document,
+    read_prescription_document, section_contract,
 )
 from jasper.active_speaker.branch_chain import radiating_band_hz
 from jasper.active_speaker.crossover_section import sections_by_role
@@ -511,10 +523,175 @@ def _fit_bass(args: argparse.Namespace, raw_brief: Any) -> int:
                   parameters={"stage": "bass"}, **fields, **written)
 
 
+#: The topology brief, one row per key: (key, shape, default).
+TOPOLOGY_BRIEF = (("fc_hz", "number", From("none: the answer is the table, no section")),
+                  ("order", "one of the supported orders", From("the base's order")),
+                  ("corners_hz", "[number, ...]", From("sixth octaves from the floor to the ceiling, the base among them")),
+                  ("orders", "[order, ...]", From("the order alone")))
+_TABLE_COLUMNS = ["fc_hz", "order", "flatness_db", "reverse_null_db", "tweeter_travel_db"]
+#: What a row is, said once in the answer.
+_ROW_IS = "the base's trims and timing; only the crossover moves"
+#: The take the table reads banked no arrival gap between the drivers: its rows carry no sum metric.
+TABLE_NO_ARRIVAL_GAP = "corner_table_no_arrival_gap"
+#: The round kept no timing take with a banked sum to score the table's model against.
+TABLE_NO_MEASURED_SUM = "corner_table_no_measured_sum"
+
+
+def _topology_brief(raw: Any, orders: list[int]) -> dict[str, Any]:
+    raw = {} if raw is None else raw
+    if not isinstance(raw, Mapping):
+        raise BriefRefused("brief", "a brief must be a JSON object")
+    if unknown := sorted(set(raw) - {key for key, _, _ in TOPOLOGY_BRIEF}):
+        raise BriefRefused(unknown[0], f"unknown brief field(s): {', '.join(map(str, unknown))}",
+                           {"valid": [key for key, _, _ in TOPOLOGY_BRIEF]})
+
+    def hz(value: Any) -> bool:
+        return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 < value < float("inf")
+
+    def order(value: Any) -> bool:
+        return type(value) is int and value in orders
+
+    for key, ok, valid in (("fc_hz", hz, None), ("order", order, orders),
+                           ("corners_hz", lambda v: isinstance(v, list) and bool(v) and all(map(hz, v)), None),
+                           ("orders", lambda v: isinstance(v, list) and bool(v) and all(map(order, v)), orders)):
+        if key in raw and not ok(raw[key]):
+            raise BriefRefused(key, f"{key} is not {dict((k, s) for k, s, _ in TOPOLOGY_BRIEF)[key]}",
+                               {"value": raw[key], **({"valid": valid} if valid else {})})
+    return dict(raw)
+
+
+def _round_preset(sources: Mapping[str, Any], base: Any) -> Any:
+    """The preset the round composed into its driver curves: the tune applied when it ran, else the base's."""
+    raw = ((sources.get("applied_profile") or {}).get("recomposition_snapshot") or {}).get("preset")
+    try:
+        return ActiveSpeakerPreset.from_mapping(dict(raw or {}))
+    except (ActiveSpeakerConfigError, AttributeError, KeyError, TypeError, ValueError):
+        return base.candidate.source_preset
+
+
+def _one_corner(preset: Any) -> Corner:
+    region, = preset.crossover_regions
+    return Corner(float(region.fc_hz), int(region.order))
+
+
+def _model_error(manifest: Mapping[str, Any], pair: BankedPair, measured: Corner, anchor_us: float | None,
+                 preset: Any) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """The table's model against the measured sum of the round's kept timing take, through the chain it played."""
+    take = default_take(take for group in manifest.get("sets", ()) if group.get("capture_basis", {}).get("graph_scope") == "timing"
+                        for take in group["takes"] if take.get("selected") and take_curve(take, "summed", WINDOW_UNGATED))
+    graph = ((take or {}).get("provenance") or {}).get("graph", {}).get("config")
+    parsed = parse_curve_complex(take_curve(take, "summed", WINDOW_UNGATED, required=True)) if take and graph else None
+    played = None if parsed is None else played_reference(parsed[0], 20.0 * np.log10(np.maximum(np.abs(parsed[1]), 1e-12)),
+                                                          graph, preset, (parsed[2][0], np.inf))
+    if take is None or played is None:
+        return {"sum_rms_db": None}, [advise("topology", TABLE_NO_MEASURED_SUM, {"take": (take or {}).get("take_id")},
+                                             0, 1, "takes").to_dict()]
+    if anchor_us is None:
+        return {"sum_rms_db": None}, []
+    return {"sum_rms_db": round(model_error_db(pair, measured, anchor_us, played), 2), "take": take["take_id"]}, []
+
+
+def _fit_topology(args: argparse.Namespace, raw_brief: Any) -> int:
+    if not args.round:
+        return failed(EXIT_REFUSED, "round_required", "the corner table reads a speaker round; name one",
+                      code="round_required", next_call=_resolving(args, "round_required"))
+    inputs = round_inputs(Path(args.round))
+    base, _ = _document_base({"base": args.base} if args.base else {}, Path(args.root) if args.root else None)
+    sources = prescription_sources(inputs, set_id=args.set)
+    contract = section_contract(base_contracts(sources, base, (SECTION_PROGRAMS["topology"],)), "topology")
+    if not is_available(contract):
+        reason = str(contract.get("reason", ""))
+        return failed(EXIT_REFUSED, reason, "this speaker has no crossover corner to price", code=reason,
+                      evidence=contract.get("detail"), next_call=_resolving(args, reason))
+    bounds, ceiling = contract["bounds"], contract[ADVISORY_THRESHOLDS_KEY]["fc_ceiling_hz"]
+    table_call = ((TUNE, "fit", "topology", *_again(args)), "the table: each corner from the floor to the ceiling")
+    try:
+        brief = _topology_brief(raw_brief, bounds["supported_orders"])
+    except BriefRefused as exc:
+        return failed(EXIT_UNREADABLE, "fit_brief_malformed", exc.detail, code="fit_brief_malformed",
+                      evidence={"field": exc.field, **exc.failed}, next_call=table_call)
+    manifest = with_records(inputs.session_dir, read_run_manifest(inputs))
+    kept, _, _ = _kept_driver_takes(manifest, named_set_id(inputs, args.set) if args.set else None)
+    chosen = default_take(take for take in {take["take_id"]: take for group in view_sets(manifest)
+                                            for take in group["takes"] if take["take_id"] in kept}.values()
+                          if all(take_curve(take, role, WINDOW_UNGATED) for role in ("woofer", "tweeter")))
+    if chosen is None:
+        program = str(manifest.get("preset") or "")
+        return failed(EXIT_REFUSED, NO_KEPT_DRIVER_TAKE, "this round kept no take of each driver to price a corner with",
+                      code=NO_KEPT_DRIVER_TAKE, evidence={"kept": 0},
+                      next_call=((TUNE, "plan", "--program", program if program.startswith(PURPOSE_SPEAKER) else PURPOSE_SPEAKER),
+                                 "plans a speaker round that measures each driver at the mark"))
+    w, t = (parse_curve_complex(take_curve(chosen, role, WINDOW_UNGATED, required=True)) for role in ("woofer", "tweeter"))
+    if w is None or t is None:
+        raise ValueError("a driver curve of the take does not parse")
+    pair, anchor_us = BankedPair(w[0], w[1], t[1], w[2], t[2]), (chosen.get("analysis") or {}).get("anchor_delay_us")
+    corner = Corner(float(bounds["base"]["fc_hz"]), int(bounds["base"]["order"]))
+    round_preset = _round_preset(sources, base)
+    measured = _one_corner(round_preset)
+    ceiling_hz = float(ceiling) if ceiling is not None else min(w[2][1], t[2][1])
+    order = brief.get("order", corner.order)
+    corners = brief.get("corners_hz") or ([brief["fc_hz"], corner.fc_hz] if "fc_hz" in brief else
+                                          corner_ladder(float(bounds["fc_floor_hz"]), ceiling_hz, corner.fc_hz))
+    rows = list(dict.fromkeys(Corner(float(hz), one) for one in brief.get("orders", [order]) for hz in corners))
+    error, advisories = _model_error(manifest, pair, measured, anchor_us, round_preset)
+    for row in rows:
+        try:
+            pin = read_topology_prescription(
+                {"kind": TOPOLOGY_PRESCRIPTION_KIND, "artifact_schema_version": TOPOLOGY_PRESCRIPTION_SCHEMA_VERSION,
+                 "fc_hz": row.fc_hz, "order": row.order}, declared_floor_hz=bounds["fc_floor_hz"],
+                lower_driver_ceiling_hz=ceiling, minimum_slope_db_per_octave=bounds["minimum_slope_db_per_octave"],
+                beaming_ceiling_hz=bounds["beaming_ceiling_hz"], way_count=contract.get("way_count"))
+        except TopologyPrescriptionRefused as exc:
+            return failed(EXIT_REFUSED, exc.reason, exc.detail, code=exc.reason, evidence=exc.evidence, next_call=table_call)
+        advisories += [one.to_dict() for one in pin.advisories] if pin else []
+
+    def document(fc_hz: float, one: int) -> dict[str, Any]:
+        return {"kind": DOCUMENT_KIND, "schema": 1, **({"base": args.base} if args.base else {}),
+                "rationale": f"{TUNE} fit topology, brief {json.dumps(brief, separators=(',', ':'))}",
+                "sections": {"topology": {"fc_hz": fc_hz, "order": one}}}
+
+    # A row is the tune a topology-only document composes: its trims and timing do not depend on the corner.
+    tune = judge_prescription_document(document(corner.fc_hz, corner.order), base=base,
+                                       evidence=_document_evidence(args, document(corner.fc_hz, corner.order), inputs))
+    trims = (float(tune.role_attenuations_db.get("woofer", 0.0)), float(tune.role_attenuations_db.get("tweeter", 0.0)))
+    alignment = tune.alignment
+    delay_us = (alignment.delay_us or 0.0) * (-1.0 if alignment.delay_role == "woofer" else 1.0)
+    sign = -1 if alignment.polarity == POLARITY_INVERT else 1
+    timing = None if anchor_us is None else Timing(delay_us, sign, float(anchor_us))
+    if timing is None:
+        advisories.append(advise("topology", TABLE_NO_ARRIVAL_GAP, {"take": chosen["take_id"]}, 0, 1, "gaps").to_dict())
+    on = [*_on(args, {}), *(("--root", args.root) if args.root else ())]
+    out, written, section = None, dict[str, Any](), None
+    if "fc_hz" in brief:
+        written_document = document(brief["fc_hz"], order)
+        section = written_document["sections"]["topology"]
+        judge_prescription_document(written_document, base=base, evidence=_document_evidence(args, written_document, inputs))
+        out, written = _write_out(args, written_document, "topology")
+    follow = ([_next("fit", "driver", *on, *(("--base", args.base) if args.base else ()), "--out", str(out),
+                     why="the driver filters on the round, into the same document"),
+               _next("check", str(out), *on, why="its verdict: check the document")] if out else
+              [_next("fit", "topology", *_again(args), "--brief", json.dumps(brief, separators=(",", ":")) if section else
+                     '{"fc_hz":<hz>}', "--out", "<document.json>", why="writes the topology section for the corner you pick")])
+    fields: dict[str, Any] = {
+        "stage": "topology", "brief": brief, "take": chosen["take_id"], "base": corner._asdict(),
+        "measured_at": measured._asdict(), "floor_hz": bounds["fc_floor_hz"], "ceiling_hz": ceiling_hz,
+        "supported_orders": bounds["supported_orders"],
+        "timing": {"delay_us": round(delay_us, 2), "polarity": alignment.polarity or POLARITY_KEEP,
+                   "source": tune.analysis["resolution"]["alignment"]},
+        "error": error,
+        "table": {"row": _ROW_IS, "columns": _TABLE_COLUMNS,
+                  "rows": [[corner_row(pair, measured, corner, row, trims, timing)[column] for column in _TABLE_COLUMNS]
+                           for row in sorted({corner, *rows})]},
+        "topology": section, "advisories": advisories, **({} if section else {"needs": ["fc_hz"]}), "next": follow}
+    return answer("fit", schema=ANSWER_SCHEMAS["fit"], subject={"round_id": Path(args.round).name}, out=out, line="",
+                  parameters={"stage": "topology"}, **fields, **written)
+
+
 #: Each stage's fitter, by the document section it fills; a stage adds its brief reader and fitter here, never a
 #: second verb.
 STAGES: dict[str, Callable[[argparse.Namespace, Any], int]] = {"room": _fit_room, "driver": _fit_driver,
-                                                               "alignment": _fit_alignment, "bass": _fit_bass}
+                                                               "alignment": _fit_alignment, "bass": _fit_bass,
+                                                               "topology": _fit_topology}
 
 
 def _cmd_fit(args: argparse.Namespace) -> int:
@@ -553,6 +730,8 @@ _FIT_ROWS = {
                                      "rule take it?"),
     "bass": CatalogRow(argv=_FIT_ARGV, avoid="computing the threshold, which is the amplifier's (docs bass)",
                        question="How deep may the box play, what does each target cost, and what section does it make?"),
+    "topology": CatalogRow(argv=_FIT_ARGV, avoid="a rank: the table has no best row; check judges the section",
+                           question="What does each crossover corner cost, predicted from this round's driver curves?"),
 }
 _BRIEF_NOTE = "A brief that is not JSON, or has an unknown field or a wrong type, exits 2 as a refusal."
 _STAGE_NOTES = {
@@ -568,6 +747,10 @@ _STAGE_NOTES = {
              "no section. Table rows [target_hz, reserve_db] run from the source corner down in thirds of an octave, "
              "each with the brief's source and target_q and every other field at its default. The door judges the section; "
              "a source or target it refuses exits 1."),
+    "topology": ("Without fc_hz the answer is the table, no section; with fc_hz it prices that corner and the base, "
+                 "and --out writes the topology section. A row is the base's trims and timing with only the crossover "
+                 "moved; linear, at the mark, on axis. error is this model against the timing take's measured sum. "
+                 "A corner below the floor exits 1. To write the section by hand: schema topology."),
 }
 
 
@@ -583,6 +766,8 @@ def _brief_lines(stage: str) -> str:
     elif stage == "alignment":
         rows = [(name, " | ".join(values), default) for name, values, default in ALIGNMENT_BRIEF]
         head += ")"
+    elif stage == "topology":
+        rows, head = list(TOPOLOGY_BRIEF), head + ")"
     else:
         defaults = brief_defaults()
         rows = [*((name, " | ".join(values), defaults[name]) for name, values in WHOLE_BRIEF_FIELDS.items()),

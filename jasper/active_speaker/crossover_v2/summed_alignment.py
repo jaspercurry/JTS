@@ -86,6 +86,29 @@ def reference_from_graph(
         return _unreadable("unsupported_graph")
 
 
+def played_reference(freqs_hz: np.ndarray, magnitude_db: np.ndarray, graph: Mapping[str, Any], preset: Any,
+                     band_hz: tuple[float, float]) -> SummedAlignmentReference | None:
+    """A summed capture bound to the whole chain that played it beyond ``preset``'s crossover: the static chain of
+    :func:`reference_from_graph` with the played delay and polarity folded back in (ADR-0469)."""
+    configured, polarity = configured_crossover_transfers(preset)
+    reference = reference_from_graph(
+        freqs_hz, magnitude_db, graph, output_channels=preset.channel_map.primary_index_by_role,
+        configured_response_by_role=configured, configured_polarity_by_role=polarity, band_hz=band_hz)
+    if reference is None:
+        return None
+    played: dict[str, Callable[[np.ndarray], np.ndarray]] = {}
+    try:
+        filters = graph["filters"]
+        for role, chain in reference.response_by_role.items():
+            flipped = bool(filters[driver_baseline_gain_name(role)]["parameters"].get("inverted")) != (polarity[role] < 0)
+            extra = filter_transfer((driver_delay_name(role),), filters, freqs_hz) * (-1.0 if flipped else 1.0)
+            played[role] = cast(Callable[[np.ndarray], np.ndarray],
+                                partial(np.interp, xp=freqs_hz, fp=chain(freqs_hz) * extra))
+    except (KeyError, TypeError, ValueError, GraphTransferError):
+        return _unreadable("unsupported_graph")
+    return replace(reference, response_by_role=played)
+
+
 def _unreadable(reason: str) -> SummedAlignmentReference | None:
     log_event(logging.getLogger(__name__), "active_speaker.summed_reference_unreadable",
               code="summed_reference_unreadable", reason=reason)

@@ -101,8 +101,7 @@ def round_facts(
         "next": [*(one for one in fit if one["call"] not in {row.get("call") for row in missing}),
                  _call("schema", section, "--round", round_id,
                        why=f"prints what the {section} section may hold, its bounds read on this round"),
-                 *([_call("schema", "topology", "--round", round_id, why="the crossover corner and slope: what the "
-                                                                          "topology section may hold")]
+                 *([_call("fit", "topology", "--round", round_id, why="prices each crossover corner from this round")]
                    if stage == PURPOSE_SPEAKER else []),
                  *([view] if view else [])],
     }
