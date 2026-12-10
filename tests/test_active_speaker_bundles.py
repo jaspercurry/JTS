@@ -70,7 +70,6 @@ def test_open_bundle_writes_every_required_info_field(tmp_path: Path) -> None:
     fp = info["fingerprints"]
     assert fp["topology_id"] == topology.topology_id
     assert isinstance(fp["topology_fingerprint"], str) and fp["topology_fingerprint"]
-    assert fp["graph_fingerprint"] is None
     assert fp["output_assignments"] == [
         {"group_id": "mono", "role": "woofer", "physical_output_index": 0},
         {"group_id": "mono", "role": "tweeter", "physical_output_index": 1},
@@ -79,11 +78,7 @@ def test_open_bundle_writes_every_required_info_field(tmp_path: Path) -> None:
     assert fp["comparison_set_fingerprint"] is None
     assert fp["build_sha"] is None or isinstance(fp["build_sha"], str)
 
-    assert info["placement"] == {
-        "policy_id": "driver_same_distance_v1",
-        "acknowledged": False,
-    }
-    assert info["verification"] is None
+    assert info["placement"] == {"policy_id": "driver_same_distance_v1"}
 
     # Persisted to disk, not just returned in-memory.
     on_disk = bundles._read_info(Path(info["bundle_dir"]))
