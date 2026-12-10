@@ -152,6 +152,8 @@ TIMING_BAND_NOT_COVERED = "band_not_covered"
 FIT_ONE_REPEAT = "fit_one_repeat"
 FIT_MARGIN_NOT_ABOVE_SPREAD = "fit_margin_not_above_spread"
 FIT_LEFT_SEED_LOBE = "fit_left_seed_lobe"
+#: Why a fit the rule passes is not the timing: a saved timing stays (ADR-0464 decision 3).
+FIT_SAVED_TIMING_KEPT = "saved_timing_kept"
 
 
 def fit_held_back(margin_db: float, repeat_spread_db: float | None, left_seed_lobe: bool) -> str | None:

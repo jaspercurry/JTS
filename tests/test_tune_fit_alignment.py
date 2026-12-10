@@ -14,16 +14,19 @@ from typing import Any
 
 import pytest
 
+from jasper.active_speaker.baseline_record import _candidate_timing
 from jasper.active_speaker.bundles import mark_state
 from jasper.active_speaker.candidate_bank import find_banked_candidate, publish_authored_candidate
 from jasper.active_speaker.crossover_v2.position_cycle import take_artifact_path
-from jasper.active_speaker.crossover_v2.prescription_document import PrescriptionEvidence, judge_prescription_document
+from jasper.active_speaker.crossover_v2.prescription_document import (
+    PrescriptionDocumentRefused, PrescriptionEvidence, judge_prescription_document,
+)
 from jasper.active_speaker.crossover_v2.record_index import measurement_documents
+from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverAlignment
 from jasper.active_speaker.crossover_v2.round_inputs import PACKET_FILENAME, prescription_sources, round_inputs
 from jasper.active_speaker.round_bank import bank_round
 from jasper.active_speaker.round_bookkeeping import run_bookkeeping
 from jasper.active_speaker.round_facts import round_facts
-from jasper.active_speaker.tuning_calls import BIN, TUNE
 from jasper.audio_measurement.program_analysis.model import (
     FIT_LEFT_SEED_LOBE, FIT_MARGIN_NOT_ABOVE_SPREAD, FIT_ONE_REPEAT, fit_held_back,
 )
@@ -88,32 +91,36 @@ def test_the_commit_rule_names_the_number_that_holds_a_fit_back(margin, spread, 
     assert fit_held_back(margin, spread, lobe) == held
 
 
-def test_a_fit_the_rule_passes_is_the_section_and_check_takes_it_with_no_advisory(capsys, tmp_path, timing_round):
+def test_the_default_writes_no_section_and_carries_the_committed_fit_forward(capsys, tmp_path, timing_round):
     made = timing_round(FIT)
     out = tmp_path / "doc.json"
     code, answer = _fit(capsys, made, "--out", str(out))
     assert code == 0, answer
     assert len(json.dumps(answer)) < 2_400
-    assert (answer["source"], answer["held"], answer["brief"]) == ("fit", None, {"use": "rule"})
+    assert (answer["alignment"], answer["source"], answer["held"], answer["brief"]) == (
+        None, "measured", None, {"use": "rule"})
     assert answer["fit"] == {"delay_us": 120.0, "spread_us": 12.0, "polarity": "inverted", "margin_db": 0.8,
                              "spread_db": 0.1, "residual_rms_db": 0.4, "band_hz": [1500.0, 3200.0], "repeats": 4}
+    assert json.loads(out.read_text())["sections"] == {}
+    assert shlex.split(answer["next"][0]["call"])[2] == "status"
+    code, answer = _fit(capsys, made, "--brief", '{"use": "fit"}', "--out", str(out))
     section = json.loads(out.read_text())["sections"]["alignment"]
     assert (section["delay_us"], section["polarity"], section["basis_delay_us"]) == (120.0, "invert", 120.0)
     code, checked = _check(capsys, made, out)
     assert code == 0 and checked["sections"]["alignment"]["advisories"] == [], checked
-    words = shlex.split(answer["next"][0]["call"])
-    assert words[:2] == ["sudo", f"{BIN}/{TUNE}"] and words[2] == "check"
 
 
-def test_a_held_fit_leaves_the_base_and_use_fit_takes_it_with_the_advisory(capsys, tmp_path, timing_round):
+def test_a_held_fit_leaves_the_base_and_use_fit_pins_it_with_the_advisory(capsys, tmp_path, timing_round):
     made = timing_round(HELD)
+    held = {"reason": FIT_MARGIN_NOT_ABOVE_SPREAD, "margin_db": 0.05, "spread_db": 0.1}
     code, answer = _fit(capsys, made)
     assert code == 0, answer
-    assert answer["source"] == "base"
-    assert answer["held"] == {"reason": FIT_MARGIN_NOT_ABOVE_SPREAD, "margin_db": 0.05, "spread_db": 0.1}
+    assert (answer["alignment"], answer["source"], answer["held"]) == (None, "base", held)
+    words = shlex.split(answer["next"][0]["call"])
+    assert words[2:4] == ["fit", "alignment"] and json.loads(words[words.index("--brief") + 1]) == {"use": "fit"}
     out = tmp_path / "doc.json"
     code, answer = _fit(capsys, made, "--brief", '{"use": "fit"}', "--out", str(out))
-    assert code == 0 and answer["source"] == "fit", answer
+    assert (code, answer["source"], answer["held"]) == (0, "base", held), answer
     code, checked = _check(capsys, made, out)
     advisory, = checked["sections"]["alignment"]["advisories"]
     assert code == 0
@@ -121,10 +128,30 @@ def test_a_held_fit_leaves_the_base_and_use_fit_takes_it_with_the_advisory(capsy
         "code": "prescription_fit_held_back", "value": 0.05, "limit": 0.1, "unit": "dB"}
 
 
-def _pinned(path: Path, made, delay_us: float) -> Path:
+def test_a_pin_on_what_the_rule_resolves_is_no_held_back_advisory(capsys, tmp_path, timing_round):
+    round_dir, bank, _ = timing_round(HELD)
+    timed = MeasuredCrossoverAlignment(delay_us=120.0, delay_role="tweeter", polarity="invert")
+    base = publish_authored_candidate(replace(_candidate(alignment=timed), analysis={"measurement_status": "unmeasured"}),
+                                      root=bank)
+    made = round_dir, bank, base.fingerprint
+    code, checked = _check(capsys, made, _pinned(tmp_path / "rule.json", made, 120.0, "invert"))
+    assert code == 0 and checked["sections"]["alignment"]["advisories"] == [], checked
+
+
+@pytest.mark.parametrize("analysis, advised", [(FIT, [1.0, -1.0]), (HELD, None)])
+def test_a_pinned_polarity_against_a_committed_fit_is_an_advisory(capsys, tmp_path, timing_round, analysis, advised):
+    made = timing_round(analysis)
+    code, checked = _check(capsys, made, _pinned(tmp_path / "keep.json", made, 120.0, "keep"))
+    found = [[one["value"], one["limit"]] for one in checked["sections"]["alignment"]["advisories"]
+             if one["code"] == "prescription_polarity_off_fit"]
+    assert code == 0 and found == ([advised] if advised else []), checked
+
+
+def _pinned(path: Path, made, delay_us: float, polarity: str | None = None) -> Path:
+    section = {"kind": "jts_crossover_alignment_prescription", "artifact_schema_version": 1, "delay_us": delay_us,
+               **({"polarity": polarity} if polarity else {})}
     document = {"kind": "jts_prescription", "schema": 1, "base": made[2], "rationale": "pin",
-                "sections": {"alignment": {"kind": "jts_crossover_alignment_prescription", "artifact_schema_version": 1,
-                                           "delay_us": delay_us}}}
+                "sections": {"alignment": section}}
     path.write_text(json.dumps(document))
     return path
 
@@ -150,7 +177,7 @@ def test_no_fit_refuses_with_its_numbers_and_the_measurement_to_make(capsys, tim
     assert (exit_code, refused["code"]) == (1, code)
     assert {key: refused["evidence"][key] for key in analysis["timing_needs"]} == analysis["timing_needs"]
     words = shlex.split(refused["next"][0]["call"])
-    assert words[2:4] == ["measure", "--program"]
+    assert words[2:4] == ["plan", "--program"]
     tune.build_parser(resolve_rounds=False).parse_args(words[2:])
 
 
@@ -170,13 +197,31 @@ def test_the_band_hint_names_the_corner_and_the_floor():
 
 
 @pytest.mark.parametrize("analysis", [FIT, HELD])
-def test_the_default_section_composes_what_no_section_composes(capsys, tmp_path, timing_round, analysis):
+def test_the_default_document_records_what_no_section_records(capsys, tmp_path, timing_round, analysis):
     made = round_dir, bank, base_id = timing_round(analysis)
     out = tmp_path / "doc.json"
     assert _fit(capsys, made, "--out", str(out))[0] == 0
     base = find_banked_candidate(base_id, root=bank)
     evidence = PrescriptionEvidence(prescription_sources(round_inputs(round_dir)), {}, "", round_dir.name)
     fitted = json.loads(out.read_text())
-    composed = [judge_prescription_document(document, base=base, evidence=evidence).alignment
-                for document in (fitted, {**fitted, "sections": {}})]
-    assert composed[0] == composed[1]
+    unpinned = {"kind": "jts_prescription", "schema": 1, "base": base_id, "rationale": "", "sections": {}}
+    recorded = [_candidate_timing(judge_prescription_document(document, base=base, evidence=evidence), "now", None, None)
+                for document in (fitted, unpinned)]
+    assert recorded[0] == recorded[1]
+    assert (recorded[0] or {}).get("provenance") == ("measured" if analysis is FIT else None)
+
+
+@pytest.mark.parametrize("broken", [
+    lambda group: {key: value for key, value in group.items() if key != "capture_basis"},
+    lambda group: {**group, "takes": [{key: value for key, value in take.items() if key != "selected"}
+                                      for take in group["takes"]]},
+    lambda group: 42], ids=["no_capture_basis", "no_selected", "wrong_type"])
+def test_a_manifest_the_timing_read_cannot_walk_refuses_as_composition_invalid(timing_round, broken):
+    round_dir, bank, base_id = timing_round(FIT)
+    sources = prescription_sources(round_inputs(round_dir))
+    manifest = {**sources["manifest"], "sets": [broken(group) for group in sources["manifest"]["sets"]]}
+    evidence = PrescriptionEvidence({**sources, "manifest": manifest}, {}, "", round_dir.name)
+    document = {"kind": "jts_prescription", "schema": 1, "base": base_id, "rationale": "", "sections": {}}
+    with pytest.raises(PrescriptionDocumentRefused) as refused:
+        judge_prescription_document(document, base=find_banked_candidate(base_id, root=bank), evidence=evidence)
+    assert refused.value.code == "composition_invalid"

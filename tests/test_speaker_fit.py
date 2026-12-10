@@ -1060,8 +1060,7 @@ def test_packet_timing_verification_and_next_action(speaker_round, verdict, resi
                           "analysis": {**group["takes"][0]["analysis"], "timing_verdict": "needs_measurement"}})
     write_manifest(root, program=program, groups=[group])
     packet = write_round_packet(root, str(directory / "run_manifest.json"), [])
-    assert {key: packet["alignment_verdict"][key] for key in ("saved", "verification")} == {
-        "saved": timing, "verification": verification}
+    assert packet["alignment_verdict"] == {"saved": timing, "verification": verification}
     assert (packet["next_action"] or {}).get("id") == action
     # With no summed capture the packet names a plan that takes one; a plan with no timing take names speaker/mark (ADR-0464).
     assert ("measure" in packet["alignment"][0]) is (verdict == "needs_measurement")

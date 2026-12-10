@@ -17,8 +17,7 @@ from typing import Any
 import numpy as np
 
 from jasper.active_speaker.alignment_evidence import (
-    MEASURE_WHY, SOURCE_FIT, SOURCE_SAVED, alignment_source, commissioning_alignment, round_alignment,
-    timing_measurement, timing_numbers,
+    commissioning_alignment, round_alignment, timing_measurement, timing_numbers,
 )
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
 from jasper.active_speaker.candidate_bank import CandidateBankRefusal
@@ -55,6 +54,7 @@ from jasper.active_speaker.speaker_fit import (
 )
 from jasper.active_speaker.tuning_calls import TUNE
 from jasper.audio_measurement.evidence_reasons import REASON_UNWRITABLE, EvidenceUnavailable
+from jasper.audio_measurement.program_analysis.model import FIT_SAVED_TIMING_KEPT
 from jasper.audio_measurement.timing_verification import timing_needs_hint
 from jasper.platform.atomic_io import atomic_write_json
 
@@ -295,11 +295,12 @@ def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
                   parameters={"stage": "driver", "detail": args.detail}, **fields)
 
 
-#: The alignment brief, one row per key: (key, values, default). ``use: fit`` takes the fit although the commit
-#: rule holds it back; check then advises on it (ADR-0464).
+#: The alignment brief, one row per key: (key, values, default). ``rule`` writes no section, so the timing is
+#: what composition resolves; ``use: fit`` pins the fit, also one the commit rule holds back (ADR-0464).
 ALIGNMENT_BRIEF = (("use", ("rule", "fit"), "rule"),)
 #: A round whose timing fit did not run for no reason it states.
 NO_TIMING_FIT = "fit_no_timing_fit"
+_USE_FIT = json.dumps({"use": "fit"}, separators=(",", ":"))
 
 
 def _alignment_brief(raw: Any) -> dict[str, Any]:
@@ -314,26 +315,11 @@ def _alignment_brief(raw: Any) -> dict[str, Any]:
     return {key: raw.get(key, default) for key, _, default in ALIGNMENT_BRIEF}
 
 
-def _alignment_section(source: str, numbers: Mapping[str, Any], base: Any, round_id: str) -> dict[str, Any] | None:
-    """The section that carries ``source``'s delay and polarity, the fit as its basis; ``None`` for a base with
-    no delay, which a document leaves out to keep."""
-    fit, saved = numbers["fit"], numbers["saved"]
-    if source == SOURCE_FIT:
-        delay, inverted = fit["delay_us"], fit["polarity"] == "inverted"
-    elif source == SOURCE_SAVED:
-        delay, inverted = saved["delay_us"], saved["polarity"] == "inverted"
-    else:
-        alignment = base.candidate.alignment
-        if alignment.delay_us is None:
-            return None
-        upper = required_driver_roles(base.candidate.source_preset.way_count)[1]
-        delay = alignment.delay_us * (1 if alignment.delay_role == upper else -1)
-        inverted = alignment.polarity == POLARITY_INVERT
+def _fit_section(fit: Mapping[str, Any], round_id: str) -> dict[str, Any]:
     return {"kind": ALIGNMENT_PRESCRIPTION_KIND, "artifact_schema_version": ALIGNMENT_PRESCRIPTION_SCHEMA_VERSION,
-            "delay_us": delay, "polarity": POLARITY_INVERT if inverted else POLARITY_KEEP,
-            **({"basis_delay_us": fit["delay_us"], "basis_artifacts": [f"round {round_id}: fit of the measured sum"]}
-               if fit else {}),
-            "basis_note": f"{TUNE} fit alignment: the {source} timing"}
+            "delay_us": fit["delay_us"], "polarity": POLARITY_INVERT if fit["polarity"] == "inverted" else POLARITY_KEEP,
+            "basis_delay_us": fit["delay_us"], "basis_artifacts": [f"round {round_id}: fit of the measured sum"],
+            "basis_note": f"{TUNE} fit alignment: the fit of the measured sum"}
 
 
 def _fit_alignment(args: argparse.Namespace, raw_brief: Any) -> int:
@@ -346,10 +332,11 @@ def _fit_alignment(args: argparse.Namespace, raw_brief: Any) -> int:
         return failed(EXIT_UNREADABLE, "fit_brief_malformed", exc.detail, code="fit_brief_malformed",
                       evidence={"field": exc.field, **exc.failed},
                       next_call=((TUNE, "fit", "alignment", *_again(args)), "prints the default brief, every field filled"))
+    round_id = Path(args.round).name
     inputs = round_inputs(Path(args.round))
     sources = prescription_sources(inputs, set_id=args.set)
     manifest = sources.get("manifest") or {}
-    rows, verdict = round_alignment({**manifest, "round_id": Path(args.round).name}, sources)
+    rows, verdict = round_alignment({**manifest, "round_id": round_id}, sources)
     saved = (verdict or {}).get("saved")
 
     def no_fit(row: Mapping[str, Any] | None) -> int:
@@ -359,7 +346,8 @@ def _fit_alignment(args: argparse.Namespace, raw_brief: Any) -> int:
                   "no timing fit ran on this take" if row else "this round kept no driver take at the mark")
         return failed(EXIT_REFUSED, code, detail, code=code,
                       evidence={**needs, "verdict": (row or {}).get("timing_verdict")},
-                      next_call=((TUNE, *timing_measurement(manifest)), MEASURE_WHY))
+                      next_call=((TUNE, "plan", *timing_measurement(manifest)),
+                                 "the run that takes the summed capture at the mark the timing fit reads"))
 
     # Before the base: a round with no fit refuses with the measurement to make, whatever the base.
     if timing_numbers(any_row := commissioning_alignment(rows), saved)["fit"] is None:
@@ -367,37 +355,50 @@ def _fit_alignment(args: argparse.Namespace, raw_brief: Any) -> int:
     base, _ = _document_base({"base": args.base}, Path(args.root) if args.root else None)
     row = commissioning_alignment(rows, base.fingerprint)
     numbers = timing_numbers(row, saved)
-    if numbers["fit"] is None:
+    if (fit := numbers["fit"]) is None:
         return no_fit(row)
-    source = alignment_source(numbers, take_fit=brief["use"] == "fit")
-    section = _alignment_section(source, numbers, base, Path(args.round).name)
-    document: dict[str, Any] = {"kind": DOCUMENT_KIND, "schema": 1, "base": args.base,
-                                "rationale": f"{TUNE} fit alignment, brief {json.dumps(brief, separators=(',', ':'))}",
-                                "sections": {} if section is None else {"alignment": section}}
-    candidate = judge_prescription_document(document, base=base, evidence=_document_evidence(args, document, inputs))
-    receipt = candidate.analysis["evidence"]["prescriptions"].get("alignment") or {}
+
+    def judged(sections: Mapping[str, Any]) -> tuple[dict[str, Any], Any]:
+        document = {"kind": DOCUMENT_KIND, "schema": 1, "base": args.base, "sections": dict(sections),
+                    "rationale": f"{TUNE} fit alignment, brief {json.dumps(brief, separators=(',', ':'))}"}
+        return document, judge_prescription_document(document, base=base, evidence=_document_evidence(args, document, inputs))
+
+    # The timing a document with no alignment section composes to: composition owns the order (ADR-0464).
+    document, candidate = judged({})
+    source = candidate.analysis["resolution"]["alignment"]
+    section = _fit_section(fit, round_id) if brief["use"] == "fit" else None
+    if section is not None:
+        document, candidate = judged({"alignment": section})
     out = Path(args.out) if args.out else None
     if out is not None:
         try:
             atomic_write_json(out, document)
         except OSError as exc:
             return failed(EXIT_WRITE_FAILED, REASON_UNWRITABLE, str(exc))
-    fit = numbers["fit"]
-    held = None if source == SOURCE_FIT else {
-        "reason": numbers["reason"] or "saved_timing_kept", "margin_db": fit["margin_db"], "spread_db": fit["spread_db"]}
+    held = None if source == "measured" else {
+        "reason": numbers["reason"] or (FIT_SAVED_TIMING_KEPT if source == "saved" else None),
+        "margin_db": fit["margin_db"], "spread_db": fit["spread_db"]}
     on = [*_on(args, {}), *(("--root", args.root) if args.root else ())]
+    again = [*on, *(("--base", args.base) if args.base != "saved" else ())]
+    if section is not None:
+        follow = (_next("check", str(out), *on, why="its verdict: check the fitted document") if out else
+                  _next("fit", "alignment", *again, "--brief", _USE_FIT, "--out", "<document.json>",
+                        why="write the document with the fit's alignment section, then check it"))
+    elif held is not None:
+        follow = _next("fit", "alignment", *again, "--brief", _USE_FIT, "--out", "<document.json>",
+                       why="pins a held-back fit; check then advises on it")
+    else:
+        follow = _next("status", "--round", _on(args, {})[1],
+                       why="the timing carries forward without a document; where tuning goes next")
     fields: dict[str, Any] = {
         "stage": "alignment", "brief": brief, "alignment": section, "source": source,
         **{key: numbers[key] for key in ("roles", "fit", "saved", "difference_us")}, "held": held,
-        "advisories": receipt.get("advisories", []),
-        "next": ([_next("check", str(out), *on, why="its verdict: check the fitted document")] if out else
-                 [_next("fit", "alignment", *on, *(("--base", args.base) if args.base != "saved" else ()),
-                        *(("--brief", args.brief) if args.brief else ()), "--out", "<document.json>",
-                        why="write the document with this alignment section, then check it")]),
+        "advisories": (candidate.analysis["evidence"]["prescriptions"].get("alignment") or {}).get("advisories", []),
+        "next": [follow],
     }
     if args.detail:
         fields["repeats"] = (row or {}).get("repeat_fits")
-    return answer("fit", schema=ANSWER_SCHEMAS["fit"], subject={"round_id": Path(args.round).name}, out=out, line="",
+    return answer("fit", schema=ANSWER_SCHEMAS["fit"], subject={"round_id": round_id}, out=out, line="",
                   parameters={"stage": "alignment", "detail": args.detail}, **fields)
 
 

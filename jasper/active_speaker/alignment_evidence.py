@@ -81,7 +81,6 @@ def round_alignment(
     return rows, {
         "saved": saved,
         "verification": verified["timing_verification"] if verified and verified["timing_saved"] == saved else None,
-        "timing": timing_numbers(commissioning_alignment(rows), saved),
     }
 
 
@@ -94,39 +93,25 @@ def timing_numbers(row: Mapping[str, Any] | None, saved: Mapping[str, Any] | Non
         "margin_db": row.get("margin_db"), "spread_db": row.get("repeat_spread_db"),
         "residual_rms_db": row.get("residual_rms_db"), "band_hz": row.get("fit_band_hz"), "repeats": row.get("repeat_count")}
     held = None if fit is None else fit_held_back(fit["margin_db"], fit["spread_db"], bool(row.get("left_anchor_lobe")))
-    saved_pair = {key: saved.get(key) for key in ("delay_us", "polarity")} if saved else None
+    saved_pair = {key: saved.get(key) for key in ("delay_us", "polarity", "provenance")} if saved else None
     return {"roles": row.get("roles"), "fit": fit, "saved": saved_pair,
             "difference_us": (round(float(fit["delay_us"]) - float(saved_pair["delay_us"]), 1)
                               if fit and saved_pair and saved_pair["delay_us"] is not None else None),
             "verdict": row.get("timing_verdict"), "reason": (row.get("timing_needs") or {}).get("reason") or held}
 
 
-#: Where the timing ``fit alignment`` writes comes from: the fit, the saved timing, or the base's.
-SOURCE_FIT, SOURCE_SAVED, SOURCE_BASE = "fit", "saved", "base"
-
-
-def alignment_source(numbers: Mapping[str, Any], *, take_fit: bool) -> str:
-    """The timing a document carries by default, as composition resolves it with no pin: the saved timing, else
-    a fit the commit rule passes, else the base's (ADR-0464 decisions 3 and 5). ``take_fit`` takes any fit."""
-    if numbers["fit"] is not None and (take_fit or (numbers["saved"] is None and numbers["reason"] is None)):
-        return SOURCE_FIT
-    return SOURCE_SAVED if numbers["saved"] is not None else SOURCE_BASE
-
-
-MEASURE_WHY = "takes the summed capture at the mark that the timing fit reads"
-
-
 def timing_measurement(manifest: Mapping[str, Any]) -> tuple[str, ...]:
-    """The ``jts-tune`` words of the measurement that takes the summed capture the timing fit reads (ADR-0464)."""
+    """The ``--program`` and ``--layout`` of the run that takes the summed capture the timing fit reads (ADR-0464)."""
     program, layout = _timing_plan(manifest)
-    return ("measure", "--program", program, "--layout", layout)
+    return ("--program", program, "--layout", layout)
 
 
 def _needed_measurement(take: Mapping[str, Any], manifest: Mapping[str, Any]) -> dict[str, Any]:
     """The measurement a take with no summed capture needs for a timing fit (ADR-0464)."""
     if ((take.get("analysis") or {}).get("timing_needs") or {}).get("reason") != TIMING_NO_SUMMED_CAPTURE:
         return {}
-    return {"measure": {"call": tune_call(*timing_measurement(manifest), installed=True), "why": MEASURE_WHY}}
+    return {"measure": {"call": tune_call("measure", *timing_measurement(manifest), installed=True),
+                        "why": "takes the summed capture at the mark that the timing fit reads"}}
 
 
 def _timing_plan(manifest: Mapping[str, Any]) -> tuple[str, str]:

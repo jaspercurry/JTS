@@ -20,6 +20,7 @@ from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE, Evidenc
 from jasper.audio_measurement.room_limits import BOOST_ADMISSION_BARS
 from jasper.bass_extension.dynamic import LINKWITZ_Q_MAX
 
+from .alignment_evidence import commissioning_alignment, timing_numbers
 from .bass_fit import SEALED, take_alignment
 from .crossover_v2.room_analysis import RoomMedian, median_features
 from .crossover_v2.room_prescription import RoomPrescriptionRefused, read_room_median
@@ -238,7 +239,7 @@ def _speaker(packet: Mapping[str, Any], round_id: str, unviewed: Mapping[str, st
             **({"reason": fit["reason_summary"]} if filters is None and fit.get("reason_summary") else {}),
         }
     verdict = packet.get("alignment_verdict") or {}
-    timing = verdict.get("timing") or {}
+    timing = timing_numbers(commissioning_alignment(packet.get("alignment") or ()), verdict.get("saved"))
     facts = {"roles": roles, "timing": {
         **{key: _rounded(timing.get(key)) for key in ("fit", "saved", "difference_us", "verdict", "reason")},
         **({"verification": verdict["verification"].get("status")} if verdict.get("verification") else {}),

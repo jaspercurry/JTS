@@ -107,8 +107,12 @@ PRESCRIPTION_DELAY_OFF_FIT = "prescription_delay_off_fit"
 #: The pinned delay is the round's fit, which the commit rule holds back: its polarity margin against the repeat
 #: spread, in dB (ADR-0464 decision 5).
 PRESCRIPTION_FIT_HELD_BACK = "prescription_fit_held_back"
+#: The pinned polarity is not the polarity of a fit the commit rule passes; value and limit are the polarity
+#: signs, +1 keep or normal, -1 invert or inverted (ADR-0464 decision 5).
+PRESCRIPTION_POLARITY_OFF_FIT = "prescription_polarity_off_fit"
 ALIGNMENT_ADVISORY_CODES = frozenset({
     PRESCRIPTION_OUTSIDE_DECLARED_WINDOW, PRESCRIPTION_DELAY_OFF_FIT, PRESCRIPTION_FIT_HELD_BACK,
+    PRESCRIPTION_POLARITY_OFF_FIT,
 })
 
 _PRESCRIPTION_FIELDS = frozenset({
@@ -296,25 +300,33 @@ def read_alignment_prescription(
         if not (lo_us <= magnitude_us <= hi_us):
             advisories = (_advise(PRESCRIPTION_OUTSIDE_DECLARED_WINDOW, {"delay_us": prescription.delay_us},
                                   magnitude_us, lo_us if magnitude_us < lo_us else hi_us, "us"),)
-    advisories += _fit_advisories(prescription.delay_us, fit or {})
+    advisories += _fit_advisories(prescription, fit or {})
     return replace(prescription, checked_at_fc_hz=corner, advisories=advisories,
                    lobe_us=half_period_us(corner) if corner is not None else None)
 
 
-def _fit_advisories(delay_us: float, fit: Mapping[str, Any]) -> tuple[Advisory, ...]:
-    """A pin away from the round's fit by more than its repeat spread; else a pin on a fit the commit rule holds
-    back. Neither without a fit and its spread (ADR-0464 decision 5)."""
+def _fit_advisories(prescription: AlignmentPrescription, fit: Mapping[str, Any]) -> tuple[Advisory, ...]:
+    """A pin away from the round's fit by more than its repeat spread, else a pin on a fit the commit rule holds
+    back; and a pinned polarity against a fit the rule commits. None without a fit and its spread (ADR-0464
+    decision 5)."""
+    delay_us = prescription.delay_us
     fit_us, spread_us = finite_float(fit.get("fit_delay_us")), finite_float(fit.get("repeat_spread_us"))
     if fit_us is None or spread_us is None:
         return ()
     at = {"delay_us": delay_us, "fit_delay_us": fit_us}
-    if abs(delay_us - fit_us) > spread_us:
-        return (_advise(PRESCRIPTION_DELAY_OFF_FIT, at, round(abs(delay_us - fit_us), 1), spread_us, "us"),)
     margin_db, spread_db = finite_float(fit.get("margin_db")), finite_float(fit.get("repeat_spread_db"))
-    if margin_db is None or spread_db is None:
-        return ()
-    held = fit_held_back(margin_db, spread_db, bool(fit.get("left_anchor_lobe")))
-    return (_advise(PRESCRIPTION_FIT_HELD_BACK, {**at, "reason": held}, margin_db, spread_db, "dB"),) if held else ()
+    held = None if margin_db is None else fit_held_back(margin_db, spread_db, bool(fit.get("left_anchor_lobe")))
+    fit_sign = {"normal": 1, "inverted": -1}.get(str(fit.get("fit_polarity")))
+    advisories: tuple[Advisory, ...] = ()
+    if margin_db is not None and held is None and fit_sign and prescription.polarity_sign not in (None, fit_sign):
+        advisories += (_advise(PRESCRIPTION_POLARITY_OFF_FIT, {"polarity": prescription.polarity,
+                                                               "fit_polarity": fit["fit_polarity"]},
+                               prescription.polarity_sign, fit_sign, "sign"),)
+    if abs(delay_us - fit_us) > spread_us:
+        advisories += (_advise(PRESCRIPTION_DELAY_OFF_FIT, at, round(abs(delay_us - fit_us), 1), spread_us, "us"),)
+    elif held and margin_db is not None and spread_db is not None:
+        advisories += (_advise(PRESCRIPTION_FIT_HELD_BACK, {**at, "reason": held}, margin_db, spread_db, "dB"),)
+    return advisories
 
 
 def alignment_to_candidate_fields(

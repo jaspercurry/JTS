@@ -45,17 +45,11 @@ asked for a new reading or a value; the saved timing carries forward.
   show the applied tune. `timing.next_action`, when present, is a hint, not a
   call and not a gate.
 
-Start the timing from `fit alignment --round <id>`. It writes the `alignment`
-section and says where its delay comes from: the saved timing, else a fit the
-commit rule passes, else the base. The rule: the fit's polarity `margin_db` must
-be above its repeat `spread_db` (the two polarities differ by more than the
-takes differ from each other), and the fit must stay in the seed's lobe. `held`
-names the number that failed. A margin near the spread means the takes cannot
-tell the two polarities apart: take one more speaker round at the mark before
-you choose. Brief `{"use": "fit"}` takes the fit anyway; `check` then shows the
-margin against the spread. A pin more than `spread_us` from the fit is an
-advisory with both numbers. The delay-landscape view's axis is an offset in
-each driver's own-peak frame, not a DSP delay: never pin its number.
+Start timing from `fit alignment --round <id>`: `source` and `held` say what
+the rule does and why. A margin near the spread means the takes cannot tell the
+polarities apart: measure once more at the mark before you pin. Brief
+`{"use": "fit"}` pins a held fit; `check` then advises. The delay-landscape
+axis is an offset, not a DSP delay: never pin it.
 - A geometric estimate from driver spacing is a first guess, not a measured
   delay.
 - The null repeats once per period at the corner. Pick the one the geometry
