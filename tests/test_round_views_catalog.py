@@ -35,7 +35,7 @@ def _subcommands(parser: argparse.ArgumentParser) -> argparse._SubParsersAction:
 
 _VIEWS = _subcommands(_subcommands(_PARSERS[TUNE]).choices["view"])
 #: The tools whose verbs' --help renders from their rows.
-_VERBS = {PROG: _VIEWS, TUNE: SimpleNamespace(choices={"status": _subcommands(_PARSERS[TUNE]).choices["status"]})}
+_VERBS = {PROG: _VIEWS, f"{TUNE} status": SimpleNamespace(choices={"status": _subcommands(_PARSERS[TUNE]).choices["status"]})}
 #: A value each placeholder's parser accepts; any other placeholder takes "value".
 _VALUES = {"<db>": "1", "<start>": "0", "<stop>": "1", "<change>": "candidate", "<program>": "room",
            "<section>": "room"}

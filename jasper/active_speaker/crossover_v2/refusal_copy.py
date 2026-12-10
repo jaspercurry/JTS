@@ -1242,6 +1242,8 @@ NEXT_CALLS: dict[str, tuple[tuple[str, ...], str]] = {
     evidence_reasons.REFUSE_NO_NEAR_FIELD_TAKES: _PRESETS,
     evidence_reasons.ROOM_NOT_BANKED: _PRESETS,
     evidence_reasons.TAKE_CURVES_NOT_BANKED: _PRESETS,
+    REASON_MEASUREMENT_BASELINE_UNAVAILABLE: ((TUNE, "status"), "names the base a run can start from, or the page "
+                                                                "where the person saves the starting tune"),
 }
 
 

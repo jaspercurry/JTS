@@ -525,6 +525,17 @@ def test_wait_prints_composed_measurement_lines(capsys, monkeypatch):
     assert capsys.readouterr().err.splitlines()[:len(lines)] == lines
 
 
+@pytest.mark.parametrize("code, words", [
+    ("measurement_baseline_unavailable", ["status"]), (None, ["plan"]),
+])
+def test_a_run_that_ended_before_it_captured_names_its_codes_next(capsys, monkeypatch, code, words):
+    """A run that could not start from a base sends the agent to status, whose answer names the person's way."""
+    monkeypatch.setattr(tune_run, "wait_for_round", lambda *a, **kw: {"status": "terminal", "captured": False,
+                                                                       "code": code})
+    assert tune_run._wait(None, SimpleNamespace(verb="wait", detail=False), timeout_s=1) == 0
+    assert [one["call"] for one in json.loads(capsys.readouterr().out)["next"]] == [tune_call(*words, installed=True)]
+
+
 def test_wait_lists_a_banked_rounds_coverage_as_the_page_does(capsys, monkeypatch):
     """A refused round's live facts count no unmeasured measurement, and its banked packet lists
     the spots it did not measure: the console prints the lines the page prints for it."""

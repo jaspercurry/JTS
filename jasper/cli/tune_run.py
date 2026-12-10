@@ -21,7 +21,7 @@ from jasper.active_speaker.bundles import sessions_dir
 from jasper.active_speaker.candidate_bank import CandidateBankRefusal, find_banked_candidate, named_candidate_fingerprint
 from jasper.active_speaker.crossover_v2.conductor_context import resolve_conductor_context
 from jasper.active_speaker.crossover_v2.contracts import CrossoverV2FlowError
-from jasper.active_speaker.crossover_v2.refusal_copy import REASON_USER_STOPPED, CrossoverV2Refused
+from jasper.active_speaker.crossover_v2.refusal_copy import NEXT_CALLS, REASON_USER_STOPPED, CrossoverV2Refused
 from jasper.active_speaker.crossover_v2.round_inputs import round_artifact_dir
 from jasper.active_speaker.measurement_programs import (
     DriverNotOfferedError, LayoutNotOfferedError, PosesNameALayoutError, available_presets, near_field_drivers,
@@ -34,7 +34,7 @@ from jasper.active_speaker.preset_catalog import preset_catalog
 from jasper.active_speaker.round_copy import packet_lines, status_lines
 from jasper.active_speaker.run_request import REQUEST_KEYS, RunRequest, resolve_plan, run_envelope, run_mover
 from jasper.active_speaker.setup_status import conductor_status
-from jasper.active_speaker.tuning_calls import TUNE, tune_call
+from jasper.active_speaker.tuning_calls import TUNE, program_call, tune_call
 from jasper.active_speaker.wizard_client import (
     CSRF_PAGE_PATH, REASON_RUN_NOT_LIVE, REASON_WAIT_TIMEOUT, WizardClient, error_of, wait_for_round,
 )
@@ -293,6 +293,12 @@ def _end(reason: Any) -> str:
     return "stopped" if reason == REASON_USER_STOPPED else "failed"
 
 
+def _ended_next(code: Any) -> dict[str, str]:
+    """The call after a run that ended before it captured: its code's own next, else a new plan."""
+    words, why = NEXT_CALLS.get(str(code), ((TUNE, "plan"), "plans a new run"))
+    return {"call": program_call(*words, installed=True), "why": why}
+
+
 def _wait(client: WizardClient, args: argparse.Namespace, *, timeout_s: float, run_id: str | None = None,
           finish_arm: Callable[[], dict[str, Any]] = lambda: {}) -> int:
     previous_lines: list[str] = []
@@ -322,7 +328,7 @@ def _wait(client: WizardClient, args: argparse.Namespace, *, timeout_s: float, r
     if result.get("captured") is False:
         return answer(args.verb, schema=ANSWER_SCHEMAS["wait"], subject={}, parameters={}, line="",
                       state=_end(result.get("code")), reason=result.get("code"), **arm,
-                      next=[_call("plan", why="plans a new run")])
+                      next=[_ended_next(result.get("code"))])
     session_dir = _round_session_dir(str(result["run_id"]))
     if not session_dir:
         return failed(EXIT_UNREADABLE, "capture_bundle_unavailable", {}, evidence=arm, next_call=_WAIT_NOW)
