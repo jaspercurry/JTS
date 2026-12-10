@@ -15,9 +15,9 @@ from jasper.cli import round_views, tune_document, tune_fit, tune_run, tune_stat
 from jasper.cli._refusal import EXIT_UNREADABLE, ArgumentRefused, failed, refuse_unreadable, tune_answers
 from jasper.cli.round import refuse_unreadable_state
 
-AUTHORITY_TIER = ("mutating-with-gates (`status`, `view`, `schema`, `check`, `fit` and `plan` read; the analysis views "
-                  "save artifacts and `fit --out` a document; `save` banks a tune; `measure` plays a run and may move the arm; `wait` confirms placements, stops "
-                  "runs and banks rounds)")
+AUTHORITY_TIER = ("mutating-with-gates (`status`, `view`, `schema`, `check`, `fit` and `plan` read; the analysis "
+                  "views save artifacts and `fit --out` a document; `save` banks a tune; `measure` plays a run and "
+                  "may move the arm; `wait` confirms placements, stops runs and banks rounds)")
 
 
 class _Parser(argparse.ArgumentParser):

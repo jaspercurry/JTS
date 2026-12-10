@@ -136,7 +136,7 @@ def fit_room(brief: Mapping[str, Any], median: RoomMedian, thresholds: Mapping[s
         boost_cap *= [admit_boost(freq, freqs_hz=freqs, median_db=median.median_db, deviations_db=median.deviations_db,
                                   n_positions=median.n_positions).admitted for freq in freqs]
     q_min, q_max = brief["q_range"]
-    budget, filters = brief["max_total_boost_db"], []
+    budget, filters = brief["max_total_boost_db"], list[PEQ]()
     # One designer step per filter, each on the residual the filters so far leave, so the caps can move as the
     # boosts spend the side's total.
     for _ in range(brief["max_filters"]):

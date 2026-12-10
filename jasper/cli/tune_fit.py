@@ -40,7 +40,7 @@ from ._refusal import EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, answer, 
 from .round_views._common import _ROUND_DIR_HELP, add_set_argument, round_ref
 from .tune_document import (
     DOCUMENT, _bound_room_median, _document_base, _document_evidence, _document_failure, _next, _on,
-    _preview_document, _preview_summary, _resolving, _spelled, evidence_code,
+    _preview_document, _preview_summary, _resolving, evidence_code,
 )
 
 VERBS = ("fit",)
@@ -94,7 +94,7 @@ def _fit_room(args: argparse.Namespace, raw_brief: Any) -> int:
     if (boost := before["preview"].get("bass_boost_db")) is not None:
         median = replace(median, median_db=median.median_db + np.asarray(boost))
     fit = fit_room(brief, median, thresholds)
-    section = {ROOM_MEDIAN_FIELD: sha, "sides": {side: fit.sides.get(side, []) for side in sides}}
+    section: dict[str, Any] = {ROOM_MEDIAN_FIELD: sha, "sides": {side: fit.sides.get(side, []) for side in sides}}
     document["sections"]["room"] = section
     after, read = _preview_document(args, document, inputs)
     candidate = judge_prescription_document(document, base=base, evidence=_document_evidence(args, document, inputs))
