@@ -49,8 +49,8 @@ choose the bass target before you accept a room fit.
 The threshold is where the boost starts to give way, in dBFS at the front
 woofer output. Set it from the amplifier, not by ear.
 
-1. Start from the lower of the limiter level (−1 dBFS) and the amplifier's clip point,
-   both in dBFS.
+1. Start from the lower of the limiter level (−1 dBFS) and the amplifier's
+   clip point, both in dBFS.
 2. Subtract the rear path's excess over the front in the deep bass, on a
    speaker with a rear woofer (the detector reads the front).
 3. Subtract a margin for the envelope and the compressor's slope.

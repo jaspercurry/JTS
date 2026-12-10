@@ -73,9 +73,9 @@ Speaker resonances are minimum phase, so a matched cut fixes both the level and
 the ringing. Correct the driver, not the room or the take. Read only above the
 trusted floor.
 
-**Cut peaks. Leave dips.** A boost must be wide; a cut may be narrow. A broad, low-Q peak can be heard at about a quarter
-of a dB. A narrow, high-Q peak can need about 10 dB before it is heard. Both
-depend on the music. Cuts cost nothing. A boost spends headroom, which is
+**Cut peaks. Leave dips.** A boost must be wide; a cut may be narrow. A broad,
+low-Q peak can be heard at about a quarter of a dB. A narrow, high-Q peak can
+need about 10 dB before it is heard. Both depend on the music. Cuts cost nothing. A boost spends headroom, which is
 maximum loudness.
 
 | What you see | What it likely is | What to do |

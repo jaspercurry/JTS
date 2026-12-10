@@ -59,9 +59,9 @@ sound. Take a real measurement for three things only:
 2. A spot that has no take yet.
 3. One confirm take of the final tune.
 
-At each spot: measure each driver once, try many documents in software, play 2 or 3
-finalists for real, confirm the winner. Before each new take, ask: "Can I
-answer this from the takes I have?"
+At each spot: measure each driver once, try many documents in software, play
+2 or 3 finalists for real, confirm the winner. Before each new take, ask: "Can
+I answer this from the takes I have?"
 
 ## The order of stages
 
@@ -145,10 +145,11 @@ Read the refusal and fix the field it names. Do not look for a second door.
 Every other rule is an advisory: the choice is allowed, and the answer shows the
 number. The cardioid rear stage also refuses on its own limits (gain, Q, filter
 count, geometry); treat those as limits. Where you are not sure of a rule's
-class, read the answer. An advisory is a fact for you to weigh, not an error. Read the number.
-Keep the choice when the evidence backs it, and say why in the rationale. Tell
-the person when it changes what they will hear or risk. An uncertain benefit
-or a predicted miss is no reason to refuse a safe, reversible try.
+class, read the answer. An advisory is a fact for you to weigh, not an error.
+Read the number. Keep the choice when the evidence backs it, and say why in the
+rationale. Tell the person when it changes what they will hear or risk. An
+uncertain benefit or a predicted miss is no reason to refuse a safe, reversible
+try.
 
 ## The verbs
 

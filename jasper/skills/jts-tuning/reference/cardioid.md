@@ -42,8 +42,9 @@ The trade is yours to weigh:
 
 Theory favours 1, but at the one measured seat the true cardioid was the
 worst, so start near 0.6 and let the seat takes decide: sweep `r` from 1.0 to
-0.3 with every filter held, and expect a broad optimum. The rear also combs the front response near
-1 / (`T` + delay): a shorter delay moves that dip up and makes it smaller.
+0.3 with every filter held, and expect a broad optimum. The rear also combs the
+front response near 1 / (`T` + delay): a shorter delay moves that dip up and
+makes it smaller.
 
 **Recipe: effective lateness.** The rear chain's lateness is its delay plus
 the group delay of its own low-pass at the band centre. That group delay
@@ -80,9 +81,9 @@ Compare the spread of `T` with this table before you promise a depth.
 - Prefer roughness (the curve against its own one-octave trend, 80 to 350 Hz)
   to dip depth. Roughness repeated to ±0.2 dB over two hours; dip depth only to
   ±1.4 dB. A dip depth is relative: compare tunes, never read it as absolute.
-- Example at a seat 2 m away, cabinet 0.2 m from the wall: the fair "off" had a wall
-  dip of −11 to −13 dB near 134 Hz and 5.6 to 5.8 dB roughness; good rear
-  tunes brought them to about −3 dB and 2.9 dB.
+- Example at a seat 2 m away, cabinet 0.2 m from the wall: the fair "off" had
+  a wall dip of −11 to −13 dB near 134 Hz and 5.6 to 5.8 dB roughness; good
+  rear tunes brought them to about −3 dB and 2.9 dB.
 
 ## What a prediction must show before a document is worth playing
 

@@ -39,8 +39,8 @@ hundred hertz. The answer shows each take's gate and trusted floor.
 
 - Nothing below the trusted floor supports a claim about the speaker.
 - More repeats do not remove the room. They reduce random error only.
-- Below the trusted floor, use the near-field takes for the woofer, or say the band is
-  unverified.
+- Below the trusted floor, use the near-field takes for the woofer, or say the
+  band is unverified.
 - Seat takes are not gated. They keep the room on purpose.
 
 ## Four kinds of uncertainty
@@ -96,7 +96,8 @@ vary height and distance too, or ask `plan` for a bigger seat layout.
 A take plays the stage being tuned and every stage below it, nothing above.
 One exception: a speaker trial plays the whole tune, with the rear, bass and
 room layers on; read its features that way. Read the layers each take played
-before you assign a feature to the driver, the room or the bass. The preference EQ never plays in a tuning take.
+before you assign a feature to the driver, the room or the bass. The preference
+EQ never plays in a tuning take.
 
 ## Predict or measure
 
