@@ -616,7 +616,8 @@ def _check_boosts(
             )
             if not finding.admitted:
                 name, limit, unit = BOOST_ADMISSION_BARS[finding.reason]
-                at = {"side": side, "filter": position, "freq_hz": entry["freq"], "reason": finding.reason}
+                at = {"side": side, "filter": position, "freq_hz": entry["freq"],
+                      "evaluated_at_hz": finding.evaluated_at_hz, "reason": finding.reason}
                 advisories.append(_advise(BOOST_NOT_ADMITTED, at, getattr(finding, name), limit, unit))
             findings.append(finding)
     return tuple(findings), advisories
