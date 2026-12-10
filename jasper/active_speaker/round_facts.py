@@ -3,17 +3,22 @@
 
 """A banked round's measured facts, one stage at a time, selected from its stored packet (ADR-0460).
 
-It computes nothing the packet already holds and runs no fit: :func:`~.round_packet.write_round_packet`
-computes; this module only selects and names. A fact the packet does not hold is listed in ``missing``
-with the call that gives it.
+It computes nothing the packet already holds: :func:`~.round_packet.write_round_packet` computes; this module
+selects and names. The one fit it runs is each bass take's sealed-box alignment, the bass-alignment view's own.
+A fact the packet does not hold is listed in ``missing`` with the call that gives it.
 """
 
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from functools import partial
 from types import MappingProxyType
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
+from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE, EvidenceUnavailable
+from jasper.bass_extension.dynamic import LINKWITZ_Q_MAX
+
+from .bass_fit import SEALED, take_alignment
 from .measurement_programs import (
     PURPOSE_BASS, PURPOSE_REAR, PURPOSE_ROOM, PURPOSE_SPEAKER, prescription_sections, run_purpose,
 )
@@ -27,6 +32,8 @@ SHORT_ID_CHARS = 12
 _PLACES = 2
 #: Points of a bass take's response the short answer prints.
 _BASS_POINTS = 10
+#: The bass block's advisory: the box is not the sealed box the fit's model describes.
+BASS_FIT_ASSUMES_SEALED = "bass_fit_assumes_sealed"
 
 
 #: A stage reader's facts, default, missing facts and the one view to call next (``None`` when none helps).
@@ -57,6 +64,7 @@ def held_stages(packet: Mapping[str, Any]) -> tuple[str, ...]:
 def round_facts(
     packet: Mapping[str, Any], *, banked_at: float | None, stage: str | None = None, detail: bool = False,
     unviewed: Mapping[str, str] = MappingProxyType({}), fit_stages: Sequence[str] = (),
+    enclosures: Mapping[str, str] = MappingProxyType({}),
 ) -> dict[str, Any]:
     """The short answer for one stage of a banked round's ``packet``; ``detail`` adds the stage's stored slice.
 
@@ -64,13 +72,15 @@ def round_facts(
     ``unviewed`` maps each set no view takes (a timing set, a level probe) to the manifest's word for it: the
     answer names that word, never the set's id, so every id it prints is one a view accepts. A stage whose first
     section is in ``fit_stages`` (those ``jts-tune fit`` fits) names its fit call first, unless ``missing`` names it.
+    ``enclosures`` maps each target the bass extension boosts to its declared box (:func:`~.bass_fit.bass_enclosures`).
     """
     held = held_stages(packet)
     stage = stage or _own_stage(packet)
     if stage not in held:
         raise StageNotHeld(stage, held)
     round_id = str(packet["round_id"])
-    facts, default, missing, view = _STAGE_READERS[stage](packet, round_id, unviewed)
+    reader = partial(_bass, enclosures=enclosures) if stage == PURPOSE_BASS else _STAGE_READERS[stage]
+    facts, default, missing, view = reader(packet, round_id, unviewed)
     section = prescription_sections(stage)[0]
     fit = [_fit_call(packet, section, round_id)] if section in fit_stages else []
     answer: dict[str, Any] = {
@@ -280,7 +290,8 @@ def _worst_harmonic(order: Mapping[str, Any] | None) -> dict[str, Any] | None:
     return {"hz": _n(hz), "relative_db": _n(level)}
 
 
-def _bass(packet: Mapping[str, Any], round_id: str, unviewed: Mapping[str, str]) -> _Read:
+def _bass(packet: Mapping[str, Any], round_id: str, unviewed: Mapping[str, str],
+          enclosures: Mapping[str, str] = MappingProxyType({})) -> _Read:
     takes = []
     for entry in packet.get("bass") or ():
         for take in entry.get("takes") or ():
@@ -291,17 +302,51 @@ def _bass(packet: Mapping[str, Any], round_id: str, unviewed: Mapping[str, str])
                    if isinstance(band.get("estimated_snr_db"), (int, float))]
             weakest = min(snr, key=lambda row: row[0]) if snr else None
             harmonics = take.get("harmonics") or {}
+            record = take.get("record") or {}
             takes.append({
-                **_set_ref(entry.get("set_id"), unviewed, (take.get("record") or {}).get("take_id")),
+                **_set_ref(entry.get("set_id"), unviewed, record.get("take_id")),
                 "sweep_band_hz": take.get("sweep_band_hz"),
                 "weakest_snr": {"db": _n(weakest[0]), "band_hz": weakest[1]} if weakest else None,
                 "response": {"columns": ["hz", "db", "qualified"],
                                 "rows": [[_n(freqs[index]), _n(levels[index]), qualified[index]] for index in picks]},
                 "worst_h2": _worst_harmonic(harmonics.get("2")), "worst_h3": _worst_harmonic(harmonics.get("3")),
+                "capture": record.get("pose_kind"), "fit": _take_fit(record, take),
             })
     first = _short((packet.get("bass") or [{}])[0].get("set_id"))
-    return {"takes": takes}, None, [], _call("view", "bass", round_id, "--set", str(first),
-                                             why="the bass view: each take's full response, bands and harmonics")
+    return {"takes": takes, "alignment": _alignment(takes, enclosures)}, None, [], _call(
+        "view", "bass", round_id, "--set", str(first), why="the bass view: each take's full response, bands and harmonics")
+
+
+def _take_fit(record: Mapping[str, Any], take: Mapping[str, Any]) -> dict[str, Any]:
+    """The sealed-box corner and Q the take's curve fits as played (the ``bass-alignment --take`` view's fit),
+    or the reason it fits none."""
+    try:
+        fit = take_alignment(record, take.get("frequency_curve") or {}, take.get("bands") or ())
+    except EvidenceUnavailable as exc:
+        return {"reason": exc.reason}
+    except ValueError:
+        return {"reason": REASON_UNREADABLE}
+    if fit["status"] != "available":
+        return {"reason": fit["reason"]}
+    return {key: fit[key] for key in ("source_hz", "source_q", "residual_db", "band_hz")}
+
+
+def _alignment(takes: Sequence[Mapping[str, Any]], enclosures: Mapping[str, str]) -> dict[str, Any]:
+    """Over the fitted takes: the spread of corner and Q, the transform's Q bound when a fit stands above it, and
+    the declared box of each boosted target; one advisory names the targets not declared sealed."""
+    fits = [take["fit"] for take in takes if "source_q" in take["fit"]]
+    highest = max((fit["source_q"] for fit in fits), default=None)
+    unsealed = {target: kind for target, kind in enclosures.items() if kind != SEALED}
+    return {
+        "spread": {"n_fits": len(fits), **({key: _n(max(fit[key] for fit in fits) - min(fit[key] for fit in fits))
+                                            for key in ("source_hz", "source_q")} if len(fits) > 1 else {})},
+        **({"limit": {"at": "linkwitz_transform.source_q", "value": highest, "limit": LINKWITZ_Q_MAX, "unit": "Q"}}
+           if highest is not None and highest > LINKWITZ_Q_MAX else {}),
+        "enclosure_kind": dict(enclosures),
+        **({"advisories": [{"code": BASS_FIT_ASSUMES_SEALED, "section": PURPOSE_BASS, "at": {"targets": sorted(unsealed)},
+                            "value": sorted(set(unsealed.values())) or ["unknown"], "limit": SEALED}]}
+           if unsealed or not enclosures else {}),
+    }
 
 
 def _rear(packet: Mapping[str, Any], round_id: str, unviewed: Mapping[str, str]) -> _Read:

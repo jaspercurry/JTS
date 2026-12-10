@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
+from jasper.active_speaker.bass_fit import bass_enclosures
 from jasper.active_speaker.crossover_v2.round_inputs import (
     PACKET_FILENAME, ROUND_INPUT_ERRORS, banked_packet, read_banked_round, read_run_manifest, round_inputs,
 )
@@ -20,6 +21,7 @@ from jasper.active_speaker.round_view_artifacts import view_rows
 from jasper.active_speaker.run_manifest import view_sets
 from jasper.active_speaker.tuning_calls import TUNE
 from jasper.audio_measurement.evidence_reasons import EVIDENCE_NOT_BANKED, REASON_UNREADABLE
+from jasper.platform.atomic_io import read_json_mapping
 
 from . import tune_fit
 from ._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE, NextCall, answered, envelope, failed, help_from_rows
@@ -71,8 +73,9 @@ def run(args: argparse.Namespace) -> int:
         viewed = {row["set_id"] for row in view_sets(manifest)}
         unviewed = {row["set_id"]: _scope(row) for row in manifest.get("sets") or ()
                     if isinstance(row, dict) and isinstance(row.get("set_id"), str) and row["set_id"] not in viewed}
+        draft = read_json_mapping(inputs.design_draft_path) if inputs.design_draft_path else None
         facts = round_facts(packet, banked_at=banked_at, stage=args.stage, detail=args.detail, unviewed=unviewed,
-                            fit_stages=tuple(tune_fit.STAGES))
+                            fit_stages=tuple(tune_fit.STAGES), enclosures=bass_enclosures(draft or {}))
     except StageNotHeld as exc:
         round_id = str(packet.get("round_id"))
         calls: list[NextCall] = [((TUNE, VERB, "--round", round_id, "--stage", stage), f"the round's {stage} facts")
