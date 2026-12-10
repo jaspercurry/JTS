@@ -217,6 +217,18 @@ def _seat_median(evidence: PrescriptionEvidence, bass_layer: Mapping[str, Any] |
     return replace(median, median_db=median.median_db + boost), boost
 
 
+def judge_topology(raw: Mapping[str, Any], contract: Mapping[str, Any], *, way_count: int) -> topology.TopologyPrescription:
+    """The topology door, read with its section ``contract``: the one call every topology section goes through."""
+    bounds = contract["bounds"]
+    pin = topology.read_topology_prescription(
+        raw, declared_floor_hz=bounds["fc_floor_hz"], lower_driver_ceiling_hz=contract[ADVISORY_THRESHOLDS_KEY]["fc_ceiling_hz"],
+        minimum_slope_db_per_octave=bounds["minimum_slope_db_per_octave"],
+        beaming_ceiling_hz=bounds["beaming_ceiling_hz"], way_count=way_count,
+    )
+    assert pin is not None
+    return pin
+
+
 def _judge_section(name: str, raw: Mapping[str, Any], *, base: BankedCandidate,
                    contracts: Mapping[str, Any], evidence: PrescriptionEvidence,
                    fc_hz: float | None, bass_layer: Mapping[str, Any] | None = None,
@@ -251,14 +263,7 @@ def _judge_section(name: str, raw: Mapping[str, Any], *, base: BankedCandidate,
         assert pin is not None
         return pin, pin.to_dict()
     if name == "topology":
-        bounds = speaker["topology"]["bounds"]
-        topology_pin = topology.read_topology_prescription(
-            raw, declared_floor_hz=bounds["fc_floor_hz"],
-            lower_driver_ceiling_hz=speaker["topology"][ADVISORY_THRESHOLDS_KEY]["fc_ceiling_hz"],
-            minimum_slope_db_per_octave=bounds["minimum_slope_db_per_octave"],
-            beaming_ceiling_hz=bounds["beaming_ceiling_hz"], way_count=base.candidate.source_preset.way_count,
-        )
-        assert topology_pin is not None
+        topology_pin = judge_topology(raw, speaker["topology"], way_count=base.candidate.source_preset.way_count)
         return topology_pin, topology_pin.to_dict()
     if name == "room":
         room.check_room_document_size(json.dumps(raw).encode())

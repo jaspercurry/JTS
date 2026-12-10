@@ -118,7 +118,7 @@ def test_each_stage_answers_short_with_units_and_calls_that_parse(request, stage
         assert {"trusted_floor_hz", "gate_ms", "band_means_db"} <= facts["roles"]["woofer"].keys()
         assert {"repeat_spread_db", "repeat_spread_reason"} & facts["roles"]["woofer"].keys()
         assert {"filters", "residual_rms_db", "residual_max_db", "position_spread_db", "trim_db"} <= answer["default"]["woofer"].keys()
-        assert ["schema", "topology"] in [entry["call"].split()[2:4] for entry in answer["next"]]
+        assert ["fit", "topology"] in [entry["call"].split()[2:4] for entry in answer["next"]]
     elif stage == "room":
         room, = facts["rooms"]
         assert room["median"]["columns"] == ["hz", "median_db", "spread_db"] and 0 < len(room["median"]["rows"]) <= 31
