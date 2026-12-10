@@ -247,11 +247,15 @@ def test_facts_names_the_driver_fit_first_for_a_speaker_round_that_kept_a_driver
 
 
 def test_a_peak_the_fit_may_not_cut_does_not_end_the_search(capsys, tmp_path):
-    shapes = {**SHAPES, "tweeter": _bump(5000, 9, 0.15) + _bump(12000, 4, 0.15)}
+    shapes = {**SHAPES, "tweeter": _bump(5000, 9, 0.15) + _bump(12000, 6, 0.12)}
     code, answer = _fit(capsys, _driver_round(tmp_path, [shapes]), "--brief", '{"tweeter": {"leave_hz": [[4000, 6500]]}}')
     assert code == 0, answer
     assert any(10000 <= entry["freq"] <= 14000 and entry["gain"] < 0 for entry in _filters(answer, "tweeter"))
     assert not any(4000 <= hz <= 6500 for hz in _centres(answer, "tweeter"))
+    tweeter = answer["roles"]["tweeter"]
+    (left,) = [row for row in tweeter["held"] if row["code"] == "left_by_brief"]
+    assert 4000 <= left["freq_hz"] <= 6500 and left["gain_db"] < 0 and left["kept_db"] is None
+    assert tweeter["left"] == [{"hz": [4000.0, 6500.0], "changed_db": tweeter["left"][0]["changed_db"]}]
 
 
 def test_the_take_named_is_the_take_fitted(capsys, tmp_path):
@@ -286,10 +290,26 @@ def test_an_excluded_core_takes_its_whole_feature_and_a_peak_elsewhere_is_still_
     shapes = {**SHAPES, "tweeter": _bump(5000, 8, 0.4) + _bump(12000, 6, 0.1) + _bump(9000, -4, 0.12)}
     code, answer = _fit(capsys, _driver_round(tmp_path, [shapes]), "--brief", '{"tweeter": {"leave_hz": [[4800, 5200]]}}')
     assert code == 0, answer
-    (left,) = [row["hz"] for row in answer["roles"]["tweeter"]["uncorrected_hz"] if row["reason"] == "left_by_brief"]
-    assert left[0] < 4000 and left[1] > 6500
     cuts = [entry["freq"] for entry in _filters(answer, "tweeter") if entry["biquad_type"] == "Peaking" and entry["gain"] < 0]
-    assert not any(left[0] <= hz <= left[1] for hz in cuts) and any(10000 <= hz <= 14000 for hz in cuts)
+    assert not any(3000 <= hz <= 8000 for hz in cuts) and any(10000 <= hz <= 14000 for hz in cuts)
+    assert [row["reason"] for row in answer["roles"]["woofer"]["uncorrected_hz"]].count("left_by_brief") == 0
+
+
+def test_a_narrow_left_band_on_a_curve_above_target_on_both_sides_costs_only_the_cuts_centred_in_it(capsys, tmp_path):
+    # A narrow peak on a broad hump: the curve stays above the target around the left band.
+    woofer = _bump(700, 7, 0.18) + _bump(1500, 6, 0.08) + _bump(1200, 2.5, 1.0)
+    driver_round = _driver_round(tmp_path, [{**SHAPES, "woofer": woofer}])
+    band = [1455.0, 1545.0]
+
+    def cuts(answer: dict[str, Any]) -> list[float]:
+        return [entry["freq"] for entry in _filters(answer, "woofer") if entry["gain"] < 0]
+
+    _, default = _fit(capsys, driver_round)
+    code, answer = _fit(capsys, driver_round, "--brief", json.dumps({"woofer": {"leave_hz": [band]}}))
+    assert code == 0, answer
+    inside = [hz for hz in cuts(default) if band[0] <= hz <= band[1]]
+    assert inside and len(cuts(answer)) == len(cuts(default)) - len(inside)
+    assert not any(band[0] <= hz <= band[1] for hz in cuts(answer))
 
 
 def test_a_boost_the_fit_held_back_is_listed_with_its_code_and_numbers(capsys, tmp_path):

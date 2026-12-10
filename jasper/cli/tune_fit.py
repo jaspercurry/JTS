@@ -28,9 +28,8 @@ from jasper.active_speaker.crossover_v2.prescription_document import (
 from jasper.active_speaker.branch_chain import radiating_band_hz
 from jasper.active_speaker.crossover_section import sections_by_role
 from jasper.active_speaker.crossover_v2.driver_fit import (
-    DoorJudge, briefed, driver_brief, left_bands_hz, repeat_spread_db, role_result, uncorrected_hz,
+    briefed, door_judge, driver_brief, role_answers,
 )
-from jasper.active_speaker.crossover_v2.intervention import LINEARIZATION_MIN_PAIRED_OCCURRENCES
 from jasper.active_speaker.crossover_v2.room_fit import BriefRefused, fit_room, room_brief
 from jasper.active_speaker.crossover_v2.room_prescription import ROOM_MEDIAN_FIELD, RoomPrescriptionRefused
 from jasper.active_speaker.crossover_v2.round_inputs import (
@@ -182,6 +181,17 @@ def _kept_driver_takes(manifest: Mapping[str, Any], set_id: str | None) -> tuple
     return {take["take_id"]: group["set_id"] for group, take in kept}, len({take["take_id"] for _, take in rows})
 
 
+def _chosen_take(inputs: Any, manifest: Mapping[str, Any], set_id: str | None, kept: dict[str, str],
+                 typed: str | None, sources: Mapping[str, Any]) -> str:
+    """The kept take ``typed`` names, or the last kept; a take the round did not keep refuses with its record's
+    verdict, or as one no kept driver take holds."""
+    chosen = named_take_id(inputs, typed) if typed else next(reversed(kept))
+    if chosen not in kept:
+        take_fit_terms(inputs, manifest, set_id, chosen, sources=sources)
+        raise RoundSetRefused("round_take_unknown", take_id=chosen, take_ids=tuple(kept))
+    return chosen
+
+
 def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
     inputs = round_inputs(Path(args.round)) if args.round else None
     sources = prescription_sources(inputs, set_id=args.set)
@@ -204,10 +214,7 @@ def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
     passbands, floors = bounds["passbands_hz"], bounds["boost_gain_below_protection_floor"]["floors_hz"]
     roles = required_driver_roles(base.candidate.source_preset.way_count)
     clouds_by_set = design_clouds(manifest)
-    chosen = named_take_id(inputs, args.take) if args.take else next(reversed(kept))
-    if chosen not in kept:
-        # A take this round did not keep refuses with its record's verdict.
-        take_fit_terms(inputs, manifest, set_id, chosen, sources=sources)
+    chosen = _chosen_take(inputs, manifest, set_id, kept, args.take, sources)
     terms = [take_fit_terms(inputs, manifest, held, take_id, clouds_by_set=clouds_by_set, sources=sources)
              for take_id, held in kept.items()]
     try:
@@ -221,12 +228,12 @@ def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
         verdicts: dict[str, list[dict[str, Any]]] = {}
         vocabularies, clouds = dict(one.vocabularies), dict(one.clouds)
         for role, brief in briefs.items():
-            judge = DoorJudge(role, passbands, floors, roles, verdicts, left_bands_hz(brief))
+            judge = door_judge(role, passbands, floors, roles, verdicts, brief)
             vocabularies[role], cloud = briefed(brief, one.vocabularies[role], one.clouds.get(role), judge)
             clouds.update({role: cloud} if cloud is not None else {})
-        branches, _, _ = fit_take(replace(one, vocabularies=vocabularies, clouds=clouds), spread_required=False)
-        fits.append((one.take_id, branches, verdicts))
-    take_id, branches, verdicts = next(fit for fit in fits if fit[0] == chosen)
+        branches, clouds, _ = fit_take(replace(one, vocabularies=vocabularies, clouds=clouds), spread_required=False)
+        fits.append((one.take_id, branches, verdicts, clouds))
+    take_id, branches, verdicts, clouds = fits[list(kept).index(chosen)]
     radiating = {role: radiating_band_hz(sections) for role, sections in sections_by_role(list(terms[-1].regions)).items()}
     section = {"filters": [{"role": role, **one.to_dict()} for role, fit in branches.fits.items() for one in fit.filters]}
     document: dict[str, Any] = {"kind": DOCUMENT_KIND, "schema": 1, "base": args.base,
@@ -240,18 +247,8 @@ def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
             atomic_write_json(out, document)
         except OSError as exc:
             return failed(EXIT_WRITE_FAILED, REASON_UNWRITABLE, str(exc))
-    sweeps = {role: envelope.n_repeats + 1 for role, envelope in branches.envelopes.items()}
-    trust = {role: {"sweeps": sweeps[role],
-                    "repeat_spread_db": repeat_spread_db(branches.envelopes[role], fit)
-                    if sweeps[role] >= LINEARIZATION_MIN_PAIRED_OCCURRENCES else "no spread",
-                    "takes": len(fits) if len(fits) == 1 else [
-                        {"take": take, "filters": len(other.fits[role].filters),
-                         "largest_boost_db": max([0.0, *(f.gain for f in other.fits[role].filters)])}
-                        for take, other, _ in fits]}
-             for role, fit in branches.fits.items()}
-    roles_fitted = {role: {**role_result(fit), "uncorrected_hz": uncorrected_hz(
-        fit, branches.envelopes[role], radiating.get(role), left_bands_hz(briefs[role])),
-        **({"held": verdicts[role]} if verdicts.get(role) else {})} for role, fit in branches.fits.items()}
+    roles_fitted, trust = role_answers(branches, briefs, verdicts, radiating, clouds,
+                                       [(take, other) for take, other, _, _ in fits])
     on = [*_on(args, {}), *(("--root", args.root) if args.root else ())]
     fields: dict[str, Any] = {
         "stage": "driver", "take": take_id, "brief": briefs, "driver": section, "roles": roles_fitted, "trust": trust,

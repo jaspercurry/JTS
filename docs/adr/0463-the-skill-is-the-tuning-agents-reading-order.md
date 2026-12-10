@@ -27,7 +27,7 @@ ADR-0460 decided that the agent reaches tuning through one CLI and one Agent Ski
 
 ## Consequences
 
-- The token count to the first checked document falls to about 7,650 tokens.
+- The token count to the first checked document falls to about 7,618 tokens.
 - The four operator documents, their install lines and the tool-menu generator are deleted in a following change. That change edits an install lib, so it needs the owner's go.
 - One test pins that the Skill's verb table names exactly the verbs that the parser has. A new verb adds its row.
 - Cut from the 2026-12-09 design sketch: the generated `tools.md` and `document.md`. `--help` and `schema` are their owners. A generated copy needs a generator, a CI pin and a new generation in every verb change, and it is a second place to read the same fact.

@@ -16,16 +16,15 @@ from typing import Any
 
 import numpy as np
 
-from jasper.audio_measurement.peq import PEQ, design_peq
+from jasper.audio_measurement.peq import MIN_FILTER_GAIN_DB, PEQ, design_peq
 from jasper.audio_measurement.room_limits import admit_boost
 
 from .room_analysis import RoomMedian, room_composition
 
 BOOST_MODES = ("none", "admitted", "any")
 _DESIGNER = inspect.signature(design_peq).parameters
-#: The designer's own stop rule and smallest filter: a brief's default and the gain a cap must reach.
+#: The designer's own stop rule: a brief's default.
 _STOP_DB = float(_DESIGNER["flatness_target_db"].default)
-_MIN_GAIN_DB = float(_DESIGNER["min_filter_gain_db"].default)
 
 
 class BriefRefused(ValueError):
@@ -118,7 +117,8 @@ class RoomFit:
     boost_open_hz: list[list[float]]
 
 
-def _runs(freqs: np.ndarray, mask: np.ndarray) -> list[list[float]]:
+def runs_hz(freqs: np.ndarray, mask: np.ndarray) -> list[list[float]]:
+    """Each run of ``mask``'s true bins, as its first and last frequency, Hz."""
     edges = np.flatnonzero(np.diff(np.concatenate(([0], mask.astype(int), [0]))))
     return [[round(float(freqs[start]), 1), round(float(freqs[stop - 1]), 1)] for start, stop in zip(edges[::2], edges[1::2])]
 
@@ -166,11 +166,11 @@ def fit_room(brief: Mapping[str, Any], median: RoomMedian, thresholds: Mapping[s
         cuts[blocked[-1.0]], boosts[blocked[1.0]] = 0.0, 0.0
         # The designer stops at the first peak its cap leaves under its smallest gain, so a bin no filter may
         # correct, in a direction, shows it no deviation that way.
-        seen = np.where(boosts < _MIN_GAIN_DB, np.maximum(residual, 0.0), residual)
-        seen = np.where(cuts > -_MIN_GAIN_DB, np.minimum(seen, 0.0), seen)
+        seen = np.where(boosts < MIN_FILTER_GAIN_DB, np.maximum(residual, 0.0), residual)
+        seen = np.where(cuts > -MIN_FILTER_GAIN_DB, np.minimum(seen, 0.0), seen)
         step = design_peq(residual, residual - seen, freqs, f_low=brief["band_hz"][0], f_high=brief["band_hz"][1],
                           max_filters=1, max_cut_db=cuts, max_boost_db=boosts,
-                          cuts_only=not np.any(boosts >= _MIN_GAIN_DB), flatness_target_db=brief["stop_at_db"],
+                          cuts_only=not np.any(boosts >= MIN_FILTER_GAIN_DB), flatness_target_db=brief["stop_at_db"],
                           q_min=q_min, q_max=q_max)
         if not step:
             break
@@ -186,7 +186,7 @@ def fit_room(brief: Mapping[str, Any], median: RoomMedian, thresholds: Mapping[s
                 break
             own = abs(after[worst] - before[worst])
             peq = replace(peq, gain=peq.gain * (1.0 - over[worst] / own) if own > over[worst] else 0.0)
-        if abs(peq.gain) < _MIN_GAIN_DB or over[worst] > 0.0:
+        if abs(peq.gain) < MIN_FILTER_GAIN_DB or over[worst] > 0.0:
             blocked[math.copysign(1.0, step[0].gain)][freqs == step[0].freq] = True
             continue
         budget -= max(peq.gain, 0.0)
@@ -194,4 +194,4 @@ def fit_room(brief: Mapping[str, Any], median: RoomMedian, thresholds: Mapping[s
         before = after
     # Gains are judged as written (two decimals, toward zero); a centre is a grid bin, as the door reads it.
     rows = [{"freq": peq.freq, "q": peq.q, "gain": peq.gain} for peq in filters]
-    return RoomFit({side: list(rows) for side in brief["sides"]}, _runs(freqs, boost_cap >= _MIN_GAIN_DB))
+    return RoomFit({side: list(rows) for side in brief["sides"]}, runs_hz(freqs, boost_cap >= MIN_FILTER_GAIN_DB))

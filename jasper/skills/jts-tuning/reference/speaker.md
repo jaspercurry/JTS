@@ -91,34 +91,17 @@ maximum loudness.
 | Droop at every spot | The driver | A correction target; spend boost only here |
 | Boost at one spot into a dip other spots lack | One spot's interference | Leave it; it harms the other spots |
 | Measured gain smaller than the predicted boost | Level effect, limiter, or wrong frame | Check the level and the layers that played |
-| Correction smaller than the repeat spread | Noise | Widen it, drop it, or take a repeat |
 
 Use the views that classify features and sweep the gate before you write the
-filters. An unclassified feature is unknown, not harmless.
+brief. An unclassified feature is unknown, not harmless.
 
-Code places the driver filters; you write the brief and judge the result.
-Start from `jts-tune fit driver --round <id>`. The answer prints the whole
-brief it used: those fields are the knobs. Decide the brief from the facts:
+Code fits the driver filters: start from `fit driver --round <id>`. Its brief:
+`leave_hz` for a feature that moves or cancels, `stop_at_db` at the repeat
+spread. Below 3 sweeps `trust` says "no spread"; filters that swing between
+takes need one more take. `uncorrected_hz` is each part of the fit band left
+alone, and why; `held` is each filter cut short, and its code. Review with
+`check`:
 
-- Where to leave the curve alone, and why: a feature that moves with the spot,
-  or a cancellation. Put it in `leave_hz`.
-- How much boost to allow. Spend boost only on a droop every spot shows.
-- When to stop: a correction smaller than the repeat spread is noise.
-
-Read the answer before the filters:
-
-- `trust` shows the fit of each kept take. Do not sign a fit whose filters
-  swing from take to take: take one more take first. With no spread, one
-  sweep cannot show the noise.
-- `uncorrected_hz` is where the fit left the curve alone, and why. It is not
-  an error.
-- `held` lists each filter that was shrunk or dropped, and its code.
-
-You may edit the section by hand before `check`. Then review it with `check`:
-
-- A filter that sits on its boost limit was sized by the limit, not by the
-  speaker. Question it.
-- Drop a filter whose effect is inside the repeat spread.
 - A deficit in the summed crossover band cannot tell you which driver to boost.
   Fix each driver on its own curve.
 - If a filter did what was predicted and the target is still missed, pushing it
