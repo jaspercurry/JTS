@@ -76,10 +76,10 @@ PLAIN_PROGRAMS = programs_for_topology(mono_output_topology())
 
 
 @pytest.mark.parametrize("layout,rear,digest", [
-    ("mono", False, "ef0b4be5058f7c00a415325c76575784c576610c4a1b1de8dbe6fd077c5d0d57"),
-    ("mono", True, "cf6ab323606c9b13750f2a779ce3345098cc8f42ea9f44a3a51f1a594cbe2652"),
-    ("stereo", False, "10dd9dfdee0eef31e1c9ea9b10fa4c332cf737fd5f02deb70c1289f3f40972db"),
-    ("stereo", True, "52ba2e8f9177b6fce1dc16ad5af3fa693bee63261670e290aa6ead4041c704b5"),
+    ("mono", False, "a0823ee899c36960be988359b6955b95037166cbfd83bd70a9a8c6a78f1021dc"),
+    ("mono", True, "d3a25364729c4e5311f4f014463c109c2295761455b77f22898a92d55a715e68"),
+    ("stereo", False, "ee37a8c6f5c7945cc6602995bc230d213957247e91d25c4c776910136998fc2f"),
+    ("stereo", True, "61b331a5f3ec136cf3cbe2e9feefa35d2c95994b15139949d265ef28a750f7e7"),
 ])
 def test_contracts_publish_only_the_boxes_programs(round_bank, monkeypatch, capsys, layout, rear, digest):
     preset = _rear_pair(layout)[0].to_dict() if rear else _two_way_preset(layout)
@@ -343,7 +343,12 @@ def test_contract_without_round_discloses_missing_evidence_and_bass_defaults(cap
     assert contract["schema"]["required"] == sorted(dynamic.REQUIRED_FIELDS)
     assert {name: contract["schema"]["properties"][name]["default"] for name in dynamic.OPTIONAL_FIELDS} == {
         "compressor_factor": 10.0, "compressor_attack_s": 0.01, "compressor_release_s": 0.25}
-    assert (contract["status"], contract["reason"]) == ("unavailable", bass.BASS_EVIDENCE_UNAVAILABLE)
+    # The doors accept these sections without the evidence: available, and the gap is named.
+    assert (contract["status"], contract["missing_evidence"]["reason"]) == ("available", bass.BASS_EVIDENCE_UNAVAILABLE)
+    assert contract["advisory_codes"] == [bass.BASS_VALUE_OUT_OF_RANGE]
+    assert contract["advisory_thresholds"] == {name: [lo, hi] for name, (lo, hi, _) in bass.ADVISED_RANGES.items()}
+    aligned = contracts["speaker"]["alignment"]
+    assert (aligned["status"], aligned["missing_evidence"]["reason"]) == ("available", alignment.PRESCRIPTION_FC_UNKNOWN)
 
 
 def test_the_layers_the_bass_contract_calls_uncharged_leave_the_charge_unmoved():

@@ -327,7 +327,8 @@ def _cmd_document(args: argparse.Namespace) -> int:
         if args.verb == "check":
             receipts = candidate.analysis["evidence"]["prescriptions"]
             fields["sections"] = receipts if args.detail else {
-                name: {"status": "accepted", "advisories": receipt.get("advisories", [])} for name, receipt in receipts.items()}
+                name: {"status": "accepted", "advisories": receipt.get("advisories", []),
+                       **{key: receipt[key] for key in ("bass_reserve_db",) if key in receipt}} for name, receipt in receipts.items()}
             fields.update(resolution=candidate.analysis["resolution"], contract_current=(currency or {}).get("contract_current"),
                           next=[_next("save", args.document, *_on(args, read), why="bank this tune")])
         else:

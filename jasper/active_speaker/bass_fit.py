@@ -13,6 +13,9 @@ from scipy.optimize import least_squares
 from jasper.audio_measurement.analysis import smooth_fractional_octave
 from jasper.audio_measurement.evidence_reasons import REASON_COVERAGE_SHORT, unavailable
 from jasper.audio_measurement.trusted_band import TrustedBand, within_trusted
+from jasper.bass_extension.dynamic import LINKWITZ_SOURCE_HZ_MAX
+
+from .crossover_v2.bass_prescription import ADVISED_RANGES
 
 
 def smooth_bass_curve(grid: np.ndarray, values: np.ndarray) -> np.ndarray:
@@ -47,7 +50,8 @@ def sealed_fit(freqs: np.ndarray, y_db: np.ndarray, lo: float, hi: float,
         return smooth(p[0] + 20 * np.log10(np.abs(s * s / (s * s + s / p[2] + 1))))
 
     fit = least_squares(lambda p: model(p) - y_db[sel], x0=(np.median(y_db[sel]), 70.0, 0.7),
-                        bounds=((-300, 20, 0.3), (300, 200, 3.0)))
+                        bounds=((-300, ADVISED_RANGES["source_hz"][0], ADVISED_RANGES["source_q"][0]),
+                                (300, LINKWITZ_SOURCE_HZ_MAX, 3.0)))
     return SealedFit(float(fit.x[1]), float(fit.x[2]), float(np.sqrt(np.mean(fit.fun ** 2))), float(fit.x[0]),
                      y_db[sel] + fit.fun, fit.active_mask)
 
