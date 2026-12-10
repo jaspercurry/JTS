@@ -334,7 +334,8 @@ def _cmd_document(args: argparse.Namespace) -> int:
             except (OSError, BundleError) as exc:
                 raise PrescriptionDocumentRefused(REASON_UNWRITABLE, None, str(exc)) from exc
             fields["next"] = [_spelled(((TUNE, "measure", "--tune", candidate.fingerprint), "trials it beside base in a round")),
-                              _spelled(((TUNE, "apply", candidate.fingerprint), "apply it without a trial"))]
+                              {**_spelled(((TUNE, "apply", candidate.fingerprint), "apply it without a trial")),
+                               "person": "hears the speaker change: tell them what will change and get a yes first"}]
     except PrescriptionDocumentRefused as exc:
         return _document_failure(args, exc)
     except RoundSetRefused as exc:

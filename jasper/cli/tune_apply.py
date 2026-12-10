@@ -136,7 +136,7 @@ def _answer(args: argparse.Namespace, result: Mapping[str, Any], before: Mapping
         if previous:
             next_calls.append({"call": tune_call("apply", "--undo", installed=True),
                                "why": f"puts back the previous tune {str(previous['tune'])[:_ID_CHARS]}",
-                               "person": "listens, and says it sounds worse"})
+                               "person": "listens first, and says which of the two they like more"})
     fields: dict[str, Any] = {"applied": {**_entry(profile), "tune": tune}, "changed": changed, "proof": proof,
                               "next": next_calls}
     if previous:

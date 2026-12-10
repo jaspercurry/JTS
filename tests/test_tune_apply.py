@@ -41,6 +41,7 @@ from tests.test_active_speaker_measured_crossover_candidate import _candidate, _
 from tests.test_cli_round import _lost, _opener
 from tests.test_correction_crossover_v2_endpoints import _FakeApplyCam, _seed_baseline_apply_environment
 from tests.test_crossover_v2_tuning_scope import BASS_EXTENSION
+from tests.test_prescription_document import bank as bank, base as base  # noqa: F401
 from tests.test_prescription_document import document, timing_evidence
 from tests.test_rear_output_foundation import _rear_document, _rear_pair
 
@@ -143,6 +144,28 @@ def test_apply_sends_no_explicit_host_header_by_default(monkeypatch, capsys):
     code, _, _ = _apply_cli([A], opener, monkeypatch, capsys)
     assert code == EXIT_OK and opener.requests
     assert all(not request.has_header("Host") for request in opener.requests)
+
+
+def _save_next(request, monkeypatch, capsys):
+    banked, root = request.getfixturevalue("base"), request.getfixturevalue("bank")
+    path = request.getfixturevalue("tmp_path") / "prescription.json"
+    path.write_text(json.dumps(document(banked.fingerprint)))
+    assert tune.main(["save", str(path), "--root", str(root)]) == EXIT_OK
+    return json.loads(capsys.readouterr().out)["next"]
+
+
+def _apply_next(request, monkeypatch, capsys):
+    before = _record(B, previous={"tune": A, "at": "2026-12-08T12:00:00Z", "graph": "c" * 64})
+    opener = _opener(apply=_applied_page(A, previous={"tune": B, "at": before["applied_at"], "graph": "d" * 64}))
+    return _apply_cli([A], opener, monkeypatch, capsys, before=before)[1]["next"]
+
+
+@pytest.mark.parametrize("answer", [_save_next, _apply_next], ids=["save", "apply"])
+def test_a_next_call_that_changes_what_plays_asks_the_person_first(answer, request, monkeypatch, capsys):
+    """An apply changes what the speaker plays: the person says yes first (guidance, not a guard)."""
+    entries = answer(request, monkeypatch, capsys)
+    loads = [entry for entry in entries if _parsed(entry["call"]).verb == "apply"]
+    assert loads and all(entry.get("person") for entry in loads)
 
 
 @pytest.mark.parametrize("respond,code,reason", [
