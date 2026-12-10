@@ -46,6 +46,8 @@ from jasper.active_speaker.crossover_v2.driver_prescription import GAIN_BELOW_PR
 from jasper.active_speaker.crossover_v2 import room_prescription
 import yaml
 
+from jasper.active_speaker.round_facts import BASS_FIT_ASSUMES_SEALED
+
 from jasper.active_speaker.candidate_bank import banked_candidates, find_banked_candidate, publish_authored_candidate
 from jasper.active_speaker.candidate_parts import candidate_from_applied_profile, compose_candidate
 from jasper.active_speaker.crossover_v2.prescription_contract import contract_digests, contract_json, contract_programs, prescription_contracts
@@ -170,7 +172,7 @@ def test_room_grid_preserves_the_full_preview(base, bank, evidence, tmp_path, mo
     out_dir = tmp_path / "variants"
     assert tune.main([*args, "--vary", "room.sides.mono[0].gain=-3,-6", "--out-dir", str(out_dir)]) == 0
     answer = json.loads(capsys.readouterr().out)
-    assert answer["section"] == "room" and len(answer["variants"]) == 2
+    assert "section" not in answer and answer["sections"] == ["room"] and len(answer["variants"]) == 2
     assert answer["variants"][0]["summary"] == single["preview"]["summary"]
     assert all("positions" not in row for row in answer["variants"])
     assert json.loads((out_dir / "variant-01.preview.json").read_text()) == single
@@ -548,6 +550,36 @@ def test_bass_round_echo_is_optional_and_disclosed(base, evidence, bass_packet, 
     assert receipt["answers_round"] is answers
 
 
+@pytest.mark.parametrize("names, narrow", [(("bass",), False), (("room",), False), (("bass", "room"), False),
+                                           (("bass", "room"), True)])
+def test_the_preview_answer_s_largest_change_is_the_document_s_own_change_and_its_residual_is_against_flat(
+        base, bank, evidence, bass_packet, tmp_path, monkeypatch, capsys, names, narrow):
+    monkeypatch.setattr(tune_document, "_document_evidence", lambda *args: evidence)
+    base = publish_authored_candidate(replace(base.candidate, bass_extension={}, room_correction={}), root=bank)
+    bins = room_prescription.read_room_median(evidence.sources["room_median"]).freqs_hz
+    # A narrow cut halfway (in octaves) between two residual bins, where a coarse grid would read it low.
+    cuts = [{"freq": float(np.sqrt(bins[10] * bins[11])), "q": 8.0, "gain": -9.0}] if narrow else ROOM_CUTS
+    sections = {"bass": bass_document(bass_packet), "room": room_document(filters=cuts)}
+    path = tmp_path / "document.json"
+    path.write_text(json.dumps(document(base.fingerprint, {name: sections[name] for name in names})))
+    assert tune.main(["check", str(path), "--preview", "--root", str(bank), "--out", str(tmp_path / "p.json")]) == 0
+    answer = json.loads(capsys.readouterr().out)
+    preview = json.loads((tmp_path / "p.json").read_text())["preview"]
+    low, high = preview["summary"]["band_hz"]
+    grid = np.asarray(preview["freqs_hz"])
+    if "bass" in names:
+        room_db = 20 * np.log10(np.abs(chain_response(cuts, grid))) if "room" in names else 0.0
+        boost = np.interp(np.log(grid), np.log(preview["residual"]["freqs_hz"]), preview["bass_boost_db"])
+        change = np.where((grid >= low) & (grid <= high), boost + room_db, 0.0)
+    else:
+        change = np.where((grid >= low) & (grid <= high), preview["sides"]["mono"]["composed_db"], 0.0)
+    peak = int(np.argmax(np.abs(change)))
+    largest = answer["extremes"]["mono"]["largest_change"]
+    assert (largest["db"], largest["hz"]) == (pytest.approx(change[peak], abs=0.02), round(grid[peak], 1))
+    assert "section" not in answer and answer["sections"] == list(names)
+    assert answer["residual_from_flat_at_db"] == round(preview["residual"]["level_reference_db"], 2)
+
+
 @pytest.mark.parametrize("joint", [False, True])
 def test_a_bass_document_previews_the_seat_median_with_its_boost_and_the_composed_room_set(
     base, evidence, bass_packet, joint,
@@ -670,11 +702,35 @@ def test_cli_proves_without_writes_until_composition(base, bank, tmp_path, capsy
         assert {p for p in tmp_path.rglob("*")} == before
         assert answer["sections"]["bass"] == receipt
         assert tune.main([arg for arg in args if arg != "--detail"]) == 0
+        # The round's draft declares no box: the short answer adds the advisory fit bass raises.
         assert json.loads(capsys.readouterr().out)["sections"]["bass"] == {
-            "status": "accepted", "advisories": [], "bass_reserve_db": receipt["bass_reserve_db"]}
+            "status": "accepted", "bass_reserve_db": receipt["bass_reserve_db"], "advisories": [
+                {"code": BASS_FIT_ASSUMES_SEALED, "section": "bass", "at": {"targets": ["woofer"]}, "value": ["unknown"],
+                 "limit": "sealed"}]}
     else:
         assert find_banked_candidate(direct.fingerprint, root=bank).candidate.to_dict() == direct.to_dict()
     assert len(banked_candidates(root=bank)) == (1 if verb == "check" else 2)
+
+
+@pytest.mark.parametrize("sections, box, on_round, codes", [
+    ("bass", None, True, {"bass": [BASS_FIT_ASSUMES_SEALED]}),
+    ("bass", "sealed", True, {"bass": []}),
+    ("room", None, True, {"room": []}),
+    ("bass", None, False, {"bass": []}),
+])
+def test_check_carries_the_sealed_advisory_for_a_bass_section_on_a_box_not_declared_sealed(
+        base, bank, tmp_path, capsys, bass_round, bass_packet, sections, box, on_round, codes):
+    if box:
+        path = bass_round / "design-draft.json"
+        draft = json.loads(path.read_text())
+        draft["manual_settings"]["drivers"][0]["cabinet"] = {"enclosure_kind": box}
+        path.write_text(json.dumps(draft))
+    section = bass_document(bass_packet) if sections == "bass" else room_document()
+    path = tmp_path / "prescription.json"
+    path.write_text(json.dumps(document(base.fingerprint, {sections: section})))
+    assert tune.main(["check", str(path), "--root", str(bank), *(("--round", str(bass_round)) if on_round else ())]) == 0
+    answer = json.loads(capsys.readouterr().out)
+    assert {name: [one["code"] for one in row["advisories"]] for name, row in answer["sections"].items()} == codes
 
 
 def test_a_section_authored_without_its_envelope_is_judged_and_carries_the_rationale_its_reader_names(

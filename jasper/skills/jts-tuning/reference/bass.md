@@ -22,11 +22,11 @@ choose the bass target before you accept a room fit.
 ## The box: where the source corner and Q come from
 
 - The transform is a sealed-box tool. Check the declared box type
-  (`enclosure_kind` in `facts --stage bass`) with the person. Below its port
-  tuning a vented box's cone is unloaded; a sealed-box transform does not fit
-  it, and a high-pass below the tuning is normal there. A box not declared
-  sealed gets the advisory `bass_fit_assumes_sealed`: its fit is a shape, not
-  a corner to cancel.
+  (`facts.alignment.enclosure_kind` in `facts --stage bass`) with the person.
+  Below its port tuning a vented box's cone is unloaded; a sealed-box transform
+  does not fit it, and a high-pass below the tuning is normal there. A box not
+  declared sealed gets `bass_fit_assumes_sealed` in `facts`, `fit bass` and
+  `check`: its fit is a shape, not a corner to cancel.
 - `facts --stage bass` gives each take's `fit` (corner `source_hz`, `source_q`,
   `residual_db`, `band_hz`), the `spread` of the fits, and `limit` when a Q
   stands above the transform's bound.
@@ -45,7 +45,7 @@ choose the bass target before you accept a room fit.
 ## The fit: what the engineer decides
 
 `jts-tune fit bass --round <id>` prints the price list: the source corner and
-Q, and the boost and reserve of each target a third of an octave apart. Pick
+Q, and each target's reserve, a third of an octave apart. Pick
 the target with the person (how deep against how loud) and the threshold from
 the recipe below; the fit makes the section from both. Distrust a source from
 a seat fit when the spread is wide or a Q is high: measure the box near field.
@@ -53,7 +53,6 @@ a seat fit when the spread is wide or a Q is high: measure the box near field.
 - Move `delta_highpass_hz` nearer the target to drive the cone less below
   20 Hz, at a little depth.
 - Lower `detector_lowpass_hz` only where the chain already cuts above it.
-- Read each take's diagnostics before you compare curves.
 
 ## Recipe: the compressor threshold
 
@@ -65,7 +64,7 @@ woofer output. Set it from the amplifier, not by ear.
 2. Subtract the rear path's excess over the front in the deep bass, on a
    speaker with a rear woofer (the detector reads the front).
 3. Subtract a margin for the envelope and the compressor's slope.
-4. Check by a time-domain run of the bass block.
+4. Check by a time-domain run of the bass block (`view dsp-replay`).
 
 The number goes into the brief as `threshold_dbfs`.
 

@@ -15,6 +15,7 @@ from typing import Any
 import numpy as np
 import pytest
 
+from jasper.active_speaker.branch_chain import chain_response
 from jasper.active_speaker.bundles import mark_state
 from jasper.active_speaker.candidate_bank import find_banked_candidate, publish_authored_candidate
 from jasper.active_speaker.crossover_v2.driver_prescription import DRIVER_TRIM_CHANGED
@@ -168,7 +169,6 @@ def _centres(answer: dict[str, Any], role: str) -> list[float]:
 
 @pytest.mark.parametrize("brief, holds", [
     ({"boost": "none"}, lambda a: all(f["gain"] <= 0 for f in a["driver"]["filters"])),
-    ({"max_boost_db": 2.0}, lambda a: all(f["gain"] <= 2.0 for f in a["driver"]["filters"])),
     ({"max_cut_db": 3.0}, lambda a: all(f["gain"] >= -3.0 for f in a["driver"]["filters"])),
     ({"max_filters": 1}, lambda a: all(len(_filters(a, role)) <= 1 for role in BANDS)),
     ({"q_range": [3, 6]}, lambda a: all(3 <= f["q"] <= 6 for f in a["driver"]["filters"] if f["biquad_type"] == "Peaking")),
@@ -187,6 +187,22 @@ def test_each_brief_field_moves_the_fit_its_way(capsys, tmp_path, brief, holds):
     if set(brief) == {"tweeter"}:
         assert _filters(answer, "woofer") == _filters(default, "woofer")
         assert answer["brief"]["woofer"] == default["brief"]["woofer"]
+
+
+@pytest.mark.parametrize("brief", [{"max_boost_db": 0.0}, {"max_boost_db": 3.0}, {"max_boost_db": 6.0},
+                                   {"max_boost_db": 3.0, "q_range": [4, 8]}, {"max_boost_db": 6.0, "q_range": [6, 10]},
+                                   {"max_boost_db": 9.0, "q_range": [6, 10]}, {"max_boost_db": 6.0, "q_range": [3, 5]}])
+def test_max_boost_db_bounds_each_roles_composed_boost_and_no_two_filters_share_a_type_and_frequency(
+        capsys, tmp_path, brief):
+    code, answer = _fit(capsys, _driver_round(tmp_path, [SHAPES]), "--brief", json.dumps(brief))
+    assert code == 0, answer
+    fine = np.geomspace(20, 24000, 8192)
+    for role in BANDS:
+        composed = 20 * np.log10(np.abs(chain_response(_filters(answer, role), fine)))
+        # The fit's own peak reader samples a coarser grid, so it can read a peak up to about 0.06 dB low.
+        assert composed.max() <= brief["max_boost_db"] + 0.1, role
+        placed = [(one["biquad_type"], one["freq"]) for one in _filters(answer, role)]
+        assert len(placed) == len(set(placed)), role
 
 
 def test_a_boost_the_protection_floor_refuses_is_shrunk_or_dropped_and_said(capsys, tmp_path):

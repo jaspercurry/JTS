@@ -20,6 +20,7 @@ from jasper.active_speaker.round_view_artifacts import (
     view_rows as view_rows,
 )
 from jasper.active_speaker.crossover_v2.gate_sweep import DEFAULT_RUNGS_MS
+from jasper.active_speaker.crossover_v2.round_captures import discover_captures
 from jasper.active_speaker.crossover_v2.round_inputs import (
     RoundSetRefused as RoundSetRefused, SetTakes as SetTakes, read_run_manifest as read_run_manifest,
     resolve_set as resolve_set, ROUND_INPUT_ERRORS,
@@ -118,6 +119,11 @@ def _write(
         EXIT_WRITE_FAILED, (OSError,), write_report, {**payload, "schema": schema}, out, default_path,
         make_parents=make_parents,
     )
+
+
+def captures_first(round_dir: Path) -> None:
+    """Refuse a round with no recorded capture before any set or take is asked for: no id named could help."""
+    discover_captures(Path(round_dir), select=lambda _: False)
 
 
 def resolve_set_take(
