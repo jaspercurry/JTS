@@ -148,6 +148,21 @@ TIMING_SAVED = "saved"
 #: Why a candidate's timing ``needs_measurement`` before any fit ran (``CrossoverCandidate.timing_needs``).
 TIMING_NO_SUMMED_CAPTURE = "no_summed_capture"
 TIMING_BAND_NOT_COVERED = "band_not_covered"
+#: Why the commit rule holds a fresh fit back (ADR-0464 decision 5).
+FIT_ONE_REPEAT = "fit_one_repeat"
+FIT_MARGIN_NOT_ABOVE_SPREAD = "fit_margin_not_above_spread"
+FIT_LEFT_SEED_LOBE = "fit_left_seed_lobe"
+
+
+def fit_held_back(margin_db: float, repeat_spread_db: float | None, left_seed_lobe: bool) -> str | None:
+    """The commit rule (ADR-0464 decision 5): ``None`` when a fresh fit may become the timing, else why not."""
+    if repeat_spread_db is None:
+        return FIT_ONE_REPEAT
+    if not margin_db > repeat_spread_db:
+        return FIT_MARGIN_NOT_ABOVE_SPREAD
+    return FIT_LEFT_SEED_LOBE if left_seed_lobe else None
+
+
 #: Verdict at which a branch stops being evidence a polarity flip may rest on
 #: (the ALIGNMENT decision class, 35 dB ``DRIVER.alignment_snr_ok_db``, no
 #: ``reduced`` rung); ``unknown``/absent means never computed.

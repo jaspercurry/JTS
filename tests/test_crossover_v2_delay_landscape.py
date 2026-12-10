@@ -18,10 +18,10 @@ from jasper.active_speaker.crossover_v2.delay_landscape import (
     compute_landscape,
     predicted_null_depth_db,
 )
-from jasper.active_speaker.delay_sweep import (
-    ROBUST_NULL_DEPTH_DB,
-    sweep_spec,
-)
+from jasper.active_speaker.delay_sweep import sweep_spec
+
+#: A null deep enough to read an offset from, dB re the shoulder mean.
+_DEEP_NULL_DB = 20.0
 
 FC_HZ = 1800.0
 
@@ -85,7 +85,7 @@ def test_the_computed_optimum_cancels_the_offset_in_the_curves(offset_us):
     landscape = _landscape(offset_us)
     assert landscape.best_coordinate_us == pytest.approx(offset_us)
     # Two identical branches, one inverted and perfectly timed, cancel hard.
-    assert landscape.best_predicted_null_depth_db > ROBUST_NULL_DEPTH_DB
+    assert landscape.best_predicted_null_depth_db > _DEEP_NULL_DB
 
 
 def test_the_landscape_covers_the_whole_fine_grid_not_the_audible_budget():
@@ -138,7 +138,7 @@ def test_a_level_mismatch_between_branches_still_locates_the_optimum():
         inverted_role="tweeter",
     )
     assert landscape.best_coordinate_us == pytest.approx(100.0)
-    assert landscape.best_predicted_null_depth_db < ROBUST_NULL_DEPTH_DB
+    assert landscape.best_predicted_null_depth_db < _DEEP_NULL_DB
 
 
 @pytest.mark.parametrize(

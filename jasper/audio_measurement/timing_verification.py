@@ -29,7 +29,10 @@ def timing_verification(
 
 def timing_next_action(
     timing: Mapping[str, Any], *, measured: bool = False, needs_measurement: bool = False,
+    needs: Mapping[str, Any] | None = None,
 ) -> dict[str, str] | None:
+    """A hint for the model, never a gate: what the round's timing asks for next. ``needs`` is the take's
+    ``timing_needs``; when it carries the corner's numbers the fit band did not hold the corner (ADR-0464)."""
     verification = timing.get("verification") or {}
     residual, noise = (finite_float(verification.get(key)) for key in ("residual_rms_db", "repeat_noise_db"))
     if timing.get("saved") is not None:
@@ -47,5 +50,20 @@ def timing_next_action(
     elif measured:
         return {"id": "apply_timing", "label": "timing measured; apply a document to save it"}
     elif needs_measurement:
-        return dict(_MEASURE_TIMING)
+        return timing_needs_hint(needs or {})
     return None
+
+
+def timing_needs_hint(needs: Mapping[str, Any]) -> dict[str, str]:
+    """What to measure when no timing fit ran: the corner, the overlap band and the trusted floor, in Hz."""
+    fc, floor, band = needs.get("fc_hz"), needs.get("trusted_from_hz"), list(needs.get("overlap_band_hz") or ())
+    if not needs:
+        return dict(_MEASURE_TIMING)
+    if fc is None or floor is None or len(band) != 2:
+        return {"id": _MEASURE_TIMING["id"], "label": "measure timing: the round holds no summed take at the mark"}
+    cause = (f"the captures are trusted only from {floor:.0f} Hz, above the corner {fc:.0f} Hz; more distance from "
+             "the speaker and the microphone to the nearest surface lowers that floor" if floor >= fc else
+             f"the trusted band does not hold the corner {fc:.0f} Hz")
+    low, high = band
+    return {"id": _MEASURE_TIMING["id"], "label": (
+        f"measure timing again: no fit in the overlap band {low:.0f}-{high:.0f} Hz; {cause}")}

@@ -2,12 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Bound one reverse-null delay walk, and state the bar it is read against.
+"""Bound one reverse-null offset walk.
 
-Decision content only: it plays nothing, mutates no graph, and applies no
-delay. The method of record is compute-then-confirm
-(:mod:`jasper.active_speaker.crossover_v2.delay_landscape`), which consumes
-the spec below.
+It plays nothing, mutates no graph, and applies no delay. The landscape view
+(:mod:`jasper.active_speaker.crossover_v2.delay_landscape`) consumes the spec
+below; it is a prediction, not the delay estimator (ADR-0464).
 
 The grid, its scoring and its selection stay in
 :mod:`jasper.audio_measurement.null_walk`; the null-depth number is
@@ -21,10 +20,6 @@ from jasper.audio_measurement.null_walk import (
     NullWalkSpec,
     geometry_seed_us,
 )
-
-# A depth in dB re the Fc/2 and 2*Fc shoulder mean — the one canonical
-# null-depth definition: is the null deep enough to trust the DELAY it implies?
-ROBUST_NULL_DEPTH_DB = 20.0
 
 
 def sweep_spec(
@@ -55,6 +50,5 @@ def sweep_spec(
 
 
 __all__ = [
-    "ROBUST_NULL_DEPTH_DB",
     "sweep_spec",
 ]

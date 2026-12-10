@@ -216,7 +216,7 @@ def write_round_packet(target: Path, manifest_path: str | None, views: list[dict
               "alignment": alignments, "alignment_verdict": alignment_verdict,
               "next_action": timing_next_action(alignment_verdict or {},
                   measured=axis.get("timing_verdict") == TIMING_MEASURED,
-                  needs_measurement=axis.get("timing_verdict") == TIMING_NEEDS_MEASUREMENT),
+                  needs_measurement=axis.get("timing_verdict") == TIMING_NEEDS_MEASUREMENT, needs=axis.get("timing_needs")),
               **stored, "limits": limits, "artifacts": artifacts, "unavailable": errors}
     if packet["fits"] or purpose == PURPOSE_SPEAKER:
         packet["verdicts"] = round_verdicts(packet, manifest=manifest, clouds=clouds, sources=sources)

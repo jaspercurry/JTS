@@ -119,6 +119,12 @@ def _n(value: Any) -> Any:
     return round(value, _PLACES) if isinstance(value, float) else value
 
 
+def _rounded(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {key: _rounded(one) for key, one in value.items()}
+    return [_rounded(one) for one in value] if isinstance(value, list) else _n(value)
+
+
 def _short(value: Any) -> Any:
     return value[:SHORT_ID_CHARS] if isinstance(value, str) else value
 
@@ -231,11 +237,11 @@ def _speaker(packet: Mapping[str, Any], round_id: str, unviewed: Mapping[str, st
             "trim_db": _n((fit.get("resolved_trim_db") or {}).get(role)),
             **({"reason": fit["reason_summary"]} if filters is None and fit.get("reason_summary") else {}),
         }
-    saved = (packet.get("alignment_verdict") or {}).get("saved") or {}
-    verification = (packet.get("alignment_verdict") or {}).get("verification") or {}
+    verdict = packet.get("alignment_verdict") or {}
+    timing = verdict.get("timing") or {}
     facts = {"roles": roles, "timing": {
-        **{key: _n(saved.get(key)) for key in ("delay_us", "polarity", "provenance")},
-        "verification": verification.get("status"), "pairs": len(packet.get("alignment") or ()),
+        **{key: _rounded(timing.get(key)) for key in ("fit", "saved", "difference_us", "verdict", "reason")},
+        **({"verification": verdict["verification"].get("status")} if verdict.get("verification") else {}),
         **({"next_action": packet["next_action"].get("label")} if packet.get("next_action") else {}),
     }}
     missing = []

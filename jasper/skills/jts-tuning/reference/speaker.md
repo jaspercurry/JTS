@@ -39,13 +39,23 @@ only after a driver moves or is replaced, the cabinet changes, or the crossover
 moves far enough to need it. Leave timing out of a document unless the person
 asked for a new reading or a value; the saved timing carries forward.
 
-- `facts --stage speaker` shows `timing`: the timing saved when that round was
-  banked (its delay, polarity and provenance), not the timing applied now.
-  `status` and the `apply` answer show the applied tune. `verification` is the
-  status of this round's check of it. `timing.next_action`, when present, is a
-  label, not a call.
-- Code commits the delay when the polarity margin is larger than the spread.
-  Override only with a reason you can state.
+- `facts --stage speaker` shows `timing`: the fit of the measured sum, the
+  timing saved when that round was banked (not the timing applied now), their
+  difference, and the verdict with its reason. `status` and the `apply` answer
+  show the applied tune. `timing.next_action`, when present, is a hint, not a
+  call and not a gate.
+
+Start the timing from `fit alignment --round <id>`. It writes the `alignment`
+section and says where its delay comes from: the saved timing, else a fit the
+commit rule passes, else the base. The rule: the fit's polarity `margin_db` must
+be above its repeat `spread_db` (the two polarities differ by more than the
+takes differ from each other), and the fit must stay in the seed's lobe. `held`
+names the number that failed. A margin near the spread means the takes cannot
+tell the two polarities apart: take one more speaker round at the mark before
+you choose. Brief `{"use": "fit"}` takes the fit anyway; `check` then shows the
+margin against the spread. A pin more than `spread_us` from the fit is an
+advisory with both numbers. The delay-landscape view's axis is an offset in
+each driver's own-peak frame, not a DSP delay: never pin its number.
 - A geometric estimate from driver spacing is a first guess, not a measured
   delay.
 - The null repeats once per period at the corner. Pick the one the geometry
