@@ -13,8 +13,9 @@ description: Tunes a JTS smart speaker with a measurement microphone, as the sou
 | Code (`jts-tune`) | The instruments and the calculator | Measures, does the math, refuses unsafe things |
 | The person | The hands and ears | Moves the microphone, listens, says yes before a change |
 
-You never do arithmetic that has one right answer. Code does it. You decide what
-to fix, what to leave and how hard to push.
+Do not do arithmetic that a tool can do. Code does it. The reference pages mark
+the few sums that are still yours. You decide what to fix, what to leave and
+how hard to push.
 
 ## Your six jobs
 
@@ -38,7 +39,9 @@ status → plan → measure → wait → facts / view → brief → fit
 - Start every session with `status`. It reads the records on the speaker and
   says where each stage stands and what to call next. Keep nothing in your head
   that must last: the speaker holds it.
+- Answers are short by default. Ask for detail only when you need it.
 - Every answer carries `next`: calls with a reason. They are hints, not orders.
+  Copy calls from `next`. An id can be typed by its unique start.
   A code proposal is data, not authority. An unwelcome result is still an
   answer.
 - After a failed or timed-out `apply`, run `status` before you write again.
@@ -56,7 +59,7 @@ sound. Take a real measurement for three things only:
 2. A spot that has no take yet.
 3. One confirm take of the final tune.
 
-At each spot: measure each driver once, try many tunes in software, play 2 or 3
+At each spot: measure each driver once, try many documents in software, play 2 or 3
 finalists for real, confirm the winner. Before each new take, ask: "Can I
 answer this from the takes I have?"
 
@@ -78,7 +81,7 @@ speaker or cardioid change. `status` shows what is stale.
 | Spot | Serves |
 |---|---|
 | The mark: 1 m on axis | Crossover, timing, trims, linearization |
-| 15 mm and 30 mm from each woofer cone | Bass box corner and Q; response below the gate floor |
+| 15 mm and 30 mm from each woofer cone | Bass box corner and Q; response below the trusted floor |
 | The seat: 3 spots or more | Room, bass, cardioid check |
 
 **Take everything a spot can give in one visit.** At the seat, one visit plays
@@ -99,8 +102,9 @@ minutes.
 - Use plain words. Explain a term the first time you use it.
 - Get a yes before any sound (`measure`) and before any `apply`. Tell them
   what will play, for how long, and where the microphone goes.
+- Start by asking what they want and what sounds wrong to them.
 - Ask for what only the person knows: the box type, the amplifier, the room,
-  where they sit, what music they play and how loud, what sounds wrong to them.
+  where they sit, what music they play and how loud.
 - When they are done placing the microphone, they say so. Use `wait`.
 - The person's ears judge the final sound. A good number with a bad sound is
   not done. The audition step of `setup` plays a lower layer and then puts the
@@ -119,27 +123,32 @@ minutes.
 - Stop a stage when the measured result meets the goal within the evidence's
   spread, or when the person is happy.
 
-## Hard limits (code always refuses; do not try to go around them)
+## What code always refuses
 
-- Volume above 0 dB (code clamps it), and any change to the DSP device limit.
+Do not try to go around these.
+
+- Any change to the DSP device limit. (Volume above 0 dB is not refused: code
+  clamps it to 0 dB.)
 - The measurement sound-level stop, and each driver's excitation cap.
 - A crossover corner below the tweeter's declared floor, or a slope below its
   declared minimum.
 - A boost on the tweeter below its protection floor.
-- A driver trim above 0 dB, and a tune that spends more than the program
+- A driver trim above 0 dB, and a document that spends more than the program
   headroom.
 - A filter the DSP cannot build, or a malformed document.
-- A document that does not match the evidence it names (a stale or wrong round).
+- A document that does not match the evidence it names (a wrong round).
 
-A refusal names the value, the limit and the next call. Fix that field. Do not
-look for a second door.
+Read the refusal and fix the field it names. Do not look for a second door.
 
 ## Advisories
 
 Every other rule is an advisory: the choice is allowed, and the answer shows the
-number. An advisory is a fact for you to weigh, not an error. Read the number.
+number. The cardioid rear stage also refuses on its own limits (gain, Q, filter
+count, geometry); treat those as limits. Where you are not sure of a rule's
+class, read the answer. An advisory is a fact for you to weigh, not an error. Read the number.
 Keep the choice when the evidence backs it, and say why in the rationale. Tell
-the person when it changes what they will hear or risk.
+the person when it changes what they will hear or risk. An uncertain benefit
+or a predicted miss is no reason to refuse a safe, reversible try.
 
 ## The verbs
 

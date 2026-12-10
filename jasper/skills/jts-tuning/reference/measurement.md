@@ -39,7 +39,7 @@ hundred hertz. The answer shows each take's gate and trusted floor.
 
 - Nothing below the trusted floor supports a claim about the speaker.
 - More repeats do not remove the room. They reduce random error only.
-- Below the floor, use the near-field takes for the woofer, or say the band is
+- Below the trusted floor, use the near-field takes for the woofer, or say the band is
   unverified.
 - Seat takes are not gated. They keep the room on purpose.
 
@@ -86,16 +86,17 @@ Put the capsule on the dust-cap axis, its tip level with a ruler laid across
 the surround, at 15 mm and then 30 mm. A near-field take is reference evidence
 for the woofer and its box only.
 
-**The seat.** Where the person listens. Spread the spots.
-Three spots 0.3 m apart act almost as one point below about 150 Hz, so their
+**The seat.** Where the person listens. Spread the seat spots around it.
+Three seat spots 0.3 m apart act almost as one point below about 150 Hz, so their
 agreement there is weak evidence. When a boost depends on that agreement,
 vary height and distance too, or ask `plan` for a bigger seat layout.
 
 ## Layers
 
 A take plays the stage being tuned and every stage below it, nothing above.
-Read the layers each take played before you assign a feature to the driver, the
-room or the bass. The preference EQ never plays in a tuning take.
+One exception: a speaker trial plays the whole tune, with the rear, bass and
+room layers on; read its features that way. Read the layers each take played
+before you assign a feature to the driver, the room or the bass. The preference EQ never plays in a tuning take.
 
 ## Predict or measure
 
@@ -107,5 +108,5 @@ prediction by more than the repeat spread, find out why before you go on: a
 level effect, a moved microphone, or a layer that played differently.
 
 When several things changed together, their separate causes are unknown. A
-losing tune stays banked; its useful parts can go into a new tune, which is
+losing tune stays banked; its useful parts can go into a new document, which is
 unmeasured until it plays.

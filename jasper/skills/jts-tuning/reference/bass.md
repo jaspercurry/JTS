@@ -3,7 +3,8 @@
 The boost is a Linkwitz transform: it cancels the box's own corner and Q and
 sets a new, lower corner and Q. A compressor on the boost path lets the boost
 give way near clipping, and a limiter sits after it. The boost is designed with
-the room fit, on the same seat takes.
+the room fit, on the same seat takes. The room fit sits on top of the boost, so
+choose the bass target before you accept a room fit.
 
 ## The one trade: how low against how loud
 
@@ -34,23 +35,21 @@ the room fit, on the same seat takes.
 
 ## Shaping the boost
 
-- Put the high-pass below the target corner. On one build, a high-pass 15 Hz
+- Put the high-pass below the target corner. On one build, a high-pass at 15 Hz
   under a 22 Hz target added about 1 dB near 80 Hz. A high-pass nearer the
   target trades a little depth for less drive below 20 Hz.
 - Set the compressor's detector low-pass at the top of the band where the
   boosted path (the fixed chain times the boost) runs hot. Boosted content above
   it reaches the limiter without making the boost give way. Go lower only where
   the chain already cuts above it.
-- Requested gain is not proof of the drive that played. Read the take's
-  diagnostics before you compare curves.
-- A harmonic the take could not measure is unknown, not low distortion.
+- Read each take's diagnostics before you compare curves.
 
 ## Recipe: the compressor threshold
 
 The threshold is where the boost starts to give way, in dBFS at the front
 woofer output. Set it from the amplifier, not by ear.
 
-1. Start from the lower of the limiter level and the amplifier's clip point,
+1. Start from the lower of the limiter level (−1 dBFS) and the amplifier's clip point,
    both in dBFS.
 2. Subtract the rear path's excess over the front in the deep bass, on a
    speaker with a rear woofer (the detector reads the front).

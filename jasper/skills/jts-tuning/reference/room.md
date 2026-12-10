@@ -1,8 +1,10 @@
 # Room stage
 
-The room is measured where it is heard: at the seat, ungated, with the applied
+The room is measured where it is heard: at the seat (the listening place),
+with the microphone at several seat spots around it, ungated, with the applied
 speaker tune playing and bass and room off. The room fit and the bass boost are
-designed together on the same seat takes.
+designed together on the same seat takes. The room fit sits on top of the bass
+boost, so choose the bass target before you accept a room fit.
 
 ## What a room can and cannot fix
 
@@ -18,20 +20,21 @@ designed together on the same seat takes.
 
 ## Reading the seat facts
 
-- The seat curve is the median, in dB, over the seats. It resists one odd seat.
-  It is a trend, never a target for one seat.
-- A feature most seats share is the room's. A feature one seat shows is that
-  seat's. The facts give how many seats show each peak and dip.
-- A large spread between seats supports less correction.
-- Three seats make a noisy spread. With 0.3 m between them they act almost as
-  one point below about 150 Hz.
+- The seat curve is the median, in dB, over the seat spots. It resists one odd
+  spot. It is a trend, never a target for one spot.
+- A feature most seat spots share is the room's. A feature one spot shows is
+  that spot's. The facts give how many spots show each peak and dip.
+- A large spread between seat spots supports less correction.
+- Three seat spots make a noisy spread. With 0.3 m between them they act almost
+  as one point below about 150 Hz.
 - Near the low edge of the sweep, where the level is 10 to 15 dB down, one take
   can swing by about 4 dB.
-- A long decay in one band marks a mode that rings.
+- A long decay in one band marks a mode that rings. Late energy at a seat spot
+  describes that modal decay, not early arrivals.
 
 ## Peaks: cut them
 
-Room correction is mostly cuts.
+Room correction is mostly cuts. A boost must be wide; a cut may be narrow.
 
 - Shape the cut to the feature. Read its band and width first.
 - A peak wider than about half an octave is usually several modes side by side.
@@ -41,8 +44,8 @@ Room correction is mostly cuts.
   octave on each side. On one test cabinet two narrow bells cut a 47 to 67 Hz
   peak as deep as one wide bell, and the shoulders lost 0 to 1 dB instead of
   1 to 3 dB.
-- A bell's skirt is electrical, so it is the same at every seat. A change next
-  to the feature that differs between seats is noise or the room, not the
+- A bell's skirt is electrical, so it is the same at every seat spot. A change
+  next to the feature that differs between spots is noise or the room, not the
   filter.
 - Filters that overlap add. Check the whole composed response.
 - Let the correction fade toward the ceiling. Do not end it at a sharp edge.
@@ -50,31 +53,33 @@ Room correction is mostly cuts.
 ## Dips: usually leave them
 
 - A narrow or deep dip is a null: two paths cancel. No amount of boost fills
-  it; the boost only spends headroom and harms the seats where the dip is
-  absent. The facts tag a likely null.
+  it; the boost only spends headroom and harms the seat spots where the dip is
+  absent. When the facts tag a likely null, weigh the tag; when they do not,
+  use the signs on this page.
 - A dip near the frequency the wall prior names comes from the wall behind the
-  speaker. Boost does not fill it. A cardioid rear stage can.
-- Boost only a wide, moderate dip that every seat shows at about the same
+  speaker. Boost does not fill it. A cardioid rear stage can. A seat dip is a
+  front-wall dip only when the wall geometry is declared.
+- Boost only a wide, moderate dip that every seat spot shows at about the same
   depth. Products disagree here: some add wide boosts at 100 to 300 Hz, some
   never boost. Above about 300 Hz, fix only broad trends.
 - When in doubt, put the dip on the brief's skip list rather than boost into it.
-- A boost into a dip that changes with the seat is a mistake even when the
+- A boost into a dip that changes from spot to spot is a mistake even when the
   median looks good.
 
 ## The brief and a good result
 
 The brief: ceiling, maximum boost, cuts only or not, features to skip, filter
-count. Start with cuts only when the seats disagree.
+count. Start with cuts only when the seat spots disagree.
 
 A good room result, predicted and then measured:
 
-- The median residual is below the seat spread.
-- No boost goes into a dip that changes with the seat.
+- The median residual is below the spread between seat spots.
+- No boost goes into a dip that changes from spot to spot.
 - Nothing is corrected above the ceiling.
 
 A prediction can choose which document to play. It cannot prove the sound.
-Play the base and the finalists at the same seats in one visit, then let the
-person listen.
+Play the base and the finalists at the same seat spots in one visit, then let
+the person listen.
 
 ## When the room must be redone
 

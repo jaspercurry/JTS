@@ -20,12 +20,14 @@ looks like a response error, and EQ fitted to the old timing hides it.
 - No source gives a number for the corner. It is a trade: a lower corner
   strains the tweeter; a higher corner lets the woofer beam (narrow its
   coverage) before the hand-over. That trade is yours, with the person.
-- Code forecasts each corner and order: flatness of the sum, the reverse-null
-  depth, where the woofer starts to beam, tweeter distortion near the corner,
-  the headroom change. Use the forecast to make a shortlist. Distortion is not
-  linear: measure 2 or 3 finalists at a real level.
-- A corner above the woofer's declared band is an advisory. A lower tweeter
-  corner or slope than declared is refused.
+- The forecast for each corner and order shows what code can predict, at
+  least the flatness of the sum. Judge the rest (null depth, beaming, tweeter
+  strain, headroom) from the facts and the takes. Use the forecast to make a
+  shortlist. Distortion is not linear: measure 2 or 3 finalists at a real level.
+- A corner above the woofer's declared band asks the woofer to play where it
+  beams and may break up (its cone stops moving as one piece). The answer shows
+  the number and says whether code accepts it. A tweeter corner or slope below
+  the declared one is refused.
 - Do not make the sound power flat because the on-axis target is flat. A
   speaker's coverage narrows with frequency, so the two curves differ.
 - Missing vertical spots cannot show vertical behaviour.
@@ -52,6 +54,8 @@ asked for a new reading or a value; the saved timing carries forward.
   Read the gap before you blame timing.
 - When the predicted sum and the measured sum differ, report it. Do not call a
   predicted delay confirmed.
+- Never infer a summed delay or a polarity from driver magnitudes. Only the
+  complex sum counts: equal magnitudes can still sum differently.
 
 ## Trims
 
@@ -66,9 +70,10 @@ asked for a new reading or a value; the saved timing carries forward.
 ## Linearization
 
 Speaker resonances are minimum phase, so a matched cut fixes both the level and
-the ringing. Correct the driver, not the room or the take.
+the ringing. Correct the driver, not the room or the take. Read only above the
+trusted floor.
 
-**Cut peaks. Leave dips.** A broad, low-Q peak can be heard at about a quarter
+**Cut peaks. Leave dips.** A boost must be wide; a cut may be narrow. A broad, low-Q peak can be heard at about a quarter
 of a dB. A narrow, high-Q peak can need about 10 dB before it is heard. Both
 depend on the music. Cuts cost nothing. A boost spends headroom, which is
 maximum loudness.
@@ -99,6 +104,6 @@ count. Then review the fit:
 - Spread across spots near 1 dB or less over the crossover octave is a working
   cue for a sound crossover, not a pass mark.
 
-A speaker document can be applied with no trial. Play a trial only when a
+A saved speaker tune can be applied with no trial. Play a trial only when a
 measured comparison could change your choice; then play the finalists in one
 round and apply the winner. Re-do the room stage after the speaker tune changes.
