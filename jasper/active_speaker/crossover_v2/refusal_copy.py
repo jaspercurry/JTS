@@ -574,7 +574,7 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
         "composition_topology_required": "The hardware topology section cannot be cleared.",
         "driver_expectation_malformed": "The declared tilt is not a finite number inside its bound.",
         "driver_filter_malformed": "A driver filter, or the filter list, is not in the shape or the range the contract allows.",
-        "driver_filter_outside_passband": "A driver filter boosts below the band its driver declares.",
+        "driver_filter_outside_passband": "A driver filter boosts below the lowest frequency its driver takes a boost.",
         "driver_gain_below_protection_floor": "A driver's boosts add more than the limit below its declared "
                                               "protection floor.",
         "driver_prescription_malformed": "The driver document is not in the shape the contract allows.",

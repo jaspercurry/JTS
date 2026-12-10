@@ -8,9 +8,9 @@ The per-driver intake for the prescriber loop; :mod:`.blend_prescription`
 owns the sibling door onto the SUMMED region (same lifecycle, exception type
 and packet-fingerprint anchoring). The band is
 the DRIVER's declared band (:func:`~jasper.active_speaker.driver_safety.driver_passbands_from_safety_profile`), not
-the crossover region. The band bounds a boost only (ADR-0367): a boost below
-its lower edge, the declared protection floor, is refused; every taste
-threshold is an advisory in the receipt (ADR-0461).
+the crossover region. A boost below the declared protection floor is refused;
+a boost outside the band, and every other taste threshold, is an advisory in
+the receipt (ADR-0461, ADR-0472).
 """
 
 from __future__ import annotations
@@ -118,12 +118,13 @@ FILTER_MALFORMED = "driver_filter_malformed"
 FILTER_COUNT_EXCEEDED = "driver_filter_count_exceeded"
 ROLE_UNKNOWN = "driver_role_unknown"
 PASSBAND_UNAVAILABLE = "driver_passband_unavailable"
-#: A boost below its role's band floor: a hard limit (the declared protection floor).
+#: A boost below its role's declared protection floor: a hard limit (ADR-0472).
 FILTER_OUTSIDE_PASSBAND = "driver_filter_outside_passband"
 #: The same floor judged on the composed chain (ADR-0462): a hard limit.
 GAIN_BELOW_PROTECTION_FLOOR = "driver_gain_below_protection_floor"
 FILTER_Q_OUT_OF_RANGE = "driver_filter_q_out_of_range"
 BOOST_ABOVE_PASSBAND = "driver_boost_above_passband"
+BOOST_BELOW_PASSBAND = "driver_boost_below_passband"
 TRIM_PIN_MALFORMED = "driver_trim_pin_malformed"
 #: A pinned trim that differs from the base tune's; ``value`` is the change, dB. See ADR-0466.
 DRIVER_TRIM_CHANGED = "driver_trim_changed"
@@ -144,7 +145,8 @@ DRIVER_PRESCRIPTION_REFUSAL_REASONS = frozenset({
     DRIVER_EXPECTATION_MALFORMED,
 })
 #: The driver's taste rules: each is reported, never refused. See ADR-0461.
-DRIVER_ADVISORY_CODES = frozenset({FILTER_COUNT_EXCEEDED, FILTER_Q_OUT_OF_RANGE, BOOST_ABOVE_PASSBAND, DRIVER_TRIM_CHANGED})
+DRIVER_ADVISORY_CODES = frozenset({
+    FILTER_COUNT_EXCEEDED, FILTER_Q_OUT_OF_RANGE, BOOST_ABOVE_PASSBAND, BOOST_BELOW_PASSBAND, DRIVER_TRIM_CHANGED})
 
 #: Top-level fields a proposal may carry. Anything else is refused rather
 #: than ignored: a misspelled ``filters`` that silently dropped the whole
@@ -407,14 +409,16 @@ def check_driver_bounds(
     filters: tuple[dict[str, Any], ...],
     passbands: DriverPassbands,
     branch_roles: Collection[str],
+    floors: Mapping[str, float] | None = None,
 ) -> tuple[str, list[Advisory]]:
-    """Refuse a shape the DSP cannot realise and a boost below its role's band;
-    advise on each taste threshold. Returns the class the gains add up to:
-    ``"boost"`` when any gain is positive, else ``"cut"``.
+    """Refuse a shape the DSP cannot realise and a boost below its role's
+    declared protection floor; advise on each taste threshold. Returns the class
+    the gains add up to: ``"boost"`` when any gain is positive, else ``"cut"``.
 
-    Only a boost is bounded by its role's band (ADR-0367). The band's lower
-    edge is the declared protection floor where one is declared, so a boost
-    below it stays refused; past its upper edge a boost is advised (ADR-0461).
+    Only a boost is judged against its role's band (ADR-0367); outside it a
+    boost is advised (ADR-0472). ``floors`` is
+    :func:`driver_protection_floors_from_safety_profile`; ``None`` (the fit's
+    judge) makes the band's lower edge refuse instead.
     """
     advisories = [
         _advise(FILTER_COUNT_EXCEEDED, {"role": role}, count, DRIVER_MAX_FILTERS_PER_ROLE, "filters")
@@ -461,18 +465,21 @@ def check_driver_bounds(
                 role=role,
             )
         lo, hi = band
-        if freq < lo:
+        refused_below = lo if floors is None else floors.get(role)
+        if refused_below is not None and freq < refused_below:
             refuse(
                 FILTER_OUTSIDE_PASSBAND,
-                f"filter {position} boosts at {freq:.1f} Hz, below the {role}'s own "
-                f"declared band {lo:.1f}-{hi:.1f} Hz",
+                f"filter {position} boosts at {freq:.1f} Hz, below {refused_below:.1f} Hz, "
+                f"the lowest frequency the {role} takes a boost",
                 role=role,
                 value=freq,
-                limit=lo,
+                limit=refused_below,
                 unit="Hz",
                 passband_hz=[lo, hi],
             )
         at = {"role": role, "filter": position, "freq_hz": freq}
+        if freq < lo:
+            advisories.append(_advise(BOOST_BELOW_PASSBAND, at, freq, lo, "Hz"))
         if freq > hi:
             advisories.append(_advise(BOOST_ABOVE_PASSBAND, at, freq, hi, "Hz"))
         if q > DRIVER_MAX_BOOST_Q:
@@ -769,7 +776,7 @@ def read_driver_prescription(
     declared_tilt = _declared_tilt(raw)
 
     passbands = dict(passbands_hz or {})
-    prescription_class, advisories = check_driver_bounds(filters, passbands, speaker_roles)
+    prescription_class, advisories = check_driver_bounds(filters, passbands, speaker_roles, protection_floors_hz)
     check_protection_floor(filters, passbands, protection_floors_hz)
     # A pin beside filters names one of their roles (_parse_pinned_trim), and
     # check_driver_bounds has judged those.
@@ -950,14 +957,12 @@ def driver_prescription_response_format() -> dict[str, Any]:
             ),
             "boost_headroom": "Per-role bounds.boost_headroom in the speaker contract",
             "freq_must_be_inside": (
-                "for a BOOST, at or above the lower edge of the named role's own "
-                "band in the packet's drivers block — the driver's published "
-                "response range, floored by any protective high-pass it "
-                "declares and capped by any protective low-pass. A boost above "
-                "the upper edge is advised. A cut outside that band, or on a "
-                "speaker that declares none, is admitted and counted onto "
-                "prescription.cuts_outside_passband (ADR-0367). Every filter, "
-                "cut or boost, must sit within freq_hz (ADR-0374)"
+                "a BOOST centred below its role's boost_floor_hz (a declared "
+                "protective high-pass) is refused; outside its passbands_hz "
+                "(the published range, narrowed by declared protection) it is "
+                "advised; on a role with no band it is refused. A cut outside "
+                "the band is counted onto prescription.cuts_outside_passband "
+                "(ADR-0367). Every filter sits within freq_hz (ADR-0374)"
             ),
             "boost_gain_below_protection_floor": (
                 "for a role with a declared protective high-pass, its boosts "
@@ -988,6 +993,7 @@ def driver_prescription_response_format() -> dict[str, Any]:
             "max_filters_per_role": DRIVER_MAX_FILTERS_PER_ROLE,
             "q_max_boost": DRIVER_MAX_BOOST_Q,
             "boost_above_passband": "the upper edge of the named role's own band",
+            "boost_below_passband": "the lower edge of the named role's own band",
         },
         "advisories": (
             "a choice past an advisory threshold is accepted; the section "
@@ -1010,7 +1016,7 @@ def driver_prescription_response_format() -> dict[str, Any]:
                 "COST: a boost spends maximum SPL, up to the speaker contract's "
                 "boost_headroom_rule — which is also why a boost is the one "
                 "sign advised past a WIDTH (q_max_boost) and bounded by its "
-                "role's declared band. "
+                "role's declared protection floor. "
                 "Boost no deeper than the dip the verdict measured (its "
                 "depth_db is in the packet) — nothing refuses a deeper one, "
                 "and nothing makes it work either"

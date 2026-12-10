@@ -904,9 +904,9 @@ def test_whenever_the_door_accepts_the_chain_stays_under_the_limit():
 
 
 @pytest.mark.parametrize(("filters", "passbands", "floors", "reason"), [
-    # A band edge below the declared floor: a bell between them counts with its full gain.
+    # A band edge below the declared floor: the bell is below the floor, so the corner test answers first.
     pytest.param([_boost(freq=1800.0, q=30.0, gain=20.0)], _BANDS, {"tweeter": 3000.0},
-                 dp.GAIN_BELOW_PROTECTION_FLOOR, id="bell below the limit, band edge below the floor"),
+                 dp.FILTER_OUTSIDE_PASSBAND, id="bell below the limit, band edge below the floor"),
     pytest.param([_shelf("Lowshelf", _FLOOR_HZ, SIGNIFICANT_GAIN_DB)], _BANDS, _FIXTURE_FLOORS, None,
                  id="bound exactly at the limit"),
     pytest.param([_shelf("Lowshelf", _FLOOR_HZ, SIGNIFICANT_GAIN_DB + 1e-7)], _BANDS, _FIXTURE_FLOORS,
@@ -988,6 +988,62 @@ def test_a_role_with_no_declared_floor_keeps_the_corner_test_alone():
     """A woofer's baffle-step low shelf lifts 20 Hz and is accepted: it declares no protective high-pass."""
     assert "woofer" not in _FIXTURE_FLOORS
     assert _judge_floor([_shelf("Lowshelf", 300.0, 3.0, role="woofer")]).prescription_class == "boost"
+
+
+def test_the_floor_bound_reads_the_floor_when_the_band_edge_is_below_it():
+    """ADR-0462: a bell between the band edge and the floor counts with its full gain, whatever the corner test does."""
+    with pytest.raises(BlendPrescriptionRefused) as excinfo:
+        dp.check_protection_floor((_boost(freq=1800.0, q=30.0, gain=20.0),), _BANDS, {"tweeter": 3000.0})
+    assert excinfo.value.reason == dp.GAIN_BELOW_PROTECTION_FLOOR
+
+
+_BELOW_EDGE = {"recommended_highpass_hz": 1200.0, "measurement_band_hz": [1600, 20000]}
+_TWO_FLOORS = ({"recommended_highpass_hz": 1200.0, "measurement_band_hz": [2000, 20000]},
+               {"recommended_highpass_hz": 1400.0, "measurement_band_hz": [2000, 20000]})
+
+
+@pytest.mark.parametrize(("tweeters", "role", "freq", "verdict", "limit"), [
+    # A declared floor below the band's edge: refused below the floor, advised between floor and edge.
+    pytest.param((_BELOW_EDGE,), "tweeter", 1000.0, dp.FILTER_OUTSIDE_PASSBAND, 1200.0, id="below edge: under floor"),
+    pytest.param((_BELOW_EDGE,), "tweeter", 1199.9, dp.FILTER_OUTSIDE_PASSBAND, 1200.0,
+                 id="below edge: hair under floor"),
+    pytest.param((_BELOW_EDGE,), "tweeter", 1200.0, dp.BOOST_BELOW_PASSBAND, 1600.0, id="below edge: on the floor"),
+    pytest.param((_BELOW_EDGE,), "tweeter", 1599.9, dp.BOOST_BELOW_PASSBAND, 1600.0, id="below edge: hair under edge"),
+    pytest.param((_BELOW_EDGE,), "tweeter", 1600.0, None, None, id="below edge: on the edge"),
+    # The floor equal to the band's edge: no advisory zone.
+    pytest.param((_floor(1600.0),), "tweeter", 1599.9, dp.FILTER_OUTSIDE_PASSBAND, 1600.0, id="at edge: hair under"),
+    pytest.param((_floor(1600.0),), "tweeter", 1600.0, None, None, id="at edge: on it"),
+    # Two targets, two floors: the highest refuses.
+    pytest.param(_TWO_FLOORS, "tweeter", 1300.0, dp.FILTER_OUTSIDE_PASSBAND, 1400.0, id="two floors: between them"),
+    pytest.param(_TWO_FLOORS, "tweeter", 1400.0, dp.BOOST_BELOW_PASSBAND, 2000.0, id="two floors: on the higher"),
+    # No declared floor (the woofer): every boost below the edge is advised.
+    pytest.param((_floor(1600.0),), "woofer", 20.0, dp.BOOST_BELOW_PASSBAND, 40.0, id="no floor: far under edge"),
+    pytest.param((_floor(1600.0),), "woofer", 39.9, dp.BOOST_BELOW_PASSBAND, 40.0, id="no floor: hair under edge"),
+    pytest.param((_floor(1600.0),), "woofer", 40.0, None, None, id="no floor: on the edge"),
+    # No readable band: refused, floor or not.
+    pytest.param((_floor(1600.0), _UNREADABLE_RIGHT), "tweeter", 5000.0, dp.PASSBAND_UNAVAILABLE, None, id="no band"),
+])
+def test_a_boost_is_refused_below_the_floor_and_advised_below_the_band(tweeters, role, freq, verdict, limit):
+    """ADR-0472: below a declared protection floor a boost is refused; below the band's low edge, advised."""
+    profile = _stereo_profile(tweeters[0], tweeters[-1], reverse=False)
+    document = _document([_boost(role=role, freq=freq, q=8.0, gain=0.4)], {"packet_fingerprint": "fp"})
+
+    def judge() -> Any:
+        return read_driver_prescription(
+            document, packet_fingerprint="fp", passbands_hz=driver_passbands_from_safety_profile(profile),
+            incumbent_filters=None, speaker_roles=SPEAKER_ROLES,
+            protection_floors_hz=dp.driver_protection_floors_from_safety_profile(profile))
+    if verdict in (dp.FILTER_OUTSIDE_PASSBAND, dp.PASSBAND_UNAVAILABLE):
+        with pytest.raises(BlendPrescriptionRefused) as excinfo:
+            judge()
+        assert excinfo.value.reason == verdict
+        if limit is not None:
+            evidence = excinfo.value.evidence
+            assert (evidence["value"], evidence["limit"], evidence["unit"]) == (freq, limit, "Hz")
+        return
+    assert judge().to_dict()["advisories"] == ([] if verdict is None else [{
+        "code": verdict, "section": "driver", "at": {"role": role, "filter": 0, "freq_hz": freq},
+        "value": freq, "limit": limit, "unit": "Hz"}])
 
 
 def test_a_set_the_fit_engine_admits_passes_the_floor():
