@@ -212,8 +212,9 @@ def role_answers(branches: BranchFits, briefs: Mapping[str, Mapping[str, Any]], 
     for role, fit in branches.fits.items():
         envelope, leave = branches.envelopes[role], leave_bands_hz(briefs[role])
         moving = [band for band in (clouds[role].excluded_bands_hz if role in clouds else ()) if band not in leave]
-        held = [_row(one, LEFT_BY_BRIEF if one.code == ReasonCode.LIMITED_BY_SPATIAL_EXCLUSION.value and any(
-            lo <= one.filter.freq <= hi for lo, hi in leave) else None) for one in fit.held]
+        moved = spatial_exclusion_limit(envelope.freqs_hz, moving) <= 0.0
+        held = [_row(one, LEFT_BY_BRIEF if one.code == ReasonCode.LIMITED_BY_SPATIAL_EXCLUSION.value and not moved[
+            np.argmin(np.abs(envelope.freqs_hz - one.filter.freq))] else None) for one in fit.held]
         roles[role] = {**role_result(fit), "uncorrected_hz": uncorrected_hz(fit, envelope, radiating.get(role), leave, moving),
                        **({"held": [*held, *verdicts.get(role, ())]} if held or verdicts.get(role) else {}),
                        **({"left": [{"hz": list(band), "changed_db": _changed_db(fit, band)} for band in leave]} if leave else {})}

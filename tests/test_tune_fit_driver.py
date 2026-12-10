@@ -243,7 +243,8 @@ def test_facts_names_the_driver_fit_first_for_a_speaker_round_that_kept_a_driver
     for series in packet["series"]:
         series["selected"] = False
     unkept = round_facts(packet, banked_at=None, stage="speaker", fit_stages=("driver",))
-    assert shlex.split(unkept["next"][0]["call"])[2:4] == ["plan", "--program"]
+    calls = [shlex.split(row["call"])[2:4] for row in (*unkept["missing"], *unkept["next"])]
+    assert ["plan", "--program"] in calls and ["fit", "driver"] not in calls
 
 
 def test_a_peak_the_fit_may_not_cut_does_not_end_the_search(capsys, tmp_path):
@@ -310,6 +311,9 @@ def test_a_narrow_left_band_on_a_curve_above_target_on_both_sides_costs_only_the
     inside = [hz for hz in cuts(default) if band[0] <= hz <= band[1]]
     assert inside and len(cuts(answer)) == len(cuts(default)) - len(inside)
     assert not any(band[0] <= hz <= band[1] for hz in cuts(answer))
+    woofer = answer["roles"]["woofer"]
+    assert "envelope_limited_by_spatial_exclusion" not in {
+        *(row["code"] for row in woofer["held"]), *(row["reason"] for row in woofer["uncorrected_hz"])}
 
 
 def test_a_boost_the_fit_held_back_is_listed_with_its_code_and_numbers(capsys, tmp_path):
