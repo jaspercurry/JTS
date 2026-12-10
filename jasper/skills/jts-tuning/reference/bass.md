@@ -43,6 +43,9 @@ choose the bass target before you accept a room fit.
 `jts-tune fit bass --round <id>` prints the price list. Pick the target with
 the person (how deep against how loud) and the threshold from the recipe
 below. Distrust a seat-fit source when the spread is wide or a Q is high.
+A `delta_highpass_hz` nearer the target drives the cone less below 20 Hz, at
+a little depth. Lower `detector_lowpass_hz` only where the chain already cuts
+above it.
 
 ## Recipe: the compressor threshold
 

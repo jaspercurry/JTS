@@ -145,7 +145,7 @@ BASS_BRIEF: dict[str, tuple[str, Any]] = {
     "threshold_dbfs": (f"dBFS at the woofer output, at most {COMPRESSOR_THRESHOLD_DBFS_MAX:g}",
                        From("none: the engineer's, from the amplifier (docs bass)")),
     "detector_lowpass_hz": ("Hz, above 0", From("the source corner, rounded up to a whole hertz")),
-    "delta_highpass_hz": ("Hz, above 0", From("target_hz/2^(1/3)")),
+    "delta_highpass_hz": ("Hz, above 0", From("target_hz/2^(1/3), to 0.1 Hz")),
 }
 #: The engineer's two choices: without both the answer prices targets and makes no section.
 BASS_CHOICES = ("target_hz", "threshold_dbfs")
