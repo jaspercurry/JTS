@@ -324,7 +324,8 @@ def test_preflight_issues(change, code):
     elif change == "mover":
         facts = replace(facts, mover="arm")
     elif change == "mic":
-        facts = replace(facts, mic_present=False)
+        # No device, so no sensitivity read off it: the missing microphone is the one blocker.
+        facts = replace(facts, mic_present=False, mic_sensitivity=None)
     elif change == "identity":
         facts = replace(facts, mic_identified=False)
     elif change in {"stop", "context"}:
