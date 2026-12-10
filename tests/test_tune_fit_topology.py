@@ -131,7 +131,8 @@ def test_the_ladder_keeps_its_floor_its_base_and_its_cap(floor, ceiling, base):
 
 
 def _round_dir(tmp_path: Path) -> Path:
-    return next(tmp_path.glob("campaigns/*"))
+    # A banked round holds bundle/; an authored base published beside it does not, and glob order is the filesystem's.
+    return next(tmp_path.glob("campaigns/*/bundle")).parent
 
 
 def _with_corner_evidence(tmp_path: Path, *, ungated: bool = True, gap: bool = True, timing_take: bool = True,
