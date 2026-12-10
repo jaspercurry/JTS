@@ -568,7 +568,8 @@ def test_room_preview_reports_margins_and_residual_without_banking(tmp_path, cap
     }
     # The two numbers a model judges by without the file: the worst residual and the largest change, in band.
     inside = (np.array(median["freqs_hz"]) >= band_hz[0]) & (np.array(median["freqs_hz"]) <= band_hz[1])
-    off = np.array(preview["residual"]["sides"]["mono"]) - value.level_reference_db
+    # The residual is level-normalised already: no second level offset.
+    off = np.array(preview["residual"]["sides"]["mono"])
     worst = np.flatnonzero(inside)[np.argmax(np.abs(off[inside]))]
     assert answer["extremes"]["mono"]["largest_residual"] == {
         "db": pytest.approx(off[worst], abs=0.01), "hz": pytest.approx(median["freqs_hz"][worst], abs=0.1)}
