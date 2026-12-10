@@ -146,9 +146,13 @@ def test_candidate_requires_trims_for_every_role():
     assert excinfo.value.code == "role_attenuations_incomplete"
 
 
-def test_candidate_rejects_positive_attenuation():
+@pytest.mark.parametrize("trim,refused", [(0.0, False), (0.01, True), (3.0, True)])
+def test_candidate_rejects_positive_attenuation(trim, refused):
+    if not refused:
+        assert _candidate(trims={"woofer": 0.0, "tweeter": trim}).role_attenuations_db["tweeter"] == trim
+        return
     with pytest.raises(MeasuredCrossoverCandidateError) as excinfo:
-        _candidate(trims={"woofer": 0.0, "tweeter": 3.0})
+        _candidate(trims={"woofer": 0.0, "tweeter": trim})
     assert excinfo.value.code == "attenuation_out_of_range"
 
 

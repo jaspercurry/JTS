@@ -329,7 +329,8 @@ def _cmd_document(args: argparse.Namespace) -> int:
             fields.update(resolution=candidate.analysis["resolution"], contract_current=(currency or {}).get("contract_current"),
                           next=[_next("save", args.document, *_on(args, read), why="bank this tune")])
         else:
-            fields["advisories"] = [advisory for receipt in receipts.values() for advisory in receipt.get("advisories", [])]
+            if advisories := [advisory for receipt in receipts.values() for advisory in receipt.get("advisories", [])]:
+                fields["advisories"] = advisories
             try:
                 fields["out"] = publish_authored_candidate(candidate, root=root).path
             except (OSError, BundleError) as exc:

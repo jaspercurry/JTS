@@ -433,9 +433,10 @@ def reset_prescription_document(
 
 def _with_trim_moves(receipt: Mapping[str, Any], base_trims: Mapping[str, float],
                      pins: Mapping[str, float]) -> Mapping[str, Any]:
-    """The driver receipt with one advisory per role whose pinned trim differs from the base's."""
-    moves = [advise("driver", DRIVER_TRIM_CHANGED, {"role": role, "from_db": was, "to_db": db}, db - was, 0.0, "dB").to_dict()
-             for role, db in sorted(pins.items()) if round(db - (was := base_trims.get(role, 0.0)), 2)]
+    """The driver receipt with one advisory per role whose pinned trim differs from the base's at 0.01 dB."""
+    rounded = {role: (round(base_trims.get(role, 0.0), 2), round(db, 2)) for role, db in sorted(pins.items())}
+    moves = [advise("driver", DRIVER_TRIM_CHANGED, {"role": role, "from_db": was, "to_db": now},
+                    round(now - was, 2), 0.0, "dB").to_dict() for role, (was, now) in rounded.items() if now != was]
     return {**receipt, "advisories": [*receipt["advisories"], *moves]} if moves else receipt
 
 

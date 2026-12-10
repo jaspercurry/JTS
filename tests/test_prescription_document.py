@@ -213,18 +213,20 @@ def test_an_empty_driver_section_keeps_the_trims_and_makes_the_filters_off_tune(
     assert children[0].analysis["evidence"]["prescriptions"]["driver"]["advisories"] == []
 
 
-@pytest.mark.parametrize("pin,moved", [({"tweeter": -9.5}, True), ({"tweeter": -3.5}, False)])
-def test_a_trim_pin_that_moves_a_trim_is_advised(base, bank, tmp_path, capsys, pin, moved):
+@pytest.mark.parametrize("move,shown", [(-6.0, (-9.5, -6.0)), (0.006, (-3.49, 0.01)), (0.004, None), (0.0, None)])
+def test_a_trim_pin_that_moves_a_trim_is_advised_at_its_rounded_size(base, bank, tmp_path, capsys, move, shown):
     was = base.candidate.role_attenuations_db["tweeter"]
+    assert was == -3.5
     path = tmp_path / "driver.json"
-    path.write_text(json.dumps(document(base.fingerprint, {"driver": {"filters": [], "pinned_trim_db": pin}})))
+    path.write_text(json.dumps(document(base.fingerprint, {"driver": {"filters": [], "pinned_trim_db": {"tweeter": was + move}}})))
     assert tune.main(["check", str(path), "--root", str(bank)]) == 0
     advisories = json.loads(capsys.readouterr().out)["sections"]["driver"]["advisories"]
-    expected = [{"code": "driver_trim_changed", "section": "driver",
-                 "at": {"role": "tweeter", "from_db": was, "to_db": -9.5}, "value": -9.5 - was, "limit": 0.0, "unit": "dB"}]
-    assert advisories == (expected if moved else [])
+    expected = [{"code": "driver_trim_changed", "section": "driver", "at": {"role": "tweeter", "from_db": was, "to_db": shown[0]},
+                 "value": shown[1], "limit": 0.0, "unit": "dB"}] if shown else []
+    assert advisories == expected
     assert tune.main(["save", str(path), "--root", str(bank)]) == 0
-    assert json.loads(capsys.readouterr().out)["advisories"] == advisories
+    saved = json.loads(capsys.readouterr().out)
+    assert saved.get("advisories") == (expected or None) and ("advisories" in saved) is bool(shown)
 
 
 @pytest.mark.parametrize("sections,judged,floor", [
