@@ -404,6 +404,8 @@ def _room(raw: Mapping[str, Any], persistence: Mapping[str, Any],
     }
     result["bounds"].update(ceiling_hz=None, ceiling_source=None, freqs_hz=None,
                             spatial_support=None, sides=sides)
+    if sides and len(sides) > 1:
+        result["bounds"]["sides_must_be_equal"] = True  # See ADR-0467
     result[ADVISORY_THRESHOLDS_KEY].update(band_hz=None, cut_floor_db=None, boost_cap_db=None,
                                            taper_knee_hz=None, admit_boost=None)
     if raw.get("code") == SET_REQUIRED:

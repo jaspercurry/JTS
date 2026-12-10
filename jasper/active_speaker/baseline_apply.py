@@ -37,6 +37,7 @@ async def load_composed_graph(
     audition: bool = False,
     record: Literal["apply", "sound"] | None = "apply",
     sound_filter_count: int | None = None,
+    applied_at: str | None = None,
 ) -> AsyncIterator[tuple[DspApplyState, dict[str, Any]]]:
     from jasper.sound.camilla_yaml import extract_room_peqs_from_config_text, sound_audition_config_path  # lazy: sound graph metadata
 
@@ -74,7 +75,7 @@ async def load_composed_graph(
             persist=persist, sound_filter_count=sound_filter_count,
         )
         if record == "apply":
-            applied = persist_applied_baseline_profile(applied, apply_state=state.to_dict())
+            applied = persist_applied_baseline_profile(applied, apply_state=state.to_dict(), applied_at=applied_at)
         elif record == "sound":
             saved = load_baseline_profile_state() or {}
             if saved.get("status") == "applied":

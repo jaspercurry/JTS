@@ -668,9 +668,9 @@ def _room_correction(**overrides: object) -> dict:
             "stereo",
             {"sides": {
                 "left": [{"freq": 45.0, "q": 3.0, "gain": -4.0}],
-                "right": [{"freq": 45.0, "q": 3.0, "gain": -4.0}],
+                "right": [{"freq": 46.0, "q": 3.0, "gain": -4.0}],
             }},
-            id="a_layout_with_more_than_one_side",
+            id="sides_that_carry_different_lists",
         ),
     ],
 )
@@ -721,8 +721,13 @@ def test_non_empty_room_correction_is_fingerprinted_and_tamper_protected():
     assert excinfo.value.code == "candidate_tampered"
 
 
-def test_candidate_room_peqs_are_the_first_declared_sides_filters():
-    candidate = _candidate(room_correction=_room_correction())
+@pytest.mark.parametrize("layout", ["mono", "stereo"])
+def test_candidate_room_peqs_are_the_one_list_every_side_carries(layout):
+    """A two-sided layout carries equal lists and plays them as one (ADR-0467)."""
+    filters = _room_correction()["sides"]["mono"]
+    sides = {"mono": filters} if layout == "mono" else {"left": filters, "right": filters}
+    candidate = _candidate(
+        preset=_preset(layout), room_correction=_room_correction(sides=sides))
     expected = (
         PeqFilter(freq=45.0, q=3.0, gain=-4.0),
         PeqFilter(freq=120.0, q=2.0, gain=-2.0),

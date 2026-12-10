@@ -15,9 +15,12 @@ from typing import Any
 
 import numpy as np
 import pytest
+import yaml
 
+from jasper.active_speaker.baseline_record import recomposition_snapshot_for
 from jasper.active_speaker.bundles import mark_state
-from jasper.active_speaker.candidate_bank import publish_authored_candidate
+from jasper.active_speaker.candidate_bank import find_banked_candidate, publish_authored_candidate
+from jasper.active_speaker.candidate_parts import program_charge_db
 from jasper.active_speaker.crossover_v2.prescription_contract import room_analysis_bounds
 from jasper.active_speaker.crossover_v2.record_index import measurement_documents
 from jasper.active_speaker.crossover_v2.room_fit import fit_room, room_brief
@@ -26,18 +29,29 @@ from jasper.active_speaker.crossover_v2.room_prescription import (
     room_prescription_response_format,
 )
 from jasper.active_speaker.crossover_v2.room_analysis import room_composition
-from jasper.active_speaker.crossover_v2.round_inputs import round_inputs
+from jasper.active_speaker.crossover_v2.round_inputs import round_artifact_dir, round_inputs
+from jasper.active_speaker.graph.bass_extension import desired_graph_approved, prove_desired_graph
+from jasper.active_speaker.measured_crossover_candidate import (
+    candidate_room_peqs, compile_candidate_config, prove_candidate_config,
+)
+from jasper.active_speaker.measurement_emit import compile_tuning_graph
+from jasper.active_speaker.profile import SIDES_BY_LAYOUT
 from jasper.active_speaker.round_bank import bank_round
 from jasper.active_speaker.round_bookkeeping import run_bookkeeping
 from jasper.active_speaker.tuning_calls import BIN, TUNE
 from jasper.cli import tune
 from jasper.platform.biquad import PeqFilter, total_positive_boost_db
 
+from tests.active_speaker_fixtures import (
+    _active_topology, _full_range_mono, _full_range_stereo, declared_graph_fixture, research_design_draft,
+    standard_design_draft,
+)
 from tests.crossover_v2_banked_round import SEAT_GRID_HZ, bank_seat_round
 from tests.room_median_fixture import analyzed_room_documents as analyzed_room_documents
 from tests.run_manifest_fixture import IN_ROOM_CLEARED, manifest_set, write_manifest
 from tests.test_active_speaker_measured_crossover_candidate import _candidate
 from tests.test_crossover_v2_room_prescription import _room_median
+from tests.test_crossover_v2_tuning_scope import BASS_EXTENSION
 
 SEATS = 5
 
@@ -207,3 +221,59 @@ def test_a_fit_never_breaks_its_brief_nor_draws_a_shape_refusal():
         if index % 2:
             assert not judged.cut_beyond_spread_db
             assert TAPER_VIOLATED not in {advisory.code for advisory in judged.advisories}
+
+
+#: (topology, its draft, the mono topology of the same drivers) for each two-sided layout.
+_TWO_SIDED = {
+    "full_range_stereo": (_full_range_stereo, lambda topology: research_design_draft(topology, None), _full_range_mono),
+    "active_stereo_2way": (lambda: _active_topology("stereo", "active_2_way"), standard_design_draft,
+                           lambda: _active_topology("mono", "active_2_way")),
+}
+
+
+@pytest.mark.parametrize("make_topology, equal", [(_full_range_stereo, True), (_full_range_mono, None)])
+def test_the_room_schema_says_a_two_sided_speakers_lists_must_be_equal(tmp_path, capsys, make_topology, equal):
+    topology = make_topology()
+    _, base = declared_graph_fixture(topology, research_design_draft(topology, None))
+    bank = _bank_room_round(tmp_path, _FEATURED)
+    artifact_dir, _ = round_artifact_dir(round_inputs(bank).session_dir)
+    (artifact_dir / "candidate.json").write_text(json.dumps(base.to_dict()))
+    code, answer = _run(capsys, "schema", "room", "--round", str(bank))
+    assert code == 0, answer
+    assert answer["bounds"]["sides"] == list(SIDES_BY_LAYOUT[base.source_preset.channel_map.layout])
+    assert answer["bounds"].get("sides_must_be_equal") is equal
+
+
+@pytest.mark.parametrize("bass", [False, True], ids=["room", "room_and_bass"])
+@pytest.mark.parametrize("layout", sorted(_TWO_SIDED))
+def test_a_two_sided_room_tune_plays_one_list_on_both_sides_charged_as_on_mono(tmp_path, capsys, monkeypatch, layout, bass):
+    """One list on program channels 0 and 1 before the split, proved, and charged as the same list on mono (ADR-0467)."""
+    monkeypatch.setenv("JASPER_ACTIVE_SPEAKER_SESSIONS_DIR", str(tmp_path / "sessions"))
+    make_topology, make_draft, make_mono = _TWO_SIDED[layout]
+    draft = make_draft(topology := make_topology())
+    declaration, base = declared_graph_fixture(topology, draft)
+    root, out = tmp_path / "candidates", tmp_path / "fitted.json"
+    room_round = _bank_room_round(tmp_path, _FEATURED), root, publish_authored_candidate(base, root=root).fingerprint
+    assert _fit(capsys, room_round, "--brief", '{"boost": "any"}', "--out", str(out))[0] == 0
+    on = ("--round", str(room_round[0]), "--root", str(root))
+    assert _run(capsys, "check", str(out), *on)[0] == 0
+    code, saved = _run(capsys, "save", str(out), *on)
+    assert code == 0, saved
+    tuned = find_banked_candidate(saved["candidate_fingerprint"], root=root).candidate
+    candidate = replace(tuned, bass_extension=BASS_EXTENSION) if bass else tuned
+    (filters,) = {json.dumps(side) for side in candidate.room_correction["sides"].values()}
+    graph_text = compile_tuning_graph(declaration, candidate=candidate)
+    graph = yaml.safe_load(graph_text)
+    room = [step for step in graph["pipeline"] if any(name.startswith("room_peq") for name in step.get("names", ()))]
+    assert [(step["channels"], len(step["names"])) for step in room] == [([0, 1], len(json.loads(filters)))]
+    assert graph["devices"]["volume_limit"] == 0.0
+    prove_candidate_config(candidate, compile_candidate_config(
+        candidate, playback_device="null", room_peqs=candidate_room_peqs(candidate)))
+    proof = prove_desired_graph(topology, graph_text,
+                                snapshot=recomposition_snapshot_for(candidate, declaration=declaration, design_draft=draft))
+    assert desired_graph_approved(proof), proof.issues
+    mono_topology = make_mono()
+    _, mono = declared_graph_fixture(mono_topology, make_draft(mono_topology))
+    on_mono = replace(mono, bass_extension=candidate.bass_extension,
+                      room_correction={**candidate.room_correction, "sides": {"mono": json.loads(filters)}})
+    assert program_charge_db(candidate) == program_charge_db(on_mono) > program_charge_db(replace(candidate, room_correction={}))

@@ -26,7 +26,7 @@ from jasper.active_speaker.program_headroom import written_headroom_db
 from jasper.active_speaker.state_paths import baseline_candidate_config_path, baseline_config_path
 from jasper.platform.atomic_io import CONFIG_FILE_MODE, atomic_write_text
 from jasper.dsp_control.dsp_apply import DspApplyError, dsp_writer_lock, validate_camilla_config
-from jasper.platform.json_fields import sha256_text
+from jasper.platform.json_fields import sha256_text, utc_now_iso
 from jasper.platform.log_event import log_event
 from jasper.audio_routes.output_topology_store import load_output_topology
 from jasper.sound import settings as sound_settings
@@ -80,8 +80,10 @@ async def apply_candidate(
                 raise CrossoverV2Refused("graph safety proof failed", code="baseline_graph_safety_proof_failed",
                                          issues=proof.issues)
             target = baseline_candidate_config_path(text)
+            # One instant stamps the record and its measured timing.
+            applied_at = utc_now_iso()
             prepared = baseline_record.prepare_applied_baseline_profile(banked or bank_candidate(selected), declaration=declaration, design_draft=draft,
-                config_path=target, config_sha256=sha,
+                config_path=target, config_sha256=sha, applied_at=applied_at,
                 saved_timing=(restored if restored is not None else incumbent or {}).get("timing"))
             prepared.update(issues=list(selected.analysis.get("issues") or []),
                             candidate_fingerprint=baseline_profile.baseline_candidate_fingerprint(prepared))
@@ -96,7 +98,8 @@ async def apply_candidate(
             load_config, get_current_config_path = v2state.baseline_apply_seams(camilla_factory())
             baseline_apply.apply_started(topology, prepared)
             async with baseline_apply.load_composed_graph(text, source="active_speaker_baseline_apply", profile=prepared,
-                    load_config=load_config, get_current_config_path=get_current_config_path) as (applied, profile):
+                    load_config=load_config, get_current_config_path=get_current_config_path,
+                    applied_at=applied_at) as (applied, profile):
                 with v2state.v2_state_locked(timeout_s=v2state.POST_COMMIT_STATE_LOCK_TIMEOUT_S):
                     v2state.observe_apply_success(summary)
                 update: dict[str, Any] = {"status": "unchanged"}
