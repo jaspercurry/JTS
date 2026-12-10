@@ -130,7 +130,7 @@ def _filters(answer: dict[str, Any], role: str) -> list[dict[str, Any]]:
     return [entry for entry in answer["driver"]["filters"] if entry["role"] == role]
 
 
-def test_the_default_fit_is_the_packets_fit_and_check_accepts_it_with_no_advisory(capsys, tmp_path):
+def test_the_default_fit_is_the_packets_fit_and_check_accepts_it_with_the_fits_advisory(capsys, tmp_path):
     driver_round = round_dir, bank, _ = _driver_round(tmp_path, [SHAPES])
     out = tmp_path / "fitted.json"
     code, answer = _fit(capsys, driver_round, "--out", str(out))
@@ -155,7 +155,8 @@ def test_the_default_fit_is_the_packets_fit_and_check_accepts_it_with_no_advisor
                                           "takes": 1}
     code, checked = _run(capsys, "check", str(out), "--round", str(round_dir), "--root", str(bank))
     assert code == 0, checked
-    assert checked["sections"]["driver"]["advisories"] == []
+    # One take is one microphone position: the tweeter's boost is advised at the fit and at check alike.
+    assert checked["sections"]["driver"]["advisories"] == answer["advisories"] != []
     words = shlex.split(answer["next"][0]["call"])
     assert words[:2] == ["sudo", f"{BIN}/{TUNE}"]
     parsed = tune.build_parser(resolve_rounds=False).parse_args(words[2:])
@@ -425,6 +426,34 @@ def test_a_boost_on_fewer_than_two_microphone_positions_is_advised_with_the_coun
     _, two = _fit(capsys, _driver_round(tmp_path / "two", [SHAPES, SHAPES], spots=True))
     assert any(entry["gain"] > 0 for entry in _filters(two, "tweeter"))
     assert BOOST_ON_FEW_POSITIONS not in {one["code"] for one in two["advisories"]}
+
+
+FEW = {"code": BOOST_ON_FEW_POSITIONS, "section": "driver", "at": {"role": "tweeter"}, "value": 1.0, "limit": 2.0,
+       "unit": "positions"}
+
+
+@pytest.mark.parametrize(("gain", "spots", "on_round", "advised"), [
+    (2.0, False, True, [FEW]), (-2.0, False, True, []), (2.0, True, True, []), (-2.0, False, False, []),
+])
+def test_check_advises_a_typed_boost_on_few_positions_as_the_fit_does(capsys, tmp_path, gain, spots, on_round, advised):
+    round_dir, bank, base = _driver_round(tmp_path, [SHAPES, SHAPES] if spots else [SHAPES], spots=spots)
+    path = tmp_path / "typed.json"
+    path.write_text(json.dumps({"kind": "jts_prescription", "schema": 1, "base": base, "rationale": "typed", "sections": {
+        "driver": {"filters": [{"role": "tweeter", "biquad_type": "Peaking", "freq": 9000.0, "q": 1.0, "gain": gain}]}}}))
+    code, checked = _run(capsys, "check", str(path), "--root", str(bank), *(("--round", str(round_dir)) if on_round else ()))
+    assert code == 0, checked
+    assert checked["sections"]["driver"]["advisories"] == advised
+
+
+def test_save_banks_the_candidate_check_names_and_does_not_repeat_the_fits_advisory(capsys, tmp_path):
+    round_dir, bank, _ = driver_round = _driver_round(tmp_path, [SHAPES])
+    out = tmp_path / "fitted.json"
+    _fit(capsys, driver_round, "--out", str(out))
+    _, checked = _run(capsys, "check", str(out), "--round", str(round_dir), "--root", str(bank))
+    code, saved = _run(capsys, "save", str(out), "--round", str(round_dir), "--root", str(bank))
+    assert code == 0, saved
+    assert checked["sections"]["driver"]["advisories"] == [FEW] and "advisories" not in saved
+    assert find_banked_candidate(checked["candidate_fingerprint"], root=bank) is not None
 
 
 def test_solve_pins_no_trim_when_a_solved_role_has_no_filter_to_carry_its_pin(capsys, tmp_path):
