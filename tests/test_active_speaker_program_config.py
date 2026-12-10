@@ -20,7 +20,7 @@ from jasper.active_speaker.camilla_yaml import (
     protected_neutral_program_origin,
 )
 from jasper.active_speaker.camilla_yaml.gates import _assert_program_graph_proven
-from jasper.active_speaker.branch_chain import confirmed_protection_sections
+from jasper.active_speaker.crossover_section import confirmed_protection_sections
 from jasper.active_speaker.graph_safety import (
     output_highpass_protected,
     tweeter_guard_present,

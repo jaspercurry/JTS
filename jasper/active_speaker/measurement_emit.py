@@ -13,7 +13,7 @@ import yaml
 
 from jasper.platform.biquad import FilterSpec
 from jasper.audio_routes.output_topology_store import load_output_topology_strict
-from jasper.active_speaker.branch_chain import confirmed_protection_sections
+from jasper.active_speaker.crossover_section import confirmed_protection_sections
 from jasper.active_speaker._common import MeasurementGraphRefused
 from jasper.active_speaker.playback_route import resolve_active_playback_device
 from jasper.active_speaker import camilla_yaml, candidate_bank

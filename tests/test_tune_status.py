@@ -225,7 +225,7 @@ def test_the_packet_discloses_the_trim_the_round_re_solved(tmp_path):
 def test_a_round_status_reads_the_builder_the_doors_read(tmp_path, monkeypatch):
     """Move the builder, and the status moves with it."""
     session = _speaker_dirs(tmp_path)
-    monkeypatch.setattr(tuning_status, "round_evidence", lambda *a, **k: {"session": {"bundle_session_id": "built"}})
+    monkeypatch.setattr(evidence_packet, "round_evidence", lambda *a, **k: {"session": {"bundle_session_id": "built"}})
 
     assert tuning_status.round_status(session)[1]["banked"]["bundle_session_id"] == "built"
 
@@ -298,7 +298,7 @@ def test_a_bank_input_the_currency_check_cannot_read_is_a_gap_with_a_registered_
 def test_each_state_comes_from_the_named_reader_its_gate_uses(tmp_path, monkeypatch, reader, replacement, section, expected):
     """The packet owns its layout; status asks it through the named readers."""
     session = _speaker_dirs(tmp_path, classification=_classification())
-    monkeypatch.setattr(tuning_status, reader, replacement)
+    monkeypatch.setattr(evidence_packet, reader, replacement)
 
     assert section(tuning_status.round_status(session)[1]) == expected
 
@@ -495,7 +495,7 @@ def test_status_reports_stages_tune_and_next(tmp_path, monkeypatch, capsys, rear
         recent[name] = {"round_dir": str(directory), "started_at": timestamp, "stale": stale,
                         "stale_by": ["speaker"] if stale else [], "base_stale_by": ["speaker"] if stale else []}
     packet_builder: list[Any] = []
-    monkeypatch.setattr(tuning_status, "round_evidence", lambda *a, **kw: packet_builder.append(kw))
+    monkeypatch.setattr(evidence_packet, "round_evidence", lambda *a, **kw: packet_builder.append(kw))
     before = _tree(tmp_path)
 
     code, answer = _tune([], capsys)

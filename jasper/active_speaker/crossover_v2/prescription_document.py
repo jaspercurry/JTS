@@ -23,7 +23,7 @@ from jasper.active_speaker.candidate_parts import (
 from ..measured_crossover_candidate import (
     MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError,
 )
-from jasper.active_speaker.linearization_fit import linearization_filters_by_role
+from jasper.active_speaker.measured_crossover_candidate import linearization_filters_by_role
 from jasper.active_speaker.measurement_programs import PRESCRIPTION_SECTIONS, PROGRAM_DOCUMENT_ORDER, PURPOSE_SPEAKER, prescription_sections
 from jasper.active_speaker.profile import SIDES_BY_LAYOUT, required_driver_roles
 from jasper.active_speaker import rear_calibration

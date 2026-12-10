@@ -21,11 +21,12 @@ from jasper.audio_measurement.snr_policy import band_levels_dbfs
 from jasper.platform.json_fields import sha256_file
 
 from ..graph_safety import view_from_yaml_dict
+from ..round_view_artifacts import ARTIFACT_BY_VIEW
 from .derivation import ArtifactHeader, derive_offline_render_config
 from .render import DEPLOYED_PROCESSING_PRECISION, RenderBounds, render_config, resolve_render_binary
 
-DSP_REPLAY_SCHEMA = "jts_dsp_replay/1"
-DSP_LEVELS_SCHEMA = "jts_dsp_levels/1"
+DSP_REPLAY_SCHEMA = ARTIFACT_BY_VIEW["dsp-replay"].schema
+DSP_LEVELS_SCHEMA = ARTIFACT_BY_VIEW["dsp-levels"].schema
 
 
 def replay_graph(graph: Path, stimulus: Path, out: Path, *, main_db: float) -> dict:

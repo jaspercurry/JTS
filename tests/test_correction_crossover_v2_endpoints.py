@@ -494,12 +494,12 @@ def test_prepare_refuses_unrepresentable_confirmed_protection_before_bundle(
     def _unrepresentable(*_args):
         raise ValueError("unsupported confirmed filter")
 
-    from jasper.active_speaker import branch_chain
+    from jasper.active_speaker import crossover_section
 
     _ready_inline(monkeypatch)
     v2volume.set_volume_plan_for_tests(_Ready())
     monkeypatch.setattr(v2host, "resolve_conductor_context", lambda _status: _inline_context(mono_output_topology()))
-    monkeypatch.setattr(branch_chain, "confirmed_protection_sections", _unrepresentable)
+    monkeypatch.setattr(crossover_section, "confirmed_protection_sections", _unrepresentable)
     monkeypatch.setattr(
         v2evidence, "open_v2_evidence_store",
         lambda *_: pytest.fail("bundle opened before protection preflight"),

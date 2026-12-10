@@ -20,8 +20,7 @@ from jasper.active_speaker.tuning_calls import TUNE
 from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE
 from jasper.active_speaker.tuning_status import round_rows, round_status, speaker_status
 
-from ._refusal import EXIT_OK, EXIT_UNREADABLE, answer, failed, help_from_rows
-from .round_views._common import _ROUND_DIR_HELP, round_ref
+from ._refusal import _ROUND_DIR_HELP, EXIT_OK, EXIT_UNREADABLE, answer, failed, help_from_rows, round_ref
 
 VERB = "status"
 #: ``--rounds`` lists this many rounds unless ``--limit`` says otherwise.

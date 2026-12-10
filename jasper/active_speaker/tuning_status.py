@@ -32,18 +32,15 @@ from .candidate_parts import declared_layer_fingerprints, tuning_base
 from .commissioning_coordinator import next_program_action, programs_for_topology
 from .crossover_declaration import preset_crossover_geometry
 from .crossover_v2.conductor_context import published_driver_caps
-from .crossover_v2.driver_prescription import driver_passbands_from_safety_profile
-from .crossover_v2.evidence_packet import (
-    DERIVED_VIEWS, CrossoverEvidencePacketError, contract_currency, packet_driver_passbands_hz,
-    packet_feature_classifications, round_evidence,
-)
 from .crossover_v2.refusal_copy import (
     REASON_MEASURE_SPL_CALIBRATION_REQUIRED, SAVE_STARTING_TUNE, SETUP_CALLS,
 )
 from .crossover_v2.round_inputs import (
-    RoundInputs, banked_round_of, latest_banked_rounds, recent_round_sessions, round_inputs,
+    CrossoverEvidencePacketError, RoundInputs, banked_round_of, latest_banked_rounds, recent_round_sessions,
+    round_inputs,
 )
 from .design_draft import ActiveSpeakerDesignDraftError, load_design_draft
+from .driver_safety import driver_passbands_from_safety_profile
 from .measurement_programs import IN_ROOM_OPTIONS, PURPOSE_BASS, PURPOSE_ROOM, first_plan
 from .output_contract import classify_output_contract
 from .round_bank import RoundBankError, list_rounds, resolve_round
@@ -61,18 +58,6 @@ NOTES_SHOWN, NOTES_SHOWN_DETAIL = 3, 20
 def _call(*words: str, why: str) -> dict[str, str]:
     """A ``jts-tune`` call as the speaker runs it, and why to make it."""
     return {"call": tune_call(*words, installed=True), "why": why}
-
-
-def read_round(round_dir: Path) -> tuple[RoundInputs | None, dict[str, Any] | None, dict[str, Any] | None]:
-    """A round's inputs, its packet, and why the packet did not build, as a gap (#5928 TB2)."""
-    inputs = None
-    try:
-        inputs = round_inputs(round_dir)
-        return inputs, round_evidence(inputs), None
-    except (CrossoverEvidencePacketError, OSError) as exc:
-        return inputs, None, unavailable(evidence_code(exc), str(exc))
-    except EvidenceUnavailable as exc:
-        return inputs, None, unavailable(exc.reason, exc.detail)
 
 
 def _recent(session_dir: Path | None) -> tuple[list[Path], dict[str, Any] | None]:
@@ -130,10 +115,10 @@ def _gap(block: dict[str, Any], packet_gap: dict[str, Any] | None) -> dict[str, 
     return unavailable(str(block.get("reason") or "source_absent"), block.get("detail"))
 
 
-def _declared_section(packet: dict[str, Any] | None, packet_gap: dict[str, Any] | None) -> dict[str, Any]:
-    """What this speaker says its drivers are, through the per-driver gate's reader, which bounds a
-    per-driver prescription: asking it here asks the question the door will."""
-    passbands = packet_driver_passbands_hz(packet)
+def _declared_section(passbands: dict[str, tuple[float, float]], packet: dict[str, Any] | None,
+                      packet_gap: dict[str, Any] | None) -> dict[str, Any]:
+    """What this speaker says its drivers are, through the per-driver gate's reader (``passbands``), which bounds
+    a per-driver prescription: asking it here asks the question the door will."""
     roles = sorted(passbands)
     gap = {} if passbands else _gap(_block(packet, "drivers"), packet_gap)
     return {
@@ -167,13 +152,12 @@ def _candidate_records(tunes: list[BankedCandidate]) -> list[dict[str, Any]]:
     return records
 
 
-def _banked_section(packet: dict[str, Any] | None, packet_gap: dict[str, Any] | None) -> dict[str, Any]:
-    """The round, its classified features (the classification view filed beside it) and its walk (the
-    ACCEPTED lateral takes)."""
-    verdicts = packet_feature_classifications(packet)
+def _banked_section(verdicts: tuple[Any, ...] | None, views: dict[str, Any], packet: dict[str, Any] | None,
+                    packet_gap: dict[str, Any] | None) -> dict[str, Any]:
+    """The round, its classified features (``verdicts``, from the classification view filed beside it among the
+    derived ``views``) and its walk (the ACCEPTED lateral takes)."""
     classification = {
-        **({"status": "available"} if verdicts else _gap(
-            _block(_block(packet, DERIVED_VIEWS), "feature_classification"), packet_gap)),
+        **({"status": "available"} if verdicts else _gap(_block(views, "feature_classification"), packet_gap)),
         "n_verdicts": len(verdicts) if verdicts else 0,
     }
     lateral = _block(packet, "lateral_poses")
@@ -206,8 +190,14 @@ def _incumbent_record(value: Any, packet_gap: dict[str, Any] | None) -> dict[str
 
 def round_sections(packet: dict[str, Any] | None, packet_gap: dict[str, Any] | None) -> dict[str, Any]:
     """A round's packet as the three sections a prescription author reads: declared, banked and applied."""
+    from .crossover_v2.evidence_packet import (  # lazy: import cost
+        DERIVED_VIEWS, packet_driver_passbands_hz, packet_feature_classifications,
+    )
+
     incumbent = _block(packet, "incumbent").get("from_applied_profile")
-    return {"declared": _declared_section(packet, packet_gap), "banked": _banked_section(packet, packet_gap),
+    return {"declared": _declared_section(packet_driver_passbands_hz(packet), packet, packet_gap),
+            "banked": _banked_section(packet_feature_classifications(packet), _block(packet, DERIVED_VIEWS), packet,
+                                      packet_gap),
             "applied": {"from_applied_profile": _incumbent_record(incumbent, packet_gap)}}
 
 
@@ -364,8 +354,20 @@ def speaker_status(*, detail: bool = False) -> dict[str, Any]:
 
 def round_status(round_dir: Path, *, detail: bool = False) -> tuple[RoundInputs | None, dict[str, Any]]:
     """Where one round stands as evidence for a document: its packet as three sections, whether its contracts
-    are current, and the calls that read it; with ``detail`` its contracts too."""
-    inputs, packet, packet_gap = read_round(round_dir)
+    are current, and the calls that read it; with ``detail`` its contracts too. A packet that did not build is
+    a gap (#5928 TB2)."""
+    from .crossover_v2.evidence_packet import contract_currency, round_evidence  # lazy: import cost
+
+    inputs: RoundInputs | None = None
+    packet: dict[str, Any] | None = None
+    packet_gap: dict[str, Any] | None = None
+    try:
+        inputs = round_inputs(round_dir)
+        packet = round_evidence(inputs)
+    except (CrossoverEvidencePacketError, OSError) as exc:
+        packet_gap = unavailable(evidence_code(exc), str(exc))
+    except EvidenceUnavailable as exc:
+        packet_gap = unavailable(exc.reason, exc.detail)
     round_id = round_dir.name
     try:
         # A call names the round by its id where the id finds it, else by its path.

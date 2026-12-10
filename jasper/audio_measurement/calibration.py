@@ -19,14 +19,13 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable, Iterator, Mapping
-
-import numpy as np
+from typing import TYPE_CHECKING, Any, Iterable, Iterator, Mapping
 
 from jasper.platform.atomic_io import atomic_write_text
 from jasper.platform.json_fields import finite_float, sha256_text
@@ -44,6 +43,9 @@ from jasper.audio_measurement.mic_identity import (
     mic_tier_for_model as mic_tier_for_model,
 )
 from jasper.platform.log_event import log_event
+
+if TYPE_CHECKING:
+    import numpy as np
 
 logger = logging.getLogger(__name__)
 
@@ -240,7 +242,7 @@ def parse_calibration_text(
             gain = float(nums[1])
         except ValueError:
             continue
-        if not np.isfinite(freq) or not np.isfinite(gain) or freq <= 0:
+        if not math.isfinite(freq) or not math.isfinite(gain) or freq <= 0:
             continue
         correction = -gain if sign_convention == "response" else gain
         rows.append((freq, correction))
@@ -338,13 +340,13 @@ def parse_calibration_sensitivity(text: str) -> MicSensitivity | None:
         sens_factor_db = float(match.group(1))
     except ValueError:  # pragma: no cover - the regex admits only floats
         return None
-    if not np.isfinite(sens_factor_db):
+    if not math.isfinite(sens_factor_db):
         return None
     gain_match = _ANALOG_GAIN_RE.search(text)
     analog_gain_db: float | None = None
     if gain_match is not None:
         candidate = float(gain_match.group(1))
-        analog_gain_db = candidate if np.isfinite(candidate) else None
+        analog_gain_db = candidate if math.isfinite(candidate) else None
     serno_match = _SERNO_RE.search(text)
     return MicSensitivity(
         sens_factor_db=sens_factor_db,
@@ -416,6 +418,8 @@ def apply_calibration_curve(
     curve: CalibrationCurve | None,
 ) -> np.ndarray:
     """Apply an additive mic-correction curve on the given grid."""
+    import numpy as np  # lazy: import cost
+
     if curve is None:
         return magnitude_db.astype(np.float64)
     cal_freqs = np.asarray(curve.freqs_hz, dtype=np.float64)

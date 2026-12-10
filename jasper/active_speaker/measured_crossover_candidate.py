@@ -57,7 +57,6 @@ from .camilla_yaml import (
     emit_active_speaker_baseline_config,
 )
 from .crossover_v2.contracts import POLARITY_INVERT, POLARITY_KEEP
-from .crossover_v2.room_prescription import ROOM_MEDIAN_FIELD
 from .graph_safety import unprotected_tweeter_outputs, view_from_yaml_dict
 from .measurement_programs import PROGRAM_DOCUMENT_ORDER
 from .profile import (
@@ -73,7 +72,6 @@ from .rear_calibration import (
     RearCalibrationError,
     read_rear_calibration,
 )
-from .linearization_fit import linearization_filters_by_role
 
 SCHEMA_VERSION = 1
 CANDIDATE_KIND = "jts_measured_crossover_candidate_v2"
@@ -91,9 +89,26 @@ _ROOM_CORRECTION_KEYS = frozenset({
     "boost_db_total",
     "level_cost_db",
 })
+ROOM_MEDIAN_FIELD = "room_median_sha256"
 _ROOM_BASIS_KEYS = frozenset({"round_id", ROOM_MEDIAN_FIELD, "admitted_boosts_hz"})
 _ROOM_FILTER_KEYS = frozenset({"freq", "q", "gain"})
 _ROOM_INVALID = "room_correction_invalid"
+
+
+def linearization_filters_by_role(
+    linearization_mapping: Mapping[str, Any],
+) -> dict[str, list[dict[str, Any]]]:
+    out: dict[str, list[dict[str, Any]]] = {}
+    for role, fit in (linearization_mapping or {}).items():
+        if not isinstance(fit, Mapping):
+            continue
+        filters = fit.get("filters")
+        if not isinstance(filters, Sequence) or isinstance(filters, (str, bytes)):
+            continue
+        out[str(role)] = [
+            dict(entry) for entry in filters if isinstance(entry, Mapping)
+        ]
+    return out
 
 
 class MeasuredCrossoverCandidateError(ValueError):

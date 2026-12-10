@@ -40,7 +40,7 @@ from jasper.active_speaker.plan_run import RunSignals
 from jasper.active_speaker.angle_capture import AngleCaptureRequest, AngleStop, request_for_preset
 from jasper.active_speaker.measurement_programs import Pose, run_preset
 from jasper.active_speaker.run_manifest import RUN_MANIFEST_FILENAME, RunManifest
-from jasper.active_speaker.crossover_v2.position_cycle import take_artifact_path
+from jasper.active_speaker.crossover_v2.round_inputs import take_artifact_path
 from jasper.active_speaker.session_volume_plan import SessionVolumeRestoreResult
 from jasper.active_speaker.crossover_v2.program_transaction import ProgramPlaybackTransaction
 from jasper.active_speaker import plan_run

@@ -359,7 +359,7 @@ def test_clean_schedule_preserves_consecutive_places_and_repeat_order(tuning_pro
 @pytest.mark.parametrize("fault,branch", [("box", False), ("box", True), ("wrong_mic", False), ("no_calibration", False)])
 def test_live_facts_surface_owner_refusals(monkeypatch, fault, branch):
     from jasper.active_speaker.crossover_v2.refusal_copy import CrossoverV2Refused
-    from jasper.audio_measurement import calibration, household_mic
+    from jasper.audio_measurement import household_mic
 
     plan = request_for_preset(preset("branches/express"), candidates=("candidate",)) if branch else AngleCaptureRequest((AngleStop(Pose(0, 0), REGIME_SUMMED, purpose="speaker"),))
     facts = ready_facts(plan)
@@ -376,14 +376,14 @@ def test_live_facts_surface_owner_refusals(monkeypatch, fault, branch):
         model_key="minidsp_umik2", model_label="UMIK-2"))
     monkeypatch.setattr(household_mic, "resolved_household_mic", lambda: None if fault == "no_calibration" else (
         object(), SimpleNamespace(model="dayton_imm6" if fault == "wrong_mic" else "minidsp_umik2", raw_path="unused")))
-    monkeypatch.setattr(calibration, "resolve_mic_sensitivity", lambda **kwargs: facts.mic_sensitivity)
+    monkeypatch.setattr(household_mic, "resolve_mic_sensitivity", lambda **kwargs: facts.mic_sensitivity)
     report = preflight(plan, replace(preflight_live.read_preflight_facts(plan), context=None))
     code = "measure_box_not_ready" if fault == "box" else "measure_spl_calibration_required"
     assert any(issue.code == code and issue.blocking and issue.next_action for issue in report.issues)
 
 
 def test_supplied_facts_do_not_read_files(monkeypatch):
-    from jasper.audio_measurement import calibration
+    from jasper.audio_measurement import household_mic
 
     def unexpected_read(*args, **kwargs):
         pytest.fail("preflight attempted an external read")
@@ -391,7 +391,7 @@ def test_supplied_facts_do_not_read_files(monkeypatch):
     plan = AngleCaptureRequest((AngleStop(Pose(0, 0), REGIME_SUMMED, purpose="speaker"),))
     facts = ready_facts(plan)
     monkeypatch.setattr(measurement_geometry, "load_declared_geometry", unexpected_read)
-    monkeypatch.setattr(calibration, "resolve_mic_sensitivity", unexpected_read)
+    monkeypatch.setattr(household_mic, "resolve_mic_sensitivity", unexpected_read)
     assert preflight(plan, facts).issues == ()
 
 

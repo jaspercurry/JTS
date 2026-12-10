@@ -27,11 +27,14 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Collection, Iterable, Iterator, Mapping, Sequence, TypeVar
 
+from jasper.active_speaker import round_bank
+from jasper.active_speaker.crossover_v2.refusal_copy import NEXT_CALLS
 from jasper.active_speaker.state_paths import baseline_profile_state_path
 from jasper.active_speaker.tuning_calls import TUNE, program_call
 from jasper.active_speaker.wizard_client import error_of
 from jasper.audio_measurement.household_mic import household_mic_path
 from jasper.audio_routes.output_topology_store import topology_path
+from jasper.platform.id_prefix import ID_AMBIGUOUS
 
 from ._report import render_report
 
@@ -104,6 +107,26 @@ class ArgumentRefused(argparse.ArgumentTypeError):
     def __init__(self, reason: str, detail: str, *, evidence: Mapping[str, Any], next_call: NextCall) -> None:
         super().__init__(detail)
         self.reason, self.detail, self.evidence, self.next_call = reason, detail, dict(evidence), next_call
+
+
+#: What every round-directory positional takes, said once. Both shapes: the
+#: live one is what a round leaves on the speaker, the banked one is what the
+#: bank made of it, named by its id or its directory.
+_ROUND_DIR_HELP = "a banked round id or directory, or a live session bundle"
+
+
+def round_ref(convert: Callable[[str], Any], value: str) -> Any:
+    """``value`` as ``convert`` reads it, a banked round id first swapped for
+    its directory. A ref that names nothing passes as typed, so the view says
+    what it could not read; an id that is also another path, or a start of
+    several ids, is a usage error that names them."""
+    try:
+        return convert(str(round_bank.resolve_round(value)))
+    except round_bank.RoundBankError as exc:
+        if exc.reason in (round_bank.REASON_ROUND_AMBIGUOUS, ID_AMBIGUOUS):
+            raise ArgumentRefused(exc.reason, str(exc), evidence=exc.evidence,
+                                  next_call=NEXT_CALLS[round_bank.REASON_ROUND_NOT_FOUND]) from exc
+        return convert(value)
 
 
 #: argparse wraps its own help at 78 columns on an 80-column terminal; a verb's rendered text matches it.

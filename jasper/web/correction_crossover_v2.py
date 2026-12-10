@@ -165,7 +165,7 @@ def prepare_v2_session(
         CrossoverV2Session,
     )
 
-    from jasper.active_speaker.branch_chain import confirmed_protection_sections
+    from jasper.active_speaker.crossover_section import confirmed_protection_sections
     from jasper.active_speaker.crossover_v2.contracts import CrossoverV2FlowError
 
     if set(raw) - {"request", "attest_rig_clear"} or not isinstance(raw.get("request"), Mapping):

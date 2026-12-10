@@ -24,7 +24,7 @@ def bank_candidate(candidate):
 def prepare_candidate(candidate, topology, config_path, *, design_draft=None):
     import hashlib
     from jasper.active_speaker.baseline_record import prepare_applied_baseline_profile
-    from jasper.active_speaker.branch_chain import confirmed_protection_sections
+    from jasper.active_speaker.crossover_section import confirmed_protection_sections
     from jasper.active_speaker.measurement_emit import MeasurementGraphProfile, compile_tuning_graph
     from jasper.active_speaker.playback_route import resolve_active_playback_device
     from jasper.sound.settings import saved_sound_layers

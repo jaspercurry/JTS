@@ -21,15 +21,13 @@ from jasper.active_speaker.branch_chain import (
     branch_chain_peak_db,
     branch_headroom_db,
     chain_response,
-    RoleProtectionDisagrees,
-    confirmed_protection_sections,
     crossover_response_complex,
     crossover_response_db,
     radiating_band_hz,
     rear_stage_chain_response,
     rear_stage_peak_db,
 )
-from jasper.active_speaker.crossover_section import CrossoverSection
+from jasper.active_speaker.crossover_section import CrossoverSection, RoleProtectionDisagrees, confirmed_protection_sections
 from jasper.active_speaker.camilla_yaml import BASELINE_LIMITER_CLIP_LIMIT_DB
 from jasper.active_speaker.rear_calibration import MAX_ALLPASS_Q
 # PEAK_EPS_DB: the one ε the charge and the runtime re-proof share, imported rather

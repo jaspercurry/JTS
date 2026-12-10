@@ -367,22 +367,6 @@ def complex_correction_response(
     return chain_response([f.to_dict() for f in filters], freqs_hz)
 
 
-def linearization_filters_by_role(
-    linearization_mapping: Mapping[str, Any],
-) -> dict[str, list[dict[str, Any]]]:
-    out: dict[str, list[dict[str, Any]]] = {}
-    for role, fit in (linearization_mapping or {}).items():
-        if not isinstance(fit, Mapping):
-            continue
-        filters = fit.get("filters")
-        if not isinstance(filters, Sequence) or isinstance(filters, (str, bytes)):
-            continue
-        out[str(role)] = [
-            dict(entry) for entry in filters if isinstance(entry, Mapping)
-        ]
-    return out
-
-
 def _power_band_average_db(magnitude_db: np.ndarray, mask: np.ndarray) -> float:
     """Power-domain band average of ``magnitude_db`` over ``mask``:
     ``10*log10(mean(10**(dB/10)))``. Returns 0.0 on an empty mask. Same

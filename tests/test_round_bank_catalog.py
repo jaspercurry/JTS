@@ -13,7 +13,7 @@ import pytest
 from jasper.active_speaker import baseline_profile, bundles
 from jasper.active_speaker.applied_identity import applied_identity
 from jasper.active_speaker.bundles import mark_state
-from jasper.active_speaker.crossover_v2.position_cycle import take_artifact_path
+from jasper.active_speaker.crossover_v2.round_inputs import take_artifact_path
 from jasper.active_speaker.crossover_v2.round_inputs import resolve_set, round_inputs
 from jasper.active_speaker.round_bank import (
     REASON_ROUND_AMBIGUOUS, REASON_ROUND_NOT_FOUND, RoundBankError, bank_round, list_rounds, resolve_round,

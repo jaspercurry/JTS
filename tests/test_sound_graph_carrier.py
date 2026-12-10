@@ -1261,7 +1261,7 @@ async def test_active_prepare_failure_in_the_lock_is_recorded(tmp_path, monkeypa
 
 async def test_active_sound_save_records_the_live_protection(tmp_path, active_sound_box):
     from jasper.active_speaker.baseline_profile import load_baseline_profile_state
-    from jasper.active_speaker.branch_chain import confirmed_protection_sections
+    from jasper.active_speaker.crossover_section import confirmed_protection_sections
     from jasper.active_speaker.measurement_emit import load_tuning_declaration
     from jasper.active_speaker.state_paths import baseline_profile_state_path
     from jasper.sound.runtime import load_profile_config

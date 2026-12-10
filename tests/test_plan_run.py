@@ -28,7 +28,7 @@ from jasper.active_speaker.crossover_v2 import capture_dispatch
 from jasper.active_speaker.crossover_v2.programs import (
     SessionExcitation, predictive_program_for_spec, program_for_spec,
 )
-from jasper.active_speaker.crossover_v2.position_cycle import take_artifact_path
+from jasper.active_speaker.crossover_v2.round_inputs import take_artifact_path
 from jasper.active_speaker.crossover_v2.round_inputs import SetTakes, round_inputs, with_records
 from jasper.active_speaker.crossover_v2.round_views.directivity import _pose as directivity_pose
 from jasper.active_speaker.crossover_v2.admission import MAX_EXTRA_ATTEMPTS_PER_POSITION
