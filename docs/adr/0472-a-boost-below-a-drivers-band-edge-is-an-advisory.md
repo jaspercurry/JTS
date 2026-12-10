@@ -37,8 +37,10 @@ advisories only.
    centred at or above the floor, and for every boosting filter on a role with no declared floor. The advisory
    carries the centre frequency and the band's low edge.
 3. **ADR-0462's second test does not change.** The gain of a role's boosting filters together stays at or
-   below 0.5 dB everywhere below the floor ÷ √2. That test reads the floor and needs no band. It bounds what a
-   boost between the floor and the band's edge does below the floor.
+   below 0.5 dB everywhere below its limit frequency. In code that limit frequency is the band's low edge,
+   raised to the floor (the floor alone when the role has no band), ÷ √2. So on a protected role a boost
+   between the floor and the band's edge is admitted only when the role's boosts together stay at or below
+   0.5 dB half an octave below the band's edge.
 4. **A role whose band cannot be read still refuses a boost** (`driver_passband_unavailable`, ADR-0462 rule 4).
    A declaration that gives a driver no band is a malformed input, not a soft rule, and on a protected role it
    can mean that the protection itself is not readable.
@@ -67,9 +69,14 @@ advisories only.
 ## Consequences
 
 - Against the door before this change, exactly two kinds of document change their result, both from refused
-  to admitted with the advisory: a boost centred at or above the declared floor and below the band's low edge,
-  and a boost centred below the band's low edge on a role with no declared floor. No document that was
-  admitted is now refused, and no boost centred below a declared floor is admitted.
+  to admitted with the advisory, unless ADR-0462's second test refuses them: a boost centred at or above the
+  declared floor and below the band's low edge, and a boost centred below the band's low edge on a role with
+  no declared floor. No boost centred below a declared floor is admitted. For every declaration that the
+  speaker's own records can produce, no document that was admitted is now refused. (A hand-made input whose
+  band edge is below its floor was admitted below the floor before; it is refused now.)
+- On a protected role the second test still closes most of the zone between the floor and the band's edge,
+  because it measures from the band's edge. Whether it should measure from the declared floor alone is a
+  separate question for the owner; this decision does not move that line.
 - A woofer boost below its data-sheet low edge is now possible in the driver section. The limits that do not
   read the band still apply (the program headroom; on a protected role both tests of ADR-0462).
 - The driver section of the document rules gains the floor beside the band, so its digest moves. A banked
