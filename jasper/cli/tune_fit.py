@@ -27,10 +27,9 @@ from jasper.active_speaker.crossover_v2.prescription_document import (
 )
 from jasper.active_speaker.branch_chain import radiating_band_hz
 from jasper.active_speaker.crossover_section import sections_by_role
-from jasper.active_speaker.crossover_v2.driver_fit import (
-    briefed, door_judge, driver_brief, role_answers,
-)
-from jasper.active_speaker.crossover_v2.room_fit import BriefRefused, fit_room, room_brief
+from jasper.active_speaker.crossover_v2.driver_fit import FIELDS as DRIVER_BRIEF_FIELDS
+from jasper.active_speaker.crossover_v2.driver_fit import briefed, door_judge, driver_brief, role_answers
+from jasper.active_speaker.crossover_v2.room_fit import BRIEF_FIELDS, BriefRefused, fit_room, room_brief
 from jasper.active_speaker.crossover_v2.room_prescription import ROOM_MEDIAN_FIELD, RoomPrescriptionRefused
 from jasper.active_speaker.crossover_v2.round_inputs import (
     RoundSetRefused, latest_measure_takes, named_set_id, named_take_id, prescription_sources, read_run_manifest,
@@ -49,7 +48,7 @@ from jasper.platform.atomic_io import atomic_write_json
 from ._refusal import EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, answer, failed, help_from_rows, read_source_bytes
 from .round_views._common import _ROUND_DIR_HELP, add_set_argument, round_ref
 from .tune_document import (
-    DOCUMENT, _bound_room_median, _document_base, _document_evidence, _document_failure, _next, _on,
+    _bound_room_median, _document_base, _document_evidence, _document_failure, _next, _on,
     _preview_document, _preview_summary, _resolving, evidence_code,
 )
 
@@ -296,31 +295,55 @@ def _cmd_fit(args: argparse.Namespace) -> int:
         return _document_failure(args, PrescriptionDocumentRefused(evidence_code(exc), None, str(exc)), EXIT_UNREADABLE)
 
 
-_FIT_ROW = CatalogRow(
-    argv=("room", "--round", TAKES_THIS_ROUND, "--brief", "<json or @file>", "--out", "<document.json>"),
-    question="Which room filters fit the brief, what would they leave, and what would check advise on them?",
-    avoid="judging a document, which check does; the brief sets the knobs, never the filters")
+_AVOID = "judging a document, which check does; the brief sets the knobs, never the filters"
+_FIT_ARGV = ("--round", TAKES_THIS_ROUND, "--brief", "<json or @file>", "--out", "<document.json>")
+_FIT_ROWS = {
+    "room": CatalogRow(argv=_FIT_ARGV, avoid=_AVOID,
+                       question="Which room filters fit the brief, what would they leave, and what would check advise on them?"),
+    "driver": CatalogRow(argv=_FIT_ARGV, avoid=_AVOID,
+                         question="Which filters fit each driver to the brief, and what would check advise on them?"),
+}
+_BRIEF_NOTE = "A brief that is not JSON, or has an unknown field or a wrong type, exits 2 as a refusal."
+_STAGE_NOTES = {
+    "room": ("max_cut_db and max_boost_db bound the COMBINED response of the filters at any frequency, in the shape "
+             "of the door's spread floor and taper. stop_at_db stops the fit when the band's RMS residual is below it "
+             "and no peak is past twice it. predicted.brief_band reads each curve about the band's own median, so its "
+             "figures differ from the level-normalised extremes."),
+    "driver": ("The top-level fields set every driver and a role's own object overrides them; the driver door judges "
+               "each filter and shrinks or drops what it refuses; a shelf is judged by its corner frequency."),
+}
+
+
+def _brief_lines(stage: str) -> str:
+    """The brief's fields, one line each: its shape and its default, from the brief readers' own table."""
+    if stage == "room":
+        rows = [(name, shape, default) for name, (shape, default) in BRIEF_FIELDS.items()]
+    else:
+        rows = [(name, BRIEF_FIELDS[name][0], "the role's own fit") for name in DRIVER_BRIEF_FIELDS]
+        rows.append(("<role>", "{field: value, ...}", "the top-level fields"))
+    return "\n".join(["BRIEF (the answer prints the whole brief it used)",
+                      *(f"  {name}: {shape}; default {default}" for name, shape, default in rows)])
 
 
 def add_parsers(sub: argparse._SubParsersAction, *, resolve_rounds: bool = True) -> None:
-    """The ``fit`` verb."""
+    """The ``fit`` verb: a sub-verb per stage, each with its brief's fields on its ``--help``."""
     round_type: Callable[[str], Any] = partial(round_ref, str) if resolve_rounds else str
     command = sub.add_parser("fit", help="fit a stage's filters to a brief; the answer prints the whole brief it used")
-    command.add_argument("stage", choices=tuple(STAGES), help="the stage to fit")
-    command.add_argument("--round", metavar="DIR", type=round_type, help=f"the round to read: {_ROUND_DIR_HELP}")
-    add_set_argument(command)
-    command.add_argument("--take", help="driver: the kept take to fit (a unique start of its id); default: the last kept take")
-    command.add_argument("--brief", metavar="JSON", help="the brief: JSON, @FILE, or - for stdin; omitted, the default brief")
-    command.add_argument("--base", metavar="FINGERPRINT", help=f"the document's base: {DOCUMENT['base']}")
-    command.add_argument("--root", help="tune bank root")
-    command.add_argument("--out", metavar="FILE", help="write the whole document here, for check")
-    command.add_argument("--detail", action="store_true", help="add the curves: before, after, target, seat spread")
+    stages = command.add_subparsers(dest="stage", required=True, metavar="<stage>")
+    for stage in STAGES:
+        child = stages.add_parser(stage, help=f"fit {stage} filters; its --help lists the brief's fields")
+        child.add_argument("--round", metavar="DIR", type=round_type, help=f"the round to read: {_ROUND_DIR_HELP}")
+        add_set_argument(child)
+        if stage == "driver":
+            child.add_argument("--take", help="the kept take to fit (a unique start of its id); default: the last kept take")
+        child.add_argument("--brief", metavar="JSON", help="the brief: JSON, @FILE, or - for stdin; omitted, the default brief")
+        child.add_argument("--base", metavar="FINGERPRINT", help="a tune's fingerprint or a unique start of it; omitted, "
+                           "the document names no base: the applied tune, else the declared tune")
+        child.add_argument("--root", help="tune bank root")
+        child.add_argument("--out", metavar="FILE", help="write the whole document here, for check")
+        child.add_argument("--detail", action="store_true", help="add the curves: before, after, target, seat spread")
+        child.set_defaults(func=_cmd_fit, command="fit", take=None)
+        help_from_rows(child, {f"{TUNE} fit {stage}": _FIT_ROWS[stage]}, note=f"{_STAGE_NOTES[stage]} {_BRIEF_NOTE}")
+        child.epilog = f"{_brief_lines(stage)}\n\n{child.epilog}"
     command.set_defaults(func=_cmd_fit, command="fit")
-    help_from_rows(command, {f"{TUNE} fit": _FIT_ROW}, note=(
-        "max_cut_db and max_boost_db bound the COMBINED response of the filters at any frequency, in the shape of "
-        "the door's spread floor and taper. stop_at_db stops the fit when the band's RMS residual is below it and "
-        "no peak is past twice it. predicted.brief_band reads each curve about the band's own median, so its "
-        "figures differ from the level-normalised extremes. A driver brief's top-level fields set every driver and "
-        "a role's own object overrides them; the driver door judges each filter and shrinks or drops what it refuses; a shelf "
-        "is judged by its corner frequency. "
-        "A brief that is not JSON, or has an unknown field or a wrong type, exits 2 as a refusal."))
+    help_from_rows(command, {f"{TUNE} fit {stage}": row for stage, row in _FIT_ROWS.items()}, note=_BRIEF_NOTE)

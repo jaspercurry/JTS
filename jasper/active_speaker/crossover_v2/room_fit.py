@@ -25,6 +25,19 @@ BOOST_MODES = ("none", "admitted", "any")
 _DESIGNER = inspect.signature(design_peq).parameters
 #: The designer's own stop rule: a brief's default.
 _STOP_DB = float(_DESIGNER["flatness_target_db"].default)
+#: Each brief field the readers below take: its shape, and a room brief's default (``fit room --help`` prints it).
+BRIEF_FIELDS = {
+    "band_hz": ("[low, high] Hz", "the seat median's coverage"),
+    "boost": (" | ".join(BOOST_MODES), "none"),
+    "max_filters": ("integer", "the room door's limit per side"),
+    "max_cut_db": ("dB, the combined cut", "the deepest the door's spread floor allows"),
+    "max_boost_db": ("dB, the combined boost", "the door's limit per filter"),
+    "max_total_boost_db": ("dB", "the door's limit"),
+    "q_range": ("[low, high]", "the door's Q range"),
+    "stop_at_db": ("dB, the band's RMS residual", f"{_STOP_DB:g}"),
+    "leave_hz": ("[[low, high], ...] Hz, bands no filter is centred in", "[]"),
+    "sides": ("[side, ...]", "every declared side"),
+}
 
 
 class BriefRefused(ValueError):
@@ -83,7 +96,7 @@ def room_brief(raw: Any, contract: Mapping[str, Any], sides: Sequence[str]) -> t
         "max_total_boost_db": thresholds["max_total_boost_db"], "q_range": list(thresholds["q_range"]),
         "stop_at_db": _STOP_DB, "leave_hz": [], "sides": list(sides),
     }
-    if unknown := sorted(set(raw) - set(brief)):
+    if unknown := sorted(set(raw) - set(BRIEF_FIELDS)):
         raise BriefRefused(unknown[0], f"unknown brief field(s): {', '.join(map(str, unknown))}")
     for field, value in raw.items():
         if field in ("band_hz", "q_range"):
