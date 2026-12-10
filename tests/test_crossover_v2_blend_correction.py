@@ -13,10 +13,6 @@ import pytest
 
 from jasper.active_speaker.camilla_yaml import emit_active_speaker_baseline_config
 from jasper.active_speaker.profile import ActiveSpeakerConfigError
-from jasper.active_speaker.camilla_yaml.filters import (
-    MAX_BLEND_CORRECTION_FILTERS,
-    MAX_BLEND_CORRECTION_GAIN_DB,
-)
 from jasper.active_speaker.crossover_v2 import blend_correction as bc
 from jasper.audio_measurement.comparison_bands import (
     crossover_region_band_hz,
@@ -114,29 +110,6 @@ def test_the_emitter_gate_refuses_every_malformed_entry(entry, match):
         )
 
 
-def test_the_emitter_refuses_more_filters_than_the_solver_can_make():
-    with pytest.raises(ActiveSpeakerConfigError, match="count exceeds"):
-        emit_active_speaker_baseline_config(
-            _preset(),
-            playback_device="hw:CARD=X,DEV=0",
-            blend_correction=[
-                {"biquad_type": "Peaking", "freq": 1000.0 + i, "q": 2.0,
-                 "gain": -1.0}
-                for i in range(bc.BLEND_MAX_FILTERS + 1)
-            ],
-        )
-
-
-def test_the_emitters_bounds_equal_the_solvers():
-    """The two constants are held apart on purpose — the emitter re-validates
-    what a persisted candidate claims rather than importing the solver's policy
-    and inheriting a future change to it silently — so a test is what keeps
-    them numerically equal."""
-
-    assert MAX_BLEND_CORRECTION_FILTERS == bc.BLEND_MAX_FILTERS
-    assert MAX_BLEND_CORRECTION_GAIN_DB == 0.0
-
-
 def _emitted(blend) -> str:
     return emit_active_speaker_baseline_config(
         _preset(), playback_device="hw:CARD=X,DEV=0", blend_correction=blend,
@@ -215,11 +188,9 @@ def test_the_blend_stage_charges_no_headroom():
         [{"biquad_type": "Peaking", "freq": 1900.0, "q": 2.0, "gain": "loud"}],
         "not-a-list",
         {"biquad_type": "Peaking"},
-        [{"biquad_type": "Peaking", "freq": 1e3 + i, "q": 2.0, "gain": -1.0}
-         for i in range(bc.BLEND_MAX_FILTERS + 1)],
     ],
     ids=["boost", "shelf", "negative-freq", "missing-gain", "text-gain",
-         "string", "mapping", "too-many"],
+         "string", "mapping"],
 )
 def test_an_unreadable_persisted_incumbent_reads_as_unknown_not_as_empty(raw):
     """``None`` (unknown) and ``()`` (applied none) must not collapse."""
@@ -245,8 +216,6 @@ _CORRUPT_PROFILE_SHAPES = [
     [{"biquad_type": "Peaking", "freq": 1900.0, "q": 2.0, "gain": -1.0},
      "not-a-mapping"],
     [{"biquad_type": "Peaking", "freq": float("nan"), "q": 2.0, "gain": -1.0}],
-    [{"biquad_type": "Peaking", "freq": 1e3 + i, "q": 2.0, "gain": -1.0}
-     for i in range(bc.BLEND_MAX_FILTERS + 1)],
     ["not-a-mapping"],
 ]
 

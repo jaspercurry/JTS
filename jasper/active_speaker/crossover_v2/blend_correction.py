@@ -1,6 +1,6 @@
 """The blend correction's shared bounds, and the reader for a persisted one.
 
-A blend correction is at most :data:`BLEND_MAX_FILTERS` RBJ Peaking CUTS,
+A blend correction is RBJ Peaking CUTS (more than :data:`BLEND_MAX_FILTERS` is advised),
 emitted PRE-SPLIT on the stereo bus (``camilla_yaml.pipeline._emit_baseline_pipeline``):
 one ``B(f)`` on every role scales the sum and leaves the inter-driver complex
 ratio untouched, so the correction is common-mode by construction. Canonical
@@ -22,7 +22,7 @@ __all__ = [
 ]
 
 
-#: How many Peaking cuts one blend correction may carry. Two, because the
+#: How many Peaking cuts one blend correction should carry (an advisory, ADR-0461). Two, because the
 #: evidence does not support fine sculpting: one mono sweep per position, an
 #: honesty mask that removes bins inside the very window being corrected, and
 #: a null detector that is uncalibrated in this band.
@@ -90,6 +90,4 @@ def blend_filters_from_mapping(raw: Any) -> tuple[dict[str, Any], ...] | None:
         if freq <= 0.0 or q <= 0.0 or gain > 0.0:
             return None
         out.append({"biquad_type": "Peaking", "freq": freq, "q": q, "gain": gain})
-    if len(out) > BLEND_MAX_FILTERS:
-        return None
     return tuple(out)

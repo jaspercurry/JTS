@@ -811,6 +811,25 @@ def test_a_blend_document_judges_over_the_overlap_band_its_round_trusts(bank, ba
     assert judged["blend"]["band_hz"] == [1000.0, 3200.0]
 
 
+@pytest.mark.parametrize("boost", [False, True])
+def test_blend_cuts_past_the_count_and_the_region_pass_and_a_boost_still_refuses(base, evidence, boost):
+    """ADR-0461: six cuts, one far outside the region, are advised and compose; a boost stays
+    refused, since the blend door has no band to check it against the tweeter's floor."""
+    filters = [{"biquad_type": "Peaking", "freq": 1000.0 + 100.0 * i, "q": 2, "gain": -1} for i in range(5)]
+    filters.append({"biquad_type": "Peaking", "freq": 100.0, "q": 2, "gain": 3.0 if boost else -1})
+    raw = document(base.fingerprint, {"blend": blend_document(filters, dict(evidence.packet))})
+    if boost:
+        with pytest.raises(PrescriptionDocumentRefused) as refused:
+            judge_prescription_document(raw, base=base, evidence=evidence)
+        assert (refused.value.section, refused.value.code) == ("blend", "boost_route_unavailable")
+        return
+    child = judge_prescription_document(raw, base=base, evidence=evidence)
+    receipt = child.analysis["evidence"]["prescriptions"]["blend"]
+    assert [entry["code"] for entry in receipt["advisories"]] == ["filter_count_exceeded", "filter_outside_region"]
+    assert len(child.blend_correction) == 6
+    prove_candidate_config(child, compile_candidate_config(child, playback_device="null"))
+
+
 @pytest.mark.parametrize("section, payload, code", [
     ("alignment", {"delay_us": 300, "basis_delay_us": 0, "basis_artifacts": ["alignment.json"]}, None),
     ("topology", {"fc_hz": 2000, "order": 2, "basis_artifacts": ["fc.json"]}, "topology_slope_below_declared_requirement"),

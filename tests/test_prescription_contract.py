@@ -225,7 +225,7 @@ def test_speaker_limits_come_from_the_declared_hardware_and_round(round_bank):
     assert set(bounds["boost_headroom"]) == set(expected)
     # The blend door publishes no boost ceiling: one bound, gain <= 0, in its bounds and its schema.
     section = speaker["blend"]
-    assert set(section["bounds"]) == {"band_hz", "max_filters", "q_range_cut", "max_gain_db", "boost_route"}
+    assert set(section["bounds"]) == {"freq_hz", "q_range", "max_gain_db", "boost_route"}
     route = section["bounds"]["boost_route"]
     assert (route["status"], route["reason"], section["bounds"]["max_gain_db"]) == (
         "unavailable", blend.BOOST_ROUTE_UNAVAILABLE, 0.0)
@@ -269,7 +269,7 @@ def test_the_blend_band_is_the_corners_overlap_band_inside_every_far_measure_tak
     manifest = {"sets": [{"set_id": "base", "capture_basis": {}, "takes": [take]}]}
     section = prescription_contracts(programs=("speaker",), candidate=_candidate().to_dict(),
                                      manifest=manifest)["speaker"]["blend"]
-    assert (section["bounds"]["band_hz"], {key: section.get(key) for key in status}) == (band, status)
+    assert (section["advisory_thresholds"]["band_hz"], {key: section.get(key) for key in status}) == (band, status)
 
 
 @pytest.mark.parametrize("corner,refusal", [
@@ -603,8 +603,8 @@ def test_a_base_the_emitter_refuses_names_its_code_and_the_packet_still_builds(r
     """#5909: the contract publishes no charge for a base the emitter refuses, with the refusal's
     code, and the round's packet builds; the fit refuses with that code."""
     bank, session = round_bank
-    cut = {"biquad_type": "Peaking", "freq": 1000.0, "q": 1.0, "gain": -1.0}
-    candidate = replace(_candidate(), blend_correction=[cut] * 3)
+    boost = {"biquad_type": "Peaking", "freq": 1000.0, "q": 1.0, "gain": 1.0}
+    candidate = replace(_candidate(), blend_correction=[boost])
     (session / "evidence/v1/artifacts/crossover_v2/cap_TESTONLY/candidate.json").write_text(
         json.dumps(candidate.to_dict()))
     stored, error = banked_evidence(round_inputs(bank))

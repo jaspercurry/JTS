@@ -233,7 +233,7 @@ def _judge_section(name: str, raw: Mapping[str, Any], *, base: BankedCandidate,
     if name == "blend":
         prescription_blend = blend.read_blend_prescription(
             raw, packet_fingerprint=packet.get("packet_fingerprint"),
-            band_hz=speaker["blend"]["bounds"]["band_hz"],
+            band_hz=speaker["blend"][ADVISORY_THRESHOLDS_KEY]["band_hz"],
         )
         assert prescription_blend is not None
         return blend.blend_prescription_to_candidate_fields(prescription_blend)["blend_correction"], prescription_blend.to_dict()

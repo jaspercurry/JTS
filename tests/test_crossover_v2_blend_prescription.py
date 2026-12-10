@@ -657,18 +657,16 @@ def test_a_document_that_is_not_a_prescription_is_refused(packet, document, reas
 
 
 @pytest.mark.parametrize("filters,reason", [
-    pytest.param([_cut(freq=100.0)], "filter_outside_region", id="below-region"),
-    pytest.param([_cut(freq=9000.0)], "filter_outside_region", id="above-region"),
+    pytest.param([_cut(freq=30000.0)], "filter_malformed", id="freq-past-evaluable-ceiling"),
     pytest.param([_cut(q=0.0)], "filter_malformed", id="q-not-positive"),
     pytest.param([_cut(q=-2.0)], "filter_malformed", id="q-negative"),
     pytest.param([_cut(q=5e-5)], "filter_malformed", id="cut-q-below-evaluable-floor"),
     pytest.param(
-        [_cut(q=2e6)], "filter_q_out_of_range", id="cut-q-past-evaluable-ceiling",
+        [_cut(q=2e6)], "filter_malformed", id="cut-q-past-evaluable-ceiling",
     ),
     pytest.param(
         [_cut(gain=-13000.0)], "filter_malformed", id="gain-underflows-f64",
     ),
-    pytest.param([_cut()] * (BLEND_MAX_FILTERS + 1), "filter_count_exceeded", id="count"),
     pytest.param(
         [{"biquad_type": "Lowshelf", "freq": 1000.0, "q": 2.0, "gain": -1.0}],
         "filter_malformed", id="a-shelf",
@@ -998,7 +996,8 @@ def test_a_deep_narrow_cut_survives_the_emitters_own_re_validation(packet):
 def test_the_response_format_states_every_bound_the_gate_applies():
     """One owner: instructions a prescriber gets and the gate it faces."""
     fmt = prescription_response_format()
-    assert fmt["bounds"]["max_filters"] == BLEND_MAX_FILTERS
+    assert fmt["advisory_thresholds"]["max_filters"] == BLEND_MAX_FILTERS
+    assert set(fmt["advisory_codes"]) == {"filter_count_exceeded", "filter_outside_region"}
     assert fmt["bounds"]["max_gain_db"] == PRESCRIPTION_MAX_GAIN_DB
     # The retired cut bounds are gone from the contract entirely, and the
     # freedom is stated in their place (ADR-0207).
@@ -1146,8 +1145,7 @@ _PEAK = {"biquad_type": "Peaking", "freq": 1000.0, "q": 2.0, "gain": -1.5}
     (None, "filter_malformed"),
     ({"0": _PEAK}, "filter_malformed"),
     ("Peaking", "filter_malformed"),
-    ([_PEAK] * 3, "filter_count_exceeded"),
-    ([_PEAK, _PEAK, "junk"], "filter_count_exceeded"),
+    ([_PEAK, _PEAK, "junk"], "filter_malformed"),
     (["junk"], "filter_malformed"),
     ([{k: v for k, v in _PEAK.items() if k != "q"}], "filter_malformed"),
     ([{k: v for k, v in _PEAK.items() if k != "biquad_type"}], "filter_malformed"),
@@ -1159,10 +1157,9 @@ _PEAK = {"biquad_type": "Peaking", "freq": 1000.0, "q": 2.0, "gain": -1.5}
     ([{**_PEAK, "freq": 10**400}], "filter_malformed"),
     ([{**_PEAK, "freq": 0.0}], "filter_malformed"),
     ([{**_PEAK, "q": 1e-5}], "filter_malformed"),
-    ([{**_PEAK, "q": 1e9}], "filter_q_out_of_range"),
+    ([{**_PEAK, "q": 1e9}], "filter_malformed"),
     ([{**_PEAK, "gain": -20000.0}], "filter_malformed"),
     ([{**_PEAK, "gain": 0.5}], "boost_route_unavailable"),
-    ([{**_PEAK, "freq": 100.0}], "filter_outside_region"),
 ])
 def test_the_blend_filter_list_parses_to_this_or_refuses_with_this_code(filters, expected):
     document = _document(filters, {"packet_fingerprint": "fp"})
@@ -1173,3 +1170,16 @@ def test_the_blend_filter_list_parses_to_this_or_refuses_with_this_code(filters,
     else:
         accepted = read_blend_prescription(document, packet_fingerprint="fp", band_hz=BAND)
         assert [list(f.items()) for f in accepted.filters] == [list(f.items()) for f in expected]
+
+
+def test_the_count_and_the_region_are_advisories():
+    """ADR-0461: three cuts, one below the region, are accepted and the receipt names both thresholds."""
+    filters = [_PEAK, _PEAK, {**_PEAK, "freq": 100.0}]
+    accepted = read_blend_prescription(_document(filters, {"packet_fingerprint": "fp"}),
+                                       packet_fingerprint="fp", band_hz=BAND)
+    assert accepted.to_dict()["advisories"] == [
+        {"code": "filter_count_exceeded", "section": "blend", "at": {}, "value": 3.0,
+         "limit": float(BLEND_MAX_FILTERS), "unit": "filters"},
+        {"code": "filter_outside_region", "section": "blend", "at": {"filter": 2, "freq_hz": 100.0},
+         "value": 100.0, "limit": BAND[0], "unit": "Hz"},
+    ]

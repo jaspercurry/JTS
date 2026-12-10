@@ -576,10 +576,7 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
         "driver_role_unknown": "The document names a driver role this speaker does not have.",
         "driver_trim_pin_malformed": "The pinned trim does not name each driver role once, with a finite dB value "
                                      "inside its bound.",
-        "filter_count_exceeded": "The document carries more filters than the contract allows.",
         "filter_malformed": "A filter, or the filter list, is not in the shape or the range the contract allows.",
-        "filter_outside_region": "A filter sits outside the band its section allows.",
-        "filter_q_out_of_range": "A filter's Q is outside the range its section allows.",
         "prescription_delay_invalid": "The alignment document states no delay, or one that is not a finite number the "
                                       "DSP delay can build.",
         "prescription_kind_unknown": "The document, or one of its sections, is not of a kind this build knows.",
