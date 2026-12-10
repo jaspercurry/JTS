@@ -47,6 +47,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from jasper.audio_measurement.calibration import (
+    DEFAULT_CALIBRATION_DIR, SUPPORTED_MODELS, configured_calibration_root, find_stored_calibration_by_content_hash,
+    load_calibration_record, model_label_aliases, resolve_mic_sensitivity,
+)
 from jasper.platform.atomic_io import atomic_write_text
 from jasper.platform.log_event import log_event
 
@@ -321,12 +325,6 @@ def resolve_household_mic_calibration(
     neither resolves, so a stale/rotated calibration on disk degrades to
     "no prefill" instead of breaking the spec builder or the wizard render.
     """
-    from jasper.audio_measurement.calibration import (  # lazy: numpy
-        DEFAULT_CALIBRATION_DIR,
-        find_stored_calibration_by_content_hash,
-        load_calibration_record,
-    )
-
     calibration_root = root if root is not None else DEFAULT_CALIBRATION_DIR
     try:
         return load_calibration_record(record.calibration_id, root=calibration_root)
@@ -361,10 +359,6 @@ def resolved_household_mic() -> tuple[HouseholdMicRecord, Any] | None:
     ``(HouseholdMicRecord, CalibrationRecord)`` when a household default
     exists AND its calibration is still resolvable on disk, else ``None``.
     """
-    from jasper.audio_measurement.calibration import (  # lazy: numpy
-        configured_calibration_root,
-    )
-
     household = read_household_mic(path=household_mic_path())
     if household is None:
         return None
@@ -377,8 +371,6 @@ def resolved_household_mic() -> tuple[HouseholdMicRecord, Any] | None:
 
 
 def _record_sensitivity(calibration: Any) -> MicSensitivity | None:
-    from jasper.audio_measurement.calibration import resolve_mic_sensitivity  # lazy: numpy
-
     return resolve_mic_sensitivity(calibration_file=calibration.raw_path)
 
 
@@ -421,11 +413,6 @@ def _wrong_mic(record: Any, device: Mapping[str, Any] | None) -> str | None:
     that matches nothing (or matches its OWN model), is not a mismatch —
     there is nothing concrete to contradict the remembered pairing with.
     """
-    from jasper.audio_measurement.calibration import (  # lazy: numpy
-        SUPPORTED_MODELS,
-        model_label_aliases,
-    )
-
     model_key = str(getattr(record, "model", "") or "")
     if model_key not in SUPPORTED_MODELS:
         return None

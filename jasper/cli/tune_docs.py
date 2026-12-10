@@ -52,7 +52,7 @@ def _cmd_docs(args: argparse.Namespace) -> int:
 
 
 def add_parser(sub: argparse._SubParsersAction) -> None:
-    docs = sub.add_parser(VERB, help="list the tuning Skill's pages, or print one; reads no speaker state")
+    docs = sub.add_parser(VERB)
     docs.add_argument("page", nargs="?", metavar="NAME", type=_page,
                       help=f"the page to print as it is: {SKILL} (SKILL.md) or a reference page; none lists them")
     docs.set_defaults(func=_cmd_docs, command=VERB)

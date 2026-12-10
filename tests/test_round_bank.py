@@ -31,7 +31,7 @@ from jasper.active_speaker.crossover_v2 import evidence_packet
 from jasper.active_speaker.crossover_v2.evidence_packet import EVIDENCE_KEY, EVIDENCE_NOT_BANKED
 from jasper.cli import tune
 from jasper.active_speaker.round_bookkeeping import run_bookkeeping
-from jasper.active_speaker.crossover_v2.position_cycle import take_artifact_path
+from jasper.active_speaker.crossover_v2.round_inputs import take_artifact_path
 from jasper.active_speaker.crossover_v2.record_index import measurement_documents
 from jasper.audio_measurement.evidence_reasons import (
     CAPTURE_UNREADABLE_SIDECAR, TAKE_CURVES_NOT_BANKED, EvidenceUnavailable, unavailable,

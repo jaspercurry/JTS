@@ -22,6 +22,7 @@ from jasper.active_speaker.crossover_v2 import alignment_prescription as alignme
 from jasper.active_speaker.crossover_v2 import bass_prescription as bass
 from jasper.active_speaker.crossover_v2 import blend_prescription as blend
 from jasper.active_speaker.crossover_v2 import driver_prescription as driver
+from jasper.active_speaker.driver_safety import driver_passbands_from_safety_profile
 from jasper.active_speaker.crossover_v2 import room_prescription as room
 from jasper.active_speaker.crossover_v2 import topology_prescription as topology
 from jasper.active_speaker.crossover_v2.evidence_packet import (
@@ -222,7 +223,7 @@ def test_speaker_limits_come_from_the_declared_hardware_and_round(round_bank):
     bank, _ = round_bank
     speaker = _contracts(*round_bank)["speaker"]
     draft = json.loads((bank / "design-draft.json").read_text())
-    expected = driver.driver_passbands_from_safety_profile(draft["driver_safety_profile"])
+    expected = driver_passbands_from_safety_profile(draft["driver_safety_profile"])
     assert speaker["driver"]["bounds"]["passbands_hz"] == {role: list(band) for role, band in expected.items()}
     bounds = speaker["driver"]["bounds"]
     assert set(bounds["boost_headroom"]) == set(expected)

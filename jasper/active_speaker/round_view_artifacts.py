@@ -11,14 +11,11 @@ from jasper.audio_measurement.evidence_reasons import (
     REASON_UNWRITABLE as REASON_UNWRITABLE,
 )
 from .answer_schemas import ANSWER_SCHEMAS
-from .bench.replay import DSP_LEVELS_SCHEMA, DSP_REPLAY_SCHEMA
-from .measurement_bass import BASS_VIEW_SCHEMA
 from .measurement_programs import (
     PROGRAM_ROWS, PURPOSE_BASS, PURPOSE_REAR, PURPOSE_REFERENCE, PURPOSE_ROOM, PURPOSE_SPEAKER, RUNNABLE_PROGRAMS,
 )
 from .frequency_view import FREQUENCY_VIEW_FILENAME, SCHEMA as FREQUENCY_VIEW_SCHEMA
-from .crossover_v2.evidence_packet.offline_reads import CLASSIFICATION_ARTIFACT, HARMONICS_ARTIFACT
-from .crossover_v2.round_inputs import REAR_ARTIFACT, ROOM_ARTIFACT
+from .crossover_v2.round_inputs import CLASSIFICATION_ARTIFACT, HARMONICS_ARTIFACT, REAR_ARTIFACT, ROOM_ARTIFACT
 from .tuning_calls import TUNE, tune_call
 
 PROG = tune_call("view")
@@ -139,21 +136,19 @@ ARTIFACT_BY_VIEW: dict[str, CatalogRow] = {
         needs="one or two banked rounds, session bundles or JSON documents whose takes banked curves",
         avoid="a take's impulse or phase; impulse and group-delay read those",
         answer_fields=("image", "runs", "series")),
-    # The packet owns these two names, so the rows take those constants rather
-    # than a second spelling of them.
     "distortion": CatalogRow(HARMONICS_ARTIFACT, programs=(PURPOSE_SPEAKER,), schema="jts_harmonic_distortion/5",
         question="How much H2 and H3 did each driver make, at the drive each MEASURE take used?",
         needs="a round's MEASURE takes of each driver, each with the H2/H3 it banked (speaker/mark, per_driver)",
         avoid="bass takes; bass reads their H2/H3",
         answer_fields=("blocks", "captures_read", "captures_refused", "orders")),
     "dsp-replay": CatalogRow("dsp_replay.json", ("<graph.yml>", "<stimulus.wav>", "--main-db", "<db>", "--out", "<render-dir>"),
-                             schema=DSP_REPLAY_SCHEMA, reads=READS_LAPTOP,
+                             schema="jts_dsp_replay/1", reads=READS_LAPTOP,
         question="What does a graph play for a stimulus, rendered through the native DSP with no audio device?",
         needs="a CamillaDSP graph, a PCM16 stimulus WAV and the native DSP binary; no round",
         avoid="measured sound: it renders the graph's digital output only",
         answer_fields=("output",)),
     "dsp-levels": CatalogRow("dsp_levels.json", ("<dsp_replay.json>", "--raw", "<output.f64le>", "--window-s", "<start>", "<stop>"),
-                             schema=DSP_LEVELS_SCHEMA, reads=READS_LAPTOP,
+                             schema="jts_dsp_levels/1", reads=READS_LAPTOP,
         question="What are a dsp-replay render's digital bass-band levels over one time window?",
         needs="a dsp-replay render: its dsp_replay.json and the copied output.f64le",
         avoid="a render dsp-replay did not write; run dsp-replay first",
@@ -186,7 +181,7 @@ ARTIFACT_BY_VIEW: dict[str, CatalogRow] = {
                        "graph_scopes_source", "incumbent", "incumbent_evidence", "incumbent_reason", "incumbent_set_id",
                        "ladder", "n_positions", "regressed_bands", "set_id", "spatial_support")),
     "bass": CatalogRow("bass_view.json", TAKES_SET, programs=(PURPOSE_BASS,), bookkeeping=(PURPOSE_BASS,),
-                       builder="round_bookkeeping.bass", packet="bass", schema=BASS_VIEW_SCHEMA,
+                       builder="round_bookkeeping.bass", packet="bass", schema="jts_bass_view/5",
         question="What are each bass take's response, quiet-window SNR and H2/H3?",
         needs="one set of the in-room round: summed sweeps through a candidate graph at the seats (room/seat, "
               "or rear/seat on a cardioid build)",

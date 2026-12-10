@@ -16,8 +16,7 @@ NO_STATE_VERBS = ("models", "profile")
 
 
 def add_parser(sub: argparse._SubParsersAction) -> None:
-    setup = sub.add_parser(VERB, help="first-time steps: the microphone's calibration, the rig geometry, and what "
-                                      "Save to speaker applies")
+    setup = sub.add_parser(VERB)
     parts = setup.add_subparsers(dest="setup_part", required=True)
     for module in (mic_calibration, declare_geometry, basic_profile):
         module.add_parser(parts)

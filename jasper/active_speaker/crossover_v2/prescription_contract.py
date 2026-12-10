@@ -29,8 +29,9 @@ from jasper.active_speaker.branch_chain import branch_chain_peak_db
 from jasper.active_speaker.branch_target import SIGNIFICANT_GAIN_DB, STOPBAND_GAIN_MARGIN_OCTAVES
 from jasper.active_speaker.camilla_yaml import MAX_PROGRAM_HEADROOM_DB, PROGRAM_HEADROOM_BINDING, PROGRAM_HEADROOM_EXHAUSTED
 from jasper.active_speaker.candidate_parts import COMPOSITION_INVALID, program_charge_db
-from jasper.active_speaker.linearization_fit import linearization_filters_by_role
-from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError
+from jasper.active_speaker.measured_crossover_candidate import (
+    ROOM_MEDIAN_FIELD, MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError, linearization_filters_by_role,
+)
 from jasper.active_speaker.measurement_programs import PROGRAM_DOCUMENT_ORDER, programs_for_topology
 from jasper.active_speaker.tuning_calls import tune_call
 from jasper.active_speaker.profile import (
@@ -52,6 +53,7 @@ from . import alignment_prescription as alignment
 from . import bass_prescription
 from . import blend_prescription as blend
 from . import driver_prescription as driver
+from ..driver_safety import driver_passbands_from_safety_profile
 from . import room_prescription as room
 from . import topology_prescription as topology
 from .feature_classification import UNCERTAINTY_RANDOM
@@ -208,7 +210,7 @@ def _speaker(draft: Mapping[str, Any], preset: ActiveSpeakerPreset | None,
     alignment_format = alignment.alignment_prescription_response_format()
     topology_format = topology.topology_prescription_response_format()
     safety = as_mapping(design_draft_view(draft).get("driver_safety_profile"))
-    passbands = driver.driver_passbands_from_safety_profile(safety)
+    passbands = driver_passbands_from_safety_profile(safety)
     groups = manifest.get("sets")
     takes = [take for group in (groups if isinstance(groups, list) else [])
              if isinstance(group, Mapping) and isinstance(group.get("takes"), list)
@@ -382,7 +384,7 @@ def _room(raw: Mapping[str, Any], ceiling: Mapping[str, Any], preset: ActiveSpea
     result: dict[str, Any] = {
         "filters_are_a_total": format_["filters_are_a_total"],
         "schema": _document(format_, {
-            room.ROOM_MEDIAN_FIELD: {"type": "string"},
+            ROOM_MEDIAN_FIELD: {"type": "string"},
             "sides": (_object({side: filters for side in sides}, sides) if sides else
                       {"type": "object", "additionalProperties": filters}),
         }),

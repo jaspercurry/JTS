@@ -26,7 +26,7 @@ from .candidate_bank import BankedCandidate
 from .measured_crossover_candidate import (
     MeasuredCrossoverAlignment,
     MeasuredCrossoverCandidate,
-    candidate_on_declaration, driver_corrections, effective_preset,
+    candidate_on_declaration, driver_corrections, effective_preset, linearization_filters_by_role,
 )
 from .measurement_emit import MeasurementGraphProfile
 from .measurement_programs import PROGRAM_DOCUMENT_ORDER
@@ -90,8 +90,6 @@ def candidate_sections(
 ) -> dict[str, Any]:
     """The snapshot sections ``candidate`` decides on the declared ``preset``: its crossover and timing
     (``projected``'s, when an apply resolved them), its trims, and each program's layer."""
-    from .linearization_fit import linearization_filters_by_role  # lazy: applied graph recording imports NumPy
-
     shaped = candidate if projected is None else projected
     return {
         "preset": effective_preset(candidate_on_declaration(shaped, preset)).to_dict(),

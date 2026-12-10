@@ -18,6 +18,7 @@ from jasper.active_speaker.linearization_envelope import (
     compose_envelope,
 )
 from jasper.active_speaker._common import DRIVER_CLASSES
+from jasper.active_speaker.measured_crossover_candidate import linearization_filters_by_role
 from jasper.active_speaker.linearization_fit import (
     CUT_ONLY_VOCABULARY,
     HF_CONTINUATION_POLICY,
@@ -48,7 +49,6 @@ from jasper.active_speaker.linearization_fit import (
     _solve_band_mask,
     complex_correction_response,
     fit_driver_linearization,
-    linearization_filters_by_role,
     reduce_cuts_for_lift,
 )
 from jasper.active_speaker.branch_target import (

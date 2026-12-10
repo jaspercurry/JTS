@@ -20,8 +20,7 @@ from jasper.active_speaker.tuning_calls import TUNE
 from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE
 from jasper.active_speaker.tuning_status import round_rows, round_status, speaker_status
 
-from ._refusal import EXIT_OK, EXIT_UNREADABLE, answer, failed, help_from_rows
-from .round_views._common import _ROUND_DIR_HELP, round_ref
+from ._refusal import _ROUND_DIR_HELP, EXIT_OK, EXIT_UNREADABLE, answer, failed, help_from_rows, round_ref
 
 VERB = "status"
 #: ``--rounds`` lists this many rounds unless ``--limit`` says otherwise.
@@ -51,7 +50,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
 
 def add_parser(sub: argparse._SubParsersAction, *, resolve_rounds: bool = True) -> None:
     round_type: Callable[[str], Any] = partial(round_ref, str) if resolve_rounds else str
-    status = sub.add_parser(VERB, help="where tuning stands and the calls to make next; writes nothing")
+    status = sub.add_parser(VERB)
     mode = status.add_mutually_exclusive_group()
     mode.add_argument("--round", metavar="DIR", type=round_type, help=f"read this round's evidence: {_ROUND_DIR_HELP}")
     mode.add_argument("--rounds", action="store_true", help="list the banked rounds, newest first")

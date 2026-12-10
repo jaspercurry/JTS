@@ -79,13 +79,13 @@ from .blend_prescription import (
     # Renamed only to stay distinct from this module's own identifiers.
     BLEND_PRESCRIPTION_MALFORMED as PRESCRIPTION_MALFORMED,
 )
+from ..measured_crossover_candidate import ROOM_MEDIAN_FIELD
 from .room_analysis import RoomMedian, room_composition
 
 __all__ = [
     "BOOST_NOT_ADMITTED",
     "ROOM_ADVISORY_CODES",
     "ROOM_COMPOSED_TOLERANCE_DB",
-    "ROOM_MEDIAN_FIELD",
     "ROOM_MEDIAN_UNAVAILABLE",
     "ROOM_PRESCRIPTION_KIND",
     "ROOM_PRESCRIPTION_REFUSAL_REASONS",
@@ -108,8 +108,6 @@ ROOM_PRESCRIPTION_SCHEMA_VERSION = 1
 
 #: The ``kind`` discriminator, and what the CLI switches its evidence on.
 ROOM_PRESCRIPTION_KIND = "jts_room_prescription"
-
-ROOM_MEDIAN_FIELD = "room_median_sha256"
 
 #: Slack, dB, on the COMPOSED cascade's per-frequency allowance. A Q >= 1 bell
 #: leaves a skirt at the knee where the taper has closed the allowance to zero,

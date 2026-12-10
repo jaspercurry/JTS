@@ -108,7 +108,7 @@ Each take banks how the playback route's counters moved across its capture in `c
 <!-- BEGIN GENERATED TOOL MENU (scripts/generate-tuning-tool-menu.py -- do not hand-edit) -->
 | Tool | Does | Authority | Where |
 |---|---|---|---|
-| `jts-tune view\|check\|save\|fit\|measure\|wait\|apply\|setup\|note\|docs` | The speaker tuning program: `status` says where tuning stands; `view` reads measured rounds; `schema`, `check` and `save` write a prescription document; `fit` fits room filters to a brief; `plan`, `measure` and `wait` run a measurement; `apply` loads a tune. | mutating-with-gates (`status`, `view`, `schema`, `check`, `fit` and `plan` read; the analysis views save artifacts and `fit --out` a document; `save` banks a tune; `measure` plays a run and may move the arm; `wait` confirms placements, stops runs and banks rounds; `apply` loads a tune on the speaker; `setup geometry set` and `setup mic fetch|upload` store a setup fact; `note` appends a note) | `jasper/cli/tune.py` |
+| `jts-tune view\|check\|save\|fit\|measure\|wait\|apply\|setup\|note\|docs` | The speaker tuning program. Start with `status`: where tuning stands and the calls to make next. | mutating-with-gates (`status`, `view`, `schema`, `check`, `fit` and `plan` read; the analysis views save artifacts and `fit --out` a document; `save` banks a tune; `measure` plays a run and may move the arm; `wait` confirms placements, stops runs and banks rounds; `apply` loads a tune on the speaker; `setup geometry set` and `setup mic fetch|upload` store a setup fact; `note` appends a note) | `jasper/cli/tune.py` |
 
 | Tool | Answers | Needs | Reads | Programs |
 |---|---|---|---|---|

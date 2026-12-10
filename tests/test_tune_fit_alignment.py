@@ -17,7 +17,7 @@ import pytest
 from jasper.active_speaker.baseline_record import _candidate_timing
 from jasper.active_speaker.bundles import mark_state
 from jasper.active_speaker.candidate_bank import find_banked_candidate, publish_authored_candidate
-from jasper.active_speaker.crossover_v2.position_cycle import take_artifact_path
+from jasper.active_speaker.crossover_v2.round_inputs import take_artifact_path
 from jasper.active_speaker.crossover_v2.prescription_document import (
     PrescriptionDocumentRefused, PrescriptionEvidence, judge_prescription_document,
 )

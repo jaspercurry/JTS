@@ -15,7 +15,7 @@ import pytest
 
 from jasper.active_speaker import angle_capture, bundles, measurement_programs
 from jasper.active_speaker.bundles import mark_state
-from jasper.active_speaker.crossover_v2.position_cycle import take_artifact_path
+from jasper.active_speaker.crossover_v2.round_inputs import take_artifact_path
 from jasper.active_speaker.crossover_v2.record_index import measurement_documents
 from jasper.active_speaker.crossover_v2.round_inputs import DESIGN_DRAFT_FILENAME, PACKET_FILENAME, named_set_id, resolve_set, round_inputs
 from jasper.active_speaker.round_bank import bank_round

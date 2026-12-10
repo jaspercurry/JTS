@@ -24,8 +24,7 @@ from jasper.audio_measurement.evidence_reasons import EVIDENCE_NOT_BANKED, REASO
 from jasper.platform.atomic_io import read_json_mapping
 
 from . import tune_fit
-from ._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE, NextCall, answered, envelope, failed, help_from_rows
-from .round_views._common import round_ref
+from ._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE, NextCall, answered, envelope, failed, help_from_rows, round_ref
 
 VERB = "facts"
 #: A stage the round does not hold.
@@ -34,7 +33,7 @@ REASON_STAGE_NOT_HELD = "round_stage_not_held"
 
 def add_parser(sub: argparse._SubParsersAction, *, resolve_rounds: bool = True) -> None:
     round_type: Callable[[str], Any] = partial(round_ref, str) if resolve_rounds else str
-    parser = sub.add_parser(VERB, help="a banked round's measured facts, one stage at a time")
+    parser = sub.add_parser(VERB)
     parser.add_argument("--round", required=True, metavar="<round-id>", type=round_type,
                         help="a banked round id, or a unique start of it")
     parser.add_argument("--stage", choices=STAGES, help="a stage the round holds; default: the round's own")

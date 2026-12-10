@@ -22,7 +22,7 @@ from jasper.active_speaker.crossover_v2.prescription_contract import prescriptio
 from jasper.active_speaker.baseline_profile import BASELINE_PROFILE_KIND, SCHEMA_VERSION
 from jasper.active_speaker.baseline_record import recomposition_snapshot_for
 from jasper.active_speaker.measurement_emit import MeasurementGraphProfile
-from jasper.active_speaker.crossover_v2.position_cycle import take_artifact_path
+from jasper.active_speaker.crossover_v2.round_inputs import take_artifact_path
 from jasper.active_speaker.crossover_v2.record_index import measurement_documents
 from tests.run_manifest_fixture import manifest_set, write_manifest
 from jasper.active_speaker.crossover_v2.round_inputs import round_artifact_dir, round_inputs

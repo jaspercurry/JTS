@@ -31,7 +31,6 @@ from jasper.active_speaker.run_manifest import RUN_MANIFEST_FILENAME, RoundSetRe
 from jasper.active_speaker.baseline_profile import load_applied_baseline_profile_state
 from .contracts import on_design_axis
 from .journey import PHASE_TIMING
-from .position_cycle import take_artifact_path
 from jasper.active_speaker import bundles
 from jasper.active_speaker.candidate_bank import _candidate_roots, _directories
 from jasper.active_speaker.commissioning_evidence_store import EVIDENCE_ROOT
@@ -65,7 +64,7 @@ __all__ = [
     'round_inputs', 'bank_of', 'banked_packet', 'contract_sources', 'prescription_sources', 'BASS_PACKET_ROUND_MISMATCH',
     'default_out', 'view_path', 'files_by_set', 'set_view_path', 'set_view_out', 'set_choices',
     'ROUND_INPUT_ERRORS', 'RoundSetRefused', 'SetTakes', 'read_run_manifest', 'resolve_set', 'latest_measure_takes',
-    'subject', 'COMPARAND_EARLIER_ROUND', 'COMPARAND_SAME_ROUND', 'Comparand', 'comparand', 'comparands',
+    'subject', 'take_artifact_path', 'COMPARAND_EARLIER_ROUND', 'COMPARAND_SAME_ROUND', 'Comparand', 'comparand', 'comparands',
 ]
 
 STATE_FILENAME = "state.json"
@@ -82,6 +81,15 @@ PICTURE_FILENAME = "frequency.png"
 INDEX_FILENAME = "index.md"
 ROOM_ARTIFACT = "room.json"
 REAR_ARTIFACT = "rear_view.json"
+#: The ``jts-tune view classify-features`` artifact
+#: (:mod:`.feature_classifier`): one name shared by that view, this packet, and
+#: the gate that acts on it. No stage of a round writes it (an offline view), so
+#: its absence is an ordinary reported ``source_absent``.
+CLASSIFICATION_ARTIFACT = "feature_classification.json"
+
+#: The ``jts-tune view distortion`` artifact (:mod:`.harmonic_evidence`),
+#: same posture.
+HARMONICS_ARTIFACT = "harmonic_distortion.json"
 
 DECLARED_GEOMETRY_DEFAULT_PATH = Path(_DECLARED_GEOMETRY_DEFAULT_PATH)
 
@@ -575,6 +583,17 @@ class SetTakes(NamedTuple):
     def with_records(self, bundle_dir: Path, *, every_take: bool = False) -> SetTakes:
         """This set, each selected take, or ``every_take``, read with its record (:func:`take_records`)."""
         return self._replace(takes=tuple(map(take_records(bundle_dir, every_take=every_take), self.takes)))
+
+
+def take_artifact_path(bundle_dir: str | Path, take_path: str) -> Path:
+    """Where one banked take lives, from the bundle and the row's own pointer.
+
+    The ONE composition of that path. ``take_path`` is bundle-relative BELOW
+    ``{EVIDENCE_ROOT}/artifacts/`` — the form
+    :func:`~.record_index.bundle_measurements` rows carry — so a caller
+    holding one must not prepend the prefix itself.
+    """
+    return Path(bundle_dir) / EVIDENCE_ROOT / "artifacts" / take_path
 
 
 def take_records(

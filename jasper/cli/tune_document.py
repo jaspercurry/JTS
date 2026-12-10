@@ -54,9 +54,10 @@ from jasper.audio_routes.output_topology_store import load_output_topology
 from jasper.platform.atomic_io import atomic_write_json
 
 from ._refusal import (
-    EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, NextCall, answer, failed, help_from_rows, read_source_bytes,
+    _ROUND_DIR_HELP, EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, NextCall, answer, failed, help_from_rows,
+    read_source_bytes, round_ref,
 )
-from .round_views._common import _ROUND_DIR_HELP, add_set_argument, round_ref
+from .round_views._common import add_set_argument
 
 VERBS = ("schema", "check", "save")
 
@@ -387,13 +388,12 @@ _DOCUMENT_NOTE = ("A document that is not valid JSON, or does not fit the docume
 def add_parsers(sub: argparse._SubParsersAction, *, resolve_rounds: bool = True) -> None:
     """The ``schema``, ``check`` and ``save`` verbs."""
     round_type: Callable[[str], Any] = partial(round_ref, str) if resolve_rounds else str
-    schema = sub.add_parser("schema", help="what a prescription document may write; with a section, its fields and bounds")
+    schema = sub.add_parser("schema")
     schema.add_argument("section", nargs="?", choices=tuple(SECTION_KINDS), help="one section; omitted lists the sections")
     schema.set_defaults(func=_cmd_schema)
     document_help = (f'a file, or - for stdin: {json.dumps(DOCUMENT)}; sections: {", ".join(SECTION_KINDS)}')
-    for verb, help_text in (("check", "judge every section of a document; --preview predicts it"),
-                            ("save", "judge, prove and bank one tune")):
-        command = sub.add_parser(verb, help=help_text)
+    for verb in ("check", "save"):
+        command = sub.add_parser(verb)
         command.add_argument("document", metavar="DOC", help=document_help)
         add_set_argument(command, take=verb == "check")
         if verb == "check":

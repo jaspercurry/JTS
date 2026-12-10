@@ -9,11 +9,10 @@ publisher, and the flags more than one subcommand takes.
 from __future__ import annotations
 
 import argparse
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from jasper.active_speaker import round_bank
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS as ANSWER_SCHEMAS
 from jasper.active_speaker.candidate_bank import CandidateBankRefusal, named_candidate_fingerprint
 from jasper.active_speaker.round_view_artifacts import (
@@ -21,7 +20,6 @@ from jasper.active_speaker.round_view_artifacts import (
     view_rows as view_rows,
 )
 from jasper.active_speaker.crossover_v2.gate_sweep import DEFAULT_RUNGS_MS
-from jasper.active_speaker.crossover_v2.refusal_copy import NEXT_CALLS
 from jasper.active_speaker.crossover_v2.round_inputs import (
     RoundSetRefused as RoundSetRefused, SetTakes as SetTakes, read_run_manifest as read_run_manifest,
     resolve_set as resolve_set, ROUND_INPUT_ERRORS,
@@ -36,22 +34,18 @@ from jasper.audio_measurement.evidence_reasons import (
 )
 from jasper.cli._refusal import (
     answer as answer,
-    ArgumentRefused,
     EXIT_REFUSED,
     EXIT_UNREADABLE,
     EXIT_WRITE_FAILED,
     failed,
+    round_ref as round_ref,
     stage,
+    _ROUND_DIR_HELP as _ROUND_DIR_HELP,
 )
 from jasper.cli._report import write_report
 from jasper.platform.id_prefix import ID_AMBIGUOUS
 
 _ROUND_TOOL_ERRORS = ROUND_INPUT_ERRORS
-
-#: What every round-directory positional takes, said once. Both shapes: the
-#: live one is what a round leaves on the speaker, the banked one is what the
-#: bank made of it, named by its id or its directory.
-_ROUND_DIR_HELP = "a banked round id or directory, or a live session bundle"
 
 #: What the usage line calls a directory positional, so ``--help`` reads as
 #: the shape to type rather than as this module's own parameter names.
@@ -64,20 +58,6 @@ ROUND_ARGUMENTS = frozenset({
     "round_dir", "round_dirs", "baseline_dir", "target_dir", "bundle_dir",
     "source_a", "source_b", "before", "after", "far_round", "close_round",
 })
-
-
-def round_ref(convert: Callable[[str], Any], value: str) -> Any:
-    """``value`` as ``convert`` reads it, a banked round id first swapped for
-    its directory. A ref that names nothing passes as typed, so the view says
-    what it could not read; an id that is also another path, or a start of
-    several ids, is a usage error that names them."""
-    try:
-        return convert(str(round_bank.resolve_round(value)))
-    except round_bank.RoundBankError as exc:
-        if exc.reason in (round_bank.REASON_ROUND_AMBIGUOUS, ID_AMBIGUOUS):
-            raise ArgumentRefused(exc.reason, str(exc), evidence=exc.evidence,
-                                  next_call=NEXT_CALLS[round_bank.REASON_ROUND_NOT_FOUND]) from exc
-        return convert(value)
 
 
 #: Each argument that names a set or a take by its id, and the arguments naming its round, the first given first.

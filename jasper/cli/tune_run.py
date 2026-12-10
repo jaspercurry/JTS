@@ -400,16 +400,13 @@ def add_parsers(sub: argparse._SubParsersAction) -> None:
                      "its own level with a probe")
     run.add_argument("--attest-rig-clear", action="store_true",
                      help="state that the arm's full sweep path is clear for this run")
-    plan = sub.add_parser("plan", parents=[run], help="the runs this speaker can measure; with a run, its preflight "
-                          "and price. Plays nothing.")
+    plan = sub.add_parser("plan", parents=[run])
     plan.add_argument("--detail", action="store_true", help="the full preset records, or the full preflight report")
-    measure = sub.add_parser("measure", parents=[run, host], help="start a run; it returns at once, except an arm "
-                             "run, which returns when it ends")
+    measure = sub.add_parser("measure", parents=[run, host])
     for verb in (plan, measure):
         # A bearing list that starts with a negative bearing is a value, not an option.
         verb._negative_number_matcher = _BEARINGS
-    wait = sub.add_parser("wait", parents=[host], help="wait until the run needs the person or ends, or the timeout "
-                          "passes; then say which")
+    wait = sub.add_parser("wait", parents=[host])
     action = wait.add_mutually_exclusive_group()
     action.add_argument("--placed", action="store_true", help="the microphone is at the spot the run asks for; then wait")
     action.add_argument("--stop", dest="command", action="store_const", const=STOP, help="stop the run; then wait")

@@ -58,7 +58,7 @@ def test_synchronized_sweep_metadata_matches_realized_generator_plan():
 
 def test_synchronized_sweep_metadata_does_not_allocate_pcm(monkeypatch):
     monkeypatch.setattr(
-        sweep.np,
+        np,
         "arange",
         lambda *_args, **_kwargs: pytest.fail("metadata planning allocated PCM"),
     )

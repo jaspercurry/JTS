@@ -81,7 +81,7 @@ NO_STATE_VERBS = ("view", "dsp-replay", "dsp-levels")
 def add_parser(sub: argparse._SubParsersAction, *, resolve_rounds: bool = True) -> None:
     """The ``view`` verb: each view by name, and with no name the list of them."""
     parser = sub.add_parser(
-        "view", help="the analysis views; with no name, the list of them",
+        "view",
         description=(
             "Read measured round evidence. With no name, list each view with the\n"
             "question it answers; --round keeps the views that read that round. Each\n"

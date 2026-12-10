@@ -2752,7 +2752,7 @@ def test_apply_keeps_unsafe_config_refusals(monkeypatch, tmp_path, caplog, fault
             exc.code = None
             raise exc
         if fault == "malformed":
-            monkeypatch.setattr("jasper.active_speaker.measurement_emit.confirmed_protection_sections", refuse)
+            monkeypatch.setattr("jasper.active_speaker.branch_chain.confirmed_protection_sections", refuse)
         else:
             monkeypatch.setattr(v2apply, "compile_tuning_graph", refuse)
     if fault in {"live_floor", "identity"}:

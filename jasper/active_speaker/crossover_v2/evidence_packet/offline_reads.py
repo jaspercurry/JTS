@@ -19,17 +19,7 @@ from ..feature_classification import (
     read_feature_verdicts,
 )
 from ..prescription_contract import CONTRACT_COMMAND
-from ..round_inputs import RoundInputs, view_path
-
-#: The ``jts-tune view classify-features`` artifact
-#: (:mod:`.feature_classifier`): one name shared by that view, this packet, and
-#: the gate that acts on it. No stage of a round writes it (an offline view), so
-#: its absence is an ordinary reported ``source_absent``.
-CLASSIFICATION_ARTIFACT = "feature_classification.json"
-
-#: The ``jts-tune view distortion`` artifact (:mod:`.harmonic_evidence`),
-#: same posture.
-HARMONICS_ARTIFACT = "harmonic_distortion.json"
+from ..round_inputs import CLASSIFICATION_ARTIFACT, HARMONICS_ARTIFACT, RoundInputs, view_path
 
 
 #: A file handed to the builder that could not be read or parsed.

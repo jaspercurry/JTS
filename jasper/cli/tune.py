@@ -104,10 +104,10 @@ def _group(name: str) -> ModuleType:
 
 def build_parser(*, resolve_rounds: bool = True, only: str | None = None) -> argparse.ArgumentParser:
     """Every verb's parser; with ``only``, that verb's group alone, and each other verb listed by name."""
-    parser = _Parser(prog=TUNE, description="The speaker tuning program: `status` says where tuning stands; `view` reads measured rounds; `schema`, `check` and `save` write a prescription document; `fit` fits room filters to a brief; `plan`, `measure` and `wait` run a measurement; `apply` loads a tune.")
+    parser = _Parser(prog=TUNE, description="The speaker tuning program. Start with `status`: where tuning stands and the calls to make next.")
     sub = parser.add_subparsers(dest="verb", required=True)
     wanted = _VERBS[only][0] if only in _VERBS else None
-    for verb, (group, line) in _VERBS.items():
+    for verb, (group, _) in _VERBS.items():
         if verb in sub.choices:
             continue
         if only is None or group == wanted:
@@ -118,9 +118,8 @@ def build_parser(*, resolve_rounds: bool = True, only: str | None = None) -> arg
             else:
                 add(sub)
         else:
-            sub.add_parser(verb, help=line)
-    for choice in sub._choices_actions:
-        choice.help = _VERBS[choice.dest][1]
+            sub.add_parser(verb)
+    sub._choices_actions[:] = [sub._ChoicesPseudoAction(verb, (), line) for verb, (_, line) in _VERBS.items()]
     return parser
 
 

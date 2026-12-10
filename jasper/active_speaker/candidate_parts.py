@@ -10,7 +10,6 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal
 
-from jasper.audio_measurement.program_analysis.model import TIMING_MEASURED
 from jasper.audio_routes.output_topology import OutputTopology
 from jasper.audio_routes.output_topology_store import load_output_topology_strict
 from jasper.platform.id_prefix import ids_named
@@ -23,15 +22,14 @@ from .candidate_bank import (
 from .applied_identity import layer_fingerprints
 from .baseline_profile import load_applied_baseline_profile_state
 from .baseline_record import recomposition_snapshot_for
-from .crossover_v2.alignment_prescription import alignment_to_candidate_fields
 from .crossover_v2.refusal_copy import REASON_MEASUREMENT_BASELINE_UNAVAILABLE
-from .crossover_v2.room_prescription import ROOM_MEDIAN_FIELD
 from .crossover_v2.topology_prescription import apply_topology_pin
 from .crossover_preview import build_crossover_preview
 from .design_draft import load_design_draft
 from .commission_wiring import resolve_commission_preset
 from .graph_safety import view_from_emitted_text
 from .measured_crossover_candidate import (
+    ROOM_MEDIAN_FIELD,
     MeasuredCrossoverAlignment,
     MeasuredCrossoverCandidate,
     candidate_room_peqs,
@@ -181,6 +179,9 @@ def resolve_alignment(
     saved: Mapping[str, Any] | None, read: Mapping[str, Any],
 ) -> tuple[MeasuredCrossoverAlignment, AlignmentSource]:
     """Resolve timing once for the trial graph and apply record. See ADR-0319."""
+    from jasper.audio_measurement.program_analysis.model import TIMING_MEASURED  # lazy: import cost
+    from .crossover_v2.alignment_prescription import alignment_to_candidate_fields  # lazy: import cost
+
     if "alignment" in selected:
         pin = selected["alignment"]
         if not pin:
@@ -210,6 +211,9 @@ def compose_candidate(
 
     ``trusted_floor_hz`` is the floor of the round the document was judged on;
     a document that names no speaker section keeps its base's (ADR-0424)."""
+    from jasper.audio_measurement.program_analysis.model import TIMING_MEASURED  # lazy: import cost
+    from .crossover_v2.alignment_prescription import alignment_to_candidate_fields  # lazy: import cost
+
     selected = dict(sections or {})
     evidence = dict(evidence or {})
     if "topology" in selected and not selected["topology"]:
