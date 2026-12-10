@@ -81,9 +81,6 @@ def analysis_json(analysis: ProgramAnalysis) -> dict[str, Any]:
         "alignment_confidence": round(float(align.confidence), 4) if align else None,
         "parallax_us": align.parallax_us if align else None,
         "alignment_confidence_source": align.confidence_source if align else None,
-        "trim_db": (
-            {k: round(float(v), 4) for k, v in cand.trim_db.items()} if cand else None
-        ),
         "predicted_ripple_db": (
             round(float(cand.predicted_ripple_db), 4) if cand else None
         ),

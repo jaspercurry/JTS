@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, replace
-from typing import Any, Mapping
+from typing import Any, Collection, Mapping, Sequence
 
 import numpy as np
 
@@ -15,6 +15,7 @@ from jasper.active_speaker.design_inputs import declared_by_target
 from jasper.active_speaker.crossover_section import sections_by_role
 from jasper.active_speaker.camilla_yaml import MAX_PROGRAM_HEADROOM_DB
 from jasper.active_speaker.candidate_parts import COMPOSITION_INVALID, candidate_from_applied_profile, program_charge_db
+from jasper.active_speaker.crossover_v2._prescription_common import advise
 from jasper.active_speaker.crossover_v2.intervention import (
     BranchFits, CloudFitTerms, DriverEvidence, NonFiniteTrimError, fit_branches, resolve_trims_after_fit,
 )
@@ -22,7 +23,7 @@ from jasper.active_speaker.crossover_v2.pose_curve import WINDOW_GATED
 from jasper.active_speaker.crossover_v2.position_cycle import take_curve
 from jasper.active_speaker.crossover_v2.round_inputs import RoundInputs, RoundViewsError, capture_identity, latest_measure_takes, prescription_sources, resolve_set
 from jasper.active_speaker.crossover_v2.round_views import response_from_banked_curve
-from jasper.active_speaker.crossover_v2.spatial import _primary_sweep_bands
+from jasper.active_speaker.crossover_v2.spatial import primary_sweep_bands
 from jasper.active_speaker.linearization_envelope import DEFAULT_ENVELOPE_GRID_HZ, ladder_smooth
 from jasper.active_speaker.linearization_budget import fit_budgets_by_role
 from jasper.active_speaker.linearization_fit import (
@@ -38,6 +39,12 @@ from jasper.audio_measurement.mic_identity import mic_tier_for_model
 from jasper.audio_measurement.program import ExcitationProgram, stimulus_shape_id
 from jasper.audio_measurement.series_stats import power_mean_db
 from jasper.audio_measurement.spatial_combine import _band_spread
+
+
+#: The design positions a position cloud, and so a boost seen at every spot, needs.
+CLOUD_MIN_POSITIONS = 2
+#: A fitted boost that rests on fewer than :data:`CLOUD_MIN_POSITIONS` microphone positions. See ADR-0461.
+BOOST_ON_FEW_POSITIONS = "boost_on_few_positions"
 
 
 def _round_candidate(sources: Mapping[str, Any]) -> MeasuredCrossoverCandidate:
@@ -70,7 +77,7 @@ def design_clouds(
         )
         cloud = CloudFitTerms(n_positions=len(bearings))
         # Standard error needs two positions; see linearization_envelope.position_spread_db.
-        if len(bearings) >= 2:
+        if len(bearings) >= CLOUD_MIN_POSITIONS:
             try:
                 responses = []
                 lo, hi = 0.0, float("inf")
@@ -181,7 +188,7 @@ def take_fit_terms(
         applied.get("applied") is True and applied.get("calibration_id") == calibration.get("calibration_id")
     ) else None
     tier = mic_tier_for_model(model)
-    bands = _primary_sweep_bands(program)
+    bands = primary_sweep_bands(program)
     if not 1 <= len(bands) <= 2:
         raise RoundViewsError("the driver fit requires one or two measured driver roles")
     vocabularies = _fit_vocabularies(base, {role: budgets.get(role, {}) for role in bands})
@@ -217,6 +224,40 @@ def fit_take(terms: TakeFitTerms, *, spread_required: bool = True) -> tuple[Bran
     return branches, clouds, vocabularies
 
 
+def solved_trims(drivers: Sequence[DriverEvidence], fits: Mapping[str, LinearizationFit],
+                 regions: Sequence[CrossoverRegion]) -> dict[str, Any] | None:
+    """The one solver's trims after ``fits``' filters, or why it has none; ``None`` for a lone driver (ADR-0466)."""
+    if len(drivers) != 2:
+        return None
+    try:
+        return {"committed_db": resolve_trims_after_fit(drivers, fits, regions)}
+    except NonFiniteTrimError as exc:
+        return unavailable(exc.refusal_reason)
+    except ValueError:
+        return unavailable("handover_band_unmeasured")
+
+
+def kept_positions(manifest: Mapping[str, Any], take_ids: Collection[str]) -> dict[str, int]:
+    """Each driver role's distinct microphone positions that hold one of ``take_ids``, the mark included, from a
+    manifest read with its records."""
+    poses: dict[str, set[tuple[Any, ...]]] = {}
+    for group in view_sets(manifest):
+        for take in group["takes"]:
+            if take["take_id"] in take_ids:
+                pose = tuple(take["pose"].get(key) for key in ("kind", "azimuth_deg", "elevation_deg", "distance_m"))
+                for role in primary_sweep_bands(ExcitationProgram.from_dict(take["program"])):
+                    poses.setdefault(role, set()).add(pose)
+    return {role: len(held) for role, held in poses.items()}
+
+
+def few_position_boosts(fits: Mapping[str, LinearizationFit], positions: Mapping[str, int]) -> list[dict[str, Any]]:
+    """One advisory per role whose fit boosts on fewer microphone positions than a cloud needs."""
+    return [advise("driver", BOOST_ON_FEW_POSITIONS, {"role": role}, positions.get(role, 0), CLOUD_MIN_POSITIONS,
+                   "positions").to_dict()
+            for role, fit in fits.items()
+            if positions.get(role, 0) < CLOUD_MIN_POSITIONS and any(one.gain > 0.0 for one in fit.filters)]
+
+
 def speaker_fit(
     inputs: RoundInputs, manifest: Mapping[str, Any], set_id: str | None, take_id: str | None = None,
     *, clouds_by_set: Mapping[str, CloudFitTerms] | None = None, sources: Mapping[str, Any] | None = None,
@@ -227,14 +268,7 @@ def speaker_fit(
     drivers, regions = terms.drivers, list(terms.regions)
     sections = sections_by_role(regions)
     branches, clouds, vocabularies = fit_take(terms)
-    trim_decision: dict[str, Any] | None = None
-    if len(drivers) == 2:
-        try:
-            trim_decision = {"committed_db": resolve_trims_after_fit(drivers, branches.fits, regions)}
-        except NonFiniteTrimError as exc:
-            trim_decision = unavailable(exc.refusal_reason)
-        except ValueError:
-            trim_decision = unavailable("handover_band_unmeasured")
+    trim_decision = solved_trims(drivers, branches.fits, regions)
     finite = {role: _filters_finite(fit) for role, fit in branches.fits.items()}
     handover_shifts = {}
     for role, fit in branches.fits.items():

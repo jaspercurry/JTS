@@ -700,7 +700,6 @@ def _build_candidate(
     )
     predicted_db = 20.0 * np.log10(np.maximum(np.abs(predicted_applied), 1e-12))
     candidate = CrossoverCandidate(
-        trim_db={woofer_role: trim_w, tweeter_role: trim_t},
         polarity=polarity_label(polarity_sign),
         delay_us=delay_us,
         predicted_ripple_db=ripple,

@@ -28,7 +28,9 @@ from jasper.active_speaker.crossover_v2.prescription_document import (
 from jasper.active_speaker.branch_chain import radiating_band_hz
 from jasper.active_speaker.crossover_section import sections_by_role
 from jasper.active_speaker.crossover_v2.driver_fit import FIELDS as DRIVER_BRIEF_FIELDS
-from jasper.active_speaker.crossover_v2.driver_fit import brief_defaults, briefed, door_judge, driver_brief, role_answers
+from jasper.active_speaker.crossover_v2.driver_fit import (
+    WHOLE_BRIEF_FIELDS, brief_defaults, briefed, door_judge, driver_brief, role_answers, role_trims,
+)
 from jasper.active_speaker.crossover_v2.room_fit import BRIEF_FIELDS, BriefRefused, From, fit_room, room_brief
 from jasper.active_speaker.crossover_v2.room_prescription import ROOM_MEDIAN_FIELD, RoomPrescriptionRefused
 from jasper.active_speaker.crossover_v2.round_inputs import (
@@ -40,7 +42,9 @@ from jasper.active_speaker.measurement_programs import PURPOSE_SPEAKER, REGIME_S
 from jasper.active_speaker.profile import SIDES_BY_LAYOUT, required_driver_roles
 from jasper.active_speaker.round_view_artifacts import TAKES_THIS_ROUND, CatalogRow
 from jasper.active_speaker.run_manifest import view_sets
-from jasper.active_speaker.speaker_fit import design_clouds, fit_take, take_fit_terms
+from jasper.active_speaker.speaker_fit import (
+    design_clouds, few_position_boosts, fit_take, kept_positions, solved_trims, take_fit_terms,
+)
 from jasper.active_speaker.tuning_calls import TUNE
 from jasper.audio_measurement.evidence_reasons import REASON_UNWRITABLE, EvidenceUnavailable
 from jasper.platform.atomic_io import atomic_write_json
@@ -55,6 +59,8 @@ from .tune_document import (
 VERBS = ("fit",)
 #: A round that kept no driver take: nothing to fit a driver to.
 NO_KEPT_DRIVER_TAKE = "fit_no_kept_driver_take"
+#: ``trims: "solve"`` pinned no trim: a solved role has no filter entry to carry its pin.
+TRIM_ROLE_WITHOUT_FILTER = "trim_role_without_filter"
 
 
 def _read_brief(text: str | None) -> Any:
@@ -217,7 +223,7 @@ def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
     terms = [take_fit_terms(inputs, manifest, held, take_id, clouds_by_set=clouds_by_set, sources=sources)
              for take_id, held in kept.items()]
     try:
-        briefs = driver_brief(raw_brief, terms[-1].vocabularies)
+        whole, briefs = driver_brief(raw_brief, terms[-1].vocabularies)
     except BriefRefused as exc:
         return failed(EXIT_UNREADABLE, "fit_brief_malformed", exc.detail, code="fit_brief_malformed",
                       evidence={"field": exc.field, **exc.failed},
@@ -232,11 +238,22 @@ def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
             clouds.update({role: cloud} if cloud is not None else {})
         branches, clouds, _ = fit_take(replace(one, vocabularies=vocabularies, clouds=clouds), spread_required=False)
         fits.append((one.take_id, branches, verdicts, clouds))
-    take_id, branches, verdicts, clouds = fits[list(kept).index(chosen)]
+    index = list(kept).index(chosen)
+    take_id, branches, verdicts, clouds = fits[index]
     radiating = {role: radiating_band_hz(sections) for role, sections in sections_by_role(list(terms[-1].regions)).items()}
-    section = {"filters": [{"role": role, **one.to_dict()} for role, fit in branches.fits.items() for one in fit.filters]}
+    section: dict[str, Any] = {"filters": [{"role": role, **one.to_dict()} for role, fit in branches.fits.items()
+                                           for one in fit.filters]}
+    solved = [solved_trims(one.drivers, branches.fits, one.regions) for one in terms]
+    trims = role_trims(solved[index], solved, base.candidate.role_attenuations_db, list(branches.fits))
+    named = {entry["role"] for entry in section["filters"]}
+    solved_roles = [role for role, trim in trims.items() if "solved_db" in trim] if whole["trims"] == "solve" else []
+    # The door takes a pin only for a role a filter names: the pair is pinned whole or not at all.
+    unpinnable = [role for role in solved_roles if named and role not in named]
+    if solved_roles and not unpinnable:
+        section["pinned_trim_db"] = {role: trims[role]["solved_db"] for role in solved_roles}
+    brief = {**whole, **briefs}
     document: dict[str, Any] = {"kind": DOCUMENT_KIND, "schema": 1, **({"base": args.base} if args.base else {}),
-                                "rationale": f"{TUNE} fit driver, brief {json.dumps(briefs, separators=(',', ':'))}",
+                                "rationale": f"{TUNE} fit driver, brief {json.dumps(brief, separators=(',', ':'))}",
                                 "sections": {"driver": section}}
     candidate = judge_prescription_document(document, base=base, evidence=_document_evidence(args, document, inputs))
     receipt = candidate.analysis["evidence"]["prescriptions"]["driver"]
@@ -248,11 +265,14 @@ def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
             return failed(EXIT_WRITE_FAILED, REASON_UNWRITABLE, str(exc))
     roles_fitted, trust = role_answers(branches, briefs, verdicts, radiating, clouds,
                                        [(take, other) for take, other, _, _ in fits])
+    for role, trim in trims.items():
+        roles_fitted[role]["trim"] = trim
     on = [*_on(args, {}), *(("--root", args.root) if args.root else ())]
     fields: dict[str, Any] = {
-        "stage": "driver", "take": take_id, "brief": briefs, "driver": section, "roles": roles_fitted, "trust": trust,
+        "stage": "driver", "take": take_id, "brief": brief, "driver": section, "roles": roles_fitted, "trust": trust,
         "cost": {"composed_boost_db": round(receipt.get("composed_boost_db") or 0.0, 2), "program_charge_db": program_charge_db(candidate)},
-        "advisories": receipt.get("advisories", []),
+        "advisories": [*receipt.get("advisories", []), *few_position_boosts(branches.fits, kept_positions(manifest, kept))],
+        **({"trims_not_pinned": {"roles": unpinnable, "code": TRIM_ROLE_WITHOUT_FILTER}} if unpinnable else {}),
         "next": ([_next("check", str(out), *on, why="its verdict: check the fitted document")] if out else
                  [_next("fit", "driver", *on, *(("--take", args.take) if args.take else ()), *(("--base", args.base) if args.base else ()),
                         *(("--brief", args.brief) if args.brief else ()), "--out", "<document.json>",
@@ -322,7 +342,8 @@ def _brief_lines(stage: str) -> str:
         head += ")"
     else:
         defaults = brief_defaults()
-        rows = [(name, BRIEF_FIELDS[name][0], defaults[name]) for name in DRIVER_BRIEF_FIELDS]
+        rows = [*((name, " | ".join(values), defaults[name]) for name, values in WHOLE_BRIEF_FIELDS.items()),
+                *((name, BRIEF_FIELDS[name][0], defaults[name]) for name in DRIVER_BRIEF_FIELDS)]
         rows.append(("<role>", "{field: value, ...}", From("the top-level fields")))
         head += "; a role's declared fit budget sets its max_filters, max_cut_db and max_boost_db)"
     return "\n".join([head, *(f"  {name}: {shape}; default {_shown(default)}" for name, shape, default in rows)])

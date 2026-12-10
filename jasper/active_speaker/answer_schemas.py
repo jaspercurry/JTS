@@ -8,7 +8,7 @@
 #: ``measure --mover arm`` answers under ``wait``'s row (ADR-0389).
 ANSWER_SCHEMAS = {
     "view": "jts_view_list/1",
-    "repeat --set": "jts_repeat/1",
+    "repeat --set": "jts_repeat/2",
     "schema": "jts_prescription_contract/5",
     "check": "jts_prescription_judgement/5",
     "check --preview": "jts_prescription_preview/4",
@@ -17,7 +17,7 @@ ANSWER_SCHEMAS = {
     "status": "jts_tune_status/1",
     "status --round": "jts_tune_round_status/1",
     "status --rounds": "jts_tune_rounds/1",
-    "fit": "jts_fit/1",
+    "fit": "jts_fit/2",
     "docs": "jts_tune_docs/1",
     "plan": "jts_plan/1",
     "plan --program": "jts_round_preflight/7",

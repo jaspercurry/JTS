@@ -680,12 +680,12 @@ class CrossoverCandidate:
     it asks a capture-quality question (how coherently these branches sum at
     all).
 
-    ``trim_db`` is ``solve_branch_trims``'s answer, the one trim solver
-    (ADR-0466). A persisted candidate is evidence, not config, and is never
-    migrated across a frame change.
+    It stores no trim: the forecast reads ``solve_branch_trims`` in memory, and
+    the trim code shows is the one solver's after the driver fit (ADR-0466).
+    A persisted candidate is evidence, not config, and is never migrated
+    across a frame change.
     """
 
-    trim_db: Mapping[str, float]
     polarity: str
     delay_us: float
     predicted_ripple_db: float

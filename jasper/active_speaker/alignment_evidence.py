@@ -5,12 +5,14 @@
 
 from typing import Any, Mapping, Sequence
 
+from jasper.audio_measurement.program import ExcitationProgram
 from jasper.audio_measurement.program_analysis.model import TIMING_NO_SUMMED_CAPTURE
 
 from .applied_identity import applied_identity
 from .baseline_profile import profile_driver_corrections
 from .crossover_v2.conductor_context import driver_spacing_source
 from .crossover_v2.contracts import on_design_axis
+from .crossover_v2.spatial import primary_sweep_bands
 from .crossover_v2.round_inputs import SetTakes, capture_identity, latest_measure_takes, take_order
 from .measurement_programs import PURPOSE_SPEAKER, UnknownPresetError, first_plan, preset
 from .tuning_calls import tune_call
@@ -22,7 +24,7 @@ def alignment_evidence(
     """One joined take's saved timing evidence (ADR-0395)."""
     analysis = take.get("analysis") or {}
     evidence = (take.get("verdict") or {}).get("evidence") or {}
-    roles = sorted(analysis.get("trim_db") or {})
+    roles = pair_roles(take)
     profile = sources.get("applied_profile")
     corrections = profile_driver_corrections(profile)
     return {
@@ -31,7 +33,7 @@ def alignment_evidence(
         **{key: analysis.get(key) for key in (
             "residual_rms_db", "margin_db", "repeat_spread_db", "repeat_spread_us", "repeat_count",
             "fit_delay_us", "fit_polarity", "fit_band_hz", "repeat_fits", "fit_minus_saved_us", "timing_needs",
-            "timing_verdict", "timing_saved", "timing_verification", "parallax_us", "trim_db",
+            "timing_verdict", "timing_saved", "timing_verification", "parallax_us",
             "refinement_delta_us", "epsilon_ppm", "anchor_delay_us", "snap_delta_us",
             "polarity_agrees_with_sum", "left_anchor_lobe",
         )},
@@ -48,6 +50,13 @@ def alignment_evidence(
     }
 
 
+def pair_roles(take: Mapping[str, Any]) -> list[str]:
+    """The driver roles the take's program swept, when its analysis held the pair's candidate."""
+    if (take.get("analysis") or {}).get("predicted_ripple_db") is None or "program" not in take:
+        return []
+    return sorted(primary_sweep_bands(ExcitationProgram.from_dict(take["program"])))
+
+
 def round_alignment(
     manifest: Mapping[str, Any], sources: Mapping[str, Any],
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -57,8 +66,8 @@ def round_alignment(
         ((group, take) for group in manifest.get("sets", ()) for take in SetTakes.from_row(group).takes),
         key=lambda group, take: (*capture_identity(group["capture_basis"], set_id=group["set_id"]),
                                 tuple(take["pose"].get(key) for key in ("kind", "azimuth_deg", "elevation_deg", "distance_m")),
-                                tuple(sorted((take.get("analysis") or {})["trim_db"])))
-        if (take.get("analysis") or {}).get("trim_db") else None,
+                                tuple(pair_roles(take)))
+        if pair_roles(take) else None,
     )
     rows = [{"candidate_id": group["capture_basis"].get("candidate_id"),
              "graph_fingerprint": (take.get("analysis") or {}).get("timing_graph_fingerprint") or group["capture_basis"].get("graph_fingerprint"),

@@ -44,8 +44,9 @@ from .forward_model import ForwardModelError
 from .journey import PHASE_MEASURE
 from .pose_curve import WINDOW_GATED
 from .position_cycle import take_curves
+from .driver_prescription import DRIVER_TRIM_CHANGED
 from .prescription_contract import (
-    ADVISORY_THRESHOLDS_KEY, DRIVER_TRIM_CHANGED, contract_digests, contract_json, contract_programs, prescription_contracts,
+    ADVISORY_THRESHOLDS_KEY, contract_digests, contract_json, contract_programs, prescription_contracts,
 )
 from .refusal_copy import refusal_copy_for
 from .rear_preview import preview_rear_section

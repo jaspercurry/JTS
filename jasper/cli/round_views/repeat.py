@@ -39,35 +39,28 @@ def _cmd_repeat_set(args: argparse.Namespace) -> int:
     if any(take["pose"] != takes[0]["pose"] for take in takes):
         raise RoundViewsError("repeat needs one fixed microphone pose")
     take_values: dict[str, list[float]] = {}
-    trims: dict[str, list[float]] = {}
     for take in takes:
         analysis = take.get("analysis")
-        if not isinstance(analysis, dict) or not isinstance(analysis.get("trim_db"), dict):
+        if not isinstance(analysis, dict):
             raise RoundViewsError("take analysis is unavailable")
         polarity = {"normal": 1.0, "inverted": -1.0}.get(str(analysis.get("polarity")))
-        for target, values in ((take_values, {"delay_us": analysis.get("delay_us"), "polarity": polarity,
-                                              "ripple_db": analysis.get("predicted_ripple_db")}),
-                               (trims, analysis["trim_db"])):
-            for metric, value in values.items():
-                number = finite_float(value)
-                if number is None and metric == "delay_us" and value is None:
-                    continue  # no measured timing on this take (ADR-0464)
-                if number is None:
-                    raise RoundViewsError(f"take analysis lacks {metric}")
-                target.setdefault(metric, []).append(number)
+        for metric, value in {"delay_us": analysis.get("delay_us"), "polarity": polarity,
+                              "ripple_db": analysis.get("predicted_ripple_db")}.items():
+            number = finite_float(value)
+            if number is None and metric == "delay_us" and value is None:
+                continue  # no measured timing on this take (ADR-0464)
+            if number is None:
+                raise RoundViewsError(f"take analysis lacks {metric}")
+            take_values.setdefault(metric, []).append(number)
     take_values = {metric: values for metric, values in take_values.items() if len(values) == len(takes)}
-    if not trims or any(len(values) != len(takes) for values in trims.values()):
-        raise RoundViewsError("takes have different driver roles")
-    samples = {**take_values, **{f"{role}_trim_db": values for role, values in trims.items()}}
-    floor = derive_repeat_floor(samples=samples, units={"delay_us": "us", "polarity": "sign"},
+    floor = derive_repeat_floor(samples=take_values, units={"delay_us": "us", "polarity": "sign"},
                                 rounds=[{"take_id": take["take_id"]} for take in takes])
-    summaries = metric_summaries(samples)
+    summaries = metric_summaries(take_values)
     held = mark_takes(selected, selected.role)
     band = common_measured_band(held, selected.role)
     marks = {"band_hz": band, **pair_spread(held_pairs(held), band, selected.role)}
     payload = {"set_id": selected.set_id, "take_ids": [take["take_id"] for take in takes],
                "take": {metric: summaries[metric] for metric in take_values},
-               "roles": {role: {"trim_db": summaries[f"{role}_trim_db"]} for role in trims},
                "floor": floor, "mark_pairs": marks}
     spec = CATALOG[f"{PROG} repeat --set"]
     written = _write(payload, args.out, default_out(inputs, Path(args.round_dirs[0]), spec.artifact, selected.set_id),

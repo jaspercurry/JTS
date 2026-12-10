@@ -509,7 +509,7 @@ def test_low_snr_prices_a_louder_take(phase, pilot_ok, objective):
     from jasper.audio_measurement.program_analysis.model import CrossoverCandidate
 
     verdict = cd.assess(_analysis(driver_responses=(response,), pilot_snr_ok=pilot_ok, linearity_ok=pilot_ok,
-        candidate=CrossoverCandidate({}, "normal", 0, 1, .9, alignment_objective=objective)), phase=phase,
+        candidate=CrossoverCandidate("normal", 0, 1, .9, alignment_objective=objective)), phase=phase,
                         gain_db=GAINS, gain_ceiling_db={"woofer": -20.0})
     assert verdict.ok is pilot_ok
     assert verdict.next == "retake_louder" and verdict.next_gain_db == -20.0

@@ -110,12 +110,7 @@ def _candidate_pinned_trims(
     """Each pinned role's shipped trim, the value it displaced, and the gap.
 
     Read off the candidate's ``trim_pinned`` and ``displaced_trim_db``, rather
-    than asked of the session.
-
-    The program-analysis ``trim_db`` is deliberately NOT read: on the fitted
-    lane it is the pre-commit number, a different value from the
-    giveback-and-normalized trim the pin displaced, so a delta against it would
-    misstate what the pin changed. ``None`` means the candidate carries no
+    than asked of the session. ``None`` means the candidate carries no
     displaced value, never a substituted zero.
     """
     out: dict[str, dict[str, float | None]] = {}

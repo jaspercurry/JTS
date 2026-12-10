@@ -99,8 +99,9 @@ Start the driver filters from `fit driver --round <id>`. Its brief: `leave_hz`
 for a feature that moves or cancels, `stop_at_db` at the repeat spread. If the
 `trust` takes swing, take one more. `uncorrected_hz`: no filter is centred
 there, and why. A neighbour still changes a left band by `left[].changed_db`;
-if too much, edit that filter by hand. `held`: each filter cut short. Review
-with `check`:
+if too much, edit that filter by hand. `held`: each filter cut short. Keep the
+base's trims unless each `trim` spreads little against the change;
+`"trims":"solve"` pins the solved pair. Review with `check`:
 
 - A deficit in the summed crossover band cannot tell you which driver to boost.
   Fix each driver on its own curve.

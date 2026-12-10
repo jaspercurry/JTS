@@ -27,7 +27,7 @@ from .records import (
     POSITION_ROLE_ONAX as POSITION_ROLE_ONAX,
     POSITION_ROLE_XOVR as POSITION_ROLE_XOVR,
     PositionGeometry as PositionGeometry,
-    _primary_sweep_bands as _primary_sweep_bands,
+    primary_sweep_bands as primary_sweep_bands,
     analysis_curve_records as analysis_curve_records,
     phase_composition as phase_composition,
 )

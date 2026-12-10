@@ -244,7 +244,7 @@ def _configured_path_priors(protection, configured, *, tweeter_sign=-1):
 
 
 @pytest.mark.parametrize("polarity_amp,expected_polarity", [(0.7, "normal"), (-0.7, "inverted")])
-def test_measure_round_trip_recovers_drift_delay_polarity_trims(polarity_amp, expected_polarity):
+def test_measure_round_trip_recovers_drift_delay_polarity_trims(forecast_trims, polarity_amp, expected_polarity):
     # The 2 dB gain-plan asymmetry is incidental regression cover: it makes the
     # trim assertion below fail if the deconvolution ever stops dividing the
     # drive out. Equalizing it would not break this test but WOULD delete that
@@ -282,9 +282,24 @@ def test_measure_round_trip_recovers_drift_delay_polarity_trims(polarity_amp, ex
 
     # Trims within ±0.3 dB: the woofer (amp 1.0) is 3.1 dB louder than the
     # tweeter (|amp| 0.7), so the woofer branch is attenuated by ~3.1 dB.
-    trims = res.candidate.trim_db
+    trims = forecast_trims
     assert trims["woofer"] == pytest.approx(20.0 * np.log10(0.7), abs=0.3)
     assert trims["tweeter"] == pytest.approx(0.0, abs=0.3)
+
+
+@pytest.fixture
+def forecast_trims(monkeypatch) -> dict[str, float]:
+    """The trims the candidate's forecast last used: the candidate stores none (ADR-0466)."""
+    seen: dict[str, float] = {}
+    solve = dispatch.solve_branch_trims
+
+    def spy(*args, **kwargs):
+        result = solve(*args, **kwargs)
+        seen["woofer"], seen["tweeter"] = float(result[0]), float(result[1])
+        return result
+
+    monkeypatch.setattr(dispatch, "solve_branch_trims", spy)
+    return seen
 
 
 def test_configured_path_conditioning_accepts_both_inclusive_boundaries():
@@ -2495,7 +2510,7 @@ def test_summed_model_residual_delay_us_is_applied_minus_anchor():
     assert summed_model_residual_delay_us(None, 999.0) == 0.0
 
 
-def test_predicted_sum_carries_the_committed_delay_and_ripple_does_not():
+def test_predicted_sum_carries_the_committed_delay_and_ripple_does_not(forecast_trims):
     """**The R10b change.** The persisted ``predicted_sum`` models the sum the
     speaker will actually produce under the COMMITTED delay; the candidate's
     ``predicted_ripple_db`` deliberately stays on the independently-aligned
@@ -2531,8 +2546,8 @@ def test_predicted_sum_carries_the_committed_delay_and_ripple_does_not():
 
     freqs, W, gate_w = _aligned_branch_tf(woofer_ir, SR, n_fft, calibration=None)
     _f2, T, gate_t = _aligned_branch_tf(tweeter_ir, SR, n_fft, calibration=None)
-    trim_w = candidate.trim_db["woofer"]
-    trim_t = candidate.trim_db["tweeter"]
+    trim_w = forecast_trims["woofer"]
+    trim_t = forecast_trims["tweeter"]
     aligned = predicted_branch_sum(W, T, trim_w, trim_t, 1)
     applied = predicted_branch_sum(
         W, T, trim_w, trim_t, 1,
@@ -2566,7 +2581,7 @@ def test_predicted_sum_carries_the_committed_delay_and_ripple_does_not():
     )
 
 
-def test_zero_residual_predicted_sum_is_bit_identical_to_the_pre_r10b_model():
+def test_zero_residual_predicted_sum_is_bit_identical_to_the_pre_r10b_model(forecast_trims):
     """The reduction that keeps every anchor-selected session unchanged."""
     fc_hz = 2000.0
     woofer_ir, tweeter_ir = _impulse_branches()
@@ -2589,14 +2604,14 @@ def test_zero_residual_predicted_sum_is_bit_identical_to_the_pre_r10b_model():
         freqs, W, _gw = _aligned_branch_tf(woofer_ir, SR, n_fft, calibration=None)
         _f2, T, _gt = _aligned_branch_tf(tweeter_ir, SR, n_fft, calibration=None)
         legacy = predicted_branch_sum(
-            W, T, candidate.trim_db["woofer"], candidate.trim_db["tweeter"], 1,
+            W, T, forecast_trims["woofer"], forecast_trims["tweeter"], 1,
         )
         np.testing.assert_array_equal(
             pred_db, 20.0 * np.log10(np.maximum(np.abs(legacy), 1e-12)),
         )
 
 
-def test_committed_delay_model_tracks_the_real_applied_sum_better():
+def test_committed_delay_model_tracks_the_real_applied_sum_better(forecast_trims):
     """The reason this is an improvement and not just a change."""
     fc_hz = 2000.0
     woofer_ir, tweeter_ir = _impulse_branches()
@@ -2621,7 +2636,7 @@ def test_committed_delay_model_tracks_the_real_applied_sum_better():
     _f, W, _gw = _aligned_branch_tf(woofer_ir, SR, n_fft, calibration=None)
     _f2, T, _gt = _aligned_branch_tf(tweeter_ir, SR, n_fft, calibration=None)
     seed_model_db = 20.0 * np.log10(np.maximum(np.abs(predicted_branch_sum(
-        W, T, candidate.trim_db["woofer"], candidate.trim_db["tweeter"], 1,
+        W, T, forecast_trims["woofer"], forecast_trims["tweeter"], 1,
         freqs_hz=freqs,
         residual_delay_us=summed_model_residual_delay_us(anchor_us, snapped_us),
     )), 1e-12))
@@ -2630,8 +2645,8 @@ def test_committed_delay_model_tracks_the_real_applied_sum_better():
     # it actually carries (the same construction
     # `test_snap_production_path_preserves_parallax_contract` closes its
     # physics loop with).
-    g_w = 10.0 ** (candidate.trim_db["woofer"] / 20.0)
-    g_t = 10.0 ** (candidate.trim_db["tweeter"] / 20.0)
+    g_w = 10.0 ** (forecast_trims["woofer"] / 20.0)
+    g_t = 10.0 ** (forecast_trims["tweeter"] / 20.0)
     applied_us = candidate.delay_us
     physical = (
         np.fft.rfft(woofer_ir, n=n_fft) * g_w
@@ -2667,7 +2682,7 @@ def test_committed_delay_model_tracks_the_real_applied_sum_better():
     ],
 )
 def test_snap_production_path_preserves_parallax_contract(
-    d_w, d_t,
+    forecast_trims, d_w, d_t,
 ):
     """The full MEASURE snap path keeps raw/corrected frames honest on both lobes."""
     prog = build_measure_program(
@@ -2740,8 +2755,8 @@ def test_snap_production_path_preserves_parallax_contract(
     predicted_aligned = predicted_branch_sum(
         responses["woofer"].complex_tf,
         responses["tweeter"].complex_tf,
-        result.candidate.trim_db["woofer"],
-        result.candidate.trim_db["tweeter"],
+        forecast_trims["woofer"],
+        forecast_trims["tweeter"],
         result.alignment.polarity_sign,
     )
     assert result.candidate.predicted_ripple_db == pytest.approx(
@@ -2771,8 +2786,8 @@ def test_snap_production_path_preserves_parallax_contract(
     predicted_applied = predicted_branch_sum(
         responses["woofer"].complex_tf,
         responses["tweeter"].complex_tf,
-        result.candidate.trim_db["woofer"],
-        result.candidate.trim_db["tweeter"],
+        forecast_trims["woofer"],
+        forecast_trims["tweeter"],
         result.alignment.polarity_sign,
         freqs_hz=responses["woofer"].freqs_hz,
         residual_delay_us=summed_model_residual_delay_us(
@@ -2797,8 +2812,8 @@ def test_snap_production_path_preserves_parallax_contract(
     # gap even though its peak-referenced objective may still look flat.
     n_fft = (responses["woofer"].freqs_hz.size - 1) * 2
     freqs_hz = responses["woofer"].freqs_hz
-    g_w = 10.0 ** (result.candidate.trim_db["woofer"] / 20.0)
-    g_t = 10.0 ** (result.candidate.trim_db["tweeter"] / 20.0)
+    g_w = 10.0 ** (forecast_trims["woofer"] / 20.0)
+    g_t = 10.0 ** (forecast_trims["tweeter"] / 20.0)
 
     def physical_sum(applied_delay_us: float) -> np.ndarray:
         W_physical = np.fft.rfft(woofer_ir, n=n_fft) * g_w
@@ -4773,7 +4788,7 @@ def test_aligned_branch_tf_applies_the_same_gate_as_driver_response():
     assert new_ripple < old_ripple - 4.0
 
 
-def test_gating_consistent_candidate_removes_reflection_notch_end_to_end():
+def test_gating_consistent_candidate_removes_reflection_notch_end_to_end(forecast_trims):
     """Fix 2, end to end: a fixed-window prediction bakes a real near
     reflection into a notch that fails VERIFY tolerance; the gating-
     consistent prediction is clean and the SAME real capture passes."""
@@ -4810,8 +4825,8 @@ def test_gating_consistent_candidate_removes_reflection_notch_end_to_end():
     # The REAL physical system (the reflection is reality — it doesn't get
     # gated away by wishing) is the raw time-domain sum of both branches at
     # the candidate's own solved trims; VERIFY captures this same system.
-    g_w = 10.0 ** (candidate.trim_db["woofer"] / 20.0)
-    g_t = 10.0 ** (candidate.trim_db["tweeter"] / 20.0)
+    g_w = 10.0 ** (forecast_trims["woofer"] / 20.0)
+    g_t = 10.0 ** (forecast_trims["tweeter"] / 20.0)
     combined_ir = g_w * woofer_ir + alignment.polarity_sign * g_t * tweeter_ir
 
     prog = build_verify_program(fc_hz, sweep_s=1.5)
@@ -4835,7 +4850,7 @@ def test_gating_consistent_candidate_removes_reflection_notch_end_to_end():
     assert res_old.verify_tracking["max_db_notch_excluded"] > 1.5  # OLD: same capture, false fail
 
 
-def test_validity_floor_clamp_excludes_only_sub_floor_divergence():
+def test_validity_floor_clamp_excludes_only_sub_floor_divergence(forecast_trims):
     """Fix 1: the VERIFY tracking comparator drops bins below THIS capture's
     own gate-derived validity floor."""
     fc_hz = 2000.0
@@ -4849,8 +4864,8 @@ def test_validity_floor_clamp_excludes_only_sub_floor_divergence():
         woofer_ir, tweeter_ir, SR, n_fft, fc_hz, "woofer", "tweeter", alignment, None,
         geometry=_DESK_BOUNCE,
     )
-    g_w = 10.0 ** (candidate.trim_db["woofer"] / 20.0)
-    g_t = 10.0 ** (candidate.trim_db["tweeter"] / 20.0)
+    g_w = 10.0 ** (forecast_trims["woofer"] / 20.0)
+    g_t = 10.0 ** (forecast_trims["tweeter"] / 20.0)
     combined_ir = g_w * woofer_ir + alignment.polarity_sign * g_t * tweeter_ir
 
     prog = build_verify_program(fc_hz, sweep_s=1.5)
@@ -5198,17 +5213,17 @@ def _one_sided_sweeps(fc_hz: float) -> dict[str, float]:
 
 
 @pytest.mark.parametrize("sweeps", [_straddling_sweeps, _one_sided_sweeps])
-def test_build_candidate_trim_is_the_branch_solver(sweeps):
-    """The candidate's trim is ``solve_branch_trims``'s answer, with no second
+def test_build_candidate_trim_is_the_branch_solver(forecast_trims, sweeps):
+    """The forecast's trim is ``solve_branch_trims``'s answer, with no second
     pass on top, on either sweep geometry (ADR-0466)."""
     fc_hz = 2000.0
     woofer_ir, tweeter_ir = _lr_pair_irs(fc_hz, order=4)
-    candidate, _pred = _build_candidate(
+    _build_candidate(
         woofer_ir, tweeter_ir, SR, n_fft_for(woofer_ir, tweeter_ir), fc_hz, "woofer", "tweeter",
         _candidate_alignment(), None, **sweeps(fc_hz),
     )
-    assert candidate.trim_db["woofer"] == 0.0
-    assert candidate.trim_db["tweeter"] == pytest.approx(-MIRRORED_HALVES_BIAS_DB, abs=0.1)
+    assert forecast_trims["woofer"] == 0.0
+    assert forecast_trims["tweeter"] == pytest.approx(-MIRRORED_HALVES_BIAS_DB, abs=0.1)
 
 
 def test_build_candidate_logs_the_level_match_frame_ledger(caplog):
@@ -5339,21 +5354,7 @@ def test_measure_analysis_is_invariant_to_the_programmed_drive_gain():
         _sweep_t_peak_dbfs(even) + DRIVE_GAIN_SKEW_DB, abs=0.01
     )
 
-    # The level-frame input the candidate carries.
-    for label, even_map, skew_map in (
-        ("trim_db", even.candidate.trim_db, skew.candidate.trim_db),
-    ):
-        assert even_map is not None and skew_map is not None
-        assert set(even_map) == set(skew_map) == {"woofer", "tweeter"}
-        for role in sorted(even_map):
-            assert skew_map[role] == pytest.approx(
-                even_map[role], abs=DRIVE_GAIN_INVARIANCE_TOL_DB
-            ), (
-                f"{label}[{role}] moved with the drive gain: "
-                f"{even_map[role]:.4f} → {skew_map[role]:.4f} dB"
-            )
-
-    # ...and the per-driver curves the fit reads its core level off.
+    # The per-driver curves the trim solver and the fit read their level off.
     assert [r.role for r in skew.driver_responses] == [r.role for r in even.driver_responses]
     for r_even, r_skew in zip(even.driver_responses, skew.driver_responses, strict=True):
         assert np.array_equal(r_even.freqs_hz, r_skew.freqs_hz)
@@ -5491,7 +5492,7 @@ def _cdhorn_run5_envelope(role, response):
 
 
 @requires_cdhorn
-def test_level_match_frame_agrees_with_the_fit_frame_on_the_jts3_corpus(monkeypatch):
+def test_level_match_frame_agrees_with_the_fit_frame_on_the_jts3_corpus(forecast_trims, monkeypatch):
     """PR-L3 hardware regression, from the offline replay's own numbers."""
     from jasper.active_speaker.linearization_fit import fit_driver_linearization
 
@@ -5527,10 +5528,10 @@ def test_level_match_frame_agrees_with_the_fit_frame_on_the_jts3_corpus(monkeypa
     fit_gap_db = fit_levels["tweeter"] - fit_levels["woofer"]
     assert fit_gap_db == pytest.approx(L3_RUN5_FIT_FRAME_GAP_DB, abs=0.01)
 
-    trim_gap_db = -candidate.trim_db["tweeter"]
+    trim_gap_db = -forecast_trims["tweeter"]
     assert trim_gap_db - fit_gap_db == pytest.approx(-1.08, abs=0.25)
     # ...and nowhere near the frame that shipped.
-    assert candidate.trim_db["tweeter"] > L3_RUN5_BROKEN_TRIM_DB + 10.0
+    assert forecast_trims["tweeter"] > L3_RUN5_BROKEN_TRIM_DB + 10.0
 
     # The applied trim leaves the MEASURED summed response near as flat as
     # this raw (uncorrected) pair can be: within 1 dB of the best achievable
@@ -5552,7 +5553,7 @@ def test_level_match_frame_agrees_with_the_fit_frame_on_the_jts3_corpus(monkeypa
         return max(levels) - min(levels)
 
     best = min(summed_spread_db(t) for t in np.arange(-40.0, 0.01, 0.5))
-    assert summed_spread_db(candidate.trim_db["tweeter"]) <= best + 1.0
+    assert summed_spread_db(forecast_trims["tweeter"]) <= best + 1.0
     assert summed_spread_db(L3_RUN5_BROKEN_TRIM_DB) > best + 10.0
 
 
