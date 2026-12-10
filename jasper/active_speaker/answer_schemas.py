@@ -22,6 +22,7 @@ ANSWER_SCHEMAS = {
     "status": "jts_tune_status/1",
     "status --round": "jts_tune_round_status/1",
     "status --rounds": "jts_tune_rounds/1",
+    "fit": "jts_fit/1",
     "plan": "jts_plan/1",
     "plan --program": "jts_round_preflight/7",
     "measure": "jts_round_run/7",

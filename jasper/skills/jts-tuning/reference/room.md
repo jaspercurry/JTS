@@ -39,8 +39,8 @@ Room correction is mostly cuts. A boost must be wide; a cut may be narrow.
 - Shape the cut to the feature. Read its band and width first.
 - A peak wider than about half an octave is usually several modes side by side.
   One bell wide enough to cover it also takes 1 to 3 dB from the half octave on
-  each side. Ask for a second fit with two or three narrower bells across the
-  band, check both, and compare the residual inside the band and in the half
+  each side. Fit again with a narrower `q_range` so two or three bells share
+  the band, check both, and compare the residual inside the band and in the half
   octave on each side. On one test cabinet two narrow bells cut a 47 to 67 Hz
   peak as deep as one wide bell, and the shoulders lost 0 to 1 dB instead of
   1 to 3 dB.
@@ -62,14 +62,27 @@ Room correction is mostly cuts. A boost must be wide; a cut may be narrow.
 - Boost only a wide, moderate dip that every seat spot shows at about the same
   depth. Products disagree here: some add wide boosts at 100 to 300 Hz, some
   never boost. Above about 300 Hz, fix only broad trends.
-- When in doubt, put the dip on the brief's skip list rather than boost into it.
+- When in doubt, put the dip in the brief's `leave_hz` rather than boost into it.
 - A boost into a dip that changes from spot to spot is a mistake even when the
   median looks good.
 
-## The brief and a good result
+## The fit loop and a good result
 
-The brief: ceiling, maximum boost, cuts only or not, features to skip, filter
-count. Start with cuts only when the seat spots disagree.
+Code places the filters; you write the brief and judge the result. Do not type
+filters from the seat curves.
+
+1. `jts-tune fit room --round <id>` fits with the default brief. The answer
+   prints the whole brief it used: those fields are the knobs.
+2. Read `predicted`, `advisories` and `notes`. Judge each filter against the
+   facts on this page: a cut on a mode, no boost into a null.
+3. Change the brief (`band_hz`, `boost`, `leave_hz`, `max_filters`, `q_range`,
+   the caps) and fit again, or edit a filter in the document by hand.
+4. `--out <file>` writes the whole document; `check` it, then `save` it.
+
+The default brief cuts only. Ask for `"boost": "admitted"` only with a
+`band_hz` that starts where the speaker plays: a dip below the speaker's own
+low corner is its roll-off, which every seat shares, and it belongs to the bass
+stage, not the room.
 
 A good room result, predicted and then measured:
 
