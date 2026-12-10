@@ -1,0 +1,213 @@
+# SPDX-FileCopyrightText: 2026 Jasper Curry
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""Driver filters fitted to the model's brief: the brief's reader, the vocabulary and cloud each role's brief
+asks of :func:`~jasper.active_speaker.linearization_fit.fit_driver_linearization`, and the driver door's own
+judgment of each filter the fit emits (ADR-0460, ADR-0461). Every default is the fit's own value. No I/O."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
+from typing import Any
+
+import numpy as np
+
+from jasper.active_speaker.branch_chain import branch_chain_peak_db
+from jasper.active_speaker.linearization_budget import DEFAULT_FIT_BUDGET
+from jasper.active_speaker.linearization_envelope import EnvelopeCurve, ReasonCode
+from jasper.active_speaker.linearization_fit import (
+    ENVELOPE_NONZERO_EPS_DB, FitVocabulary, LinearizationFilter, LinearizationFit,
+)
+from jasper.audio_measurement.peq import design_peq
+from jasper.platform.biquad import EVALUABLE_Q_MAX, EVALUABLE_Q_MIN
+
+from ._prescription_common import BlendPrescriptionRefused
+from .driver_prescription import BOOST_ABOVE_PASSBAND, check_driver_bounds, check_protection_floor
+from .intervention import CloudFitTerms
+from .room_fit import BOOST_MODES, BriefRefused, brief_band, brief_number
+
+#: The smallest filter the fit places; a shrunk boost under it is dropped.
+_MIN_GAIN_DB = float(design_peq.__kwdefaults__["min_filter_gain_db"])
+#: Brief fields a role's override may also hold.
+FIELDS = ("boost", "max_boost_db", "max_cut_db", "max_filters", "q_range", "band_hz", "leave_hz", "stop_at_db")
+#: Why a stretch of a role's radiating band carries no correction: the brief left it, or the envelope's reason.
+LEFT_BY_BRIEF = "left_by_brief"
+OUTSIDE_FIT_BAND = "outside_fit_band"
+
+
+def _defaults(vocabulary: FitVocabulary) -> dict[str, Any]:
+    return {"boost": "admitted" if vocabulary.allow_boost else "none",
+            "max_boost_db": vocabulary.max_gain_db if vocabulary.max_boost_db is None else vocabulary.max_boost_db,
+            "max_cut_db": vocabulary.max_gain_db, "max_filters": vocabulary.max_filters,
+            "q_range": list(vocabulary.q_range), "band_hz": None, "leave_hz": [], "stop_at_db": vocabulary.stop_at_db}
+
+
+def _within(field: str, value: float, low: float, high: float) -> float:
+    if not low <= value <= high:
+        raise BriefRefused(field, f"{field} must lie in {low:g}-{high:g}", {"value": value, "limit": [low, high]})
+    return value
+
+
+def _field(field: str, value: Any) -> Any:
+    if field == "boost":
+        if value not in BOOST_MODES:
+            raise BriefRefused(field, f"boost must be one of {', '.join(BOOST_MODES)}", {"valid": list(BOOST_MODES)})
+        return value
+    if field == "max_filters":
+        return int(_within(field, brief_number(field, value, integer=True), 1, DEFAULT_FIT_BUDGET[field]))
+    if field == "max_cut_db":
+        return _within(field, brief_number(field, value), _MIN_GAIN_DB, DEFAULT_FIT_BUDGET["max_gain_db"])
+    if field == "q_range":
+        low, high = brief_band(field, value)
+        return [_within(field, low, EVALUABLE_Q_MIN, EVALUABLE_Q_MAX), _within(field, high, EVALUABLE_Q_MIN, EVALUABLE_Q_MAX)]
+    if field == "band_hz":
+        return brief_band(field, value)
+    if field == "leave_hz":
+        if isinstance(value, (str, bytes)) or not isinstance(value, Sequence):
+            raise BriefRefused(field, "leave_hz must be a list of [low, high] bands")
+        return [brief_band(field, band) for band in value]
+    return brief_number(field, value)
+
+
+def driver_brief(raw: Any, vocabularies: Mapping[str, FitVocabulary]) -> dict[str, dict[str, Any]]:
+    """Each role's whole brief, every field filled. A top-level field sets every role; a role's own object
+    overrides it for that role. ``vocabularies`` holds each role's fit as declared: the defaults."""
+    raw = {} if raw is None else raw
+    if not isinstance(raw, Mapping):
+        raise BriefRefused("brief", "a brief must be a JSON object")
+    valid = [*FIELDS, *vocabularies]
+    if unknown := sorted(set(map(str, raw)) - set(valid)):
+        raise BriefRefused(unknown[0], f"unknown brief field(s) or role(s): {', '.join(unknown)}", {"valid": valid})
+    shared = {field: _field(field, value) for field, value in raw.items() if field in FIELDS}
+    briefs = {}
+    for role, vocabulary in vocabularies.items():
+        own = raw.get(role, {})
+        if not isinstance(own, Mapping) or (unknown := sorted(set(map(str, own)) - set(FIELDS))):
+            raise BriefRefused(role, f"a role's brief holds brief fields only: {', '.join(FIELDS)}", {"valid": list(FIELDS)})
+        briefs[role] = {**_defaults(vocabulary), **shared, **{field: _field(field, value) for field, value in own.items()}}
+    return briefs
+
+
+def left_bands_hz(brief: Mapping[str, Any]) -> tuple[tuple[float, float], ...]:
+    """The bands the brief keeps the fit out of: ``leave_hz``, and outside ``band_hz``."""
+    band = brief["band_hz"]
+    outside = () if band is None else ((0.0, band[0]), (band[1], math.inf))
+    return (*outside, *(tuple(one) for one in brief["leave_hz"]))
+
+
+def briefed(brief: Mapping[str, Any], vocabulary: FitVocabulary, cloud: CloudFitTerms | None,
+            judge: Callable[[tuple[LinearizationFilter, ...]], tuple[LinearizationFilter, ...]],
+            ) -> tuple[FitVocabulary, CloudFitTerms | None]:
+    """The vocabulary and cloud one role's brief asks of the fit; the brief's bands leave the envelope empty."""
+    vocabulary = replace(vocabulary, allow_boost=brief["boost"] != "none", boost_checks=brief["boost"] != "any",
+                         max_boost_db=brief["max_boost_db"], max_gain_db=brief["max_cut_db"],
+                         max_filters=brief["max_filters"], q_range=tuple(brief["q_range"]),
+                         stop_at_db=brief["stop_at_db"], judge=judge)
+    if left := left_bands_hz(brief):
+        cloud = replace(cloud or CloudFitTerms(), excluded_bands_hz=(*(cloud.excluded_bands_hz if cloud else ()), *left))
+    return vocabulary, cloud
+
+
+def _entry(role: str, one: LinearizationFilter) -> dict[str, Any]:
+    return {"role": role, **one.to_dict()}
+
+
+def door_judge(role: str, passbands: Mapping[str, Any], floors: Mapping[str, float], roles: Sequence[str],
+               verdicts: dict[str, list[dict[str, Any]]]) -> Callable[[tuple[LinearizationFilter, ...]], tuple[LinearizationFilter, ...]]:
+    """The driver door's own judgment of each filter in turn, as written (gain toward zero to 0.01 dB, Hz to 0.1,
+    Q to 0.001): a boost the protection floor refuses shrinks to the largest gain the door admits; a filter the
+    door refuses otherwise, or a boost it advises on as above the passband, is dropped. ``verdicts[role]`` holds
+    what it shrank or dropped, with the door's numbers."""
+    bands = {name: tuple(band) for name, band in passbands.items()}
+
+    def refused(chain: list[LinearizationFilter]) -> dict[str, Any] | None:
+        entries = tuple(_entry(role, one) for one in chain)
+        try:
+            _, advisories = check_driver_bounds(entries, bands, roles)
+            check_protection_floor(entries, bands, floors)
+        except BlendPrescriptionRefused as exc:
+            return {"code": exc.reason, **dict(exc.evidence or {})}
+        last = len(chain) - 1
+        return next(({"code": one.code, "value": one.value, "limit": one.limit} for one in advisories
+                     if one.code == BOOST_ABOVE_PASSBAND and one.at.get("filter") == last), None)
+
+    def judge(filters: tuple[LinearizationFilter, ...]) -> tuple[LinearizationFilter, ...]:
+        kept: list[LinearizationFilter] = []
+        verdicts[role] = []
+        for one in filters:
+            one = replace(one, freq=round(one.freq, 1), q=round(one.q, 3), gain=math.trunc(one.gain * 100) / 100)
+            verdict = refused([*kept, one])
+            if verdict is None:
+                kept.append(one)
+                continue
+            shrunk = 0.0
+            if one.gain > 0.0 and verdict["code"] == "driver_gain_below_protection_floor":
+                low, high = 0.0, one.gain
+                for _ in range(20):
+                    middle = (low + high) / 2
+                    low, high = (middle, high) if refused([*kept, replace(one, gain=middle)]) is None else (low, middle)
+                shrunk = math.trunc(low * 100) / 100
+            if shrunk >= _MIN_GAIN_DB:
+                kept.append(replace(one, gain=shrunk))
+            verdicts[role].append({"freq_hz": one.freq, "gain_db": one.gain, "kept_db": shrunk if shrunk >= _MIN_GAIN_DB else None,
+                                   **{key: verdict[key] for key in ("code", "value", "limit", "below_hz") if key in verdict}})
+        return tuple(kept)
+
+    return judge
+
+
+def _runs(freqs: np.ndarray, labels: list[str | None]) -> list[dict[str, Any]]:
+    runs: list[dict[str, Any]] = []
+    previous = None
+    for freq, label in zip(freqs, labels):
+        if label is not None and label == previous:
+            runs[-1]["hz"][1] = round(float(freq), 1)
+        elif label is not None:
+            runs.append({"hz": [round(float(freq), 1)] * 2, "reason": label})
+        previous = label
+    return runs
+
+
+def uncorrected_hz(fit: LinearizationFit, envelope: EnvelopeCurve, radiating_hz: tuple[float, float] | None,
+                   left: Sequence[tuple[float, float]]) -> list[dict[str, Any]]:
+    """The stretches of the role's radiating band the fit left alone, each with why: the brief left it, the
+    envelope allowed no correction there (its reason code), or the fit's own band trim left it out."""
+    freqs = envelope.freqs_hz
+    low, high = radiating_hz or (freqs[0], freqs[-1])
+    labels: list[str | None] = []
+    for index, freq in enumerate(freqs):
+        if not low <= freq <= high:
+            labels.append(None)
+        elif any(lo <= freq <= hi for lo, hi in left):
+            labels.append(LEFT_BY_BRIEF)
+        elif envelope.allowed_depth_db[index] <= ENVELOPE_NONZERO_EPS_DB:
+            labels.append(envelope.reason[index].value if envelope.reason[index] is not ReasonCode.FITTED else OUTSIDE_FIT_BAND)
+        elif not fit.fit_band_hz[0] <= freq <= fit.fit_band_hz[1]:
+            labels.append(OUTSIDE_FIT_BAND)
+        else:
+            labels.append(None)
+    return _runs(freqs, labels)
+
+
+def role_result(fit: LinearizationFit) -> dict[str, Any]:
+    """One role's fit, as the answer states it: what it leaves and what it costs."""
+    gains = [one.gain for one in fit.filters]
+    rms, peak = fit.uncorrected_residual_db
+    composed = branch_chain_peak_db([one.to_dict() for one in fit.filters]) if fit.filters else 0.0
+    return {"filters": len(fit.filters), "fit_band_hz": [round(edge, 1) for edge in fit.fit_band_hz],
+            "residual_db": {"before": {"rms": round(rms, 2), "max": round(peak, 2)},
+                            "after": {"rms": round(fit.residual_rms_db, 2), "max": round(fit.residual_max_db, 2)}},
+            "largest_boost_db": max([0.0, *gains]), "largest_cut_db": min([0.0, *gains]),
+            "composed_boost_db": round(max(0.0, composed), 2), "giveback_db": round(fit.correction_giveback_db, 2)}
+
+
+def repeat_spread_db(envelope: EnvelopeCurve, fit: LinearizationFit) -> dict[str, float] | None:
+    """The repeat spread over the fit band, dB: its median and its largest."""
+    inside = (envelope.freqs_hz >= fit.fit_band_hz[0]) & (envelope.freqs_hz <= fit.fit_band_hz[1])
+    if envelope.sigma_db is None or not inside.any():
+        return None
+    spread = envelope.sigma_db[inside]
+    return {"median": round(float(np.median(spread)), 2), "max": round(float(np.max(spread)), 2)}

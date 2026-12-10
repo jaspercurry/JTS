@@ -25,12 +25,24 @@ from jasper.active_speaker.crossover_v2.prescription_contract import prescriptio
 from jasper.active_speaker.crossover_v2.prescription_document import (
     DOCUMENT_KIND, SECTION_PROGRAMS, PrescriptionDocumentRefused, judge_prescription_document, section_contract,
 )
-from jasper.active_speaker.crossover_v2.room_fit import RoomBriefRefused, fit_room, room_brief
+from jasper.active_speaker.branch_chain import radiating_band_hz
+from jasper.active_speaker.crossover_section import sections_by_role
+from jasper.active_speaker.crossover_v2.driver_fit import (
+    briefed, door_judge, driver_brief, left_bands_hz, repeat_spread_db, role_result, uncorrected_hz,
+)
+from jasper.active_speaker.crossover_v2.intervention import LINEARIZATION_MIN_PAIRED_OCCURRENCES
+from jasper.active_speaker.crossover_v2.journey import PHASE_MEASURE
+from jasper.active_speaker.crossover_v2.room_fit import BriefRefused, fit_room, room_brief
 from jasper.active_speaker.crossover_v2.room_prescription import ROOM_MEDIAN_FIELD, RoomPrescriptionRefused
-from jasper.active_speaker.crossover_v2.round_inputs import RoundSetRefused, prescription_sources, round_inputs
+from jasper.active_speaker.crossover_v2.round_inputs import (
+    RoundSetRefused, prescription_sources, read_run_manifest, round_inputs, with_records,
+)
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverCandidateError
-from jasper.active_speaker.profile import SIDES_BY_LAYOUT
+from jasper.active_speaker.measurement_programs import PURPOSE_SPEAKER, REGIME_SUMMED
+from jasper.active_speaker.profile import SIDES_BY_LAYOUT, required_driver_roles
 from jasper.active_speaker.round_view_artifacts import TAKES_THIS_ROUND, CatalogRow
+from jasper.active_speaker.run_manifest import view_sets
+from jasper.active_speaker.speaker_fit import design_clouds, fit_take, take_fit_terms
 from jasper.active_speaker.tuning_calls import TUNE
 from jasper.audio_measurement.evidence_reasons import REASON_UNWRITABLE
 from jasper.platform.atomic_io import atomic_write_json
@@ -43,6 +55,8 @@ from .tune_document import (
 )
 
 VERBS = ("fit",)
+#: A round that kept no driver take: nothing to fit a driver to.
+NO_KEPT_DRIVER_TAKE = "fit_no_kept_driver_take"
 
 
 def _read_brief(text: str | None) -> Any:
@@ -96,7 +110,7 @@ def _fit_room(args: argparse.Namespace, raw_brief: Any) -> int:
     thresholds = contract["advisory_thresholds"]
     try:
         brief, notes = room_brief(raw_brief, contract, sides)
-    except RoomBriefRefused as exc:
+    except BriefRefused as exc:
         return failed(EXIT_UNREADABLE, "fit_brief_malformed", exc.detail, code="fit_brief_malformed",
                       evidence={"field": exc.field, **exc.failed},
                       next_call=((TUNE, "fit", "room", *_again(args)), "prints the default brief, every field filled"))
@@ -157,8 +171,107 @@ def _fit_room(args: argparse.Namespace, raw_brief: Any) -> int:
                   parameters={"stage": "room", "detail": args.detail}, **fields)
 
 
-#: Each stage's fitter; a stage adds its brief reader and fitter here, never a second verb.
-STAGES: dict[str, Callable[[argparse.Namespace, Any], int]] = {"room": _fit_room}
+def _kept_driver_takes(manifest: Mapping[str, Any]) -> tuple[dict[str, str], int]:
+    """Each kept speaker MEASURE take of a driver set, by id, with a set that holds it; and how many takes the
+    driver sets hold."""
+    kept: dict[str, str] = {}
+    takes = set()
+    for group in view_sets(manifest):
+        if (group["capture_basis"].get("role") or REGIME_SUMMED) == REGIME_SUMMED:
+            continue
+        for take in group["takes"]:
+            takes.add(take["take_id"])
+            if take["selected"] and take.get("phase") == PHASE_MEASURE and take.get("measurement_purpose") == PURPOSE_SPEAKER:
+                kept.setdefault(take["take_id"], group["set_id"])
+    return kept, len(takes)
+
+
+def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
+    inputs = round_inputs(Path(args.round)) if args.round else None
+    sources = prescription_sources(inputs, set_id=args.set)
+    contract = section_contract(prescription_contracts(programs=(SECTION_PROGRAMS["driver"],), **sources), "driver")
+    if inputs is None or not is_available(contract):
+        reason = str(contract.get("reason", "")) or "round_required"
+        return failed(EXIT_REFUSED, reason, "this round declares no driver band to fit against; name a speaker round",
+                      code=reason, evidence=contract.get("detail"), next_call=_resolving(args, reason))
+    manifest = with_records(inputs.session_dir, read_run_manifest(inputs))
+    kept, takes = _kept_driver_takes(manifest)
+    if not kept:
+        program = str(manifest.get("preset") or "")
+        return failed(EXIT_REFUSED, NO_KEPT_DRIVER_TAKE, "this round kept no driver take to fit",
+                      code=NO_KEPT_DRIVER_TAKE, evidence={"kept": 0, "takes": takes},
+                      next_call=((TUNE, "plan", "--program", program if program.startswith(PURPOSE_SPEAKER) else PURPOSE_SPEAKER),
+                                 "plans a speaker round whose driver takes can be kept"))
+    base, _ = _document_base({"base": args.base}, Path(args.root) if args.root else None)
+    bounds = contract["bounds"]
+    passbands, floors = bounds["passbands_hz"], bounds["boost_gain_below_protection_floor"]["floors_hz"]
+    roles = required_driver_roles(base.candidate.source_preset.way_count)
+    clouds_by_set = design_clouds(manifest)
+    terms = [take_fit_terms(inputs, manifest, set_id, take_id, clouds_by_set=clouds_by_set, sources=sources)
+             for take_id, set_id in kept.items()]
+    try:
+        briefs = driver_brief(raw_brief, terms[-1].vocabularies)
+    except BriefRefused as exc:
+        return failed(EXIT_UNREADABLE, "fit_brief_malformed", exc.detail, code="fit_brief_malformed",
+                      evidence={"field": exc.field, **exc.failed},
+                      next_call=((TUNE, "fit", "driver", *_again(args)), "prints the default brief, every field filled"))
+    fits = []
+    for one in terms:
+        verdicts: dict[str, list[dict[str, Any]]] = {}
+        vocabularies, clouds = dict(one.vocabularies), dict(one.clouds)
+        for role, brief in briefs.items():
+            judge = door_judge(role, passbands, floors, roles, verdicts)
+            vocabularies[role], cloud = briefed(brief, one.vocabularies[role], one.clouds.get(role), judge)
+            clouds.update({role: cloud} if cloud is not None else {})
+        branches, _, _ = fit_take(replace(one, vocabularies=vocabularies, clouds=clouds), spread_required=False)
+        fits.append((one.take_id, branches, verdicts))
+    take_id, branches, verdicts = fits[-1]
+    radiating = {role: radiating_band_hz(sections) for role, sections in sections_by_role(list(terms[-1].regions)).items()}
+    section = {"filters": [{"role": role, **one.to_dict()} for role, fit in branches.fits.items() for one in fit.filters]}
+    document: dict[str, Any] = {"kind": DOCUMENT_KIND, "schema": 1, "base": args.base,
+                                "rationale": f"{TUNE} fit driver, brief {json.dumps(briefs, separators=(',', ':'))}",
+                                "sections": {"driver": section}}
+    candidate = judge_prescription_document(document, base=base, evidence=_document_evidence(args, document, inputs))
+    receipt = candidate.analysis["evidence"]["prescriptions"]["driver"]
+    out = Path(args.out) if args.out else None
+    if out is not None:
+        try:
+            atomic_write_json(out, document)
+        except OSError as exc:
+            return failed(EXIT_WRITE_FAILED, REASON_UNWRITABLE, str(exc))
+    sweeps = {role: envelope.n_repeats + 1 for role, envelope in branches.envelopes.items()}
+    spread = min(sweeps.values()) >= LINEARIZATION_MIN_PAIRED_OCCURRENCES
+    trust = {role: {"sweeps": sweeps[role],
+                    "repeat_spread_db": repeat_spread_db(branches.envelopes[role], fit) if spread else "no spread",
+                    "takes": len(fits) if len(fits) == 1 else [
+                        {"take": take[-4:], "filters": len(other.fits[role].filters),
+                         "largest_boost_db": max([0.0, *(f.gain for f in other.fits[role].filters)])}
+                        for take, other, _ in fits]}
+             for role, fit in branches.fits.items()}
+    roles_fitted = {role: {**role_result(fit), "uncorrected_hz": uncorrected_hz(
+        fit, branches.envelopes[role], radiating.get(role), left_bands_hz(briefs[role])),
+        **({"door": verdicts[role]} if verdicts.get(role) else {})} for role, fit in branches.fits.items()}
+    on = [*_on(args, {}), *(("--root", args.root) if args.root else ())]
+    fields: dict[str, Any] = {
+        "stage": "driver", "take": take_id, "brief": briefs, "driver": section, "roles": roles_fitted, "trust": trust,
+        "cost": {"composed_boost_db": round(receipt.get("composed_boost_db") or 0.0, 2), "program_charge_db": program_charge_db(candidate)},
+        "advisories": receipt.get("advisories", []),
+        "next": ([_next("check", str(out), *on, why="its verdict: check the fitted document")] if out else
+                 [_next("fit", "driver", *on, *(("--base", args.base) if args.base != "saved" else ()),
+                        *(("--brief", args.brief) if args.brief else ()), "--out", "<document.json>",
+                        why="write the fitted document, then check it")]),
+    }
+    if args.detail:
+        fields["envelopes"] = {role: {"freqs_hz": envelope.freqs_hz.round(1).tolist(),
+                                      "allowed_depth_db": envelope.allowed_depth_db.round(2).tolist()}
+                               for role, envelope in branches.envelopes.items()}
+    return answer("fit", schema=ANSWER_SCHEMAS["fit"], subject={"round_id": Path(args.round).name}, out=out, line="",
+                  parameters={"stage": "driver", "detail": args.detail}, **fields)
+
+
+#: Each stage's fitter, by the document section it fills; a stage adds its brief reader and fitter here, never a
+#: second verb.
+STAGES: dict[str, Callable[[argparse.Namespace, Any], int]] = {"room": _fit_room, "driver": _fit_driver}
 
 
 def _cmd_fit(args: argparse.Namespace) -> int:

@@ -28,28 +28,28 @@ _STOP_DB = float(_DESIGNER["flatness_target_db"].default)
 _MIN_GAIN_DB = float(_DESIGNER["min_filter_gain_db"].default)
 
 
-class RoomBriefRefused(ValueError):
-    """A brief whose shape is wrong: the field, and the number that failed where one did."""
+class BriefRefused(ValueError):
+    """A fit brief whose shape is wrong: the field, and the number that failed where one did."""
 
     def __init__(self, field: str, detail: str, failed: Mapping[str, Any] | None = None) -> None:
         super().__init__(detail)
         self.field, self.detail, self.failed = field, detail, dict(failed or {})
 
 
-def _number(field: str, value: Any, *, integer: bool = False) -> float:
+def brief_number(field: str, value: Any, *, integer: bool = False) -> float:
     if isinstance(value, bool) or not isinstance(value, int if integer else (int, float)) or not np.isfinite(value):
-        raise RoomBriefRefused(field, f"{field} must be {'an integer' if integer else 'a finite number'}")
+        raise BriefRefused(field, f"{field} must be {'an integer' if integer else 'a finite number'}")
     if value < 0:
-        raise RoomBriefRefused(field, f"{field} cannot be negative", {"value": value, "limit": 0})
+        raise BriefRefused(field, f"{field} cannot be negative", {"value": value, "limit": 0})
     return float(value)
 
 
-def _band(field: str, value: Any) -> list[float]:
+def brief_band(field: str, value: Any) -> list[float]:
     if isinstance(value, (str, bytes)) or not isinstance(value, Sequence) or len(value) != 2:
-        raise RoomBriefRefused(field, f"{field} must be [low, high]")
-    low, high = (_number(field, one) for one in value)
+        raise BriefRefused(field, f"{field} must be [low, high]")
+    low, high = (brief_number(field, one) for one in value)
     if low >= high:
-        raise RoomBriefRefused(field, f"{field} low must be below high", {"value": low, "limit": high})
+        raise BriefRefused(field, f"{field} low must be below high", {"value": low, "limit": high})
     return [low, high]
 
 
@@ -62,7 +62,7 @@ def _clipped(brief: dict[str, Any], field: str, bounds: Sequence[float], what: s
         if field == "band_hz":
             notes.append(f"band_hz lies wholly outside {what} {bounds[0]:g}-{bounds[1]:g}: no filter")
             return
-        raise RoomBriefRefused(field, f"{field} lies outside {what}", {"value": [low, high], "limit": list(bounds)})
+        raise BriefRefused(field, f"{field} lies outside {what}", {"value": [low, high], "limit": list(bounds)})
     if clipped != [low, high]:
         brief[field] = clipped
         notes.append(f"{field} clipped to {what}: {clipped[0]:g}-{clipped[1]:g}")
@@ -75,7 +75,7 @@ def room_brief(raw: Any, contract: Mapping[str, Any], sides: Sequence[str]) -> t
     thresholds = contract["advisory_thresholds"]
     raw = {} if raw is None else raw
     if not isinstance(raw, Mapping):
-        raise RoomBriefRefused("brief", "a brief must be a JSON object")
+        raise BriefRefused("brief", "a brief must be a JSON object")
     coverage = [float(edge) for edge in thresholds["band_hz"]]
     brief: dict[str, Any] = {
         "band_hz": coverage, "boost": "none", "max_filters": thresholds["max_filters_per_side"],
@@ -85,26 +85,26 @@ def room_brief(raw: Any, contract: Mapping[str, Any], sides: Sequence[str]) -> t
         "stop_at_db": _STOP_DB, "leave_hz": [], "sides": list(sides),
     }
     if unknown := sorted(set(raw) - set(brief)):
-        raise RoomBriefRefused(unknown[0], f"unknown brief field(s): {', '.join(map(str, unknown))}")
+        raise BriefRefused(unknown[0], f"unknown brief field(s): {', '.join(map(str, unknown))}")
     for field, value in raw.items():
         if field in ("band_hz", "q_range"):
-            brief[field] = _band(field, value)
+            brief[field] = brief_band(field, value)
         elif field == "boost":
             if value not in BOOST_MODES:
-                raise RoomBriefRefused(field, f"boost must be one of {', '.join(BOOST_MODES)}")
+                raise BriefRefused(field, f"boost must be one of {', '.join(BOOST_MODES)}")
             brief[field] = value
         elif field == "max_filters":
-            brief[field] = int(_number(field, value, integer=True))
+            brief[field] = int(brief_number(field, value, integer=True))
         elif field == "leave_hz":
             if isinstance(value, (str, bytes)) or not isinstance(value, Sequence):
-                raise RoomBriefRefused(field, "leave_hz must be a list of [low, high] bands")
-            brief[field] = [_band(field, band) for band in value]
+                raise BriefRefused(field, "leave_hz must be a list of [low, high] bands")
+            brief[field] = [brief_band(field, band) for band in value]
         elif field == "sides":
             if isinstance(value, (str, bytes)) or not isinstance(value, Sequence) or not value or set(value) - set(sides):
-                raise RoomBriefRefused(field, f"sides must name some of {', '.join(sides)}")
+                raise BriefRefused(field, f"sides must name some of {', '.join(sides)}")
             brief[field] = [side for side in sides if side in value]
         else:
-            brief[field] = _number(field, value)
+            brief[field] = brief_number(field, value)
     notes: list[str] = []
     _clipped(brief, "band_hz", coverage, "the median's coverage (Hz)", notes)
     _clipped(brief, "q_range", contract["bounds"]["q_range"], "the Q the DSP builds", notes)

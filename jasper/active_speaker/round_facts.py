@@ -62,8 +62,8 @@ def round_facts(
 
     With no ``stage``, the round's own stage. Raises :class:`StageNotHeld` for a stage the round does not hold.
     ``unviewed`` maps each set no view takes (a timing set, a level probe) to the manifest's word for it: the
-    answer names that word, never the set's id, so every id it prints is one a view accepts. A stage in
-    ``fit_stages`` (those ``jts-tune fit`` fits) names its fit call first.
+    answer names that word, never the set's id, so every id it prints is one a view accepts. A stage whose first
+    section is in ``fit_stages`` (those ``jts-tune fit`` fits) names its fit call first.
     """
     held = held_stages(packet)
     stage = stage or _own_stage(packet)
@@ -76,8 +76,8 @@ def round_facts(
         "round": _header(packet, banked_at), "applied": _applied(packet.get("applied") or {}),
         "sets": [_set_row(group) for group in packet.get("sets") or () if group.get("set_id") not in unviewed],
         "stage": stage, "facts": facts, **({"default": default} if default else {}), "missing": missing,
-        "next": [*([_call("fit", stage, "--round", round_id, why=f"fits {stage} filters to the default brief")]
-                   if stage in fit_stages else []),
+        "next": [*([_call("fit", section, "--round", round_id, why=f"fits {section} filters to the default brief")]
+                   if section in fit_stages else []),
                  _call("schema", section, "--round", round_id,
                        why=f"prints what the {section} section may hold, its bounds read on this round"),
                  *([view] if view else [])],

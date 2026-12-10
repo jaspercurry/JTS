@@ -228,8 +228,10 @@ def fit_branches(
     vocabulary: FitVocabulary | Mapping[str, FitVocabulary],
     sections: Mapping[str, Sequence[CrossoverSection]],
     cloud: CloudFitTerms | Mapping[str, CloudFitTerms] | None = None,
+    spread_required: bool = True,
 ) -> BranchFits:
-    """Compose every envelope, then fit each branch."""
+    """Compose every envelope, then fit each branch. With ``spread_required`` False, a pair under
+    :data:`LINEARIZATION_MIN_PAIRED_OCCURRENCES` sweeps fits at its tier's tolerable spread."""
     responses = {driver.role: driver.response for driver in drivers}
     radiating = {role: radiating_band_hz(sections.get(role, ())) for role in responses}
     envelopes = {}
@@ -240,12 +242,16 @@ def fit_branches(
         # The σ gate reads each branch's REPEAT count against its sibling's; a lone
         # branch is its OWN sibling, reducing the paired-N gate to its own count.
         sibling = next((other for name, other in responses.items() if name != role), response)
+        try:
+            sigma = compose_sigma_db(response, sibling, tier=mic_tiers[role], valid_band_hz=driver.excited_band_hz)
+        except EvidenceUnavailable as exc:
+            if spread_required or exc.reason != REASON_FIT_TOO_FEW_SWEEPS:
+                raise
+            sigma = np.full(DEFAULT_ENVELOPE_GRID_HZ.shape, SIGMA_TOLERABLE_DB[mic_tiers[role]])
         envelopes[role] = compose_envelope(
             role, response, excited_band_hz=driver.excited_band_hz,
             mic_tier=mic_tiers[role], driver_class=driver.driver_class,
-            sigma_db=compose_sigma_db(
-                response, sibling, tier=mic_tiers[role], valid_band_hz=driver.excited_band_hz,
-            ),
+            sigma_db=sigma,
             excluded_bands_hz=role_cloud.excluded_bands_hz if role_cloud else None,
             band_spread=role_cloud.band_spread if role_cloud else None,
             n_positions=role_cloud.n_positions if role_cloud else None,

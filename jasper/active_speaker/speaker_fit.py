@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, replace
+from dataclasses import asdict, dataclass, replace
 from typing import Any, Mapping
 
 import numpy as np
@@ -16,7 +16,9 @@ from jasper.active_speaker.crossover_section import sections_by_role
 from jasper.active_speaker.camilla_yaml import MAX_PROGRAM_HEADROOM_DB
 from jasper.active_speaker.alignment_evidence import alignment_evidence
 from jasper.active_speaker.candidate_parts import COMPOSITION_INVALID, candidate_from_applied_profile, program_charge_db
-from jasper.active_speaker.crossover_v2.intervention import CloudFitTerms, DriverEvidence, NonFiniteTrimError, fit_branches, resolve_trims_after_fit
+from jasper.active_speaker.crossover_v2.intervention import (
+    BranchFits, CloudFitTerms, DriverEvidence, NonFiniteTrimError, fit_branches, resolve_trims_after_fit,
+)
 from jasper.active_speaker.crossover_v2.pose_curve import WINDOW_GATED
 from jasper.active_speaker.crossover_v2.position_cycle import take_curve
 from jasper.active_speaker.crossover_v2.round_inputs import RoundInputs, RoundViewsError, capture_identity, latest_measure_takes, prescription_sources, resolve_set
@@ -29,7 +31,7 @@ from jasper.active_speaker.linearization_fit import (
 )
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError
 from jasper.active_speaker.measurement_programs import POSE_KIND_BEARING, REGIME_SUMMED
-from jasper.active_speaker.profile import ActiveSpeakerConfigError
+from jasper.active_speaker.profile import ActiveSpeakerConfigError, CrossoverRegion
 from jasper.active_speaker.run_manifest import view_sets
 from jasper.audio_measurement.evidence_reasons import REASON_FIT_NOT_FINITE, EvidenceUnavailable, unavailable
 from jasper.audio_measurement.interference_nulls import POSITION_VARIANT, feature_position_variance
@@ -157,11 +159,27 @@ def _filters_finite(fit: LinearizationFit) -> bool:
     return bool(np.isfinite([(one.freq, one.q, one.gain) for one in fit.filters]).all())
 
 
-def speaker_fit(
+@dataclass(frozen=True)
+class TakeFitTerms:
+    """One kept take's fit inputs, as :func:`fit_take` reads them."""
+
+    set_id: str
+    set_role: str
+    take_id: str
+    record: Mapping[str, Any]
+    sources: Mapping[str, Any]
+    drivers: tuple[DriverEvidence, ...]
+    tiers: Mapping[str, str]
+    regions: tuple[CrossoverRegion, ...]
+    vocabularies: Mapping[str, FitVocabulary]
+    clouds: Mapping[str, CloudFitTerms]
+
+
+def take_fit_terms(
     inputs: RoundInputs, manifest: Mapping[str, Any], set_id: str | None, take_id: str | None = None,
     *, budget: Mapping[str, Any] | None = None,
     clouds_by_set: Mapping[str, CloudFitTerms] | None = None, sources: Mapping[str, Any] | None = None,
-) -> dict[str, Any]:
+) -> TakeFitTerms:
     selected = resolve_set(inputs, set_id, take=take_id, manifest=manifest)
     take_id = selected.take_id(take_id)
     record = next(take for take in selected.takes if take["take_id"] == take_id)
@@ -196,20 +214,43 @@ def speaker_fit(
     clouds = {group["capture_basis"].get("role") or "": clouds_by_set[group["set_id"]]
               for group in manifest["sets"] if group["set_id"] in clouds_by_set
               and any(t["selected"] and t["take_id"] == take_id for t in group["takes"])}
-    clouds = {role: clouds[role] for role in bands if role in clouds}
-    regions = list(base.source_preset.crossover_regions)
-    sections = sections_by_role(regions)
-    drivers = [DriverEvidence(role, response_from_banked_curve(take_curve(record, role, WINDOW_GATED, required=True))[0], band,
-                              classes.get(role, "unknown")) for role, band in bands.items()]
-    tiers = {driver.role: tier for driver in drivers}
-    branches = fit_branches(drivers, sections=sections, mic_tiers=tiers, vocabulary=vocabularies, cloud=clouds)
-    # Features that move with angle stay uncorrected (ADR-0430).
+    drivers = tuple(DriverEvidence(role, response_from_banked_curve(take_curve(record, role, WINDOW_GATED, required=True))[0],
+                                   band, classes.get(role, "unknown")) for role, band in bands.items())
+    return TakeFitTerms(selected.set_id, selected.role, take_id, record, sources, drivers, {driver.role: tier for driver in drivers},
+                        tuple(base.source_preset.crossover_regions), vocabularies,
+                        {role: clouds[role] for role in bands if role in clouds})
+
+
+def fit_take(terms: TakeFitTerms, *, spread_required: bool = True) -> tuple[BranchFits, dict[str, CloudFitTerms], dict[str, FitVocabulary]]:
+    """Every driver of one take fitted; features that move with angle stay uncorrected (ADR-0430)."""
+    sections = sections_by_role(list(terms.regions))
+    clouds, vocabularies = dict(terms.clouds), dict(terms.vocabularies)
+
+    def fitted() -> BranchFits:
+        return fit_branches(terms.drivers, sections=sections, mic_tiers=terms.tiers, vocabulary=vocabularies,
+                            cloud=clouds, spread_required=spread_required)
+
+    branches = fitted()
     moving = {role: _moving_feature_bands_hz(branches.fits[role], cloud) for role, cloud in clouds.items()}
     if any(moving.values()):
-        clouds = {role: replace(cloud, excluded_bands_hz=moving[role]) for role, cloud in clouds.items()}
-        vocabularies = {role: replace(vocabulary, boost_excluded_bands_hz=moving.get(role, ()))
-                        for role, vocabulary in vocabularies.items()}
-        branches = fit_branches(drivers, sections=sections, mic_tiers=tiers, vocabulary=vocabularies, cloud=clouds)
+        clouds = {role: replace(cloud, excluded_bands_hz=(*cloud.excluded_bands_hz, *moving[role]))
+                  for role, cloud in clouds.items()}
+        vocabularies = {role: replace(vocabulary, boost_excluded_bands_hz=(
+            *vocabulary.boost_excluded_bands_hz, *moving.get(role, ()))) for role, vocabulary in vocabularies.items()}
+        branches = fitted()
+    return branches, clouds, vocabularies
+
+
+def speaker_fit(
+    inputs: RoundInputs, manifest: Mapping[str, Any], set_id: str | None, take_id: str | None = None,
+    *, budget: Mapping[str, Any] | None = None,
+    clouds_by_set: Mapping[str, CloudFitTerms] | None = None, sources: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    terms = take_fit_terms(inputs, manifest, set_id, take_id, budget=budget, clouds_by_set=clouds_by_set,
+                           sources=sources)
+    take_id, record, drivers, regions = terms.take_id, terms.record, terms.drivers, list(terms.regions)
+    sections = sections_by_role(regions)
+    branches, clouds, vocabularies = fit_take(terms)
     trim_decision: dict[str, Any] | None = None
     if len(drivers) == 2:
         try:
@@ -238,10 +279,10 @@ def speaker_fit(
         "fit": (branches.fits[driver.role].to_dict() if finite[driver.role]
                 else unavailable_fit(driver.role, REASON_FIT_NOT_FINITE)),
     } for driver in drivers for cloud in [clouds.get(driver.role, CloudFitTerms())]}
-    selected_fit = linearization.get(selected.role, linearization[drivers[0].role])
+    selected_fit = linearization.get(terms.set_role, linearization[drivers[0].role])
     return dict(
-        set_id=selected.set_id, take_id=take_id,
+        set_id=terms.set_id, take_id=take_id,
         boost_evidence=selected_fit["boost_evidence"], linearization=linearization,
-        alignment=alignment_evidence(record, sources),
+        alignment=alignment_evidence(record, terms.sources),
         trim_decision=trim_decision,
     )

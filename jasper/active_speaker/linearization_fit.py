@@ -78,7 +78,7 @@ MAX_FILTERS_PER_DRIVER: int = DEFAULT_FIT_BUDGET["max_filters"]
 
 # A bin below this allowed-depth is "the envelope permits nothing here"
 # (float noise or a taper's asymptotic tail).
-_ENVELOPE_NONZERO_EPS_DB: float = 0.05
+ENVELOPE_NONZERO_EPS_DB: float = 0.05
 
 # Below this magnitude a filter is cosmetic — mirrors design_peq's own
 # default ``min_filter_gain_db``, kept LOCAL since it also gates the shelf
@@ -817,8 +817,8 @@ _CUT_REDUCTION_BISECTION_STEPS: int = 24
 # Materiality slack (dB) on the permitted-headroom test. NOT float noise: a
 # far-field leakage bin with fractionally negative headroom vetoed an
 # entire shrink at 1e-6 (measured: -0.0034 dB bin delivered 0.00 of a
-# wanted 4.00 dB). Reuses :data:`_ENVELOPE_NONZERO_EPS_DB`.
-_CUT_REDUCTION_EPS_DB: float = _ENVELOPE_NONZERO_EPS_DB
+# wanted 4.00 dB). Reuses :data:`ENVELOPE_NONZERO_EPS_DB`.
+_CUT_REDUCTION_EPS_DB: float = ENVELOPE_NONZERO_EPS_DB
 
 
 def reduce_cuts_for_lift(
@@ -1203,7 +1203,7 @@ def fit_driver_linearization(
     measured_db = np.interp(grid_hz, primary.freqs_hz, primary.magnitude_db)
     smoothed_db = ladder_smooth(grid_hz, measured_db)
 
-    envelope_mask = envelope.allowed_depth_db > _ENVELOPE_NONZERO_EPS_DB
+    envelope_mask = envelope.allowed_depth_db > ENVELOPE_NONZERO_EPS_DB
     if not envelope_mask.any():
         return replace(_empty_fit(envelope), vocabulary=vocabulary)
 
