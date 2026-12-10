@@ -4,7 +4,7 @@
 
 """Fetch a measurement mic's calibration file from its vendor, by serial.
 
-The network half of ``jasper-mic-calibration fetch``: Dayton Audio's lookup
+The network half of ``jts-tune setup mic fetch``: Dayton Audio's lookup
 form and miniDSP's per-serial files. What a fetch returns is parsed and filed
 by :mod:`jasper.audio_measurement.calibration`.
 """

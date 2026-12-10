@@ -14,6 +14,10 @@ from pathlib import Path
 from typing import Any
 
 from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable, evidence_code, unavailable
+from jasper.audio_measurement.household_mic import (
+    household_mic_path, household_sensitivity, read_household_mic, resolved_household_mic,
+)
+from jasper.audio_measurement.measurement_geometry import DECLARED_GEOMETRY_UNREADABLE, load_declared_geometry
 from jasper.audio_routes.output_topology_store import load_output_topology
 from jasper.identity.reader import CROSSOVER_PAGE_PATH, SPEAKER_SETUP_PAGE_PATH, read_identity, speaker_url
 
@@ -32,6 +36,7 @@ from .crossover_v2.evidence_packet import (
     DERIVED_VIEWS, CrossoverEvidencePacketError, contract_currency, packet_driver_passbands_hz,
     packet_feature_classifications, round_evidence,
 )
+from .crossover_v2.refusal_copy import REASON_MEASURE_SPL_CALIBRATION_REQUIRED, SETUP_CALLS
 from .crossover_v2.round_inputs import (
     RoundInputs, banked_round_of, latest_banked_rounds, recent_round_sessions, round_inputs,
 )
@@ -39,15 +44,16 @@ from .design_draft import ActiveSpeakerDesignDraftError, load_design_draft
 from .measurement_programs import PROGRAM_DOCUMENT_ORDER, first_plan
 from .output_contract import classify_output_contract
 from .round_bank import RoundBankError, list_rounds, resolve_round
-from .tuning_calls import tune_call
+from .tuning_calls import program_call, tune_call
 from .tuning_docs import reading_order
+from .tuning_notes import read_notes
 
 #: The most calls ``next`` names, most useful first.
 MAX_NEXT = 3
 #: The most banked tunes the short answer names; ``--detail`` lists every one.
 MAX_BASES = 3
-#: The latest note's tail the short answer quotes, in characters.
-NOTE_CHARS = 280
+#: The last notes the short answer quotes, and ``--detail``'s.
+NOTES_SHOWN, NOTES_SHOWN_DETAIL = 3, 20
 
 _SECTION = {row.purpose: row.sections[0].name for row in PROGRAM_DOCUMENT_ORDER}
 
@@ -69,14 +75,6 @@ def read_round(round_dir: Path) -> tuple[RoundInputs | None, dict[str, Any] | No
         return inputs, None, unavailable(exc.reason, exc.detail)
 
 
-def latest_agent_note(bundles: list[Path]) -> Path | None:
-    """The newest of ``bundles``' ``agent_notes.md``, banked beside its round or left in the bundle."""
-    return next((path for bundle in bundles
-                 for path in dict.fromkeys(((banked_round_of(bundle) or bundle) / "agent_notes.md",
-                                            bundle / "agent_notes.md"))
-                 if path.is_file()), None)
-
-
 def _recent(session_dir: Path | None) -> tuple[list[Path], dict[str, Any] | None]:
     """The recent round bundles beside ``session_dir`` (this box's by default), or why they cannot be read."""
     try:
@@ -85,16 +83,34 @@ def _recent(session_dir: Path | None) -> tuple[list[Path], dict[str, Any] | None
         return [], unavailable(evidence_code(exc), str(exc))
 
 
-def _note_tail(path: Path | None) -> dict[str, Any] | None:
-    """The notes file and the end of its last note."""
-    if path is None:
-        return None
+def _setup(*, detail: bool) -> tuple[dict[str, Any], list[dict[str, str]]]:
+    """The microphone's calibration and the declared geometry a run needs, read through the owners ``jts-tune
+    setup`` writes through; and the setup call for each one missing, with what the person must give first."""
+    found = resolved_household_mic()
+    household = found[0] if found else read_household_mic(path=household_mic_path())
+    # The run's preflight refuses without it (measure_spl_calibration_required): the same owner reads it here.
+    sensitivity = found is not None and household_sensitivity() is not None
+    missing = (["mic_calibration_unresolvable" if household else "mic_calibration_none_registered"] if not found
+               else [] if sensitivity else [REASON_MEASURE_SPL_CALIBRATION_REQUIRED])
     try:
-        text = path.read_text(errors="replace").strip()
-    except OSError:
-        return {"path": str(path), "latest": None}
-    last = text.rsplit("\n\n", 1)[-1]
-    return {"path": str(path), "latest": last if len(last) <= NOTE_CHARS else "..." + last[-NOTE_CHARS:]}
+        geometry = load_declared_geometry()
+        declared = "none" if geometry is None else "declared"
+    except (OSError, ValueError, KeyError, TypeError):
+        geometry, declared = None, "unreadable"
+    if geometry is None:
+        missing.append(DECLARED_GEOMETRY_UNREADABLE if declared == "unreadable" else "declared_geometry_absent")
+    setup: dict[str, Any] = {
+        "mic": None if household is None else {"model": household.model_key, "calibrated": found is not None,
+                                               "sensitivity": sensitivity},
+        "geometry": declared,
+    }
+    if detail:
+        setup.update(mic_record=household.to_dict() if household else None,
+                     calibration=found[1].public_metadata() if found else None,
+                     geometry_facts=geometry.facts() if geometry else None)
+    calls = [{"call": program_call(*SETUP_CALLS[code].words, installed=True), "why": SETUP_CALLS[code].why,
+              **({"person": person} if (person := SETUP_CALLS[code].person) else {})} for code in missing]
+    return setup, calls
 
 
 def _block(packet: dict[str, Any] | None, name: str) -> dict[str, Any]:
@@ -275,9 +291,10 @@ class _Speaker:
             stages[name] = stage
         return stages
 
-    def next(self) -> list[dict[str, str]]:
+    def next(self, setup: list[dict[str, str]]) -> list[dict[str, str]]:
         """The one producer of status's ``next`` calls, from :func:`next_program_action`, each spelled as the
-        speaker runs it. With no base, the first call says how one comes to exist."""
+        speaker runs it, after the ``setup`` calls a run needs first. With no base, the first program call says how
+        one comes to exist."""
         calls: list[dict[str, str]] = []
         action = self.action
         program, round_dir, set_id = str(action.get("program")), action.get("round_dir"), action.get("set_id")
@@ -300,7 +317,8 @@ class _Speaker:
         if self.profile is not None and (page := self.base.get("person_saves_tune_at")):
             calls[0] = {**calls[0], "person": f"first save the starting tune on {page}: the saved tune "
                                               f"does not load ({self.base.get('reason')})"}
-        return calls[:MAX_NEXT]
+        # At most two setup calls come first, so the program call and the person's save step stay in view.
+        return [*setup, *calls][:MAX_NEXT]
 
 
 def speaker_status(*, detail: bool = False) -> dict[str, Any]:
@@ -309,7 +327,7 @@ def speaker_status(*, detail: bool = False) -> dict[str, Any]:
     identity = read_identity()
     bundles, context_error = _recent(None)
     context_error = context_error or speaker.bank_error
-    note = latest_agent_note(bundles)
+    setup, setup_calls = _setup(detail=detail)
     answer: dict[str, Any] = {
         "speaker": {"name": identity.name, "hostname": identity.hostname, "topology": speaker.topology,
                     "programs": list(speaker.programs)},
@@ -321,9 +339,10 @@ def speaker_status(*, detail: bool = False) -> dict[str, Any]:
                if speaker.previous else {})},
         "base": speaker.base,
         "declared": _declared_drivers(detail=detail),
+        "setup": setup,
         **({"context_error": context_error} if context_error else {}),
-        "notes": _note_tail(note),
-        "next": speaker.next(),
+        "notes": read_notes(NOTES_SHOWN_DETAIL if detail else NOTES_SHOWN),
+        "next": speaker.next(setup_calls),
     }
     if not detail:
         return answer
@@ -345,7 +364,7 @@ def speaker_status(*, detail: bool = False) -> dict[str, Any]:
 
 def round_status(round_dir: Path, *, detail: bool = False) -> tuple[RoundInputs | None, dict[str, Any]]:
     """Where one round stands as evidence for a document: its packet as three sections, whether its contracts
-    are current, the latest note, and the calls that read it; with ``detail`` its contracts too."""
+    are current, and the calls that read it; with ``detail`` its contracts too."""
     inputs, packet, packet_gap = read_round(round_dir)
     round_id = round_dir.name
     try:
@@ -353,19 +372,17 @@ def round_status(round_dir: Path, *, detail: bool = False) -> tuple[RoundInputs 
         ref = round_id if resolve_round(round_id).resolve() == round_dir.resolve() else str(round_dir)
     except RoundBankError:
         ref = str(round_dir)
-    bundles, context_error = _recent(inputs.session_dir) if inputs is not None else ([], None)
+    context_error = None
     try:
         currency = contract_currency(inputs) if inputs is not None else None
     except (CrossoverEvidencePacketError, OSError) as exc:
-        currency, context_error = None, context_error or unavailable(evidence_code(exc), str(exc))
-    note = latest_agent_note(bundles)
+        currency, context_error = None, unavailable(evidence_code(exc), str(exc))
     answer: dict[str, Any] = {
         "round": round_id,
         "packet_fingerprint": (packet or {}).get("packet_fingerprint"),
         "contract_current": (currency or {}).get("contract_current"),
         **round_sections(packet, packet_gap),
         "context_error": packet_gap or context_error,
-        "notes": _note_tail(note),
         # Nothing that would fail for the reason already reported: both read the evidence this could not.
         "next": [] if packet_gap else [
             _call("view", "--round", ref, why="what you can ask about this round"),

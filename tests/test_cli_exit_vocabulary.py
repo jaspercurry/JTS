@@ -69,15 +69,13 @@ assert _spec is not None and _spec.loader is not None
 _menu = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_menu)
 
-SHARED_RULE = tuple(
-    name
-    for name in _menu.TUNING_TOOL_MODULES
-    if name not in _refusal.OWN_EXIT_VOCABULARY
-)
+SHARED_RULE = _menu.TUNING_TOOL_MODULES
 
 
 #: The packages a tool's verbs live in, beside its own module.
-_DISPATCHED = {"jasper.cli.tune": ("jasper.cli.round_views", "jasper.cli.tune_document", "jasper.cli.tune_run", "jasper.cli.tune_status")}
+_DISPATCHED = {"jasper.cli.tune": ("jasper.cli.round_views", "jasper.cli.tune_document", "jasper.cli.tune_run", "jasper.cli.tune_status",
+                                    "jasper.cli.tune_setup", "jasper.cli.tune_note", "jasper.cli.mic_calibration",
+                                    "jasper.cli.declare_geometry", "jasper.cli.basic_profile")}
 
 
 def _modules(module_name: str) -> tuple[str, ...]:
@@ -127,13 +125,6 @@ def test_every_tuning_cli_exit_name_is_the_shared_constant(module_name: str) -> 
     for module in map(importlib.import_module, _modules(module_name)):
         for name in (name for name in vars(module) if name.startswith("EXIT_")):
             assert getattr(module, name) is getattr(_refusal, name)
-
-
-@pytest.mark.parametrize("module_name", sorted(_refusal.OWN_EXIT_VOCABULARY))
-def test_the_exempt_modules_are_real_and_in_the_menu(module_name: str) -> None:
-    """An exemption for a tool that left the menu is an exemption to delete."""
-
-    assert module_name in _menu.TUNING_TOOL_MODULES
 
 
 @pytest.mark.parametrize("fields", [
@@ -231,11 +222,6 @@ def test_the_failing_codes_are_exactly_one_two_three() -> None:
     assert sorted(_refusal.EXIT_MEANINGS) == [0, 1, 2, 3]
 
 
-def _basic_profile_argv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    monkeypatch.setattr(WizardClient, "open", lambda *a, **kw: (0, "unavailable"))
-    return ["review", "--hostname", "jts.local"]
-
-
 def _audition_argv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """The one roster tool with no refusable INPUT: what it declines is the
     speaker's own state, so the state is what this sets. The refusal lands
@@ -248,24 +234,12 @@ def _audition_argv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]
     return ["start"]
 
 
-def _mic_calibration_argv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """The household record is the input here, so its absence is the refusal:
-    the door declines to show a mic nothing has registered."""
-
-    monkeypatch.setenv(
-        "JASPER_CORRECTION_HOUSEHOLD_MIC_PATH", str(tmp_path / "absent.json")
-    )
-    return ["show"]
-
-
 #: One invocation per tool that PASSES argparse and reaches the tool, and that
 #: the tool must decline: a round, bundle or spec that is not there, a program
 #: nobody ships, a coordinate off the walk's grid, an unavailable door. Argparse's own usage errors are deliberately absent -- the
 #: parser exits before the tool can publish anything. None of these touches
 #: hardware or the network, and none reaches a measurement door.
 _REFUSING_ARGV: dict[str, Callable[[Path, pytest.MonkeyPatch], list[str]]] = {
-    "jasper.cli.basic_profile": _basic_profile_argv,
-    "jasper.cli.mic_calibration": _mic_calibration_argv,
     "jasper.cli.angle_capture": lambda tmp, mp: [
         "serve", "--attest-rig-clear", "--hostname", "jts.local", "--settle-s", "-1",
     ],
@@ -312,6 +286,8 @@ def test_every_tuning_cli_publishes_the_shared_refusal_document(
     ("jasper.cli.tune", ["view", "--round", "round-a"]),
     ("jasper.cli.tune", ["status"]),
     ("jasper.cli.tune", ["status", "--round", "round-a"]),
+    ("jasper.cli.tune", ["setup", "mic", "show"]),
+    ("jasper.cli.tune", ["setup", "geometry", "show"]),
     ("jasper.cli.audition", ["start"]),
 ])
 def test_a_tuning_cli_refuses_local_state_this_user_cannot_read(
@@ -341,6 +317,7 @@ def test_a_tuning_cli_refuses_local_state_this_user_cannot_read(
 
 @pytest.mark.parametrize("module_name, argv", [
     ("jasper.cli.tune", ["view"]),
+    ("jasper.cli.tune", ["setup", "mic", "models"]),
     ("jasper.cli.audition", ["status"]),
     ("jasper.cli.audition", ["stop"]),
 ])

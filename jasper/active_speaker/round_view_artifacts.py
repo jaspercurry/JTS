@@ -265,10 +265,10 @@ CATALOG: dict[str, CatalogRow] = {
         answer_fields=("next", "section", "sections")),
     f"{TUNE} status": CatalogRow(argv=(), schema=ANSWER_SCHEMAS["status"],
         question="Where does tuning stand: each stage's last round, the applied tune, the base a document can name, "
-                 "the declared drivers and the next calls?",
+                 "the declared drivers, the setup a run needs, the last notes and the next calls?",
         needs="nothing; --round reads that round's evidence packet instead",
         avoid=f"a round's measured results; {PROG} --round lists the views that read them",
-        answer_fields=("base", "context_error", "declared", "next", "notes", "speaker", "stages", "tune")),
+        answer_fields=("base", "context_error", "declared", "next", "notes", "setup", "speaker", "stages", "tune")),
     f"{TUNE} status --rounds": CatalogRow(argv=("--program", "<program>"), programs=RUNNABLE_PROGRAMS,
                                           schema=ANSWER_SCHEMAS["status --rounds"],
         question="Which rounds are banked, newest first, with their preset, layout, age, result, and whether they "

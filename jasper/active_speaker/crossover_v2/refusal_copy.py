@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from typing import Any, Iterable, Literal, Mapping, Sequence
+from typing import Any, Iterable, Literal, Mapping, NamedTuple, Sequence
 
 from jasper.audio_measurement import evidence_reasons
 from jasper.audio_measurement.ramp import SPL_CEILING_EXCEEDED
 from jasper.audio_measurement.frame_ledger import LOST_AT_CAPTURE_OVERRUN
+from jasper.audio_measurement.gating import SEARCH_T_MAX_MS
 from jasper.audio_measurement.measurement_geometry import DECLARED_GEOMETRY_UNREADABLE
 from jasper.audio_measurement.wired_capture import CODE_CAPTURE_GAIN_UNVERIFIED
 from jasper.active_speaker.tuning_calls import TUNE
@@ -626,10 +627,17 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
         "wait_timeout": "The wait ended before the run did.",
     },
     ("run_as_root", "Run it on the speaker with sudo"): {
+        "declared_geometry_unwritable": "The speaker's placement file cannot be written. Writing it needs sudo.",
         "local_state_unreadable": "The speaker's local state cannot be read by this user.",
         "not_root": "This tool runs only as root.",
+        "note_unwritable": "The speaker's notes file cannot be written. Writing it needs sudo.",
+    },
+    ("declare_geometry", "Declare where the speaker and microphone stand", "/sound/speaker/"): {
+        "declared_geometry_absent": "No placement of the speaker and microphone is declared on this speaker.",
     },
     ("name_value", "Name a value the tool accepts"): {
+        "declared_geometry_invalid": "A placement length is outside its range, so nothing was stored.",
+        "note_shape_invalid": "A note is one line of 1 to 1,000 characters.",
         "id_ambiguous": "The id is the start of more than one id; type more of it, or one of the listed ids.",
         "measurement_driver_not_offered": "The preset cannot play that driver alone here.",
         "measurement_layout_not_offered": "The preset does not offer that layout.",
@@ -770,7 +778,7 @@ REASON_REGISTRY: dict[str, ReasonSpec] = {
     ),
     DECLARED_GEOMETRY_UNREADABLE: ReasonSpec(
         DECLARED_GEOMETRY_UNREADABLE, TEMPLATE_HARD_STOP, 0,
-        "Save the speaker and microphone placement again on the speaker page; jasper-declare-geometry show prints the values.",
+        "Save the speaker and microphone placement again on the speaker page, or with jts-tune setup geometry set.",
         own_action={"id": "declare_geometry", "label": "Save the placement again", "href": "/sound/speaker/"},
     ),
     "not_found": ReasonSpec(
@@ -1249,6 +1257,41 @@ NEXT_CALLS: dict[str, tuple[tuple[str, ...], str]] = {
     evidence_reasons.TAKE_CURVES_NOT_BANKED: _PRESETS,
     REASON_MEASUREMENT_BASELINE_UNAVAILABLE: ((TUNE, "status"), "names the base a run can start from, or the page "
                                                                 "where the person saves the starting tune"),
+}
+
+
+class SetupCall(NamedTuple):
+    """The setup call a refusal names when setup is missing, and what the person must do or give before it."""
+
+    words: tuple[str, ...]
+    why: str
+    person: str | None
+
+
+_MIC_MODELS = SetupCall((TUNE, "setup", "mic", "models"), "a run checks its level through the microphone's calibration: "
+                        "the models and the calls that register one",
+                        "have the measurement microphone at hand: its model and the serial number printed on it, or "
+                        "its calibration file")
+_MIC_UPLOAD = SetupCall((TUNE, "setup", "mic", "upload", "<file>"), "stores a calibration file; <file> is its path on "
+                        "the speaker", "get the microphone's calibration file from its vendor and copy it onto the "
+                        "speaker")
+_MIC_SENSITIVITY = _MIC_MODELS._replace(person=(
+    f"{REASON_REGISTRY[REASON_MEASURE_SPL_CALIBRATION_REQUIRED].message} The calibration file needs its sensitivity "
+    "line (the maker's file has it); a file with no sensitivity cannot give sound level."))
+_GEOMETRY_SET = SetupCall(
+    (TUNE, "setup", "geometry", "set", "--help"),
+    f"the gate ends at the declared room's first bounce; without it a run still measures, gated at a fixed "
+    f"{SEARCH_T_MAX_MS:g} ms with its band marked room_undeclared: the flags that declare it",
+    "measure, from the floor, the speaker's acoustic-centre height and the microphone capsule's height, and the "
+    "horizontal distance between them")
+#: The codes that mean setup is missing, and the call each names in place of any other (ADR-0460 §6).
+SETUP_CALLS: dict[str, SetupCall] = {
+    **dict.fromkeys(("mic_calibration_none_registered", "mic_calibration_unresolvable", "mic_calibration_lookup_invalid"),
+                    _MIC_MODELS),
+    REASON_MEASURE_SPL_CALIBRATION_REQUIRED: _MIC_SENSITIVITY,
+    **dict.fromkeys(("mic_calibration_vendor_not_found", "mic_calibration_vendor_unreachable",
+                     "mic_calibration_vendor_link_off_host", "mic_calibration_file_unreadable"), _MIC_UPLOAD),
+    **dict.fromkeys((DECLARED_GEOMETRY_UNREADABLE, "declared_geometry_absent"), _GEOMETRY_SET),
 }
 
 

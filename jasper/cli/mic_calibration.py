@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""``jasper-mic-calibration`` — register the household's measurement mic.
+"""``jts-tune setup mic``: register the household's measurement mic.
 
 One household microphone record serves every product (ADR-0255 §3), and this
 is the door that establishes it: fetch a vendor calibration by serial, or
@@ -37,20 +37,17 @@ from jasper.audio_measurement.household_mic import (
     save_household_mic,
 )
 
+from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
+from jasper.active_speaker.tuning_calls import tune_call
+
 from ._refusal import (
     EXIT_REFUSED,
     EXIT_UNREADABLE,
     EXIT_WRITE_FAILED,
-    answered,
+    answer,
     failed,
     refuse_unreadable_paths,
 )
-
-#: Authority tier for the generated tool-menu index
-#: (docs/tuning-operator-runbook.md's "The tool menu"; ADR-0204). This CLI
-#: persists the household's microphone identity — it plays no audio, arms no
-#: renderer, and touches no DSP config.
-AUTHORITY_TIER = "advisory (`fetch`/`upload` write; `models`/`show` do not)"
 
 #: The model/serial pair names no lookup the vendor fetchers can make: an
 #: unregistered model key, a serial with nothing in it, or a miniDSP serial
@@ -99,7 +96,7 @@ def _label_for(model_key: str) -> str:
     return str(spec.get("label") or "Other calibrated mic")
 
 
-def _established(record: Any, *, serial: str | None) -> int:
+def _established(verb: str, record: Any, *, serial: str | None) -> int:
     """Remember ``record`` as the household mic and answer with what it is.
 
     The record is read back rather than echoed: :func:`save_household_mic` is
@@ -108,20 +105,28 @@ def _established(record: Any, *, serial: str | None) -> int:
     """
     save_household_mic(record, serial=serial)
     stored = read_household_mic(path=household_mic_path())
-    return answered(
-        {
-            "calibration": record.public_metadata(),
-            "household_mic": stored.to_dict() if stored is not None else None,
-            "record_path": str(household_mic_path()),
-        },
-        f"stored {record.label} calibration {record.calibration_id}",
-    )
+    return _answer(verb, record.public_metadata(), stored.to_dict() if stored is not None else None)
+
+
+_STATUS = {"call": tune_call("status", installed=True), "why": "where tuning stands now"}
+
+
+def _answer(verb: str, calibration: Any, household: Any) -> int:
+    return answer(f"setup mic {verb}", schema=ANSWER_SCHEMAS["setup mic"],
+                  subject={"record_path": str(household_mic_path())}, parameters={}, line="",
+                  calibration=calibration, household_mic=household, next=[_STATUS])
 
 
 def _cmd_models(_args: argparse.Namespace) -> int:
-    return answered({
-        "models": [{"key": key, **spec} for key, spec in SUPPORTED_MODELS.items()],
-    })
+    return answer("setup mic models", schema=ANSWER_SCHEMAS["setup mic models"], subject={}, parameters={},
+                  line="", models=[{"key": key, **spec} for key, spec in SUPPORTED_MODELS.items()], next=[
+        {"call": tune_call("setup", "mic", "fetch", "--model", "<key>", "--serial", "<serial>", installed=True),
+         "why": "fetches the vendor's calibration for this microphone; <key> is a model key above",
+         "person": "read the serial number printed on the microphone"},
+        {"call": tune_call("setup", "mic", "upload", "<file>", installed=True),
+         "why": "stores a calibration file that is already on the speaker, for a model not listed",
+         "person": "copy the microphone's calibration file onto the speaker"},
+    ])
 
 
 def _cmd_fetch(args: argparse.Namespace) -> int:
@@ -162,7 +167,7 @@ def _cmd_fetch(args: argparse.Namespace) -> int:
         )
     except OSError as exc:
         return failed(EXIT_WRITE_FAILED, REASON_STORE_UNWRITABLE, _store_detail(exc))
-    return _established(record, serial=args.serial)
+    return _established("fetch", record, serial=args.serial)
 
 
 def _cmd_upload(args: argparse.Namespace) -> int:
@@ -194,7 +199,7 @@ def _cmd_upload(args: argparse.Namespace) -> int:
         return failed(EXIT_UNREADABLE, REASON_FILE_UNREADABLE, f"{args.path}: {exc}")
     except OSError as exc:
         return failed(EXIT_WRITE_FAILED, REASON_STORE_UNWRITABLE, _store_detail(exc))
-    return _established(record, serial=args.serial)
+    return _established("upload", record, serial=args.serial)
 
 
 def _cmd_show(_args: argparse.Namespace) -> int:
@@ -215,33 +220,19 @@ def _cmd_show(_args: argparse.Namespace) -> int:
             "record_path": str(path),
         })
     household, calibration = found
-    return answered({
-        "household_mic": household.to_dict(),
-        "calibration": calibration.public_metadata(),
-        "record_path": str(household_mic_path()),
-    })
+    return _answer("show", calibration.public_metadata(), household.to_dict())
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="jasper-mic-calibration",
-        description=(
-            "Register the household's measurement microphone: fetch its vendor "
-            "calibration by serial or store a file you already have, and "
-            "remember that mic so every measurement resolves its calibration "
-            "from one record. A box with no record measures uncalibrated."
-        ),
+def add_parser(sub: argparse._SubParsersAction) -> None:
+    parser = sub.add_parser(
+        "mic", help="the household's measurement microphone: fetch its vendor calibration by serial or store a "
+                    "file you already have; a speaker with no record measures uncalibrated",
     )
-    sub = parser.add_subparsers(dest="command", required=True)
-
-    models = sub.add_parser(
-        "models", help="list the mic models the vendor fetchers know",
-    )
+    verbs = parser.add_subparsers(dest="setup_verb", required=True)
+    models = verbs.add_parser("models", help="list the mic models the vendor fetchers know")
     models.set_defaults(func=_cmd_models)
 
-    fetch = sub.add_parser(
-        "fetch", help="fetch a vendor calibration by serial and remember the mic",
-    )
+    fetch = verbs.add_parser("fetch", help="fetch a vendor calibration by serial and remember the mic")
     fetch.add_argument("--model", required=True, help="a model key from `models`")
     fetch.add_argument("--serial", required=True, help="the serial printed on the mic")
     fetch.add_argument(
@@ -250,9 +241,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     fetch.set_defaults(func=_cmd_fetch)
 
-    upload = sub.add_parser(
-        "upload", help="store a local calibration file and remember the mic",
-    )
+    upload = verbs.add_parser("upload", help="store a local calibration file and remember the mic")
     upload.add_argument("path", type=Path, help="the calibration file to store")
     upload.add_argument(
         "--model", default="other",
@@ -275,17 +264,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     upload.set_defaults(func=_cmd_upload)
 
-    show = sub.add_parser(
-        "show", help="print the remembered mic and its resolved calibration",
-    )
+    show = verbs.add_parser("show", help="print the remembered mic and its resolved calibration")
     show.set_defaults(func=_cmd_show)
-    return parser
-
-
-def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
-    return int(args.func(args))
-
-
-if __name__ == "__main__":  # pragma: no cover
-    raise SystemExit(main())
+    for verb in (models, fetch, upload, show):
+        verb.set_defaults(command=verb.prog.split()[-1])

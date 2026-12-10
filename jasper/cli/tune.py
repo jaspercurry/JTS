@@ -11,14 +11,18 @@ import sys
 from typing import NoReturn, Sequence
 
 from jasper.active_speaker.tuning_calls import TUNE
-from jasper.cli import round_views, tune_apply, tune_document, tune_facts, tune_fit, tune_run, tune_status
+from jasper.cli import (
+    round_views, tune_apply, tune_document, tune_facts, tune_fit, tune_note, tune_run, tune_setup,
+    tune_status,
+)
 from jasper.cli._refusal import EXIT_UNREADABLE, ArgumentRefused, failed, refuse_unreadable, tune_answers
 from jasper.cli.round import refuse_unreadable_state
 
 AUTHORITY_TIER = ("mutating-with-gates (`status`, `view`, `schema`, `check`, `fit` and `plan` read; the analysis "
                   "views save artifacts and `fit --out` a document; `save` banks a tune; `measure` plays a run and "
                   "may move the arm; `wait` confirms placements, stops runs and banks rounds; `apply` loads a tune "
-                  "on the speaker)")
+                  "on the speaker; `setup geometry set` and `setup mic fetch|upload` store a setup fact; `note` "
+                  "appends a note)")
 
 
 class _Parser(argparse.ArgumentParser):
@@ -28,7 +32,7 @@ class _Parser(argparse.ArgumentParser):
         parsed, extras = self.parse_known_args(args, namespace)
         if extras:
             # argparse reports a sub-parser's unknown flags here, so the help named is the deepest verb's.
-            verbs = dict.fromkeys(name for dest in ("verb", "command") if (name := getattr(parsed, dest, None)))
+            verbs = dict.fromkeys(name for dest in ("verb", "setup_part", "setup_verb", "command") if (name := getattr(parsed, dest, None)))
             self._refuse(f"unrecognized arguments: {' '.join(extras)}", (self.prog, *verbs))
         return parsed
 
@@ -55,6 +59,8 @@ def build_parser(*, resolve_rounds: bool = True) -> argparse.ArgumentParser:
     tune_run.add_parsers(sub)
     tune_facts.add_parser(sub, resolve_rounds=resolve_rounds)
     tune_apply.add_parsers(sub)
+    tune_setup.add_parser(sub)
+    tune_note.add_parser(sub)
     return parser
 
 
@@ -75,13 +81,13 @@ def _main(argv: Sequence[str] | None) -> int:
     if args.verb in tune_apply.VERBS and args.keep_timing and args.reset not in tune_apply.TIMED_RESETS:
         parser.error("--keep-timing needs --reset speaker or --reset all")
     again = ((TUNE, *(sys.argv[1:] if argv is None else argv)), "runs the same call as root")
-    if (refused := refuse_unreadable_state(args.command, (*round_views.NO_STATE_VERBS, *tune_run.NO_STATE_VERBS), next_call=again)) is not None:
+    if (refused := refuse_unreadable_state(args.command, (*round_views.NO_STATE_VERBS, *tune_run.NO_STATE_VERBS, *tune_setup.NO_STATE_VERBS), next_call=again)) is not None:
         return refused
     try:
         args = build_parser().parse_args(argv)
     except PermissionError as exc:
         return refuse_unreadable(exc, next_call=again)
-    if args.verb == tune_status.VERB:
+    if args.verb in (tune_status.VERB, tune_setup.VERB, tune_note.VERB):
         return int(args.func(args))
     if args.verb in (*tune_document.VERBS, *tune_fit.VERBS):
         return tune_document.run(args)
