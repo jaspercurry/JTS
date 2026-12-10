@@ -29,7 +29,7 @@ from jasper.active_speaker.round_catalog import catalog_command
 from jasper.active_speaker.round_view_artifacts import TAKES_THIS_ROUND, CatalogRow, view_rows
 from jasper.active_speaker.baseline_profile import applied_layer_names, load_applied_baseline_profile_state
 from jasper.active_speaker.commissioning_coordinator import next_program_action, programs_for_topology
-from jasper.active_speaker.candidate_bank import BankedCandidate, CandidateBankRefusal, banked_candidates, find_banked_candidate, publish_authored_candidate
+from jasper.active_speaker.candidate_bank import BankedCandidate, CandidateBankRefusal, banked_candidates, find_banked_candidate, named_candidate_fingerprint, publish_authored_candidate
 from jasper.active_speaker.candidate_parts import program_charge_db
 from jasper.active_speaker.crossover_declaration import preset_crossover_geometry
 from jasper.active_speaker.design_draft import ActiveSpeakerDesignDraftError, load_design_draft
@@ -122,7 +122,9 @@ def _room_median(source: Path | Mapping[str, Any]) -> tuple[RoomMedian, str]:
 
 
 def _document_base(document: Mapping[str, Any], root: Path | None) -> tuple[BankedCandidate, Mapping[str, Any] | None]:
-    return saved_base() if document["base"] == "saved" else (find_banked_candidate(document["base"], root=root), None)
+    if document["base"] == "saved":
+        return saved_base()
+    return find_banked_candidate(named_candidate_fingerprint(document["base"], root=root), root=root), None
 
 
 def _preview_document(

@@ -8,7 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from jasper.active_speaker.candidate_bank import CandidateBankRefusal, banked_candidates, find_banked_candidate
+from jasper.active_speaker.candidate_bank import (
+    CandidateBankRefusal, banked_candidates, find_banked_candidate, named_candidate_fingerprint,
+)
 from jasper.platform.id_prefix import ID_AMBIGUOUS
 from tests._log_events import event_fields
 from tests.test_active_speaker_measured_crossover_candidate import _candidate
@@ -83,13 +85,22 @@ def test_a_fingerprint_resolves_by_a_unique_start(bank, typed):
     text = {"unique": one.fingerprint[:shared + 1], "full": one.fingerprint,
             "ambiguous": one.fingerprint[:4], "short": one.fingerprint[:3]}[typed]
     if typed in ("unique", "full"):
-        assert find_banked_candidate(text).fingerprint == one.fingerprint
+        assert named_candidate_fingerprint(text) == one.fingerprint
         return
     with pytest.raises(CandidateBankRefusal) as refusal:
-        find_banked_candidate(text)
+        named_candidate_fingerprint(text)
     assert (refusal.value.code, refusal.value.evidence) == (
         (ID_AMBIGUOUS, {"matches": sorted([one.fingerprint, two.fingerprint]), "match_count": 2})
         if typed == "ambiguous" else ("not_found", {}))
+
+
+def test_a_library_lookup_stays_exact(bank):
+    """Only a typed edge expands a start; a lookup by a start is not found."""
+    candidate = _candidate()
+    _publish(bank, candidate)
+    with pytest.raises(CandidateBankRefusal) as refusal:
+        find_banked_candidate(candidate.fingerprint[:12])
+    assert refusal.value.code == "not_found"
 
 
 @pytest.mark.parametrize("live_bundle", [

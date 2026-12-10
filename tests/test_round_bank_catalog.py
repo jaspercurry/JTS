@@ -119,6 +119,14 @@ def test_a_round_id_resolves_by_a_unique_start(campaign, ref, named, matches):
         (ID_AMBIGUOUS, {"matches": matches, "match_count": 2}) if matches else (REASON_ROUND_NOT_FOUND, {}))
 
 
+def test_a_path_wins_over_a_start(campaign, tmp_path, monkeypatch):
+    for round_id in ("abcd1234ef01", "abcd5678ef01"):
+        (campaign / round_id / "bundle").mkdir(parents=True)
+    (tmp_path / "abcd").mkdir()
+    monkeypatch.chdir(tmp_path)
+    assert resolve_round("abcd") == Path("abcd")
+
+
 def test_show_names_the_takes_every_view_accepts(campaign):
     shown = show_round("r1")
     selected = resolve_set(round_inputs(campaign / "r1"))

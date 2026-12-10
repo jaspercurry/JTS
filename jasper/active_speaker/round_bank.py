@@ -400,10 +400,10 @@ def list_rounds(*, program: str | None = None, limit: int | None = None) -> list
 
 
 def resolve_round(ref: str) -> Path:
-    """The round ``ref`` names: a banked round id or a unique start of one
-    (:func:`~jasper.platform.id_prefix.ids_named`), or a path.
+    """The round ``ref`` names: a banked round id, a path, or else a unique
+    start of a banked round id (:func:`~jasper.platform.id_prefix.ids_named`).
 
-    Raises :class:`RoundBankError`: :data:`REASON_ROUND_NOT_FOUND` when neither
+    Raises :class:`RoundBankError`: :data:`REASON_ROUND_NOT_FOUND` when none
     exists, :data:`~jasper.platform.id_prefix.ID_AMBIGUOUS` when the start names
     more than one round, :data:`REASON_ROUND_AMBIGUOUS` when the id is also
     another path here (``./<id>`` names the path; the round's full path names
@@ -415,13 +415,15 @@ def resolve_round(ref: str) -> Path:
     found = [path] if path.exists() else []
     if _ROUND_ID_RE.fullmatch(ref):
         stores = round_stores()
-        named = ids_named(ref, {entry.name for store in stores for entry in _directories(store)
-                                if (entry / "bundle").is_dir()})
-        if len(named) > 1:
-            shown = ambiguity(named)
-            raise RoundBankError(ID_AMBIGUOUS, f"{ref} starts {len(named)} banked round ids: "
-                                 f"{', '.join(shown['matches'])}", evidence=shown)
-        found += [store / name for name in named for store in stores if (store / name / "bundle").is_dir()]
+        found += [store / ref for store in stores if (store / ref / "bundle").is_dir()]
+        if not found:
+            started = ids_named(ref, {entry.name for store in stores for entry in _directories(store)
+                                      if (entry / "bundle").is_dir()})
+            if len(started) > 1:
+                shown = ambiguity(started)
+                raise RoundBankError(ID_AMBIGUOUS, f"{ref} starts {len(started)} banked round ids: "
+                                     f"{', '.join(shown['matches'])}", evidence=shown)
+            found = [store / name for name in started for store in stores if (store / name / "bundle").is_dir()]
     named = {candidate.resolve(): candidate for candidate in found}
     if len(named) == 1:
         return found[0]

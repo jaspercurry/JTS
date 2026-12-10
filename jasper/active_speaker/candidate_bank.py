@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Read candidate references, discover candidates, or publish authored tunes.
+"""Read exact candidate references, discover candidates, or publish authored tunes.
 
 Candidate integrity belongs to MeasuredCrossoverCandidate.from_mapping.
 """
@@ -233,13 +233,34 @@ def load_candidate_artifact(path: Path) -> Any | None:
         return None
 
 
+def named_candidate_fingerprint(typed: str, *, root: Path | None = None) -> str:
+    """The full fingerprint of the one verified banked candidate that ``typed``
+    names (:func:`~jasper.platform.id_prefix.ids_named`), for an edge where an
+    id is typed. Refuses ``fingerprint_required``, ``not_found`` or
+    :data:`~jasper.platform.id_prefix.ID_AMBIGUOUS`."""
+    wanted = str(typed or "").strip()
+    if not wanted:
+        raise CandidateBankRefusal("fingerprint_required", "a candidate fingerprint is required")
+    named = ids_named(wanted, {row.fingerprint for path in _iter_candidate_paths(_bank_root(root))
+                               for row in _verified_candidates([path])})
+    if len(named) > 1:
+        shown = ambiguity(named)
+        raise CandidateBankRefusal(
+            ID_AMBIGUOUS, f"{wanted} starts {len(named)} banked candidate fingerprints: {', '.join(shown['matches'])}",
+            evidence=shown,
+        )
+    if not named:
+        raise CandidateBankRefusal("not_found", f"no banked candidate fingerprint starts {wanted}")
+    return named[0]
+
+
 def find_banked_candidate(
     fingerprint: str, *, root: Path | None = None
 ) -> BankedCandidate:
-    """The one banked candidate with this fingerprint or a unique start of one
-    (:func:`~jasper.platform.id_prefix.ids_named`), or a typed refusal:
-    ``fingerprint_required``, ``not_found`` (no artifact both matches and
-    verifies) or :data:`~jasper.platform.id_prefix.ID_AMBIGUOUS`.
+    """The one banked candidate with exactly this fingerprint, or a typed
+    refusal: ``fingerprint_required`` or ``not_found`` (no artifact both
+    matches and verifies). A typed start is expanded first, by
+    :func:`named_candidate_fingerprint`.
 
     Copies that carry the same fingerprint are the same candidate, not an
     ambiguity: the fingerprint hashes every field
@@ -260,7 +281,7 @@ def find_banked_candidate(
         None,
     )
 
-    started: dict[str, list[BankedCandidate]] = {}
+    matches: list[BankedCandidate] = []
     examined = unverified = 0
     for path in _iter_candidate_paths(bank_root):
         rows = _verified_candidates([path])
@@ -268,20 +289,12 @@ def find_banked_candidate(
             unverified += 1
             continue
         examined += 1
-        if rows[0].fingerprint.startswith(wanted):
-            started.setdefault(rows[0].fingerprint, []).append(rows[0])
-    named = ids_named(wanted, started)
-    if len(named) > 1:
-        shown = ambiguity(named)
-        raise CandidateBankRefusal(
-            ID_AMBIGUOUS, f"{wanted} starts {len(named)} banked candidate fingerprints: {', '.join(shown['matches'])}",
-            evidence=shown,
-        )
-    if not named:
+        if rows[0].fingerprint == wanted:
+            matches.append(rows[0])
+    if not matches:
         raise CandidateBankRefusal(
             "not_found", f"no banked candidate matches ({examined} examined; {unverified} unverified)",
         )
-    matches = started[named[0]]
 
     campaign_copies = [m for m in matches if campaign_root is not None and m.path.is_relative_to(campaign_root)]
     found = (campaign_copies or matches)[-1]
