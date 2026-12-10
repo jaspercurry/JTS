@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 from pathlib import Path
 from typing import Any
 
@@ -362,17 +363,18 @@ def test_cli_gate_sweep_at_hz_reports_the_named_bin(gate_sweep_round):
     assert feature["requested_hz"] == 800.0
 
 
-def test_cli_gate_sweep_refusal_names_the_missing_input(tmp_path, capsys):
-    """The ladder's own refusal reaches the operator under ITS reason, not the
-    stage bucket: which input was missing is the answer."""
+@pytest.mark.parametrize("argv", [[], ["--scope", "round"], ["--scope", "take"], ["--scope", "take", "--take", "t"]])
+def test_cli_gate_sweep_refusal_names_the_missing_input(tmp_path, capsys, argv):
+    """A round with no capture to read refuses that first, before any scope, set or take is asked for, under ITS
+    reason, and leads to the round's facts, which read its takes' curves."""
     from jasper.cli import round_views as cli
 
     root = bank_measure_round(tmp_path)
-    assert tune.main(["view", "sweep", "--scope", "round", "--round", str(root)]) == cli.EXIT_REFUSED
+    assert tune.main(["view", "sweep", "--round", str(root), *argv]) == cli.EXIT_REFUSED
 
     payload = json.loads(capsys.readouterr().out)
-    assert payload["status"] == "refused"
-    assert payload["code"] == REFUSE_NO_CAPTURES
+    assert (payload["status"], payload["code"]) == ("refused", REFUSE_NO_CAPTURES)
+    assert [shlex.split(one["call"])[2:] for one in payload["next"]] == [["facts", "--round", root.name]]
 
 
 @pytest.mark.parametrize("bad", [1, 2])

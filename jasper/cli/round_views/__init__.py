@@ -11,6 +11,7 @@ from functools import partial
 from importlib import import_module
 from pathlib import Path
 
+from jasper.active_speaker.crossover_v2.round_captures import REFUSE_NO_CAPTURES
 from jasper.active_speaker.crossover_v2.round_inputs import round_inputs
 from jasper.active_speaker.tuning_calls import TUNE
 from jasper.audio_measurement.evidence_reasons import SET_REQUIRED, EvidenceUnavailable
@@ -41,7 +42,6 @@ from ._common import (
     add_rungs_ms_argument,
     default_out,
     expand_ids,
-    refused_by_name,
     round_ref,
     view_rows,
 )
@@ -157,8 +157,10 @@ def run(args: argparse.Namespace) -> int:
     except StageFailed as staged:
         return failed(staged.code, _REASON_BY_CODE[staged.code], str(staged), code=getattr(staged.__cause__, "code", None))
     except EvidenceUnavailable as refusal:
-        # Its own reason, never this tool's stage bucket.
-        return refused_by_name(refusal.reason, refusal.detail)
+        # Its own reason, never this tool's stage bucket; a banked round with no capture to read still has its
+        # takes' curves, which facts reads.
+        shown = _show_round(args) if refusal.reason == REFUSE_NO_CAPTURES else None
+        return failed(EXIT_REFUSED, refusal.reason, refusal.detail, next_call=shown)
     except _ROUND_TOOL_ERRORS as exc:
         # What no stage claimed: the round READ, and the view then declined to
         # grade it. That is the refusal exit, not an unreadable one.

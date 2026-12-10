@@ -360,7 +360,7 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
         "measurement_capture_identity_mismatch": "A take's recording does not match the identity its record banked.",
         "measurement_program_manifest_missing": "A take's record banked no program manifest.",
         "round_capture_unreadable": "A take's banked record, recording or impulse cannot be read.",
-        "round_no_captures": "The round banked no take record this view can read.",
+        "round_no_captures": "No take of the round names a recorded capture, which this reading needs.",
         "round_radiated_band_missing": "A take banked no curve, so the band its driver radiates is unknown.",
         "trim_not_finite": "A fitted trim term is not a finite number, so no trim is resolved.",
     },
