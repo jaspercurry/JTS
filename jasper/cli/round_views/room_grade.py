@@ -98,7 +98,7 @@ def _cmd_room_grade(args: argparse.Namespace) -> int:
 
 def add_parser(sub: argparse._SubParsersAction) -> None:
     parser = sub.add_parser("room-grade", help="grade a room set against its incumbent in this run")
-    parser.add_argument("round_dir", metavar=_ROUND_DIR_METAVAR, help=_ROUND_DIR_HELP)
+    parser.add_argument("--round", dest="round_dir", required=True, metavar=_ROUND_DIR_METAVAR, help=_ROUND_DIR_HELP)
     add_set_argument(parser)
     parser.add_argument("--incumbent", help="override the incumbent with this set from the same run")
     parser.set_defaults(func=_cmd_room_grade)

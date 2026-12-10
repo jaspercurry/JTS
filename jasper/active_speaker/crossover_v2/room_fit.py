@@ -8,11 +8,12 @@ is the room contract's advisory threshold, so a default fit draws no advisory (A
 
 from __future__ import annotations
 
+import copy
 import inspect
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 
@@ -25,18 +26,27 @@ BOOST_MODES = ("none", "admitted", "any")
 _DESIGNER = inspect.signature(design_peq).parameters
 #: The designer's own stop rule: a brief's default.
 _STOP_DB = float(_DESIGNER["flatness_target_db"].default)
-#: Each brief field the readers below take: its shape, and a room brief's default (``fit room --help`` prints it).
-BRIEF_FIELDS = {
-    "band_hz": ("[low, high] Hz", "the seat median's coverage"),
+
+
+class From(NamedTuple):
+    """A room brief default that the room contract or the round sets: where it comes from."""
+
+    source: str
+
+
+#: Each brief field the readers below take: its shape, and a room brief's default: the value :func:`room_brief`
+#: fills, or where it comes from (``fit room --help`` prints both).
+BRIEF_FIELDS: dict[str, tuple[str, Any]] = {
+    "band_hz": ("[low, high] Hz", From("the seat median's coverage")),
     "boost": (" | ".join(BOOST_MODES), "none"),
-    "max_filters": ("integer", "the room door's limit per side"),
-    "max_cut_db": ("dB, the combined cut", "the deepest the door's spread floor allows"),
-    "max_boost_db": ("dB, the combined boost", "the door's limit per filter"),
-    "max_total_boost_db": ("dB", "the door's limit"),
-    "q_range": ("[low, high]", "the door's Q range"),
-    "stop_at_db": ("dB, the band's RMS residual", f"{_STOP_DB:g}"),
-    "leave_hz": ("[[low, high], ...] Hz, bands no filter is centred in", "[]"),
-    "sides": ("[side, ...]", "every declared side"),
+    "max_filters": ("integer", From("the room door's limit per side")),
+    "max_cut_db": ("dB, the combined cut", From("the deepest the door's spread floor allows")),
+    "max_boost_db": ("dB, the combined boost", From("the door's limit per filter")),
+    "max_total_boost_db": ("dB", From("the door's limit")),
+    "q_range": ("[low, high]", From("the door's Q range")),
+    "stop_at_db": ("dB, the band's RMS residual", _STOP_DB),
+    "leave_hz": ("[[low, high], ...] Hz, bands no filter is centred in", []),
+    "sides": ("[side, ...]", From("the round's sides")),
 }
 
 
@@ -90,11 +100,12 @@ def room_brief(raw: Any, contract: Mapping[str, Any], sides: Sequence[str]) -> t
         raise BriefRefused("brief", "a brief must be a JSON object")
     coverage = [float(edge) for edge in thresholds["band_hz"]]
     brief: dict[str, Any] = {
-        "band_hz": coverage, "boost": "none", "max_filters": thresholds["max_filters_per_side"],
+        **{field: copy.deepcopy(default) for field, (_, default) in BRIEF_FIELDS.items() if not isinstance(default, From)},
+        "band_hz": coverage, "max_filters": thresholds["max_filters_per_side"],
         # The deepest cut the contract's spread floor allows anywhere.
         "max_cut_db": -min(thresholds["cut_floor_db"]), "max_boost_db": thresholds["max_filter_boost_db"],
         "max_total_boost_db": thresholds["max_total_boost_db"], "q_range": list(thresholds["q_range"]),
-        "stop_at_db": _STOP_DB, "leave_hz": [], "sides": list(sides),
+        "sides": list(sides),
     }
     if unknown := sorted(set(raw) - set(BRIEF_FIELDS)):
         raise BriefRefused(unknown[0], f"unknown brief field(s): {', '.join(map(str, unknown))}")

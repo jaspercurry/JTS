@@ -102,7 +102,8 @@ def read_prescription_document(raw: Any) -> Mapping[str, Any]:
     if set(raw) - {"kind", "schema", "base", "sections", "rationale"}:
         raise PrescriptionDocumentRefused(PRESCRIPTION_MALFORMED, None, "unknown document fields")
     if "base" in raw and (not isinstance(raw["base"], str) or not raw["base"].strip()):
-        raise PrescriptionDocumentRefused(PRESCRIPTION_MALFORMED, None, "base must be a tune's fingerprint or left out")
+        raise PrescriptionDocumentRefused(PRESCRIPTION_MALFORMED, None, "base must be a tune's fingerprint or left out",
+                                          evidence={"field": "base"})
     if not isinstance(raw.get("rationale"), str) or not isinstance(raw.get("sections"), Mapping):
         raise PrescriptionDocumentRefused(PRESCRIPTION_MALFORMED, None, "sections must be an object and rationale must be text")
     for name, value in raw["sections"].items():

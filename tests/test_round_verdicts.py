@@ -201,7 +201,7 @@ def test_round_verdict_numbers(tmp_path, live_round, unit, residual, gap, marks)
         assert sum(line.startswith(prefix) for line in lines) == 1
     for group in manifest["sets"]:
         first = group["takes"][0]["take_id"]
-        assert f"- `jts-tune view impulse {tmp_path} --set {group['set_id']} --take {first}`" in lines
+        assert f"- `jts-tune view impulse --round {tmp_path} --set {group['set_id']} --take {first}`" in lines
     curveless = {**manifest, "sets": [{**group, "takes": [{**take, "curves": []} for take in group["takes"]]}
                                       for group in manifest["sets"]]}
     assert "jts-tune view impulse" not in packet_index(packet, tmp_path, curveless)

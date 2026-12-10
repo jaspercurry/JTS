@@ -13,6 +13,7 @@ from typing import Any, Literal
 from jasper.audio_measurement.program_analysis.model import TIMING_MEASURED
 from jasper.audio_routes.output_topology import OutputTopology
 from jasper.audio_routes.output_topology_store import load_output_topology_strict
+from jasper.platform.id_prefix import ids_named
 
 from .camilla_yaml import ProgramHeadroomExhausted
 from .candidate_bank import (
@@ -153,7 +154,7 @@ def named_base(typed: str, *, root: Path | None = None) -> BankedCandidate:
             declared, _, source = tuning_base(bank=False)
         except MeasurementGraphRefused:
             raise exc from None
-        if source != "declared" or not declared.fingerprint.startswith(typed.strip()):
+        if source != "declared" or not ids_named(typed.strip(), [declared.fingerprint]):
             raise
         return publish_authored_candidate(declared.candidate, root=root)
 

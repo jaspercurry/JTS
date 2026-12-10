@@ -28,8 +28,8 @@ from jasper.active_speaker.crossover_v2.prescription_document import (
 from jasper.active_speaker.branch_chain import radiating_band_hz
 from jasper.active_speaker.crossover_section import sections_by_role
 from jasper.active_speaker.crossover_v2.driver_fit import FIELDS as DRIVER_BRIEF_FIELDS
-from jasper.active_speaker.crossover_v2.driver_fit import briefed, door_judge, driver_brief, role_answers
-from jasper.active_speaker.crossover_v2.room_fit import BRIEF_FIELDS, BriefRefused, fit_room, room_brief
+from jasper.active_speaker.crossover_v2.driver_fit import brief_defaults, briefed, door_judge, driver_brief, role_answers
+from jasper.active_speaker.crossover_v2.room_fit import BRIEF_FIELDS, BriefRefused, From, fit_room, room_brief
 from jasper.active_speaker.crossover_v2.room_prescription import ROOM_MEDIAN_FIELD, RoomPrescriptionRefused
 from jasper.active_speaker.crossover_v2.round_inputs import (
     RoundSetRefused, latest_measure_takes, named_set_id, named_take_id, prescription_sources, read_run_manifest,
@@ -316,13 +316,26 @@ _STAGE_NOTES = {
 
 def _brief_lines(stage: str) -> str:
     """The brief's fields, one line each: its shape and its default, from the brief readers' own table."""
+    head = "BRIEF (the answer prints the whole brief it used"
     if stage == "room":
         rows = [(name, shape, default) for name, (shape, default) in BRIEF_FIELDS.items()]
+        head += ")"
     else:
-        rows = [(name, BRIEF_FIELDS[name][0], "the role's own fit") for name in DRIVER_BRIEF_FIELDS]
-        rows.append(("<role>", "{field: value, ...}", "the top-level fields"))
-    return "\n".join(["BRIEF (the answer prints the whole brief it used)",
-                      *(f"  {name}: {shape}; default {default}" for name, shape, default in rows)])
+        defaults = brief_defaults()
+        rows = [(name, BRIEF_FIELDS[name][0], defaults[name]) for name in DRIVER_BRIEF_FIELDS]
+        rows.append(("<role>", "{field: value, ...}", From("the top-level fields")))
+        head += "; a role's declared fit budget sets its max_filters, max_cut_db and max_boost_db)"
+    return "\n".join([head, *(f"  {name}: {shape}; default {_shown(default)}" for name, shape, default in rows)])
+
+
+def _shown(default: Any) -> str:
+    if isinstance(default, From):
+        return default.source
+    if default is None:
+        return "the role's own band"
+    if isinstance(default, float):
+        return f"{default:g}"
+    return default if isinstance(default, str) else json.dumps(default)
 
 
 def add_parsers(sub: argparse._SubParsersAction, *, resolve_rounds: bool = True) -> None:

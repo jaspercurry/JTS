@@ -173,21 +173,28 @@ def test_status_leads_to_every_round_that_waits_for_its_document(tmp_path, monke
     assert walk.next("facts", having=room.name)["subject"]["round_id"] == room.name
 
 
-@pytest.mark.parametrize("named", [False, True])
-def test_a_hand_written_document_checks_on_the_base_status_names(named, tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize(("named", "refused"), [
+    (None, None), (lambda id_: id_, None), (lambda id_: id_[:1], "not_found"), (lambda id_: "", "prescription_malformed"),
+])
+def test_a_hand_written_document_checks_on_the_base_status_names(named, refused, tmp_path, monkeypatch, capsys):
     """Nothing applied: a document that names no base is on the tuning base, and one that names the id status
-    shows for it is too (ADR-0465)."""
+    shows for it is too (ADR-0465). A base too short to name an id, or empty, refuses and leads to status."""
     _speaker(tmp_path, monkeypatch, mono_output_topology())
     _first_speaker_round(tmp_path)
     walk = _Walk(capsys, tmp_path / "hand.json")
     status = walk.call(["status"])
-    base = {"base": status["base"]["id"]} if named else {}
+    base = {} if named is None else {"base": named(status["base"]["id"])}
     walk.document.write_text(json.dumps({"kind": "jts_prescription", "schema": 1, **base, "rationale": "by hand",
                                          "sections": {}}))
+    argv = ["check", str(walk.document), "--round", status["stages"]["speaker"]["round"]]
 
-    checked = walk.call(["check", str(walk.document), "--round", status["stages"]["speaker"]["round"]])
-
-    assert checked["resolution"]["driver"] == "base"
+    if refused is None:
+        assert walk.call(argv)["resolution"]["driver"] == "base"
+        return
+    assert tune.main(argv) == 1
+    answer = json.loads(capsys.readouterr().out)
+    assert answer["code"] == refused
+    assert [shlex.split(one["call"])[2:] for one in answer["next"]] == [["status"]]
 
 
 def test_a_forecast_grid_that_fails_everywhere_is_refused_once(tmp_path, monkeypatch, capsys):

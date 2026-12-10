@@ -307,6 +307,8 @@ def _document_failure(args: argparse.Namespace, refusal: PrescriptionDocumentRef
     if refusal.code in _NO_BRANCH_TAKE and (base := refusal.evidence.get("base")):
         call = ((TUNE, "plan", "--program", _BRANCH_RUN, "--candidates", base),
                 "the forecast needs one take through a saved tune: each driver and the sum, played through the base")
+    elif refusal.evidence.get("field") == "base":
+        call = (TUNE, "status"), "shows the base's id"
     elif not shaped or args.round and refusal.code.startswith(_SELECTION_CODES) or refusal.code in NEXT_CALLS:
         call = _resolving(args, refusal.code)
     else:

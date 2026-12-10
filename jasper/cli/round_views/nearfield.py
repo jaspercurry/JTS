@@ -74,6 +74,6 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
         "nearfield", help=("each near-field take band by band, each driver's raw curve per distance, its "
                            "step between distances against a piston, and drivers of one size that play apart"),
     )
-    parser.add_argument("round_dir", metavar=_ROUND_DIR_METAVAR, help=_ROUND_DIR_HELP)
+    parser.add_argument("--round", dest="round_dir", required=True, metavar=_ROUND_DIR_METAVAR, help=_ROUND_DIR_HELP)
     parser.add_argument("--out", default=None, help="write the result here")
     parser.set_defaults(func=_cmd_nearfield)

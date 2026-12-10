@@ -24,8 +24,8 @@ from jasper.active_speaker.crossover_v2.contracts import CrossoverV2FlowError
 from jasper.active_speaker.crossover_v2.refusal_copy import NEXT_CALLS, REASON_USER_STOPPED, SETUP_CALLS, CrossoverV2Refused
 from jasper.active_speaker.crossover_v2.round_inputs import round_artifact_dir
 from jasper.active_speaker.measurement_programs import (
-    PROGRAM_ROWS, DriverNotOfferedError, LayoutNotOfferedError, PosesNameALayoutError, UnknownPresetError,
-    available_presets, near_field_drivers, trial_preset,
+    RUNNABLE_PROGRAMS, DriverNotOfferedError, LayoutNotOfferedError, PosesNameALayoutError, UnknownPresetError,
+    available_presets, first_plan, near_field_drivers, trial_preset,
 )
 from jasper.active_speaker.movers import MOVER_ARM, MOVER_CONFIRMED, MOVERS
 from jasper.active_speaker.preflight import PreflightReport, preflight
@@ -130,11 +130,11 @@ def _shape_refused(args: argparse.Namespace, exc: Exception) -> int:
         return failed(EXIT_REFUSED, exc.reason, exc.detail, code=exc.reason, next_call=_PLAN)
     usage: NextCall = ((TUNE, args.verb, "--help"), "shows the options that state a run")
     # A program with no preset of its own is measured by its row's start run (ADR-0429, ADR-0431 §3).
-    if isinstance(exc, UnknownPresetError) and (start := next(
-            (row.start for row in PROGRAM_ROWS if row.purpose == exc.preset and row.start), None)):
+    if isinstance(exc, UnknownPresetError) and exc.preset in RUNNABLE_PROGRAMS:
+        start = first_plan(exc.preset)
         return failed(EXIT_REFUSED, "program_plan_shape_invalid", str(exc),
-                      evidence={"program": exc.preset, "start": {"preset": start[0], "layout": start[1]}},
-                      next_call=[((TUNE, "plan", "--program", start[0], "--layout", start[1]),
+                      evidence={"program": exc.preset, "start": {"preset": start.preset, "layout": start.layout}},
+                      next_call=[((TUNE, "plan", "--program", start.preset, "--layout", start.layout),
                                   f"{exc.preset} rides on the in-room round: plan its run"), usage])
     return failed(EXIT_REFUSED, getattr(exc, "reason", "program_plan_shape_invalid"), str(exc), next_call=usage)
 

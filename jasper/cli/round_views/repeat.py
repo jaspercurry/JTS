@@ -135,7 +135,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     repeat = sub.add_parser(
         "repeat", help="mark-take spread: one set with --set, otherwise each driver within and between rounds",
     )
-    repeat.add_argument("round_dirs", nargs="+", metavar=_ROUND_DIR_METAVAR,
+    repeat.add_argument("--round", dest="round_dirs", nargs="+", required=True, metavar=_ROUND_DIR_METAVAR,
         help=f"one with --set, otherwise two or more: {_ROUND_DIR_HELP}",
     )
     repeat.add_argument("--set", help="manifest set of repeated Speaker takes")
