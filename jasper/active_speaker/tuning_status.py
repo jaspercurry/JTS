@@ -15,7 +15,7 @@ from typing import Any
 
 from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable, evidence_code, unavailable
 from jasper.audio_measurement.household_mic import (
-    household_mic_path, read_household_mic, resolved_household_mic, resolved_household_sensitivity,
+    household_mic_path, household_sensitivity, read_household_mic, resolved_household_mic,
 )
 from jasper.audio_measurement.measurement_geometry import DECLARED_GEOMETRY_UNREADABLE, load_declared_geometry
 from jasper.audio_routes.output_topology_store import load_output_topology
@@ -89,7 +89,7 @@ def _setup(*, detail: bool) -> tuple[dict[str, Any], list[dict[str, str]]]:
     found = resolved_household_mic()
     household = found[0] if found else read_household_mic(path=household_mic_path())
     # The run's preflight refuses without it (measure_spl_calibration_required): the same owner reads it here.
-    sensitivity = found is not None and resolved_household_sensitivity(None) is not None
+    sensitivity = found is not None and household_sensitivity() is not None
     missing = (["mic_calibration_unresolvable" if household else "mic_calibration_none_registered"] if not found
                else [] if sensitivity else [REASON_MEASURE_SPL_CALIBRATION_REQUIRED])
     try:

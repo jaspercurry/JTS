@@ -376,15 +376,24 @@ def resolved_household_mic() -> tuple[HouseholdMicRecord, Any] | None:
     return household, resolved
 
 
-def resolved_household_sensitivity(device: WiredMicDevice | None) -> MicSensitivity | None:
-    """Resolve household sensitivity, rejecting known mic model mismatches; with no ``device`` plugged in, the
-    record's own sensitivity, unchecked against a device."""
+def _record_sensitivity(calibration: Any) -> MicSensitivity | None:
     from jasper.audio_measurement.calibration import resolve_mic_sensitivity  # lazy: numpy
 
+    return resolve_mic_sensitivity(calibration_file=calibration.raw_path)
+
+
+def household_sensitivity() -> MicSensitivity | None:
+    """The household record's own sensitivity, not checked against a plugged-in microphone (for display)."""
     found = resolved_household_mic()
-    if found is None or (device is not None and _wrong_mic(found[1], {"label": device.model_label}) is not None):
+    return None if found is None else _record_sensitivity(found[1])
+
+
+def resolved_household_sensitivity(device: WiredMicDevice) -> MicSensitivity | None:
+    """Resolve household sensitivity, rejecting known mic model mismatches."""
+    found = resolved_household_mic()
+    if found is None or _wrong_mic(found[1], {"label": device.model_label}) is not None:
         return None
-    return resolve_mic_sensitivity(calibration_file=found[1].raw_path)
+    return _record_sensitivity(found[1])
 
 
 def _label_token(value: str) -> str:
