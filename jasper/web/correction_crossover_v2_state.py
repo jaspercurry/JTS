@@ -212,9 +212,6 @@ def persist_conductor_state(
     What is left here is the write: read the state being replaced, hand it over,
     and put the answer back.
     """
-    from jasper.active_speaker.bundles import sessions_dir  # lazy: capture-only bundle lookup
-    from jasper.active_speaker.crossover_v2.round_inputs import CAPTURE_STATE_FILENAME  # lazy: capture snapshot
-
     # One hold from reading the state being replaced to writing its successor:
     # a write between them (an apply's record) would otherwise be lost.
     with v2_state_locked():
@@ -230,15 +227,6 @@ def persist_conductor_state(
         if prior.get("session_id") == state["session_id"] and prior.get("execution"):
             state["execution"] = prior["execution"]
         save_v2_state(state)
-        bundle_id = (state.get("evidence") or {}).get("bundle_session_id")
-        if isinstance(bundle_id, str) and Path(bundle_id).name == bundle_id:
-            bundle = sessions_dir() / bundle_id
-            if (bundle / "info.json").is_file():
-                atomic_write_text(
-                    bundle / CAPTURE_STATE_FILENAME,
-                    json.dumps(state, allow_nan=False, sort_keys=True) + "\n",
-                    mode=0o640,
-                )
 
 
 def persist_terminal_failure(

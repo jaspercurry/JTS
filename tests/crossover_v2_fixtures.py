@@ -10,7 +10,6 @@ from jasper.active_speaker.plan_run import prepare_plan_captures
 from jasper.web import correction_crossover_v2_evidence as v2evidence
 from jasper.web import correction_crossover_v2_state as v2state
 from jasper.web import correction_crossover_v2_volume as v2volume
-import asyncio
 import sys
 import pytest
 from jasper.active_speaker import commission_wiring
@@ -957,7 +956,7 @@ def _inline_body():
 
 def _stage_1(monkeypatch) -> tuple[Any, dict[str, Any]]:
     prepared = v2host.prepare_v2_session(
-        _inline_body(), status=_status(), run_async=asyncio.run, camilla_factory=None
+        _inline_body(), status=_status(), camilla_factory=None
     )
     return _open_prepared(monkeypatch, prepared)
 

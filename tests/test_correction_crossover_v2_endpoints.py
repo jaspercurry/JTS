@@ -449,7 +449,7 @@ def test_prepare_refuses_when_volume_needs_recovery():
     v2volume.set_volume_plan_for_tests(_NeedsRecovery())
     with pytest.raises(refusal_copy.CrossoverV2Refused) as excinfo:
         v2host.prepare_v2_session(
-            _inline_body(), status={}, run_async=None, camilla_factory=None
+            _inline_body(), status={}, camilla_factory=None
         )
     assert excinfo.value.code == refusal_copy.REASON_VOLUME_UNRESOLVED
     assert correction_runtime.refusal_envelope(excinfo.value)["next_action"]["id"] == "recover_volume"
@@ -460,7 +460,7 @@ def test_prepare_refuses_when_volume_needs_recovery():
 def test_session_requires_a_request(body):
     from jasper.web.correction_runtime import refusal_envelope
     with pytest.raises(refusal_copy.CrossoverV2Refused) as caught:
-        v2host.prepare_v2_session(body, status={}, run_async=None, camilla_factory=None)
+        v2host.prepare_v2_session(body, status={}, camilla_factory=None)
     envelope = refusal_envelope(caught.value)
     assert envelope["code"] == "program_plan_shape_invalid"
     assert envelope["next_action"]
@@ -480,7 +480,7 @@ def test_session_open_refuses_the_preflight_candidate_code(monkeypatch):
     monkeypatch.setattr(preflight_live, "read_preflight_facts", lambda plan, **kwargs: ready_facts(plan))
     with pytest.raises(refusal_copy.CrossoverV2Refused) as exc:
         v2host.prepare_v2_session({"request": {"program": "room", "candidates": ["unbanked"]}},
-                                  status={}, run_async=None, camilla_factory=None)
+                                  status={}, camilla_factory=None)
     assert exc.value.code == "not_found"
     assert refusal_copy_for(exc.value.code)[1]
 
@@ -505,7 +505,7 @@ def test_prepare_refuses_unrepresentable_confirmed_protection_before_bundle(
         lambda *_: pytest.fail("bundle opened before protection preflight"),
     )
     with pytest.raises(refusal_copy.CrossoverV2Refused) as refused:
-        v2host.prepare_v2_session(_inline_body(), status={}, run_async=None, camilla_factory=None)
+        v2host.prepare_v2_session(_inline_body(), status={}, camilla_factory=None)
     assert refused.value.code == "driver_protection_invalid"
     assert correction_runtime.refusal_envelope(refused.value)["next_action"]["id"] == "review_safety_limits"
 
@@ -2393,7 +2393,7 @@ def _inline_prepared(monkeypatch, tmp_path, body=None):
     v2volume.set_volume_plan_for_tests(SimpleNamespace(needs_recovery=False))
     store = _bundle_store(tmp_path)
     monkeypatch.setattr(v2evidence, "open_v2_evidence_store", lambda _: (store, store.session_id))
-    return v2host.prepare_v2_session(body or _inline_body(), status={}, run_async=_bg_run_async, camilla_factory=None), store
+    return v2host.prepare_v2_session(body or _inline_body(), status={}, camilla_factory=None), store
 
 
 def test_a_branch_pair_this_box_never_declared_refuses_by_name(monkeypatch, tmp_path):
@@ -2438,11 +2438,11 @@ def test_an_arm_plan_opens_only_with_its_arm_and_the_operators_word(monkeypatch,
     body = {"request": {"program": "room/seat", "layout": "room_quick"}, **word}
 
     if code is None:
-        prepared = v2host.prepare_v2_session(body, status={}, run_async=_bg_run_async, camilla_factory=None)
+        prepared = v2host.prepare_v2_session(body, status={}, camilla_factory=None)
         assert prepared.label == v2host.V2_CAPTURE_KIND_SESSION and opened
         return
     with pytest.raises(refusal_copy.CrossoverV2Refused) as exc:
-        v2host.prepare_v2_session(body, status={}, run_async=_bg_run_async, camilla_factory=None)
+        v2host.prepare_v2_session(body, status={}, camilla_factory=None)
     assert (exc.value.code, exc.value.next_action) == (code, REASON_REGISTRY[code].next_action)
     assert not opened
 

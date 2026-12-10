@@ -893,7 +893,7 @@ def test_one_request_is_one_plan_from_the_cli_the_page_and_the_door(
     store = _RecordingCheckStore()
     monkeypatch.setattr(v2evidence, "open_v2_evidence_store", lambda _topology: (store, store.session_id))
 
-    v2host.prepare_v2_session(body, status={}, run_async=None, camilla_factory=None)
+    v2host.prepare_v2_session(body, status={}, camilla_factory=None)
 
     by_door, = admitted
     published = next(payload for path, payload in store.published if path.endswith("/plan.json"))
@@ -937,7 +937,7 @@ def test_the_page_and_the_session_preview_the_takes_the_run_plays(monkeypatch, c
     store = _RecordingCheckStore()
     monkeypatch.setattr(v2evidence, "open_v2_evidence_store", lambda _topology: (store, store.session_id))
 
-    session = v2host.prepare_v2_session(body, status={}, run_async=None, camilla_factory=None)
+    session = v2host.prepare_v2_session(body, status={}, camilla_factory=None)
 
     published = session.position_gate.published()["run"]
     assert published["measurements"] == sum(page["measurements_per_pose"]) == takes

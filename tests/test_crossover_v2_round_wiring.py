@@ -98,7 +98,7 @@ async def test_prepared_run_closes_its_bundle_after_confirmed_cleanup(
     store = CommissioningEvidenceStore.open(bundle, expected_session_id=info["session_id"])
     monkeypatch.setattr(v2evidence, "open_v2_evidence_store", lambda topology: (store, store.session_id))
     prepared = v2host.prepare_v2_session(
-        _inline_body(), status=_status(), run_async=asyncio.run, camilla_factory=None,
+        _inline_body(), status=_status(), camilla_factory=None,
     )
     cleanup_started, cleanup_finished = asyncio.Event(), asyncio.Event()
     error = failure() if failure else None
@@ -221,8 +221,7 @@ def test_the_pages_rear_pair_choice_starts_a_session_on_the_applied_base(monkeyp
     store = _RecordingCheckStore()
     monkeypatch.setattr(v2evidence, "open_v2_evidence_store", lambda topology: (store, store.session_id))
 
-    prepared = v2host.prepare_v2_session(choice["action"]["body"], status=_status(), run_async=asyncio.run,
-                                         camilla_factory=None)
+    prepared = v2host.prepare_v2_session(choice["action"]["body"], status=_status(), camilla_factory=None)
 
     plan = next(payload for path, payload in store.published if path.endswith("/plan.json"))
     assert prepared.label == v2host.V2_CAPTURE_KIND_SESSION

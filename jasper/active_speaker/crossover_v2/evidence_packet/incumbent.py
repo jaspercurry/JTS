@@ -4,21 +4,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 from jasper.active_speaker.baseline_profile import (
-    applied_profile_displacement,
     load_applied_baseline_profile_state,
     profile_blend_correction,
     profile_driver_corrections,
     profile_linearization,
 )
-from jasper.audio_measurement.evidence_reasons import unavailable
 from jasper.platform.json_fields import as_mapping, finite_float
 
-from ..round_inputs import recent_round_sessions, round_artifact_dir
 from .offline_reads import FIELD_MALFORMED, SOURCE_UNREADABLE, absence, read_json
 
 
@@ -56,145 +52,10 @@ def applied_profile_source(path: Path | None) -> tuple[dict[str, Any] | None, st
     return profile, detail or reason
 
 
-def read_candidate(round_dir: Path) -> Mapping[str, Any]:
-    """One round's ``candidate.json`` as a plain mapping, without revalidation."""
-    raw = read_json(round_dir / "candidate.json")[0]
-    return as_mapping(raw)
-
-
-#: How many rounds of structural history are carried.
-STRUCTURAL_HISTORY_MAX_ROUNDS = 8
-
-#: How many recent bundles :func:`_structural_history_block` looks at while
-#: finding :data:`STRUCTURAL_HISTORY_MAX_ROUNDS` rounds that banked a candidate.
-#: Wider than the round count: commissioning and calibration bundles carry no
-#: ``candidate.json`` and do not count against the budget.
-_STRUCTURAL_HISTORY_BUNDLE_SCAN_LIMIT = 32
-
-#: EVERY structural axis a round re-derives, in report order: the axes the
-#: three prescription classes pin (:mod:`.driver_prescription`'s
-#: ``pinned_trim_db``, :mod:`.alignment_prescription`'s ``delay_us`` and
-#: ``polarity``, :mod:`.topology_prescription`'s corner). An axis left out is a
-#: silent re-derivation.
-STRUCTURAL_HISTORY_AXES: tuple[str, ...] = (
-    "trim_db",
-    "delay_us",
-    "polarity",
-    "crossover_fc_hz",
-)
-
-
-def _structural_axes_of(candidate: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
-    """One candidate's committed value for each :data:`STRUCTURAL_HISTORY_AXES`.
-
-    Every axis answers with the same two keys, ``value`` and ``pinned``
-    (``None`` where the candidate banks no such bit).
-
-    ONE frame per axis, never across artifacts: every value is read off
-    ``candidate.json``, so ``polarity`` stays the candidate's own action word, a
-    flip RELATIVE to the declared ``upper_polarity``; the applied profile's
-    ABSOLUTE per-role ``inverted`` flags would put two rows in two frames.
-    """
-    linearization = as_mapping(candidate.get("linearization"))
-    alignment = as_mapping(candidate.get("alignment"))
-    region = next(
-        iter(
-            as_mapping(candidate.get("source_preset")).get("crossover_regions") or ()
-        ),
-        None,
-    )
-    polarity = alignment.get("polarity")
-    values: dict[str, tuple[Any, Any]] = {
-        "trim_db": (
-            {
-                str(role): float(value)
-                for role, value in as_mapping(
-                    candidate.get("role_attenuations_db")
-                ).items()
-                if finite_float(value) is not None
-            },
-            {
-                str(role): bool(as_mapping(entry).get("trim_pinned") is True)
-                for role, entry in linearization.items()
-            },
-        ),
-        "delay_us": (finite_float(alignment.get("delay_us")), None),
-        "polarity": (polarity if isinstance(polarity, str) and polarity else None, None),
-        "crossover_fc_hz": (
-            finite_float(as_mapping(region).get("fc_hz")), None,
-        ),
-    }
-    return {
-        axis: {"value": values[axis][0], "pinned": values[axis][1]}
-        for axis in STRUCTURAL_HISTORY_AXES
-    }
-
-
-def _structural_history_block(session_dir: Path) -> dict[str, Any]:
-    """Candidate axes across recent live or banked rounds, oldest first."""
-
-    try:
-        bundles = recent_round_sessions(
-            session_dir, limit=_STRUCTURAL_HISTORY_BUNDLE_SCAN_LIMIT
-        )
-    except OSError:
-        bundles = []
-
-    newest_first: list[dict[str, Any]] = []
-    for bundle_dir in bundles:
-        round_dir, _reason = round_artifact_dir(bundle_dir)
-        if round_dir is None:
-            continue
-        candidate = read_candidate(round_dir)
-        if as_mapping(candidate.get("analysis")).get("measurement_status") == "unmeasured":
-            continue
-        axes = _structural_axes_of(candidate)
-        # Emptiness, not falsiness: a committed delay of exactly 0.0 µs and a
-        # polarity of ``keep`` are both readings.
-        if all(
-            entry["value"] is None or entry["value"] == {}
-            for entry in axes.values()
-        ):
-            continue
-        newest_first.append({"round_id": round_dir.name, "axes": axes})
-        if len(newest_first) >= STRUCTURAL_HISTORY_MAX_ROUNDS:
-            break
-
-    oldest_first = list(reversed(newest_first))
-    return {
-        **({"status": "available"} if oldest_first else unavailable("field_null")),
-        "max_rounds": STRUCTURAL_HISTORY_MAX_ROUNDS,
-        "axes": list(STRUCTURAL_HISTORY_AXES),
-        "rounds_covered": len(oldest_first),
-        "rounds": [
-            {"ordinal": index + 1, **entry}
-            for index, entry in enumerate(oldest_first)
-        ],
-        "source": (
-            "candidate.json role_attenuations_db / alignment / source_preset "
-            "corner, across recent live or banked rounds"
-        ),
-        "note": (
-            "oldest first, so a monotonic walk reads left to right. Values "
-            "only -- no drift verdict. Every row answers for every axis; a "
-            "null is 'this candidate banks none', never a substituted "
-            "default, and 'pinned': null is 'the candidate banks no pin bit "
-            "for this axis'. polarity is the candidate's own action word, a "
-            "flip relative to the DECLARED polarity, so two rows compare and "
-            "neither states an absolute wiring. History legitimately starts "
-            "wherever the household's retained bundles do; rounds_covered "
-            "states how many this reading actually found, bounded at "
-            "max_rounds"
-        ),
-    }
-
-
 def _incumbent_block(
     profile: dict[str, Any] | None,
     profile_reason: str,
     profile_detail: str,
-    state: Mapping[str, Any],
-    statefile_path: Path | None,
 ) -> dict[str, Any]:
     """What the speaker is PLAYING: the applied profile's ``blend_correction``
     (what the graph carried).
@@ -212,10 +73,8 @@ def _incumbent_block(
 
     ``identity`` says WHICH profile the answer describes (``config.sha256``
     names the graph; the packet excludes absolute paths). Its
-    ``applied_profile_displacement`` asks whether this record is still what the
-    speaker is PLAYING, answered against ``statefile_path``, a CamillaDSP
-    statefile banked at the SAME time as the profile and never a live read.
-    ``None`` (no statefile supplied) reads as unknown, not as agreement.
+    ``applied_profile_displacement`` is unknown: the packet reads no CamillaDSP
+    statefile.
 
     ``trim`` answers LEVEL rather than shape: see :func:`_incumbent_trim_block`.
     """
@@ -225,7 +84,7 @@ def _incumbent_block(
     # apart from ``()`` (a profile that applied none).
     from_profile = profile_blend_correction(profile)
     linearization = profile_linearization(profile)
-    trim = _incumbent_trim_block(profile, state)
+    trim = _incumbent_trim_block(profile)
     return {
         "from_applied_profile": (
             list(from_profile)
@@ -246,17 +105,8 @@ def _incumbent_block(
                 "candidate_fingerprint": profile.get("candidate_fingerprint"),
                 "applied_at": profile.get("applied_at"),
                 "config_sha256": as_mapping(profile.get("config")).get("sha256"),
-                "applied_profile_displacement": (
-                    applied_profile_displacement(
-                        profile, statefile_path=statefile_path
-                    )
-                    if statefile_path is not None
-                    else absence(
-                        "source_absent",
-                        False,
-                        "camilla_statefile",
-                        "no CamillaDSP statefile was supplied",
-                    )
+                "applied_profile_displacement": absence(
+                    "source_absent", False, "camilla_statefile", "no CamillaDSP statefile was supplied",
                 ),
                 "note": (
                     "which applied profile the filters below describe. A "
@@ -306,40 +156,18 @@ def _incumbent_block(
     }
 
 
-def _incumbent_trim_block(
-    profile: dict[str, Any] | None, state: Mapping[str, Any],
-) -> dict[str, dict[str, Any]]:
-    """Per role: what is APPLIED now, and what THIS round's own solve wants.
+def _incumbent_trim_block(profile: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
+    """Per role: what is APPLIED now, from the applied-profile SSOT's ``corrections``.
 
-    ``applied_db`` reads the applied-profile SSOT's ``corrections`` (never the
-    flow state). ``round_resolved_db`` reads the flow state's
-    ``candidate.trims_db``, except for a role a prescription pinned this round,
-    where that field holds the PIN; the solve is then
-    ``candidate.trims_pinned[role].displaced_db``
-    (``durable_state._candidate_pinned_trims``).
-
-    A role missing either half reports ``None``, never a substituted 0.0.
+    The packet reads no flow state, so this round's own solve is ``None``, never a substituted 0.0.
     """
 
-    applied = profile_driver_corrections(profile)
-    candidate = as_mapping(state.get("candidate"))
-    resolved = as_mapping(candidate.get("trims_db"))
-    pinned = as_mapping(candidate.get("trims_pinned"))
     out: dict[str, dict[str, Any]] = {}
-    for role in sorted(set(applied) | set(resolved)):
-        applied_db = finite_float(as_mapping(applied.get(role)).get("gain_db"))
-        resolved_db = (
-            finite_float(as_mapping(pinned[role]).get("displaced_db"))
-            if role in pinned
-            else finite_float(resolved.get(role))
-        )
+    for role, correction in sorted(profile_driver_corrections(profile).items()):
         out[role] = {
-            "applied_db": applied_db,
-            "round_resolved_db": resolved_db,
-            "delta_db": (
-                None if applied_db is None or resolved_db is None
-                else resolved_db - applied_db
-            ),
-            "pinned_this_round": role in pinned,
+            "applied_db": finite_float(as_mapping(correction).get("gain_db")),
+            "round_resolved_db": None,
+            "delta_db": None,
+            "pinned_this_round": False,
         }
     return out

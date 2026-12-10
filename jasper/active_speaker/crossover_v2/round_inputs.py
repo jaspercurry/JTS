@@ -2,12 +2,10 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Resolve one round's captures, matching state and separate bank-time context.
+"""Resolve one round's captures and separate bank-time context.
 
-The capture owner's snapshot lives in the bundle. Live or banked state is
-usable only when its capture ID matches the round's artifact directory. Design,
-applied profile, repeat floor, declared geometry and the CamillaDSP statefile
-keep their own current/bank-time meanings.
+Design, applied profile, repeat floor and declared geometry keep their own
+current/bank-time meanings.
 """
 
 from __future__ import annotations
@@ -38,9 +36,6 @@ from jasper.active_speaker.commissioning_evidence_store import EVIDENCE_ROOT
 from jasper.active_speaker.state_paths import (
     DEFAULT_BASELINE_PROFILE_STATE_PATH as APPLIED_PROFILE_DEFAULT_PATH,
 )
-from jasper.active_speaker.crossover_v2.durable_state import (
-    DEFAULT_V2_STATE_PATH as STATE_DEFAULT_PATH,
-)
 from jasper.active_speaker.design_draft import (
     DEFAULT_DESIGN_DRAFT_PATH as DRIVERS_DEFAULT_PATH,
 )
@@ -50,30 +45,23 @@ from jasper.audio_measurement.measurement_geometry import (
 from jasper.active_speaker.repeat_floor import (
     DEFAULT_STATE_PATH as REPEAT_FLOOR_DEFAULT_PATH,
 )
-from jasper.platform.paths import camilla_statefile
 
 __all__ = [
-    'APPLIED_PROFILE_DEFAULT_PATH', 'APPLIED_PROFILE_FILENAME', 'CAPTURE_STATE_FILENAME',
+    'APPLIED_PROFILE_DEFAULT_PATH', 'APPLIED_PROFILE_FILENAME',
     'DECLARED_GEOMETRY_DEFAULT_PATH', 'DECLARED_GEOMETRY_FILENAME', 'DESIGN_DRAFT_FILENAME',
     'DRIVERS_DEFAULT_PATH', 'REPEAT_FLOOR_DEFAULT_PATH', 'REPEAT_FLOOR_FILENAME',
-    'RoundInputs', 'RoundViewsError', 'STATE_DEFAULT_PATH',
-    'STATE_FILENAME', 'STATE_SESSION_UNKNOWN',
-    'STATEFILE_FILENAME', 'banked_round_of', 'banked_rounds', 'packet_purposes',
-    'matching_state_path', 'read_banked_round', 'recent_round_sessions', 'latest_banked_rounds', 'round_stores',
-    'state_matches_capture',
+    'RoundInputs', 'RoundViewsError', 'banked_round_of', 'banked_rounds', 'packet_purposes',
+    'read_banked_round', 'recent_round_sessions', 'latest_banked_rounds', 'round_stores',
     'round_inputs', 'bank_of', 'banked_packet', 'contract_sources', 'prescription_sources', 'BASS_PACKET_ROUND_MISMATCH',
     'default_out', 'view_path', 'files_by_set', 'set_view_path', 'set_view_out', 'set_choices',
     'ROUND_INPUT_ERRORS', 'RoundSetRefused', 'SetTakes', 'read_run_manifest', 'resolve_set', 'latest_measure_takes',
     'subject', 'take_artifact_path', 'COMPARAND_EARLIER_ROUND', 'COMPARAND_SAME_ROUND', 'Comparand', 'comparand', 'comparands',
 ]
 
-STATE_FILENAME = "state.json"
-CAPTURE_STATE_FILENAME = "crossover-v2-state.json"
 DESIGN_DRAFT_FILENAME = "design-draft.json"
 APPLIED_PROFILE_FILENAME = "applied-profile.json"
 REPEAT_FLOOR_FILENAME = "repeat-floor.json"
 DECLARED_GEOMETRY_FILENAME = "declared-geometry.json"
-STATEFILE_FILENAME = "camilla-statefile.yml"
 PACKET_FILENAME = "packet.json"
 #: The ``schema`` of the ``packet.json`` this build writes. A packet of any other is stale.
 ROUND_PACKET_SCHEMA = "jts_round_packet/7"
@@ -92,9 +80,6 @@ CLASSIFICATION_ARTIFACT = "feature_classification.json"
 HARMONICS_ARTIFACT = "harmonic_distortion.json"
 
 DECLARED_GEOMETRY_DEFAULT_PATH = Path(_DECLARED_GEOMETRY_DEFAULT_PATH)
-
-STATE_SESSION_UNKNOWN = "state_session_unknown"
-
 
 class CrossoverEvidencePacketError(ValueError):
     """The named directory is not a crossover-v2 session bundle."""
@@ -125,21 +110,14 @@ class RoundViewsError(CrossoverEvidencePacketError):
 
 @dataclass(frozen=True)
 class RoundInputs:
-    """Paths for a round; unavailable matching state carries a reason code."""
+    """Paths for a round."""
 
     session_dir: Path
-    state_path: Path | None
     design_draft_path: Path | None
     applied_profile_path: Path | None
     repeat_floor_path: Path | None
     declared_geometry_path: Path | None
-    statefile_path: Path | None
     banked: bool
-    state_reason: str = ""
-
-
-def state_matches_capture(state: object, capture_id: str) -> bool:
-    return isinstance(state, Mapping) and state.get("session_id") == capture_id
 
 
 def _read_json_mapping(path: Path) -> dict[str, Any] | None:
@@ -151,24 +129,6 @@ def _read_json_mapping(path: Path) -> dict[str, Any] | None:
     except (OSError, ValueError):
         return None
     return raw if isinstance(raw, dict) else None
-
-
-def matching_state_path(
-    session_dir: Path, fallback: Path | None,
-) -> tuple[Path | None, str]:
-    """Prefer the capture owner's snapshot; accept older state only by capture ID."""
-    round_dir, _reason = round_artifact_dir(session_dir)
-    if round_dir is None:
-        return None, STATE_SESSION_UNKNOWN
-    reason = ""
-    for path in (session_dir / CAPTURE_STATE_FILENAME, fallback):
-        if path is None or not path.is_file():
-            continue
-        state = _read_json_mapping(path)
-        if state_matches_capture(state, round_dir.name):
-            return path, ""
-        reason = STATE_SESSION_UNKNOWN
-    return None, reason
 
 
 def _sibling(round_dir: Path, name: str) -> Path | None:
@@ -187,30 +147,22 @@ def round_inputs(path: Path) -> RoundInputs:
                 f"{bundle_dir}: expected exactly one session directory, "
                 f"found {len(children)}"
             )
-        state_path, state_reason = matching_state_path(children[0], _sibling(path, STATE_FILENAME))
         return RoundInputs(
             session_dir=children[0],
-            state_path=state_path,
             design_draft_path=_sibling(path, DESIGN_DRAFT_FILENAME),
             applied_profile_path=_sibling(path, APPLIED_PROFILE_FILENAME),
             repeat_floor_path=_sibling(path, REPEAT_FLOOR_FILENAME),
             declared_geometry_path=_sibling(path, DECLARED_GEOMETRY_FILENAME),
-            statefile_path=_sibling(path, STATEFILE_FILENAME),
             banked=True,
-            state_reason=state_reason,
         )
     if (path / "info.json").is_file():
-        state_path, state_reason = matching_state_path(path, STATE_DEFAULT_PATH)
         return RoundInputs(
             session_dir=path,
-            state_path=state_path,
             design_draft_path=DRIVERS_DEFAULT_PATH,
             applied_profile_path=APPLIED_PROFILE_DEFAULT_PATH,
             repeat_floor_path=REPEAT_FLOOR_DEFAULT_PATH,
             declared_geometry_path=DECLARED_GEOMETRY_DEFAULT_PATH,
-            statefile_path=camilla_statefile(),
             banked=False,
-            state_reason=state_reason,
         )
     raise RoundViewsError(
         f"{path}: neither a banked round (no bundle/ directory) nor a live "
