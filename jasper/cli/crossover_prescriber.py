@@ -293,7 +293,7 @@ def _next_commands(
     # Status discovers candidates; the LLM chooses a compatible shortlist.
     # Staging every retained artifact would turn discovery into an experiment.
     if len(sections["banked"]["candidates"]) > 1:
-        commands.append("jasper-round run --help")
+        commands.append(tune_call("measure", "--help", installed=True))
     return commands
 
 

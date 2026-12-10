@@ -14,6 +14,7 @@ from jasper.platform.speaker_layout import measurement_target_name
 from .crossover_v2.round_frequency_view import position_label
 from .measurement_programs import POSE_KIND_BEHIND, POSE_KIND_CLOSE, POSE_KIND_SEAT
 from .movers import MOVER_ARM
+from .tuning_calls import tune_call
 
 CHOOSE_PROGRAM = "Start a measurement round when you are ready."
 #: The headline of a walk that no tuning program's row words (``TuningProgram.run_headline``).
@@ -79,7 +80,7 @@ def round_lines(facts: Mapping[str, Any], *, pending: Mapping[str, Any] | bool =
                  f"Not measured: {_count(facts.get('not_measured', 0), 'planned measurement')}.",
                  *level_mismatch_lines(facts.get("level_mismatches"))]
         if facts.get("packet_error"):
-            lines.append("The round packet could not be saved. Run jasper-round wait to try again.")
+            lines.append(f"The round packet could not be saved. Run {tune_call('wait')} to try again.")
         return lines
     counts = facts.get("measurements_per_pose") or []
     if counts and not facts.get("pose"):

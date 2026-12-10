@@ -131,12 +131,14 @@ class WizardClient:
         return self.post_json(SESSION_PATH, {"request": dict(request),
                                              **({"attest_rig_clear": True} if attest_rig_clear else {})})
 
-    def run_status(self, run_id: str) -> tuple[int, dict[str, Any]]:
+    def run_status(self, run_id: str | None) -> tuple[int, dict[str, Any]]:
+        """The run's state; ``None`` names the live run (one capture slot exists)."""
         http, block = self.status_envelope()
         capture = block.get("capture") or {}
         if http != 200:
             return http, {"code": REASON_ANSWER_LOST}
         live_id = capture.get("session_id")
+        run_id = run_id or live_id
         if live_id and live_id != run_id:
             return 409, {"code": REASON_RUN_NOT_CURRENT, "run_id": run_id, "current_run_id": live_id}
         if not live_id:
@@ -155,7 +157,7 @@ class WizardClient:
                       "code": progress.get("fault") or capture.get("code"),
                       "faults": progress.get("faults", [])}
 
-    def placed(self, run_id: str, pose: int | None = None) -> tuple[int, Any]:
+    def placed(self, run_id: str | None, pose: int | None = None) -> tuple[int, Any]:
         from .crossover_v2.position_gate import POSITION_READY_ENDPOINT  # lazy: placement-only measurement imports
         from .crossover_v2.refusal_copy import REASON_WALK_MOVER_MISMATCH  # lazy: placement-only measurement imports
 
@@ -170,9 +172,9 @@ class WizardClient:
         if pose is not None and pose != (status.get("pose") or 1):
             return 409, {"code": REASON_POSITION_MISMATCH, "run_id": run_id}
         return self.post_json(POSITION_READY_ENDPOINT, {"index": pending["index"],
-                              "attempt": pending["attempt"], "run_id": run_id})
+                              "attempt": pending["attempt"], "run_id": status["run_id"]})
 
-    def stop(self, run_id: str) -> tuple[int, Any]:
+    def stop(self, run_id: str | None) -> tuple[int, Any]:
         from .crossover_v2.refusal_copy import REASON_USER_STOPPED  # lazy: stop-only measurement imports
 
         http, status = self.run_status(run_id)
@@ -258,13 +260,15 @@ def _blocked(reason: str, named: str, live: str) -> dict[str, Any]:
 def wait_for_round(
     client: WizardClient,
     *,
-    run_id: str,
+    run_id: str | None,
     timeout_s: float,
     poll_s: float = 5.0,
     now: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
     on_progress: Callable[[Mapping[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
+    """Poll until the run ends, waits for this client to confirm a placement, or the timeout passes.
+    ``run_id=None`` follows the run live at the first poll."""
     deadline = now() + timeout_s
     previous: dict[str, Any] | None = None
     interval_s = poll_s
@@ -273,10 +277,13 @@ def wait_for_round(
         if http != 200:
             return {**result, "status": "lost" if http == 0 else "failed",
                     "reason": result.get("code") or REASON_ANSWER_LOST}
+        run_id = run_id or result.get("run_id")
         if on_progress and result != previous:
             on_progress(result)
         if result["status"] in SESSION_ENDED_STATUSES:
             return {**result, "status": "terminal"}
+        if (result.get("pending") or {}).get("mover") == MOVER_CONFIRMED:
+            return {**result, "status": "needs_person"}
         if now() >= deadline:
             return {**result, "status": "timed_out", "reason": REASON_WAIT_TIMEOUT}
         interval_s = next_poll_s(interval_s, changed=result != previous, initial_s=poll_s)

@@ -25,7 +25,7 @@ from jasper.active_speaker.measurement_programs import DRIVER_NOT_OFFERED, LAYOU
 from jasper.audio_measurement import evidence_reasons
 from jasper.bass_extension.dynamic import DYNAMIC_BASS_REFUSAL_REASONS
 from jasper.cli import _refusal, audition, mic_calibration
-from jasper.cli import round as round_cli
+from jasper.cli import tune_run
 from jasper.cli.round_views._common import refused_by_name
 from jasper.web.correction_runtime import refusal_envelope
 
@@ -168,8 +168,8 @@ _FORWARDED_CODES = {
 }
 #: Each helper that names a code in a gap or a refusal: the position of the argument that carries it, and the keywords
 #: that do. ``refuse`` is what each judge's ``*PrescriptionRefused`` aliases raise, and ``_refuse`` what the candidate's
-#: field checks raise; ``failed`` and ``refused`` are every CLI's refusal record, and ``_wizard_failure`` is
-#: ``jasper-round``'s when the wizard named no code. An exception class needs no row here:
+#: field checks raise; ``failed`` and ``refused`` are every CLI's refusal record, and ``speaker_refused``
+#: (through ``jts-tune``'s ``_refused``) theirs for the speaker's refusal when the wizard named no code. An exception class needs no row here:
 #: :func:`_classes_a_cli_catches` finds it by its constructor.
 _CODE_ARGUMENTS: dict[Callable[..., object], tuple[int | None, tuple[str, ...]]] = {
     **dict.fromkeys((
@@ -177,7 +177,7 @@ _CODE_ARGUMENTS: dict[Callable[..., object], tuple[int | None, tuple[str, ...]]]
     ), (0, ())),
     refusal_copy.CrossoverV2Refused: (None, ("code",)),
     _refusal.failed: (1, ("reason", "code")), _refusal.refused: (0, ("reason", "code")),
-    round_cli._wizard_failure: (1, ()),
+    _refusal.speaker_refused: (1, ()), tune_run._refused: (1, ()),
 }
 
 

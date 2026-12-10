@@ -17,7 +17,7 @@ from .movers import MOVER_HUMAN
 
 @dataclass(frozen=True)
 class RunRequest:
-    """What a run asks for, keyed by the ``jasper-round run`` flags' names.
+    """What a run asks for, keyed by the ``jts-tune measure`` flags' names.
 
     ``program`` is a preset id, or a program name for its first preset.
     ``layout`` names a layout the preset offers; ``poses`` is instead an inline

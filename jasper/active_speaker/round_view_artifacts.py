@@ -217,7 +217,7 @@ ARTIFACT_BY_VIEW: dict[str, CatalogRow] = {
         avoid="a ready tune: it writes a muted seed, and its answer names the check --preview call that unmutes it",
         answer_fields=("document", "preview", "suppression")),
     # The banker writes this view; agents read it in packet["rear"].
-    "rear": CatalogRow(REAR_ARTIFACT, producer="jasper-round wait", programs=(PURPOSE_REAR,), bookkeeping=(PURPOSE_REAR,),
+    "rear": CatalogRow(REAR_ARTIFACT, producer=tune_call("wait"), programs=(PURPOSE_REAR,), bookkeeping=(PURPOSE_REAR,),
                        builder="round_view_builders.rear", packet="rear", schema="jts_rear_view/6"),
 }
 
@@ -281,10 +281,10 @@ CATALOG: dict[str, CatalogRow] = {
         needs="a banked round id from jasper-round list, or a round directory",
         answer_fields=("applied_identity", "banked_at", "layout", "preset", "purposes", "result", "round_dir",
                        "round_id", "sets")),
-    f"{ROUND} presets": CatalogRow(argv=("--json",), schema=ANSWER_SCHEMAS[f"{ROUND} presets"],
-        question="Which measurement presets exist, what does each play, and what do its layouts cost here?",
-        needs="nothing",
-        answer_fields=("presets",)),
+    f"{TUNE} plan": CatalogRow(argv=(), schema=ANSWER_SCHEMAS["plan"],
+        question="Which runs can this speaker measure now: each preset's spots, seconds, and the code that blocks it?",
+        needs="nothing; --program states one run and answers its preflight and price, --detail the full records",
+        answer_fields=("next", "presets")),
     f"{_CABINET}/bem-transfer.py": CatalogRow(argv=("--case", "<case-dir>", "--out", "<transfer.npz>"),
                                               programs=(PURPOSE_REFERENCE, PURPOSE_REAR), reads=READS_LAPTOP,
         question="How does each woofer's near-field pressure carry to the far field, from a solved cabinet model?",
