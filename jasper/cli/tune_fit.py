@@ -16,10 +16,17 @@ from typing import Any
 
 import numpy as np
 
+from jasper.active_speaker.alignment_evidence import (
+    commissioning_alignment, round_alignment, timing_measurement, timing_numbers,
+)
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
 from jasper.active_speaker.candidate_bank import CandidateBankRefusal
 from jasper.active_speaker.candidate_parts import program_charge_db
+from jasper.active_speaker.crossover_v2.alignment_prescription import (
+    ALIGNMENT_PRESCRIPTION_KIND, ALIGNMENT_PRESCRIPTION_SCHEMA_VERSION,
+)
 from jasper.active_speaker.crossover_v2.contract_short import is_available
+from jasper.active_speaker.crossover_v2.contracts import POLARITY_INVERT, POLARITY_KEEP
 from jasper.active_speaker.crossover_v2.evidence_packet import CrossoverEvidencePacketError
 from jasper.active_speaker.crossover_v2.prescription_contract import prescription_contracts
 from jasper.active_speaker.crossover_v2.prescription_document import (
@@ -47,6 +54,8 @@ from jasper.active_speaker.speaker_fit import (
 )
 from jasper.active_speaker.tuning_calls import TUNE
 from jasper.audio_measurement.evidence_reasons import REASON_UNWRITABLE, EvidenceUnavailable
+from jasper.audio_measurement.program_analysis.model import FIT_SAVED_TIMING_KEPT
+from jasper.audio_measurement.timing_verification import timing_needs_hint
 from jasper.platform.atomic_io import atomic_write_json
 
 from ._refusal import EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, answer, failed, help_from_rows, read_source_bytes
@@ -286,9 +295,120 @@ def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
                   parameters={"stage": "driver", "detail": args.detail}, **fields)
 
 
+#: The alignment brief, one row per key: (key, values, default). ``rule`` writes no section, so the timing is
+#: what composition resolves; ``use: fit`` pins the fit, also one the commit rule holds back (ADR-0464).
+ALIGNMENT_BRIEF = (("use", ("rule", "fit"), "rule"),)
+#: A round whose timing fit did not run for no reason it states.
+NO_TIMING_FIT = "fit_no_timing_fit"
+_USE_FIT = json.dumps({"use": "fit"}, separators=(",", ":"))
+_PLAN_WHY = "the run that takes the summed capture at the mark the timing fit reads"
+
+
+def _alignment_brief(raw: Any) -> dict[str, Any]:
+    raw = {} if raw is None else raw
+    if not isinstance(raw, Mapping):
+        raise BriefRefused("brief", "a brief must be a JSON object")
+    if unknown := sorted(set(raw) - {key for key, _, _ in ALIGNMENT_BRIEF}):
+        raise BriefRefused(unknown[0], f"unknown brief field(s): {', '.join(map(str, unknown))}")
+    for key, values, _ in ALIGNMENT_BRIEF:
+        if key in raw and raw[key] not in values:
+            raise BriefRefused(key, f"{key} must be one of {', '.join(values)}", {"value": raw[key]})
+    return {key: raw.get(key, default) for key, _, default in ALIGNMENT_BRIEF}
+
+
+def _fit_section(fit: Mapping[str, Any], round_id: str) -> dict[str, Any]:
+    return {"kind": ALIGNMENT_PRESCRIPTION_KIND, "artifact_schema_version": ALIGNMENT_PRESCRIPTION_SCHEMA_VERSION,
+            "delay_us": fit["delay_us"], "polarity": POLARITY_INVERT if fit["polarity"] == "inverted" else POLARITY_KEEP,
+            "basis_delay_us": fit["delay_us"], "basis_artifacts": [f"round {round_id}: fit of the measured sum"],
+            "basis_note": f"{TUNE} fit alignment: the fit of the measured sum"}
+
+
+def _fit_alignment(args: argparse.Namespace, raw_brief: Any) -> int:
+    if not args.round:
+        return failed(EXIT_REFUSED, "round_required", "the timing fit reads a speaker round; name one",
+                      code="round_required", next_call=_resolving(args, "round_required"))
+    try:
+        brief = _alignment_brief(raw_brief)
+    except BriefRefused as exc:
+        return failed(EXIT_UNREADABLE, "fit_brief_malformed", exc.detail, code="fit_brief_malformed",
+                      evidence={"field": exc.field, **exc.failed},
+                      next_call=((TUNE, "fit", "alignment", *_again(args)), "prints the default brief, every field filled"))
+    round_id = Path(args.round).name
+    inputs = round_inputs(Path(args.round))
+    sources = prescription_sources(inputs, set_id=args.set)
+    manifest = sources.get("manifest") or {}
+    rows, verdict = round_alignment({**manifest, "round_id": round_id}, sources)
+    saved = (verdict or {}).get("saved")
+
+    def no_fit(row: Mapping[str, Any] | None) -> int:
+        needs = (row or {}).get("timing_needs") or {}
+        code = str(needs.get("reason") or (NO_TIMING_FIT if row else NO_KEPT_DRIVER_TAKE))
+        detail = (timing_needs_hint(needs)["label"] if needs else
+                  "no timing fit ran on this take" if row else "this round kept no driver take at the mark")
+        return failed(EXIT_REFUSED, code, detail, code=code,
+                      evidence={**needs, "verdict": (row or {}).get("timing_verdict")},
+                      next_call=((TUNE, "plan", *timing_measurement(manifest)), _PLAN_WHY))
+
+    # Before the base: a round with no fit refuses with the measurement to make, whatever the base.
+    if timing_numbers(any_row := commissioning_alignment(rows), saved)["fit"] is None:
+        return no_fit(any_row)
+    base, _ = _document_base({"base": args.base} if args.base else {}, Path(args.root) if args.root else None)
+    row = commissioning_alignment(rows, base.fingerprint)
+    numbers = timing_numbers(row, saved)
+    if (fit := numbers["fit"]) is None:
+        return no_fit(row)
+
+    def judged(sections: Mapping[str, Any]) -> tuple[dict[str, Any], Any]:
+        document = {"kind": DOCUMENT_KIND, "schema": 1, **({"base": args.base} if args.base else {}),
+                    "sections": dict(sections),
+                    "rationale": f"{TUNE} fit alignment, brief {json.dumps(brief, separators=(',', ':'))}"}
+        return document, judge_prescription_document(document, base=base, evidence=_document_evidence(args, document, inputs))
+
+    # The timing a document with no alignment section composes to: composition owns the order (ADR-0464).
+    document, candidate = judged({})
+    source = candidate.analysis["resolution"]["alignment"]
+    section = _fit_section(fit, round_id) if brief["use"] == "fit" else None
+    if section is not None:
+        document, candidate = judged({"alignment": section})
+    out = Path(args.out) if args.out else None
+    if out is not None:
+        try:
+            atomic_write_json(out, document)
+        except OSError as exc:
+            return failed(EXIT_WRITE_FAILED, REASON_UNWRITABLE, str(exc))
+    held = None if source == "measured" else {
+        "reason": numbers["reason"] or (FIT_SAVED_TIMING_KEPT if source == "saved" else None),
+        "margin_db": fit["margin_db"], "spread_db": fit["spread_db"]}
+    on = [*_on(args, {}), *(("--root", args.root) if args.root else ())]
+    pin = _next("fit", "alignment", *_again(args), "--brief", _USE_FIT, "--out", "<document.json>",
+                why="pins a held-back fit; check then advises on it")
+    if section is not None:
+        follow = [_next("check", str(out), *on, why="its verdict: check the fitted document") if out else
+                  {**pin, "why": "write the document with the fit's alignment section, then check it"}]
+    elif held is None:
+        follow = [_next("status", "--round", _on(args, {})[1],
+                        why="the timing carries forward without a document; where tuning goes next")]
+    elif held["reason"] == FIT_SAVED_TIMING_KEPT:
+        follow = [pin]
+    else:
+        follow = [_next("plan", *timing_measurement(manifest),
+                        why="the margin is inside the spread; one more run at the mark can settle it"), pin]
+    fields: dict[str, Any] = {
+        "stage": "alignment", "brief": brief, "alignment": section, "source": source,
+        **{key: numbers[key] for key in ("roles", "fit", "saved", "difference_us")}, "held": held,
+        "advisories": (candidate.analysis["evidence"]["prescriptions"].get("alignment") or {}).get("advisories", []),
+        "next": follow,
+    }
+    if args.detail:
+        fields["repeats"] = (row or {}).get("repeat_fits")
+    return answer("fit", schema=ANSWER_SCHEMAS["fit"], subject={"round_id": round_id}, out=out, line="",
+                  parameters={"stage": "alignment", "detail": args.detail}, **fields)
+
+
 #: Each stage's fitter, by the document section it fills; a stage adds its brief reader and fitter here, never a
 #: second verb.
-STAGES: dict[str, Callable[[argparse.Namespace, Any], int]] = {"room": _fit_room, "driver": _fit_driver}
+STAGES: dict[str, Callable[[argparse.Namespace, Any], int]] = {"room": _fit_room, "driver": _fit_driver,
+                                                               "alignment": _fit_alignment}
 
 
 def _cmd_fit(args: argparse.Namespace) -> int:
@@ -322,6 +442,9 @@ _FIT_ROWS = {
                        question="Which room filters fit the brief, what would they leave, and what would check advise on them?"),
     "driver": CatalogRow(argv=_FIT_ARGV, avoid=_AVOID,
                          question="Which filters fit each driver to the brief, and what would check advise on them?"),
+    "alignment": CatalogRow(argv=_FIT_ARGV, avoid="reading the delay off the delay landscape, whose axis is an offset",
+                            question="What delay and polarity does the round's timing fit give, and does the commit "
+                                     "rule take it?"),
 }
 _BRIEF_NOTE = "A brief that is not JSON, or has an unknown field or a wrong type, exits 2 as a refusal."
 _STAGE_NOTES = {
@@ -331,6 +454,8 @@ _STAGE_NOTES = {
              "figures differ from the level-normalised extremes."),
     "driver": ("The top-level fields set every driver and a role's own object overrides them; the driver door judges "
                "each filter and shrinks or drops what it refuses; a shelf is judged by its corner frequency."),
+    "alignment": ("The default writes no alignment section: the timing is what composition resolves (saved, else a "
+                  "fit the commit rule passes, else the base). use fit pins the fit; check then advises on it."),
 }
 
 
@@ -339,6 +464,9 @@ def _brief_lines(stage: str) -> str:
     head = "BRIEF (the answer prints the whole brief it used"
     if stage == "room":
         rows = [(name, shape, default) for name, (shape, default) in BRIEF_FIELDS.items()]
+        head += ")"
+    elif stage == "alignment":
+        rows = [(name, " | ".join(values), default) for name, values, default in ALIGNMENT_BRIEF]
         head += ")"
     else:
         defaults = brief_defaults()

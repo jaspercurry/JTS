@@ -54,7 +54,7 @@ from .check import (
 from .drift import estimate_drift, _sweep_occurrences_by_role
 from .locate import burst_presence, locate_global_offset, locate_segments, _staircase_offset
 from .model import (
-    ALIGNMENT_COMMITTED_SUMMED_FIT, ALIGNMENT_SAVED_TIMING,
+    ALIGNMENT_COMMITTED_SUMMED_FIT, ALIGNMENT_SAVED_TIMING, fit_held_back,
     TIMING_BAND_NOT_COVERED, TIMING_MEASURED, TIMING_NEEDS_MEASUREMENT, TIMING_NO_SUMMED_CAPTURE, TIMING_SAVED,
     ALIGNMENT_OK,
     ALIGNMENT_SNR_REFUSAL_VERDICT,
@@ -641,7 +641,7 @@ def _build_candidate(
                 fit.saved_residual_rms_db, fit.saved_repeat_noise_db, snr_short=branch_snr_insufficient,
                 graph_mismatch=[target for summed in summed_takes for target in summed.unmodelled_targets],
             )
-        elif fit.repeat_spread_db is not None and fit.margin_db > fit.repeat_spread_db and not left_anchor_lobe:
+        elif fit_held_back(fit.margin_db, fit.repeat_spread_db, left_anchor_lobe) is None:
             alignment_objective = ALIGNMENT_COMMITTED_SUMMED_FIT
             delay_us, polarity_sign = fit.delay_us, fit.polarity_sign
     timing_verdict = {

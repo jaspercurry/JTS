@@ -119,8 +119,9 @@ level ceiling, with a different reference from a measured shoulder-based depth.
 The graph's actual levels and repeated summed captures are stronger evidence
 than datasheet sensitivity alone.
 
-`delay_sweep.py` owns usable/robust null depth bars. When a computed optimum and
-a measured sum disagree, report the difference and consider an in-phase delay
+The reverse-null landscape's axis is an offset in each driver's own-peak frame,
+not a DSP delay; the delay comes from `jts-tune fit alignment` (ADR-0464). When a
+computed optimum and a measured sum disagree, report the difference and consider an in-phase delay
 grid with a repeated coordinate. Do not claim a predicted delay was confirmed.
 Nor must every resolved small change be adopted: judge its value for the goal.
 

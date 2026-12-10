@@ -20,6 +20,7 @@ from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE, Evidenc
 from jasper.audio_measurement.room_limits import BOOST_ADMISSION_BARS
 from jasper.bass_extension.dynamic import LINKWITZ_Q_MAX
 
+from .alignment_evidence import commissioning_alignment, timing_numbers
 from .bass_fit import SEALED, take_alignment
 from .crossover_v2.room_analysis import RoomMedian, median_features
 from .crossover_v2.room_prescription import RoomPrescriptionRefused, read_room_median
@@ -117,6 +118,12 @@ def _fit_call(packet: Mapping[str, Any], section: str, round_id: str) -> dict[st
 
 def _n(value: Any) -> Any:
     return round(value, _PLACES) if isinstance(value, float) else value
+
+
+def _rounded(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {key: _rounded(one) for key, one in value.items()}
+    return [_rounded(one) for one in value] if isinstance(value, list) else _n(value)
 
 
 def _short(value: Any) -> Any:
@@ -231,11 +238,11 @@ def _speaker(packet: Mapping[str, Any], round_id: str, unviewed: Mapping[str, st
             "trim_db": _n((fit.get("resolved_trim_db") or {}).get(role)),
             **({"reason": fit["reason_summary"]} if filters is None and fit.get("reason_summary") else {}),
         }
-    saved = (packet.get("alignment_verdict") or {}).get("saved") or {}
-    verification = (packet.get("alignment_verdict") or {}).get("verification") or {}
+    verdict = packet.get("alignment_verdict") or {}
+    timing = timing_numbers(commissioning_alignment(packet.get("alignment") or ()), verdict.get("saved"))
     facts = {"roles": roles, "timing": {
-        **{key: _n(saved.get(key)) for key in ("delay_us", "polarity", "provenance")},
-        "verification": verification.get("status"), "pairs": len(packet.get("alignment") or ()),
+        **{key: _rounded(timing.get(key)) for key in ("fit", "saved", "difference_us", "verdict", "reason")},
+        **({"verification": verdict["verification"].get("status")} if verdict.get("verification") else {}),
         **({"next_action": packet["next_action"].get("label")} if packet.get("next_action") else {}),
     }}
     missing = []
