@@ -665,21 +665,7 @@ def _build_candidate(
     # `predicted_aligned` — the flattest-achievable, INDEPENDENTLY ALIGNED sum.
     # It answers "how coherently can this capture's two branches sum at all?",
     # a property of the measurement and not of the delay selection. It is the
-    # ONLY input to `predicted_ripple_db`, and therefore to the ripple
-    # disclosure threshold, which is calibrated against a fixed hardware corpus
-    # scored on THIS metric — the zero-residual ripple, not the delay-carrying
-    # one (ADR-0181). Crossing it DISCLOSES rather than refuses.
-    #
-    # Why the disclosure keeps this frame: a candidate's own committed delay can
-    # LOWER its ripple, so pointing it at a delay-carrying curve would let a
-    # capture whose branches sum incoherently slip under the threshold on its
-    # own alignment — and a reservation a capture can talk itself out of is
-    # exactly as dishonest as a veto it could. Measured on a banked JTS3 capture
-    # (`captures/r10b-alignment-20260801/ripple_vs_residual_sweep.py`): sweeping
-    # the residual across the ±(period/6) snap radius, 32 of 84 sampled
-    # residuals come in BELOW the zero-residual 14.8831 dB, bottoming at
-    # 14.0744 dB — and that capture sits 0.12 dB under the 15.0 dB ceiling, so
-    # the 0.81 dB an alignment could buy is not a hypothetical margin.
+    # ONLY input to `predicted_ripple_db`.
     predicted_aligned = predicted_branch_sum(
         W,
         T,

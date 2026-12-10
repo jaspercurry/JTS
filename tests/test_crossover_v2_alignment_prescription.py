@@ -40,18 +40,12 @@ from jasper.active_speaker.measured_crossover_candidate import (
     prove_candidate_config,
 )
 from jasper.active_speaker.profile import ActiveSpeakerPreset
-from jasper.audio_measurement.program_analysis import ALIGNMENT_OK, MeasurementPriors, half_period_us
+from jasper.audio_measurement.program_analysis import ALIGNMENT_OK, half_period_us
 from jasper.audio_measurement.program_analysis.model import (
     AlignmentEstimate,
 )
 
 from tests.test_active_speaker_profile import _two_way_preset
-from tests.test_audio_measurement_program_analysis import (
-    SR,
-    _band_impulse,
-    _roles,
-    _synthesize,
-)
 
 # --------------------------------------------------------------------------- #
 # The series-2 rig, as the banked state records it.
@@ -406,36 +400,6 @@ def test_the_old_unprefixed_names_colliding_with_blend_prescription_are_gone():
     assert not hasattr(ap, "PRESCRIPTION_REFUSAL_REASONS")
     assert ap.ALIGNMENT_PRESCRIPTION_MALFORMED == "prescription_malformed"
     assert "prescription_provenance_missing" not in ap.ALIGNMENT_PRESCRIPTION_REFUSAL_REASONS
-
-
-# --------------------------------------------------------------------------- #
-# 4. The analysis publishes the selection's own answer
-# --------------------------------------------------------------------------- #
-
-
-def _analyzed():
-    """A REAL published :class:`ProgramAnalysis`."""
-    from jasper.audio_measurement.program import build_measure_program
-    from jasper.audio_measurement.program_analysis import (
-        MeasurementGeometry,
-        analyze_program_capture,
-    )
-
-    program = build_measure_program(
-        {"woofer": -11.0, "tweeter": -13.0}, _roles(),
-        sweep_durations={"woofer": 0.8, "tweeter": 0.6},
-    )
-    capture = _synthesize(
-        program,
-        woofer_ir=_band_impulse(200, 150.0, 6000.0, 1.0),
-        tweeter_ir=_band_impulse(225, 300.0, 20000.0, -0.7),
-        epsilon=0.0,
-    )
-    return analyze_program_capture(
-        program, capture, SR,
-        priors=MeasurementPriors(crossover_fc_hz=2000.0),
-        geometry=MeasurementGeometry(),
-    )
 
 
 # --------------------------------------------------------------------------- #

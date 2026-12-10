@@ -222,10 +222,10 @@ class DriverPrescription:
     displaced_boost_db: float | None = None
     displaced_boost_role: str | None = None
     #: Roles whose trim this document NAMES, as ``((role, db), ...)`` sorted by
-    #: role. Empty leaves every trim to the solver.
+    #: role. Empty keeps the base's trims.
     #:
-    #: A named trim is CARRIED, not re-solved: ``candidate_parts.compose_candidate``
-    #: folds it over the round's solved value, so a transplanted filter chain
+    #: A named trim is CARRIED: ``candidate_parts.compose_candidate``
+    #: folds it over the base's trim, so a transplanted filter chain
     #: keeps the ABSOLUTE per-driver level it was shaped against. It does NOT
     #: preserve the inter-driver delta; where the two disagree the pinned
     #: branch leaves the ceiling under-used (the safe direction, charged as
@@ -941,16 +941,12 @@ def driver_prescription_response_format() -> dict[str, Any]:
             "prescriber": {"model": "optional author", "operator": "optional operator"},
             "pinned_trim_db": (
                 "{<role>: <dB, between "
-                f"{DRIVER_TRIM_MIN_DB} and 0>}} — pin that driver's LEVEL "
-                "instead of letting this round re-solve it. Only for a role "
-                "whose chain you replace or clear; filters: [] clears every "
-                "role's chain and admits trim pins. Use it when the chain you are "
-                "prescribing was shaped against a level this round will not "
-                "re-derive: the trim is re-solved every round from a "
-                "level-match datum, so a chain carried over from another round "
-                "otherwise rides a level it was not shaped against. A trim you "
-                "name is CARRIED, never re-solved, and it is never a "
-                "measurement of this round"
+                f"{DRIVER_TRIM_MIN_DB} and 0>}} — set that driver's LEVEL. "
+                "Only for a role whose chain you replace or clear; filters: [] "
+                "clears every role's chain and admits trim pins. A trim changes "
+                "only by your pin: without one the role keeps the base's trim. "
+                "A trim you name is CARRIED, and it is never a measurement of "
+                "this round"
             ),
             DECLARED_TILT_FIELD: (
                 "the voicing tilt you are DECLARING: dB/octave, negative for "

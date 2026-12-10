@@ -678,7 +678,7 @@ class CrossoverCandidate:
     (zero-residual) branch sum at the committed polarity — deliberately not
     the committed-delay model ``ProgramAnalysis.predicted_sum`` uses, since
     it asks a capture-quality question (how coherently these branches sum at
-    all) that feeds the disclosure-only ripple threshold (ADR-0181).
+    all).
 
     ``trim_db`` is ``solve_branch_trims``'s answer, the one trim solver
     (ADR-0466). A persisted candidate is evidence, not config, and is never

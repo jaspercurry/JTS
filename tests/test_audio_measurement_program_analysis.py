@@ -5181,8 +5181,7 @@ def _candidate_alignment() -> AlignmentEstimate:
     )
 
 
-# Sweep bounds whose overlap band STRADDLES Fc (tweeter swept from Fc/2) vs.
-# the real JTS3 ONE-SIDED geometry (tweeter swept from Fc). Both give the
+# Sweep bounds with the tweeter swept from Fc/2 vs. from Fc. Both give the
 # level match the same per-branch spans: it never reads the tweeter below Fc.
 def _straddling_sweeps(fc_hz: float) -> dict[str, float]:
     return dict(
