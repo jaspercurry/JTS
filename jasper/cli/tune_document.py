@@ -182,6 +182,10 @@ def _bound_room_median(source: Path | Mapping[str, Any]) -> tuple[RoomMedian, st
         raise RoomPrescriptionRefused(ROOM_MEDIAN_UNAVAILABLE, str(exc)) from exc
 
 
+_BASE_HELP = ("a tune's fingerprint or a unique start of it; omitted, the document names no base: the applied tune, "
+              "else the declared tune")
+
+
 def _document_base(document: Mapping[str, Any], root: Path | None) -> tuple[BankedCandidate, Mapping[str, Any] | None]:
     if "base" not in document:
         return unnamed_base()
@@ -434,8 +438,7 @@ def add_parsers(sub: argparse._SubParsersAction, *, resolve_rounds: bool = True)
         command.add_argument("--round", metavar="DIR", type=round_type, help=f"the round to read: {_ROUND_DIR_HELP}")
         if verb == "schema":
             add_set_argument(command)
-            command.add_argument("--base", metavar="FINGERPRINT", help="a tune's fingerprint or a unique start of it; "
-                                 "omitted, the document names no base: the applied tune, else the declared tune")
+            command.add_argument("--base", metavar="FINGERPRINT", help=_BASE_HELP)
             command.add_argument("--root", help="tune bank root")
         command.add_argument("--detail", action="store_true", help="the full answer")
         command.set_defaults(command=verb)

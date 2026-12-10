@@ -65,7 +65,7 @@ from ._refusal import (
 )
 from .round_views._common import add_set_argument
 from .tune_document import (
-    _bound_room_median, _document_base, _document_evidence, _document_failure, _next, _on,
+    _BASE_HELP, _bound_room_median, _document_base, _document_evidence, _document_failure, _next, _on,
     _preview_document, _preview_summary, _resolving, evidence_code,
 )
 
@@ -511,8 +511,7 @@ def add_parsers(sub: argparse._SubParsersAction, *, resolve_rounds: bool = True)
         if stage == "driver":
             child.add_argument("--take", help="the kept take to fit (a unique start of its id); default: the last kept take")
         child.add_argument("--brief", metavar="JSON", help="the brief: JSON, @FILE, or - for stdin; omitted, the default brief")
-        child.add_argument("--base", metavar="FINGERPRINT", help="a tune's fingerprint or a unique start of it; omitted, "
-                           "the document names no base: the applied tune, else the declared tune")
+        child.add_argument("--base", metavar="FINGERPRINT", help=_BASE_HELP)
         child.add_argument("--root", help="tune bank root")
         child.add_argument("--out", metavar="FILE", help="write the whole document here, for check")
         child.add_argument("--detail", action="store_true", help="add the curves: before, after, target, seat spread")
