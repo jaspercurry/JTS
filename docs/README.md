@@ -34,14 +34,10 @@ A tuning agent starts with `jts-tune docs skill` (the tuning Skill,
 ADR-0463). Each tool's `--help` owns its calls. Read further only
 for the question at hand:
 
-- [Doctrine](measurement-loop-doctrine.md): authority and layer boundaries.
-- [Methodology](tuning-methodology.md): optional scientific interpretation.
-- [Playbook](tuning-playbook.md): goals and how to read each program's evidence.
 - [Rear tuning fields](rear-calibration-tuning-fields.md): rear calibration document fields.
 - [Crossover](active-crossover-information-design.md): its product boundary.
   Room is a layer of the same toolbox
-  ([ADR-0259](adr/0259-room-correction-and-bass-extension-are-layers-of-the-one-tuning-toolbox.md));
-  its operator steps are the runbook's Room section.
+  ([ADR-0259](adr/0259-room-correction-and-bass-extension-are-layers-of-the-one-tuning-toolbox.md)).
 - [Layers](active-speaker-tuning-layers-design.md): fitting and composition rationale.
 
 The capture session owns `open`, `measure`, and `close`; separate tools analyze
@@ -49,7 +45,6 @@ and bank evidence ([ADR-0198](adr/0198-the-unwired-engine-verb-half-is-deleted.m
 Adoption is explicit. Runtime readback checks the applied graph; a new acoustic
 capture is a separate experiment.
 
-[The Bass runbook](tuning-operator-runbook.md#bass) is the operator entry point.
 [ADR-0304](adr/0304-the-bass-level-axis-is-fixed-level-windows.md) records the
 level-axis decision and JTS3 research bounds.
 

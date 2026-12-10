@@ -165,7 +165,7 @@ def driver_protection_profile(
 # range (the declared hard band plus the proven protective high-pass, owned
 # elsewhere) and too-loud — ONE derived ceiling rather than stacked hedges. A
 # code figure may only refuse on a named damage mechanism
-# (docs/measurement-loop-doctrine.md §5), which is why no absolute dBFS hedge
+# (AGENTS.md, "Non-negotiables"), which is why no absolute dBFS hedge
 # sits above the derivation.
 #
 # What bounds a high-frequency driver's measurement level: the derivation

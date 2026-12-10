@@ -2,9 +2,7 @@
 
 This document explains the layer boundaries and fitting rationale. For a tuning
 session, start with `jts-tune docs skill` (the tuning Skill, ADR-0463).
-[measurement-loop-doctrine.md](measurement-loop-doctrine.md) owns the experiment
-contract; [tuning-methodology.md](tuning-methodology.md) is optional scientific
-context. Code owns numerical bounds and supported measurement programs.
+Code owns numerical bounds and supported measurement programs.
 
 The former seed → linearize → crossover → verify pipeline is superseded by the
 operator-led experiment loop. These layers describe different jobs, not a
@@ -70,8 +68,7 @@ the measured case; it does not impose a new fixed campaign on all speakers.
 [linearization_envelope.py](../jasper/active_speaker/linearization_envelope.py)
 owns the fitter's per-frequency allowance. Its terms combine microphone trust,
 repeat agreement, and optional spatial exclusion. The smallest allowance limits
-the fit. Driver class and position spread are disclosures for the prescriber;
-see the [speaker playbook](tuning-playbook.md#speaker).
+the fit. Driver class and position spread are disclosures for the prescriber.
 
 The envelope and optional diagnostics answer different questions:
 
@@ -153,8 +150,8 @@ feature cannot be changed by another parameter or measurement geometry.
 The external LLM chooses the question, optional analysis, and candidate. The
 operator controls placement, starts sound-producing measurement, and decides
 whether to continue or adopt. Code parses values, composes the graph, enforces
-physical bounds, and reports results. The current
-[runbook](tuning-operator-runbook.md) and command help own that route.
+physical bounds, and reports results. The
+[tuning Skill](../jasper/skills/jts-tuning/SKILL.md) and command help own that route.
 
 Apply confirms the graph write and runtime readback. A new acoustic capture is
 a separate experiment; an earlier optional analysis is not its permission slip.
@@ -196,4 +193,4 @@ stable. Do not copy the tables into another operating guide.
 
 Dated decisions remain in [adr/](adr/README.md).
 For interpretation of gate floors, distortion, repeatability, and directivity,
-use [tuning-methodology.md](tuning-methodology.md) when the question needs it.
+use the Skill's [measurement page](../jasper/skills/jts-tuning/reference/measurement.md).

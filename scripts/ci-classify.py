@@ -72,9 +72,6 @@ DOCS_HAND_REGISTERED_READERS = {
     "tests/test_launch_blocker_docs_exist.py": (
         "stats each document for existence and size; reads no text"
     ),
-    "tests/test_tuning_tool_menu_generator.py": (
-        "RUNBOOK read via an attribute on an importlib-loaded script"
-    ),
 }
 # Registered tests that read documentation.  Keep sorted.  Over-registering is
 # safe (a few seconds of bundle runtime); under-registering would let a prose
@@ -86,7 +83,6 @@ DOCS_TEST_FILES = (
     "tests/test_docs_linkcheck.py",
     "tests/test_launch_blocker_docs_exist.py",
     "tests/test_tune_docs.py",
-    "tests/test_tuning_tool_menu_generator.py",
     "tests/test_voice_eval_registry.py",
 )
 # The bundle RUNS the routing-policy test, so every docs PR re-validates its

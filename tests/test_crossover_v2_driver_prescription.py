@@ -2066,7 +2066,7 @@ def test_jts3_hf_compensation_spends_no_program_headroom(packet):
 
 
 def test_a_displaced_incumbent_is_disclosed_and_never_refused(tmp_path):
-    """``docs/measurement-loop-doctrine.md`` §4/§5, pinned."""
+    """A displaced incumbent is a disclosure, not a refusal (the Skill's "What code refuses")."""
     deep = [{"biquad_type": "Peaking", "freq": 5000.0, "gain": -11.0, "q": 2.0}]
     packet = _speaker(tmp_path, incumbent={"tweeter": deep})
 
