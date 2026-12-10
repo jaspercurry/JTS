@@ -419,7 +419,7 @@ async def test_a_six_spot_round_keeps_each_driver_in_one_set_that_every_angle_re
     fit = speaker_fit(inputs, joined, tweeter_set, "six-2")["linearization"]["tweeter"]
     (lo, hi), = fit["boost_evidence"]["excluded_bands_hz"]
     assert (lo, hi) == pytest.approx((5300, 7000), rel=0.02)
-    assert tune.main(["view", "directivity", str(root), "--set", tweeter_set]) == round_views.EXIT_OK
+    assert tune.main(["view", "directivity", "--round", str(root), "--set", tweeter_set]) == round_views.EXIT_OK
     answer = json.loads(capsys.readouterr().out)
     assert (len(answer["reference_take_ids"]), len(answer["poses"])) == (2, 5)
     with pytest.raises(EvidenceUnavailable) as refused:

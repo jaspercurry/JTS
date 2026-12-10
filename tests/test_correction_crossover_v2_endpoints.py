@@ -2714,7 +2714,7 @@ def test_document_apply_keeps_timing_only_when_alignment_is_inherited(monkeypatc
     profile_path.write_text(json.dumps(profile))
     base = candidate_from_applied_profile(topology, load_applied_baseline_profile_state())
     sections = {"driver": {}, **({"alignment": {}} if clear_alignment else {})}
-    document = {"kind": "jts_prescription", "schema": 1, "base": "saved",
+    document = {"kind": "jts_prescription", "schema": 1,
                 "sections": sections, "rationale": "Reset driver tuning."}
     candidate = judge_prescription_document(
         document, base=BankedCandidate(base, "", "", profile_path),

@@ -144,8 +144,8 @@ def test_frequency_reference_modes_preserve_or_remove_level_differences(tmp_path
     source.write_text(json.dumps(neutral_view(FrequencyRun("trial", "speaker_response", curves))))
     figures = []
     monkeypatch.setattr(figure.Figure, "savefig", lambda fig, *a, **kw: figures.append(fig))
-    assert tune.main(["view", 
-        "frequency", str(source), "--image", str(tmp_path / "plot.png"),
+    assert tune.main(["view",
+        "frequency", "--round", str(source), "--image", str(tmp_path / "plot.png"),
         *(["--normalize"] if normalize else []),
     ]) == 0
     answer = json.loads(capsys.readouterr().out)
@@ -190,7 +190,7 @@ def test_frequency_without_matplotlib_writes_json(tmp_path, monkeypatch, capsys,
     output, png = tmp_path / "view.json", tmp_path / "view.png"
     monkeypatch.setitem(sys.modules, "matplotlib.figure", None)
     flags = ["--image", str(png), "--low-end"] if with_image else []
-    assert tune.main(["view", "frequency", str(source), "--out", str(output), *flags]) == 0
+    assert tune.main(["view", "frequency", "--round", str(source), "--out", str(output), *flags]) == 0
     answer = json.loads(capsys.readouterr().out)
     assert answer["image"] is None
     assert answer.get("reason") == ("plots_extra_missing" if with_image else None)
@@ -545,8 +545,8 @@ def test_frequency_cli_reads_capture_prediction_evidence(
     output = tmp_path / f"frequency-{legacy}.json"
     source.write_text(json.dumps(document))
 
-    assert tune.main(["view", 
-        "frequency", str(source), "--out", str(output),
+    assert tune.main(["view",
+        "frequency", "--round", str(source), "--out", str(output),
     ]) == 0
     [run] = json.loads(output.read_text())["runs"]
 
@@ -764,7 +764,7 @@ def test_frequency_reads_recorded_program_and_calibration_without_changing_level
     record = json.loads((bundle / EVIDENCE_ROOT / "artifacts" / first).read_text())
     assert ExcitationProgram.from_dict(record["program"]).stimulus_id == program.stimulus_id
     destination = tmp_path / "frequency.json"
-    assert tune.main(["view", "frequency", str(bundle), "--out", str(destination)]) == 0
+    assert tune.main(["view", "frequency", "--round", str(bundle), "--out", str(destination)]) == 0
     view = json.loads(destination.read_text())
     baseline, bass = view["runs"][0]["series"]
     assert view["runs"][0]["metadata"]["position_count"] == 1
@@ -874,7 +874,7 @@ def test_a_take_is_read_from_its_record_never_its_recording(summed_capture_bundl
         return
     assert [take.record["take_id"] for take in analyzed_measurements(bundle)] == read
     if not read:
-        assert tune.main(["view", "frequency", str(bundle), "--out", str(tmp_path / "f.json")]) == EXIT_REFUSED
+        assert tune.main(["view", "frequency", "--round", str(bundle), "--out", str(tmp_path / "f.json")]) == EXIT_REFUSED
         assert json.loads(capsys.readouterr().out)["code"] == TAKE_CURVES_NOT_BANKED
 
 
@@ -892,7 +892,7 @@ def test_a_take_banked_before_its_bass_reading_refuses_the_bass_view_by_that_fie
     monkeypatch.setattr(sys.modules[__name__], "analysis_blocks", before_the_field)
     asyncio.run(bank("baseline"))
     write_manifest(bundle, program="bass")
-    assert tune.main(["view", "bass", str(bundle)]) == EXIT_REFUSED
+    assert tune.main(["view", "bass", "--round", str(bundle)]) == EXIT_REFUSED
     answer = json.loads(capsys.readouterr().out)
     assert (answer["code"], answer["evidence"]["field"]) == (TAKE_CURVES_NOT_BANKED, "analysis.bass")
 
@@ -903,7 +903,7 @@ def test_a_selected_take_whose_analysis_failed_refuses_the_bass_view_by_name(sum
     asyncio.run(bank("baseline"))
     asyncio.run(bank("failed", analyzed=False, analysis_error=error))
     write_manifest(bundle, program="bass")
-    assert tune.main(["view", "bass", str(bundle), "--out", str(tmp_path / "bass.json")]) == EXIT_REFUSED
+    assert tune.main(["view", "bass", "--round", str(bundle), "--out", str(tmp_path / "bass.json")]) == EXIT_REFUSED
     answer = json.loads(capsys.readouterr().out)
     detail = answer["evidence"]
     assert (answer["code"], detail["take_id"], detail["analysis_error"]) == (TAKE_CURVES_NOT_BANKED, "failed", error)
@@ -920,7 +920,7 @@ def test_bass_view_reads_banked_takes_and_discloses_unknown_harmonics(
     _without_recordings(bundle)
     before = {p: p.read_bytes() for p in bundle.rglob('*') if p.is_file()}
     out = tmp_path / 'bass.json'
-    assert tune.main(["view", 'bass', str(bundle), '--out', str(out)]) == 0
+    assert tune.main(["view", 'bass', '--round', str(bundle), '--out', str(out)]) == 0
     view = json.loads(out.read_text())
     assert view['set_id'] == manifest['sets'][0]['set_id']
     assert view['candidate_id'] == 'baseline-fp'

@@ -34,7 +34,7 @@ choose the bass target before you accept a room fit.
 - Every fit in a bass round is made on an in-room take, so it is the room and
   the box together (a room mode can show as a high Q). The box alone comes
   from a near-field take of a reference round (`nearfield/each`), fitted by
-  `jts-tune view bass-alignment <round-id>`.
+  `jts-tune view bass-alignment --round <round-id>`.
 - The near-field fit of each woofer is the box's own corner and Q. Prefer it.
 - A fit from a seat take carries the room's modes, and a peak pulls the fit.
   Seat fits have scattered widely between runs at one spot (corner 96 to

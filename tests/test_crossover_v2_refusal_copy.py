@@ -264,7 +264,7 @@ def test_every_code_a_gap_or_refusal_names_has_registry_copy_and_a_next_action()
     copy nor a next action."""
     raised = _codes_raised_by_name()
     assert {"gate_sweep_mixed_graphs", evidence_reasons.TAKE_CURVES_NOT_BANKED, "alignment_no_crossover_region",
-            "driver_filter_malformed", "prescription_polarity_invalid", "composition_base_required",
+            "driver_filter_malformed", "prescription_polarity_invalid",
             "already_banked", "baseline_config_validation_failed", "not_root",
             mic_calibration.REFUSE_NONE_REGISTERED,
             # Each class found by its constructor, and the wizard client's fallbacks.

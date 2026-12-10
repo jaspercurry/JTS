@@ -119,6 +119,7 @@ def test_each_stage_answers_short_with_units_and_calls_that_parse(request, stage
         assert {"trusted_floor_hz", "gate_ms", "band_means_db"} <= facts["roles"]["woofer"].keys()
         assert {"repeat_spread_db", "repeat_spread_reason"} & facts["roles"]["woofer"].keys()
         assert {"filters", "residual_rms_db", "residual_max_db", "position_spread_db", "trim_db"} <= answer["default"]["woofer"].keys()
+        assert ["schema", "topology"] in [entry["call"].split()[2:4] for entry in answer["next"]]
     elif stage == "room":
         room, = facts["rooms"]
         assert room["median"]["columns"] == ["hz", "median_db", "spread_db"] and 0 < len(room["median"]["rows"]) <= 31
@@ -323,7 +324,7 @@ def test_the_room_stage_names_its_fit_call_first(in_room, capsys):
 def test_a_twelve_character_set_id_from_facts_names_the_set_in_a_view(in_room, capsys):
     assert tune.main(["facts", "--round", str(in_room), "--stage", "room"]) == EXIT_OK
     short = json.loads(capsys.readouterr().out)["facts"]["rooms"][0]["set"]
-    assert tune.main(["view", "room", str(in_room), "--set", short]) == EXIT_OK
+    assert tune.main(["view", "room", "--round", str(in_room), "--set", short]) == EXIT_OK
     assert json.loads(capsys.readouterr().out)["subject"]["set_id"] == _stored(in_room)["room"][0]["set_id"]
 
 
@@ -347,9 +348,9 @@ def two_of_each(tmp_path, monkeypatch) -> tuple[Path, dict[str, tuple[str, str]]
 
 
 @pytest.mark.parametrize("dest,argv", [
-    ("set", ["room", "{round}", "--set", "{start}"]),
-    ("take", ["impulse", "{round}", "--take", "{start}"]),
-    ("candidate", ["sweep", "{round}", "--scope", "round", "--candidate", "{start}"]),
+    ("set", ["room", "--round", "{round}", "--set", "{start}"]),
+    ("take", ["impulse", "--round", "{round}", "--take", "{start}"]),
+    ("candidate", ["sweep", "--round", "{round}", "--scope", "round", "--candidate", "{start}"]),
 ])
 @pytest.mark.parametrize("unique", [True, False])
 def test_a_view_takes_a_unique_start_of_a_set_take_or_tune_id(two_of_each, capsys, dest, argv, unique):

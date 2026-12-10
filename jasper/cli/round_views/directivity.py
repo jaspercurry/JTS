@@ -68,7 +68,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     parser = sub.add_parser(
         "directivity", help="each spec band's level and shape at every bearing, against the 0°/0° takes",
     )
-    parser.add_argument("round_dir", metavar=_ROUND_DIR_METAVAR, help=_ROUND_DIR_HELP)
+    parser.add_argument("--round", dest="round_dir", required=True, metavar=_ROUND_DIR_METAVAR, help=_ROUND_DIR_HELP)
     add_set_argument(parser)
     parser.add_argument("--out", default=None, help="write the result here")
     parser.set_defaults(func=_cmd_directivity)

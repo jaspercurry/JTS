@@ -23,7 +23,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     parser = sub.add_parser("bass", help="bass response, quiet-window SNR and H2/H3")
     parser.add_argument("--out", help="artifact destination")
     parser.set_defaults(func=_cmd)
-    parser.add_argument("round_dir", type=Path, metavar=_ROUND_DIR_METAVAR, help=_ROUND_DIR_HELP)
+    parser.add_argument("--round", dest="round_dir", required=True, type=Path, metavar=_ROUND_DIR_METAVAR, help=_ROUND_DIR_HELP)
     add_set_argument(parser)
 
 

@@ -242,7 +242,7 @@ def _walled_diagnostic(gap_ms=_PAIR_GAP_MS):
 
 
 def _rear_fit(root, target, take=f"{_PARENT}-0-1"):
-    return tune.main(["view", "rear-fit", str(root), "--set", _PAIR_SET_ID, "--take", take, "--target", str(target)])
+    return tune.main(["view", "rear-fit", "--round", str(root), "--set", _PAIR_SET_ID, "--take", take, "--target", str(target)])
 
 
 @pytest.fixture(params=["ideal", "walled"])

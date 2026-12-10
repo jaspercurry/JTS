@@ -38,7 +38,7 @@ def test_directivity_grades_each_bearing_against_the_0_0_takes(tmp_path, capsys,
     takes.append(_take(len(takes), (0, 0), 20.0, selected=False))
     write_manifest(root, groups=[{"set_id": "woofer", "capture_basis": {"role": "woofer"}, "takes": takes}])
 
-    code = tune.main(["view", "directivity", str(root), "--set", "woofer"])
+    code = tune.main(["view", "directivity", "--round", str(root), "--set", "woofer"])
     answer = json.loads(capsys.readouterr().out)
     if refusal:
         assert (code, answer["code"]) == (round_views.EXIT_REFUSED, refusal)

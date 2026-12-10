@@ -379,7 +379,7 @@ def test_the_view_grades_the_median_beside_the_round(tmp_path, capsys):
     round_dir = bank_measure_round(tmp_path)
     write_room_median(round_dir)
 
-    assert tune.main(["view", "room-grade", str(round_dir)]) == EXIT_OK
+    assert tune.main(["view", "room-grade", "--round", str(round_dir)]) == EXIT_OK
 
     answer = json.loads(capsys.readouterr().out)
     artifact = json.loads((round_dir / "room_grade.json").read_text())
@@ -408,7 +408,7 @@ def test_the_view_keeps_response_grades_when_spread_is_unknown(
     if unknown != "incumbent":
         document["spread_db"] = None
     (round_dir / "room.json").write_text(json.dumps({"median": document}))
-    args = ["room-grade", str(round_dir)]
+    args = ["room-grade", "--round", str(round_dir)]
     if with_baseline:
         baseline = room_median_document(n_positions=n_positions, **INCUMBENT)
         if unknown != "candidate":
@@ -455,7 +455,7 @@ def test_the_view_discloses_the_scopes_the_round_played_through(tmp_path, capsys
     write_room_median(round_dir)
     _stamp_graph_scopes(round_dir, ("candidate", "base"))
 
-    assert tune.main(["view", "room-grade", str(round_dir)]) == EXIT_OK
+    assert tune.main(["view", "room-grade", "--round", str(round_dir)]) == EXIT_OK
 
     assert json.loads(capsys.readouterr().out)["graph_scopes"] == [
         "base", "candidate",
@@ -477,7 +477,7 @@ def test_the_incumbent_set_names_the_regressed_band(tmp_path, capsys, named):
     round_dir = bank_measure_round(tmp_path)
     _write_room_sets(round_dir, candidate=room_median_document(),
                     incumbent=room_median_document(**INCUMBENT))
-    assert tune.main(["view", "room-grade", str(round_dir), "--set", "candidate",
+    assert tune.main(["view", "room-grade", "--round", str(round_dir), "--set", "candidate",
                              *(["--incumbent", "incumbent"] if named else [])]) == EXIT_OK
     answer = json.loads(capsys.readouterr().out)
     assert answer["regressed_bands"] == [60.0]
@@ -488,7 +488,7 @@ def test_the_incumbent_set_names_the_regressed_band(tmp_path, capsys, named):
 @pytest.mark.parametrize("flag", ["--room-median", "--baseline-room-median", "--baseline", "--baseline-set"])
 def test_room_grade_rejects_median_path_flags(flag):
     with pytest.raises(SystemExit) as exc:
-        tune.build_parser().parse_args(["view", "room-grade", "round", flag, "median.json"])
+        tune.build_parser().parse_args(["view", "room-grade", "--round", "round", flag, "median.json"])
     assert exc.value.code == 2
 
 
@@ -505,7 +505,7 @@ def test_a_median_the_view_cannot_read_is_unreadable(
     if write_median is not None:
         write_median(round_dir / "room.json")
 
-    code = tune.main(["view", "room-grade", str(round_dir)])
+    code = tune.main(["view", "room-grade", "--round", str(round_dir)])
 
     assert code == EXIT_UNREADABLE
     document = json.loads(capsys.readouterr().out)
@@ -521,7 +521,7 @@ def test_campaign_room_sets_preserve_the_60_to_120_hz_grade(tmp_path, capsys, na
     )}
     root = bank_measure_round(tmp_path)
     _write_room_sets(root, **medians)
-    assert tune.main(["view", "room-grade", str(root), "--set", "candidate",
+    assert tune.main(["view", "room-grade", "--round", str(root), "--set", "candidate",
                              *(["--incumbent", "incumbent"] if named else [])]) == EXIT_OK
     answer = json.loads(capsys.readouterr().out)
     band = next(row for row in answer["bands"] if row["lo_hz"] == 60.0)

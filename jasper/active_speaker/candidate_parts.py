@@ -13,9 +13,13 @@ from typing import Any, Literal
 from jasper.audio_measurement.program_analysis.model import TIMING_MEASURED
 from jasper.audio_routes.output_topology import OutputTopology
 from jasper.audio_routes.output_topology_store import load_output_topology_strict
+from jasper.platform.id_prefix import ids_named
 
 from .camilla_yaml import ProgramHeadroomExhausted
-from .candidate_bank import BankedCandidate, CandidateBankRefusal, find_banked_candidate, publish_authored_candidate, load_applied_candidate
+from .candidate_bank import (
+    BankedCandidate, CandidateBankRefusal, find_banked_candidate, load_applied_candidate, named_candidate_fingerprint,
+    publish_authored_candidate,
+)
 from .applied_identity import layer_fingerprints
 from .baseline_profile import load_applied_baseline_profile_state
 from .baseline_record import recomposition_snapshot_for
@@ -136,6 +140,23 @@ def tuning_base(*, bank: bool = True) -> tuple[BankedCandidate, Mapping[str, Any
         return publish_authored_candidate(declared) if bank else BankedCandidate(declared, "", "", Path()), {}, "declared"
     except (CandidateBankRefusal, OSError, ValueError) as exc:
         raise MeasurementGraphRefused(REASON_MEASUREMENT_BASELINE_UNAVAILABLE, str(exc)) from exc
+
+
+def named_base(typed: str, *, root: Path | None = None) -> BankedCandidate:
+    """The base a call names: a banked tune by its fingerprint or a unique start of it, else the declared tune by
+    the id ``status`` shows for it, banked or not (banked here, as a run banks it). See ADR-0465."""
+    try:
+        return find_banked_candidate(named_candidate_fingerprint(typed, root=root), root=root)
+    except CandidateBankRefusal as exc:
+        if exc.code != "not_found":
+            raise
+        try:
+            declared, _, source = tuning_base(bank=False)
+        except MeasurementGraphRefused:
+            raise exc from None
+        if source != "declared" or not ids_named(typed.strip(), [declared.fingerprint]):
+            raise
+        return publish_authored_candidate(declared.candidate, root=root)
 
 
 def baseline_candidate_id() -> str:

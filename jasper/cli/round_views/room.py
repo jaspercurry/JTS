@@ -54,7 +54,7 @@ def _cmd_room(args: argparse.Namespace) -> int:
 
 def add_parser(sub: argparse._SubParsersAction) -> None:
     parser = sub.add_parser("room", help="ceiling, median, persistence, limits, incumbent and boundary")
-    parser.add_argument("round_dir", metavar=_ROUND_DIR_METAVAR, help=_ROUND_DIR_HELP)
+    parser.add_argument("--round", dest="round_dir", required=True, metavar=_ROUND_DIR_METAVAR, help=_ROUND_DIR_HELP)
     parser.add_argument("--applied-profile", metavar="PATH", help="applied profile for this room")
     add_set_argument(parser)
     parser.set_defaults(func=_cmd_room)

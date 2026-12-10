@@ -9,16 +9,15 @@ from __future__ import annotations
 import argparse
 import json
 import math
+from collections import Counter
 from collections.abc import Callable, Mapping
 from functools import partial
 from pathlib import Path
 from typing import Any
 
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
-from jasper.active_speaker.candidate_bank import (
-    BankedCandidate, CandidateBankRefusal, find_banked_candidate, named_candidate_fingerprint, publish_authored_candidate,
-)
-from jasper.active_speaker.candidate_parts import program_charge_db
+from jasper.active_speaker.candidate_bank import BankedCandidate, CandidateBankRefusal, publish_authored_candidate
+from jasper.active_speaker.candidate_parts import named_base, program_charge_db
 from jasper.active_speaker.commissioning_coordinator import programs_for_topology
 from jasper.active_speaker.crossover_v2.blend_prescription import BlendPrescriptionRefused, read_prescription_bytes
 from jasper.active_speaker.crossover_v2.corner_rank import rank_corners
@@ -31,13 +30,14 @@ from jasper.active_speaker.crossover_v2.refusal_copy import NEXT_CALLS
 from jasper.active_speaker.crossover_v2.prescription_document import (
     DOCUMENT_KIND, SECTION_KINDS, SECTION_PROGRAMS, PrescriptionDocumentRefused, PrescriptionEvidence, blamed_section,
     judge_prescription_document, parse_vary_axis, preview_kind, preview_prescription_document,
-    read_prescription_document, saved_base, section_contract, vary_document,
+    read_prescription_document, section_contract, unnamed_base, vary_document,
 )
 from jasper.active_speaker.crossover_v2.rear_preview import summary_rows
 from jasper.active_speaker.crossover_v2.room_prescription import (
     ROOM_MEDIAN_UNAVAILABLE, RoomMedian, RoomPrescriptionRefused, read_room_median,
 )
 from jasper.active_speaker.crossover_v2.room_views import room_median_sha256
+from jasper.active_speaker.crossover_v2.round_captures import REFUSE_NO_CAPTURES, REFUSE_ROLE_NOT_RECORDED
 from jasper.active_speaker.crossover_v2.round_inputs import (
     RoundInputs, RoundSetRefused, SetTakes, default_out, named_set_id, prescription_sources, resolve_set, round_inputs,
     subject,
@@ -65,7 +65,7 @@ _PREVIEW_SCHEMA = ANSWER_SCHEMAS["check --preview"]
 
 #: A document's top level.
 DOCUMENT = {
-    "kind": DOCUMENT_KIND, "schema": 1, "base": "saved (the applied tune, else the declared tune), or a banked tune's fingerprint or a unique start of it",
+    "kind": DOCUMENT_KIND, "schema": 1, "base": "optional: a tune's fingerprint or a unique start of it; left out, the applied tune, else the declared tune",
     "sections": {"<section>": "{...} sets it, null or {} clears it (driver: its filters; the trims stay), left out keeps the base's"},
     "rationale": "why, in your words",
 }
@@ -87,6 +87,10 @@ def _show_round(args: argparse.Namespace) -> NextCall:
 
 #: Refusals of which set or take the call read: the fix is naming one, not the document.
 _SELECTION_CODES = ("round_set", "round_take", SET_REQUIRED)
+#: A forecast reads one take of each driver and the sum on one clock, played through the base: a round with no
+#: such take is answered by the one speaker run that takes it.
+_NO_BRANCH_TAKE = (REFUSE_NO_CAPTURES, REFUSE_ROLE_NOT_RECORDED)
+_BRANCH_RUN = "branches/express"
 
 
 def _resolving(args: argparse.Namespace, reason: str) -> NextCall:
@@ -169,9 +173,9 @@ def _bound_room_median(source: Path | Mapping[str, Any]) -> tuple[RoomMedian, st
 
 
 def _document_base(document: Mapping[str, Any], root: Path | None) -> tuple[BankedCandidate, Mapping[str, Any] | None]:
-    if document["base"] == "saved":
-        return saved_base()
-    return find_banked_candidate(named_candidate_fingerprint(document["base"], root=root), root=root), None
+    if "base" not in document:
+        return unnamed_base()
+    return named_base(document["base"], root=root), None
 
 
 def _preview_document(
@@ -193,7 +197,8 @@ def _preview_document(
         result = preview_prescription_document(document, round_dir=Path(args.round) if args.round else None,
                                                base=base, evidence=evidence, capture_id=capture_id, cabinet=cabinet)
     except (RoundSetRefused, EvidenceUnavailable) as exc:
-        raise PrescriptionDocumentRefused(exc.reason, blamed_section(document["sections"]), str(exc), evidence=exc.detail) from exc
+        detail = {**exc.detail, "base": base.fingerprint} if exc.reason in _NO_BRANCH_TAKE else exc.detail
+        raise PrescriptionDocumentRefused(exc.reason, blamed_section(document["sections"]), str(exc), evidence=detail) from exc
     return result, subject(inputs, selected, take_ids=None if capture_id is None else [capture_id])
 
 
@@ -237,6 +242,7 @@ def _cmd_vary(args: argparse.Namespace, document: Mapping[str, Any], inputs: Rou
     corners = any(path.split(".")[0] == "topology" for paths, _ in axes for path in paths)
     directory = Path(args.out_dir)
     rows: list[dict[str, Any]] = []
+    refused: list[PrescriptionDocumentRefused] = []
     forecasts: list[tuple[dict[str, Any], float, Mapping[str, Any]]] = []
     read = subject(inputs)
     for index, (values, variant) in enumerate(vary_document(document, axes), 1):
@@ -244,6 +250,7 @@ def _cmd_vary(args: argparse.Namespace, document: Mapping[str, Any], inputs: Rou
             result, read = _preview_document(args, variant, inputs)
         except PrescriptionDocumentRefused as exc:
             rows.append({"out": None, "values": values, "reason": exc.code, "error": exc.error})
+            refused.append(exc)
             continue
         path = directory / f"variant-{index:02d}.json"
         try:
@@ -256,6 +263,13 @@ def _cmd_vary(args: argparse.Namespace, document: Mapping[str, Any], inputs: Rou
         rows.append(row)
         if corners:
             forecasts.append((row, float(variant["sections"]["topology"]["fc_hz"]), result["preview"]["prediction"]))
+    if refused and len(refused) == len(rows):
+        # Every variant failed: the grid is refused once, a refusal of the round (another call answers it) before
+        # the most common refusal of a variant's values.
+        codes = Counter(exc.code for exc in refused)
+        lead = max(codes, key=lambda code: (code in NEXT_CALLS or code in _NO_BRANCH_TAKE, codes[code]))
+        first = next(exc for exc in refused if exc.code == lead)
+        return _document_failure(args, first, evidence={"variants": len(rows), "failed": dict(codes)})
     band = None
     if forecasts:
         band, figures = rank_corners([(fc_hz, prediction) for _, fc_hz, prediction in forecasts])
@@ -282,20 +296,27 @@ def _cmd_preview(args: argparse.Namespace, document: Mapping[str, Any], inputs: 
                   adopted=False, banked=False, next=[_next("check", args.document, *_on(args, read), why="its verdict")])
 
 
-def _document_failure(args: argparse.Namespace, refusal: PrescriptionDocumentRefused, exit_code: int | None = None) -> int:
+def _document_failure(args: argparse.Namespace, refusal: PrescriptionDocumentRefused, exit_code: int | None = None,
+                      *, evidence: Mapping[str, Any] | None = None) -> int:
     if exit_code is None:
         exit_code = {REASON_UNREADABLE: EXIT_UNREADABLE, REASON_UNWRITABLE: EXIT_WRITE_FAILED}.get(refusal.code, EXIT_REFUSED)
     # A refusal of no section and not of the document's shape (a base, the round, the evidence): `schema`
     # cannot resolve it, so the call that can, else status.
     shaped = refusal.section is not None or refusal.code.startswith("prescription_") or refusal.code == REASON_UNREADABLE
-    if not shaped or args.round and refusal.code.startswith(_SELECTION_CODES) or refusal.code in NEXT_CALLS:
+    call: NextCall
+    if refusal.code in _NO_BRANCH_TAKE and (base := refusal.evidence.get("base")):
+        call = ((TUNE, "plan", "--program", _BRANCH_RUN, "--candidates", base),
+                "the forecast needs one take through a saved tune: each driver and the sum, played through the base")
+    elif refusal.evidence.get("field") == "base":
+        call = (TUNE, "status"), "shows the base's id"
+    elif not shaped or args.round and refusal.code.startswith(_SELECTION_CODES) or refusal.code in NEXT_CALLS:
         call = _resolving(args, refusal.code)
     else:
         words = ("schema", refusal.section) if refusal.section in SECTION_KINDS else ("schema",)
         call = (TUNE, *words, *_on(args, {})), "what the section may write"
     # The section a refusal names is one of its facts, so it stays when the call names the next step.
     return failed(exit_code, refusal.code, refusal.failure_detail(), code=refusal.code, next_call=call,
-                  evidence={"section": refusal.section} if refusal.section else None)
+                  evidence={**({"section": refusal.section} if refusal.section else {}), **(evidence or {})} or None)
 
 
 def _cmd_document(args: argparse.Namespace) -> int:

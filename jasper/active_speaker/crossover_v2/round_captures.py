@@ -25,7 +25,6 @@ from jasper.platform.json_fields import finite_float
 
 from ..measurement_programs import POSE_KIND_BEARING, POSE_KIND_SEAT
 from ..commissioning_evidence_store import EVIDENCE_ROOT
-from .contracts import BANKED_TAKE_GLOB
 from .position_cycle import OWN_WINDOW, program_window, take_curve
 from .record_index import measurement_documents, played_graph_fingerprint, take_pose_kind
 from .round_inputs import (
@@ -256,10 +255,7 @@ def _discover_captures(
 ) -> tuple[tuple[PoseCapture, ...], list[_Omission]]:
     round_dir, documents = _capture_documents(Path(round_dir))
     if not documents:
-        raise EvidenceUnavailable(
-            REFUSE_NO_CAPTURES,
-            {"round_dir": str(round_dir), "looked_for": f"{EVIDENCE_ROOT}/artifacts/{BANKED_TAKE_GLOB}"},
-        )
+        raise EvidenceUnavailable(REFUSE_NO_CAPTURES, {"captures": 0})
     captures: list[PoseCapture] = []
     skipped: list[_Omission] = []
     for sidecar, wav, doc, fault in documents:

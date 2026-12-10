@@ -39,7 +39,13 @@ SHELF_UNPLACEABLE = "shelf_without_its_lead"
 OUTSIDE_FIT_BAND = "outside_fit_band"
 
 
-def _defaults(vocabulary: FitVocabulary) -> dict[str, Any]:
+#: The vocabulary a role fits with before its declared fit budget, whose ``max_filters`` and ``max_gain_db``
+#: replace these: the defaults ``fit driver --help`` prints.
+HELP_VOCABULARY = FitVocabulary(allow_boost=True)
+
+
+def brief_defaults(vocabulary: FitVocabulary = HELP_VOCABULARY) -> dict[str, Any]:
+    """A role's whole brief when the brief names nothing: its fit's own values."""
     return {"boost": "admitted" if vocabulary.allow_boost else "none",
             "max_boost_db": vocabulary.max_gain_db if vocabulary.max_boost_db is None else vocabulary.max_boost_db,
             "max_cut_db": vocabulary.max_gain_db, "max_filters": vocabulary.max_filters,
@@ -86,7 +92,7 @@ def driver_brief(raw: Any, vocabularies: Mapping[str, FitVocabulary]) -> dict[st
         own = raw.get(role, {})
         if not isinstance(own, Mapping) or (unknown := sorted(set(map(str, own)) - set(FIELDS))):
             raise BriefRefused(role, f"a role's brief holds brief fields only: {', '.join(FIELDS)}", {"valid": list(FIELDS)})
-        briefs[role] = {**_defaults(vocabulary), **shared, **{field: _field(field, value) for field, value in own.items()}}
+        briefs[role] = {**brief_defaults(vocabulary), **shared, **{field: _field(field, value) for field, value in own.items()}}
     return briefs
 
 

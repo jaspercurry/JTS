@@ -165,7 +165,7 @@ def test_placements_past_the_near_field_read_the_gated_band_their_takes_banked(t
     takes = [_band(take, room=room) for take in (_take("w500", "woofer", 500, 86.0, gate_ms=(5.0,) * 3), mark)]
     write_manifest(bundle, program="nearfield/each", groups=[{"set_id": "nearfield", "capture_basis": {}, "takes": takes}])
 
-    assert tune.main(["view", "nearfield", str(bundle), "--out", str(tmp_path / "nearfield.json")]) == 0
+    assert tune.main(["view", "nearfield", "--round", str(bundle), "--out", str(tmp_path / "nearfield.json")]) == 0
     answer = json.loads(capsys.readouterr().out)
 
     driver, = answer["drivers"]
@@ -193,13 +193,13 @@ def test_a_placement_states_the_band_its_take_banked_and_a_curve_without_one_ref
     out = ["--out", str(tmp_path / "nearfield.json")]
 
     write_manifest(bundle, program="drivers/each", groups=[{"set_id": "drivers", "capture_basis": {}, "takes": [take]}])
-    assert tune.main(["view", "nearfield", str(bundle), *out]) == round_views.EXIT_OK
+    assert tune.main(["view", "nearfield", "--round", str(bundle), *out]) == round_views.EXIT_OK
     driver, = json.loads(capsys.readouterr().out)["drivers"]
     assert driver["placements"][0]["trusted_band"] == banked
 
     write_manifest(bundle, program="drivers/each",
                    groups=[{"set_id": "drivers", "capture_basis": {}, "takes": [take, unbanked]}])
-    assert tune.main(["view", "nearfield", str(bundle), *out]) == round_views.EXIT_REFUSED
+    assert tune.main(["view", "nearfield", "--round", str(bundle), *out]) == round_views.EXIT_REFUSED
     refusal = json.loads(capsys.readouterr().out)
     assert (refusal["code"], {key: refusal["evidence"][key] for key in ("field", "take_id", "window")}) == (
         TAKE_CURVES_NOT_BANKED, {"field": "trusted_band", "take_id": "w1000", "window": "gated"})
@@ -261,7 +261,7 @@ def test_drivers_of_one_size_at_one_placement_are_flagged_when_they_play_apart(
     write_manifest(bundle, program="nearfield/each", groups=[
         {"set_id": take["take_id"], "capture_basis": take["level"], "takes": [take]} for take in takes])
 
-    assert tune.main(["view", "nearfield", str(bundle), "--out", str(tmp_path / "nearfield.json")]) == 0
+    assert tune.main(["view", "nearfield", "--round", str(bundle), "--out", str(tmp_path / "nearfield.json")]) == 0
 
     assert json.loads(capsys.readouterr().out)["level_mismatches"] == ([{
         "role": "woofer", "pose": {"distance_m": 0.015, "kind": "close"}, "spread_db": 6.0,

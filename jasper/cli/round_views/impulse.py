@@ -49,7 +49,7 @@ def _cmd_decay(args: argparse.Namespace) -> int:
 
 
 def _take_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("round_dir", metavar=_ROUND_DIR_METAVAR, help=_ROUND_DIR_HELP)
+    parser.add_argument("--round", dest="round_dir", required=True, metavar=_ROUND_DIR_METAVAR, help=_ROUND_DIR_HELP)
     add_set_argument(parser, take=True)
     parser.add_argument("--role", help="which recorded response: summed, or a driver role the take recorded; "
                                        "default: the set's own")

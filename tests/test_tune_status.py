@@ -678,7 +678,7 @@ def test_missing_setup_keeps_the_person_s_save_step_on_the_run_call(tmp_path, mo
 
     _, answer = _tune([], capsys)
 
-    assert len(answer["next"]) == tuning_status.MAX_NEXT
+    assert len(answer["next"]) == 3
     assert [_setup_words(one)[0] for one in answer["next"][:2]] == ["setup", "setup"]
     assert _local(answer["next"][2]["call"])[0] == "plan" and answer["next"][2]["person"]
 

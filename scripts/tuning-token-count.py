@@ -61,7 +61,7 @@ _FIXTURE_ENV = {
 
 def _document() -> dict[str, Any]:
     """The minimal valid document every run judges, on the base a call takes (ADR-0465)."""
-    return {"kind": "jts_prescription", "schema": 1, "base": "saved", "rationale": "none", "sections": {}}
+    return {"kind": "jts_prescription", "schema": 1, "rationale": "none", "sections": {}}
 
 
 def build_fixture(root: Path) -> Path:

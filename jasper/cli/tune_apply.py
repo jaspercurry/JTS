@@ -15,7 +15,7 @@ from jasper.active_speaker.baseline_profile import applied_previous, applied_pro
 from jasper.active_speaker.candidate_bank import CandidateBankRefusal, named_candidate_fingerprint, publish_authored_candidate
 from jasper.active_speaker.candidate_parts import BaseSource, declared_layer_fingerprints
 from jasper.active_speaker.crossover_v2.prescription_document import (
-    PrescriptionDocumentRefused, judge_prescription_document, reset_prescription_document, saved_base,
+    PrescriptionDocumentRefused, judge_prescription_document, reset_prescription_document, unnamed_base,
 )
 from jasper.active_speaker.crossover_v2.refusal_copy import TIMING_RESET_NOTE
 from jasper.active_speaker.measurement_programs import (
@@ -83,7 +83,7 @@ def run(args: argparse.Namespace) -> int:
 def _reset_tune(args: argparse.Namespace) -> str | int:
     """The base (ADR-0465) with ``--reset``'s sections emptied, judged and banked; or the refusal's exit code."""
     try:
-        base, applied = saved_base()
+        base, applied = unnamed_base()
         trims_db = {role: values["gain_db"] for role, values in (applied.get("corrections") or {}).items()}
         document = reset_prescription_document(keep_timing=args.keep_timing, trims_db=trims_db,
                                                program=None if args.reset == ALL else args.reset)

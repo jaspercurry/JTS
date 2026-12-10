@@ -79,7 +79,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     parser = sub.add_parser(
         "rear-fit", help="the rear branches that realize an acoustic rear/front target on one pair take's woofers",
     )
-    parser.add_argument("round_dir", metavar=_ROUND_DIR_METAVAR, help=_ROUND_DIR_HELP)
+    parser.add_argument("--round", dest="round_dir", required=True, metavar=_ROUND_DIR_METAVAR, help=_ROUND_DIR_HELP)
     add_set_argument(parser, take=True)
     parser.add_argument("--target", required=True,
                         help="an acoustic_targets jts_rear_calibration document (ADR-0318), or - for stdin")

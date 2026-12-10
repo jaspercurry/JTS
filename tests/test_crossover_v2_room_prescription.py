@@ -440,7 +440,7 @@ def _banked_room_views(bank: Path, view: str = "room") -> dict[str, Path]:
 
 def _rerun(capsys: pytest.CaptureFixture[str], bank: Path, view: str, *flags: str) -> Path:
     """Re-run ``view`` on ``bank`` and where it filed its answer."""
-    assert tune.main(["view", view, str(bank), *flags]) == 0
+    assert tune.main(["view", view, "--round", str(bank), *flags]) == 0
     return Path(json.loads(capsys.readouterr().out)["out"])
 
 

@@ -90,6 +90,9 @@ def round_facts(
         "next": [*(one for one in fit if one["call"] not in {row.get("call") for row in missing}),
                  _call("schema", section, "--round", round_id,
                        why=f"prints what the {section} section may hold, its bounds read on this round"),
+                 *([_call("schema", "topology", "--round", round_id, why="the crossover corner and slope: what the "
+                                                                          "topology section may hold")]
+                   if stage == PURPOSE_SPEAKER else []),
                  *([view] if view else [])],
     }
     if detail:
@@ -238,7 +241,7 @@ def _speaker(packet: Mapping[str, Any], round_id: str, unviewed: Mapping[str, st
     if not fits:
         missing.append(_missing("default, repeat_spread_db, crossover_band_spread_db",
                                 "the packet holds no driver fit", _fit_call(packet, "driver", round_id)))
-    return facts, default, missing, _call("view", "frequency", round_id, why="draws each take's response")
+    return facts, default, missing, _call("view", "frequency", "--round", round_id, why="draws each take's response")
 
 
 def _third_octave_points(median: Mapping[str, Any]) -> list[list[Any]]:
@@ -274,7 +277,7 @@ def _room(packet: Mapping[str, Any], round_id: str, unviewed: Mapping[str, str])
             "room_median_sha256": entry.get("room_median_sha256"),
         })
     first = _short((packet.get("room") or [{}])[0].get("set_id"))
-    return {"rooms": rooms}, None, [], _call("view", "room", round_id, "--set", str(first),
+    return {"rooms": rooms}, None, [], _call("view", "room", "--round", round_id, "--set", str(first),
                                              why="the room view: the median and spread at every bin")
 
 
@@ -314,7 +317,7 @@ def _bass(packet: Mapping[str, Any], round_id: str, unviewed: Mapping[str, str],
             })
     first = _short((packet.get("bass") or [{}])[0].get("set_id"))
     return {"takes": takes, "alignment": _alignment(takes, enclosures)}, None, [], _call(
-        "view", "bass", round_id, "--set", str(first), why="the bass view: each take's full response, bands and harmonics")
+        "view", "bass", "--round", round_id, "--set", str(first), why="the bass view: each take's full response, bands and harmonics")
 
 
 def _take_fit(record: Mapping[str, Any], take: Mapping[str, Any]) -> dict[str, Any]:
@@ -374,7 +377,7 @@ def _rear(packet: Mapping[str, Any], round_id: str, unviewed: Mapping[str, str])
         })
     missing = [] if entries else [_missing("rear comparison", "the round banked no rear comparison",
                                            _call("plan", "--program", str(packet.get("preset")), why="plans this run again"))]
-    view = _call("view", "candidates", round_id, why="where the round's candidates differ, pose by pose")
+    view = _call("view", "candidates", "--round", round_id, why="where the round's candidates differ, pose by pose")
     return {"comparisons": entries}, None, missing, view if entries else None
 
 

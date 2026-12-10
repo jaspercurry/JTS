@@ -116,7 +116,7 @@ def _cmd_delay_landscape(args: argparse.Namespace) -> int:
 
 
 def _add_landscape_arguments(child: argparse.ArgumentParser, *, out_name: str) -> None:
-    child.add_argument("bundle_dir", metavar=_BUNDLE_DIR_METAVAR,
+    child.add_argument("--round", dest="bundle_dir", required=True, metavar=_BUNDLE_DIR_METAVAR,
                        help="banked round or its commissioning bundle")
     child.add_argument("--fc-hz", type=float,
                        help="override the banked applied crossover corner")

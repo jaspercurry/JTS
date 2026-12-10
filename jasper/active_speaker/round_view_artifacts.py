@@ -23,9 +23,11 @@ from .tuning_calls import TUNE, tune_call
 
 PROG = tune_call("view")
 TAKES_THIS_ROUND = "<this-round>"
-TAKES_SET = (TAKES_THIS_ROUND, "--set", "<set-id>")
+#: A view names its round as every verb does: ``--round``; a second round ``--b-round``.
+THIS_ROUND = ("--round", TAKES_THIS_ROUND)
+TAKES_SET = (*THIS_ROUND, "--set", "<set-id>")
 TAKES_ONE_TAKE = (*TAKES_SET, "--take", "<take-id>")
-TAKES_BEFORE_ANOTHER = (TAKES_THIS_ROUND, "<other-round>")
+TAKES_BEFORE_ANOTHER = (*THIS_ROUND, "<other-round>")
 
 #: What a tool reads: the round's banked documents, a take's recording (a WAV it
 #: decodes), or files that stay on the laptop (ADR-0353).
@@ -60,7 +62,7 @@ class CatalogRow(NamedTuple):
     """
 
     artifact: str = ""
-    argv: tuple[str, ...] = (TAKES_THIS_ROUND,)
+    argv: tuple[str, ...] = THIS_ROUND
     producer: str | None = None
     programs: tuple[str, ...] = ()
     bookkeeping: tuple[str, ...] = ()
@@ -123,7 +125,7 @@ ARTIFACT_BY_VIEW: dict[str, CatalogRow] = {
         needs="one take by its id; an ungated seat take (room/seat) reads the room",
         avoid="a driver's own ringing or a waterfall; it reads the room's decay by octave",
         answer_fields=("arrival_ms", "bands", "kept_after_onset_ms")),
-    "compare": CatalogRow("compare.json", ("<round-a>", TAKES_THIS_ROUND, "--a-take", "<take-id>", "--b-take", "<take-id>"),
+    "compare": CatalogRow("compare.json", ("--round", "<round-a>", "--b-round", TAKES_THIS_ROUND, "--a-take", "<take-id>", "--b-take", "<take-id>"),
                           schema="jts_compare/3", per_take=True,
         question="How does take B differ from take A, or from a forecast, through one window and smoothing?",
         needs=("two takes by their ids, from one round or two; one take and its comparand (no --a-* flag); "
@@ -195,7 +197,7 @@ ARTIFACT_BY_VIEW: dict[str, CatalogRow] = {
         needs="each woofer's takes alone near its cone (nearfield/each); --band-hz states the band the fit reads",
         avoid="a vented or passive-radiator box, whose low end is not a 2nd-order high-pass",
         answer_fields=("fits",)),
-    "bass-alignment --take": CatalogRow("bass_alignment.json", ("<take-id>", TAKES_THIS_ROUND, "--set", "<set-id>"),
+    "bass-alignment --take": CatalogRow("bass_alignment.json", ("<take-id>", *TAKES_SET),
                                         programs=(PURPOSE_BASS,), schema=_BASS_ALIGNMENT_SCHEMA, per_take=True,
         question="What corner and Q does one bass take's curve fit, as played through its graph and the room?",
         needs="one take of the in-room round by its id (room/seat); a base take plays no bass boost",
@@ -227,7 +229,7 @@ PACKET_FAMILIES = tuple(dict.fromkeys(row.packet for row in map(ARTIFACT_BY_VIEW
 #: the reads of the other tuning CLIs, then the laptop scripts.
 CATALOG: dict[str, CatalogRow] = {
     **{f"{PROG} {name}": row for name, row in ARTIFACT_BY_VIEW.items() if row.producer is None},
-    f"{PROG} repeat --set": CatalogRow("repeat.json", ("<set-id>", TAKES_THIS_ROUND), programs=(PURPOSE_SPEAKER,),
+    f"{PROG} repeat --set": CatalogRow("repeat.json", ("<set-id>", *THIS_ROUND), programs=(PURPOSE_SPEAKER,),
                                        schema=ANSWER_SCHEMAS["repeat --set"],
         question="How much do one set's repeated takes vary in delay, polarity, ripple and trims?",
         needs="one set with two or more takes at one 0°/0° pose, each with its banked analysis (speaker/mark)",

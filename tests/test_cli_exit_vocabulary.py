@@ -165,8 +165,8 @@ _LIST_ROUNDS = ("jts-tune", "status", "--rounds")
     (["view", "frequency", "--bogus"], "usage", set(), ("jts-tune", "view", "frequency", "--help")),
     (["view", "frequency"], "usage", set(), ("jts-tune", "view", "frequency", "--help")),
     (["bogus"], "usage", set(), ("jts-tune", "--help")),
-    (["view", "frequency", "abcd"], "id_ambiguous", {"evidence"}, _LIST_ROUNDS),
-    (["view", "frequency", "no-such-round"], "round_not_found", {"reason"}, _LIST_ROUNDS),
+    (["view", "frequency", "--round", "abcd"], "id_ambiguous", {"evidence"}, _LIST_ROUNDS),
+    (["view", "frequency", "--round", "no-such-round"], "round_not_found", {"reason"}, _LIST_ROUNDS),
 ])
 def test_a_tune_refusal_is_one_object_naming_its_facts_and_the_next_call(
     argv, reason, facts, next_words, tmp_path, monkeypatch, capsys,
@@ -265,7 +265,7 @@ def test_every_tuning_cli_publishes_the_shared_refusal_document(
     ("jasper.cli.tune", ["wait"]),
     ("jasper.cli.tune", ["plan"]),
     ("jasper.cli.tune", ["measure", "--program", "speaker"]),
-    ("jasper.cli.tune", ["view", "frequency", "round-a"]),
+    ("jasper.cli.tune", ["view", "frequency", "--round", "round-a"]),
     ("jasper.cli.tune", ["view", "--round", "round-a"]),
     ("jasper.cli.tune", ["status"]),
     ("jasper.cli.tune", ["status", "--round", "round-a"]),
@@ -342,12 +342,12 @@ def test_document_failures_use_the_shared_contract(module_name, verb, tmp_path, 
         "bass_evidence_unavailable", "bass", "missing takes", evidence={"round_id": "round-1"})
     def refuse(*args, **kwargs):
         raise error
-    monkeypatch.setattr(prescription_document, "saved_base", refuse)
+    monkeypatch.setattr(prescription_document, "unnamed_base", refuse)
     path = tmp_path / "document.json"
-    path.write_text(json.dumps({"kind": "jts_prescription", "schema": 1, "base": "saved",
+    path.write_text(json.dumps({"kind": "jts_prescription", "schema": 1,
                                 "sections": {}, "rationale": "Test a refusal."}))
     module = importlib.import_module(module_name)
-    monkeypatch.setattr(tune_apply if verb == "apply" else tune_document, "saved_base", refuse)
+    monkeypatch.setattr(tune_apply if verb == "apply" else tune_document, "unnamed_base", refuse)
     assert module.main([verb, *(["--reset", "all"] if verb == "apply" else [str(path)])]) == _refusal.EXIT_REFUSED
     printed = capsys.readouterr()
     answer = json.loads(printed.out)
@@ -399,20 +399,20 @@ def _fixture_round(root: Path) -> _FixtureRound:
 
 def _room_grade_argv(round_: _FixtureRound) -> list[str]:
     write_room_median(round_.measured)
-    return ["room-grade", str(round_.measured)]
+    return ["room-grade", "--round", str(round_.measured)]
 
 
 def _directivity_argv(round_: _FixtureRound) -> list[str]:
     takes = [directivity_take(index, pose, level) for index, (pose, level) in enumerate(BASELINE)]
     write_manifest(round_.measured, groups=[{"set_id": "woofer", "capture_basis": {"role": "woofer"}, "takes": takes}])
-    return ["directivity", str(round_.measured), "--set", "woofer"]
+    return ["directivity", "--round", str(round_.measured), "--set", "woofer"]
 
 
 def _repeat_argv(round_: _FixtureRound) -> list[str]:
     for root in (round_.measured, round_.verified):
         write_manifest(root, groups=[{"set_id": root.name, "capture_basis": {"role": "woofer"},
                                       "takes": [mark_take(f"{root.name}-{i}", 0.5 * i) for i in range(2)]}])
-    return ["repeat", str(round_.measured), str(round_.verified)]
+    return ["repeat", "--round", str(round_.measured), str(round_.verified)]
 
 
 def _on_fixture_round(argv: Callable[[_FixtureRound], list[str]]) -> Callable[[pytest.FixtureRequest, Path], list[str]]:
@@ -422,7 +422,7 @@ def _on_fixture_round(argv: Callable[[_FixtureRound], list[str]]) -> Callable[[p
 def _sweep_argv(request: pytest.FixtureRequest, root: Path, poses: int = 3, **takes: Any) -> list[str]:
     impulse = np.zeros(1800)
     impulse[100] = 1.0
-    return ["sweep", str(bank_capture_round(root / "capture", [impulse] * poses, **takes)), "--scope", "round"]
+    return ["sweep", "--round", str(bank_capture_round(root / "capture", [impulse] * poses, **takes)), "--scope", "round"]
 
 
 def _kept_take_argv(view: str) -> Callable[[pytest.FixtureRequest, Path], list[str]]:
@@ -430,7 +430,7 @@ def _kept_take_argv(view: str) -> Callable[[pytest.FixtureRequest, Path], list[s
         impulse = np.random.default_rng(0).normal(0.0, 1e-4, 36_000)
         impulse[12_150] += 1.0
         bundle, doc = bank_kept_impulse_take(root, request.getfixturevalue("monkeypatch"), impulse)
-        return [view, str(bundle), "--take", doc["take_id"]]
+        return [view, "--round", str(bundle), "--take", doc["take_id"]]
     return argv
 
 
@@ -440,7 +440,7 @@ def _compare_argv(request: pytest.FixtureRequest, root: Path) -> list[str]:
     monkeypatch = request.getfixturevalue("monkeypatch")
     a_bundle, a_doc = bank_kept_impulse_take(root / "a", monkeypatch, impulse)
     b_bundle, b_doc = bank_kept_impulse_take(root / "b", monkeypatch, 2 * impulse)
-    return ["compare", str(a_bundle), str(b_bundle), "--a-take", a_doc["take_id"], "--b-take", b_doc["take_id"]]
+    return ["compare", "--round", str(a_bundle), "--b-round", str(b_bundle), "--a-take", a_doc["take_id"], "--b-take", b_doc["take_id"]]
 
 
 def _dsp_levels_argv(request: pytest.FixtureRequest, root: Path) -> list[str]:
@@ -462,7 +462,7 @@ def _nearfield_argv(request: pytest.FixtureRequest, root: Path, kept: bool = Tru
     (bundle / "info.json").write_text(json.dumps({"session_id": bundle.name}))
     takes = [nearfield_take("w15", "woofer", 15, 90.0), nearfield_take("w30", "woofer", 30, 87.9, seed=1)] if kept else []
     write_manifest(bundle, program="nearfield/each", groups=[{"set_id": "nearfield", "capture_basis": {}, "takes": takes}])
-    return ["nearfield", str(bundle)]
+    return ["nearfield", "--round", str(bundle)]
 
 
 def _bass_argv(request: pytest.FixtureRequest, root: Path, scope: str = "candidate", **fields: Any) -> list[str]:
@@ -470,16 +470,16 @@ def _bass_argv(request: pytest.FixtureRequest, root: Path, scope: str = "candida
     path = asyncio.run(bank_take("baseline", scope=scope, **fields))
     record = json.loads((bundle / EVIDENCE_ROOT / "artifacts" / path).read_text())
     write_manifest(bundle, program="bass", groups=[manifest_set([(path, record)], set_id="bass")])
-    return ["bass", str(bundle), "--set", "bass"]
+    return ["bass", "--round", str(bundle), "--set", "bass"]
 
 
 def _distortion_argv(request: pytest.FixtureRequest, root: Path) -> list[str]:
-    return ["distortion", str(bank_driver_take(root, request.getfixturevalue("monkeypatch"))[0])]
+    return ["distortion", "--round", str(bank_driver_take(root, request.getfixturevalue("monkeypatch"))[0])]
 
 
 def _classify_argv(request: pytest.FixtureRequest, root: Path) -> list[str]:
     bundle, _ = feature_bundle(root, resonant_ir(+3.0))
-    return ["classify-features", str(bundle)]
+    return ["classify-features", "--round", str(bundle)]
 
 
 def _applied_calibration(basis: Mapping[str, Any]) -> Any:
@@ -504,7 +504,7 @@ _ROUND_SET_TAKES = frozenset({"round_id", "set_id", "take_ids"})
 #: feed, why not.
 _VIEW_RUN: dict[str, str | _ViewRun] = {
     "repeat": _ViewRun(_on_fixture_round(_repeat_argv)),
-    "candidates": _ViewRun(_on_fixture_round(lambda r: ["candidates", str(r.measured)])),
+    "candidates": _ViewRun(_on_fixture_round(lambda r: ["candidates", "--round", str(r.measured)])),
     "directivity": _ViewRun(
         _on_fixture_round(_directivity_argv),
         frozenset({"reference_pose", "ladder", "smoothing_fraction", "band_hz", "grid", "calibration_id"}),
@@ -537,7 +537,7 @@ _VIEW_RUN: dict[str, str | _ViewRun] = {
         frozenset({"set_id", "take_ids", "candidate_id"}),
         lambda p, a: p["window_ms"] == a["parameters"]["window_ms"]),
     "frequency": _ViewRun(
-        _on_fixture_round(lambda r: ["frequency", str(r.measured)]),
+        _on_fixture_round(lambda r: ["frequency", "--round", str(r.measured)]),
         frozenset({"ref_band_hz", "normalize"}),
         recorded=lambda p, a: all(curve["plot"]["ref_band_hz"] == p["ref_band_hz"]
                                   for run in a["runs"] for curve in run["series"])),
@@ -548,7 +548,7 @@ _VIEW_RUN: dict[str, str | _ViewRun] = {
         _bass_argv, frozenset({"calibration_id"}), frozenset({"set_id", "candidate_id"}),
         lambda p, a: p["calibration_id"] == a["takes"][0]["calibration"]["calibration_id"]),
     "bass-alignment": _ViewRun(
-        lambda request, root: ["bass-alignment", str(nearfield_round(root))], frozenset({"band_hz"}),
+        lambda request, root: ["bass-alignment", "--round", str(nearfield_round(root))], frozenset({"band_hz"}),
         frozenset({"take_ids"}), lambda p, a: p["band_hz"] == a["parameters"]["band_hz"]),
     "dsp-replay": "rendering needs the native DSP binary",
     "dsp-levels": _ViewRun(
@@ -560,11 +560,11 @@ _VIEW_RUN: dict[str, str | _ViewRun] = {
         _on_fixture_round(_room_grade_argv), frozenset({"calibration_id"}), frozenset({"round_id", "set_id"}),
         lambda p, a: p["calibration_id"] == _applied_calibration((a["evidence"] or {}).get("basis") or {})),
     "room": _ViewRun(
-        _on_fixture_round(lambda r: ["room", str(r.seat)]), frozenset({"calibration_id"}),
+        _on_fixture_round(lambda r: ["room", "--round", str(r.seat)]), frozenset({"calibration_id"}),
         _ROUND_SET_TAKES | {"candidate_id"},
         lambda p, a: p["calibration_id"] == _applied_calibration(a["median"]["evidence"]["basis"])),
     "delay-landscape": _ViewRun(
-        _on_fixture_round(lambda r: ["delay-landscape", str(r.bundle), "--fc-hz", "1800"]),
+        _on_fixture_round(lambda r: ["delay-landscape", "--round", str(r.bundle), "--fc-hz", "1800"]),
         frozenset({"fc_hz", "step_us", "path_difference_m", "inverted_role"}), frozenset({"round_id", "take_ids"}),
         lambda p, a: p["step_us"] == a["landscape"]["spec"]["step_us"]),
     "nearfield": _ViewRun(
@@ -780,13 +780,13 @@ def test_every_other_tuning_answer_carries_the_view_envelope(
 def _unanalysed_room_argv(request: pytest.FixtureRequest, root: Path) -> list[str]:
     request.getfixturevalue("monkeypatch").setattr(room_selection, "analyzed_measurements", Mock(
         side_effect=EvidenceUnavailable("take_curves_not_banked", {})))
-    return ["room", str(bank_seat_round(root))]
+    return ["room", "--round", str(bank_seat_round(root))]
 
 
 def _unbanked_frequency_argv(request: pytest.FixtureRequest, root: Path) -> list[str]:
     (root / "bundle").mkdir()
     (root / "bundle" / "info.json").write_text(json.dumps({"session_id": "unbanked"}))
-    return ["frequency", str(root / "bundle")]
+    return ["frequency", "--round", str(root / "bundle")]
 
 
 def _disagreeing_grids_distortion_argv(request: pytest.FixtureRequest, root: Path) -> list[str]:
@@ -798,7 +798,7 @@ def _disagreeing_grids_distortion_argv(request: pytest.FixtureRequest, root: Pat
         return replace(reading, freqs_hz=reading.freqs_hz + 1.0) if segment_id == "sweep_w_rep" else reading
 
     monkeypatch.setattr(harmonic_evidence, "read_segment_distortion", shifted)
-    return ["distortion", str(bank_driver_take(root, monkeypatch)[0])]
+    return ["distortion", "--round", str(bank_driver_take(root, monkeypatch)[0])]
 
 
 def _malformed_distortion_argv(request: pytest.FixtureRequest, root: Path) -> list[str]:
@@ -806,13 +806,13 @@ def _malformed_distortion_argv(request: pytest.FixtureRequest, root: Path) -> li
     record = bank_executor_take(root, request.getfixturevalue("monkeypatch"), raw_record={"graph_scope": "candidate_branches"})
     path, = root.glob("sessions/*/evidence/v1/artifacts/crossover_v2/*/positions/*.json")
     path.write_text(json.dumps({**record, "analysis": {**record["analysis"], "distortion": ["not an object"]}}))
-    return ["distortion", str(next(root.glob("sessions/*")))]
+    return ["distortion", "--round", str(next(root.glob("sessions/*")))]
 
 
 def _ghost_bass_argv(request: pytest.FixtureRequest, root: Path) -> list[str]:
     bundle = request.getfixturevalue("summed_capture_bundle")[0]
     write_manifest(bundle, program="bass", groups=[manifest_set([("ghost.json", {"take_id": "ghost"})], set_id="bass")])
-    return ["bass", str(bundle), "--set", "bass"]
+    return ["bass", "--round", str(bundle), "--set", "bass"]
 
 
 def _disjoint_seats_argv(request: pytest.FixtureRequest, root: Path) -> list[str]:
@@ -824,7 +824,7 @@ def _disjoint_seats_argv(request: pytest.FixtureRequest, root: Path) -> list[str
                                               for index, take in enumerate(selection.takes)))
 
     request.getfixturevalue("monkeypatch").setattr(round_view_builders, "select_seat_takes", disjoint)
-    return ["room", str(bank_seat_round(root))]
+    return ["room", "--round", str(bank_seat_round(root))]
 
 
 def _pre_adr_0359_levels_argv(request: pytest.FixtureRequest, root: Path) -> list[str]:
@@ -841,13 +841,13 @@ _CANNOT_GRADE: dict[str, tuple[Callable[[pytest.FixtureRequest, Path], list[str]
     "bass (no captured take)": (lambda request, root: _bass_argv(request, root, measurement_status="incomplete"),
                                 "measurement_captures_missing"),
     # A band above every woofer's corner cannot place it.
-    "bass-alignment": (lambda request, root: ["bass-alignment", str(nearfield_round(root)), "--band-hz", "150", "300"],
+    "bass-alignment": (lambda request, root: ["bass-alignment", "--round", str(nearfield_round(root)), "--band-hz", "150", "300"],
                        "coverage_short"),
     # Gaps that differ refuse by the woofer's, not by the tweeter's that sorts first.
     "bass-alignment (a woofer with no raw curve)": (
-        lambda request, root: ["bass-alignment", str(unplayed_woofer_round(root))], "take_curves_not_banked"),
-    "candidates": (lambda request, root: ["candidates", str(bank_measure_round(root))], "candidates_no_ladder"),
-    "classify-features": (lambda request, root: ["classify-features", str(feature_bundle(root, flat_ir())[0])],
+        lambda request, root: ["bass-alignment", "--round", str(unplayed_woofer_round(root))], "take_curves_not_banked"),
+    "candidates": (lambda request, root: ["candidates", "--round", str(bank_measure_round(root))], "candidates_no_ladder"),
+    "classify-features": (lambda request, root: ["classify-features", "--round", str(feature_bundle(root, flat_ir())[0])],
                           "classification_no_features_detected"),
     "distortion": (_disagreeing_grids_distortion_argv, "sweep_grids_disagree"),
     "dsp-levels (past the render)": (lambda request, root: [*_dsp_levels_argv(request, root)[:-2], "1", "2"],
@@ -884,7 +884,7 @@ def test_a_view_that_cannot_grade_what_it_read_refuses_by_its_reason(
 _UNREADABLE: dict[str, tuple[Callable[[pytest.FixtureRequest, Path], list[str]], str | None]] = {
     "bass (a take with no record)": (_ghost_bass_argv, None),
     "bass-alignment (a banked curve it cannot parse)": (
-        lambda request, root: ["bass-alignment", str(bass_round(root, [0.0])), "--take", "b0"], None),
+        lambda request, root: ["bass-alignment", "--round", str(bass_round(root, [0.0])), "--take", "b0"], None),
     "distortion (a reading that is not an object)": (_malformed_distortion_argv, "field_not_object"),
 }
 

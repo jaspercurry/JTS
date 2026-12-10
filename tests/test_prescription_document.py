@@ -90,7 +90,8 @@ def bank(tmp_path, monkeypatch):
 
 
 def document(base, sections=None):
-    return {"kind": "jts_prescription", "schema": 1, "base": base,
+    """A document on ``base``, a fingerprint; ``None`` names none, so it is on the tuning base (ADR-0465)."""
+    return {"kind": "jts_prescription", "schema": 1, **({"base": base} if base else {}),
             "sections": sections or {}, "rationale": "Compare the resolved layers."}
 
 
@@ -113,7 +114,7 @@ def test_malformed_vary_axis_is_refused(text):
 
 
 def test_vary_document_copies_the_seed_and_expands_axes_in_product_order():
-    seed = document("saved", {"room": {"filters": [{"gain": 0}, {"gain": 0}], "enabled": False,
+    seed = document(None, {"room": {"filters": [{"gain": 0}, {"gain": 0}], "enabled": False,
                                        "assumptions": ["Keep this text."]}})
     before = deepcopy(seed)
     axes = [parse_vary_axis(text) for text in (
@@ -136,7 +137,7 @@ def test_vary_document_copies_the_seed_and_expands_axes_in_product_order():
     ("room.filters[0].gain", "room"), ("room.filters,room.filters", "room"),
 ])
 def test_vary_document_checks_all_paths_before_yielding(path, section):
-    seed = document("saved", {"room": {"filters": [{"gain": 0}]}})
+    seed = document(None, {"room": {"filters": [{"gain": 0}]}})
     variants = vary_document(seed, [parse_vary_axis("room.filters[0].gain=1,2"), parse_vary_axis(f"{path}=3")])
     with pytest.raises(PrescriptionDocumentRefused) as caught:
         list(variants)
@@ -292,7 +293,7 @@ def test_document_resolves_timing_once(base, monkeypatch, source, saved, verdict
     if not has_round:
         evidence = replace(evidence, round_id="")
     sections = {"alignment": {"delay_us": 100, "basis_delay_us": 0, "basis_artifacts": ["alignment.json"]}} if source == "document" else {"alignment": {}} if source == "cleared" else {}
-    child = judge_prescription_document(document("saved" if base_name == "saved" else base.fingerprint, sections), base=base, evidence=evidence)
+    child = judge_prescription_document(document(None if base_name == "saved" else base.fingerprint, sections), base=base, evidence=evidence)
     assert child.analysis["resolution"]["alignment"] == source
     assert child.alignment == {"document": MeasuredCrossoverAlignment(100, "tweeter", "keep"),
         "cleared": MeasuredCrossoverAlignment(), "saved": MeasuredCrossoverAlignment(22, "tweeter", "keep"),
@@ -823,7 +824,7 @@ def test_a_plain_answer_fits_its_token_budget_and_names_the_next_call(base, bank
         assert tune.build_parser(resolve_rounds=False).parse_args(argv).tune == fingerprint
 
 
-@pytest.mark.parametrize("named, code", [("saved", "measurement_baseline_unavailable"), ("f" * 64, "not_found")])
+@pytest.mark.parametrize("named, code", [(None, "measurement_baseline_unavailable"), ("f" * 64, "not_found")])
 def test_a_refused_base_names_status_not_schema(bank, tmp_path, capsys, named, code):
     """``schema`` cannot resolve a base; status lists the banked tunes a document may name."""
     path = tmp_path / "prescription.json"
@@ -869,7 +870,7 @@ def test_bass_compose_uses_saved_layers_without_reviving_old_candidate(bank, sav
     monkeypatch.setattr(candidate_parts, "load_output_topology_strict", lambda: topology)
     monkeypatch.setattr(candidate_parts, "load_applied_baseline_profile_state", lambda: applied)
     bass = tmp_path / "bass.json"
-    base = "saved" if base_kind == "saved" else publish_authored_candidate(
+    base = None if base_kind == "saved" else publish_authored_candidate(
         candidate_from_applied_profile(topology, applied), root=bank,
     ).fingerprint
     bass.write_text(json.dumps(document(base, {"bass": bass_document(bass_packet)})))
@@ -1091,7 +1092,7 @@ def test_saved_base_preview_and_invalid_composition_banks_no_child(bank, saved_t
     topology, applied = saved_tune
     monkeypatch.setattr(candidate_parts, "load_output_topology_strict", lambda: topology)
     monkeypatch.setattr(candidate_parts, "load_applied_baseline_profile_state", lambda: applied)
-    base_name = "saved" if base_choice == "saved" else publish_authored_candidate(candidate_from_applied_profile(topology, applied), root=bank).fingerprint
+    base_name = None if base_choice == "saved" else publish_authored_candidate(candidate_from_applied_profile(topology, applied), root=bank).fingerprint
     path = tmp_path / "prescription.json"
     path.write_text(json.dumps(document(base_name)))
     assert tune.main(["check", str(path), "--root", str(bank)]) == 0
@@ -1111,7 +1112,7 @@ def test_a_saved_base_judge_reads_the_applied_profile_state_once(saved_tune, mon
     for owner in (candidate_parts, prescription_document_mod):
         monkeypatch.setattr(owner, "load_applied_baseline_profile_state", lambda: (reads.append(1), applied)[1])
 
-    base, state = prescription_document_mod.saved_base()
+    base, state = prescription_document_mod.unnamed_base()
     prescription_document_mod.judge_prescription_document(
         prescription_document_mod.saved_document({"driver": {}}, "Read the state once."), base=base, base_profile=state)
 

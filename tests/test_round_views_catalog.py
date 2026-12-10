@@ -113,7 +113,7 @@ def test_a_rounds_index_and_its_view_list_name_what_reads_it_from_one_function(t
 
     view, = (call["out"] for call in located_calls(root) if call["tool"] == f"{PROG} frequency")
     banked = view.read_bytes()
-    assert tune.main(["view", "frequency", str(root)]) == round_views.EXIT_OK
+    assert tune.main(["view", "frequency", "--round", str(root)]) == round_views.EXIT_OK
     assert "out" not in json.loads(capsys.readouterr().out) and view.read_bytes() == banked
     grade = next(argv for argv in calls if argv[:3] == [*first[:2], "room-grade"])
     assert tune.main(grade[1:]) == round_views.EXIT_OK

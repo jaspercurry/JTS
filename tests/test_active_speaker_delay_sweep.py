@@ -91,7 +91,7 @@ def _bank(
 
 
 def _propose(bundle: Path, capsys, *extra):
-    code = tune.main(["view", "delay-landscape", str(bundle), "--fc-hz", str(FC_HZ), *extra])
+    code = tune.main(["view", "delay-landscape", "--round", str(bundle), "--fc-hz", str(FC_HZ), *extra])
     captured = capsys.readouterr()
     return code, json.loads(captured.out), captured.err
 
@@ -313,7 +313,7 @@ def test_delay_defaults_come_from_the_selected_banked_take(tmp_path, capsys, ove
     bank = bundle.parent.parent
     (bank / "applied-profile.json").write_text(json.dumps(profile))
     flags = ["--fc-hz", "2000", "--take", "lateral", "--inverted-role", "tweeter"] if override else []
-    assert tune.main(["view", "delay-landscape", str(bank), *flags]) == 0
+    assert tune.main(["view", "delay-landscape", "--round", str(bank), *flags]) == 0
     output = _banked(json.loads(capsys.readouterr().out))
     assert output["phase"] == ("lateral" if override else "measure")
     assert output["landscape"]["inverted_role"] == "tweeter"

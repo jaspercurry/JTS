@@ -61,7 +61,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
         help="compare candidates at each held pose and window; read banked frequency curves or in-record curves",
     )
     candidates.add_argument(
-        "round_dir", metavar=_ROUND_DIR_METAVAR, help=_ROUND_DIR_HELP
+        "--round", dest="round_dir", required=True, metavar=_ROUND_DIR_METAVAR, help=_ROUND_DIR_HELP
     )
     candidates.add_argument("--out", default=None, help="write the result here")
     candidates.set_defaults(func=_cmd_candidates)

@@ -311,7 +311,7 @@ def test_compare_with_one_take_reads_its_comparand_by_the_one_rule(
             shutil.rmtree(paths["r"])
             (b_round / "info.json").write_text(json.dumps({"started_at": parse_utc_iso(dates["r"])}))
 
-    code = tune.main(["view", "compare", str(b_round), *flags])
+    code = tune.main(["view", "compare", "--round", str(b_round), *flags])
     answer = json.loads(capsys.readouterr().out)
 
     if expected is None:

@@ -155,7 +155,7 @@ def test_load_banked_round_reads_a_repeat_floor_banked_beside_it(tmp_path):
 def test_cli_frequency_writes_the_shared_web_contract(tmp_path):
 
     round_dir = _make_round_dir(tmp_path, "r1", take=True)
-    rc = tune.main(["view", "frequency", str(round_dir)])
+    rc = tune.main(["view", "frequency", "--round", str(round_dir)])
 
     assert rc == 0
     payload = json.loads((round_dir / "frequency_view.json").read_text())
@@ -175,7 +175,7 @@ def test_cli_frequency_accepts_a_standalone_analysis_document(tmp_path):
         },
     }))
 
-    assert tune.main(["view", "frequency", str(source)]) == 0
+    assert tune.main(["view", "frequency", "--round", str(source)]) == 0
     payload = json.loads((tmp_path / "frequency_view.json").read_text())
     assert payload["runs"][0]["id"] == "analysis"
     assert payload["runs"][0]["series"][0]["kind"] == "analysis"
@@ -187,7 +187,7 @@ def test_cli_frequency_rejects_a_json_document_without_curves(tmp_path, capsys):
     source = tmp_path / "notes.json"
     source.write_text(json.dumps({"notes": "not a measurement"}))
 
-    assert tune.main(["view", "frequency", str(source)]) == cli.EXIT_UNREADABLE
+    assert tune.main(["view", "frequency", "--round", str(source)]) == cli.EXIT_UNREADABLE
     assert json.loads(capsys.readouterr().out)["status"] == "unreadable"
 
 
@@ -208,7 +208,7 @@ def test_cli_reports_the_write_exit_when_the_view_cannot_be_written(tmp_path, ca
     round_dir = _make_round_dir(tmp_path, "r1", take=True)
 
     rc = tune.main(["view", 
-        "frequency", str(round_dir), "--out", str(tmp_path / "no-such-dir" / "o.json"),
+        "frequency", "--round", str(round_dir), "--out", str(tmp_path / "no-such-dir" / "o.json"),
     ])
 
     assert rc == cli.EXIT_WRITE_FAILED
@@ -228,7 +228,7 @@ def test_a_payload_the_strict_writer_rejects_is_not_a_filesystem_problem(
 
     monkeypatch.setattr(cli._common, "write_report", _strict)
 
-    rc = tune.main(["view", "frequency", str(round_dir)])
+    rc = tune.main(["view", "frequency", "--round", str(round_dir)])
 
     assert rc == cli.EXIT_REFUSED
     assert json.loads(capsys.readouterr().out)["status"] == "refused"
@@ -275,7 +275,7 @@ def test_a_view_answers_on_stdout_and_leaves_the_curves_in_its_artifact(tmp_path
 
     round_dir = _make_round_dir(tmp_path, "r1", take=True)
 
-    assert tune.main(["view", "frequency", str(round_dir)]) == cli.EXIT_OK
+    assert tune.main(["view", "frequency", "--round", str(round_dir)]) == cli.EXIT_OK
 
     answer = json.loads(capsys.readouterr().out)
     assert answer["view"] == "frequency"
@@ -357,7 +357,7 @@ def test_cli_gate_sweep_writes_its_report_beside_the_round(gate_sweep_round, set
     expected = {**sweep_round(gate_sweep_round, rungs_ms=[5, 20], take_ids=ids),
                 "schema": cli.ARTIFACT_BY_VIEW["sweep --scope round"].schema}
     flags = ["--set", set_id] if set_id else []
-    rc = tune.main(["view", "sweep", "--scope", "round", str(gate_sweep_round), "--rungs-ms", "5", "20", *flags])
+    rc = tune.main(["view", "sweep", "--scope", "round", "--round", str(gate_sweep_round), "--rungs-ms", "5", "20", *flags])
     assert rc == cli.EXIT_OK
     path = gate_sweep_round / (f"gate_sweep-{set_id}.json" if set_id else "gate_sweep.json")
     assert path.read_bytes() == (render_report(expected) + "\n").encode()
@@ -371,7 +371,7 @@ def test_cli_gate_sweep_out_puts_the_report_where_it_is_told(
 
     elsewhere = tmp_path / "sweep.json"
     rc = tune.main(
-        ["view", "sweep", "--scope", "round", str(gate_sweep_round), "--rungs-ms", "5", "20",
+        ["view", "sweep", "--scope", "round", "--round", str(gate_sweep_round), "--rungs-ms", "5", "20",
          "--out", str(elsewhere)]
     )
 
@@ -386,7 +386,7 @@ def test_cli_gate_sweep_at_hz_reports_the_named_bin(gate_sweep_round):
     from jasper.cli import round_views as cli
 
     rc = tune.main(
-        ["view", "sweep", "--scope", "round", str(gate_sweep_round), "--rungs-ms", "5", "20",
+        ["view", "sweep", "--scope", "round", "--round", str(gate_sweep_round), "--rungs-ms", "5", "20",
          "--at-hz", "800"]
     )
 
@@ -404,7 +404,7 @@ def test_cli_gate_sweep_refusal_names_the_missing_input(tmp_path, capsys):
     from jasper.cli import round_views as cli
 
     root = bank_measure_round(tmp_path)
-    assert tune.main(["view", "sweep", "--scope", "round", str(root)]) == cli.EXIT_REFUSED
+    assert tune.main(["view", "sweep", "--scope", "round", "--round", str(root)]) == cli.EXIT_REFUSED
 
     payload = json.loads(capsys.readouterr().out)
     assert payload["status"] == "refused"
@@ -425,7 +425,7 @@ def test_cli_gate_sweep_names_the_captures_it_left_out(gate_sweep_round, capsys,
         {"capture_id": record.stem, "sidecar": record.name, "reason": REFUSE_CAPTURE_UNREADABLE}
         for record in records
     ]
-    rc = tune.main(["view", "sweep", "--scope", "round", str(gate_sweep_round), "--rungs-ms", "5", "20"])
+    rc = tune.main(["view", "sweep", "--scope", "round", "--round", str(gate_sweep_round), "--rungs-ms", "5", "20"])
 
     payload = json.loads(capsys.readouterr().out)
     if bad == 1:
@@ -447,7 +447,7 @@ def test_cli_gate_sweep_an_unusable_request_is_the_unreadable_exit(
     gate_sweep_round, capsys, argv
 ):
     from jasper.cli import round_views as cli
-    rc = tune.main(["view", "sweep", "--scope", "round", str(gate_sweep_round), *argv])
+    rc = tune.main(["view", "sweep", "--scope", "round", "--round", str(gate_sweep_round), *argv])
 
     assert rc == cli.EXIT_UNREADABLE
     assert not (
@@ -466,7 +466,7 @@ def test_cli_gate_sweep_an_unwritable_out_is_the_write_exit(gate_sweep_round, ca
     blocker.write_text("")
 
     rc = tune.main(
-        ["view", "sweep", "--scope", "round", str(gate_sweep_round), "--rungs-ms", "5", "20",
+        ["view", "sweep", "--scope", "round", "--round", str(gate_sweep_round), "--rungs-ms", "5", "20",
          "--out", str(blocker / "x.json")]
     )
 
@@ -488,7 +488,7 @@ def test_cli_candidates_publishes_the_ladders_named_refusal(tmp_path, capsys):
     from jasper.cli import round_views as cli
 
     assert tune.main(
-        ["view", "candidates", str(bank_measure_round(tmp_path))]
+        ["view", "candidates", "--round", str(bank_measure_round(tmp_path))]
     ) == cli.EXIT_REFUSED
 
     record = json.loads(capsys.readouterr().out)

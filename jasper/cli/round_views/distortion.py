@@ -71,7 +71,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
         help="read the H2/H3 a round's MEASURE and branch takes banked, at the drive each used",
     )
     distortion.add_argument(
-        "bundle_dir", type=Path, metavar=_BUNDLE_DIR_METAVAR,
+        "--round", dest="bundle_dir", required=True, type=Path, metavar=_BUNDLE_DIR_METAVAR,
         help="banked round or its commissioning bundle",
     )
     distortion.add_argument("--out", default=None, help="write the result here")

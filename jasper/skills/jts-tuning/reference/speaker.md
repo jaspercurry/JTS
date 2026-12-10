@@ -5,7 +5,7 @@ to split the speaker from the room. Judge the end result at the seat.
 
 ## Order: structure before response
 
-1. Crossover corner and slope.
+1. Crossover corner and slope (section `topology`).
 2. Timing, polarity and trims.
 3. Linearization filters, last.
 

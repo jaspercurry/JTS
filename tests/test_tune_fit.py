@@ -23,7 +23,8 @@ from jasper.active_speaker.candidate_bank import find_banked_candidate, publish_
 from jasper.active_speaker.candidate_parts import program_charge_db
 from jasper.active_speaker.crossover_v2.prescription_contract import room_analysis_bounds
 from jasper.active_speaker.crossover_v2.record_index import measurement_documents
-from jasper.active_speaker.crossover_v2.room_fit import fit_room, room_brief
+from jasper.active_speaker.crossover_v2.driver_fit import FIELDS as DRIVER_FIELDS, HELP_VOCABULARY, brief_defaults, driver_brief
+from jasper.active_speaker.crossover_v2.room_fit import BRIEF_FIELDS, From, fit_room, room_brief
 from jasper.active_speaker.crossover_v2.room_prescription import (
     ROOM_COMPOSED_TOLERANCE_DB, TAPER_VIOLATED, read_room_median, read_room_prescription,
     room_prescription_response_format,
@@ -157,6 +158,37 @@ def test_a_brief_of_the_wrong_shape_is_refused_by_field(capsys, tmp_path):
         assert answer.get("failed") == failed, brief
         assert answer["next"][0]["call"].startswith(f"sudo {BIN}/{TUNE} fit room"), brief
         assert {"--root", "--base"} <= set(shlex.split(answer["next"][0]["call"])), brief
+
+
+@pytest.mark.parametrize("stage", ["room", "driver"])
+def test_each_stage_s_help_lists_every_field_its_brief_reader_takes(capsys, tmp_path, stage):
+    """``fit <stage> --help`` names each field the stage's default brief holds, and ``fit --help`` names none."""
+    median = read_room_median(_room_median())
+    contract = {"advisory_thresholds": {**room_prescription_response_format()["advisory_thresholds"],
+                                        "band_hz": list(median.band_hz), **room_analysis_bounds(median, {})},
+                "bounds": room_prescription_response_format()["bounds"]}
+    fields = room_brief(None, contract, ("mono",))[0] if stage == "room" else DRIVER_FIELDS
+    with pytest.raises(SystemExit):
+        tune.main(["fit", stage, "--help"])
+    shown = {line.split(":")[0].strip() for line in capsys.readouterr().out.split("BRIEF")[1].split("EXAMPLE")[0].splitlines()[1:]}
+    with pytest.raises(SystemExit):
+        tune.main(["fit", "--help"])
+
+    assert shown - {"", "<role>"} == set(fields) and "BRIEF" not in capsys.readouterr().out
+
+
+def test_an_empty_brief_holds_the_defaults_the_help_prints():
+    """The help's table is the brief readers' own: an empty brief fills each fixed room default from it, and a
+    driver brief with nothing named is the help's vocabulary's own values."""
+    median = read_room_median(_room_median())
+    contract = {"advisory_thresholds": {**room_prescription_response_format()["advisory_thresholds"],
+                                        "band_hz": list(median.band_hz), **room_analysis_bounds(median, {})},
+                "bounds": room_prescription_response_format()["bounds"]}
+    room, _ = room_brief({}, contract, ("mono",))
+    fixed = {field: default for field, (_, default) in BRIEF_FIELDS.items() if not isinstance(default, From)}
+
+    assert fixed and {field: room[field] for field in fixed} == fixed and set(room) == set(BRIEF_FIELDS)
+    assert driver_brief({}, {"woofer": HELP_VOCABULARY})["woofer"] == brief_defaults()
 
 
 def test_a_band_outside_the_coverage_fits_nothing_and_says_so(capsys, tmp_path):

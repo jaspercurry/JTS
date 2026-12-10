@@ -92,7 +92,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
         help="classify a round's features as driver defects, interference, or the room",
     )
     classify.add_argument(
-        "bundle_dir", type=Path, metavar=_BUNDLE_DIR_METAVAR,
+        "--round", dest="bundle_dir", required=True, type=Path, metavar=_BUNDLE_DIR_METAVAR,
         help="banked round or its commissioning bundle",
     )
     classify.add_argument(
