@@ -76,8 +76,7 @@ def round_facts(
         "round": _header(packet, banked_at), "applied": _applied(packet.get("applied") or {}),
         "sets": [_set_row(group) for group in packet.get("sets") or () if group.get("set_id") not in unviewed],
         "stage": stage, "facts": facts, **({"default": default} if default else {}), "missing": missing,
-        "next": [*([_call("fit", section, "--round", round_id, why=f"fits {section} filters to the default brief")]
-                   if section in fit_stages else []),
+        "next": [*([_fit_call(packet, section, round_id)] if section in fit_stages else []),
                  _call("schema", section, "--round", round_id,
                        why=f"prints what the {section} section may hold, its bounds read on this round"),
                  *([view] if view else [])],
@@ -85,6 +84,15 @@ def round_facts(
     if detail:
         answer["detail"] = _detail(packet, stage)
     return answer
+
+
+def _fit_call(packet: Mapping[str, Any], section: str, round_id: str) -> dict[str, str]:
+    """The section's fit call; for a driver section that no kept driver take can feed, the measurement the fit's
+    own refusal names instead."""
+    if section == "driver" and not any(series.get("selected") and series.get("role") not in (None, "summed")
+                                       for series in packet.get("series") or ()):
+        return _call("plan", "--program", str(packet.get("preset")), why="measures a driver take the fit can use")
+    return _call("fit", section, "--round", round_id, why=f"fits {section} filters to the default brief")
 
 
 def _n(value: Any) -> Any:

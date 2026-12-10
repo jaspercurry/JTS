@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import inspect
 import math
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from typing import Any
 
@@ -26,7 +26,7 @@ from jasper.platform.biquad import EVALUABLE_Q_MAX, EVALUABLE_Q_MIN
 
 from ._prescription_common import BlendPrescriptionRefused
 from .driver_prescription import (
-    BOOST_ABOVE_PASSBAND, GAIN_BELOW_PROTECTION_FLOOR, check_driver_bounds, check_protection_floor,
+    BOOST_ABOVE_PASSBAND, GAIN_BELOW_PROTECTION_FLOOR, check_driver_bounds, check_protection_floor, check_shelf_placement,
 )
 from .intervention import CloudFitTerms
 from .room_fit import BOOST_MODES, BriefRefused, brief_band, brief_number
@@ -37,6 +37,8 @@ _MIN_GAIN_DB = float(inspect.signature(design_peq).parameters["min_filter_gain_d
 FIELDS = ("boost", "max_boost_db", "max_cut_db", "max_filters", "q_range", "band_hz", "leave_hz", "stop_at_db")
 #: Why a stretch of a role's radiating band carries no correction: the brief left it, or the envelope's reason.
 LEFT_BY_BRIEF = "left_by_brief"
+#: A shelf the door may no longer place once the judge dropped the Lowshelf lead it trailed.
+SHELF_UNPLACEABLE = "shelf_without_its_lead"
 OUTSIDE_FIT_BAND = "outside_fit_band"
 
 
@@ -99,12 +101,11 @@ def left_bands_hz(brief: Mapping[str, Any]) -> tuple[tuple[float, float], ...]:
 
 
 def briefed(brief: Mapping[str, Any], vocabulary: FitVocabulary, cloud: CloudFitTerms | None,
-            judge: Callable[[tuple[LinearizationFilter, ...]], tuple[LinearizationFilter, ...]],
-            ) -> tuple[FitVocabulary, CloudFitTerms | None]:
+            judge: DoorJudge) -> tuple[FitVocabulary, CloudFitTerms | None]:
     """The vocabulary and cloud one role's brief asks of the fit; the brief's bands leave the envelope empty."""
     low, high = brief["q_range"]
 
-    def held(filters: tuple[LinearizationFilter, ...]) -> tuple[LinearizationFilter, ...]:
+    def clipped(filters: tuple[LinearizationFilter, ...]) -> tuple[LinearizationFilter, ...]:
         # The designer's sub-3 dB peaks take Q 2 whatever the range: the brief's range holds.
         return judge(tuple(replace(one, q=min(max(one.q, low), high)) if one.biquad_type == "Peaking" else one
                            for one in filters))
@@ -112,39 +113,59 @@ def briefed(brief: Mapping[str, Any], vocabulary: FitVocabulary, cloud: CloudFit
     vocabulary = replace(vocabulary, allow_boost=brief["boost"] != "none", boost_checks=brief["boost"] != "any",
                          max_boost_db=brief["max_boost_db"], max_gain_db=brief["max_cut_db"],
                          max_filters=brief["max_filters"], q_range=(low, high), stop_at_db=brief["stop_at_db"],
-                         judge=held)
+                         judge=clipped, held=judge.held)
     if left := left_bands_hz(brief):
         cloud = replace(cloud or CloudFitTerms(), excluded_bands_hz=(*(cloud.excluded_bands_hz if cloud else ()), *left))
     return vocabulary, cloud
 
 
-def door_judge(role: str, passbands: Mapping[str, Any], floors: Mapping[str, float], roles: Sequence[str],
-               verdicts: dict[str, list[dict[str, Any]]], left: Sequence[tuple[float, float]] = (),
-               ) -> Callable[[tuple[LinearizationFilter, ...]], tuple[LinearizationFilter, ...]]:
+class DoorJudge:
     """The driver door's own judgment of each filter in turn, as written (gain toward zero to 0.01 dB, Hz to 0.1,
     Q to 0.001): a boost the protection floor refuses shrinks to the largest gain the door admits; a filter the
-    door refuses otherwise, or a boost it advises on as above the passband, is dropped. So is a filter (a shelf's
-    corner too) in a band the brief leaves. ``verdicts[role]`` holds what it shrank or dropped, with the numbers."""
-    bands = {name: tuple(band) for name, band in passbands.items()}
+    door refuses otherwise, a shelf the door may no longer place (its lead was dropped), or a boost it advises on
+    as above the passband, is dropped. So is a filter (a shelf by its corner) in a band the brief leaves.
+    ``verdicts[role]`` holds what it shrank or dropped, and each boost the fit held below the brief, with the
+    numbers."""
 
-    def refused(chain: list[LinearizationFilter]) -> dict[str, Any] | None:
-        entries = tuple({"role": role, **one.to_dict()} for one in chain)
+    def __init__(self, role: str, passbands: Mapping[str, Any], floors: Mapping[str, float], roles: Sequence[str],
+                 verdicts: dict[str, list[dict[str, Any]]], left: Sequence[tuple[float, float]] = ()) -> None:
+        self.role, self.floors, self.roles, self.verdicts, self.left = role, floors, roles, verdicts, left
+        self.bands = {name: tuple(band) for name, band in passbands.items()}
+        self.pending: list[dict[str, Any]] = []
+
+    def _refused(self, chain: list[LinearizationFilter]) -> dict[str, Any] | None:
+        entries = tuple({"role": self.role, **one.to_dict()} for one in chain)
         try:
-            _, advisories = check_driver_bounds(entries, bands, roles)
-            check_protection_floor(entries, bands, floors)
+            check_shelf_placement(entries)
+        except BlendPrescriptionRefused:
+            return {"code": SHELF_UNPLACEABLE}
+        try:
+            _, advisories = check_driver_bounds(entries, self.bands, self.roles)
+            check_protection_floor(entries, self.bands, self.floors)
         except BlendPrescriptionRefused as exc:
             return {"code": exc.reason, **dict(exc.evidence or {})}
         last = len(chain) - 1
         return next(({"code": one.code, "value": one.value, "limit": one.limit} for one in advisories
                      if one.code == BOOST_ABOVE_PASSBAND and one.at.get("filter") == last), None)
 
-    def judge(filters: tuple[LinearizationFilter, ...]) -> tuple[LinearizationFilter, ...]:
+    @staticmethod
+    def _row(one: LinearizationFilter, kept_db: float | None, verdict: Mapping[str, Any]) -> dict[str, Any]:
+        return {"type": one.biquad_type, "freq_hz": round(one.freq, 1), "gain_db": round(one.gain, 2),
+                "kept_db": None if kept_db is None else round(kept_db, 2), "code": verdict["code"],
+                **{key: round(verdict[key], 2) for key in ("value", "limit", "below_hz") if key in verdict}}
+
+    def held(self, one: LinearizationFilter, kept_db: float | None, code: str, value: float, limit: float) -> None:
+        """A boost the fit's lift stage held below what it wanted, before the door saw the chain."""
+        self.pending.append(self._row(one, kept_db, {"code": code, "value": value, "limit": limit}))
+
+    def __call__(self, filters: tuple[LinearizationFilter, ...]) -> tuple[LinearizationFilter, ...]:
         kept: list[LinearizationFilter] = []
-        verdicts[role] = []
+        rows, self.pending = self.pending, []
+        self.verdicts[self.role] = rows
         for one in filters:
             one = replace(one, freq=round(one.freq, 1), q=round(one.q, 3), gain=math.trunc(one.gain * 100) / 100)
-            verdict: dict[str, Any] | None = ({"code": LEFT_BY_BRIEF} if any(low <= one.freq <= high for low, high in left)
-                       else refused([*kept, one]))
+            verdict: dict[str, Any] | None = ({"code": LEFT_BY_BRIEF} if any(low <= one.freq <= high for low, high in self.left)
+                                              else self._refused([*kept, one]))
             if verdict is None:
                 kept.append(one)
                 continue
@@ -153,16 +174,12 @@ def door_judge(role: str, passbands: Mapping[str, Any], floors: Mapping[str, flo
                 low, high = 0.0, one.gain
                 for _ in range(20):
                     middle = (low + high) / 2
-                    low, high = (middle, high) if refused([*kept, replace(one, gain=middle)]) is None else (low, middle)
+                    low, high = (middle, high) if self._refused([*kept, replace(one, gain=middle)]) is None else (low, middle)
                 shrunk = math.trunc(low * 100) / 100
             if shrunk >= _MIN_GAIN_DB:
                 kept.append(replace(one, gain=shrunk))
-            verdicts[role].append({"freq_hz": one.freq, "gain_db": one.gain, "kept_db": shrunk if shrunk >= _MIN_GAIN_DB else None,
-                                   "code": verdict["code"], **{key: round(verdict[key], 2) for key in ("value", "limit", "below_hz")
-                                                               if key in verdict}})
+            rows.append(self._row(one, shrunk if shrunk >= _MIN_GAIN_DB else None, verdict))
         return tuple(kept)
-
-    return judge
 
 
 def _runs(freqs: np.ndarray, labels: list[str | None]) -> list[dict[str, Any]]:
@@ -180,7 +197,8 @@ def _runs(freqs: np.ndarray, labels: list[str | None]) -> list[dict[str, Any]]:
 def uncorrected_hz(fit: LinearizationFit, envelope: EnvelopeCurve, radiating_hz: tuple[float, float] | None,
                    left: Sequence[tuple[float, float]]) -> list[dict[str, Any]]:
     """The stretches of the role's radiating band the fit left alone, each with why: the brief left it, the
-    envelope allowed no correction there (its reason code), or the fit's own band trim left it out."""
+    envelope allowed no correction there (its reason code), or the fit's own band trim left it out. An excluded
+    band's shoulders, which the cut search also leaves, carry the band's reason."""
     freqs = envelope.freqs_hz
     low, high = radiating_hz or (freqs[0], freqs[-1])
     labels: list[str | None] = []
@@ -195,6 +213,12 @@ def uncorrected_hz(fit: LinearizationFit, envelope: EnvelopeCurve, radiating_hz:
             labels.append(OUTSIDE_FIT_BAND)
         else:
             labels.append(None)
+    for lo, hi in fit.left_alone_hz:  # the core's reason covers the whole feature the fit left alone
+        inside = np.flatnonzero((freqs >= lo) & (freqs <= hi) & (freqs >= low) & (freqs <= high)).tolist()
+        reason = (LEFT_BY_BRIEF if any(labels[at] == LEFT_BY_BRIEF for at in inside)
+                  else ReasonCode.LIMITED_BY_SPATIAL_EXCLUSION.value)
+        for at in inside:
+            labels[at] = reason
     return _runs(freqs, labels)
 
 

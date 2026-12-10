@@ -28,14 +28,14 @@ from jasper.active_speaker.crossover_v2.prescription_document import (
 from jasper.active_speaker.branch_chain import radiating_band_hz
 from jasper.active_speaker.crossover_section import sections_by_role
 from jasper.active_speaker.crossover_v2.driver_fit import (
-    briefed, door_judge, driver_brief, left_bands_hz, repeat_spread_db, role_result, uncorrected_hz,
+    DoorJudge, briefed, driver_brief, left_bands_hz, repeat_spread_db, role_result, uncorrected_hz,
 )
 from jasper.active_speaker.crossover_v2.intervention import LINEARIZATION_MIN_PAIRED_OCCURRENCES
-from jasper.active_speaker.crossover_v2.journey import PHASE_MEASURE
 from jasper.active_speaker.crossover_v2.room_fit import BriefRefused, fit_room, room_brief
 from jasper.active_speaker.crossover_v2.room_prescription import ROOM_MEDIAN_FIELD, RoomPrescriptionRefused
 from jasper.active_speaker.crossover_v2.round_inputs import (
-    RoundSetRefused, named_set_id, named_take_id, prescription_sources, read_run_manifest, round_inputs, with_records,
+    RoundSetRefused, latest_measure_takes, named_set_id, named_take_id, prescription_sources, read_run_manifest,
+    round_inputs, take_order, with_records,
 )
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverCandidateError
 from jasper.active_speaker.measurement_programs import PURPOSE_SPEAKER, REGIME_SUMMED
@@ -172,18 +172,14 @@ def _fit_room(args: argparse.Namespace, raw_brief: Any) -> int:
 
 
 def _kept_driver_takes(manifest: Mapping[str, Any], set_id: str | None) -> tuple[dict[str, str], int]:
-    """Each kept speaker MEASURE take of a driver set, by id, with a set that holds it; and how many takes the
-    driver sets hold."""
-    kept: dict[str, str] = {}
-    takes = set()
-    for group in view_sets(manifest):
-        if (group["capture_basis"].get("role") or REGIME_SUMMED) == REGIME_SUMMED or set_id not in (None, group["set_id"]):
-            continue
-        for take in group["takes"]:
-            takes.add(take["take_id"])
-            if take["selected"] and take.get("phase") == PHASE_MEASURE and take.get("measurement_purpose") == PURPOSE_SPEAKER:
-                kept.setdefault(take["take_id"], group["set_id"])
-    return kept, len(takes)
+    """Each kept speaker take of a driver set, by id in capture order, with a set that holds it; and how many
+    takes the driver sets hold."""
+    rows = [(group, take) for group in view_sets(manifest) for take in group["takes"]
+            if (group["capture_basis"].get("role") or REGIME_SUMMED) != REGIME_SUMMED and set_id in (None, group["set_id"])]
+    latest = latest_measure_takes(rows, key=lambda _, take: (take["take_id"],) if take.get(
+        "measurement_purpose") == PURPOSE_SPEAKER else None)
+    kept = sorted(latest.values(), key=lambda row: take_order(row[1]))
+    return {take["take_id"]: group["set_id"] for group, take in kept}, len({take["take_id"] for _, take in rows})
 
 
 def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
@@ -225,7 +221,7 @@ def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
         verdicts: dict[str, list[dict[str, Any]]] = {}
         vocabularies, clouds = dict(one.vocabularies), dict(one.clouds)
         for role, brief in briefs.items():
-            judge = door_judge(role, passbands, floors, roles, verdicts, left_bands_hz(brief))
+            judge = DoorJudge(role, passbands, floors, roles, verdicts, left_bands_hz(brief))
             vocabularies[role], cloud = briefed(brief, one.vocabularies[role], one.clouds.get(role), judge)
             clouds.update({role: cloud} if cloud is not None else {})
         branches, _, _ = fit_take(replace(one, vocabularies=vocabularies, clouds=clouds), spread_required=False)
@@ -245,17 +241,17 @@ def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
         except OSError as exc:
             return failed(EXIT_WRITE_FAILED, REASON_UNWRITABLE, str(exc))
     sweeps = {role: envelope.n_repeats + 1 for role, envelope in branches.envelopes.items()}
-    spread = min(sweeps.values()) >= LINEARIZATION_MIN_PAIRED_OCCURRENCES
     trust = {role: {"sweeps": sweeps[role],
-                    "repeat_spread_db": repeat_spread_db(branches.envelopes[role], fit) if spread else "no spread",
+                    "repeat_spread_db": repeat_spread_db(branches.envelopes[role], fit)
+                    if sweeps[role] >= LINEARIZATION_MIN_PAIRED_OCCURRENCES else "no spread",
                     "takes": len(fits) if len(fits) == 1 else [
-                        {"take": take.rsplit("_", 1)[-1], "filters": len(other.fits[role].filters),
+                        {"take": take, "filters": len(other.fits[role].filters),
                          "largest_boost_db": max([0.0, *(f.gain for f in other.fits[role].filters)])}
                         for take, other, _ in fits]}
              for role, fit in branches.fits.items()}
     roles_fitted = {role: {**role_result(fit), "uncorrected_hz": uncorrected_hz(
         fit, branches.envelopes[role], radiating.get(role), left_bands_hz(briefs[role])),
-        **({"door": verdicts[role]} if verdicts.get(role) else {})} for role, fit in branches.fits.items()}
+        **({"held": verdicts[role]} if verdicts.get(role) else {})} for role, fit in branches.fits.items()}
     on = [*_on(args, {}), *(("--root", args.root) if args.root else ())]
     fields: dict[str, Any] = {
         "stage": "driver", "take": take_id, "brief": briefs, "driver": section, "roles": roles_fitted, "trust": trust,
@@ -328,5 +324,6 @@ def add_parsers(sub: argparse._SubParsersAction, *, resolve_rounds: bool = True)
         "the door's spread floor and taper. stop_at_db stops the fit when the band's RMS residual is below it and "
         "no peak is past twice it. predicted.brief_band reads each curve about the band's own median, so its "
         "figures differ from the level-normalised extremes. A driver brief's top-level fields set every driver and "
-        "a role's own object overrides them; the driver door judges each filter and shrinks or drops what it refuses. "
+        "a role's own object overrides them; the driver door judges each filter and shrinks or drops what it refuses; a shelf "
+        "is judged by its corner frequency. "
         "A brief that is not JSON, or has an unknown field or a wrong type, exits 2 as a refusal."))

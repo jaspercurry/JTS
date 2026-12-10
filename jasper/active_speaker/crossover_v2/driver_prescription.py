@@ -390,11 +390,11 @@ def _parse_filters(raw: Any) -> tuple[dict[str, Any], ...]:
                 f"filter {position} must name the driver role it belongs to",
             )
         out.append({"role": role.strip(), **peq})
-    _check_shelf_placement(out)
+    check_shelf_placement(out)
     return tuple(out)
 
 
-def _check_shelf_placement(filters: Sequence[dict[str, Any]]) -> None:
+def check_shelf_placement(filters: Sequence[dict[str, Any]]) -> None:
     """The other half of the emitter's filter vocabulary: WHERE a shelf may sit.
 
     ``camilla_yaml`` accepts a shelf leading a role's chain, or a trailing

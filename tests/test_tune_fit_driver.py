@@ -19,10 +19,13 @@ from jasper.active_speaker.bundles import mark_state
 from jasper.active_speaker.candidate_bank import publish_authored_candidate
 from jasper.active_speaker.crossover_v2.planning import analysis_json
 from jasper.active_speaker.crossover_v2.record_index import measurement_documents
-from jasper.active_speaker.crossover_v2.round_inputs import read_run_manifest, round_artifact_dir, round_inputs, with_records
+from jasper.active_speaker.crossover_v2.round_inputs import (
+    PACKET_FILENAME, read_run_manifest, round_artifact_dir, round_inputs, with_records,
+)
 from jasper.active_speaker.crossover_v2.spatial import analysis_curve_records
 from jasper.active_speaker.round_bank import bank_round
 from jasper.active_speaker.round_bookkeeping import run_bookkeeping
+from jasper.active_speaker.round_facts import round_facts
 from jasper.active_speaker.speaker_fit import speaker_fit
 from jasper.active_speaker.tuning_calls import BIN, TUNE
 from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
@@ -49,7 +52,7 @@ SHAPES = {"woofer": _bump(700, 7, 0.18), "tweeter": _bump(5000, 6, 0.15) + _bump
 
 
 def _driver_round(tmp_path: Path, takes: list[dict[str, np.ndarray]], *, sweeps: int = 3,
-                  floor_hz: float | None = None) -> tuple[Path, Path, str]:
+                  floor_hz: float | None = None, tweeter: str = "soft_dome") -> tuple[Path, Path, str]:
     """A banked speaker round whose kept MEASURE takes hold ``takes``' curves; the tune bank root; the base."""
     root = bank_measure_round(tmp_path / "round")
     inputs = round_inputs(root)
@@ -79,7 +82,7 @@ def _driver_round(tmp_path: Path, takes: list[dict[str, np.ndarray]], *, sweeps:
     protection = [{"kind": "highpass", "cutoff_hz": floor_hz, "minimum_slope_db_per_octave": 24.0}] if floor_hz else []
     (root / "design-draft.json").write_text(json.dumps({"topology": mono_output_topology().to_dict(), "manual_settings": {
         "drivers": [{"role": role, "target_id": f"mono:{role}", "measurement_band_hz": band,
-                     "driver_class": "soft_dome" if role == "tweeter" else "unknown",
+                     "driver_class": tweeter if role == "tweeter" else "unknown",
                      **({"required_protection_filters": protection, "recommended_highpass_hz": floor_hz}
                         if role == "tweeter" and protection else {})}
                     for role, band in BANDS.items()]}}))
@@ -175,7 +178,7 @@ def test_a_boost_the_protection_floor_refuses_is_shrunk_or_dropped_and_said(caps
     out = tmp_path / "fitted.json"
     code, answer = _fit(capsys, driver_round, "--brief", '{"boost": "any"}', "--out", str(out))
     assert code == 0, answer
-    (verdict,) = answer["roles"]["tweeter"]["door"]
+    (verdict,) = answer["roles"]["tweeter"]["held"]
     assert verdict["code"] == "driver_gain_below_protection_floor" and verdict["value"] > verdict["limit"]
     assert verdict["kept_db"] is None or verdict["kept_db"] < verdict["gain_db"]
     assert max(entry["gain"] for entry in _filters(answer, "tweeter")) < verdict["gain_db"]
@@ -231,11 +234,16 @@ def test_a_round_with_no_kept_driver_take_is_refused_with_the_count_and_a_plan_c
     assert shlex.split(answer["next"][0]["call"])[2:4] == ["plan", "--program"]
 
 
-def test_facts_names_the_driver_fit_first_for_a_speaker_round(capsys, tmp_path):
+def test_facts_names_the_driver_fit_first_for_a_speaker_round_that_kept_a_driver_take(capsys, tmp_path):
     round_dir, _, _ = _driver_round(tmp_path, [SHAPES])
     code, facts = _run(capsys, "facts", "--round", str(round_dir), "--stage", "speaker")
     assert code == 0, facts
     assert shlex.split(facts["next"][0]["call"])[2:4] == ["fit", "driver"]
+    packet = json.loads((round_dir / PACKET_FILENAME).read_text())
+    for series in packet["series"]:
+        series["selected"] = False
+    unkept = round_facts(packet, banked_at=None, stage="speaker", fit_stages=("driver",))
+    assert shlex.split(unkept["next"][0]["call"])[2:4] == ["plan", "--program"]
 
 
 def test_a_peak_the_fit_may_not_cut_does_not_end_the_search(capsys, tmp_path):
@@ -253,3 +261,40 @@ def test_the_take_named_is_the_take_fitted(capsys, tmp_path):
     _, last = _fit(capsys, driver_round)
     assert (first["take"], last["take"]) == ("take-0", "take-1")
     assert first["driver"] != last["driver"]
+
+
+def test_a_horn_stage_tweeter_left_alone_at_its_lowshelf_corner_hands_over_a_section_the_door_accepts(capsys, tmp_path):
+    falling = np.where(GRID > 6000, -5.0 * np.log2(GRID / 6000), 0.0)
+    driver_round = round_dir, bank, _ = _driver_round(tmp_path, [{**SHAPES, "tweeter": falling + _bump(3500, 4, 0.15)}],
+                                                      tweeter="metal_dome")
+    _, default = _fit(capsys, driver_round)
+    chain = _filters(default, "tweeter")
+    assert (chain[0]["biquad_type"], chain[-1]["biquad_type"]) == ("Lowshelf", "Highshelf")
+    out = tmp_path / "fitted.json"
+    code, answer = _fit(capsys, driver_round, "--brief", json.dumps(
+        {"tweeter": {"leave_hz": [[chain[0]["freq"] * 0.95, chain[0]["freq"] * 1.05]]}}), "--out", str(out))
+    assert code == 0, answer
+    assert not {"Lowshelf", "Highshelf"} & {entry["biquad_type"] for entry in _filters(answer, "tweeter")}
+    assert {(row["type"], row["code"]) for row in answer["roles"]["tweeter"]["held"]} >= {
+        ("Lowshelf", "left_by_brief"), ("Highshelf", "shelf_without_its_lead")}
+    code, checked = _run(capsys, "check", str(out), "--round", str(round_dir), "--root", str(bank))
+    assert code == 0, checked
+
+
+def test_an_excluded_core_takes_its_whole_feature_and_a_peak_elsewhere_is_still_cut(capsys, tmp_path):
+    # A wide feature whose core alone is left; a narrow peak past a dip.
+    shapes = {**SHAPES, "tweeter": _bump(5000, 8, 0.4) + _bump(12000, 6, 0.1) + _bump(9000, -4, 0.12)}
+    code, answer = _fit(capsys, _driver_round(tmp_path, [shapes]), "--brief", '{"tweeter": {"leave_hz": [[4800, 5200]]}}')
+    assert code == 0, answer
+    (left,) = [row["hz"] for row in answer["roles"]["tweeter"]["uncorrected_hz"] if row["reason"] == "left_by_brief"]
+    assert left[0] < 4000 and left[1] > 6500
+    cuts = [entry["freq"] for entry in _filters(answer, "tweeter") if entry["biquad_type"] == "Peaking" and entry["gain"] < 0]
+    assert not any(left[0] <= hz <= left[1] for hz in cuts) and any(10000 <= hz <= 14000 for hz in cuts)
+
+
+def test_a_boost_the_fit_held_back_is_listed_with_its_code_and_numbers(capsys, tmp_path):
+    shapes = {**SHAPES, "tweeter": _bump(5000, 9, 0.15) + _bump(12000, 4, 0.15)}
+    code, answer = _fit(capsys, _driver_round(tmp_path, [shapes]))
+    assert code == 0, answer
+    (row,) = [row for row in answer["roles"]["tweeter"]["held"] if row["code"] == "boost_against_measurement"]
+    assert row["type"] == "Peaking" and row["kept_db"] is None and row["value"] <= row["limit"] == 0.0
