@@ -96,8 +96,25 @@ maximum loudness.
 Use the views that classify features and sweep the gate before you write the
 filters. An unclassified feature is unknown, not harmless.
 
-Write the driver filters from the facts. The round's proposed driver fit
-(`view speaker-fit`) is a start, not an answer. Then review them with `check`:
+Code places the driver filters; you write the brief and judge the result.
+Start from `jts-tune fit driver --round <id>`. The answer prints the whole
+brief it used: those fields are the knobs. Decide the brief from the facts:
+
+- Where to leave the curve alone, and why: a feature that moves with the spot,
+  or a cancellation. Put it in `leave_hz`.
+- How much boost to allow. Spend boost only on a droop every spot shows.
+- When to stop: a correction smaller than the repeat spread is noise.
+
+Read the answer before the filters:
+
+- `trust` shows the fit of each kept take. Do not sign a fit whose filters
+  swing from take to take: take one more take first. With no spread, one
+  sweep cannot show the noise.
+- `uncorrected_hz` is where the fit left the curve alone, and why. It is not
+  an error.
+- `held` lists each filter that was shrunk or dropped, and its code.
+
+You may edit the section by hand before `check`. Then review it with `check`:
 
 - A filter that sits on its boost limit was sized by the limit, not by the
   speaker. Question it.

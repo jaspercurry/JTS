@@ -40,7 +40,7 @@ STEPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("docs measurement", ("cli", "jasper.cli.tune", "docs", "measurement")),
     ("round facts", ("cli", "jasper.cli.tune", "facts", "--round", "{round_id}")),
     ("docs speaker", ("cli", "jasper.cli.tune", "docs", "speaker")),
-    ("view speaker-fit", ("cli", "jasper.cli.tune", "view", "speaker-fit", "{round}")),
+    ("fit driver", ("cli", "jasper.cli.tune", "fit", "driver", "--round", "{round}")),
     ("schema driver", ("cli", "jasper.cli.tune", "schema", "driver", "--round", "{round}")),
     ("check", ("cli", "jasper.cli.tune", "check", "{document}", "--round", "{round}")),
 )
