@@ -24,7 +24,7 @@ from jasper.active_speaker.crossover_v2.contracts import CrossoverV2FlowError
 from jasper.active_speaker.crossover_v2.refusal_copy import NEXT_CALLS, REASON_USER_STOPPED, SETUP_CALLS, CrossoverV2Refused
 from jasper.active_speaker.crossover_v2.round_inputs import round_artifact_dir
 from jasper.active_speaker.measurement_programs import (
-    IN_ROOM_OPTIONS, PURPOSE_ROOM, DriverNotOfferedError, LayoutNotOfferedError, PosesNameALayoutError,
+    PROGRAM_ROWS, DriverNotOfferedError, LayoutNotOfferedError, PosesNameALayoutError, UnknownPresetError,
     available_presets, near_field_drivers, trial_preset,
 )
 from jasper.active_speaker.movers import MOVER_ARM, MOVER_CONFIRMED, MOVERS
@@ -128,8 +128,15 @@ _SHAPE_ERRORS = (LayoutNotOfferedError, PosesNameALayoutError, DriverNotOfferedE
 def _shape_refused(args: argparse.Namespace, exc: Exception) -> int:
     if isinstance(exc, (LayoutNotOfferedError, PosesNameALayoutError, DriverNotOfferedError)):
         return failed(EXIT_REFUSED, exc.reason, exc.detail, code=exc.reason, next_call=_PLAN)
-    return failed(EXIT_REFUSED, getattr(exc, "reason", "program_plan_shape_invalid"), str(exc),
-                  next_call=((TUNE, args.verb, "--help"), "shows the options that state a run"))
+    usage: NextCall = ((TUNE, args.verb, "--help"), "shows the options that state a run")
+    # A program with no preset of its own is measured by its row's start run (ADR-0429, ADR-0431 §3).
+    if isinstance(exc, UnknownPresetError) and (start := next(
+            (row.start for row in PROGRAM_ROWS if row.purpose == exc.preset and row.start), None)):
+        return failed(EXIT_REFUSED, "program_plan_shape_invalid", str(exc),
+                      evidence={"program": exc.preset, "start": {"preset": start[0], "layout": start[1]}},
+                      next_call=[((TUNE, "plan", "--program", start[0], "--layout", start[1]),
+                                  f"{exc.preset} rides on the in-room round: plan its run"), usage])
+    return failed(EXIT_REFUSED, getattr(exc, "reason", "program_plan_shape_invalid"), str(exc), next_call=usage)
 
 
 def _short_preflight(report: PreflightReport) -> dict[str, Any]:
@@ -180,18 +187,15 @@ def _cmd_plan(args: argparse.Namespace) -> int:
         return _shape_refused(args, exc)
     subject, parameters = run_envelope(report.plan)
     short = _short_preflight(report)
-    # A stage designed on the in-room round's set is planned as that round (ADR-0429).
-    rides: dict[str, Any] = {"rides_on": PURPOSE_ROOM} if args.program in IN_ROOM_OPTIONS else {}
     if report.blocking:
         issue = report.blocking_issue
         return failed(EXIT_REFUSED, issue.code, issue.detail, code=issue.code, next_action=issue.next_action,
-                      evidence={**issue.evidence, "subject": subject, "parameters": parameters, **rides, **short},
+                      evidence={**issue.evidence, "subject": subject, "parameters": parameters, **short},
                       next_call=((TUNE, "plan", *words), "checks this run again"
                                  + (f" after: {label[0].lower()}{label[1:]}" if (label := (issue.next_action or {})
                                                                                   .get("label")) else "")))
     return answer("plan", schema=ANSWER_SCHEMAS["plan --program"], subject=subject, parameters=parameters, line="",
-                  **rides, **(report.to_dict() if args.detail else short),
-                  next=[_call("measure", *words, why="starts this run")])
+                  **(report.to_dict() if args.detail else short), next=[_call("measure", *words, why="starts this run")])
 
 
 def _refused(http: int, reason: str, payload: Any, next_call: NextCall, retry: tuple[str, ...] = ()) -> int:

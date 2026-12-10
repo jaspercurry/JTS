@@ -35,11 +35,11 @@ document, which goes through the same judge → compose → apply gates as any o
    the 15 → 30 mm step that gate 2 checks:
 
    ```bash
-   ssh pi@<speaker> "sudo /opt/jasper/.venv/bin/jts-tune view nearfield <round>"   # prints the view's path
+   ssh pi@<speaker> "sudo /opt/jasper/.venv/bin/jts-tune view nearfield --round <round>"   # prints the view's path
    mkdir -p $D && ssh pi@<speaker> "sudo cat <that path>" > $D/nearfield_view.json
    ```
 
-   `sudo /opt/jasper/.venv/bin/jts-tune view bass-alignment <round>` fits each woofer's sealed-box corner and Q (fc,
+   `sudo /opt/jasper/.venv/bin/jts-tune view bass-alignment --round <round>` fits each woofer's sealed-box corner and Q (fc,
    Qtc) from the same curves.
 
 3. **Transfer.** Integrate the solved case to the mic spots on each woofer's axis. Gate 1 (the

@@ -419,13 +419,22 @@ def test_measure_posts_its_request_and_returns_at_once(preflight_ready, door, mo
     assert not any(r.full_url.endswith(wc.STATUS_PATH) for r in opener.requests)
 
 
-@pytest.mark.parametrize(("program", "rides_on"), [("speaker", None), ("room", None), ("bass", "room")])
-def test_a_plan_answers_without_posting(preflight_ready, monkeypatch, capsys, program, rides_on):
-    """Each program status lists plans by its bare name; bass is planned as the in-room round it rides on."""
+def test_a_plan_answers_without_posting(preflight_ready, monkeypatch, capsys):
     opener = _opener()
-    code, body = _tune(["plan", "--program", program], opener, monkeypatch, capsys)
+    code, body = _tune(["plan", "--program", "speaker"], opener, monkeypatch, capsys)
     assert code == 0 and body["schema"] == ANSWER_SCHEMAS["plan --program"] and not body["issues"]
-    assert body.get("rides_on") == rides_on
+    assert not opener.requests
+
+
+def test_a_bare_bass_refuses_and_leads_to_the_in_room_run_it_rides_on(preflight_ready, monkeypatch, capsys):
+    """Bass has no preset of its own (ADR-0431 §3): the refusal's first call plans its program's start run."""
+    opener = _opener()
+    code, refused = _tune(["plan", "--program", "bass"], opener, monkeypatch, capsys)
+    assert (code, refused["code"]) == (1, "program_plan_shape_invalid")
+    words = shlex.split(refused["next"][0]["call"])[2:]
+    code, body = _tune(words, opener, monkeypatch, capsys)
+    assert code == 0 and "bass" in run_preset(body["parameters"]["program"]).purposes
+    assert refused["evidence"]["start"] == {"preset": body["parameters"]["program"], "layout": body["parameters"]["layout"]}
     assert not opener.requests
 
 

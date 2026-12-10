@@ -417,13 +417,16 @@ def test_a_programs_first_plan_serves_it_at_a_layout_its_preset_offers(program) 
     first = mp.first_plan(program)
 
     assert program in first.purposes and first.layout in mp.preset(first.preset).layouts
-    assert first == mp.run_preset(program)
+    if program != mp.PURPOSE_BASS:
+        assert first == mp.preset(program)
 
 
-def test_a_bare_bass_is_the_in_room_round_it_rides_on() -> None:
-    """Bass has no preset of its own: the in-room round measures it, so its bare name is that round's first run
-    (ADR-0429)."""
-    assert mp.run_preset("bass") == mp.run_preset("room/seat", "seat_express")
+def test_a_bare_bass_names_no_preset() -> None:
+    """Bass has no preset of its own: the in-room round measures it, so a bass run refuses as an
+    unknown preset that names the presets there are (ADR-0429, ADR-0431)."""
+    with pytest.raises(mp.UnknownPresetError) as excinfo:
+        mp.run_preset("bass")
+    assert (excinfo.value.preset, excinfo.value.choices) == ("bass", mp.available_presets())
 
 
 def test_the_rear_program_starts_with_one_pair_take_at_the_mark() -> None:
