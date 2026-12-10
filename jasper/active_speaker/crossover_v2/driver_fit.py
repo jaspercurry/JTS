@@ -17,7 +17,6 @@ from typing import Any
 import numpy as np
 
 from jasper.active_speaker.branch_chain import branch_chain_peak_db
-from jasper.active_speaker.linearization_budget import DEFAULT_FIT_BUDGET
 from jasper.active_speaker.linearization_envelope import EnvelopeCurve, ReasonCode
 from jasper.active_speaker.linearization_fit import (
     ENVELOPE_NONZERO_EPS_DB, FitVocabulary, LinearizationFilter, LinearizationFit,
@@ -48,9 +47,10 @@ def _defaults(vocabulary: FitVocabulary) -> dict[str, Any]:
             "q_range": list(vocabulary.q_range), "band_hz": None, "leave_hz": [], "stop_at_db": vocabulary.stop_at_db}
 
 
-def _within(field: str, value: float, low: float, high: float) -> float:
-    if not low <= value <= high:
-        raise BriefRefused(field, f"{field} must lie in {low:g}-{high:g}", {"value": value, "limit": [low, high]})
+def _evaluable_q(value: float) -> float:
+    if not EVALUABLE_Q_MIN <= value <= EVALUABLE_Q_MAX:
+        raise BriefRefused("q_range", f"q_range must lie in {EVALUABLE_Q_MIN:g}-{EVALUABLE_Q_MAX:g}, where the DSP "
+                           "builds a filter faithfully", {"value": value, "limit": [EVALUABLE_Q_MIN, EVALUABLE_Q_MAX]})
     return value
 
 
@@ -60,12 +60,9 @@ def _field(field: str, value: Any) -> Any:
             raise BriefRefused(field, f"boost must be one of {', '.join(BOOST_MODES)}", {"valid": list(BOOST_MODES)})
         return value
     if field == "max_filters":
-        return int(_within(field, brief_number(field, value, integer=True), 1, DEFAULT_FIT_BUDGET[field]))
-    if field == "max_cut_db":
-        return _within(field, brief_number(field, value), _MIN_GAIN_DB, DEFAULT_FIT_BUDGET["max_gain_db"])
+        return int(brief_number(field, value, integer=True))
     if field == "q_range":
-        low, high = brief_band(field, value)
-        return [_within(field, low, EVALUABLE_Q_MIN, EVALUABLE_Q_MAX), _within(field, high, EVALUABLE_Q_MIN, EVALUABLE_Q_MAX)]
+        return [_evaluable_q(one) for one in brief_band(field, value)]
     if field == "band_hz":
         return brief_band(field, value)
     if field == "leave_hz":
@@ -122,11 +119,12 @@ def briefed(brief: Mapping[str, Any], vocabulary: FitVocabulary, cloud: CloudFit
 
 
 def door_judge(role: str, passbands: Mapping[str, Any], floors: Mapping[str, float], roles: Sequence[str],
-               verdicts: dict[str, list[dict[str, Any]]]) -> Callable[[tuple[LinearizationFilter, ...]], tuple[LinearizationFilter, ...]]:
+               verdicts: dict[str, list[dict[str, Any]]], left: Sequence[tuple[float, float]] = (),
+               ) -> Callable[[tuple[LinearizationFilter, ...]], tuple[LinearizationFilter, ...]]:
     """The driver door's own judgment of each filter in turn, as written (gain toward zero to 0.01 dB, Hz to 0.1,
     Q to 0.001): a boost the protection floor refuses shrinks to the largest gain the door admits; a filter the
-    door refuses otherwise, or a boost it advises on as above the passband, is dropped. ``verdicts[role]`` holds
-    what it shrank or dropped, with the door's numbers."""
+    door refuses otherwise, or a boost it advises on as above the passband, is dropped. So is a filter (a shelf's
+    corner too) in a band the brief leaves. ``verdicts[role]`` holds what it shrank or dropped, with the numbers."""
     bands = {name: tuple(band) for name, band in passbands.items()}
 
     def refused(chain: list[LinearizationFilter]) -> dict[str, Any] | None:
@@ -145,7 +143,8 @@ def door_judge(role: str, passbands: Mapping[str, Any], floors: Mapping[str, flo
         verdicts[role] = []
         for one in filters:
             one = replace(one, freq=round(one.freq, 1), q=round(one.q, 3), gain=math.trunc(one.gain * 100) / 100)
-            verdict = refused([*kept, one])
+            verdict = ({"code": LEFT_BY_BRIEF} if any(low <= one.freq <= high for low, high in left)
+                       else refused([*kept, one]))
             if verdict is None:
                 kept.append(one)
                 continue

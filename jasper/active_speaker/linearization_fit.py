@@ -214,9 +214,6 @@ class FitVocabulary:
     judge: Callable[[tuple[LinearizationFilter, ...]], tuple[LinearizationFilter, ...]] | None = field(
         default=None, compare=False)
 
-    def __post_init__(self) -> None:
-        normalise_fit_budget(self.budget_dict())
-
     def budget_dict(self) -> dict[str, Any]:
         return {key: getattr(self, key) for key in DEFAULT_FIT_BUDGET}
 
@@ -493,6 +490,13 @@ def _adaptive_band_trim(
     return fit_lo_idx, fit_hi_idx
 
 
+def _searched(envelope: EnvelopeCurve, measured_db: np.ndarray, target_db: np.ndarray) -> np.ndarray:
+    """``target_db`` where a cut may go; ``measured_db`` in an excluded band (a moving feature, ADR-0430, or a
+    band the brief leaves), so the error there counts as zero and a peak no filter may cut never ends the search."""
+    excluded = envelope.terms.get(ReasonCode.LIMITED_BY_SPATIAL_EXCLUSION)
+    return target_db if excluded is None else np.where(excluded <= 0.0, measured_db, target_db)
+
+
 def _solve_band_mask(
     grid_hz: np.ndarray,
     band_mask: np.ndarray,
@@ -750,7 +754,7 @@ def _hf_continuation_stage(
     hf_peaks: list[LinearizationFilter] = []
     if peaking_slots > 0:
         peqs = design_peq(
-            lowshelf_db, cut_target_db, grid_hz,
+            lowshelf_db, _searched(envelope, lowshelf_db, cut_target_db), grid_hz,
             f_low=fit_lo_hz, f_high=ceiling_hz,
             max_filters=peaking_slots,
             max_cut_db=per_bin_cap_db,
@@ -1286,7 +1290,7 @@ def fit_driver_linearization(
         # level.
         per_bin_cap_db = -np.minimum(vocabulary.max_gain_db, envelope.allowed_depth_db)
         peqs = design_peq(
-            working_db, target_curve_db, grid_hz,
+            working_db, _searched(envelope, working_db, target_curve_db), grid_hz,
             f_low=fit_lo_hz, f_high=fit_hi_hz,
             max_filters=remaining_filters,
             max_cut_db=per_bin_cap_db,

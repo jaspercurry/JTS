@@ -35,7 +35,7 @@ from jasper.active_speaker.crossover_v2.journey import PHASE_MEASURE
 from jasper.active_speaker.crossover_v2.room_fit import BriefRefused, fit_room, room_brief
 from jasper.active_speaker.crossover_v2.room_prescription import ROOM_MEDIAN_FIELD, RoomPrescriptionRefused
 from jasper.active_speaker.crossover_v2.round_inputs import (
-    RoundSetRefused, prescription_sources, read_run_manifest, round_inputs, with_records,
+    RoundSetRefused, named_set_id, named_take_id, prescription_sources, read_run_manifest, round_inputs, with_records,
 )
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverCandidateError
 from jasper.active_speaker.measurement_programs import PURPOSE_SPEAKER, REGIME_SUMMED
@@ -171,13 +171,13 @@ def _fit_room(args: argparse.Namespace, raw_brief: Any) -> int:
                   parameters={"stage": "room", "detail": args.detail}, **fields)
 
 
-def _kept_driver_takes(manifest: Mapping[str, Any]) -> tuple[dict[str, str], int]:
+def _kept_driver_takes(manifest: Mapping[str, Any], set_id: str | None) -> tuple[dict[str, str], int]:
     """Each kept speaker MEASURE take of a driver set, by id, with a set that holds it; and how many takes the
     driver sets hold."""
     kept: dict[str, str] = {}
     takes = set()
     for group in view_sets(manifest):
-        if (group["capture_basis"].get("role") or REGIME_SUMMED) == REGIME_SUMMED:
+        if (group["capture_basis"].get("role") or REGIME_SUMMED) == REGIME_SUMMED or set_id not in (None, group["set_id"]):
             continue
         for take in group["takes"]:
             takes.add(take["take_id"])
@@ -195,7 +195,8 @@ def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
         return failed(EXIT_REFUSED, reason, "this round declares no driver band to fit against; name a speaker round",
                       code=reason, evidence=contract.get("detail"), next_call=_resolving(args, reason))
     manifest = with_records(inputs.session_dir, read_run_manifest(inputs))
-    kept, takes = _kept_driver_takes(manifest)
+    set_id = named_set_id(inputs, args.set) if args.set else None
+    kept, takes = _kept_driver_takes(manifest, set_id)
     if not kept:
         program = str(manifest.get("preset") or "")
         return failed(EXIT_REFUSED, NO_KEPT_DRIVER_TAKE, "this round kept no driver take to fit",
@@ -207,8 +208,12 @@ def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
     passbands, floors = bounds["passbands_hz"], bounds["boost_gain_below_protection_floor"]["floors_hz"]
     roles = required_driver_roles(base.candidate.source_preset.way_count)
     clouds_by_set = design_clouds(manifest)
-    terms = [take_fit_terms(inputs, manifest, set_id, take_id, clouds_by_set=clouds_by_set, sources=sources)
-             for take_id, set_id in kept.items()]
+    chosen = named_take_id(inputs, args.take) if args.take else next(reversed(kept))
+    if chosen not in kept:
+        # A take this round did not keep refuses with its record's verdict.
+        take_fit_terms(inputs, manifest, set_id, chosen, sources=sources)
+    terms = [take_fit_terms(inputs, manifest, held, take_id, clouds_by_set=clouds_by_set, sources=sources)
+             for take_id, held in kept.items()]
     try:
         briefs = driver_brief(raw_brief, terms[-1].vocabularies)
     except BriefRefused as exc:
@@ -220,12 +225,12 @@ def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
         verdicts: dict[str, list[dict[str, Any]]] = {}
         vocabularies, clouds = dict(one.vocabularies), dict(one.clouds)
         for role, brief in briefs.items():
-            judge = door_judge(role, passbands, floors, roles, verdicts)
+            judge = door_judge(role, passbands, floors, roles, verdicts, left_bands_hz(brief))
             vocabularies[role], cloud = briefed(brief, one.vocabularies[role], one.clouds.get(role), judge)
             clouds.update({role: cloud} if cloud is not None else {})
         branches, _, _ = fit_take(replace(one, vocabularies=vocabularies, clouds=clouds), spread_required=False)
         fits.append((one.take_id, branches, verdicts))
-    take_id, branches, verdicts = fits[-1]
+    take_id, branches, verdicts = next(fit for fit in fits if fit[0] == chosen)
     radiating = {role: radiating_band_hz(sections) for role, sections in sections_by_role(list(terms[-1].regions)).items()}
     section = {"filters": [{"role": role, **one.to_dict()} for role, fit in branches.fits.items() for one in fit.filters]}
     document: dict[str, Any] = {"kind": DOCUMENT_KIND, "schema": 1, "base": args.base,
@@ -257,7 +262,7 @@ def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
         "cost": {"composed_boost_db": round(receipt.get("composed_boost_db") or 0.0, 2), "program_charge_db": program_charge_db(candidate)},
         "advisories": receipt.get("advisories", []),
         "next": ([_next("check", str(out), *on, why="its verdict: check the fitted document")] if out else
-                 [_next("fit", "driver", *on, *(("--base", args.base) if args.base != "saved" else ()),
+                 [_next("fit", "driver", *on, *(("--take", args.take) if args.take else ()), *(("--base", args.base) if args.base != "saved" else ()),
                         *(("--brief", args.brief) if args.brief else ()), "--out", "<document.json>",
                         why="write the fitted document, then check it")]),
     }
@@ -311,6 +316,7 @@ def add_parsers(sub: argparse._SubParsersAction, *, resolve_rounds: bool = True)
     command.add_argument("stage", choices=tuple(STAGES), help="the stage to fit")
     command.add_argument("--round", metavar="DIR", type=round_type, help=f"the round to read: {_ROUND_DIR_HELP}")
     add_set_argument(command)
+    command.add_argument("--take", help="driver: the kept take to fit (a unique start of its id); default: the last kept take")
     command.add_argument("--brief", metavar="JSON", help="the brief: JSON, @FILE, or - for stdin; omitted, the default brief")
     command.add_argument("--base", default="saved", help=f"the document's base: {DOCUMENT['base']}")
     command.add_argument("--root", help="tune bank root")

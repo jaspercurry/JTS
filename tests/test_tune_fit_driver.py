@@ -142,8 +142,8 @@ def test_the_default_fit_is_the_views_fit_and_check_accepts_it_with_no_advisory(
 
 
 def _centres(answer: dict[str, Any], role: str) -> list[float]:
-    """The bells' centres: a shelf has none."""
-    return [entry["freq"] for entry in _filters(answer, role) if entry["biquad_type"] == "Peaking"]
+    """Each filter's centre, a shelf's corner too."""
+    return [entry["freq"] for entry in _filters(answer, role)]
 
 
 @pytest.mark.parametrize("brief, holds", [
@@ -153,6 +153,7 @@ def _centres(answer: dict[str, Any], role: str) -> list[float]:
     ({"max_filters": 1}, lambda a: all(len(_filters(a, role)) <= 1 for role in BANDS)),
     ({"q_range": [3, 6]}, lambda a: all(3 <= f["q"] <= 6 for f in a["driver"]["filters"] if f["biquad_type"] == "Peaking")),
     ({"stop_at_db": 4.0}, lambda a: len(a["driver"]["filters"]) <= 4),
+    ({"max_cut_db": 15, "max_filters": 10}, lambda a: a["brief"]["tweeter"]["max_filters"] == 10),
     ({"tweeter": {"leave_hz": [[4000, 6500]]}}, lambda a: not any(4000 <= hz <= 6500 for hz in _centres(a, "tweeter"))),
     ({"tweeter": {"band_hz": [7000, 12000]}}, lambda a: all(7000 <= hz <= 12000 for hz in _centres(a, "tweeter"))),
 ])
@@ -204,7 +205,8 @@ def test_a_role_under_three_sweeps_still_fits_and_says_no_spread(capsys, tmp_pat
     ('{"mid": {"boost": "none"}}', "mid", ["woofer", "tweeter"]),
     ('{"tweeter": {"bogus": 1}}', "tweeter", ["max_filters"]),
     ('{"band_hz": [9000, 300]}', "band_hz", None),
-    ('{"max_filters": 9}', "max_filters", None),
+    ('{"max_filters": -1}', "max_filters", None),
+    ('{"q_range": [0.00001, 8]}', "q_range", None),
     ('{"boost": "maybe"}', "boost", ["none", "admitted", "any"]),
 ])
 def test_a_brief_of_the_wrong_shape_is_refused_by_field(capsys, tmp_path, brief, field, valid):
@@ -234,3 +236,20 @@ def test_facts_names_the_driver_fit_first_for_a_speaker_round(capsys, tmp_path):
     code, facts = _run(capsys, "facts", "--round", str(round_dir), "--stage", "speaker")
     assert code == 0, facts
     assert shlex.split(facts["next"][0]["call"])[2:4] == ["fit", "driver"]
+
+
+def test_a_peak_the_fit_may_not_cut_does_not_end_the_search(capsys, tmp_path):
+    shapes = {**SHAPES, "tweeter": _bump(5000, 9, 0.15) + _bump(12000, 4, 0.15)}
+    code, answer = _fit(capsys, _driver_round(tmp_path, [shapes]), "--brief", '{"tweeter": {"leave_hz": [[4000, 6500]]}}')
+    assert code == 0, answer
+    assert any(10000 <= entry["freq"] <= 14000 and entry["gain"] < 0 for entry in _filters(answer, "tweeter"))
+    assert not any(4000 <= hz <= 6500 for hz in _centres(answer, "tweeter"))
+
+
+def test_the_take_named_is_the_take_fitted(capsys, tmp_path):
+    deeper = {**SHAPES, "tweeter": _bump(5000, 6, 0.15) + _bump(9000, -10, 0.4)}
+    driver_round = _driver_round(tmp_path, [SHAPES, deeper])
+    _, first = _fit(capsys, driver_round, "--take", "take-0")
+    _, last = _fit(capsys, driver_round)
+    assert (first["take"], last["take"]) == ("take-0", "take-1")
+    assert first["driver"] != last["driver"]
