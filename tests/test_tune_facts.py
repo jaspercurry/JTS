@@ -311,10 +311,11 @@ def test_a_packet_that_does_not_parse_is_unreadable(speaker, capsys):
     assert json.loads(capsys.readouterr().out)["code"] == "evidence_unreadable"
 
 
-def test_the_room_stage_names_its_fit_call_first(in_room, capsys):
+def test_the_room_stage_names_the_bass_fit_then_its_own_fit_first(in_room, capsys):
+    """The round holds bass takes, and the bass target is chosen before a room fit is accepted."""
     assert tune.main(["facts", "--round", str(in_room), "--stage", "room"]) == EXIT_OK
     calls = [entry["call"] for entry in json.loads(capsys.readouterr().out)["next"]]
-    assert calls[:2] == [f"{_INSTALLED}fit room --round {in_room.name}",
+    assert calls[:3] == [f"{_INSTALLED}fit bass --round {in_room.name}", f"{_INSTALLED}fit room --round {in_room.name}",
                          f"{_INSTALLED}schema room --round {in_room.name}"]
     for call in calls:
         _parses(call)
