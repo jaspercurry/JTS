@@ -339,8 +339,7 @@ def _check_bounds(
                 f"only cut (gain <= {PRESCRIPTION_MAX_GAIN_DB:g} dB). Propose a "
                 "boost in the driver section, when the contract offers it",
                 field=f"filters[{position}].gain",
-                gain_db=gain,
-                max_gain_db=PRESCRIPTION_MAX_GAIN_DB,
+                value=gain, limit=PRESCRIPTION_MAX_GAIN_DB, unit="dB",
             )
         # Past these edges the emitter refuses the corner and the evaluator
         # clamps or loses the filter. See ADR-0374.

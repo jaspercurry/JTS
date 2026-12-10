@@ -796,7 +796,7 @@ def test_a_positive_gain_refuses_once_naming_the_field_and_the_bound(packet, fil
     with pytest.raises(BlendPrescriptionRefused) as excinfo:
         _gate(packet, _document(filters, packet))
     assert (excinfo.value.reason, excinfo.value.evidence) == ("boost_route_unavailable", {
-        "field": f"filters[{position}].gain", "gain_db": filters[position]["gain"], "max_gain_db": 0.0,
+        "field": f"filters[{position}].gain", "value": filters[position]["gain"], "limit": 0.0, "unit": "dB",
     })
 
 
