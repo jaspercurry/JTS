@@ -495,6 +495,7 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
         "candidate_malformed": "The candidate is malformed, so it cannot be read.",
         "composition_base_required": "The document names no base: it needs a banked candidate fingerprint, or saved.",
         "gate_sweep_mixed_graphs": "The takes played more than one candidate or graph, so their windows cannot compare.",
+        "no_previous_tune": "Nothing was applied before this tune, so there is no tune to undo to.",
     },
     ("measure_bass", "Measure a bass round"): {
         "bass_evidence_unavailable": "The round banked no bass reading for this prescription.",
