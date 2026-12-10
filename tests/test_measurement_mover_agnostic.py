@@ -21,10 +21,9 @@ ENGINE_ROOTS: tuple[str, ...] = (
 )
 
 # The front ends. `jasper.turntable` owns the USB turntable adapter;
-# `arm_walk` and `angle_capture*` are the arm ladder's Python modules, which
-# live under BOTH `jasper/active_speaker/` and `jasper/cli/` — so the match is
-# on the module's own name at any position in the dotted path, never on a
-# single package prefix.
+# `arm_walk` and `angle_capture*` are the arm ladder's Python modules, so the
+# match is on the module's own name at any position in the dotted path, never
+# on a single package prefix.
 #
 # `angle_capture` is matched by prefix so a new helper cannot walk straight
 # through the guard.
@@ -39,7 +38,6 @@ FORBIDDEN_HEADS: tuple[tuple[str, ...], ...] = (
 ARM_MODULES_THAT_MUST_EXIST: tuple[str, ...] = (
     "jasper/active_speaker/arm_walk.py",
     "jasper/active_speaker/angle_capture.py",
-    "jasper/cli/angle_capture.py",
     "jasper/web/__init__.py",
     "jasper/turntable/jts_turntable.py",
 )

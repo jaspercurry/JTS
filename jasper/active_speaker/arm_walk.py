@@ -516,16 +516,9 @@ class LoopbackSession(WizardClient):
 
 
 class Trail:
-    """One call, two surfaces: an ``event=arm_walk.*`` line and a JSONL row.
+    """The walk's ``event=arm_walk.*`` lines, each carrying the joined session id."""
 
-    Both carry the SAME fields from the same call site, so the journal and the
-    trail can never disagree about a number, and a run is reconstructable
-    mechanically from either.
-    """
-
-    def __init__(self, path: Path | None = None, *, clock: Callable[[], float] = time.time):
-        self._handle = open(path, "a", buffering=1, encoding="utf-8") if path else None
-        self._clock = clock
+    def __init__(self) -> None:
         self.session_id = ""
 
     def join(self, session_id: str) -> None:
@@ -534,16 +527,7 @@ class Trail:
             self.emit("joined")
 
     def emit(self, action: str, *, level: int = logging.INFO, **fields: Any) -> None:
-        fields = {**fields, "session_id": self.session_id}
-        log_event(logger, f"arm_walk.{action}", level=level, **fields)
-        if self._handle is not None:
-            row = {"t": round(self._clock(), 3), "event": action, **fields}
-            self._handle.write(json.dumps(row, default=str) + "\n")
-
-    def close(self) -> None:
-        if self._handle is not None:
-            self._handle.close()
-            self._handle = None
+        log_event(logger, f"arm_walk.{action}", level=level, **fields, session_id=self.session_id)
 
 
 # --------------------------------------------------------------------------- #
@@ -595,7 +579,6 @@ class RunOwnedArm:
         except BaseException as exc:  # noqa: BLE001 -- worker faults belong in the answer
             self._error = type(exc).__name__
         finally:
-            self._walk._trail.close()
             self._finished.set()
 
     def finish(self) -> dict[str, Any]:

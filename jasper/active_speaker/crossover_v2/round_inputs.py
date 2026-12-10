@@ -684,7 +684,7 @@ def subject(
     inputs: RoundInputs | None, selected: SetTakes | None = None, *, set_id: str | None = None,
     take_ids: Iterable[str] | None = None, candidate_id: str | None = None,
 ) -> dict[str, Any]:
-    """What an answer read, by the catalog's ids (``jasper-round list``); an id
+    """What an answer read, by the catalog's ids (``jts-tune status --rounds``); an id
     that does not apply, or a live bundle no bank holds, is absent (ADR-0344 §2)."""
     banked = bank_of(inputs) if inputs is not None else None
     if selected is not None:

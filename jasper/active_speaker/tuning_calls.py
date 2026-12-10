@@ -13,8 +13,6 @@ BIN = "/opt/jasper/.venv/bin"
 
 #: The one tuning program (ADR-0460).
 TUNE = "jts-tune"
-#: The tuning program not yet moved into ``jts-tune`` (plan #6400): its name is said here only.
-ROUND = "jasper-round"
 
 
 def program_call(program: str, *words: str, installed: bool = False) -> str:

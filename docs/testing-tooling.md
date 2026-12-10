@@ -441,8 +441,8 @@ tuning CLI.
 
 - `jts-tune plan`, `measure` and `wait` plan, run and trial measurements and
   bank their rounds. See `jts-tune --help`.
-- `jasper-round` lists and shows rounds and applies candidates. See
-  `jasper-round --help`.
+- `jts-tune status --rounds` lists rounds, `jts-tune facts` shows one, and
+  `jts-tune apply` applies a tune. See `jts-tune --help`.
 - `jts-tune view` reads the evidence of a banked round. See
   `jts-tune view --help`.
 - `jts-tune schema`, `check` and `save` print what a prescription document

@@ -21,12 +21,13 @@ from jasper.active_speaker.measurement_programs import (
     PROGRAM_ROWS, PURPOSE_SPEAKER, RUNNABLE_PROGRAMS, first_plan,
 )
 from jasper.active_speaker.tuning_calls import TUNE, tune_call
-from jasper.active_speaker.wizard_client import CSRF_PAGE_PATH, REASON_ANSWER_LOST, WizardClient, apply_by_fingerprint
+from jasper.active_speaker.wizard_client import (
+    CSRF_PAGE_PATH, REASON_ANSWER_LOST, WizardClient, apply_by_fingerprint, connection_args,
+)
 from jasper.audio_measurement.bundles import BundleError
 from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE
 
 from ._refusal import EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, NextCall, answer, failed, speaker_refused
-from .round import connection_args
 
 VERBS = ("apply",)
 #: ``--reset all`` resets every stage.

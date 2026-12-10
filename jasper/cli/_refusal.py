@@ -25,14 +25,17 @@ import textwrap
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Iterable, Iterator, Mapping, Sequence, TypeVar
+from typing import TYPE_CHECKING, Any, Callable, Collection, Iterable, Iterator, Mapping, Sequence, TypeVar
 
+from jasper.active_speaker.state_paths import baseline_profile_state_path
 from jasper.active_speaker.tuning_calls import TUNE, program_call
 from jasper.active_speaker.wizard_client import error_of
+from jasper.audio_measurement.household_mic import household_mic_path
+from jasper.audio_routes.output_topology_store import topology_path
 
 from ._report import render_report
 
-if TYPE_CHECKING:  # type only: the catalog loads NumPy, and jasper-round list stays light (ADR-0393)
+if TYPE_CHECKING:  # type only: the catalog loads NumPy (ADR-0393)
     from jasper.active_speaker.round_view_artifacts import CatalogRow
 
 _T = TypeVar("_T")
@@ -186,7 +189,7 @@ def answer(
 
 def _registered_action(*codes: str | None) -> Mapping[str, Any] | None:
     """The next action ``REASON_REGISTRY`` holds for the first of ``codes`` that has one (ADR-0300)."""
-    from jasper.active_speaker.crossover_v2.refusal_copy import REASON_REGISTRY  # lazy: import cost (NumPy); jasper-round's parser and reads stay light (ADR-0393, tests/test_cli_round.py)
+    from jasper.active_speaker.crossover_v2.refusal_copy import REASON_REGISTRY  # lazy: import cost (NumPy, ADR-0393)
 
     return next((spec.next_action for code in codes if code and (spec := REASON_REGISTRY.get(code)) and spec.next_action), None)
 
@@ -300,6 +303,21 @@ def refuse_unreadable_paths(paths: Iterable[Path], *, next_call: NextCall | None
         except OSError:
             pass
     return None
+
+
+#: The speaker's local state the tuning CLIs read, each resolved at call time.
+LOCAL_STATE_PATHS = (topology_path, baseline_profile_state_path, household_mic_path)
+
+
+def refuse_unreadable_state(command: str, no_state: Collection[str] = (), *, next_call: NextCall | None = None) -> int | None:
+    """The refusal exit code when this user cannot read the speaker's local state, else ``None``.
+
+    The tuning CLIs call it at entry with their verb. A verb in ``no_state`` reads none of that state and is
+    never refused.
+    """
+    if command in no_state:
+        return None
+    return refuse_unreadable_paths((resolve() for resolve in LOCAL_STATE_PATHS), next_call=next_call)
 
 
 #: A next action the refused call answers itself, with one more flag that states the person's word: the call
