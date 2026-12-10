@@ -670,7 +670,7 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
         "status_unavailable": "The speaker gave no run status.",
     },
     ("stop_audition", "Set the rear compare back to Normal on the speaker page"): {
-        "audition_restore_failed": "The reduced graph still plays, and the applied graph did not reload.",
+        "audition_restore_failed": "The compare graph still plays, and the applied graph did not reload.",
     },
     ("name_set", "Name a set this round banked"): {
         "round_set_unknown": "Select a set listed in the run manifest.",

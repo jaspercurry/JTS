@@ -105,7 +105,7 @@ def read_audition_state(path: str | Path | None = None) -> dict[str, Any] | None
         or payload.get("layer") != AUDITION_LAYER_REAR_COMPARE
         or not isinstance(payload.get("token"), str)
         or type(payload.get("owner_pid")) is not int
-        or payload.get("state") not in (None, "on", "off")
+        or payload.get("state") not in ("on", "off")
         or type(payload.get("deadline_at")) not in (int, float)
         or not math.isfinite(payload["deadline_at"])
     ):
@@ -186,7 +186,7 @@ async def _put_back(cam: Any, anchor: str) -> None:
         cam,
         Path(anchor).read_text(encoding="utf-8"),
         refusal=(
-            "the reduced graph was played but the applied graph could not be "
+            "the compare graph was played but the applied graph could not be "
             f"reloaded from {anchor}; reapply the speaker profile before "
             "playing audio"
         ),
@@ -311,7 +311,7 @@ async def start_audition(
             await _swap_running_graph(
                 cam,
                 yaml_text,
-                refusal="CamillaDSP rejected the reduced graph",
+                refusal="CamillaDSP rejected the compare graph",
             )
             started_at = float(clock())
             state = {
@@ -367,7 +367,7 @@ async def stop_audition(
 
     The presence of the FILE decides whether there is anything to stop, not
     whether it parses: a record this build cannot read still means the speaker
-    is on somebody's reduced graph, and refusing to restore it would be the
+    is not on its applied graph, and refusing to restore it would be the
     worst possible reading of a corrupt byte.
     """
 
@@ -401,7 +401,7 @@ async def stop_audition(
             # by hand, and the upstream sentence names what went wrong. Picking
             # one drops whichever half the reader was missing.
             detail = (
-                "the reduced graph is still playing and the applied graph "
+                "the compare graph is still playing and the applied graph "
                 f"could not be reloaded from {anchor}"
             )
             raise AuditionRefused(
@@ -490,8 +490,7 @@ async def set_compare_state(state: str, *, cam: Any, trim_db: float) -> dict[str
 
 async def recover_web_audition(cam: Any) -> None:
     state = read_audition_state()
-    if (state and state["layer"] == AUDITION_LAYER_REAR_COMPARE
-            and state.get("owner_pid") != os.getpid()):
+    if state and state.get("owner_pid") != os.getpid():
         await stop_audition(cam=cam, expect_token=state["token"])
 
 
