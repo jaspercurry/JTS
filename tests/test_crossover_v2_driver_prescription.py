@@ -33,6 +33,7 @@ from jasper.active_speaker.branch_chain import (
     radiating_band_hz,
 )
 from jasper.active_speaker.crossover_v2 import driver_prescription as dp
+from jasper.active_speaker.crossover_v2.driver_fit import door_judge
 from jasper.active_speaker.crossover_v2._prescription_common import SECTION_PRESCRIPTION_MAX_BYTES
 from jasper.active_speaker.branch_target import SIGNIFICANT_GAIN_DB, STOPBAND_GAIN_MARGIN_OCTAVES, branch_target
 from jasper.active_speaker.linearization_envelope import compose_envelope
@@ -74,7 +75,7 @@ from jasper.active_speaker.crossover_v2.feature_classification import (
 from jasper.active_speaker.driver_safety import driver_passbands_from_safety_profile
 from jasper.active_speaker.measured_crossover_candidate import linearization_filters_by_role
 from jasper.active_speaker.linearization_fit import (
-    MAX_FILTERS_PER_DRIVER,
+    MAX_FILTERS_PER_DRIVER, LinearizationFilter,
 )
 from jasper.platform.biquad import RESPONSE_SAMPLE_RATE_HZ, SHELF_Q
 from jasper.platform.json_fields import as_mapping
@@ -993,8 +994,41 @@ def test_a_role_with_no_declared_floor_keeps_the_corner_test_alone():
 def test_the_floor_bound_reads_the_floor_when_the_band_edge_is_below_it():
     """ADR-0462: a bell between the band edge and the floor counts with its full gain, whatever the corner test does."""
     with pytest.raises(BlendPrescriptionRefused) as excinfo:
-        dp.check_protection_floor((_boost(freq=1800.0, q=30.0, gain=20.0),), _BANDS, {"tweeter": 3000.0})
+        dp.check_protection_floor((_boost(freq=1800.0, q=30.0, gain=20.0),), {"tweeter": 3000.0})
     assert excinfo.value.reason == dp.GAIN_BELOW_PROTECTION_FLOOR
+
+
+@pytest.mark.parametrize("edge_hz", [2000.0, 2500.0, 3200.0, 5000.0])
+@pytest.mark.parametrize(("boost", "floors", "reason"), [
+    pytest.param((5000.0, 1.4, 6.0), {"tweeter": 2500.0}, None, id="gains only above floor/sqrt2: admitted"),
+    pytest.param((3000.0, 4.0, 6.0), {"tweeter": 2500.0}, None, id="centred below the edge: admitted, advised"),
+    pytest.param((5000.0, 0.7, 6.0), {"tweeter": 2500.0}, dp.GAIN_BELOW_PROTECTION_FLOOR,
+                 id="gains below floor/sqrt2: refused"),
+    pytest.param((5000.0, 0.7, 6.0), {}, None, id="no declared floor: no second test"),
+])
+def test_the_floor_bound_reads_the_declared_floor_whatever_the_band(edge_hz, boost, floors, reason):
+    """ADR-0473: the door, and the driver fit's judge for a boost centred in the band, measure from
+    floor ÷ 2^margin whatever the band's low edge (the fit's judge refuses a boost below the band)."""
+    freq, q, gain = boost
+    passbands = {**_BANDS, "tweeter": (edge_hz, 20000.0)}
+    if freq >= edge_hz:
+        verdicts: dict[str, list[dict[str, Any]]] = {}
+        door_judge("tweeter", passbands, floors, SPEAKER_ROLES, verdicts, {"band_hz": None, "leave_hz": []})(
+            (LinearizationFilter("Peaking", freq, q, gain),))
+        assert [one["code"] for one in verdicts["tweeter"]] == ([] if reason is None else [reason])
+
+    def judge() -> Any:
+        return read_driver_prescription(
+            _document([_boost(freq=freq, q=q, gain=gain)], {"packet_fingerprint": "fp"}), packet_fingerprint="fp",
+            passbands_hz=passbands, incumbent_filters=None, speaker_roles=SPEAKER_ROLES, protection_floors_hz=floors)
+    if reason is None:
+        codes = [one["code"] for one in judge().to_dict()["advisories"]]
+        assert codes == ([dp.BOOST_BELOW_PASSBAND] if freq < edge_hz else [])
+        return
+    with pytest.raises(BlendPrescriptionRefused) as excinfo:
+        judge()
+    assert excinfo.value.reason == reason
+    assert excinfo.value.evidence["below_hz"] == pytest.approx(2500.0 * 2.0 ** -STOPBAND_GAIN_MARGIN_OCTAVES)
 
 
 _BELOW_EDGE = {"recommended_highpass_hz": 1200.0, "measurement_band_hz": [1600, 20000]}
