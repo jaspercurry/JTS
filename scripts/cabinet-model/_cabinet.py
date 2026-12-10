@@ -73,7 +73,7 @@ SIDES = {"front": "bearing", "behind": "behind"}
 
 
 def nearfield_raw(views: Sequence[Path]) -> dict[str, dict[str, Any]]:
-    """Each woofer's raw curve at its nearest distance, from `jasper-round-views nearfield`; a later
+    """Each woofer's raw curve at its nearest distance, from `jts-tune view nearfield`; a later
     view's curve replaces an earlier one's for each woofer it has (a re-run after a fix)."""
     curves: dict[str, Any] = {}
     for view in views:
@@ -88,7 +88,7 @@ def nearfield_raw(views: Sequence[Path]) -> dict[str, dict[str, Any]]:
 
 
 def farfield_takes(view: Mapping[str, Any], mic_m: float) -> dict[tuple[str, str], dict[str, Any]]:
-    """Each woofer's take alone in front and behind, from a `jasper-round-views nearfield` view: the
+    """Each woofer's take alone in front and behind, from a `jts-tune view nearfield` view: the
     placement nearest mic_m, its raw curve and the shortest gate of the raw's takes, or what is
     `missing` (no_placement, no_raw, not_gated)."""
     gates = {take["take_id"]: take.get("gate") or {} for take in view["takes"]}

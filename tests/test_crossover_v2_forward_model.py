@@ -38,12 +38,8 @@ from jasper.audio_measurement.program_analysis import (
     MeasurementPriors,
     analyze_program_capture,
 )
-from jasper.cli import crossover_prescriber
-from jasper.cli.round_views import (
-    ARTIFACT_BY_VIEW,
-    build_parser,
-    main as cli_main,
-)
+from jasper.cli import crossover_prescriber, tune
+from jasper.cli.round_views import ARTIFACT_BY_VIEW
 
 from tests.crossover_v2_fixtures import bank_capture_round, capture_record
 from tests.run_manifest_fixture import write_manifest, manifest_set
@@ -173,11 +169,11 @@ def diagnostic_round(tmp_path: Path) -> Path:
 def test_forward_model_is_absent_from_the_cli_and_catalog(diagnostic_round, capsys):
     assert "forward-model" not in ARTIFACT_BY_VIEW
     with pytest.raises(SystemExit) as caught:
-        build_parser().parse_args(["forward-model", str(diagnostic_round)])
+        tune.build_parser().parse_args(["view", "forward-model", str(diagnostic_round)])
     assert caught.value.code == 2
     capture_record(diagnostic_round, "old").write_text("{")
-    assert cli_main(["catalog", str(diagnostic_round)]) == 0
-    assert all("forward-model" not in tool["tool"] for tool in json.loads(capsys.readouterr().out)["tools"])
+    assert tune.main(["view", "--round", str(diagnostic_round)]) == 0
+    assert "forward-model" not in json.loads(capsys.readouterr().out)["views"]
 
 
 def _bind_candidate_take(
@@ -648,7 +644,7 @@ def test_a_preview_written_to_a_file_is_one_side_of_compare(emitted_preview, tmp
     assert (answer["out"], answer["bytes"]) == (str(out), out.stat().st_size)
     assert json.loads(out.read_text())["schema"] == answer["schema"]
 
-    assert cli_main(["compare", "--a-preview", str(out), args.round, "--b-set", "old", "--b-take", "old",
+    assert tune.main(["view", "compare", "--a-preview", str(out), args.round, "--b-set", "old", "--b-take", "old",
                              "--out", str(tmp_path / "compare.json")]) == 0
     compared = json.loads(capsys.readouterr().out)
     assert (compared["parameters"]["window_source"], compared["parameters"]["level_removed"]) == ("preview", True)

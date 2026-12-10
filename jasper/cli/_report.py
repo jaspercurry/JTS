@@ -20,8 +20,9 @@ def _jsonable(value: Any) -> Any:
         return str(value)
 
 
-def render_report(payload: Any, *, sort_keys: bool = True) -> str:
-    return json.dumps(payload, indent=2, sort_keys=sort_keys, default=_jsonable, allow_nan=False)
+def render_report(payload: Any, *, sort_keys: bool = True, compact: bool = False) -> str:
+    return json.dumps(payload, indent=None if compact else 2, separators=(",", ":") if compact else None,
+                      sort_keys=sort_keys, default=_jsonable, allow_nan=False)
 
 
 def output_path(value: str) -> Path:

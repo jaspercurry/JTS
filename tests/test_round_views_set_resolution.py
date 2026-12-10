@@ -26,7 +26,8 @@ from jasper.audio_measurement.evidence_reasons import TAKE_CURVES_NOT_BANKED
 from jasper.audio_measurement.program import stimulus_shape_id
 from jasper.cli._refusal import EXIT_REFUSED
 from jasper.cli._report import render_report
-from jasper.cli.round_views import build_parser, main, run_bookkeeping
+from jasper.cli import tune
+from jasper.cli.round_views import run_bookkeeping
 from jasper.cli.round_views._common import RoundSetRefused, resolve_set
 from tests.crossover_v2_banked_round import bank_seat_round, SEAT_GRID_HZ
 from tests.crossover_v2_fixtures import bank_capture_round
@@ -68,7 +69,7 @@ def test_set_selects_manifest_takes_and_files_its_own_artifact(two_sets, capsys,
     assert selected.capture_basis == group["capture_basis"]
     assert selected.takes == tuple(group["takes"])
     assert selected.selected_ids == tuple(take["take_id"] for take in group["takes"] if take["selected"])
-    assert main(["room", str(root), "--set", group["set_id"]]) == 0
+    assert tune.main(["view", "room", str(root), "--set", group["set_id"]]) == 0
     answer, document = artifact_answer(capsys)
     doc = document["median"]
     assert answer["out"] == str(root / f"room-{group['set_id'][:12]}.json")
@@ -76,7 +77,7 @@ def test_set_selects_manifest_takes_and_files_its_own_artifact(two_sets, capsys,
     # Each graph's set levels itself, so its evidence names the stimulus's shape too (ADR-0423).
     played, = {stimulus_shape_id(record["program"]) for _, record in measurement_documents(round_inputs(root).session_dir)}
     assert doc["evidence"]["basis"] == {**group["capture_basis"], "stimulus_shape_id": played}
-    assert main(["room-grade", str(root), "--set", group["set_id"]]) == 0
+    assert tune.main(["view", "room-grade", str(root), "--set", group["set_id"]]) == 0
     _, grade = artifact_answer(capsys)
     assert grade["room"] == answer["out"]
     assert grade["evidence"] == doc["evidence"]
@@ -100,7 +101,7 @@ def test_manifest_refusals_keep_registry_codes(two_sets, capsys, case, reason):
         manifest["finalized"] = False
         path.write_text(json.dumps(manifest))
     flag = [] if case == "ambiguous" else ["--set", "unknown" if case == "unknown" else manifest["sets"][0]["set_id"]]
-    assert main(["room", str(root), *flag]) == 1
+    assert tune.main(["view", "room", str(root), *flag]) == 1
     answer = json.loads(capsys.readouterr().out)
     assert (answer["status"], answer["reason"]) == ("refused", reason)
     assert reason in REASON_REGISTRY
@@ -121,7 +122,7 @@ def test_finalized_one_set_needs_no_selector(tmp_path, capsys, status):
     manifest["status"] = status
     (directory / RUN_MANIFEST_FILENAME).write_text(json.dumps(manifest))
     assert resolve_set(round_inputs(root)).set_id == manifest["sets"][0]["set_id"]
-    assert main(["room", str(root)]) == 0
+    assert tune.main(["view", "room", str(root)]) == 0
     answer, _ = artifact_answer(capsys)
     assert Path(answer["out"]).name == "room.json"
 
@@ -135,16 +136,15 @@ _SPEAKER = {"directivity", "delay-landscape", "distortion", "classify-features"}
     ("room", {"room", "room-grade"} | _BASS, _SPEAKER),
     ("bass", _BASS, _SPEAKER | {"room", "room-grade"}),
 ])
-def test_catalog_lists_a_rounds_views_for_its_programs_only(tmp_path, capsys, program, listed, excluded):
-    """A round's catalog lists the views of its own programs: a speaker round
+def test_the_view_list_names_a_rounds_views_for_its_programs_only(tmp_path, capsys, program, listed, excluded):
+    """A round's view list names the views of its own programs: a speaker round
     keeps no room sweep, so no room view reads it (ADR-0400); the in-room round
     serves room and bass (ADR-0429)."""
     root = bank_seat_round(tmp_path)
     write_manifest(root, program=program)
 
-    assert main(["catalog", str(root)]) == 0
-    views = {tool["tool"].split()[1] for tool in json.loads(capsys.readouterr().out)["tools"]
-             if tool["tool"].startswith("jasper-round-views ")}
+    assert tune.main(["view", "--round", str(root)]) == 0
+    views = {name.split()[0] for name in json.loads(capsys.readouterr().out)["views"]}
 
     assert listed <= views and views.isdisjoint(excluded)
 
@@ -160,7 +160,7 @@ def test_catalog_lists_a_rounds_views_for_its_programs_only(tmp_path, capsys, pr
 ])
 def test_retired_verbs_and_selectors_are_unknown(argv):
     with pytest.raises(SystemExit) as exc:
-        build_parser().parse_args(argv)
+        tune.build_parser().parse_args(["view", *argv])
     assert exc.value.code == 2
 
 
@@ -172,7 +172,7 @@ def test_retired_verbs_and_selectors_are_unknown(argv):
 ])
 def test_stdout_cannot_replace_an_artifact(argv):
     with pytest.raises(SystemExit) as exc:
-        build_parser().parse_args([*argv, "--out", "-"])
+        tune.build_parser().parse_args(["view", *argv, "--out", "-"])
     assert exc.value.code == 2
 
 
@@ -182,7 +182,7 @@ def test_take_sweep_uses_the_same_record_and_artifact_bytes(tmp_path, capsys, ta
     impulse[100] = 1.0
     root = bank_capture_round(tmp_path, [impulse])
     expected = window_view(root, capture_id="cloud_verify_00", rungs_ms=[5, 20])
-    assert main(["sweep", str(root), "--scope", "take", "--take", take_id, "--rungs-ms", "5", "20"]) == code
+    assert tune.main(["view", "sweep", str(root), "--scope", "take", "--take", take_id, "--rungs-ms", "5", "20"]) == code
     if code:
         assert json.loads(capsys.readouterr().out)["reason"] == "round_take_unknown"
     else:
@@ -233,7 +233,7 @@ def test_room_views_select_one_measured_set_and_count_physical_poses(tmp_path, c
                             (record.get("take_id", "").endswith("_second") == (candidate is second))],
                            set_id="second" if candidate is second else "first") for candidate in (original, second)]
     write_manifest(round_dir, program="room", groups=groups)
-    assert main(["room", str(round_dir)]) == 1
+    assert tune.main(["view", "room", str(round_dir)]) == 1
     refused = json.loads(capsys.readouterr().out)
     assert refused["reason"] == "set_required"
     assert not (round_dir / "room.json").exists()
@@ -269,7 +269,7 @@ def test_room_views_select_one_measured_set_and_count_physical_poses(tmp_path, c
 
 
 def _run(capsys, argv):
-    assert main(argv) == 0
+    assert tune.main(["view", *argv]) == 0
     return json.loads(capsys.readouterr().out)
 
 
@@ -277,7 +277,7 @@ def test_single_take_views_refuse_an_ambiguous_set(two_sets, capsys):
     root, manifest = two_sets
     first, second = (group["set_id"] for group in manifest["sets"])
     argv = ["compare", str(root), str(root), "--a-set", second, "--b-set", first]
-    assert main(argv) == 1
+    assert tune.main(["view", *argv]) == 1
     answer = json.loads(capsys.readouterr().out)
     assert answer["reason"] == "round_take_selection_required"
     assert answer["detail"]["set_id"] == first
@@ -363,7 +363,7 @@ def test_a_joined_timing_take_is_no_take_of_its_set(two_sets):
     assert group["takes"][0]["take_id"] not in joined.selected_ids
 
 
-@pytest.mark.parametrize("reader", ["kept_measurements", "bank", "room", "catalog"])
+@pytest.mark.parametrize("reader", ["kept_measurements", "bank", "room", "--round"])
 def test_a_round_banked_before_pointer_rows_refuses_by_that_field(tmp_path, capsys, reader):
     """A manifest banked before the rows became pointers names its preset
     ``program`` and each record under ``artifacts``, and no reader reads that
@@ -380,8 +380,8 @@ def test_a_round_banked_before_pointer_rows_refuses_by_that_field(tmp_path, caps
     old = {"program" if key == "preset" else key: value for key, value in manifest.items()}
     path.write_text(json.dumps({**old, "schema_version": 2}))
 
-    if reader in ("room", "catalog"):
-        assert main([reader, str(root)]) == EXIT_REFUSED
+    if reader in ("room", "--round"):
+        assert tune.main(["view", reader, str(root)]) == EXIT_REFUSED
         answer = json.loads(capsys.readouterr().out)
         refusal = answer["reason"], answer["detail"]["field"]
     else:

@@ -31,6 +31,7 @@ from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
 from jasper.active_speaker.round_view_artifacts import CATALOG
 from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable
 from jasper.cli import _refusal, _run_request, crossover_prescriber, round as round_cli, round_views
+from jasper.cli import tune
 from tests.active_speaker_fixtures import deny_reading
 from tests.crossover_v2_banked_round import (
     bank_executor_take,
@@ -70,11 +71,20 @@ SHARED_RULE = tuple(
 )
 
 
-def _sources(module_name: str) -> list[Path]:
-    """This tool's own source: one module, or every module of a package."""
+#: The packages a tool's verbs live in, beside its own module.
+_DISPATCHED = {"jasper.cli.tune": ("jasper.cli.round_views",)}
 
-    leaf = CLI_DIR / module_name.rsplit(".", 1)[-1]
-    return sorted(leaf.glob("*.py")) if leaf.is_dir() else [leaf.with_suffix(".py")]
+
+def _modules(module_name: str) -> tuple[str, ...]:
+    return (module_name, *_DISPATCHED.get(module_name, ()))
+
+
+def _sources(module_name: str) -> list[Path]:
+    """This tool's own source: one module, or every module of a package, and the packages it dispatches to."""
+
+    leaves = [CLI_DIR / name.rsplit(".", 1)[-1] for name in _modules(module_name)]
+    return sorted(path for leaf in leaves
+                  for path in (leaf.glob("*.py") if leaf.is_dir() else [leaf.with_suffix(".py")]))
 
 
 def _declared_exit_names(module_name: str) -> set[str]:
@@ -109,11 +119,9 @@ def test_no_tuning_cli_numbers_its_own_exits(module_name: str) -> None:
 def test_every_tuning_cli_exit_name_is_the_shared_constant(module_name: str) -> None:
     """The names a tool exposes are ``_refusal``'s, with its values."""
 
-    module = importlib.import_module(module_name)
-    names = {name for name in vars(module) if name.startswith("EXIT_")}
-    assert names, f"{module_name} names no exit code"
-    for name in names:
-        assert getattr(module, name) is getattr(_refusal, name)
+    for module in map(importlib.import_module, _modules(module_name)):
+        for name in (name for name in vars(module) if name.startswith("EXIT_")):
+            assert getattr(module, name) is getattr(_refusal, name)
 
 
 @pytest.mark.parametrize("module_name", sorted(_refusal.OWN_EXIT_VOCABULARY))
@@ -149,8 +157,8 @@ def test_a_refusal_carries_the_registry_action_of_its_code_else_its_reason(reaso
 
 
 @pytest.mark.parametrize("main, argv", [
-    (round_views.main, ["frequency"]), (crossover_prescriber.main, ["contract", "--round"]),
-], ids=["round-views", "contract"])
+    (tune.main, ["view", "frequency"]), (crossover_prescriber.main, ["contract", "--round"]),
+], ids=["view", "contract"])
 def test_a_missing_round_refuses_with_its_registry_action(main, argv, tmp_path, capsys):
     assert main([*argv, str(tmp_path / "no-such-round")]) == _refusal.EXIT_UNREADABLE
     assert json.loads(capsys.readouterr().out)["next_action"]["id"] == "name_round"
@@ -209,7 +217,7 @@ _REFUSING_ARGV: dict[str, Callable[[Path, pytest.MonkeyPatch], list[str]]] = {
     "jasper.cli.round": lambda tmp, mp: [
         "run", "--poses", "not-a-layout",
     ],
-    "jasper.cli.round_views": lambda tmp, mp: ["catalog", str(tmp / "absent-round")],
+    "jasper.cli.tune": lambda tmp, mp: ["view", "--round", str(tmp / "absent-round")],
     "jasper.cli.audition": _audition_argv,
 }
 
@@ -243,8 +251,8 @@ def test_every_tuning_cli_publishes_the_shared_refusal_document(
     ("jasper.cli.round", ["list"]),
     ("jasper.cli.round", ["wait", "--run", "run-1"]),
     ("jasper.cli.round", ["run", "--program", "speaker"]),
-    ("jasper.cli.round_views", ["frequency", "round-a"]),
-    ("jasper.cli.round_views", ["catalog", "round-a"]),
+    ("jasper.cli.tune", ["view", "frequency", "round-a"]),
+    ("jasper.cli.tune", ["view", "--round", "round-a"]),
     ("jasper.cli.crossover_prescriber", ["status"]),
     ("jasper.cli.crossover_prescriber", ["status", "round-a"]),
     ("jasper.cli.audition", ["start"]),
@@ -271,7 +279,7 @@ def test_a_tuning_cli_refuses_local_state_this_user_cannot_read(
 
 
 @pytest.mark.parametrize("module_name, argv", [
-    ("jasper.cli.round_views", ["catalog"]),
+    ("jasper.cli.tune", ["view"]),
     ("jasper.cli.audition", ["status"]),
     ("jasper.cli.audition", ["stop"]),
 ])
@@ -470,7 +478,6 @@ _ROUND_SET_TAKES = frozenset({"round_id", "set_id", "take_ids"})
 #: How each view is run to an answer -- or, for a view no fixture here can
 #: feed, why not.
 _VIEW_RUN: dict[str, str | _ViewRun] = {
-    "catalog": "the catalog writes no artifact; test_round_views_catalog pins its answer",
     "repeat": _ViewRun(_on_fixture_round(_repeat_argv)),
     "candidates": _ViewRun(_on_fixture_round(lambda r: ["candidates", str(r.measured)])),
     "directivity": _ViewRun(
@@ -572,8 +579,10 @@ class _Answered(NamedTuple):
 #: first of them to ask, under that test's own host isolation.
 _ANSWERED: dict[str, _Answered] = {}
 
+_VIEW_PARSER = tune.build_parser()._subparsers._group_actions[0].choices["view"]  # type: ignore[union-attr]
 
-@pytest.fixture(params=_menu._subcommand_names(round_views.build_parser()))
+
+@pytest.fixture(params=_menu._subcommand_names(_VIEW_PARSER))
 def view_answer(
     request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -587,7 +596,7 @@ def view_answer(
         # A view of a LIVE session bundle lands beside the CALLER, so the
         # caller stands in the temporary directory.
         monkeypatch.chdir(tmp_path)
-        code = round_views.main(run.argv(request, tmp_path))
+        code = tune.main(["view", *run.argv(request, tmp_path)])
         answer = json.loads(capsys.readouterr().out)
         written = Path(answer["out"])
         _ANSWERED[request.param] = _Answered(
@@ -837,7 +846,7 @@ def test_a_view_that_cannot_grade_what_it_read_refuses_by_its_reason(
 ) -> None:
     argv, reason = _CANNOT_GRADE[view]
     monkeypatch.chdir(tmp_path)
-    assert round_views.main(argv(request, tmp_path)) == _refusal.EXIT_REFUSED
+    assert tune.main(["view", *argv(request, tmp_path)]) == _refusal.EXIT_REFUSED
     record = json.loads(capsys.readouterr().out)
     assert (record["reason"], record.get("next_action")) == (reason, refusal_copy_for(reason)[1])
 
@@ -859,6 +868,6 @@ def test_what_a_view_cannot_read_is_unreadable_not_refused(
 ) -> None:
     argv, code = _UNREADABLE[case]
     monkeypatch.chdir(tmp_path)
-    assert round_views.main(argv(request, tmp_path)) == _refusal.EXIT_UNREADABLE
+    assert tune.main(["view", *argv(request, tmp_path)]) == _refusal.EXIT_UNREADABLE
     record = json.loads(capsys.readouterr().out)
     assert (record["reason"], record.get("code")) == (round_views.REASON_UNREADABLE, code)

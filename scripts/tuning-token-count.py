@@ -37,7 +37,7 @@ STEPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("copied prompt", ("prompt",)),
     ("reading-order documents", ("documents",)),
     ("prescriber status", ("cli", "jasper.cli.crossover_prescriber", "status")),
-    ("round-views catalog", ("cli", "jasper.cli.round_views", "catalog", "--program", "speaker")),
+    ("view list", ("cli", "jasper.cli.tune", "view", "--round", "{round_id}")),
     ("round index.md", ("file", "{round}/index.md")),
     ("round show", ("cli", "jasper.cli.round", "show", "{round_id}")),
     ("prescriber contract", ("cli", "jasper.cli.crossover_prescriber", "contract", "--round", "{round}",

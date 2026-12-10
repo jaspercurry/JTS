@@ -21,13 +21,13 @@ from ..feature_classification import (
 from ..prescription_contract import CONTRACT_COMMAND
 from ..round_inputs import RoundInputs, view_path
 
-#: The ``jasper-round-views classify-features`` artifact
+#: The ``jts-tune view classify-features`` artifact
 #: (:mod:`.feature_classifier`): one name shared by that view, this packet, and
 #: the gate that acts on it. No stage of a round writes it (an offline view), so
 #: its absence is an ordinary reported ``source_absent``.
 CLASSIFICATION_ARTIFACT = "feature_classification.json"
 
-#: The ``jasper-round-views distortion`` artifact (:mod:`.harmonic_evidence`),
+#: The ``jts-tune view distortion`` artifact (:mod:`.harmonic_evidence`),
 #: same posture.
 HARMONICS_ARTIFACT = "harmonic_distortion.json"
 
@@ -118,7 +118,7 @@ def exact_json_value(value: Any, column: str, non_finite: set[str]) -> Any:
 def _harmonics_block(raw: Any, reason: str, detail: str = "") -> dict[str, Any]:
     """The round's banked H2/H3 reading, copied through with its declarations.
 
-    Verbatim: the instrument (``jasper-round-views distortion``, over
+    Verbatim: the instrument (``jts-tune view distortion``, over
     :mod:`.harmonic_evidence`) owns what the numbers mean; this adds the
     uncertainty declarations the artifact does not carry. The packet does not
     compute it (ADR-0346); absence is ordinary and reported.

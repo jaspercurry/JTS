@@ -53,6 +53,7 @@ from jasper.audio_measurement.program_analysis.model import (
     CrossoverCandidate,
 )
 from jasper.cli import crossover_prescriber, round_views
+from jasper.cli import tune
 from tests.crossover_v2_banked_round import bank_executor_take, bank_measure_round
 from tests.engine_twin import FakeRecords
 from jasper.active_speaker.crossover_v2.round_inputs import INDEX_FILENAME
@@ -138,7 +139,7 @@ def speaker_round(tmp_path):
 def test_speaker_fit_matches_explicit_math_and_banked_decisions(speaker_round, capsys):
     root, record, program, classes, region = speaker_round
     before = {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
-    assert round_views.main(["speaker-fit", str(root), "--set", "speaker-set"]) == 0
+    assert tune.main(["view", "speaker-fit", str(root), "--set", "speaker-set"]) == 0
     result = json.loads(capsys.readouterr().out)
     assert {"linearization", "alignment", "trim_decision"} <= result.keys()
     assert result["boost_evidence"]["design_poses"] == 1
@@ -293,7 +294,7 @@ def test_design_cloud_discloses_evidence_for_each_roles_fit(speaker_round, capsy
     write_manifest(root, groups=[group])
     manifest = _joined(inputs)
     flags = ["--boost-floor-hz", str(changes["floor"])] if "floor" in changes else []
-    assert round_views.main(["speaker-fit", str(root), "--set", role, "--take", "design-0", *flags]) == 0
+    assert tune.main(["view", "speaker-fit", str(root), "--set", role, "--take", "design-0", *flags]) == 0
     result = json.loads(capsys.readouterr().out)
     proposal, fit = result["linearization"][role], result["linearization"][role]["fit"]
     assert result["boost_evidence"] == proposal["boost_evidence"]
@@ -425,7 +426,7 @@ async def test_a_six_spot_round_keeps_each_driver_in_one_set_that_every_angle_re
     fit = speaker_fit(inputs, joined, tweeter_set, "six-2")["linearization"]["tweeter"]
     (lo, hi), = fit["boost_evidence"]["excluded_bands_hz"]
     assert (lo, hi) == pytest.approx((5300, 7000), rel=0.02)
-    assert round_views.main(["directivity", str(root), "--set", tweeter_set]) == round_views.EXIT_OK
+    assert tune.main(["view", "directivity", str(root), "--set", tweeter_set]) == round_views.EXIT_OK
     answer = json.loads(capsys.readouterr().out)
     assert (len(answer["reference_take_ids"]), len(answer["poses"])) == (2, 5)
     with pytest.raises(EvidenceUnavailable) as refused:
@@ -498,7 +499,7 @@ def test_speaker_fit_respects_banked_trusted_floor(speaker_round, capsys, truste
     group = manifest_set(rows, set_id="speaker-set")
     group["capture_basis"]["role"] = "woofer"
     write_manifest(root, groups=[group])
-    assert round_views.main(["speaker-fit", str(root), "--set", "speaker-set", "--take", "floor-0"]) == 0
+    assert tune.main(["view", "speaker-fit", str(root), "--set", "speaker-set", "--take", "floor-0"]) == 0
     proposal = json.loads(capsys.readouterr().out)["linearization"]["woofer"]
     fit = proposal["fit"]
     assert all(f["freq"] >= (trusted_floor_hz or 150) for f in fit["filters"])
@@ -518,7 +519,7 @@ def test_speaker_fit_reads_the_run_purpose_behind_a_sized_program(speaker_round,
                                if row.phase == "measure"), record)], set_id="speaker-set")
     group["capture_basis"].update(role="woofer")
     write_manifest(root, program=run_program, groups=[group])
-    assert round_views.main(["speaker-fit", str(root), "--set", "speaker-set"]) == 0
+    assert tune.main(["view", "speaker-fit", str(root), "--set", "speaker-set"]) == 0
     assert json.loads(capsys.readouterr().out)["set_id"] == "speaker-set"
 
 
@@ -551,7 +552,7 @@ def test_speaker_fit_reads_the_rounds_candidate_or_applied_profile(speaker_round
         return SimpleNamespace(candidate=MeasuredCrossoverCandidate.from_mapping(stored))
 
     monkeypatch.setattr(candidate_parts, "find_banked_candidate", find)
-    assert round_views.main(["speaker-fit", str(root), "--set", "speaker-set"]) == 0
+    assert tune.main(["view", "speaker-fit", str(root), "--set", "speaker-set"]) == 0
     assert looked_up == ([] if trial else ["base-fp"])
     proposal = json.loads(capsys.readouterr().out)["linearization"]["woofer"]["fit"]
     inputs = round_inputs(root)
@@ -575,7 +576,7 @@ def test_packet_preserves_missing_round_base_error(speaker_round):
 
 def test_unknown_set_uses_registry_refusal(speaker_round, capsys):
     root, *_ = speaker_round
-    assert round_views.main(["speaker-fit", str(root), "--set", "unknown"]) == round_views.EXIT_REFUSED
+    assert tune.main(["view", "speaker-fit", str(root), "--set", "unknown"]) == round_views.EXIT_REFUSED
     result = json.loads(capsys.readouterr().out)
     assert result["reason"] == "round_set_unknown"
     assert result["reason"] in REASON_REGISTRY
@@ -608,7 +609,7 @@ def test_a_take_banked_without_a_fit_input_refuses_by_that_field(speaker_round, 
     group = manifest_set(rows, set_id="speaker-set")
     group["capture_basis"].update(role="woofer")
     write_manifest(root, groups=[group])
-    assert round_views.main(["speaker-fit", str(root), "--set", "speaker-set", "--take", record["take_id"]]) == (
+    assert tune.main(["view", "speaker-fit", str(root), "--set", "speaker-set", "--take", record["take_id"]]) == (
         round_views.EXIT_REFUSED)
     refusal = json.loads(capsys.readouterr().out)
     detail = json.loads(refusal["detail"])
@@ -658,7 +659,7 @@ def test_a_named_take_the_round_did_not_keep_refuses_with_its_verdict(speaker_ro
     group["capture_basis"].update(role="woofer")
     write_manifest(root, groups=[group])
 
-    assert round_views.main(["speaker-fit", str(root), "--set", "speaker-set", "--take", "refused"]) == (
+    assert tune.main(["view", "speaker-fit", str(root), "--set", "speaker-set", "--take", "refused"]) == (
         round_views.EXIT_REFUSED)
     refusal = json.loads(capsys.readouterr().out)
     assert (refusal["reason"], {key: refusal["detail"][key] for key in ("status", "fault", "next")}) == (
@@ -673,7 +674,7 @@ def test_mic_tier_uses_the_recorded_calibration(speaker_round, capsys, applied):
     record["capture_setup"]["calibration"]["model"] = "dayton_umm6"
     record["capture_calibration"]["applied"] = applied
     take_artifact_path(inputs.session_dir, row.path).write_text(json.dumps(record))
-    assert round_views.main(["speaker-fit", str(root), "--set", "speaker-set"]) == 0
+    assert tune.main(["view", "speaker-fit", str(root), "--set", "speaker-set"]) == 0
     result = json.loads(capsys.readouterr().out)
     assert {entry["fit"]["mic_tier"] for entry in result["linearization"].values()} == {"consumer" if applied else "phone"}
 
@@ -686,7 +687,7 @@ def test_speaker_fit_uses_executor_umik2_provenance(speaker_round, capsys, tmp_p
     for key in ("capture_setup", "capture_calibration", "gating_applied", "stimulus_dbfs", "mark_distance_m", "side"):
         record[key] = executor[key]
     take_artifact_path(inputs.session_dir, row.path).write_text(json.dumps(record))
-    assert round_views.main(["speaker-fit", str(root), "--set", "speaker-set"]) == 0
+    assert tune.main(["view", "speaker-fit", str(root), "--set", "speaker-set"]) == 0
     result = json.loads(capsys.readouterr().out)
     assert {entry["fit"]["mic_tier"] for entry in result["linearization"].values()} == {"reference"}
 
@@ -715,7 +716,7 @@ def test_a_base_that_does_not_reopen_refuses_by_its_code_and_the_packet_still_bu
     speaker["capture_basis"].update(role="woofer")
     speaker["takes"][0].update(role="woofer")
     write_manifest(root, groups=[speaker])
-    assert round_views.main(["speaker-fit", str(root), "--set", "speaker-set"]) == round_views.EXIT_UNREADABLE
+    assert tune.main(["view", "speaker-fit", str(root), "--set", "speaker-set"]) == round_views.EXIT_UNREADABLE
     fit = json.loads(capsys.readouterr().out)
     assert crossover_prescriber.main(["contract", "--round", str(root)]) == crossover_prescriber.EXIT_UNREADABLE
     contract = json.loads(capsys.readouterr().out)
@@ -742,7 +743,7 @@ def test_speaker_fit_reads_declared_budgets_and_only_overrides_stdout(speaker_ro
             driver["fit_budget"] = budget
     path.write_text(json.dumps(draft))
     before = {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
-    assert round_views.main(["speaker-fit", str(root), "--set", "speaker-set", *overrides]) == 0
+    assert tune.main(["view", "speaker-fit", str(root), "--set", "speaker-set", *overrides]) == 0
     result = json.loads(capsys.readouterr().out)
     expected = {"max_filters": 1, "boost_floor_hz": 600, "max_gain_db": 2, "max_giveback_db": 1} if overrides else budget
     fit = result["linearization"]["woofer"]["fit"]
@@ -989,7 +990,7 @@ def test_banked_speaker_packet_fits_every_selected_pose_and_role(
     tools = [shlex.split(line[3:-1]) for line in index if line.startswith("- `")]
     for group in packet["sets"]:
         first = next(take["take_id"] for take in group["takes"] if take["selected"])
-        assert ["jasper-round-views", "speaker-fit", str(banked.path), "--set", group["set_id"], "--take", first] in tools
+        assert ["jts-tune", "view", "speaker-fit", str(banked.path), "--set", group["set_id"], "--take", first] in tools
         for take in group["takes"]:  # a deselected take's record is never read, so it states no gate
             gates = {"gate_window_ms": 7.0, "validity_floor_hz": 142.9,
                      "trusted_floor_hz": f_trusted_floor_hz(.007), "floor_source": FLOOR_SEARCH_BOUND}

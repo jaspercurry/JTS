@@ -34,6 +34,7 @@ from jasper.audio_measurement.room_boundary import (
     room_ceiling_hz,
 )
 from jasper.cli import crossover_prescriber, round_views
+from jasper.cli import tune
 from jasper.cli.round_views import room
 from jasper.cli.round_views._common import resolve_set
 from jasper.active_speaker.crossover_v2.room_selection import select_seat_takes
@@ -48,7 +49,8 @@ from tests.test_active_speaker_measured_crossover_candidate import _candidate
 from tests.active_speaker_fixtures import _active_topology, mono_output_topology
 from tests.test_active_speaker_baseline_profile import _ROOM_CORRECTION
 from tests.test_crossover_v2_room_prescription import _document
-from tests.crossover_v2_banked_round import SEAT_GRID_HZ, bank_measure_round, bank_seat_round
+from tests.crossover_v2_banked_round import SEAT_GRID_HZ, bank_measure_round, bank_seat_round, located_calls
+from jasper.active_speaker.round_view_artifacts import PROG
 from tests.room_median_fixture import analyzed_room_documents as analyzed_room_documents
 
 _QUIET_HZ = 200.0
@@ -67,7 +69,7 @@ def _cube() -> list[np.ndarray]:
 
 
 def _run(capsys: pytest.CaptureFixture[str], argv: list[str]) -> dict:
-    assert round_views.main(argv) == 0
+    assert tune.main(["view", *argv]) == 0
     return json.loads(capsys.readouterr().out)
 
 
@@ -154,7 +156,7 @@ def test_room_persistence_counts_what_holds_across_the_cube(tmp_path: Path, caps
 def test_a_round_with_no_seat_takes_is_refused_by_name(tmp_path: Path, capsys) -> None:
     round_dir = bank_measure_round(tmp_path)
 
-    code = round_views.main(["room", str(round_dir)])
+    code = tune.main(["view", "room", str(round_dir)])
 
     assert code == round_views.EXIT_REFUSED
     assert json.loads(capsys.readouterr().out)["reason"] == room.REFUSE_NO_SEAT_TAKES
@@ -256,12 +258,12 @@ def test_room_analysis_refusals_name_their_code(tmp_path, capsys, analyzed_room_
         result = round_views.run_bookkeeping("room", root)
         assert (result["status"], result["reason"]) == ("unavailable", code)
     elif view == "room":
-        assert round_views.main([view, str(root)]) == round_views.EXIT_REFUSED
+        assert tune.main(["view", view, str(root)]) == round_views.EXIT_REFUSED
         assert json.loads(capsys.readouterr().out)["reason"] == code
     else:
-        round_views.main(["room", str(root)])  # the room view refuses, so no document is written to grade
+        tune.main(["view", "room", str(root)])  # the room view refuses, so no document is written to grade
         capsys.readouterr()
-        assert round_views.main([view, str(root)]) == round_views.EXIT_UNREADABLE
+        assert tune.main(["view", view, str(root)]) == round_views.EXIT_UNREADABLE
         result = json.loads(capsys.readouterr().out)
         assert (result["status"], result["reason"]) == ("unreadable", round_views.REASON_UNREADABLE)
     assert not (root / "room.json").exists()
@@ -317,9 +319,8 @@ def test_room_document_sections_and_owners(room_round, capsys, geometry, walls, 
     assert document["boundary_reason"] == boundary_reason
     assert not {"freqs_hz", "median_db", "positions"} & result.keys()
     assert isinstance(result["features"], int)
-    catalog = _run(capsys, ["catalog", str(root), "--set", selected.set_id])
-    room, = next(tool for tool in catalog["tools"] if tool["tool"] == "jasper-round-views room")["calls"]
-    assert (room["present"], room["out"]) == (True, result["out"])
+    room, = (call for call in located_calls(root, set_id=selected.set_id) if call["tool"] == f"{PROG} room")
+    assert (room["out"].is_file(), str(room["out"])) == (True, result["out"])
 
 
 @pytest.mark.parametrize("matches,reason", [
@@ -410,14 +411,14 @@ def test_room_median_digest_tracks_only_the_measured_section(room_round, capsys,
 def test_room_with_unreadable_geometry(tmp_path, capsys):
     root = bank_seat_round(tmp_path)
     (root / "declared-geometry.json").write_text("{not json")
-    assert round_views.main(["room", str(root)]) == round_views.EXIT_UNREADABLE
+    assert tune.main(["view", "room", str(root)]) == round_views.EXIT_UNREADABLE
     assert json.loads(capsys.readouterr().out)["status"] == "unreadable"
 
 
 @pytest.mark.parametrize("verb", ["room-ceiling", "room-median", "room-persistence", "boundary-prior"])
 def test_retired_room_verbs(verb):
     with pytest.raises(SystemExit) as exc:
-        round_views.build_parser().parse_args([verb, "round"])
+        tune.build_parser().parse_args(["view", verb, "round"])
     assert exc.value.code == 2
 
 
@@ -463,9 +464,8 @@ def test_a_speaker_packet_holds_driver_fits_and_a_room_packet_holds_the_room(
     packet = write_round_packet(root, manifest_path, views)
     # A timing set bounds no prescription, so it is not listed as unavailable (#5632 F8).
     assert set(packet["limits"]) == ({"woofer", "tweeter"} if purpose == "speaker" else {"summed"})
-    catalog = _run(capsys, ["catalog", str(root)])
-    room_calls = {call["set_id"] for tool in catalog["tools"] if tool["tool"] == "jasper-round-views room"
-                  for call in tool["calls"] if call["present"]}
+    room_calls = {call["set_id"] for call in located_calls(root)
+                  if call["tool"] == f"{PROG} room" and call["out"].is_file()}
     if purpose == "speaker":
         assert {(fit["pose"]["azimuth_deg"], fit["role"]) for fit in packet["fits"]} == {
             (degrees, role) for degrees in (0, -20, 20) for role in ("woofer", "tweeter")}

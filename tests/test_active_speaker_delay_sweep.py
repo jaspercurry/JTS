@@ -24,7 +24,7 @@ from jasper.active_speaker.crossover_v2.delay_landscape import (
 from jasper.active_speaker.crossover_v2.journey import PHASE_LATERAL, PHASE_MEASURE
 from jasper.active_speaker.delay_sweep import sweep_spec
 from jasper.active_speaker.measurement_programs import PURPOSE_SPEAKER
-from jasper.cli.round_views import main
+from jasper.cli import tune
 from tests.run_manifest_fixture import write_bundle_manifest
 
 FC_HZ = 1800.0
@@ -91,7 +91,7 @@ def _bank(
 
 
 def _propose(bundle: Path, capsys, *extra):
-    code = main(["delay-landscape", str(bundle), "--fc-hz", str(FC_HZ), *extra])
+    code = tune.main(["view", "delay-landscape", str(bundle), "--fc-hz", str(FC_HZ), *extra])
     captured = capsys.readouterr()
     return code, json.loads(captured.out), captured.err
 
@@ -315,7 +315,7 @@ def test_delay_defaults_come_from_the_selected_banked_take(tmp_path, capsys, ove
     bank = bundle.parent.parent
     (bank / "applied-profile.json").write_text(json.dumps(profile))
     flags = ["--fc-hz", "2000", "--take", "lateral", "--inverted-role", "tweeter"] if override else []
-    assert main(["delay-landscape", str(bank), *flags]) == 0
+    assert tune.main(["view", "delay-landscape", str(bank), *flags]) == 0
     output = _banked(json.loads(capsys.readouterr().out))
     assert output["phase"] == ("lateral" if override else "measure")
     assert output["landscape"]["inverted_role"] == "tweeter"

@@ -148,7 +148,7 @@ def _repeat_floor_component(
         return _unmeasured_repeat_floor(
             REPEAT_FLOOR_UNMEASURED,
             "unmeasured -- no banked repeat floor (calibration experiment E2); "
-            "jasper-round-views repeat reads mark-take spread within and "
+            "jts-tune view repeat reads mark-take spread within and "
             "between rounds (ADR-0341)",
         )
     if record is None:

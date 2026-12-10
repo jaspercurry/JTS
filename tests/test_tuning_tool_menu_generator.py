@@ -110,11 +110,11 @@ def test_the_menu_gives_every_catalog_row_one_line():
 
 @pytest.mark.parametrize("module_name,verbs", [
     ("jasper.cli.crossover_prescriber", ["judge", "compose"]),
-    ("jasper.cli.round_views", ["catalog"]),
+    ("jasper.cli.tune", ["view"]),
 ])
 def test_a_verb_leaves_the_cli_table_only_when_a_row_calls_it(module_name, verbs):
-    """Plain ``judge`` stays, since only its previews are rows; ``sweep`` goes,
-    since it cannot run without a ``--scope`` and both scopes are rows."""
+    """Plain ``judge`` stays, since only its previews are rows; ``view`` stays,
+    since its rows each call a named view, never the bare list."""
     tool = menu._tool_row(module_name).split("`")[1]
     assert tool.split(" ", 1)[1].split("\\|") == verbs
 

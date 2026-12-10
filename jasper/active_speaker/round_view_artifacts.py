@@ -20,8 +20,9 @@ from .measurement_programs import (
 from .frequency_view import FREQUENCY_VIEW_FILENAME, SCHEMA as FREQUENCY_VIEW_SCHEMA
 from .crossover_v2.evidence_packet.offline_reads import CLASSIFICATION_ARTIFACT, HARMONICS_ARTIFACT
 from .crossover_v2.round_inputs import REAR_ARTIFACT, ROOM_ARTIFACT, RoundInputs, banked_round_of, recent_round_sessions
+from .tuning_handoff import tune_call
 
-PROG = "jasper-round-views"
+PROG = tune_call("view")
 TAKES_THIS_ROUND = "<this-round>"
 TAKES_SET = (TAKES_THIS_ROUND, "--set", "<set-id>")
 TAKES_ONE_TAKE = (*TAKES_SET, "--take", "<take-id>")
@@ -269,7 +270,7 @@ CATALOG: dict[str, CatalogRow] = {
     f"{_PRESCRIBER} status": CatalogRow(argv=(), schema=ANSWER_SCHEMAS[f"{_PRESCRIBER} status"],
         question="Where does tuning stand: applied layers, the last banked rounds and the next program?",
         needs="nothing; a round directory adds its evidence packet",
-        avoid="a round's measured results; jasper-round-views catalog lists the tools that read them",
+        avoid=f"a round's measured results; {PROG} --round lists the views that read them",
         answer_fields=("applied", "banked", "context_error", "contracts", "declared", "driver_caps_live", "last_banked",
                        "latest_agent_note", "next", "next_commands", "packet_contracts",
                        "packet_fingerprint", "reading_order", "recent_rounds", "selected_round", "speaker")),
@@ -304,8 +305,9 @@ CATALOG: dict[str, CatalogRow] = {
 
 
 def view_rows(view: str, prog: str = PROG) -> dict[str, CatalogRow]:
-    """The catalog rows of one subcommand of ``prog`` (``jasper-round-views`` unless named), by command, one per mode it answers in."""
-    return {command: row for command, row in CATALOG.items() if command.split()[:2] == [prog, view]}
+    """The catalog rows of one subcommand of ``prog`` (``jts-tune view`` unless named), by command, one per mode it answers in."""
+    words = [*prog.split(), view]
+    return {command: row for command, row in CATALOG.items() if command.split()[:len(words)] == words}
 
 
 def context_artifacts(inputs: RoundInputs, round_dir: Path) -> dict[str, Any]:
