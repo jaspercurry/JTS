@@ -12,7 +12,7 @@ sentence goes to stderr, and the exit code says which of the three it was,
 because that is what tells an operator where to go. The refusal record's own
 fields and each tool's ``--help`` are the reference.
 
-Every tool in the runbook's tool menu takes its codes from here; a tool whose
+Every tuning tool takes its codes from here; a tool whose
 own failures are finer-grained than three says so in its ``reason`` slug,
 never by numbering them itself.
 """

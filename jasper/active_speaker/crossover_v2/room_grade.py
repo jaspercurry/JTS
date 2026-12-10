@@ -5,8 +5,8 @@
 """Grade a seat-cube median and disclose drift against its incumbent.
 
 Nothing here decides anything. ``regressed`` is a DISCLOSURE: a measured
-regression can restore the incumbent through the doctrine's own path
-(docs/measurement-loop-doctrine.md section 3), never through a grade.
+regression can restore the incumbent through ``jts-tune apply --undo``,
+never through a grade.
 """
 
 from __future__ import annotations

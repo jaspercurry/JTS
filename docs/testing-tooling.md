@@ -183,7 +183,7 @@ Read-only `jasper-active-speaker` verbs (none of them plays sound):
 and has no rollback**; `--out` is its preview.
 
 The [sound server](../jasper/web/sound_setup.py) owns the active-speaker web
-routes. Follow the [operator runbook](tuning-operator-runbook.md) for measurement.
+routes. Follow the [tuning Skill](../jasper/skills/jts-tuning/SKILL.md) for measurement.
 
 ---
 
@@ -436,8 +436,6 @@ laptop, copy that directory.
 
 Each tuning CLI's `--help` owns its calls, flags and exit codes
 ([ADR-0204](adr/0204-per-tool-contracts-live-in-the-tool-the-operator-surface-is-tiered.md)).
-The generated tool menu in the [runbook](tuning-operator-runbook.md) lists every
-tuning CLI.
 
 - `jts-tune plan`, `measure` and `wait` plan, run and trial measurements and
   bank their rounds. See `jts-tune --help`.
