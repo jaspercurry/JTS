@@ -250,9 +250,8 @@ def _speaker(draft: Mapping[str, Any], preset: ActiveSpeakerPreset | None,
     # Every limit of a role is read across all its targets: the steepest slope, the lowest top edge (ADR-0470).
     raw_targets = safety.get("targets")
     slopes = [slope for t in (raw_targets if isinstance(raw_targets, list) else [])
-              if isinstance(t, Mapping) and t.get("role") == "tweeter"
-              and (slope := resolve_driver_protection_slope_db_per_octave(safety, t.get("target_fingerprint")))
-              is not None]
+              if isinstance(t, Mapping) and t.get("role") == "tweeter" and isinstance(fp := t.get("target_fingerprint"), str)
+              and (slope := resolve_driver_protection_slope_db_per_octave(safety, fp)) is not None]
     topology_bounds["minimum_slope_db_per_octave"] = max(slopes, default=None)
     woofer_band = passbands.get("woofer")
     topology_advisory: dict[str, Any] = {"fc_ceiling_hz": woofer_band[1] if woofer_band else None}
