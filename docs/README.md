@@ -30,7 +30,7 @@ references describe how the repository works now.
 
 ## Tuning and measurement
 
-`jasper-crossover-prescriber status` gives the reading order in its
+`jts-tune status --detail` gives the reading order in its
 `reading_order` field. Each tool's `--help` owns its calls. Read further only
 for the question at hand:
 

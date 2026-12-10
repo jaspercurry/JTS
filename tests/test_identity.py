@@ -59,7 +59,7 @@ def test_read_identity_hostname_reads_the_recorded_configured_hostname(
 ):
     """A CLI run over ssh gets no EnvironmentFile, so JASPER_HOSTNAME is unset
     and the process must read the hostname the reconciler recorded — otherwise
-    every box prints "jts.local" (F1: `jasper-crossover-prescriber status` on
+    every box prints "jts.local" (F1: `jts-tune status` on
     jts3)."""
     identity_file = tmp_path / "identity.env"
     identity_file.write_text(

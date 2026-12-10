@@ -1,0 +1,387 @@
+# SPDX-FileCopyrightText: 2026 Jasper Curry
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""Where tuning stands on this speaker, read from its records, and the calls to make next (ADR-0460 §10).
+
+Plain data: it prints nothing and parses nothing. ``jts-tune status`` prints it.
+"""
+from __future__ import annotations
+
+import time
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable, evidence_code, unavailable
+from jasper.audio_routes.output_topology_store import load_output_topology
+from jasper.identity.reader import CROSSOVER_PAGE_PATH, SPEAKER_SETUP_PAGE_PATH, read_identity, speaker_url
+
+from .applied_identity import applied_identity
+from .baseline_profile import applied_layer_names, applied_layers, load_applied_baseline_profile_state
+from .candidate_bank import BankedCandidate, CandidateBankRefusal, banked_candidates
+from .candidate_parts import candidate_from_applied_profile
+from .commissioning_coordinator import next_program_action, programs_for_topology
+from .crossover_declaration import preset_crossover_geometry
+from .crossover_v2.conductor_context import published_driver_caps
+from .crossover_v2.driver_prescription import driver_passbands_from_safety_profile
+from .crossover_v2.evidence_packet import (
+    DERIVED_VIEWS, CrossoverEvidencePacketError, contract_currency, packet_driver_passbands_hz,
+    packet_feature_classifications, round_evidence,
+)
+from .crossover_v2.round_inputs import (
+    RoundInputs, banked_round_of, latest_banked_rounds, recent_round_sessions, round_inputs,
+)
+from .design_draft import ActiveSpeakerDesignDraftError, load_design_draft
+from .measurement_programs import PROGRAM_DOCUMENT_ORDER, first_plan
+from .output_contract import classify_output_contract
+from .round_bank import RoundBankError, list_rounds, resolve_round
+from .tuning_calls import tune_call
+from .tuning_docs import reading_order
+
+#: The most calls ``next`` names, most useful first.
+MAX_NEXT = 3
+#: The most banked tunes the short answer names; ``--detail`` lists every one.
+MAX_BASES = 3
+#: The latest note's tail the short answer quotes, in characters.
+NOTE_CHARS = 280
+
+_SECTION = {row.purpose: row.sections[0].name for row in PROGRAM_DOCUMENT_ORDER}
+
+
+def _call(*words: str, why: str) -> dict[str, str]:
+    """A ``jts-tune`` call as the speaker runs it, and why to make it."""
+    return {"call": tune_call(*words, installed=True), "why": why}
+
+
+def read_round(round_dir: Path) -> tuple[RoundInputs | None, dict[str, Any] | None, dict[str, Any] | None]:
+    """A round's inputs, its packet, and why the packet did not build, as a gap (#5928 TB2)."""
+    inputs = None
+    try:
+        inputs = round_inputs(round_dir)
+        return inputs, round_evidence(inputs), None
+    except (CrossoverEvidencePacketError, OSError) as exc:
+        return inputs, None, unavailable(evidence_code(exc), str(exc))
+    except EvidenceUnavailable as exc:
+        return inputs, None, unavailable(exc.reason, exc.detail)
+
+
+def latest_agent_note(bundles: list[Path]) -> Path | None:
+    """The newest of ``bundles``' ``agent_notes.md``, banked beside its round or left in the bundle."""
+    return next((path for bundle in bundles
+                 for path in dict.fromkeys(((banked_round_of(bundle) or bundle) / "agent_notes.md",
+                                            bundle / "agent_notes.md"))
+                 if path.is_file()), None)
+
+
+def _recent(session_dir: Path | None) -> tuple[list[Path], dict[str, Any] | None]:
+    """The recent round bundles beside ``session_dir`` (this box's by default), or why they cannot be read."""
+    try:
+        return recent_round_sessions(session_dir), None
+    except (CrossoverEvidencePacketError, OSError) as exc:
+        return [], unavailable(evidence_code(exc), str(exc))
+
+
+def _note_tail(path: Path | None) -> dict[str, Any] | None:
+    """The notes file and the end of its last note."""
+    if path is None:
+        return None
+    try:
+        text = path.read_text(errors="replace").strip()
+    except OSError:
+        return {"path": str(path), "latest": None}
+    last = text.rsplit("\n\n", 1)[-1]
+    return {"path": str(path), "latest": last if len(last) <= NOTE_CHARS else "..." + last[-NOTE_CHARS:]}
+
+
+def _block(packet: dict[str, Any] | None, name: str) -> dict[str, Any]:
+    """One of the packet's own blocks, or an empty one when there is no packet."""
+    block = (packet or {}).get(name)
+    return block if isinstance(block, dict) else {}
+
+
+def _gap(block: dict[str, Any], packet_gap: dict[str, Any] | None) -> dict[str, Any]:
+    """Why a section has nothing to report, as the one gap shape (#5928 TB2), from whichever layer knows.
+
+    The packet builder's failure wins when there is one; below that, the block's own ``absence`` code and
+    detail, passed through untranslated. A block that names no code was never supplied.
+    """
+    if packet_gap:
+        return dict(packet_gap)
+    return unavailable(str(block.get("reason") or "source_absent"), block.get("detail"))
+
+
+def _declared_section(packet: dict[str, Any] | None, packet_gap: dict[str, Any] | None) -> dict[str, Any]:
+    """What this speaker says its drivers are, through the per-driver gate's reader, which bounds a
+    per-driver prescription: asking it here asks the question the door will."""
+    passbands = packet_driver_passbands_hz(packet)
+    roles = sorted(passbands)
+    gap = {} if passbands else _gap(_block(packet, "drivers"), packet_gap)
+    return {
+        **(gap or {"status": "available"}),
+        "roles": roles,
+        "passbands_hz": {role: [lo, hi] for role, (lo, hi) in sorted(passbands.items())},
+    }
+
+
+def _candidate_records(tunes: list[BankedCandidate]) -> list[dict[str, Any]]:
+    """The verified banked tunes, each with its corner and alignment."""
+    records: list[dict[str, Any]] = []
+    for banked in tunes:
+        candidate = banked.candidate
+        minted = preset_crossover_geometry(candidate.source_preset)
+        corner: dict[str, Any] | None = None
+        if minted is not None:
+            roles, geometry = minted
+            corner = {"between_roles": list(roles), "fc_hz": geometry.fc_hz, "filter_type": geometry.filter_type,
+                      "slope_db_per_octave": geometry.slope_db_per_octave}
+        alignment = candidate.alignment
+        records.append({
+            "fingerprint": banked.fingerprint,
+            "measurement_status": candidate.analysis.get("measurement_status", "not_reported"),
+            "bundle_session_id": banked.bundle_session_id,
+            "capture_session_id": banked.capture_session_id,
+            "corner": corner,
+            "alignment": {"polarity": alignment.polarity, "delay_us": alignment.delay_us,
+                          "delay_role": alignment.delay_role},
+        })
+    return records
+
+
+def _banked_section(packet: dict[str, Any] | None, packet_gap: dict[str, Any] | None) -> dict[str, Any]:
+    """The round, its classified features (the classification view filed beside it) and its walk (the
+    ACCEPTED lateral takes)."""
+    verdicts = packet_feature_classifications(packet)
+    classification = {
+        **({"status": "available"} if verdicts else _gap(
+            _block(_block(packet, DERIVED_VIEWS), "feature_classification"), packet_gap)),
+        "n_verdicts": len(verdicts) if verdicts else 0,
+    }
+    lateral = _block(packet, "lateral_poses")
+    walk: dict[str, Any] = {
+        **({"status": "available"} if lateral.get("status") == "available" else _gap(lateral, packet_gap)),
+        "n_takes": lateral.get("n_takes") or 0,
+        "angles_deg": list(lateral.get("angles_deg") or []),
+        "elevations_deg": list(lateral.get("elevations_deg") or []),
+    }
+    session = _block(packet, "session")
+    return {
+        **({"status": "available"} if session else _gap(session, packet_gap)),
+        "bundle_session_id": session.get("bundle_session_id"),
+        "classification": classification,
+        "walk": walk,
+    }
+
+
+def _incumbent_record(value: Any, packet_gap: dict[str, Any] | None) -> dict[str, Any]:
+    """The packet's applied incumbent, classified.
+
+    An empty list is ``available`` with zero filters: "the profile applied an empty correction" and "no
+    profile was readable" are the two facts a prescription author most needs kept apart, because a
+    prescription is a TOTAL.
+    """
+    if isinstance(value, list):
+        return {"status": "available", "n_filters": len(value)}
+    return _gap(value if isinstance(value, dict) else {}, packet_gap)
+
+
+def round_sections(packet: dict[str, Any] | None, packet_gap: dict[str, Any] | None) -> dict[str, Any]:
+    """A round's packet as the three sections a prescription author reads: declared, banked and applied."""
+    incumbent = _block(packet, "incumbent").get("from_applied_profile")
+    return {"declared": _declared_section(packet, packet_gap), "banked": _banked_section(packet, packet_gap),
+            "applied": {"from_applied_profile": _incumbent_record(incumbent, packet_gap)}}
+
+
+def _declared_drivers(*, detail: bool) -> dict[str, Any]:
+    """Each declared driver output's role, its role's band and its program-path cap from today's
+    declaration, with ``detail`` the cap's source (ADR-0382); or the code refusing that declaration."""
+    try:
+        profile = load_design_draft().get("driver_safety_profile") or {}
+    except ValueError as exc:  # /sound/speaker/ opens a refused declaration and names its fix
+        return {"drivers": {}, "error": getattr(exc, "code", ActiveSpeakerDesignDraftError.code)}
+    targets = profile.get("targets") or []
+    caps = published_driver_caps(profile, {target["target_id"]: target["target_fingerprint"] for target in targets})
+    bands = driver_passbands_from_safety_profile(profile)
+    drivers = {}
+    for target in targets:
+        cap = caps.get(target["target_id"]) or {}
+        cap_dbfs = cap.get("cap_dbfs")
+        drivers[target["target_id"]] = {
+            "role": target["role"], "band_hz": list(bands[target["role"]]) if target["role"] in bands else None,
+            "cap_dbfs": round(cap_dbfs, 1) if isinstance(cap_dbfs, float) and not detail else cap_dbfs,
+            **({"cap_source": cap.get("cap_source")} if detail else {}),
+        }
+    return {"drivers": drivers}
+
+
+def _base(profile: Mapping[str, Any] | None) -> tuple[dict[str, Any], list[BankedCandidate], dict[str, Any] | None]:
+    """What a document's ``base`` may name here: ``saved`` (the applied tune) when it loads, else a banked
+    tune's id; the banked tunes that load, newest first; and why the bank could not be read. With no base,
+    the first speaker round banks the declared tune (``baseline_candidate_id``), or the person saves the
+    starting tune on the speaker page (ADR-0312)."""
+    saved = (applied_identity(profile) or {}).get("candidate")
+    base: dict[str, Any] = {"saved": saved}
+    if profile is not None:
+        try:
+            candidate_from_applied_profile(None, profile)
+            base["saved_loads"] = True
+        except CandidateBankRefusal as exc:
+            base.update(saved_loads=False, reason=exc.code)
+    try:
+        tunes = banked_candidates()
+    except OSError as exc:
+        error = unavailable(evidence_code(exc), str(exc))
+        return {**base, "banked": [], "n_banked": None, "error": error["reason"]}, [], error
+    base.update(banked=[tune.fingerprint for tune in tunes[:MAX_BASES]], n_banked=len(tunes))
+    if not base.get("saved_loads") and not tunes:
+        base["person_saves_tune_at"] = speaker_url(SPEAKER_SETUP_PAGE_PATH)
+    return base, tunes, None
+
+
+def _needs_round(program: str, why: str) -> dict[str, str]:
+    """The call that starts a program's next round."""
+    return _call("plan", "--program", program, why=why)
+
+
+class _Speaker:
+    """The speaker's records, read once per answer."""
+
+    def __init__(self) -> None:
+        self.profile = load_applied_baseline_profile_state()
+        identity = applied_identity(self.profile) or {}
+        topology = load_output_topology()
+        self.programs = programs_for_topology(topology)
+        self.topology = classify_output_contract(topology).classification
+        self.rounds = latest_banked_rounds(identity, programs=self.programs, include_stale=True)
+        self.action = next_program_action(self.profile, self.rounds, programs=self.programs)
+        self.layers = applied_layers(self.profile)
+        self.base, self.tunes, self.bank_error = _base(self.profile)
+
+    def stages(self, now: float) -> dict[str, Any]:
+        stages: dict[str, Any] = {}
+        for name in self.programs:
+            row = self.rounds.get(name)
+            stage: dict[str, Any] = {"applied": self.layers.get(name, False)}
+            if row is not None:
+                stage.update(round=row["round_id"], age_h=round((now - row["banked_at"]) / 3600),
+                             result=row["status"], stale=row["stale"],
+                             **({"stale_by": row["stale_by"]} if row["stale_by"] else {}),
+                             **({"set": row["set_id"]} if row.get("set_id") else {}))
+            stages[name] = stage
+        return stages
+
+    def next(self) -> list[dict[str, str]]:
+        """The one producer of status's ``next`` calls, from :func:`next_program_action`, each spelled as the
+        speaker runs it. With no base, the first call says how one comes to exist."""
+        calls: list[dict[str, str]] = []
+        action = self.action
+        program, round_dir, set_id = str(action.get("program")), action.get("round_dir"), action.get("set_id")
+        on = (*(("--round", Path(round_dir).name) if round_dir else ()), *(("--set", set_id) if set_id else ()))
+        if action["reason_code"] == "complete":
+            if set_id:
+                calls.append(_call("schema", _SECTION["bass"], *on,
+                                   why="bass is designed on the in-room round's set, with no new round"))
+            calls.append(_call("status", "--rounds", why="every program is applied: the banked rounds"))
+        elif round_dir:
+            calls.append(_call("schema", _SECTION[program], *on,
+                               why=f"design the {program} layer on this current round: what a document may write"))
+            calls.append(_call("view", "--round", on[1], why="what you can ask about that round"))
+        else:
+            plan = first_plan(program)
+            first = (", and this first speaker round banks the declared tune as the base"
+                     if self.profile is None and program == "speaker" else "")
+            calls.append(_needs_round(program, f"{program} needs a new round ({action['reason_code']}); its first "
+                                               f"run is {plan.preset} at {plan.layout}{first}"))
+        if self.profile is not None and (page := self.base.get("person_saves_tune_at")):
+            calls[0] = {**calls[0], "person": f"no tune loads as a base ({self.base.get('reason')}): or save the "
+                                              f"starting tune on {page}"}
+        return calls[:MAX_NEXT]
+
+
+def speaker_status(*, detail: bool = False) -> dict[str, Any]:
+    """Where tuning stands with no round named: the short answer, or with ``detail`` the long one."""
+    speaker = _Speaker()
+    identity = read_identity()
+    bundles, context_error = _recent(None)
+    context_error = context_error or speaker.bank_error
+    note = latest_agent_note(bundles)
+    answer: dict[str, Any] = {
+        "speaker": {"name": identity.name, "hostname": identity.hostname, "topology": speaker.topology,
+                    "programs": list(speaker.programs)},
+        "stages": speaker.stages(time.time()),
+        "tune": None if speaker.profile is None else {
+            "id": speaker.base["saved"], "applied_at": (applied_identity(speaker.profile) or {}).get("applied_at"),
+            "layers": [name for name, on in applied_layer_names(speaker.profile).items() if on]},
+        "base": speaker.base,
+        "declared": _declared_drivers(detail=detail),
+        **({"context_error": context_error} if context_error else {}),
+        "notes": _note_tail(note),
+        "next": speaker.next(),
+    }
+    if not detail:
+        return answer
+    action = speaker.action
+    return {
+        **answer,
+        "speaker": {**answer["speaker"], "crossover_url": speaker_url(CROSSOVER_PAGE_PATH),
+                    "declaration_url": speaker_url(SPEAKER_SETUP_PAGE_PATH)},
+        "base": {**speaker.base, "banked": [tune.fingerprint for tune in speaker.tunes]},
+        "banked_tunes": _candidate_records(speaker.tunes),
+        "recent_rounds": [{"path": str(banked_round_of(bundle) or bundle), "bundle_session_dir": str(bundle)}
+                          for bundle in bundles],
+        "context_error": context_error,
+        "reading_order": [{key: value for key, value in entry.items() if key != "name"} for entry in reading_order()],
+        "next_program": {"program": None if action["reason_code"] == "complete" else action["program"],
+                         "reason_code": action["reason_code"]},
+    }
+
+
+def round_status(round_dir: Path, *, detail: bool = False) -> tuple[RoundInputs | None, dict[str, Any]]:
+    """Where one round stands as evidence for a document: its packet as three sections, whether its contracts
+    are current, the latest note, and the calls that read it; with ``detail`` its contracts too."""
+    inputs, packet, packet_gap = read_round(round_dir)
+    round_id = round_dir.name
+    try:
+        # A call names the round by its id where the id finds it, else by its path.
+        ref = round_id if resolve_round(round_id).resolve() == round_dir.resolve() else str(round_dir)
+    except RoundBankError:
+        ref = str(round_dir)
+    bundles, context_error = _recent(inputs.session_dir) if inputs is not None else ([], None)
+    try:
+        currency = contract_currency(inputs) if inputs is not None else None
+    except (CrossoverEvidencePacketError, OSError) as exc:
+        currency, context_error = None, context_error or unavailable(evidence_code(exc), str(exc))
+    note = latest_agent_note(bundles)
+    answer: dict[str, Any] = {
+        "round": round_id,
+        "packet_fingerprint": (packet or {}).get("packet_fingerprint"),
+        "contract_current": (currency or {}).get("contract_current"),
+        **round_sections(packet, packet_gap),
+        "context_error": packet_gap or context_error,
+        "notes": _note_tail(note),
+        # Nothing that would fail for the reason already reported: both read the evidence this could not.
+        "next": [] if packet_gap else [
+            _call("view", "--round", ref, why="what you can ask about this round"),
+            _call("schema", "--round", ref, why="what a document may write, its bounds on this round"),
+        ],
+    }
+    if detail:
+        answer.update(contracts=(packet or {}).get("contracts"), packet_contracts=currency,
+                      selected_round=str(round_dir))
+    return inputs, answer
+
+
+def round_rows(*, program: str | None, limit: int) -> dict[str, Any]:
+    """The banked rounds, newest first, one short row each; whether more exist than ``limit``; and the call
+    that reads the newest."""
+    applied = (applied_identity(load_applied_baseline_profile_state()) or {}).get("candidate")
+    rows = list_rounds(program=program, limit=limit + 1)
+    now = time.time()
+    shown = [{
+        "round": row["round_id"], "preset": row["preset"], "layout": row["layout"],
+        "age_h": round((now - row["banked_at"]) / 3600) if row["banked_at"] is not None else None,
+        "result": row["result"],
+        "measured_applied_tune": applied is not None and (row["applied_identity"] or {}).get("candidate") == applied,
+    } for row in rows[:limit]]
+    return {"rounds": shown, "truncated": len(rows) > limit,
+            "next": [_call("status", "--round", shown[0]["round"], why="the newest round's evidence")] if shown else []}

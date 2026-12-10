@@ -1,0 +1,597 @@
+# SPDX-FileCopyrightText: 2026 Jasper Curry
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""``jts-tune status``: where tuning stands, read from the records (ADR-0460 §10).
+
+The logic is pinned on the library (:mod:`jasper.active_speaker.tuning_status`); a few tests pin the verb.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shlex
+import shutil
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from jasper.active_speaker import baseline_profile, tuning_status
+from jasper.active_speaker.applied_identity import applied_identity
+from jasper.active_speaker.commissioning_coordinator import build_commissioning_view
+from jasper.active_speaker.crossover_v2 import evidence_packet, round_inputs as round_inputs_mod
+from jasper.active_speaker.crossover_v2.contracts import POLARITY_INVERT
+from jasper.active_speaker.crossover_v2.evidence_packet import CLASSIFICATION_ARTIFACT
+from jasper.active_speaker.crossover_v2.refusal_copy import REASON_REGISTRY
+from jasper.active_speaker.driver_safety import DriverSafetyProfileError
+from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverAlignment
+from jasper.active_speaker.tuning_calls import BIN, TUNE
+from jasper.audio_measurement.evidence_reasons import TAKE_CURVES_NOT_BANKED, unavailable
+from jasper.cli import round_views, tune
+from jasper.cli._refusal import EXIT_UNREADABLE
+from jasper.identity.reader import CROSSOVER_PAGE_PATH, SPEAKER_SETUP_PAGE_PATH
+from jasper.platform.json_fields import parse_utc_iso
+from tests import nginx_site
+from tests.active_speaker_fixtures import mono_output_topology
+from tests.crossover_v2_banked_round import store_banked_evidence
+from tests.run_manifest_fixture import write_manifest
+from tests.test_active_speaker_commissioning_coordinator import _applied_anchor
+from tests.test_active_speaker_measured_crossover_candidate import _candidate
+from tests.test_active_speaker_program_admission import _profile_and_targets
+from tests.test_crossover_v2_blend_prescription import _bank_take_with_diagnostic, _bundle
+from tests.test_crossover_v2_candidate_republish import _publish
+from tests.test_crossover_v2_driver_prescription import TWEETER_BAND, WOOFER_BAND, _classification, _draft, applied_profile
+from tests.test_round_inputs import _bank_packet
+
+#: No test may read whatever sits at the on-Pi SSOT paths of the box running pytest.
+pytestmark = pytest.mark.usefixtures("no_real_pi_paths")
+
+#: The short answer's keys beside the envelope, held as a literal so a key dropped from the library
+#: cannot vanish from both sides of a comparison.
+_SHORT_KEYS = {"speaker", "stages", "tune", "base", "declared", "notes", "next"}
+_ENVELOPE = {"view", "schema", "subject", "parameters"}
+#: The call that starts each program's next round.
+NEEDS_ROUND = {program: ["plan", "--program", program] for program in ("speaker", "rear", "bass", "room")}
+
+
+@pytest.fixture(autouse=True)
+def bank(tmp_path, monkeypatch) -> Path:
+    """The stores this suite reads: never the box's own, whose contents would move every answer."""
+    root = tmp_path / "sessions"
+    monkeypatch.setenv("JASPER_ACTIVE_SPEAKER_BASELINE_PROFILE_STATE", str(tmp_path / "unset-applied.json"))
+    monkeypatch.setenv("JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE", str(tmp_path / "unset-draft.json"))
+    monkeypatch.setenv("JASPER_HOSTNAME", "jts3.local")
+    monkeypatch.setattr("jasper.active_speaker.bundles.sessions_dir", lambda: root)
+    monkeypatch.setattr(tuning_status, "load_output_topology", mono_output_topology)
+    return root
+
+
+def _speaker_dirs(tmp_path: Path, *, classification: dict[str, Any] | None = None, live: bool = False) -> Path:
+    """A round: nested under bank/bundle/ like a real bank, or a live session's bare bundle."""
+    session, _ = _bundle(tmp_path / "live" if live else tmp_path / "bank" / "bundle")
+    write_manifest(session)
+    if classification is not None:
+        round_views.default_out(round_inputs_mod.round_inputs(session), session, CLASSIFICATION_ARTIFACT
+                                ).write_text(json.dumps(classification))
+    if not live:
+        store_banked_evidence(session.parent.parent)
+    return session
+
+
+def _tune(argv: list[str], capsys) -> tuple[int, dict[str, Any]]:
+    code = tune.main(["status", *argv])
+    return code, json.loads(capsys.readouterr().out)
+
+
+def _tree(root: Path) -> dict[str, bytes]:
+    return {str(path.relative_to(root)): path.read_bytes() for path in sorted(root.rglob("*")) if path.is_file()}
+
+
+def _local(call: str) -> list[str]:
+    """A printed call's words after its installed program: what ``jts-tune``'s parser reads."""
+    words = shlex.split(call)
+    assert words[:2] == ["sudo", f"{BIN}/{TUNE}"]
+    return words[2:]
+
+
+def _write_profile(tmp_path: Path, monkeypatch, profile: dict[str, Any]) -> None:
+    path = tmp_path / "applied.json"
+    path.write_text(json.dumps({**profile, "artifact_schema_version": baseline_profile.SCHEMA_VERSION,
+                                "kind": baseline_profile.BASELINE_PROFILE_KIND}))
+    monkeypatch.setenv("JASPER_ACTIVE_SPEAKER_BASELINE_PROFILE_STATE", str(path))
+
+
+# --------------------------------------------------------------------------- #
+# 1. one round, as three sections
+# --------------------------------------------------------------------------- #
+
+
+def test_a_round_status_finds_its_notes_and_offers_the_calls_that_read_it(tmp_path, capsys):
+    source = _speaker_dirs(tmp_path / "source")
+    rounds = []
+    for index in (1, 2):
+        destination = tmp_path / "rounds with spaces" / f"r{index}"
+        shutil.copytree(source.parent.parent, destination)
+        info_path = destination / "bundle" / source.name / "info.json"
+        info = json.loads(info_path.read_text())
+        info_path.write_text(json.dumps({**info, "started_at": index, "session_id": f"s{index}"}))
+        rounds.append(destination)
+    note = rounds[0] / "agent_notes.md"
+    note.write_text("First.\n\nQuestion and next human action; evidence: r1/run_manifest.json")
+
+    _, answer = tuning_status.round_status(rounds[1], detail=True)
+
+    assert answer["notes"] == {"path": str(note), "latest": note.read_text().split("\n\n")[1]}
+    assert [_local(one["call"])[0] for one in answer["next"]] == ["view", "schema"]
+    assert tune.main(_local(answer["next"][0]["call"])) == 0
+    capsys.readouterr()
+
+
+def test_a_fully_evidenced_round_reports_each_section_from_its_own_evidence(tmp_path):
+    session = _speaker_dirs(tmp_path, classification=_classification())
+    draft, applied = tmp_path / "draft.json", tmp_path / "applied-profile.json"
+    draft.write_text(json.dumps(_draft()))
+    applied.write_text(json.dumps(applied_profile(blend=[{"freq": 1000.0}])))
+    packet = evidence_packet.build_crossover_evidence_packet(session, driver_draft_path=draft,
+                                                            applied_profile_path=applied)
+
+    sections = tuning_status.round_sections(packet, None)
+
+    assert (sections["declared"]["status"], sections["declared"]["roles"]) == ("available", ["tweeter", "woofer"])
+    assert sections["declared"]["passbands_hz"] == {"tweeter": list(TWEETER_BAND), "woofer": list(WOOFER_BAND)}
+    assert (sections["banked"]["status"], sections["banked"]["classification"]["n_verdicts"]) == ("available", 2)
+    assert sections["applied"]["from_applied_profile"] == {"status": "available", "n_filters": 1}
+
+
+def test_a_live_round_is_built_from_the_resolvers_defaults(tmp_path, monkeypatch):
+    session = _speaker_dirs(tmp_path, live=True)
+    seen: dict[str, Any] = {}
+    build = evidence_packet.build_crossover_evidence_packet
+
+    def _spy(session_dir: Path, **kwargs: Any) -> dict[str, Any]:
+        seen.update(kwargs, session_dir=session_dir)
+        return build(session_dir, **kwargs)
+
+    monkeypatch.setattr(evidence_packet, "build_crossover_evidence_packet", _spy)
+    _, answer = tuning_status.round_status(session)
+
+    assert seen == {
+        "session_dir": session, "round_context": round_inputs_mod.round_inputs(session),
+        "driver_draft_path": round_inputs_mod.DRIVERS_DEFAULT_PATH,
+        "applied_profile_path": round_inputs_mod.APPLIED_PROFILE_DEFAULT_PATH,
+        "repeat_floor_path": round_inputs_mod.REPEAT_FLOOR_DEFAULT_PATH,
+        "declared_geometry_path": round_inputs_mod.DECLARED_GEOMETRY_DEFAULT_PATH,
+    }
+    # The default was read and found absent: the packet's own word, not a bespoke "not supplied".
+    assert (answer["declared"]["status"], answer["declared"]["reason"]) == ("unavailable", "source_absent")
+    assert answer["banked"]["classification"]["reason"] == "source_absent"
+    assert answer["applied"]["from_applied_profile"]["reason"] == "source_absent"
+
+
+def test_the_drivers_and_applied_profile_defaults_are_read(tmp_path, monkeypatch):
+    """An empty incumbent is ``available`` with zero filters, never merged with a missing one: a
+    prescription is a TOTAL."""
+    draft, applied = tmp_path / "design_draft.json", tmp_path / "applied-profile.json"
+    draft.write_text(json.dumps(_draft()))
+    applied.write_text(json.dumps(applied_profile()))
+    monkeypatch.setattr(round_inputs_mod, "DRIVERS_DEFAULT_PATH", draft)
+    monkeypatch.setattr(round_inputs_mod, "APPLIED_PROFILE_DEFAULT_PATH", applied)
+
+    _, answer = tuning_status.round_status(_speaker_dirs(tmp_path, live=True))
+
+    assert (answer["declared"]["status"], answer["declared"]["roles"]) == ("available", ["tweeter", "woofer"])
+    assert answer["applied"]["from_applied_profile"] == {"status": "available", "n_filters": 0}
+
+
+def test_the_packet_discloses_the_trim_the_round_re_solved(tmp_path):
+    """F-5: the automatic per-driver trim re-solves every round, unannounced."""
+    session, state_path = _bundle(tmp_path, state={"candidate": {"trims_db": {"tweeter": -2.105}, "trims_pinned": {}}})
+    applied = tmp_path / "applied-profile.json"
+    applied.write_text(json.dumps(applied_profile(corrections={"tweeter": {"gain_db": -1.361}})))
+
+    packet = evidence_packet.build_crossover_evidence_packet(session, state_path=state_path, applied_profile_path=applied)
+
+    assert packet["incumbent"]["trim"]["tweeter"] == {
+        "applied_db": -1.361, "round_resolved_db": -2.105, "delta_db": pytest.approx(-2.105 - (-1.361)),
+        "pinned_this_round": False,
+    }
+
+
+def test_a_round_status_reads_the_builder_the_doors_read(tmp_path, monkeypatch):
+    """Move the builder, and the status moves with it."""
+    session = _speaker_dirs(tmp_path)
+    monkeypatch.setattr(tuning_status, "round_evidence", lambda *a, **k: {"session": {"bundle_session_id": "built"}})
+
+    assert tuning_status.round_status(session)[1]["banked"]["bundle_session_id"] == "built"
+
+
+@pytest.mark.parametrize("lateral, walk", [
+    ({"status": "available", "n_takes": 8, "angles_deg": [-20, 0, 20]},
+     {"status": "available", "n_takes": 8, "angles_deg": [-20, 0, 20], "elevations_deg": []}),
+    ({"status": "available", "n_takes": 2, "angles_deg": [0], "elevations_deg": [0, 10]},
+     {"status": "available", "n_takes": 2, "angles_deg": [0], "elevations_deg": [0, 10]}),
+    (None, {"status": "unavailable", "reason": "source_absent", "n_takes": 0, "angles_deg": [], "elevations_deg": []}),
+], ids=["flat walk", "raised walk", "no walk"])
+def test_a_walk_is_read_from_its_accepted_takes(lateral, walk):
+    packet = {"lateral_poses": lateral} if lateral else None
+    assert tuning_status.round_sections(packet, None)["banked"]["walk"] == walk
+
+
+@pytest.mark.parametrize("packet, packet_gap", [
+    (None, unavailable("evidence_not_banked", "why the packet did not build")),
+    ({"drivers": unavailable("source_absent", "why the drivers block is empty")}, None),
+], ids=["the packet did not build", "a block is empty"])
+def test_a_gap_reaches_status_as_its_code_and_its_detail(packet, packet_gap):
+    declared = tuning_status.round_sections(packet, packet_gap)["declared"]
+
+    expected = packet_gap or packet["drivers"]
+    assert (declared["status"], declared["reason"], declared["detail"]) == ("unavailable", expected["reason"], expected["detail"])
+
+
+def test_a_take_banked_before_its_pose_kind_is_a_gap_status_names(tmp_path):
+    """Status refuses nothing: a packet a take cannot build is a gap naming the field (#2902)."""
+    session = _speaker_dirs(tmp_path, live=True)
+    take = _bank_take_with_diagnostic(session, "measure_01_a01")
+    take.write_text(json.dumps({key: value for key, value in json.loads(take.read_text()).items() if key != "pose_kind"}))
+
+    _, answer = tuning_status.round_status(session)
+
+    assert (answer["declared"]["reason"], answer["declared"]["detail"]["field"], answer["next"]) == (
+        TAKE_CURVES_NOT_BANKED, "pose_kind", [])
+
+
+@pytest.mark.parametrize("named", ["no-such-round", "zz"])
+def test_a_round_status_cannot_find_refuses_as_the_views_do(capsys, named):
+    code, refusal = _tune(["--round", named], capsys)
+    viewed_code = tune.main(["view", "--round", named])
+    viewed = json.loads(capsys.readouterr().out)
+
+    assert (code, refusal["code"]) == (viewed_code, "round_not_found")
+    assert {key: refusal[key] for key in ("reason", "next")} == {key: viewed[key] for key in ("reason", "next")}
+    assert _local(refusal["next"][0]["call"]) == ["status", "--rounds"]
+
+
+def test_a_bank_input_the_currency_check_cannot_read_is_a_gap_with_a_registered_code(tmp_path, monkeypatch):
+    session = _speaker_dirs(tmp_path)
+
+    def unreadable(*_args, **_kwargs):
+        raise OSError("no such design draft")
+
+    monkeypatch.setattr(evidence_packet, "_contract_digests", unreadable)
+    _, answer = tuning_status.round_status(session, detail=True)
+
+    gap = answer["packet_contracts"]["error"]
+    assert (answer["contract_current"], gap["status"], gap["detail"]) == (None, "unavailable", "no such design draft")
+    assert gap["reason"] in REASON_REGISTRY
+
+
+@pytest.mark.parametrize("reader, replacement, section, expected", [
+    ("packet_driver_passbands_hz", lambda p: {"midrange": (300.0, 3000.0)}, lambda s: s["declared"]["roles"], ["midrange"]),
+    ("packet_feature_classifications", lambda p: ("one", "two", "three"),
+     lambda s: s["banked"]["classification"]["n_verdicts"], 3),
+])
+def test_each_state_comes_from_the_named_reader_its_gate_uses(tmp_path, monkeypatch, reader, replacement, section, expected):
+    """The packet owns its layout; status asks it through the named readers."""
+    session = _speaker_dirs(tmp_path, classification=_classification())
+    monkeypatch.setattr(tuning_status, reader, replacement)
+
+    assert section(tuning_status.round_status(session)[1]) == expected
+
+
+def test_a_speaker_with_no_crossover_has_the_one_door_it_has(tmp_path):
+    from jasper.active_speaker.design_draft import build_design_draft
+
+    draft = tmp_path / "draft.json"
+    draft.write_text(json.dumps(build_design_draft(mono_output_topology(mode="full_range_passive"), manual_settings={
+        "drivers": [{"role": "full_range", "target_id": "mono:full_range", "measurement_band_hz": [45, 18000],
+                     "hard_excitation_band_hz": [40, 20000], "required_protection_filters": []}]})))
+    session = _speaker_dirs(tmp_path, classification=_classification())
+    packet = evidence_packet.build_crossover_evidence_packet(session, driver_draft_path=draft)
+
+    sections = tuning_status.round_sections(packet, None)
+
+    assert (sections["declared"]["status"], sections["declared"]["roles"]) == ("available", ["full_range"])
+
+
+def test_banking_preserves_discovery_of_a_live_rationale_note(tmp_path):
+    from jasper.active_speaker.round_bank import bank_round
+    from tests.test_crossover_v2_evidence_packet import _sibling_bundle
+
+    session = _sibling_bundle(tmp_path / "sessions", "r1", started_at=1.0)
+    note = session / "agent_notes.md"
+    note.write_text("Question and next action; no copied measurements.\n")
+    banked = bank_round(session, campaign_root=tmp_path / "campaigns")
+    inputs = round_inputs_mod.round_inputs(banked.path)
+
+    found = tuning_status.latest_agent_note(round_inputs_mod.recent_round_sessions(inputs.session_dir))
+
+    assert found is not None and found.read_text() == note.read_text()
+
+
+# --------------------------------------------------------------------------- #
+# 2. the speaker
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize("refusal, expected", [
+    (None, {"mono:woofer": {"role": "woofer", "cap_dbfs": 0.0, "cap_source": "class_default"},
+            "mono:tweeter": {"role": "tweeter", "cap_dbfs": pytest.approx(-25.2),
+                             "cap_source": "sensitivity_delta:class_default"}}),
+    (DriverSafetyProfileError("manual_settings.drivers[0] names no output", code="manual_target_missing"), {}),
+], ids=["published", "declaration-refused"])
+def test_status_declares_each_drivers_cap_or_the_declarations_refusal(monkeypatch, refusal, expected):
+    _topology, safety, _targets = _profile_and_targets(
+        woofer_peak=None, tweeter_peak=None, sensitivities={"woofer": 84.0, "tweeter": 109.2})
+
+    def load():
+        if refusal is not None:
+            raise refusal
+        return {"driver_safety_profile": safety}
+
+    monkeypatch.setattr(tuning_status, "load_design_draft", load)
+    declared = tuning_status.speaker_status(detail=True)["declared"]
+
+    assert {target: {key: one[key] for key in ("role", "cap_dbfs", "cap_source")}
+            for target, one in declared["drivers"].items()} == expected
+    assert declared.get("error") == (refusal.code if refusal else None)
+
+
+def test_status_lists_the_banked_tunes_a_document_can_name(tmp_path, bank):
+    plain = _candidate()
+    flipped = _candidate(alignment=MeasuredCrossoverAlignment(delay_us=250.0, delay_role="tweeter", polarity=POLARITY_INVERT))
+    filtered = _candidate(linearization={"woofer": {"filters": []}})
+    for index, candidate in enumerate((plain, flipped, filtered)):
+        _publish(bank, candidate, capture=f"capture-{index}")
+
+    short = tuning_status.speaker_status()["base"]
+    detail = tuning_status.speaker_status(detail=True)
+
+    names = {one.fingerprint for one in (plain, flipped, filtered)}
+    assert (short["saved"], short["n_banked"], set(short["banked"]) <= names) == (None, 3, True)
+    assert "person_saves_tune_at" not in short
+    listed = {record["fingerprint"]: record for record in detail["banked_tunes"]}
+    assert set(listed) == set(detail["base"]["banked"]) == names
+    assert listed[flipped.fingerprint]["corner"] == {
+        "between_roles": ["woofer", "tweeter"], "fc_hz": 1600.0, "filter_type": "Linkwitz-Riley",
+        "slope_db_per_octave": 24.0}
+    assert listed[flipped.fingerprint]["alignment"] == {"polarity": POLARITY_INVERT, "delay_us": 250.0, "delay_role": "tweeter"}
+
+
+@pytest.mark.parametrize("hostname", ["jts.local", "jts3.local", "kitchen.local"])
+def test_every_printed_url_follows_the_configured_hostname(monkeypatch, hostname):
+    """A hard-coded name sends its reader to another box."""
+    monkeypatch.setenv("JASPER_HOSTNAME", hostname)
+
+    answer = tuning_status.speaker_status(detail=True)
+
+    assert answer["speaker"]["hostname"] == hostname
+    assert answer["speaker"]["crossover_url"] == f"http://{hostname}/sound/speaker/crossover/"
+    assert answer["speaker"]["declaration_url"] == answer["base"]["person_saves_tune_at"] == f"http://{hostname}/sound/speaker/"
+    for other in {"jts.local", "jts3.local", "kitchen.local"} - {hostname}:
+        assert f"http://{other}" not in json.dumps(answer)
+
+
+def test_the_handoff_url_survives_an_unset_hostname(monkeypatch):
+    monkeypatch.delenv("JASPER_HOSTNAME", raising=False)
+
+    assert tuning_status.speaker_status(detail=True)["speaker"]["crossover_url"].startswith("http://jts.local/")
+
+
+def test_the_handoff_page_is_the_one_the_household_actually_opens():
+    from jasper.web.nav import entry
+
+    assert entry(CROSSOVER_PAGE_PATH).label == "Active speaker"
+
+
+@pytest.mark.parametrize("path", [CROSSOVER_PAGE_PATH, SPEAKER_SETUP_PAGE_PATH])
+def test_every_path_status_prints_is_a_route_nginx_serves(path):
+    assert f"location {path} {{" in nginx_site.conf_text("full")
+
+
+def _no_call_is_status_itself(answer: dict[str, Any]) -> None:
+    assert answer["next"]
+    for one in answer["next"]:
+        assert _local(one["call"]) != ["status"]
+        tune.build_parser().parse_args(_local(one["call"]))
+
+
+def test_a_fresh_speaker_starts_with_its_first_speaker_round(capsys):
+    """No tune applied and none banked: the first speaker round banks the declared tune as the base."""
+    code, answer = _tune([], capsys)
+
+    assert code == 0
+    assert (answer["tune"], answer["base"]["saved"], answer["base"]["banked"]) == (None, None, [])
+    assert answer["base"]["person_saves_tune_at"] == "http://jts3.local/sound/speaker/"
+    _no_call_is_status_itself(answer)
+    assert _local(answer["next"][0]["call"]) == NEEDS_ROUND["speaker"]
+    assert "person" not in answer["next"][0]
+
+
+def test_a_speaker_with_only_banked_tunes_names_them_and_no_page(tmp_path, monkeypatch, bank, capsys):
+    _write_profile(tmp_path, monkeypatch, _applied_anchor())
+    _publish(bank, _candidate(), capture="capture-0")
+
+    _, answer = _tune([], capsys)
+
+    assert (answer["base"]["saved_loads"], answer["base"]["n_banked"]) == (False, 1)
+    assert "person_saves_tune_at" not in answer["base"]
+    _no_call_is_status_itself(answer)
+    assert all("person" not in one for one in answer["next"])
+
+
+def test_an_unreadable_bank_is_a_context_error_not_an_empty_one(tmp_path, monkeypatch, capsys):
+    def unreadable(**_kwargs):
+        raise PermissionError(13, "Permission denied", str(tmp_path / "campaigns"))
+
+    monkeypatch.setattr(tuning_status, "banked_candidates", unreadable)
+    code, answer = _tune([], capsys)
+
+    assert (code, answer["base"]["error"]) == (0, answer["context_error"]["reason"])
+    assert answer["context_error"]["reason"] in REASON_REGISTRY
+    assert "person_saves_tune_at" not in answer["base"]
+
+
+@pytest.mark.parametrize("argv", [["--program", "speaker"], ["--limit", "3"], ["--rounds", "--detail"]])
+def test_a_flag_that_does_nothing_here_is_a_usage_refusal(capsys, argv):
+    with pytest.raises(SystemExit) as exited:
+        tune.main(["status", *argv])
+
+    assert (exited.value.code, json.loads(capsys.readouterr().out)["reason"]) == (EXIT_UNREADABLE, "usage")
+
+
+@pytest.mark.parametrize("stale", [False, True])
+@pytest.mark.parametrize("rear,layers,rounds,expected", [
+    (False, (), {}, ("speaker", "layer_not_applied")),
+    (True, ("speaker",), {"speaker": 1}, ("rear", "layer_not_applied")),
+    (False, ("speaker", "bass", "room"), {"speaker": 1, "bass": 2, "room": 3}, (None, "complete")),
+    (False, ("speaker", "bass", "room"), {}, (None, "complete")),
+    (True, ("speaker", "rear", "bass", "room"), {}, (None, "complete")),
+    (False, (), {"speaker": 1}, ("speaker", "round_available")),
+])
+def test_status_reports_stages_tune_and_next(tmp_path, monkeypatch, capsys, rear, layers, rounds, expected, stale):
+    topology = mono_output_topology()
+    if rear:
+        group, = topology.speaker_groups
+        channel = replace(group.channels[0], output_variant="rear", physical_output_index=2)
+        topology = replace(topology, speaker_groups=(replace(group, channels=(*group.channels, channel)),))
+    monkeypatch.setattr(tuning_status, "load_output_topology", lambda: topology)
+    profile = _applied_anchor(layers=layers)
+    _write_profile(tmp_path, monkeypatch, profile)
+    programs = ("speaker", "rear", "bass", "room") if rear else ("speaker", "bass", "room")
+    if stale:
+        missing = next((name for name in programs if name not in layers), None)
+        expected = ((missing, "layer_not_applied") if missing else
+                    ("room", "upstream_changed") if "room" in rounds else (None, "complete"))
+    recent = {}
+    for name, age in rounds.items():
+        directory = tmp_path / "campaigns" / name
+        identity = applied_identity(profile)
+        if stale:
+            identity["layer_fingerprints"] = {**identity["layer_fingerprints"], "base": "previous"}
+        _bank_packet(directory, identity, name)
+        timestamp = parse_utc_iso(profile["applied_at"]) + age
+        os.utime(directory, (timestamp, timestamp))
+        recent[name] = {"round_dir": str(directory), "started_at": timestamp, "stale": stale,
+                        "stale_by": ["speaker"] if stale else [], "base_stale_by": ["speaker"] if stale else []}
+    packet_builder: list[Any] = []
+    monkeypatch.setattr(tuning_status, "round_evidence", lambda *a, **kw: packet_builder.append(kw))
+    before = _tree(tmp_path)
+
+    code, answer = _tune([], capsys)
+    detail = tuning_status.speaker_status(detail=True)
+
+    assert code == 0
+    assert set(answer) == _SHORT_KEYS | _ENVELOPE
+    assert answer["tune"]["id"] == "saved-speaker"
+    assert answer["tune"]["layers"] == ["driver" if name == "speaker" else name
+                                        for name in ("speaker", "room", "bass", "rear") if name in layers]
+    assert {name: stage["applied"] for name, stage in answer["stages"].items()} == {name: name in layers for name in programs}
+    assert {name: {key: stage.get(key) for key in ("round", "result", "stale", "stale_by", "set")}
+            for name, stage in answer["stages"].items()} == {
+        name: {"round": name, "result": "partial", "stale": stale, "stale_by": recent[name]["stale_by"] or None,
+               "set": None} if name in rounds else dict.fromkeys(("round", "result", "stale", "stale_by", "set"))
+        for name in programs}
+    assert all(isinstance(stage.get("age_h", 0), int) for stage in answer["stages"].values())
+    assert detail["next_program"] == dict(zip(("program", "reason_code"), expected))
+    web_action = build_commissioning_view(topology, applied_profile=profile, recent_rounds=recent)["next_action"]
+    assert (web_action["program"], web_action["reason_code"]) == expected
+    # The applied tune is not banked here and loads as no base: the first call carries the page as the other way.
+    _no_call_is_status_itself(answer)
+    assert answer["next"][0]["person"].endswith("http://jts3.local/sound/speaker/")
+    assert packet_builder == []
+    assert _tree(tmp_path) == before
+
+
+@pytest.mark.parametrize("count", [2, 35])
+def test_detail_lists_bounded_recent_rounds_without_selecting_one(tmp_path, monkeypatch, capsys, count):
+    live_root = tmp_path / "session store 'one'"
+    monkeypatch.setattr("jasper.active_speaker.bundles.sessions_dir", lambda: live_root)
+    source = _speaker_dirs(tmp_path / "source")
+    paths = []
+    for index in range(count):
+        banked = bool(index % 2)
+        path = (tmp_path / "campaigns" if banked else live_root) / f"round '{index}"
+        bundle = path / "bundle" / f"s{index}" if banked else path
+        shutil.copytree(source, bundle)
+        info = json.loads((bundle / "info.json").read_text())
+        (bundle / "info.json").write_text(json.dumps({**info, "session_id": f"s{index}", "started_at": index}))
+        if banked:
+            store_banked_evidence(path)
+        paths.append((path, bundle))
+    before = _tree(tmp_path)
+
+    answer = tuning_status.speaker_status(detail=True)
+
+    assert len(answer["recent_rounds"]) == min(count, 32)
+    for entry, (path, bundle) in zip(answer["recent_rounds"], reversed(paths), strict=False):
+        assert entry == {"path": str(path), "bundle_session_dir": str(bundle)}
+    assert _tree(tmp_path) == before
+
+
+# --------------------------------------------------------------------------- #
+# 3. the verb
+# --------------------------------------------------------------------------- #
+
+
+def _banked_speaker(tmp_path: Path, monkeypatch) -> None:
+    """An applied tune that is banked, and its speaker round banked on it."""
+    candidate = _candidate()
+    published = _publish(tmp_path / "sessions", candidate, capture="capture-0")
+    profile = {**_applied_anchor(), "source": {"measured_candidate_fingerprint": candidate.fingerprint},
+               "candidate_artifact_path": str(published)}
+    _write_profile(tmp_path, monkeypatch, profile)
+    _bank_packet(tmp_path / "campaigns" / "e712e1f3a23a", applied_identity(profile), "speaker")
+    _bank_packet(tmp_path / "campaigns" / "e712ab000000", applied_identity(profile), "speaker")
+
+
+def test_the_short_answer_is_small_and_every_next_call_runs_as_printed(tmp_path, monkeypatch, capsys):
+    _banked_speaker(tmp_path, monkeypatch)
+
+    code, answer = _tune([], capsys)
+    printed = json.dumps(answer, separators=(",", ":"))
+
+    assert code == 0 and set(answer) == _SHORT_KEYS | _ENVELOPE
+    assert len(printed.encode()) <= 4000
+    assert answer["base"]["saved_loads"] is True and "person_saves_tune_at" not in answer["base"]
+    assert len(answer["next"]) <= tuning_status.MAX_NEXT and all("person" not in one for one in answer["next"])
+    _no_call_is_status_itself(answer)
+
+
+def test_detail_keeps_the_long_answer(tmp_path, monkeypatch, capsys):
+    _banked_speaker(tmp_path, monkeypatch)
+
+    _, answer = _tune(["--detail"], capsys)
+
+    assert {"reading_order", "recent_rounds", "banked_tunes", "next_program"} <= set(answer)
+    assert "next_commands" not in answer
+
+
+def test_a_round_is_named_by_a_unique_start_and_an_ambiguous_one_refuses_with_the_matches(tmp_path, monkeypatch, capsys):
+    _banked_speaker(tmp_path, monkeypatch)
+    before = _tree(tmp_path)
+
+    code, answer = _tune(["--round", "e712e"], capsys)
+    assert (code, answer["round"], answer["subject"]["round_id"]) == (0, "e712e1f3a23a", "e712e1f3a23a")
+    assert _tree(tmp_path) == before
+
+    with pytest.raises(SystemExit) as exited:
+        tune.main(["status", "--round", "e712"])
+    refusal = json.loads(capsys.readouterr().out)
+    assert (exited.value.code, refusal["reason"]) == (2, "id_ambiguous")
+    assert set(refusal["evidence"]["matches"]) == {"e712e1f3a23a", "e712ab000000"}
+
+
+def test_rounds_lists_one_short_row_per_banked_round(tmp_path, monkeypatch, capsys):
+    _banked_speaker(tmp_path, monkeypatch)
+
+    code, answer = _tune(["--rounds", "--program", "speaker", "--limit", "1"], capsys)
+
+    assert (code, answer["truncated"], len(answer["rounds"])) == (0, True, 1)
+    row = answer["rounds"][0]
+    assert set(row) == {"round", "preset", "layout", "age_h", "result", "measured_applied_tune"}
+    assert row["measured_applied_tune"] is True
+    assert tune.build_parser().parse_args(_local(answer["next"][0]["call"])).round.endswith(row["round"])
+

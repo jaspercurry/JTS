@@ -60,8 +60,9 @@ from jasper.bass_extension.dynamic import DYNAMIC_BASS_REFUSAL_REASONS, dynamic_
 from jasper.active_speaker.round_packet import write_round_packet
 from tests.run_manifest_fixture import IN_ROOM_CLEARED, write_manifest
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverAlignment, driver_corrections
-from jasper.active_speaker.tuning_calls import PRESCRIBER, ROUND, program_call, tune_call
-from jasper.cli import crossover_prescriber, tune, tune_document
+from jasper.active_speaker.tuning_calls import ROUND, program_call, tune_call
+from jasper.cli import tune, tune_document
+from jasper.active_speaker.tuning_status import read_round
 from jasper.cli._refusal import EXIT_REFUSED
 from tests.active_speaker_fixtures import bank_applied_fixture, empty_protection, mono_output_topology
 from tests.test_active_speaker_measured_crossover_candidate import (
@@ -680,6 +681,29 @@ def test_a_refused_set_names_the_section_it_was_read_for(
     assert (answer["code"], answer["evidence"]["section"]) == ("round_set_unknown", name)
 
 
+def test_status_names_the_one_banked_base_that_loads_past_seventy_that_do_not(
+    base, bank, bass_round, tmp_path, capsys, monkeypatch,
+):
+    """Status lists the base over the full scan ``check`` resolves it over, so no pile of old artifacts hides it."""
+    from jasper.active_speaker import tuning_status  # lazy: only this pin reads status
+
+    for index in range(70):
+        broken = bank / f"zz-old-{index:02d}" / "evidence/v1/artifacts/crossover_v2/capture/candidate.json"
+        broken.parent.mkdir(parents=True)
+        broken.write_text("{}")
+    monkeypatch.setenv("JASPER_ACTIVE_SPEAKER_BASELINE_PROFILE_STATE", str(tmp_path / "unset-applied.json"))
+    monkeypatch.setattr(tuning_status, "load_output_topology", mono_output_topology)
+
+    named = tuning_status.speaker_status()["base"]
+
+    assert (named["banked"], named["n_banked"]) == ([base.fingerprint], 1)
+    assert "person_saves_tune_at" not in named
+    path = tmp_path / "prescription.json"
+    path.write_text(json.dumps(document(named["banked"][0])))
+    assert tune.main(["check", str(path), "--root", str(bank), "--round", str(bass_round)]) == 0
+    capsys.readouterr()
+
+
 def test_bass_below_qualified_floor_is_disclosed_by_judge_and_packet(base, bank, evidence, bass_packet, bass_round, round_bank, tmp_path, capsys):
     for band in bass_packet["bass"][0]["takes"][0]["bands"]:
         band["fundamental_qualified"] = band["band_hz"][0] >= 63
@@ -783,7 +807,7 @@ def test_a_refused_base_names_status_not_schema(bank, tmp_path, capsys, named, c
     path.write_text(json.dumps(document(named)))
     assert tune.main(["check", str(path), "--root", str(bank)]) == EXIT_REFUSED
     answer = json.loads(capsys.readouterr().out)
-    assert (answer["code"], answer["next"][0]["call"]) == (code, program_call(PRESCRIBER, "status", installed=True))
+    assert (answer["code"], answer["next"][0]["call"]) == (code, tune_call("status", installed=True))
 
 
 @pytest.mark.parametrize("verb", ["check", "save"])
@@ -999,8 +1023,7 @@ def test_cli_round_evidence_judges_and_banks_one_combined_document(base, bank, t
     view["median"]["set_id"] = write_manifest(round_dir, cleared_layers=IN_ROOM_CLEARED)["sets"][0]["set_id"]
     (round_dir / "room.json").write_text(json.dumps(view))
     store_banked_evidence(round_dir)
-    args = crossover_prescriber.build_parser().parse_args(["status", str(round_dir)])
-    packet = crossover_prescriber._load_packet(args)
+    _, packet, _ = read_round(round_dir)
     raw = document(base.fingerprint[:12], {
         "bass": bass_document(bass_packet),
         "driver": driver_document([{"role": "woofer", "biquad_type": "Peaking", "freq": 900, "q": 1, "gain": -2}], packet),

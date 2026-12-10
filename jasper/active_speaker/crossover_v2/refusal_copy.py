@@ -15,7 +15,7 @@ from jasper.audio_measurement.ramp import SPL_CEILING_EXCEEDED
 from jasper.audio_measurement.frame_ledger import LOST_AT_CAPTURE_OVERRUN
 from jasper.audio_measurement.measurement_geometry import DECLARED_GEOMETRY_UNREADABLE
 from jasper.audio_measurement.wired_capture import CODE_CAPTURE_GAIN_UNVERIFIED
-from jasper.active_speaker.tuning_calls import ROUND, TUNE
+from jasper.active_speaker.tuning_calls import TUNE
 from jasper.platform.speaker_layout import MAIN_DRIVER_ROLES_BY_MODE, measurement_target_name, measurement_target_parts
 
 logger = logging.getLogger(__name__)
@@ -1233,7 +1233,7 @@ REASON_REGISTRY: dict[str, ReasonSpec] = {
 
 #: The call a ``jts-tune`` refusal names next, as the program and its words and why, for the codes whose default
 #: (the tuning status) is wrong (ADR-0460 §6).
-_LIST_ROUNDS = ((ROUND, "list"), "lists the banked round ids")
+_LIST_ROUNDS = ((TUNE, "status", "--rounds"), "lists the banked round ids")
 _PRESETS = ((TUNE, "plan"), "lists the runs that measure it")
 NEXT_CALLS: dict[str, tuple[tuple[str, ...], str]] = {
     "round_not_found": _LIST_ROUNDS,

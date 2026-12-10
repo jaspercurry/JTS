@@ -179,7 +179,6 @@ TUNING_TOOL_MODULES: tuple[str, ...] = (
     "jasper.cli.basic_profile",
     "jasper.cli.mic_calibration",
     "jasper.cli.angle_capture",
-    "jasper.cli.crossover_prescriber",
     "jasper.cli.round",
     "jasper.cli.tune",
     "jasper.cli.audition",

@@ -82,10 +82,10 @@ DOCS_HAND_REGISTERED_READERS = {
 DOCS_TEST_FILES = (
     "tests/test_build_and_ci_contracts.py",
     "tests/test_ci_classifier.py",
-    "tests/test_crossover_v2_prescriber_status.py",
     "tests/test_docs_impact.py",
     "tests/test_docs_linkcheck.py",
     "tests/test_launch_blocker_docs_exist.py",
+    "tests/test_tune_status.py",
     "tests/test_tuning_docs.py",
     "tests/test_tuning_tool_menu_generator.py",
     "tests/test_voice_eval_registry.py",

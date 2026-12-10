@@ -21,12 +21,12 @@ A run refuses when it opens, before any sound, for a missing tweeter sensitivity
 
 ## The loop
 
-Run every tool as root on the speaker: `sudo /opt/jasper/.venv/bin/<tool>`, as the copied prompts do. The venv is not on an SSH session's `PATH`. Without `sudo`, `jasper-round`, `jasper-round-views`, `jasper-crossover-prescriber`, `jasper-audition` and `jasper-mic-calibration show` refuse `local_state_unreadable`, except for a verb that reads none of the speaker's state, such as `jasper-round stop`. The tool menu below shows each call without the prefix.
+Run every tool as root on the speaker: `sudo /opt/jasper/.venv/bin/<tool>`, as the copied prompts do. The venv is not on an SSH session's `PATH`. Without `sudo`, `jasper-round`, `jasper-round-views`, `jts-tune`, `jasper-audition` and `jasper-mic-calibration show` refuse `local_state_unreadable`, except for a verb that reads none of the speaker's state, such as `jasper-round stop`. The tool menu below shows each call without the prefix.
 
-First run `sudo /opt/jasper/.venv/bin/jasper-crossover-prescriber status` without a round. Read `applied`,
-`last_banked`, and `next` for the current layers, recent rounds, and next program.
-`last_banked` keeps the latest round per applicable program that kept a take, a current one before a newer
-stale one: `round_id`, `set_id`, `round_dir`, `banked_at`, `status`, `stale`, and `stale_by`. Each set of a
+First run `sudo /opt/jasper/.venv/bin/jts-tune status`. Read `tune`, `stages`, `base` and `next` for the
+current layers, the last banked round per program, what a document may name as its base, and the next calls.
+Each `stages` entry keeps the latest round of an applicable program that kept a take, a current one before a newer
+stale one: `round`, `set`, `age_h`, `result`, `stale`, and `stale_by`. Each set of a
 round is judged alone, by the layers it played: a candidate's set by the layers an apply of that candidate
 would record. A set is stale when a layer at or under its program changed since the set played it, and a
 kept take of the set played that layer. `stale: true` means no set is current, and `stale_by` names the
@@ -46,7 +46,7 @@ and its round names a set, design on that set and trial the candidate; the copie
 after a cardioid seed's apply no in-room round is measured. Another program's round is offered to copy only
 while it is current.
 Otherwise `next` uses applied layers; `never_measured` means no profile is applied.
-`next_commands` lists commands; add a round path for its evidence and its `catalog` call.
+`jts-tune status --round <id>` reads one round's evidence; `jts-tune status --rounds` lists the banked rounds.
 
 Run the tuning programs in order: speaker → rear → room (skip rear if there is no rear driver); room designs the optional bass boost with the room correction.
 Graph layer order is not program order: a composed graph stacks speaker → room → bass ([ADR-0303](adr/0303-a-trial-plays-the-candidate-as-composed.md)), and the row order in [`measurement_programs.py`](../jasper/active_speaker/measurement_programs.py) owns program order.
@@ -81,7 +81,7 @@ the rear-off reference. The [Rear section](tuning-playbook.md#rear) explains the
 
 ## Bass
 
-Bass has no run of its own: the in-room round measures it (see Room), and `--program bass` refuses as an unknown preset ([ADR-0431](adr/0431-the-bass-level-ladder-is-retired.md)). A bass candidate's `sudo /opt/jasper/.venv/bin/jasper-round trial <fp>` runs the in-room round, and the measure page offers that round first for bass. To add bass after room, design it on the set that `last_banked.bass.set_id` names and trial it; no new round is needed while the speaker and rear layers stay the same.
+Bass has no run of its own: the in-room round measures it (see Room), and `--program bass` refuses as an unknown preset ([ADR-0431](adr/0431-the-bass-level-ladder-is-retired.md)). A bass candidate's `sudo /opt/jasper/.venv/bin/jasper-round trial <fp>` runs the in-room round, and the measure page offers that round first for bass. To add bass after room, design it on the set that `stages.bass.set` names and trial it; no new round is needed while the speaker and rear layers stay the same.
 
 ## Room
 
@@ -111,9 +111,8 @@ Each take banks how the playback route's counters moved across its capture in `c
 | `jasper-basic-profile review` | Review what Save to speaker applies: the current candidate with its tuning layers, or without an applied candidate the saved profile or the declared crossover. Nothing is applied. | advisory (`review` reads) | `jasper/cli/basic_profile.py` |
 | `jasper-mic-calibration models\|fetch\|upload\|show` | Register the household's measurement microphone: fetch its vendor calibration by serial or store a file you already have, and remember that mic so every measurement resolves its calibration from one record. A box with no record measures uncalibrated. | advisory (`fetch`/`upload` write; `models`/`show` do not) | `jasper/cli/mic_calibration.py` |
 | `jasper-angle-capture serve` | Serve the microphone arm against the daemon's position gate. | mutating (`serve` moves the arm) | `jasper/cli/angle_capture.py` |
-| `jasper-crossover-prescriber` | Report applied layers, last banked rounds and the next program. | advisory (status reads) | `jasper/cli/crossover_prescriber.py` |
 | `jasper-round apply\|reset` | List and show banked rounds, and apply or reset candidates. | mutating-with-gates (`apply`/`reset` write; `list`/`show` read) | `jasper/cli/round.py` |
-| `jts-tune view\|check\|save\|measure\|wait` | The speaker tuning program: `view` reads measured rounds; `schema`, `check` and `save` write a prescription document; `plan`, `measure` and `wait` run a measurement. | mutating-with-gates (`view`, `schema`, `check` and `plan` read; the analysis views save artifacts; `save` banks a tune; `measure` plays a run and may move the arm; `wait` confirms placements, stops runs and banks rounds) | `jasper/cli/tune.py` |
+| `jts-tune view\|check\|save\|measure\|wait` | The speaker tuning program: `status` says where tuning stands; `view` reads measured rounds; `schema`, `check` and `save` write a prescription document; `plan`, `measure` and `wait` run a measurement. | mutating-with-gates (`status`, `view`, `schema`, `check` and `plan` read; the analysis views save artifacts; `save` banks a tune; `measure` plays a run and may move the arm; `wait` confirms placements, stops runs and banks rounds) | `jasper/cli/tune.py` |
 | `jasper-audition start\|stop\|status` | Play this speaker at a reduced DSP layer, then put it back | mutating (runtime only; durable graph untouched -- ADR-0193) | `jasper/cli/audition.py` |
 | `jasper-declare-geometry set\|show` | Declare measurement rig geometry: speaker/mic heights, distance and the optional ceiling, cabinet-back and side-wall distances, so the gate ends at the first declared bounce and entanglement_floor_hz has a provenance-labeled source (issue #3502, ADR-0427); the wall distances also feed jts-tune view room. | advisory (`set` writes; `show` does not) | `jasper/cli/declare_geometry.py` |
 
@@ -146,7 +145,8 @@ Each take banks how the playback route's counters moved across its capture in `c
 | `jts-tune check --preview <document.json> --round <this-round> --set <set-id>` | What would a prescription document's sections do, predicted from a round without playing? | a document and its round: branches/express for driver, blend or topology, a room/seat or rear/seat set that played no bass or room layer for bass and room, rear/pair for rear | record | speaker, rear, room |
 | `jts-tune check --preview --vary <path=value,value> <document.json> --round <this-round> --set <set-id> --out-dir <dir>` | How does a preview change over a grid of a document's values, and which topology corners forecast flattest, without playing? | what check --preview needs, one --vary axis per parameter, and a directory for the variants | record | speaker, rear, room |
 | `jts-tune schema <section> --round <this-round>` | What may a prescription document write: its sections, or one section's fields, bounds and example? | nothing; --round evaluates the bounds on that round | record | speaker, rear, bass, room |
-| `jasper-crossover-prescriber status` | Where does tuning stand: applied layers, the last banked rounds and the next program? | nothing; a round directory adds its evidence packet | record | all |
+| `jts-tune status` | Where does tuning stand: each stage's last round, the applied tune, the base a document can name, the declared drivers and the next calls? | nothing; --round reads that round's evidence packet instead | record | all |
+| `jts-tune status --rounds --program <program>` | Which rounds are banked, newest first, with their preset, layout, age, result, and whether they measured the applied tune? | nothing; --program narrows the list to one program's rounds | record | speaker, rear, bass, room |
 | `jasper-round list --program <program>` | Which rounds are banked, newest first, with their preset, result and applied identity? | nothing; --program narrows the list to one program's rounds | record | speaker, rear, bass, room |
 | `jasper-round show <this-round>` | Which sets and selected takes does a banked round hold, by the ids the views take? | a banked round id from jasper-round list, or a round directory | record | all |
 | `jts-tune plan` | Which runs can this speaker measure now: each preset's spots, seconds, and the code that blocks it? | nothing; --program states one run and answers its preflight and price, --detail the full records | record | all |
@@ -157,4 +157,4 @@ Each take banks how the playback route's counters moved across its capture in `c
 
 ## Debugging — where to look first
 
-Use the `link` from `sudo /opt/jasper/.venv/bin/jasper-round run`, or `crossover_url` from `sudo /opt/jasper/.venv/bin/jasper-crossover-prescriber status`; the page is `/sound/speaker/crossover/`, and banked rounds are at `/sound/measurements/`. First read the structured reason, run `sudo /opt/jasper/.venv/bin/jasper-doctor --json`, inspect `:8780/state`, and fetch logs with `bash scripts/fetch-pi-logs.sh`. Tool details and exit codes live in each tool's `--help`; the [methodology](tuning-methodology.md) and [doctrine](measurement-loop-doctrine.md) own science and authority rules. [rear-calibration-tuning-fields.md](rear-calibration-tuning-fields.md) explains the rear calibration document's fields.
+Use the `link` from `sudo /opt/jasper/.venv/bin/jasper-round run`, or `crossover_url` from `sudo /opt/jasper/.venv/bin/jts-tune status --detail`; the page is `/sound/speaker/crossover/`, and banked rounds are at `/sound/measurements/`. First read the structured reason, run `sudo /opt/jasper/.venv/bin/jasper-doctor --json`, inspect `:8780/state`, and fetch logs with `bash scripts/fetch-pi-logs.sh`. Tool details and exit codes live in each tool's `--help`; the [methodology](tuning-methodology.md) and [doctrine](measurement-loop-doctrine.md) own science and authority rules. [rear-calibration-tuning-fields.md](rear-calibration-tuning-fields.md) explains the rear calibration document's fields.

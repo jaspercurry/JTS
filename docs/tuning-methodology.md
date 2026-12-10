@@ -1,6 +1,6 @@
 # Tuning methodology — optional science reference
 
-`jasper-crossover-prescriber status` gives the reading order in its
+`jts-tune status --detail` gives the reading order in its
 `reading_order` field. Read the sections here that answer the current question.
 This is one useful method, not a required order or a campaign controller. The
 [doctrine](measurement-loop-doctrine.md) owns authority and layer rules; tool

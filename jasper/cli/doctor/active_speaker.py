@@ -310,7 +310,7 @@ def check_bass_extension_profile() -> CheckResult:
     except DynamicBassDescriptorError as exc:
         return CheckResult(
             "bass extension profile", "fail",
-            f"saved bass section refused: {exc}. `jasper-crossover-prescriber status` lists the banked tunes "
+            f"saved bass section refused: {exc}. `jts-tune status` names the banked tunes "
             "to `jasper-round apply` (ADR-0381)",
             reason=exc.reason,
         )

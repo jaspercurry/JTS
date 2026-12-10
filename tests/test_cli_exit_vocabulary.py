@@ -31,7 +31,7 @@ from jasper.active_speaker.crossover_v2.refusal_copy import NEXT_CALLS, refusal_
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
 from jasper.active_speaker.round_view_artifacts import CATALOG
 from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable
-from jasper.cli import _refusal, crossover_prescriber, round as round_cli, round_views, tune, tune_document, tune_run
+from jasper.cli import _refusal, round as round_cli, round_views, tune, tune_document, tune_run, tune_status
 from tests.active_speaker_fixtures import deny_reading
 from tests.crossover_v2_banked_round import (
     bank_executor_take,
@@ -40,7 +40,7 @@ from tests.crossover_v2_banked_round import (
     bank_verify_round,
     store_banked_evidence,
 )
-from jasper.active_speaker.tuning_calls import PRESCRIBER, TUNE, program_call
+from jasper.active_speaker.tuning_calls import TUNE, program_call
 from jasper.platform import id_prefix
 from jasper.platform.json_fields import sha256_file
 from tests.crossover_v2_fixtures import bank_capture_round
@@ -74,7 +74,7 @@ SHARED_RULE = tuple(
 
 
 #: The packages a tool's verbs live in, beside its own module.
-_DISPATCHED = {"jasper.cli.tune": ("jasper.cli.round_views", "jasper.cli.tune_run")}
+_DISPATCHED = {"jasper.cli.tune": ("jasper.cli.round_views", "jasper.cli.tune_document", "jasper.cli.tune_run", "jasper.cli.tune_status")}
 
 
 def _modules(module_name: str) -> tuple[str, ...]:
@@ -163,7 +163,7 @@ def test_a_missing_round_refuses_with_its_registry_next_call(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out)["next"][0]["call"] == program_call(*NEXT_CALLS["round_not_found"][0], installed=True)
 
 
-_LIST_ROUNDS = ("jasper-round", "list")
+_LIST_ROUNDS = ("jts-tune", "status", "--rounds")
 
 
 @pytest.mark.parametrize(("argv", "reason", "facts", "next_words"), [
@@ -205,9 +205,9 @@ def test_a_tune_refusal_is_one_object_naming_its_facts_and_the_next_call(
 
 
 @pytest.mark.parametrize(("detail", "fields", "next_words"), [
-    ("a sentence", {}, (PRESCRIBER, "status")),
+    ("a sentence", {}, (TUNE, "status")),
     ({"value": 9.0, "limit": 6.0, "unit": "dB", "band": [1, 2]},
-     {"failed": {"value": 9.0, "limit": 6.0, "unit": "dB"}, "evidence": {"band": [1, 2]}}, (PRESCRIBER, "status")),
+     {"failed": {"value": 9.0, "limit": 6.0, "unit": "dB"}, "evidence": {"band": [1, 2]}}, (TUNE, "status")),
     ({"section": "room", "error": "a sentence", "evidence": {"seat": 1}},
      {"evidence": {"seat": 1}}, (TUNE, "schema", "room")),
 ])
@@ -267,9 +267,6 @@ _REFUSING_ARGV: dict[str, Callable[[Path, pytest.MonkeyPatch], list[str]]] = {
     "jasper.cli.angle_capture": lambda tmp, mp: [
         "serve", "--attest-rig-clear", "--hostname", "jts.local", "--settle-s", "-1",
     ],
-    # status refuses nothing but a speaker state this user cannot read.
-    "jasper.cli.crossover_prescriber": lambda tmp, mp: (
-        deny_reading(mp, *(resolve() for resolve in round_cli.LOCAL_STATE_PATHS)), ["status"])[1],
     "jasper.cli.round": lambda tmp, mp: ["show", str(tmp / "absent-round")],
     "jasper.cli.tune": lambda tmp, mp: ["view", "--round", str(tmp / "absent-round")],
     "jasper.cli.audition": _audition_argv,
@@ -310,8 +307,8 @@ def test_every_tuning_cli_publishes_the_shared_refusal_document(
     ("jasper.cli.tune", ["measure", "--program", "speaker"]),
     ("jasper.cli.tune", ["view", "frequency", "round-a"]),
     ("jasper.cli.tune", ["view", "--round", "round-a"]),
-    ("jasper.cli.crossover_prescriber", ["status"]),
-    ("jasper.cli.crossover_prescriber", ["status", "round-a"]),
+    ("jasper.cli.tune", ["status"]),
+    ("jasper.cli.tune", ["status", "--round", "round-a"]),
     ("jasper.cli.audition", ["start"]),
 ])
 def test_a_tuning_cli_refuses_local_state_this_user_cannot_read(
@@ -761,8 +758,8 @@ def _presets_argv(request: pytest.FixtureRequest, root: Path) -> list[str]:
 #: The tools whose answers are not views, and one success per answer each
 #: gives, by its ``ANSWER_SCHEMAS`` row. A room preview reads no take, so the
 #: ``--take`` its rows name must not reach their subjects.
-_OTHER_TOOLS = {"jasper-round": round_cli, "jasper-crossover-prescriber": crossover_prescriber,
-                **dict.fromkeys((*tune_document.VERBS, *tune_run.VERBS), tune)}
+_OTHER_TOOLS = {"jasper-round": round_cli,
+                **dict.fromkeys((*tune_document.VERBS, *tune_run.VERBS, tune_status.VERB), tune)}
 _OTHER_ANSWERS: dict[str, Callable[[pytest.FixtureRequest, Path], list[str]]] = {
     "jasper-round list": lambda request, root: ["list"],
     "jasper-round show": lambda request, root: ["show", str(bank_measure_round(root))],
@@ -775,7 +772,9 @@ _OTHER_ANSWERS: dict[str, Callable[[pytest.FixtureRequest, Path], list[str]]] = 
     "jasper-round apply": _round_argv(["apply", "a" * 64]),
     "jasper-round reset": _round_argv(["reset", "--program", "speaker", "--keep-timing"]),
     "plan": _presets_argv,
-    "jasper-crossover-prescriber status": lambda request, root: ["status"],
+    "status": lambda request, root: ["status"],
+    "status --round": lambda request, root: ["status", "--round", str(bank_measure_round(root))],
+    "status --rounds": lambda request, root: ["status", "--rounds"],
     "schema": lambda request, root: ["schema"],
     "check": _prescription_argv("check"),
     "save": _prescription_argv("save"),

@@ -66,6 +66,11 @@ class EvidenceUnavailable(Exception):
         self.detail = dict(detail)
 
 
+def evidence_code(exc: Exception) -> str:
+    """The code an evidence error carries, else :data:`REASON_UNREADABLE`."""
+    return str(getattr(exc, "code", REASON_UNREADABLE))
+
+
 def unavailable(reason: str, detail: Any = None) -> dict[str, Any]:
     """A gap inside a document; a present value reads ``{"status": "available"}`` (#5928)."""
     return {"status": "unavailable", "reason": reason, **({} if detail is None else {"detail": detail})}

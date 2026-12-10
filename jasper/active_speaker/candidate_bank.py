@@ -9,7 +9,6 @@ Candidate integrity belongs to MeasuredCrossoverCandidate.from_mapping.
 
 from __future__ import annotations
 
-import heapq
 import json
 import logging
 import os
@@ -28,9 +27,6 @@ logger = logging.getLogger(__name__)
 #: id (``bundles.open_bundle``'s 12-hex session id); second is the MINTING capture session
 #: id -- distinct namespaces, do not conflate.
 CANDIDATE_ARTIFACT_GLOB = "*/evidence/v1/artifacts/crossover_v2/*/candidate.json"
-
-#: Bound the discovery listing, not exact retrieval.
-MAX_CANDIDATE_ARTIFACTS_SCANNED = 64
 
 #: Largest candidate.json this reader will parse (input ceiling, not a contract -- the
 #: publisher's own artifact budget is smaller).
@@ -84,11 +80,6 @@ def _iter_candidate_paths(root: Path) -> Iterator[Path]:
                 yield from bundle.glob(CANDIDATE_ARTIFACT_GLOB.split("/", 1)[1])
 
 
-def candidate_artifact_paths(root: Path) -> list[Path]:
-    """A bounded lexical listing; exact retrieval uses the streaming iterator."""
-    return sorted(heapq.nlargest(MAX_CANDIDATE_ARTIFACTS_SCANNED, _iter_candidate_paths(root)))
-
-
 def _bank_root(root: Path | None) -> Path:
     """Where the bank IS, defaulting to the on-box bundle store both readers scan."""
     from jasper.active_speaker.bundles import sessions_dir  # lazy: import cost — jasper-control loads this module
@@ -124,8 +115,26 @@ def load_applied_candidate(
 
 
 def banked_candidates(*, root: Path | None = None) -> list[BankedCandidate]:
-    """The bounded discovery listing, with each candidate verified."""
-    return _verified_candidates(candidate_artifact_paths(_bank_root(root)))
+    """Every banked tune that loads, one per fingerprint, newest first: the same full scan
+    :func:`find_banked_candidate` resolves a base over. Raises ``OSError`` when a store
+    exists but cannot be read, so an unreadable bank never reads as an empty one."""
+    bank_root = _bank_root(root)
+    for store in _candidate_roots(bank_root):
+        try:
+            os.scandir(store).close()
+        except FileNotFoundError:
+            continue
+    found: dict[str, BankedCandidate] = {}
+    for path in _iter_candidate_paths(bank_root):
+        for row in _verified_candidates([path]):
+            found.setdefault(row.fingerprint, row)
+
+    def modified(row: BankedCandidate) -> float:
+        try:
+            return row.path.stat().st_mtime
+        except OSError:
+            return 0.0
+    return sorted(found.values(), key=modified, reverse=True)
 
 
 def _verified_candidates(paths: list[Path]) -> list[BankedCandidate]:

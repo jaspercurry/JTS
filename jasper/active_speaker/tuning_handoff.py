@@ -16,7 +16,7 @@ from jasper.active_speaker.measurement_programs import (
     RUNNABLE_PROGRAMS, available_presets,
     first_plan, offered_here, preset,
 )
-from jasper.active_speaker.tuning_calls import PRESCRIBER, program_call, tune_call
+from jasper.active_speaker.tuning_calls import tune_call
 from jasper.active_speaker.tuning_docs import reading_order
 from jasper.identity.reader import (
     CROSSOVER_PAGE_PATH,
@@ -45,7 +45,7 @@ def pointer_commands(program_id: str, round_dir: str | None = None, set_id: str 
     evaluated on ``round_dir``, and its set ``set_id``, when there is one (#5928 TB6)."""
     on_round = (*(("--round", round_dir) if round_dir else ()), *(("--set", set_id) if set_id else ()))
     section = next(row.sections[0].name for row in PROGRAM_DOCUMENT_ORDER if row.purpose == program_id)
-    return (program_call(PRESCRIBER, "status", installed=True), tune_call("view", "--program", program_id, installed=True),
+    return (tune_call("status", installed=True), tune_call("view", "--program", program_id, installed=True),
             tune_call("schema", section, *on_round, installed=True))
 
 

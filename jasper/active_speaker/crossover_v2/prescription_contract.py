@@ -32,6 +32,7 @@ from jasper.active_speaker.candidate_parts import COMPOSITION_INVALID, program_c
 from jasper.active_speaker.linearization_fit import linearization_filters_by_role
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError
 from jasper.active_speaker.measurement_programs import PROGRAM_DOCUMENT_ORDER, programs_for_topology
+from jasper.active_speaker.tuning_calls import tune_call
 from jasper.active_speaker.profile import (
     ActiveSpeakerConfigError, ActiveSpeakerPreset, SIDES_BY_LAYOUT, SPL_RAISE_MARGIN_DB, required_driver_roles,
 )
@@ -59,7 +60,7 @@ from .journey import PHASE_MEASURE
 from .pose_curve import WINDOW_GATED
 from .position_cycle import curve_band, take_curves
 
-CONTRACT_COMMAND = "jasper-crossover-prescriber contract"
+CONTRACT_COMMAND = tune_call("schema")
 #: A round that banked no candidate has no base its packet may charge (ADR-0371).
 BASE_NOT_BANKED = "base_not_banked"
 SECTIONS = tuple(row.purpose for row in PROGRAM_DOCUMENT_ORDER)
