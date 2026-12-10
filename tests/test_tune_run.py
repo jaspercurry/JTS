@@ -39,8 +39,9 @@ from jasper.active_speaker.round_copy import round_lines
 from jasper.active_speaker.run_request import RunRequest, resolve_plan
 from jasper.active_speaker.tuning_calls import tune_call
 from jasper.cli import tune, tune_run
+from jasper.cli import round as round_cli
 from jasper.cli.round import LOCAL_STATE_PATHS
-from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED
+from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE
 from jasper.platform.speaker_layout import measurement_target_id
 from jasper.web import correction_capture, correction_crossover_v2 as v2host, correction_handlers, correction_runtime
 from jasper.web import correction_crossover_backend
@@ -55,7 +56,7 @@ from tests.test_active_speaker_measured_crossover_candidate import _candidate
 from tests.test_arm_walk import (
     FakeMover, FakeSession, FakeWalkClock, LiveThen, _COMPLETE, _STOPPED, _IN_FLIGHT_QUIET, _RecordingTrail, _own_signals,
 )
-from tests.test_cli_round import _FakeOpener, _FakeResponse, _opener
+from tests.test_cli_round import _FakeOpener, _FakeResponse, _lost, _opener
 from tests.test_correction_crossover_v2_endpoints import _inline_context
 from tests.test_crossover_v2_tuning_scope import tuning_profile as tuning_profile, _room_candidate
 from tests.test_preflight import ready_facts
@@ -474,14 +475,21 @@ def test_wait_placed_refuses_a_confirmation_for_another_spot(monkeypatch, capsys
     assert (code, body["code"]) == (EXIT_REFUSED, "position_mismatch") and not opener.posts()
 
 
-def test_wait_stop_runs_for_a_user_who_cannot_read_the_state(monkeypatch, capsys):
-    """``wait --stop`` ends a sounding run: no guard stands in front of it."""
+@pytest.mark.parametrize("argv,posted", [(["wait", "--stop", "--timeout", "0"], wc.CAPTURE_CANCEL_PATH),
+                                         (["apply", "a" * 64], wc.APPLY_PATH)])
+def test_a_verb_that_only_calls_the_speaker_runs_for_a_user_who_cannot_read_its_state(argv, posted, monkeypatch,
+                                                                                      capsys):
+    """``wait --stop`` ends a sounding run and ``jasper-round apply`` only posts: no guard stands in front of them."""
     deny_reading(monkeypatch, *(resolve() for resolve in LOCAL_STATE_PATHS))
     opener = _run_opener({"status": "running"})
     opener.pages[wc.CAPTURE_CANCEL_PATH] = '{"capture": {"session_id": "run-1", "status": "stopping"}}'
-    code, body = _tune(["wait", "--stop", "--timeout", "0"], opener, monkeypatch, capsys)
+    if argv[0] == "apply":
+        code = round_cli.main(argv, opener=opener)
+        body = json.loads(capsys.readouterr().out)
+    else:
+        code, body = _tune(argv, opener, monkeypatch, capsys)
     assert code == EXIT_OK and body.get("code") is None
-    assert opener.posted_to(wc.CAPTURE_CANCEL_PATH)
+    assert opener.posted_to(posted)
 
 
 def test_wait_with_a_zero_timeout_reads_the_run_once(monkeypatch, capsys):
@@ -500,6 +508,11 @@ def test_wait_with_no_live_run_refuses_and_names_the_plan(monkeypatch, capsys):
     code, body = _tune(["wait"], opener, monkeypatch, capsys)
     assert (code, body["code"], _calls(body)) == (EXIT_REFUSED, "run_not_live", [tune_call("plan", installed=True)])
     assert len(opener.requests) == 1
+
+
+def test_a_stop_the_speaker_did_not_answer_names_the_stop_again(monkeypatch, capsys):
+    code, body = _tune(["wait", "--stop"], _opener(raises={wc.STATUS_PATH: _lost(0)}), monkeypatch, capsys)
+    assert (code, _calls(body)) == (EXIT_UNREADABLE, [tune_call("wait", "--stop", installed=True)])
 
 
 def test_wait_prints_composed_measurement_lines(capsys, monkeypatch):
@@ -598,19 +611,35 @@ def test_wizard_client_without_session_keeps_ended_status(status, reason):
         assert len(opener.requests) == 1
 
 
-@pytest.mark.parametrize("reason", ["user_stopped", "capture_clipped"])
-def test_a_never_joined_end_reports_its_own_reason(reason, monkeypatch, capsys):
-    monkeypatch.setattr(correction_capture, "_capture_slot", None)
-    monkeypatch.setattr(correction_capture, "_pending_capture",
-                        (SimpleNamespace(label="crossover_v2:session"), None))
-    stopped = correction_capture._request_capture_stop("crossover_v2:", reason)
-    opener = _run_opener({**stopped, "session_id": None})
-    lookup = Mock(side_effect=AssertionError("no capture bundle"))
-    monkeypatch.setattr(tune_run, "_round_session_dir", lookup)
+@pytest.mark.parametrize("capture,state,reason,banked", [
+    ({"status": "complete", "run": {"status": "complete"}}, "done", None, True),
+    ({"status": "stopped", "code": "user_stopped", "run": {"status": "partial"}}, "stopped", "user_stopped", True),
+    ({"status": "failed", "code": "spl_ceiling_exceeded", "run": {"status": "partial"}}, "failed",
+     "spl_ceiling_exceeded", True),
+    ({"status": "failed", "run": {"status": "partial", "fault": "capture_clipped"}}, "failed", "capture_clipped", True),
+    ("user_stopped", "stopped", "user_stopped", False),
+    ("capture_clipped", "failed", "capture_clipped", False),
+], ids=["complete", "stopped_by_the_person", "spl_stop", "capture_fault", "never_joined", "never_joined_fault"])
+def test_a_finished_wait_states_how_the_run_ended(capture, state, reason, banked, monkeypatch, capsys, tmp_path):
+    """``state`` is ``done`` only for a run that measured all it planned. Any other end states its reason, and
+    a round it banked is still named, then the plan of the same run; a run nobody joined banks nothing."""
+    if banked:
+        (tmp_path / "packet.json").write_text(json.dumps({"preset": "room/seat"}))
+        monkeypatch.setattr(round_bank, "bank_round", lambda path, **kw: round_bank.BankedRound(tmp_path, {"views": []}))
+        monkeypatch.setattr(tune_run, "_round_session_dir", lambda run: str(tmp_path))
+        opener = _run_opener(capture)
+    else:
+        monkeypatch.setattr(correction_capture, "_capture_slot", None)
+        monkeypatch.setattr(correction_capture, "_pending_capture",
+                            (SimpleNamespace(label="crossover_v2:session"), None))
+        opener = _run_opener({**correction_capture._request_capture_stop("crossover_v2:", capture), "session_id": None})
+        monkeypatch.setattr(tune_run, "_round_session_dir", Mock(side_effect=AssertionError("no capture bundle")))
     code, body = _tune(["wait", "--timeout", "0"], opener, monkeypatch, capsys)
-    assert (code, body["state"], body["fault"]) == (EXIT_OK, "stopped", reason)
-    assert _calls(body) == [tune_call("plan", installed=True)]
-    lookup.assert_not_called()
+    assert (code, body["state"], body["reason"], body["subject"].get("round_id")) == (
+        EXIT_OK, state, reason, tmp_path.name if banked else None)
+    view = tune_call("view", "--round", tmp_path.name, installed=True)
+    assert _calls(body) == ([view] if state == "done" else [view, tune_call("plan", "--program", "room/seat", installed=True)]
+                            if banked else [tune_call("plan", installed=True)])
     assert len(opener.requests) == 1
 
 
@@ -629,7 +658,7 @@ def test_wait_banks_the_round_once_and_names_its_views(monkeypatch, capsys, tmp_
     assert code == 0 and calls == [(tmp_path, {"view_runner": run_bookkeeping})]
     assert body == {"view": "wait", "schema": ANSWER_SCHEMAS["wait"], "parameters": {},
                     "subject": {"round_id": tmp_path.name}, "state": "done",
-                    "result": "complete", "reason": None, "round_dir": str(tmp_path),
+                    "result": "complete", "reason": None, "preset": None, "round_dir": str(tmp_path),
                     "packet": str(tmp_path / "packet.json"), "picture": str(tmp_path / "frequency.png"),
                     **({"views": views} if detail else {}),
                     "next": [{"call": tune_call("view", "--round", tmp_path.name, installed=True),
@@ -894,6 +923,20 @@ def test_plan_lists_every_preset_and_prices_what_the_page_offers(monkeypatch, ca
     assert short["next"]
 
 
+@pytest.mark.parametrize("action,program", [
+    ({"id": "run_program", "program": "rear", "label": "Measure the rear", "reason_code": "never_measured"}, "rear"),
+    ({"id": None, "program": None, "label": "Tuning complete", "reason_code": "complete"}, "drivers/each"),
+])
+def test_plan_names_the_program_the_speaker_needs_next(monkeypatch, capsys, action, program):
+    """``plan`` names the program the commissioning view measures next, else the first ready preset."""
+    topology = _rear_pair("mono")[1]
+    monkeypatch.setattr(tune_run, "resolve_conductor_context", lambda *_args, **_kwargs: _speaker_context(topology))
+    monkeypatch.setattr(tune_run, "conductor_status", lambda: {})
+    monkeypatch.setattr(commissioning_coordinator, "load_commissioning_view", lambda: {"next_action": action})
+    code, body = _tune(["plan"], _opener(), monkeypatch, capsys)
+    assert code == EXIT_OK and _calls(body)[0] == tune_call("plan", "--program", program, installed=True)
+
+
 def test_plan_refuses_by_code_when_the_speaker_cannot_measure(monkeypatch, capsys):
     def not_ready(*_args, **_kwargs):
         raise CrossoverV2Refused(REASON_REGISTRY["measure_box_not_ready"].message, code="measure_box_not_ready")
@@ -1050,23 +1093,24 @@ def test_run_mover_flag_is_checked_against_registered_constraints(monkeypatch, c
     assert seen == ["arm", "human"]
 
 
-@pytest.mark.parametrize("verb,attested,available,changes,context,reason", [
-    ("measure", False, True, {}, None, "walk_rig_clear_not_attested"),
-    ("measure", True, False, {}, None, "walk_mover_unavailable"),
-    ("plan", True, False, {}, None, "walk_mover_unavailable"),
-    ("measure", False, True, {"output_volume": {"muted": True}}, None, "measurement_output_muted"),
-    ("measure", True, True, {"mic_present": False}, None, "wired_mic_missing"),
-    ("plan", True, True, {"mic_present": False}, None, "wired_mic_missing"),
-    ("measure", True, True, {}, "real", "measure_box_not_ready"),
+@pytest.mark.parametrize("verb,attested,available,changes,context,reason,action", [
+    ("measure", False, True, {}, None, "walk_rig_clear_not_attested", "attest_rig_clear"),
+    ("measure", True, False, {}, None, "walk_mover_unavailable", "connect_arm"),
+    ("plan", True, False, {}, None, "walk_mover_unavailable", "connect_arm"),
+    ("measure", False, True, {"output_volume": {"muted": True}}, None, "measurement_output_muted", "raise_volume"),
+    ("measure", True, True, {"mic_present": False}, None, "wired_mic_missing", "connect_mic"),
+    ("plan", True, True, {"mic_present": False}, None, "wired_mic_missing", "connect_mic"),
+    ("measure", True, True, {}, "real", "measure_box_not_ready", "speaker_setup"),
     ("measure", True, True, {}, "walk_layout_unsupported_for_per_driver_programs",
-     "walk_layout_unsupported_for_per_driver_programs"),
+     "walk_layout_unsupported_for_per_driver_programs", "review_plan"),
 ])
 def test_run_refusals_keep_their_exit_and_code(
-    verb, attested, available, changes, context, reason, door, arm_runtime, monkeypatch, capsys, tmp_path,
+    verb, attested, available, changes, context, reason, action, door, arm_runtime, monkeypatch, capsys, tmp_path,
+    request,
 ):
     """A plan refuses on this speaker's facts with its report as the evidence. A run posts its request, and
-    the session door refuses on its own context and facts, the arm's among them (#6155). Each names the
-    plan of the same run next."""
+    the session door refuses on its own context and facts, the arm's among them (#6155). Each keeps the
+    speaker's next action: a missing attestation names the same run with it, any other the plan of that run."""
     arm_runtime.mover.available.return_value = available
     monkeypatch.setattr(tune_run, "read_preflight_facts", lambda plan, **kw: ready_facts(plan, **kw, **changes))
     opener = door(_opener())
@@ -1081,10 +1125,17 @@ def test_run_refusals_keep_their_exit_and_code(
     code, body = _tune([verb, *words], opener, monkeypatch, capsys)
     assert code == EXIT_REFUSED
     assert (body["reason"], body["code"]) == (reason, reason)
-    assert _calls(body) == [tune_call("plan", *words, installed=True)]
+    assert body["evidence"]["next_action"] == action
+    attest = action == "attest_rig_clear"
+    assert _calls(body) == [tune_call("measure" if attest else "plan", *words, *(["--attest-rig-clear"] if attest else []),
+                                      installed=True)]
     assert verb != "plan" or body["evidence"]["issues"][0]["code"] == reason
     assert (len(opener.posts()), opener.staged) == (int(verb == "measure"), [])
     assert not arm_runtime.mover.moves and not arm_runtime.threads
+    if attest:  # the named call is not refused again for the same reason
+        request.getfixturevalue("arm_plan_answer")
+        _sudo, _path, *again = shlex.split(_calls(body)[0])
+        assert _tune(again, door(_opener()), monkeypatch, capsys)[0] == EXIT_OK
 
 
 @pytest.mark.parametrize("ending", ["complete", "stopped", "timeout", "interrupt", "signal", "park_signal"])
@@ -1128,7 +1179,8 @@ def test_an_arm_measure_owns_the_arm_until_parked(ending, preflight_ready, arm_r
         assert started.wait(2)
         if ending in {"complete", "stopped"}:
             assert ended.wait(2)
-            return {"status": "terminal", "captured": ending == "complete", "run_id": "run-1"}
+            return {"status": "terminal", "captured": ending == "complete", "run_id": "run-1",
+                    "code": None if ending == "complete" else "user_stopped"}
         if ending == "interrupt":
             raise KeyboardInterrupt
         if ending == "signal":
@@ -1137,7 +1189,7 @@ def test_an_arm_measure_owns_the_arm_until_parked(ending, preflight_ready, arm_r
     monkeypatch.setattr(tune_run, "wait_for_round", wait)
     monkeypatch.setattr(tune_run, "_round_session_dir", lambda _: "/bank")
     monkeypatch.setattr(round_bank, "finish_round", lambda _: (SimpleNamespace(path=Path("/bank")), None))
-    monkeypatch.setattr(round_packet, "wait_answer", lambda *a, **kw: {"round_dir": "/bank"})
+    monkeypatch.setattr(round_packet, "wait_answer", lambda *a, **kw: {"round_dir": "/bank", "result": "complete"})
     monkeypatch.setattr(tune_run, "packet_lines", lambda _: [])
     argv = ["measure", "--poses", "0", "--mover", "arm", "--attest-rig-clear",
             "--base-url", "http://127.0.0.1:8080", "--hostname", "jts.local"]

@@ -15,13 +15,13 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from jasper.active_speaker import arm_walk, round_bank, round_packet
+from jasper.active_speaker import arm_walk, commissioning_coordinator, round_bank, round_packet
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
 from jasper.active_speaker.bundles import sessions_dir
 from jasper.active_speaker.candidate_bank import CandidateBankRefusal, find_banked_candidate, named_candidate_fingerprint
 from jasper.active_speaker.crossover_v2.conductor_context import resolve_conductor_context
 from jasper.active_speaker.crossover_v2.contracts import CrossoverV2FlowError
-from jasper.active_speaker.crossover_v2.refusal_copy import CrossoverV2Refused
+from jasper.active_speaker.crossover_v2.refusal_copy import REASON_USER_STOPPED, CrossoverV2Refused
 from jasper.active_speaker.crossover_v2.round_inputs import round_artifact_dir
 from jasper.active_speaker.measurement_programs import (
     DriverNotOfferedError, LayoutNotOfferedError, PosesNameALayoutError, available_presets, near_field_drivers,
@@ -42,7 +42,10 @@ from jasper.audio_routes.output_topology_store import load_output_topology
 from jasper.identity.reader import CROSSOVER_PAGE_PATH, speaker_url
 from jasper.platform.logging_setup import configure_logging
 
-from ._refusal import EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, NextCall, answer, answered, envelope, failed
+from ._refusal import (
+    EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, NextCall, answer, answered, envelope, failed, speaker_refused,
+)
+from .round import connection_args
 
 VERBS = ("plan", "measure", "wait")
 #: ``wait --stop`` ends a sounding run and reads none of the speaker's state: no guard stands in front of it.
@@ -155,10 +158,13 @@ def _cmd_catalog(args: argparse.Namespace) -> int:
         return failed(EXIT_REFUSED, code, str(exc), code=code)
     presets = preset_catalog(context)
     rows = presets if args.detail else [_catalog_row(row) for row in presets]
+    action = commissioning_coordinator.load_commissioning_view().get("next_action") or {}
     ready = next((row["preset"] for row in map(_catalog_row, presets) if row["ready"]), None)
     return answer("plan", schema=ANSWER_SCHEMAS["plan"], subject={}, parameters={"detail": args.detail},
                   line=f"{len(rows)} presets", presets=rows,
-                  next=[_call("plan", "--program", ready, why="the preflight and price of one run") if ready
+                  next=[_call("plan", "--program", action["program"], why=f"{action['label']} ({action['reason_code']})")
+                        if action.get("id") == "run_program" else
+                        _call("plan", "--program", ready, why="the preflight and price of one run") if ready
                         else _call("plan", "--detail", why="each preset's layouts and why it is blocked")])
 
 
@@ -177,7 +183,7 @@ def _cmd_plan(args: argparse.Namespace) -> int:
     short = _short_preflight(report)
     if report.blocking:
         issue = report.blocking_issue
-        return failed(EXIT_REFUSED, issue.code, issue.detail, code=issue.code,
+        return failed(EXIT_REFUSED, issue.code, issue.detail, code=issue.code, next_action=issue.next_action,
                       evidence={**issue.evidence, "subject": subject, "parameters": parameters, **short},
                       next_call=((TUNE, "plan", *words), "checks this run again"
                                  + (f" after: {label[0].lower()}{label[1:]}" if (label := (issue.next_action or {})
@@ -186,18 +192,13 @@ def _cmd_plan(args: argparse.Namespace) -> int:
                   **(report.to_dict() if args.detail else short), next=[_call("measure", *words, why="starts this run")])
 
 
-def _speaker_refused(exit_code: int, reason: str, payload: Any, next_call: NextCall, **evidence: Any) -> int:
-    """The speaker's refusal, by its code; a run that is gone names the plan next."""
+def _refused(http: int, reason: str, payload: Any, next_call: NextCall, retry: tuple[str, ...] = ()) -> int:
+    """The speaker's refusal of a call (``http`` 0: no answer came back); a run that is gone names the plan next."""
     error = error_of(payload)
-    fields = error if isinstance(error, dict) else {"error": error}
-    code = fields.get("code")
-    if code == REASON_RUN_NOT_LIVE:
-        return failed(exit_code, code, _NO_RUN, code=code, next_call=_PLAN)
-    issues = payload.get("issues") if isinstance(payload, Mapping) else None
-    if isinstance(issues, list) and issues:
-        evidence |= {**(issues[0].get("evidence") or {}), "issues": [issue.get("code") for issue in issues]}
-    return failed(exit_code, str(code or reason), fields.get("error") or {}, code=code, evidence=evidence,
-                  next_call=next_call)
+    if isinstance(error, dict) and error.get("code") == REASON_RUN_NOT_LIVE:
+        return failed(EXIT_REFUSED, REASON_RUN_NOT_LIVE, _NO_RUN, code=REASON_RUN_NOT_LIVE, next_call=_PLAN)
+    return speaker_refused(EXIT_UNREADABLE if http == 0 else EXIT_REFUSED, reason, payload, retry=retry,
+                           next_call=next_call, evidence={"http": http})
 
 
 def _person_next(mover: str | None, spot: int) -> list[dict[str, str]]:
@@ -217,7 +218,8 @@ def _prompt(screen: Any) -> dict[str, str]:
 
 def _cmd_measure(client: WizardClient, args: argparse.Namespace) -> int:
     """Post the run as a request; the session door resolves, admits and stages it, as it does the page's (#5737)."""
-    plan_call: NextCall = ((TUNE, "plan", *_run_words(args)), "shows why this run cannot start")
+    words = _run_words(args)
+    plan_call: NextCall = ((TUNE, "plan", *words), "shows why this run cannot start")
     read = _read(args)
     if isinstance(read, int):
         return read
@@ -228,8 +230,8 @@ def _cmd_measure(client: WizardClient, args: argparse.Namespace) -> int:
         return _shape_refused(args, exc)
     http, payload = client.open_session(asked, attest_rig_clear=args.attest_rig_clear)
     if http != 200:
-        return _speaker_refused(EXIT_UNREADABLE if http == 0 else EXIT_REFUSED, "run_refused", payload,
-                                _WAIT_NOW if http == 0 else plan_call, http=http)
+        return _refused(http, "run_refused", payload, _WAIT_NOW if http == 0 else plan_call,
+                        () if http == 0 else (TUNE, "measure", *words))
     capture = payload.get("capture", payload) if isinstance(payload, dict) else None
     run_id = capture.get("session_id") if isinstance(capture, dict) else None
     if not isinstance(capture, dict) or not isinstance(run_id, str) or not run_id:
@@ -286,6 +288,11 @@ def _live(args: argparse.Namespace, result: Mapping[str, Any]) -> int:
     return answer(args.verb, schema=ANSWER_SCHEMAS["wait"], subject={}, parameters={}, line="", **fields)
 
 
+def _end(reason: Any) -> str:
+    """How a run that did not measure all it planned ended: the person stopped it, or a stop or fault did."""
+    return "stopped" if reason == REASON_USER_STOPPED else "failed"
+
+
 def _wait(client: WizardClient, args: argparse.Namespace, *, timeout_s: float, run_id: str | None = None,
           finish_arm: Callable[[], dict[str, Any]] = lambda: {}) -> int:
     previous_lines: list[str] = []
@@ -313,8 +320,9 @@ def _wait(client: WizardClient, args: argparse.Namespace, *, timeout_s: float, r
                           next_call=((TUNE, "wait", "--stop"), "ends the run the arm no longer walks"))
         return _live(args, result)
     if result.get("captured") is False:
-        return answer(args.verb, schema=ANSWER_SCHEMAS["wait"], subject={}, parameters={}, line="", state="stopped",
-                      fault=result.get("code"), **arm, next=[_call("plan", why="plans a new run")])
+        return answer(args.verb, schema=ANSWER_SCHEMAS["wait"], subject={}, parameters={}, line="",
+                      state=_end(result.get("code")), reason=result.get("code"), **arm,
+                      next=[_call("plan", why="plans a new run")])
     session_dir = _round_session_dir(str(result["run_id"]))
     if not session_dir:
         return failed(EXIT_UNREADABLE, "capture_bundle_unavailable", {}, evidence=arm, next_call=_WAIT_NOW)
@@ -325,9 +333,13 @@ def _wait(client: WizardClient, args: argparse.Namespace, *, timeout_s: float, r
                       evidence=arm, next_call=((TUNE, "wait", "--timeout", "0"), "banks the round again"))
     coverage = packet_lines(str(banked.path))
     round_id = banked.path.name
+    found = round_packet.wait_answer(banked, result, verbose=getattr(args, "detail", False))
+    done = found.get("result") == "complete"
+    view = _call("view", "--round", round_id,
+                 why="lists the views that read this round" if done else "lists the views that read what it measured")
+    again = [] if done or not found.get("preset") else [_call("plan", "--program", found["preset"], why="plans this run again")]
     return answered(envelope(args.verb, schema=ANSWER_SCHEMAS["wait"], subject={"round_id": round_id}, parameters={},
-                             state="done", **round_packet.wait_answer(banked, result, verbose=getattr(args, "detail", False)), **arm,
-                             next=[_call("view", "--round", round_id, why="lists the views that read this round")]),
+                             state="done" if done else _end(found.get("reason")), **found, **arm, next=[view, *again]),
                     "\n".join([f"Run banked at {banked.path}", *([] if coverage == previous_lines else coverage)]),
                     sort_keys=False)
 
@@ -336,13 +348,11 @@ def _cmd_wait(client: WizardClient, args: argparse.Namespace) -> int:
     if args.command == STOP:
         http, payload = client.stop(None)
         if http != 200:
-            return _speaker_refused(EXIT_UNREADABLE if http == 0 else EXIT_REFUSED, "stop_refused", payload, _WAIT_NOW,
-                                    http=http)
+            return _refused(http, "stop_refused", payload, ((TUNE, "wait", "--stop"), "stops the run again"))
     elif args.placed:
         http, payload = client.placed(None, args.pose)
         if http != 200:
-            return _speaker_refused(EXIT_UNREADABLE if http == 0 else EXIT_REFUSED, "placement_refused", payload,
-                                    _WAIT_NOW, http=http)
+            return _refused(http, "placement_refused", payload, _WAIT_NOW)
     return _wait(client, args, timeout_s=args.timeout)
 
 
@@ -355,8 +365,7 @@ def _timeout(value: str) -> float:
 
 def add_parsers(sub: argparse._SubParsersAction) -> None:
     host = argparse.ArgumentParser(add_help=False)
-    host.add_argument("--hostname", help="Host header override (default: derived from --base-url)")
-    host.add_argument("--base-url", default="http://127.0.0.1", help="wizard address")
+    connection_args(host)
     run = argparse.ArgumentParser(add_help=False)
     named = run.add_mutually_exclusive_group()
     named.add_argument("--program", help=f"a preset ({', '.join(available_presets())}); a program name runs its "

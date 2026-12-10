@@ -35,7 +35,7 @@ from ._common import (
     subject,
 )
 
-_TRIAL = tune_call("measure", "--tune", "<id>")
+_TRIAL = tune_call("measure", "--tune", "<id>", installed=True)
 
 
 def _landscape_from_bank(

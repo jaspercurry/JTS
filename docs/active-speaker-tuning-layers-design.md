@@ -164,7 +164,7 @@ There is no prescribed number of rounds or compulsory classifier pass.
 ## Measurement geometry and composition
 
 [measurement_programs.py](../jasper/active_speaker/measurement_programs.py)
-owns supported programs. Use `jasper-round run --dry-run` to inspect preflight
+owns supported programs. Use `jts-tune plan --program <program>` to inspect preflight
 and the schedule. Same-pose repeats estimate repeatability;
 distinct angles test spatial behaviour. Increasing one cannot replace the other.
 

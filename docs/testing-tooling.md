@@ -426,7 +426,7 @@ CH340-attached turntable. Read the adapter's
 
 ## Crossover-v2 round banking
 
-The Pi banks each round itself (`jasper-round wait`, or the web page) under
+The Pi banks each round itself (`jts-tune wait`, or the web page) under
 `/var/lib/jasper/active_speaker/campaigns/<round-id>/`. To read a round on a
 laptop, copy that directory.
 
@@ -439,14 +439,16 @@ Each tuning CLI's `--help` owns its calls, flags and exit codes
 The generated tool menu in the [runbook](tuning-operator-runbook.md) lists every
 tuning CLI.
 
-- `jasper-round` runs and trials measurement plans, banks, lists and shows
-  rounds, and applies candidates. See `jasper-round --help`.
+- `jts-tune plan`, `measure` and `wait` plan, run and trial measurements and
+  bank their rounds. See `jts-tune --help`.
+- `jasper-round` lists and shows rounds and applies candidates. See
+  `jasper-round --help`.
 - `jts-tune view` reads the evidence of a banked round. See
   `jts-tune view --help`.
 - `jts-tune schema`, `check` and `save` print what a prescription document
   may write, judge it and bank its tune; `jasper-crossover-prescriber status`
   reports where the speaker stands. See `jts-tune --help`.
-- `jasper-round run --mover arm` walks the lab turntable arm.
+- `jts-tune measure --mover arm` walks the lab turntable arm.
   [`arm_walk.py`](../jasper/active_speaker/arm_walk.py) owns its loop and
   safety checks.
 

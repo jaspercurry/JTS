@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Iterable, Iterator, Mapping, Sequence, TypeVar
 
 from jasper.active_speaker.tuning_calls import PRESCRIBER, TUNE, program_call
+from jasper.active_speaker.wizard_client import error_of
 
 from ._report import render_report
 
@@ -196,16 +197,19 @@ def _registered_action(*codes: str | None) -> Mapping[str, Any] | None:
 
 def _tune_record(
     record: dict[str, Any], code: str | None, evidence: Mapping[str, Any] | None, next_call: NextCall | None,
+    next_action: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """``record`` as ``jts-tune`` answers it: ``detail`` one sentence, the facts it carried in ``evidence``, a
-    deciding ``{value, limit, unit}`` in ``failed``, and ``next``, never empty (ADR-0460 §6)."""
+    """``record`` as ``jts-tune`` answers it: ``detail`` one sentence, the facts it carried in ``evidence`` (the
+    id of the speaker's next action among them), a deciding ``{value, limit, unit}`` in ``failed``, and ``next``,
+    never empty (ADR-0460 §6)."""
     from jasper.active_speaker.crossover_v2.refusal_copy import NEXT_CALLS, REASON_REGISTRY  # lazy: import cost (NumPy)
 
     detail, reason = record["detail"], record["reason"]
     facts = (dict(detail) if isinstance(detail, Mapping) else {} if isinstance(detail, str) else {"detail": detail})
     sentence = detail if isinstance(detail, str) else facts.pop("error", None) or facts.pop("message", None)
     section = facts.pop("section", None)
-    facts = {**(facts.pop("evidence", None) or {}), **facts, **(evidence or {})}
+    facts = {**(facts.pop("evidence", None) or {}), **facts, **(evidence or {}),
+             **({"next_action": next_action["id"]} if next_action and next_action.get("id") else {})}
     if not isinstance(sentence, str):
         spec = next((REASON_REGISTRY[one] for one in (code, reason) if one in REASON_REGISTRY), None)
         sentence = spec.message if spec else reason.replace("_", " ").capitalize() + "."
@@ -237,14 +241,14 @@ def refused(
     ``line``, when given, is the stderr sentence in place of ``detail``'s own.
     ``next_action`` is the caller's, else the registry's for ``code`` or
     ``reason``, whichever has one. Under :func:`tune_answers` the record names
-    ``next_call`` (the caller's, else the registry's) and no ``next_action``.
+    ``next_call`` (the caller's, else the registry's) and only the id of ``next_action``.
     """
 
     record: dict[str, Any] = {"status": status, "reason": reason, "detail": detail}
     if code is not None:
         record["code"] = code
     if _TUNE_ANSWER.get():
-        record = _tune_record(record, code, evidence, next_call)
+        record = _tune_record(record, code, evidence, next_call, next_action)
     else:
         if evidence is not None:
             record["evidence"] = dict(evidence)
@@ -297,6 +301,35 @@ def refuse_unreadable_paths(paths: Iterable[Path], *, next_call: NextCall | None
         except OSError:
             pass
     return None
+
+
+#: A next action the refused call answers itself, with one more flag.
+_FLAG_ACTIONS = {"attest_rig_clear": "--attest-rig-clear"}
+
+
+def speaker_refused(
+    exit_code: int, reason: str, payload: Any, *, detail: Mapping[str, Any] | None = None,
+    retry: Sequence[str] = (), next_call: NextCall | None = None, evidence: Mapping[str, Any] | None = None,
+) -> int:
+    """The speaker's refusal, by its own code and with its own next action. ``retry`` is the refused call: a next
+    action that is one of its flags names that call with the flag; any other names ``next_call`` after it."""
+    error = error_of(payload)
+    fields = error if isinstance(error, dict) else {}
+    action = fields.get("next_action") if isinstance(fields.get("next_action"), Mapping) else None
+    facts = dict(evidence or {})
+    issues = payload.get("issues") if isinstance(payload, Mapping) else None
+    if isinstance(issues, list) and issues and isinstance(issues[0], Mapping):
+        facts |= {**(issues[0].get("evidence") or {}), "issues": [issue.get("code") for issue in issues]}
+    if action:
+        label = str(action.get("label") or "")
+        flag = _FLAG_ACTIONS.get(str(action.get("id")))
+        if flag and retry and flag not in retry:
+            next_call = ((*retry, flag), f"{label}, then start it again")
+        elif next_call and label:
+            next_call = (next_call[0], f"{next_call[1]} after: {label[0].lower()}{label[1:]}")
+    return failed(exit_code, str(fields.get("code") or reason),
+                  {**(detail or {}), "error": fields.get("error", error) if _TUNE_ANSWER.get() else error},
+                  code=fields.get("code"), next_action=action, evidence=facts or None, next_call=next_call)
 
 
 class StageFailed(Exception):

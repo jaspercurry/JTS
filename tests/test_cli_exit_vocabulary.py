@@ -21,7 +21,8 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 
-from jasper.active_speaker import baseline_profile, bundles, candidate_bank, round_bank, round_view_builders
+from jasper.active_speaker import baseline_profile, bundles, candidate_bank, commissioning_coordinator, round_bank
+from jasper.active_speaker import round_view_builders
 from jasper.active_speaker.bench.replay import DSP_REPLAY_SCHEMA
 from jasper.active_speaker.commissioning_evidence_store import EVIDENCE_ROOT
 from jasper.active_speaker.wizard_client import WizardClient
@@ -753,6 +754,7 @@ def _presets_argv(request: pytest.FixtureRequest, root: Path) -> list[str]:
         ("preset_catalog", lambda context: []),
     ):
         monkeypatch.setattr(tune_run, name, value)
+    monkeypatch.setattr(commissioning_coordinator, "load_commissioning_view", lambda: {"next_action": {}})
     return ["plan"]
 
 

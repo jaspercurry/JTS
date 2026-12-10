@@ -17,12 +17,13 @@ from jasper.active_speaker.measurement_programs import RUNNABLE_PROGRAMS
 from jasper.active_speaker.state_paths import baseline_profile_state_path
 from jasper.active_speaker.tuning_calls import ROUND
 from jasper.active_speaker.wizard_client import (
-    CSRF_PAGE_PATH, REASON_ANSWER_LOST, WizardClient, apply_by_fingerprint, error_of,
+    CSRF_PAGE_PATH, REASON_ANSWER_LOST, WizardClient, apply_by_fingerprint,
 )
 
 from ._refusal import (
     EXIT_OK as EXIT_OK,
     EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, NextCall, answer, failed, refuse_unreadable_paths,
+    speaker_refused,
 )
 
 PROG = ROUND
@@ -38,15 +39,6 @@ class _RoundSubparser(argparse.ArgumentParser):
         return super().format_help()
 
 
-def _wizard_failure(exit_code: int, reason: str, detail: dict, payload: Any) -> int:
-    error = error_of(payload)
-    fields = error if isinstance(error, dict) else {}
-    return failed(
-        exit_code, str(fields.get("code") or reason), {**detail, "error": error},
-        code=fields.get("code"), next_action=fields.get("next_action"),
-    )
-
-
 def _cmd_apply(client: WizardClient, args: argparse.Namespace) -> int:
     result = apply_by_fingerprint(client, args.fingerprint)
     fingerprint = str(result["candidate_fingerprint"])
@@ -54,20 +46,14 @@ def _cmd_apply(client: WizardClient, args: argparse.Namespace) -> int:
         return answer("apply", schema=ANSWER_SCHEMAS[f"{PROG} apply"], subject={"candidate_id": fingerprint},
                       parameters={}, line=f"applied {fingerprint}", http=result["http"], outcome=result["outcome"])
     lost = result["reason"] == REASON_ANSWER_LOST
-    return _wizard_failure(
+    return speaker_refused(
         EXIT_UNREADABLE if lost else EXIT_WRITE_FAILED if result["status"] == "needs_attention" else EXIT_REFUSED,
         str(result["reason"]),
-        {
-            "refused_by": result["refused_by"],
-            "expected_candidate_fingerprint":
-                result["expected_candidate_fingerprint"],
-            "candidate_fingerprint": fingerprint,
-            "http": result["http"],
-            "outcome": result["outcome"],
-            **({"advice": LOST_ANSWER_ADVICE} if lost else {}),
-        },
-        result["payload"] if result["payload"] is not None
-        else "refused before any request left this speaker",
+        result["payload"] if result["payload"] is not None else "refused before any request left this speaker",
+        detail={"refused_by": result["refused_by"],
+                "expected_candidate_fingerprint": result["expected_candidate_fingerprint"],
+                "candidate_fingerprint": fingerprint, "http": result["http"], "outcome": result["outcome"],
+                **({"advice": LOST_ANSWER_ADVICE} if lost else {})},
     )
 
 
@@ -98,9 +84,8 @@ def _cmd_reset(client: WizardClient, args: argparse.Namespace) -> int:
     result = apply_by_fingerprint(client, published.fingerprint)
     fingerprint = str(result["candidate_fingerprint"])
     if result["status"] != "applied":
-        return _wizard_failure(EXIT_WRITE_FAILED if result["status"] == "needs_attention" else EXIT_REFUSED,
-                               str(result["reason"]),
-                               {"candidate_fingerprint": fingerprint}, result.get("payload"))
+        return speaker_refused(EXIT_WRITE_FAILED if result["status"] == "needs_attention" else EXIT_REFUSED,
+                               str(result["reason"]), result.get("payload"), detail={"candidate_fingerprint": fingerprint})
     timing = (load_applied_baseline_profile_state() or {}).get("timing")
     return answer(
         "reset", schema=ANSWER_SCHEMAS[f"{PROG} reset"], subject={"candidate_id": fingerprint},
@@ -141,7 +126,7 @@ def _cmd_show(args: argparse.Namespace) -> int:
                   parameters={}, line=f"{shown['round_id']}: {len(shown['sets'])} set(s), {takes} take(s)", **shown)
 
 
-def _connection_args(parser: argparse.ArgumentParser) -> None:
+def connection_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--hostname", help="Host header override (default: derived from --base-url)",
     )
@@ -159,11 +144,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog=PROG, description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True, parser_class=_RoundSubparser)
     apply = sub.add_parser("apply", help="apply the named banked candidate")
-    _connection_args(apply)
+    connection_args(apply)
     apply.add_argument("fingerprint", help="banked candidate fingerprint")
     apply.set_defaults(func=_cmd_apply)
     reset = sub.add_parser("reset", help="reset one program or all tuning")
-    _connection_args(reset)
+    connection_args(reset)
     reset.add_argument("--program", choices=RUNNABLE_PROGRAMS, help="reset only this program; omitted resets everything")
     reset.add_argument("--keep-timing", action="store_true", help="keep saved timing and its provenance (all tuning or speaker only)")
     reset.set_defaults(func=_cmd_reset)
