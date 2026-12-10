@@ -197,11 +197,11 @@ def _registered_action(*codes: str | None) -> Mapping[str, Any] | None:
 
 def _tune_record(
     record: dict[str, Any], code: str | None, evidence: Mapping[str, Any] | None, next_call: NextCall | None,
-    next_action: Mapping[str, Any] | None = None,
+    next_action: Mapping[str, Any] | None = None, person: str | None = None,
 ) -> dict[str, Any]:
     """``record`` as ``jts-tune`` answers it: ``detail`` one sentence, the facts it carried in ``evidence`` (the
     id of the speaker's next action among them), a deciding ``{value, limit, unit}`` in ``failed``, and ``next``,
-    never empty (ADR-0460 §6)."""
+    never empty, whose ``person`` says what the person must confirm before that call (ADR-0460 §6)."""
     from jasper.active_speaker.crossover_v2.refusal_copy import NEXT_CALLS, REASON_REGISTRY  # lazy: import cost (NumPy)
 
     detail, reason = record["detail"], record["reason"]
@@ -224,14 +224,14 @@ def _tune_record(
         next_call = next((NEXT_CALLS[one] for one in (code, reason) if one in NEXT_CALLS),
                          ((PRESCRIBER, "status"), "shows where tuning stands and what to do next"))
     words, why = next_call
-    record["next"] = [{"call": program_call(*words, installed=True), "why": why}]
+    record["next"] = [{"call": program_call(*words, installed=True), "why": why, **({"person": person} if person else {})}]
     return record
 
 
 def refused(
     reason: str, detail: Any, *, exit_code: int, status: str = "refused",
     code: str | None = None, next_action: Mapping[str, Any] | None = None, line: str | None = None,
-    evidence: Mapping[str, Any] | None = None, next_call: NextCall | None = None,
+    evidence: Mapping[str, Any] | None = None, next_call: NextCall | None = None, person: str | None = None,
 ) -> int:
     """Print the outcome on both streams and hand back ``exit_code``.
 
@@ -248,7 +248,7 @@ def refused(
     if code is not None:
         record["code"] = code
     if _TUNE_ANSWER.get():
-        record = _tune_record(record, code, evidence, next_call, next_action)
+        record = _tune_record(record, code, evidence, next_call, next_action, person)
     else:
         if evidence is not None:
             record["evidence"] = dict(evidence)
@@ -270,13 +270,13 @@ def refused(
 def failed(
     exit_code: int, reason: str, detail: Any, *,
     code: str | None = None, next_action: Mapping[str, Any] | None = None, line: str | None = None,
-    evidence: Mapping[str, Any] | None = None, next_call: NextCall | None = None,
+    evidence: Mapping[str, Any] | None = None, next_call: NextCall | None = None, person: str | None = None,
 ) -> int:
     """One failing stage, published under the word its code owns."""
 
     return refused(
         reason, detail, exit_code=exit_code, status=STATUS_BY_CODE[exit_code],
-        code=code, next_action=next_action, line=line, evidence=evidence, next_call=next_call,
+        code=code, next_action=next_action, line=line, evidence=evidence, next_call=next_call, person=person,
     )
 
 
@@ -303,7 +303,8 @@ def refuse_unreadable_paths(paths: Iterable[Path], *, next_call: NextCall | None
     return None
 
 
-#: A next action the refused call answers itself, with one more flag.
+#: A next action the refused call answers itself, with one more flag that states the person's word: the call
+#: carries ``person``, what they confirm first.
 _FLAG_ACTIONS = {"attest_rig_clear": "--attest-rig-clear"}
 
 
@@ -320,16 +321,19 @@ def speaker_refused(
     issues = payload.get("issues") if isinstance(payload, Mapping) else None
     if isinstance(issues, list) and issues and isinstance(issues[0], Mapping):
         facts |= {**(issues[0].get("evidence") or {}), "issues": [issue.get("code") for issue in issues]}
+    person = None
     if action:
         label = str(action.get("label") or "")
         flag = _FLAG_ACTIONS.get(str(action.get("id")))
         if flag and retry and flag not in retry:
-            next_call = ((*retry, flag), f"{label}, then start it again")
+            person = label or str(action.get("id"))
+            next_call = ((*retry, flag), "only after the person confirms it: starts the run with their word")
         elif next_call and label:
             next_call = (next_call[0], f"{next_call[1]} after: {label[0].lower()}{label[1:]}")
     return failed(exit_code, str(fields.get("code") or reason),
                   {**(detail or {}), "error": fields.get("error", error) if _TUNE_ANSWER.get() else error},
-                  code=fields.get("code"), next_action=action, evidence=facts or None, next_call=next_call)
+                  code=fields.get("code"), next_action=action, evidence=facts or None, next_call=next_call,
+                  person=person)
 
 
 class StageFailed(Exception):
