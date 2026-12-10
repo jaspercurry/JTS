@@ -19,7 +19,7 @@ from unittest.mock import Mock
 import pytest
 import yaml
 
-from jasper.active_speaker import baseline_profile, candidate_bank, candidate_parts, graph_safety, wizard_client as wc
+from jasper.active_speaker import baseline_apply, baseline_profile, baseline_record, candidate_bank, candidate_parts, graph_safety, wizard_client as wc
 from jasper.active_speaker.baseline_profile import REASON_NO_PREVIOUS_TUNE, baseline_candidate_fingerprint
 from jasper.active_speaker.candidate_bank import publish_authored_candidate
 from jasper.active_speaker.candidate_parts import candidate_from_design_draft
@@ -359,6 +359,9 @@ def test_undo_refuses_when_the_previous_tune_no_longer_loads(two_tunes, monkeypa
 @pytest.mark.parametrize("source", ["saved", "measured"])
 def test_apply_document_timing_reaches_record_and_loaded_graph(monkeypatch, tmp_path, capsys, source):
     topology, _ = _seed_baseline_apply_environment(monkeypatch, tmp_path)
+    seconds = iter(range(10, 60))  # every clock read is a new second
+    for module, clock in ((baseline_apply, "_utc_now"), (baseline_record, "_utc_now"), (v2apply, "utc_now_iso")):
+        monkeypatch.setattr(module, clock, lambda: f"2026-12-10T00:00:{next(seconds)}Z")
     base = publish_authored_candidate(candidate_from_design_draft(topology, load_design_draft(topology=topology)))
     saved = {"delay_us": 22, "polarity": "inverted", "provenance": "measured", "measured": {
         "round_id": "old", "take_id": "old-take", "graph_fingerprint": "old-graph", "at": "2026-09-14T12:00:00Z",
