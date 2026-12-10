@@ -103,9 +103,8 @@ def _driver_round(tmp_path: Path, takes: list[dict[str, np.ndarray]], *, sweeps:
     write_manifest(root, groups=groups)
     mark_state(inputs.session_dir, "applied")
     absent = {name: tmp_path / "absent" / name for name in (
-        "applied_profile_path", "repeat_floor_path", "declared_geometry_path", "statefile_path")}
-    banked = bank_round(inputs.session_dir, campaign_root=tmp_path / "campaigns", state_path=inputs.state_path,
-                        view_runner=run_bookkeeping, design_draft_path=root / "design-draft.json", **absent).path
+        "applied_profile_path", "repeat_floor_path", "declared_geometry_path")}
+    banked = bank_round(inputs.session_dir, campaign_root=tmp_path / "campaigns", view_runner=run_bookkeeping, design_draft_path=root / "design-draft.json", **absent).path
     bank = tmp_path / "candidates"
     base = publish_authored_candidate(replace(_candidate(), analysis={"measurement_status": "unmeasured"}), root=bank)
     return banked, bank, base.fingerprint

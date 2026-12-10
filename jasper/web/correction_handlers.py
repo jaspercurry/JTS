@@ -137,7 +137,6 @@ def _handle_crossover_v2_capture(
     prepared = v2host.prepare_v2_session(
         raw,
         status=status,
-        run_async=correction_runtime.run_async,
         camilla_factory=correction_runtime.camilla_controller,
     )
     kind = CaptureKind(

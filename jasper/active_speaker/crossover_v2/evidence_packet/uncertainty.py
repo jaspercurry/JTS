@@ -4,24 +4,16 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from jasper.active_speaker.linearization_envelope import _MIC_TRUST_TABLE_HZ
 from jasper.audio_measurement.evidence_reasons import unavailable
-from jasper.audio_measurement.mic_identity import MIC_TIERS
 from jasper.platform.json_fields import as_mapping
 
-from ...repeat_floor import REPEAT_FLOOR_KIND, load_repeat_floor, stopping_thresholds
 from ..contracts import POSITION_EVIDENCE_KIND
-from ..feature_classification import (
-    UNCERTAINTY_RANDOM,
-    UNCERTAINTY_SYSTEMATIC,
-)
 from ..prescription_contract import CONTRACT_COMMAND, snr_shape
 from ..record_index import Measurement
-from .incumbent import read_candidate
 from .offline_reads import exact_json_value, read_json
 from .positions import POSITIONS_SUBDIR, banked_takes
 
@@ -112,141 +104,4 @@ def _capture_snr_block(
             "round banked; the difference is takes whose record carries no "
             "diagnostic block at all"
         ),
-    }
-
-
-def _unmeasured_repeat_floor(reason: str, detail: str) -> dict[str, Any]:
-    return {"kind": UNCERTAINTY_RANDOM, **unavailable(reason, detail)}
-
-
-#: Why the repeat floor is not available: never banked, a file that is not a
-#: readable record, or a record whose aggregate row cannot yield thresholds.
-REPEAT_FLOOR_UNMEASURED = "unmeasured"
-
-REPEAT_FLOOR_UNREADABLE = "unreadable"
-
-REPEAT_FLOOR_UNUSABLE = "unusable"
-
-
-def _repeat_floor_source(path: Path | None) -> tuple[dict[str, Any] | None, str]:
-    """The banked floor, or why there is none: ``source_absent`` when no file
-    was there to read, the read failure otherwise (as :func:`applied_profile_source`)."""
-    if path is None:
-        return None, "source_absent"
-    record = load_repeat_floor(state_path=path)
-    if record is not None:
-        return record, ""
-    _, reason, detail = read_json(path)
-    return None, detail or reason or f"not a {REPEAT_FLOOR_KIND} record"
-
-
-def _repeat_floor_component(
-    record: dict[str, Any] | None, read_reason: str
-) -> dict[str, Any]:
-    """The RANDOM repeat floor as banked, or one of three honest absences."""
-    if record is None and read_reason == "source_absent":
-        return _unmeasured_repeat_floor(
-            REPEAT_FLOOR_UNMEASURED,
-            "unmeasured -- no banked repeat floor (calibration experiment E2); "
-            "jts-tune view repeat reads mark-take spread within and "
-            "between rounds (ADR-0341)",
-        )
-    if record is None:
-        return _unmeasured_repeat_floor(
-            REPEAT_FLOOR_UNREADABLE,
-            f"banked repeat floor could not be read ({read_reason}); re-copy it",
-        )
-    thresholds = stopping_thresholds(record)
-    if thresholds is None:
-        return _unmeasured_repeat_floor(
-            REPEAT_FLOOR_UNUSABLE,
-            f"banked repeat floor carries no usable {record.get('aggregate_metric')} "
-            "row (a finite, positive pairwise_abs_delta_p95_db and a finite "
-            "pairwise_abs_delta_median_db)",
-        )
-    rows = [row for row in record.get("rounds") or [] if isinstance(row, Mapping)]
-    return {
-        "kind": UNCERTAINTY_RANDOM,
-        "status": "available",
-        "source": "repeat-floor.json (jts_active_speaker_repeat_floor)",
-        "n_repeats": record.get("n_repeats"),
-        "measured_at": record.get("measured_at"),
-        "bundle_session_ids": [row.get("bundle_session_id") for row in rows],
-        "graph_fingerprints": sorted(
-            {
-                str(row["graph_fingerprint"])
-                for row in rows
-                if row.get("graph_fingerprint") is not None
-            }
-        ),
-        "aggregate_metric": record.get("aggregate_metric"),
-        "metrics": record.get("metrics"),
-        "thresholds": {"source": "banked_repeat_floor", **thresholds},
-    }
-
-
-# :mod:`~jasper.active_speaker.linearization_envelope` is the ONE place the
-# mic-tier trust ceiling is defined; its table is private there because this is
-# the only outside reader needing the raw breakpoints rather than the composed
-# per-bin curve :func:`~.linearization_envelope.mic_trust_limit` returns.
-def _accuracy_budget_block(
-    *,
-    round_dir: Path | None,
-    repeat_floor: dict[str, Any] | None,
-    repeat_floor_reason: str,
-) -> dict[str, Any]:
-    """Random beside systematic (ADR-0202): juxtaposed, never pooled.
-
-    Assembled from fields the packet/bundle already carries; no two figures are
-    ever added, so a 0.04 dB repeat floor cannot read as accuracy beside a
-    systematic bound that dwarfs it.
-
-    * ``in_capture_repeat_floor``: RANDOM, from the banked repeat floor
-      (:mod:`jasper.active_speaker.repeat_floor`), ``unavailable`` when the rig
-      has none; never defaulted to 0.0.
-    * ``mic_calibration_tier``: SYSTEMATIC, PER ROLE off ``candidate.json``'s
-      ``linearization[*].mic_tier``. Roles fitted under different tiers are
-      published as the disagreement they are.
-
-    No score, no recommendation, no verdict: this juxtaposes, an LLM judges.
-    """
-
-    candidate = read_candidate(round_dir) if round_dir is not None else {}
-    linearization = as_mapping(candidate.get("linearization"))
-    # Per role, never elected: roles fitted under different tiers are disclosed,
-    # not silently resolved to one entry.
-    tier_by_role = {
-        str(role): str(entry["mic_tier"])
-        for role, entry in linearization.items()
-        if isinstance(entry, Mapping) and isinstance(entry.get("mic_tier"), str)
-    }
-    # dict.fromkeys, not set: a run-stable order, since this document is
-    # content-fingerprinted.
-    trust_ceiling_hz_by_tier: dict[str, dict[str, float]] = {
-        tier: {"full_to_hz": bp[0], "taper_zero_hz": bp[1]}
-        for tier in dict.fromkeys(tier_by_role.values())
-        if (bp := _MIC_TRUST_TABLE_HZ.get(tier)) is not None
-    }
-
-    return {
-        "note": (
-            "juxtaposes this round's RANDOM terms against the standing "
-            "SYSTEMATIC bounds (ADR-0202); built from fields the "
-            "packet/bundle already carries, nothing measured fresh and "
-            "nothing pooled. Every component labels its OWN kind"
-        ),
-        "components": {
-            "in_capture_repeat_floor": _repeat_floor_component(
-                repeat_floor, repeat_floor_reason
-            ),
-            "mic_calibration_tier": {
-                "kind": UNCERTAINTY_SYSTEMATIC,
-                **({"status": "available"} if tier_by_role else unavailable(
-                    "field_null", "no banked candidate names a mic tier for this round")),
-                "tier_by_role": tier_by_role,
-                "tier_vocabulary": list(MIC_TIERS),
-                "trust_ceiling_hz_by_tier": trust_ceiling_hz_by_tier,
-                "source": "candidate.json linearization[*].mic_tier",
-            },
-        },
     }

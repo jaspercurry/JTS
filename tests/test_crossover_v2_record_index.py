@@ -30,7 +30,8 @@ from jasper.active_speaker.crossover_v2.journey import (
 )
 from jasper.active_speaker.crossover_v2.position_cycle import select_pose_curve_pair
 from jasper.active_speaker.crossover_v2.record_index import bundle_measurements
-from jasper.active_speaker.crossover_v2.record_store import CHECK_EVIDENCE_KIND, BankedRecordStore
+from jasper.active_speaker.crossover_v2.record_store import BankedRecordStore
+from jasper.active_speaker.run_manifest import RUN_MANIFEST_KIND
 from jasper.active_speaker.crossover_v2.round_inputs import round_inputs
 from jasper.active_speaker.measurement_programs import PURPOSE_REAR, PURPOSE_ROOM, PURPOSE_SPEAKER
 from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
@@ -158,7 +159,7 @@ async def test_the_read_clock_is_the_records_own(store, captured_at, expected):
 async def test_an_artifact_that_is_not_a_measurement_is_not_selected(store):
     """A banked artifact that is not a take gets no row, even one that names a phase."""
     await store.bank({
-        "kind": CHECK_EVIDENCE_KIND, "session_id": "engine-session",
+        "kind": RUN_MANIFEST_KIND, "run_id": "engine-session",
         "phase": "verify",
     })
 

@@ -370,7 +370,6 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
         evidence_reasons.REASON_NO_REPEATS: "Fewer than two usable repeats are available to measure repeat spread.",
         evidence_reasons.REASON_NO_SHARED_MARK_TAKES: "No driver has mark takes in two of the compared rounds, so nothing "
                                                       "compares between rounds.",
-        "unmeasured": "The speaker has no banked repeat floor.",
     },
     ("measure_timing", "Plan the run that takes the summed capture at the mark"): {
         "band_not_covered": "The takes do not cover the crossover band above their trusted floor, so no timing fit ran.",
@@ -476,8 +475,6 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
         "level_error": "The rear level could not be computed.",
         "source_absent": "The artifact this block reads was never supplied or banked.",
         "source_unreadable": "The artifact this block reads is there and cannot be read.",
-        "unreadable": "The banked repeat floor cannot be read.",
-        "unusable": "The banked repeat floor gives no stopping thresholds.",
     },
     ("choose_output", "Choose a writable output path"): {
         evidence_reasons.REASON_UNWRITABLE: "The tool could not write its output artifact.",

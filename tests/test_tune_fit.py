@@ -76,9 +76,8 @@ def _bank_room_round(tmp_path: Path, curve: np.ndarray) -> Path:
     write_manifest(source, program="room", groups=[{**manifest_set(rows, cleared_layers=IN_ROOM_CLEARED), "base": True}])
     mark_state(inputs.session_dir, "applied")
     absent = {name: tmp_path / "absent" / name for name in (
-        "design_draft_path", "applied_profile_path", "repeat_floor_path", "declared_geometry_path", "statefile_path")}
-    return bank_round(inputs.session_dir, campaign_root=tmp_path / "campaigns", state_path=inputs.state_path,
-                      view_runner=run_bookkeeping, **absent).path
+        "design_draft_path", "applied_profile_path", "repeat_floor_path", "declared_geometry_path")}
+    return bank_round(inputs.session_dir, campaign_root=tmp_path / "campaigns", view_runner=run_bookkeeping, **absent).path
 
 
 def _room_round(tmp_path: Path, curve: np.ndarray) -> tuple[Path, Path, str]:

@@ -649,7 +649,7 @@ def test_prepare_v2_session_runs_the_real_conductor_context_resolver(monkeypatch
     )
 
     prepared = v2host.prepare_v2_session(
-        _inline_body(), status=_status(), run_async=None, camilla_factory=None
+        _inline_body(), status=_status(), camilla_factory=None
     )
 
     assert prepared.label == v2host.V2_CAPTURE_KIND_SESSION

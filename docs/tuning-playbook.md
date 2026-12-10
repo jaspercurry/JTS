@@ -199,8 +199,9 @@ available count and spread. State what that evidence supports.
 
 Read each `packet["room"]` entry's `set_id`, `median`, `ceiling.hz` and
 `ceiling.provenance`. The room contract for that set is
-`packet["limits"][set_id]`: its `advisory_thresholds` hold `cut_floor_db` and
-`boost_cap_db` per bin, and `admit_boost` per dip. Read `incumbent` and
+`jts-tune schema room --round <id> --set <set_id>`: its `advisory_thresholds`
+hold `cut_floor_db` and `boost_cap_db` per bin of `bounds.freqs_hz`, and
+`admit_boost` per dip. Read `incumbent` and
 `incumbent_reason` before comparison. Do not infer an incumbent from a file
 name when the entry says the set is ambiguous.
 Read `spread_rms_db` beside `median`: RMS of the per-bin cross-position spread from the coverage floor to the ceiling, with `n_positions`; `None` below two positions.

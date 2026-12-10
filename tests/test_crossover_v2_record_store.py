@@ -29,10 +29,7 @@ from jasper.active_speaker.crossover_v2.contracts import (
     MEASURE_KIND_CANDIDATE,
 )
 from jasper.active_speaker.crossover_v2.round_inputs import round_artifact_dir
-from jasper.active_speaker.crossover_v2.record_store import (
-    CHECK_EVIDENCE_KIND,
-    BankedRecordStore,
-)
+from jasper.active_speaker.crossover_v2.record_store import BankedRecordStore
 from jasper.active_speaker.measured_crossover_candidate import (
     MeasuredCrossoverCandidate,
     MeasuredCrossoverCandidateError,
@@ -275,14 +272,9 @@ def _candidate() -> MeasuredCrossoverCandidate:
 
 
 def _fold_records() -> list[tuple[str, dict[str, Any], str]]:
-    """All three routes: the two publishers' kinds plus the position take."""
+    """The position take and the candidate."""
     return [
         ("position", _take(), f"positions/{_take()['take_id']}.json"),
-        (
-            "check",
-            {"kind": CHECK_EVIDENCE_KIND, "gain_plan_db": {"woofer": -6.0}},
-            "check.json",
-        ),
         ("candidate", _candidate().to_dict(), "candidate.json"),
     ]
 
@@ -369,7 +361,7 @@ async def test_an_unroutable_record_is_refused(real_store):
 
 
 @pytest.mark.parametrize("record, live", [
-    ({"kind": CHECK_EVIDENCE_KIND, "gain_plan_db": {"woofer": -6.0}}, "false"),
+    (_candidate().to_dict(), "false"),
     ({"kind": RUN_MANIFEST_KIND, "run_id": "r1"}, "true"),
 ])
 async def test_a_banked_record_logs_its_kind_path_and_size(real_store, caplog, record, live):

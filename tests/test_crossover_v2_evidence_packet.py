@@ -7,14 +7,11 @@
 from __future__ import annotations
 
 import json
-import shutil
 from hashlib import sha256
 from pathlib import Path
-from typing import Any
 
 import pytest
 
-from jasper.active_speaker.attempts_loop import CLAIM_FLOOR_P95_MULTIPLE
 from jasper.active_speaker.crossover_v2.contracts import (
     MEASURE_KIND_CANDIDATE,
     MEASURE_KIND_KEY,
@@ -22,386 +19,22 @@ from jasper.active_speaker.crossover_v2.contracts import (
 )
 from jasper.active_speaker.crossover_v2.evidence_packet import (
     NO_CANDIDATE_TAKES,
-    OPERATOR_NOTES_RULE,
-    REPEAT_FLOOR_UNMEASURED,
-    REPEAT_FLOOR_UNREADABLE,
-    REPEAT_FLOOR_UNUSABLE,
-    STRUCTURAL_HISTORY_AXES,
     build_crossover_evidence_packet,
     round_artifact_dir,
 )
-from jasper.active_speaker.crossover_v2.feature_classification import (
-    UNCERTAINTY_KINDS,
-    UNCERTAINTY_RANDOM,
-    UNCERTAINTY_SYSTEMATIC,
-)
 from jasper.active_speaker.crossover_v2.journey import PHASE_LATERAL
 from jasper.audio_measurement.measurement_geometry import DECLARED_GEOMETRY_UNREADABLE
-from jasper.audio_measurement.mic_identity import MIC_TIERS
-from jasper.active_speaker.repeat_floor import (
-    REPEAT_FLOOR_KIND,
-    SCHEMA_VERSION as REPEAT_FLOOR_SCHEMA_VERSION,
-)
 
 from tests.test_crossover_v2_blend_prescription import _bundle
 
 
 def test_packet_json_bytes(tmp_path):
     # A plain-box packet carries no rear contract (report H R3).
-    session, _ = _bundle(tmp_path)
+    session = _bundle(tmp_path)
     packet = build_crossover_evidence_packet(session)
     assert sha256(json.dumps(packet, allow_nan=False).encode()).hexdigest() == (
-        "9ffa2a7d9cef0da930f3c3aae8ef701b5cc9d7607f8e1adaa057ac06c6347ddb")
-    assert packet["packet_fingerprint"] == "7feb9893bc8571c5c3a12edc0fe9320be8352e14ee37985964e345d153a7376e"
-
-
-def test_every_accuracy_budget_component_labels_its_own_kind(tmp_path):
-    session, _ = _bundle(tmp_path)
-    packet = build_crossover_evidence_packet(session)
-    components = packet["accuracy_budget"]["components"]
-    assert set(components) == {"in_capture_repeat_floor", "mic_calibration_tier"}
-    for name, entry in components.items():
-        assert entry["kind"] in UNCERTAINTY_KINDS, name
-        assert entry["status"] in ("available", "unavailable"), name
-
-
-AGGREGATE = "shipped_linear_pool_db"
-
-
-def _floor_record() -> dict[str, Any]:
-    """One banked record, as the floor file carries it."""
-    return {
-        "artifact_schema_version": REPEAT_FLOOR_SCHEMA_VERSION,
-        "kind": REPEAT_FLOOR_KIND,
-        "measured_at": "2026-09-01T00:00:00Z",
-        "n_repeats": 3,
-        "aggregate_metric": AGGREGATE,
-        "rounds": [
-            {"label": "r1", "bundle_session_id": "sess1",
-             "graph_fingerprint": "gf1", "mic_calibration_id": "cal1",
-             "started_at": 1.0},
-            {"label": "r2", "bundle_session_id": "sess2",
-             "graph_fingerprint": "gf1", "mic_calibration_id": "cal1",
-             "started_at": 2.0},
-            {"label": "r3", "bundle_session_id": "sess3",
-             "graph_fingerprint": None, "mic_calibration_id": "cal1",
-             "started_at": 3.0},
-        ],
-        "metrics": {
-            AGGREGATE: {
-                "n": 3, "mean_db": 1.0, "sd_db": 0.5, "range_db": 1.0,
-                "min_db": 0.5, "max_db": 1.5,
-                "pairwise_abs_delta_p95_db": 0.4,
-                "pairwise_abs_delta_median_db": 0.3,
-            },
-        },
-        "note": "test vector",
-    }
-
-
-def test_repeat_floor_reads_declared_absent_never_defaulted(tmp_path):
-    session, _ = _bundle(tmp_path)
-    packet = build_crossover_evidence_packet(session)
-    entry = packet["accuracy_budget"]["components"]["in_capture_repeat_floor"]
-    assert entry["kind"] == UNCERTAINTY_RANDOM
-    assert (entry["status"], entry["reason"]) == ("unavailable", REPEAT_FLOOR_UNMEASURED)
-
-
-def test_repeat_floor_banked_but_unusable_is_its_own_absence(tmp_path):
-    """A record that exists but carries no finite aggregate p95 is a floor that
-    cannot be read, not a floor nobody measured."""
-    session, _ = _bundle(tmp_path)
-    floor_path = tmp_path / "repeat-floor.json"
-    floor_path.write_text(json.dumps(
-        {**_floor_record(), "metrics": {AGGREGATE: {
-            "n": 3, "mean_db": 1.0, "sd_db": 0.5, "range_db": 1.0,
-            "min_db": 0.5, "max_db": 1.5,
-            "pairwise_abs_delta_p95_db": float("nan"),
-            "pairwise_abs_delta_median_db": 0.3,
-        }}},
-    ))
-    packet = build_crossover_evidence_packet(session, repeat_floor_path=floor_path)
-    entry = packet["accuracy_budget"]["components"]["in_capture_repeat_floor"]
-
-    assert entry["kind"] == UNCERTAINTY_RANDOM
-    assert (entry["status"], entry["reason"]) == ("unavailable", REPEAT_FLOOR_UNUSABLE)
-
-
-@pytest.mark.parametrize("on_disk", ["{not json", "{}"], ids=["not-json", "not-a-floor"])
-def test_repeat_floor_file_that_is_not_a_record_is_unreadable_not_unmeasured(
-    tmp_path, on_disk
-):
-    """A file that is there but is not a floor is a re-copy errand, never an
-    invitation to run E2 again."""
-    session, _ = _bundle(tmp_path)
-    floor_path = tmp_path / "repeat-floor.json"
-    floor_path.write_text(on_disk)
-    packet = build_crossover_evidence_packet(session, repeat_floor_path=floor_path)
-    entry = packet["accuracy_budget"]["components"]["in_capture_repeat_floor"]
-    assert (entry["status"], entry["reason"]) == ("unavailable", REPEAT_FLOOR_UNREADABLE)
-
-
-def test_repeat_floor_reads_the_banked_record_when_present(tmp_path):
-    session, _ = _bundle(tmp_path)
-    floor_path = tmp_path / "repeat-floor.json"
-    record = _floor_record()
-    floor_path.write_text(json.dumps(record))
-    packet = build_crossover_evidence_packet(session, repeat_floor_path=floor_path)
-    entry = packet["accuracy_budget"]["components"]["in_capture_repeat_floor"]
-    p95 = record["metrics"][AGGREGATE]["pairwise_abs_delta_p95_db"]
-
-    assert entry["kind"] == UNCERTAINTY_RANDOM
-    assert entry["status"] == "available"
-    assert entry["n_repeats"] == record["n_repeats"]
-    assert entry["aggregate_metric"] == AGGREGATE
-    assert entry["bundle_session_ids"] == ["sess1", "sess2", "sess3"]
-    assert entry["graph_fingerprints"] == ["gf1"]
-    assert entry["thresholds"]["source"] == "banked_repeat_floor"
-    assert entry["thresholds"]["margin_db"] == pytest.approx(
-        CLAIM_FLOOR_P95_MULTIPLE * p95
-    )
-    assert entry["thresholds"]["plateau_db"] == pytest.approx(p95)
-
-
-def test_mic_calibration_tier_reads_absent_with_no_banked_candidate(tmp_path):
-    session, _ = _bundle(tmp_path)
-    packet = build_crossover_evidence_packet(session)
-    entry = packet["accuracy_budget"]["components"]["mic_calibration_tier"]
-    assert entry["kind"] == UNCERTAINTY_SYSTEMATIC
-    assert entry["status"] == "unavailable"
-    assert entry["tier_by_role"] == {}
-    assert entry["trust_ceiling_hz_by_tier"] == {}
-
-
-def test_mic_calibration_tier_publishes_each_roles_own_tier(tmp_path):
-    """Roles fitted under DIFFERENT tiers surface as the disagreement they
-    are — never collapsed to whichever entry a dict happened to yield first.
-    """
-    session, _ = _bundle(tmp_path)
-    round_dir, _ = round_artifact_dir(session)
-    assert round_dir is not None
-    (round_dir / "candidate.json").write_text(json.dumps({
-        "role_attenuations_db": {"woofer": -2.0, "tweeter": -2.0},
-        "linearization": {
-            "woofer": {"filters": [], "mic_tier": "phone"},
-            "tweeter": {"filters": [], "mic_tier": "consumer"},
-        },
-    }))
-    packet = build_crossover_evidence_packet(session)
-    entry = packet["accuracy_budget"]["components"]["mic_calibration_tier"]
-    assert entry["status"] == "available"
-    assert entry["tier_by_role"] == {"woofer": "phone", "tweeter": "consumer"}
-    assert entry["tier_vocabulary"] == list(MIC_TIERS)
-    assert entry["trust_ceiling_hz_by_tier"] == {
-        "phone": {"full_to_hz": 3_000.0, "taper_zero_hz": 8_000.0},
-        "consumer": {"full_to_hz": 6_000.0, "taper_zero_hz": 12_000.0},
-    }
-
-
-def _sibling_bundle(
-    root: Path,
-    name: str,
-    *,
-    started_at: float,
-    trim_db: dict[str, float] | None = None,
-    linearization: dict[str, Any] | None = None,
-    alignment: dict[str, Any] | None = None,
-    analysis: dict[str, Any] | None = None,
-    fc_hz: float | None = None,
-) -> Path:
-    """One MINIMAL bundle directly under ``root`` -- the TRUE production
-    shape (``info.json`` inside the bundle dir itself), unlike this file's
-    own ``_bundle`` helper, which nests everything one level under a
-    "session" subdirectory for its own readability.
-    """
-    bundle_dir = root / name
-    round_dir = bundle_dir / "evidence/v1/artifacts/crossover_v2" / f"capture_{name}"
-    round_dir.mkdir(parents=True)
-    (bundle_dir / "info.json").write_text(json.dumps({
-        "kind": "jts_active_speaker_commissioning_bundle",
-        "session_id": name, "state": "closed", "started_at": started_at,
-    }))
-    if trim_db is not None or alignment is not None:
-        (round_dir / "candidate.json").write_text(json.dumps({
-            "role_attenuations_db": trim_db or {},
-            "linearization": linearization or {},
-            "alignment": alignment or {},
-            "analysis": analysis or {},
-            "source_preset": (
-                {} if fc_hz is None
-                else {"crossover_regions": [{"fc_hz": fc_hz, "order": 4}]}
-            ),
-        }))
-    return bundle_dir
-
-
-def test_the_history_reads_sibling_bundles_oldest_first(tmp_path):
-    root = tmp_path / "bundles"
-    root.mkdir()
-    _sibling_bundle(
-        root, "r1", started_at=1.0,
-        trim_db={"woofer": -1.4, "tweeter": -1.4},
-    )
-    _sibling_bundle(
-        root, "r2", started_at=2.0,
-        trim_db={"woofer": -1.4, "tweeter": -2.1},
-    )
-    latest = _sibling_bundle(
-        root, "r3", started_at=3.0,
-        trim_db={"woofer": -1.4, "tweeter": -3.1},
-    )
-    packet = build_crossover_evidence_packet(latest)
-    history = packet["structural_history"]
-    assert history["status"] == "available"
-    assert history["max_rounds"] == 8
-    assert history["rounds_covered"] == 3
-    assert [row["ordinal"] for row in history["rounds"]] == [1, 2, 3]
-    assert [row["round_id"] for row in history["rounds"]] == [
-        "capture_r1", "capture_r2", "capture_r3",
-    ]
-    # The campaign's own runaway signature, oldest first -- readable left to
-    # right, and no drift verdict published about it.
-    assert [
-        row["axes"]["trim_db"]["value"]["tweeter"] for row in history["rounds"]
-    ] == [-1.4, -2.1, -3.1]
-    assert all("verdict" not in row for row in history["rounds"])
-
-    for bundle in root.iterdir():
-        bank = tmp_path / "campaign" / bundle.name / "bundle" / bundle.name
-        shutil.copytree(bundle, bank)
-    banked = build_crossover_evidence_packet(
-        tmp_path / "campaign" / latest.name / "bundle" / latest.name
-    )
-    assert banked["structural_history"] == history
-
-
-def test_pinned_trim_roles_carry_their_own_flag(tmp_path):
-    root = tmp_path / "bundles"
-    root.mkdir()
-    only = _sibling_bundle(
-        root, "r1", started_at=1.0,
-        trim_db={"woofer": -1.4, "tweeter": -2.0},
-        linearization={
-            "woofer": {"filters": []},
-            "tweeter": {"filters": [], "trim_pinned": True},
-        },
-    )
-    packet = build_crossover_evidence_packet(only)
-    row = packet["structural_history"]["rounds"][0]
-    assert row["axes"]["trim_db"]["pinned"] == {"woofer": False, "tweeter": True}
-
-
-def test_live_and_banked_history_survive_live_retention(tmp_path):
-    from jasper.active_speaker.round_bank import bank_round
-
-    root = tmp_path / "sessions"
-    first = _sibling_bundle(root, "r1", started_at=1.0, trim_db={"woofer": -1.0})
-    current = _sibling_bundle(root, "r2", started_at=2.0, trim_db={"woofer": -2.0})
-    expected = build_crossover_evidence_packet(current)["structural_history"]
-    bank = bank_round(first, campaign_root=tmp_path / "campaigns")
-    assert build_crossover_evidence_packet(current)["structural_history"] == expected
-    shutil.rmtree(first)
-    assert build_crossover_evidence_packet(current)["structural_history"] == expected
-    banked_bundle = bank.path / "bundle" / first.name
-    assert build_crossover_evidence_packet(banked_bundle)["structural_history"] == expected
-
-
-def test_authored_candidate_does_not_claim_a_measured_history_round(tmp_path):
-    root = tmp_path / "sessions"
-    current = _sibling_bundle(root, "r1", started_at=1.0, trim_db={"woofer": -1.0})
-    _sibling_bundle(
-        tmp_path / "campaigns", "authored", started_at=2.0,
-        trim_db={"woofer": -4.0}, analysis={"measurement_status": "unmeasured"},
-    )
-    history = build_crossover_evidence_packet(current)["structural_history"]
-    assert [row["round_id"] for row in history["rounds"]] == ["capture_r1"]
-
-
-def test_the_history_is_empty_when_no_round_banked_a_candidate(tmp_path):
-    root = tmp_path / "bundles"
-    root.mkdir()
-    only = _sibling_bundle(root, "r1", started_at=1.0)
-    packet = build_crossover_evidence_packet(only)
-    history = packet["structural_history"]
-    assert history["status"] == "unavailable"
-    assert history["rounds_covered"] == 0
-    assert history["rounds"] == []
-    assert history["max_rounds"] == 8
-
-
-def test_the_history_carries_every_declared_structural_axis(tmp_path):
-    """#3484: the cross-round surface stops being trim-only."""
-    root = tmp_path / "bundles"
-    root.mkdir()
-    _sibling_bundle(
-        root, "r4", started_at=4.0,
-        trim_db={"woofer": 0.0, "tweeter": -12.481},
-        alignment={"delay_us": 76.265, "polarity": "invert"},
-        fc_hz=1800.0,
-    )
-    latest = _sibling_bundle(
-        root, "r5", started_at=5.0,
-        trim_db={"woofer": 0.0, "tweeter": -2.65},
-        alignment={"delay_us": 76.300, "polarity": "keep"},
-        fc_hz=1800.0,
-    )
-    packet = build_crossover_evidence_packet(latest)
-    history = packet["structural_history"]
-    assert history["axes"] == list(STRUCTURAL_HISTORY_AXES)
-    rows = history["rounds"]
-    assert [row["ordinal"] for row in rows] == [1, 2]
-    # Every row answers for every declared axis — an axis with nothing banked
-    # says so with a null, never by being missing.
-    for row in rows:
-        assert set(row["axes"]) == set(STRUCTURAL_HISTORY_AXES)
-    # The flip, readable left to right, exactly as the trim runaway already is.
-    assert [row["axes"]["polarity"]["value"] for row in rows] == [
-        "invert", "keep",
-    ]
-    assert [row["axes"]["polarity"]["pinned"] for row in rows] == [None, None]
-    assert [row["axes"]["delay_us"]["value"] for row in rows] == [76.265, 76.300]
-    assert [row["axes"]["trim_db"]["value"]["tweeter"] for row in rows] == [
-        -12.481, -2.65,
-    ]
-    assert [row["axes"]["crossover_fc_hz"]["value"] for row in rows] == [
-        1800.0, 1800.0,
-    ]
-    assert all("verdict" not in row for row in rows)
-
-
-def test_a_round_that_banked_only_an_alignment_still_gets_a_row(tmp_path):
-    """Row admission follows the declared axes, not the trim alone: a
-    candidate that names ANY structural axis is a round whose structure can
-    have moved, and a skipped row is the silence this block exists to end."""
-    root = tmp_path / "bundles"
-    root.mkdir()
-    only = _sibling_bundle(
-        root, "r1", started_at=1.0,
-        alignment={"delay_us": -405.7, "polarity": "keep"},
-    )
-    packet = build_crossover_evidence_packet(only)
-    rows = packet["structural_history"]["rounds"]
-    assert len(rows) == 1
-    assert rows[0]["axes"]["delay_us"]["value"] == -405.7
-    assert rows[0]["axes"]["trim_db"]["value"] == {}
-
-
-def test_the_history_is_bounded_at_max_rounds(tmp_path):
-    root = tmp_path / "bundles"
-    root.mkdir()
-    latest = None
-    for i in range(1, 11):
-        latest = _sibling_bundle(
-            root, f"r{i}", started_at=float(i),
-            trim_db={"woofer": -1.0, "tweeter": -float(i) / 10.0},
-        )
-    assert latest is not None
-    packet = build_crossover_evidence_packet(latest)
-    history = packet["structural_history"]
-    assert history["rounds_covered"] == 8
-    assert [row["round_id"] for row in history["rounds"]] == [
-        f"capture_r{i}" for i in range(3, 11)
-    ]
+        "ff79d52343f9e93a61414135f7eab2da720692c733437b6ef6de4acf2fd95da9")
+    assert packet["packet_fingerprint"] == "c2b8fd5ede83c5cddb03d835fa7d2321375c34c04eae2af0172a551a8e2869f5"
 
 
 def _bank_candidate_take(
@@ -424,14 +57,13 @@ def _bank_candidate_take(
 
 
 def test_candidates_reads_absent_when_no_take_names_one(tmp_path):
-    session, _ = _bundle(tmp_path)
+    session = _bundle(tmp_path)
     packet = build_crossover_evidence_packet(session)
     assert (packet["candidates"]["status"], packet["candidates"]["reason"]) == ("unavailable", NO_CANDIDATE_TAKES)
-    assert "candidates" in {row["field"] for row in packet["not_evaluated"]}
 
 
 def test_candidates_groups_the_takes_by_the_candidate_they_measured(tmp_path):
-    session, _ = _bundle(tmp_path)
+    session = _bundle(tmp_path)
     round_dir, _ = round_artifact_dir(session)
     assert round_dir is not None
     # Both producers: the engine's phase-less candidate record, and a walk
@@ -456,7 +88,6 @@ def test_candidates_groups_the_takes_by_the_candidate_they_measured(tmp_path):
         {"position_deg": -20, "vertical_deg": 0},
         {"position_deg": 0, "vertical_deg": 0},
     ]
-    assert "candidates" not in {row["field"] for row in packet["not_evaluated"]}
     assert packet["packet_fingerprint"]
 
 
@@ -482,7 +113,7 @@ def test_the_session_block_reads_the_declaration_the_caller_resolved(
     tmp_path, stored, room,
 ):
     """The room comes from the path the CALLER hands in, never an on-box read."""
-    session, _ = _bundle(tmp_path)
+    session = _bundle(tmp_path)
     declared = tmp_path / "declared-geometry.json"
     if stored is not None:
         declared.write_text(stored, encoding="utf-8")
@@ -500,7 +131,7 @@ def test_the_session_block_reads_the_declaration_the_caller_resolved(
 
 def test_a_declaration_the_packet_cannot_read_names_its_refused_field(tmp_path):
     """A banked copy that carries ``front_wall_m`` stays unreadable, by name (ADR-0388)."""
-    session, _ = _bundle(tmp_path)
+    session = _bundle(tmp_path)
     declared = tmp_path / "declared-geometry.json"
     declared.write_text(json.dumps({"speaker_height_m": 0.9, "mic_height_m": 1.0, "distance_m": 1.05,
                                     "front_wall_m": 0.85}), encoding="utf-8")
@@ -515,7 +146,7 @@ def test_an_unbanked_declaration_never_reads_the_machine_building_the_packet(
     tmp_path,
 ):
     """No path handed in means NO ROOM — not whatever this machine declares."""
-    session, _ = _bundle(tmp_path)
+    session = _bundle(tmp_path)
 
     block = build_crossover_evidence_packet(session)["session"]["declared_geometry"]
 
@@ -530,7 +161,7 @@ def test_a_nan_incumbent_gain_serializes_to_null_not_a_bare_nan_token(tmp_path):
         SCHEMA_VERSION as PROFILE_SCHEMA_VERSION,
     )
 
-    session, _ = _bundle(tmp_path)
+    session = _bundle(tmp_path)
     applied = tmp_path / "applied-profile.json"
     applied.write_text(json.dumps({
         "artifact_schema_version": PROFILE_SCHEMA_VERSION,
@@ -555,34 +186,11 @@ def test_a_nan_incumbent_gain_serializes_to_null_not_a_bare_nan_token(tmp_path):
     assert reloaded["incumbent"]["trim"]["woofer"]["applied_db"] is None
 
 
-@pytest.mark.parametrize("capture_id", ["cap_TESTONLY", "capture-B", None])
-def test_explicit_state_only_supplies_claims_for_its_capture(tmp_path, capture_id):
-    session, state_path = _bundle(tmp_path, state={
-        "session_id": capture_id, "evidence": {"calibration": {"calibration_id": "cal-A"}},
-    })
-    packet = build_crossover_evidence_packet(session, state_path=state_path)
-    assert bool(packet["identity"]["calibration"]) is (capture_id == "cap_TESTONLY")
-
-
 def test_a_banked_draft_with_garbage_topology_keeps_the_packet_readable(tmp_path):
-    session, _ = _bundle(tmp_path)
+    session = _bundle(tmp_path)
     draft = tmp_path / "design-draft.json"
     draft.write_text(json.dumps({"topology": {"artifact_schema_version": -1},
                                 "driver_safety_profile": {"targets": ["obsolete"]}}))
     packet = build_crossover_evidence_packet(session, driver_draft_path=draft)
     assert packet["drivers"] == {"status": "unavailable",
                                  "reason": "field_null", "field": "driver_safety_profile.targets"}
-
-
-@pytest.mark.parametrize("notes", ["Horn-loaded tweeter on a waveguide.", "   ", None])
-def test_build_notes_reach_the_packet_verbatim_with_their_rule(tmp_path, notes):
-    session, _ = _bundle(tmp_path)
-    draft = tmp_path / "design-draft.json"
-    draft.write_text(json.dumps({"operator_inputs": {"notes": notes}}))
-    block = build_crossover_evidence_packet(session, driver_draft_path=draft)["operator_notes"]
-    assert block["rule"] == OPERATOR_NOTES_RULE
-    if notes and notes.strip():
-        assert (block["status"], block["build_notes"]) == ("available", notes)
-    else:
-        assert (block["status"], block["reason"]) == ("unavailable", "field_null")
-        assert "build_notes" not in block

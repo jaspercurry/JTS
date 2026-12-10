@@ -157,7 +157,6 @@ def coverage_lines(packet: Mapping[str, Any], manifest: Mapping[str, Any]) -> li
     lines += level_mismatch_lines(driver_level_mismatches(manifest))
     lines += list(dict.fromkeys(f"Unqualified band ({t['role']}): below {t['trusted_floor_hz']:g} Hz."
                                for t in takes if t.get("trusted_floor_hz") is not None))
-    lines += [str(line) for line in packet.get("disclosures", ())]
     if packet.get("next_action"):
         lines.append(packet["next_action"]["label"])
     return lines

@@ -291,7 +291,6 @@ def _bank_one_round(root: Path, session_id: str, sets: dict | None = None, banke
     bank_round(
         bundle,
         campaign_root=campaign_root,
-        state_path=absent,
         design_draft_path=absent,
         applied_profile_path=absent,
         repeat_floor_path=absent,

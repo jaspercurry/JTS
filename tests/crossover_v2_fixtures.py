@@ -10,7 +10,6 @@ from jasper.active_speaker.plan_run import prepare_plan_captures
 from jasper.web import correction_crossover_v2_evidence as v2evidence
 from jasper.web import correction_crossover_v2_state as v2state
 from jasper.web import correction_crossover_v2_volume as v2volume
-import asyncio
 import sys
 import pytest
 from jasper.active_speaker import commission_wiring
@@ -48,7 +47,7 @@ from jasper.active_speaker.crossover_v2.journey import (
     PHASE_CHECK,
     PHASE_MEASURE,
 )
-from jasper.active_speaker.crossover_v2_flow import CrossoverV2Session, V2FlowSeams, V2RecordPublishers
+from jasper.active_speaker.crossover_v2_flow import CrossoverV2Session, V2FlowSeams
 from jasper.active_speaker.crossover_v2.capture_plan import (
     build_inline_session_spec,
 )
@@ -321,7 +320,6 @@ class FakeSeams:
     measure: Any = _measure_analysis
     verify: Any = _verify_analysis
     analyzed: list = field(default_factory=list)
-    published_checks: list = field(default_factory=list)
 
     def seams(self) -> V2FlowSeams:
         def analyze(program, result, priors, geometry, *, phase=None):
@@ -331,12 +329,7 @@ class FakeSeams:
             }[program.phase]
             return factory(program)
 
-        return V2FlowSeams(
-            analyze=analyze,
-            records=V2RecordPublishers(
-                check=lambda plan, ambient: self.published_checks.append(plan),
-            ),
-        )
+        return V2FlowSeams(analyze=analyze)
 
 
 def _fixture_applied_profile(
@@ -957,7 +950,7 @@ def _inline_body():
 
 def _stage_1(monkeypatch) -> tuple[Any, dict[str, Any]]:
     prepared = v2host.prepare_v2_session(
-        _inline_body(), status=_status(), run_async=asyncio.run, camilla_factory=None
+        _inline_body(), status=_status(), camilla_factory=None
     )
     return _open_prepared(monkeypatch, prepared)
 

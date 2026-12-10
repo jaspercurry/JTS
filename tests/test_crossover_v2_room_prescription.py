@@ -430,9 +430,8 @@ def _bank_room_round(tmp_path: Path, *, split: int | None = None) -> Path:
         for number, members in enumerate([rows] if split is None else [rows[:split], rows[split:]])])
     mark_state(inputs.session_dir, "applied")
     absent = {name: tmp_path / "absent" / name for name in (
-        "design_draft_path", "applied_profile_path", "repeat_floor_path", "declared_geometry_path", "statefile_path")}
-    return bank_round(inputs.session_dir, campaign_root=tmp_path / "bank", state_path=inputs.state_path,
-                      view_runner=run_bookkeeping, **absent).path
+        "design_draft_path", "applied_profile_path", "repeat_floor_path", "declared_geometry_path")}
+    return bank_round(inputs.session_dir, campaign_root=tmp_path / "bank", view_runner=run_bookkeeping, **absent).path
 
 
 def _banked_room_views(bank: Path, view: str = "room") -> dict[str, Path]:

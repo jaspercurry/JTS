@@ -393,20 +393,14 @@ def open_bundle(
         "state": "open",
         "fingerprints": {
             **topology_fingerprints,
-            "graph_fingerprint": None,
             "mic": {
                 "calibration_id": str(calibration_id or ""),
                 "calibration_sha256": resolved_mic_sha,
             },
             "comparison_set_fingerprint": comparison_set_fingerprint,
-            "comparison_set_id": None,
             "build_sha": resolved_build_sha,
         },
-        "placement": {
-            "policy_id": DRIVER_PLACEMENT_POLICY_ID,
-            "acknowledged": False,
-        },
-        "verification": None,
+        "placement": {"policy_id": DRIVER_PLACEMENT_POLICY_ID},
     }
     ensure_directory_mode(bundle_dir)
     _write_info(bundle_dir, info)

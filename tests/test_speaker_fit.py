@@ -612,9 +612,6 @@ def test_a_design_cloud_that_refuses_is_disclosed_and_its_takes_fit_nothing(spea
 
     packet = write_round_packet(root, str(directory / "run_manifest.json"), [])
 
-    refusal, = [entry for entry in packet["unavailable"] if entry["artifact"] == "design_clouds"]
-    assert (refusal["set_id"], refusal["reason"], refusal["detail"]["take_id"], refusal["detail"]["role"]) == (
-        "speaker-set", TAKE_CURVES_NOT_BANKED, "pose20", "woofer")
     assert len(packet["fits"]) == 3 and all(
         (fit["reason_summary"], fit["filters"]) == ({"unavailable": TAKE_CURVES_NOT_BANKED}, None) for fit in packet["fits"])
 
@@ -676,9 +673,8 @@ def test_a_base_that_does_not_reopen_refuses_by_its_code_and_the_packet_still_bu
     assert json.loads(capsys.readouterr().out)["section"] == "room"
     packet = write_round_packet(root, str(directory / "run_manifest.json"), [])
     digests = packet[EVIDENCE_KEY]["contracts"]
-    assert ([entry["reason_summary"] for entry in packet["fits"]], packet["limits"]["speaker-set"], digests.pop("speaker")) == (
-        [{"unavailable": code}], {"status": "unavailable", "reason": code},
-        {"status": "unavailable", "reason": code, "field": "candidate.json"})
+    assert ([entry["reason_summary"] for entry in packet["fits"]], digests.pop("speaker")) == (
+        [{"unavailable": code}], {"status": "unavailable", "reason": code, "field": "candidate.json"})
     assert digests and all(isinstance(digest, str) for digest in digests.values())
 
 
@@ -816,7 +812,7 @@ def test_packet_keeps_saved_timing(speaker_round, held, declared, fault):
     lines = (root / INDEX_FILENAME).read_text().splitlines()
     assert len([line for line in lines if line.startswith("timing:")]) == 2
     start = next(i for i, line in enumerate(lines) if line.startswith("timing:"))
-    assert max(map(len, lines[start:lines.index("## Decisions")])) <= 160
+    assert max(map(len, lines[start:next(i for i, line in enumerate(lines) if line.startswith("gate "))])) <= 160
     assert {t["fault"] for g in packet["sets"] for t in g["takes"] if not t["selected"]} == {fault}
     assert [line for line in lines if line.startswith("retakes:")] == ([f"retakes: refused {fault}"] if fault else [])
 
@@ -835,8 +831,7 @@ def test_packet_fits_only_drivers_and_keeps_refusal_codes(speaker_round, tmp_pat
         groups.append(group)
     write_manifest(root, groups=groups)
     mark_state(inputs.session_dir, "applied")
-    banked = bank_round(inputs.session_dir, campaign_root=tmp_path / "bank", state_path=inputs.state_path,
-                        design_draft_path=root / "design-draft.json")
+    banked = bank_round(inputs.session_dir, campaign_root=tmp_path / "bank", design_draft_path=root / "design-draft.json")
     packet = json.loads((banked.path / "packet.json").read_text())
     assert len(packet["fits"]) == 2
     fits = {fit["role"]: fit for fit in packet["fits"]}
@@ -901,8 +896,7 @@ def test_banked_speaker_packet_fits_every_selected_pose_and_role(
     applied_path.write_text(json.dumps({**_fixture_applied_profile(fc_hz=2400),
                                        "kind": BASELINE_PROFILE_KIND, "artifact_schema_version": SCHEMA_VERSION}))
     mark_state(inputs.session_dir, "applied")
-    banked = bank_round(inputs.session_dir, campaign_root=tmp_path / "bank", state_path=inputs.state_path,
-                        design_draft_path=root / "design-draft.json", applied_profile_path=applied_path,
+    banked = bank_round(inputs.session_dir, campaign_root=tmp_path / "bank", design_draft_path=root / "design-draft.json", applied_profile_path=applied_path,
                         view_runner=round_views.run_bookkeeping)
     packet = json.loads((banked.path / "packet.json").read_text())
     expected = {(g["set_id"], t["take_id"], t["pose"]["azimuth_deg"], g["capture_basis"]["role"])
@@ -928,11 +922,11 @@ def test_banked_speaker_packet_fits_every_selected_pose_and_role(
     drawn = [series for series in packet["series"] if series["set_id"]]
     assert expected <= {(s["set_id"], s["take_id"], s["pose"]["azimuth_deg"], s["role"]) for s in drawn}
     assert all(s["stats"]["flatness_rms_db"]["value"] is not None for s in drawn)
-    assert packet["result"] == "complete" and set(packet["limits"]) == {g["set_id"] for g in groups}
+    assert packet["result"] == "complete"
     assert Path(packet["artifacts"]["frequency_png"]).read_bytes().startswith(b"\x89PNG")
     index = (banked.path / INDEX_FILENAME).read_text().splitlines()
     assert f"Fingerprint: {packet['packet_fingerprint']}" in index
-    heads = ("Measured:", "Applied:", "Result:", "## Decisions", "driver:", "blend:", "alignment:", "topology:",
+    heads = ("Measured:", "Applied:", "Result:",
              "gate ", "series ", "fit ", "null ceiling ", "## Artifacts", "## Tools", "Fingerprint:")
     positions = [next(i for i, line in enumerate(index) if line.startswith(head)) for head in heads]
     assert positions == sorted(positions)
@@ -1000,8 +994,7 @@ def test_first_speaker_round_banks_its_timing_read_and_no_candidate(
                                                 "pose": group["takes"][0]["pose"]}])
     write_manifest(root, groups=[older, group] if trial else [group, older])
     mark_state(inputs.session_dir, "applied")
-    banked = bank_round(inputs.session_dir, campaign_root=tmp_path / "bank", state_path=inputs.state_path,
-                        design_draft_path=root / "design-draft.json", applied_profile_path=tmp_path / "absent.json")
+    banked = bank_round(inputs.session_dir, campaign_root=tmp_path / "bank", design_draft_path=root / "design-draft.json", applied_profile_path=tmp_path / "absent.json")
     packet = json.loads((banked.path / "packet.json").read_text())
     assert "commissioning" not in packet
     assert not (banked.path.parent / "commissioning.json").exists()

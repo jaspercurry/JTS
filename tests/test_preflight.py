@@ -208,7 +208,7 @@ def test_a_pair_take_refuses_before_it_composes_while_a_rear_seed_input_is_undec
         monkeypatch.setattr(v2volume, "session_volume_plan", lambda: SimpleNamespace(needs_recovery=False))
         monkeypatch.setattr(v2evidence, "open_v2_evidence_store", lambda _topology: pytest.fail("a session opened"))
         with pytest.raises(CrossoverV2Refused) as refusal:
-            v2host.prepare_v2_session({"request": asked}, status={}, run_async=None, camilla_factory=None)
+            v2host.prepare_v2_session({"request": asked}, status={}, camilla_factory=None)
         answered = [(refusal.value.code, str(refusal.value), refusal.value.next_action)]
     else:
         monkeypatch.setattr(tune_run, "load_output_topology", lambda: topology)
