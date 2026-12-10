@@ -251,8 +251,9 @@ def test_speaker_limits_come_from_the_declared_hardware_and_round(round_bank):
         alignment.alignment_delay_search_bounds_us(preset))
     corner = preset.crossover_regions[0].fc_hz
     assert speaker["alignment"]["bounds"]["lobe_us"] == alignment.half_period_us(corner)
+    # The ceiling is the band owner's woofer top: its declared protective low-pass, not its band (ADR-0470).
     assert (speaker["topology"]["bounds"]["fc_floor_hz"], speaker["topology"]["advisory_thresholds"]) == (
-        1000.0, {"fc_ceiling_hz": 4000.0})
+        1000.0, {"fc_ceiling_hz": 3000.0})
     assert speaker["topology"]["bounds"]["supported_orders"] == sorted(topology.SUPPORTED_LR_ORDERS)
     assert speaker["topology"]["bounds"]["base"] == {"fc_hz": corner, "order": preset.crossover_regions[0].order}
 
