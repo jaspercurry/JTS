@@ -114,8 +114,7 @@ def test_the_fit_sets_only_the_alignment_section_of_a_document(capsys, tmp_path,
     """``use: fit`` sets the section; the rule, which writes none, clears it; the rest of the document stays."""
     made = timing_round(FIT)
     out = tmp_path / "doc.json"
-    kept = {"kind": "jts_prescription", "schema": 1, "rationale": "mine", "base": made[2],
-            "sections": {"topology": {"fc_hz": 2000, "order": 4}}}
+    kept = {"kind": "jts_prescription", "schema": 1, "rationale": "mine", "sections": {"topology": {"fc_hz": 2000, "order": 4}}}
     out.write_text(json.dumps(kept))
     _, pinned = _fit(capsys, made, "--brief", '{"use": "fit"}', "--out", str(out))
     assert pinned["sections"] == ["alignment", "topology"]

@@ -300,29 +300,3 @@ def test_a_fit_sets_its_one_section_of_an_existing_document(tmp_path, monkeypatc
         assert other.read_text() == text
 
 
-@pytest.mark.parametrize("held_names_base", [True, False])
-def test_a_fit_on_another_base_than_the_documents_sections_is_refused(held_names_base, tmp_path, monkeypatch, capsys):
-    """The document's other sections are on one base and this fit is on another: refused with both bases, the file
-    unchanged, and the next call writes a new document. A document with no section takes the fit's base."""
-    _speaker(tmp_path, monkeypatch, mono_output_topology())
-    _first_speaker_round(tmp_path)
-    room = _bank_room_round(tmp_path, _FEATURED)
-    base = _status(capsys)["base"]["id"]
-    document = tmp_path / "tune.json"
-    held = {"kind": "jts_prescription", "schema": 1, "rationale": "mine", **({"base": base} if held_names_base else {}),
-            "sections": {"topology": {"fc_hz": 3000, "order": 4}}}
-    document.write_text(text := json.dumps(held))
-    fit_base = [] if held_names_base else ["--base", base]
-
-    assert tune.main(["fit", "room", "--round", room.name, *fit_base, "--out", str(document)]) == 1
-    answer = json.loads(capsys.readouterr().out)
-    assert (answer["code"], document.read_text()) == ("fit_out_base_differs", text)
-    assert answer["evidence"] == ({"document_base": base, "fit_base": None} if held_names_base else
-                                  {"document_base": None, "fit_base": base})
-    assert [shlex.split(one["call"])[2:] for one in answer["next"]] == [
-        ["fit", "room", "--round", room.name, *fit_base, "--out", DOCUMENT]]
-
-    document.write_text(json.dumps({**held, "sections": {}}))
-    assert tune.main(["fit", "room", "--round", room.name, *fit_base, "--out", str(document)]) == 0
-    capsys.readouterr()
-    assert json.loads(document.read_text()).get("base") == (None if held_names_base else base)

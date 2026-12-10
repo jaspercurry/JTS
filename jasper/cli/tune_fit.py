@@ -74,8 +74,6 @@ VERBS = ("fit",)
 NO_KEPT_DRIVER_TAKE = "fit_no_kept_driver_take"
 #: ``trims: "solve"`` pinned no trim: a solved role has no filter entry to carry its pin.
 TRIM_ROLE_WITHOUT_FILTER = "trim_role_without_filter"
-#: ``--out`` names a document whose other sections are on another base than this fit's.
-FIT_OUT_BASE_DIFFERS = "fit_out_base_differs"
 
 
 def _read_brief(text: str | None) -> Any:
@@ -116,14 +114,9 @@ def _again(args: argparse.Namespace) -> list[str]:
             *(("--base", args.base) if args.base else ())]
 
 
-def _base_of(document: Mapping[str, Any], args: argparse.Namespace) -> str | None:
-    """The fingerprint a document's ``base`` names; ``None`` when it names none."""
-    return _document_base(document, Path(args.root) if args.root else None)[0].fingerprint if "base" in document else None
-
-
-def _write_out(args: argparse.Namespace, document: Mapping[str, Any], stage: str) -> tuple[Path | None, dict[str, Any]] | int:
+def _write_out(args: argparse.Namespace, document: Mapping[str, Any], stage: str) -> tuple[Path | None, dict[str, Any]]:
     """Write the fit's one ``stage`` section to ``--out``: a document already there keeps its wrapper and every
-    other section, which must be on this fit's base. The path, and the sections the file now holds."""
+    other section. The path, and the sections the file now holds."""
     if not args.out:
         return None, {}
     out = Path(args.out)
@@ -133,14 +126,7 @@ def _write_out(args: argparse.Namespace, document: Mapping[str, Any], stage: str
         except BlendPrescriptionRefused as exc:
             raise PrescriptionDocumentRefused(exc.reason, None, exc.detail, evidence=exc.evidence) from exc
         kept = {name: value for name, value in held["sections"].items() if name != stage}
-        if kept and _base_of(held, args) != _base_of(document, args):
-            return failed(EXIT_REFUSED, FIT_OUT_BASE_DIFFERS, "the document's other sections are on another base",
-                          code=FIT_OUT_BASE_DIFFERS, evidence={"document_base": held.get("base"), "fit_base": args.base},
-                          next_call=((TUNE, "fit", stage, *_again(args), *(("--brief", args.brief) if args.brief else ()),
-                                      "--out", "<document.json>"), "writes this fit to a new document"))
-        wrapper = {key: value for key, value in held.items() if key != "base" or kept}
-        document = {**wrapper, **({"base": document["base"]} if "base" in document and not kept else {}),
-                    "sections": {**kept, **document["sections"]}}
+        document = {**held, "sections": {**kept, **document["sections"]}}
     try:
         atomic_write_json(out, document)
     except OSError as exc:
@@ -179,9 +165,7 @@ def _fit_room(args: argparse.Namespace, raw_brief: Any) -> int:
     after, read = _preview_document(args, document, inputs)
     candidate = judge_prescription_document(document, base=base, evidence=_document_evidence(args, document, inputs))
     receipt = candidate.analysis["evidence"]["prescriptions"]["room"]
-    if isinstance(wrote := _write_out(args, document, "room"), int):
-        return wrote
-    out, written = wrote
+    out, written = _write_out(args, document, "room")
     gains = [entry["gain"] for entries in section["sides"].values() for entry in entries]
     if not any(section["sides"].values()):
         notes.append(f"no filter: the curve is within stop_at_db {brief['stop_at_db']:g} dB in the band, or every cap is closed")
@@ -304,9 +288,7 @@ def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
                                 "sections": {"driver": section}}
     candidate = judge_prescription_document(document, base=base, evidence=_document_evidence(args, document, inputs))
     receipt = candidate.analysis["evidence"]["prescriptions"]["driver"]
-    if isinstance(wrote := _write_out(args, document, "driver"), int):
-        return wrote
-    out, written = wrote
+    out, written = _write_out(args, document, "driver")
     roles_fitted, trust = role_answers(branches, briefs, verdicts, radiating, clouds,
                                        [(take, other) for take, other, _, _ in fits])
     for role, trim in trims.items():
@@ -405,9 +387,7 @@ def _fit_alignment(args: argparse.Namespace, raw_brief: Any) -> int:
     section = _fit_section(fit, round_id) if brief["use"] == "fit" else None
     if section is not None:
         document, candidate = judged({"alignment": section})
-    if isinstance(wrote := _write_out(args, document, "alignment"), int):
-        return wrote
-    out, written = wrote
+    out, written = _write_out(args, document, "alignment")
     held = None if source == "measured" else {
         "reason": numbers["reason"] or (FIT_SAVED_TIMING_KEPT if source == "saved" else None),
         "margin_db": fit["margin_db"], "spread_db": fit["spread_db"]}
