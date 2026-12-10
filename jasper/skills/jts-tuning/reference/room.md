@@ -22,8 +22,12 @@ boost, so choose the bass target before you accept a room fit.
 
 - The seat curve is the median, in dB, over the seat spots. It resists one odd
   spot. It is a trend, never a target for one spot.
+- `facts` lists the features of the curve that `fit room` fits: each peak and
+  dip at least 3 dB from its 0 dB, largest first. `db` is signed (a dip is
+  negative), `width_octaves` is the half-depth width (0 is one bin), and
+  `seats` of `n_seats` is how many spots show it.
 - A feature most seat spots share is the room's. A feature one spot shows is
-  that spot's. The facts give how many spots show each peak and dip.
+  that spot's.
 - A large spread between seat spots supports less correction.
 - Three seat spots make a noisy spread. With 0.3 m between them they act almost
   as one point below about 150 Hz.
@@ -54,8 +58,9 @@ Room correction is mostly cuts. A boost must be wide; a cut may be narrow.
 
 - A narrow or deep dip is a null: two paths cancel. No amount of boost fills
   it; the boost only spends headroom and harms the seat spots where the dip is
-  absent. When the facts tag a likely null, weigh the tag; when they do not,
-  use the signs on this page.
+  absent. Each dip's `boost` cell is the boost rule's verdict: admitted, or
+  the `reason` with its `value` against its `limit`. `dip_too_deep` and
+  `dip_too_narrow` mark a likely null.
 - A dip near the frequency the wall prior names comes from the wall behind the
   speaker. Boost does not fill it. A cardioid rear stage can. A seat dip is a
   front-wall dip only when the wall geometry is declared.

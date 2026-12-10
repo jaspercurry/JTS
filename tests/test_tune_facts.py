@@ -172,7 +172,7 @@ _SAME: list[tuple[str, Callable[[dict], Any], Callable[[dict], Any]]] = [
      lambda p: len(next(f for f in p["fits"] if f["role"] == "woofer")["filters"])),
     ("room", lambda a: a["facts"]["rooms"][0]["spread_rms_db"], lambda p: round(p["room"][0]["spread_rms_db"], 2)),
     ("room", lambda a: a["facts"]["rooms"][0]["room_median_sha256"], lambda p: p["room"][0]["room_median_sha256"]),
-    ("room", lambda a: a["facts"]["rooms"][0]["positions"], lambda p: p["room"][0]["median"]["n_positions"]),
+    ("room", lambda a: a["facts"]["rooms"][0]["n_seats"], lambda p: p["room"][0]["median"]["n_positions"]),
     ("bass", lambda a: [take["take"] for take in a["facts"]["takes"]],
      lambda p: [take["record"]["take_id"] for take in p["bass"][0]["takes"]]),
     ("bass", lambda a: a["facts"]["takes"][0]["sweep_band_hz"], lambda p: p["bass"][0]["takes"][0]["sweep_band_hz"]),

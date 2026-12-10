@@ -572,7 +572,7 @@ def test_a_joint_documents_room_admission_reads_the_seat_median_with_its_bass_bo
     assert (finding["admitted"], boosted["admitted"]) == (True, False)
     assert [entry["code"] for entry in receipt["advisories"]] == ["boost_not_admitted"]
     boost, = expected_boost_db(_bass_descriptor(), [finding["evaluated_at_hz"]])
-    assert boosted["depth_db"] == pytest.approx(finding["depth_db"] - boost)
+    assert boosted["db"] == pytest.approx(finding["db"] + boost)
 
 
 def test_a_room_boost_past_every_taste_threshold_passes_the_door_and_compose_still_refuses_headroom(base, evidence):

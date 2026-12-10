@@ -27,13 +27,16 @@ from jasper.audio_measurement.room_boundary import (
     room_ceiling_hz,
 )
 from jasper.audio_measurement.measurement_geometry import boundary_prior, load_declared_geometry
-from jasper.audio_measurement.room_limits import spatial_support
+from jasper.audio_measurement.room_limits import (
+    admit_boost, half_depth_run, seats_present, spatial_support, width_octaves,
+)
 from jasper.audio_measurement.seat_figures import spread_rms_db
 from jasper.platform.json_fields import finite_float
 from ..run_manifest import view_sets
 
 from .evidence_packet.incumbent import applied_profile_source
 from .prescription_contract import room_analysis_bounds
+from .room_analysis import RoomMedian
 from .room_prescription import ROOM_MEDIAN_FIELD, read_room_median
 from .room_selection import SeatTake
 
@@ -248,6 +251,34 @@ def room_persistence(takes: Sequence[SeatTake], ceiling: Ceiling) -> dict[str, A
         },
         "features": features,
     }
+
+
+def median_features(median: RoomMedian) -> list[dict[str, Any]]:
+    """The features of the level-removed seat median the room fit reads, largest first: each local extremum at
+    least ``FEATURE_DEPTH_DB`` from its 0 dB, at any width, that lies in no larger one's half-depth run. ``db`` is
+    signed (a dip is negative); ``seats`` and ``width_octaves`` are the boost rule's own readings, and a dip
+    carries that rule's verdict."""
+    freqs, curve = median.freqs_hz, median.median_db
+    extrema = [index for index in range(1, curve.size - 1) if abs(curve[index]) >= FEATURE_DEPTH_DB
+               and (curve[index] >= max(curve[index - 1], curve[index + 1]) if curve[index] > 0.0
+                    else curve[index] <= min(curve[index - 1], curve[index + 1]))]
+    runs: list[tuple[float, int, int]] = []
+    features = []
+    for index in sorted(extrema, key=lambda index: -abs(curve[index])):
+        if any(sign == np.sign(curve[index]) and low <= index <= high for sign, low, high in runs):
+            continue
+        runs.append((np.sign(curve[index]), *half_depth_run(curve, index)))
+        feature: dict[str, Any] = {
+            "hz": float(freqs[index]), "db": float(curve[index]),
+            "width_octaves": width_octaves(freqs, curve, index),
+            "seats": seats_present(curve, median.deviations_db, index),
+            "spread_db": None if median.spread_db is None else float(median.spread_db[index]),
+        }
+        if curve[index] < 0.0:
+            feature["boost"] = admit_boost(freqs[index], freqs_hz=freqs, median_db=curve,
+                                           deviations_db=median.deviations_db, n_positions=median.n_positions)
+        features.append(feature)
+    return features
 
 
 def incumbent_room(
