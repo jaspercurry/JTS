@@ -381,8 +381,7 @@ class MeasuredCrossoverCandidate:
     "level_cost_db"}``, where ``basis`` is the round and ``room.json`` median-section
     digest the set was prescribed from. The room prescription door is its only
     writer; :func:`_validated_room_correction` re-checks it here against the
-    room layer's limits. Per-side sets are DATA today — the emitter takes one
-    list (:func:`candidate_room_peqs`) and per-side emission arrives later.
+    room layer's limits.
 
     ``rear_calibration`` is this cabinet's ``jts_rear_calibration`` electrical
     document (ADR-0318). Present, the baseline emitter compiles it into the

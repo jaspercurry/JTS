@@ -17,9 +17,13 @@ import yaml
 from jasper.active_speaker.baseline_record import recomposition_snapshot_for
 from jasper.active_speaker.candidate_bank import find_banked_candidate, publish_authored_candidate
 from jasper.active_speaker.candidate_parts import program_charge_db
+from jasper.active_speaker.crossover_v2.round_inputs import round_artifact_dir, round_inputs
 from jasper.active_speaker.graph.bass_extension import desired_graph_approved, prove_desired_graph
-from jasper.active_speaker.measured_crossover_candidate import compile_candidate_config, prove_candidate_config
+from jasper.active_speaker.measured_crossover_candidate import (
+    candidate_room_peqs, compile_candidate_config, prove_candidate_config,
+)
 from jasper.active_speaker.measurement_emit import compile_tuning_graph
+from jasper.active_speaker.profile import SIDES_BY_LAYOUT
 from jasper.audio_routes.output_topology_store import save_output_topology
 from jasper.cli import tune
 from jasper.web import correction_crossover_v2 as v2host
@@ -62,6 +66,18 @@ def _room_tune(tmp_path: Path, capsys, monkeypatch, speaker):
     return declaration, draft, find_banked_candidate(saved["candidate_fingerprint"], root=root).candidate
 
 
+@pytest.mark.parametrize("make_topology, equal", [(_full_range_stereo, True), (_full_range_mono, None)])
+def test_the_room_schema_says_a_two_sided_speakers_lists_must_be_equal(tmp_path, capsys, make_topology, equal):
+    topology = make_topology()
+    _declaration, base = declared_graph_fixture(topology, research_design_draft(topology, None))
+    bank = _bank_room_round(tmp_path, _FEATURED)
+    artifact_dir, _reason = round_artifact_dir(round_inputs(bank).session_dir)
+    (artifact_dir / "candidate.json").write_text(json.dumps(base.to_dict()))
+    bounds = _run(capsys, "schema", "room", "--round", str(bank))["bounds"]
+    assert bounds["sides"] == list(SIDES_BY_LAYOUT[base.source_preset.channel_map.layout])
+    assert bounds.get("sides_must_be_equal") is equal
+
+
 @pytest.mark.parametrize("bass", [False, True], ids=["room", "room_and_bass"])
 @pytest.mark.parametrize("speaker", [_FULL_RANGE, _ACTIVE_2WAY], ids=["full_range_stereo", "active_stereo_2way"])
 def test_a_stereo_room_tune_plays_one_list_on_both_sides_and_passes_the_graph_proofs(
@@ -74,7 +90,8 @@ def test_a_stereo_room_tune_plays_one_list_on_both_sides_and_passes_the_graph_pr
     room = [step for step in graph["pipeline"] if any(name.startswith("room_peq") for name in step.get("names", ()))]
     assert [(step["channels"], len(step["names"])) for step in room] == [([0, 1], len(json.loads(filters)))]
     assert graph["devices"]["volume_limit"] == 0.0
-    prove_candidate_config(candidate, compile_candidate_config(candidate, playback_device="null"))
+    prove_candidate_config(candidate, compile_candidate_config(
+        candidate, playback_device="null", room_peqs=candidate_room_peqs(candidate)))
     proof = prove_desired_graph(declaration.topology, text,
                                 snapshot=recomposition_snapshot_for(candidate, declaration=declaration, design_draft=draft))
     assert desired_graph_approved(proof), proof.issues
