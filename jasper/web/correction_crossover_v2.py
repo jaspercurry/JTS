@@ -25,6 +25,7 @@ from typing import Any, Callable, Mapping
 
 from jasper.active_speaker.angle_capture import LateralWalkRefused
 from jasper.active_speaker.arm_walk import mover_present
+from jasper.active_speaker.candidate_parts import named_base
 from jasper.active_speaker.measurement_programs import near_field_drivers
 from jasper.active_speaker.preflight import PreflightIssue, preflight
 from jasper.active_speaker.run_request import RunRequest, resolve_plan, run_envelope
@@ -193,7 +194,8 @@ def prepare_v2_session(
     issue = next((issue for issue in report.issues if issue.blocking), None)
     if issue is not None:
         raise CrossoverV2Refused(issue.evidence or issue.detail, code=issue.code, next_action=issue.next_action)
-    preflight_live.bank_declared(facts)
+    for name in facts.candidates:
+        named_base(name)  # banks the declared tune a run names, as the run then reads it by its whole id
     request = report.plan
     captures = prepare_plan_captures(request, roles_bands=context.roles_bands)
     try:

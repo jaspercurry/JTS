@@ -1696,6 +1696,15 @@ def test_the_bound_is_monotone_on_the_shapes_that_break_a_request_mask(
     assert not (Counter(bounded_boosts) - Counter(base_boosts)), label
 
 
+def test_a_tight_boost_limit_is_met_by_bells_the_designer_would_place():
+    """``max_boost_db`` bounds the combined boost: the designer solves the residue scaled into it, so a tight
+    limit is met by fewer, larger bells, not by shrinking a full-depth design below the smallest bell it places."""
+    resp, envelope = _multi_dip_response(((2885.4, 9.70, 0.200), (472.6, 7.98, 0.252), (444.9, 3.63, 0.500)))
+    fit = fit_driver_linearization(resp, envelope, vocabulary=FitVocabulary(allow_boost=True, max_boost_db=1.0))
+    boosts = [f.gain for f in fit.filters if f.gain > 0.0]
+    assert boosts and min(boosts) >= _MIN_FILTER_GAIN_DB
+
+
 def test_the_bound_is_monotone_across_a_swept_population():
     """The same property as a sweep rather than two cases, so a shape the two
     above do not represent still has to satisfy it.

@@ -119,7 +119,7 @@ def test_preflight_output_mute(monkeypatch, caplog, muted):
 def test_the_base_id_status_prints_is_a_candidate_a_plan_takes_on_a_speaker_that_banked_nothing(
         tmp_path, monkeypatch, capsys):
     """ADR-0465: the declared tune's id names it, banked or not; a plan names it whole, so a start of it is not taken.
-    Reading the plan's facts banks nothing; only a passed preflight banks the tune, as the run then reads it."""
+    Reading the plan's facts banks nothing."""
     save_output_topology(mono_output_topology(), tmp_path / "output_topology.json")
     (tmp_path / "draft.json").write_text(json.dumps(standard_design_draft(mono_output_topology())))
     for name, path in (("JASPER_OUTPUT_TOPOLOGY_PATH", "output_topology.json"), (SESSIONS_DIR_ENV, "sessions"),
@@ -139,8 +139,7 @@ def test_the_base_id_status_prints_is_a_candidate_a_plan_takes_on_a_speaker_that
     assert facts[base["id"][:8]].candidates[base["id"][:8]].code == "not_found"
     with pytest.raises(CandidateBankRefusal):
         find_banked_candidate(base["id"])
-    preflight_live.bank_declared(facts[base["id"]])
-    assert facts[base["id"]].candidates[base["id"]] == find_banked_candidate(base["id"]).candidate
+    assert facts[base["id"]].candidates[base["id"]].fingerprint == base["id"]
 
 
 def test_an_unreadable_declared_geometry_refuses_the_run_before_it_plays(monkeypatch):
@@ -197,7 +196,7 @@ def test_preflight_requires_declared_capture_targets(monkeypatch, tuning_profile
     selected = run_preset(preset, poses)
     plan = request_for_preset(selected, mover=selected.mover or "human",
                                candidates=(candidate.fingerprint,) if name in {"rear", "front_rear", "branches"} else ())
-    monkeypatch.setattr(preflight_live.candidate_bank, "find_banked_candidate", lambda _: SimpleNamespace(candidate=candidate))
+    monkeypatch.setattr(preflight_live, "named_base", lambda name, **_: SimpleNamespace(candidate=candidate, fingerprint=name))
     facts = preflight_live.read_preflight_facts(plan, mover_available=True)
     assert facts.declared_target_ids == tuple(role_targets)
     missing = tuple(sorted({"woofer", "woofer:rear"} - role_targets.keys())) if name in {"rear", "front_rear"} else ()
@@ -229,7 +228,7 @@ def test_a_pair_take_refuses_before_it_composes_while_a_rear_seed_input_is_undec
     topology = _rear_pair("mono")[1]
     context = _live_context(monkeypatch, topology, draft={"manual_settings": {}})
     candidate = _room_candidate(tuning_profile)
-    monkeypatch.setattr(preflight_live.candidate_bank, "find_banked_candidate", lambda _: SimpleNamespace(candidate=candidate))
+    monkeypatch.setattr(preflight_live, "named_base", lambda name, **_: SimpleNamespace(candidate=candidate, fingerprint=name))
     asked = {"program": program, **({"candidates": [candidate.fingerprint]} if program == "front_rear/express" else {})}
     priced = []
     monkeypatch.setattr("jasper.active_speaker.preflight.preview_schedule",

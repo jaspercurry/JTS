@@ -32,7 +32,8 @@ def _cmd_compare(args: argparse.Namespace) -> int:
         preview_document = json.loads(Path(args.a_preview).read_text()) if args.a_preview else None
     except (OSError, ValueError) as exc:
         return refused_by_name(REFUSE_PREVIEW_UNREADABLE, str(exc), code=EXIT_UNREADABLE)
-    captures_first(b_round)
+    for side in dict.fromkeys((Path(args.source_a), b_round)):
+        captures_first(side)
     b_subject, b_take, b_role, _ = resolve_set_take(b_round, args.b_set, args.b_take, args.b_role)
     b = read_take(b_round, take_id=b_take, role=b_role)
     source: str | None = None

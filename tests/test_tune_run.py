@@ -1052,8 +1052,9 @@ def test_capture_slot_keeps_the_run_id_through_completion(monkeypatch):
     assert capture._get_capture_slot()["session_id"] == "run-1"
 
 
-def test_measure_posts_the_named_composed_candidate(tuning_profile, door, monkeypatch, capsys):
-    candidate = _room_candidate(tuning_profile)
+def test_measure_posts_the_named_composed_candidate(tuning_profile, isolated_candidate_bank, door, monkeypatch, capsys):
+    candidate = publish_authored_candidate(replace(_room_candidate(tuning_profile), analysis={
+        "measurement_status": "unmeasured"})).candidate
     monkeypatch.setattr(tune_run, "read_preflight_facts",
                         lambda plan, **kw: ready_facts(plan, **kw, candidates={candidate.fingerprint: candidate}))
     opener = door(_opener())

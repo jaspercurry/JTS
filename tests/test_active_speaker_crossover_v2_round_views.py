@@ -365,18 +365,23 @@ def test_cli_gate_sweep_at_hz_reports_the_named_bin(gate_sweep_round):
 
 @pytest.mark.parametrize("view, argv", [("sweep", []), ("sweep", ["--scope", "round"]), ("sweep", ["--scope", "take"]),
                                         ("sweep", ["--scope", "take", "--take", "t"]), ("impulse", []),
-                                        ("group-delay", []), ("decay", []), ("compare", [])])
+                                        ("group-delay", []), ("decay", []), ("compare", []),
+                                        ("compare", ["--b-round", "<captured>"])])
 def test_a_view_of_a_round_with_no_capture_refuses_that_first_and_leads_to_its_facts(tmp_path, capsys, view, argv):
     """A round with no capture to read refuses that first, before any scope, set or take is asked for, under ITS
     reason, and leads to the round's facts, which read its takes' curves."""
     from jasper.cli import round_views as cli
 
     root = bank_measure_round(tmp_path)
+    captured = bank_capture_round(tmp_path / "b", [_pose_ir(0, late_copy_ms=8.0)]) if "<captured>" in argv else None
+    argv = [str(captured) if one == "<captured>" else one for one in argv]
     assert tune.main(["view", view, "--round", str(root), *argv]) == cli.EXIT_REFUSED
 
     payload = json.loads(capsys.readouterr().out)
     assert (payload["status"], payload["code"]) == ("refused", REFUSE_NO_CAPTURES)
-    assert [shlex.split(one["call"])[2:] for one in payload["next"]] == [["facts", "--round", root.name]]
+    # Two rounds named: the facts of which one is not said, so the refusal keeps its own next call.
+    if captured is None:
+        assert [shlex.split(one["call"])[2:] for one in payload["next"]] == [["facts", "--round", root.name]]
 
 
 @pytest.mark.parametrize("bad", [1, 2])
