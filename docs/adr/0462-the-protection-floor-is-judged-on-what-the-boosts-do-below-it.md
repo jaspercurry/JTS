@@ -22,10 +22,10 @@ floor still lifts the range below it:
 | High shelf at 1600 Hz, +30 dB | +15 dB at the floor |
 
 The door accepted all three, before and after the driver-door change. The protective high-pass
-still attenuates, but with the low shelf the tweeter is driven 18.8 dB harder at 800 Hz than the
-bare protected design drives it (+25.3 dB of filter gain, less the 6.5 dB program headroom
-charge). The charge does not close the gap: it is one attenuation for the whole program, it
-follows the loudest channel, and the person turns the volume up again.
+still attenuates, but with the low shelf the tweeter's filters add +25.3 dB at 800 Hz. The program
+headroom charge takes back only a part of that (6 dB to 10 dB on the test speaker; the value
+changes with the crossover). The charge does not close the gap: it is one attenuation for the
+whole program, it follows the loudest channel, and the person turns the volume up again.
 
 Three facts set the rule:
 
@@ -43,11 +43,12 @@ Three facts set the rule:
    - (unchanged) a boosting filter whose corner frequency is below the floor is refused;
    - (new) the gain of the role's boosting filters together must not be above **0.5 dB** anywhere
      below **the floor ÷ √2** (half an octave below it). Cuts do not count.
-2. **The new test needs no sampling grid.** After the first test, every boost has its corner at or
-   above the floor. Below the limit frequency a bell and a high shelf only rise with frequency, and
-   a low shelf only falls. So the door takes an upper bound from the ends of the range: the gain
-   of each bell and high shelf at the limit frequency, plus the full gain of each low shelf. It
-   refuses when the sum is above 0.5 dB.
+2. **The new test needs no sampling grid.** Below the limit frequency, a bell centred above it and
+   a high shelf only rise with frequency, and a low shelf only falls. So the door takes an upper
+   bound from the ends of the range: the gain of each bell and high shelf at the limit frequency,
+   plus the full gain of each low shelf. A bell centred below the limit frequency counts with its
+   full gain; the first test lets such a bell through only when the driver's declared band starts
+   below its protection floor. The door refuses when the sum is above 0.5 dB.
 3. **The numbers are the fit engine's numbers.** The door reads the same two constants, and it
    judges boosts alone, as the fit engine does. One rule has one owner.
 4. **The new test only adds refusals.** No document that was refused is now accepted. The existing
