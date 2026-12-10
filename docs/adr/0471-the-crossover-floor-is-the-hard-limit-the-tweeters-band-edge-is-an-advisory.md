@@ -25,9 +25,13 @@ typed the lower number on purpose. It is a soft rule, and a soft rule is an advi
 
 ## Decision
 
-1. **With a declared minimum crossover, the floor is that number.** The crossover floor that the contract
-   prints and the door refuses below is the protection floor that the emit gate reads: the gate's own function,
-   called, not copied. The door refuses exactly where the emit gate and `apply` refuse.
+1. **With a declared minimum crossover, the floor is that number.** Two records can carry a typed minimum:
+   the base tune (the emit gate and `apply` read the protection floor there) and the round's own declaration of
+   its tweeter targets. Each is read through the owner that already reads it, called, not copied. The crossover
+   floor that the contract prints and the door refuses below is the higher of the two. When they agree, which
+   is the normal case, the door refuses exactly where the emit gate and `apply` refuse. When the round's
+   declaration types a higher minimum than the base tune carries, the door refuses below the higher number: a
+   typed minimum is never an advisory.
 2. **The band edge becomes an advisory.** A crossover at or above the floor and below the low edge of the
    tweeter's band (the band that all the role's targets share,
    [ADR-0462](0462-the-protection-floor-is-judged-on-what-the-boosts-do-below-it.md) rule 4) is admitted with
@@ -47,8 +51,9 @@ typed the lower number on purpose. It is a soft rule, and a soft rule is an advi
 - The engineer owns the prescription. A corner near the bottom of a tweeter's band is a judgement about
   distortion and excursion. The model can make it when it sees the number; the crossover corner
   table ([ADR-0469](0469-the-first-speaker-round-prices-the-crossover-corner.md)) shows what a lower corner costs.
-- A tweeter's band is always at or above its declared minimum (the declaration raises the band to it). So the
-  floor can only move down to the hard limit, never below it.
+- Within one declaration a tweeter's band is always at or above its typed minimum (the declaration raises
+  the band to it). The base tune can carry an older declaration than the round does, so the floor takes the
+  higher typed minimum of the two. The floor can only move down to a typed minimum, never below one.
 
 ## Consequences
 
@@ -56,6 +61,8 @@ typed the lower number on purpose. It is a soft rule, and a soft rule is an advi
   a corner between the two numbers passes `check` with an advisory where it was refused. This loosens a soft
   rule. It does not loosen the hard limit.
 - On a speaker where the two numbers are equal, or the band edge is lower, nothing changes.
+- When the round's declaration types a higher minimum crossover than the base tune carries, the door refuses
+  below the higher number, as it did before this ADR.
 - These sentences of ADR-0468 are superseded where a minimum crossover is declared: rule 2 ("It is the higher
   of two numbers"), "The floor of rule 2 still refuses" in rule 4 as far as it means the band edge, and "The
   door refuses earlier, never less".
