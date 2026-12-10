@@ -259,14 +259,17 @@ def test_speaker_limits_come_from_the_declared_hardware_and_round(round_bank):
 
 
 def _floor_contract(recommended, bands, preset_floor, woofer_band=(40, 5000)) -> tuple[dict, ActiveSpeakerPreset]:
-    """The topology contract of a stereo 2-way whose tweeter targets declare ``recommended`` and these band edges."""
+    """The topology contract of a stereo 2-way whose tweeter targets declare ``recommended`` (one value, or one per
+    target) and these band edges, on a base whose gate carries ``preset_floor``."""
     box = _active_topology("stereo", "active_2_way")
-    tweeter = {"role": "tweeter", **({"recommended_highpass_hz": recommended} if recommended else {})}
     woofer = {"role": "woofer", **({"measurement_band_hz": list(woofer_band)} if woofer_band else {})}
-    rows = bind_role_rows(box, [woofer, tweeter])
-    for row, low in zip((row for row in rows if row["role"] == "tweeter"), bands):
+    rows = bind_role_rows(box, [woofer, {"role": "tweeter"}])
+    typed = recommended if isinstance(recommended, tuple) else (recommended, recommended)
+    for row, low, minimum in zip((row for row in rows if row["role"] == "tweeter"), bands, typed):
         if low is not None:
             row["measurement_band_hz"] = [low, 20000]
+        if minimum:
+            row["recommended_highpass_hz"] = minimum
     raw = _two_way_preset("stereo")
     raw["drivers"]["tweeter"]["protection_highpass_floor_hz"] = preset_floor
     preset = ActiveSpeakerPreset.from_mapping(raw)
@@ -340,6 +343,28 @@ def test_a_corner_below_the_band_edge_and_at_or_above_the_minimum_is_advised(rec
                               "fc_hz": corner_hz, "order": 4}, contract, way_count=2)
         assert pin.to_dict()["advisories"] == [{"code": _BAND, "section": "topology", "at": {"fc_hz": corner_hz},
                                                 "value": corner_hz, "limit": 2000.0, "unit": "Hz"}]
+
+
+_TYPED = [  # (Mp: the base's gate, Md: the round's declaration, one per tweeter target)
+    (1500.0, (None, None)), (None, (1500.0, 1500.0)), (1500.0, (2000.0, 2000.0)), (2000.0, (1500.0, 1500.0)),
+    (2000.0, (2000.0, 2000.0)), (None, (1800.0, 2200.0)), (None, (2200.0, 1800.0)),
+]
+
+
+@pytest.mark.parametrize("band_low", [1500.0, 3000.0], ids=["band-below", "band-above"])
+@pytest.mark.parametrize("gate,typed", _TYPED, ids=["mp-only", "md-only", "mp-below-md", "mp-above-md", "mp-equals-md",
+                                                    "two-md-low-first", "two-md-high-first"])
+def test_the_floor_is_the_higher_typed_minimum_and_a_typed_minimum_is_never_advised(gate, typed, band_low):
+    """ADR-0471 rule 1: the floor is the higher of the base's typed minimum and the round's; the band edge (raised to
+    the round's typed minimum) only advises."""
+    contract, preset = _floor_contract(typed, [band_low, band_low], gate)
+    floor = max(x for x in (gate, *typed) if x)
+    edge = max([band_low, *(x for x in typed if x)])
+    assert (contract["bounds"]["fc_floor_hz"], contract["advisory_thresholds"]["tweeter_band_low_hz"]) == (floor, edge)
+    assert _door(contract, floor - 1.0) == FC_REJECT_BELOW_DECLARED_FLOOR
+    assert _door(contract, floor) == ([_BAND] if floor < edge else [])
+    if gate and typed[0] and gate < typed[0]:
+        assert _door(contract, (gate + typed[0]) / 2) == FC_REJECT_BELOW_DECLARED_FLOOR
 
 
 def _topology_contract(slopes=(None, None), tops=(5000.0, 5000.0)) -> dict:

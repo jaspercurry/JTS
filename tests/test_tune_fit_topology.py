@@ -135,10 +135,12 @@ def _round_dir(tmp_path: Path) -> Path:
 
 
 def _with_corner_evidence(tmp_path: Path, *, ungated: bool = True, gap: bool = True, timing_take: bool = True,
-                          round_tune: tuple[float, int, bool] = (*BASE, False), band_low_hz: float | None = None) -> None:
+                          round_tune: tuple[float, int, bool] = (*BASE, False), floor_hz: float | None = None,
+                          band_low_hz: float | None = None) -> None:
     """The first round banked as a real round banks it: its design draft with the crossover MEASURE compiled
     (here at ``round_tune``), each driver take's ungated curves and arrival gap, and a kept timing take whose banked sum
-    played a chain with no crossover filter. ``band_low_hz`` is the tweeter's data-sheet band edge."""
+    played a chain with no crossover filter. ``floor_hz`` is the round's typed minimum crossover, ``band_low_hz`` its
+    data-sheet band edge."""
     fc_hz, order, inverted = round_tune
     banked = _round_dir(tmp_path) / "design-draft.json"
     draft = {**json.loads(banked.read_text()),
@@ -146,8 +148,11 @@ def _with_corner_evidence(tmp_path: Path, *, ungated: bool = True, gap: bool = T
     candidate, = draft["driver_research"]["crossover_candidates"]
     candidate.update(frequency_hz=fc_hz, slope_db_per_octave=6.0 * order,
                      upper_polarity="inverted" if inverted else "non-inverted")
-    for driver in draft["manual_settings"]["drivers"] if band_low_hz else ():
-        if driver["role"] == "tweeter":
+    for driver in draft["manual_settings"]["drivers"]:
+        if driver["role"] == "tweeter" and floor_hz:
+            driver.update(recommended_highpass_hz=floor_hz, required_protection_filters=[
+                {"kind": "highpass", "cutoff_hz": floor_hz, "minimum_slope_db_per_octave": 24.0}])
+        if driver["role"] == "tweeter" and band_low_hz:
             driver["measurement_band_hz"] = [band_low_hz, 20000.0]
     banked.write_text(json.dumps(draft))
     artifacts = next(tmp_path.glob("campaigns/*/bundle/*/evidence/v1/artifacts/crossover_v2/*"))
@@ -308,6 +313,22 @@ def test_a_corner_with_no_measured_data_under_it_has_no_sum_metric(first_round, 
 
     row = next(row for row in answer["table"]["rows"] if row[0] == 12000.0)
     assert code == 0 and row[2] is None and row[3] is None
+
+
+def test_the_base_row_is_a_reference_below_the_floor(first_round, capsys):
+    """A floor declared above the base corner: the base stays a row and is never judged; a brief that asks for it
+    is, and its refusal leads to the bare table."""
+    _with_corner_evidence(first_round, floor_hz=3000.0)
+    on = ("--round", _round_dir(first_round).name)
+
+    code, table = _call(capsys, "fit", "topology", *on)
+    assert code == 0, table
+    rows = [row[0] for row in table["table"]["rows"]]
+    assert rows[0] == BASE[0] < table["floor_hz"] == rows[1]
+
+    code, refused = _call(capsys, "fit", "topology", *on, "--brief", json.dumps({"fc_hz": BASE[0]}))
+    assert (code, refused["code"]) == (1, "below_declared_floor")
+    assert "--brief" not in refused["next"][0]["call"]
 
 
 def test_a_band_edge_above_the_typed_minimum_is_priced_shown_once_and_advised_where_written(first_round, capsys):
