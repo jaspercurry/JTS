@@ -6,16 +6,12 @@
 
 from __future__ import annotations
 
-import functools
-import logging
 import math
-from dataclasses import dataclass
 from typing import Any, Mapping, TYPE_CHECKING
 
 import numpy as np
-from scipy.optimize import minimize_scalar
 
-from jasper.audio_measurement import analysis, deconv, gating, snr_policy
+from jasper.audio_measurement import deconv, gating, snr_policy
 from jasper.audio_measurement.alignment import _bandlimit
 from jasper.audio_measurement.evidence_grid import evidence_bins
 from jasper.audio_measurement.excitation import DECONV_PRE_GUARD_S
@@ -31,25 +27,13 @@ from jasper.audio_measurement.program import (
 from jasper.audio_measurement.quality_model import DRIVER
 from jasper.audio_measurement.recorded_impulse import kept_end
 from jasper.platform.driver_gain import DRIVER_TRIM_MIN_DB
-from jasper.platform.log_event import log_event
 from .model import (
-    ALIGNMENT_ESTIMATED_FLAT_SUM,
-    ALIGNMENT_COMMITTED_SUMMED_FIT, ALIGNMENT_SAVED_TIMING, TIMING_NEEDS_MEASUREMENT,
-    ALIGNMENT_FLAT_MINIMUM_EPSILON_DB,
-    ALIGNMENT_FLATNESS_MAX_STEPS,
-    ALIGNMENT_FLATNESS_SPAN_PERIODS,
-    ALIGNMENT_FLATNESS_STEP_US,
-    AppliedAlignment,
     DRIVER_SNR_ALIGNMENT_KEY,
     DriverResponse,
     RecordedImpulse,
-    _FLAT_SUM_POLARITY_OBJECTIVES,
     IR_POST_MS,
     IR_PRE_MS,
-    logger,
     MeasurementGeometry,
-    SummedAlignmentReference,
-    VERIFY_TRACKING_SMOOTHING_FRACTION,
     RIPPLE_TRIM_FLAT_MINIMUM_EPSILON_DB,
     RIPPLE_TRIM_MAX_DB,
     RIPPLE_TRIM_SEARCH_STEP_DB,
@@ -466,11 +450,7 @@ def summed_model_residual_delay_us(
     measured peak gap twice and inject a deep comb into the predicted sum.
 
     ``anchor_delay_us`` is ``None`` when the aligner refused the estimate
-    (no trustworthy argmax-frame reference, and no delay is applied
-    either), or when a capture's committed delay came from the low-SNR arm
-    of :func:`_select_alignment_pair` (a disagreement between an untrusted
-    anchor and a trusted applied delay, not a fact about the speaker). Both
-    cases return ``0.0``: the model keeps the independently-aligned frame
+    (no trustworthy argmax-frame reference). That returns ``0.0``: the model keeps the independently-aligned frame
     rather than fabricate a comb the emitted graph need not have — this
     feeds VERIFY's tracking reference and prediction gate, so a speaker
     that really combs still fails honestly on the absolute claim.
@@ -485,7 +465,7 @@ def half_period_us(fc_hz: float) -> float:
 
     The radius of the comb lobe a crossover corner owns, and therefore the
     delay-ambiguity budget: two delays further apart than this put the
-    summation on adjacent lobes. Shared by ``_select_alignment_pair``'s
+    summation on adjacent lobes. Shared by the timing commit's
     ``left_anchor_lobe`` tripwire and
     :func:`jasper.active_speaker.crossover_v2.alignment_prescription.read_alignment_prescription`'s
     bound. ``fc_hz`` must be positive and finite; callers guard first.
@@ -510,262 +490,6 @@ def polarity_label(polarity_sign: int) -> str:
 def polarity_sign_of(polarity: str) -> int:
     """Inverse of :func:`polarity_label`; anything but ``"inverted"`` is ``+1``."""
     return -1 if polarity == "inverted" else 1
-
-
-@dataclass(frozen=True)
-class AlignmentPairSelection:
-    """A timing read or driver-only estimate, with its evidence. See ADR-0319."""
-
-    polarity_sign: int
-    delay_us: float
-    ripple_db: float | None
-    seed_polarity_sign: int
-    seed_delay_us: float
-    seed_ripple_db: float | None
-    objective: str
-    left_anchor_lobe: bool = False
-    residual_rms_db: float | None = None
-    margin_db: float | None = None
-    repeat_spread_db: float | None = None
-    repeat_spread_us: float | None = None
-    repeat_count: int | None = None
-    repeat_noise_db: float | None = None
-
-    @property
-    def polarity_agrees_with_sum(self) -> bool | None:
-        """Did correlation's polarity answer survive the flat-sum objective?
-
-        ``None`` on any commitment the flat-sum objective did not make on
-        the polarity axis — recording ``False`` there would report a
-        comparison that never happened.
-        """
-        if self.objective not in _FLAT_SUM_POLARITY_OBJECTIVES:
-            return None
-        return self.polarity_sign == self.seed_polarity_sign
-
-    @property
-    def flatness_improvement_db(self) -> float | None:
-        """``seed_ripple - committed_ripple``: what the objective bought."""
-        return self.seed_ripple_db - self.ripple_db if self.seed_ripple_db is not None and self.ripple_db is not None else None
-
-
-def _alignment_delay_grid(fc_hz, anchor_delay_us, seed_delay_us, delay_bounds_us):
-    span_us = ALIGNMENT_FLATNESS_SPAN_PERIODS * 1e6 / fc_hz
-    n_steps = max(1, min(int(round(span_us / ALIGNMENT_FLATNESS_STEP_US)),
-                         ALIGNMENT_FLATNESS_MAX_STEPS))
-    step_us = span_us / n_steps
-    grid = [anchor_delay_us + i * step_us for i in range(-n_steps, n_steps + 1)]
-    if delay_bounds_us is not None:
-        lo_us, hi_us = sorted(abs(float(b)) for b in delay_bounds_us)
-        grid = [d for d in grid if lo_us <= abs(d) <= hi_us]
-    return [*grid, seed_delay_us], step_us if grid else 0.0
-
-
-def _summed_fit_comparator(freqs, W, T, reference, anchor_delay_us):
-    # A 1/N-octave box has half-width 1/(2N) octaves. Retain its edge samples.
-    radius = 2 ** (0.5 / VERIFY_TRACKING_SMOOTHING_FRACTION)
-    lo, hi = reference.band_hz
-    axis = reference.freqs_hz
-    mask = (axis >= lo / radius) & (axis <= hi * radius)
-    axis = axis[mask]
-    band = analysis._band_mask(axis, reference.band_hz)
-    measured = analysis.smooth_fractional_octave(axis, reference.magnitude_db[mask], VERIFY_TRACKING_SMOOTHING_FRACTION)[band]
-    # smooth_fractional_octave's boxes, read in band only: the search scores thousands of delays (#6227).
-    first, last = analysis.fractional_octave_windows(axis, axis[band], VERIFY_TRACKING_SMOOTHING_FRACTION)
-    start = max(0, np.searchsorted(freqs, axis[0]) - 1)
-    stop = np.searchsorted(freqs, axis[-1], side="right") + 1
-    freqs, W, T = freqs[start:stop], W[start:stop], T[start:stop]
-    on_axis = np.array_equal(freqs[1:-1], axis)
-
-    # The pooled fit and each repeat's fit revisit the same delays.
-    @functools.cache
-    def score(sign, delay):
-        predicted = predicted_branch_sum(
-            W, T, 0.0, 0.0, sign, freqs_hz=freqs,
-            residual_delay_us=summed_model_residual_delay_us(anchor_delay_us, delay),
-        )
-        if on_axis:  # on the reference's own bins its dB interpolation is the identity
-            power = predicted.real[1:-1] ** 2 + predicted.imag[1:-1] ** 2
-        else:
-            power = 10 ** (np.interp(axis, freqs, 20 * np.log10(np.maximum(np.abs(predicted), 1e-12))) / 10)
-        prefix = np.concatenate(([0.0], np.cumsum(power)))
-        smoothed = 10 * np.log10(np.maximum((prefix[last] - prefix[first]) / (last - first), 1e-12))
-        rms, _ = analysis._offset_invariant_rms_and_max(measured, smoothed)
-        return rms
-
-    return score
-
-
-def _select_summed_alignment_pair(
-    freqs: np.ndarray, W: np.ndarray, T: np.ndarray, *,
-    reference: SummedAlignmentReference, woofer_role: str, tweeter_role: str,
-    fc_hz: float, anchor_delay_us: float, seed_delay_us: float,
-    seed_polarity_sign: int, delay_bounds_us: tuple[float, float] | None,
-    repeats: tuple[tuple[np.ndarray, np.ndarray], ...] = (),
-    saved: AppliedAlignment | None = None,
-) -> AlignmentPairSelection:
-    """One confidence rule and one residual model for decision and verification."""
-    scores = [_summed_fit_comparator(
-        freqs, w * summed.response_by_role[woofer_role](freqs),
-        t * summed.response_by_role[tweeter_role](freqs), summed, anchor_delay_us,
-    ) for summed in (reference, *reference.repeat_responses) for w, t in ((W, T), *repeats)]
-
-    def score(sign, delay):
-        return float(np.sqrt(np.mean([evaluate(sign, delay) ** 2 for evaluate in scores])))
-
-    def spread(values):
-        return max(values) - min(values) if len(values) > 1 else None
-
-    if saved is not None:
-        sign, delay = polarity_sign_of(saved.polarity), saved.delay_us
-        return AlignmentPairSelection(
-            sign, delay, None, seed_polarity_sign, seed_delay_us, None,
-            ALIGNMENT_SAVED_TIMING, residual_rms_db=score(sign, delay),
-            repeat_noise_db=spread([evaluate(sign, delay) for evaluate in scores]),
-            repeat_count=len(scores),
-        )
-    grid, step = _alignment_delay_grid(fc_hz, anchor_delay_us, seed_delay_us, delay_bounds_us)
-    grid = sorted(set(grid))
-    lower, upper = (0.0, math.inf) if delay_bounds_us is None else sorted(abs(float(b)) for b in delay_bounds_us)
-
-    def fit(evaluate, sign):
-        values = {d: evaluate(sign, d) for d in grid}
-        center = min(values, key=values.__getitem__)
-        radius = 1e6 / fc_hz
-        extension = np.arange(center - radius, center + radius + step / 2, step) if step else np.empty(0)
-        # arange lands ulps off the grid's own points; such a twin would be its grid point's
-        # bracket neighbour, and rounding would pick which side of a minimum is refined (#6227).
-        extension = extension[np.abs(np.subtract.outer(extension, grid)).min(axis=1) > 1e-6]
-        bracket = [d for d in sorted({*grid, *extension}) if abs(d - center) <= radius and lower <= abs(d) <= upper]
-        for d in bracket:
-            if d not in values:
-                values[d] = evaluate(sign, d)
-        # Refine every local minimum; coarse quantization can reorder adjacent lobes.
-        for i, d in enumerate(bracket):
-            lo, hi = bracket[max(0, i - 1)], bracket[min(len(bracket) - 1, i + 1)]
-            if (lo == hi or values[d] > min(values[lo], values[hi])
-                    or values[d] == values[lo] == values[hi] or (lower > 0 and lo < 0 < hi)):
-                continue
-            optimum = minimize_scalar(lambda d: evaluate(sign, d), bounds=(lo, hi), method="bounded", options={"xatol": .1}).x
-            for refined in (math.floor(optimum), math.ceil(optimum)):
-                if lo <= refined <= hi:
-                    values[refined] = evaluate(sign, refined)
-        return min(values.items(), key=lambda item: item[1])
-
-    minima = {sign: fit(score, sign) for sign in (1, -1)}
-    sign = min(minima, key=lambda sign: minima[sign][1])
-    delay, rms = minima[sign]
-    margin = minima[-sign][1] - rms
-    repeat_fits = [{polarity: fit(evaluate, polarity) for polarity in (1, -1)} for evaluate in scores]
-    spread_db = spread([result[sign][1] for result in repeat_fits])
-    spread_us = spread([result[sign][0] for result in repeat_fits])
-    left_lobe = abs(delay - anchor_delay_us) > half_period_us(fc_hz)
-    confident = spread_db is not None and margin > spread_db and not left_lobe
-    return AlignmentPairSelection(
-        sign, delay, None, seed_polarity_sign, seed_delay_us, None,
-        ALIGNMENT_COMMITTED_SUMMED_FIT if confident else TIMING_NEEDS_MEASUREMENT,
-        left_anchor_lobe=left_lobe, residual_rms_db=rms, margin_db=margin,
-        repeat_spread_db=spread_db, repeat_spread_us=spread_us,
-        repeat_count=len(scores),
-    )
-
-
-def _select_alignment_pair(
-    freqs: np.ndarray,
-    W: np.ndarray,
-    T: np.ndarray,
-    *,
-    fc_hz: float,
-    lo_hz: float,
-    hi_hz: float,
-    trim_w_db: float,
-    trim_t_db: float,
-    anchor_delay_us: float | None,
-    seed_delay_us: float,
-    seed_polarity_sign: int,
-    delay_bounds_us: tuple[float, float] | None = None,
-    branch_snr_insufficient: bool = False,
-) -> AlignmentPairSelection | None:
-    """Driver-only first estimate; never a measured timing decision."""
-    band = (freqs >= lo_hz) & (freqs <= hi_hz)
-    if not np.any(band):
-        return None
-    freqs_band = freqs[band]
-    W_band = W[band]
-    T_band = T[band]
-
-    def _ripple_at(polarity_sign: int, delay_us: float) -> float:
-        summed = predicted_branch_sum(
-            W_band, T_band, trim_w_db, trim_t_db, polarity_sign,
-            freqs_hz=freqs_band,
-            residual_delay_us=summed_model_residual_delay_us(
-                anchor_delay_us, delay_us,
-            ),
-        )
-        return _ripple_db(freqs_band, summed, lo_hz, hi_hz)
-
-    def _left_anchor_lobe(delay_us: float) -> bool:
-        """Did the commitment leave the comb lobe the anchor owns?
-
-        Both Fc guards needed: ``not (fc_hz > 0.0)`` rejects zero/negative/NaN;
-        ``isfinite`` also rejects ``+inf``, which would make
-        :func:`half_period_us` return ``0.0`` and fire on every commitment.
-        """
-        if anchor_delay_us is None or not (fc_hz > 0.0) or not math.isfinite(fc_hz):
-            return False
-        return abs(delay_us - anchor_delay_us) > half_period_us(fc_hz)
-
-    seed_ripple_db = _ripple_at(seed_polarity_sign, seed_delay_us)
-
-    if branch_snr_insufficient:
-        return None
-    delays = [seed_delay_us]
-    if anchor_delay_us is not None and fc_hz > 0.0:
-        delays, _ = _alignment_delay_grid(fc_hz, anchor_delay_us, seed_delay_us, delay_bounds_us)
-    signs = (1, -1)
-    pairs = [(sign, delay) for sign in signs for delay in delays]
-    # Non-finite scores are not candidates (only fires on a branch TF that
-    # already carries NaN/inf).
-    scored = [
-        (sign, delay, ripple)
-        for (sign, delay), ripple in (
-            (pair, _ripple_at(*pair)) for pair in pairs
-        )
-        if math.isfinite(ripple)
-    ]
-    if not scored:
-        log_event(
-            logger, "program_analysis.alignment_not_scorable",
-            level=logging.WARNING,
-            reason="no_finite_ripple",
-            fc_hz=round(float(fc_hz), 3),
-            band_hz=(round(float(lo_hz), 1), round(float(hi_hz), 1)),
-            candidates=len(pairs),
-        )
-        return None
-    best_ripple = min(ripple for _s, _d, ripple in scored)
-    # Flat-minimum regularization: within epsilon of the global minimum,
-    # keep the seed's polarity first, then the delay closest to the seed.
-    committed_sign, committed_delay_us, committed_ripple_db = min(
-        (
-            item for item in scored
-            if item[2] <= best_ripple + ALIGNMENT_FLAT_MINIMUM_EPSILON_DB
-        ),
-        key=lambda item: (
-            0 if item[0] == seed_polarity_sign else 1,
-            abs(item[1] - seed_delay_us),
-        ),
-    )
-    return AlignmentPairSelection(
-        polarity_sign=committed_sign,
-        delay_us=committed_delay_us,
-        ripple_db=committed_ripple_db,
-        seed_polarity_sign=seed_polarity_sign,
-        seed_delay_us=seed_delay_us,
-        seed_ripple_db=seed_ripple_db,
-        objective=ALIGNMENT_ESTIMATED_FLAT_SUM,
-        left_anchor_lobe=_left_anchor_lobe(committed_delay_us),
-    )
 
 
 def branch_level_bands_hz(
@@ -878,10 +602,7 @@ def ripple_at_trim(
     :func:`solve_ripple_optimal_trim` evaluates every scanned candidate
     through it, and the linearization planner calls it once more at the
     ANCHORED trim, so the two logged ripples differ in exactly one
-    variable. Not this module's only summed-ripple site —
-    :func:`_select_alignment_pair` asks a different question (which pair
-    sums flatter at a fixed trim) and scores at the band-average trim to
-    avoid circularity. No delay term: this is the zero-residual frame the
+    variable. No delay term: this is the zero-residual frame the
     scan optimizes in. ``inf`` when the band holds no bins.
     """
     return _ripple_db(

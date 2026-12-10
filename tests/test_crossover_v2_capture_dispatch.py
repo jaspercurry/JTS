@@ -498,7 +498,7 @@ async def test_round_retake_banks_played_levels_and_measured_shortfalls(
 
 @pytest.mark.parametrize("phase", PHASES)
 @pytest.mark.parametrize("pilot_ok", [True, False])
-@pytest.mark.parametrize("objective", ["summed_fit_committed", "flat_sum_estimate"])
+@pytest.mark.parametrize("objective", ["summed_fit_committed", "needs_measurement"])
 def test_low_snr_prices_a_louder_take(phase, pilot_ok, objective):
     band = snr_policy.band_snr_verdicts(
         decision_class="alignment", capture_bands=[{"band_id": "mid", "band_hz": [1000, 4000], "level_dbfs": -40}],

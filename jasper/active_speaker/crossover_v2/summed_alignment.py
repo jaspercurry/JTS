@@ -9,6 +9,7 @@ from copy import deepcopy
 from dataclasses import replace
 from functools import partial
 import logging
+import math
 from pathlib import Path
 from typing import Any, Callable, Mapping, cast
 
@@ -130,6 +131,6 @@ def _capture_reference(bundle_dir: Path, row: Measurement, preset: Any) -> Summe
         unmodelled_channels={measurement_target_id(output.driver_role, output.output_variant): output.index
                              for output in preset.channel_map.variant_outputs},
         configured_response_by_role=configured, configured_polarity_by_role=polarity,
-        band_hz=(max(1200.0, summed.validity_floor_hz or 0), 5000.0),
+        band_hz=(summed.validity_floor_hz or 0.0, math.inf),
     )
     return replace(reference, graph_fingerprint=played_graph_fingerprint(record)) if reference else None

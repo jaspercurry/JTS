@@ -137,8 +137,13 @@ def packet_index(packet: Mapping[str, Any], target: Path, manifest: Mapping[str,
             parallax += " (driver spacing undeclared)"
         lines += [f"timing: {'/'.join(pair['roles'])} · {pair['take_id']} · {_pose_token(pair['pose'])}",
                   f"  {pair['objective']}; delay {pair['committed']['delay_us']} us; polarity {pair['committed']['polarity']}",
+                  "  " + "; ".join(f"{key} {pair[key]}" for key in ("fit_delay_us", "fit_polarity", "fit_band_hz", "fit_minus_saved_us")),
                   "  " + "; ".join(f"{key} {pair[key]}" for key in ("residual_rms_db", "margin_db", "repeat_spread_db", "repeat_spread_us", "repeat_count")),
-                  f"  parallax {parallax}", f"  refinement_delta_us {pair['refinement_delta_us']}; epsilon_ppm {pair['epsilon_ppm']}; flatness_improvement_db {pair['flatness_improvement_db']}"]
+                  "  repeat_fits " + ", ".join(f"{fit['delay_us']:g}/{fit['prefers_polarity']}" for fit in pair["repeat_fits"] or ()),
+                  f"  parallax {parallax}", f"  refinement_delta_us {pair['refinement_delta_us']}; epsilon_ppm {pair['epsilon_ppm']}"]
+        if pair["timing_needs"]:
+            lines.append(f"  timing_needs {json.dumps(pair['timing_needs'])}"
+                         + (f"; measure: {pair['measure']['call']}" if "measure" in pair else ""))
         for role, snr in pair["snr"].items():
             level = pair.get("levels", {}).get(role, {})
             snr_fields = [f"  {role} SNR {snr['verdict']}"]

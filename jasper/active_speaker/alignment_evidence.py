@@ -5,11 +5,15 @@
 
 from typing import Any, Mapping, Sequence
 
+from jasper.audio_measurement.program_analysis.model import TIMING_NO_SUMMED_CAPTURE
+
 from .applied_identity import applied_identity
 from .baseline_profile import profile_driver_corrections
 from .crossover_v2.conductor_context import driver_spacing_source
 from .crossover_v2.contracts import on_design_axis
 from .crossover_v2.round_inputs import SetTakes, capture_identity, latest_measure_takes, take_order
+from .measurement_programs import PURPOSE_SPEAKER, UnknownPresetError, first_plan, preset
+from .tuning_calls import tune_call
 
 
 def alignment_evidence(
@@ -26,10 +30,12 @@ def alignment_evidence(
         "confidence": analysis.get("alignment_confidence"), "status": analysis.get("alignment_status"),
         **{key: analysis.get(key) for key in (
             "residual_rms_db", "margin_db", "repeat_spread_db", "repeat_spread_us", "repeat_count",
+            "fit_delay_us", "fit_polarity", "fit_band_hz", "repeat_fits", "fit_minus_saved_us", "timing_needs",
             "timing_verdict", "timing_saved", "timing_verification", "parallax_us", "trim_db",
-            "refinement_delta_us", "epsilon_ppm", "flatness_improvement_db", "anchor_delay_us", "snap_delta_us",
-            "polarity_agrees_with_sum", "left_anchor_lobe", "gcc_delay_us",
+            "refinement_delta_us", "epsilon_ppm", "anchor_delay_us", "snap_delta_us",
+            "polarity_agrees_with_sum", "left_anchor_lobe",
         )},
+        "gcc_seed_delay_us": analysis.get("gcc_delay_us"),
         "committed": {"delay_us": analysis.get("delay_us"), "polarity": analysis.get("polarity")},
         "seed": {"delay_us": analysis.get("alignment_seed_delay_us"), "polarity": analysis.get("seed_polarity")},
         "driver_spacing_source": driver_spacing_source(sources.get("draft") or {}),
@@ -59,7 +65,7 @@ def round_alignment(
              "side": group["capture_basis"].get("side"), "take_id": take["take_id"], "round_id": manifest.get("round_id", manifest.get("run_id")),
              "pose": take["pose"], "record_id": take["record_id"], "base": group.get("base", False),
              "captured_at": take.get("captured_at"), "attempt": take.get("attempt", 0),
-             **alignment_evidence(take, sources)}
+             **alignment_evidence(take, sources), **_needed_measurement(take, manifest)}
             for group, take in pairs.values()]
     verified = commissioning_alignment([row for row in rows if row["timing_verification"] is not None])
     saved = (sources.get("applied_profile") or {}).get("timing")
@@ -67,6 +73,27 @@ def round_alignment(
         "saved": saved,
         "verification": verified["timing_verification"] if verified and verified["timing_saved"] == saved else None,
     }
+
+
+def _needed_measurement(take: Mapping[str, Any], manifest: Mapping[str, Any]) -> dict[str, Any]:
+    """The measurement a take with no summed capture needs for a timing fit (ADR-0464)."""
+    if ((take.get("analysis") or {}).get("timing_needs") or {}).get("reason") != TIMING_NO_SUMMED_CAPTURE:
+        return {}
+    program, layout = _timing_plan(manifest)
+    return {"measure": {"call": tune_call("measure", "--program", program, "--layout", layout, installed=True),
+                        "why": "takes the summed capture at the mark that the timing fit reads"}}
+
+
+def _timing_plan(manifest: Mapping[str, Any]) -> tuple[str, str]:
+    """The round's own preset and layout when that preset takes the timing take, else the speaker program's first plan."""
+    try:
+        own = preset(str(manifest.get("preset")))
+    except UnknownPresetError:
+        own = first_plan(PURPOSE_SPEAKER)
+    if own.timing_take:
+        return own.preset, str(manifest.get("layout") or own.layout)
+    plan = first_plan(PURPOSE_SPEAKER)
+    return plan.preset, plan.layout
 
 
 def commissioning_alignment(rows: Sequence[Mapping[str, Any]], candidate_id: str | None = None) -> Mapping[str, Any] | None:

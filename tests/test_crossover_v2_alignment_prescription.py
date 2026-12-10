@@ -439,16 +439,6 @@ def _analyzed():
     )
 
 
-def test_the_publish_site_carries_the_selections_answer_not_its_own():
-    """The two-owner defect, pinned where it actually lived."""
-    automatic = _analyzed()
-    assert automatic.alignment.polarity_agrees_with_sum is not None
-    assert (
-        automatic.alignment.polarity_agrees_with_sum
-        is automatic.candidate.polarity_agrees_with_sum
-    )
-
-
 def test_a_rejected_ripple_polish_reaches_the_durable_candidate_evidence(monkeypatch):
     """The disclosure's second hop, on the REAL analysis."""
     from jasper.active_speaker.crossover_v2.planning import analysis_json
