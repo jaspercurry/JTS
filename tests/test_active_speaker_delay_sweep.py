@@ -153,7 +153,7 @@ def test_curves_that_cannot_span_the_shoulders_carry_refusal_fields(
             inverted_role="tweeter",
         )
     assert payload["detail"] == str(refusal.value)
-    assert payload["evidence"] == refusal.value.detail
+    assert payload["failed"] == refusal.value.detail
     assert err.strip(), "an operator running this by hand gets a line on stderr"
 
 

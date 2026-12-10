@@ -333,8 +333,8 @@ def test_a_tuning_cli_refuses_local_state_this_user_cannot_read(
     document = json.loads(capsys.readouterr().out)
     assert code == _refusal.EXIT_REFUSED
     if module_name == "jasper.cli.tune":
-        assert (document["code"], document["evidence"], len(document["next"])) == (
-            "local_state_unreadable", {"path": str(path)}, 1)
+        assert (document["code"], document["evidence"], [entry["call"] for entry in document["next"]]) == (
+            "local_state_unreadable", {"path": str(path)}, [program_call("jts-tune", *argv, installed=True)])
     else:
         assert (document["code"], document["detail"]["evidence"]) == ("local_state_unreadable", {"path": str(path)})
         assert document["next_action"]["id"] == "run_as_root"

@@ -33,7 +33,9 @@ NO_APPLIED_BASELINE = "no_applied_baseline"
 #: Installed console-script paths, not bare names: an SSH session gets no
 #: ``EnvironmentFile=`` and /opt/jasper/.venv is not on the default PATH.
 _BIN = "/opt/jasper/.venv/bin"
+#: The tuning programs not yet moved into ``jts-tune`` (plan #6400): each name is said here only.
 PRESCRIBER = "jasper-crossover-prescriber"
+ROUND = "jasper-round"
 _PRESCRIBER = f"sudo {_BIN}/{PRESCRIBER}"
 
 #: The laptop-side cabinet model can seed these programs (ADR-0353).
@@ -76,7 +78,7 @@ def _design_lines(round_dir: str, set_id: str) -> tuple[str, ...]:
             " so measure no new room round unless the speaker, the seats or the microphone moved.",
             f"Preview: {_PRESCRIBER} judge --preview <document.json> {on}",
             f"Bank: {_PRESCRIBER} compose <document.json> {on}",
-            f"Trial: sudo {_BIN}/jasper-round trial <fingerprint>")
+            f"Trial: sudo {_BIN}/{ROUND} trial <fingerprint>")
 
 
 def _declared_components(design_draft: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -196,7 +198,7 @@ def build_tuning_handoff_prompt(binding: Mapping[str, Any], program_id: str) -> 
         entry["description"],
         *((PROGRAM_NOTES[program_id],) if program_id in PROGRAM_NOTES else ()),
         *(_design_lines(design["round_dir"], design["set_id"]) if design else (
-            f"Run: sudo {_BIN}/jasper-round run --program {first.preset} --layout {first.layout}",)),
+            f"Run: sudo {_BIN}/{ROUND} run --program {first.preset} --layout {first.layout}",)),
         "",
         f"Use existing SSH access to {hostname}; ask for a login only if access is missing.",
         f"Where tuning stands: {status}",

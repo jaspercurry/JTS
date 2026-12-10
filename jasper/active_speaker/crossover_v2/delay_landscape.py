@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, NamedTuple
 
-from jasper.audio_measurement.analysis import ShoulderSpan, crossover_null_depth_db, shoulder_span
+from jasper.audio_measurement.analysis import MIN_SHOULDER_SAMPLES, ShoulderSpan, crossover_null_depth_db, shoulder_span
 from jasper.audio_measurement.null_walk import NullWalkError, NullWalkSpec
 
 from .round_inputs import round_artifact_dir
@@ -110,8 +110,7 @@ def _shoulders(lower_freqs, lower_band, upper_band, *, crossover_fc_hz: float):
             f"the shared band {lo:g}-{hi:g} Hz does not bracket Fc "
             f"{crossover_fc_hz:g} Hz, so there is no null at Fc to read",
             reason=REFUSAL_FC_OUTSIDE_OVERLAP,
-            detail={"crossover_fc_hz": crossover_fc_hz, "overlap_lo_hz": lo,
-                    "overlap_hi_hz": hi},
+            detail={"value": crossover_fc_hz, "limit": [lo, hi], "unit": "Hz"},
         )
     if not span.usable:
         raise DelayLandscapeError(
@@ -119,10 +118,10 @@ def _shoulders(lower_freqs, lower_band, upper_band, *, crossover_fc_hz: float):
             f"points below Fc {crossover_fc_hz:g} Hz and {span.samples_above_fc} "
             "above, too few to place a shoulder either side",
             reason=REFUSAL_SHOULDER_RUN_UP,
-            detail={"crossover_fc_hz": crossover_fc_hz, "overlap_lo_hz": lo,
-                    "overlap_hi_hz": hi,
-                    "samples_below_fc": span.samples_below_fc,
-                    "samples_above_fc": span.samples_above_fc},
+            detail={"overlap_hz": [lo, hi], "samples_below_fc": span.samples_below_fc,
+                    "samples_above_fc": span.samples_above_fc,
+                    "value": min(span.samples_below_fc, span.samples_above_fc),
+                    "limit": MIN_SHOULDER_SAMPLES, "unit": "points"},
         )
     return freqs, span
 

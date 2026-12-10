@@ -58,12 +58,13 @@ def _main(argv: Sequence[str] | None) -> int:
     # Resolving a round id reads the round store, which faults for a user the
     # speaker's state is closed to: the guard runs before that parse.
     args = build_parser(resolve_rounds=False).parse_args(argv)
-    if (refused := refuse_unreadable_state(args.command, round_views.NO_STATE_VERBS)) is not None:
+    again = ((TUNE, *(sys.argv[1:] if argv is None else argv)), "runs the same call as root")
+    if (refused := refuse_unreadable_state(args.command, round_views.NO_STATE_VERBS, next_call=again)) is not None:
         return refused
     try:
         args = build_parser().parse_args(argv)
     except PermissionError as exc:
-        return refuse_unreadable(exc)
+        return refuse_unreadable(exc, next_call=again)
     return round_views.run(args)
 
 

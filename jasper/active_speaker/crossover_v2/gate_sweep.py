@@ -951,13 +951,9 @@ def _prepare(
             "action": "Select one candidate/graph, or use windows with an exact capture ID.",
         })
     if len(captures) < 2:
-        raise EvidenceUnavailable(
-            REFUSE_SINGLE_POSE,
-            {
-                "captures": [cap.capture_id for cap in captures],
-                "note": "across-pose sigma needs at least two poses",
-            },
-        )
+        # Across-pose sigma needs two poses.
+        raise EvidenceUnavailable(REFUSE_SINGLE_POSE, {
+            "captures": [cap.capture_id for cap in captures], "value": len(captures), "limit": 2, "unit": "poses"})
     grid = analysis_grid()
     reads = _read_curves(captures, grid, rungs_ms)
     return (

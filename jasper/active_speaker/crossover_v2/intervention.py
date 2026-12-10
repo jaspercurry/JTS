@@ -106,7 +106,8 @@ def compose_sigma_db(
     occurrences = {response.role: 1 + len(response.repeat_responses) for response in (own, sibling)}
     if min(occurrences.values()) < LINEARIZATION_MIN_PAIRED_OCCURRENCES:
         raise EvidenceUnavailable(REASON_FIT_TOO_FEW_SWEEPS, {
-            "occurrences": occurrences, "min_occurrences": LINEARIZATION_MIN_PAIRED_OCCURRENCES})
+            "occurrences": occurrences, "value": min(occurrences.values()),
+            "limit": LINEARIZATION_MIN_PAIRED_OCCURRENCES, "unit": "sweeps"})
     live = compute_sigma_curve(own, valid_band_hz=valid_band_hz, grid_hz=grid_hz)
     if live is None:
         return None

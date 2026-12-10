@@ -62,19 +62,21 @@ STATUS_BY_CODE = {
 }
 
 
-def exit_codes_help(codes: Sequence[int] = tuple(EXIT_MEANINGS)) -> str:
-    """The ``EXIT CODES`` block of a ``--help``, each failure under the ``status`` its record carries."""
+def exit_codes_help(codes: Sequence[int] = tuple(EXIT_MEANINGS), *, tune: bool = False) -> str:
+    """The ``EXIT CODES`` block of a ``--help``, each failure under the ``status`` its record carries;
+    ``tune`` words it as ``jts-tune`` answers (:func:`tune_answers`)."""
     failing = [code for code in codes if code in STATUS_BY_CODE]
     return "\n".join((
         "EXIT CODES",
         *(f"  {code}  {STATUS_BY_CODE[code] + ': ' if code in failing else ''}{EXIT_MEANINGS[code]}"
           for code in codes),
         *([f'  a failure prints "<status> (<reason>): <detail>" on stderr and the\n'
-           f'  same record as JSON on stdout, {_NEXT_HELP[_TUNE_ANSWER.get()]}'] if failing else []),
+           f'  same record as JSON on stdout, {_NEXT_HELP[tune]}'] if failing else []),
     ))
 
 
 #: True while ``jts-tune`` answers: a refusal names its facts and the next call, never a web page (ADR-0460 §6).
+#: Remove it when ``jts-tune`` is the only program on this envelope (plan #6400, slice C6).
 _TUNE_ANSWER: ContextVar[bool] = ContextVar("tune_answer", default=False)
 _NEXT_HELP = {False: 'with a "next_action" when its code\n  has one',
               True: 'with "evidence", the facts it read,\n  and "next", the call to make next'}
@@ -108,7 +110,7 @@ _HELP_WIDTH = 78
 
 def help_from_rows(
     parser: argparse.ArgumentParser, rows: Mapping[str, CatalogRow], *,
-    codes: Sequence[int] = tuple(EXIT_MEANINGS), note: str = "",
+    codes: Sequence[int] = tuple(EXIT_MEANINGS), note: str = "", tune: bool = False,
 ) -> None:
     """A verb's ``--help`` from its catalog rows (ADR-0393): each mode's question and
     when not to use it, its example, and the exit ``codes`` it returns.
@@ -121,7 +123,7 @@ def help_from_rows(
         modes.append(textwrap.fill(f"{mode}: {row.question}" if mode else row.question, _HELP_WIDTH) + "\n"
                      + textwrap.fill(f"Not for {row.avoid}.", _HELP_WIDTH, initial_indent="  ", subsequent_indent="  "))
     examples = [f"  {' '.join((command, *row.argv))}" for command, row in rows.items()]
-    exits = [exit_codes_help(codes)]
+    exits = [exit_codes_help(codes, tune=tune)]
     if note:
         exits.append(textwrap.fill(note, _HELP_WIDTH, initial_indent="  ", subsequent_indent="  "))
     parser.formatter_class = argparse.RawDescriptionHelpFormatter
@@ -273,13 +275,13 @@ def failed(
     )
 
 
-def refuse_unreadable(exc: PermissionError) -> int:
+def refuse_unreadable(exc: PermissionError, *, next_call: NextCall | None = None) -> int:
     """The refusal for local state this user cannot read: the path ``exc`` names."""
     return failed(EXIT_REFUSED, "local_state_unreadable", {"evidence": {"path": exc.filename}},
-                  code="local_state_unreadable")
+                  code="local_state_unreadable", next_call=next_call)
 
 
-def refuse_unreadable_paths(paths: Iterable[Path]) -> int | None:
+def refuse_unreadable_paths(paths: Iterable[Path], *, next_call: NextCall | None = None) -> int | None:
     """The refusal exit code when this user cannot read one of ``paths``, else ``None``.
 
     Shared loaders suppress read faults, so a non-root run would otherwise answer from a speaker
@@ -290,7 +292,7 @@ def refuse_unreadable_paths(paths: Iterable[Path]) -> int | None:
             with path.open("rb"):
                 pass
         except PermissionError as exc:
-            return refuse_unreadable(exc)
+            return refuse_unreadable(exc, next_call=next_call)
         except OSError:
             pass
     return None
