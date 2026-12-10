@@ -2,12 +2,10 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Judge and compose prescription documents; serve contracts and report applied layers, last banked rounds and the next program."""
+"""Report applied layers, last banked rounds and the next program."""
 from __future__ import annotations
 
 import argparse
-import json
-import math
 import shlex
 from collections.abc import Mapping
 from dataclasses import replace
@@ -15,259 +13,42 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from ._refusal import (
-    EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, answer, envelope, failed, help_from_rows,
-    read_source_bytes,
-)
+from ._refusal import EXIT_OK, answer, help_from_rows
 from .round import refuse_unreadable_state
-from .round_views._common import (
-    _ROUND_DIR_HELP, RoundSetRefused, add_set_argument, context_artifacts, round_ref,
-)
+from .round_views._common import _ROUND_DIR_HELP, context_artifacts, round_ref
+from .tune_document import evidence_code
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
 from jasper.active_speaker.applied_identity import applied_identity
-from jasper.active_speaker.tuning_handoff import tune_call
-from jasper.active_speaker.round_view_artifacts import TAKES_THIS_ROUND, CatalogRow, view_rows
+from jasper.active_speaker.tuning_calls import tune_call
+from jasper.active_speaker.round_view_artifacts import view_rows
 from jasper.active_speaker.baseline_profile import applied_layer_names, load_applied_baseline_profile_state
 from jasper.active_speaker.commissioning_coordinator import next_program_action, programs_for_topology
-from jasper.active_speaker.candidate_bank import BankedCandidate, CandidateBankRefusal, banked_candidates, find_banked_candidate, named_candidate_fingerprint, publish_authored_candidate
-from jasper.active_speaker.candidate_parts import program_charge_db
+from jasper.active_speaker.candidate_bank import banked_candidates
 from jasper.active_speaker.crossover_declaration import preset_crossover_geometry
 from jasper.active_speaker.design_draft import ActiveSpeakerDesignDraftError, load_design_draft
 from jasper.active_speaker.crossover_v2.conductor_context import published_driver_caps
-from jasper.active_speaker.crossover_v2.blend_prescription import BlendPrescriptionRefused, read_prescription_bytes
-from jasper.active_speaker.crossover_v2.corner_rank import rank_corners
-from jasper.active_speaker.crossover_v2.room_views import room_median_sha256
-from jasper.active_speaker.crossover_v2.room_prescription import ROOM_MEDIAN_UNAVAILABLE, RoomMedian, RoomPrescriptionRefused, read_room_median
 from jasper.active_speaker.crossover_v2.evidence_packet import (
     DERIVED_VIEWS, CrossoverEvidencePacketError, build_round_evidence, contract_currency,
     packet_driver_passbands_hz, packet_feature_classifications, round_evidence,
 )
-from jasper.active_speaker.crossover_v2.prescription_contract import SECTIONS, contract_json, contract_programs, prescription_contracts
-from jasper.active_speaker.crossover_v2.prescription_document import (
-    DOCUMENT_KIND, SECTION_KINDS, PrescriptionDocumentRefused, PrescriptionEvidence, blamed_section,
-    judge_prescription_document, preview_prescription_document, parse_vary_axis, preview_kind,
-    read_prescription_document, saved_base, vary_document,
-)
-from jasper.active_speaker.crossover_v2.rear_preview import summary_rows
 from jasper.active_speaker.crossover_v2.round_inputs import (
-    banked_round_of, latest_banked_rounds, recent_round_sessions, round_inputs, prescription_sources, resolve_set, RoundInputs,
-    SetTakes, subject,
+    banked_round_of, latest_banked_rounds, recent_round_sessions, round_inputs, RoundInputs, subject,
 )
-from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverCandidateError
-from jasper.active_speaker.output_contract import classify_output_contract, rear_cabinet_channels
 from jasper.active_speaker.tuning_docs import reading_order
-from jasper.audio_measurement.bundles import BundleError
-from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE, REASON_UNWRITABLE, EvidenceUnavailable, unavailable
-from jasper.platform.atomic_io import atomic_write_json
-from jasper.platform.json_fields import sha256_file
+from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable, unavailable
 from jasper.audio_routes.output_topology_store import load_output_topology
 from jasper.identity.reader import CROSSOVER_PAGE_PATH, SPEAKER_SETUP_PAGE_PATH, read_identity, speaker_url
 
 PROG = "jasper-crossover-prescriber"
-AUTHORITY_TIER = "advisory (judge, contract and status read; compose banks a candidate)"
+AUTHORITY_TIER = "advisory (status reads)"
 
 
-#: A preview's shape, answered or written to a file (ADR-0344 §4).
-_PREVIEW_SCHEMA = ANSWER_SCHEMAS[f"{PROG} judge --preview"]
-
-
-def _answer(args: argparse.Namespace, row: str, read: Mapping[str, Any],
-            parameters: Mapping[str, Any] | None = None, **fields: Any) -> int:
+def _answer(args: argparse.Namespace, row: str, read: Mapping[str, Any], **fields: Any) -> int:
     """This verb's answer under the envelope every analysis answer shares (ADR-0387).
 
-    ``read`` is the :func:`subject` of the round, set and take the verb resolved.
+    ``read`` is the :func:`subject` of the round the verb resolved.
     """
-    return answer(args.command, schema=ANSWER_SCHEMAS[f"{PROG} {row}"], subject=read,
-                  parameters=parameters or {}, line="", **fields)
-
-
-def _reads_median(args: argparse.Namespace, document: Mapping[str, Any]) -> bool:
-    """Whether a document reads the round's seat median: a room section, or the in-room preview (ADR-0421)."""
-    return bool(document["sections"].get("room")) or (bool(getattr(args, "preview", False))
-                                                       and preview_kind(document) == "room")
-
-
-def _document_set(args: argparse.Namespace, document: Mapping[str, Any], inputs: RoundInputs | None) -> SetTakes | None:
-    """The set a document reads: the one ``--set`` names, else its seat median's only set."""
-    if inputs is None or not (args.set or _reads_median(args, document)):
-        return None
-    return resolve_set(inputs, args.set)
-
-
-def _document_evidence(
-    args: argparse.Namespace, document: Mapping[str, Any], inputs: RoundInputs | None,
-) -> PrescriptionEvidence:
-    sections = document["sections"]
-    sources = prescription_sources(inputs, set_id=args.set)
-    packet: dict[str, Any] = {}
-    if inputs is not None and (sections.get("driver") or sections.get("blend")):
-        packet = _load_packet(args, inputs=inputs)
-    try:
-        sha = _room_median(sources.get("room_median", {}))[1] if _reads_median(args, document) else ""
-    except RoomPrescriptionRefused as exc:
-        raise PrescriptionDocumentRefused(exc.reason, "room", exc.detail, evidence=exc.evidence) from exc
-    return PrescriptionEvidence(sources, packet, sha, Path(args.round).name if args.round else "")
-
-
-def _room_median(source: Path | Mapping[str, Any]) -> tuple[RoomMedian, str]:
-    """Bind the canonical median independently of the document's incumbent."""
-    try:
-        document = json.loads(read_source_bytes(str(source))) if isinstance(source, Path) else source
-        median = document.get("median", document) if isinstance(document, Mapping) else document
-        return read_room_median(median), room_median_sha256(median)
-    except RoomPrescriptionRefused:
-        raise
-    except (OSError, ValueError, RecursionError) as exc:
-        raise RoomPrescriptionRefused(ROOM_MEDIAN_UNAVAILABLE, str(exc)) from exc
-
-
-def _document_base(document: Mapping[str, Any], root: Path | None) -> tuple[BankedCandidate, Mapping[str, Any] | None]:
-    if document["base"] == "saved":
-        return saved_base()
-    return find_banked_candidate(named_candidate_fingerprint(document["base"], root=root), root=root), None
-
-
-def _preview_document(
-    args: argparse.Namespace, document: Mapping[str, Any], inputs: RoundInputs | None,
-) -> tuple[dict[str, Any], dict[str, Any]]:
-    """The preview, and the :func:`subject` of the round, set and take it read."""
-    kind = preview_kind(document)
-    selected, capture_id, cabinet = None, None, None
-    try:
-        base, _ = _document_base(document, Path(args.root) if args.root else None)
-        if kind == "rear_calibration":
-            cabinet = rear_cabinet_channels(classify_output_contract(load_output_topology()))
-        else:
-            selected = _document_set(args, document, inputs)
-        evidence = _document_evidence(args, document, inputs)
-        if kind == "emitted_graph" and inputs is not None:
-            selected = selected or resolve_set(inputs, args.set, take=args.take)
-            capture_id = selected.with_records(inputs.session_dir, every_take=args.take is not None).take_id(args.take)
-        result = preview_prescription_document(document, round_dir=Path(args.round) if args.round else None,
-                                               base=base, evidence=evidence, capture_id=capture_id, cabinet=cabinet)
-    except (RoundSetRefused, EvidenceUnavailable) as exc:
-        raise PrescriptionDocumentRefused(exc.reason, blamed_section(document["sections"]), str(exc), evidence=exc.detail) from exc
-    return result, subject(inputs, selected, take_ids=None if capture_id is None else [capture_id])
-
-
-def _preview_parameters(result: Mapping[str, Any]) -> dict[str, Any]:
-    """The gate and band the preview's engine recorded; null where its kind records none (ADR-0344 §3)."""
-    summary = result["preview"].get("summary") or {}
-    if result["section"] == "emitted_graph":
-        return {"window_ms": summary["window"]["window_ms"], "band_hz": summary["reconstruction"]["compared_band_hz"]}
-    return {"window_ms": None, "band_hz": summary.get("band_hz")}
-
-
-def _cmd_vary_document(args: argparse.Namespace, document: Mapping[str, Any], inputs: RoundInputs | None) -> int:
-    kind = preview_kind(document)
-    axes = [parse_vary_axis(text) for text in args.vary]
-    # A grid that moves the corner ranks its forecasts into a shortlist (ADR-0401).
-    corners = any(path.split(".")[0] == "topology" for paths, _ in axes for path in paths)
-    directory = Path(args.out_dir)
-    rows: list[dict[str, Any]] = []
-    forecasts: list[tuple[dict[str, Any], float, Mapping[str, Any]]] = []
-    read = subject(inputs)
-    for index, (values, variant) in enumerate(vary_document(document, axes), 1):
-        try:
-            result, read = _preview_document(args, variant, inputs)
-        except PrescriptionDocumentRefused as exc:
-            rows.append({"out": None, "values": values, "reason": exc.code, "error": exc.error})
-            continue
-        path = directory / f"variant-{index:02d}.json"
-        try:
-            directory.mkdir(parents=True, exist_ok=True)
-            atomic_write_json(path, variant)
-            atomic_write_json(path.with_suffix(".preview.json"), {**result, "schema": _PREVIEW_SCHEMA})
-        except OSError as exc:
-            return failed(EXIT_WRITE_FAILED, REASON_UNWRITABLE, str(exc))
-        row = {"out": str(path), "values": values,
-               **({"program_charge_db": result["program_charge_db"], **summary_rows(result["preview"])}
-                  if result["section"] == "rear_calibration"
-                  else {"summary": result["preview"]["summary"]} if result["section"] == "emitted_graph"
-                  else {"preview": result["preview"]})}
-        rows.append(row)
-        if corners:
-            forecasts.append((row, float(variant["sections"]["topology"]["fc_hz"]), result["preview"]["prediction"]))
-    band = None
-    if forecasts:
-        band, figures = rank_corners([(fc_hz, prediction) for _, fc_hz, prediction in forecasts])
-        for (row, _, _), figure in zip(forecasts, figures):
-            row.update(figure)
-        rows.sort(key=lambda row: row.get("rank", math.inf))
-    return _answer(args, "judge --preview --vary", read,
-                   {"axes": [{"paths": paths, "values": values} for paths, values in axes], "rank_band_hz": band},
-                   section=kind, variants=rows, adopted=False, banked=False)
-
-
-def _preview_out(args: argparse.Namespace, result: Mapping[str, Any], read: Mapping[str, Any]) -> int:
-    """The whole preview to ``--out`` under its answer's schema; the answer names
-    it and keeps the forecast's summary."""
-    out = Path(args.out)
-    try:
-        atomic_write_json(out, {**result, "schema": _PREVIEW_SCHEMA})
-    except OSError as exc:
-        return failed(EXIT_WRITE_FAILED, REASON_UNWRITABLE, str(exc))
-    return _answer(
-        args, "judge --preview", read, _preview_parameters(result), out=out,
-        section=result["section"], sections=result["sections"],
-        **({"summary": result["preview"]["summary"]} if result["section"] == "emitted_graph" else {}),
-        adopted=False, banked=False,
-    )
-
-
-def _evidence_code(exc: Exception) -> str:
-    """The code an evidence error carries, else ``evidence_unreadable``."""
-    return str(getattr(exc, "code", REASON_UNREADABLE))
-
-
-def _document_failure(refusal: PrescriptionDocumentRefused, exit_code: int | None = None) -> int:
-    if exit_code is None:
-        exit_code = {REASON_UNREADABLE: EXIT_UNREADABLE, REASON_UNWRITABLE: EXIT_WRITE_FAILED}.get(refusal.code, EXIT_REFUSED)
-    return failed(exit_code, refusal.code, refusal.failure_detail(), code=refusal.code)
-
-
-def _cmd_document(args: argparse.Namespace) -> int:
-    try:
-        try:
-            raw = read_prescription_bytes(read_source_bytes(args.document))
-        except BlendPrescriptionRefused as exc:
-            raise PrescriptionDocumentRefused(exc.reason, None, exc.detail, evidence=exc.evidence) from exc
-        document = read_prescription_document(raw)
-        root = Path(args.root) if args.root else None
-        inputs = round_inputs(Path(args.round)) if args.round else None
-        if args.command == "judge" and args.preview:
-            if args.vary:
-                return _cmd_vary_document(args, document, inputs)
-            result, read = _preview_document(args, document, inputs)
-            if args.out:
-                return _preview_out(args, result, read)
-            return _answer(args, "judge --preview", read, _preview_parameters(result), **result)
-        base, base_profile = _document_base(document, root)
-        selected = _document_set(args, document, inputs)
-        evidence = _document_evidence(args, document, inputs)
-        candidate = judge_prescription_document(document, base=base, evidence=evidence,
-                                                 base_profile=base_profile)
-        fields: dict[str, Any] = {
-            "candidate_fingerprint": candidate.fingerprint, "resolution": candidate.analysis["resolution"],
-            "program_charge_db": program_charge_db(candidate), "measurement_status": "unmeasured", "adopted": False,
-            "packet_contracts": contract_currency(inputs) if inputs is not None else None}
-        if args.command == "judge":
-            fields["sections"] = candidate.analysis["evidence"]["prescriptions"]
-        else:
-            try:
-                fields["out"] = publish_authored_candidate(candidate, root=root).path
-            except (OSError, BundleError) as exc:
-                raise PrescriptionDocumentRefused(REASON_UNWRITABLE, None, str(exc)) from exc
-    except PrescriptionDocumentRefused as exc:
-        return _document_failure(exc)
-    except RoundSetRefused as exc:
-        return _document_failure(PrescriptionDocumentRefused(exc.reason, blamed_section(document["sections"]), str(exc), evidence=exc.detail))
-    except (CandidateBankRefusal, MeasuredCrossoverCandidateError) as exc:
-        return _document_failure(PrescriptionDocumentRefused(exc.code, None, exc.detail))
-    except (CrossoverEvidencePacketError, OSError, ValueError) as exc:
-        refusal = PrescriptionDocumentRefused(_evidence_code(exc), None, str(exc))
-        return _document_failure(refusal, EXIT_UNREADABLE)
-    return _answer(args, args.command, subject(inputs, selected), **fields)
+    return answer(args.command, schema=ANSWER_SCHEMAS[f"{PROG} {row}"], subject=read, parameters={}, line="", **fields)
 
 
 def _load_packet(args: argparse.Namespace, *, inputs: RoundInputs | None = None) -> dict[str, Any]:
@@ -285,39 +66,6 @@ def _load_packet(args: argparse.Namespace, *, inputs: RoundInputs | None = None)
         declared_geometry_path=Path(args.declared_geometry) if args.declared_geometry else inputs.declared_geometry_path,
     )
     return build_round_evidence(named, state_path=Path(args.state) if args.state else None)
-
-
-
-def _cmd_contract(args: argparse.Namespace) -> int:
-    try:
-        inputs = round_inputs(Path(args.round)) if args.round else None
-        selected = resolve_set(inputs, args.set) if inputs is not None and args.set else None
-        sources = prescription_sources(inputs, set_id=args.set)
-        programs = contract_programs(sources) if inputs is not None else programs_for_topology(load_output_topology())
-        if args.section != "all" and args.section not in programs:
-            return failed(EXIT_REFUSED, "prescription_section_unavailable", args.section)
-        # A named section is built alone, so a section it never reads cannot refuse it.
-        contracts = prescription_contracts(programs=programs if args.section == "all" else (args.section,), **sources)
-        document = contracts if args.section == "all" else contracts[args.section]
-        payload = contract_json(document)
-    except RoundSetRefused as exc:
-        return failed(EXIT_REFUSED, exc.reason, exc.detail)
-    except (CrossoverEvidencePacketError, OSError, ValueError) as exc:
-        return failed(EXIT_UNREADABLE, _evidence_code(exc), str(exc))
-    read, parameters = subject(inputs, selected), {"section": args.section}
-    if not args.out:
-        # The contracts' own compact serialization keeps the answer the size of what it serves.
-        print(contract_json(envelope(
-            args.command, schema=ANSWER_SCHEMAS[f"{PROG} contract"], subject=read, parameters=parameters,
-            sections=contracts,
-        )))
-        return EXIT_OK
-    out = Path(args.out)
-    try:
-        out.write_text(payload, encoding="utf-8")
-    except OSError as exc:
-        return failed(EXIT_WRITE_FAILED, REASON_UNWRITABLE, str(exc))
-    return _answer(args, "contract", read, parameters, out=out, sha256=sha256_file(out))
 
 
 
@@ -541,9 +289,7 @@ def _next_commands(
     # the same evidence this verb just could not.
     if session_dir and not packet_gap:
         commands.append(tune_call("view", "--round", session_dir))
-        commands.append(shlex.join([
-            PROG, "contract", "--round", session_dir,
-        ]))
+        commands.append(tune_call("schema", "--round", session_dir))
     # Status discovers candidates; the LLM chooses a compatible shortlist.
     # Staging every retained artifact would turn discovery into an experiment.
     if len(sections["banked"]["candidates"]) > 1:
@@ -588,7 +334,7 @@ def status_document(
                     ],
                 })
     except (CrossoverEvidencePacketError, OSError) as exc:
-        context["context_error"] = unavailable(_evidence_code(exc), str(exc))
+        context["context_error"] = unavailable(evidence_code(exc), str(exc))
     profile = load_applied_baseline_profile_state(applied_profile_path)
     identity = applied_identity(profile) or {}
     programs = programs_for_topology(load_output_topology())
@@ -642,7 +388,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
             inputs = round_inputs(Path(args.session_dir))
             packet = _load_packet(args, inputs=inputs)
         except (CrossoverEvidencePacketError, OSError) as exc:
-            packet_gap = unavailable(_evidence_code(exc), str(exc))
+            packet_gap = unavailable(evidence_code(exc), str(exc))
         except EvidenceUnavailable as exc:
             packet_gap = unavailable(exc.reason, exc.detail)
 
@@ -653,24 +399,8 @@ def _cmd_status(args: argparse.Namespace) -> int:
     ))
 
 
-#: The modes no catalog row covers: judge and compose answer no analysis question (ADR-0393), so their
-#: help rows live with the verbs.
-_DOCUMENT_ARGV = ("<document.json>", "--round", TAKES_THIS_ROUND, "--set", "<set-id>")
-_UNCATALOGUED = {
-    "judge": {f"{PROG} judge": CatalogRow(
-        argv=_DOCUMENT_ARGV, question="Does a prescription document pass every gate, and what candidate would it make?",
-        avoid="the predicted response; judge --preview predicts it")},
-    "compose": {f"{PROG} compose": CatalogRow(
-        argv=_DOCUMENT_ARGV, question="Which candidate does a judged document make, banked under its fingerprint?",
-        avoid="checking a document, which judge does without banking, or applying one; jasper-round apply does that")},
-}
-
-#: What the shared exit words leave out: judge and compose refuse a malformed document (1) where the
-#: vocabulary calls malformed input unreadable (2), and status refuses nothing (see _cmd_status).
-_DOCUMENT_EXITS: dict[str, Any] = {"note": "A document that is not valid JSON, or does not fit the document schema, exits 1 "
-                                            "as a refusal. Code 2 means the document file or the round cannot be read."}
+#: What the shared exit words leave out: status refuses nothing (see _cmd_status).
 _EXITS: dict[str, dict[str, Any]] = {
-    "judge": _DOCUMENT_EXITS, "compose": _DOCUMENT_EXITS,
     "status": {"codes": (EXIT_OK,), "note": "It refuses nothing. A round it cannot read shows as an unavailable gap, "
                                             "with a reason code and its detail, in each section it feeds."},
 }
@@ -680,30 +410,6 @@ def build_parser(*, resolve_rounds: bool = True) -> argparse.ArgumentParser:
     round_type = partial(round_ref, str) if resolve_rounds else str
     parser = argparse.ArgumentParser(prog=PROG, description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    contract = sub.add_parser("contract", help="schemas and bounds evaluated on a round")
-    contract.add_argument("--round", metavar="DIR", type=round_type, help=f"evaluate the bounds on this round: {_ROUND_DIR_HELP}")
-    add_set_argument(contract)
-    contract.add_argument("--section", choices=(*SECTIONS, "all"), default="all",
-                          help="the program whose contract to serve, or all (default: %(default)s)")
-    contract.add_argument("--out", metavar="FILE", help="write the contracts here; the answer then names the file and its sha256")
-    contract.set_defaults(func=_cmd_contract)
-    for verb in ("judge", "compose"):
-        command = sub.add_parser(verb, help="judge every section and preview resolution" if verb == "judge" else "judge, prove and bank one candidate")
-        command.add_argument("document", metavar="DOC", help=(
-            f'a file, or - for stdin: {{"kind": "{DOCUMENT_KIND}", "schema": 1, "base": "saved" or a banked '
-            f'fingerprint, "sections": {{name: {{...}} or null}}, "rationale": text}}; a section left out '
-            f'keeps the base\'s, null or {{}} clears it; sections: {", ".join(SECTION_KINDS)}'))
-        command.add_argument("--round", dest="round", metavar="DIR", type=round_type,
-                             help=f"the round the document reads its evidence from: {_ROUND_DIR_HELP}")
-        add_set_argument(command, take=verb == "judge")
-        if verb == "judge":
-            command.add_argument("--preview", action="store_true", help="predict driver, blend or topology with --round <branch diagnostic round>, bass and room with --round <room round>, or rear_calibration with --round <pair round>, compiling its stage at the declared cabinet's outputs; banks nothing")
-            command.add_argument("--vary", action="append", metavar="AXIS", help="PATH[,PATH...]=VALUE[,VALUE...] axis; repeat for a Cartesian grid")
-            command.add_argument("--out-dir", metavar="DIR", help="write grid documents and full previews")
-            command.add_argument("--out", metavar="FILE", help="write the full preview here and answer with its summary; "
-                                 "jts-tune view compare --a-preview reads it")
-        command.add_argument("--root", help="candidate bank root")
-        command.set_defaults(func=_cmd_document)
     status = sub.add_parser("status", help="read applied layers, last banked rounds and the next program; optionally inspect a round")
     status.add_argument("session_dir", nargs="?", metavar="DIR", type=round_type,
                         help=f"read this round's evidence packet: {_ROUND_DIR_HELP}; without one, list the recent rounds")
@@ -716,27 +422,17 @@ def build_parser(*, resolve_rounds: bool = True) -> argparse.ArgumentParser:
     ):
         status.add_argument(f"--{name}", metavar="FILE", help=help_text)
     status.set_defaults(func=_cmd_status)
-    for command in (status, *[sub.choices[v] for v in ("judge", "compose")]):
-        command.set_defaults(state=None, drivers=None, applied_profile=None, repeat_floor=None, declared_geometry=None)
-    for verb, child in sub.choices.items():
-        help_from_rows(child, {**_UNCATALOGUED.get(verb, {}), **view_rows(verb, PROG)}, **_EXITS.get(verb, {}))
+    help_from_rows(status, view_rows("status", PROG), **_EXITS["status"])
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     # Resolving a round reads the round store, which faults for a user the
     # speaker's state is closed to: the guard runs before that parse.
-    parser = build_parser(resolve_rounds=False)
-    args = parser.parse_args(argv)
-    if args.command == "judge" and args.vary and (not args.preview or not args.out_dir):
-        parser.error("--vary requires --preview and --out-dir")
-    if args.command == "judge" and args.out and (not args.preview or args.vary):
-        parser.error("--out requires --preview without --vary")
+    args = build_parser(resolve_rounds=False).parse_args(argv)
     if (refused := refuse_unreadable_state(args.command)) is not None:
         return refused
     args = build_parser().parse_args(argv)
-    if args.command in {"judge", "compose"}:
-        args.session_dir = args.round
     result: int = args.func(args)
     return result
 

@@ -55,7 +55,7 @@ from .round_inputs import prescription_sources, read_run_manifest, round_inputs
 DOCUMENT_KIND = "jts_prescription"
 _SECTIONS = {section.name: section for section in PRESCRIPTION_SECTIONS}
 SECTION_KINDS = {name: section.kind for name, section in _SECTIONS.items()}
-_SECTION_PROGRAMS = {section.name: row.purpose for row in PROGRAM_DOCUMENT_ORDER for section in row.sections}
+SECTION_PROGRAMS = {section.name: row.purpose for row in PROGRAM_DOCUMENT_ORDER for section in row.sections}
 _SECTION_LAYERS = {row.sections[0].name: row.candidate_fields[0].name for row in PROGRAM_DOCUMENT_ORDER if len(row.sections) == 1}
 _JUDGE_ORDER = tuple(section.name for section in sorted(PRESCRIPTION_SECTIONS, key=lambda section: section.judge_order))
 #: The seat median's takes played a layer that is added to it (ADR-0421).
@@ -187,7 +187,7 @@ def _played_layers(sources: Mapping[str, Any], names: Collection[str]) -> list[s
         return sorted(names)
     applied = manifest.get("incumbent") if group.get("base") else None
     takes = [take for take in group["takes"] if take.get("selected")]
-    return sorted(name for name in names if (applied is None or applied.get(_SECTION_PROGRAMS[name]))
+    return sorted(name for name in names if (applied is None or applied.get(SECTION_PROGRAMS[name]))
                   and any(_SECTION_LAYERS[name] not in (take.get("cleared_layers") or ()) for take in takes))
 
 
@@ -274,14 +274,18 @@ def _judge_section(name: str, raw: Mapping[str, Any], *, base: BankedCandidate,
     raise PrescriptionDocumentRefused("prescription_kind_unknown", name, "unknown section kind")
 
 
+def section_contract(contracts: Mapping[str, Any], name: str) -> Mapping[str, Any]:
+    """Section ``name``'s contract: a one-section program's is its program's; the speaker's nests each section's."""
+    program = contracts[SECTION_PROGRAMS[name]]
+    return program.get(name, program)
+
+
 def _section_payload(name: str, section: Mapping[str, Any], rationale: str,
                      contracts: Mapping[str, Any]) -> Mapping[str, Any]:
     row = _SECTIONS[name]
     header: dict[str, Any] = {"kind": row.kind, "rationale": rationale}
     if "artifact_schema_version" in row.envelope:
-        program = contracts[_SECTION_PROGRAMS[name]]
-        # A one-section program's contract is its section's; the speaker's nests each section's.
-        header["artifact_schema_version"] = program.get(name, program)["schema"]["properties"]["artifact_schema_version"]["const"]
+        header["artifact_schema_version"] = section_contract(contracts, name)["schema"]["properties"]["artifact_schema_version"]["const"]
     section = {**{key: header[key] for key in row.envelope}, **section}
     if row.kind is not None and section.get("kind") != row.kind:
         raise PrescriptionDocumentRefused("prescription_kind_unknown", name, "section kind does not match its name")
@@ -444,7 +448,7 @@ def judge_prescription_document(raw: Any, *, base: BankedCandidate,
         if not section:
             selected[name] = None
             continue
-        if _SECTION_PROGRAMS[name] not in contracts:
+        if SECTION_PROGRAMS[name] not in contracts:
             raise PrescriptionDocumentRefused("prescription_section_unavailable", name, "section unavailable for this topology")
         section = _section_payload(name, section, document["rationale"], contracts)
         try:
