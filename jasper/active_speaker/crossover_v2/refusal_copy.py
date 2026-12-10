@@ -588,6 +588,8 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
         "filter_malformed": "A filter, or the filter list, is not in the shape or the range the contract allows.",
         "fit_brief_malformed": "The fit brief is not JSON, or names a field, a type or a range a brief cannot hold.",
         "fit_no_kept_driver_take": "The round kept no driver take, so there is no driver response to fit.",
+        "fit_no_bass_fit": "The round holds no bass take whose curve fits a box corner, and the brief names no "
+                           "source of its own.",
         "prescription_delay_invalid": "The alignment document states no delay, or one that is not a finite number the "
                                       "DSP delay can build.",
         "prescription_kind_unknown": "The document, or one of its sections, is not of a kind this build knows.",
