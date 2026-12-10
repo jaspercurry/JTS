@@ -374,12 +374,19 @@ def _cmd_preview(args: argparse.Namespace, document: Mapping[str, Any], inputs: 
                   adopted=False, banked=False, next=[_next("check", args.document, *_on(args, read), why="its verdict")])
 
 
-def _document_failure(refusal: PrescriptionDocumentRefused, exit_code: int | None = None) -> int:
+#: Refusals of which set or take the call read: the fix is naming one, not the document.
+_SELECTION_CODES = ("round_set", "round_take", "set_required")
+
+
+def _document_failure(args: argparse.Namespace, refusal: PrescriptionDocumentRefused, exit_code: int | None = None) -> int:
     if exit_code is None:
         exit_code = {REASON_UNREADABLE: EXIT_UNREADABLE, REASON_UNWRITABLE: EXIT_WRITE_FAILED}.get(refusal.code, EXIT_REFUSED)
-    words = ("schema", refusal.section) if refusal.section in SECTION_KINDS else ("schema",)
-    return failed(exit_code, refusal.code, {**refusal.failure_detail(), "next": [_next(*words, why="what the section may write")]},
-                  code=refusal.code)
+    if args.round and refusal.code.startswith(_SELECTION_CODES):
+        pick = {"call": shlex.join([ROUND, "show", args.round]), "why": "the round's sets and takes, to name one"}
+    else:
+        words = ("schema", refusal.section) if refusal.section in SECTION_KINDS else ("schema",)
+        pick = _next(*words, *_on(args, {}), why="what the section may write")
+    return failed(exit_code, refusal.code, {**refusal.failure_detail(), "next": [pick]}, code=refusal.code)
 
 
 def _cmd_document(args: argparse.Namespace) -> int:
@@ -418,13 +425,13 @@ def _cmd_document(args: argparse.Namespace) -> int:
             fields["next"] = [{"call": f"{ROUND} trial {candidate.fingerprint}", "why": "measure it in a round"},
                               {"call": f"{ROUND} apply {candidate.fingerprint}", "why": "apply it without a trial"}]
     except PrescriptionDocumentRefused as exc:
-        return _document_failure(exc)
+        return _document_failure(args, exc)
     except RoundSetRefused as exc:
-        return _document_failure(PrescriptionDocumentRefused(exc.reason, blamed_section(document["sections"]), str(exc), evidence=exc.detail))
+        return _document_failure(args, PrescriptionDocumentRefused(exc.reason, blamed_section(document["sections"]), str(exc), evidence=exc.detail))
     except (CandidateBankRefusal, MeasuredCrossoverCandidateError) as exc:
-        return _document_failure(PrescriptionDocumentRefused(exc.code, None, exc.detail))
+        return _document_failure(args, PrescriptionDocumentRefused(exc.code, None, exc.detail))
     except (CrossoverEvidencePacketError, OSError, ValueError) as exc:
-        return _document_failure(PrescriptionDocumentRefused(evidence_code(exc), None, str(exc)), EXIT_UNREADABLE)
+        return _document_failure(args, PrescriptionDocumentRefused(evidence_code(exc), None, str(exc)), EXIT_UNREADABLE)
     return answer(args.verb, schema=ANSWER_SCHEMAS[args.verb], subject=read,
                   parameters={"detail": args.detail}, line="", **fields)
 

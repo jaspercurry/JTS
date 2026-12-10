@@ -632,7 +632,7 @@ def test_preview_refuses_an_unanswerable_document(emitted_preview, capsys, fault
     assert tune.main(argv) == status
     answer = json.loads(capsys.readouterr().out)
     assert (answer["code"], answer["detail"]["section"]) == (code, section)
-    assert answer["detail"]["next"][0]["call"] == f"jts-tune schema {section}"
+    assert answer["detail"]["next"][0]["call"].split()[:3] == ["jts-tune", "schema", section]
     if fault == "wrong-base":
         assert answer["detail"]["evidence"]["actual_candidate_id"] == target.fingerprint
     elif fault == "corrupt-graph":
