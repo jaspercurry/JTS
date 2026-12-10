@@ -19,7 +19,7 @@ from .measurement_programs import (
 from .frequency_view import FREQUENCY_VIEW_FILENAME, SCHEMA as FREQUENCY_VIEW_SCHEMA
 from .crossover_v2.evidence_packet.offline_reads import CLASSIFICATION_ARTIFACT, HARMONICS_ARTIFACT
 from .crossover_v2.round_inputs import REAR_ARTIFACT, ROOM_ARTIFACT
-from .tuning_calls import ROUND, TUNE, tune_call
+from .tuning_calls import TUNE, tune_call
 
 PROG = tune_call("view")
 TAKES_THIS_ROUND = "<this-round>"
@@ -276,11 +276,6 @@ CATALOG: dict[str, CatalogRow] = {
         needs="nothing; --program narrows the list to one program's rounds",
         avoid="one round's evidence; status --round reads it",
         answer_fields=("next", "rounds", "truncated")),
-    f"{ROUND} list": CatalogRow(argv=("--program", "<program>"), programs=RUNNABLE_PROGRAMS,
-                                 schema=ANSWER_SCHEMAS[f"{ROUND} list"],
-        question="Which rounds are banked, newest first, with their preset, result and applied identity?",
-        needs="nothing; --program narrows the list to one program's rounds",
-        answer_fields=("rounds", "truncated")),
     f"{TUNE} facts": CatalogRow(argv=("--round", TAKES_THIS_ROUND), programs=RUNNABLE_PROGRAMS, schema=ANSWER_SCHEMAS["facts"],
         question="What did a banked round measure for one stage: its sets by short id, the measured numbers, code's "
                  "default, and what the packet lacks?",

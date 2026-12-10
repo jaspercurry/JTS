@@ -36,7 +36,7 @@ from jasper.active_speaker.run_request import REQUEST_KEYS, RunRequest, resolve_
 from jasper.active_speaker.setup_status import conductor_status
 from jasper.active_speaker.tuning_calls import TUNE, program_call, tune_call
 from jasper.active_speaker.wizard_client import (
-    CSRF_PAGE_PATH, REASON_RUN_NOT_LIVE, REASON_WAIT_TIMEOUT, WizardClient, error_of, wait_for_round,
+    CSRF_PAGE_PATH, REASON_RUN_NOT_LIVE, REASON_WAIT_TIMEOUT, WizardClient, connection_args, error_of, wait_for_round,
 )
 from jasper.audio_routes.output_topology_store import load_output_topology
 from jasper.identity.reader import CROSSOVER_PAGE_PATH, speaker_url
@@ -45,7 +45,6 @@ from jasper.platform.logging_setup import configure_logging
 from ._refusal import (
     EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, NextCall, answer, answered, envelope, failed, speaker_refused,
 )
-from .round import connection_args
 
 VERBS = ("plan", "measure", "wait")
 #: ``wait --stop`` ends a sounding run and reads none of the speaker's state: no guard stands in front of it.

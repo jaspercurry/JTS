@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import argparse
 import http.cookiejar
 import json
 import re
@@ -36,6 +37,14 @@ REASON_POSITION_NOT_PENDING = "position_not_pending"
 REASON_POSITION_MISMATCH = "position_mismatch"
 
 _CSRF_META_RE = re.compile(r'<meta name="jts-csrf" content="([^"]+)"')
+
+
+def connection_args(parser: argparse.ArgumentParser) -> None:
+    """A CLI's ``--hostname`` and ``--base-url``: how it reaches the wizard (``WizardClient``'s two arguments)."""
+    parser.add_argument(
+        "--hostname", help="Host header override (default: derived from --base-url)",
+    )
+    parser.add_argument("--base-url", default="http://127.0.0.1", help="wizard address")
 
 
 class WizardClient:

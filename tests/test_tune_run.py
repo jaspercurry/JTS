@@ -39,8 +39,7 @@ from jasper.active_speaker.round_copy import round_lines
 from jasper.active_speaker.run_request import RunRequest, resolve_plan
 from jasper.active_speaker.tuning_calls import tune_call
 from jasper.cli import tune, tune_run
-from jasper.cli.round import LOCAL_STATE_PATHS
-from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE
+from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE, LOCAL_STATE_PATHS
 from jasper.platform.speaker_layout import measurement_target_id
 from jasper.web import correction_capture, correction_crossover_v2 as v2host, correction_handlers, correction_runtime
 from jasper.web import correction_crossover_backend
@@ -55,11 +54,92 @@ from tests.test_active_speaker_measured_crossover_candidate import _candidate
 from tests.test_arm_walk import (
     FakeMover, FakeSession, FakeWalkClock, LiveThen, _COMPLETE, _STOPPED, _IN_FLIGHT_QUIET, _RecordingTrail, _own_signals,
 )
-from tests.test_cli_round import _FakeOpener, _FakeResponse, _lost, _opener
 from tests.test_correction_crossover_v2_endpoints import _inline_context
 from tests.test_crossover_v2_tuning_scope import tuning_profile as tuning_profile, _room_candidate
 from tests.test_preflight import ready_facts
 from tests.test_rear_output_foundation import _rear_document, _rear_pair
+
+
+
+# The wizard's fake HTTP transport.
+
+
+class _FakeResponse:
+    def __init__(self, body: str) -> None:
+        self._body = body.encode("utf-8")
+        self.status = 200
+
+    def read(self) -> bytes:
+        return self._body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+class _FakeOpener:
+    """Serves canned bodies by path suffix; records every request it saw."""
+
+    def __init__(
+        self,
+        pages: dict[str, str],
+        envelopes: list[str] | None = None,
+        raises: dict[str, Exception] | None = None,
+    ):
+        self.pages = pages
+        self.envelopes = list(envelopes or [])
+        self.raises = dict(raises or {})
+        self.requests: list = []
+
+    def open(self, request, timeout=None):
+        self.requests.append(request)
+        for path, error in self.raises.items():
+            if request.full_url.endswith(path):
+                raise error
+        if request.full_url.endswith(wc.STATUS_PATH) and self.envelopes:
+            return _FakeResponse(self.envelopes.pop(0))
+        for path, page in self.pages.items():
+            if request.full_url.endswith(path):
+                return _FakeResponse(page)
+        return _FakeResponse("")
+
+    def posted_to(self, path: str) -> list:
+        return [
+            request
+            for request in self.requests
+            if request.data is not None and request.full_url.endswith(path)
+        ]
+
+    def posts(self) -> list:
+        return [r for r in self.requests if r.data is not None]
+
+
+def _envelope(**block) -> str:
+    return json.dumps({"crossover_v2": block})
+
+
+def _opener(*, v2=None, envelopes=None, raises=None, **pages) -> _FakeOpener:
+    return _FakeOpener(
+        {
+            wc.CSRF_PAGE_PATH: '<meta name="jts-csrf" content="tok-abcd1234">',
+            wc.STATUS_PATH: _envelope(**(v2 or {})),
+            wc.SESSION_PATH: pages.get("session", "{}"),
+            wc.APPLY_PATH: pages.get("apply", '{"status": "applied"}'),
+        },
+        envelopes=envelopes,
+        raises=raises,
+    )
+
+
+def _lost(code: int) -> Exception:
+    """What a dead daemon (0) and a refusing one (403) raise at the opener."""
+    if not code:
+        return urllib.error.URLError("[Errno 111] Connection refused")
+    return urllib.error.HTTPError(
+        "http://127.0.0.1", code, "Forbidden", {}, io.BytesIO(b"nope")
+    )
 
 
 #: The token budgets (ADR-0460 §3), as bytes: the token count is bytes / 4.

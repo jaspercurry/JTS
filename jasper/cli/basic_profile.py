@@ -16,11 +16,10 @@ from typing import Any
 
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
 from jasper.active_speaker.tuning_calls import tune_call
-from jasper.active_speaker.wizard_client import WizardClient
+from jasper.active_speaker.wizard_client import WizardClient, connection_args
 from jasper.platform.json_fields import as_float
 
 from ._refusal import EXIT_UNREADABLE, answer, failed
-from .round import connection_args
 
 #: The basic-profile door at its EXTERNAL path. nginx's ``location
 #: /sound/speaker/`` proxies to jasper-web on ``127.0.0.1:8784/`` with the
@@ -30,7 +29,7 @@ from .round import connection_args
 #: prefix and a DIFFERENT daemon (jasper-correction-web, :8770).
 REVIEW_PATH = "/sound/speaker/active-speaker/baseline-profile"
 
-#: No answer to read. The same slug ``jasper-round`` publishes for the same
+#: No answer to read. The same slug ``jts-tune`` publishes for the same
 #: condition, so one round trip lost is one word whichever tool made it.
 ANSWER_LOST = "answer_lost"
 

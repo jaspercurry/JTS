@@ -548,14 +548,12 @@ def applied_graph_fixture(topology, applied, *, playback_device=None):
 
 
 def compile_applied_fixture(topology, *, applied_profile, playback_device=None,
-                            preference_filters=(), output_trim_db=0.0, drop_measured_correction=False,
+                            preference_filters=(), output_trim_db=0.0,
                             bass_extension=None, room_peqs=None, out_path=None):
     from dataclasses import replace
     from jasper.active_speaker.measurement_emit import compile_tuning_graph
 
     declaration, candidate = applied_graph_fixture(topology, applied_profile, playback_device=playback_device)
-    if drop_measured_correction:
-        candidate = replace(candidate, linearization={}, blend_correction=())
     if bass_extension is not None:
         candidate = replace(candidate, bass_extension=bass_extension)
     if room_peqs is not None:

@@ -38,7 +38,7 @@ from jasper.web import correction_crossover_v2_apply as v2apply
 from jasper.web.correction_runtime import refusal_envelope
 from tests.active_speaker_fixtures import isolated_candidate_bank as isolated_candidate_bank  # noqa: F401
 from tests.test_active_speaker_measured_crossover_candidate import _candidate, _room_correction
-from tests.test_cli_round import _lost, _opener
+from tests.test_tune_run import _lost, _opener
 from tests.test_correction_crossover_v2_endpoints import _FakeApplyCam, _seed_baseline_apply_environment
 from tests.test_crossover_v2_tuning_scope import BASS_EXTENSION
 from tests.test_prescription_document import bank as bank, base as base  # noqa: F401

@@ -109,7 +109,7 @@ before reusing it.
    a bounded delay grid. `τ = Δpath/c` gives a geometric scale; at 343 m/s,
    1 mm is about 2.915 µs. Use code for the calculation and the take's own `c`.
 3. **Test the prediction.** Author candidate variants with the residual delay
-   changes and compare real captures with `jasper-round trial`. A predicted
+   changes and compare real captures with `jts-tune measure --tune <FP>`. A predicted
    optimum stays unmeasured until its summed graph has played.
 
 Read branch levels before blaming a shallow reverse null on timing. With a
@@ -202,9 +202,10 @@ Room correction remains a separate higher layer. Do not fit speaker sound power
 flat merely because the on-axis target is flat; narrowing directivity changes
 those responses differently.
 
-The human judges the final sound. `jasper-audition` can compare supported layers
-with temporary playback and restoration. Verify which layers its current help
-and receipt select before attributing a listening difference.
+The human judges the final sound. To compare by ear, `jts-tune apply --reset <stage>`
+plays the applied tune without that stage, and `jts-tune apply --undo` puts it back;
+a second `--undo` toggles again. Each is a change on the speaker: the person says
+yes before each call. `jts-tune status` names what plays.
 
 ## 9. Below the gate floor
 

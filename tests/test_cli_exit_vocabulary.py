@@ -20,7 +20,7 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 
-from jasper.active_speaker import baseline_profile, bundles, commissioning_coordinator, round_bank
+from jasper.active_speaker import bundles, commissioning_coordinator, round_bank
 from jasper.active_speaker import round_view_builders
 from jasper.active_speaker.bench.replay import DSP_REPLAY_SCHEMA
 from jasper.active_speaker.bundles import mark_state
@@ -33,8 +33,7 @@ from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
 from jasper.active_speaker.round_view_artifacts import CATALOG
 from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable
 from jasper.cli import (
-    _refusal, round as round_cli, round_views, tune, tune_apply, tune_docs, tune_document, tune_facts, tune_run,
-    tune_status,
+    _refusal, round_views, tune, tune_apply, tune_docs, tune_document, tune_facts, tune_run, tune_status,
 )
 from tests.active_speaker_fixtures import deny_reading
 from tests.crossover_v2_banked_round import (
@@ -223,16 +222,6 @@ def test_the_failing_codes_are_exactly_one_two_three() -> None:
     assert sorted(_refusal.EXIT_MEANINGS) == [0, 1, 2, 3]
 
 
-def _audition_argv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """The one roster tool with no refusable INPUT: what it declines is the
-    speaker's own state, so the state is what this sets. The refusal lands
-    before the writer lock, so nothing reaches CamillaDSP."""
-
-
-    monkeypatch.setattr(
-        baseline_profile, "load_applied_baseline_profile_state", lambda: None
-    )
-    return ["start"]
 
 
 #: One invocation per tool that PASSES argparse and reaches the tool, and that
@@ -241,13 +230,7 @@ def _audition_argv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]
 #: parser exits before the tool can publish anything. None of these touches
 #: hardware or the network, and none reaches a measurement door.
 _REFUSING_ARGV: dict[str, Callable[[Path, pytest.MonkeyPatch], list[str]]] = {
-    "jasper.cli.angle_capture": lambda tmp, mp: [
-        "serve", "--attest-rig-clear", "--hostname", "jts.local", "--settle-s", "-1",
-    ],
-    "jasper.cli.round": lambda tmp, mp: (
-        deny_reading(mp, *(resolve() for resolve in round_cli.LOCAL_STATE_PATHS)), ["list"])[1],
     "jasper.cli.tune": lambda tmp, mp: ["view", "--round", str(tmp / "absent-round")],
-    "jasper.cli.audition": _audition_argv,
 }
 
 
@@ -277,9 +260,8 @@ def test_every_tuning_cli_publishes_the_shared_refusal_document(
     )
 
 
-@pytest.mark.parametrize("resolve", round_cli.LOCAL_STATE_PATHS, ids=lambda resolve: resolve.__name__)
+@pytest.mark.parametrize("resolve", _refusal.LOCAL_STATE_PATHS, ids=lambda resolve: resolve.__name__)
 @pytest.mark.parametrize("module_name, argv", [
-    ("jasper.cli.round", ["list"]),
     ("jasper.cli.tune", ["wait"]),
     ("jasper.cli.tune", ["plan"]),
     ("jasper.cli.tune", ["measure", "--program", "speaker"]),
@@ -289,7 +271,6 @@ def test_every_tuning_cli_publishes_the_shared_refusal_document(
     ("jasper.cli.tune", ["status", "--round", "round-a"]),
     ("jasper.cli.tune", ["setup", "mic", "show"]),
     ("jasper.cli.tune", ["setup", "geometry", "show"]),
-    ("jasper.cli.audition", ["start"]),
 ])
 def test_a_tuning_cli_refuses_local_state_this_user_cannot_read(
     module_name: str, argv: list[str], resolve: Callable[[], Path],
@@ -320,14 +301,12 @@ def test_a_tuning_cli_refuses_local_state_this_user_cannot_read(
     ("jasper.cli.tune", ["view"]),
     ("jasper.cli.tune", ["setup", "mic", "models"]),
     ("jasper.cli.tune", ["docs"]),
-    ("jasper.cli.audition", ["status"]),
-    ("jasper.cli.audition", ["stop"]),
 ])
 def test_a_verb_that_reads_no_local_state_runs_for_a_user_who_cannot_read_it(
     module_name: str, argv: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """``jasper-audition stop`` puts the applied graph back: no guard stands in front of it."""
-    deny_reading(monkeypatch, *(resolve() for resolve in round_cli.LOCAL_STATE_PATHS))
+    """A verb that reads none of the speaker's state is never refused for it."""
+    deny_reading(monkeypatch, *(resolve() for resolve in _refusal.LOCAL_STATE_PATHS))
 
     code = importlib.import_module(module_name).main(argv)
 
@@ -344,7 +323,7 @@ def test_an_argument_error_comes_before_the_state_refusal(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A bad flag combination is a usage error, or its own refusal, whoever runs it."""
-    deny_reading(monkeypatch, *(resolve() for resolve in round_cli.LOCAL_STATE_PATHS))
+    deny_reading(monkeypatch, *(resolve() for resolve in _refusal.LOCAL_STATE_PATHS))
     try:
         code = importlib.import_module(module_name).main(argv)
     except SystemExit as usage_error:
@@ -698,7 +677,7 @@ def _prescription_argv(verb: str, *extra: str, room: bool = False) -> Callable[[
 
 
 def _round_argv(argv: list[str], **wizard: Any) -> Callable[[pytest.FixtureRequest, Path], list[str]]:
-    """A ``jasper-round`` or ``jts-tune`` run verb whose preflight is ready, whose wizard answers each
+    """A ``jts-tune`` run verb whose preflight is ready, whose wizard answers each
     named call with 200 and its payload, and whose wait, apply and reset succeed:
     the answer is under test, not the run."""
     def argv_(request: pytest.FixtureRequest, root: Path) -> list[str]:
@@ -744,11 +723,9 @@ def _banked_measure_round(root: Path) -> Path:
 #: The tools whose answers are not views, and one success per answer each
 #: gives, by its ``ANSWER_SCHEMAS`` row. A room preview reads no take, so the
 #: ``--take`` its rows name must not reach their subjects.
-_OTHER_TOOLS = {"jasper-round": round_cli,
-                **dict.fromkeys((*tune_document.VERBS, *tune_run.VERBS, tune_status.VERB, tune_facts.VERB,
+_OTHER_TOOLS = {**dict.fromkeys((*tune_document.VERBS, *tune_run.VERBS, tune_status.VERB, tune_facts.VERB,
                                  *tune_apply.VERBS, tune_docs.VERB), tune)}
 _OTHER_ANSWERS: dict[str, Callable[[pytest.FixtureRequest, Path], list[str]]] = {
-    "jasper-round list": lambda request, root: ["list"],
     "facts": lambda request, root: ["facts", "--round", str(_banked_measure_round(root))],
     "measure": _round_argv(["measure", "--program", "room", "--layout", "seat_express", "--level-db", "-25",
                             "--candidates", "base"], open_session={
@@ -782,7 +759,7 @@ def test_every_other_tuning_answer_carries_the_view_envelope(
     row: str, request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """``jasper-round``, the prescriber and the run verbs answer as a view does, naming only what they read
+    """The prescriber and the run verbs answer as a view does, naming only what they read
     (ADR-0387)."""
 
     prog, *words = row.split()

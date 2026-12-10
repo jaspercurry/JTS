@@ -24,7 +24,7 @@ from jasper.active_speaker.crossover_v2.room_views import incumbent_room
 from jasper.active_speaker.measurement_programs import DRIVER_NOT_OFFERED, LAYOUT_NOT_OFFERED, POSES_NAME_A_LAYOUT
 from jasper.audio_measurement import evidence_reasons
 from jasper.bass_extension.dynamic import DYNAMIC_BASS_REFUSAL_REASONS
-from jasper.cli import _refusal, audition, mic_calibration
+from jasper.cli import _refusal, mic_calibration
 from jasper.cli import tune_run
 from jasper.cli.round_views._common import refused_by_name
 from jasper.web.correction_runtime import refusal_envelope
@@ -66,7 +66,7 @@ def test_the_web_envelope_carries_a_rows_own_action_and_never_its_templates(code
 
 
 def test_every_registry_row_offers_a_next_action_except_a_silent_auto_retry():
-    """``jasper-round`` prints a run's fault under any registry code, so a row with no action of its own
+    """``jts-tune`` prints a run's fault under any registry code, so a row with no action of its own
     needs its template's. A silent auto-retry retries by itself, and no CLI prints it."""
     assert {code for code, spec in refusal_copy.REASON_REGISTRY.items()
             if not spec.next_action and spec.template != refusal_copy.TEMPLATE_SILENT_AUTO_RETRY} == set()
@@ -159,7 +159,7 @@ _FORWARDED_CODES = {
     # ``refuse`` as ``exc.reason``, and a pinned corner's floor reaches the topology refusal as ``reason``.
     *(code.value for code in CommissioningEvidenceStoreErrorCode), *DYNAMIC_BASS_REFUSAL_REASONS,
     corner_admissibility.FC_REJECT_BELOW_DECLARED_FLOOR,
-    # ``jasper-round``'s three plan refusals carry their code as a class attribute, and its wizard client
+    # The three plan refusals carry their code as a class attribute, and the wizard client
     # answers with each ``REASON_*`` it names.
     LAYOUT_NOT_OFFERED, POSES_NAME_A_LAYOUT, DRIVER_NOT_OFFERED,
     *(value for name, value in vars(wizard_client).items() if name.startswith("REASON_")),
@@ -265,10 +265,10 @@ def test_every_code_a_gap_or_refusal_names_has_registry_copy_and_a_next_action()
     raised = _codes_raised_by_name()
     assert {"gate_sweep_mixed_graphs", evidence_reasons.TAKE_CURVES_NOT_BANKED, "alignment_no_crossover_region",
             "driver_filter_malformed", "prescription_polarity_invalid", "composition_base_required",
-            "already_banked", "baseline_config_validation_failed", "walk_refused", "not_root",
-            mic_calibration.REFUSE_NONE_REGISTERED, audition.NOT_RESTORED,
-            # Each class found by its constructor, and ``jasper-round``'s wizard fallbacks.
-            "audition_restore_failed", "authored_status_required", "candidate_malformed", "key_unset",
+            "already_banked", "baseline_config_validation_failed", "not_root",
+            mic_calibration.REFUSE_NONE_REGISTERED,
+            # Each class found by its constructor, and the wizard client's fallbacks.
+            "authored_status_required", "candidate_malformed", "key_unset",
             "not_downloaded", "round_set_unknown", "run_refused",
             # The candidate's field checks: a literal, a module constant, and a gate.
             "delay_us_invalid", "room_correction_invalid", "tweeter_unprotected",

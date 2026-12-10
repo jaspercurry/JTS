@@ -116,7 +116,7 @@ Settle structure before response. Decide topology and trims in the same document
 The rows come back in `rank` order: `rank` 1 has the smallest `flatness.rms_db`, the forecast's deviation from a flat line over `parameters.rank_band_hz` (ADR-0401).
 A predicted corner makes the shortlist; a trial measures the pick, and the same-round A/B decides.
 
-Read packet `alignment` / `alignment_verdict` (ADR-0319) for timing. Use `delay-landscape` for a prediction, then author candidate variants with the residual delay changes and compare real captures with `sudo /opt/jasper/.venv/bin/jasper-round trial`.
+Read packet `alignment` / `alignment_verdict` (ADR-0319) for timing. Use `delay-landscape` for a prediction, then author candidate variants with the residual delay changes and compare real captures with `sudo /opt/jasper/.venv/bin/jts-tune measure --tune <FP>`.
 A 10 dB branch gap limits cancellation to about 3.3 dB relative to the louder branch: `−20·log10(1 − 10^(−Δ/20))` (derivation in `tuning-methodology.md`). That reference differs from shoulder-based null depth.
 
 Cut peaks; leave dips. A broad, low-Q peak can be audible near a quarter dB;
@@ -137,7 +137,7 @@ earliest declared bounce, the wall behind the speaker included
 
 ### Document
 
-`sudo /opt/jasper/.venv/bin/jasper-round run --program speaker --layout baseline_express` collects driver
+`sudo /opt/jasper/.venv/bin/jts-tune measure --program speaker --layout baseline_express` collects driver
 fits and timing at the mark, and five spots off axis at one sweep per driver,
 in one round (ADR-0435); `baseline_full` adds poses. Room evidence comes
 from a room round (`room/seat`) or a rear seat round (`rear/seat`).
@@ -151,9 +151,9 @@ A document that states only speaker sections is applied with no preview and no t
 ([ADR-0449](adr/0449-a-speaker-change-applies-without-a-preview-by-default.md)). Preview it only when
 a forecast could change your choice: `check --preview` reads woofer, tweeter and sum from one take, so
 it needs a `branches/express` take of the document's base
-(`sudo /opt/jasper/.venv/bin/jasper-round run --program branches/express --candidates <base-FP> --wait`),
+(`sudo /opt/jasper/.venv/bin/jts-tune measure --program branches/express --candidates <base-FP>`, then `jts-tune wait`),
 and a `speaker/mark` round refuses it as `round_role_not_recorded`. Trial it
-(`sudo /opt/jasper/.venv/bin/jasper-round trial <FP>`, each candidate whole
+(`sudo /opt/jasper/.venv/bin/jts-tune measure --tune <FP>`, each candidate whole
 at the mark, `speaker/mark`) only when a measured comparison could change your choice
 ([ADR-0444](adr/0444-a-speaker-trial-is-optional-and-plays-its-whole-candidate.md)). A document with a room, bass or rear section trials that program against base
 ([runbook](tuning-operator-runbook.md#the-loop), step 1). Add a variant only when its answer could
@@ -483,7 +483,7 @@ A low band below the first room mode can carry rumble without hurting
 the model in the cancellation band.
 
 After a preview predicts the wall-ward null, play the candidates:
-`sudo /opt/jasper/.venv/bin/jasper-round run --program rear/express --layout rear_behind --candidates base,<a>,<b>,<rear-muted>`
+`sudo /opt/jasper/.venv/bin/jts-tune measure --program rear/express --layout rear_behind --candidates base,<a>,<b>,<rear-muted>`
 uses two person-held poses, in front and behind the cabinet. Read the `behind`
 row's `bands[].change_db` only, against rear-muted next to the preview's;
 `late_energy` has no meaning there (no direct arrival behind the cabinet).
@@ -502,7 +502,7 @@ with `rear_muted: true` and `front.filters` (Peaking or Lowshelf, inside
 the +6 dB chain cap) that put its previewed curve on tune A's from 30 to
 350 Hz at the 0° position (`check --preview`, `figures.predicted`; `--vary`
 the filter gains), `save` it, and trial both in ONE round:
-`sudo /opt/jasper/.venv/bin/jasper-round trial <A fp> --candidates base,<A fp>,<off fp> --wait`. Keep
+`sudo /opt/jasper/.venv/bin/jts-tune measure --tune <A fp> --candidates base,<A fp>,<off fp>`, then `jts-tune wait`. Keep
 the pair when `low_bass` and `band_level_db` agree within about 1 dB at each
 seat.
 
@@ -523,15 +523,15 @@ current after the apply under ADR-0437 (#6227 B3b, staleness per set).
 This is the default loop for a cardioid box; change its spots, takes or trials when a question needs it.
 Keep the cabinet at its wall.
 
-1. At the mark, run `sudo /opt/jasper/.venv/bin/jasper-round run --program speaker --wait`.
+1. At the mark, run `sudo /opt/jasper/.venv/bin/jts-tune measure --program speaker`, then `jts-tune wait`.
    Fit and apply the speaker there (no preview and no trial by default). Declare the rear seed's inputs: "Front-to-rear woofer spacing (mm)" under Driver details, and "Cabinet back to wall (m)", "Cabinet depth (m)" and "Toe-in (degrees)" in the placement form; while one is missing, a `rear/pair` run refuses `rear_seed_geometry_undeclared` when it opens, before any sound. Then take the pair model, one `rear/pair` take at the mark:
-   `sudo /opt/jasper/.venv/bin/jasper-round run --program rear --wait`.
+   `sudo /opt/jasper/.venv/bin/jts-tune measure --program rear`, then `jts-tune wait`.
 2. Read the seed: `schema rear_calibration --round <pair-round> --detail` carries it as `seed`, or a gap that names why there is none and is not a document to copy. Preview it, with no sound:
    `sudo /opt/jasper/.venv/bin/jts-tune check <seed-doc> --preview --round <pair-round>`.
    Only if it misses, add `--vary '<path>=<value>,<value>' --out-dir <variants-dir>` and take the best variant.
    Compose it (its `base` is `saved`):
    `sudo /opt/jasper/.venv/bin/jts-tune save <doc> --round <pair-round>`.
-3. Trial it at the seats: `sudo /opt/jasper/.venv/bin/jasper-round trial <seed-fp> --wait` plays `rear/seat`,
+3. Trial it at the seats: `sudo /opt/jasper/.venv/bin/jts-tune measure --tune <seed-fp>`, then `jts-tune wait`, plays `rear/seat`,
    the base and the seed at three seats with bass and room off. On a first build the base plays no rear
    stage, so it is the rear-off reference. On a re-tune the base plays the applied rear stage: for a rear-off
    reference, compose a copy with `rear_muted: true` and add `--candidates base,<seed-fp>,<muted-fp>`.
@@ -545,8 +545,8 @@ Keep the cabinet at its wall.
    in-room document (room, and bass if wanted; its `base` is `saved`), then preview and compose it on that set:
    `sudo /opt/jasper/.venv/bin/jts-tune save <room-doc> --round <seat-round> --set <chosen-set-id>`.
    When rear off won, the in-room round first measures the speaker as applied
-   (`sudo /opt/jasper/.venv/bin/jasper-round run --program room --wait`); compose on its base set.
-5. Trial it: `sudo /opt/jasper/.venv/bin/jasper-round trial <document-fp> --wait`.
+   (`sudo /opt/jasper/.venv/bin/jts-tune measure --program room`, then `jts-tune wait`); compose on its base set.
+5. Trial it: `sudo /opt/jasper/.venv/bin/jts-tune measure --tune <document-fp>`, then `jts-tune wait`.
    If its packet supports adoption, run `sudo /opt/jasper/.venv/bin/jts-tune apply <document-fp>`.
 
 Takes: **1 + 6 + 6** when the seed wins — one pair take at the mark, the base and the seed at three seats,
@@ -584,7 +584,7 @@ rows, then `across_positions`: per-figure median, worst value and
 
 `room-grade` across this trial's candidate sets is not a candidate comparison:
 rear weight also changes band level. For a plain box, skip the rear pair and
-rear variants; use `sudo /opt/jasper/.venv/bin/jasper-round run --program room --wait`,
+rear variants; use `sudo /opt/jasper/.venv/bin/jts-tune measure --program room`, then `jts-tune wait`,
 then compose the room fit with `--set`, trial it and apply the chosen document.
 
 ## Five rules that hold everywhere

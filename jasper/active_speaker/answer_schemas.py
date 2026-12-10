@@ -1,11 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Jasper Curry
 # SPDX-License-Identifier: Apache-2.0
 
-"""The answer version of each tuning answer that no artifact row names (ADR-0387).
-
-It imports nothing: ``jasper-round list`` reads its row, and must list a
-Pi Zero's rounds without loading the view stack (ADR-0226).
-"""
+"""The answer version of each tuning answer that no artifact row names (ADR-0387). It imports nothing."""
 
 #: Keyed by command; a ``jts-tune`` verb's omits ``jts-tune``, and a view's ``jts-tune view``. A view that writes
 #: an artifact answers under that artifact's row instead (ADR-0344 §4).
@@ -35,5 +31,4 @@ ANSWER_SCHEMAS = {
     "setup mic": "jts_setup_mic/1",
     "setup profile": "jts_setup_profile/1",
     "note": "jts_note/1",
-    "jasper-round list": "jts_round_list/2",
 }

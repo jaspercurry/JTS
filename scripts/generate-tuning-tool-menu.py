@@ -176,10 +176,7 @@ END_MARKER = "<!-- END GENERATED TOOL MENU -->"
 # the happy path's own order. Widening this list is a deliberate edit, not
 # something the generator infers.
 TUNING_TOOL_MODULES: tuple[str, ...] = (
-    "jasper.cli.angle_capture",
-    "jasper.cli.round",
     "jasper.cli.tune",
-    "jasper.cli.audition",
 )
 
 

@@ -20,13 +20,13 @@ from jasper.active_speaker.measurement_programs import PURPOSES, available_prese
 from jasper.active_speaker.round_catalog import round_calls
 from jasper.active_speaker.round_view_artifacts import CATALOG, PROG, READS, READS_LAPTOP, bookkeeping_views
 from jasper.active_speaker.tuning_calls import TUNE, tune_call
-from jasper.cli import round as round_cli, round_views, tune
+from jasper.cli import round_views, tune
 from tests.crossover_v2_banked_round import bank_seat_round, located_calls
 from tests.run_manifest_fixture import write_manifest
 from tests.test_round_views_rear import packet_of
 
 ROOT = Path(__file__).resolve().parents[1]
-_PARSERS = {TUNE: tune.build_parser(), round_cli.PROG: round_cli.build_parser()}
+_PARSERS = {TUNE: tune.build_parser()}
 
 
 def _subcommands(parser: argparse.ArgumentParser) -> argparse._SubParsersAction:

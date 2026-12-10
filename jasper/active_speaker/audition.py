@@ -2,10 +2,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Listen to the applied speaker at a reduced DSP layer, and always get it back.
+"""Compare the applied speaker with its rear output muted, and always get it back.
 
-Layer semantics, the crash-safety argument and the rejected alternatives are
-ADR-0193's; see ADR-0329 for rear comparison. The one fact worth repeating at
+The crash-safety argument is ADR-0193's; the rear comparison is ADR-0329's. The one fact worth repeating at
 the call sites below, because every function here depends on it: the swap is
 ``set_active_config_raw``, which leaves CamillaDSP's persisted
 ``config_file_path`` alone, so a restart, a reboot or a ``kill -9`` of the owner
@@ -23,16 +22,12 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from dataclasses import replace
-from collections.abc import Mapping, Sequence
 from typing import Any, Callable
 
-from jasper.active_speaker.graph_types import GRAPH_APPROVED_ACTIVE_RUNTIME
 from jasper.active_speaker.restore_wait import attempt_graph_restore, resilient_restore
 from jasper.platform.atomic_io import atomic_write_json
 from jasper.audio_control.camilla import CamillaUnavailable
 from jasper.platform.log_event import log_event
-from jasper.sound.settings import saved_sound_layers
 from jasper.sound.live_edit import dump_graph_yaml, load_graph_yaml, plan_live_edit_for
 from jasper.active_speaker.rear_calibration import rear_stage_gain_name
 from jasper.active_speaker.audition_claim import AUDITION_WRITE, clear_audition_state
@@ -40,12 +35,10 @@ from jasper.active_speaker.state_paths import audition_state_path, baseline_conf
 
 logger = logging.getLogger(__name__)
 
-AUDITION_LAYER_BASELINE = "baseline"
 AUDITION_LAYER_FULL = "full"
 AUDITION_LAYER_REAR_COMPARE = "rear_compare"
 # Bound the runtime-only loudness-match attenuation; see ADR-0329.
 MAX_COMPARE_TRIM_DB = 6.0
-AUDITION_LAYERS = (AUDITION_LAYER_BASELINE, AUDITION_LAYER_FULL)
 
 # The walked-away bound, matching session_volume_plan's own wall-clock ceiling.
 # Applies to both foreground and web owners (ADR-0329).
@@ -60,7 +53,6 @@ REFUSE_NO_APPLIED_PROFILE = "audition_no_applied_profile"
 REFUSE_PROFILE_DISPLACED = "audition_applied_profile_displaced"
 REFUSE_MEASUREMENT_ACTIVE = "audition_measurement_session_active"
 REFUSE_NO_DURABLE_ANCHOR = "audition_no_durable_anchor"
-REFUSE_EMIT = "audition_emit_refused"
 REFUSE_LOAD = "audition_load_refused"
 REFUSE_RESTORE = "audition_restore_failed"
 REFUSE_NO_REAR_STAGE = "audition_no_rear_stage"
@@ -68,27 +60,15 @@ REFUSE_REAR_MUTED = "audition_rear_muted_in_tune"
 REFUSE_MALFORMED_GRAPH = "audition_malformed_graph"
 REFUSE_RUNNING_GRAPH_DIFFERS = "audition_running_graph_differs"
 
-# Played THROUGH the graph that was just swapped in, so the announcement is also
-# a liveness proof. A silent wrong-graph state is the failure mode this door has.
-AUDITION_REDUCED_CUE_SLUG = "audition_reduced_graph"
-AUDITION_RESTORED_CUE_SLUG = "audition_full_graph"
-
 END_DEADLINE = "deadline"
 END_SUPERSEDED = "superseded"
 END_INTERRUPTED = "interrupted"
 
-
-CueSender = Callable[[str], None]
-
 __all__ = [
     "AUDITION_DEADLINE_S",
-    "AUDITION_LAYERS",
-    "AUDITION_LAYER_BASELINE",
     "AUDITION_LAYER_FULL",
     "AuditionRefused",
-    "build_reduced_yaml",
     "hold_audition",
-    "level_give_back_db",
     "read_audition_state",
     "start_audition",
     "stop_audition",
@@ -122,7 +102,7 @@ def read_audition_state(path: str | Path | None = None) -> dict[str, Any] | None
         not isinstance(payload, dict)
         or payload.get("kind") != AUDITION_STATE_KIND
         or payload.get("schema_version") != AUDITION_SCHEMA_VERSION
-        or payload.get("layer") not in (AUDITION_LAYER_BASELINE, AUDITION_LAYER_REAR_COMPARE)
+        or payload.get("layer") != AUDITION_LAYER_REAR_COMPARE
         or not isinstance(payload.get("token"), str)
         or type(payload.get("owner_pid")) is not int
         or payload.get("state") not in (None, "on", "off")
@@ -181,77 +161,6 @@ def _refuse_if_graph_is_claimed() -> None:
     refusal = live_measurement_session(action="auditioning")
     if refusal is not None:
         raise AuditionRefused(REFUSE_MEASUREMENT_ACTIVE, refusal)
-
-
-def build_reduced_yaml(
-    topology: Any,
-    *,
-    applied_profile: dict[str, Any],
-) -> tuple[str | None, list[dict[str, str]]]:
-    """Compile the applied candidate without driver linearization or blend EQ."""
-    from jasper.active_speaker.candidate_bank import CandidateBankRefusal  # lazy: candidate lookup boundary
-    from .candidate_parts import candidate_from_applied_profile  # lazy: audition-only graph compilation
-    from .measurement_emit import compile_tuning_graph, load_tuning_declaration  # lazy: audition-only graph compilation
-
-    try:
-        declaration = load_tuning_declaration(topology)
-        candidate = replace(candidate_from_applied_profile(topology, applied_profile), linearization={}, blend_correction=())
-        preference_filters, trim_db = saved_sound_layers()
-        return compile_tuning_graph(declaration, candidate=candidate,
-            preference_filters=preference_filters, output_trim_db=trim_db), []
-    except (CandidateBankRefusal, OSError, ValueError) as exc:
-        return None, [{"severity": "blocker", "code": getattr(exc, "code", "audition_compile_failed"), "message": str(exc)}]
-
-
-def level_give_back_db(
-    full_text: str, reduced_text: str, applied_profile: Mapping[str, Any],
-) -> tuple[float, float]:
-    """How much LOUDER the baseline layer can play than the full graph, and how
-    much QUIETER it plays elsewhere, dB, each floored at 0.
-
-    Two terms, and neither is modelled:
-
-    * the full graph's written charge less the reduced graph's, which comes
-      back broadband when the stages go — often ``0.0``, because a boost the
-      rest of the graph already nets is charged nothing (ADR-0385), and
-      negative when a dropped cut netted a boost the reduced graph charges; and
-    * the DEEPEST single cut the two dropped stages carry, read off the
-      profile, which comes back in that filter's own band. This is the larger
-      term in practice, and the one a "give back the headroom" reading of this
-      reduction would miss.
-
-    Two numbers, because summed into one a negative first term cancels the cut
-    and hides a layer that plays quieter everywhere else.
-
-    Not a bound on the sum: two cuts overlapping in one band give back more
-    than the deeper of them. It does not need to be a bound — the ceiling is
-    structural rather than arithmetic. The reduced graph IS the speaker's
-    pre-linearization baseline, the graph it was commissioned and measured
-    through, and this reduction changes no trim, no crossover, no protection
-    filter, no limiter and not the 0 dB ``volume_limit``. These numbers are a
-    disclosure so the owner knows the A/B is not level-matched.
-    """
-
-    from jasper.active_speaker.baseline_profile import (  # lazy: import cost — jasper-control and jasper-web load this module
-        profile_blend_correction,
-        profile_linearization,
-    )
-    from jasper.active_speaker.program_headroom import written_headroom_db  # lazy: import cost — jasper-control and jasper-web load this module
-
-    dropped: list[Any] = []
-    for filters in profile_linearization(applied_profile).values():
-        if isinstance(filters, Sequence) and not isinstance(filters, (str, bytes)):
-            dropped.extend(filters)
-    dropped.extend(profile_blend_correction(applied_profile) or ())
-    cuts = [
-        -float(entry["gain"])
-        for entry in dropped
-        if isinstance(entry, Mapping)
-        and isinstance(entry.get("gain"), (int, float))
-        and float(entry["gain"]) < 0.0
-    ]
-    broadband_db = written_headroom_db(full_text) - written_headroom_db(reduced_text)
-    return max(0.0, broadband_db + max(cuts, default=0.0)), max(0.0, -broadband_db)
 
 
 async def _swap_running_graph(cam: Any, yaml_text: str, *, refusal: str) -> None:
@@ -347,39 +256,21 @@ async def _durable_anchor(cam: Any) -> str:
 async def start_audition(
     *,
     cam: Any,
-    layer: str = AUDITION_LAYER_BASELINE,
     compare_state: str = "on",
     trim_db: float = 0.0,
     state_path: str | Path | None = None,
-    play_cue: CueSender | None = None,
     clock: Callable[[], float] = time.time,
 ) -> dict[str, Any]:
-    """Put ``layer`` on the speaker and record who owns the swap.
+    """Put the rear compare on the speaker (``off`` mutes the rear) and record who owns the swap."""
 
-    ``full`` is the durable graph, so asking for it is the restore — one code
-    path, not a second one that could drift from :func:`stop_audition`.
-    """
-
-    if layer not in (*AUDITION_LAYERS, AUDITION_LAYER_REAR_COMPARE):
-        raise ValueError(f"unknown audition layer: {layer!r}")
-    compare = layer == AUDITION_LAYER_REAR_COMPARE
-    if compare and compare_state not in {"on", "off"}:
+    if compare_state not in {"on", "off"}:
         raise ValueError("invalid compare state")
-    if layer == AUDITION_LAYER_FULL:
-        return await stop_audition(
-            cam=cam, state_path=state_path, play_cue=play_cue
-        )
 
     from jasper.active_speaker.baseline_profile import (  # lazy: import cost — jasper-control and jasper-web load this module
         applied_profile_displacement,
         load_applied_baseline_profile_state,
     )
-    from jasper.active_speaker.graph.bass_extension import (  # lazy: import cost — jasper-control and jasper-web load this module
-        desired_graph_approved,
-        prove_desired_graph,
-    )
     from jasper.dsp_control.dsp_apply import dsp_writer_lock  # lazy: test_active_speaker_audition patches dsp_apply.dsp_writer_lock
-    from jasper.audio_routes.output_topology_store import load_output_topology  # lazy: test_active_speaker_audition pins the store lookup
 
     _refuse_if_graph_is_claimed()
     applied = load_applied_baseline_profile_state()
@@ -397,7 +288,6 @@ async def start_audition(
             f"({displaced}); reapply the speaker profile before auditioning",
         )
 
-    topology = load_output_topology()
     # The same writer boundary and the same way of naming it as the ordinary
     # apply, so an audition and a /sound save serialize against each other.
     async with dsp_writer_lock(
@@ -406,37 +296,14 @@ async def start_audition(
         _refuse_if_graph_is_claimed()
         anchor = await _durable_anchor(cam)
         anchor_text = Path(anchor).read_text(encoding="utf-8")
-        live = read_audition_state(state_path)
-        if compare and (not live or live["layer"] != AUDITION_LAYER_REAR_COMPARE):
+        if read_audition_state(state_path) is None:
             if (await plan_live_edit_for(cam, anchor_text)).method != "unchanged":
                 raise AuditionRefused(REFUSE_RUNNING_GRAPH_DIFFERS,
                     "An unsaved EQ draft or another live edit is playing. Save or leave it, then compare.")
-        yaml_text, issues = (rear_compare_yaml(
-            anchor_text,
-            rear_muted=compare_state == "off", trim_db=trim_db,
-        ), []) if compare else build_reduced_yaml(
-            topology, applied_profile=applied
-        )
-        if yaml_text is None or issues:
-            detail = "; ".join(
-                str(issue.get("message") or issue.get("code")) for issue in issues
-            ) or "the applied profile could not be re-emitted"
-            raise AuditionRefused(REFUSE_EMIT, detail)
-        # Re-proved here rather than trusted from the emitter, exactly as
-        # `jasper-active-speaker baseline-reemit` does before it writes a byte.
-        graph = None if compare else prove_desired_graph(
-            topology, yaml_text, snapshot=applied.get("recomposition_snapshot"),
-        )
-        if graph is not None and not desired_graph_approved(graph):
-            raise AuditionRefused(
-                REFUSE_EMIT,
-                f"the reduced graph did not re-prove as "
-                f"{GRAPH_APPROVED_ACTIVE_RUNTIME} (got {graph.classification})",
-            )
-        louder_db, quieter_db = (None, None) if compare else level_give_back_db(anchor_text, yaml_text, applied)
+        yaml_text = rear_compare_yaml(anchor_text, rear_muted=compare_state == "off", trim_db=trim_db)
         # A swap that TOOK but was never recorded is the one state nothing
         # would put back: no record means no owner, no deadline, and
-        # `jasper-audition status` has nothing to disclose. Undoing it here
+        # `/state` has nothing to disclose. Undoing it here
         # costs a redundant reload on the paths where nothing was loaded at
         # all, which is the cheaper mistake.
         armed = False
@@ -451,17 +318,13 @@ async def start_audition(
                 "kind": AUDITION_STATE_KIND,
                 "schema_version": AUDITION_SCHEMA_VERSION,
                 "token": uuid.uuid4().hex,
-                "layer": layer,
-                "state": compare_state if compare else None,
+                "layer": AUDITION_LAYER_REAR_COMPARE,
+                "state": compare_state,
                 "owner_pid": os.getpid(),
                 "expires_at": started_at + AUDITION_DEADLINE_S,
                 "started_at": started_at,
                 "deadline_at": started_at + AUDITION_DEADLINE_S,
                 "entry_config_path": anchor,
-                # Disclosed, never compensated: compensating would move a trim,
-                # and identical trims are what makes the A/B mean anything.
-                "louder_than_full_db": louder_db,
-                "quieter_than_full_db": quieter_db,
             }
             atomic_write_json(audition_state_path(state_path), state)
             armed = True
@@ -474,13 +337,10 @@ async def start_audition(
         "active_speaker.audition",
         action="start",
         result="swapped",
-        layer=layer,
+        layer=AUDITION_LAYER_REAR_COMPARE,
         deadline_at=f"{state['deadline_at']:.0f}",
-        louder_than_full_db=state["louder_than_full_db"],
-        quieter_than_full_db=state["quieter_than_full_db"],
         entry_config_path=anchor,
     )
-    _send_cue(play_cue, AUDITION_REDUCED_CUE_SLUG)
     return {"status": "auditioning", **state}
 
 
@@ -488,7 +348,6 @@ async def stop_audition(
     *,
     cam: Any,
     state_path: str | Path | None = None,
-    play_cue: CueSender | None = None,
     expect_token: str | None = None,
 ) -> dict[str, Any]:
     """Put the durable graph back now. Idempotent.
@@ -522,11 +381,11 @@ async def stop_audition(
         if expect_token is not None:
             live = read_audition_state(state_path)
             if live is None or live.get("token") != expect_token:
-                return {"status": "superseded", "layer": AUDITION_LAYER_BASELINE}
+                return {"status": "superseded"}
         anchor = await _durable_anchor(cam)
         took_effect, message = await _restore_verdict(cam, anchor)
         if not took_effect:
-            # The record stays on disk on purpose: `jasper-audition status`
+            # The record stays on disk on purpose: `/state`
             # keeps disclosing that the speaker is not on its applied graph,
             # and the next `stop` has something to retry against.
             log_event(
@@ -558,7 +417,6 @@ async def stop_audition(
         layer=AUDITION_LAYER_FULL,
         entry_config_path=anchor,
     )
-    _send_cue(play_cue, AUDITION_RESTORED_CUE_SLUG)
     return {
         "status": "restored",
         "layer": AUDITION_LAYER_FULL,
@@ -571,7 +429,6 @@ async def hold_audition(
     *,
     cam: Any,
     state_path: str | Path | None = None,
-    play_cue: CueSender | None = None,
     clock: Callable[[], float] = time.time,
     sleep: Callable[[float], Any] = asyncio.sleep,
 ) -> str:
@@ -615,36 +472,9 @@ async def hold_audition(
                 stop_audition(
                     cam=cam,
                     state_path=state_path,
-                    play_cue=play_cue,
                     expect_token=token,
                 )
             )
-
-
-def _send_cue(play_cue: CueSender | None, slug: str) -> None:
-    """Announce the layer change, best-effort. A missing cue never fails a swap.
-
-    The catch set is the daemon-reachability family the control client raises —
-    ``ControlError`` is a ``RuntimeError``, an unreachable socket is an
-    ``OSError``, a non-JSON body is a ``ValueError``. A cue that cannot be
-    spoken is worth a warning; it is never worth failing a graph that already
-    swapped.
-    """
-
-    if play_cue is None:
-        return
-    try:
-        play_cue(slug)
-    except (OSError, RuntimeError, ValueError) as exc:
-        log_event(
-            logger,
-            "active_speaker.audition",
-            level=logging.WARNING,
-            action="cue",
-            result="failed",
-            slug=slug,
-            error=type(exc).__name__,
-        )
 
 
 async def set_compare_state(state: str, *, cam: Any, trim_db: float) -> dict[str, Any]:
@@ -653,8 +483,7 @@ async def set_compare_state(state: str, *, cam: Any, trim_db: float) -> dict[str
     try:
         if state == "normal":
             return await stop_audition(cam=cam)
-        return await start_audition(cam=cam, layer=AUDITION_LAYER_REAR_COMPARE,
-                                    compare_state=state, trim_db=trim_db)
+        return await start_audition(cam=cam, compare_state=state, trim_db=trim_db)
     except CamillaUnavailable as exc:
         raise AuditionRefused(REFUSE_LOAD, "CamillaDSP could not load the comparison.") from exc
 

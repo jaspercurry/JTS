@@ -525,7 +525,6 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
     },
     ("speaker_setup", "Review the protected speaker graph.", "/sound/speaker/"): {
         "audition_applied_profile_displaced": "The saved applied tune is not the one the speaker plays.",
-        "audition_emit_refused": "The reduced graph could not be built, or it failed its safety check.",
         "audition_malformed_graph": "The applied graph is malformed, so no comparison can be built.",
         "audition_no_rear_stage": "The applied graph has no single rear stage to compare.",
         "audition_running_graph_differs": "An unsaved EQ draft or another live edit is playing, so no comparison can start.",
@@ -650,7 +649,6 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
         "unknown_voice": "The provider offers no voice with that name.",
         "unusable_value": "The value holds a character that a settings file cannot store.",
         "usage": "The call names an argument the tool does not take, or leaves out one it needs.",
-        "walk_refused": "The settle time is under the floor a landed arm needs, or the poll interval is not above zero.",
     },
     ("check_settings_file", "Check the settings file"): {
         "save_failed": "The setting could not be written to its file.",
@@ -671,8 +669,7 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
         "run_refused": "The speaker refused to open the run.",
         "status_unavailable": "The speaker gave no run status.",
     },
-    ("stop_audition", "Put the full graph back with jasper-audition stop"): {
-        "audition_not_restored": "The audition ended, and the speaker is not back on its full graph.",
+    ("stop_audition", "Set the rear compare back to Normal on the speaker page"): {
         "audition_restore_failed": "The reduced graph still plays, and the applied graph did not reload.",
     },
     ("name_set", "Name a set this round banked"): {
