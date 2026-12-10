@@ -38,7 +38,7 @@ from .crossover_v2.evidence_packet import (
     packet_feature_classifications, round_evidence,
 )
 from .crossover_v2.refusal_copy import (
-    REASON_MEASURE_SPL_CALIBRATION_REQUIRED, REASON_MEASUREMENT_BASELINE_UNAVAILABLE, SETUP_CALLS,
+    REASON_MEASURE_SPL_CALIBRATION_REQUIRED, SAVE_STARTING_TUNE, SETUP_CALLS,
 )
 from .crossover_v2.round_inputs import (
     RoundInputs, banked_round_of, latest_banked_rounds, recent_round_sessions, round_inputs,
@@ -307,7 +307,7 @@ class _Speaker:
             calls.append(_needs_round(program, f"{program} needs a new round ({action['reason_code']}); its first "
                                                f"run is {plan.preset} at {plan.layout}"))
         if self.base.get("person_saves_tune_at"):
-            calls[0] = {**calls[0], "person": SETUP_CALLS[REASON_MEASUREMENT_BASELINE_UNAVAILABLE].person}
+            calls[0] = {**calls[0], "person": SAVE_STARTING_TUNE}
         # A banked round that waits for its document is the work at hand; setup calls are for the next run.
         return ([*calls, *setup] if set_id or round_dir else [*setup, *calls])[:MAX_NEXT]
 

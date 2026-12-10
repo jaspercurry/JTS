@@ -1281,9 +1281,10 @@ _GEOMETRY_SET = SetupCall(
     f"{SEARCH_T_MAX_MS:g} ms with its band marked room_undeclared: the flags that declare it",
     "measure, from the floor, the speaker's acoustic-centre height and the microphone capsule's height, and the "
     "horizontal distance between them")
+SAVE_STARTING_TUNE = f"first finish the speaker on its {SPEAKER_SETUP_PAGE_PATH} page and save its starting tune there"
 _SAVE_STARTING_TUNE = SetupCall(
     (TUNE, "status"), "names the base a run can start from, or the page where the person saves the starting tune",
-    f"first finish the speaker on its {SPEAKER_SETUP_PAGE_PATH} page and save its starting tune there")
+    SAVE_STARTING_TUNE)
 #: The codes that mean setup is missing, and the call each names in place of any other (ADR-0460 §6).
 SETUP_CALLS: dict[str, SetupCall] = {
     REASON_MEASUREMENT_BASELINE_UNAVAILABLE: _SAVE_STARTING_TUNE,
