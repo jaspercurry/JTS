@@ -475,7 +475,8 @@ def _fit_bass(args: argparse.Namespace, raw_brief: Any) -> int:
         breach = bass_breach(probe)
         lead = (_box_lead(args) if str(breach.get("at", "")).startswith("linkwitz_transform.source")
                 else ((TUNE, "fit", "bass", *_again(args)), "the price list: the targets this source allows"))
-        return failed(EXIT_REFUSED, exc.reason, str(exc), code=exc.reason, evidence={"section": "bass", **breach},
+        return failed(EXIT_REFUSED, exc.reason, str(exc), code=exc.reason,
+                      evidence={"section": "bass", "field": exc.field, **breach},
                       next_call=lead)
     on = [*_on(args, {}), *(("--root", args.root) if args.root else ())]
     advisories = sealed_advisories(enclosures)

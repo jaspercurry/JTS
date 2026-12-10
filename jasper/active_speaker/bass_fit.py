@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import math
+import operator
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, fields
 from typing import Any, NamedTuple
@@ -25,7 +26,7 @@ from jasper.platform.speaker_layout import measurement_target_id
 
 from .crossover_v2.bass_prescription import ADVISED_RANGES
 from .crossover_v2.position_cycle import curve_band, measured_curve_band
-from .crossover_v2.room_fit import BriefRefused, From, brief_number
+from .crossover_v2.room_fit import BriefRefused, From
 from .design_inputs import declared_by_target
 from .measurement_bass import qualified_bins
 from .output_contract import bass_extension_output_indexes, classify_output_contract
@@ -161,24 +162,18 @@ def bass_brief(raw: Any) -> dict[str, Any]:
         raise BriefRefused(unknown[0], f"unknown brief field(s): {', '.join(map(str, unknown))}", {"valid": list(BASS_BRIEF)})
     brief = {"source": raw.get("source", "median"), "target_q": raw.get("target_q", BASS_BRIEF["target_q"][1]),
              **{key: raw[key] for key in BASS_BRIEF if key in raw and key not in ("source", "target_q")}}
-    for key in BASS_BRIEF.keys() - {"source", "threshold_dbfs"}:
-        if key in brief and not brief_number(key, brief[key]) > 0:
-            raise BriefRefused(key, f"{key} must be above 0", {"value": brief[key], "limit": 0})
-    if "threshold_dbfs" in brief:
-        number = brief["threshold_dbfs"]
-        if isinstance(number, bool) or not isinstance(number, (int, float)) or not math.isfinite(number):
-            raise BriefRefused("threshold_dbfs", "threshold_dbfs must be a finite number")
-        if number > COMPRESSOR_THRESHOLD_DBFS_MAX:
-            raise BriefRefused("threshold_dbfs", "threshold_dbfs is above full scale",
-                               {"value": number, "limit": COMPRESSOR_THRESHOLD_DBFS_MAX})
     source = brief["source"]
-    shapes = ({"take"}, {"hz", "q"})
-    if source != "median" and not (isinstance(source, Mapping) and set(source) in shapes):
+    if source != "median" and not (isinstance(source, Mapping) and set(source) in ({"take"}, {"hz", "q"})):
         raise BriefRefused("source", 'source is "median", {"take": ...} or {"hz": ..., "q": ...}',
                            {"valid": ["median", {"take": "<id start>"}, {"hz": "<hz>", "q": "<q>"}]})
-    if isinstance(source, Mapping) and "hz" in source:
-        for key in ("hz", "q"):
-            brief_number(f"source.{key}", source[key])
+    numbers = {key: brief[key] for key in BASS_BRIEF.keys() - {"source"} if key in brief}
+    numbers.update({f"source.{key}": source[key] for key in ("hz", "q")} if isinstance(source, Mapping) and "hz" in source else {})
+    for key, value in numbers.items():
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            raise BriefRefused(key, f"{key} must be a finite number")
+        limit = COMPRESSOR_THRESHOLD_DBFS_MAX if key == "threshold_dbfs" else 0.0
+        if value > limit if key == "threshold_dbfs" else value <= limit:
+            raise BriefRefused(key, f"{key} is outside its range", {"value": value, "limit": limit})
     return brief
 
 
@@ -240,17 +235,11 @@ def bass_ladder(source: Mapping[str, Any], brief: Mapping[str, Any]) -> list[lis
 
 
 def bass_breach(section: Mapping[str, Any]) -> dict[str, Any]:
-    """Where a section the descriptor refuses breaks its bound: the field, its value and the bound, from the
-    descriptor's own constants (it names only the field)."""
+    """Where a transform the descriptor refuses breaks its bound: the field, its value and the bound, from the
+    descriptor's own constants (its refusal names only the field)."""
     shape = section["linkwitz_transform"]
-    bounds = (("linkwitz_transform.source_q", shape["source_q"], ">", dynamic.LINKWITZ_Q_MAX, "Q"),
-              ("linkwitz_transform.target_q", shape["target_q"], ">", dynamic.LINKWITZ_Q_MAX, "Q"),
-              ("linkwitz_transform.source_hz", shape["source_hz"], ">", LINKWITZ_SOURCE_HZ_MAX, "Hz"),
-              ("linkwitz_transform.target_hz", shape["target_hz"], ">=", shape["source_hz"], "Hz"),
-              ("linkwitz_transform.target_hz", shape["target_hz"], "<", dynamic.LINKWITZ_TARGET_HZ_MIN, "Hz"),
-              ("detector_lowpass_hz", section["detector_lowpass_hz"], ">", dynamic.DETECTOR_CORNER_HZ_MAX, "Hz"),
-              ("delta_highpass_hz", section["delta_highpass_hz"], ">=", section["detector_lowpass_hz"], "Hz"),
-              ("delta_highpass_hz", section["delta_highpass_hz"], "<", dynamic.DELTA_HIGHPASS_HZ_MIN, "Hz"))
-    broken = {">": lambda a, b: a > b, ">=": lambda a, b: a >= b, "<": lambda a, b: a < b}
-    return next(({"at": at, "value": value, "limit": limit, "unit": unit} for at, value, op, limit, unit in bounds
-                 if broken[op](value, limit)), {})
+    bounds = (("source_q", operator.gt, dynamic.LINKWITZ_Q_MAX, "Q"), ("target_q", operator.gt, dynamic.LINKWITZ_Q_MAX, "Q"),
+              ("source_hz", operator.gt, LINKWITZ_SOURCE_HZ_MAX, "Hz"), ("target_hz", operator.ge, shape["source_hz"], "Hz"),
+              ("target_hz", operator.lt, dynamic.LINKWITZ_TARGET_HZ_MIN, "Hz"))
+    return next(({"at": f"linkwitz_transform.{name}", "value": shape[name], "limit": limit, "unit": unit}
+                 for name, broken, limit, unit in bounds if broken(shape[name], limit)), {})
