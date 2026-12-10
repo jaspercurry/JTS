@@ -197,11 +197,6 @@ def _bank(store: BankedRecordStore, *records: Mapping[str, Any]) -> None:
     asyncio.run(_run())
 
 
-def _state() -> dict[str, Any]:
-    """The flow state a bank drops beside the bundle."""
-    return {"session_id": _CAPTURE_SESSION_ID}
-
-
 def store_banked_evidence(round_dir: Path) -> Exception | None:
     """Store a fixture round's evidence in its ``packet.json``, keeping what the
     file already holds, as ``round_packet.write_round_packet`` names it."""
@@ -543,9 +538,6 @@ def bank_measure_round(
     )
     # Every take of a speaker round states its purpose, as the executor stamps it.
     _bank(store, *({**take, "measurement_purpose": measurement_programs.PURPOSE_SPEAKER} for take in takes))
-    (round_dir / "state.json").write_text(
-        json.dumps(_state())
-    )
     write_manifest(round_dir, program="room" if name == "r3-seat" else "speaker")
     return round_dir
 
@@ -584,7 +576,6 @@ def bank_verify_round(
             **stamp,
         ),
     )
-    (round_dir / "state.json").write_text(json.dumps(_state()))
     write_manifest(round_dir, program="room" if name == "r3-seat" else "speaker")
     return round_dir
 
@@ -651,9 +642,6 @@ def bank_seat_round(
             ), **_seat_capture(store, program, stop.index, magnitude), "measurement_purpose": measurement_programs.PURPOSE_ROOM}
             for stop, magnitude in zip(stops, magnitudes)
         ),
-    )
-    (round_dir / "state.json").write_text(
-        json.dumps(_state())
     )
     write_manifest(round_dir, program="room" if name == "r3-seat" else "speaker")
     return round_dir

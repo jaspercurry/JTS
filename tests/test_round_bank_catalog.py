@@ -40,7 +40,7 @@ def campaign(tmp_path, monkeypatch):
         source = bank_live(tmp_path / "live")
         session_dir = round_inputs(source).session_dir
         mark_state(session_dir, "applied")
-        banked = bank_round(session_dir, campaign_root=tmp_path / "campaigns", state_path=source / "state.json",
+        banked = bank_round(session_dir, campaign_root=tmp_path / "campaigns",
                             applied_profile_path=applied if bank_live is bank_measure_round else None)
         (banked.path / "provenance.json").write_text(json.dumps(
             {**banked.provenance, "banked_at_utc": _BANKED_AT[banked.path.name]}))

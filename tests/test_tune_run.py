@@ -23,12 +23,10 @@ import pytest
 from jasper.active_speaker import arm_walk as aw, candidate_bank, preflight_live, round_bank, round_packet, wizard_client as wc
 from jasper.active_speaker import commissioning_coordinator, measurement_view, plan_run, round_copy
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
-from jasper.active_speaker.bundles import mark_state
 from jasper.active_speaker.candidate_bank import publish_authored_candidate
 from jasper.active_speaker.candidate_parts import candidate_from_design_draft
 from jasper.active_speaker.crossover_v2.conductor_context import resolve_conductor_context
 from jasper.active_speaker.crossover_v2.refusal_copy import REASON_REGISTRY, CrossoverV2Refused
-from jasper.active_speaker.crossover_v2.round_inputs import CrossoverEvidencePacketError, RoundSetRefused, round_inputs
 from jasper.active_speaker.measurement import active_driver_targets
 from jasper.active_speaker.measurement_programs import (
     RUNNABLE_PROGRAMS, available_presets, near_field_drivers, preset, programs_for_topology, run_preset,
@@ -47,9 +45,7 @@ from jasper.web import correction_crossover_v2_evidence as v2evidence, correctio
 from jasper.web.correction_runtime import refusal_envelope
 from tests.active_speaker_fixtures import _active_topology, deny_reading, isolated_candidate_bank as isolated_candidate_bank
 from tests.active_speaker_fixtures import mono_output_topology, standard_design_draft
-from tests.crossover_v2_banked_round import bank_measure_round
 from tests.crossover_v2_fixtures import _RecordingCheckStore, with_rear_target
-from tests.run_manifest_fixture import write_manifest
 from tests.test_active_speaker_measured_crossover_candidate import _candidate
 from tests.test_arm_walk import (
     FakeMover, FakeSession, FakeWalkClock, LiveThen, _COMPLETE, _STOPPED, _IN_FLIGHT_QUIET, _RecordingTrail, _own_signals,
@@ -775,51 +771,6 @@ def test_wait_prints_a_banked_rounds_coverage_once(monkeypatch, capsys, tmp_path
     assert [line for line in capsys.readouterr().err.splitlines() if line in covered] == covered
 
 
-@pytest.mark.parametrize("stage", ["prescription_sources", "prescription_contracts"])
-@pytest.mark.parametrize("error,reason", [
-    (RoundSetRefused("round_set_unknown"), "round_set_unknown"),
-    (CrossoverEvidencePacketError("missing evidence"), "evidence_unreadable"),
-    (OSError("unreadable evidence"), "evidence_unreadable"),
-    (ValueError("invalid contract"), "evidence_unreadable"),
-])
-def test_wait_banks_when_one_set_has_no_limits(tmp_path, monkeypatch, capsys, stage, error, reason):
-    source = bank_measure_round(tmp_path / "live")
-    inputs = round_inputs(source)
-    mark_state(inputs.session_dir, "applied")
-    write_manifest(source, program="room", groups=[
-        {"set_id": set_id, "base": True, "capture_basis": {}, "takes": []}
-        for set_id in ("unavailable", "available")
-    ])
-    contracts = round_packet.prescription_contracts
-
-    def sources(inputs, *, set_id=None):
-        if stage == "prescription_sources" and set_id == "unavailable":
-            raise error
-        return {"candidate": {"set_id": set_id}}
-
-    def contract(**sources):
-        if stage == "prescription_contracts" and sources["candidate"]["set_id"] == "unavailable":
-            raise error
-        return contracts(**sources)
-
-    monkeypatch.setattr(round_packet, "prescription_sources", sources)
-    monkeypatch.setattr(round_packet, "prescription_contracts", contract)
-    monkeypatch.setattr(round_bank, "bank_round", partial(
-        round_bank.bank_round, campaign_root=tmp_path / "bank", state_path=inputs.state_path,
-        **{name: tmp_path / name for name in ("design_draft_path", "applied_profile_path", "repeat_floor_path",
-                                            "declared_geometry_path", "statefile_path")},
-    ))
-    monkeypatch.setattr(tune_run, "_round_session_dir", lambda run: str(inputs.session_dir))
-    code, body = _tune(["wait", "--timeout", "0"],
-                       _run_opener({"status": "complete", "run": {"status": "complete"}}), monkeypatch, capsys)
-    assert code == 0 and body["result"] == "complete"
-    packet = json.loads(Path(body["packet"]).read_text())
-    assert packet["result"] == "complete"
-    assert packet["limits"]["unavailable"] == {"status": "unavailable", "reason": reason}
-    assert "schema" in packet["limits"]["available"]
-    assert (Path(body["round_dir"]) / "provenance.json").is_file()
-
-
 def test_program_choices_include_rear():
     args = tune.build_parser().parse_args(["measure", "--program", "rear"])
     assert args.program == "rear"
@@ -896,8 +847,7 @@ def test_one_request_is_one_plan_from_the_cli_the_page_and_the_door(
     v2host.prepare_v2_session(body, status={}, camilla_factory=None)
 
     by_door, = admitted
-    published = next(payload for path, payload in store.published if path.endswith("/plan.json"))
-    assert published == by_door.plan.to_dict() and by_door.plan == by_cli.plan
+    assert by_door.plan == by_cli.plan
     assert type(by_door) is type(by_cli) is PreflightReport
 
 

@@ -52,7 +52,7 @@ from jasper.active_speaker.crossover_v2.capture_plan import (
     POSITION_BATCH_SIZE_KEY,
     POSITION_BATCH_START_KEY,
 )
-from jasper.active_speaker.crossover_v2_flow import CrossoverV2Session, V2FlowSeams, V2RecordPublishers
+from jasper.active_speaker.crossover_v2_flow import CrossoverV2Session, V2FlowSeams
 from jasper.active_speaker.run_request import RunRequest, resolve_plan
 from jasper.active_speaker import crossover_envelope_v2 as v2projection, plan_run
 from jasper.active_speaker import baseline_profile
@@ -383,7 +383,6 @@ def _rearm_conductor(session_id: str, *, index_phase_map: dict) -> Any:
         session_volume_db=SESSION_VOLUME_DB,
         seams=V2FlowSeams(
             analyze=lambda *a, **k: None,
-            records=V2RecordPublishers(check=lambda *a, **k: None),
         ),
         driver_spacing_m=0.15,
         index_phase_map=index_phase_map,
@@ -433,7 +432,6 @@ def _rearm_conductor_for_persist(session_id: str, index_phase_map: dict, **kwarg
         session_volume_db=SESSION_VOLUME_DB,
         seams=V2FlowSeams(
             analyze=lambda *a, **k: None,
-            records=V2RecordPublishers(check=lambda *a, **k: None),
         ),
         driver_spacing_m=0.15,
         index_phase_map=index_phase_map,
@@ -2132,80 +2130,6 @@ def test_v2_session_start_refuses_by_name_when_draft_cannot_produce_a_ready_prev
         ensure_crossover_preview_ready()
 
 
-class _RecordingEvidenceStore:
-    """Minimal stand-in for the commissioning evidence store."""
-
-    session_id = "bundle-session"
-
-    def __init__(self) -> None:
-        self.published: list[tuple[str, dict]] = []
-
-    def publish_json_artifact(self, relpath, payload):
-        self.published.append((relpath, payload))
-        return SimpleNamespace(fingerprint="fp-check", byte_size=0)
-
-    def identify_artifact(self, relpath):
-        return SimpleNamespace(relative_path=relpath, fingerprint="fp-check")
-
-
-def test_check_evidence_artifact_carries_the_per_role_level_solve():
-    """`check.json` is the session's durable record of what MEASURE was about
-    to be played at."""
-    from jasper.audio_measurement.program_analysis import GainPlan
-    from jasper.audio_measurement.program_analysis.model import RoleGainSolve
-
-    store = _RecordingEvidenceStore()
-    publish_check, refs = v2evidence.bind_evidence_publishers(
-        store, "capture-session", asyncio.run
-    )
-    plan = GainPlan(
-        gain_db={"woofer": -19.0, "tweeter": -31.0},
-        predicted_peak_dbfs=-19.0,
-        snr_floor_ok=True,
-        role_solves={
-            "tweeter": RoleGainSolve(
-                role="tweeter", gain_db=-31.0, flat_target_gain_db=-13.0,
-                bound_by="room_snr", band_hz=(1500.0, 20000.0),
-                ambient_dbfs=-72.0, required_snr_db=41.0,
-                required_capture_dbfs=-31.0,
-            ),
-        },
-    )
-    publish_check(plan, {"bands": [{"band_id": "mid", "level_dbfs": -72.0}]})
-
-    assert refs["check_artifact"] == "fp-check"
-    (relpath, raw_payload), = store.published
-    assert relpath == "crossover_v2/capture-session/check.json"
-    # Round-trips as JSON — the evidence store re-opens what it writes.
-    payload = json.loads(json.dumps(raw_payload))
-    assert payload["gain_plan_db"] == {"woofer": -19.0, "tweeter": -31.0}
-    tweeter = payload["role_solves"]["tweeter"]
-    assert tweeter["bound_by"] == "room_snr"
-    assert tweeter["reduction_db"] == pytest.approx(18.0)
-    assert tweeter["ambient_dbfs"] == pytest.approx(-72.0)
-    assert tweeter["band_hz"] == [1500.0, 20000.0]
-
-
-def test_check_evidence_artifact_tolerates_a_plan_without_solves():
-    """A legacy plan carries no ``role_solves``; the artifact publishes an
-    empty map rather than failing — and an empty map is "no derivation
-    published", never a claim that nothing moved."""
-    from jasper.audio_measurement.program_analysis import GainPlan
-
-    store = _RecordingEvidenceStore()
-    publish_check, _refs = v2evidence.bind_evidence_publishers(
-        store, "capture-session", asyncio.run
-    )
-    publish_check(
-        GainPlan(
-            gain_db={"woofer": -11.0}, predicted_peak_dbfs=-11.0, snr_floor_ok=True,
-        ),
-        {"bands": []},
-    )
-    (_relpath, payload), = store.published
-    assert payload["role_solves"] == {}
-
-
 def _bank_candidate(monkeypatch, tmp_path, candidate) -> None:
     """Publish ``candidate`` into a bundle bank, at the path its minting capture
     session would have used."""
@@ -2448,7 +2372,7 @@ def test_an_arm_plan_opens_only_with_its_arm_and_the_operators_word(monkeypatch,
 
 
 @pytest.mark.parametrize("prior_capture", [None, {"status": "complete", "kind": "crossover_v2:session"}])
-def test_inline_session_creation_persists_the_plan_and_holds_nothing(monkeypatch, tmp_path, prior_capture):
+def test_inline_session_creation_holds_nothing(monkeypatch, tmp_path, prior_capture):
     from jasper.web import correction_capture
 
     monkeypatch.setattr(correction_capture, "_capture_slot", prior_capture)
@@ -2456,7 +2380,7 @@ def test_inline_session_creation_persists_the_plan_and_holds_nothing(monkeypatch
     monkeypatch.setattr(v2host, "_resolve_prepare_wired_mic", lambda: pytest.fail("live mic admission before join"))
     monkeypatch.setattr("jasper.active_speaker.crossover_v2.door._measurement_claim", lambda: pytest.fail("claim before join"))
     before = v2state.load_v2_state()
-    prepared, store = _inline_prepared(monkeypatch, tmp_path)
+    prepared, _ = _inline_prepared(monkeypatch, tmp_path)
     kind = correction_capture.CaptureKind(
         label=prepared.label, open=prepared.open, run_and_consume=prepared.run_and_consume,
         position_gate=prepared.position_gate, session_id=prepared.session_id,
@@ -2480,9 +2404,7 @@ def test_inline_session_creation_persists_the_plan_and_holds_nothing(monkeypatch
     })
     assert env["round_lines"]
     assert env["capture"]["join"] == result["join"]
-    plan = store.reopen_json_artifact(store.identify_artifact(f"evidence/v1/artifacts/crossover_v2/{prepared.session_id}/plan.json"))
-    resolved = resolve_plan(RunRequest.from_mapping(_inline_body()["request"]), targets=lambda: ())
-    assert plan == json.loads(json.dumps(resolved.to_dict()))
+    plan = resolve_plan(RunRequest.from_mapping(_inline_body()["request"]), targets=lambda: ()).to_dict()
     # A saved level sets no level: the run finds its own (ADR-0403 §4).
     assert (plan["level"]["level_db"], plan["level_source"]) == (None, "program_default")
     assert v2state.load_v2_state() == before
@@ -2506,7 +2428,7 @@ def test_inline_preparation_binds_the_real_engine_without_fitting(monkeypatch, t
     from tests.test_correction_crossover_v2_wired import _device
     from tests.test_preflight import ready_facts
 
-    prepared, store = _inline_prepared(monkeypatch, tmp_path)
+    prepared, _ = _inline_prepared(monkeypatch, tmp_path)
     _own_the_fader(monkeypatch, _FakeVolCam(-30))
     from jasper.active_speaker.session_volume_plan import SessionVolumePlan
 
@@ -2524,8 +2446,6 @@ def test_inline_preparation_binds_the_real_engine_without_fitting(monkeypatch, t
     opened = prepared.open()
     assert opened.pi_session.session_id == prepared.session_id
     assert not bound["door"].is_open
-    assert json.loads(json.dumps(bound["request"].to_dict())) == store.reopen_json_artifact(
-        store.identify_artifact(f"evidence/v1/artifacts/crossover_v2/{prepared.session_id}/plan.json"))
     assert prepared.join_spec.capture_plan.capture_target == len(bound["captures"])
     assert tuple(capture.spec.program_phase for capture in bound["captures"]) == ("timing", "lateral", "lateral")
 

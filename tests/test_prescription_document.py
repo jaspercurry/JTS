@@ -59,7 +59,6 @@ from jasper.active_speaker.crossover_v2.bass_prescription import BASS_VALUE_OUT_
 from jasper.active_speaker.crossover_v2.round_inputs import BASS_PACKET_ROUND_MISMATCH
 from jasper.active_speaker.branch_chain import chain_response
 from jasper.bass_extension.dynamic import DYNAMIC_BASS_REFUSAL_REASONS, dynamic_bass_gain_reserve_db, expected_boost_db
-from jasper.active_speaker.round_packet import write_round_packet
 from tests.run_manifest_fixture import IN_ROOM_CLEARED, write_manifest
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverAlignment, driver_corrections
 from jasper.active_speaker.tuning_calls import tune_call
@@ -733,7 +732,7 @@ def test_status_names_the_one_banked_base_that_loads_past_seventy_that_do_not(
     capsys.readouterr()
 
 
-def test_bass_below_qualified_floor_is_disclosed_by_judge_and_packet(base, bank, evidence, bass_packet, bass_round, round_bank, tmp_path, capsys):
+def test_bass_below_qualified_floor_is_disclosed_by_judge_and_check(base, bank, evidence, bass_packet, bass_round, tmp_path, capsys):
     for band in bass_packet["bass"][0]["takes"][0]["bands"]:
         band["fundamental_qualified"] = band["band_hz"][0] >= 63
     section = {**bass_document(bass_packet), "delta_highpass_hz": 25, "detector_lowpass_hz": 100}
@@ -747,11 +746,6 @@ def test_bass_below_qualified_floor_is_disclosed_by_judge_and_packet(base, bank,
     path.write_text(json.dumps(raw))
     assert tune.main(["check", str(path), "--detail", "--root", str(bank), "--round", str(bass_round)]) == 0
     assert json.loads(capsys.readouterr().out)["sections"]["bass"] == receipt
-    directory = round_bank[1] / "evidence/v1/artifacts/crossover_v2/cap_TESTONLY"
-    (directory / "candidate.json").write_text(json.dumps(child.to_dict()))
-    write_manifest(bass_round, program="bass")
-    packet = write_round_packet(bass_round, str(directory / "run_manifest.json"), [])
-    assert packet["prescriptions"]["bass"] == receipt
 
 
 @pytest.mark.parametrize("corner, highpass, unqualified", [(20, 10, [[20, 30]]), (80, 10, [[20, 30]]), (120, 40, [])])

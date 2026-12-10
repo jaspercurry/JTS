@@ -132,33 +132,6 @@ async def test_prepared_run_closes_its_bundle_after_confirmed_cleanup(
     assert store.reopen_json_artifact(artifacts[0])["accepted"] is True
 
 
-@pytest.mark.parametrize(
-    "open_stage_under_test",
-    [pytest.param(_stage_1, id="session")],
-)
-def test_each_stage_binds_its_own_sessions_check_publisher(
-    monkeypatch, open_stage_under_test,
-):
-    from jasper.audio_measurement.program_analysis import GainPlan
-
-    store = _RecordingCheckStore()
-    monkeypatch.setattr(
-        v2evidence, "open_v2_evidence_store",
-        lambda topology: (store, store.session_id),
-    )
-    conductor, _state = open_stage_under_test(monkeypatch)
-
-    conductor._seams.records.check(
-        GainPlan(
-            gain_db={"woofer": -11.0}, predicted_peak_dbfs=-11.0, snr_floor_ok=True,
-        ),
-        {"bands": []},
-    )
-
-    payload = dict(store.published)[f"crossover_v2/{_MINTED_CAPTURE_SESSION_ID}/check.json"]
-    assert payload["gain_plan_db"] == {"woofer": -11.0}
-
-
 def test_persisted_payload_top_level_keys_are_the_whole_bridge(monkeypatch):
     conductor, stage_1_state = _stage_1(monkeypatch)
 
@@ -220,10 +193,13 @@ def test_the_pages_rear_pair_choice_starts_a_session_on_the_applied_base(monkeyp
     choice = next(c for c in measurement_view.round_choices(_status(), "rear/pair") if c["id"] == "rear/pair")
     store = _RecordingCheckStore()
     monkeypatch.setattr(v2evidence, "open_v2_evidence_store", lambda topology: (store, store.session_id))
+    admitted: list = []
+    preflight = v2host.preflight
+    monkeypatch.setattr(v2host, "preflight", lambda *args: admitted.append(preflight(*args)) or admitted[-1])
 
     prepared = v2host.prepare_v2_session(choice["action"]["body"], status=_status(), camilla_factory=None)
 
-    plan = next(payload for path, payload in store.published if path.endswith("/plan.json"))
+    plan = admitted[0].plan.to_dict()
     assert prepared.label == v2host.V2_CAPTURE_KIND_SESSION
     assert (plan["candidates"], {(stop["regime"], stop["candidate_id"]) for stop in plan["stops"]}) == (
         [], {("branches", "base")})

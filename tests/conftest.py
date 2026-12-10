@@ -292,11 +292,10 @@ def a_process_with_a_volume_owner(monkeypatch):
 
 @pytest.fixture
 def no_real_pi_paths(tmp_path, monkeypatch):
-    """Point ``round_inputs``' three on-Pi SSOT defaults at absent temp files."""
+    """Point ``round_inputs``' two on-Pi SSOT defaults at absent temp files."""
     from jasper.active_speaker.crossover_v2 import round_inputs
 
     for name in (
-        "STATE_DEFAULT_PATH",
         "DRIVERS_DEFAULT_PATH",
         "APPLIED_PROFILE_DEFAULT_PATH",
     ):

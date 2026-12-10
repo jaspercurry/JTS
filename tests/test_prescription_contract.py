@@ -128,7 +128,7 @@ def bass_packet():
 @pytest.fixture
 def round_bank(tmp_path, request):
     bank = tmp_path / "round"
-    session, _ = _bundle(bank / "bundle")
+    session = _bundle(bank / "bundle")
     write_manifest(bank)
     artifact = session / "evidence/v1/artifacts/crossover_v2/cap_TESTONLY"
     preset = _two_way_preset()
@@ -464,7 +464,7 @@ def test_a_named_section_is_built_alone(round_bank, capsys, section, code):
 
 def test_live_contract_reads_the_view_writers_path(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
-    session, _ = _bundle(tmp_path)
+    session = _bundle(tmp_path)
     output = default_out(round_inputs(session), session, "room.json")
     output.write_text(json.dumps({"median": _room_median()}))
     assert tune.main(["schema", "--detail", "--round", str(session)]) == 0
@@ -798,7 +798,7 @@ def test_contract_cli_rear_shares_rooms_top_level_shape(capsys, monkeypatch):
 @pytest.mark.parametrize("manual_settings", [REAR_SEED_DRAFT["manual_settings"], {}], ids=["declared", "undeclared"])
 def test_a_pair_rounds_packet_and_contract_carry_one_rear_seed(tmp_path, capsys, manual_settings):
     """The seed reads the round's banked declarations and levels the rear woofer by its pair view; the bank's
-    per-set limits and stored contract digest carry the seed ``contract --round`` shows (ADR-0425)."""
+    stored contract digest carries the seed ``contract --round`` shows (ADR-0425)."""
     root = pair_round(tmp_path)
     (root / DESIGN_DRAFT_FILENAME).write_text(json.dumps(
         {"topology": _rear_pair("mono")[1].to_dict(), "manual_settings": manual_settings}))
@@ -812,8 +812,6 @@ def test_a_pair_rounds_packet_and_contract_carry_one_rear_seed(tmp_path, capsys,
         assert seed["geometry"]["cabinet_back_wall_m"] == _CABINET["cabinet_back_wall_m"]
     else:
         assert rear["seed"] == unavailable(REAR_SEED_GEOMETRY_UNDECLARED, {"missing": ["rear_woofer_spacing_mm"]})
-    assert packet["limits"] and all(
-        json.loads(json.dumps(limits["seed"])) == rear["seed"] for limits in packet["limits"].values())
     assert packet[EVIDENCE_KEY]["contracts"]["rear"] == contract_digests({"rear": rear})["rear"]
     assert contract_currency(round_inputs(root))["contract_current"] is True
     # The short answer starts the agent from the seed, the one document the rear door reads as it is.

@@ -47,7 +47,7 @@ from jasper.active_speaker.crossover_v2.journey import (
     PHASE_CHECK,
     PHASE_MEASURE,
 )
-from jasper.active_speaker.crossover_v2_flow import CrossoverV2Session, V2FlowSeams, V2RecordPublishers
+from jasper.active_speaker.crossover_v2_flow import CrossoverV2Session, V2FlowSeams
 from jasper.active_speaker.crossover_v2.capture_plan import (
     build_inline_session_spec,
 )
@@ -320,7 +320,6 @@ class FakeSeams:
     measure: Any = _measure_analysis
     verify: Any = _verify_analysis
     analyzed: list = field(default_factory=list)
-    published_checks: list = field(default_factory=list)
 
     def seams(self) -> V2FlowSeams:
         def analyze(program, result, priors, geometry, *, phase=None):
@@ -330,12 +329,7 @@ class FakeSeams:
             }[program.phase]
             return factory(program)
 
-        return V2FlowSeams(
-            analyze=analyze,
-            records=V2RecordPublishers(
-                check=lambda plan, ambient: self.published_checks.append(plan),
-            ),
-        )
+        return V2FlowSeams(analyze=analyze)
 
 
 def _fixture_applied_profile(

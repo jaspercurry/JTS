@@ -25,7 +25,7 @@ from jasper.active_speaker.measurement_emit import MeasurementGraphProfile
 from jasper.active_speaker.crossover_v2.round_inputs import take_artifact_path
 from jasper.active_speaker.crossover_v2.record_index import measurement_documents
 from tests.run_manifest_fixture import manifest_set, write_manifest
-from jasper.active_speaker.crossover_v2.round_inputs import round_artifact_dir, round_inputs
+from jasper.active_speaker.crossover_v2.round_inputs import prescription_sources, round_artifact_dir, round_inputs
 from jasper.audio_measurement.evidence_reasons import REASON_TOO_FEW_POSITIONS, EvidenceUnavailable
 from jasper.audio_measurement.room_boundary import (
     ROOM_BOUNDARY_DEFAULT_HZ,
@@ -443,8 +443,6 @@ def test_a_speaker_packet_holds_driver_fits_and_a_room_packet_holds_the_room(
     write_manifest(root, program=purpose, groups=groups)
     manifest_path, views = _bookkeeping(root, inputs.session_dir, round_views.run_bookkeeping)
     packet = write_round_packet(root, manifest_path, views)
-    # A timing set bounds no prescription, so it is not listed as unavailable (#5632 F8).
-    assert set(packet["limits"]) == ({"woofer", "tweeter"} if purpose == "speaker" else {"summed"})
     room_calls = {call["set_id"] for call in located_calls(root)
                   if call["tool"] == f"{PROG} room" and call["out"].is_file()}
     if purpose == "speaker":
@@ -459,7 +457,7 @@ def test_a_speaker_packet_holds_driver_fits_and_a_room_packet_holds_the_room(
     assert room["median"]["window"] == "ungated"
     assert set(room) == {"ceiling", "median", "spread_rms_db", "incumbent", "boundary", "boundary_reason",
                          "incumbent_reason", "room_median_sha256", "admit_boost", "out", "set_id", "schema"}
-    limits = packet["limits"]["summed"]
+    limits = prescription_contracts(programs=("room",), **prescription_sources(inputs, set_id="summed"))["room"]
     assert limits["advisory_thresholds"]["admit_boost"] == room["admit_boost"]
     assert limits["status"] == "available"
     assert limits["advisory_thresholds"]["band_hz"][0] == room["median"]["coverage_hz"][0] == floor_hz
