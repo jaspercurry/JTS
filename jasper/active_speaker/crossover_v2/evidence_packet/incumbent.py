@@ -72,11 +72,9 @@ def _incumbent_block(
     any document that names the role and does not repeat them.
 
     ``identity`` says WHICH profile the answer describes (``config.sha256``
-    names the graph; the packet excludes absolute paths). Its
-    ``applied_profile_displacement`` is unknown: the packet reads no CamillaDSP
-    statefile.
+    names the graph; the packet excludes absolute paths).
 
-    ``trim`` answers LEVEL rather than shape: see :func:`_incumbent_trim_block`.
+    ``trim`` answers LEVEL rather than shape: each role's applied ``gain_db``.
     """
 
     # ``profile_blend_correction`` owns the same snapshot-first authority rule
@@ -84,7 +82,6 @@ def _incumbent_block(
     # apart from ``()`` (a profile that applied none).
     from_profile = profile_blend_correction(profile)
     linearization = profile_linearization(profile)
-    trim = _incumbent_trim_block(profile)
     return {
         "from_applied_profile": (
             list(from_profile)
@@ -105,9 +102,6 @@ def _incumbent_block(
                 "candidate_fingerprint": profile.get("candidate_fingerprint"),
                 "applied_at": profile.get("applied_at"),
                 "config_sha256": as_mapping(profile.get("config")).get("sha256"),
-                "applied_profile_displacement": absence(
-                    "source_absent", False, "camilla_statefile", "no CamillaDSP statefile was supplied",
-                ),
                 "note": (
                     "which applied profile the filters below describe. A "
                     "packet built from a bank names the profile that was live "
@@ -152,22 +146,9 @@ def _incumbent_block(
                 "placement by name"
             ),
         },
-        "trim": trim,
+        "trim": {
+            role: {"applied_db": finite_float(as_mapping(correction).get("gain_db"))}
+            for role, correction in sorted(profile_driver_corrections(profile).items())
+        },
     }
 
-
-def _incumbent_trim_block(profile: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
-    """Per role: what is APPLIED now, from the applied-profile SSOT's ``corrections``.
-
-    The packet reads no flow state, so this round's own solve is ``None``, never a substituted 0.0.
-    """
-
-    out: dict[str, dict[str, Any]] = {}
-    for role, correction in sorted(profile_driver_corrections(profile).items()):
-        out[role] = {
-            "applied_db": finite_float(as_mapping(correction).get("gain_db")),
-            "round_resolved_db": None,
-            "delta_db": None,
-            "pinned_this_round": False,
-        }
-    return out

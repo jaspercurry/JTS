@@ -81,6 +81,7 @@ HARMONICS_ARTIFACT = "harmonic_distortion.json"
 
 DECLARED_GEOMETRY_DEFAULT_PATH = Path(_DECLARED_GEOMETRY_DEFAULT_PATH)
 
+
 class CrossoverEvidencePacketError(ValueError):
     """The named directory is not a crossover-v2 session bundle."""
 

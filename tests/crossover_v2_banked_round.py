@@ -197,14 +197,13 @@ def _bank(store: BankedRecordStore, *records: Mapping[str, Any]) -> None:
     asyncio.run(_run())
 
 
-def store_banked_evidence(round_dir: Path) -> Exception | None:
+def store_banked_evidence(round_dir: Path) -> None:
     """Store a fixture round's evidence in its ``packet.json``, keeping what the
     file already holds, as ``round_packet.write_round_packet`` names it."""
-    stored, error = banked_evidence(round_inputs(round_dir))
+    stored = banked_evidence(round_inputs(round_dir))
     path = round_dir / PACKET_FILENAME
     packet = json.loads(path.read_text()) if path.is_file() else {}
     atomic_write_json(path, {"schema": ROUND_PACKET_SCHEMA, "round_id": round_dir.name, **packet, **stored})
-    return error
 
 
 # --------------------------------------------------------------------------- #

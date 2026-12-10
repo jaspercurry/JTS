@@ -44,15 +44,15 @@ if TYPE_CHECKING:
     from .round_bank import BankedRound
 
 
-def banked_evidence(inputs: RoundInputs) -> tuple[dict[str, Any], Exception | None]:
+def banked_evidence(inputs: RoundInputs) -> dict[str, Any]:
     """The evidence a bank stores in ``packet.json``, built once from the round's
-    inputs (ADR-0371), and the error when that build failed. A failed build
-    stores ``evidence: None``, which readers refuse (ADR-0383)."""
+    inputs (ADR-0371). A failed build stores ``evidence: None``, which readers
+    refuse (ADR-0383)."""
     try:
         evidence = build_round_evidence(inputs)
-    except (*ROUND_INPUT_ERRORS, EvidenceUnavailable) as exc:
-        return {"packet_fingerprint": None, EVIDENCE_KEY: None}, exc
-    return {"packet_fingerprint": evidence.get("packet_fingerprint"), EVIDENCE_KEY: fingerprinted(evidence)}, None
+    except (*ROUND_INPUT_ERRORS, EvidenceUnavailable):
+        return {"packet_fingerprint": None, EVIDENCE_KEY: None}
+    return {"packet_fingerprint": evidence.get("packet_fingerprint"), EVIDENCE_KEY: fingerprinted(evidence)}
 
 
 def _refusal_code(exc: Exception, fallback: str) -> str:
@@ -178,7 +178,7 @@ def write_round_packet(target: Path, manifest_path: str | None, views: list[dict
         sources = {}
     profile = sources.get("applied_profile") or {}
     sets = view_sets(manifest)
-    stored, _ = banked_evidence(inputs)
+    stored = banked_evidence(inputs)
     refused: dict[str, EvidenceUnavailable] = {}
     clouds = design_clouds(manifest, refused=refused)
     alignments, alignment_verdict = round_alignment(

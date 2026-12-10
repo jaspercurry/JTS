@@ -12,12 +12,11 @@ reads, plus the bookkeeping views the round-view table declares::
 
     <campaign-root>/<round-id>/
       bundle/<session-id>/...    the live session bundle, hard-linked
-      state.json                 crossover-v2 flow state (optional)
       design-draft.json          active-speaker design draft (optional)
       applied-profile.json       applied baseline profile SSOT (optional)
       repeat-floor.json          measured repeat floor SSOT (optional)
       declared-geometry.json     declared rig geometry SSOT (optional)
-      provenance.json            when it was banked, off which build
+      provenance.json            when it was banked, its session, its views
 
 ``provenance.json``'s key set is owned here. Nothing here evicts — the
 campaign store is operator-pruned.

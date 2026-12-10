@@ -594,8 +594,7 @@ def test_a_round_without_a_candidate_charges_no_base_and_never_touches_the_bank(
     for module in (candidate_bank, candidate_parts):
         for name in ("find_banked_candidate", "load_applied_candidate", "publish_authored_candidate"):
             monkeypatch.setattr(module, name, touched)
-    stored, error = banked_evidence(round_inputs(bank))
-    assert error is None and stored[EVIDENCE_KEY] is not None
+    assert banked_evidence(round_inputs(bank))[EVIDENCE_KEY] is not None
     rows = prescription_contracts(**prescription_sources(round_inputs(bank)))["speaker"]["driver"]["bounds"]
     assert {role: (row["program_headroom_spent_db"], row["reason"]) for role, row in rows["boost_headroom"].items()} == {
         role: (None, BASE_NOT_BANKED) for role in ("woofer", "tweeter")}
@@ -609,8 +608,7 @@ def test_a_base_the_emitter_refuses_names_its_code_and_the_packet_still_builds(r
     candidate = replace(_candidate(), blend_correction=[boost])
     (session / "evidence/v1/artifacts/crossover_v2/cap_TESTONLY/candidate.json").write_text(
         json.dumps(candidate.to_dict()))
-    stored, error = banked_evidence(round_inputs(bank))
-    assert error is None and stored[EVIDENCE_KEY] is not None
+    assert banked_evidence(round_inputs(bank))[EVIDENCE_KEY] is not None
     rows = prescription_contracts(candidate=candidate.to_dict())["speaker"]["driver"]["bounds"]["boost_headroom"]
     assert {role: (row["program_headroom_spent_db"], row["reason"]) for role, row in rows.items()} == {
         role: (None, candidate_parts.COMPOSITION_INVALID) for role in ("woofer", "tweeter")}
