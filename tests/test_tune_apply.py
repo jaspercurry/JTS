@@ -29,9 +29,9 @@ from jasper.active_speaker.crossover_v2.prescription_document import judge_presc
 from jasper.active_speaker.crossover_v2.refusal_copy import CrossoverV2Refused
 from jasper.active_speaker.design_draft import load_design_draft
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverAlignment, compile_candidate_config
-from jasper.active_speaker.tuning_calls import BIN, PRESCRIBER, TUNE
+from jasper.active_speaker.tuning_calls import BIN, TUNE
 from jasper.audio_routes import output_topology_store
-from jasper.cli import crossover_prescriber, tune, tune_apply
+from jasper.cli import tune, tune_apply
 from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, STATUS_BY_CODE
 from jasper.platform.id_prefix import ID_AMBIGUOUS
 from jasper.web import correction_crossover_v2_apply as v2apply
@@ -48,7 +48,7 @@ A, B = "a" * 64, "b" * 64
 T1 = {"delay_us": 22, "polarity": "inverted", "provenance": "set_by_user"}
 #: A token is 4 bytes (ADR-0460): every answer stays under 1,000 tokens.
 _ANSWER_BYTES = 4000
-_PARSERS = {TUNE: lambda: tune.build_parser(resolve_rounds=False), PRESCRIBER: crossover_prescriber.build_parser}
+_PARSERS = {TUNE: lambda: tune.build_parser(resolve_rounds=False)}
 
 
 def _parsed(call: str):
@@ -121,7 +121,7 @@ def test_each_form_answers_what_it_applied_what_it_replaced_and_what_to_do_next(
     calls = [_parsed(entry["call"]) for entry in body["next"]]
     if argv == ["--undo"]:
         assert body["proof"]["same_graph"] is True
-        assert [call.command for call in calls] == ["status"]
+        assert [call.verb for call in calls] == ["status"]
     else:
         assert "same_graph" not in body["proof"]
         assert (calls[0].verb, calls[0].program) == ("plan", "room/seat")
@@ -155,7 +155,7 @@ def test_the_exit_code_says_whether_the_tune_is_applied(respond, code, reason, m
     assert body["evidence"]["tune"] == A[:12]
     assert body["evidence"].get("graph_live") is (True if code == EXIT_WRITE_FAILED else None)
     if code in (EXIT_UNREADABLE, EXIT_WRITE_FAILED):
-        assert [_parsed(entry["call"]).command for entry in body["next"]] == ["status"]
+        assert [_parsed(entry["call"]).verb for entry in body["next"]] == ["status"]
 
 
 @pytest.mark.parametrize("refusal", [
@@ -261,6 +261,13 @@ def test_undo_restores_the_previous_tune_on_its_own_timing(two_tunes):
     assert again["source"]["measured_candidate_fingerprint"] == b
     assert again["timing"] | {"measured": None} == record["timing"] | {"measured": None}  # its own measured timing, stamped anew
     assert _graph_delay_us(cam.path) == pytest.approx(record["timing"]["delay_us"])
+    assert again["previous"]["tune"] == a
+
+    _apply(cam, undo=True)  # undo toggles between the two tunes, never to a third state
+    third = baseline_profile.load_baseline_profile_state()
+    assert third["source"]["measured_candidate_fingerprint"] == a
+    assert third["timing"] == first["timing"]
+    assert third["recomposition_snapshot"] == first["recomposition_snapshot"]
 
 
 def test_previous_moves_no_record_fingerprint_and_survives_a_failed_apply(two_tunes, monkeypatch):
@@ -298,7 +305,7 @@ def test_undo_refuses_when_nothing_was_applied_before(two_tunes, monkeypatch, ca
 
     code, body, _ = _apply_cli(["--undo"], _opener(raises={wc.APPLY_PATH: _refusing(refused.value)}), monkeypatch, capsys)
     assert (code, body["code"]) == (EXIT_REFUSED, REASON_NO_PREVIOUS_TUNE)
-    assert [_parsed(entry["call"]).command for entry in body["next"]] == ["status"]
+    assert [_parsed(entry["call"]).verb for entry in body["next"]] == ["status"]
 
 
 def test_undo_refuses_when_the_previous_tune_no_longer_loads(two_tunes, monkeypatch, capsys):
@@ -315,7 +322,7 @@ def test_undo_refuses_when_the_previous_tune_no_longer_loads(two_tunes, monkeypa
                                capsys, before=baseline_profile.load_baseline_profile_state())
     assert (code, body["code"]) == (EXIT_REFUSED, "not_found")
     assert body["evidence"]["tune"] == a.fingerprint[:12]
-    assert [_parsed(entry["call"]).command for entry in body["next"]] == ["status"]
+    assert [_parsed(entry["call"]).verb for entry in body["next"]] == ["status"]
 
 
 @pytest.mark.parametrize("source", ["saved", "measured"])

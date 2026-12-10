@@ -20,7 +20,7 @@ from jasper.active_speaker.crossover_v2.refusal_copy import TIMING_RESET_NOTE
 from jasper.active_speaker.measurement_programs import (
     PROGRAM_ROWS, PURPOSE_SPEAKER, RUNNABLE_PROGRAMS, first_plan,
 )
-from jasper.active_speaker.tuning_calls import PRESCRIBER, program_call, tune_call
+from jasper.active_speaker.tuning_calls import TUNE, tune_call
 from jasper.active_speaker.wizard_client import CSRF_PAGE_PATH, REASON_ANSWER_LOST, WizardClient, apply_by_fingerprint
 from jasper.audio_measurement.bundles import BundleError
 from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE
@@ -33,7 +33,7 @@ VERBS = ("apply",)
 ALL = "all"
 #: The resets that empty the timing, so ``--keep-timing`` may keep it.
 TIMED_RESETS = (PURPOSE_SPEAKER, ALL)
-_STATUS: NextCall = ((PRESCRIBER, "status"), "shows the applied tune and where tuning stands")
+_STATUS: NextCall = ((TUNE, "status"), "shows the applied tune and where tuning stands")
 #: The stage whose measurement checks a moved layer: the base layer is the speaker's crossover and timing.
 _STAGE_OF_LAYER = {BASE_LAYER: PURPOSE_SPEAKER, **{row.candidate_fields[0].name: row.purpose for row in PROGRAM_ROWS}}
 _ID_CHARS = 12
@@ -125,11 +125,14 @@ def _answer(args: argparse.Namespace, result: Mapping[str, Any], before: Mapping
     if args.undo:
         # An undo recomposes the old tune on today's sound layers: the same bytes only when they have not moved.
         proof["same_graph"] = proof["graph_sha256"] == (applied_previous(before) or {}).get("graph")
-        next_calls = [{"call": program_call(*_STATUS[0], installed=True), "why": _STATUS[1]}]
+        next_calls = [{"call": tune_call(*_STATUS[0][1:], installed=True), "why": _STATUS[1]}]
     else:
         stage = changed[0] if changed else PURPOSE_SPEAKER
-        next_calls = [{"call": tune_call("plan", "--program", first_plan(stage).preset, installed=True),
-                       "why": f"the run that measures the {stage} stage, to check the result"}]
+        run = first_plan(stage).preset
+        round_name = run.partition("/")[0]
+        where = "" if round_name == stage else f", in the {round_name} round"
+        next_calls = [{"call": tune_call("plan", "--program", run, installed=True),
+                       "why": f"the run that measures the {stage} stage{where}, to check the result"}]
         if previous:
             next_calls.append({"call": tune_call("apply", "--undo", installed=True),
                                "why": f"puts back the previous tune {str(previous['tune'])[:_ID_CHARS]}",

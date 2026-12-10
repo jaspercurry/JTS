@@ -60,7 +60,7 @@ from jasper.bass_extension.dynamic import DYNAMIC_BASS_REFUSAL_REASONS, dynamic_
 from jasper.active_speaker.round_packet import write_round_packet
 from tests.run_manifest_fixture import IN_ROOM_CLEARED, write_manifest
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverAlignment, driver_corrections
-from jasper.active_speaker.tuning_calls import ROUND, program_call, tune_call
+from jasper.active_speaker.tuning_calls import tune_call
 from jasper.cli import tune, tune_document
 from jasper.active_speaker.tuning_status import read_round
 from jasper.cli._refusal import EXIT_REFUSED
