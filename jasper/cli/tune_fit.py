@@ -25,14 +25,25 @@ from jasper.active_speaker.crossover_v2.prescription_contract import prescriptio
 from jasper.active_speaker.crossover_v2.prescription_document import (
     DOCUMENT_KIND, SECTION_PROGRAMS, PrescriptionDocumentRefused, judge_prescription_document, section_contract,
 )
-from jasper.active_speaker.crossover_v2.room_fit import RoomBriefRefused, fit_room, room_brief
+from jasper.active_speaker.branch_chain import radiating_band_hz
+from jasper.active_speaker.crossover_section import sections_by_role
+from jasper.active_speaker.crossover_v2.driver_fit import (
+    briefed, door_judge, driver_brief, role_answers,
+)
+from jasper.active_speaker.crossover_v2.room_fit import BriefRefused, fit_room, room_brief
 from jasper.active_speaker.crossover_v2.room_prescription import ROOM_MEDIAN_FIELD, RoomPrescriptionRefused
-from jasper.active_speaker.crossover_v2.round_inputs import RoundSetRefused, prescription_sources, round_inputs
+from jasper.active_speaker.crossover_v2.round_inputs import (
+    RoundSetRefused, latest_measure_takes, named_set_id, named_take_id, prescription_sources, read_run_manifest,
+    round_inputs, take_order, with_records,
+)
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverCandidateError
-from jasper.active_speaker.profile import SIDES_BY_LAYOUT
+from jasper.active_speaker.measurement_programs import PURPOSE_SPEAKER, REGIME_SUMMED
+from jasper.active_speaker.profile import SIDES_BY_LAYOUT, required_driver_roles
 from jasper.active_speaker.round_view_artifacts import TAKES_THIS_ROUND, CatalogRow
+from jasper.active_speaker.run_manifest import view_sets
+from jasper.active_speaker.speaker_fit import design_clouds, fit_take, take_fit_terms
 from jasper.active_speaker.tuning_calls import TUNE
-from jasper.audio_measurement.evidence_reasons import REASON_UNWRITABLE
+from jasper.audio_measurement.evidence_reasons import REASON_UNWRITABLE, EvidenceUnavailable
 from jasper.platform.atomic_io import atomic_write_json
 
 from ._refusal import EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, answer, failed, help_from_rows, read_source_bytes
@@ -43,6 +54,8 @@ from .tune_document import (
 )
 
 VERBS = ("fit",)
+#: A round that kept no driver take: nothing to fit a driver to.
+NO_KEPT_DRIVER_TAKE = "fit_no_kept_driver_take"
 
 
 def _read_brief(text: str | None) -> Any:
@@ -96,7 +109,7 @@ def _fit_room(args: argparse.Namespace, raw_brief: Any) -> int:
     thresholds = contract["advisory_thresholds"]
     try:
         brief, notes = room_brief(raw_brief, contract, sides)
-    except RoomBriefRefused as exc:
+    except BriefRefused as exc:
         return failed(EXIT_UNREADABLE, "fit_brief_malformed", exc.detail, code="fit_brief_malformed",
                       evidence={"field": exc.field, **exc.failed},
                       next_call=((TUNE, "fit", "room", *_again(args)), "prints the default brief, every field filled"))
@@ -157,8 +170,106 @@ def _fit_room(args: argparse.Namespace, raw_brief: Any) -> int:
                   parameters={"stage": "room", "detail": args.detail}, **fields)
 
 
-#: Each stage's fitter; a stage adds its brief reader and fitter here, never a second verb.
-STAGES: dict[str, Callable[[argparse.Namespace, Any], int]] = {"room": _fit_room}
+def _kept_driver_takes(manifest: Mapping[str, Any], set_id: str | None) -> tuple[dict[str, str], int]:
+    """Each kept speaker take of a driver set, by id in capture order, with a set that holds it; and how many
+    takes the driver sets hold."""
+    rows = [(group, take) for group in view_sets(manifest) for take in group["takes"]
+            if (group["capture_basis"].get("role") or REGIME_SUMMED) != REGIME_SUMMED and set_id in (None, group["set_id"])]
+    latest = latest_measure_takes(rows, key=lambda _, take: (take["take_id"],) if take.get(
+        "measurement_purpose") == PURPOSE_SPEAKER else None)
+    kept = sorted(latest.values(), key=lambda row: take_order(row[1]))
+    return {take["take_id"]: group["set_id"] for group, take in kept}, len({take["take_id"] for _, take in rows})
+
+
+def _chosen_take(inputs: Any, manifest: Mapping[str, Any], set_id: str | None, kept: dict[str, str],
+                 typed: str | None, sources: Mapping[str, Any]) -> str:
+    """The kept take ``typed`` names, or the last kept; a take the round did not keep refuses with its record's
+    verdict, or as one no kept driver take holds."""
+    chosen = named_take_id(inputs, typed) if typed else next(reversed(kept))
+    if chosen not in kept:
+        take_fit_terms(inputs, manifest, set_id, chosen, sources=sources)
+        raise RoundSetRefused("round_take_unknown", take_id=chosen, take_ids=tuple(kept))
+    return chosen
+
+
+def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
+    inputs = round_inputs(Path(args.round)) if args.round else None
+    sources = prescription_sources(inputs, set_id=args.set)
+    contract = section_contract(prescription_contracts(programs=(SECTION_PROGRAMS["driver"],), **sources), "driver")
+    if inputs is None or not is_available(contract):
+        reason = str(contract.get("reason", "")) or "round_required"
+        return failed(EXIT_REFUSED, reason, "this round declares no driver band to fit against; name a speaker round",
+                      code=reason, evidence=contract.get("detail"), next_call=_resolving(args, reason))
+    manifest = with_records(inputs.session_dir, read_run_manifest(inputs))
+    set_id = named_set_id(inputs, args.set) if args.set else None
+    kept, takes = _kept_driver_takes(manifest, set_id)
+    if not kept:
+        program = str(manifest.get("preset") or "")
+        return failed(EXIT_REFUSED, NO_KEPT_DRIVER_TAKE, "this round kept no driver take to fit",
+                      code=NO_KEPT_DRIVER_TAKE, evidence={"kept": 0, "takes": takes},
+                      next_call=((TUNE, "plan", "--program", program if program.startswith(PURPOSE_SPEAKER) else PURPOSE_SPEAKER),
+                                 "plans a speaker round whose driver takes can be kept"))
+    base, _ = _document_base({"base": args.base}, Path(args.root) if args.root else None)
+    bounds = contract["bounds"]
+    passbands, floors = bounds["passbands_hz"], bounds["boost_gain_below_protection_floor"]["floors_hz"]
+    roles = required_driver_roles(base.candidate.source_preset.way_count)
+    clouds_by_set = design_clouds(manifest)
+    chosen = _chosen_take(inputs, manifest, set_id, kept, args.take, sources)
+    terms = [take_fit_terms(inputs, manifest, held, take_id, clouds_by_set=clouds_by_set, sources=sources)
+             for take_id, held in kept.items()]
+    try:
+        briefs = driver_brief(raw_brief, terms[-1].vocabularies)
+    except BriefRefused as exc:
+        return failed(EXIT_UNREADABLE, "fit_brief_malformed", exc.detail, code="fit_brief_malformed",
+                      evidence={"field": exc.field, **exc.failed},
+                      next_call=((TUNE, "fit", "driver", *_again(args)), "prints the default brief, every field filled"))
+    fits = []
+    for one in terms:
+        verdicts: dict[str, list[dict[str, Any]]] = {}
+        vocabularies, clouds = dict(one.vocabularies), dict(one.clouds)
+        for role, brief in briefs.items():
+            judge = door_judge(role, passbands, floors, roles, verdicts, brief)
+            vocabularies[role], cloud = briefed(brief, one.vocabularies[role], one.clouds.get(role), judge)
+            clouds.update({role: cloud} if cloud is not None else {})
+        branches, clouds, _ = fit_take(replace(one, vocabularies=vocabularies, clouds=clouds), spread_required=False)
+        fits.append((one.take_id, branches, verdicts, clouds))
+    take_id, branches, verdicts, clouds = fits[list(kept).index(chosen)]
+    radiating = {role: radiating_band_hz(sections) for role, sections in sections_by_role(list(terms[-1].regions)).items()}
+    section = {"filters": [{"role": role, **one.to_dict()} for role, fit in branches.fits.items() for one in fit.filters]}
+    document: dict[str, Any] = {"kind": DOCUMENT_KIND, "schema": 1, "base": args.base,
+                                "rationale": f"{TUNE} fit driver, brief {json.dumps(briefs, separators=(',', ':'))}",
+                                "sections": {"driver": section}}
+    candidate = judge_prescription_document(document, base=base, evidence=_document_evidence(args, document, inputs))
+    receipt = candidate.analysis["evidence"]["prescriptions"]["driver"]
+    out = Path(args.out) if args.out else None
+    if out is not None:
+        try:
+            atomic_write_json(out, document)
+        except OSError as exc:
+            return failed(EXIT_WRITE_FAILED, REASON_UNWRITABLE, str(exc))
+    roles_fitted, trust = role_answers(branches, briefs, verdicts, radiating, clouds,
+                                       [(take, other) for take, other, _, _ in fits])
+    on = [*_on(args, {}), *(("--root", args.root) if args.root else ())]
+    fields: dict[str, Any] = {
+        "stage": "driver", "take": take_id, "brief": briefs, "driver": section, "roles": roles_fitted, "trust": trust,
+        "cost": {"composed_boost_db": round(receipt.get("composed_boost_db") or 0.0, 2), "program_charge_db": program_charge_db(candidate)},
+        "advisories": receipt.get("advisories", []),
+        "next": ([_next("check", str(out), *on, why="its verdict: check the fitted document")] if out else
+                 [_next("fit", "driver", *on, *(("--take", args.take) if args.take else ()), *(("--base", args.base) if args.base != "saved" else ()),
+                        *(("--brief", args.brief) if args.brief else ()), "--out", "<document.json>",
+                        why="write the fitted document, then check it")]),
+    }
+    if args.detail:
+        fields["envelopes"] = {role: {"freqs_hz": envelope.freqs_hz.round(1).tolist(),
+                                      "allowed_depth_db": envelope.allowed_depth_db.round(2).tolist()}
+                               for role, envelope in branches.envelopes.items()}
+    return answer("fit", schema=ANSWER_SCHEMAS["fit"], subject={"round_id": Path(args.round).name}, out=out, line="",
+                  parameters={"stage": "driver", "detail": args.detail}, **fields)
+
+
+#: Each stage's fitter, by the document section it fills; a stage adds its brief reader and fitter here, never a
+#: second verb.
+STAGES: dict[str, Callable[[argparse.Namespace, Any], int]] = {"room": _fit_room, "driver": _fit_driver}
 
 
 def _cmd_fit(args: argparse.Namespace) -> int:
@@ -175,7 +286,10 @@ def _cmd_fit(args: argparse.Namespace) -> int:
     except RoomPrescriptionRefused as exc:
         return _document_failure(args, PrescriptionDocumentRefused(exc.reason, "room", exc.detail, evidence=exc.evidence))
     except RoundSetRefused as exc:
-        return _document_failure(args, PrescriptionDocumentRefused(exc.reason, "room", str(exc), evidence=exc.detail))
+        return _document_failure(args, PrescriptionDocumentRefused(exc.reason, args.stage, str(exc), evidence=exc.detail))
+    except EvidenceUnavailable as exc:
+        return _document_failure(args, PrescriptionDocumentRefused(exc.reason, args.stage, str(exc), evidence=exc.detail),
+                                 EXIT_UNREADABLE)
     except (CandidateBankRefusal, MeasuredCrossoverCandidateError) as exc:
         return _document_failure(args, PrescriptionDocumentRefused(exc.code, None, exc.detail))
     except (CrossoverEvidencePacketError, OSError, ValueError) as exc:
@@ -195,6 +309,7 @@ def add_parsers(sub: argparse._SubParsersAction, *, resolve_rounds: bool = True)
     command.add_argument("stage", choices=tuple(STAGES), help="the stage to fit")
     command.add_argument("--round", metavar="DIR", type=round_type, help=f"the round to read: {_ROUND_DIR_HELP}")
     add_set_argument(command)
+    command.add_argument("--take", help="driver: the kept take to fit (a unique start of its id); default: the last kept take")
     command.add_argument("--brief", metavar="JSON", help="the brief: JSON, @FILE, or - for stdin; omitted, the default brief")
     command.add_argument("--base", default="saved", help=f"the document's base: {DOCUMENT['base']}")
     command.add_argument("--root", help="tune bank root")
@@ -205,5 +320,7 @@ def add_parsers(sub: argparse._SubParsersAction, *, resolve_rounds: bool = True)
         "max_cut_db and max_boost_db bound the COMBINED response of the filters at any frequency, in the shape of "
         "the door's spread floor and taper. stop_at_db stops the fit when the band's RMS residual is below it and "
         "no peak is past twice it. predicted.brief_band reads each curve about the band's own median, so its "
-        "figures differ from the level-normalised extremes. A brief that is not JSON, or has an unknown field or a wrong type, exits 2 as a "
-        "refusal."))
+        "figures differ from the level-normalised extremes. A driver brief's top-level fields set every driver and "
+        "a role's own object overrides them; the driver door judges each filter and shrinks or drops what it refuses; a shelf "
+        "is judged by its corner frequency. "
+        "A brief that is not JSON, or has an unknown field or a wrong type, exits 2 as a refusal."))

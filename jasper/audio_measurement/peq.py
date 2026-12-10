@@ -21,6 +21,10 @@ import numpy as np
 from jasper.audio_measurement.room_boundary import ROOM_BOUNDARY_DEFAULT_HZ, ROOM_FLOOR_HZ
 
 
+#: Below this magnitude a filter is cosmetic and is not placed, dB.
+MIN_FILTER_GAIN_DB: float = 0.5
+
+
 @dataclass(frozen=True)
 class PEQ:
     """A single peaking-EQ filter (parametric EQ biquad).
@@ -119,7 +123,9 @@ def design_peq(
     flatness_target_db: float = 1.0,
     q_min: float = 1.0,
     q_max: float = 8.0,
-    min_filter_gain_db: float = 0.5,
+    min_filter_gain_db: float = MIN_FILTER_GAIN_DB,
+    leave: np.ndarray | None = None,
+    left: list[PEQ] | None = None,
 ) -> list[PEQ]:
     """Greedy peak-fit PEQ designer.
 
@@ -131,6 +137,10 @@ def design_peq(
     stops at ``max_filters`` or when residual RMS in band drops below
     ``flatness_target_db``, and a filter whose absolute gain would fall below
     ``min_filter_gain_db`` is not added.
+
+    ``leave`` marks bins (on ``freqs``) no filter may be centred on. A peak there gets the filter the loop would
+    place uncapped: it is applied to the residual, appended to ``left``, never returned and never counted against
+    ``max_filters``, so the search goes on past it.
 
     Returns the PEQs in the order they were added (largest impact first).
     """
@@ -163,8 +173,13 @@ def design_peq(
     peqs: list[PEQ] = []
 
     band_freqs = freqs[band_mask]
+    band_leave = None if leave is None else np.asarray(leave, dtype=bool)[band_mask]
 
-    for _ in range(max_filters):
+    # A left peak's own filter brings its bin to zero for good (cuts only lower the residual): one per bin at most.
+    # That holds for cuts only; no caller passes ``leave`` to a search that may boost.
+    for _ in range(max_filters + (0 if band_leave is None else int(band_leave.sum()))):
+        if len(peqs) == max_filters:
+            break
         band_residual = residual[band_mask]
 
         # cuts_only -> consider only positive excursions; else absolute peak.
@@ -191,6 +206,12 @@ def design_peq(
             band_freqs, band_residual, peak_idx,
             q_min=q_min, q_max=q_max,
         )
+
+        if band_leave is not None and band_leave[peak_idx]:
+            residual = residual + _bell_response_db(freqs, peak_freq, q_est, -peak_db)
+            if left is not None:
+                left.append(PEQ(freq=peak_freq, q=q_est, gain=-peak_db))
+            continue
 
         # Per-bin caps: interpolate the array at this peak's frequency; a
         # scalar cap applies unchanged.

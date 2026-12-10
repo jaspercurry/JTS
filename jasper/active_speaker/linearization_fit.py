@@ -20,12 +20,13 @@ See docs/active-speaker-tuning-layers-design.md "Layer 1a concretely".
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Any, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Mapping, NamedTuple, Sequence
 
 import numpy as np
 
-from jasper.audio_measurement.peq import design_peq, predicted_response
+from jasper.audio_measurement.peq import MIN_FILTER_GAIN_DB, PEQ, design_peq, predicted_response
 from jasper.dsp_control.camilla_config_contract import DEFAULT_SAMPLE_RATE
 from jasper.platform.biquad import SHELF_Q
 
@@ -73,16 +74,19 @@ SHELF_SLOPE_THRESHOLD_DB_PER_OCT: float = 3.0
 
 # Hard cap on filters per driver (shelf + peaking) — design doc "Fitting
 # policy".
-MAX_FILTERS_PER_DRIVER: int = 8
+MAX_FILTERS_PER_DRIVER: int = DEFAULT_FIT_BUDGET["max_filters"]
 
 # A bin below this allowed-depth is "the envelope permits nothing here"
 # (float noise or a taper's asymptotic tail).
-_ENVELOPE_NONZERO_EPS_DB: float = 0.05
+ENVELOPE_NONZERO_EPS_DB: float = 0.05
+#: Why the lift stage held a boost back: the program's headroom capped it, the measurement at its centre
+#: contradicts it (#2599), or it aimed at a moving feature (#1967).
+HELD_BY_HEADROOM = "boost_held_by_headroom"
+HELD_BY_MEASUREMENT = "boost_against_measurement"
+HELD_BY_EXCLUSION = "boost_aimed_at_excluded_band"
 
-# Below this magnitude a filter is cosmetic — mirrors design_peq's own
-# default ``min_filter_gain_db``, kept LOCAL since it also gates the shelf
-# stage's worth-adding check.
-_MIN_FILTER_GAIN_DB: float = 0.5
+# The designer's own smallest filter; it also gates the shelf stage's worth-adding check.
+_MIN_FILTER_GAIN_DB: float = MIN_FILTER_GAIN_DB
 
 _PEAKING_Q_MAX: float = 8.0
 
@@ -202,9 +206,18 @@ class FitVocabulary:
     max_gain_db: float = PER_FILTER_CUT_CAP_DB
     max_giveback_db: float = MAX_NORMALIZATION_SPEND_DB
     composed_boost_cap_db: float = MAX_PROGRAM_HEADROOM_DB
-
-    def __post_init__(self) -> None:
-        normalise_fit_budget(self.budget_dict())
+    #: A boost's own ceiling, dB; None: ``max_gain_db``, which bounds a cut.
+    max_boost_db: float | None = None
+    #: A peaking filter's Q bounds and the residual RMS at which a peaking stage stops, dB.
+    q_range: tuple[float, float] = (_PEAKING_Q_MIN, _PEAKING_Q_MAX)
+    stop_at_db: float = _PEAKING_FLATNESS_TARGET_DB
+    #: False: the measured-target and moving-feature bounds hold no boost back (#2599, #1967).
+    boost_checks: bool = True
+    #: The emitted cascade's last word before the claims are graded: it may only shrink or drop filters.
+    judge: Callable[[tuple[LinearizationFilter, ...]], tuple[LinearizationFilter, ...]] | None = field(
+        default=None, compare=False)
+    #: The band the fit may correct in, Hz, intersected with its own; None: its own.
+    band_hz: tuple[float, float] | None = None
 
     def budget_dict(self) -> dict[str, Any]:
         return {key: getattr(self, key) for key in DEFAULT_FIT_BUDGET}
@@ -248,6 +261,16 @@ class LinearizationFilter:
             "q": self.q,
             "gain": self.gain,
         }
+
+
+class Held(NamedTuple):
+    """A filter the fit wanted and did not emit whole: ``kept_db`` is the gain it kept (None: dropped)."""
+
+    filter: LinearizationFilter
+    code: str
+    kept_db: float | None = None
+    value: float | None = None
+    limit: float | None = None
 
 
 #: The persisted key naming WHICH MICROPHONE measured the round this entry
@@ -295,6 +318,10 @@ class LinearizationFit:
     vocabulary: FitVocabulary = CUT_ONLY_VOCABULARY
     position_spread_db: Mapping[str, float | None] | None = None
     class_prior_hz: Mapping[str, float] = field(default_factory=dict)
+    #: The measured curve's RMS and largest residual against the fit's target over the fit band, before any filter, dB.
+    uncorrected_residual_db: tuple[float, float] = (0.0, 0.0)
+    #: Each filter the fit wanted and did not emit whole: a peak it may not cut, a boost it held back.
+    held: tuple[Held, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -480,6 +507,13 @@ def _adaptive_band_trim(
     return fit_lo_idx, fit_hi_idx
 
 
+def _leave(envelope: EnvelopeCurve) -> np.ndarray | None:
+    """Where no cut may be centred: a moving feature (ADR-0430) or a band the brief leaves. A peak there gets the
+    filter the search would place, applied to its residual and never emitted, so the search goes on past it."""
+    excluded = envelope.terms.get(ReasonCode.LIMITED_BY_SPATIAL_EXCLUSION)
+    return None if excluded is None else excluded <= 0.0
+
+
 def _solve_band_mask(
     grid_hz: np.ndarray,
     band_mask: np.ndarray,
@@ -571,6 +605,8 @@ class _HfContinuation:
     filters: tuple[LinearizationFilter, ...]
     spend_db: float
     ceiling_hz: float
+    #: The peaks its search could not cut, as :func:`_leave` says.
+    left: tuple[PEQ, ...] = ()
 
 
 # The empty/zeroed "did not fire" result.
@@ -639,7 +675,7 @@ def _hf_continuation_stage(
     fit_lo_hz: float,
     fit_hi_hz: float,
     filters: Sequence[LinearizationFilter],
-    vocabulary: FitVocabulary = CUT_ONLY_VOCABULARY,
+    vocabulary: FitVocabulary,
 ) -> _HfContinuation:
     """The CD-horn compensation stage (#1668): measured-inverse top-octave
     lift, realized cut-only via give-back. Runs AFTER the peaking loop.
@@ -735,16 +771,18 @@ def _hf_continuation_stage(
     # octave gets NO peaking filter — its lift arrives via the give-back.
     per_bin_cap_db = -np.minimum(vocabulary.max_gain_db, envelope.allowed_depth_db)
     hf_peaks: list[LinearizationFilter] = []
+    left: list[PEQ] = []
     if peaking_slots > 0:
         peqs = design_peq(
-            lowshelf_db, cut_target_db, grid_hz,
+            lowshelf_db, cut_target_db, grid_hz, leave=_leave(envelope), left=left,
             f_low=fit_lo_hz, f_high=ceiling_hz,
             max_filters=peaking_slots,
             max_cut_db=per_bin_cap_db,
             max_boost_db=0.0,
             cuts_only=True,
             flatness_target_db=_HF_RESIDUAL_FLATNESS_TARGET_DB,
-            q_max=_PEAKING_Q_MAX,
+            q_min=vocabulary.q_range[0],
+            q_max=vocabulary.q_range[1],
             min_filter_gain_db=_MIN_FILTER_GAIN_DB,
         )
         hf_peaks = [
@@ -787,7 +825,7 @@ def _hf_continuation_stage(
             ))
 
     return _HfContinuation(
-        filters=tuple(emitted), spend_db=spend, ceiling_hz=ceiling_hz,
+        filters=tuple(emitted), spend_db=spend, ceiling_hz=ceiling_hz, left=tuple(left),
     )
 
 
@@ -803,8 +841,8 @@ _CUT_REDUCTION_BISECTION_STEPS: int = 24
 # Materiality slack (dB) on the permitted-headroom test. NOT float noise: a
 # far-field leakage bin with fractionally negative headroom vetoed an
 # entire shrink at 1e-6 (measured: -0.0034 dB bin delivered 0.00 of a
-# wanted 4.00 dB). Reuses :data:`_ENVELOPE_NONZERO_EPS_DB`.
-_CUT_REDUCTION_EPS_DB: float = _ENVELOPE_NONZERO_EPS_DB
+# wanted 4.00 dB). Reuses :data:`ENVELOPE_NONZERO_EPS_DB`.
+_CUT_REDUCTION_EPS_DB: float = ENVELOPE_NONZERO_EPS_DB
 
 
 def reduce_cuts_for_lift(
@@ -897,6 +935,7 @@ def _boost_evidence_verdicts(
     grid_hz: np.ndarray,
     measured_headroom_db: np.ndarray,
     claim_mask: np.ndarray,
+    held: list[Held] | None = None,
 ) -> list[LinearizationFilter]:
     """The ``boosts`` the MEASUREMENT supports; drops the ones it
     contradicts (#2599).
@@ -918,6 +957,8 @@ def _boost_evidence_verdicts(
         # No bin the fit makes a claim over: this bound abstains.
         if not np.any(action) or float(np.max(measured_headroom_db[action])) > 0.0:
             kept.append(boost)
+        elif held is not None:
+            held.append(Held(boost, HELD_BY_MEASUREMENT, None, float(np.max(measured_headroom_db[action])), 0.0))
     return kept
 
 
@@ -925,6 +966,7 @@ def _boost_exclusion_verdicts(
     boosts: Sequence[LinearizationFilter],
     grid_hz: np.ndarray,
     excluded_bands_hz: Sequence[tuple[float, float]],
+    held: list[Held] | None = None,
 ) -> list[LinearizationFilter]:
     """The ``boosts`` not AIMED at an excluded band.
 
@@ -946,8 +988,11 @@ def _boost_exclusion_verdicts(
         own_db = 20.0 * np.log10(np.maximum(
             np.abs(complex_correction_response((boost,), grid_hz)), 1e-12,
         ))
-        if not any(float(np.max(own_db[mask])) >= boost.gain / 2.0 for mask in band_masks):
+        inside_db = max((float(np.max(own_db[mask])) for mask in band_masks), default=0.0)
+        if inside_db < boost.gain / 2.0:
             kept.append(boost)
+        elif held is not None:
+            held.append(Held(boost, HELD_BY_EXCLUSION, None, inside_db, boost.gain / 2.0))
     return kept
 
 
@@ -964,6 +1009,7 @@ def _lift_stage(
     lift_mask: np.ndarray | None = None,
     contribution: np.ndarray | None = None,
     gain_permitted: np.ndarray | None = None,
+    held: list[Held] | None = None,
 ) -> tuple[LinearizationFilter, ...]:
     """Raise the bands a cut-only fit had to leave dark. Returns the WHOLE
     post-stage cascade (it may have shrunk existing cuts).
@@ -1033,17 +1079,18 @@ def _lift_stage(
         return tuple(reduced)
     f_low = float(grid_hz[band_idx[0]])
     f_high = float(grid_hz[band_idx[-1]])
+    asked_db = vocabulary.max_gain_db if vocabulary.max_boost_db is None else vocabulary.max_boost_db
     peqs = design_peq(
         np.zeros_like(grid_hz), residue, grid_hz,
         f_low=f_low, f_high=f_high,
         max_filters=slots_free,
         max_cut_db=0.0,
-        max_boost_db=min(residue_peak_db, vocabulary.per_filter_boost_cap_db, vocabulary.max_gain_db),
+        max_boost_db=min(residue_peak_db, vocabulary.per_filter_boost_cap_db, asked_db),
         cuts_only=False,
-        flatness_target_db=_PEAKING_FLATNESS_TARGET_DB,
+        flatness_target_db=vocabulary.stop_at_db,
         # Explicit: bounds the #1967 drop radius. See _PEAKING_Q_MIN.
-        q_min=_PEAKING_Q_MIN,
-        q_max=_PEAKING_Q_MAX,
+        q_min=vocabulary.q_range[0],
+        q_max=vocabulary.q_range[1],
         min_filter_gain_db=_MIN_FILTER_GAIN_DB,
     )
     boosts = [
@@ -1073,9 +1120,16 @@ def _lift_stage(
     # #2599's measured-target bound, per filter, placed AFTER both
     # whole-cascade gates above so a refused cascade cannot return as an
     # accepted subset.
-    boosts = _boost_evidence_verdicts(
-        boosts, grid_hz, target_curve_db - measured_db, band_mask,
-    )
+    cap_db = vocabulary.per_filter_boost_cap_db
+    if held is not None and cap_db < asked_db:
+        for boost in boosts:
+            wanted_db = min(float(np.interp(boost.freq, grid_hz, residue)), asked_db)
+            if boost.gain >= cap_db - 0.01 and wanted_db > cap_db:
+                held.append(Held(boost, HELD_BY_HEADROOM, boost.gain, wanted_db, cap_db))
+    if vocabulary.boost_checks:
+        boosts = _boost_evidence_verdicts(
+            boosts, grid_hz, target_curve_db - measured_db, band_mask, held,
+        )
 
     # #1967's boost-evidence bound, enforced the SAME way and for the same
     # reason: on the cascade that will actually be emitted, over the whole grid.
@@ -1094,13 +1148,16 @@ def _lift_stage(
     # never raise the gain at any bin. Placed AFTER both gates above for the
     # same reason, and no re-spend or refit follows — bounded, deterministic,
     # nothing to oscillate.
-    boosts = _boost_exclusion_verdicts(
-        boosts, grid_hz, vocabulary.boost_excluded_bands_hz,
-    )
-    while boosts and branch_headroom_db(
+    if vocabulary.boost_checks:
+        boosts = _boost_exclusion_verdicts(
+            boosts, grid_hz, vocabulary.boost_excluded_bands_hz, held,
+        )
+    while boosts and (composed_db := branch_headroom_db(
         [f.to_dict() for f in (*reduced, *boosts)],
-    ) > vocabulary.composed_boost_cap_db:
-        boosts.pop()
+    )) > vocabulary.composed_boost_cap_db:
+        dropped = boosts.pop()
+        if held is not None:
+            held.append(Held(dropped, HELD_BY_HEADROOM, None, composed_db, vocabulary.composed_boost_cap_db))
     return (*reduced, *boosts)
 
 
@@ -1186,7 +1243,7 @@ def fit_driver_linearization(
     measured_db = np.interp(grid_hz, primary.freqs_hz, primary.magnitude_db)
     smoothed_db = ladder_smooth(grid_hz, measured_db)
 
-    envelope_mask = envelope.allowed_depth_db > _ENVELOPE_NONZERO_EPS_DB
+    envelope_mask = envelope.allowed_depth_db > ENVELOPE_NONZERO_EPS_DB
     if not envelope_mask.any():
         return replace(_empty_fit(envelope), vocabulary=vocabulary)
 
@@ -1209,12 +1266,14 @@ def fit_driver_linearization(
         else centred_target.target_curve_db(target_level_db)
     )
 
+    # A left run stays in the search band, so a peak in it at the band's edge still gets its virtual cut.
+    searchable = envelope_mask if (leave := _leave(envelope)) is None else envelope_mask | leave
     fit_lo_idx, fit_hi_idx = _adaptive_band_trim(
-        grid_hz, smoothed_db, envelope_mask, target_level_db,
+        grid_hz, smoothed_db, searchable, target_level_db,
     )
     band_mask = np.zeros_like(envelope_mask)
     band_mask[fit_lo_idx:fit_hi_idx + 1] = True
-    band_mask &= envelope_mask
+    band_mask &= searchable
 
     # THE SOLVE BAND (#2523): the fit band narrowed to where this branch
     # still materially reaches the summed response — see
@@ -1225,6 +1284,10 @@ def fit_driver_linearization(
     # between 9.7-11.8 kHz). Bounds only what the solver is FED, never
     # ``level_mask`` or ``_observe_octave_summary`` (the DISCLOSURE layer).
     band_mask = _solve_band_mask(grid_hz, band_mask, radiating_band_hz)
+    if vocabulary.band_hz is not None:
+        band_mask &= (grid_hz >= vocabulary.band_hz[0]) & (grid_hz <= vocabulary.band_hz[1])
+        if not band_mask.any():
+            return replace(_empty_fit(envelope), vocabulary=vocabulary)
     # Re-read the band's edges off the mask the stages actually run on, so
     # every downstream band agrees with it.
     solve_idx = np.flatnonzero(band_mask)
@@ -1262,6 +1325,8 @@ def fit_driver_linearization(
             filters.append(shelf)
             remaining_filters -= 1
 
+    held: list[Held] = []
+    left: list[PEQ] = []
     if remaining_filters > 0 and fit_hi_idx > fit_lo_idx:
         # THE #1817 SITE. This array was a flat line, which is what made a branch
         # measured THROUGH its own crossover read that crossover's rolloff as a
@@ -1269,14 +1334,15 @@ def fit_driver_linearization(
         # level.
         per_bin_cap_db = -np.minimum(vocabulary.max_gain_db, envelope.allowed_depth_db)
         peqs = design_peq(
-            working_db, target_curve_db, grid_hz,
+            working_db, target_curve_db, grid_hz, leave=_leave(envelope), left=left,
             f_low=fit_lo_hz, f_high=fit_hi_hz,
             max_filters=remaining_filters,
             max_cut_db=per_bin_cap_db,
             max_boost_db=0.0,
             cuts_only=True,
-            flatness_target_db=_PEAKING_FLATNESS_TARGET_DB,
-            q_max=_PEAKING_Q_MAX,
+            flatness_target_db=vocabulary.stop_at_db,
+            q_min=vocabulary.q_range[0],
+            q_max=vocabulary.q_range[1],
             min_filter_gain_db=_MIN_FILTER_GAIN_DB,
         )
         if peqs:
@@ -1319,6 +1385,7 @@ def fit_driver_linearization(
         gain_permitted=(
             None if centred_target is None else centred_target.gain_permitted
         ),
+        held=held,
     ))
 
     # Restore the emitter's taper-last contract: ``_lift_stage`` appends
@@ -1330,6 +1397,8 @@ def fit_driver_linearization(
     )
     if taper_at is not None and taper_at != len(filters) - 1:
         filters.append(filters.pop(taper_at))
+    if vocabulary.judge is not None:
+        filters = list(vocabulary.judge(tuple(filters)))
 
     # THE CLAIM SEAM (R10b): everything below is a REPORTED NUMBER, graded
     # against the cascade that will actually emit. Rebuilding from
@@ -1362,6 +1431,7 @@ def fit_driver_linearization(
     residual = (working_db - frame_target_db)[band_mask]
     residual_rms_db = float(np.sqrt(np.mean(residual ** 2))) if residual.size else 0.0
     residual_max_db = float(np.max(np.abs(residual))) if residual.size else 0.0
+    uncorrected = (smoothed_db - target_curve_db)[band_mask]
 
     observe_octave_summary = _observe_octave_summary(
         grid_hz, working_db, frame_target_db,
@@ -1393,4 +1463,8 @@ def fit_driver_linearization(
         observe_octave_summary=observe_octave_summary,
         correction_giveback_db=correction_giveback_db,
         vocabulary=vocabulary,
+        uncorrected_residual_db=(float(np.sqrt(np.mean(uncorrected ** 2))), float(np.max(np.abs(uncorrected))))
+        if uncorrected.size else (0.0, 0.0),
+        held=(*(Held(LinearizationFilter("Peaking", one.freq, one.q, one.gain), ReasonCode.LIMITED_BY_SPATIAL_EXCLUSION.value)
+                for one in (*left, *hf.left)), *held),
     )

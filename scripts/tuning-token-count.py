@@ -40,7 +40,7 @@ STEPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("docs measurement", ("cli", "jasper.cli.tune", "docs", "measurement")),
     ("round facts", ("cli", "jasper.cli.tune", "facts", "--round", "{round_id}")),
     ("docs speaker", ("cli", "jasper.cli.tune", "docs", "speaker")),
-    ("view speaker-fit", ("cli", "jasper.cli.tune", "view", "speaker-fit", "{round}")),
+    ("fit driver", ("cli", "jasper.cli.tune", "fit", "driver", "--round", "{round}", "--base", "{base}")),
     ("schema driver", ("cli", "jasper.cli.tune", "schema", "driver", "--round", "{round}")),
     ("check", ("cli", "jasper.cli.tune", "check", "{document}", "--round", "{round}")),
 )
@@ -66,32 +66,20 @@ def _document(base: str) -> dict[str, Any]:
 
 
 def build_fixture(root: Path) -> tuple[Path, str]:
-    """Bank one speaker round under ``root``; answer its directory and a judgeable base fingerprint."""
-    from jasper.active_speaker.bundles import mark_state  # lazy: no jasper import before the fixture env is set
-    from jasper.active_speaker.candidate_bank import publish_authored_candidate
-    from jasper.active_speaker.crossover_v2.round_inputs import round_inputs
-    from jasper.active_speaker.round_bank import bank_round
-    from jasper.active_speaker.round_bookkeeping import run_bookkeeping
+    """Bank one speaker round with a kept driver take under ``root``; answer its directory and a judgeable base."""
+    from jasper.active_speaker.candidate_bank import publish_authored_candidate  # lazy: fixture env first
     from tests.test_active_speaker_measured_crossover_candidate import _candidate
-    from tests.active_speaker_fixtures import mono_output_topology
-    from tests.crossover_v2_banked_round import bank_measure_round
-    from tests.test_crossover_v2_driver_prescription import _draft
+    from tests.test_tune_fit_driver import SHAPES, _driver_round
 
-    draft = _draft()
-    draft_path = root / _FIXTURE_ENV["JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE"]
-    draft_path.write_text(json.dumps(draft))
-    (root / _FIXTURE_ENV["JASPER_OUTPUT_TOPOLOGY_PATH"]).write_text(json.dumps(mono_output_topology().to_dict()))
-    inputs = round_inputs(bank_measure_round(root / "live"))
-    mark_state(inputs.session_dir, "applied")
-    absent = root / "absent"
-    # campaign_root is explicit: bank_round's default ignores the sessions env.
-    banked = bank_round(inputs.session_dir, campaign_root=root / "active_speaker/campaigns",
-                        state_path=inputs.state_path, design_draft_path=draft_path, view_runner=run_bookkeeping,
-                        applied_profile_path=absent, repeat_floor_path=absent, declared_geometry_path=absent,
-                        statefile_path=absent)
+    banked, _, _ = _driver_round(root, [SHAPES])
+    (root / "active_speaker").mkdir(exist_ok=True)
+    (root / "active_speaker/campaigns").symlink_to(root / "campaigns")  # the round's bank, where the CLI reads
+    draft = json.loads(next((root / "round").rglob("design-draft.json")).read_text())
+    (root / _FIXTURE_ENV["JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE"]).write_text(json.dumps(draft))
+    (root / _FIXTURE_ENV["JASPER_OUTPUT_TOPOLOGY_PATH"]).write_text(json.dumps(draft["topology"]))
     base = publish_authored_candidate(replace(_candidate(), analysis={"measurement_status": "unmeasured"}),
                                       root=root / "active_speaker/sessions")
-    return banked.path, base.fingerprint
+    return banked, base.fingerprint
 
 
 def newest_speaker_round() -> Path:
@@ -156,7 +144,8 @@ def main(argv: list[str] | None = None) -> int:
             replacements = {str(root): STATE_ROOT}
         document = root / "document.json"
         document.write_text(json.dumps(_document(base)))
-        rows = count({"round": str(round_dir), "round_id": round_dir.name, "document": str(document)}, replacements)
+        rows = count({"round": str(round_dir), "round_id": round_dir.name, "document": str(document), "base": base},
+                     replacements)
     total = rows[-1]["running_total"]
     if args.json:
         print(json.dumps({"steps": rows, "total_tokens": total}, indent=2))

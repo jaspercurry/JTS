@@ -91,17 +91,17 @@ maximum loudness.
 | Droop at every spot | The driver | A correction target; spend boost only here |
 | Boost at one spot into a dip other spots lack | One spot's interference | Leave it; it harms the other spots |
 | Measured gain smaller than the predicted boost | Level effect, limiter, or wrong frame | Check the level and the layers that played |
-| Correction smaller than the repeat spread | Noise | Widen it, drop it, or take a repeat |
 
 Use the views that classify features and sweep the gate before you write the
-filters. An unclassified feature is unknown, not harmless.
+brief. An unclassified feature is unknown, not harmless.
 
-Write the driver filters from the facts. The round's proposed driver fit
-(`view speaker-fit`) is a start, not an answer. Then review them with `check`:
+Start the driver filters from `fit driver --round <id>`. Its brief: `leave_hz`
+for a feature that moves or cancels, `stop_at_db` at the repeat spread. If the
+`trust` takes swing, take one more. `uncorrected_hz`: no filter is centred
+there, and why. A neighbour still changes a left band by `left[].changed_db`;
+if too much, edit that filter by hand. `held`: each filter cut short. Review
+with `check`:
 
-- A filter that sits on its boost limit was sized by the limit, not by the
-  speaker. Question it.
-- Drop a filter whose effect is inside the repeat spread.
 - A deficit in the summed crossover band cannot tell you which driver to boost.
   Fix each driver on its own curve.
 - If a filter did what was predicted and the target is still missed, pushing it
