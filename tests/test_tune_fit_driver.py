@@ -151,6 +151,8 @@ def _centres(answer: dict[str, Any], role: str) -> list[float]:
     ({"max_boost_db": 2.0}, lambda a: all(f["gain"] <= 2.0 for f in a["driver"]["filters"])),
     ({"max_cut_db": 3.0}, lambda a: all(f["gain"] >= -3.0 for f in a["driver"]["filters"])),
     ({"max_filters": 1}, lambda a: all(len(_filters(a, role)) <= 1 for role in BANDS)),
+    ({"q_range": [3, 6]}, lambda a: all(3 <= f["q"] <= 6 for f in a["driver"]["filters"] if f["biquad_type"] == "Peaking")),
+    ({"stop_at_db": 4.0}, lambda a: len(a["driver"]["filters"]) <= 4),
     ({"tweeter": {"leave_hz": [[4000, 6500]]}}, lambda a: not any(4000 <= hz <= 6500 for hz in _centres(a, "tweeter"))),
     ({"tweeter": {"band_hz": [7000, 12000]}}, lambda a: all(7000 <= hz <= 12000 for hz in _centres(a, "tweeter"))),
 ])

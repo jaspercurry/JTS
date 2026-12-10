@@ -105,17 +105,20 @@ def briefed(brief: Mapping[str, Any], vocabulary: FitVocabulary, cloud: CloudFit
             judge: Callable[[tuple[LinearizationFilter, ...]], tuple[LinearizationFilter, ...]],
             ) -> tuple[FitVocabulary, CloudFitTerms | None]:
     """The vocabulary and cloud one role's brief asks of the fit; the brief's bands leave the envelope empty."""
+    low, high = brief["q_range"]
+
+    def held(filters: tuple[LinearizationFilter, ...]) -> tuple[LinearizationFilter, ...]:
+        # The designer's sub-3 dB peaks take Q 2 whatever the range: the brief's range holds.
+        return judge(tuple(replace(one, q=min(max(one.q, low), high)) if one.biquad_type == "Peaking" else one
+                           for one in filters))
+
     vocabulary = replace(vocabulary, allow_boost=brief["boost"] != "none", boost_checks=brief["boost"] != "any",
                          max_boost_db=brief["max_boost_db"], max_gain_db=brief["max_cut_db"],
-                         max_filters=brief["max_filters"], q_range=tuple(brief["q_range"]),
-                         stop_at_db=brief["stop_at_db"], judge=judge)
+                         max_filters=brief["max_filters"], q_range=(low, high), stop_at_db=brief["stop_at_db"],
+                         judge=held)
     if left := left_bands_hz(brief):
         cloud = replace(cloud or CloudFitTerms(), excluded_bands_hz=(*(cloud.excluded_bands_hz if cloud else ()), *left))
     return vocabulary, cloud
-
-
-def _entry(role: str, one: LinearizationFilter) -> dict[str, Any]:
-    return {"role": role, **one.to_dict()}
 
 
 def door_judge(role: str, passbands: Mapping[str, Any], floors: Mapping[str, float], roles: Sequence[str],
@@ -127,7 +130,7 @@ def door_judge(role: str, passbands: Mapping[str, Any], floors: Mapping[str, flo
     bands = {name: tuple(band) for name, band in passbands.items()}
 
     def refused(chain: list[LinearizationFilter]) -> dict[str, Any] | None:
-        entries = tuple(_entry(role, one) for one in chain)
+        entries = tuple({"role": role, **one.to_dict()} for one in chain)
         try:
             _, advisories = check_driver_bounds(entries, bands, roles)
             check_protection_floor(entries, bands, floors)

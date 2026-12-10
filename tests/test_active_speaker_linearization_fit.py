@@ -28,7 +28,7 @@ from jasper.active_speaker.linearization_fit import (
     MAX_NORMALIZATION_SPEND_DB,
     PER_FILTER_CUT_CAP_DB,
     _CUT_REDUCTION_EPS_DB,
-    _ENVELOPE_NONZERO_EPS_DB,
+    ENVELOPE_NONZERO_EPS_DB,
     _HF_TAPER_CORNER_RATIO,
     _HF_TAPER_NYQUIST_HZ,
     _MIN_FILTER_GAIN_DB,
@@ -568,7 +568,7 @@ def test_reported_residual_grades_the_realized_biquad_not_the_lorentzian():
     band_mask = (
         (grid_hz >= fit_lo_hz)
         & (grid_hz <= fit_hi_hz)
-        & (envelope.allowed_depth_db > _ENVELOPE_NONZERO_EPS_DB)
+        & (envelope.allowed_depth_db > ENVELOPE_NONZERO_EPS_DB)
     )
     target_db = fit.target_level_db  # no BranchTarget supplied -> flat target
 
@@ -595,7 +595,7 @@ def test_reported_residual_grades_the_realized_biquad_not_the_lorentzian():
     # rather than a modelled estimate, so it gets the same rule as the residuals
     # above: the realized cascade's delta, never the Lorentzian's.
     level_mask = _core_or_fallback_mask(
-        envelope, envelope.allowed_depth_db > _ENVELOPE_NONZERO_EPS_DB,
+        envelope, envelope.allowed_depth_db > ENVELOPE_NONZERO_EPS_DB,
     )
     exact_giveback = (
         _power_band_average_db(smoothed_db, level_mask)
@@ -650,7 +650,7 @@ def test_every_stage_combination_reports_the_realized_cascades_residual():
             lo, hi = fit.fit_band_hz
             mask = (
                 (grid_hz >= lo) & (grid_hz <= hi)
-                & (envelope.allowed_depth_db > _ENVELOPE_NONZERO_EPS_DB)
+                & (envelope.allowed_depth_db > ENVELOPE_NONZERO_EPS_DB)
             )
             frame_db = fit.target_level_db - _hf_spend_db(fit)
             residual = (exact_db - frame_db)[mask]
@@ -1857,7 +1857,7 @@ def test_the_cut_reduction_epsilon_is_the_modules_own_materiality_floor():
     across the envelope and the lift stage."""
     import jasper.active_speaker.linearization_fit as fit_mod
 
-    assert _CUT_REDUCTION_EPS_DB == fit_mod._ENVELOPE_NONZERO_EPS_DB
+    assert _CUT_REDUCTION_EPS_DB == fit_mod.ENVELOPE_NONZERO_EPS_DB
     # Comfortably above real biquad leakage, comfortably below the smallest
     # gain this module will emit — so it can mask neither a real overshoot nor
     # a real filter.
@@ -2221,7 +2221,7 @@ def test_the_solve_band_reports_the_realized_in_band_residual():
     fit = _solve_band_fit(resp, envelope, sections, band, vocabulary=CUT_ONLY_VOCABULARY)
     grid = envelope.freqs_hz
     target = branch_target(sections, grid).centred_on(
-        _core_or_fallback_mask(envelope, envelope.allowed_depth_db > _ENVELOPE_NONZERO_EPS_DB),
+        _core_or_fallback_mask(envelope, envelope.allowed_depth_db > ENVELOPE_NONZERO_EPS_DB),
     ).target_curve_db(fit.target_level_db)
     realized = ladder_smooth(grid, np.interp(grid, resp.freqs_hz, resp.magnitude_db))
     realized += 20 * np.log10(np.abs(complex_correction_response(fit.filters, grid)))
@@ -2482,7 +2482,7 @@ def test_declared_fit_budget_bounds_the_realized_fit(field, value, shape):
         if value == 0:
             assert fit.correction_giveback_db == _hf_spend_db(fit) == 0
         measured = ladder_smooth(envelope.freqs_hz, np.interp(envelope.freqs_hz, response.freqs_hz, response.magnitude_db))
-        mask = _core_or_fallback_mask(envelope, envelope.allowed_depth_db > _ENVELOPE_NONZERO_EPS_DB)
+        mask = _core_or_fallback_mask(envelope, envelope.allowed_depth_db > ENVELOPE_NONZERO_EPS_DB)
         corrected = measured + 20 * np.log10(np.abs(complex_correction_response(fit.filters, envelope.freqs_hz)))
         assert fit.correction_giveback_db == pytest.approx(
             _power_band_average_db(measured, mask) - _power_band_average_db(corrected, mask), abs=1e-9,

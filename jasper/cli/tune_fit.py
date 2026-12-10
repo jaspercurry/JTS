@@ -44,7 +44,7 @@ from jasper.active_speaker.round_view_artifacts import TAKES_THIS_ROUND, Catalog
 from jasper.active_speaker.run_manifest import view_sets
 from jasper.active_speaker.speaker_fit import design_clouds, fit_take, take_fit_terms
 from jasper.active_speaker.tuning_calls import TUNE
-from jasper.audio_measurement.evidence_reasons import REASON_UNWRITABLE
+from jasper.audio_measurement.evidence_reasons import REASON_UNWRITABLE, EvidenceUnavailable
 from jasper.platform.atomic_io import atomic_write_json
 
 from ._refusal import EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, answer, failed, help_from_rows, read_source_bytes
@@ -288,7 +288,10 @@ def _cmd_fit(args: argparse.Namespace) -> int:
     except RoomPrescriptionRefused as exc:
         return _document_failure(args, PrescriptionDocumentRefused(exc.reason, "room", exc.detail, evidence=exc.evidence))
     except RoundSetRefused as exc:
-        return _document_failure(args, PrescriptionDocumentRefused(exc.reason, "room", str(exc), evidence=exc.detail))
+        return _document_failure(args, PrescriptionDocumentRefused(exc.reason, args.stage, str(exc), evidence=exc.detail))
+    except EvidenceUnavailable as exc:
+        return _document_failure(args, PrescriptionDocumentRefused(exc.reason, args.stage, str(exc), evidence=exc.detail),
+                                 EXIT_UNREADABLE)
     except (CandidateBankRefusal, MeasuredCrossoverCandidateError) as exc:
         return _document_failure(args, PrescriptionDocumentRefused(exc.code, None, exc.detail))
     except (CrossoverEvidencePacketError, OSError, ValueError) as exc:
