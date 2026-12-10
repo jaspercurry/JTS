@@ -13,6 +13,7 @@ from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
 from jasper.active_speaker.applied_identity import BASE_LAYER, layer_fingerprints
 from jasper.active_speaker.baseline_profile import applied_previous, applied_profile_anchor, load_baseline_profile_state
 from jasper.active_speaker.candidate_bank import CandidateBankRefusal, named_candidate_fingerprint, publish_authored_candidate
+from jasper.active_speaker.candidate_parts import BaseSource, declared_layer_fingerprints
 from jasper.active_speaker.crossover_v2.prescription_document import (
     PrescriptionDocumentRefused, judge_prescription_document, reset_prescription_document, saved_base,
 )
@@ -99,9 +100,14 @@ def _entry(record: Mapping[str, Any]) -> dict[str, Any]:
     return {"tune": tune, "at": record.get("at") or record.get("applied_at")}
 
 
+def _source(before: Mapping[str, Any]) -> BaseSource:
+    return "applied" if before else "declared"
+
+
 def _changed(before: Mapping[str, Any], after: Mapping[str, Any]) -> list[str]:
-    """The stages whose applied layers differ between the two records, in tuning order."""
-    old, new = layer_fingerprints(before), layer_fingerprints(after)
+    """The stages whose applied layers differ between the two records, in tuning order; with nothing applied
+    before, the declared tune's layers were playing (ADR-0465)."""
+    old, new = layer_fingerprints(before) if before else declared_layer_fingerprints(), layer_fingerprints(after)
     moved = {_STAGE_OF_LAYER[name] for name in old.keys() | new.keys() if old.get(name) != new.get(name)}
     return [row.purpose for row in PROGRAM_ROWS if row.purpose in moved]
 
@@ -135,7 +141,7 @@ def _answer(args: argparse.Namespace, result: Mapping[str, Any], before: Mapping
         proof["same_graph"] = proof["graph_sha256"] == (applied_previous(before) or {}).get("graph")
         next_calls = [{"call": tune_call(*_STATUS[0][1:], installed=True), "why": _STATUS[1]}]
     else:
-        stage = changed[0] if changed else PURPOSE_SPEAKER
+        stage = changed[0] if changed else args.reset if args.reset not in (None, ALL) else PURPOSE_SPEAKER
         run = first_plan(stage).preset
         round_name = run.partition("/")[0]
         where = "" if round_name == stage else f", in the {round_name} round"
@@ -145,8 +151,8 @@ def _answer(args: argparse.Namespace, result: Mapping[str, Any], before: Mapping
             next_calls.append({"call": tune_call("apply", "--undo", installed=True),
                                "why": f"puts back the previous tune {str(previous['tune'])[:_ID_CHARS]}",
                                "person": "listens first, and says which of the two they like more"})
-    fields: dict[str, Any] = {"applied": {**_entry(profile), "tune": tune}, "changed": changed, "proof": proof,
-                              "next": next_calls}
+    fields: dict[str, Any] = {"applied": {**_entry(profile), "tune": tune}, "base": {"source": _source(before)},
+                              "changed": changed, "proof": proof, "next": next_calls}
     if previous:
         fields["previous"] = _entry(previous)
     parameters = {"undo": True} if args.undo else {"reset": args.reset, "keep_timing": args.keep_timing} if args.reset else {}

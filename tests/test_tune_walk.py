@@ -2,25 +2,32 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""A first session walks from ``status`` to a banked tune by ``next`` alone (ADR-0465, issue #6400): every call
+"""A first session walks from ``status`` to its tune by ``next`` alone (ADR-0465, issue #6400): every call
 after ``status`` is a ``next[].call`` of an earlier answer, word for word, and no step names an id by hand."""
 from __future__ import annotations
 
 import json
 import shlex
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from jasper.active_speaker import wizard_client as wc
 from jasper.active_speaker.applied_tune import compile_commissioning_profile
 from jasper.active_speaker.bundles import SESSIONS_DIR_ENV
+from jasper.active_speaker.measurement_programs import first_plan
 from jasper.active_speaker.tuning_calls import BIN, TUNE
 from jasper.audio_routes.output_topology_store import save_output_topology
-from jasper.cli import tune
+from jasper.cli import tune, tune_apply
+from jasper.web import correction_crossover_v2 as v2host, correction_crossover_v2_state as v2state
 from tests.active_speaker_fixtures import _full_range_mono, _full_range_stereo, mono_output_topology, standard_design_draft
+from tests.test_correction_crossover_v2_endpoints import _FakeApplyCam
+from tests.test_tune_apply import _apply
 from tests.test_tune_fit import _FEATURED, _bank_room_round
 from tests.test_tune_fit_driver import SHAPES, _driver_round
+from tests.test_tune_run import _opener
 from tests.test_tune_status import _declare_setup
 
 #: The placeholder a ``next`` call leaves for the file the agent names.
@@ -69,14 +76,35 @@ def _first_speaker_round(tmp_path: Path) -> None:
     _driver_round(tmp_path, [SHAPES])
 
 
-@pytest.mark.parametrize(("stage", "topology", "first_round"), [
-    ("speaker", mono_output_topology, _first_speaker_round),
-    ("room", _full_range_mono, lambda tmp_path: _bank_room_round(tmp_path, _FEATURED)),
+def _daemon(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The speaker's apply route, served by the real apply owner on a fake DSP."""
+    monkeypatch.setattr(v2state, "_state_path_override", tmp_path / "v2_state.json")
+    monkeypatch.setattr(v2host, "resolve_conductor_context", lambda status: object())
+    for name, file in (("JASPER_ACTIVE_SPEAKER_BASELINE_CONFIG_PATH", "baseline.yml"),
+                       ("JASPER_DSP_APPLY_STATE_PATH", "dsp_apply_state.json"),
+                       ("JASPER_ACTIVE_SPEAKER_MEASUREMENTS_STATE", "measurements.json")):
+        monkeypatch.setenv(name, str(tmp_path / file))
+    opener, cam = _opener(), _FakeApplyCam()
+    served = opener.open
+
+    def open_and_apply(request, timeout=None):
+        if request.full_url.endswith(wc.APPLY_PATH):
+            opener.pages[wc.APPLY_PATH] = json.dumps(_apply(cam, json.loads(request.data)["expected_candidate_fingerprint"]))
+        return served(request, timeout)
+
+    opener.open = open_and_apply
+    monkeypatch.setattr(tune_apply, "WizardClient", partial(wc.WizardClient, opener=opener))
+
+
+@pytest.mark.parametrize(("stage", "topology", "first_round", "applies"), [
+    ("speaker", mono_output_topology, _first_speaker_round, True),
+    ("room", _full_range_mono, lambda tmp_path: _bank_room_round(tmp_path, _FEATURED), False),
 ])
-def test_a_first_session_walks_to_a_banked_tune_by_next_alone(stage, topology, first_round, tmp_path, monkeypatch,
-                                                               capsys):
+def test_a_first_session_walks_to_its_tune_by_next_alone(stage, topology, first_round, applies, tmp_path, monkeypatch,
+                                                         capsys):
     _speaker(tmp_path, monkeypatch, topology())
     first_round(tmp_path)
+    _daemon(tmp_path, monkeypatch)
     walk = _Walk(capsys, tmp_path / "work" / f"{stage}.json")
 
     status = walk.call(["status"])
@@ -85,10 +113,26 @@ def test_a_first_session_walks_to_a_banked_tune_by_next_alone(stage, topology, f
     walk.next("fit", having=DOCUMENT)
     walk.next("check", having=str(walk.document))
     saved = walk.next("save")
+    if applies:
+        assert walk.next("apply")["base"] == {"source": "declared"}
+        status_after = walk.call(["status"])
+        assert (status_after["base"]["source"], status_after["stages"][stage]["applied"]) == ("applied", True)
 
-    assert walk.verbs == ["status", "facts", "fit", "fit", "check", "save"]
+    assert walk.verbs == ["status", "facts", "fit", "fit", "check", "save", *(["apply", "status"] if applies else [])]
     assert (status["base"]["source"], status["stages"][stage]["stale"]) == ("declared", False)
     assert [shlex.split(one["call"])[2] for one in saved["next"]] == ["measure", "apply"]
+
+
+def test_a_reset_with_nothing_applied_changes_no_stage_of_the_declared_tune(tmp_path, monkeypatch, capsys):
+    _speaker(tmp_path, monkeypatch, mono_output_topology())
+    _first_speaker_round(tmp_path)
+    _daemon(tmp_path, monkeypatch)
+
+    assert tune.main(["apply", "--reset", "room"]) == 0
+    answer = json.loads(capsys.readouterr().out)
+
+    assert (answer["changed"], answer["base"]) == ([], {"source": "declared"})
+    assert [shlex.split(one["call"])[2:] for one in answer["next"]] == [["plan", "--program", first_plan("room").preset]]
 
 
 def _status(capsys: pytest.CaptureFixture[str]) -> dict[str, Any]:

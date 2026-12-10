@@ -43,7 +43,8 @@ A fresh agent on a test rig found this. The first session of a new speaker had a
 
 ## Consequences
 
-- A first session goes from the first round to an applied tune with no `--base` and no web step.
+- From the first round on, `fit`, `check`, `save` and `apply` have a base. The person saves nothing on the web
+  page first.
 - "There is no applied candidate" stops being a refusal of `fit`, `check` and `save`. A document call refuses for
   its base only when no declared tune can be made (for example an active speaker with no ready design); that
   refusal names the person's step.

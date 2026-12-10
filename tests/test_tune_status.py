@@ -26,7 +26,7 @@ from jasper.active_speaker.crossover_v2 import evidence_packet, round_inputs as 
 from jasper.active_speaker.crossover_v2.contracts import POLARITY_INVERT
 from jasper.active_speaker.crossover_v2.evidence_packet import CLASSIFICATION_ARTIFACT
 from jasper.active_speaker.crossover_v2.refusal_copy import (
-    REASON_MEASURE_SPL_CALIBRATION_REQUIRED, REASON_REGISTRY, SETUP_CALLS,
+    REASON_MEASURE_SPL_CALIBRATION_REQUIRED, REASON_MEASUREMENT_BASELINE_UNAVAILABLE, REASON_REGISTRY, SETUP_CALLS,
 )
 from jasper.active_speaker.driver_safety import DriverSafetyProfileError
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverAlignment
@@ -37,7 +37,7 @@ from jasper.audio_measurement.evidence_reasons import TAKE_CURVES_NOT_BANKED, un
 from jasper.audio_measurement.household_mic import save_household_mic
 from jasper.audio_measurement.measurement_geometry import DeclaredGeometry
 from jasper.cli import round_views, tune
-from jasper.cli._refusal import EXIT_UNREADABLE
+from jasper.cli._refusal import EXIT_REFUSED, EXIT_UNREADABLE
 from jasper.identity.reader import CROSSOVER_PAGE_PATH, SPEAKER_SETUP_PAGE_PATH
 from jasper.platform.json_fields import parse_utc_iso
 from tests import nginx_site
@@ -433,6 +433,11 @@ def test_status_names_the_base_a_call_uses_and_its_source(
     assert _local(answer["next"][0]["call"]) == NEEDS_ROUND["room" if applied else "speaker"]
     assert ("person" in answer["next"][0]) is page
     _no_call_is_status_itself(answer)
+    if page:
+        assert tune.main(["apply", "--reset", "room"]) == EXIT_REFUSED
+        refused = json.loads(capsys.readouterr().out)
+        assert refused["code"] == REASON_MEASUREMENT_BASELINE_UNAVAILABLE
+        assert refused["next"][0]["person"] == answer["next"][0]["person"]
 
 
 def test_an_unreadable_bank_is_a_context_error_not_an_empty_one(tmp_path, monkeypatch, capsys):

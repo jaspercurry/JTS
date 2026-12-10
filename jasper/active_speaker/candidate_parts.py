@@ -118,6 +118,12 @@ def candidate_from_design_draft(
     )
 
 
+def _declared(topology: OutputTopology) -> tuple[MeasuredCrossoverCandidate, dict[str, Any]]:
+    """The declared tune and the design draft it is made from."""
+    draft = load_design_draft(topology=topology)
+    return candidate_from_design_draft(topology, draft), draft
+
+
 def tuning_base(*, bank: bool = True) -> tuple[BankedCandidate, Mapping[str, Any], BaseSource]:
     """The base of a tuning call that names none: the applied tune, else the declared tune, which ``bank`` banks
     as a run does; with the applied state it was read from, empty for the declared tune. See ADR-0465."""
@@ -126,7 +132,7 @@ def tuning_base(*, bank: bool = True) -> tuple[BankedCandidate, Mapping[str, Any
         if state is not None:
             applied = candidate_from_applied_profile(topology, state)
             return BankedCandidate(applied, "", "", baseline_profile_state_path()), state, "applied"
-        declared = candidate_from_design_draft(topology, load_design_draft(topology=topology))
+        declared, _ = _declared(topology)
         return publish_authored_candidate(declared) if bank else BankedCandidate(declared, "", "", Path()), {}, "declared"
     except (CandidateBankRefusal, OSError, ValueError) as exc:
         raise MeasurementGraphRefused(REASON_MEASUREMENT_BASELINE_UNAVAILABLE, str(exc)) from exc
@@ -141,8 +147,8 @@ def declared_layer_fingerprints() -> dict[str, str]:
     round measured with nothing applied played (ADR-0465 §4)."""
     try:
         topology = load_output_topology_strict()
-        draft = load_design_draft(topology=topology)
-        snapshot = recomposition_snapshot_for(candidate_from_design_draft(topology, draft), design_draft=draft,
+        declared, draft = _declared(topology)
+        snapshot = recomposition_snapshot_for(declared, design_draft=draft,
                                               declaration=load_tuning_declaration(topology, design_draft=draft))
     except (CandidateBankRefusal, OSError, ValueError):
         return {}

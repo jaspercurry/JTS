@@ -37,7 +37,9 @@ from .crossover_v2.evidence_packet import (
     DERIVED_VIEWS, CrossoverEvidencePacketError, contract_currency, packet_driver_passbands_hz,
     packet_feature_classifications, round_evidence,
 )
-from .crossover_v2.refusal_copy import REASON_MEASURE_SPL_CALIBRATION_REQUIRED, SETUP_CALLS
+from .crossover_v2.refusal_copy import (
+    REASON_MEASURE_SPL_CALIBRATION_REQUIRED, REASON_MEASUREMENT_BASELINE_UNAVAILABLE, SETUP_CALLS,
+)
 from .crossover_v2.round_inputs import (
     RoundInputs, banked_round_of, latest_banked_rounds, recent_round_sessions, round_inputs,
 )
@@ -237,9 +239,10 @@ def _base(profile: Mapping[str, Any] | None) -> tuple[dict[str, Any], list[Banke
     be read."""
     try:
         banked, _, source = tuning_base(bank=False)
-        base: dict[str, Any] = {"source": source, "id": banked.fingerprint}
+        # An applied base is ``tune``.
+        base: dict[str, Any] = {"source": source, **({"id": banked.fingerprint} if source == "declared" else {})}
     except MeasurementGraphRefused as exc:
-        base = {"source": "declared" if profile is None else "applied", "id": None,
+        base = {"source": "declared" if profile is None else "applied",
                 "reason": getattr(exc.__cause__, "code", None) or exc.code,
                 "person_saves_tune_at": speaker_url(SPEAKER_SETUP_PAGE_PATH)}
     try:
@@ -303,10 +306,8 @@ class _Speaker:
             plan = first_plan(program)
             calls.append(_needs_round(program, f"{program} needs a new round ({action['reason_code']}); its first "
                                                f"run is {plan.preset} at {plan.layout}"))
-        if page := self.base.get("person_saves_tune_at"):
-            made = "the declared tune cannot be made" if self.profile is None else "the applied tune does not load"
-            calls[0] = {**calls[0], "person": f"first finish the speaker on {page} and save its starting tune there: "
-                                              f"{made} ({self.base['reason']})"}
+        if self.base.get("person_saves_tune_at"):
+            calls[0] = {**calls[0], "person": SETUP_CALLS[REASON_MEASUREMENT_BASELINE_UNAVAILABLE].person}
         # A banked round that waits for its document is the work at hand; setup calls are for the next run.
         return ([*calls, *setup] if set_id or round_dir else [*setup, *calls])[:MAX_NEXT]
 
