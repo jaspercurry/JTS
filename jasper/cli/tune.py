@@ -11,12 +11,12 @@ import sys
 from typing import NoReturn, Sequence
 
 from jasper.active_speaker.tuning_calls import TUNE
-from jasper.cli import round_views, tune_document, tune_run, tune_status
+from jasper.cli import round_views, tune_document, tune_fit, tune_run, tune_status
 from jasper.cli._refusal import EXIT_UNREADABLE, ArgumentRefused, failed, refuse_unreadable, tune_answers
 from jasper.cli.round import refuse_unreadable_state
 
-AUTHORITY_TIER = ("mutating-with-gates (`status`, `view`, `schema`, `check` and `plan` read; the analysis views save artifacts; "
-                  "`save` banks a tune; `measure` plays a run and may move the arm; `wait` confirms placements, stops "
+AUTHORITY_TIER = ("mutating-with-gates (`status`, `view`, `schema`, `check`, `fit` and `plan` read; the analysis views "
+                  "save artifacts and `fit --out` a document; `save` banks a tune; `measure` plays a run and may move the arm; `wait` confirms placements, stops "
                   "runs and banks rounds)")
 
 
@@ -45,11 +45,12 @@ class _Parser(argparse.ArgumentParser):
 
 
 def build_parser(*, resolve_rounds: bool = True) -> argparse.ArgumentParser:
-    parser = _Parser(prog=TUNE, description="The speaker tuning program: `status` says where tuning stands; `view` reads measured rounds; `schema`, `check` and `save` write a prescription document; `plan`, `measure` and `wait` run a measurement.")
+    parser = _Parser(prog=TUNE, description="The speaker tuning program: `status` says where tuning stands; `view` reads measured rounds; `schema`, `check` and `save` write a prescription document; `fit` fits room filters to a brief; `plan`, `measure` and `wait` run a measurement.")
     sub = parser.add_subparsers(dest="verb", required=True)
     tune_status.add_parser(sub, resolve_rounds=resolve_rounds)
     round_views.add_parser(sub, resolve_rounds=resolve_rounds)
     tune_document.add_parsers(sub, resolve_rounds=resolve_rounds)
+    tune_fit.add_parsers(sub, resolve_rounds=resolve_rounds)
     tune_run.add_parsers(sub)
     return parser
 
@@ -77,7 +78,7 @@ def _main(argv: Sequence[str] | None) -> int:
         return refuse_unreadable(exc, next_call=again)
     if args.verb == tune_status.VERB:
         return int(args.func(args))
-    if args.verb in tune_document.VERBS:
+    if args.verb in (*tune_document.VERBS, *tune_fit.VERBS):
         return tune_document.run(args)
     return tune_run.run(args) if args.verb in tune_run.VERBS else round_views.run(args)
 
