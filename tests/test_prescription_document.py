@@ -172,7 +172,7 @@ def test_room_grid_preserves_the_full_preview(base, bank, evidence, tmp_path, mo
     out_dir = tmp_path / "variants"
     assert tune.main([*args, "--vary", "room.sides.mono[0].gain=-3,-6", "--out-dir", str(out_dir)]) == 0
     answer = json.loads(capsys.readouterr().out)
-    assert answer["section"] == "room" and len(answer["variants"]) == 2
+    assert "section" not in answer and answer["sections"] == ["room"] and len(answer["variants"]) == 2
     assert answer["variants"][0]["summary"] == single["preview"]["summary"]
     assert all("positions" not in row for row in answer["variants"])
     assert json.loads((out_dir / "variant-01.preview.json").read_text()) == single
@@ -550,24 +550,28 @@ def test_bass_round_echo_is_optional_and_disclosed(base, evidence, bass_packet, 
     assert receipt["answers_round"] is answers
 
 
-@pytest.mark.parametrize("names", [("bass",), ("room",), ("bass", "room")])
+@pytest.mark.parametrize("names, narrow", [(("bass",), False), (("room",), False), (("bass", "room"), False),
+                                           (("bass", "room"), True)])
 def test_the_preview_answer_s_largest_change_is_the_document_s_own_change_and_its_residual_is_against_flat(
-        base, bank, evidence, bass_packet, tmp_path, monkeypatch, capsys, names):
+        base, bank, evidence, bass_packet, tmp_path, monkeypatch, capsys, names, narrow):
     monkeypatch.setattr(tune_document, "_document_evidence", lambda *args: evidence)
     base = publish_authored_candidate(replace(base.candidate, bass_extension={}, room_correction={}), root=bank)
-    sections = {"bass": bass_document(bass_packet), "room": room_document(filters=ROOM_CUTS)}
+    bins = room_prescription.read_room_median(evidence.sources["room_median"]).freqs_hz
+    # A narrow cut halfway (in octaves) between two residual bins, where a coarse grid would read it low.
+    cuts = [{"freq": float(np.sqrt(bins[10] * bins[11])), "q": 8.0, "gain": -9.0}] if narrow else ROOM_CUTS
+    sections = {"bass": bass_document(bass_packet), "room": room_document(filters=cuts)}
     path = tmp_path / "document.json"
     path.write_text(json.dumps(document(base.fingerprint, {name: sections[name] for name in names})))
     assert tune.main(["check", str(path), "--preview", "--root", str(bank), "--out", str(tmp_path / "p.json")]) == 0
     answer = json.loads(capsys.readouterr().out)
     preview = json.loads((tmp_path / "p.json").read_text())["preview"]
     low, high = preview["summary"]["band_hz"]
+    grid = np.asarray(preview["freqs_hz"])
     if "bass" in names:
-        grid = np.asarray(preview["residual"]["freqs_hz"])
-        room_db = 20 * np.log10(np.abs(chain_response(ROOM_CUTS, grid))) if "room" in names else 0.0
-        change = np.where((grid >= low) & (grid <= high), np.asarray(preview["bass_boost_db"]) + room_db, 0.0)
+        room_db = 20 * np.log10(np.abs(chain_response(cuts, grid))) if "room" in names else 0.0
+        boost = np.interp(np.log(grid), np.log(preview["residual"]["freqs_hz"]), preview["bass_boost_db"])
+        change = np.where((grid >= low) & (grid <= high), boost + room_db, 0.0)
     else:
-        grid = np.asarray(preview["freqs_hz"])
         change = np.where((grid >= low) & (grid <= high), preview["sides"]["mono"]["composed_db"], 0.0)
     peak = int(np.argmax(np.abs(change)))
     largest = answer["extremes"]["mono"]["largest_change"]
@@ -708,13 +712,14 @@ def test_cli_proves_without_writes_until_composition(base, bank, tmp_path, capsy
     assert len(banked_candidates(root=bank)) == (1 if verb == "check" else 2)
 
 
-@pytest.mark.parametrize("sections, box, codes", [
-    ("bass", None, {"bass": [BASS_FIT_ASSUMES_SEALED]}),
-    ("bass", "sealed", {"bass": []}),
-    ("room", None, {"room": []}),
+@pytest.mark.parametrize("sections, box, on_round, codes", [
+    ("bass", None, True, {"bass": [BASS_FIT_ASSUMES_SEALED]}),
+    ("bass", "sealed", True, {"bass": []}),
+    ("room", None, True, {"room": []}),
+    ("bass", None, False, {"bass": []}),
 ])
 def test_check_carries_the_sealed_advisory_for_a_bass_section_on_a_box_not_declared_sealed(
-        base, bank, tmp_path, capsys, bass_round, bass_packet, sections, box, codes):
+        base, bank, tmp_path, capsys, bass_round, bass_packet, sections, box, on_round, codes):
     if box:
         path = bass_round / "design-draft.json"
         draft = json.loads(path.read_text())
@@ -723,7 +728,7 @@ def test_check_carries_the_sealed_advisory_for_a_bass_section_on_a_box_not_decla
     section = bass_document(bass_packet) if sections == "bass" else room_document()
     path = tmp_path / "prescription.json"
     path.write_text(json.dumps(document(base.fingerprint, {sections: section})))
-    assert tune.main(["check", str(path), "--root", str(bank), "--round", str(bass_round)]) == 0
+    assert tune.main(["check", str(path), "--root", str(bank), *(("--round", str(bass_round)) if on_round else ())]) == 0
     answer = json.loads(capsys.readouterr().out)
     assert {name: [one["code"] for one in row["advisories"]] for name, row in answer["sections"].items()} == codes
 

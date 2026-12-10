@@ -233,7 +233,7 @@ def _preview_parameters(result: Mapping[str, Any]) -> dict[str, Any]:
 def _extremes(preview: Mapping[str, Any], sections: Collection[str]) -> dict[str, Any]:
     """Per side, in the summary's band: the largest residual (the median is already level-normalised), and the
     largest change the document makes (the composed room filters, plus the bass boost when it writes bass, on the
-    residual's grid), each as ``{db, hz}``; an in-room preview only."""
+    composed curve's grid), each as ``{db, hz}``; an in-room preview only."""
     residual, band = preview.get("residual"), (preview.get("summary") or {}).get("band_hz")
     if not residual or not band:
         return {}
@@ -247,8 +247,8 @@ def _extremes(preview: Mapping[str, Any], sections: Collection[str]) -> dict[str
     def change(composed: list[float]) -> dict[str, float] | None:
         if boost is None:
             return peak(preview["freqs_hz"], composed)
-        grid = residual["freqs_hz"]
-        return peak(grid, (np.interp(np.log(grid), np.log(preview["freqs_hz"]), composed) + boost).tolist())
+        grid = preview["freqs_hz"]
+        return peak(grid, (np.asarray(composed) + np.interp(np.log(grid), np.log(residual["freqs_hz"]), boost)).tolist())
 
     return {side: {"largest_residual": peak(residual["freqs_hz"], curve),
                    "largest_change": change(preview["sides"][side]["composed_db"])}
@@ -261,6 +261,12 @@ def _preview_summary(result: Mapping[str, Any]) -> dict[str, Any]:
         return {"program_charge_db": result["program_charge_db"], **summary_rows(result["preview"])}
     summary = result["preview"].get("summary")
     return {"summary": summary, **({"extremes": extremes} if (extremes := _extremes(result["preview"], result["sections"])) else {})}
+
+
+def _model(kind: str, sections: Collection[str]) -> dict[str, Any]:
+    """The preview's model and the document's sections. The in-room model's name "room" reads as a section beside
+    the document's own, so it is left out of the answer; its file keeps it."""
+    return {"sections": sorted(sections), **({"section": kind} if kind != "room" else {})}
 
 
 def _cmd_vary(args: argparse.Namespace, document: Mapping[str, Any], inputs: RoundInputs | None) -> int:
@@ -307,7 +313,7 @@ def _cmd_vary(args: argparse.Namespace, document: Mapping[str, Any], inputs: Rou
         rows.sort(key=lambda row: row.get("rank", math.inf))
     return answer("check", schema=ANSWER_SCHEMAS["check --preview --vary"], subject=read, line="",
                   parameters={"axes": [{"paths": paths, "values": values} for paths, values in axes], "rank_band_hz": band},
-                  section=kind, variants=rows, adopted=False, banked=False,
+                  **_model(kind, document["sections"]), variants=rows, adopted=False, banked=False,
                   next=[_next("check", "<variant.json>", *_on(args, read), why="check the variant you pick")])
 
 
@@ -329,12 +335,10 @@ def _cmd_preview(args: argparse.Namespace, document: Mapping[str, Any], inputs: 
         before, _ = _preview_document(args, {**document, "sections": {"room": {"sides": sides}}}, inputs)
         for side, row in result["preview"]["summary"]["sides"].items():
             row["residual_rms_db_before"] = before["preview"]["summary"]["sides"][side]["residual_rms_db"]
-    # The in-room model's name "room" reads as a section beside the document's own; its file keeps it.
-    model = {"section": result["section"]} if result["section"] != "room" else {}
     flat = {"residual_from_flat_at_db": round(level, 2)} if (level := (result["preview"].get("residual") or {}).get(
         "level_reference_db")) is not None else {}
     return answer("check", schema=_PREVIEW_SCHEMA, subject=read, parameters=_preview_parameters(result), out=out, line="",
-                  sections=result["sections"], **model, **flat, **_preview_summary(result),
+                  **_model(result["section"], result["sections"]), **flat, **_preview_summary(result),
                   adopted=False, banked=False, next=[_next("check", args.document, *_on(args, read), why="its verdict")])
 
 
@@ -389,7 +393,7 @@ def _cmd_document(args: argparse.Namespace) -> int:
         if args.verb == "check":
             # --detail prints the receipts save banks. The door judges the bass values, not the box: the short
             # answer adds the round's draft's box, as facts and fit bass read it.
-            sealed = {"bass": sealed_advisories(bass_enclosures(evidence.sources.get("draft") or {}))}
+            sealed = {"bass": sealed_advisories(bass_enclosures(evidence.sources.get("draft") or {}))} if inputs is not None else {}
             fields["sections"] = receipts if args.detail else {
                 name: {"status": "accepted", "advisories": [*receipt.get("advisories", []), *sealed.get(name, [])],
                        **{key: receipt[key] for key in ("bass_reserve_db",) if key in receipt}} for name, receipt in receipts.items()}

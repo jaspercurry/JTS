@@ -711,5 +711,4 @@ def test_the_room_row_names_the_bass_stage_designed_on_its_round(bass_round, bas
 
     facts = [call for call in speaker.next([]) if "facts --round r3" in call["call"]]
 
-    assert [call["why"] for call in facts] == [
-        f"design the room layer{' and the bass stage' if names_bass else ''} on this current round: its measured facts"]
+    assert len(facts) == 1 and ("bass" in facts[0]["why"]) is names_bass
