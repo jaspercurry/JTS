@@ -21,10 +21,11 @@ imported from it or :mod:`._prescription_common`.
 
 from __future__ import annotations
 
-from ._prescription_common import Advisory, parse_peq, read_prescriber, read_rationale, refuse
+from ._prescription_common import Advisory, advise, parse_peq, read_prescriber, read_rationale, refuse
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any, NoReturn
 
 import numpy as np
@@ -534,8 +535,7 @@ def _checked_median(
 _GAIN_DB_EVALUABLE_MAX = 40.0 * float(np.log10(np.finfo(np.float64).max))
 
 
-def _advise(code: str, at: Mapping[str, Any], value: float, limit: float, unit: str) -> Advisory:
-    return Advisory(code=code, section="room", at=at, value=float(value), limit=float(limit), unit=unit)
+_advise = partial(advise, "room")
 
 
 def _check_filters(

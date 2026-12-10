@@ -63,6 +63,10 @@ class Advisory:
                 "value": self.value, "limit": self.limit, "unit": self.unit}
 
 
+def advise(section: str, code: str, at: Mapping[str, Any], value: float, limit: float, unit: str) -> Advisory:
+    return Advisory(code=code, section=section, at=at, value=float(value), limit=float(limit), unit=unit)
+
+
 def finite_number(value: Any, *, reason: str, field: str) -> float:
     """One numeric field, strictly — no coercion, ever.
 

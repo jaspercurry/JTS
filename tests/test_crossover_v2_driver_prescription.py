@@ -16,10 +16,7 @@ import pytest
 
 from jasper.platform.driver_gain import DRIVER_TRIM_MIN_DB
 from jasper.active_speaker import camilla_yaml
-from jasper.active_speaker.camilla_yaml.filters import (
-    _validated_linearization,
-    MAX_LINEARIZATION_FILTERS_PER_DRIVER,
-)
+from jasper.active_speaker.camilla_yaml.filters import _validated_linearization
 from jasper.active_speaker.camilla_yaml import LINEARIZATION_BIQUAD_TYPES
 from jasper.active_speaker.design_draft import build_design_draft, design_draft_view
 from tests.active_speaker_fixtures import mono_output_topology
@@ -48,7 +45,6 @@ from jasper.active_speaker.crossover_v2.driver_prescription import (
     DRIVER_PRESCRIPTION_SCHEMA_VERSION,
     LINEARIZATION_CANDIDATE_FIELD,
     DriverPrescription,
-    driver_max_q_for_gain,
     driver_passbands_from_safety_profile,
     driver_prescription_response_format,
     driver_prescription_to_candidate_fields,
@@ -585,17 +581,19 @@ def test_a_non_finite_lab_column_becomes_null_and_is_named(tmp_path):
 
 def test_the_response_format_states_every_bound_the_gate_applies():
     """A contract that omitted a bound would send a prescriber into a refusal."""
-    bounds = driver_prescription_response_format()["bounds"]
+    fmt = driver_prescription_response_format()
+    bounds = fmt["bounds"]
 
-    assert bounds["q_max_boost"] == DRIVER_MAX_BOOST_Q
-    assert "q_max" not in bounds
+    assert fmt["advisory_thresholds"]["q_max_boost"] == DRIVER_MAX_BOOST_Q
+    assert fmt["advisory_thresholds"]["max_filters_per_role"] == DRIVER_MAX_FILTERS_PER_ROLE
+    assert set(fmt["advisory_codes"]) == dp.DRIVER_ADVISORY_CODES
+    assert dp.DRIVER_ADVISORY_CODES.isdisjoint(DRIVER_PRESCRIPTION_REFUSAL_REASONS)
     # The retired cut bounds are gone from the contract entirely, and the
     # freedom is stated in their place (ADR-0207).
     for retired_key in ("max_filter_cut_db", "max_composed_cut_db", "q_min",
                         "q_max_cut"):
         assert retired_key not in bounds
     assert "ADR-0207" in bounds["cuts_are_free"]
-    assert bounds["max_filters_per_role"] == DRIVER_MAX_FILTERS_PER_ROLE
     assert "boost_headroom" in bounds
     # The EMITTER's set, not a second literal: the contract a prescriber reads
     # and the graph its filters will be built into name the same filters.
@@ -603,18 +601,13 @@ def test_the_response_format_states_every_bound_the_gate_applies():
         camilla_yaml.LINEARIZATION_BIQUAD_TYPES
     )
     assert "leading" in bounds["where_a_shelf_may_sit"]
-    fmt = driver_prescription_response_format()
     assert set(fmt["refusal_reasons"]) == DRIVER_PRESCRIPTION_REFUSAL_REASONS
     # Every boost refusal the gate can raise is named in the block a prescriber
     # reads, so a bar it can walk into is a bar it was told about.
     assert set(fmt["boosts"]["refusals"]) <= DRIVER_PRESCRIPTION_REFUSAL_REASONS
-    # The Q ceiling and the declared band are boost-only bars (ADR-0367), so the
-    # block a boost's author reads is where they have to be named.
-    assert set(fmt["boosts"]["refusals"]) == {
-        dp.FILTER_Q_OUT_OF_RANGE,
-        dp.FILTER_OUTSIDE_PASSBAND,
-        dp.PASSBAND_UNAVAILABLE,
-    }
+    # The declared band is a boost-only bar (ADR-0367), so the block a boost's
+    # author reads is where it has to be named.
+    assert set(fmt["boosts"]["refusals"]) == {dp.FILTER_OUTSIDE_PASSBAND, dp.PASSBAND_UNAVAILABLE}
     # …and all ELEVEN retired slugs are gone from the module entirely, not
     # merely from this block: a prescriber that could still read
     # `driver_feature_not_boostable` in `refusal_reasons` would satisfy a bar
@@ -666,10 +659,10 @@ def test_no_prescription_is_the_deterministic_path_untouched(packet):
     (TWEETER_BAND[0], True),
     (TWEETER_BAND[1], True),
     (TWEETER_BAND[0] - 0.1, False),
-    (TWEETER_BAND[1] + 0.1, False),
+    (TWEETER_BAND[1] + 0.1, True),
 ])
 def test_the_passband_edges_are_inclusive_and_refuse_by_name(packet, freq, ok):
-    """A boost's band is inclusive; one step past is `driver_filter_outside_passband`."""
+    """A boost's band is inclusive; one step below the lower edge is `driver_filter_outside_passband`."""
     document = _document([_boost(freq=freq)], packet)
     if ok:
         assert _gate(packet, document).filters[0]["freq"] == freq
@@ -697,14 +690,13 @@ def test_the_passband_edges_are_inclusive_and_refuse_by_name(packet, freq, ok):
     (-2.0, False, "driver_filter_malformed"),
     # Past the instrument-fidelity ceiling: the f64 cascade stops evaluating
     # the filter that was actually asked for.
-    (2e6, False, "driver_filter_q_out_of_range"),
+    (2e6, False, "driver_filter_malformed"),
 ])
 def test_a_cut_q_is_bounded_by_the_evaluable_range(packet, q, ok, reason):
     """A cut's Q is free within [1e-4, 1e6] (ADR-0207) — the range this
     system's evaluator and emitter realize faithfully, not a policy choice —
-    and refused outside it: malformed below the floor (not a shape this
-    system can realize), out-of-range past the ceiling (not the filter the
-    f64 arithmetic can still evaluate).
+    and refused as malformed outside it: not a shape this system can realize
+    or the f64 arithmetic can still evaluate.
     """
     document = _document([_cut(q=q)], packet)
     if ok:
@@ -715,21 +707,28 @@ def test_a_cut_q_is_bounded_by_the_evaluable_range(packet, q, ok, reason):
     assert excinfo.value.reason == reason
 
 
-@pytest.mark.parametrize("q", [DRIVER_MAX_BOOST_Q + 0.01, 14.0, 100.0])
-def test_the_same_q_a_cut_may_use_refuses_a_boost(tmp_path, q):
-    """THE sign split, at one width: Q-14 cuts, Q-14 boosts do not."""
-    packet = _speaker(tmp_path, classification=_boostable([_dip(depth_db=20.0)]))
+_AT_DIP = {"role": "tweeter", "filter": 0, "freq_hz": TWEETER_DIP_HZ}
+_ABOVE_BAND = TWEETER_BAND[1] + 0.1
 
-    assert _gate(packet, _document([_cut(q=q)], packet)).filters[0]["q"] == q
 
-    with pytest.raises(BlendPrescriptionRefused) as excinfo:
-        _gate(packet, _document([_boost(q=q)], packet))
-    assert excinfo.value.reason == dp.FILTER_Q_OUT_OF_RANGE
-    assert excinfo.value.evidence["q_max"] == DRIVER_MAX_BOOST_Q
-    # The split has ONE owner, so the validator, its message and the contract
-    # cannot disagree about which arm a filter got.
-    assert driver_max_q_for_gain(1.0) == DRIVER_MAX_BOOST_Q
-    assert driver_max_q_for_gain(-1.0) == driver_max_q_for_gain(0.0) == 1e6
+@pytest.mark.parametrize(("filters", "advisory"), [
+    pytest.param([_boost(q=DRIVER_MAX_BOOST_Q)], None, id="boost at the Q threshold"),
+    pytest.param([_cut(q=14.0)], None, id="narrow cut"),
+    pytest.param([_boost(q=14.0)], (dp.FILTER_Q_OUT_OF_RANGE, _AT_DIP, 14.0, DRIVER_MAX_BOOST_Q, "Q"),
+                 id="narrow boost"),
+    pytest.param([_boost(freq=_ABOVE_BAND)],
+                 (dp.BOOST_ABOVE_PASSBAND, {**_AT_DIP, "freq_hz": _ABOVE_BAND}, _ABOVE_BAND, TWEETER_BAND[1], "Hz"),
+                 id="boost above the band"),
+    pytest.param([_cut(freq=2000.0 + 400.0 * i) for i in range(9)],
+                 (dp.FILTER_COUNT_EXCEEDED, {"role": "tweeter"}, 9, DRIVER_MAX_FILTERS_PER_ROLE, "filters"),
+                 id="nine filters on one role"),
+])
+def test_a_driver_taste_threshold_is_an_advisory_not_a_refusal(packet, filters, advisory):
+    """ADR-0461: the choice is accepted, and the receipt carries the number."""
+    receipt = _gate(packet, _document(filters, packet)).to_dict()
+
+    assert receipt["advisories"] == ([] if advisory is None else [
+        dict(zip(("code", "at", "value", "limit", "unit"), advisory), section="driver")])
 
 
 @pytest.mark.parametrize("gain", [
@@ -794,7 +793,7 @@ _EDGE_BANDS = {**_BANDS, "tweeter": (1e-4, 24000.0)}
                  id="boost in band past the evaluable range"),
     pytest.param([_cut(q=5e-5)], _EDGE_BANDS, {}, dp.FILTER_MALFORMED, None,
                  id="cut in band below the evaluable Q"),
-    pytest.param([_cut(q=2e6)], _EDGE_BANDS, {}, dp.FILTER_Q_OUT_OF_RANGE, None,
+    pytest.param([_cut(q=2e6)], _EDGE_BANDS, {}, dp.FILTER_MALFORMED, None,
                  id="cut in band past the evaluable Q"),
 ])
 def test_the_declared_band_bounds_a_boost_and_discloses_a_cut(filters, passbands, pins, reason, outside):
@@ -813,21 +812,6 @@ def test_the_declared_band_bounds_a_boost_and_discloses_a_cut(filters, passbands
     receipt = read_driver_prescription(document, **args).to_dict()
     assert receipt["cuts_outside_passband"] == outside
     assert receipt["pinned_trim_db"] == pins
-
-
-def test_the_per_role_filter_count_is_the_branchs_own_ceiling(packet, tmp_path):
-    """Eight per role, and the ninth refuses — the emitter's own number."""
-    rows = [_verdict(2000.0 + 400.0 * i) for i in range(9)]
-    packet = _speaker(tmp_path / "many", classification=_classification(rows))
-    filters = [_cut(freq=2000.0 + 400.0 * i, q=8.0) for i in range(9)]
-
-    with pytest.raises(BlendPrescriptionRefused) as excinfo:
-        _gate(packet, _document(filters, packet))
-    assert excinfo.value.reason == dp.FILTER_COUNT_EXCEEDED
-    assert excinfo.value.evidence["max_filters"] == DRIVER_MAX_FILTERS_PER_ROLE
-
-    # Eight is legal, and two roles do not share the ceiling.
-    assert len(_gate(packet, _document(filters[:8], packet)).filters) == 8
 
 
 def test_a_composed_cut_past_the_retired_ceiling_is_admitted(packet, tmp_path):
@@ -895,21 +879,15 @@ def test_optional_evidence_echo_and_author_are_disclosed(packet, filters, pin, e
     assert {"driver_prescription_packet_mismatch", "driver_prescription_provenance_missing"}.isdisjoint(dp.DRIVER_PRESCRIPTION_REFUSAL_REASONS)
 
 
-@pytest.mark.parametrize(("filters", "reason"), [
-    ([], None),
-    ([_cut(role="aux")], dp.ROLE_UNKNOWN),
-])
-def test_only_an_empty_chain_may_pin_a_role_the_speaker_has(
-    packet, filters, reason,
-):
+@pytest.mark.parametrize("filters", [[], [_cut(role="aux")]])
+def test_a_speaker_role_with_no_declared_band_may_be_cut_and_pinned(packet, filters):
+    """A cut is free of the band (ADR-0367); only a boost needs one."""
     document = _document(filters, packet, pinned_trim_db={"aux": -3.0})
     roles = (*SPEAKER_ROLES, "aux")
-    if reason:
-        with pytest.raises(BlendPrescriptionRefused) as excinfo:
-            _gate(packet, document, roles=roles)
-        assert excinfo.value.reason == reason
-    else:
-        assert dict(_gate(packet, document, roles=roles).pinned_trim_db) == {"aux": -3.0}
+    assert dict(_gate(packet, document, roles=roles).pinned_trim_db) == {"aux": -3.0}
+    with pytest.raises(BlendPrescriptionRefused) as excinfo:
+        _gate(packet, _document([_boost(role="aux")], packet), roles=roles)
+    assert excinfo.value.reason == dp.PASSBAND_UNAVAILABLE
 
 
 @pytest.mark.parametrize("over_by", [1, 800])
@@ -1166,25 +1144,6 @@ def test_a_boost_is_admitted_and_its_composed_boost_is_on_the_receipt(tmp_path):
 
 
 # --- the shape bounds, boost half ------------------------------------------- #
-
-
-@pytest.mark.parametrize(("q", "accepted"), [(0.5, True), (8.0, True), (8.1, False)])
-def test_a_boost_keeps_the_q_envelope_a_cut_no_longer_carries(
-    tmp_path, q, accepted
-):
-    """The width a boost may use is bounded by what a narrow boost COSTS.
-
-    The same widths on a cut are free — pinned beside the floor bounds above.
-    """
-    packet = _speaker(tmp_path, classification=_boostable([_dip(depth_db=20.0)]))
-    document = _document([_boost(q=q)], packet)
-
-    if accepted:
-        assert _gate(packet, document).filters[0]["q"] == q
-        return
-    with pytest.raises(BlendPrescriptionRefused) as excinfo:
-        _gate(packet, document)
-    assert excinfo.value.reason == dp.FILTER_Q_OUT_OF_RANGE
 
 
 def test_the_composed_grid_sees_a_narrow_boost_at_a_wide_bands_edge(tmp_path):
@@ -1621,9 +1580,6 @@ def test_every_bound_is_the_constant_the_fit_engine_already_emits_up_to():
 
     assert DRIVER_MAX_BOOST_Q == _PEAKING_Q_MAX
     assert DRIVER_MAX_FILTERS_PER_ROLE == MAX_FILTERS_PER_DRIVER
-    assert DRIVER_MAX_FILTERS_PER_ROLE == (
-        MAX_LINEARIZATION_FILTERS_PER_DRIVER
-    )
 
 
 # --------------------------------------------------------------------------- #
@@ -1994,9 +1950,6 @@ _SHELF = {"role": "woofer", "biquad_type": "Lowshelf", "freq": 100.0, "q": "igno
     ([{**_PEAK, "freq": -1.0}], "driver_filter_malformed"),
     ([{**_SHELF, "gain": math.inf}], "driver_filter_malformed"),
     ([{**_PEAK, "role": "woofer", "freq": 900.0}, _SHELF], "driver_filter_malformed"),
-    ([_PEAK] * 9, "driver_filter_count_exceeded"),
-    ([_PEAK] * 9 + ["junk"], "driver_filter_count_exceeded"),
-    ([{**_PEAK, "q": 9.0, "gain": 1.0}], "driver_filter_q_out_of_range"),
     ([{**_PEAK, "role": "mid"}], "driver_role_unknown"),
 ])
 def test_the_driver_filter_list_parses_to_this_or_refuses_with_this_code(filters, expected):

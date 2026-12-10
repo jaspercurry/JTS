@@ -770,17 +770,8 @@ def test_linearization_filters_by_role_on_already_reduced_shape_is_empty():
     assert linearization_filters_by_role(already_reduced) == {}
 
 
-def test_max_filters_per_driver_is_the_shelf_plus_peaking_cap():
-    """Pins the value the camilla_yaml.py emitter's own
-    MAX_LINEARIZATION_FILTERS_PER_DRIVER must equal (see that constant's
-    own LOCKSTEP DUPLICATE comment) -- this test lives on THIS side of the
-    pair; the emitter side has its own pinning test."""
-    assert MAX_FILTERS_PER_DRIVER == 8
-
-
 def test_hf_min_occurrences_matches_flow_paired_gate():
-    """LOCKSTEP pin (mirrors test_max_linearization_filters_matches_fit_engine_cap):
-    the CD-horn agreement gate's minimum-occurrence threshold must equal the flow
+    """LOCKSTEP pin: the CD-horn agreement gate's minimum-occurrence threshold must equal the flow
     layer's paired-gate constant, or the fit engine and the conductor would
     disagree about the N>=3 'paired gate.'"""
     from jasper.active_speaker.crossover_v2.intervention import (

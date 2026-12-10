@@ -6,20 +6,24 @@
 
 The per-driver intake for the prescriber loop; :mod:`.blend_prescription`
 owns the sibling door onto the SUMMED region (same lifecycle, exception type
-and packet-fingerprint anchoring). Every admission bar is SHAPE. The band is
+and packet-fingerprint anchoring). The band is
 the DRIVER's declared band (:func:`driver_passbands_from_safety_profile`), not
-the crossover region. The band bounds a boost only (ADR-0367).
+the crossover region. The band bounds a boost only (ADR-0367): a boost below
+its lower edge, the declared protection floor, is refused; every taste
+threshold is an advisory in the receipt (ADR-0461).
 """
 
 from __future__ import annotations
 
 from ._prescription_common import (
-    RATIONALE_MAX_CHARS, parse_peq, peq_list, refuse, read_prescriber, read_rationale,
+    RATIONALE_MAX_CHARS, Advisory, advise, parse_peq, peq_list, refuse, read_prescriber, read_rationale,
 )
 
 import math
+from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
 import numpy as np
@@ -58,6 +62,7 @@ DriverPassbands = Mapping[str, tuple[float, float]]
 
 __all__ = [
     "DECLARED_TILT_BOUND_DB_PER_OCTAVE",
+    "DRIVER_ADVISORY_CODES",
     "DECLARED_TILT_FIELD",
     "DRIVER_MAX_BOOST_Q",
     "DRIVER_MAX_FILTERS_PER_ROLE",
@@ -70,7 +75,6 @@ __all__ = [
     "check_driver_document_size",
     "DriverPassbands",
     "DriverPrescription",
-    "driver_max_q_for_gain",
     "driver_passbands_from_safety_profile",
     "driver_prescription_response_format",
     "driver_prescription_to_candidate_fields",
@@ -103,25 +107,9 @@ DECLARED_TILT_FIELD = "declared_tilt_db_per_octave"
 DECLARED_TILT_BOUND_DB_PER_OCTAVE = 3.0
 
 
-# Q; bounds between-bin residue in the composed peak evaluator.
+#: Advisory thresholds (ADR-0461): a boost's Q, and the filters one role
+#: carries — the fit engine's own ``_PEAKING_Q_MAX`` and ``MAX_FILTERS_PER_DRIVER``.
 DRIVER_MAX_BOOST_Q = 8.0
-
-def driver_max_q_for_gain(gain_db: float) -> float:
-    """The widest Q one prescribed filter may use, by the SIGN of its gain.
-
-    A boost gets :data:`DRIVER_MAX_BOOST_Q`, a POLICY ceiling; everything else
-    (``0.0`` included) gets :data:`~jasper.platform.biquad.EVALUABLE_Q_MAX`, an
-    INSTRUMENT-fidelity one: past it the f64 biquad cascade stops evaluating
-    the filter asked for. Same predicate :func:`_check_bounds` derives
-    :attr:`DriverPrescription.prescription_class` from.
-    """
-    return DRIVER_MAX_BOOST_Q if gain_db > 0.0 else EVALUABLE_Q_MAX
-
-
-#: How many filters one role may carry — ``linearization_fit.
-#: MAX_FILTERS_PER_DRIVER``, which is also the emitter's own
-#: ``camilla_yaml.filters.MAX_LINEARIZATION_FILTERS_PER_DRIVER``, so a prescription
-#: past it cannot be accepted here and refused at emission.
 DRIVER_MAX_FILTERS_PER_ROLE = 8
 
 
@@ -138,8 +126,10 @@ FILTER_MALFORMED = "driver_filter_malformed"
 FILTER_COUNT_EXCEEDED = "driver_filter_count_exceeded"
 ROLE_UNKNOWN = "driver_role_unknown"
 PASSBAND_UNAVAILABLE = "driver_passband_unavailable"
+#: A boost below its role's band floor: a hard limit (the declared protection floor).
 FILTER_OUTSIDE_PASSBAND = "driver_filter_outside_passband"
 FILTER_Q_OUT_OF_RANGE = "driver_filter_q_out_of_range"
+BOOST_ABOVE_PASSBAND = "driver_boost_above_passband"
 TRIM_PIN_MALFORMED = "driver_trim_pin_malformed"
 DRIVER_EXPECTATION_MALFORMED = "driver_expectation_malformed"
 
@@ -150,14 +140,14 @@ DRIVER_PRESCRIPTION_REFUSAL_REASONS = frozenset({
     DRIVER_PRESCRIPTION_SCHEMA_UNSUPPORTED,
     DRIVER_PRESCRIPTION_PROHIBITED_FIELD,
     FILTER_MALFORMED,
-    FILTER_COUNT_EXCEEDED,
     ROLE_UNKNOWN,
     PASSBAND_UNAVAILABLE,
     FILTER_OUTSIDE_PASSBAND,
-    FILTER_Q_OUT_OF_RANGE,
     TRIM_PIN_MALFORMED,
     DRIVER_EXPECTATION_MALFORMED,
 })
+#: The driver's taste rules: each is reported, never refused. See ADR-0461.
+DRIVER_ADVISORY_CODES = frozenset({FILTER_COUNT_EXCEEDED, FILTER_Q_OUT_OF_RANGE, BOOST_ABOVE_PASSBAND})
 
 #: Top-level fields a proposal may carry. Anything else is refused rather
 #: than ignored: a misspelled ``filters`` that silently dropped the whole
@@ -222,6 +212,7 @@ class DriverPrescription:
     #: How many cuts sit outside their role's declared band — see
     #: :func:`_cuts_outside_passband`.
     cuts_outside_passband: int | None = None
+    advisories: tuple[Advisory, ...] = ()
     #: The worst per-role composed boost the gate evaluated, dB.
     composed_boost_db: float | None = None
     #: Which role carried it. The emitter folds by worst BRANCH, so the number
@@ -290,6 +281,7 @@ class DriverPrescription:
             },
             "rationale_dropped_chars": self.rationale_dropped_chars,
             "cuts_outside_passband": self.cuts_outside_passband,
+            "advisories": [advisory.to_dict() for advisory in self.advisories],
             "composed_boost_db": self.composed_boost_db,
             "composed_boost_role": self.composed_boost_role,
             "displaced_filters": self.displaced_filters,
@@ -367,9 +359,8 @@ def check_driver_document_size(payload: bytes) -> None:
 
 
 def _parse_filters(raw: Any) -> tuple[dict[str, Any], ...]:
-    """Parse the filter list and its per-role count."""
+    """Parse the filter list."""
     out: list[dict[str, Any]] = []
-    per_role: dict[str, int] = {}
     for position, entry in enumerate(peq_list(raw, reason=FILTER_MALFORMED)):
         # The EMITTER's type set, so a type outside it cannot be accepted here
         # and raise at emission.
@@ -383,18 +374,7 @@ def _parse_filters(raw: Any) -> tuple[dict[str, Any], ...]:
                 FILTER_MALFORMED,
                 f"filter {position} must name the driver role it belongs to",
             )
-        role = role.strip()
-        per_role[role] = per_role.get(role, 0) + 1
-        if per_role[role] > DRIVER_MAX_FILTERS_PER_ROLE:
-            refuse(
-                FILTER_COUNT_EXCEEDED,
-                f"role {role!r} carries {per_role[role]} filters; a driver's "
-                f"branch may carry at most {DRIVER_MAX_FILTERS_PER_ROLE}",
-                role=role,
-                n_filters=per_role[role],
-                max_filters=DRIVER_MAX_FILTERS_PER_ROLE,
-            )
-        out.append({"role": role, **peq})
+        out.append({"role": role.strip(), **peq})
     _check_shelf_placement(out)
     return tuple(out)
 
@@ -454,93 +434,46 @@ def _cuts_outside_passband(
     )
 
 
+_advise = partial(advise, "driver")
+
+
 def _check_bounds(
     filters: tuple[dict[str, Any], ...],
     passbands: DriverPassbands,
     branch_roles: Collection[str],
-) -> str:
-    """Every per-filter bound, and the class the gains add up to.
+) -> tuple[str, list[Advisory]]:
+    """Refuse a shape the DSP cannot realise and a boost below its role's band;
+    advise on each taste threshold. Returns the class the gains add up to:
+    ``"boost"`` when any gain is positive, else ``"cut"``.
 
-    Returns ``"boost"`` when any gain is positive, else ``"cut"`` — the one
-    producer of the receipt's class field. A document may mix signs; each
-    filter is bounded by its OWN sign, magnitude ceiling and width. Neither
-    sign has a magnitude FLOOR.
-
-    Only a boost is bounded by its role's declared band (ADR-0367). Every cut
-    is bounded to the evaluator's domain instead; where the speaker declares no
-    band at all, ``branch_roles`` names its roles.
+    Only a boost is bounded by its role's band (ADR-0367). The band's lower
+    edge is the declared protection floor where one is declared, so a boost
+    below it stays refused; past its upper edge a boost is advised (ADR-0461).
     """
-    prescription_class = "boost" if any(float(e["gain"]) > 0.0 for e in filters) else "cut"
-    if prescription_class == "boost" and not passbands:
-        refuse(
-            PASSBAND_UNAVAILABLE,
-            "this speaker's evidence declares no per-driver band, so there is "
-            "nothing a per-driver prescription could be checked against. The "
-            "bands come from --drivers <design draft JSON>'s confirmed "
-            "driver-safety profile — its own measurement_band_hz and "
-            "required_protection_filters",
-        )
+    advisories = [
+        _advise(FILTER_COUNT_EXCEEDED, {"role": role}, count, DRIVER_MAX_FILTERS_PER_ROLE, "filters")
+        for role, count in Counter(str(entry["role"]) for entry in filters).items()
+        if count > DRIVER_MAX_FILTERS_PER_ROLE
+    ]
     for position, entry in enumerate(filters):
         role = str(entry["role"])
         freq = float(entry["freq"])
         q = float(entry["q"])
         gain = float(entry["gain"])
         band = passbands.get(role)
-        if band is None:
-            if passbands:
-                refuse(
-                    ROLE_UNKNOWN,
-                    f"filter {position} names role {role!r}, which this speaker's "
-                    "evidence declares no band for; the roles it does declare are "
-                    f"{sorted(passbands)}",
-                    role=role,
-                    declared_roles=sorted(passbands),
-                )
-            if role not in branch_roles:
-                refuse(ROLE_UNKNOWN, "unknown speaker role", role=role,
-                        speaker_roles=sorted(branch_roles))
-        elif gain > 0.0 and _outside_band(band, freq):
-            lo, hi = band
-            refuse(
-                FILTER_OUTSIDE_PASSBAND,
-                f"filter {position} at {freq:.1f} Hz is outside the {role}'s own "
-                f"declared band {lo:.1f}-{hi:.1f} Hz",
-                role=role,
-                freq_hz=freq,
-                passband_hz=[lo, hi],
-            )
+        if band is None and role not in branch_roles:
+            refuse(ROLE_UNKNOWN, f"filter {position} names role {role!r}, which this speaker does not have",
+                   role=role, declared_roles=sorted(passbands), speaker_roles=sorted(branch_roles))
         # Past these edges the emitter refuses the corner, round-off at Q up to
         # EVALUABLE_Q_MAX rises above the 24-bit floor, and a boost's realized
         # peak outruns the f64 evaluator. See ADR-0374.
         if not EVALUABLE_HZ_MIN <= freq <= EVALUABLE_HZ_MAX:
-            refuse(
-                FILTER_MALFORMED,
-                f"filter {position} at {freq:g} Hz is outside "
-                f"{EVALUABLE_HZ_MIN:g}-{EVALUABLE_HZ_MAX:g} Hz, where this system "
-                "builds and evaluates it faithfully",
-                role=role,
-                freq_hz=freq,
-                evaluable_hz=[EVALUABLE_HZ_MIN, EVALUABLE_HZ_MAX],
-            )
-        # The evaluator's own floor: below EVALUABLE_Q_MIN, `biquad_coeffs`
-        # silently clamps eff_q and the emitter spells the filter "q: 0.0000" —
-        # not a shape this system can realize, whatever the gain's sign.
-        if q < EVALUABLE_Q_MIN:
-            refuse(
-                FILTER_MALFORMED,
-                f"filter {position} q {q:g} is below {EVALUABLE_Q_MIN:g}: "
-                "spelled 'q: 0.0000' by the emitter and clamped by the "
-                "evaluator, not a shape this system can realize",
-            )
-        q_max = driver_max_q_for_gain(gain)
-        if q > q_max:
-            refuse(
-                FILTER_Q_OUT_OF_RANGE,
-                f"filter {position} Q {q:g} is past {q_max:g} for a "
-                f"{'boost' if gain > 0.0 else 'cut'}",
-                q=q,
-                q_max=q_max,
-            )
+            refuse(FILTER_MALFORMED, f"filter {position} at {freq:g} Hz is outside {EVALUABLE_HZ_MIN:g}-"
+                   f"{EVALUABLE_HZ_MAX:g} Hz, where this system builds and evaluates it faithfully",
+                   role=role, freq_hz=freq, evaluable_hz=[EVALUABLE_HZ_MIN, EVALUABLE_HZ_MAX])
+        if not EVALUABLE_Q_MIN <= q <= EVALUABLE_Q_MAX:
+            refuse(FILTER_MALFORMED, f"filter {position} Q {q:g} is outside {EVALUABLE_Q_MIN:g}-{EVALUABLE_Q_MAX:g}",
+                   q=q, evaluable_q=[EVALUABLE_Q_MIN, EVALUABLE_Q_MAX])
         # 10**(gain/40) is exactly 0.0 below ~-12960 dB, and `biquad_coeffs`
         # divides by it — an uncaught ZeroDivisionError at evaluation time.
         if gain / 40.0 > math.log10(float(np.finfo(np.float64).max)) or 10.0 ** (gain / 40.0) == 0.0:
@@ -549,7 +482,34 @@ def _check_bounds(
                 f"filter {position} gain {gain:g} dB exceeds finite 64-bit "
                 "arithmetic and cannot be evaluated or emitted",
             )
-    return prescription_class
+        if gain <= 0.0:
+            continue
+        if band is None:
+            refuse(
+                PASSBAND_UNAVAILABLE,
+                f"filter {position} boosts the {role}, for which this speaker's "
+                "evidence declares no band to check it against. The bands come "
+                "from --drivers <design draft JSON>'s confirmed driver-safety "
+                "profile — its own measurement_band_hz and "
+                "required_protection_filters",
+                role=role,
+            )
+        lo, hi = band
+        if freq < lo:
+            refuse(
+                FILTER_OUTSIDE_PASSBAND,
+                f"filter {position} boosts at {freq:.1f} Hz, below the {role}'s own "
+                f"declared band {lo:.1f}-{hi:.1f} Hz",
+                role=role,
+                freq_hz=freq,
+                passband_hz=[lo, hi],
+            )
+        at = {"role": role, "filter": position, "freq_hz": freq}
+        if freq > hi:
+            advisories.append(_advise(BOOST_ABOVE_PASSBAND, at, freq, hi, "Hz"))
+        if q > DRIVER_MAX_BOOST_Q:
+            advisories.append(_advise(FILTER_Q_OUT_OF_RANGE, at, q, DRIVER_MAX_BOOST_Q, "Q"))
+    return ("boost" if any(float(e["gain"]) > 0.0 for e in filters) else "cut"), advisories
 
 
 #: How densely one role's band is sampled before the filter centres go in.
@@ -806,7 +766,7 @@ def read_driver_prescription(
     declared_tilt = _declared_tilt(raw)
 
     passbands = dict(passbands_hz or {})
-    prescription_class = _check_bounds(filters, passbands, speaker_roles)
+    prescription_class, advisories = _check_bounds(filters, passbands, speaker_roles)
     # A pin beside filters names one of their roles (_parse_pinned_trim), and
     # _check_bounds has judged those.
     for role, _ in pinned_trim_db:
@@ -831,6 +791,7 @@ def read_driver_prescription(
         ),
         rationale_dropped_chars=rationale_dropped,
         cuts_outside_passband=_cuts_outside_passband(filters, passbands),
+        advisories=tuple(advisories),
         composed_boost_db=composed_boost_db,
         composed_boost_role=composed_boost_role,
         displaced_filters=displaced_filters,
@@ -969,7 +930,8 @@ def driver_prescription_response_format() -> dict[str, Any]:
             "a refusal"
         ),
         "bounds": {
-            "max_filters_per_role": DRIVER_MAX_FILTERS_PER_ROLE,
+            "freq_hz": [EVALUABLE_HZ_MIN, EVALUABLE_HZ_MAX],
+            "q_range": [EVALUABLE_Q_MIN, EVALUABLE_Q_MAX],
             # The EMITTER's set, so the contract a prescriber reads and the
             # graph it will be built into name the same filters.
             "biquad_types": sorted(LINEARIZATION_BIQUAD_TYPES),
@@ -978,27 +940,24 @@ def driver_prescription_response_format() -> dict[str, Any]:
                 "after a Lowshelf lead. Anywhere else the emitter cannot name "
                 "the filter and the document is refused. Peaking sits anywhere"
             ),
-            "q_max_boost": DRIVER_MAX_BOOST_Q,
             "cuts_are_free": (
                 "a cut (gain <= 0) carries no depth ceiling and no composed "
                 "ceiling: it only removes level and cannot clip at any "
                 "depth, and the round's own measured verify with "
-                "auto-restore is the net. Its Q must sit in "
-                f"[{EVALUABLE_Q_MIN:g}, {EVALUABLE_Q_MAX:g}] (ADR-0207) — "
-                "not a policy ceiling but the range this system's evaluator "
-                "and emitter realize faithfully. What a cut spends is one "
-                "of max_filters_per_role's slots"
+                "auto-restore is the net. Its Q must sit in q_range "
+                "(ADR-0207) — not a policy ceiling but the range this "
+                "system's evaluator and emitter realize faithfully"
             ),
             "boost_headroom": "Per-role bounds.boost_headroom in the speaker contract",
             "freq_must_be_inside": (
-                "for a BOOST, the named role's own band in the packet's drivers "
-                "block — the driver's published response range, floored by any "
-                "protective high-pass it declares and capped by any protective "
-                "low-pass. A cut outside that band, or on a speaker that "
-                "declares none, is admitted and counted onto "
+                "for a BOOST, at or above the lower edge of the named role's own "
+                "band in the packet's drivers block — the driver's published "
+                "response range, floored by any protective high-pass it "
+                "declares and capped by any protective low-pass. A boost above "
+                "the upper edge is advised. A cut outside that band, or on a "
+                "speaker that declares none, is admitted and counted onto "
                 "prescription.cuts_outside_passband (ADR-0367). Every filter, "
-                f"cut or boost, must sit within {EVALUABLE_HZ_MIN:g}-"
-                f"{EVALUABLE_HZ_MAX:g} Hz (ADR-0374)"
+                "cut or boost, must sit within freq_hz (ADR-0374)"
             ),
             "composed_cap_is_evaluated": (
                 "the composed cap is checked per role on the evaluated biquad "
@@ -1013,6 +972,17 @@ def driver_prescription_response_format() -> dict[str, Any]:
                 "skirts, which the 2026-08-19 round measured as damage there"
             ),
         },
+        "advisory_thresholds": {
+            "max_filters_per_role": DRIVER_MAX_FILTERS_PER_ROLE,
+            "q_max_boost": DRIVER_MAX_BOOST_Q,
+            "boost_above_passband": "the upper edge of the named role's own band",
+        },
+        "advisories": (
+            "a choice past an advisory threshold is accepted; the section "
+            "receipt lists it under advisories as {code, section, at, value, "
+            "limit, unit}"
+        ),
+        "advisory_codes": sorted(DRIVER_ADVISORY_CODES),
         "boosts": {
             "note": (
                 "a positive gain is admitted, and it costs the household "
@@ -1025,10 +995,10 @@ def driver_prescription_response_format() -> dict[str, Any]:
             ),
             "a_boost_owes_nothing_a_cut_does_not": (
                 "both signs use the same shape checks. What differs is the "
-                "COST: a cut spends a filter slot, a boost also spends maximum "
-                "SPL, up to the speaker contract's boost_headroom_rule — which "
-                "is also why a boost is the one sign that keeps a WIDTH ceiling "
-                "(q_max_boost) and must sit inside its role's declared band. "
+                "COST: a boost spends maximum SPL, up to the speaker contract's "
+                "boost_headroom_rule — which is also why a boost is the one "
+                "sign advised past a WIDTH (q_max_boost) and bounded by its "
+                "role's declared band. "
                 "Boost no deeper than the dip the verdict measured (its "
                 "depth_db is in the packet) — nothing refuses a deeper one, "
                 "and nothing makes it work either"
@@ -1041,11 +1011,7 @@ def driver_prescription_response_format() -> dict[str, Any]:
                 "1 dB. A boost buried in that branch's own crossover stopband "
                 "reaches nothing and is charged nothing"
             ),
-            "refusals": sorted({
-                FILTER_Q_OUT_OF_RANGE,
-                FILTER_OUTSIDE_PASSBAND,
-                PASSBAND_UNAVAILABLE,
-            }),
+            "refusals": sorted({FILTER_OUTSIDE_PASSBAND, PASSBAND_UNAVAILABLE}),
         },
         "refusal_reasons": sorted(DRIVER_PRESCRIPTION_REFUSAL_REASONS),
         "prohibited_keys": sorted(PROHIBITED_PRESCRIPTION_KEYS),

@@ -531,6 +531,26 @@ def test_a_room_boost_past_every_taste_threshold_passes_the_door_and_compose_sti
     assert (refused.value.code, refused.value.section) == ("program_headroom_exhausted", None)
 
 
+@pytest.mark.parametrize("gain", [30.0, 45.0])
+def test_a_driver_boost_past_every_taste_threshold_passes_the_door_and_compose_still_refuses_headroom(
+        bank, evidence, gain):
+    """ADR-0461: the driver door advises on a Q-50 boost among ten filters; the program headroom
+    (a shape bound) still refuses at compose once the boost passes it."""
+    base = publish_authored_candidate(replace(_candidate(), analysis={"measurement_status": "unmeasured"}), root=bank)
+    filters = [{"role": "woofer", "biquad_type": "Peaking", "freq": 100.0, "q": 50.0, "gain": gain},
+               *({"role": "woofer", "biquad_type": "Peaking", "freq": 200.0 + 50.0 * i, "q": 1.0, "gain": -0.1}
+                 for i in range(9))]
+    raw = document(base.fingerprint, {"driver": driver_document(filters, dict(evidence.packet))})
+    if gain > 40.0:
+        with pytest.raises(PrescriptionDocumentRefused) as refused:
+            judge_prescription_document(raw, base=base, evidence=evidence)
+        assert (refused.value.code, refused.value.section) == ("program_headroom_exhausted", None)
+        return
+    receipt = judge_prescription_document(raw, base=base, evidence=evidence).analysis["evidence"]["prescriptions"]
+    assert sorted(entry["code"] for entry in receipt["driver"]["advisories"]) == [
+        "driver_filter_count_exceeded", "driver_filter_q_out_of_range"]
+
+
 @pytest.mark.parametrize("judged", [False, True])
 @pytest.mark.parametrize("applied, cleared, base_set, played", [
     ({"bass": "b" * 64}, [], True, ["bass"]),
