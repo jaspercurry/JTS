@@ -112,7 +112,8 @@ def test_a_verb_leaves_the_cli_table_only_when_a_row_calls_it():
     """Plain ``check``, ``save`` and ``fit`` stay, since only check's previews and schema are rows; ``view``
     stays, since its rows each call a named view, never the bare list; ``plan`` leaves, since a row calls it."""
     tool = menu._tool_row("jasper.cli.tune").split("`")[1]
-    assert tool.split(" ", 1)[1].split("\\|") == ["view", "check", "save", "fit", "measure", "wait", "apply"]
+    assert tool.split(" ", 1)[1].split("\\|") == ["view", "check", "save", "fit", "measure", "wait", "apply", "setup",
+                                                   "note"]
 
 
 def test_every_covered_tool_declares_its_own_authority_tier():

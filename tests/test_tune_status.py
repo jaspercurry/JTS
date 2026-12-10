@@ -19,7 +19,7 @@ from typing import Any
 
 import pytest
 
-from jasper.active_speaker import baseline_profile, tuning_status
+from jasper.active_speaker import baseline_profile, state_paths, tuning_status
 from jasper.active_speaker.applied_identity import applied_identity
 from jasper.active_speaker.commissioning_coordinator import build_commissioning_view
 from jasper.active_speaker.crossover_v2 import evidence_packet, round_inputs as round_inputs_mod
@@ -29,7 +29,11 @@ from jasper.active_speaker.crossover_v2.refusal_copy import REASON_REGISTRY
 from jasper.active_speaker.driver_safety import DriverSafetyProfileError
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverAlignment
 from jasper.active_speaker.tuning_calls import BIN, TUNE
+from jasper.audio_measurement import measurement_geometry
+from jasper.audio_measurement.calibration import store_calibration
 from jasper.audio_measurement.evidence_reasons import TAKE_CURVES_NOT_BANKED, unavailable
+from jasper.audio_measurement.household_mic import save_household_mic
+from jasper.audio_measurement.measurement_geometry import DeclaredGeometry
 from jasper.cli import round_views, tune
 from jasper.cli._refusal import EXIT_UNREADABLE
 from jasper.identity.reader import CROSSOVER_PAGE_PATH, SPEAKER_SETUP_PAGE_PATH
@@ -51,7 +55,7 @@ pytestmark = pytest.mark.usefixtures("no_real_pi_paths")
 
 #: The short answer's keys beside the envelope, held as a literal so a key dropped from the library
 #: cannot vanish from both sides of a comparison.
-_SHORT_KEYS = {"speaker", "stages", "tune", "base", "declared", "notes", "next"}
+_SHORT_KEYS = {"speaker", "stages", "tune", "base", "declared", "setup", "notes", "next"}
 _ENVELOPE = {"view", "schema", "subject", "parameters"}
 #: The call that starts each program's next round.
 NEEDS_ROUND = {program: ["plan", "--program", program] for program in ("speaker", "rear", "bass", "room")}
@@ -66,7 +70,25 @@ def bank(tmp_path, monkeypatch) -> Path:
     monkeypatch.setenv("JASPER_HOSTNAME", "jts3.local")
     monkeypatch.setattr("jasper.active_speaker.bundles.sessions_dir", lambda: root)
     monkeypatch.setattr(tuning_status, "load_output_topology", mono_output_topology)
+    monkeypatch.setattr(state_paths, "DEFAULT_CAMPAIGN_ROOT", tmp_path / "campaigns")
+    _declare_setup(tmp_path, monkeypatch, mic=True, geometry=True)
     return root
+
+
+def _declare_setup(tmp_path: Path, monkeypatch, *, mic: bool, geometry: bool) -> None:
+    """The setup facts a run needs, each declared through its owner, or absent."""
+    record = tmp_path / "household_mic.json"
+    record.unlink(missing_ok=True)
+    monkeypatch.setenv("JASPER_CORRECTION_HOUSEHOLD_MIC_PATH", str(record))
+    monkeypatch.setenv("JASPER_CORRECTION_CALIBRATION_DIR", str(tmp_path / "cal"))
+    monkeypatch.setattr(measurement_geometry, "DEFAULT_PATH", str(tmp_path / "geometry.json"))
+    if mic:
+        save_household_mic(store_calibration(text="20 -1\n100 0\n1000 1\n", provider="manual_upload", model="other",
+                                             label="Lab mic", source="uploaded:lab.txt", sign_convention="response", root=tmp_path / "cal"))
+    if geometry:
+        DeclaredGeometry(speaker_height_m=0.9, mic_height_m=0.9, distance_m=1.0).save(tmp_path / "geometry.json")
+    else:
+        (tmp_path / "geometry.json").unlink(missing_ok=True)
 
 
 def _speaker_dirs(tmp_path: Path, *, classification: dict[str, Any] | None = None, live: bool = False) -> Path:
@@ -109,7 +131,7 @@ def _write_profile(tmp_path: Path, monkeypatch, profile: dict[str, Any]) -> None
 # --------------------------------------------------------------------------- #
 
 
-def test_a_round_status_finds_its_notes_and_offers_the_calls_that_read_it(tmp_path, capsys):
+def test_a_round_status_offers_the_calls_that_read_it(tmp_path, capsys):
     source = _speaker_dirs(tmp_path / "source")
     rounds = []
     for index in (1, 2):
@@ -119,12 +141,9 @@ def test_a_round_status_finds_its_notes_and_offers_the_calls_that_read_it(tmp_pa
         info = json.loads(info_path.read_text())
         info_path.write_text(json.dumps({**info, "started_at": index, "session_id": f"s{index}"}))
         rounds.append(destination)
-    note = rounds[0] / "agent_notes.md"
-    note.write_text("First.\n\nQuestion and next human action; evidence: r1/run_manifest.json")
 
     _, answer = tuning_status.round_status(rounds[1], detail=True)
 
-    assert answer["notes"] == {"path": str(note), "latest": note.read_text().split("\n\n")[1]}
     assert [_local(one["call"])[0] for one in answer["next"]] == ["view", "schema"]
     assert tune.main(_local(answer["next"][0]["call"])) == 0
     capsys.readouterr()
@@ -294,21 +313,6 @@ def test_a_speaker_with_no_crossover_has_the_one_door_it_has(tmp_path):
     sections = tuning_status.round_sections(packet, None)
 
     assert (sections["declared"]["status"], sections["declared"]["roles"]) == ("available", ["full_range"])
-
-
-def test_banking_preserves_discovery_of_a_live_rationale_note(tmp_path):
-    from jasper.active_speaker.round_bank import bank_round
-    from tests.test_crossover_v2_evidence_packet import _sibling_bundle
-
-    session = _sibling_bundle(tmp_path / "sessions", "r1", started_at=1.0)
-    note = session / "agent_notes.md"
-    note.write_text("Question and next action; no copied measurements.\n")
-    banked = bank_round(session, campaign_root=tmp_path / "campaigns")
-    inputs = round_inputs_mod.round_inputs(banked.path)
-
-    found = tuning_status.latest_agent_note(round_inputs_mod.recent_round_sessions(inputs.session_dir))
-
-    assert found is not None and found.read_text() == note.read_text()
 
 
 # --------------------------------------------------------------------------- #
@@ -610,3 +614,77 @@ def test_rounds_lists_one_short_row_per_banked_round(tmp_path, monkeypatch, caps
     assert row["measured_applied_tune"] is True
     assert tune.build_parser().parse_args(_local(answer["next"][0]["call"])).round.endswith(row["round"])
 
+
+
+# --------------------------------------------------------------------------- #
+# 3. setup and notes
+# --------------------------------------------------------------------------- #
+
+
+def _setup_words(entry: dict[str, Any]) -> list[str]:
+    """A setup call's words, after it runs through ``jts-tune``'s parser (a ``--help`` call exits 0)."""
+    words = _local(entry["call"])
+    try:
+        tune.build_parser().parse_args(words)
+    except SystemExit as exc:
+        assert exc.code == 0 and words[-1] == "--help"
+    return words[:3]
+
+
+def test_with_nothing_declared_the_setup_calls_come_first_and_say_what_the_person_gives(tmp_path, monkeypatch, capsys):
+    _declare_setup(tmp_path, monkeypatch, mic=False, geometry=False)
+
+    _, answer = _tune([], capsys)
+
+    assert answer["setup"] == {"mic": None, "geometry": "none"}
+    assert [_setup_words(one) for one in answer["next"][:2]] == [["setup", "mic", "models"], ["setup", "geometry", "set"]]
+    assert all(one["person"] for one in answer["next"][:2])
+    assert _local(answer["next"][2]["call"]) == NEEDS_ROUND["speaker"]
+
+
+def test_with_both_declared_the_setup_key_is_small_and_next_is_the_run(capsys):
+    _, answer = _tune([], capsys)
+
+    assert answer["setup"] == {"mic": {"model": "other", "calibrated": True}, "geometry": "declared"}
+    assert _local(answer["next"][0]["call"]) == NEEDS_ROUND["speaker"]
+
+
+def test_a_mic_whose_calibration_is_gone_is_uncalibrated_and_names_the_mic_call(tmp_path, capsys):
+    for stale in (tmp_path / "cal").rglob("*.json"):
+        stale.unlink()
+
+    _, answer = _tune([], capsys)
+
+    assert answer["setup"]["mic"] == {"model": "other", "calibrated": False}
+    assert _setup_words(answer["next"][0]) == ["setup", "mic", "models"]
+
+
+def test_missing_setup_keeps_the_person_s_save_step_on_the_run_call(tmp_path, monkeypatch, capsys):
+    """A run needs the microphone and the placement before it starts from the saved tune: the setup calls come
+    first, and the run call after them still carries the person's save."""
+    _declare_setup(tmp_path, monkeypatch, mic=False, geometry=False)
+    _write_profile(tmp_path, monkeypatch, _applied_anchor())
+
+    _, answer = _tune([], capsys)
+
+    assert len(answer["next"]) == tuning_status.MAX_NEXT
+    assert [_setup_words(one)[0] for one in answer["next"][:2]] == ["setup", "setup"]
+    assert _local(answer["next"][2]["call"])[0] == "plan" and answer["next"][2]["person"]
+
+
+def test_status_quotes_the_last_three_notes_and_detail_the_last_twenty(tmp_path, capsys):
+    (tmp_path / "campaigns").mkdir()
+    for index in range(25):
+        assert tune.main(["note", f"note {index}"]) == 0
+    capsys.readouterr()
+
+    _, short = _tune([], capsys)
+    _, detail = _tune(["--detail"], capsys)
+
+    assert (short["notes"]["n"], [line.split(" ", 1)[1] for line in short["notes"]["latest"]]) == (
+        25, ["note 22", "note 23", "note 24"])
+    assert len(detail["notes"]["latest"]) == 20
+    assert detail["setup"]["geometry_facts"]["declared"] == {"speaker_height_m": 0.9, "mic_height_m": 0.9,
+                                                             "distance_m": 1.0}
+    assert detail["setup"]["calibration"]["provider"] == "manual_upload"
+    assert "curve" not in detail["setup"]["calibration"]
