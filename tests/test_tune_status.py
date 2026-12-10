@@ -494,9 +494,10 @@ def test_status_reports_stages_tune_and_next(tmp_path, monkeypatch, capsys, rear
     assert detail["next_program"] == dict(zip(("program", "reason_code"), expected))
     web_action = build_commissioning_view(topology, applied_profile=profile, recent_rounds=recent)["next_action"]
     assert (web_action["program"], web_action["reason_code"]) == expected
-    # The applied tune is not banked here and loads as no base: the first call plays the declared tune.
+    # The applied tune is not banked here and no declared tune can be made: the first call says what the person
+    # does first.
     _no_call_is_status_itself(answer)
-    assert _local(answer["next"][0]["call"]) == ["apply", "--reset", "all"]
+    assert answer["next"][0]["person"]
     assert packet_builder == []
     assert _tree(tmp_path) == before
 

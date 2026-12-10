@@ -103,7 +103,7 @@ _ROOM_BEFORE, _ROOM_AFTER = ({"preset": {}, "room_correction": {"gain": gain}} f
     (["--undo"], {"undo": True}),
 ])
 def test_each_form_answers_what_it_applied_what_it_replaced_and_what_to_do_next(argv, posted, monkeypatch, capsys):
-    monkeypatch.setattr(tune_apply, "_reset_tune", lambda args: A)
+    monkeypatch.setattr(tune_apply, "_reset_tune", lambda args: (A, False))
     before = _record(B, snapshot=_ROOM_BEFORE, previous={"tune": A, "at": "2026-12-08T12:00:00Z", "graph": "c" * 64})
     opener = _opener(apply=_applied_page(A, snapshot=_ROOM_AFTER, previous={"tune": B, "at": before["applied_at"],
                                                                             "graph": "d" * 64, "timing": T1}))

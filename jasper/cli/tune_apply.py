@@ -68,33 +68,36 @@ def run(args: argparse.Namespace) -> int:
     client = WizardClient(host_header=args.hostname, base_url=args.base_url, csrf_page_path=CSRF_PAGE_PATH)
     if args.undo:
         return _answer(args, apply_by_fingerprint(client, "", undo=True), before)
+    stranded = False
     if args.reset:
-        tune = _reset_tune(args)
-        if isinstance(tune, int):
-            return tune
+        reset = _reset_tune(args)
+        if isinstance(reset, int):
+            return reset
+        tune, stranded = reset
     else:
         try:
             tune = named_candidate_fingerprint(args.tune)
         except CandidateBankRefusal as exc:
             return failed(EXIT_REFUSED, exc.code, exc.detail, code=exc.code, evidence=exc.evidence or {"tune": args.tune},
                           next_call=_STATUS)
-    return _answer(args, apply_by_fingerprint(client, tune), before)
+    return _answer(args, apply_by_fingerprint(client, tune), before, stranded=stranded)
 
 
-def _reset_tune(args: argparse.Namespace) -> str | int:
-    """The base (ADR-0465) with ``--reset``'s sections emptied, judged and banked, or for ``all`` on an applied
-    tune that does not load the declared tune; or the refusal's exit code."""
+def _reset_tune(args: argparse.Namespace) -> tuple[str, bool] | int:
+    """The base (ADR-0465) with ``--reset``'s sections emptied, judged and banked, or for ``all`` (without
+    ``--keep-timing``) on an applied tune that does not load the declared tune as it is, and which of the two; or
+    the refusal's exit code."""
     try:
         try:
             base, applied = unnamed_base()
         except PrescriptionDocumentRefused as exc:
-            if (args.reset, exc.code) != (ALL, REASON_SAVED_TUNE_UNAVAILABLE):
+            if (args.reset, args.keep_timing, exc.code) != (ALL, False, REASON_SAVED_TUNE_UNAVAILABLE):
                 raise
-            return declared_tune(load_output_topology_strict()).fingerprint
+            return declared_tune(load_output_topology_strict()).fingerprint, True
         trims_db = {role: values["gain_db"] for role, values in (applied.get("corrections") or {}).items()}
         document = reset_prescription_document(keep_timing=args.keep_timing, trims_db=trims_db,
                                                program=None if args.reset == ALL else args.reset)
-        return publish_authored_candidate(judge_prescription_document(document, base=base, base_profile=applied)).fingerprint
+        return publish_authored_candidate(judge_prescription_document(document, base=base, base_profile=applied)).fingerprint, False
     except PrescriptionDocumentRefused as exc:
         return failed(EXIT_UNREADABLE if exc.code == REASON_UNREADABLE else EXIT_REFUSED, exc.code,
                       exc.failure_detail(), code=exc.code)
@@ -119,7 +122,9 @@ def _changed(before: Mapping[str, Any], after: Mapping[str, Any]) -> list[str]:
     return [row.purpose for row in PROGRAM_ROWS if row.purpose in moved]
 
 
-def _answer(args: argparse.Namespace, result: Mapping[str, Any], before: Mapping[str, Any]) -> int:
+def _answer(args: argparse.Namespace, result: Mapping[str, Any], before: Mapping[str, Any], *,
+            stranded: bool = False) -> int:
+    """``stranded``: the declared tune played in place of an applied tune that does not load, so no undo."""
     payload = result["payload"] if isinstance(result["payload"], Mapping) else {}
     profile: Mapping[str, Any] = payload["profile"] if isinstance(payload.get("profile"), Mapping) else {}
     tune = _entry(profile)["tune"] or result["candidate_fingerprint"] or (applied_previous(before) or {}).get("tune")
@@ -153,12 +158,13 @@ def _answer(args: argparse.Namespace, result: Mapping[str, Any], before: Mapping
         round_name = run.partition("/")[0]
         where = "" if round_name == stage else f", in the {round_name} round"
         next_calls = [{"call": tune_call("plan", "--program", run, installed=True),
-                       "why": f"the run that measures the {stage} stage{where}, to check the result"}]
-        if previous:
+                       "why": f"the run that measures the {stage} stage{where}, to check the result"
+                              + ("; the declared tune plays as it is, its level trims too" if stranded else "")}]
+        if previous and not stranded:
             next_calls.append({"call": tune_call("apply", "--undo", installed=True),
                                "why": f"puts back the previous tune {str(previous['tune'])[:_ID_CHARS]}",
                                "person": "listens first, and says which of the two they like more"})
-    fields: dict[str, Any] = {"applied": {**_entry(profile), "tune": tune}, "base": {"source": _source(before)},
+    fields: dict[str, Any] = {"applied": {**_entry(profile), "tune": tune}, "base": {"source": "declared" if stranded else _source(before)},
                               "changed": changed, "proof": proof, "next": next_calls}
     if previous:
         fields["previous"] = _entry(previous)

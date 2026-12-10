@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import shlex
+import time
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,7 @@ from jasper.active_speaker.applied_tune import compile_commissioning_profile
 from jasper.active_speaker.bundles import SESSIONS_DIR_ENV, mark_state, open_bundle
 from jasper.active_speaker.crossover_v2.refusal_copy import REASON_SAVED_TUNE_UNAVAILABLE, CrossoverV2Refused
 from jasper.active_speaker.measurement_programs import first_plan, preset
+from jasper.active_speaker.session_volume_plan import MAX_WALL_CLOCK_CEILING_S
 from jasper.active_speaker.tuning_calls import BIN, TUNE
 from jasper.audio_routes.output_topology_store import save_output_topology
 from jasper.cli import tune, tune_apply
@@ -346,12 +348,15 @@ def test_an_applied_tune_that_no_longer_loads_is_left_by_the_first_next_call(fir
         assert led["code"] == REASON_SAVED_TUNE_UNAVAILABLE
         walk.answers.append(led)
     assert shlex.split(led["next"][0]["call"])[2:] == RESET_ALL
-    assert shlex.split(_refused(["apply", "--reset", "room"], capsys)["next"][0]["call"])[2:] == RESET_ALL
+    for stage in (["--reset", "room"], [*RESET_ALL[1:], "--keep-timing"]):  # the timing cannot be kept from it
+        refused = _refused(["apply", *stage], capsys)
+        assert (refused["code"], shlex.split(refused["next"][0]["call"])[2:]) == (REASON_SAVED_TUNE_UNAVAILABLE, RESET_ALL)
 
     reset = walk.next("apply")
     healthy = walk.call(["status"])
 
     assert reset["applied"]["tune"] == healthy["tune"]["id"] == walk.answers[0]["base"]["id"]
+    assert reset["base"] == {"source": "declared"} and "apply" not in [shlex.split(one["call"])[2] for one in reset["next"]]
     assert healthy["base"]["source"] == "applied" and "reason" not in healthy["base"]
     assert [shlex.split(one["call"])[2:4] for one in healthy["next"]] == [["facts", "--round"]]
     assert healthy["stages"]["speaker"]["round"] == round_id
@@ -361,20 +366,45 @@ def test_an_applied_tune_that_no_longer_loads_is_left_by_the_first_next_call(fir
     assert [shlex.split(one["call"])[2:] for one in undo["next"]] == [["status"]]
 
 
-def test_a_run_a_restart_cut_leads_status_to_wait(tmp_path, monkeypatch, capsys):
-    """A bundle left open on disk is a live run or a cut one: status names it and asks ``wait`` first; once it is
-    closed, status is as before."""
+def test_an_applied_tune_that_no_longer_loads_with_no_declared_tune_leads_to_the_page(tmp_path, monkeypatch, capsys):
+    """``apply --reset all`` cannot help when the declared tune cannot be made either: status keeps the page."""
+    _stranded(tmp_path, monkeypatch, capsys)
+    (tmp_path / "draft.json").unlink()
+
+    status = _status(capsys)
+
+    assert status["base"]["person_saves_tune_at"] and status["next"][0]["person"]
+    assert RESET_ALL not in [shlex.split(one["call"])[2:] for one in status["next"]]
+
+
+def test_a_reset_with_nothing_applied_and_no_declared_tune_refuses_to_status(tmp_path, monkeypatch, capsys):
+    _speaker(tmp_path, monkeypatch, mono_output_topology())
+
+    refused = _refused(RESET_ALL, capsys)
+
+    assert refused["code"] == "measurement_baseline_unavailable"
+    assert [shlex.split(one["call"])[2:] for one in refused["next"]] == [["status"]]
+
+
+@pytest.mark.parametrize("age_s", [0.0, MAX_WALL_CLOCK_CEILING_S + 60])
+def test_a_run_a_restart_cut_leads_status_to_wait(age_s, tmp_path, monkeypatch, capsys):
+    """A bundle left open on disk is a live run or a cut one while a run could still be held open: status names
+    it and asks ``wait`` first. Older than that, or closed, status is as before."""
     _speaker(tmp_path, monkeypatch, mono_output_topology())
     _first_speaker_round(tmp_path)
     before = _status(capsys)
-    info = open_bundle(mono_output_topology(), calibration_id="", sessions_dir=tmp_path / "sessions")
+    info = open_bundle(mono_output_topology(), calibration_id="", sessions_dir=tmp_path / "sessions",
+                       now=time.time() - age_s)
     assert info is not None
 
-    cut = _status(capsys)
+    opened = _status(capsys)
     mark_state(Path(info["bundle_dir"]), "closed")
     closed = _status(capsys)
 
-    assert cut["run"] == {"open": info["session_id"], "started_at": info["started_at"]}
-    assert shlex.split(cut["next"][0]["call"])[2:] == ["wait", "--timeout", "0"]
-    assert cut["next"][1:] == before["next"][:3]
+    if age_s:
+        assert "run" not in opened and opened["next"] == before["next"]
+    else:
+        assert opened["run"] == {"open": info["session_id"], "started_at": info["started_at"]}
+        assert shlex.split(opened["next"][0]["call"])[2:] == ["wait", "--timeout", "0"]
+        assert opened["next"][1:] == before["next"][:3]
     assert "run" not in closed and closed["next"] == before["next"]

@@ -45,6 +45,7 @@ from .driver_safety import driver_passbands_from_safety_profile
 from .measurement_programs import IN_ROOM_OPTIONS, PURPOSE_BASS, PURPOSE_ROOM, first_plan
 from .output_contract import classify_output_contract
 from .round_bank import RoundBankError, list_rounds, resolve_round
+from .session_volume_plan import MAX_WALL_CLOCK_CEILING_S
 from .tuning_calls import program_call, tune_call
 from .tuning_notes import read_notes
 
@@ -247,11 +248,13 @@ def _base(profile: Mapping[str, Any] | None) -> tuple[dict[str, Any], list[Banke
         # An applied base is ``tune``.
         base: dict[str, Any] = {"source": source, **({"id": banked.fingerprint} if source == "declared" else {})}
     except MeasurementGraphRefused as exc:
-        # An applied tune that does not load is left by ``apply --reset all``, not on the page.
+        # An applied tune that does not load is left by ``apply --reset all`` when the declared tune can be made,
+        # else on the page.
         stranded = exc.code == REASON_SAVED_TUNE_UNAVAILABLE
         base = {"source": "declared" if profile is None else "applied",
                 "reason": exc.code if stranded else getattr(exc.__cause__, "code", None) or exc.code,
-                **({} if stranded else {"person_saves_tune_at": speaker_url(SPEAKER_SETUP_PAGE_PATH)})}
+                **({} if stranded and declared_layer_fingerprints()
+                   else {"person_saves_tune_at": speaker_url(SPEAKER_SETUP_PAGE_PATH)})}
     try:
         tunes = banked_candidates()
     except OSError as exc:
@@ -324,7 +327,7 @@ class _Speaker:
                                           f"run is {plan.preset} at {plan.layout}")]
         if self.base.get("person_saves_tune_at") and (first := calls or tail):
             first[0] = {**first[0], "person": SAVE_STARTING_TUNE}
-        if self.base.get("reason") == REASON_SAVED_TUNE_UNAVAILABLE:
+        if self.base.get("reason") == REASON_SAVED_TUNE_UNAVAILABLE and not self.base.get("person_saves_tune_at"):
             words, why = NEXT_CALLS[REASON_SAVED_TUNE_UNAVAILABLE]
             calls.insert(0, {"call": program_call(*words, installed=True), "why": why})
         # A waiting round is the work at hand and is never cut; setup calls are for the next run.
@@ -338,14 +341,18 @@ def speaker_status(*, detail: bool = False) -> dict[str, Any]:
     bundles, context_error = _recent(None)
     context_error = context_error or speaker.bank_error
     setup, setup_calls = _setup(detail=detail)
-    # A run lives in the daemon; a bundle still open on disk is a live run or one a restart cut.
+    now = time.time()
+    # A run lives in the daemon; a bundle still open on disk is a live run or one a restart cut, until no run could
+    # still be held open.
     newest = next(iter(list_bundles(sessions_dir(), limit=1)), {})
-    run = {"open": newest.get("session_id"), "started_at": newest.get("started_at")} if newest.get("state") == "open" else None
+    run = ({"open": newest.get("session_id"), "started_at": newest.get("started_at")}
+           if newest.get("state") == "open"
+           and now - float(newest.get("started_at") or 0) <= MAX_WALL_CLOCK_CEILING_S else None)
     wait = [_call("wait", "--timeout", "0", why="a run is open: tells a live run from one a restart cut")] if run else []
     answer: dict[str, Any] = {
         "speaker": {"name": identity.name, "hostname": identity.hostname, "topology": speaker.topology,
                     "programs": list(speaker.programs)},
-        "stages": speaker.stages(time.time()),
+        "stages": speaker.stages(now),
         "tune": None if speaker.profile is None else {
             "id": (applied_identity(speaker.profile) or {}).get("candidate"),
             "applied_at": (applied_identity(speaker.profile) or {}).get("applied_at"),
