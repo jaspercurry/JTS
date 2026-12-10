@@ -249,6 +249,15 @@ def _bundle_byte_size(bundle_dir: Path) -> int:
     return total
 
 
+def started_at_s(info: Mapping[str, Any]) -> float:
+    """A bundle's ``started_at`` in epoch seconds; ``0.0`` when it is missing or cannot be read."""
+
+    try:
+        return float(info.get("started_at") or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def _iter_bundle_dirs(root: Path) -> list[Path]:
     """Parseable bundle directories under ``root``, newest ``started_at`` first."""
 
@@ -262,11 +271,7 @@ def _iter_bundle_dirs(root: Path) -> list[Path]:
             info = _read_info(sub)
         except BundleError:
             continue
-        try:
-            started_at = float(info.get("started_at") or 0)
-        except (TypeError, ValueError):
-            started_at = 0.0
-        candidates.append((started_at, sub.name, sub))
+        candidates.append((started_at_s(info), sub.name, sub))
     candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
     return [bundle_dir for _, _, bundle_dir in candidates]
 
