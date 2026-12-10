@@ -23,9 +23,13 @@ floor still lifts the range below it:
 
 The door accepted all three, before and after the driver-door change. The protective high-pass
 still attenuates, but with the low shelf the tweeter's filters add +25.3 dB at 800 Hz. The program
-headroom charge takes back only a part of that (6 dB to 10 dB on the test speaker; the value
-changes with the crossover). The charge does not close the gap: it is one attenuation for the
+headroom charge takes back only a part of that (6.5 dB on the test speaker with its tweeter trim
+of -3.5 dB; 10 dB with no trim). The charge does not close the gap: it is one attenuation for the
 whole program, it follows the loudest channel, and the person turns the volume up again.
+
+The second strict check found one more hole, in the first test itself. The test read the band of
+the last target of a role. With a left and a right tweeter that declare different floors, a boost
+below the stricter floor passed.
 
 Three facts set the rule:
 
@@ -47,16 +51,20 @@ Three facts set the rule:
    a high shelf only rise with frequency, and a low shelf only falls. So the door takes an upper
    bound from the ends of the range: the gain of each bell and high shelf at the limit frequency,
    plus the full gain of each low shelf. A bell centred below the limit frequency counts with its
-   full gain; the first test lets such a bell through only when the driver's declared band starts
-   below its protection floor. The door refuses when the sum is above 0.5 dB.
+   full gain: the first test refuses such a bell, and the second test does not rely on that. The
+   door refuses when the sum is above 0.5 dB.
 3. **The numbers are the fit engine's numbers.** The door reads the same two constants, and it
    judges boosts alone, as the fit engine does. One rule has one owner.
-4. **The new test only adds refusals.** No document that was refused is now accepted. The existing
-   test, its code and its test rows do not change.
-5. **The refusal names the number.** It carries the role, the bound in dB, the limit (0.5 dB) and
+4. **A role's band is the band that all its targets share.** The first test now reads, for each
+   role, the highest lower edge and the lowest upper edge across the role's targets. One filter
+   chain drives all of them, so a boost must be inside every target's band.
+5. **Both changes only add refusals.** No document that was refused is now accepted. The first
+   test's code and its test rows do not change. For a role with one target, or with targets that
+   declare the same band, its result does not change either.
+6. **The refusal names the number.** It carries the role, the bound in dB, the limit (0.5 dB) and
    the frequency below which the limit holds. The document rules (`schema`) show the bound, so the
    model can keep clear of it before it writes.
-6. **Scope: roles with a declared protection floor.** A role with no declared protective high-pass
+7. **Scope: roles with a declared protection floor.** A role with no declared protective high-pass
    keeps today's rule. The door gets the floors from the declared protection, and the caller must
    pass them: there is no default that skips the test.
 

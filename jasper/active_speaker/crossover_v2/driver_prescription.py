@@ -301,26 +301,28 @@ def driver_passbands_from_safety_profile(
     ``measurement_band_hz`` (the driver's published response range) narrowed by
     the declared protective high-pass and low-pass, then clamped at Nyquist.
     An undeclared protection edge is not invented (the published lower edge
-    stands). A target with no readable band, or whose composed edges cross, is
-    OMITTED rather than guessed.
+    stands). One chain drives every target of a role, so the role's band is the
+    band all its targets share (ADR-0462). A role with a target that has no
+    readable band, or whose shared edges cross, is OMITTED rather than guessed.
     """
     targets = profile.get("targets") if isinstance(profile, Mapping) else None
     if not isinstance(targets, Sequence) or isinstance(targets, (str, bytes)):
         return {}
-    out: dict[str, tuple[float, float]] = {}
+    out: dict[str, tuple[float, float] | None] = {}
     for target in targets:
         if not isinstance(target, Mapping):
             continue
         role = target.get("role")
         if not isinstance(role, str) or not role.strip():
             continue
+        role = role.strip()
         band = target.get("measurement_band_hz")
-        if not isinstance(band, Sequence) or isinstance(band, (str, bytes)):
-            continue
-        if len(band) != 2:
+        if not isinstance(band, Sequence) or isinstance(band, (str, bytes)) or len(band) != 2:
+            out[role] = None
             continue
         lo, hi = finite_float(band[0]), finite_float(band[1])
         if lo is None or hi is None or not 0.0 < lo < hi:
+            out[role] = None
             continue
         floor = declared_protection_highpass_floor_hz(target)
         if floor is not None and floor > lo:
@@ -332,10 +334,13 @@ def driver_passbands_from_safety_profile(
         # supertweeter published to 40 kHz is honest, but a bound past Nyquist is
         # aliased. The edge is clamped, never dropped, and the packet publishes it.
         hi = min(hi, RESPONSE_NYQUIST_HZ)
-        if not 0.0 < lo < hi:
-            continue
-        out[role.strip()] = (lo, hi)
-    return out
+        if role in out:
+            shared = out[role]
+            if shared is None:
+                continue
+            lo, hi = max(lo, shared[0]), min(hi, shared[1])
+        out[role] = (lo, hi) if 0.0 < lo < hi else None
+    return {role: band for role, band in out.items() if band is not None}
 
 
 def driver_protection_floors_from_safety_profile(profile: Any) -> dict[str, float]:

@@ -19,7 +19,7 @@ from jasper.active_speaker import camilla_yaml
 from jasper.active_speaker.camilla_yaml.filters import _validated_linearization
 from jasper.active_speaker.camilla_yaml import LINEARIZATION_BIQUAD_TYPES
 from jasper.active_speaker.design_draft import build_design_draft, design_draft_view
-from tests.active_speaker_fixtures import mono_output_topology
+from tests.active_speaker_fixtures import _active_topology, mono_output_topology
 from jasper.active_speaker.candidate_parts import program_charge_db
 from jasper.active_speaker.baseline_profile import (
     BASELINE_PROFILE_KIND,
@@ -920,6 +920,71 @@ def test_whenever_the_door_accepts_the_chain_stays_under_the_limit():
         gain_db = 20.0 * np.log10(np.maximum(np.abs(np.asarray(chain_response(plain, grid))), 1e-300))
         assert float(np.max(gain_db)) <= SIGNIFICANT_GAIN_DB + 1e-6
     assert 50 < accepted < 300
+
+
+@pytest.mark.parametrize(("filters", "passbands", "floors", "reason"), [
+    # A band edge below the declared floor: a bell between them counts with its full gain.
+    pytest.param([_boost(freq=1800.0, q=30.0, gain=20.0)], _BANDS, {"tweeter": 3000.0},
+                 dp.GAIN_BELOW_PROTECTION_FLOOR, id="bell below the limit, band edge below the floor"),
+    pytest.param([_shelf("Lowshelf", _FLOOR_HZ, SIGNIFICANT_GAIN_DB)], _BANDS, _FIXTURE_FLOORS, None,
+                 id="bound exactly at the limit"),
+    pytest.param([_shelf("Lowshelf", _FLOOR_HZ, SIGNIFICANT_GAIN_DB + 1e-7)], _BANDS, _FIXTURE_FLOORS,
+                 dp.GAIN_BELOW_PROTECTION_FLOOR, id="bound just past the limit"),
+])
+def test_the_floor_bound_holds_for_any_band_and_at_its_edge(filters, passbands, floors, reason):
+    def judge() -> Any:
+        return read_driver_prescription(
+            _document(filters, {"packet_fingerprint": "fp"}), packet_fingerprint="fp", passbands_hz=passbands,
+            incumbent_filters=None, speaker_roles=SPEAKER_ROLES, protection_floors_hz=floors)
+    if reason is None:
+        assert judge().prescription_class == "boost"
+        return
+    with pytest.raises(BlendPrescriptionRefused) as excinfo:
+        judge()
+    assert excinfo.value.reason == reason
+
+
+def _stereo_profile(left_floor_hz: float, right_floor_hz: float, *, reverse: bool) -> dict[str, Any]:
+    def driver(side: str, role: str, **declared: Any) -> dict[str, Any]:
+        return {"role": role, "target_id": f"{side}:{role}", **declared}
+    drivers = [
+        driver(side, "woofer", measurement_band_hz=[40, 4000], hard_excitation_band_hz=[30, 5000],
+               required_protection_filters=[{"kind": "lowpass", "cutoff_hz": 3000,
+                                             "minimum_slope_db_per_octave": 24}])
+        for side in ("left", "right")
+    ] + [
+        driver(side, "tweeter", measurement_band_hz=[1000, 20000], hard_excitation_band_hz=[900, 22000],
+               recommended_highpass_hz=floor, recommended_highpass_slope_db_per_octave=24)
+        for side, floor in (("left", left_floor_hz), ("right", right_floor_hz))
+    ]
+    profile = design_draft_view(build_design_draft(
+        _active_topology("stereo", "active_2_way"), manual_settings={"drivers": drivers}))["driver_safety_profile"]
+    if reverse:
+        profile["targets"] = profile["targets"][::-1]
+    return profile
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize(("bell_hz", "reason"), [
+    (2900.0, dp.FILTER_OUTSIDE_PASSBAND), (2500.0, dp.FILTER_OUTSIDE_PASSBAND), (8000.0, None),
+])
+def test_a_roles_band_is_the_band_all_its_targets_share(reverse, bell_hz, reason):
+    """ADR-0462: one chain drives every target of a role, so the band is their shared band."""
+    profile = _stereo_profile(3000.0, 1600.0, reverse=reverse)
+    passbands = driver_passbands_from_safety_profile(profile)
+    assert passbands["tweeter"] == (3000.0, 20000.0)
+    agreeing = _stereo_profile(1600.0, 1600.0, reverse=reverse)
+    assert driver_passbands_from_safety_profile(agreeing) == {"woofer": WOOFER_BAND, "tweeter": TWEETER_BAND}
+    document = _document([_boost(freq=bell_hz, q=30.0, gain=20.0)], {"packet_fingerprint": "fp"})
+    args = dict(packet_fingerprint="fp", passbands_hz=passbands, incumbent_filters=None,
+                speaker_roles=SPEAKER_ROLES,
+                protection_floors_hz=dp.driver_protection_floors_from_safety_profile(profile))
+    if reason is None:
+        assert read_driver_prescription(document, **args).prescription_class == "boost"
+        return
+    with pytest.raises(BlendPrescriptionRefused) as excinfo:
+        read_driver_prescription(document, **args)
+    assert excinfo.value.reason == reason
 
 
 def test_a_role_with_no_declared_floor_keeps_the_corner_test_alone():
