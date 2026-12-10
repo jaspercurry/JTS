@@ -351,7 +351,7 @@ def _cmd_show(args: argparse.Namespace) -> int:
     try:
         shown = show_round(args.round)
     except RoundBankError as exc:
-        return failed(EXIT_UNREADABLE, exc.reason, str(exc))
+        return failed(EXIT_UNREADABLE, exc.reason, str(exc), evidence=exc.evidence or None)
     except RoundSetRefused as exc:
         return failed(EXIT_REFUSED, exc.reason, exc.detail)
     except ROUND_INPUT_ERRORS as exc:

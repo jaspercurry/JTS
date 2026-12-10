@@ -9,7 +9,6 @@ publisher, and the flags more than one subcommand takes.
 from __future__ import annotations
 
 import argparse
-import json
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
@@ -21,6 +20,7 @@ from jasper.active_speaker.round_view_artifacts import (
     context_artifacts as context_artifacts, view_rows as view_rows,
 )
 from jasper.active_speaker.crossover_v2.gate_sweep import DEFAULT_RUNGS_MS
+from jasper.active_speaker.crossover_v2.refusal_copy import NEXT_CALLS
 from jasper.active_speaker.crossover_v2.round_inputs import (
     RoundSetRefused as RoundSetRefused, SetTakes as SetTakes, read_run_manifest as read_run_manifest,
     resolve_set as resolve_set, ROUND_INPUT_ERRORS,
@@ -35,6 +35,7 @@ from jasper.audio_measurement.evidence_reasons import (
 )
 from jasper.cli._refusal import (
     answer as answer,
+    ArgumentRefused,
     EXIT_REFUSED,
     EXIT_UNREADABLE,
     EXIT_WRITE_FAILED,
@@ -68,12 +69,13 @@ def round_ref(convert: Callable[[str], Any], value: str) -> Any:
     """``value`` as ``convert`` reads it, a banked round id first swapped for
     its directory. A ref that names nothing passes as typed, so the view says
     what it could not read; an id that is also another path, or a start of
-    several ids, is a usage error."""
+    several ids, is a usage error that names them."""
     try:
         return convert(str(round_bank.resolve_round(value)))
     except round_bank.RoundBankError as exc:
         if exc.reason in (round_bank.REASON_ROUND_AMBIGUOUS, ID_AMBIGUOUS):
-            raise argparse.ArgumentTypeError(str(exc)) from exc
+            raise ArgumentRefused(exc.reason, str(exc), evidence=exc.evidence,
+                                  next_call=NEXT_CALLS[round_bank.REASON_ROUND_NOT_FOUND]) from exc
         return convert(value)
 
 
@@ -131,8 +133,6 @@ def refused_by_name(
 ) -> int:
     """An instrument that refuses BY NAME publishes its own name and its
     evidence here — fields, or a sentence — never this tool's stage bucket."""
-    if not isinstance(detail, str):
-        detail = json.dumps(detail, sort_keys=True, default=str)
     return failed(code, reason, detail)
 
 

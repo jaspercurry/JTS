@@ -8,24 +8,53 @@ from __future__ import annotations
 
 import argparse
 import sys
-from typing import Sequence
+from typing import NoReturn, Sequence
 
 from jasper.active_speaker.tuning_handoff import TUNE
 from jasper.cli import round_views
-from jasper.cli._refusal import refuse_unreadable
+from jasper.cli._refusal import EXIT_UNREADABLE, ArgumentRefused, failed, refuse_unreadable, tune_answers
 from jasper.cli.round import refuse_unreadable_state
 
 AUTHORITY_TIER = "advisory (`view` reads rounds; the analysis views save artifacts)"
 
 
+class _Parser(argparse.ArgumentParser):
+    """A usage error, and an argument's refusal by name, answer on stdout as a refusal; its sub-parsers share it."""
+
+    def parse_args(self, args: Sequence[str] | None = None, namespace: None = None) -> argparse.Namespace:  # type: ignore[override]
+        parsed, extras = self.parse_known_args(args, namespace)
+        if extras:
+            # argparse reports a sub-parser's unknown flags here, so the help named is the deepest verb's.
+            verbs = dict.fromkeys(name for dest in ("verb", "command") if (name := getattr(parsed, dest, None)))
+            self._refuse(f"unrecognized arguments: {' '.join(extras)}", (self.prog, *verbs))
+        return parsed
+
+    def error(self, message: str) -> NoReturn:
+        # argparse raises the ArgumentError it reports here from inside the type's own error.
+        cause = getattr(sys.exc_info()[1], "__context__", None)
+        if isinstance(cause, ArgumentRefused):
+            failed(EXIT_UNREADABLE, cause.reason, cause.detail, evidence=cause.evidence, next_call=cause.next_call)
+            self.exit(EXIT_UNREADABLE)
+        self._refuse(message, self.prog.split())
+
+    def _refuse(self, message: str, words: Sequence[str]) -> NoReturn:
+        failed(EXIT_UNREADABLE, "usage", message, next_call=((*words, "--help"), "shows what it takes"))
+        self.exit(EXIT_UNREADABLE)
+
+
 def build_parser(*, resolve_rounds: bool = True) -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog=TUNE, description="The speaker tuning program: `view` reads measured rounds.")
+    parser = _Parser(prog=TUNE, description="The speaker tuning program: `view` reads measured rounds.")
     sub = parser.add_subparsers(dest="verb", required=True)
     round_views.add_parser(sub, resolve_rounds=resolve_rounds)
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    with tune_answers():
+        return _main(argv)
+
+
+def _main(argv: Sequence[str] | None) -> int:
     # Resolving a round id reads the round store, which faults for a user the
     # speaker's state is closed to: the guard runs before that parse.
     args = build_parser(resolve_rounds=False).parse_args(argv)

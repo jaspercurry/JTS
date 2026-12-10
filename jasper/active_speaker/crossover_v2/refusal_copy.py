@@ -1228,6 +1228,18 @@ REASON_REGISTRY: dict[str, ReasonSpec] = {
 }
 
 
+#: The call a ``jts-tune`` refusal names next, as the program and its words and why, for the codes whose default
+#: (the tuning status) is wrong (ADR-0460 §6).
+_LIST_ROUNDS = (("jasper-round", "list"), "lists the banked round ids")
+_PRESETS = (("jasper-round", "presets"), "lists the programs that measure it")
+NEXT_CALLS: dict[str, tuple[tuple[str, ...], str]] = {
+    "round_not_found": _LIST_ROUNDS,
+    evidence_reasons.EVIDENCE_NOT_BANKED: _PRESETS,
+    evidence_reasons.ROOM_NOT_BANKED: _PRESETS,
+    evidence_reasons.TAKE_CURVES_NOT_BANKED: _PRESETS,
+}
+
+
 def exception_detail(exc: BaseException) -> str:
     return f"{type(exc).__name__}: {exc}"
 

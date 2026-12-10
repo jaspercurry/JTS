@@ -33,7 +33,8 @@ NO_APPLIED_BASELINE = "no_applied_baseline"
 #: Installed console-script paths, not bare names: an SSH session gets no
 #: ``EnvironmentFile=`` and /opt/jasper/.venv is not on the default PATH.
 _BIN = "/opt/jasper/.venv/bin"
-_PRESCRIBER = f"sudo {_BIN}/jasper-crossover-prescriber"
+PRESCRIBER = "jasper-crossover-prescriber"
+_PRESCRIBER = f"sudo {_BIN}/{PRESCRIBER}"
 
 #: The laptop-side cabinet model can seed these programs (ADR-0353).
 _CABINET_MODEL_NOTE = ("If this machine has the CAD repo with a solved Boundary Lab case for this cabinet, "
@@ -48,16 +49,22 @@ PROGRAM_NOTES = {**dict.fromkeys((PURPOSE_REAR, PURPOSE_ROOM), _CABINET_MODEL_NO
 TUNE = "jts-tune"
 
 
+def program_call(program: str, *words: str, installed: bool = False) -> str:
+    """How a call of ``program`` is spelled; ``installed`` spells it as an SSH session runs it."""
+    return shlex.join([*(("sudo", f"{_BIN}/{program}") if installed else (program,)), *words])
+
+
 def tune_call(*words: str, installed: bool = False) -> str:
-    """How a ``jts-tune`` call is spelled; ``installed`` spells it as an SSH session runs it."""
-    return shlex.join([*(("sudo", f"{_BIN}/{TUNE}") if installed else (TUNE,)), *words])
+    """How a ``jts-tune`` call is spelled (see :func:`program_call`)."""
+    return program_call(TUNE, *words, installed=installed)
 
 
 def pointer_commands(program_id: str, round_dir: str | None = None, set_id: str | None = None) -> tuple[str, str, str]:
     """Where tuning stands, what the agent can ask, and what a document may write, its bounds
     evaluated on ``round_dir``, and its set ``set_id``, when there is one (#5928 TB6)."""
-    on_round = (f" --round {shlex.quote(round_dir)}" if round_dir else "") + (f" --set {shlex.quote(set_id)}" if set_id else "")
-    return (f"{_PRESCRIBER} status", tune_call("view", "--program", program_id, installed=True), f"{_PRESCRIBER} contract{on_round} --section {program_id}")
+    on_round = (*(("--round", round_dir) if round_dir else ()), *(("--set", set_id) if set_id else ()))
+    return (program_call(PRESCRIBER, "status", installed=True), tune_call("view", "--program", program_id, installed=True),
+            program_call(PRESCRIBER, "contract", *on_round, "--section", program_id, installed=True))
 
 
 def _design_lines(round_dir: str, set_id: str) -> tuple[str, ...]:
