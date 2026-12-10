@@ -56,7 +56,7 @@ from jasper.active_speaker.round_bank import (
 from jasper.active_speaker.baseline_record import recomposition_snapshot_for
 from jasper.active_speaker.crossover_section import sections_by_role
 from jasper.active_speaker.measurement_emit import MeasurementGraphProfile
-from tests.active_speaker_fixtures import mono_output_topology
+from tests.active_speaker_fixtures import base_is, mono_output_topology
 from tests.crossover_v2_banked_round import bank_measure_round, bank_seat_round, located_calls
 from tests.test_active_speaker_measured_crossover_candidate import _candidate, _room_correction
 from tests.test_crossover_v2_driver_prescription import _draft
@@ -535,6 +535,7 @@ def test_a_prescriber_verb_takes_a_banked_round_by_its_id_as_by_its_directory(tm
     document = tmp_path / "prescription.json"
     document.write_text(json.dumps({"kind": "jts_prescription", "schema": 1, "base": base.fingerprint,
                                     "rationale": "none", "sections": {}}))
+    base_is(monkeypatch, base.candidate)
     argv = {"schema": ["schema", "--round"], "status": ["status", "--round"],
             "check": ["check", str(document), "--root", str(root), "--round"]}[verb]
     answers = []

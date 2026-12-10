@@ -14,7 +14,7 @@ import pytest
 
 from jasper.active_speaker.camilla_yaml.emit_baseline import emit_active_speaker_baseline_config
 from jasper.active_speaker.camilla_yaml.decorate_dynamic_bass import _with_dynamic_bass
-from jasper.active_speaker.candidate_bank import bank_candidate
+from jasper.active_speaker.candidate_bank import BankedCandidate, bank_candidate
 from jasper.active_speaker.design_draft import DRIVER_RESEARCH_KIND, build_design_draft
 from jasper.active_speaker.driver_safety import driver_research_targets
 from jasper.active_speaker.output_contract import ACTIVE_BASELINE_SOURCE, ACTIVE_DRIVER_DOMAIN_SOURCE
@@ -22,6 +22,7 @@ from jasper.active_speaker.profile import required_driver_roles
 from jasper.active_speaker.rear_seed import rear_seed
 from jasper.audio_measurement.measurement_geometry import DeclaredGeometry
 from jasper.audio_hardware import dac as dac_registry
+from jasper.cli import tune_document
 from jasper.audio_hardware.dac import DUAL_APPLE_USB_C_DAC_4CH_ID, DacProfile
 from jasper.dsp_control.camilla_config_contract import DRIVER_DOMAIN_PAIR_TRIM_FILTER
 from jasper.audio_routes.camilla_emit import CHANNEL_SELECT_MIXER, emit_channel_select_mixer, emit_gain_filter
@@ -627,3 +628,8 @@ def declared_graph_fixture(topology, draft):
     candidate = candidate_from_design_draft(topology, draft)
     return MeasurementGraphProfile(candidate.source_preset, topology, {}, resolve_active_playback_device(topology)[0],
                                    empty_protection(candidate.source_preset)), candidate
+
+
+def base_is(monkeypatch: pytest.MonkeyPatch, candidate) -> None:
+    """``candidate`` is the base a tuning call that names none reads (ADR-0465): what ``schema`` and ``check`` build on."""
+    monkeypatch.setattr(tune_document, "unnamed_base", lambda: (BankedCandidate(candidate, "", "", Path()), None))

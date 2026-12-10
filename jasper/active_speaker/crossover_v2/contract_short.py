@@ -126,11 +126,13 @@ def _range(limits: Mapping[str, Any], name: str) -> tuple[Any, Any] | None:
 
 
 def _example(schema: Mapping[str, Any], limits: Mapping[str, Any], name: str = "") -> Any:
-    """A minimal instance of ``schema``: its required fields, each at its default, its constant, the middle of
-    its choices or its range (each end the contract names, see :func:`_range`, else the schema's), else its one
-    inclusive limit, or empty.
+    """A minimal instance of ``schema``: its required fields, each at the base's value (``base``), its default, its
+    constant, the middle of its choices or its range (each end the contract names, see :func:`_range`, else the
+    schema's), else its one inclusive limit, or empty.
     A required number with no range, or a map whose keys only the round can name, raises :class:`_Missing`:
     an example never holds a value the contract does not give."""
+    if name in (limits.get("base") or {}):
+        return limits["base"][name]
     if "default" in schema:
         return schema["default"]
     if "const" in schema:

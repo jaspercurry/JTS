@@ -65,6 +65,7 @@ from jasper.cli import tune
 from jasper.platform.id_prefix import ID_AMBIGUOUS
 
 from tests.crossover_v2_banked_round import SEAT_GRID_HZ, bank_seat_round
+from tests.active_speaker_fixtures import base_is
 from tests.run_manifest_fixture import IN_ROOM_CLEARED, manifest_set, write_manifest
 from tests.room_median_fixture import analyzed_room_documents as analyzed_room_documents
 from tests.test_active_speaker_measured_crossover_candidate import _candidate
@@ -388,8 +389,9 @@ def test_room_check_requires_a_set_on_a_two_set_round(tmp_path, capsys, preview)
 
 @pytest.mark.parametrize("named_set", [False, True])
 @pytest.mark.parametrize("named_by", ["bank", "bundle"])
-def test_a_banked_round_that_banked_no_room_says_so(tmp_path, capsys, named_by, named_set):
+def test_a_banked_round_that_banked_no_room_says_so(tmp_path, capsys, monkeypatch, named_by, named_set):
     """A room view run after the bank is not the round's evidence (ADR-0371)."""
+    base_is(monkeypatch, _candidate())
     root = tmp_path / "candidates"
     base = publish_authored_candidate(replace(_candidate(), analysis={"measurement_status": "unmeasured"}), root=root)
     round_dir = bank_seat_round(tmp_path)
@@ -409,8 +411,9 @@ def test_a_banked_round_that_banked_no_room_says_so(tmp_path, capsys, named_by, 
         ROOM_NOT_BANKED, "room", program_call(*NEXT_CALLS[ROOM_NOT_BANKED][0], installed=True))
 
 
-def test_a_multi_set_round_that_banks_no_room_is_not_asked_for_a_set(tmp_path, capsys):
+def test_a_multi_set_round_that_banks_no_room_is_not_asked_for_a_set(tmp_path, capsys, monkeypatch):
     """A speaker round's sets bank no room view, so there is none to name."""
+    base_is(monkeypatch, _candidate())
     round_dir = bank_seat_round(tmp_path)
     write_manifest(round_dir, program="speaker", groups=[manifest_set([], set_id=f"set-{i}") for i in range(2)])
     (round_dir / "packet.json").write_text(json.dumps({"schema": ROUND_PACKET_SCHEMA, "room": []}))
@@ -487,7 +490,8 @@ def test_a_one_set_room_round_is_filed_and_served_by_its_set_whether_it_is_named
         assert (answer["subject"]["set_id"], preview["room_median_sha256"]) == (set_id, sha)
 
 
-def test_a_two_set_room_round_is_filed_and_served_by_the_set_named_and_asks_for_one_when_none_is(tmp_path, capsys):
+def test_a_two_set_room_round_is_filed_and_served_by_the_set_named_and_asks_for_one_when_none_is(tmp_path, capsys, monkeypatch):
+    base_is(monkeypatch, _candidate())
     bank = _bank_room_round(tmp_path, split=3)
     views = _banked_room_views(bank)
     shas = {set_id: json.loads(view.read_text())["room_median_sha256"] for set_id, view in views.items()}

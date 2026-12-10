@@ -278,6 +278,13 @@ def _judge_section(name: str, raw: Mapping[str, Any], *, base: BankedCandidate,
     raise PrescriptionDocumentRefused("prescription_kind_unknown", name, "unknown section kind")
 
 
+def base_contracts(sources: Mapping[str, Any], base: BankedCandidate,
+                   programs: Collection[str] | None = None) -> dict[str, Any]:
+    """The contracts a document is judged on: the round's ``sources`` on ``base``'s tune (ADR-0468)."""
+    sources = {**sources, "candidate": base.candidate.to_dict()}
+    return prescription_contracts(programs=contract_programs(sources) if programs is None else programs, **sources)
+
+
 def section_contract(contracts: Mapping[str, Any], name: str) -> Mapping[str, Any]:
     """Section ``name``'s contract: a one-section program's is its program's; the speaker's nests each section's."""
     program = contracts[SECTION_PROGRAMS[name]]
@@ -322,8 +329,7 @@ def _preview_in_room(document: Mapping[str, Any], *, base: BankedCandidate,
     sides = SIDES_BY_LAYOUT[base.candidate.source_preset.channel_map.layout]
     inherited = {} if "room" in sections else base.candidate.room_correction
     section = sections.get("room") or {"sides": inherited.get("sides") or {side: [] for side in sides}}
-    sources = {**evidence.sources, "candidate": base.candidate.to_dict()}
-    contracts = prescription_contracts(programs=contract_programs(sources), **sources)
+    contracts = base_contracts(evidence.sources, base)
     median, boost = _seat_median(evidence, bass_layer, _PREVIEW_ROWS["room"])
     preview = room.preview_room_prescription(
         _section_payload("room", section, document["rationale"], contracts), room_median=median,
@@ -463,8 +469,7 @@ def judge_prescription_document(raw: Any, *, base: BankedCandidate,
                                base_profile: Mapping[str, Any] | None = None) -> MeasuredCrossoverCandidate:
     document = read_prescription_document(raw)
     evidence = evidence or PrescriptionEvidence()
-    sources = {**evidence.sources, "candidate": base.candidate.to_dict()}
-    contracts = prescription_contracts(programs=contract_programs(sources), **sources)
+    contracts = base_contracts(evidence.sources, base)
     selected: dict[str, Any] = {}
     judged: dict[str, Any] = {}
     fc_hz = contracts["speaker"]["alignment"]["bounds"]["fc_hz"] if "speaker" in contracts else None
