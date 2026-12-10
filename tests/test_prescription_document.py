@@ -637,6 +637,9 @@ def test_cli_proves_without_writes_until_composition(base, bank, tmp_path, capsy
     if verb == "check":
         assert {p for p in tmp_path.rglob("*")} == before
         assert answer["sections"]["bass"] == receipt
+        assert tune.main([arg for arg in args if arg != "--detail"]) == 0
+        assert json.loads(capsys.readouterr().out)["sections"]["bass"] == {
+            "status": "accepted", "advisories": [], "bass_reserve_db": receipt["bass_reserve_db"]}
     else:
         assert find_banked_candidate(direct.fingerprint, root=bank).candidate.to_dict() == direct.to_dict()
     assert len(banked_candidates(root=bank)) == (1 if verb == "check" else 2)

@@ -1,8 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Jasper Curry
 # SPDX-License-Identifier: Apache-2.0
 
-"""Admit a dynamic-bass descriptor, advise on its taste ranges (ADR-0461) and disclose the bands no bass
-round qualified."""
+"""Admit a dynamic-bass descriptor and disclose the bands no bass round qualified."""
 
 from __future__ import annotations
 
@@ -80,14 +79,9 @@ def bass_prescription_response_format() -> dict[str, Any]:
 
 def _advisories(descriptor: Mapping[str, Any]) -> tuple[Advisory, ...]:
     values = {**descriptor, **descriptor["linkwitz_transform"]}
-    advisories = []
-    for name, (lo, hi, unit) in ADVISED_RANGES.items():
-        value = values[name]
-        if lo is not None and value < lo:
-            advisories.append(_advise(BASS_VALUE_OUT_OF_RANGE, {"field": name}, value, lo, unit))
-        if hi is not None and value > hi:
-            advisories.append(_advise(BASS_VALUE_OUT_OF_RANGE, {"field": name}, value, hi, unit))
-    return tuple(advisories)
+    return tuple(_advise(BASS_VALUE_OUT_OF_RANGE, {"field": name}, values[name], limit, unit)
+                 for name, (lo, hi, unit) in ADVISED_RANGES.items() for limit in (lo, hi)
+                 if limit is not None and (values[name] < limit if limit is lo else values[name] > limit))
 
 
 def read_bass_prescription(raw: Any, *, evidence: Mapping[str, Any]) -> BassPrescription:

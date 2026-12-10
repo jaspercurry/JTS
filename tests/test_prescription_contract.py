@@ -76,10 +76,10 @@ PLAIN_PROGRAMS = programs_for_topology(mono_output_topology())
 
 
 @pytest.mark.parametrize("layout,rear,digest", [
-    ("mono", False, "20281168f2784649a645c24a902857ca2f0962b03993c5e0f60840d5a244eaad"),
-    ("mono", True, "5bc9eb0a5f54ca56c81a3894fa726d080dcbd9d3c7cd1364bf83b5878489e936"),
-    ("stereo", False, "a7b124101a78b40ef13f77d0a236171d3fc8d21f1be38d77834320524a889a76"),
-    ("stereo", True, "d1cbd85138203ff9fbaf49058f70b06812e303d40dfd814d55069927c21c8e80"),
+    ("mono", False, "a0823ee899c36960be988359b6955b95037166cbfd83bd70a9a8c6a78f1021dc"),
+    ("mono", True, "d3a25364729c4e5311f4f014463c109c2295761455b77f22898a92d55a715e68"),
+    ("stereo", False, "ee37a8c6f5c7945cc6602995bc230d213957247e91d25c4c776910136998fc2f"),
+    ("stereo", True, "61b331a5f3ec136cf3cbe2e9feefa35d2c95994b15139949d265ef28a750f7e7"),
 ])
 def test_contracts_publish_only_the_boxes_programs(round_bank, monkeypatch, capsys, layout, rear, digest):
     preset = _rear_pair(layout)[0].to_dict() if rear else _two_way_preset(layout)
@@ -419,13 +419,11 @@ def test_linkwitz_schema_edges_match_the_validator(name):
     def validate(value, **changes):
         return dynamic.validate_dynamic_bass_descriptor({**baseline, **changes, "linkwitz_transform": {**shape, name: value}})
 
-    for bound, direction in (("minimum", -math.inf), ("exclusiveMinimum", -math.inf), ("maximum", math.inf)):
+    for bound, direction in (("minimum", -math.inf), ("maximum", math.inf)):
         if bound in prop:
-            edge = prop[bound]
-            accepted = math.nextafter(edge, math.inf) if bound == "exclusiveMinimum" else edge
-            assert validate(accepted)["linkwitz_transform"][name] == accepted
+            assert validate(prop[bound])["linkwitz_transform"][name] == prop[bound]
             with pytest.raises(ValueError):
-                validate(edge if bound == "exclusiveMinimum" else math.nextafter(edge, direction))
+                validate(math.nextafter(prop[bound], direction))
     if name == "target_hz":
         with pytest.raises(ValueError):
             validate(shape[name], delta_highpass_hz=None)

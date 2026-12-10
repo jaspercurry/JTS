@@ -5,7 +5,7 @@ import pytest
 
 from jasper.active_speaker.branch_chain import camilla_filter_response
 from jasper.active_speaker.graph_transfer import mixer_mapping
-from jasper.platform.biquad import biquad_response_complex, freq_trig
+from jasper.platform.biquad import SHELF_Q, biquad_coeffs, biquad_response_complex, freq_trig
 
 from jasper.bass_extension import dynamic
 from jasper.bass_extension.dynamic import (
@@ -45,7 +45,7 @@ def _descriptor(**changes) -> DynamicBassDescriptor:
     ({"delta_highpass_hz": None}, "bass_delta_highpass_hz_invalid"),
     ({"linkwitz_transform": None}, "bass_linkwitz_transform_invalid"),
     ({"linkwitz_transform": {**JTS3_SHAPE, "target_hz": 107.0}}, "bass_linkwitz_transform_invalid"),
-    ({"linkwitz_transform": {**JTS3_SHAPE, "source_q": 0.0}}, "bass_linkwitz_transform_invalid"),
+    ({"linkwitz_transform": {**JTS3_SHAPE, "source_q": 9.9e-7}}, "bass_linkwitz_transform_invalid"),
     ({"linkwitz_transform": {**JTS3_SHAPE, "target_q": 1.51}}, "bass_linkwitz_transform_invalid"),
     ({"linkwitz_transform": {**JTS3_SHAPE, "source_hz": 201.0}}, "bass_linkwitz_transform_invalid"),
     ({"linkwitz_transform": {**JTS3_SHAPE, "target_hz": 9.9}}, "bass_linkwitz_transform_invalid"),
@@ -177,10 +177,16 @@ def test_the_boost_is_the_closed_form_linkwitz_transform(shape, highpass_hz) -> 
 def test_the_reserve_never_counts_less_than_the_peak_gain_anywhere_the_descriptor_admits() -> None:
     """The reserve feeds admission's measurement cap: over the whole admitted domain (its edges drawn often)
     its 1/48-octave grid reads at or above the peak of 1 + |delta|, which bounds |1 + g * delta| for every
-    compressor gain g in [0, 1], on a dense grid that is not the reserve's."""
+    compressor gain g in [0, 1], on a dense grid that is not the reserve's. Every emitted biquad is finite and
+    passes CamillaDSP's stability check (``biquad.rs`` ``is_stable``), and the reserve is finite."""
     rng = np.random.default_rng(6400)
     dense = np.geomspace(0.01, 23999.0, 10000).tolist()
     floor, ceiling, q_max = dynamic.DELTA_HIGHPASS_HZ_MIN, dynamic.LINKWITZ_SOURCE_HZ_MAX, dynamic.LINKWITZ_Q_MAX
+    q_min = dynamic.LINKWITZ_Q_MIN
+
+    def built(b0: float, b1: float, b2: float, a0: float, a1: float, a2: float) -> bool:
+        a1, a2 = a1 / a0, a2 / a0
+        return all(np.isfinite((b0, b1, b2, a1, a2))) and abs(a2) < 1.0 and abs(a1) < a2 + 1.0
 
     def draw(lo: float, hi: float) -> float:
         return float(rng.choice([lo, hi, np.exp(rng.uniform(np.log(lo), np.log(hi)))]))
@@ -188,12 +194,17 @@ def test_the_reserve_never_counts_less_than_the_peak_gain_anywhere_the_descripto
     for _ in range(100):
         source = draw(np.nextafter(dynamic.LINKWITZ_TARGET_HZ_MIN, ceiling), ceiling)
         detector = draw(np.nextafter(floor, ceiling), dynamic.DETECTOR_CORNER_HZ_MAX)
-        shape = {"source_hz": source, "source_q": draw(1e-9, q_max), "target_q": draw(1e-9, q_max),
+        shape = {"source_hz": source, "source_q": draw(q_min, q_max), "target_q": draw(q_min, q_max),
                  "target_hz": min(draw(dynamic.LINKWITZ_TARGET_HZ_MIN, source), np.nextafter(source, 0.0))}
         descriptor = _descriptor(linkwitz_transform=shape, detector_lowpass_hz=detector,
                                  delta_highpass_hz=min(draw(floor, detector), np.nextafter(detector, 0.0)))
+        emitted = [_linkwitz_coeffs(boost_biquad(descriptor)),
+                   biquad_coeffs("Highpass", descriptor.delta_highpass_hz, 0.0, SHELF_Q),
+                   biquad_coeffs("Lowpass", descriptor.detector_lowpass_hz, 0.0, SHELF_Q)]
+        assert all(built(*coeffs) for coeffs in emitted), descriptor
         peak = 20 * np.log10(1 + np.max(np.abs(_delta_response(descriptor, dense))))
-        assert dynamic_bass_gain_reserve_db(descriptor) >= peak - 1e-9, descriptor
+        reserve = dynamic_bass_gain_reserve_db(descriptor)
+        assert np.isfinite(reserve) and reserve >= peak - 1e-9, descriptor
     assert dynamic_bass_gain_reserve_db({}) == 0.0
 
 

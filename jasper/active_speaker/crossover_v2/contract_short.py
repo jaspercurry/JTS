@@ -110,8 +110,7 @@ def _hoisted(tree: Any) -> tuple[Any, dict[str, Any]]:
 
 
 def _range(limits: Mapping[str, Any], name: str) -> tuple[Any, Any] | None:
-    """The ``[low, high]`` the contract names for number ``name``: a pair under its own name (``null`` names no
-    end), else
+    """The ``[low, high]`` the contract names for number ``name``: a pair under its own name (``null``: no end), else
     ``max_<stem>_magnitude_<unit>`` either side of zero, else ``<stem>_floor_<unit>`` to ``<stem>_ceiling_<unit>``
     (``fc_hz`` reads ``fc_floor_hz`` and ``fc_ceiling_hz``)."""
     pair = limits.get(name)
@@ -141,7 +140,15 @@ def _example(schema: Mapping[str, Any], limits: Mapping[str, Any], name: str = "
     if "oneOf" in schema:
         return _example(schema["oneOf"][0], limits, name)
     if "properties" in schema:
-        return {key: _example(schema["properties"][key], limits, key) for key in schema.get("required", ())}
+        # A field bounded above by a sibling (``<field>_exclusive_upper_field``) takes the middle below it.
+        example: dict[str, Any] = {}
+        required = schema.get("required", ())
+        for key in sorted(required, key=lambda key: f"{key}_exclusive_upper_field" in limits):
+            scope = {**limits, **nested} if isinstance(nested := limits.get(key), Mapping) else limits
+            if (upper := limits.get(f"{key}_exclusive_upper_field")) in example:
+                scope = {**scope, key: [None, example[upper]]}
+            example[key] = _example(schema["properties"][key], scope, key)
+        return {key: example[key] for key in required}
     if isinstance(extra := schema.get("additionalProperties"), Mapping):
         keys = limits.get(name)
         if not (isinstance(keys, list) and keys):
@@ -165,11 +172,6 @@ def _example(schema: Mapping[str, Any], limits: Mapping[str, Any], name: str = "
         value = (span[0] + span[1]) / 2 if span is not None else edge
         return int(value) if "integer" in kinds else value
     return {"boolean": False, "string": "", "object": {}}.get(kinds[0])
-
-
-def _headroom(shared: Mapping[str, Any]) -> dict[str, Any]:
-    """The bass boost is not charged against program headroom; its receipt carries its own reserve."""
-    return {"charged": "bass_extension" in shared["charged_layers"], "receipt_field": "bass_reserve_db"}
 
 
 def _floor_limit(bound: Mapping[str, Any]) -> dict[str, Any]:
@@ -196,7 +198,9 @@ def short_section(section: str, contract: Mapping[str, Any]) -> dict[str, Any]:
         short["bounds"] = {**short["bounds"], "boost_gain_below_protection_floor":
                            _floor_limit(short["bounds"]["boost_gain_below_protection_floor"])}
     if "shared_headroom" in contract:
-        short["program_headroom"] = _headroom(contract["shared_headroom"])
+        # The bass boost is not charged against program headroom; its receipt carries its own reserve.
+        short["program_headroom"] = {"charged": "bass_extension" in contract["shared_headroom"]["charged_layers"],
+                                     "receipt_field": "bass_reserve_db"}
     short.update(fields=fields, **({"parts": parts} if parts else {}))
     seed = contract.get("seed")
     if isinstance(seed, Mapping) and is_available(seed):

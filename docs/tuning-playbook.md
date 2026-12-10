@@ -709,7 +709,7 @@ Bass
 | compressor_release | {"type":"number","exclusiveMinimum":0.0,"default":0.25} | s | contract.bass.schema.properties.compressor_release_s |
 | delta_highpass | {"type":"number","minimum":10.0} | Hz | contract.bass.schema.properties.delta_highpass_hz |
 | delta_highpass_exclusive_upper | "detector_lowpass_hz" | field | contract.bass.bounds.delta_highpass_hz_exclusive_upper_field |
-| linkwitz_transform | {"source_hz":{"type":"number","maximum":200.0},"source_q":{"type":"number","exclusiveMinimum":0.0,"maximum":1.5},"target_hz":{"type":"number","minimum":10.0},"target_q":{"type":"number","exclusiveMinimum":0.0,"maximum":1.5}} | Hz, Q | contract.bass.schema.properties.linkwitz_transform.properties |
+| linkwitz_transform | {"source_hz":{"type":"number","maximum":200.0},"source_q":{"type":"number","minimum":1e-06,"maximum":1.5},"target_hz":{"type":"number","minimum":10.0},"target_q":{"type":"number","minimum":1e-06,"maximum":1.5}} | Hz, Q | contract.bass.schema.properties.linkwitz_transform.properties |
 | linkwitz_transform_rules | {"adr":"ADR-0359","target_hz_exclusive_upper_field":"source_hz"} | rule | contract.bass.bounds.linkwitz_transform |
 | advisory.ranges | {"detector_lowpass_hz":[20.0,null],"compressor_threshold_dbfs":[-60.0,null],"compressor_factor":[null,20.0],"compressor_attack_s":[0.001,0.1],"compressor_release_s":[0.01,2.0],"source_hz":[20.0,null],"source_q":[0.3,null],"target_q":[0.3,null]} | Hz, dBFS, ratio, s, Q | contract.bass.advisory_thresholds |
 | charged_layers | ["linearization","blend_correction","room_correction","rear_calibration"] | layers | contract.bass.shared_headroom.charged_layers |

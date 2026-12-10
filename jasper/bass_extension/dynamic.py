@@ -20,16 +20,19 @@ from jasper.platform.json_fields import finite_float
 
 # Only what refuses (ADR-0461); the taste ranges are the door's. The 10 Hz floors, the 200 Hz ceilings (the
 # high-pass sits below the detector corner) and the Q ceiling keep the reserve's grid (1 Hz to 23.85 kHz) on
-# the delta's peak (ADR-0352 §5): see the reserve property test. CamillaDSP refuses a Q, attack or release at or below 0.
+# the delta's peak (ADR-0352 §5): see the reserve property test. CamillaDSP refuses an attack or release at or below 0.
 DETECTOR_CORNER_HZ_MAX = 200.0
 DELTA_HIGHPASS_HZ_MIN = 10.0
-# Above full scale the boost cannot give way before clip (ADR-0359 §2).
+# A level in dBFS has no value above 0.
 COMPRESSOR_THRESHOLD_DBFS_MAX = 0.0
 # A factor of 1 never gives way; below 1 it lifts the boost past the reserve.
 COMPRESSOR_FACTOR_MIN = 1.0
 LINKWITZ_SOURCE_HZ_MAX = DETECTOR_CORNER_HZ_MAX
 LINKWITZ_TARGET_HZ_MIN = DELTA_HIGHPASS_HZ_MIN
 LINKWITZ_Q_MAX = 1.5
+# CamillaDSP refuses an unstable biquad: a target Q at or below about 8e-14 rounds a pole onto the unit circle, and a source Q near
+# 1e-302 overflows. 1e-6 sits far above both, so a last-bit difference in tan cannot matter.
+LINKWITZ_Q_MIN = 1e-6
 _RESERVE_GRID_MARGIN_DB = 0.01
 
 _DETECTOR_FIELDS = {"detector_lowpass_hz", "compressor_threshold_dbfs"}
@@ -67,7 +70,7 @@ class LinkwitzTransform:
         for field in fields(self):
             object.__setattr__(self, field.name, _finite(getattr(self, field.name), "linkwitz_transform"))
         if not (LINKWITZ_TARGET_HZ_MIN <= self.target_hz < self.source_hz <= LINKWITZ_SOURCE_HZ_MAX
-                and 0.0 < min(self.source_q, self.target_q) and max(self.source_q, self.target_q) <= LINKWITZ_Q_MAX):
+                and LINKWITZ_Q_MIN <= min(self.source_q, self.target_q) and max(self.source_q, self.target_q) <= LINKWITZ_Q_MAX):
             raise DynamicBassDescriptorError("linkwitz_transform", "linkwitz_transform is outside its bounds")
 
 
@@ -87,7 +90,7 @@ class DynamicBassDescriptor:
         for name in sorted(_DETECTOR_FIELDS | OPTIONAL_FIELDS):
             object.__setattr__(self, name, _finite(getattr(self, name), name))
         if not self.detector_lowpass_hz <= DETECTOR_CORNER_HZ_MAX:
-            raise DynamicBassDescriptorError("detector_lowpass_hz", "detector_lowpass_hz is above 200 Hz")
+            raise DynamicBassDescriptorError("detector_lowpass_hz", "detector_lowpass_hz is outside the measured bass domain")
         if not self.compressor_threshold_dbfs <= COMPRESSOR_THRESHOLD_DBFS_MAX:
             raise DynamicBassDescriptorError("compressor_threshold_dbfs", "compressor_threshold_dbfs is above 0 dBFS")
         if not self.compressor_factor > COMPRESSOR_FACTOR_MIN:
@@ -98,7 +101,7 @@ class DynamicBassDescriptor:
         corner = _finite(self.delta_highpass_hz, "delta_highpass_hz")
         if not DELTA_HIGHPASS_HZ_MIN <= corner < self.detector_lowpass_hz:
             raise DynamicBassDescriptorError("delta_highpass_hz",
-                "delta_highpass_hz must be at least 10 Hz and below detector_lowpass_hz"
+                "delta_highpass_hz must be in the measured band below detector_lowpass_hz"
             )
         object.__setattr__(self, "delta_highpass_hz", corner)
         shape = self.linkwitz_transform
