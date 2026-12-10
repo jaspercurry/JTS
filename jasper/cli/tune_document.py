@@ -387,13 +387,12 @@ def _cmd_document(args: argparse.Namespace) -> int:
                           packet_contracts=currency)
         receipts = candidate.analysis["evidence"]["prescriptions"]
         if args.verb == "check":
-            # The door judges the bass values; the box it assumes is the round's draft's, as facts and fit bass say.
-            sealed = {"bass": sealed_advisories(bass_enclosures(evidence.sources.get("draft") or {}))} if "bass" in receipts else {}
-            fields["sections"] = {
-                name: {**(receipt if args.detail else {"status": "accepted", **{key: receipt[key] for key in ("bass_reserve_db",) if key in receipt}}),
-                       **({"advisories": [*receipt.get("advisories", []), *sealed.get(name, [])]}
-                          if not args.detail or sealed.get(name) else {})}
-                for name, receipt in receipts.items()}
+            # --detail prints the receipts save banks. The door judges the bass values, not the box: the short
+            # answer adds the round's draft's box, as facts and fit bass read it.
+            sealed = {"bass": sealed_advisories(bass_enclosures(evidence.sources.get("draft") or {}))}
+            fields["sections"] = receipts if args.detail else {
+                name: {"status": "accepted", "advisories": [*receipt.get("advisories", []), *sealed.get(name, [])],
+                       **{key: receipt[key] for key in ("bass_reserve_db",) if key in receipt}} for name, receipt in receipts.items()}
             fields.update(resolution=candidate.analysis["resolution"], contract_current=(currency or {}).get("contract_current"),
                           next=[_next("save", args.document, *_on(args, read), why="bank this tune")])
         else:
