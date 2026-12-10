@@ -1238,6 +1238,7 @@ def test_an_absent_pin_is_the_ordinary_round_and_names_nothing(packet):
     # Positive is the hearing-relevant one: the emitted graph refuses a positive
     # per-driver Gain, and a pin is not a way past it.
     {"tweeter": 0.5},
+    {"tweeter": 0.01},
     {"tweeter": DRIVER_TRIM_MIN_DB - 0.001},
     # A role this document prescribes nothing for. A pin travels with the chain
     # it protects; on its own it is the bare level command the blocklist refuses.

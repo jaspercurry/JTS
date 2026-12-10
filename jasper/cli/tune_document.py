@@ -67,7 +67,7 @@ _PREVIEW_SCHEMA = ANSWER_SCHEMAS["check --preview"]
 DOCUMENT = {
     "kind": DOCUMENT_KIND, "schema": 1, "base": ("saved (the applied tune), or a banked tune's fingerprint or a unique start of it; "
              "with no tune applied, name one that `jts-tune status` lists"),
-    "sections": {"<section>": "{...} sets it, null or {} clears it, left out keeps the base's"},
+    "sections": {"<section>": "{...} sets it, null or {} clears it (driver: its filters; the trims stay), left out keeps the base's"},
     "rationale": "why, in your words",
 }
 
@@ -321,14 +321,16 @@ def _cmd_document(args: argparse.Namespace) -> int:
         if args.detail:
             fields.update(resolution=candidate.analysis["resolution"], measurement_status="unmeasured", adopted=False,
                           packet_contracts=currency)
+        receipts = candidate.analysis["evidence"]["prescriptions"]
         if args.verb == "check":
-            receipts = candidate.analysis["evidence"]["prescriptions"]
             fields["sections"] = receipts if args.detail else {
                 name: {"status": "accepted", "advisories": receipt.get("advisories", []),
                        **{key: receipt[key] for key in ("bass_reserve_db",) if key in receipt}} for name, receipt in receipts.items()}
             fields.update(resolution=candidate.analysis["resolution"], contract_current=(currency or {}).get("contract_current"),
                           next=[_next("save", args.document, *_on(args, read), why="bank this tune")])
         else:
+            if advisories := [advisory for receipt in receipts.values() for advisory in receipt.get("advisories", [])]:
+                fields["advisories"] = advisories
             try:
                 fields["out"] = publish_authored_candidate(candidate, root=root).path
             except (OSError, BundleError) as exc:

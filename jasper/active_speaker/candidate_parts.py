@@ -168,12 +168,8 @@ def compose_candidate(
     preset, _ = apply_topology_pin(selected.get("topology"), preset=preset, fc_hz=None)
     if "driver" in selected:
         driver = selected["driver"] or {}
-        if driver:
-            trims.update(driver["role_attenuations_db"])
-            linearization = {**linearization, **driver["linearization"]} if driver["linearization"] else {}
-        else:
-            trims = {role: 0.0 for role in trims}
-            linearization = {}
+        trims.update(driver.get("role_attenuations_db") or {})
+        linearization = {**linearization, **driver["linearization"]} if driver.get("linearization") else {}
     linearization = {
         role: _linearization_entry(entry["filters"], role=role, roles=trims)
         for role, entry in linearization.items()

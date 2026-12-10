@@ -185,8 +185,9 @@ def base(bank):
 @pytest.mark.parametrize("empty", [None, {}])
 def test_empty_clears_and_omitted_layers_inherit(base, section, empty):
     child = judge_prescription_document(document(base.fingerprint, {section: empty}), base=base)
+    cleared = "document" if section == "driver" else "cleared"  # an empty driver section reads as filters: []
     assert child.analysis["resolution"] == {
-        name: "cleared" if name == section else "base"
+        name: cleared if name == section else "base"
         for name in ("driver", "blend", "alignment", "topology", "room", "bass")
     }
     fields = {"blend": "blend_correction", "alignment": "alignment", "room": "room_correction", "bass": "bass_extension"}
@@ -200,9 +201,32 @@ def test_empty_clears_and_omitted_layers_inherit(base, section, empty):
             assert not value
     if section == "driver":
         assert child.linearization == {}
-        assert set(child.role_attenuations_db.values()) == {0.0}
-    else:
-        assert child.role_attenuations_db == base.candidate.role_attenuations_db
+    assert child.role_attenuations_db == base.candidate.role_attenuations_db
+
+
+def test_an_empty_driver_section_keeps_the_trims_and_makes_the_filters_off_tune(base):
+    assert set(base.candidate.role_attenuations_db.values()) != {0.0}
+    children = [judge_prescription_document(document(base.fingerprint, {"driver": empty}), base=base)
+                for empty in (None, {}, {"filters": []})]
+    assert {child.fingerprint for child in children} == {children[0].fingerprint}
+    assert children[0].role_attenuations_db == base.candidate.role_attenuations_db
+    assert children[0].analysis["evidence"]["prescriptions"]["driver"]["advisories"] == []
+
+
+@pytest.mark.parametrize("move,shown", [(-6.0, (-9.5, -6.0)), (0.006, (-3.49, 0.01)), (0.004, None), (0.0, None)])
+def test_a_trim_pin_that_moves_a_trim_is_advised_at_its_rounded_size(base, bank, tmp_path, capsys, move, shown):
+    was = base.candidate.role_attenuations_db["tweeter"]
+    assert was == -3.5
+    path = tmp_path / "driver.json"
+    path.write_text(json.dumps(document(base.fingerprint, {"driver": {"filters": [], "pinned_trim_db": {"tweeter": was + move}}})))
+    assert tune.main(["check", str(path), "--root", str(bank)]) == 0
+    advisories = json.loads(capsys.readouterr().out)["sections"]["driver"]["advisories"]
+    expected = [{"code": "driver_trim_changed", "section": "driver", "at": {"role": "tweeter", "from_db": was, "to_db": shown[0]},
+                 "value": shown[1], "limit": 0.0, "unit": "dB"}] if shown else []
+    assert advisories == expected
+    assert tune.main(["save", str(path), "--root", str(bank)]) == 0
+    saved = json.loads(capsys.readouterr().out)
+    assert saved.get("advisories") == (expected or None) and ("advisories" in saved) is bool(shown)
 
 
 @pytest.mark.parametrize("sections,judged,floor", [
