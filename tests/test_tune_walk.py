@@ -133,6 +133,26 @@ def test_a_first_session_walks_to_its_tune_by_next_alone(stage, topology, first_
         assert {role["take"] for role in facts["facts"]["roles"].values()} == {fit["take"]}
 
 
+def test_a_speaker_round_with_corner_evidence_walks_through_the_table_by_next_alone(tmp_path, monkeypatch, capsys):
+    from tests.test_tune_fit_topology import _with_corner_evidence  # lazy: that module imports this one
+    _speaker(tmp_path, monkeypatch, mono_output_topology())
+    _first_speaker_round(tmp_path)
+    _with_corner_evidence(tmp_path)
+    walk = _Walk(capsys, tmp_path / "work" / "speaker.json")
+
+    walk.call(["status"])
+    walk.next("facts")
+    table = walk.next("fit", having="topology")
+    corner = {"fc_hz": table["table"]["rows"][1][0], "order": table["base"]["order"]}
+    walk.next("fit", having=DOCUMENT, brief=json.dumps({"fc_hz": corner["fc_hz"]}))
+    walk.next("fit", having=str(walk.document))
+    walk.next("check", having=str(walk.document))
+
+    assert walk.verbs == ["status", "facts", "fit", "fit", "fit", "check"]
+    sections = json.loads(walk.document.read_text())["sections"]
+    assert (sections["topology"], sorted(sections)) == (corner, ["driver", "topology"])
+
+
 def test_a_reset_with_nothing_applied_changes_no_stage_of_the_declared_tune(tmp_path, monkeypatch, capsys):
     _speaker(tmp_path, monkeypatch, mono_output_topology())
     _first_speaker_round(tmp_path)

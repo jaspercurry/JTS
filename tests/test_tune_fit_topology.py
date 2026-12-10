@@ -229,14 +229,11 @@ def test_each_row_is_the_base_tune_at_that_corner(first_round, capsys, round_inv
         assert (flatness, null) == (pytest.approx(truth, abs=0.05), pytest.approx(null_truth, abs=0.05)), fc_hz
 
 
-def test_the_table_walks_from_status_to_a_checked_document(first_round, capsys):
+def test_the_default_table_prices_each_corner_from_the_floor(first_round, capsys):
+    """The walk from ``status`` through the table to a checked document: ``tests/test_tune_walk.py``."""
     _with_corner_evidence(first_round)
-    assert _call(capsys, "status")[0] == 0
-    round_id = _round_dir(first_round).name
-    code, facts = _call(capsys, "facts", "--round", round_id)
-    assert code == 0 and any(one["call"].split()[2:4] == ["fit", "topology"] for one in facts["next"])
 
-    code, table = _call(capsys, "fit", "topology", "--round", round_id)
+    code, table = _call(capsys, "fit", "topology", "--round", _round_dir(first_round).name)
 
     assert code == 0, table
     assert table["needs"] == ["fc_hz"] and table["advisories"] == [] and "tweeter_band_low_hz" not in table
@@ -246,16 +243,6 @@ def test_the_table_walks_from_status_to_a_checked_document(first_round, capsys):
     assert columns == ["fc_hz", "order", "flatness_db", "reverse_null_db", "tweeter_travel_db"]
     assert [row[0] for row in rows] == sorted(row[0] for row in rows) and rows[0][0] == table["floor_hz"]
     assert all(value is not None for row in rows for value in row)
-    document = first_round / "work" / "speaker.json"
-    code, wrote = _call(capsys, "fit", "topology", "--round", round_id, "--brief", json.dumps({"fc_hz": rows[1][0]}),
-                        "--out", str(document))
-    assert code == 0, wrote
-    assert json.loads(document.read_text())["sections"]["topology"] == {"fc_hz": rows[1][0], "order": 4}
-    assert [one["call"].split()[2:4] for one in wrote["next"]] == [["fit", "driver"], ["check", str(document)]]
-    code, driver = _call(capsys, *wrote["next"][0]["call"].split()[2:])
-    assert code == 0, driver
-    code, verdict = _call(capsys, *wrote["next"][1]["call"].split()[2:])
-    assert code == 0, verdict
 
 
 @pytest.mark.parametrize(("evidence", "outcome"), [
@@ -281,11 +268,16 @@ def test_a_table_says_what_it_lacks(first_round, capsys, evidence, outcome):
         assert all(value is not None for row in rows for value in row)
 
 
-def test_a_round_whose_tune_record_is_unreadable_refuses(first_round, capsys):
-    _with_corner_evidence(first_round)
-    banked = _round_dir(first_round) / "design-draft.json"
+def _no_round_tune(tmp_path: Path) -> None:
+    """The round's banked draft, with no crossover to compile."""
+    banked = _round_dir(tmp_path) / "design-draft.json"
     banked.write_text(json.dumps({key: value for key, value in json.loads(banked.read_text()).items()
                                   if key != "driver_research"}))
+
+
+def test_a_round_whose_tune_record_is_unreadable_refuses(first_round, capsys):
+    _with_corner_evidence(first_round)
+    _no_round_tune(first_round)
 
     code, answer = _call(capsys, "fit", "topology", "--round", _round_dir(first_round).name)
 
@@ -375,3 +367,75 @@ def test_the_table_writes_what_check_judges_around_the_floor(first_round, capsys
             check_code, check = _call(capsys, "check", str(document), "--round", round_id)
             assert (check_code, check["code"]) == (fit_code, fit["code"]), (fc_hz, fit, check)
         assert (fit_code == 0) is bool(fc_hz >= floor)
+
+
+def _unkept(tmp_path: Path) -> None:
+    """The round's driver takes, each not kept."""
+    path = next(tmp_path.glob("campaigns/*/bundle/*/evidence/v1/artifacts/crossover_v2/*/run_manifest.json"))
+    manifest = json.loads(path.read_text())
+    for group in manifest["sets"]:
+        if group["capture_basis"].get("graph_scope") != "timing":
+            for take in group["takes"]:
+                take["selected"] = False
+    path.write_text(json.dumps(manifest))
+
+
+@pytest.mark.parametrize(("evidence", "then"), [
+    ({}, None), ({"gap": False}, None), ({"timing_take": False}, None), ({"ungated": False}, None),
+    ({}, _unkept), ({}, _no_round_tune)])
+def test_facts_offers_the_table_exactly_when_the_table_answers(first_round, capsys, evidence, then):
+    _with_corner_evidence(first_round, **evidence)
+    if then:
+        then(first_round)
+    round_id = _round_dir(first_round).name
+
+    calls = [one["call"].split()[2:4] for one in _call(capsys, "facts", "--round", round_id)[1]["next"]]
+    code, _ = _call(capsys, "fit", "topology", "--round", round_id)
+
+    assert (["fit", "topology"] in calls) is (code == 0)
+    assert (["schema", "topology"] in calls) is (code != 0)
+
+
+@pytest.mark.parametrize(("then", "evidence"), [
+    (_unkept, {"kept": 0, "takes": 2}), (lambda _: None, {"kept": 2, "with_ungated_curves": 0})])
+def test_a_round_with_no_corner_take_is_refused_by_its_true_cause(first_round, capsys, then, evidence):
+    _with_corner_evidence(first_round, ungated=False)
+    then(first_round)
+    round_id = _round_dir(first_round).name
+
+    code, answer = _call(capsys, "fit", "topology", "--round", round_id)
+
+    assert (code, answer["code"], answer["evidence"]) == (1, "fit_no_kept_driver_take", evidence)
+    if not evidence["kept"]:
+        assert _call(capsys, "fit", "driver", "--round", round_id)[1]["evidence"] == evidence
+
+
+@pytest.mark.parametrize(("ungated", "readable"), [(True, True), (False, True), (True, False)])
+def test_facts_names_the_crossover_the_round_was_measured_with(first_round, capsys, ungated, readable):
+    _with_corner_evidence(first_round, ungated=ungated, round_tune=(2000.0, 8, False))
+    if not readable:
+        _no_round_tune(first_round)
+    round_id = _round_dir(first_round).name
+
+    facts = _call(capsys, "facts", "--round", round_id)[1]
+
+    if not readable:
+        assert "measured_at" not in facts
+        return
+    assert facts["measured_at"] == {"fc_hz": 2000.0, "order": 8}
+    if ungated:
+        assert facts["measured_at"] == _call(capsys, "fit", "topology", "--round", round_id)[1]["measured_at"]
+
+
+def test_a_brief_at_the_base_corner_under_the_band_edge_carries_checks_advisories(first_round, capsys):
+    """ADR-0469 keeps the base row unjudged in the table; a brief that writes the base corner is judged as written."""
+    _with_corner_evidence(first_round, band_low_hz=3000.0)
+    on = ("--round", _round_dir(first_round).name)
+    document = first_round / "work" / "base.json"
+
+    code, wrote = _call(capsys, "fit", "topology", *on, "--brief", json.dumps({"fc_hz": BASE[0]}), "--out", str(document))
+    check_code, verdict = _call(capsys, "check", str(document), *on)
+
+    assert (code, check_code) == (0, 0), (wrote, verdict)
+    assert [one["code"] for one in wrote["advisories"]] == ["below_upper_driver_band"]
+    assert wrote["advisories"] == verdict["sections"]["topology"]["advisories"]

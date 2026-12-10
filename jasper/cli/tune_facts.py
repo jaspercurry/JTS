@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Mapping
 from functools import partial
 from pathlib import Path
 from typing import Any, Callable
@@ -13,12 +14,14 @@ from typing import Any, Callable
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
 from jasper.active_speaker.bass_fit import bass_enclosures
 from jasper.active_speaker.crossover_v2.round_inputs import (
-    PACKET_FILENAME, ROUND_INPUT_ERRORS, banked_packet, read_banked_round, read_run_manifest, round_inputs,
+    PACKET_FILENAME, ROUND_INPUT_ERRORS, RoundInputs, banked_packet, read_banked_round, read_run_manifest, round_inputs,
+    with_records,
 )
+from jasper.active_speaker.measurement_programs import PURPOSE_SPEAKER
 from jasper.active_speaker.round_bank import REASON_ROUND_NOT_FOUND
-from jasper.active_speaker.round_facts import STAGES, StageNotHeld, round_facts
+from jasper.active_speaker.round_facts import STAGES, StageNotHeld, held_stages, round_facts
 from jasper.active_speaker.round_view_artifacts import view_rows
-from jasper.active_speaker.run_manifest import view_sets
+from jasper.active_speaker.run_manifest import RoundSetRefused, view_sets
 from jasper.active_speaker.tuning_calls import TUNE
 from jasper.audio_measurement.evidence_reasons import EVIDENCE_NOT_BANKED, REASON_UNREADABLE
 from jasper.platform.atomic_io import read_json_mapping
@@ -49,6 +52,22 @@ def _scope(row: dict[str, Any]) -> str:
     return str(basis.get("graph_scope")) if basis.get("graph_scope") == "timing" else "level_probe"
 
 
+def _corner(inputs: RoundInputs, manifest: Mapping[str, Any], draft: Mapping[str, Any],
+            ) -> tuple[bool, dict[str, Any] | None]:
+    """Whether ``fit topology`` prices a corner on this round (its own test), and the crossover the round was
+    measured with, when its draft compiles one."""
+    try:
+        return True, tune_fit.corner_evidence(with_records(inputs.session_dir, manifest), draft, None)[3]._asdict()
+    except tune_fit.RoundTuneUnreadable:
+        return False, None
+    except (tune_fit.NoCornerTake, RoundSetRefused):
+        pass
+    try:
+        return False, tune_fit.round_preset(draft)[1]._asdict()
+    except tune_fit.RoundTuneUnreadable:
+        return False, None
+
+
 def run(args: argparse.Namespace) -> int:
     round_dir = Path(args.round)
     if not round_dir.is_dir():
@@ -73,8 +92,11 @@ def run(args: argparse.Namespace) -> int:
         unviewed = {row["set_id"]: _scope(row) for row in manifest.get("sets") or ()
                     if isinstance(row, dict) and isinstance(row.get("set_id"), str) and row["set_id"] not in viewed}
         draft = read_json_mapping(inputs.design_draft_path) if inputs.design_draft_path else None
+        priced, measured_at = (_corner(inputs, manifest, draft or {}) if args.stage in (None, PURPOSE_SPEAKER)
+                               and PURPOSE_SPEAKER in held_stages(packet) else (False, None))
         facts = round_facts(packet, banked_at=banked_at, stage=args.stage, detail=args.detail, unviewed=unviewed,
-                            fit_stages=tuple(tune_fit.STAGES), enclosures=bass_enclosures(draft or {}))
+                            fit_stages=tuple(stage for stage in tune_fit.STAGES if priced or stage != "topology"),
+                            enclosures=bass_enclosures(draft or {}), measured_at=measured_at)
     except StageNotHeld as exc:
         round_id = str(packet.get("round_id"))
         calls: list[NextCall] = [((TUNE, VERB, "--round", round_id, "--stage", stage), f"the round's {stage} facts")
