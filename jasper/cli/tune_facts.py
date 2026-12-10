@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Mapping
 from functools import partial
 from pathlib import Path
 from typing import Any, Callable
@@ -51,7 +52,8 @@ def _scope(row: dict[str, Any]) -> str:
     return str(basis.get("graph_scope")) if basis.get("graph_scope") == "timing" else "level_probe"
 
 
-def _corner(inputs: RoundInputs, manifest: dict[str, Any], draft: dict[str, Any]) -> tuple[bool, dict[str, Any] | None]:
+def _corner(inputs: RoundInputs, manifest: Mapping[str, Any], draft: Mapping[str, Any],
+            ) -> tuple[bool, dict[str, Any] | None]:
     """Whether ``fit topology`` prices a corner on this round (its own test), and the crossover the round was
     measured with, when its draft compiles one."""
     try:
