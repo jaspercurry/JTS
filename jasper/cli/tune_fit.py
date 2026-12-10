@@ -45,7 +45,7 @@ from jasper.active_speaker.crossover_v2._prescription_common import advise
 from jasper.active_speaker.crossover_v2.pose_curve import WINDOW_UNGATED
 from jasper.active_speaker.crossover_v2.position_cycle import parse_curve_complex, take_curve
 from jasper.active_speaker.crossover_v2.topology_prescription import (
-    TOPOLOGY_ORDER_UNSUPPORTED, TOPOLOGY_PRESCRIPTION_KIND, TOPOLOGY_PRESCRIPTION_SCHEMA_VERSION,
+    TOPOLOGY_BELOW_UPPER_DRIVER_BAND, TOPOLOGY_ORDER_UNSUPPORTED, TOPOLOGY_PRESCRIPTION_KIND, TOPOLOGY_PRESCRIPTION_SCHEMA_VERSION,
     TopologyPrescriptionRefused,
 )
 from jasper.active_speaker.crossover_v2.evidence_packet import CrossoverEvidencePacketError
@@ -620,6 +620,7 @@ def _fit_topology(args: argparse.Namespace, raw_brief: Any) -> int:
         return failed(EXIT_REFUSED, reason, "this speaker has no crossover corner to price", code=reason,
                       evidence=contract.get("detail"), next_call=_resolving(args, reason))
     bounds, ceiling = contract["bounds"], contract[ADVISORY_THRESHOLDS_KEY]["fc_ceiling_hz"]
+    band_low = contract[ADVISORY_THRESHOLDS_KEY]["tweeter_band_low_hz"]
     table_call = ((TUNE, "fit", "topology", *_again(args)), "the table: each corner from the floor to the ceiling")
     try:
         brief = _topology_brief(raw_brief, bounds["supported_orders"])
@@ -661,7 +662,8 @@ def _fit_topology(args: argparse.Namespace, raw_brief: Any) -> int:
             valid = {"valid": bounds["supported_orders"]} if exc.reason == TOPOLOGY_ORDER_UNSUPPORTED else {}
             return failed(EXIT_REFUSED, exc.reason, exc.detail, code=exc.reason, evidence={**(exc.evidence or {}), **valid},
                           next_call=table_call)
-        advisories += [one.to_dict() for one in pin.advisories]
+        # The table shows the band edge once (``tweeter_band_low_hz``), not on each row it is under (ADR-0471).
+        advisories += [one.to_dict() for one in pin.advisories if one.code != TOPOLOGY_BELOW_UPPER_DRIVER_BAND or "fc_hz" in brief]
 
     def document(sections: Mapping[str, Any]) -> dict[str, Any]:
         return {"kind": DOCUMENT_KIND, "schema": 1, **({"base": args.base} if args.base else {}),
@@ -697,6 +699,7 @@ def _fit_topology(args: argparse.Namespace, raw_brief: Any) -> int:
     fields: dict[str, Any] = {
         "stage": "topology", "brief": brief, "take": chosen["take_id"], "base": corner._asdict(),
         "measured_at": measured._asdict(), "floor_hz": bounds["fc_floor_hz"], "ceiling_hz": ceiling_hz,
+        **({"tweeter_band_low_hz": band_low} if band_low is not None and band_low > bounds["fc_floor_hz"] else {}),
         "supported_orders": bounds["supported_orders"],
         "timing": {"delay_us": alignment.delay_us or 0.0, "delay_role": alignment.delay_role,
                    "polarity": alignment.polarity or POLARITY_KEEP, "source": tune.analysis["resolution"]["alignment"]},

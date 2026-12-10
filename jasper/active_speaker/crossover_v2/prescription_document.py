@@ -219,9 +219,10 @@ def _seat_median(evidence: PrescriptionEvidence, bass_layer: Mapping[str, Any] |
 
 def judge_topology(raw: Mapping[str, Any], contract: Mapping[str, Any], *, way_count: int) -> topology.TopologyPrescription:
     """The topology door, read with its section ``contract``: the one call every topology section goes through."""
-    bounds = contract["bounds"]
+    bounds, thresholds = contract["bounds"], contract[ADVISORY_THRESHOLDS_KEY]
     pin = topology.read_topology_prescription(
-        raw, declared_floor_hz=bounds["fc_floor_hz"], lower_driver_ceiling_hz=contract[ADVISORY_THRESHOLDS_KEY]["fc_ceiling_hz"],
+        raw, declared_floor_hz=bounds["fc_floor_hz"], lower_driver_ceiling_hz=thresholds["fc_ceiling_hz"],
+        upper_driver_band_low_hz=thresholds["tweeter_band_low_hz"],
         minimum_slope_db_per_octave=bounds["minimum_slope_db_per_octave"],
         beaming_ceiling_hz=bounds["beaming_ceiling_hz"], way_count=way_count,
     )

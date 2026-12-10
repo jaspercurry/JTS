@@ -238,12 +238,12 @@ def _speaker(draft: Mapping[str, Any], preset: ActiveSpeakerPreset | None,
     if preset is not None:
         delay = alignment.alignment_delay_search_bounds_us(preset)
     diameter = declared_by_target(draft, "radiating_diameter_mm").get("woofer")
-    # The tweeter band's shared low edge, raised to the emit gate's floor; no band, no floor (ADR-0468).
+    # The emit gate's floor, else the tweeter band's shared low edge; no band, no floor (ADR-0468, ADR-0471).
     tweeter_band = passbands.get("tweeter")
     gate = declared_protection_floor_hz(preset, "tweeter") if preset else None
     topology_bounds: dict[str, Any] = {
         "supported_orders": sorted(topology.SUPPORTED_LR_ORDERS),
-        "fc_floor_hz": max(tweeter_band[0], gate or 0.0) if tweeter_band else None, "minimum_slope_db_per_octave": None,
+        "fc_floor_hz": (gate or tweeter_band[0]) if tweeter_band else None, "minimum_slope_db_per_octave": None,
         "beaming_ceiling_hz": beaming_onset_hz(diameter) if diameter is not None else None,
         "base": {"fc_hz": fc["fc_hz"], "order": fc["order"]} if fc else None,
     }
@@ -255,7 +255,8 @@ def _speaker(draft: Mapping[str, Any], preset: ActiveSpeakerPreset | None,
               is not None]
     topology_bounds["minimum_slope_db_per_octave"] = max(slopes, default=None)
     woofer_band = passbands.get("woofer")
-    topology_advisory: dict[str, Any] = {"fc_ceiling_hz": woofer_band[1] if woofer_band else None}
+    topology_advisory: dict[str, Any] = {"fc_ceiling_hz": woofer_band[1] if woofer_band else None,
+                                         "tweeter_band_low_hz": tweeter_band[0] if tweeter_band else None}
     shared = {"basis_artifacts": {"type": "array", "items": {"type": "string"}}}
     one_way = preset is not None and preset.way_count == 1
     return {
