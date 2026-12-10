@@ -21,9 +21,18 @@ choose the bass target before you accept a room fit.
 
 ## The box: where the source corner and Q come from
 
-- The transform is a sealed-box tool. Ask the person the box type. Below its
-  port tuning a vented box's cone is unloaded; a sealed-box transform does not
-  fit it, and a high-pass below the tuning is normal there.
+- The transform is a sealed-box tool. Check the declared box type
+  (`enclosure_kind` in `facts --stage bass`) with the person. Below its port
+  tuning a vented box's cone is unloaded; a sealed-box transform does not fit
+  it, and a high-pass below the tuning is normal there. A box not declared
+  sealed gets the advisory `bass_fit_assumes_sealed`: its fit is a shape, not
+  a corner to cancel.
+- `facts --stage bass` gives each take's `fit` (corner `source_hz`, `source_q`,
+  `residual_db`, `band_hz`) and its `capture`, and per capture kind the
+  `spread` (max minus min) of corner and Q.
+- `room_not_box` means every fit is a seat take (the room, not the box), and
+  `limit` is the transform's Q bound that a fit stands above, which `check`
+  refuses as the source.
 - The near-field fit of each woofer is the box's own corner and Q. Prefer it.
 - A fit from a seat take carries the room's modes, and a peak pulls the fit.
   Seat fits have scattered widely between runs at one spot (corner 96 to

@@ -17,20 +17,25 @@ from jasper.active_speaker import angle_capture, bundles, measurement_programs
 from jasper.active_speaker.bundles import mark_state
 from jasper.active_speaker.crossover_v2.position_cycle import take_artifact_path
 from jasper.active_speaker.crossover_v2.record_index import measurement_documents
-from jasper.active_speaker.crossover_v2.round_inputs import PACKET_FILENAME, named_set_id, resolve_set, round_inputs
+from jasper.active_speaker.crossover_v2.round_inputs import DESIGN_DRAFT_FILENAME, PACKET_FILENAME, named_set_id, resolve_set, round_inputs
 from jasper.active_speaker.round_bank import bank_round
 from jasper.active_speaker.round_bookkeeping import run_bookkeeping
-from jasper.active_speaker.round_facts import SHORT_ID_CHARS, round_facts
+from jasper.active_speaker.bass_fit import bass_enclosures, take_alignment
+from jasper.active_speaker.measurement_bass import qualified_bands
+from jasper.active_speaker.round_facts import BASS_FIT_ASSUMES_SEALED, SHORT_ID_CHARS, round_facts
 from jasper.active_speaker.run_manifest import RUN_MANIFEST_FILENAME
 from jasper.active_speaker.tuning_calls import BIN, TUNE
+from jasper.bass_extension.dynamic import LINKWITZ_Q_MAX
 from jasper.cli import round_views, tune
 from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE, tune_answers
 from jasper.cli.round_views._common import expand_ids
 from jasper.platform.id_prefix import ID_AMBIGUOUS
+from tests.active_speaker_fixtures import mono_output_topology, standard_design_draft
 from tests.crossover_v2_banked_round import bank_measure_round
 from tests.run_manifest_fixture import manifest_set, write_manifest
 from tests.test_crossover_v2_candidate_republish import _publish, _two_sharing_a_start
 from tests.test_crossover_v2_round_frequency_view import summed_capture_bundle as summed_capture_bundle
+from tests.test_round_views_bass_alignment import _bass_take as _bass_record, _box_db
 from tests.test_round_views_rear import banked_candidates as banked_candidates, packet_of, rear_round
 from tests.test_speaker_fit import speaker_round as speaker_round
 
@@ -217,6 +222,78 @@ def test_a_role_measured_in_a_timing_set_names_the_scope_and_no_id_of_it(speaker
     woofer = answer["facts"]["roles"]["woofer"]
     assert (woofer["scope"], {"set", "take"} & woofer.keys()) == ("timing", set())
     assert "timing-set" not in json.dumps(answer) and "timing-take" not in json.dumps(answer)
+
+
+def _bass_take(take_id: str, corner_hz: float, q: float, capture: str) -> dict[str, Any]:
+    """A packet's bass take whose ungated curve is a sealed box of this corner and Q, every bass band qualified."""
+    record = _bass_record(take_id, (80.0 + _box_db(corner_hz, q)).tolist())
+    curve, = record["curves"]
+    return {"record": {"take_id": take_id, "pose_kind": capture}, "frequency_curve": curve,
+            "bands": qualified_bands(record)}
+
+
+@pytest.mark.parametrize("fits,capture,enclosures,spread,room_not_box", [
+    ([(84.0, 1.0), (102.0, 2.8)], "seat", {"woofer": "sealed"},
+     {"seat": {"n_takes": 2, "source_hz": pytest.approx(18.0, abs=0.5), "source_q": pytest.approx(1.8, abs=0.05)}}, True),
+    ([(84.0, 1.0)], "bearing", {"woofer": "vented", "woofer:rear": "vented"}, {"bearing": {"n_takes": 1}}, False),
+    ([(84.0, 1.0)], "seat", {}, {"seat": {"n_takes": 1}}, True),
+], ids=["two seat takes, a sealed box", "one take at the mark, a vented box", "no declared box"])
+def test_the_bass_block_carries_each_takes_fit_its_spread_the_q_bound_and_the_box(
+        fits, capture, enclosures, spread, room_not_box):
+    takes = [_bass_take(f"b{index}", corner, q, capture) for index, (corner, q) in enumerate(fits)]
+    packet = {"round_id": "r", "preset": "room/seat", "bass": [{"set_id": "s", "takes": takes}]}
+
+    facts = round_facts(packet, banked_at=None, stage="bass", enclosures=enclosures)["facts"]
+
+    for row, (corner, q), take in zip(facts["takes"], fits, takes):
+        assert row["capture"] == capture
+        assert row["fit"] == {key: value for key, value in take_alignment(
+            take["record"], take["frequency_curve"], take["bands"]).items()
+            if key in ("source_hz", "source_q", "residual_db", "band_hz")}
+        assert (row["fit"]["source_hz"], row["fit"]["source_q"]) == (pytest.approx(corner, abs=0.5),
+                                                                       pytest.approx(q, abs=0.05))
+    alignment = facts["alignment"]
+    assert alignment["spread"] == spread and alignment.get("room_not_box", False) is room_not_box
+    highest = max(row["fit"]["source_q"] for row in facts["takes"])
+    assert alignment.get("limit") == ({"at": "linkwitz_transform.source_q", "value": highest, "limit": LINKWITZ_Q_MAX,
+                                       "unit": "Q"} if highest > LINKWITZ_Q_MAX else None)
+    kinds = set(enclosures.values()) or {"unknown"}
+    assert alignment["enclosure_kind"] == (kinds.pop() if len(kinds) == 1 else enclosures)
+    assert [(one["code"], one["value"], one["limit"]) for one in alignment.get("advisories", ())] == [
+        (BASS_FIT_ASSUMES_SEALED, kind, "sealed") for kind in (enclosures or {None: "unknown"}).values() if kind != "sealed"]
+
+
+def test_a_take_whose_curve_cannot_place_a_corner_names_why_and_counts_in_no_spread():
+    take = _bass_take("b0", 84.0, 1.0, "seat")
+    take["frequency_curve"] = {**take["frequency_curve"], "trusted_band": None}
+    packet = {"round_id": "r", "preset": "room/seat", "bass": [{"set_id": "s", "takes": [take]}]}
+
+    facts = round_facts(packet, banked_at=None, stage="bass")["facts"]
+
+    assert facts["takes"][0]["fit"] == {"reason": "take_curves_not_banked"}
+    assert facts["alignment"]["spread"] == {} and "room_not_box" not in facts["alignment"]
+
+
+@pytest.mark.parametrize("cabinet,kind", [(None, "unknown"), ({"enclosure_kind": "vented"}, "vented")])
+def test_the_box_is_the_declared_one_of_the_driver_the_bass_boosts(cabinet, kind):
+    """The box is the person's to declare: a researched one is not read (``resolve_design_inputs``)."""
+    draft = standard_design_draft(mono_output_topology(mode="active_2_way"))
+    for driver in draft["driver_research"]["drivers"]:
+        driver["cabinet"] = {"enclosure_kind": "sealed"}
+    if cabinet:
+        draft["manual_settings"] = {"drivers": [{"target_id": "mono:woofer", "role": "woofer", "cabinet": cabinet}]}
+    assert bass_enclosures(draft) == {"woofer": kind}
+
+
+def test_the_cli_reads_the_box_from_the_rounds_banked_declaration(in_room, capsys):
+    draft = standard_design_draft(mono_output_topology(mode="active_2_way"))
+    draft["manual_settings"] = {"drivers": [{"target_id": "mono:woofer", "role": "woofer",
+                                             "cabinet": {"enclosure_kind": "vented"}}]}
+    (in_room / DESIGN_DRAFT_FILENAME).write_text(json.dumps(draft))
+
+    assert tune.main(["facts", "--round", str(in_room), "--stage", "bass"]) == EXIT_OK
+
+    assert json.loads(capsys.readouterr().out)["facts"]["alignment"]["enclosure_kind"] == "vented"
 
 
 def test_a_rear_round_with_no_comparison_calls_no_view(rear):

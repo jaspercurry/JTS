@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict
 from typing import Any, NamedTuple
 
@@ -11,11 +11,21 @@ import numpy as np
 from scipy.optimize import least_squares
 
 from jasper.audio_measurement.analysis import smooth_fractional_octave
+from jasper.audio_measurement.band_ladders import BASS_ALIGNMENT_BAND_HZ
 from jasper.audio_measurement.evidence_reasons import REASON_COVERAGE_SHORT, unavailable
 from jasper.audio_measurement.trusted_band import TrustedBand, within_trusted
+from jasper.audio_routes.output_topology import OutputTopology
 from jasper.bass_extension.dynamic import LINKWITZ_SOURCE_HZ_MAX
+from jasper.platform.speaker_layout import measurement_target_id
 
 from .crossover_v2.bass_prescription import ADVISED_RANGES
+from .crossover_v2.position_cycle import curve_band, measured_curve_band
+from .design_inputs import declared_by_target
+from .measurement_bass import qualified_bins
+from .output_contract import bass_extension_output_indexes, classify_output_contract
+
+#: The one enclosure :func:`sealed_fit`'s model describes.
+SEALED = "sealed"
 
 
 def smooth_bass_curve(grid: np.ndarray, values: np.ndarray) -> np.ndarray:
@@ -91,3 +101,31 @@ def bass_alignment(freqs_hz: np.ndarray, level_db: np.ndarray, band_hz: Sequence
             "source_hz": round(fit.corner_hz, 1), "source_q": round(fit.q, 2), "residual_db": round(fit.residual_db, 2),
             "level_db": round(fit.level_db, 2), "freqs_hz": freqs.round(3).tolist(),
             "measured_db": level.round(3).tolist(), "model_db": fit.model_db.round(3).tolist()}
+
+
+def take_alignment(record: Mapping[str, Any], curve: Mapping[str, Any], bands: Iterable[Mapping[str, Any]],
+                   band_hz: Sequence[float] = BASS_ALIGNMENT_BAND_HZ) -> dict[str, Any]:
+    """:func:`bass_alignment` of one take's banked ``curve`` as played through the room: inside the band
+    banked on it, over the bins its bass ``bands`` qualify. A curve that cannot be read raises
+    ``ValueError``; one banked with no band refuses by that field."""
+    parsed = measured_curve_band(curve)
+    if parsed is None:
+        raise ValueError(f"the banked {curve.get('role')} curve is unreadable")
+    freqs, level, (low, high) = parsed
+    spoken = (freqs >= low) & (freqs <= high)
+    freqs = freqs[spoken]
+    return bass_alignment(freqs, level[spoken], band_hz, curve_band(record, curve), qualified_bins(freqs, bands))
+
+
+def bass_enclosures(draft: Mapping[str, Any]) -> dict[str, str]:
+    """Each measurement target the bass extension boosts and its declared ``enclosure_kind``, ``unknown`` when
+    it declares none; none for a draft whose topology cannot be read."""
+    try:
+        contract = classify_output_contract(OutputTopology.from_mapping(draft.get("topology")))
+    except ValueError:
+        return {}
+    boosted = bass_extension_output_indexes(contract)
+    cabinets = declared_by_target(draft, "cabinet")
+    return {target: (cabinets.get(target) or {}).get("enclosure_kind") or "unknown"
+            for target in sorted({measurement_target_id(item.role, item.output_variant)
+                                  for item in contract.assignments if item.physical_output_index in boosted})}

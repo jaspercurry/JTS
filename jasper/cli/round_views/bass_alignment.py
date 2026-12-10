@@ -6,17 +6,16 @@
 from __future__ import annotations
 
 import argparse
-from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
-from jasper.active_speaker.bass_fit import bass_alignment
+from jasper.active_speaker.bass_fit import bass_alignment, take_alignment
 from jasper.active_speaker.crossover_v2.contracts import DRIVER_ROLE_WOOFER
 from jasper.active_speaker.crossover_v2.nearfield_view import nearest_raw
 from jasper.active_speaker.crossover_v2.pose_curve import WINDOW_UNGATED
-from jasper.active_speaker.crossover_v2.position_cycle import curve_band, measured_curve_band, take_curve
+from jasper.active_speaker.crossover_v2.position_cycle import take_curve
 from jasper.active_speaker.crossover_v2.round_inputs import RoundInputs, take_artifact_name
 from jasper.active_speaker.measurement_bass import qualified_bands, qualified_bins
 from jasper.audio_measurement.band_ladders import BASS_ALIGNMENT_BAND_HZ
@@ -56,26 +55,12 @@ def _nearfield_fits(inputs: RoundInputs, args: argparse.Namespace) -> tuple[dict
     return subject(inputs, take_ids=[take["take_id"] for take in document["takes"]]), fits
 
 
-def _spoken(curve: Mapping[str, Any]) -> tuple[np.ndarray, np.ndarray]:
-    """A banked curve over the band its take can speak for; one that cannot be read raises."""
-    parsed = measured_curve_band(curve)
-    if parsed is None:
-        raise ValueError(f"the banked {curve.get('role')} curve is unreadable")
-    freqs, level, (low, high) = parsed
-    spoken = (freqs >= low) & (freqs <= high)
-    return freqs[spoken], level[spoken]
-
-
 def _take_fits(round_dir: Path, args: argparse.Namespace) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """One take's banked ungated curve for its set's role, fitted as played
-    through the room, inside the band banked on that curve, over the bins its
-    bass reading qualifies."""
+    """One take's banked ungated curve for its set's role, fitted as played through the room."""
     read, take_id, role, take = resolve_set_take(round_dir, args.set, args.take, None)
     curve = take_curve(take, role, WINDOW_UNGATED, required=True)
-    freqs, level = stage(EXIT_UNREADABLE, (ValueError,), _spoken, curve)
-    return read, [{"role": role, "take_ids": [take_id],
-                   **bass_alignment(freqs, level, args.band_hz, curve_band(take, curve),
-                                    qualified_bins(freqs, qualified_bands(take)))}]
+    fit = stage(EXIT_UNREADABLE, (ValueError,), take_alignment, take, curve, qualified_bands(take), args.band_hz)
+    return read, [{"role": role, "take_ids": [take_id], **fit}]
 
 
 def _refusal_reason(fits: list[dict[str, Any]]) -> str:
