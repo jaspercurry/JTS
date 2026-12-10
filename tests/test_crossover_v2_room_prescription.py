@@ -252,6 +252,9 @@ _TAPER = [{"freq": 250.0, "q": 1.0, "gain": 4.0}, {"freq": 282.0, "q": 8.0, "gai
     pytest.param([{"freq": NULL_HZ, "q": 4.0, "gain": 3.0}], {}, BOOST_NOT_ADMITTED,
                  {"filter": 0, "reason": "dip_too_deep"}, -ROOM_BOOST_MAX_DIP_DB, "dB", None,
                  id="boost_into_an_interference_null"),
+    pytest.param([{"freq": 80.0, "q": 4.0, "gain": 3.0}], {"dip_hz": 80.0}, BOOST_NOT_ADMITTED,
+                 {"filter": 0, "reason": "dip_too_deep", "evaluated_at_hz": 89.8}, -ROOM_BOOST_MAX_DIP_DB, "dB", None,
+                 id="boost_on_a_dip_joined_to_a_null"),
 ])
 def test_a_taste_rule_is_accepted_with_an_advisory_carrying_its_number(
         filters, median_knobs, code, at, limit, unit, value):
@@ -261,6 +264,7 @@ def test_a_taste_rule_is_accepted_with_an_advisory_carrying_its_number(
     advisory, = [entry for entry in receipt["advisories"] if entry["code"] == code]
     assert (advisory["section"], advisory["unit"]) == ("room", unit)
     assert at.items() <= advisory["at"].items()
+    assert ("evaluated_at_hz" in at) == ("evaluated_at_hz" in advisory["at"])
     if limit is not None:
         assert advisory["limit"] == pytest.approx(limit)
     if value is not None:

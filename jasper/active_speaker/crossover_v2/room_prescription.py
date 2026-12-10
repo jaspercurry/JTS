@@ -616,8 +616,11 @@ def _check_boosts(
             )
             if not finding.admitted:
                 name, limit, unit = BOOST_ADMISSION_BARS[finding.reason]
-                at = {"side": side, "filter": position, "freq_hz": entry["freq"],
-                      "evaluated_at_hz": finding.evaluated_at_hz, "reason": finding.reason}
+                at = {"side": side, "filter": position, "freq_hz": entry["freq"], "reason": finding.reason}
+                own_bin = median.freqs_hz[np.argmin(np.abs(median.freqs_hz - entry["freq"]))]
+                if finding.evaluated_at_hz != own_bin:
+                    # Judged at the bottom of the dip that holds it; 2 places, as the facts cell rounds it.
+                    at["evaluated_at_hz"] = round(finding.evaluated_at_hz, 2)
                 advisories.append(_advise(BOOST_NOT_ADMITTED, at, getattr(finding, name), limit, unit))
             findings.append(finding)
     return tuple(findings), advisories
