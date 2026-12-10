@@ -22,6 +22,7 @@ from jasper.active_speaker.crossover_v2.delay_landscape import (
 )
 from jasper.active_speaker.crossover_v2.journey import PHASE_LATERAL, PHASE_MEASURE
 from jasper.active_speaker.delay_sweep import sweep_spec
+from jasper.active_speaker.tuning_calls import tune_call
 from jasper.cli._refusal import EXIT_REFUSED, EXIT_UNREADABLE, StageFailed, failed
 
 from ._common import (
@@ -33,6 +34,8 @@ from ._common import (
     resolved_out,
     subject,
 )
+
+_TRIAL = tune_call("measure", "--tune", "<id>")
 
 
 def _landscape_from_bank(
@@ -90,9 +93,10 @@ def _cmd_delay_landscape(args: argparse.Namespace) -> int:
         "landscape": landscape.to_dict(),
         "delay_coordinates": "residual addition to measured tune" if composition == "complete_tune_measured" else "neutral branch delay",
         "confirm_with": [
-            "Author full candidate variants with these residual delay changes added to the measured tune's alignment; compare their summed captures with jasper-round trial."
+            "Author full candidate variants with these residual delay changes added to the measured tune's alignment; "
+            f"compare their summed captures with {_TRIAL}."
             if composition == "complete_tune_measured" else
-            "Author candidate variants whose branch delay is set to these coordinates; compare their summed captures with jasper-round trial."
+            f"Author candidate variants whose branch delay is set to these coordinates; compare their summed captures with {_TRIAL}."
         ],
     }
     spec = ARTIFACT_BY_VIEW[args.command]

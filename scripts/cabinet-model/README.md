@@ -27,7 +27,7 @@ document, which goes through the same judge → compose → apply gates as any o
 
 1. **Capture.** On the speaker, run the near-field preset, each woofer the cabinet declares alone at
    15 and 30 mm ([the runbook's near-field section](../../docs/tuning-operator-runbook.md#near-field)):
-   `sudo /opt/jasper/.venv/bin/jasper-round run --program nearfield/each --wait --timeout 3600`. Each
+   `sudo /opt/jasper/.venv/bin/jts-tune measure --program nearfield/each`, then `jts-tune wait` until it ends. Each
    placement levels itself to 80 dB at the mic under the unchanged 85 dB stop.
 
 2. **Read and pull.** The view divides the fader and the played graph out of each take, and gives
@@ -74,8 +74,8 @@ document, which goes through the same judge → compose → apply gates as any o
      {"azimuth_deg": 0, "elevation_deg": 0, "kind": "bearing", "distance_m": 0.5, "driver": "tweeter"},
      {"azimuth_deg": 0, "elevation_deg": 0, "kind": "behind", "distance_m": 0.5, "driver": "woofer"},
      {"azimuth_deg": 0, "elevation_deg": 0, "kind": "behind", "distance_m": 0.5, "driver": "woofer:rear"}]'
-   sudo /opt/jasper/.venv/bin/jasper-round run --program drivers/each --poses "$poses" --dry-run
-   sudo /opt/jasper/.venv/bin/jasper-round run --program drivers/each --poses "$poses" --wait --timeout 3600
+   sudo /opt/jasper/.venv/bin/jts-tune plan --program drivers/each --poses "$poses"
+   sudo /opt/jasper/.venv/bin/jts-tune measure --program drivers/each --poses "$poses"
    .venv/bin/python scripts/cabinet-model/predict.py --transfer $D/transfer.npz --nearfield $D/nearfield_view.json \
        --farfield $D/farfield_view.json
    ```

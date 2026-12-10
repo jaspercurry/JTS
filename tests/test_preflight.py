@@ -31,7 +31,7 @@ from jasper.audio_measurement import measurement_geometry
 from jasper.audio_measurement.calibration import MicSensitivity
 from jasper.audio_measurement.measurement_geometry import DECLARED_GEOMETRY_UNREADABLE
 from jasper.audio_measurement.program import FrequencyBand, RoleBand
-from jasper.cli import _run_request
+from jasper.cli import tune_run
 from jasper.platform.speaker_layout import measurement_target_id
 from jasper.platform import control_client
 from jasper.web import correction_crossover_v2 as v2host
@@ -211,8 +211,8 @@ def test_a_pair_take_refuses_before_it_composes_while_a_rear_seed_input_is_undec
             v2host.prepare_v2_session({"request": asked}, status={}, run_async=None, camilla_factory=None)
         answered = [(refusal.value.code, str(refusal.value), refusal.value.next_action)]
     else:
-        monkeypatch.setattr(_run_request, "load_output_topology", lambda: topology)
-        report = _run_request.preflight_run(RunRequest.from_mapping(asked))
+        monkeypatch.setattr(tune_run, "load_output_topology", lambda: topology)
+        report = tune_run.preflight_run(RunRequest.from_mapping(asked))
         answered = [(issue.code, issue.detail, issue.next_action)
                     for issue in report.issues if issue.code == REAR_SEED_GEOMETRY_UNDECLARED]
     code = REAR_SEED_GEOMETRY_UNDECLARED

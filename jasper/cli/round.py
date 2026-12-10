@@ -2,63 +2,32 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""List measurement presets, run a plan, bank its packet, list and show banked rounds, and apply candidates."""
+"""List and show banked rounds, and apply or reset candidates."""
 from __future__ import annotations
 
 import argparse
-import json
-import math
-import re
-import sys
 from pathlib import Path
-from typing import Any, Callable, Collection, Iterable, Sequence
-from urllib.parse import urlsplit
-
-from jasper.net.http_security import is_loopback_name
+from typing import Any, Collection, Sequence
 
 from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE
 from jasper.audio_measurement.household_mic import household_mic_path
 from jasper.audio_routes.output_topology_store import topology_path
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
-from jasper.active_speaker.measurement_programs import (
-    RUNNABLE_PROGRAMS, DriverNotOfferedError, LayoutNotOfferedError, PosesNameALayoutError, available_presets,
-)
-from jasper.active_speaker.movers import MOVER_ARM, MOVERS
-from jasper.active_speaker.round_copy import packet_lines, status_lines
+from jasper.active_speaker.measurement_programs import RUNNABLE_PROGRAMS
 from jasper.active_speaker.state_paths import baseline_profile_state_path
 from jasper.active_speaker.tuning_calls import ROUND
 from jasper.active_speaker.wizard_client import (
-    CSRF_PAGE_PATH, STATUS_PATH, REASON_ANSWER_LOST, REASON_RUN_NOT_LIVE,
-    WizardClient, apply_by_fingerprint, error_of, wait_for_round,
+    CSRF_PAGE_PATH, REASON_ANSWER_LOST, WizardClient, apply_by_fingerprint, error_of,
 )
-from jasper.identity.reader import CROSSOVER_PAGE_PATH, speaker_url
-from jasper.platform.logging_setup import configure_logging
 
 from ._refusal import (
     EXIT_OK as EXIT_OK,
-    EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, NextCall, answer, answered, envelope, failed, refuse_unreadable_paths,
+    EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, NextCall, answer, failed, refuse_unreadable_paths,
 )
 
 PROG = ROUND
-DEFAULT_TIMEOUT_S = 900.0
-AUTHORITY_TIER = "mutating-with-gates (`run`/`trial`/`placed`/`stop`/`wait`/`apply`/`reset` write; `run`/`trial` may move the arm; `status` reads)"
+AUTHORITY_TIER = "mutating-with-gates (`apply`/`reset` write; `list`/`show` read)"
 LOST_ANSWER_ADVICE = "the apply may have taken effect; read the live candidate before trying again"
-_BEARING_LIST = re.compile(r"-\d+(\.\d+)?(,[+-]?\d+(\.\d+)?)*")
-
-
-def _joined_bearings(args: Iterable[str]) -> list[str]:
-    """Rewrite ``--poses <list>`` as ``--poses=<list>``.
-
-    argparse reads a lone negative number as a value but not a bearing list
-    that starts with one, so the spaced spelling would be an unknown option.
-    """
-    joined: list[str] = []
-    for arg in args:
-        if joined[-1:] == ["--poses"] and _BEARING_LIST.fullmatch(arg):
-            joined[-1] = f"--poses={arg}"
-        else:
-            joined.append(arg)
-    return joined
 
 
 class _RoundSubparser(argparse.ArgumentParser):
@@ -68,28 +37,6 @@ class _RoundSubparser(argparse.ArgumentParser):
             self.description = TIMING_RESET_NOTE
         return super().format_help()
 
-    def parse_known_args(self, args: Iterable[str] | None = None, namespace: Any = None) -> Any:
-        return super().parse_known_args(args if args is None else _joined_bearings(args), namespace)
-
-
-def _round_session_dir(capture_id: str) -> str:
-    from jasper.active_speaker.bundles import sessions_dir  # lazy: wait-only measurement imports
-    from jasper.active_speaker.crossover_v2.round_inputs import round_artifact_dir  # lazy: wait-only
-
-    found = ""
-    try:
-        for bundle in sessions_dir().iterdir():
-            if not (bundle / "info.json").is_file():
-                continue
-            round_dir, _ = round_artifact_dir(bundle)
-            if round_dir is not None and round_dir.name == capture_id:
-                if found:
-                    return ""
-                found = str(bundle)
-    except OSError:
-        return ""
-    return found
-
 
 def _wizard_failure(exit_code: int, reason: str, detail: dict, payload: Any) -> int:
     error = error_of(payload)
@@ -98,158 +45,6 @@ def _wizard_failure(exit_code: int, reason: str, detail: dict, payload: Any) -> 
         exit_code, str(fields.get("code") or reason), {**detail, "error": error},
         code=fields.get("code"), next_action=fields.get("next_action"),
     )
-
-
-def _run_links(run_id: str) -> dict[str, Any]:
-    return dict(run_id=run_id, link=speaker_url(CROSSOVER_PAGE_PATH), status_url=speaker_url(STATUS_PATH))
-
-
-def _cmd_run(client: WizardClient, args: argparse.Namespace) -> int:
-    """A dry run judges the plan on this speaker's facts; a run posts its request, and the session door
-    resolves, admits and stages it, as it does the page's (#5737)."""
-    from jasper.active_speaker.crossover_v2.contracts import CrossoverV2FlowError  # lazy: run-only
-    from jasper.active_speaker.run_request import run_envelope, run_mover  # lazy: run-only measurement imports
-    from ._run_request import preflight_run, read_request  # lazy: run-only measurement imports
-
-    try:
-        asked, request = read_request(args)
-        report = preflight_run(request) if args.dry_run else None
-        mover = run_mover(request)
-    except (LayoutNotOfferedError, PosesNameALayoutError, DriverNotOfferedError) as exc:
-        return failed(EXIT_REFUSED, exc.reason, exc.detail, code=exc.reason)
-    except (ValueError, OSError, CrossoverV2FlowError) as exc:
-        return failed(EXIT_REFUSED, getattr(exc, "reason", "program_plan_shape_invalid"), str(exc))
-    if report is not None:
-        subject, parameters = run_envelope(report.plan)
-        if report.blocking:
-            issue = report.blocking_issue
-            return failed(EXIT_REFUSED, issue.code, {"subject": subject, "parameters": parameters, **report.to_dict()},
-                          code=issue.code, next_action=issue.next_action, line=issue.detail)
-        return answer(args.command, schema=ANSWER_SCHEMAS[f"{PROG} run --dry-run"], subject=subject,
-                      parameters=parameters, line="", **report.to_dict())
-    if mover == MOVER_ARM and not args.wait:
-        build_parser().error("--mover arm requires --wait")
-    http, payload = client.open_session(asked, attest_rig_clear=args.attest_rig_clear)
-    if http != 200:
-        return _wizard_failure(EXIT_UNREADABLE if http == 0 else EXIT_REFUSED,
-                               "run_refused", {"http": http}, payload)
-    capture = payload.get("capture", payload) if isinstance(payload, dict) else None
-    run_id = capture.get("session_id") if isinstance(capture, dict) else None
-    if not isinstance(capture, dict) or not isinstance(run_id, str) or not run_id:
-        return failed(EXIT_UNREADABLE, "run_answer_invalid", payload)
-    if args.wait:
-        print(json.dumps(_run_links(run_id)), file=sys.stderr, flush=True)
-        args.run = run_id
-        if mover != MOVER_ARM:
-            return _cmd_wait(client, args)
-        from jasper.active_speaker import arm_walk  # lazy: arm-only
-
-        configure_logging()
-        arm_walk.install_park_on_signals()
-        with arm_walk.RunOwnedArm(
-            arm_walk.TurntableMover(),
-            arm_walk.LoopbackSession(host_header=args.hostname, base_url=args.base_url),
-            arm_walk.WalkConfig(),
-        ) as arm:
-            return _cmd_wait(client, args, finish_arm=arm.finish)
-    staged = payload.get("staged") if isinstance(payload, dict) else None
-    if not isinstance(staged, dict) or not {"subject", "parameters", "schedule"} <= staged.keys():
-        return failed(EXIT_UNREADABLE, "run_answer_invalid", payload)
-    return answer(args.command, schema=ANSWER_SCHEMAS[f"{PROG} run"], subject=staged["subject"],
-                  parameters=staged["parameters"], line="Run ready; place the microphone to start.",
-                  **_run_links(run_id), first_prompt=capture.get("first_prompt"), schedule=staged["schedule"])
-
-
-def _cmd_trial(client: WizardClient, args: argparse.Namespace) -> int:
-    from jasper.active_speaker.candidate_bank import (  # lazy: trial-only candidate imports
-        CandidateBankRefusal, find_banked_candidate,
-    )
-    from jasper.active_speaker.measurement_programs import trial_preset  # lazy: trial-only
-
-    try:
-        banked = find_banked_candidate(args.fingerprint)
-    except CandidateBankRefusal as exc:
-        return failed(EXIT_REFUSED, exc.code, exc.detail, code=exc.code)
-    sections = sorted(name for name, source in banked.candidate.analysis.get("resolution", {}).items()
-                      if source in ("document", "cleared"))
-    selected = trial_preset(sections, args.mover, args.layout)
-    if selected is None:
-        run = f"jasper-round run --program <program> --candidates base,{banked.fingerprint}"
-        return failed(EXIT_REFUSED, "trial_program_unknown", {"fingerprint": banked.fingerprint, "sections": sections},
-                      code="trial_program_unknown", next_action={"id": "run_program", "label": f"name the program: {run}"})
-    args.program = selected.preset
-    args.layout = args.layout or (None if args.poses else selected.layout)
-    args.candidates = args.candidates or f"base,{banked.fingerprint}"
-    return _cmd_run(client, args)
-
-
-def _cmd_placed(client: WizardClient, args: argparse.Namespace) -> int:
-    http, payload = client.placed(args.run, args.pose)
-    if http != 200:
-        return _wizard_failure(EXIT_UNREADABLE if http == 0 else EXIT_REFUSED,
-                               "placement_refused", {"run_id": args.run, "http": http}, payload)
-    return answer("placed", schema=ANSWER_SCHEMAS[f"{PROG} placed"], subject={}, parameters={"pose": args.pose},
-                  line="", **payload)
-
-
-def _cmd_stop(client: WizardClient, args: argparse.Namespace) -> int:
-    http, payload = client.stop(args.run)
-    if http != 200:
-        return _wizard_failure(EXIT_UNREADABLE if http == 0 else EXIT_REFUSED,
-                               "stop_refused", {"run_id": args.run, "http": http}, payload)
-    return answer("stop", schema=ANSWER_SCHEMAS[f"{PROG} stop"], subject={}, parameters={}, line="", **payload)
-
-
-def _cmd_status(client: WizardClient, args: argparse.Namespace) -> int:
-    http, payload = client.run_status(args.run)
-    if http != 200:
-        return _wizard_failure(EXIT_UNREADABLE if http == 0 else EXIT_REFUSED,
-                               "status_unavailable", {"http": http}, payload)
-    for line in status_lines(payload, pending=bool(payload.get("pending"))):
-        print(line, file=sys.stderr)
-    # The wizard's capture ``status`` is the run's state; ``status`` names a failure (ADR-0237).
-    return answer("status", schema=ANSWER_SCHEMAS[f"{PROG} status"], subject={}, parameters={}, line="",
-                  **{"state" if key == "status" else key: value for key, value in payload.items()})
-
-
-def _cmd_wait(client: WizardClient, args: argparse.Namespace, *,
-              finish_arm: Callable[[], dict[str, Any]] = lambda: {}) -> int:
-    from jasper.active_speaker.round_bank import (  # lazy: banking imports analysis
-        RoundBankError, finish_round,
-    )
-    from jasper.active_speaker.round_packet import wait_answer  # lazy: wait-only packet assembly
-
-    previous_lines: list[str] = []
-    def show_progress(progress):
-        nonlocal previous_lines
-        lines = status_lines(progress, pending=bool(progress.get("pending")))
-        if lines != previous_lines:
-            print("\n".join(lines), file=sys.stderr)
-            previous_lines = lines
-    result = wait_for_round(client, run_id=args.run, timeout_s=args.timeout, on_progress=show_progress)
-    arm = finish_arm()
-    result.update(arm)
-    if arm.get("arm", {}).get("exit") == "arm_park_unconfirmed":
-        return failed(EXIT_UNREADABLE, "arm_park_unconfirmed", result, code="arm_park_unconfirmed")
-    if result["status"] != "terminal":
-        return failed(EXIT_REFUSED if result["status"] == "failed" else EXIT_UNREADABLE,
-                      str(result["reason"]), result)
-    if result.get("captured") is False:
-        return failed(EXIT_REFUSED, str(result.get("code") or REASON_RUN_NOT_LIVE), result)
-    session_dir = _round_session_dir(args.run)
-    if not session_dir:
-        return failed(EXIT_UNREADABLE, "capture_bundle_unavailable", result)
-    banked, error = finish_round(Path(session_dir))
-    if banked is None:
-        return failed(EXIT_REFUSED if isinstance(error, RoundBankError) else EXIT_WRITE_FAILED,
-                      error.reason if isinstance(error, RoundBankError) else "write_failed",
-                      {"error": str(error), **arm} if arm else str(error))
-    coverage = packet_lines(str(banked.path))
-    return answered(envelope(args.command, schema=ANSWER_SCHEMAS[f"{PROG} wait"], subject={"round_id": banked.path.name},
-                             parameters={}, **wait_answer(banked, result, verbose=args.verbose), **_run_links(args.run),
-                             **arm),
-                    "\n".join([f"Run banked at {banked.path}", *([] if coverage == previous_lines else coverage)]),
-                    sort_keys=False)
 
 
 def _cmd_apply(client: WizardClient, args: argparse.Namespace) -> int:
@@ -327,22 +122,6 @@ def _cmd_list(args: argparse.Namespace) -> int:
                   rounds=shown, truncated=len(rows) > args.limit)
 
 
-def _cmd_presets(args: argparse.Namespace) -> int:
-    from jasper.active_speaker.crossover_v2.conductor_context import resolve_conductor_context  # lazy: reads this speaker's setup
-    from jasper.active_speaker.crossover_v2.refusal_copy import CrossoverV2Refused  # lazy: refusal copy imports NumPy
-    from jasper.active_speaker.preset_catalog import preset_catalog  # lazy: composes each layout's schedule
-    from jasper.active_speaker.setup_status import conductor_status  # lazy: reads this speaker's setup
-
-    try:
-        context = resolve_conductor_context(conductor_status())
-    except CrossoverV2Refused as exc:
-        code = exc.code or "measure_box_not_ready"
-        return failed(EXIT_REFUSED, code, str(exc), code=code, next_action=exc.next_action)
-    presets = preset_catalog(context)
-    return answer("presets", schema=ANSWER_SCHEMAS[f"{PROG} presets"], subject={}, parameters={},
-                  line=f"{len(presets)} presets; run one with jasper-round run --request", presets=presets)
-
-
 def _cmd_show(args: argparse.Namespace) -> int:
     from jasper.active_speaker.crossover_v2.round_inputs import (  # lazy: keeps the CLI parser numpy-free
         ROUND_INPUT_ERRORS, RoundSetRefused, round_inputs, subject,
@@ -369,13 +148,6 @@ def _connection_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--base-url", default="http://127.0.0.1", help="wizard address")
 
 
-def _timeout(value: str) -> float:
-    result = float(value)
-    if not math.isfinite(result) or result < 0:
-        raise argparse.ArgumentTypeError("timeout must be finite and nonnegative")
-    return result
-
-
 def _limit(value: str) -> int:
     result = int(value)
     if result < 1:
@@ -386,46 +158,6 @@ def _limit(value: str) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog=PROG, description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True, parser_class=_RoundSubparser)
-    timeout_args = _RoundSubparser(add_help=False)
-    timeout_args.add_argument("--verbose", action="store_true", help="include the banked view results")
-    timeout_args.add_argument("--timeout", "--timeout-s", type=_timeout, default=DEFAULT_TIMEOUT_S, help="wait limit in seconds")
-    run_args = _RoundSubparser(add_help=False, parents=[timeout_args])
-    _connection_args(run_args)
-    run_args.add_argument("--attest-rig-clear", action="store_true",
-                          help="state that the arm's full sweep path is clear for this run")
-    run_args.add_argument("--wait", action="store_true", help="wait for completion and bank the round with its packet")
-    run_args.add_argument("--candidates", help="comma-separated fingerprints (or base); supplied means trial")
-    run_args.add_argument("--level-db", type=float, help="the most the run's fader may be, in dB; the run still finds its own level with a probe")
-    poses = run_args.add_mutually_exclusive_group()
-    poses.add_argument("--poses", help="comma-separated bearings in degrees, or a JSON list of poses")
-    poses.add_argument("--layout", help="a named layout the preset offers")
-    run_args.add_argument("--repeats", type=int, help="takes per pose and configuration")
-    run_args.add_argument("--driver", help="play only this output (woofer, woofer:rear) at the preset's poses for its role")
-    run_args.add_argument("--mover", choices=MOVERS)
-    run_args.add_argument("--dry-run", action="store_true", help="read local facts and print preflight; run on the speaker with a loopback --base-url")
-    run = sub.add_parser("run", parents=[run_args], help="run a plan; optionally wait and bank its packet")
-    presets = ", ".join(available_presets())
-    run.add_argument("--program", help=f"a preset ({presets}); a program name runs its first preset")
-    run.add_argument("--request", help="the run as a JSON object keyed by the plan-building flags' names "
-                     "(program, layout, poses, driver, candidates, repeats, mover, level_db); used without them")
-    run.set_defaults(func=_cmd_run)
-    trial_help = ("Test a banked candidate with the program its document states; --mover picks that program's "
-                  "layout the mover can walk.")
-    trial = sub.add_parser("trial", parents=[run_args], help=trial_help, description=trial_help)
-    trial.add_argument("fingerprint", help="banked candidate fingerprint")
-    trial.set_defaults(func=_cmd_trial, request=None)
-    for verb, function, help_line in (
-        ("placed", _cmd_placed, "Confirm microphone placement at the pending pose."),
-        ("stop", _cmd_stop, "Stop the current run."),
-        ("status", _cmd_status, "Show run progress and the current microphone prompt."),
-        ("wait", _cmd_wait, "Wait for the run to finish and bank its round packet."),
-    ):
-        command = sub.add_parser(verb, parents=[timeout_args] if verb == "wait" else [], help=help_line, description=help_line)
-        _connection_args(command)
-        command.add_argument("--run", required=True, help="run id returned by run")
-        if verb == "placed":
-            command.add_argument("--pose", type=int, help="expected pending pose number")
-        command.set_defaults(func=function)
     apply = sub.add_parser("apply", help="apply the named banked candidate")
     _connection_args(apply)
     apply.add_argument("fingerprint", help="banked candidate fingerprint")
@@ -444,20 +176,14 @@ def build_parser() -> argparse.ArgumentParser:
     show = sub.add_parser("show", help=show_help, description=show_help)
     show.add_argument("round", metavar="<round-id|path>", help="a banked round id from list, or a round directory")
     show.set_defaults(func=_cmd_show)
-    catalog_help = ("List the measurement presets: what each plays, and per layout its poses, the outputs its "
-                    "driver poses play on this speaker, and one level's captures and seconds.")
-    catalog = sub.add_parser("presets", help=catalog_help, description=catalog_help)
-    catalog.add_argument("--json", action="store_true", help="answer as JSON, as every verb does")
-    catalog.set_defaults(func=_cmd_presets)
     return parser
 
 
 #: The speaker's local state the tuning CLIs read, each resolved at call time.
 LOCAL_STATE_PATHS = (topology_path, baseline_profile_state_path, household_mic_path)
 
-#: The verbs that read none of it: each only calls the speaker's web service. ``stop`` ends a sounding run,
-#: so the guard never stands in front of it.
-NO_STATE_VERBS = ("placed", "stop", "status", "apply")
+#: The verbs that read none of it: each only calls the speaker's web service.
+NO_STATE_VERBS = ("apply",)
 
 
 def refuse_unreadable_state(command: str, no_state: Collection[str] = (), *, next_call: NextCall | None = None) -> int | None:
@@ -476,12 +202,9 @@ def main(argv: Sequence[str] | None = None, *, opener: Any | None = None) -> int
     args = parser.parse_args(argv)
     if args.command == "reset" and args.keep_timing and args.program not in (None, "speaker"):
         parser.error("--keep-timing requires resetting everything or --program speaker")
-    if args.command in ("run", "trial") and args.dry_run and not is_loopback_name(urlsplit(args.base_url).hostname or ""):
-        from jasper.active_speaker.crossover_v2.refusal_copy import REASON_REGISTRY  # lazy: refused run copy
-        return failed(EXIT_REFUSED, "dry_run_requires_local_host", REASON_REGISTRY["dry_run_requires_local_host"].message)
     if (refused := refuse_unreadable_state(args.command, NO_STATE_VERBS)) is not None:
         return refused
-    if args.command in ("list", "show", "presets"):
+    if args.command in ("list", "show"):
         return int(args.func(args))
     client = WizardClient(
         host_header=args.hostname,

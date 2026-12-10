@@ -16,7 +16,7 @@ from jasper.active_speaker.measurement_programs import (
     RUNNABLE_PROGRAMS, available_presets,
     first_plan, offered_here, preset,
 )
-from jasper.active_speaker.tuning_calls import BIN as _BIN, PRESCRIBER, ROUND, program_call, tune_call
+from jasper.active_speaker.tuning_calls import PRESCRIBER, program_call, tune_call
 from jasper.active_speaker.tuning_docs import reading_order
 from jasper.identity.reader import (
     CROSSOVER_PAGE_PATH,
@@ -58,7 +58,7 @@ def _design_lines(round_dir: str, set_id: str) -> tuple[str, ...]:
             " so measure no new room round unless the speaker, the seats or the microphone moved.",
             f"Preview: {tune_call('check', '<document.json>', '--preview', *on, installed=True)}",
             f"Bank: {tune_call('save', '<document.json>', *on, installed=True)}",
-            f"Trial: {program_call(ROUND, 'trial', '<fingerprint>', installed=True)}")
+            f"Trial: {tune_call('measure', '--tune', '<id>', installed=True)}")
 
 
 def _declared_components(design_draft: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -178,7 +178,7 @@ def build_tuning_handoff_prompt(binding: Mapping[str, Any], program_id: str) -> 
         entry["description"],
         *((PROGRAM_NOTES[program_id],) if program_id in PROGRAM_NOTES else ()),
         *(_design_lines(design["round_dir"], design["set_id"]) if design else (
-            f"Run: sudo {_BIN}/{ROUND} run --program {first.preset} --layout {first.layout}",)),
+            f"Run: {tune_call('measure', '--program', first.preset, '--layout', first.layout, installed=True)}",)),
         "",
         f"Use existing SSH access to {hostname}; ask for a login only if access is missing.",
         f"Where tuning stands: {status}",

@@ -33,7 +33,7 @@ from jasper.active_speaker.round_view_artifacts import ARTIFACT_BY_VIEW, BOOKKEE
 from jasper.audio_measurement.gating import NEAR_FIELD_EXEMPT
 from jasper.audio_measurement.interference_nulls import FEATURE_MIN_DEEP_POSITIONS
 from jasper.audio_measurement.piston import NEAR_FIELD_MAX_DISTANCE_M
-from jasper.cli import crossover_prescriber, round as round_cli, tune
+from jasper.cli import crossover_prescriber, tune
 
 
 @pytest.mark.parametrize("actual,expected", [
@@ -280,7 +280,7 @@ def test_the_prompt_points_at_status_the_catalog_and_the_contract(program, round
     """Where tuning stands, what the agent can ask and what a document may write (#5928 TB6), each
     a call its tool's own parser accepts; the contract evaluates its bounds on the latest round.
     See ADR-0437."""
-    parsers = {tuning_calls.TUNE: tune.build_parser(), **{module.PROG: module.build_parser() for module in (crossover_prescriber, round_cli)}}
+    parsers = {tuning_calls.TUNE: tune.build_parser(), crossover_prescriber.PROG: crossover_prescriber.build_parser()}
     prompt = th.build_tuning_handoff_prompt(
         {"latest_round_dir": round_dir, "room_round": room_round, "bass_round": room_round}, program)
     design = room_round if program in (mp.PURPOSE_ROOM, mp.PURPOSE_BASS) else None
@@ -291,15 +291,16 @@ def test_the_prompt_points_at_status_the_catalog_and_the_contract(program, round
             _sudo, path, *argv = shlex.split(command)
             args = vars(parsers[Path(path).name].parse_args(argv))
             calls.append((Path(path).name, args["command"], args.get("program") or args.get("section"),
-                          args.get("round"), args.get("set")))
+                          args.get("round") or args.get("tune"), args.get("set")))
     on = (design["round_dir"], design["set_id"]) if design else (round_dir, None)
-    assert [call for call in calls if call[0] != round_cli.PROG] == [
+    assert [call for call in calls if call[1] != "measure"] == [
         *(((tuning_calls.TUNE, "check", None, *on), (tuning_calls.TUNE, "save", None, *on))
           if design else ()),
         (crossover_prescriber.PROG, "status", None, None, None), (tuning_calls.TUNE, "view", program, None, None),
         (tuning_calls.TUNE, "schema", _first_section(program), *on)]
     if program in (mp.PURPOSE_ROOM, mp.PURPOSE_BASS):
-        assert [call[1] for call in calls if call[0] == round_cli.PROG] == ["trial" if design else "run"]
+        # A design trials its tune by id; a measurement runs the preset the page offers first.
+        assert [bool(call[3]) for call in calls if call[1] == "measure"] == [bool(design)]
 
 
 @pytest.mark.parametrize("next_action,room,bass", [
@@ -321,9 +322,9 @@ def test_the_binding_names_the_in_room_set_room_and_bass_design_on(next_action, 
 
 
 def test_run_help_names_every_registry_pose_set(capsys):
-    """``jasper-round run --help`` names every preset its ``--program`` takes (#5632 F11)."""
+    """``jts-tune measure --help`` names every preset its ``--program`` takes (#5632 F11)."""
     with pytest.raises(SystemExit):
-        round_cli.main(["run", "--help"])
+        tune.main(["measure", "--help"])
     words = set(re.split(r"[\s,()]+", capsys.readouterr().out))
     assert set(mp.available_presets()) <= words
 
