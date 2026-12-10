@@ -21,6 +21,7 @@ import pytest
 from jasper.active_speaker import baseline_profile
 from jasper.active_speaker.applied_identity import applied_identity
 from jasper.active_speaker.commissioning_coordinator import build_commissioning_view
+from jasper.active_speaker.tuning_calls import tune_call
 from jasper.platform.json_fields import parse_utc_iso
 from tests.active_speaker_fixtures import mono_output_topology
 from tests.test_active_speaker_commissioning_coordinator import _applied_anchor
@@ -390,7 +391,7 @@ def test_the_bank_lists_candidates_but_leaves_the_tournament_shortlist_unstaged(
         "delay_role": "tweeter",
     }
     assert all("measurable" not in record for record in listed.values())
-    assert "jasper-round run --help" in payload["next_commands"]
+    assert tune_call("measure", "--help", installed=True) in payload["next_commands"]
     assert not any(" stage " in command for command in payload["next_commands"])
 
 
