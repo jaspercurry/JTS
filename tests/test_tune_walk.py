@@ -304,8 +304,10 @@ def test_a_forecast_on_an_applied_tune_that_no_longer_loads_is_refused(tmp_path,
 def test_a_fit_sets_its_one_section_of_an_existing_document(tmp_path, monkeypatch, capsys):
     """``fit … --out`` on a document: its own section is set, the wrapper and every other section stay, and the
     answer lists the sections the file now holds; a file that is no document is refused and left as it was."""
+    from tests.test_tune_fit_topology import _with_corner_evidence  # lazy: that module imports this one
     _speaker(tmp_path, monkeypatch, mono_output_topology())
     _first_speaker_round(tmp_path)
+    _with_corner_evidence(tmp_path)
     room = _bank_room_round(tmp_path, _FEATURED)
     speaker = _status(capsys)["stages"]["speaker"]["round"]
     document = tmp_path / "tune.json"
