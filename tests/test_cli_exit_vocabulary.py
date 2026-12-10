@@ -30,7 +30,7 @@ from jasper.active_speaker.crossover_v2.refusal_copy import refusal_copy_for
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
 from jasper.active_speaker.round_view_artifacts import CATALOG
 from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable
-from jasper.cli import _refusal, _run_request, crossover_prescriber, round as round_cli, round_views
+from jasper.cli import _refusal, _run_request, crossover_prescriber, round as round_cli, round_views, tune_document
 from jasper.cli import tune
 from tests.active_speaker_fixtures import deny_reading
 from tests.crossover_v2_banked_round import (
@@ -159,7 +159,7 @@ def test_a_refusal_carries_the_registry_action_of_its_code_else_its_reason(reaso
 
 
 def test_a_missing_round_refuses_with_its_registry_action(tmp_path, capsys):
-    assert crossover_prescriber.main(["contract", "--round", str(tmp_path / "no-such-round")]) == _refusal.EXIT_UNREADABLE
+    assert tune.main(["schema", "--round", str(tmp_path / "no-such-round")]) == _refusal.EXIT_UNREADABLE
     assert json.loads(capsys.readouterr().out)["next_action"]["id"] == "name_round"
 
 
@@ -267,9 +267,9 @@ _REFUSING_ARGV: dict[str, Callable[[Path, pytest.MonkeyPatch], list[str]]] = {
     "jasper.cli.angle_capture": lambda tmp, mp: [
         "serve", "--attest-rig-clear", "--hostname", "jts.local", "--settle-s", "-1",
     ],
-    "jasper.cli.crossover_prescriber": lambda tmp, mp: [
-        "contract", "--round", str(tmp / "absent-round"),
-    ],
+    # status refuses nothing but a speaker state this user cannot read.
+    "jasper.cli.crossover_prescriber": lambda tmp, mp: (
+        deny_reading(mp, *(resolve() for resolve in round_cli.LOCAL_STATE_PATHS)), ["status"])[1],
     "jasper.cli.round": lambda tmp, mp: [
         "run", "--poses", "not-a-layout",
     ],
@@ -361,7 +361,7 @@ def test_a_verb_that_reads_no_local_state_runs_for_a_user_who_cannot_read_it(
     ("jasper.cli.round", ["reset", "--program", "rear", "--keep-timing"], (2, None)),
     ("jasper.cli.round", ["run", "--dry-run", "--base-url", "http://speaker.example"],
      (_refusal.EXIT_REFUSED, "dry_run_requires_local_host")),
-    ("jasper.cli.crossover_prescriber", ["judge", "doc.json", "--vary", "a=1"], (2, None)),
+    ("jasper.cli.tune", ["check", "doc.json", "--vary", "a=1"], (2, None)),
 ])
 def test_an_argument_error_comes_before_the_state_refusal(
     module_name: str, argv: list[str], expected: tuple[int, str | None],
@@ -378,8 +378,8 @@ def test_an_argument_error_comes_before_the_state_refusal(
 
 
 @pytest.mark.parametrize("module_name,verb", [
-    ("jasper.cli.crossover_prescriber", "judge"),
-    ("jasper.cli.crossover_prescriber", "compose"),
+    ("jasper.cli.tune", "check"),
+    ("jasper.cli.tune", "save"),
     ("jasper.cli.round", "reset"),
 ])
 def test_document_failures_use_the_shared_contract(module_name, verb, tmp_path, monkeypatch, capsys):
@@ -393,10 +393,12 @@ def test_document_failures_use_the_shared_contract(module_name, verb, tmp_path, 
                                 "sections": {}, "rationale": "Test a refusal."}))
     module = importlib.import_module(module_name)
     if verb != "reset":
-        monkeypatch.setattr(module, "saved_base", refuse)
+        monkeypatch.setattr(tune_document, "saved_base", refuse)
     assert module.main([verb, *([] if verb == "reset" else [str(path)])]) == _refusal.EXIT_REFUSED
     printed = capsys.readouterr()
-    assert json.loads(printed.out) == {
+    answer = json.loads(printed.out)
+    answer["detail"].pop("next", None)
+    assert answer == {
         "status": "refused", "reason": error.code, "code": error.code,
         "detail": {"section": error.section, "error": error.error, "evidence": error.evidence},
         "next_action": refusal_copy_for(error.code)[1],
@@ -705,7 +707,7 @@ def test_no_success_answer_or_artifact_carries_the_failure_status(view_answer: _
 def _prescription_argv(verb: str, *extra: str, room: bool = False) -> Callable[[pytest.FixtureRequest, Path], list[str]]:
     def argv(request: pytest.FixtureRequest, root: Path) -> list[str]:
         banked, read = request.getfixturevalue("base"), request.getfixturevalue("evidence")
-        request.getfixturevalue("monkeypatch").setattr(crossover_prescriber, "_document_evidence", lambda *args: read)
+        request.getfixturevalue("monkeypatch").setattr(tune_document, "_document_evidence", lambda *args: read)
         sections = {"room": room_document(filters=[{"freq": 277, "q": 1, "gain": -3}])} if room else None
         path = root / "prescription.json"
         path.write_text(json.dumps(prescription(banked.fingerprint, sections)))
@@ -754,7 +756,8 @@ def _presets_argv(request: pytest.FixtureRequest, root: Path) -> list[str]:
 #: The tools whose answers are not views, and one success per answer each
 #: gives, by its ``ANSWER_SCHEMAS`` row. A room preview reads no take, so the
 #: ``--take`` its rows name must not reach their subjects.
-_OTHER_TOOLS = {"jasper-round": round_cli, "jasper-crossover-prescriber": crossover_prescriber}
+_OTHER_TOOLS = {"jasper-round": round_cli, "jasper-crossover-prescriber": crossover_prescriber,
+                **dict.fromkeys(tune_document.VERBS, tune)}
 _OTHER_ANSWERS: dict[str, Callable[[pytest.FixtureRequest, Path], list[str]]] = {
     "jasper-round list": lambda request, root: ["list"],
     "jasper-round show": lambda request, root: ["show", str(bank_measure_round(root))],
@@ -771,14 +774,13 @@ _OTHER_ANSWERS: dict[str, Callable[[pytest.FixtureRequest, Path], list[str]]] = 
     "jasper-round apply": _round_argv(["apply", "a" * 64]),
     "jasper-round reset": _round_argv(["reset", "--program", "speaker", "--keep-timing"]),
     "jasper-round presets": _presets_argv,
-    "jasper-crossover-prescriber contract": lambda request, root: ["contract"],
     "jasper-crossover-prescriber status": lambda request, root: ["status"],
-    "jasper-crossover-prescriber judge": _prescription_argv("judge"),
-    "jasper-crossover-prescriber compose": _prescription_argv("compose"),
-    "jasper-crossover-prescriber judge --preview": _prescription_argv(
-        "judge --preview", "--take", "no-such-take", room=True),
-    "jasper-crossover-prescriber judge --preview --vary": _prescription_argv(
-        "judge --preview", "--take", "no-such-take", "--vary", "room.sides.mono[0].gain=-3,-6", "--out-dir", "grid",
+    "schema": lambda request, root: ["schema"],
+    "check": _prescription_argv("check"),
+    "save": _prescription_argv("save"),
+    "check --preview": _prescription_argv("check --preview", "--take", "no-such-take", room=True),
+    "check --preview --vary": _prescription_argv(
+        "check --preview", "--take", "no-such-take", "--vary", "room.sides.mono[0].gain=-3,-6", "--out-dir", "grid",
         room=True),
 }
 #: The subject and parameters a receipt states, by row, for the rows whose case fixes both (ADR-0389).
@@ -799,17 +801,20 @@ def test_every_other_tuning_answer_carries_the_view_envelope(
 ) -> None:
     """``jasper-round`` and the prescriber answer as a view does, naming only what they read (ADR-0387)."""
 
-    prog, verb = row.split()[:2]
+    prog, *words = row.split()
+    tool = _OTHER_TOOLS[prog]
+    verb = prog if tool is tune else words[0]
     monkeypatch.setattr(bundles, "sessions_dir", lambda: tmp_path / "sessions")
     monkeypatch.chdir(tmp_path)
-    assert _OTHER_TOOLS[prog].main(_OTHER_ANSWERS[row](request, tmp_path)) == _refusal.EXIT_OK
+    assert tool.main(_OTHER_ANSWERS[row](request, tmp_path)) == _refusal.EXIT_OK
     answer = json.loads(capsys.readouterr().out)
     assert (answer["view"], answer["schema"]) == (verb, ANSWER_SCHEMAS[row])
     assert isinstance(answer["subject"], dict) and isinstance(answer["parameters"], dict)
     assert "take_ids" not in answer["subject"]
     assert "status" not in answer
     assert row not in _OTHER_ENVELOPES or (answer["subject"], answer["parameters"]) == _OTHER_ENVELOPES[row]
-    assert row not in CATALOG or answer.keys() - _ENVELOPE <= set(CATALOG[row].answer_fields)
+    named = f"{round_views.PROG} {row}" if tool is tune else row
+    assert named not in CATALOG or answer.keys() - _ENVELOPE <= set(CATALOG[named].answer_fields)
 
 
 def _unanalysed_room_argv(request: pytest.FixtureRequest, root: Path) -> list[str]:

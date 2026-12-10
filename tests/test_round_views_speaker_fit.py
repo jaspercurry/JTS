@@ -724,11 +724,11 @@ def test_a_base_that_does_not_reopen_refuses_by_its_code_and_the_packet_still_bu
     write_manifest(root, groups=[speaker])
     assert tune.main(["view", "speaker-fit", str(root), "--set", "speaker-set"]) == round_views.EXIT_UNREADABLE
     fit = json.loads(capsys.readouterr().out)
-    assert crossover_prescriber.main(["contract", "--round", str(root)]) == crossover_prescriber.EXIT_UNREADABLE
+    assert tune.main(["schema", "--round", str(root)]) == round_views.EXIT_UNREADABLE
     contract = json.loads(capsys.readouterr().out)
     assert (fit["status"], fit["code"], contract["status"], contract["reason"]) == ("unreadable", code) * 2
-    assert crossover_prescriber.main(["contract", "--round", str(root), "--section", "room"]) == crossover_prescriber.EXIT_OK
-    assert "schema" in json.loads(capsys.readouterr().out)["sections"]["room"]
+    assert tune.main(["schema", "room", "--round", str(root)]) == round_views.EXIT_OK
+    assert "fields" in json.loads(capsys.readouterr().out)
     packet = write_round_packet(root, str(directory / "run_manifest.json"), [])
     digests = packet[EVIDENCE_KEY]["contracts"]
     assert ([entry["reason_summary"] for entry in packet["fits"]], packet["limits"]["speaker-set"], digests.pop("speaker")) == (

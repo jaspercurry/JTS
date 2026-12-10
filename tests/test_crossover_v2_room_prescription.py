@@ -59,8 +59,8 @@ from jasper.active_speaker.crossover_v2.room_prescription import (
 from jasper.active_speaker.round_bank import bank_round
 from jasper.active_speaker.round_bookkeeping import run_bookkeeping
 from jasper.platform.biquad import PeqFilter
-from jasper.cli import crossover_prescriber as cli
 from jasper.cli import tune
+from jasper.platform.id_prefix import ID_AMBIGUOUS
 
 from tests.crossover_v2_banked_round import SEAT_GRID_HZ, bank_seat_round
 from tests.run_manifest_fixture import IN_ROOM_CLEARED, manifest_set, write_manifest
@@ -355,7 +355,7 @@ def test_a_cut_past_the_spread_floor_is_disclosed_not_refused(sides, disclosed):
 
 
 @pytest.mark.parametrize("preview", [False, True])
-def test_room_judge_requires_a_set_on_a_two_set_round(tmp_path, capsys, preview):
+def test_room_check_requires_a_set_on_a_two_set_round(tmp_path, capsys, preview):
     root = tmp_path / "candidates"
     base = publish_authored_candidate(replace(_candidate(), analysis={"measurement_status": "unmeasured"}), root=root)
     round_dir = bank_seat_round(tmp_path)
@@ -366,12 +366,17 @@ def test_room_judge_requires_a_set_on_a_two_set_round(tmp_path, capsys, preview)
     path = tmp_path / "prescription.json"
     path.write_text(json.dumps({"kind": "jts_prescription", "schema": 1, "base": base.fingerprint,
                                 "rationale": "room", "sections": {"room": _document()}}))
-    assert cli.main(["judge", str(path), "--round", str(round_dir), "--root", str(root),
-                     *(["--preview"] if preview else [])]) == 1
+    assert tune.main(["check", str(path), "--round", str(round_dir), "--root", str(root),
+                      *(["--preview"] if preview else [])]) == 1
     answer = json.loads(capsys.readouterr().out)
     assert (answer["code"], answer["detail"]["section"]) == ("set_required", "room")
     assert answer["detail"]["evidence"]["sets"] == [{"set_id": f"set-{i}", "candidate_id": f"candidate-{i}",
                                                     "role": "summed", "take_count": 0} for i in range(2)]
+    # A start both sets share names neither: the refusal lists them to pick from.
+    assert tune.main(["check", str(path), "--round", str(round_dir), "--root", str(root), "--set", "set-"]) == 1
+    refused = json.loads(capsys.readouterr().out)
+    assert (refused["code"], refused["detail"]["matches"]) == (ID_AMBIGUOUS, ["set-0", "set-1"])
+    assert refused["detail"]["next"][0]["call"].split()[:2] == ["jasper-round", "show"]
 
 
 @pytest.mark.parametrize("named_set", [False, True])
@@ -388,10 +393,10 @@ def test_a_banked_round_that_banked_no_room_says_so(tmp_path, capsys, named_by, 
                                 "rationale": "room", "sections": {"room": _document()}}))
     named = str(round_dir if named_by == "bank" else round_inputs(round_dir).session_dir)
     flags = ["--set", resolve_set(round_inputs(round_dir)).set_id] if named_set else []
-    assert cli.main(["contract", "--round", named, "--section", "room", *flags]) == 0
-    served = json.loads(capsys.readouterr().out)["sections"]["room"]
+    assert tune.main(["schema", "room", "--round", named, *flags]) == 0
+    served = json.loads(capsys.readouterr().out)
     assert (served["status"], served["reason"]) == ("unavailable", ROOM_NOT_BANKED)
-    assert cli.main(["judge", str(path), "--round", named, "--root", str(root), *flags]) == 1
+    assert tune.main(["check", str(path), "--round", named, "--root", str(root), *flags]) == 1
     answer = json.loads(capsys.readouterr().out)
     assert (answer["code"], answer["detail"]["section"], answer["next_action"]["id"]) == (
         ROOM_NOT_BANKED, "room", "measure_room")
@@ -402,8 +407,8 @@ def test_a_multi_set_round_that_banks_no_room_is_not_asked_for_a_set(tmp_path, c
     round_dir = bank_seat_round(tmp_path)
     write_manifest(round_dir, program="speaker", groups=[manifest_set([], set_id=f"set-{i}") for i in range(2)])
     (round_dir / "packet.json").write_text(json.dumps({"schema": ROUND_PACKET_SCHEMA, "room": []}))
-    assert cli.main(["contract", "--round", str(round_dir), "--section", "room"]) == 0
-    served = json.loads(capsys.readouterr().out)["sections"]["room"]
+    assert tune.main(["schema", "room", "--round", str(round_dir)]) == 0
+    served = json.loads(capsys.readouterr().out)
     assert (served["status"], served["reason"]) == ("unavailable", ROOM_NOT_BANKED)
 
 
@@ -438,21 +443,21 @@ def _rerun(capsys: pytest.CaptureFixture[str], bank: Path, view: str, *flags: st
 
 def _prescribe(tmp_path: Path, capsys: pytest.CaptureFixture[str], bank: Path, argv: list[str], sha: str,
                sections: dict[str, Any] | None = None) -> tuple[int, Any]:
-    """One ``jasper-crossover-prescriber`` call on ``bank`` with ``sections``, else a room document answering
+    """One ``jts-tune`` document call on ``bank`` with ``sections``, else a room document answering
     ``sha``, a fresh base candidate beside it: its exit code and answer."""
     root = tmp_path / f"candidates {len(list(tmp_path.glob('candidates *')))}"
     base = publish_authored_candidate(replace(_candidate(), analysis={"measurement_status": "unmeasured"}), root=root)
     path = tmp_path / f"{root.name}.json"
     path.write_text(json.dumps({"kind": "jts_prescription", "schema": 1, "base": base.fingerprint, "rationale": "room",
                                 "sections": sections or {"room": _document(filters=[], sha256=sha)}}))
-    code = cli.main([argv[0], str(path), "--round", str(bank), "--root", str(root), *argv[1:]])
+    code = tune.main([argv[0], str(path), "--round", str(bank), "--root", str(root), *argv[1:]])
     return code, json.loads(capsys.readouterr().out)
 
 
 def test_a_one_set_room_round_is_filed_and_served_by_its_set_whether_it_is_named_or_not(tmp_path, capsys):
     """The bank files a one-set round's room views under no set name, and the round's set names them
-    all the same: a re-run of room or room-grade files where the bank does, and judge, its preview,
-    compose and room-grade answer with --set and without, as a bass document's preview does (ADR-0421)."""
+    all the same: a re-run of room or room-grade files where the bank does, and check, its preview,
+    save and room-grade answer with --set and without, as a bass document's preview does (ADR-0421)."""
     bank = _bank_room_round(tmp_path)
     (set_id, view), = _banked_room_views(bank).items()
     assert view.name == "room.json"
@@ -461,7 +466,7 @@ def test_a_one_set_room_round_is_filed_and_served_by_its_set_whether_it_is_named
         for flags in ([], ["--set", set_id]):
             assert _rerun(capsys, bank, name, *flags) == filed
     sha = json.loads(view.read_text())["room_median_sha256"]
-    for argv in (["judge", "--preview"], ["judge"], ["compose"]):
+    for argv in (["check", "--preview"], ["check", "--detail"], ["save", "--detail"]):
         for flags in ([], ["--set", set_id]):
             code, answer = _prescribe(tmp_path, capsys, bank, [*argv, *flags], sha)
             assert code == 0, answer
@@ -469,10 +474,11 @@ def test_a_one_set_room_round_is_filed_and_served_by_its_set_whether_it_is_named
             if "--preview" not in argv:
                 assert answer["packet_contracts"]["contract_current"] is True
     for flags in ([], ["--set", set_id]):
-        code, answer = _prescribe(tmp_path, capsys, bank, ["judge", "--preview", *flags], sha,
+        code, answer = _prescribe(tmp_path, capsys, bank, ["check", "--preview", *flags], sha,
                                   sections={"bass": _bass_descriptor().payload()})
         assert code == 0, answer
-        assert (answer["subject"]["set_id"], answer["preview"]["room_median_sha256"]) == (set_id, sha)
+        preview = json.loads(Path(answer["out"]).read_text())["preview"]
+        assert (answer["subject"]["set_id"], preview["room_median_sha256"]) == (set_id, sha)
 
 
 def test_a_two_set_room_round_is_filed_and_served_by_the_set_named_and_asks_for_one_when_none_is(tmp_path, capsys):
@@ -483,22 +489,22 @@ def test_a_two_set_room_round_is_filed_and_served_by_the_set_named_and_asks_for_
     served = {}
     for set_id, sha in shas.items():
         assert _rerun(capsys, bank, "room", "--set", set_id) == views[set_id]
-        code, answer = _prescribe(tmp_path, capsys, bank, ["judge", "--preview", "--set", set_id], sha)
+        code, answer = _prescribe(tmp_path, capsys, bank, ["check", "--preview", "--set", set_id], sha)
         assert code == 0, answer
-        served[set_id] = answer["preview"]["room_median_sha256"]
-        assert cli.main(["contract", "--round", str(bank), "--section", "room", "--set", set_id]) == 0
-        assert json.loads(capsys.readouterr().out)["sections"]["room"]["status"] == "available"
+        served[set_id] = json.loads(Path(answer["out"]).read_text())["preview"]["room_median_sha256"]
+        assert tune.main(["schema", "room", "--round", str(bank), "--set", set_id]) == 0
+        assert json.loads(capsys.readouterr().out)["status"] == "available"
     assert served == shas
-    assert cli.main(["contract", "--round", str(bank), "--section", "room"]) == 0
-    served_room = json.loads(capsys.readouterr().out)["sections"]["room"]
+    assert tune.main(["schema", "room", "--detail", "--round", str(bank)]) == 0
+    served_room = json.loads(capsys.readouterr().out)["contract"]
     assert (served_room["status"], served_room["reason"]) == ("unavailable", SET_REQUIRED)
-    code, refused = _prescribe(tmp_path, capsys, bank, ["judge"], next(iter(shas.values())))
+    code, refused = _prescribe(tmp_path, capsys, bank, ["check"], next(iter(shas.values())))
     assert (code, refused["code"]) == (1, SET_REQUIRED)
     assert served_room["detail"]["sets"] == refused["detail"]["evidence"]["sets"]
     assert {row["set_id"] for row in served_room["detail"]["sets"]} == set(shas)
-    code, answer = _prescribe(tmp_path, capsys, bank, ["judge", "--set", next(iter(shas))], next(iter(shas.values())))
+    code, answer = _prescribe(tmp_path, capsys, bank, ["check", "--set", next(iter(shas))[:6]], next(iter(shas.values())))
     assert code == 0, answer
-    assert answer["packet_contracts"]["contract_current"] is True
+    assert (answer["subject"]["set_id"], answer["contract_current"]) == (next(iter(shas)), True)
 
 
 @pytest.mark.parametrize("filters,code", [
@@ -522,14 +528,16 @@ def test_room_preview_reports_margins_and_residual_without_banking(tmp_path, cap
                                 "rationale": "room", "sections": {"room": _document(
                                     filters=filters, sha256=room_median_sha256(median))}}))
     before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
-    assert cli.main(["judge", str(path), "--round", str(round_dir), "--root", str(root), "--preview"]) == (1 if code else 0)
+    assert tune.main(["check", str(path), "--round", str(round_dir), "--root", str(root), "--preview"]) == (1 if code else 0)
     answer = json.loads(capsys.readouterr().out)
-    assert before == {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+    out = Path(answer.get("out", tmp_path))
+    assert before == {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file() and p != out}
     if code:
         assert answer["code"] == code
         return
     assert "ok" not in answer and answer["banked"] is answer["adopted"] is False
-    preview = answer["preview"]
+    preview = json.loads(out.read_text())["preview"]
+    assert answer["summary"] == preview["summary"]
     response = 20 * np.log10(np.abs(chain_response(filters, np.array(preview["freqs_hz"]))))
     side = preview["sides"]["mono"]
     np.testing.assert_allclose(side["composed_db"], response, atol=1e-10)
@@ -603,7 +611,7 @@ def test_room_prescription_and_preview_follow_the_measured_floor(tmp_path, freq_
     assert preview["freqs_hz"][-1] == raw["ceiling_hz"]
 
 
-@pytest.mark.parametrize("verb", ["judge", "compose"])
+@pytest.mark.parametrize("verb", ["check", "save"])
 @pytest.mark.parametrize("measured_base", [None, "same", "different"])
 def test_document_room_section_uses_selected_median_and_keeps_basis(tmp_path, capsys, verb, measured_base):
     root = tmp_path / "candidates"
@@ -623,12 +631,12 @@ def test_document_room_section_uses_selected_median_and_keeps_basis(tmp_path, ca
         "kind": "jts_prescription", "schema": 1, "base": base.fingerprint, "rationale": "room",
         "sections": {"room": _document(sha256=room_median_sha256(median))},
     }))
-    args = [verb, str(document), "--round", str(round_dir), "--set", set_id, "--root", str(root)]
-    assert cli.main(args) == 0
+    args = [verb, str(document), "--detail", "--round", str(round_dir), "--set", set_id, "--root", str(root)]
+    assert tune.main(args) == 0
     answer = json.loads(capsys.readouterr().out)
     assert answer["resolution"]["room"] == "document"
-    assert len(banked_candidates(root=root)) == (1 if verb == "judge" else 2)
-    if verb == "judge":
+    assert len(banked_candidates(root=root)) == (1 if verb == "check" else 2)
+    if verb == "check":
         room = answer["sections"]["room"]
         assert room["kind"] == ROOM_PRESCRIPTION_KIND
         assert room["sides"]["mono"] == ACCEPTED_FILTERS

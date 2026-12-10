@@ -566,7 +566,7 @@ def test_a_rear_round_packets_one_comparison_for_the_whole_batch(tmp_path, banke
     assert (muted["changed"], muted["change_family"]) == (["rear_muted"], "mute")
     assert variant["change_family"] == "band_edge"
     assert variant["changed"] == ["rear.bass.filters.0.parameters.freq"]
-    # A rear section's program charge is judge --preview's to report (#5909).
+    # A rear section's program charge is check --preview's to report (#5909).
     assert [set(row) for row in entry["candidates"]] == [{
         "candidate_id", "set_id", "role", "changed", "change_family", "section_reason",
         "level_db", "repeats", "positions", "across_positions", "rear_score"}] * len(entry["candidates"])

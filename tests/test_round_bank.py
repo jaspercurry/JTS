@@ -576,7 +576,7 @@ def test_a_round_answers_with_the_packet_its_bank_stored(tmp_path, monkeypatch, 
 
 
 @pytest.mark.parametrize("named_by", ["bank", "bundle"])
-@pytest.mark.parametrize("verb", ["status", "judge"])
+@pytest.mark.parametrize("verb", ["status", "check"])
 @pytest.mark.parametrize("stale", [False, True], ids=["current", "stale"])
 def test_a_banked_round_says_whether_its_stored_contracts_are_current(tmp_path, capsys, stale, verb, named_by):
     """A contract code change can move the contracts from the ones the bank stored (ADR-0371)."""
@@ -596,17 +596,18 @@ def test_a_banked_round_says_whether_its_stored_contracts_are_current(tmp_path, 
     document.write_text(json.dumps({"kind": "jts_prescription", "schema": 1, "base": base.fingerprint,
                                     "rationale": "none", "sections": {}}))
     named = banked.path if named_by == "bank" else round_inputs(banked.path).session_dir
+    main = crossover_prescriber.main if verb == "status" else tune.main
     argv = ["status", str(named)] if verb == "status" else [
-        "judge", str(document), "--round", str(named), "--root", str(root)]
+        "check", str(document), "--detail", "--round", str(named), "--root", str(root)]
 
-    assert crossover_prescriber.main(argv) == 0
+    assert main(argv) == 0
     assert json.loads(capsys.readouterr().out)["packet_contracts"] == {
         "contract_current": not stale, "stored": packet[EVIDENCE_KEY]["contracts"], "now": now}
 
 
-@pytest.mark.parametrize("verb", ["contract", "judge", "status"])
+@pytest.mark.parametrize("verb", ["schema", "check", "status"])
 def test_a_prescriber_verb_takes_a_banked_round_by_its_id_as_by_its_directory(tmp_path, monkeypatch, capsys, verb):
-    """One verb for each round argument: ``contract --round``, ``judge --round`` and status's positional."""
+    """One verb for each round argument: ``schema --round``, ``check --round`` and status's positional."""
     monkeypatch.setattr("jasper.active_speaker.bundles.sessions_dir", lambda: tmp_path / "sessions")
     monkeypatch.chdir(tmp_path)
     session, state = _live_session(tmp_path)
@@ -618,12 +619,13 @@ def test_a_prescriber_verb_takes_a_banked_round_by_its_id_as_by_its_directory(tm
     document = tmp_path / "prescription.json"
     document.write_text(json.dumps({"kind": "jts_prescription", "schema": 1, "base": base.fingerprint,
                                     "rationale": "none", "sections": {}}))
-    argv = {"contract": ["contract", "--round"], "status": ["status"],
-            "judge": ["judge", str(document), "--root", str(root), "--round"]}[verb]
+    argv = {"schema": ["schema", "--round"], "status": ["status"],
+            "check": ["check", str(document), "--root", str(root), "--round"]}[verb]
+    main = crossover_prescriber.main if verb == "status" else tune.main
 
     answers = []
     for ref in (banked.path.name, str(banked.path)):
-        assert crossover_prescriber.main([*argv, ref]) == 0
+        assert main([*argv, ref]) == 0
         answers.append(json.loads(capsys.readouterr().out))
 
     assert answers[0] == answers[1]

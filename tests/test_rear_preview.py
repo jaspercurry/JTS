@@ -26,7 +26,7 @@ from jasper.audio_measurement.analysis import band_levels_from_magnitude, smooth
 from jasper.audio_measurement.band_ladders import LATE_ENERGY_BAND_HZ, LEVEL_BANDS_HZ
 from jasper.audio_measurement.evidence_reasons import REASON_COVERAGE_SHORT, REASON_GAP_NOT_CONFIDENT
 from jasper.audio_measurement.rear_evidence import confident_arrival_gap_s, gradient_residual_db, magnitude_db
-from jasper.cli import crossover_prescriber
+from jasper.cli import tune, tune_document
 from jasper.cli._refusal import EXIT_UNREADABLE
 from tests.test_active_speaker_measured_crossover_candidate import _candidate
 from tests.active_speaker_fixtures import _active_topology, full_band_rear_document, rear_seed_document
@@ -46,23 +46,24 @@ def cardioid_box(monkeypatch):
     cabinet of front woofer 0, tweeter 1 and rear woofer 2, and its applied
     tune, the ``saved`` base a preview composes its document on."""
     preset, topology = _rear_pair("mono")
-    monkeypatch.setattr(crossover_prescriber, "load_output_topology", lambda: topology)
+    monkeypatch.setattr(tune_document, "load_output_topology", lambda: topology)
     saved = BankedCandidate(_candidate(preset=preset, rear_calibration=_rear_document()), "", "", Path())
-    monkeypatch.setattr(crossover_prescriber, "saved_base", lambda: (saved, None))
+    monkeypatch.setattr(tune_document, "saved_base", lambda: (saved, None))
 
 
 def _preview(tmp_path, capsys, sections, root=None, extra=()):
     path = tmp_path / "document.json"
     path.write_text(json.dumps(document("saved", sections)))
-    status = crossover_prescriber.main([
-        "judge", "--preview", str(path), *(["--round", str(root)] if root else []), *extra,
+    status = tune.main([
+        "check", str(path), "--preview", *(["--round", str(root)] if root else []), *extra,
     ])
     answer = json.loads(capsys.readouterr().out)
     assert (status == 0) == ("status" not in answer)
     assert not {"ok", "error"} & answer.keys()
     if answer.get("code") == "evidence_unreadable":
         assert status == EXIT_UNREADABLE
-    return answer
+    # One preview's whole body is its file; a grid's are its variants' files.
+    return {**json.loads(Path(answer["out"]).read_text()), **answer} if answer.get("out") else answer
 
 
 def test_grid_writes_complete_documents_and_full_previews(tmp_path, capsys):
@@ -87,7 +88,7 @@ def test_grid_writes_complete_documents_and_full_previews(tmp_path, capsys):
             assert variant["sections"]["rear_calibration"]["rear"][branch]["gain_db"] == row["values"][axis_path]
         full = json.loads(path.with_suffix(".preview.json").read_text())
         single = _preview(tmp_path, capsys, variant["sections"], root)
-        assert full == {key: value for key, value in single.items() if key not in ("view", "subject", "parameters")}
+        assert full == {key: single[key] for key in full}
         assert row["program_charge_db"] == full["program_charge_db"]
         for key, position in row["positions"].items():
             source = full["preview"]["positions"][key]
@@ -132,7 +133,7 @@ def test_bad_grid_path_refuses_the_call_without_writing(tmp_path, capsys):
 @pytest.mark.parametrize("extra", [["--preview"], ["--out-dir", "proposals"]])
 def test_grid_requires_preview_and_out_dir(extra):
     with pytest.raises(SystemExit) as caught:
-        crossover_prescriber.main(["judge", "seed.json", "--vary", "room.gain=1,2", *extra])
+        tune.main(["check", "seed.json", "--vary", "room.gain=1,2", *extra])
     assert caught.value.code == 2
 
 
@@ -249,7 +250,7 @@ def test_preview_refusals(tmp_path, capsys, monkeypatch, case, code):
     if case == "invalid":
         section["sample_rate_hz"] = 44100
     if case == "no_rear_output":
-        monkeypatch.setattr(crossover_prescriber, "load_output_topology",
+        monkeypatch.setattr(tune_document, "load_output_topology",
                             lambda: _active_topology("mono", "active_2_way"))
     root = None if case in ("both", "no_round") else (
         rear_round(tmp_path) if case == "summed" else pair_round(tmp_path))
@@ -271,7 +272,7 @@ def test_the_preview_answers_the_program_charge_judge_answers(tmp_path, capsys, 
     root = pair_round(tmp_path)
     document = full_band_rear_document({}, {"gain_db": -0.84, "inverted": True, "delay_ms": 1.14})
     preview = _preview(tmp_path, capsys, {"rear_calibration": {**document, "rear_muted": rear_muted}}, root)
-    assert crossover_prescriber.main(["judge", str(tmp_path / "document.json"), "--round", str(root)]) == 0
+    assert tune.main(["check", str(tmp_path / "document.json"), "--round", str(root)]) == 0
     assert preview["program_charge_db"] == json.loads(capsys.readouterr().out)["program_charge_db"]
     assert (preview["program_charge_db"] > 0) == (not rear_muted)
 

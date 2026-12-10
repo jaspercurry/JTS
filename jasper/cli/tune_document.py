@@ -7,6 +7,7 @@ tune it banks (ADR-0460)."""
 from __future__ import annotations
 
 import argparse
+import shlex
 import json
 import math
 from collections import Counter
@@ -233,7 +234,8 @@ def _cmd_schema(args: argparse.Namespace) -> int:
                   "next": [*([_next("schema", first, *on, why="one section's fields, bounds and an example")] if first else []), check]}
     else:
         contract = section_contract(contracts, section)
-        fields = {"section": section, **(dict(contract) if args.detail else _short_section(section, contract)), "next": [check]}
+        fields = {"section": section, **({"contract": contract} if args.detail else _short_section(section, contract)),
+                  "next": [check]}
     return answer("schema", schema=ANSWER_SCHEMAS["schema"], subject=read,
                   parameters={"section": section, "detail": args.detail}, line="", **fields)
 
@@ -487,7 +489,8 @@ def run(args: argparse.Namespace) -> int:
             args.set = named_set_id(round_inputs(Path(args.round)), args.set)
         return int(args.func(args))
     except RoundSetRefused as exc:
-        return failed(EXIT_REFUSED, exc.reason, exc.detail)
+        pick = {"call": shlex.join([ROUND, "show", args.round]), "why": "the round's sets, to name one"}
+        return failed(EXIT_REFUSED, exc.reason, {**exc.detail, "next": [pick]}, code=exc.reason)
     except (CrossoverEvidencePacketError, OSError, ValueError) as exc:
         return failed(EXIT_UNREADABLE, evidence_code(exc), str(exc))
 
