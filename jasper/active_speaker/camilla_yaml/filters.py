@@ -77,7 +77,7 @@ class ProgramHeadroomExhausted(ActiveSpeakerConfigError):
     def __init__(self, charge_db: float) -> None:
         super().__init__(f"program headroom {charge_db:g} dB exceeds {MAX_PROGRAM_HEADROOM_DB:g} dB")
         self.charge_db = charge_db
-        self.evidence = {"program_headroom_spent_db": charge_db, "max_program_headroom_db": MAX_PROGRAM_HEADROOM_DB,
+        self.evidence = {"value": charge_db, "limit": MAX_PROGRAM_HEADROOM_DB, "unit": "dB",
                          "binding": PROGRAM_HEADROOM_BINDING}
 
 

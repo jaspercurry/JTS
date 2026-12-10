@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from jasper.web import correction_crossover_v2_state as v2state
 
+import argparse
 import json
 import shlex
 from copy import deepcopy
@@ -66,7 +67,12 @@ from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossover
 from jasper.active_speaker.tuning_calls import tune_call
 from jasper.cli import tune, tune_document
 from jasper.active_speaker.tuning_status import read_round
-from jasper.cli._refusal import EXIT_REFUSED
+from jasper.cli._refusal import EXIT_REFUSED, speaker_refused, tune_answers
+from jasper.active_speaker.crossover_declaration import CrossoverBelowDeclaredFloor, assert_crossover_honours_declared_floor
+from jasper.active_speaker.crossover_v2.refusal_copy import CrossoverV2Refused
+from jasper.platform.driver_gain import DRIVER_TRIM_MIN_DB
+from jasper.web.correction_runtime import refusal_envelope
+from tests.test_crossover_declaration import _preset as _floor_preset, _region as _floor_region
 from tests.active_speaker_fixtures import bank_applied_fixture, empty_protection, mono_output_topology
 from tests.test_active_speaker_measured_crossover_candidate import (
     _acoustic_rear_document, _candidate, _rear_document, _room_correction,
@@ -426,8 +432,7 @@ def test_composition_judges_the_charge_the_emitted_graph_applies(bank, evidence,
             compile_candidate_config(replace(base.candidate, linearization={"woofer": {"filters": chain}}),
                                      playback_device="null")
         assert caught.value.failure_detail()["evidence"] == {
-            "program_headroom_spent_db": pytest.approx(emitted.value.charge_db), "max_program_headroom_db": 40.0,
-            "binding": "program_headroom"}
+            "value": pytest.approx(emitted.value.charge_db), "limit": 40.0, "unit": "dB", "binding": "program_headroom"}
         return
     child = judge_prescription_document(raw, base=base, evidence=evidence)
     graph = yaml.safe_load(compile_candidate_config(child, playback_device="null"))
@@ -1322,3 +1327,68 @@ def test_cli_names_missing_round_separately_from_read_faults(base, bank, tmp_pat
     answer = json.loads(capsys.readouterr().out)
     assert answer["code"] == expected
     assert len(banked_candidates(root=bank)) == 1
+
+
+def _below_the_apply_floor(**_):
+    """The apply door's floor refusal, as the speaker answers it and ``jts-tune apply`` prints it."""
+    with pytest.raises(CrossoverBelowDeclaredFloor) as refused:
+        assert_crossover_honours_declared_floor(_floor_preset(_floor_region(fc_hz=2250.0), floor_hz=2500.0))
+    answer = refusal_envelope(CrossoverV2Refused(str(refused.value), code=refused.value.reason,
+                                                 issues=refused.value.issues))
+    return lambda: speaker_refused(EXIT_REFUSED, refused.value.reason, answer, next_call=None), 2250.0, 2500.0
+
+
+def _sections(base, evidence, sections, value, limit, **over):
+    """A document whose ``sections`` one door refuses, as ``jts-tune`` prints a document refusal."""
+    with pytest.raises(PrescriptionDocumentRefused) as refused:
+        judge_prescription_document(document(base.fingerprint, sections), base=base, evidence=replace(evidence, **over))
+    return (lambda: tune_document._document_failure(argparse.Namespace(round=None, root=None, set=None), refused.value),
+            value, limit)
+
+
+def _slope(base, evidence, **_):
+    sources = deepcopy(dict(evidence.sources))
+    sources["draft"]["manual_settings"]["drivers"][1]["recommended_highpass_slope_db_per_octave"] = 24
+    return _sections(base, evidence, {"topology": {"fc_hz": 2000, "order": 2, "basis_artifacts": ["fc.json"]}},
+                     12.0, 24.0, sources=sources)
+
+
+def _headroom(evidence, bank, **_):
+    base = publish_authored_candidate(replace(_candidate(), analysis={"measurement_status": "unmeasured"}), root=bank)
+    boost = {"biquad_type": "Peaking", "freq": 100.0, "q": 1.0, "gain": 45.0}
+    with pytest.raises(ProgramHeadroomExhausted) as emitted:
+        compile_candidate_config(replace(base.candidate, linearization={"woofer": {"filters": [boost]}}),
+                                 playback_device="null")
+    return _sections(base, evidence, {"driver": driver_document([{"role": "woofer", **boost}], dict(evidence.packet))},
+                     emitted.value.charge_db, 40.0)
+
+
+def _driver(filters, value, limit, **pins):
+    return lambda base, evidence, **_: _sections(
+        base, evidence, {"driver": driver_document(filters, dict(evidence.packet), **pins)}, value, limit)
+
+
+def _bass(change, value, limit):
+    return lambda base, evidence, bass_packet, **_: _sections(
+        base, evidence, {"bass": {**bass_document(bass_packet), **change}}, value, limit)
+
+
+@pytest.mark.parametrize("case", [
+    _bass({"detector_lowpass_hz": 250.0}, 250.0, 200.0),
+    _bass({"linkwitz_transform": {"source_hz": 60.0, "source_q": 2.0, "target_hz": 30.0, "target_q": 0.7}}, 2.0, 1.5),
+    _slope,
+    _driver([{"role": "tweeter", "biquad_type": "Peaking", "freq": 1000.0, "q": 1.0, "gain": 2.0}], 1000.0, 1600.0),
+    _driver([], 1.0, 0.0, pinned_trim_db={"tweeter": 1.0}),
+    _driver([], -100.0, DRIVER_TRIM_MIN_DB, pinned_trim_db={"tweeter": -100.0}),
+    _headroom,
+    _below_the_apply_floor,
+], ids=["bass_detector", "bass_linkwitz", "slope", "passband", "trim_above", "trim_below", "headroom", "apply_floor"])
+def test_a_refusal_that_compares_a_number_prints_the_number_and_its_limit(base, bank, evidence, bass_packet, case, capsys):
+    """#6400: a refusal gives the number that failed beside the limit it failed."""
+    render, value, limit = case(base=base, bank=bank, evidence=evidence, bass_packet=bass_packet)
+    with tune_answers():
+        assert render() == EXIT_REFUSED
+    printed = json.loads(capsys.readouterr().out)
+    assert (printed["failed"]["value"], printed["failed"]["limit"]) == (pytest.approx(value), pytest.approx(limit))
+    if case is _below_the_apply_floor:
+        assert [shlex.split(entry["call"])[-2:] for entry in printed["next"]] == [["schema", "topology"]]

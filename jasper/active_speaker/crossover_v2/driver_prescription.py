@@ -467,7 +467,9 @@ def check_driver_bounds(
                 f"filter {position} boosts at {freq:.1f} Hz, below the {role}'s own "
                 f"declared band {lo:.1f}-{hi:.1f} Hz",
                 role=role,
-                freq_hz=freq,
+                value=freq,
+                limit=lo,
+                unit="Hz",
                 passband_hz=[lo, hi],
             )
         at = {"role": role, "filter": position, "freq_hz": freq}
@@ -674,8 +676,9 @@ def _parse_pinned_trim(
                 "and 0 dB: a per-driver trim attenuates, and the emitted graph "
                 "refuses a positive per-driver gain",
                 role=role,
-                pinned_trim_db=db,
-                floor_db=DRIVER_TRIM_MIN_DB,
+                value=db,
+                limit=0.0 if db > 0.0 else DRIVER_TRIM_MIN_DB,
+                unit="dB",
             )
         out[role] = db
     return tuple(sorted(out.items()))

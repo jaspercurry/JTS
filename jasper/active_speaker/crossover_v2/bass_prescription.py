@@ -90,7 +90,7 @@ def read_bass_prescription(raw: Any, *, evidence: Mapping[str, Any]) -> BassPres
                                                        if key != "round_id"}
                                                       if isinstance(raw, Mapping) else raw)
     except DynamicBassDescriptorError as exc:
-        refuse(exc.reason, str(exc), field=exc.field)
+        refuse(exc.reason, str(exc), field=exc.field, **exc.breach)
     bound = _bound(evidence)
     round_id = bound.get("round_id")
     lower = max(BASS_BANDS_HZ[0][0], descriptor["delta_highpass_hz"])
