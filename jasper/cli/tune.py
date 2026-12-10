@@ -8,13 +8,10 @@ from __future__ import annotations
 
 import argparse
 import sys
+from types import ModuleType
 from typing import NoReturn, Sequence
 
 from jasper.active_speaker.tuning_calls import TUNE
-from jasper.cli import (
-    round_views, tune_apply, tune_docs, tune_document, tune_facts, tune_fit, tune_note, tune_run, tune_setup,
-    tune_status,
-)
 from jasper.cli._refusal import (
     EXIT_UNREADABLE, ArgumentRefused, failed, refuse_unreadable, refuse_unreadable_state, tune_answers,
 )
@@ -50,19 +47,80 @@ class _Parser(argparse.ArgumentParser):
         self.exit(EXIT_UNREADABLE)
 
 
-def build_parser(*, resolve_rounds: bool = True) -> argparse.ArgumentParser:
+#: Each verb in ``--help``'s order: the module group that builds and runs it, and its ``--help`` line, which
+#: this table owns. A call imports only its own verb's group: most groups import the numeric stack (#6400).
+_VERBS = {
+    "status": ("status", "where tuning stands and the calls to make next; writes nothing"),
+    "view": ("view", "the analysis views; with no name, the list of them"),
+    "schema": ("document", "what a prescription document may write; with a section, its fields and bounds"),
+    "check": ("document", "judge every section of a document; --preview predicts it"),
+    "save": ("document", "judge, prove and bank one tune"),
+    "fit": ("fit", "fit a stage's filters to a brief; the answer prints the whole brief it used"),
+    "plan": ("run", "the runs this speaker can measure; with a run, its preflight and price. Plays nothing."),
+    "measure": ("run", "start a run; it returns at once, except an arm run, which returns when it ends"),
+    "wait": ("run", "wait until the run needs the person or ends, or the timeout passes; then say which"),
+    "facts": ("facts", "a banked round's measured facts, one stage at a time"),
+    "apply": ("apply", "load a banked tune on the speaker, reset one stage, or undo the last apply"),
+    "setup": ("setup", "first-time steps: the microphone's calibration, the rig geometry, and what Save to "
+                       "speaker applies"),
+    "note": ("note", "append one line to the speaker's notes, for the next session; status shows the last ones"),
+    "docs": ("docs", "list the tuning Skill's pages, or print one; reads no speaker state"),
+}
+#: The groups whose parsers resolve a round id.
+_RESOLVES_ROUNDS = frozenset({"status", "view", "document", "fit", "facts"})
+
+
+def _group(name: str) -> ModuleType:
+    if name == "status":
+        from jasper.cli import tune_status  # lazy: import cost
+        return tune_status
+    if name == "view":
+        from jasper.cli import round_views  # lazy: import cost
+        return round_views
+    if name == "document":
+        from jasper.cli import tune_document  # lazy: import cost
+        return tune_document
+    if name == "fit":
+        from jasper.cli import tune_fit  # lazy: import cost
+        return tune_fit
+    if name == "run":
+        from jasper.cli import tune_run  # lazy: import cost
+        return tune_run
+    if name == "facts":
+        from jasper.cli import tune_facts  # lazy: import cost
+        return tune_facts
+    if name == "apply":
+        from jasper.cli import tune_apply  # lazy: import cost
+        return tune_apply
+    if name == "setup":
+        from jasper.cli import tune_setup  # lazy: import cost
+        return tune_setup
+    if name == "note":
+        from jasper.cli import tune_note  # lazy: import cost
+        return tune_note
+    from jasper.cli import tune_docs  # lazy: import cost
+    return tune_docs
+
+
+def build_parser(*, resolve_rounds: bool = True, only: str | None = None) -> argparse.ArgumentParser:
+    """Every verb's parser; with ``only``, that verb's group alone, and each other verb listed by name."""
     parser = _Parser(prog=TUNE, description="The speaker tuning program: `status` says where tuning stands; `view` reads measured rounds; `schema`, `check` and `save` write a prescription document; `fit` fits room filters to a brief; `plan`, `measure` and `wait` run a measurement; `apply` loads a tune.")
     sub = parser.add_subparsers(dest="verb", required=True)
-    tune_status.add_parser(sub, resolve_rounds=resolve_rounds)
-    round_views.add_parser(sub, resolve_rounds=resolve_rounds)
-    tune_document.add_parsers(sub, resolve_rounds=resolve_rounds)
-    tune_fit.add_parsers(sub, resolve_rounds=resolve_rounds)
-    tune_run.add_parsers(sub)
-    tune_facts.add_parser(sub, resolve_rounds=resolve_rounds)
-    tune_apply.add_parsers(sub)
-    tune_setup.add_parser(sub)
-    tune_note.add_parser(sub)
-    tune_docs.add_parser(sub)
+    wanted = _VERBS[only][0] if only in _VERBS else None
+    for verb, (group, line) in _VERBS.items():
+        if verb in sub.choices:
+            continue
+        if only is None or group == wanted:
+            module = _group(group)
+            add = getattr(module, "add_parsers", None) or module.add_parser
+            if group in _RESOLVES_ROUNDS:
+                add(sub, resolve_rounds=resolve_rounds)
+            else:
+                add(sub)
+        else:
+            sub.add_parser(verb, help=line)
+    for choice in sub._choices_actions:
+        choice.help = _VERBS[choice.dest][1]
     return parser
 
 
@@ -72,32 +130,28 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 def _main(argv: Sequence[str] | None) -> int:
+    words = sys.argv[1:] if argv is None else list(argv)
+    only = next((word for word in words if not word.startswith("-")), "")
     # Resolving a round id reads the round store, which faults for a user the
     # speaker's state is closed to: the guard runs before that parse.
-    parser = build_parser(resolve_rounds=False)
+    parser = build_parser(resolve_rounds=False, only=only)
     args = parser.parse_args(argv)
-    if args.verb in tune_document.VERBS and (usage := tune_document.usage_error(args)):
+    group = _VERBS[args.verb][0]
+    module = _group(group)
+    if (usage_error := getattr(module, "usage_error", None)) is not None and (usage := usage_error(args)):
         parser.error(usage)
-    if args.verb == tune_status.VERB and (usage := tune_status.usage_error(args)):
-        parser.error(usage)
-    if args.verb in tune_apply.VERBS and args.keep_timing and args.reset not in tune_apply.TIMED_RESETS:
+    if group == "apply" and args.keep_timing and args.reset not in module.TIMED_RESETS:
         parser.error("--keep-timing needs --reset speaker or --reset all")
-    again = ((TUNE, *(sys.argv[1:] if argv is None else argv)), "runs the same call as root")
-    if (refused := refuse_unreadable_state(args.command, (*round_views.NO_STATE_VERBS, *tune_run.NO_STATE_VERBS, *tune_setup.NO_STATE_VERBS, *tune_docs.NO_STATE_VERBS), next_call=again)) is not None:
+    again = ((TUNE, *words), "runs the same call as root")
+    if (refused := refuse_unreadable_state(args.command, getattr(module, "NO_STATE_VERBS", ()), next_call=again)) is not None:
         return refused
     try:
-        args = build_parser().parse_args(argv)
+        args = build_parser(only=only).parse_args(argv)
     except PermissionError as exc:
         return refuse_unreadable(exc, next_call=again)
-    if args.verb in (tune_status.VERB, tune_setup.VERB, tune_note.VERB, tune_docs.VERB):
+    if group in ("status", "setup", "note", "docs"):
         return int(args.func(args))
-    if args.verb in (*tune_document.VERBS, *tune_fit.VERBS):
-        return tune_document.run(args)
-    if args.verb == tune_facts.VERB:
-        return tune_facts.run(args)
-    if args.verb in tune_apply.VERBS:
-        return tune_apply.run(args)
-    return tune_run.run(args) if args.verb in tune_run.VERBS else round_views.run(args)
+    return int(_group("document" if group == "fit" else group).run(args))
 
 
 if __name__ == "__main__":
