@@ -6,7 +6,11 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -15,6 +19,7 @@ from jasper.active_speaker.tuning_calls import tune_call
 from jasper.cli import _refusal, tune, tune_docs
 
 SKILL_MD = tune_docs.SKILL_DIR / "SKILL.md"
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_the_list_names_every_page_in_the_skill_folder(capsys):
@@ -57,3 +62,14 @@ def test_the_skill_page_stays_inside_its_budget():
     """ADR-0463: under 200 lines and at most 9,500 bytes."""
     blob = SKILL_MD.read_bytes()
     assert len(blob) <= 9500 and blob.count(b"\n") < 200
+
+
+@pytest.mark.parametrize("words", [("--help",), ("docs",), ("note", "--help"), ("setup", "--help"), ("bogus",)])
+def test_a_call_that_needs_no_numeric_stack_imports_none(words):
+    """ADR-0226: a call pays only for its own verb; on a Pi the numeric stack costs about 1.5 s a call (#6400)."""
+    probe = ("import runpy, sys\nsys.argv = ['jts-tune', *sys.argv[1:]]\n"
+             "try:\n    runpy.run_module('jasper.cli.tune', run_name='__main__')\nexcept SystemExit:\n    pass\n"
+             "sys.stderr.write(repr(sorted({'numpy', 'scipy'} & set(sys.modules))))\n")
+    ran = subprocess.run([sys.executable, "-c", probe, *words], cwd=ROOT, capture_output=True, text=True, timeout=60,
+                         env={**os.environ, "PYTHONPATH": str(ROOT)})
+    assert ran.stderr.splitlines()[-1] == "[]"
