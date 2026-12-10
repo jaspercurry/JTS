@@ -26,7 +26,7 @@ from jasper.audio_measurement.room_boundary import ROOM_FLOOR_HZ
 from jasper.audio_measurement.seat_figures import spread_rms_db
 from jasper.audio_measurement.room_limits import (
     ROOM_BOOST_MAX_DIP_DB, ROOM_BOOST_PRESENCE_MIN_FRACTION, ROOM_MAX_FILTER_BOOST_DB, ROOM_MAX_FILTERS_PER_SIDE,
-    ROOM_MAX_TOTAL_BOOST_DB, ROOM_PEQ_Q_MAX, ROOM_PEQ_Q_MIN, spatial_support,
+    ROOM_MAX_TOTAL_BOOST_DB, ROOM_PEQ_Q_MAX, ROOM_PEQ_Q_MIN, boost_cap_db, spatial_support,
 )
 from jasper.active_speaker.crossover_v2.room_selection import select_seat_takes
 from jasper.active_speaker.crossover_v2.room_views import (
@@ -250,8 +250,6 @@ _TAPER = [{"freq": 250.0, "q": 1.0, "gain": 4.0}, {"freq": 282.0, "q": 8.0, "gai
     pytest.param([{"freq": NULL_HZ, "q": 4.0, "gain": 3.0}], {}, BOOST_NOT_ADMITTED,
                  {"filter": 0, "reason": "dip_too_deep"}, ROOM_BOOST_MAX_DIP_DB, "dB", None,
                  id="boost_into_an_interference_null"),
-    pytest.param(_TAPER, {"dip_hz": 250.0}, TAPER_VIOLATED, {"side": "mono"}, None, "dB", None,
-                 id="composed_boost_open_at_the_ceiling"),
 ])
 def test_a_taste_rule_is_accepted_with_an_advisory_carrying_its_number(
         filters, median_knobs, code, at, limit, unit, value):
@@ -307,6 +305,31 @@ def test_the_composed_grid_is_the_denser_of_the_supplied_axis_and_the_sweep(supp
     in_band = [f for f in supplied if _GRID_BAND[0] <= f <= _GRID_BAND[1]]
     grid = composed_grid(_GRID_BAND, supplied)
     assert list(grid) == (pytest.approx(in_band) if dense else pytest.approx(list(np.geomspace(*_GRID_BAND, 512))))
+
+
+@pytest.mark.parametrize("sides", [
+    pytest.param({"mono": _TAPER}, id="mono"),
+    pytest.param({"left": _TAPER, "right": [{"freq": 320.0, "q": 8.0, "gain": 4.0}]}, id="stereo"),
+])
+def test_the_taper_advisory_is_one_per_side_at_its_own_worst_bin(sides):
+    """A composed boost open at the ceiling: each side is reported once, at the bin where its
+    composed response sits furthest over the tapered cap, with that bin's response and cap."""
+    median = read_room_median(_room_median(dip_hz=250.0))
+    prescription = read_room_prescription(_document(sides=sides), room_median=median,
+                                          room_median_sha256=MEDIAN_SHA256, round_id="round-7", sides=tuple(sides))
+    preview = preview_room_prescription(_document(sides=sides), room_median=median,
+                                        room_median_sha256=MEDIAN_SHA256, round_id="round-7", sides=tuple(sides))
+    taper = {entry.at["side"]: entry for entry in prescription.advisories if entry.code == TAPER_VIOLATED}
+    assert set(taper) == set(sides)
+    for side, entry in taper.items():
+        freq = entry.at["freq_hz"]
+        composed = 20.0 * np.log10(np.abs(chain_response(sides[side], np.array([freq]))))[0]
+        assert (entry.value, entry.limit, entry.unit) == (
+            pytest.approx(composed), pytest.approx(float(boost_cap_db(freq, CEILING_HZ))), "dB")
+        assert entry.value - entry.limit == pytest.approx(-min(preview["sides"][side]["boost_margin_db"]))
+        assert entry.value - entry.limit > ROOM_COMPOSED_TOLERANCE_DB
+    if len(sides) == 2:
+        assert taper["left"].at["freq_hz"] != taper["right"].at["freq_hz"]
 
 
 @pytest.mark.parametrize("sides,disclosed", [

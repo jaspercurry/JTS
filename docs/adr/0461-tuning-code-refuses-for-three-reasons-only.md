@@ -6,7 +6,10 @@
   per-filter and per-side boost caps and the spatial boost admission no longer refuse; they advise.
   Supersedes (partial)
   [ADR-0369](0369-the-gating-v2-and-room-correction-regime-plans-are-archived.md) §2: the room boost
-  caps report against `admit_boost`'s evidence; they no longer enforce it.
+  caps report against `admit_boost`'s evidence; they no longer enforce it. Supersedes (partial)
+  [ADR-0256](0256-the-room-ceiling-follows-the-applied-tunes-trusted-floor-and-room-correction-is-per-cabinet.md)
+  §4: "nothing corrects above the ceiling" is no longer enforced; a room filter above the ceiling
+  is accepted with a `filter_outside_region` advisory.
 
 ## Context
 

@@ -94,7 +94,7 @@ FILTER_MALFORMED = "filter_malformed"
 FILTER_COUNT_EXCEEDED = "filter_count_exceeded"
 FILTER_OUTSIDE_REGION = "filter_outside_region"
 FILTER_Q_OUT_OF_RANGE = "filter_q_out_of_range"
-#: The room door raises these two from this shared vocabulary; this door
+#: The room door reports these two as advisories (ADR-0461); this door
 #: refuses every boost as :data:`BOOST_ROUTE_UNAVAILABLE` instead.
 FILTER_BOOST_TOO_HIGH = "filter_boost_too_high"
 COMPOSED_BOOST_EXCEEDED = "composed_boost_exceeded"

@@ -377,10 +377,10 @@ def _room(raw: Mapping[str, Any], persistence: Mapping[str, Any],
         ADVISORY_THRESHOLDS_KEY: {key: value for key, value in format_["advisory_thresholds"].items()
                                   if not isinstance(value, str)},
     }
-    result["bounds"].update(band_hz=None, ceiling_hz=None, ceiling_source=None,
-                            freqs_hz=None, cut_floor_db=None, boost_cap_db=None,
-                            taper_knee_hz=None, spatial_support=None, sides=sides,
-                            admit_boost=None)
+    result["bounds"].update(ceiling_hz=None, ceiling_source=None, freqs_hz=None,
+                            spatial_support=None, sides=sides)
+    result[ADVISORY_THRESHOLDS_KEY].update(band_hz=None, cut_floor_db=None, boost_cap_db=None,
+                                           taper_knee_hz=None, admit_boost=None)
     if raw.get("code") == SET_REQUIRED:
         return {**result, **unavailable(SET_REQUIRED, {"sets": raw["sets"]})}
     try:
@@ -391,12 +391,14 @@ def _room(raw: Mapping[str, Any], persistence: Mapping[str, Any],
     features = persistence.get("features")
     result["persistence_status"] = "evaluated" if isinstance(features, list) else "not_evaluated"
     result["bounds"].update(
-        band_hz=list(median.band_hz), ceiling_hz=median.ceiling_hz,
+        ceiling_hz=median.ceiling_hz,
         ceiling_source=median.ceiling_source, ceiling_provenance=dict(ceiling),
         freqs_hz=median.freqs_hz.tolist(),
-        taper_knee_hz=rl.taper_knee_hz(median.ceiling_hz),
         spatial_support=rl.spatial_support(median.n_positions),
         level_reference_db=median.level_reference_db,
+    )
+    result[ADVISORY_THRESHOLDS_KEY].update(
+        band_hz=list(median.band_hz), taper_knee_hz=rl.taper_knee_hz(median.ceiling_hz),
         **room_analysis_bounds(median, persistence),
     )
     return result

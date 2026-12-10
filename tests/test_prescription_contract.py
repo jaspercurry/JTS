@@ -73,10 +73,10 @@ PLAIN_PROGRAMS = programs_for_topology(mono_output_topology())
 
 
 @pytest.mark.parametrize("layout,rear,digest", [
-    ("mono", False, "e3a71b68a0fdfd86d328fd6a7a9cb8202b52879634351c73dd492ed2a7b1520a"),
-    ("mono", True, "30b0a7f9b6df2f8110dc9f0d5df33406e66eee1d5645f630c9845870bee4d77b"),
-    ("stereo", False, "d89542f2c6d8202c19c71ca8e131f76eca8475614eb46bd87f0500e0b696a240"),
-    ("stereo", True, "1a9a941c7838be77e8599b236b98101f21e8839ca1ccbc88d3334586939ff1e1"),
+    ("mono", False, "150be1e0e4b393a2cdfe24e0b9b67b01fe3e7484d4da69247a9a6e25e4990842"),
+    ("mono", True, "fcacdc84567198f63c6e273af8abdaff8973025647840047499d332dc13433b8"),
+    ("stereo", False, "ceb217b933e1f8a626dbf067d8b1bcb725f998bb6ad2fd638f80f10c3d4b3082"),
+    ("stereo", True, "5cf0909b8473a21912ad5bd8d5304d8f53c4d0001ef1a88cb423ecb8ce24e6f0"),
 ])
 def test_contracts_publish_only_the_boxes_programs(round_bank, monkeypatch, capsys, layout, rear, digest):
     preset = _rear_pair(layout)[0].to_dict() if rear else _two_way_preset(layout)
@@ -200,15 +200,15 @@ def test_room_curves_and_feature_admission_use_the_medians_grid_and_the_judge(po
     assert (advisory["max_filters_per_side"], advisory["max_total_boost_db"]) == (
         limits.ROOM_MAX_FILTERS_PER_SIDE, limits.ROOM_MAX_TOTAL_BOOST_DB)
     np.testing.assert_array_equal(bounds["freqs_hz"], median.freqs_hz)
-    np.testing.assert_array_equal(bounds["cut_floor_db"], limits.cut_floor_db(
+    np.testing.assert_array_equal(advisory["cut_floor_db"], limits.cut_floor_db(
         median.spread_db, median.freqs_hz, median.ceiling_hz,
     ))
-    np.testing.assert_array_equal(bounds["boost_cap_db"], limits.boost_cap_db(median.freqs_hz, median.ceiling_hz))
-    assert bounds["taper_knee_hz"] == limits.taper_knee_hz(median.ceiling_hz)
+    np.testing.assert_array_equal(advisory["boost_cap_db"], limits.boost_cap_db(median.freqs_hz, median.ceiling_hz))
+    assert advisory["taper_knee_hz"] == limits.taper_knee_hz(median.ceiling_hz)
     assert advisory["q_range"] == [limits.ROOM_PEQ_Q_MIN, limits.ROOM_PEQ_Q_MAX]
     assert bounds["q_range"] == [EVALUABLE_Q_MIN, EVALUABLE_Q_MAX]
     assert bounds["spatial_support"] == limits.spatial_support(positions)
-    for finding in bounds["admit_boost"]:
+    for finding in advisory["admit_boost"]:
         expected = limits.admit_boost(finding["freq_hz"], freqs_hz=median.freqs_hz,
                                      median_db=median.median_db, deviations_db=median.deviations_db,
                                      n_positions=positions).to_dict()
@@ -335,7 +335,7 @@ def test_contract_without_round_discloses_missing_evidence_and_bass_defaults(cap
     contracts = answer["sections"]
     assert set(contracts) == set(PLAIN_PROGRAMS)
     assert (contracts["room"]["status"], contracts["room"]["reason"]) == ("unavailable", room.ROOM_MEDIAN_UNAVAILABLE)
-    assert contracts["room"]["bounds"]["cut_floor_db"] is None
+    assert contracts["room"]["advisory_thresholds"]["cut_floor_db"] is None
     contract = contracts["bass"]
     assert set(contract["schema"]["properties"]) == dynamic.REQUIRED_FIELDS | dynamic.OPTIONAL_FIELDS | {"round_id"}
     assert set(contract["refusal_codes"]) == {

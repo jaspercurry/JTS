@@ -675,24 +675,26 @@ Speaker
 Room
 | Name | Value | Unit | Constant or function field |
 |---|---|---|---|
-| passband | null | Hz | contract.room.bounds.band_hz |
-| floor | 20.0 | Hz | room.ROOM_FLOOR_HZ |
+| shape.freq | [1.0,23995.2] | Hz | contract.room.bounds.freq_hz |
+| shape.Q | [0.0001,1000000.0] | Q | contract.room.bounds.q_range |
 | ceiling | null | Hz | contract.room.bounds.ceiling_hz |
-| cut_Q | [1.0,8.0] | Q | contract.room.bounds.q_range |
-| filter_boost_max | 6.0 | dB | contract.room.bounds.max_filter_boost_db |
-| total_boost_max | 6.0 | dB | contract.room.bounds.max_total_boost_db |
-| cut_floor_before_spread_and_taper | -10.0 | dB | room.ROOM_MAX_CUT_DB |
-| spread_tolerance | 6.0 | dB | room.TOLERABLE_STD_DB |
-| filters_per_side | 8 | count | contract.room.bounds.max_filters_per_side |
 | filter_type | "Peaking" | type | contract.room.schema.properties.sides.additionalProperties.items.properties.biquad_type.const |
-| composed_tolerance | 0.5 | dB | contract.room.bounds.composed_tolerance_db |
-| boost_dip_max | 10.0 | dB | room.ROOM_BOOST_MAX_DIP_DB |
-| boost_dip_min | 3.0 | dB | room.ROOM_BOOST_MIN_DIP_DB |
-| boost_positions_min | 3 | count | room.ROOM_BOOST_MIN_POSITIONS |
-| boost_presence_min | 0.7 | fraction | room.ROOM_BOOST_PRESENCE_MIN_FRACTION |
-| boost_depth_agreement | 3.0 | dB | room.ROOM_BOOST_DEPTH_AGREEMENT_DB |
-| boost_width_min | 0.16666666666666666 | octaves | room.ROOM_BOOST_MIN_WIDTH_OCTAVES |
-| taper | 0.3333333333333333 | octaves | room.ROOM_TAPER_OCTAVES |
+| advisory.passband | null | Hz | contract.room.advisory_thresholds.band_hz |
+| advisory.floor | 20.0 | Hz | room.ROOM_FLOOR_HZ |
+| advisory.Q | [1.0,8.0] | Q | contract.room.advisory_thresholds.q_range |
+| advisory.filter_boost_max | 6.0 | dB | contract.room.advisory_thresholds.max_filter_boost_db |
+| advisory.total_boost_max | 6.0 | dB | contract.room.advisory_thresholds.max_total_boost_db |
+| advisory.filters_per_side | 8 | count | contract.room.advisory_thresholds.max_filters_per_side |
+| advisory.composed_tolerance | 0.5 | dB | contract.room.advisory_thresholds.composed_tolerance_db |
+| advisory.boost_dip_max | 10.0 | dB | room.ROOM_BOOST_MAX_DIP_DB |
+| advisory.boost_dip_min | 3.0 | dB | room.ROOM_BOOST_MIN_DIP_DB |
+| advisory.boost_positions_min | 3 | count | room.ROOM_BOOST_MIN_POSITIONS |
+| advisory.boost_presence_min | 0.7 | fraction | room.ROOM_BOOST_PRESENCE_MIN_FRACTION |
+| advisory.boost_depth_agreement | 3.0 | dB | room.ROOM_BOOST_DEPTH_AGREEMENT_DB |
+| advisory.boost_width_min | 0.16666666666666666 | octaves | room.ROOM_BOOST_MIN_WIDTH_OCTAVES |
+| advisory.taper | 0.3333333333333333 | octaves | room.ROOM_TAPER_OCTAVES |
+| disclosure.cut_floor_before_spread_and_taper | -10.0 | dB | room.ROOM_MAX_CUT_DB |
+| disclosure.spread_tolerance | 6.0 | dB | room.TOLERABLE_STD_DB |
 
 Bass
 | Name | Value | Unit | Constant or function field |

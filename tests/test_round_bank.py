@@ -514,8 +514,8 @@ def test_packet_keeps_program_analysis_views_limits_and_series_stats(tmp_path, r
             assert series["pose"]["kind"] == "seat"
     if purpose == "room":
         limits, = packet["limits"].values()
-        assert limits["bounds"]["freqs_hz"] and limits["bounds"]["taper_knee_hz"] is not None
-        assert len(limits["bounds"]["cut_floor_db"]) == len(limits["bounds"]["freqs_hz"])
+        assert limits["bounds"]["freqs_hz"] and limits["advisory_thresholds"]["taper_knee_hz"] is not None
+        assert len(limits["advisory_thresholds"]["cut_floor_db"]) == len(limits["bounds"]["freqs_hz"])
     index = (banked.path / INDEX_FILENAME).read_text().splitlines()
     assert f"Fingerprint: {packet['packet_fingerprint']}" in index
     for series in packet["series"]:
