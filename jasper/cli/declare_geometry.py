@@ -68,9 +68,11 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
                                              "ends at the first declared bounce (issue #3502, ADR-0427)")
     verbs = parser.add_subparsers(dest="setup_verb", required=True)
     set_parser = verbs.add_parser("set", help="store the declared rig geometry")
-    add_unit_pair(set_parser, "speaker-height", required=True, label="speaker acoustic-center height")
-    add_unit_pair(set_parser, "mic-height", required=True, label="microphone height")
-    add_unit_pair(set_parser, "distance", required=True, label="speaker-to-mic distance")
+    add_unit_pair(set_parser, "speaker-height", required=True,
+                  label="speaker acoustic-centre height, from the floor")
+    add_unit_pair(set_parser, "mic-height", required=True, label="microphone capsule height, from the floor")
+    add_unit_pair(set_parser, "distance", required=True,
+                  label="horizontal distance from the speaker's acoustic centre to the microphone capsule")
     add_unit_pair(set_parser, "ceiling-height", required=False, label="ceiling height (optional)")
     add_unit_pair(set_parser, "cabinet-back-wall", required=False, metric=MILLIMETRES,
                   label="perpendicular rear-panel centre to the wall behind the speaker (optional)")

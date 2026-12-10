@@ -228,7 +228,8 @@ class DeclaredGeometry:
         derived: dict[str, Any] = {"first_bounce_ms": round(self.first_bounce_s() * 1000, 3),
                                    "entanglement_floor_hz": round(self.entanglement_floor_hz(), 1)}
         if self.cabinet_back_wall_m is not None:
-            derived["front_panel_to_wall_m"] = self.boundary_walls()[0].get("front")
+            front = self.boundary_walls()[0].get("front")
+            derived["front_panel_to_wall_m"] = None if front is None else round(front, 4)
         return {"declared": self.to_dict(), "derived_at_declared_distance": derived}
 
 

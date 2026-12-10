@@ -19,13 +19,13 @@ can have another cause. Driver class is context, not a diagnosis by itself.
 | Excitation band, level, duration | `excitation_safety_plan.py` | Physical protection |
 | Mic calibration and capture gain | Take calibration record | SPL and magnitude interpretation |
 | Gate window | Per-take gate disclosure | Frequency range the capture can resolve |
-| Rig geometry | `jasper-declare-geometry set|show`, or the placement form on `/sound/speaker/` | Reflection-path estimate and its source |
+| Rig geometry | `jts-tune setup geometry set|show`, or the placement form on `/sound/speaker/` | Reflection-path estimate and its source |
 | Repeat spread | The round's own mark takes (ADR-0341) | Random measurement uncertainty |
 
 Geometry is useful when available: speaker acoustic-centre height, mic height,
 distance, and the optional ceiling height, cabinet-back gap, cabinet depth,
 toe-in and side wall; the earliest bounce they describe sets the derived floor
-(ADR-0427). `jasper-declare-geometry --help` lists
+(ADR-0427). `jts-tune setup geometry set --help` lists
 units. Derived floors must use each capture's own distance. An absent declaration
 is unknown, not zero. Driver centre spacings are declared with the speaker;
 waveguide coverage may exist only in operator notes; label that source instead
@@ -66,7 +66,7 @@ finish, measure a useful repeat, or try a different intervention.
 ## 2. Base and solo measurements
 
 The base contains declared routing/topology, crossover, required protection,
-trims, and applicable alignment. `jasper-basic-profile review` shows its durable
+trims, and applicable alignment. `jts-tune setup profile` shows its durable
 apply alternative; use a scoped temporary graph for measurement.
 
 A solo capture answers a driver question. A summed capture answers how branches

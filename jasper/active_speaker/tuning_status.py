@@ -14,7 +14,9 @@ from pathlib import Path
 from typing import Any
 
 from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable, evidence_code, unavailable
-from jasper.audio_measurement.household_mic import household_mic_path, read_household_mic, resolved_household_mic
+from jasper.audio_measurement.household_mic import (
+    household_mic_path, read_household_mic, resolved_household_mic, resolved_household_sensitivity,
+)
 from jasper.audio_measurement.measurement_geometry import DECLARED_GEOMETRY_UNREADABLE, load_declared_geometry
 from jasper.audio_routes.output_topology_store import load_output_topology
 from jasper.identity.reader import CROSSOVER_PAGE_PATH, SPEAKER_SETUP_PAGE_PATH, read_identity, speaker_url
@@ -34,7 +36,7 @@ from .crossover_v2.evidence_packet import (
     DERIVED_VIEWS, CrossoverEvidencePacketError, contract_currency, packet_driver_passbands_hz,
     packet_feature_classifications, round_evidence,
 )
-from .crossover_v2.refusal_copy import SETUP_CALLS
+from .crossover_v2.refusal_copy import REASON_MEASURE_SPL_CALIBRATION_REQUIRED, SETUP_CALLS
 from .crossover_v2.round_inputs import (
     RoundInputs, banked_round_of, latest_banked_rounds, recent_round_sessions, round_inputs,
 )
@@ -86,7 +88,10 @@ def _setup(*, detail: bool) -> tuple[dict[str, Any], list[dict[str, str]]]:
     setup`` writes through; and the setup call for each one missing, with what the person must give first."""
     found = resolved_household_mic()
     household = found[0] if found else read_household_mic(path=household_mic_path())
-    missing = [] if found else ["mic_calibration_unresolvable" if household else "mic_calibration_none_registered"]
+    # The run's preflight refuses without it (measure_spl_calibration_required): the same owner reads it here.
+    sensitivity = found is not None and resolved_household_sensitivity(None) is not None
+    missing = (["mic_calibration_unresolvable" if household else "mic_calibration_none_registered"] if not found
+               else [] if sensitivity else [REASON_MEASURE_SPL_CALIBRATION_REQUIRED])
     try:
         geometry = load_declared_geometry()
         declared = "none" if geometry is None else "declared"
@@ -95,7 +100,8 @@ def _setup(*, detail: bool) -> tuple[dict[str, Any], list[dict[str, str]]]:
     if geometry is None:
         missing.append(DECLARED_GEOMETRY_UNREADABLE if declared == "unreadable" else "declared_geometry_absent")
     setup: dict[str, Any] = {
-        "mic": None if household is None else {"model": household.model_key, "calibrated": found is not None},
+        "mic": None if household is None else {"model": household.model_key, "calibrated": found is not None,
+                                               "sensitivity": sensitivity},
         "geometry": declared,
     }
     if detail:

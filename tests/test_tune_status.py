@@ -25,7 +25,9 @@ from jasper.active_speaker.commissioning_coordinator import build_commissioning_
 from jasper.active_speaker.crossover_v2 import evidence_packet, round_inputs as round_inputs_mod
 from jasper.active_speaker.crossover_v2.contracts import POLARITY_INVERT
 from jasper.active_speaker.crossover_v2.evidence_packet import CLASSIFICATION_ARTIFACT
-from jasper.active_speaker.crossover_v2.refusal_copy import REASON_REGISTRY
+from jasper.active_speaker.crossover_v2.refusal_copy import (
+    REASON_MEASURE_SPL_CALIBRATION_REQUIRED, REASON_REGISTRY, SETUP_CALLS,
+)
 from jasper.active_speaker.driver_safety import DriverSafetyProfileError
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverAlignment
 from jasper.active_speaker.tuning_calls import BIN, TUNE
@@ -75,7 +77,7 @@ def bank(tmp_path, monkeypatch) -> Path:
     return root
 
 
-def _declare_setup(tmp_path: Path, monkeypatch, *, mic: bool, geometry: bool) -> None:
+def _declare_setup(tmp_path: Path, monkeypatch, *, mic: bool, geometry: bool, sensitivity: bool = True) -> None:
     """The setup facts a run needs, each declared through its owner, or absent."""
     record = tmp_path / "household_mic.json"
     record.unlink(missing_ok=True)
@@ -83,7 +85,8 @@ def _declare_setup(tmp_path: Path, monkeypatch, *, mic: bool, geometry: bool) ->
     monkeypatch.setenv("JASPER_CORRECTION_CALIBRATION_DIR", str(tmp_path / "cal"))
     monkeypatch.setattr(measurement_geometry, "DEFAULT_PATH", str(tmp_path / "geometry.json"))
     if mic:
-        save_household_mic(store_calibration(text="20 -1\n100 0\n1000 1\n", provider="manual_upload", model="other",
+        header = "Sens Factor =-1.0dB\n" if sensitivity else ""
+        save_household_mic(store_calibration(text=f"{header}20 -1\n100 0\n1000 1\n", provider="manual_upload", model="other",
                                              label="Lab mic", source="uploaded:lab.txt", sign_convention="response", root=tmp_path / "cal"))
     if geometry:
         DeclaredGeometry(speaker_height_m=0.9, mic_height_m=0.9, distance_m=1.0).save(tmp_path / "geometry.json")
@@ -645,7 +648,7 @@ def test_with_nothing_declared_the_setup_calls_come_first_and_say_what_the_perso
 def test_with_both_declared_the_setup_key_is_small_and_next_is_the_run(capsys):
     _, answer = _tune([], capsys)
 
-    assert answer["setup"] == {"mic": {"model": "other", "calibrated": True}, "geometry": "declared"}
+    assert answer["setup"] == {"mic": {"model": "other", "calibrated": True, "sensitivity": True}, "geometry": "declared"}
     assert _local(answer["next"][0]["call"]) == NEEDS_ROUND["speaker"]
 
 
@@ -655,8 +658,19 @@ def test_a_mic_whose_calibration_is_gone_is_uncalibrated_and_names_the_mic_call(
 
     _, answer = _tune([], capsys)
 
-    assert answer["setup"]["mic"] == {"model": "other", "calibrated": False}
+    assert answer["setup"]["mic"] == {"model": "other", "calibrated": False, "sensitivity": False}
     assert _setup_words(answer["next"][0]) == ["setup", "mic", "models"]
+
+
+def test_a_calibration_with_no_sensitivity_puts_the_mic_step_first_with_the_preflight_s_person_text(
+        tmp_path, monkeypatch, capsys):
+    _declare_setup(tmp_path, monkeypatch, mic=True, geometry=True, sensitivity=False)
+
+    _, answer = _tune([], capsys)
+
+    assert answer["setup"]["mic"] == {"model": "other", "calibrated": True, "sensitivity": False}
+    assert _setup_words(answer["next"][0]) == ["setup", "mic", "models"]
+    assert answer["next"][0]["person"] == SETUP_CALLS[REASON_MEASURE_SPL_CALIBRATION_REQUIRED].person
 
 
 def test_missing_setup_keeps_the_person_s_save_step_on_the_run_call(tmp_path, monkeypatch, capsys):

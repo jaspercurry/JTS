@@ -68,3 +68,11 @@ def test_the_tail_read_names_where_notes_go_then_the_last_ones_each_cut(folder, 
     assert notes["n"] == 4
     assert [line.split(" ", 1)[-1] for line in notes["latest"][:2]] == ["two", "three"]
     assert notes["latest"][2] == "..." + "x" * NOTE_CHARS
+
+
+def test_a_note_with_a_unicode_line_separator_stays_one_note(capsys):
+    _note("before after", capsys)
+
+    notes = read_notes(3)
+
+    assert (notes["n"], [line.split(" ", 1)[-1] for line in notes["latest"]]) == (1, ["before after"])

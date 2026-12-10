@@ -62,7 +62,8 @@ def read_notes(last: int) -> dict[str, Any]:
             count = sum(chunk.count(b"\n") for chunk in iter(lambda: notes.read(_CHUNK), b""))
             size = notes.tell()
             notes.seek(max(0, size - _TAIL_BYTES))
-            tail = notes.read().decode("utf-8", errors="replace").splitlines()
+            # Only a newline ends a note: splitlines() would also split one at U+2028 or a form feed.
+            tail = [line for line in notes.read().decode("utf-8", errors="replace").split("\n") if line]
     except FileNotFoundError:
         return {"path": str(path), "n": 0}
     except OSError as exc:
