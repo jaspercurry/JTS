@@ -52,6 +52,7 @@ from jasper.active_speaker.output_contract import classify_output_contract, rear
 from jasper.active_speaker.profile import SIDES_BY_LAYOUT
 from jasper.active_speaker.round_facts import sealed_advisories
 from jasper.active_speaker.round_view_artifacts import TAKES_THIS_ROUND, CatalogRow, view_rows
+from jasper.active_speaker.speaker_fit import few_position_boosts
 from jasper.active_speaker.tuning_calls import TUNE, program_call, tune_call
 from jasper.audio_measurement.bundles import BundleError
 from jasper.audio_measurement.evidence_reasons import (
@@ -391,11 +392,14 @@ def _cmd_document(args: argparse.Namespace) -> int:
                           packet_contracts=currency)
         receipts = candidate.analysis["evidence"]["prescriptions"]
         if args.verb == "check":
-            # --detail prints the receipts save banks. The door judges the bass values, not the box: the short
-            # answer adds the round's draft's box, as facts and fit bass read it.
-            sealed = {"bass": sealed_advisories(bass_enclosures(evidence.sources.get("draft") or {}))} if inputs is not None else {}
+            # --detail prints the receipts save banks. The door judges a section, not the round's evidence: the
+            # short answer adds what the fits read of it, the draft's box and the kept takes' positions.
+            sources = evidence.sources
+            held = {"bass": sealed_advisories(bass_enclosures(sources.get("draft") or {})),
+                    **({"driver": few_position_boosts(document["sections"]["driver"], sources["manifest"], args.set)}
+                       if "driver" in receipts else {})} if inputs is not None else {}
             fields["sections"] = receipts if args.detail else {
-                name: {"status": "accepted", "advisories": [*receipt.get("advisories", []), *sealed.get(name, [])],
+                name: {"status": "accepted", "advisories": [*receipt.get("advisories", []), *held.get(name, [])],
                        **{key: receipt[key] for key in ("bass_reserve_db",) if key in receipt}} for name, receipt in receipts.items()}
             fields.update(resolution=candidate.analysis["resolution"], contract_current=(currency or {}).get("contract_current"),
                           next=[_next("save", args.document, *_on(args, read), why="bank this tune")])
