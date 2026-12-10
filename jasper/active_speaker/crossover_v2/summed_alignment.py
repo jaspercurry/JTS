@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, cast
 
 import numpy as np
+import yaml
 
 from jasper.active_speaker.graph_transfer import GraphTransferError, complex_channel_transfer, filter_transfer, mixer_mapping
 from jasper.active_speaker.camilla_names import driver_baseline_gain_name, driver_delay_name
@@ -23,6 +24,7 @@ from jasper.audio_measurement.program import ExcitationProgram
 from jasper.audio_measurement.program_analysis import analyze_program_capture
 from jasper.audio_measurement.program_analysis.model import SummedAlignmentReference
 from jasper.audio_measurement.wired_capture import decode_wav_to_mono
+from jasper.audio_routes.camilla_emit import emit_delay_filter
 from jasper.platform.log_event import log_event
 from jasper.platform.speaker_layout import measurement_target_id
 
@@ -51,8 +53,9 @@ def reference_from_graph(
     freqs_hz: np.ndarray, magnitude_db: np.ndarray, graph: Mapping[str, Any], *,
     output_channels: Mapping[str, int], configured_response_by_role: Mapping[str, Any],
     configured_polarity_by_role: Mapping[str, int], band_hz: tuple[float, float],
-    unmodelled_channels: Mapping[str, int] | None = None,
+    unmodelled_channels: Mapping[str, int] | None = None, played: bool = False,
 ) -> SummedAlignmentReference | None:
+    """``played`` keeps the graph's own delay and polarity in each role's chain (ADR-0469)."""
     try:
         filters = deepcopy(graph["filters"])
         view = view_from_camilla_dict(graph)
@@ -71,8 +74,9 @@ def reference_from_graph(
             if any(name not in names or filters.get(name, {}).get("type") != kind
                    for name, kind in ((gain_name, "Gain"), (delay_name, "Delay"))):
                 return _unreadable("missing_alignment_filter")
-            filters[gain_name]["parameters"]["inverted"] = configured_polarity_by_role[role] < 0
-            transfer = filter_transfer(tuple(name for name in names if name != delay_name), filters, freqs_hz)
+            if not played:
+                filters[gain_name]["parameters"]["inverted"] = configured_polarity_by_role[role] < 0
+            transfer = filter_transfer(tuple(name for name in names if played or name != delay_name), filters, freqs_hz)
             configured = configured_response_by_role[role](freqs_hz) * configured_polarity_by_role[role]
             correction = np.divide(transfer, configured, out=np.zeros_like(transfer), where=abs(configured) > 1e-12)
             transfers[role] = cast(Callable[[np.ndarray], np.ndarray], partial(np.interp, xp=freqs_hz, fp=correction))
@@ -134,3 +138,8 @@ def _capture_reference(bundle_dir: Path, row: Measurement, preset: Any) -> Summe
         band_hz=(summed.validity_floor_hz or 0.0, math.inf),
     )
     return replace(reference, graph_fingerprint=played_graph_fingerprint(record)) if reference else None
+
+
+def played_delay(freqs_hz: np.ndarray, delay_ms: float) -> np.ndarray:
+    """The transfer of a driver delay as the speaker plays it: the emitted ``Delay`` filter, whole samples."""
+    return filter_transfer(("delay",), yaml.safe_load("\n".join(emit_delay_filter("delay", delay_ms=delay_ms))), freqs_hz)
