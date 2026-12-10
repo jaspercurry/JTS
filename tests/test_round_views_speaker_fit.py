@@ -56,6 +56,7 @@ from jasper.audio_measurement.program_analysis.model import (
     RepeatFit,
     SummedFit,
 )
+from jasper.active_speaker.tuning_calls import tune_call
 from jasper.cli import round_views, tune
 from tests.crossover_v2_banked_round import bank_executor_take, bank_measure_round
 from tests.engine_twin import FakeRecords
@@ -1119,14 +1120,19 @@ def test_packet_timing_verification_and_next_action(speaker_round, verdict, resi
     group = manifest_set([(path, record)], set_id="timing")
     group["takes"] = [own_record(group["takes"][0], record, pose={"kind": "bearing", "azimuth_deg": 0, "elevation_deg": 0},
         analysis={"trim_db": {"woofer": 0, "tweeter": -3}, "delay_us": 22, "polarity": "normal",
-                  "timing_saved": timing, "timing_verdict": verdict,
-                  "timing_verification": verification})]
+                  "timing_saved": timing, "timing_verdict": verdict, "timing_verification": verification,
+                  "timing_needs": {"reason": "no_summed_capture"} if verdict == "needs_measurement" else None})]
     group["takes"].append({**group["takes"][0], "take_id": "off-axis", "pose": {"kind": "bearing", "azimuth_deg": 20, "elevation_deg": 0},
                           "analysis": {**group["takes"][0]["analysis"], "timing_verdict": "needs_measurement"}})
     write_manifest(root, groups=[group])
     packet = write_round_packet(root, str(directory / "run_manifest.json"), [])
     assert packet["alignment_verdict"] == {"saved": timing, "verification": verification}
     assert (packet["next_action"] or {}).get("id") == action
+    # With no summed capture the packet names the measurement that takes one (ADR-0464).
+    assert ("measure" in packet["alignment"][0]) is (verdict == "needs_measurement")
+    if verdict == "needs_measurement":
+        assert packet["alignment"][0]["measure"]["call"] == tune_call(
+            "measure", "--program", str(packet["preset"]), "--layout", str(packet["layout"]), installed=True)
     lines = timing_status_lines(json.loads(profile_path.read_text()), {key: packet[key] for key in ("alignment_verdict", "next_action")})
     assert lines["next_action"] == packet["next_action"]
     previous = {"id": "continue"}

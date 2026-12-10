@@ -606,7 +606,8 @@ def _build_candidate(
             snap_found = True
         else:
             seed_delay_us = anchor_delay_us
-    fit = verification = timing_needs = None
+    fit = verification = None
+    timing_needs: dict[str, Any] | None = None
     left_anchor_lobe = False
     delay_us, polarity_sign = seed_delay_us, alignment.polarity_sign
     alignment_objective = TIMING_NEEDS_MEASUREMENT

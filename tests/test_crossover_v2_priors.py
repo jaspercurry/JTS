@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import math
+
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -328,7 +330,8 @@ def test_session_summed_alignment_uses_raw_capture_and_played_chain(
         configured, signs = priors.configured_crossover_transfers(PRESET)
         for role, transfer in reference.response_by_role.items():
             assert transfer(hz) * configured[role](hz) == pytest.approx(np.full(hz.size, 10 ** (-9 / 20)))
-        assert reference.band_hz == (1200, 5000)
+        # The capture's trusted range, its validity floor up; the fit band is the caller's (ADR-0464).
+        assert reference.band_hz == (raw.validity_floor_hz, math.inf)
         # The rear still plays in this graph, so today's sum carries a driver the prediction leaves out.
         assert reference.unmodelled_targets == (("woofer:rear",) if shape == "cardioid" else ())
 
