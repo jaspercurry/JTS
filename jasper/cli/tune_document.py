@@ -281,7 +281,8 @@ def _cmd_vary(args: argparse.Namespace, document: Mapping[str, Any], inputs: Rou
         codes = Counter(exc.code for exc in refused)
         lead = max(codes, key=lambda code: (code in NEXT_CALLS or code in _NO_BRANCH_TAKE, codes[code]))
         first = next(exc for exc in refused if exc.code == lead)
-        return _document_failure(args, first, evidence={"variants": len(rows), "failed": dict(codes)})
+        return _document_failure(args, first, evidence={"variants": len(rows), "failed": dict(codes)},
+                                 base_id=document.get("base"))
     band = None
     if forecasts:
         band, figures = rank_corners([(fc_hz, prediction) for _, fc_hz, prediction in forecasts])
@@ -318,7 +319,7 @@ def _cmd_preview(args: argparse.Namespace, document: Mapping[str, Any], inputs: 
 
 
 def _document_failure(args: argparse.Namespace, refusal: PrescriptionDocumentRefused, exit_code: int | None = None,
-                      *, evidence: Mapping[str, Any] | None = None) -> int:
+                      *, evidence: Mapping[str, Any] | None = None, base_id: str | None = None) -> int:
     if exit_code is None:
         exit_code = {REASON_UNREADABLE: EXIT_UNREADABLE, REASON_UNWRITABLE: EXIT_WRITE_FAILED}.get(refusal.code, EXIT_REFUSED)
     # A refusal of no section and not of the document's shape (a base, the round, the evidence): `schema`
@@ -334,7 +335,9 @@ def _document_failure(args: argparse.Namespace, refusal: PrescriptionDocumentRef
         call = _resolving(args, refusal.code)
     else:
         words = ("schema", refusal.section) if refusal.section in SECTION_KINDS else ("schema",)
-        call = (TUNE, *words, *_on(args, {})), "what the section may write"
+        # The document's base is the one judged: schema prints that base's contract.
+        named = ("--base", base_id, *(("--root", args.root) if args.root else ())) if base_id else ()
+        call = (TUNE, *words, *_on(args, {}), *named), "what the section may write"
     # The section a refusal names is one of its facts, so it stays when the call names the next step.
     return failed(exit_code, refusal.code, refusal.failure_detail(), code=refusal.code, next_call=call,
                   evidence={**({"section": refusal.section} if refusal.section else {}), **(evidence or {})} or None)
@@ -380,13 +383,15 @@ def _cmd_document(args: argparse.Namespace) -> int:
                               {**_spelled(((TUNE, "apply", candidate.fingerprint), "apply it without a trial")),
                                "person": "hears the speaker change: tell them what will change and get a yes first"}]
     except PrescriptionDocumentRefused as exc:
-        return _document_failure(args, exc)
+        return _document_failure(args, exc, base_id=document.get("base"))
     except RoundSetRefused as exc:
-        return _document_failure(args, PrescriptionDocumentRefused(exc.reason, blamed_section(document["sections"]), str(exc), evidence=exc.detail))
+        return _document_failure(args, PrescriptionDocumentRefused(exc.reason, blamed_section(document["sections"]), str(exc), evidence=exc.detail),
+                                 base_id=document.get("base"))
     except (CandidateBankRefusal, MeasuredCrossoverCandidateError) as exc:
-        return _document_failure(args, PrescriptionDocumentRefused(exc.code, None, exc.detail))
+        return _document_failure(args, PrescriptionDocumentRefused(exc.code, None, exc.detail), base_id=document.get("base"))
     except (CrossoverEvidencePacketError, OSError, ValueError) as exc:
-        return _document_failure(args, PrescriptionDocumentRefused(evidence_code(exc), None, str(exc)), EXIT_UNREADABLE)
+        return _document_failure(args, PrescriptionDocumentRefused(evidence_code(exc), None, str(exc)), EXIT_UNREADABLE,
+                                 base_id=document.get("base"))
     return answer(args.verb, schema=ANSWER_SCHEMAS[args.verb], subject=read,
                   parameters={"detail": args.detail}, line="", **fields)
 

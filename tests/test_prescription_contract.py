@@ -8,6 +8,7 @@ import hashlib
 import importlib
 import json
 import math
+import shlex
 from dataclasses import asdict, replace
 from pathlib import Path
 
@@ -319,6 +320,29 @@ def test_a_corner_below_the_floor_is_refused_by_the_door_with_its_numbers(round_
     assert (answer["code"], answer["failed"], [entry["call"] for entry in answer["next"]]) == (
         FC_REJECT_BELOW_DECLARED_FLOOR, {"value": 900.0, "limit": 1000.0, "unit": "Hz"},
         [tune_call("schema", "topology", "--round", bank.name, installed=True)])
+
+
+def test_a_refusal_of_a_document_naming_a_base_leads_to_that_base_s_contract(round_bank, tmp_path, monkeypatch, capsys):
+    """The ``schema`` lead names the base the document named, so it prints the limit the door refused on."""
+    bank, _ = round_bank
+    root = tmp_path / "tunes"
+    raw = _two_way_preset()
+    raw["drivers"]["tweeter"]["protection_highpass_floor_hz"] = 1500.0
+    named = publish_authored_candidate(replace(
+        _candidate(preset=recornered_preset(ActiveSpeakerPreset.from_mapping(raw), fc_hz=2400.0)),
+        analysis={"measurement_status": "unmeasured"}), root=root)
+    path = tmp_path / "document.json"
+    path.write_text(json.dumps({"kind": "jts_prescription", "schema": 1, "base": named.fingerprint[:12],
+                                "rationale": "lower", "sections": {"topology": {"fc_hz": 1200.0, "order": 4}}}))
+    assert tune.main(["check", str(path), "--round", str(bank), "--root", str(root)]) == EXIT_REFUSED
+    refused = json.loads(capsys.readouterr().out)
+    assert (refused["code"], refused["failed"]["limit"]) == (FC_REJECT_BELOW_DECLARED_FLOOR, 1500.0)
+
+    words = shlex.split(refused["next"][0]["call"])[2:]
+    assert words[:2] == ["schema", "topology"]
+    monkeypatch.chdir(tmp_path)  # the lead names the round by its id
+    assert tune.main(words) == 0
+    assert json.loads(capsys.readouterr().out)["bounds"]["fc_floor_hz"] == 1500.0
 
 
 def measure_take(low_hz: float | None, high_hz: float | None, *, driver: str | None = None) -> dict:
