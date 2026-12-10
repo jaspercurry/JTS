@@ -20,12 +20,13 @@ from jasper.active_speaker.candidate_bank import publish_authored_candidate
 from jasper.active_speaker.crossover_v2.planning import analysis_json
 from jasper.active_speaker.crossover_v2.record_index import measurement_documents
 from jasper.active_speaker.crossover_v2.round_inputs import (
-    PACKET_FILENAME, round_artifact_dir, round_inputs,
+    PACKET_FILENAME, read_run_manifest, round_artifact_dir, round_inputs, with_records,
 )
 from jasper.active_speaker.crossover_v2.spatial import analysis_curve_records
 from jasper.active_speaker.round_bank import bank_round
 from jasper.active_speaker.round_bookkeeping import run_bookkeeping
 from jasper.active_speaker.round_facts import round_facts
+from jasper.active_speaker.speaker_fit import speaker_fit
 from jasper.active_speaker.tuning_calls import BIN, TUNE
 from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
 from jasper.audio_measurement.program import RoleBand, build_measure_program
@@ -51,8 +52,10 @@ SHAPES = {"woofer": _bump(700, 7, 0.18), "tweeter": _bump(5000, 6, 0.15) + _bump
 
 
 def _driver_round(tmp_path: Path, takes: list[dict[str, np.ndarray]], *, sweeps: int = 3,
-                  floor_hz: float | None = None, tweeter: str = "soft_dome") -> tuple[Path, Path, str]:
-    """A banked speaker round whose kept MEASURE takes hold ``takes``' curves; the tune bank root; the base."""
+                  floor_hz: float | None = None, tweeter: str = "soft_dome",
+                  not_kept: dict[str, Any] | None = None) -> tuple[Path, Path, str]:
+    """A banked speaker round whose kept MEASURE takes hold ``takes``' curves; the tune bank root; the base.
+    With ``not_kept``, the last take is banked but not kept, its record carrying those fields."""
     root = bank_measure_round(tmp_path / "round")
     inputs = round_inputs(root)
     directory, _ = round_artifact_dir(inputs.session_dir)
@@ -73,7 +76,8 @@ def _driver_round(tmp_path: Path, takes: list[dict[str, np.ndarray]], *, sweeps:
                 "curves": analysis_curve_records(analysis, program), "analysis": analysis_json(analysis),
                 "take_id": f"take-{index}", "measurement_purpose": "speaker",
                 "capture_setup": {"calibration": {"model": "minidsp_umik2", "calibration_id": "mic-1"}},
-                "capture_calibration": {"applied": True, "calibration_id": "mic-1", "curve_fingerprint": "curve-1"}}
+                "capture_calibration": {"applied": True, "calibration_id": "mic-1", "curve_fingerprint": "curve-1"},
+                **(not_kept or {} if index == len(takes) - 1 else {})}
         path = directory / "positions" / f"take-{index}.json"
         path.parent.mkdir(exist_ok=True)
         path.write_text(json.dumps(take))
@@ -86,7 +90,7 @@ def _driver_round(tmp_path: Path, takes: list[dict[str, np.ndarray]], *, sweeps:
                         if role == "tweeter" and protection else {})}
                     for role, band in BANDS.items()]}}))
     _bank_candidate(directory, analysis_json(analysis))
-    group = manifest_set(rows, set_id="woofer-set")
+    group = manifest_set(rows, set_id="woofer-set", selected={take["take_id"] for _, take in rows[:-1]} if not_kept else None)
     group["capture_basis"].update(role="woofer")
     write_manifest(root, groups=[group])
     mark_state(inputs.session_dir, "applied")
@@ -113,15 +117,23 @@ def _filters(answer: dict[str, Any], role: str) -> list[dict[str, Any]]:
     return [entry for entry in answer["driver"]["filters"] if entry["role"] == role]
 
 
-def test_the_default_fit_cuts_each_drivers_residual_and_check_accepts_it_with_no_advisory(capsys, tmp_path):
+def test_the_default_fit_is_the_packets_fit_and_check_accepts_it_with_no_advisory(capsys, tmp_path):
     driver_round = round_dir, bank, _ = _driver_round(tmp_path, [SHAPES])
     out = tmp_path / "fitted.json"
     code, answer = _fit(capsys, driver_round, "--out", str(out))
     assert code == 0, answer
     assert len(json.dumps(answer)) < 6_000
     assert answer["advisories"] == [] and json.loads(out.read_text())["sections"]["driver"] == answer["driver"]
-    for role in ("woofer", "tweeter"):
-        assert _filters(answer, role), role
+    inputs = round_inputs(round_dir)
+    packet_fit = speaker_fit(inputs, with_records(inputs.session_dir, read_run_manifest(inputs)), "woofer-set", "take-0")
+    for role, proposal in packet_fit["linearization"].items():
+        fitted = _filters(answer, role)
+        assert len(fitted) == len(proposal["fit"]["filters"]) > 0, role
+        for mine, theirs in zip(fitted, proposal["fit"]["filters"]):
+            assert mine["biquad_type"] == theirs["biquad_type"]
+            assert mine["freq"] == pytest.approx(theirs["freq"], abs=0.05)
+            assert mine["q"] == pytest.approx(theirs["q"], abs=5e-4)
+            assert mine["gain"] == pytest.approx(theirs["gain"], abs=0.01)
         result = answer["roles"][role]
         assert result["residual_db"]["after"]["rms"] < result["residual_db"]["before"]["rms"]
     assert answer["trust"]["tweeter"] == {"sweeps": 3, "repeat_spread_db": answer["trust"]["tweeter"]["repeat_spread_db"],
@@ -257,6 +269,15 @@ def test_the_take_named_is_the_take_fitted(capsys, tmp_path):
     _, last = _fit(capsys, driver_round)
     assert (first["take"], last["take"]) == ("take-0", "take-1")
     assert first["driver"] != last["driver"]
+
+
+def test_a_named_take_the_round_did_not_keep_refuses_with_its_records_verdict(capsys, tmp_path):
+    """#6067: the refusal carries the record's status, fault and next action."""
+    verdict = {"measurement_status": "captured", "verdict": {"ok": False, "fault": "level_off_target", "next": "retake_louder"}}
+    code, answer = _fit(capsys, _driver_round(tmp_path, [SHAPES, SHAPES], not_kept=verdict), "--take", "take-1")
+    assert code != 0
+    assert (answer["reason"], {key: answer["evidence"][key] for key in ("status", "fault", "next")}) == (
+        "round_take_not_kept", {"status": "captured", "fault": "level_off_target", "next": "retake_louder"})
 
 
 def test_a_horn_stage_tweeter_left_alone_at_its_lowshelf_corner_hands_over_a_section_the_door_accepts(capsys, tmp_path):

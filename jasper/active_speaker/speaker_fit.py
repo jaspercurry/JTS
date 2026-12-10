@@ -145,11 +145,7 @@ def _filters_finite(fit: LinearizationFit) -> bool:
 class TakeFitTerms:
     """One kept take's fit inputs, as :func:`fit_take` reads them."""
 
-    set_id: str
-    set_role: str
     take_id: str
-    record: Mapping[str, Any]
-    sources: Mapping[str, Any]
     drivers: tuple[DriverEvidence, ...]
     tiers: Mapping[str, str]
     regions: tuple[CrossoverRegion, ...]
@@ -196,7 +192,7 @@ def take_fit_terms(
               and any(t["selected"] and t["take_id"] == take_id for t in group["takes"])}
     drivers = tuple(DriverEvidence(role, response_from_banked_curve(take_curve(record, role, WINDOW_GATED, required=True))[0],
                                    band, classes.get(role, "unknown")) for role, band in bands.items())
-    return TakeFitTerms(selected.set_id, selected.role, take_id, record, sources, drivers, {driver.role: tier for driver in drivers},
+    return TakeFitTerms(take_id, drivers, {driver.role: tier for driver in drivers},
                         tuple(base.source_preset.crossover_regions), vocabularies,
                         {role: clouds[role] for role in bands if role in clouds})
 
