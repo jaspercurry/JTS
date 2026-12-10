@@ -563,12 +563,11 @@ class RoundTuneUnreadable(Exception):
 
 
 class NoCornerTake(Exception):
-    """No kept driver take holds both ungated curves: ``kept`` of the driver sets' ``takes`` kept, ``paired`` of
-    them with both curves."""
+    """No kept driver take holds both ungated curves: ``kept`` of the driver sets' ``takes`` kept."""
 
-    def __init__(self, kept: int, takes: int, paired: int) -> None:
-        super().__init__(kept, takes, paired)
-        self.kept, self.takes, self.paired = kept, takes, paired
+    def __init__(self, kept: int, takes: int) -> None:
+        super().__init__(kept, takes)
+        self.kept, self.takes = kept, takes
 
 
 def round_preset(draft: Mapping[str, Any]) -> tuple[Any, Corner]:
@@ -596,7 +595,7 @@ def corner_evidence(manifest: Mapping[str, Any], draft: Mapping[str, Any], set_i
               and (t := parse_curve_complex(take_curve(take, "tweeter", WINDOW_UNGATED) or {})) is not None}
     chosen = default_take(held[take_id] for take_id in curves)
     if chosen is None:
-        raise NoCornerTake(len(held), takes, len(curves))
+        raise NoCornerTake(len(held), takes)
     return curves, chosen, *round_preset(draft)
 
 
@@ -620,11 +619,11 @@ def _model_error(manifest: Mapping[str, Any], pair: BankedPair, measured_fc_hz: 
     return {"sum_rms_db": round(model_error_db(pair, measured_fc_hz, anchor_us, played), 2), "take": take["take_id"]}, []
 
 
-def _no_kept_driver_take(manifest: Mapping[str, Any], takes: int, kept: int = 0, paired: int = 0) -> int:
+def _no_kept_driver_take(manifest: Mapping[str, Any], takes: int, kept: int = 0) -> int:
     """The refusal by its true cause: no driver take kept, or none of the ``kept`` holds both ungated curves."""
     detail, evidence = (("this round kept no driver take to fit", {"kept": 0, "takes": takes}) if not kept else
                         ("this round kept no driver take with both ungated curves to price a corner with",
-                         {"kept": kept, "with_ungated_curves": paired}))
+                         {"kept": kept, "with_ungated_curves": 0}))
     program = str(manifest.get("preset") or "")
     return failed(EXIT_REFUSED, NO_KEPT_DRIVER_TAKE, detail, code=NO_KEPT_DRIVER_TAKE, evidence=evidence,
                   next_call=((TUNE, "plan", "--program", program if program.startswith(PURPOSE_SPEAKER) else PURPOSE_SPEAKER),
@@ -656,7 +655,7 @@ def _fit_topology(args: argparse.Namespace, raw_brief: Any) -> int:
         curves, chosen, measured_preset, measured = corner_evidence(
             manifest, sources["draft"], named_set_id(inputs, args.set) if args.set else None)
     except NoCornerTake as exc:
-        return _no_kept_driver_take(manifest, exc.takes, exc.kept, exc.paired)
+        return _no_kept_driver_take(manifest, exc.takes, exc.kept)
     except RoundTuneUnreadable as exc:
         return failed(EXIT_REFUSED, REASON_UNREADABLE, "the round's record of the tune it was run with cannot be read",
                       code=REASON_UNREADABLE, evidence={"record": DESIGN_DRAFT_FILENAME, "error": str(exc)},

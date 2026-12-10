@@ -107,7 +107,7 @@ def round_facts(
                  *(([_call("fit", "topology", "--round", round_id, why="prices each crossover corner from this round")]
                     if "topology" in fit_stages else
                     [_call("schema", "topology", "--round", round_id,
-                           why="prints what the topology section may hold, its bounds read on this round")])
+                           why="the crossover bounds; no corner to price")])
                    if stage == PURPOSE_SPEAKER else []),
                  *([view] if view else [])],
     }
