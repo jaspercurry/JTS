@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import json
-import shlex
 from typing import Any, Collection, Mapping
 
 from jasper.active_speaker.commissioning_coordinator import VIEW_STATUS_NOT_REQUIRED
@@ -31,7 +30,6 @@ HANDOFF_NOT_READY = "not_ready"
 
 NO_APPLIED_BASELINE = "no_applied_baseline"
 
-_PRESCRIBER = f"sudo {_BIN}/{PRESCRIBER}"
 
 #: The laptop-side cabinet model can seed these programs (ADR-0353).
 _CABINET_MODEL_NOTE = ("If this machine has the CAD repo with a solved Boundary Lab case for this cabinet, "

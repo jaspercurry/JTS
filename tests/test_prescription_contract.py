@@ -64,6 +64,7 @@ from tests.test_crossover_v2_room_prescription import _room_median
 from tests.test_crossover_v2_harmonic_evidence import _artifact, _bundle as harmonic_bundle
 from tests.run_manifest_fixture import write_manifest
 from tests.active_speaker_fixtures import REAR_SEED_DRAFT, bind_role_rows, mono_output_topology, rear_seed_document
+from jasper.active_speaker.crossover_v2.contract_short import short_section
 from jasper.active_speaker.crossover_v2.prescription_document import SECTION_PROGRAMS
 from tests.test_rear_output_foundation import _rear_document, _rear_pair
 from tests.test_round_views_rear import _CABINET, _PAIR_LEVEL_GAP_DB, packet_of, pair_round
@@ -809,6 +810,26 @@ def test_a_pair_rounds_packet_and_contract_carry_one_rear_seed(tmp_path, capsys,
         json.loads(json.dumps(limits["seed"])) == rear["seed"] for limits in packet["limits"].values())
     assert packet[EVIDENCE_KEY]["contracts"]["rear"] == contract_digests({"rear": rear})["rear"]
     assert contract_currency(round_inputs(root))["contract_current"] is True
+    # The short answer starts the agent from the seed, the one document the rear door reads as it is.
+    assert tune.main(["schema", "rear_calibration", "--round", str(root)]) == 0
+    printed = capsys.readouterr().out
+    short = json.loads(printed)
+    assert len(printed.encode()) / 4 < 1500
+    if manual_settings:
+        assert short["example"] == rear["seed"]
+        rear_cal.read_rear_calibration(short["example"], sample_rate=DEFAULT_SAMPLE_RATE)
+    else:
+        assert "example" not in short and short["seed"] == {"status": "unavailable", "reason": REAR_SEED_GEOMETRY_UNDECLARED}
+
+
+def test_a_room_whose_round_names_no_sides_prints_no_example(capsys, monkeypatch):
+    """``{"sides": {}}`` is refused ``side_malformed``: the short form names what is missing instead."""
+    monkeypatch.setattr(tune_document, "load_output_topology", mono_output_topology)
+    assert tune.main(["schema", "room", "--detail"]) == 0
+    contract = json.loads(capsys.readouterr().out)["contract"]
+    assert contract["bounds"]["sides"] is None
+    short = short_section("room", {**contract, "status": "available"})
+    assert "example" not in short and short["no_example"]
 
 
 @pytest.mark.parametrize("round_bank", [True], indirect=True)

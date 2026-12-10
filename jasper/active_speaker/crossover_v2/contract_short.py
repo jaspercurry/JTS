@@ -144,9 +144,10 @@ def _example(schema: Mapping[str, Any], bounds: Mapping[str, Any], name: str = "
     return {"boolean": False, "string": "", "object": {}}.get(kinds[0])
 
 
-def _headroom_line(shared: Mapping[str, Any]) -> str:
-    return (f"composition refuses {PROGRAM_HEADROOM_EXHAUSTED} past {shared['max_charge_db']:g} dB of program charge on "
-            f"{', '.join(shared['charged_layers'])}; {', '.join(shared['uncharged_layers'])} are not charged")
+def _headroom_limit(shared: Mapping[str, Any]) -> dict[str, Any]:
+    """The hard limit a section shares with the other charged layers: composition refuses past it."""
+    return {"refuses": PROGRAM_HEADROOM_EXHAUSTED, "max_charge_db": shared["max_charge_db"],
+            "charged_layers": shared["charged_layers"], "uncharged_layers": shared["uncharged_layers"]}
 
 
 def short_section(section: str, contract: Mapping[str, Any]) -> dict[str, Any]:
@@ -164,7 +165,7 @@ def short_section(section: str, contract: Mapping[str, Any]) -> dict[str, Any]:
     short: dict[str, Any] = {key: contract[key] for key in _SHORT_KEYS
                              if key in contract and contract[key] not in bounds.values()}
     if "shared_headroom" in contract:
-        short["headroom_rule"] = _headroom_line(contract["shared_headroom"])
+        short["program_headroom"] = _headroom_limit(contract["shared_headroom"])
     short.update(fields=fields, **({"parts": parts} if parts else {}))
     seed = contract.get("seed")
     if isinstance(seed, Mapping) and is_available(seed):

@@ -33,7 +33,7 @@ from jasper.active_speaker.measured_crossover_candidate import compile_candidate
 from tests.crossover_v2_banked_round import store_banked_evidence
 from jasper.audio_measurement.piston import beaming_onset_hz
 from jasper.active_speaker import candidate_parts
-from jasper.active_speaker.camilla_yaml import ProgramHeadroomExhausted
+from jasper.active_speaker.camilla_yaml import MAX_PROGRAM_HEADROOM_DB, PROGRAM_HEADROOM_EXHAUSTED, ProgramHeadroomExhausted
 from jasper.active_speaker.measured_crossover_candidate import (
     MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError,
 )
@@ -684,6 +684,13 @@ def test_bass_qualification_uses_boost_bands_and_any_qualified_take(base, eviden
     section = {**bass_document(bass_packet), "detector_lowpass_hz": corner, "delta_highpass_hz": highpass}
     child = judge_prescription_document(document(base.fingerprint, {"bass": section}), base=base, evidence=evidence)
     assert child.analysis["evidence"]["prescriptions"]["bass"]["unqualified_boost_bands_hz"] == unqualified
+
+
+def test_the_short_bass_schema_keeps_the_program_headroom_limit_it_refuses_past(bass_round, capsys):
+    assert tune.main(["schema", "bass", "--round", str(bass_round)]) == 0
+    short = json.loads(capsys.readouterr().out)
+    assert (short["status"], short["program_headroom"]["refuses"]) == ("available", PROGRAM_HEADROOM_EXHAUSTED)
+    assert short["program_headroom"]["max_charge_db"] == MAX_PROGRAM_HEADROOM_DB
 
 
 @pytest.mark.parametrize("verb,budget", [("check", 1000), ("save", 500)])

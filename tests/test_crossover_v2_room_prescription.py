@@ -505,6 +505,13 @@ def test_a_two_set_room_round_is_filed_and_served_by_the_set_named_and_asks_for_
     assert (code, refused["code"]) == (1, SET_REQUIRED)
     assert served_room["detail"]["sets"] == refused["evidence"]["sets"]
     assert {row["set_id"] for row in served_room["detail"]["sets"]} == set(shas)
+    # The short answer keeps why the room is unavailable, writes no example, and names the call that lists the sets.
+    assert tune.main(["schema", "room", "--round", str(bank)]) == 0
+    short = json.loads(capsys.readouterr().out)
+    assert (short["status"], short["detail"], "example" in short) == ("unavailable", served_room["detail"], False)
+    assert [entry["call"] for entry in short["next"]] == [program_call(ROUND, "show", bank.name, installed=True)]
+    assert tune.main(["schema", "--round", str(bank)]) == 0
+    assert not any(" room " in entry["call"] + " " for entry in json.loads(capsys.readouterr().out)["next"])
     code, answer = _prescribe(tmp_path, capsys, bank, ["check", "--set", next(iter(shas))[:6]], next(iter(shas.values())))
     assert code == 0, answer
     assert (answer["subject"]["set_id"], answer["contract_current"]) == (next(iter(shas)), True)
@@ -559,6 +566,14 @@ def test_room_preview_reports_margins_and_residual_without_banking(tmp_path, cap
         "seat_spread_rms_db": pytest.approx(spread),
         "sides": {"mono": {"residual_rms_db": pytest.approx(residual), "under_seat_spread": residual < spread}},
     }
+    # The two numbers a model judges by without the file: the worst residual and the largest change, in band.
+    inside = (np.array(median["freqs_hz"]) >= band_hz[0]) & (np.array(median["freqs_hz"]) <= band_hz[1])
+    off = np.array(preview["residual"]["sides"]["mono"]) - value.level_reference_db
+    worst = np.flatnonzero(inside)[np.argmax(np.abs(off[inside]))]
+    assert answer["extremes"]["mono"]["largest_residual"] == {
+        "db": pytest.approx(off[worst], abs=0.01), "hz": pytest.approx(median["freqs_hz"][worst], abs=0.1)}
+    change = answer["extremes"]["mono"]["largest_change"]
+    assert band_hz[0] <= change["hz"] <= band_hz[1] and abs(change["db"]) <= np.max(np.abs(response)) + 0.01
 
 
 def test_a_room_preview_without_a_seat_spread_says_why():

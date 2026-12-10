@@ -249,7 +249,7 @@ CATALOG: dict[str, CatalogRow] = {
         needs="a document and its round: branches/express for driver, blend or topology, a room/seat or rear/seat "
               "set that played no bass or room layer for bass and room, rear/pair for rear",
         avoid="checking a document's gates; check without --preview does that",
-        answer_fields=("adopted", "banked", "next", "positions", "program_charge_db", "section", "sections", "summary")),
+        answer_fields=("adopted", "banked", "extremes", "next", "positions", "program_charge_db", "section", "sections", "summary")),
     f"{TUNE} check --preview --vary": CatalogRow(
         argv=("<path=value,value>", "<document.json>", "--round", TAKES_THIS_ROUND, "--set", "<set-id>", "--out-dir", "<dir>"),
         programs=_PREVIEW_PROGRAMS, schema=ANSWER_SCHEMAS["check --preview --vary"],
