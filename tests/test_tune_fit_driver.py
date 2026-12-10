@@ -168,7 +168,6 @@ def _centres(answer: dict[str, Any], role: str) -> list[float]:
 
 @pytest.mark.parametrize("brief, holds", [
     ({"boost": "none"}, lambda a: all(f["gain"] <= 0 for f in a["driver"]["filters"])),
-    ({"max_boost_db": 2.0}, lambda a: all(f["gain"] <= 2.0 for f in a["driver"]["filters"])),
     ({"max_cut_db": 3.0}, lambda a: all(f["gain"] >= -3.0 for f in a["driver"]["filters"])),
     ({"max_filters": 1}, lambda a: all(len(_filters(a, role)) <= 1 for role in BANDS)),
     ({"q_range": [3, 6]}, lambda a: all(3 <= f["q"] <= 6 for f in a["driver"]["filters"] if f["biquad_type"] == "Peaking")),
@@ -187,6 +186,17 @@ def test_each_brief_field_moves_the_fit_its_way(capsys, tmp_path, brief, holds):
     if set(brief) == {"tweeter"}:
         assert _filters(answer, "woofer") == _filters(default, "woofer")
         assert answer["brief"]["woofer"] == default["brief"]["woofer"]
+
+
+@pytest.mark.parametrize("limit", [0.0, 3.0, 6.0])
+def test_max_boost_db_bounds_each_roles_composed_boost_and_no_two_filters_share_a_type_and_frequency(
+        capsys, tmp_path, limit):
+    code, answer = _fit(capsys, _driver_round(tmp_path, [SHAPES]), "--brief", json.dumps({"max_boost_db": limit}))
+    assert code == 0, answer
+    for role in BANDS:
+        assert answer["roles"][role]["composed_boost_db"] <= limit, role
+        placed = [(one["biquad_type"], one["freq"]) for one in _filters(answer, role)]
+        assert len(placed) == len(set(placed)), role
 
 
 def test_a_boost_the_protection_floor_refuses_is_shrunk_or_dropped_and_said(capsys, tmp_path):

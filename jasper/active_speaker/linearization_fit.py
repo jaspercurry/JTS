@@ -28,9 +28,9 @@ import numpy as np
 
 from jasper.audio_measurement.peq import MIN_FILTER_GAIN_DB, PEQ, design_peq, predicted_response
 from jasper.dsp_control.camilla_config_contract import DEFAULT_SAMPLE_RATE
-from jasper.platform.biquad import SHELF_Q
+from jasper.platform.biquad import PEAK_EPS_DB, SHELF_Q, headroom_charge_db
 
-from .branch_chain import chain_response, branch_headroom_db
+from .branch_chain import branch_chain_peak_db, chain_response
 from .branch_target import (
     SIGNIFICANT_GAIN_DB,
     STOPBAND_GAIN_MARGIN_OCTAVES,
@@ -1064,14 +1064,18 @@ def _lift_stage(
     f_low = float(grid_hz[band_idx[0]])
     f_high = float(grid_hz[band_idx[-1]])
     asked_db = vocabulary.max_gain_db if vocabulary.max_boost_db is None else vocabulary.max_boost_db
+    # ``max_boost_db`` bounds the COMBINED boost: the designer solves the residue scaled into it, its stop rule
+    # scaled alike. A per-filter clamp alone left residue at a clamped bell's centre, and the greedy designer
+    # stacked a second bell on it.
+    scale = min(1.0, asked_db / residue_peak_db)
     peqs = design_peq(
-        np.zeros_like(grid_hz), residue, grid_hz,
+        np.zeros_like(grid_hz), residue * scale, grid_hz,
         f_low=f_low, f_high=f_high,
         max_filters=slots_free,
         max_cut_db=0.0,
-        max_boost_db=min(residue_peak_db, vocabulary.per_filter_boost_cap_db, asked_db),
+        max_boost_db=min(residue_peak_db * scale, vocabulary.per_filter_boost_cap_db),
         cuts_only=False,
-        flatness_target_db=vocabulary.stop_at_db,
+        flatness_target_db=vocabulary.stop_at_db * scale,
         # Explicit: bounds the #1967 drop radius. See _PEAKING_Q_MIN.
         q_min=vocabulary.q_range[0],
         q_max=vocabulary.q_range[1],
@@ -1083,6 +1087,13 @@ def _lift_stage(
     ]
     if not boosts:
         return tuple(reduced)
+    # Overlapping skirts can still compose past the limit: the bells shrink together, before any bound below
+    # drops one, so a bound stays drop-only.
+    for _ in range(3):
+        peak_db = branch_chain_peak_db([f.to_dict() for f in (*reduced, *boosts)])
+        if peak_db <= asked_db + PEAK_EPS_DB:
+            break
+        boosts = [replace(f, gain=f.gain * asked_db / peak_db) for f in boosts]
 
     # Realization gate: the cascade to be emitted must stay inside the
     # envelope's per-bin allowance (a greedy bell fit can overshoot between
@@ -1136,12 +1147,15 @@ def _lift_stage(
         boosts = _boost_exclusion_verdicts(
             boosts, grid_hz, vocabulary.boost_excluded_bands_hz, held,
         )
-    while boosts and (composed_db := branch_headroom_db(
-        [f.to_dict() for f in (*reduced, *boosts)],
-    )) > vocabulary.composed_boost_cap_db:
+    while boosts:
+        peak_db = branch_chain_peak_db([f.to_dict() for f in (*reduced, *boosts)])
+        over = next(((value, limit) for value, limit in ((headroom_charge_db(peak_db), vocabulary.composed_boost_cap_db),
+                                                         (peak_db, asked_db + PEAK_EPS_DB)) if value > limit), None)
+        if over is None:
+            break
         dropped = boosts.pop()
         if held is not None:
-            held.append(Held(dropped, HELD_BY_HEADROOM, None, composed_db, vocabulary.composed_boost_cap_db))
+            held.append(Held(dropped, HELD_BY_HEADROOM, None, *over))
     return (*reduced, *boosts)
 
 

@@ -1614,32 +1614,16 @@ def _realized_boost_db(fit, freqs_hz):
     )), boosts
 
 
-#: Two shapes that a REQUEST-mask implementation of the #1967 bound turns
+#: A shape that a REQUEST-mask implementation of the #1967 bound turns
 #: non-monotone, found by sweeping multi-dip responses against that
-#: implementation and pinned here deterministically. They cover both
-#: mechanisms, which are different bugs wearing one symptom:
-#:
-#: * ``unlock`` — the base fit is suppressed WHOLESALE (``exceeds_envelope``)
-#:   and emits nothing; removing demand shrinks the residue enough that the
-#:   cascade fits, so the bound turns "no boost at all" into +7.85 dB.
-#: * ``greedy_relocation`` — both fits emit, but ``design_peq`` is greedy over
-#:   the residue, so a changed residue moves and enlarges filters elsewhere:
-#:   +3.19 dB more gain at some bin than the unbounded fit had.
-#:
-#: They are spelled out rather than left to a sweep because a sweep's hit rate
-#: depends on the response family it draws from, and an earlier version of this
-#: comment quoted a "0 of 1500" figure for single-dip responses that a reviewer
-#: could not reproduce — they hit it in every single-dip family they tried. The
-#: number is withdrawn rather than re-argued: it is not needed to justify
-#: pinning these two, and a wrong number in shipped source telling the next
-#: maintainer that some fixture family is safe is worse than no number at all.
+#: implementation and pinned here deterministically:
+#: ``greedy_relocation`` — both fits emit, but ``design_peq`` is greedy over
+#: the residue, so a changed residue moves and enlarges filters elsewhere:
+#: +3.19 dB more gain at some bin than the unbounded fit had. (The second
+#: mechanism, a base fit refused wholesale by the realization gate, came from
+#: bells stacked past the boost limit; with the combined limit the multi-dip
+#: sweep finds none, so its shape is gone.)
 _NON_MONOTONE_SHAPES = (
-    (
-        "unlock",
-        ((3011.3, 8.04, 0.236), (3265.9, 8.13, 0.416),
-         (596.8, 8.86, 0.297), (2888.3, 14.41, 0.144)),
-        (1499.8, 4035.1),
-    ),
     (
         "greedy_relocation",
         ((482.8, 14.25, 0.346), (2629.5, 15.45, 0.172), (3244.0, 6.15, 0.298)),
@@ -1655,7 +1639,7 @@ _NON_MONOTONE_SHAPES = (
 def test_the_bound_is_monotone_on_the_shapes_that_break_a_request_mask(
     label, specs, excluded,
 ):
-    """The load-bearing safety property, on the two shapes that falsify the
+    """The load-bearing safety property, on a shape that falsifies the
     obvious implementation.
     """
     resp, envelope = _multi_dip_response(specs)
@@ -1671,17 +1655,10 @@ def test_the_bound_is_monotone_on_the_shapes_that_break_a_request_mask(
     base_db, base_boosts = _realized_boost_db(base, envelope.freqs_hz)
     bounded_db, bounded_boosts = _realized_boost_db(bounded, envelope.freqs_hz)
 
-    # THE PRECONDITION EACH SHAPE IS NAMED FOR, asserted rather than assumed —
-    # and the only place the envelope's REALIZATION gate is discriminated
-    # (#2138 review). ``unlock`` exists because its base fit is refused
-    # WHOLESALE by ``exceeds_envelope``; ``greedy_relocation`` exists because
-    # both fits emit. Without this line the two shapes' remaining assertions
-    # are vacuously true when a fit is suppressed, so disarming the gate left
-    # the whole module green while the unbounded fit went on to emit
-    # [12.0, 12.0, 8.5, 7.7, 5.0] dB of boost undetected. A shape that stops
-    # exercising the mechanism it is named for is a fixture that has quietly
-    # stopped testing anything.
-    assert bool(base_boosts) is (label != "unlock"), label
+    # THE PRECONDITION THE SHAPE IS NAMED FOR, asserted rather than assumed:
+    # both fits emit. Without it the assertions below are vacuously true when
+    # a fit is suppressed.
+    assert base_boosts, label
 
     assert float(np.max(bounded_db - base_db)) <= 1e-9, label
     # DROP-ONLY: the surviving boosts are a SUB-MULTISET of the unbounded
@@ -1693,8 +1670,8 @@ def test_the_bound_is_monotone_on_the_shapes_that_break_a_request_mask(
 
 
 def test_the_bound_is_monotone_across_a_swept_population():
-    """The same property as a sweep rather than two cases, so a shape the two
-    above do not represent still has to satisfy it.
+    """The same property as a sweep rather than one case, so a shape the one
+    above does not represent still has to satisfy it.
     """
     rng = np.random.default_rng(11)
     worst_rise_db = -np.inf
