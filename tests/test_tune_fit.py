@@ -18,6 +18,7 @@ import pytest
 import yaml
 
 from jasper.active_speaker.baseline_record import recomposition_snapshot_for
+from jasper.active_speaker.bass_fit import BASS_BRIEF
 from jasper.active_speaker.bundles import mark_state
 from jasper.active_speaker.candidate_bank import find_banked_candidate, publish_authored_candidate
 from jasper.active_speaker.candidate_parts import program_charge_db
@@ -181,7 +182,7 @@ def test_a_brief_of_the_wrong_shape_is_refused_by_field(capsys, tmp_path):
         assert {"--root", "--base"} <= set(shlex.split(answer["next"][0]["call"])), brief
 
 
-@pytest.mark.parametrize("stage", ["room", "driver", "alignment"])
+@pytest.mark.parametrize("stage", ["room", "driver", "alignment", "bass"])
 def test_each_stage_s_help_lists_every_field_its_brief_reader_takes(capsys, tmp_path, stage):
     """``fit <stage> --help`` names each field the stage's default brief holds, and ``fit --help`` names none."""
     median = read_room_median(_room_median())
@@ -189,7 +190,7 @@ def test_each_stage_s_help_lists_every_field_its_brief_reader_takes(capsys, tmp_
                                         "band_hz": list(median.band_hz), **room_analysis_bounds(median)},
                 "bounds": room_prescription_response_format()["bounds"]}
     fields = {"room": lambda: room_brief(None, contract, ("mono",))[0], "driver": brief_defaults,
-              "alignment": lambda: _alignment_brief({})}[stage]()
+              "alignment": lambda: _alignment_brief({}), "bass": lambda: BASS_BRIEF}[stage]()
     with pytest.raises(SystemExit):
         tune.main(["fit", stage, "--help"])
     shown = {line.split(":")[0].strip() for line in capsys.readouterr().out.split("BRIEF")[1].split("EXAMPLE")[0].splitlines()[1:]}

@@ -28,32 +28,31 @@ choose the bass target before you accept a room fit.
   sealed gets the advisory `bass_fit_assumes_sealed`: its fit is a shape, not
   a corner to cancel.
 - `facts --stage bass` gives each take's `fit` (corner `source_hz`, `source_q`,
-  `residual_db`, `band_hz`) and its `capture`, the `spread` (max minus min)
-  of corner and Q over the fits, and `limit`: the transform's Q bound that a
-  fit stands above, which `check` refuses as the source.
-- Every fit in a bass round is made on an in-room take, so it is the room and
-  the box together (a room mode can show as a high Q). The box alone comes
-  from a near-field take of a reference round (`nearfield/each`), fitted by
-  `jts-tune view bass-alignment --round <round-id>`.
-- The near-field fit of each woofer is the box's own corner and Q. Prefer it.
-- A fit from a seat take carries the room's modes, and a peak pulls the fit.
-  Seat fits have scattered widely between runs at one spot (corner 96 to
-  102 Hz, Q 1.03 to 1.88, or no corner) where the near-field fit read 84 to
-  86 Hz at Q about 1.0.
+  `residual_db`, `band_hz`), the `spread` of the fits, and `limit` when a Q
+  stands above the transform's bound.
+- Every fit in a bass round is made on an in-room take: the room and the box
+  together, and a room mode can show as a high Q. Seat fits have scattered
+  widely between runs at one spot (corner 96 to 102 Hz, Q 1.03 to 1.88) where
+  the near-field fit read 84 to 86 Hz at Q about 1.0. Prefer the box alone:
+  a near-field take of a reference round (`nearfield/each`), fitted by
+  `jts-tune view bass-alignment --round <round-id>`, given to `fit bass` as
+  `"source": {"hz": ..., "q": ...}`.
 - Read each fit's band and its error before you trust its corner and Q.
 - After a new cabinet, fit the new box: new near-field takes, or the new seat
   base. An old near-field round never goes stale by itself, so it still looks
   current.
 
-## Shaping the boost
+## The fit: what the engineer decides
 
-- Put the high-pass below the target corner. On one build, a high-pass at 15 Hz
-  under a 22 Hz target added about 1 dB near 80 Hz. A high-pass nearer the
-  target trades a little depth for less drive below 20 Hz.
-- Set the compressor's detector low-pass at the top of the band where the
-  boosted path (the fixed chain times the boost) runs hot. Boosted content above
-  it reaches the limiter without making the boost give way. Go lower only where
-  the chain already cuts above it.
+`jts-tune fit bass --round <id>` prints the price list: the source corner and
+Q, and the boost and reserve of each target a third of an octave apart. Pick
+the target with the person (how deep against how loud) and the threshold from
+the recipe below; the fit makes the section from both. Distrust a source from
+a seat fit when the spread is wide or a Q is high: measure the box near field.
+
+- Move `delta_highpass_hz` nearer the target to drive the cone less below
+  20 Hz, at a little depth.
+- Lower `detector_lowpass_hz` only where the chain already cuts above it.
 - Read each take's diagnostics before you compare curves.
 
 ## Recipe: the compressor threshold
@@ -67,6 +66,8 @@ woofer output. Set it from the amplifier, not by ear.
    speaker with a rear woofer (the detector reads the front).
 3. Subtract a margin for the envelope and the compressor's slope.
 4. Check by a time-domain run of the bass block.
+
+The number goes into the brief as `threshold_dbfs`.
 
 Reference points from one build at 36 V: a bridged board (two amplifier chips)
 started at about −15 dBFS; a single-ended board (one chip, clipping near
