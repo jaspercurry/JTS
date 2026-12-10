@@ -1,0 +1,84 @@
+# Room stage
+
+The room is measured where it is heard: at the seat, ungated, with the applied
+speaker tune playing and bass and room off. The room fit and the bass boost are
+designed together on the same seat takes.
+
+## What a room can and cannot fix
+
+- In a small room the room takes over from the speaker at about 200 to 300 Hz.
+  Below that, modes (standing waves) make peaks and dips that EQ can treat.
+  Above it, peaks and dips come from reflections and are not minimum phase: EQ
+  cannot fix them, and EQ cannot fix the speaker's coverage.
+- The room layer stops at a ceiling that code sets from the applied speaker
+  tune's trusted floor. Above it the speaker stage owns the curve. The answer
+  shows the ceiling and where it came from.
+- The target is flat. "Boomy" or "thin" after the room stage is taste: it goes
+  to the preference EQ, unless the facts show a mode the room fit left.
+
+## Reading the seat facts
+
+- The seat curve is the median, in dB, over the seats. It resists one odd seat.
+  It is a trend, never a target for one seat.
+- A feature most seats share is the room's. A feature one seat shows is that
+  seat's. The facts give how many seats show each peak and dip.
+- A large spread between seats supports less correction.
+- Three seats make a noisy spread. With 0.3 m between them they act almost as
+  one point below about 150 Hz.
+- Near the low edge of the sweep, where the level is 10 to 15 dB down, one take
+  can swing by about 4 dB.
+- A long decay in one band marks a mode that rings.
+
+## Peaks: cut them
+
+Room correction is mostly cuts.
+
+- Shape the cut to the feature. Read its band and width first.
+- A peak wider than about half an octave is usually several modes side by side.
+  One bell wide enough to cover it also takes 1 to 3 dB from the half octave on
+  each side. Ask for a second fit with two or three narrower bells across the
+  band, check both, and compare the residual inside the band and in the half
+  octave on each side. On one test cabinet two narrow bells cut a 47 to 67 Hz
+  peak as deep as one wide bell, and the shoulders lost 0 to 1 dB instead of
+  1 to 3 dB.
+- A bell's skirt is electrical, so it is the same at every seat. A change next
+  to the feature that differs between seats is noise or the room, not the
+  filter.
+- Filters that overlap add. Check the whole composed response.
+- Let the correction fade toward the ceiling. Do not end it at a sharp edge.
+
+## Dips: usually leave them
+
+- A narrow or deep dip is a null: two paths cancel. No amount of boost fills
+  it; the boost only spends headroom and harms the seats where the dip is
+  absent. The facts tag a likely null.
+- A dip near the frequency the wall prior names comes from the wall behind the
+  speaker. Boost does not fill it. A cardioid rear stage can.
+- Boost only a wide, moderate dip that every seat shows at about the same
+  depth. Products disagree here: some add wide boosts at 100 to 300 Hz, some
+  never boost. Above about 300 Hz, fix only broad trends.
+- When in doubt, put the dip on the brief's skip list rather than boost into it.
+- A boost into a dip that changes with the seat is a mistake even when the
+  median looks good.
+
+## The brief and a good result
+
+The brief: ceiling, maximum boost, cuts only or not, features to skip, filter
+count. Start with cuts only when the seats disagree.
+
+A good room result, predicted and then measured:
+
+- The median residual is below the seat spread.
+- No boost goes into a dip that changes with the seat.
+- Nothing is corrected above the ceiling.
+
+A prediction can choose which document to play. It cannot prove the sound.
+Play the base and the finalists at the same seats in one visit, then let the
+person listen.
+
+## When the room must be redone
+
+Refit the room after any speaker or cardioid change. An old room cut can
+over-correct once a rear stage works: on one test cabinet a 6 dB cut at 106 Hz,
+fitted before the cardioid, dug a 19 dB notch after the cardioid had already
+flattened that peak. Cuts on a true room mode kept their value.
