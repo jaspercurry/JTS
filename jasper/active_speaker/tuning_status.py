@@ -292,7 +292,7 @@ class _Speaker:
         action = self.action
         program, round_dir, set_id = str(action.get("program")), action.get("round_dir"), action.get("set_id")
         if action["reason_code"] == "complete":
-            if set_id:
+            if set_id and round_dir:
                 calls.append(_call("facts", "--round", Path(round_dir).name, "--stage", "bass",
                                    why="bass is designed on the in-room round's set, with no new round: its facts"))
             calls.append(_call("status", "--rounds", why="every program is applied: the banked rounds"))
