@@ -18,7 +18,7 @@ from .crossover_v2.round_inputs import PACKET_FILENAME
 from .measurement_programs import POSE_KIND_BEHIND, POSE_KIND_CLOSE
 from .round_catalog import round_calls
 from .round_copy import pose_name
-from .tuning_handoff import tune_call
+from .tuning_calls import tune_call
 
 
 def gate_fields(curve: Mapping[str, Any] | None) -> dict[str, Any]:

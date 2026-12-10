@@ -12,7 +12,7 @@ from importlib import import_module
 from pathlib import Path
 
 from jasper.active_speaker.crossover_v2.round_inputs import round_inputs
-from jasper.active_speaker.tuning_handoff import ROUND
+from jasper.active_speaker.tuning_calls import ROUND
 from jasper.audio_measurement.evidence_reasons import SET_REQUIRED, EvidenceUnavailable
 from jasper.cli._report import output_path
 from jasper.cli._refusal import (

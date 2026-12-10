@@ -20,7 +20,7 @@ from .measurement_programs import (
 from .frequency_view import FREQUENCY_VIEW_FILENAME, SCHEMA as FREQUENCY_VIEW_SCHEMA
 from .crossover_v2.evidence_packet.offline_reads import CLASSIFICATION_ARTIFACT, HARMONICS_ARTIFACT
 from .crossover_v2.round_inputs import REAR_ARTIFACT, ROOM_ARTIFACT, RoundInputs, banked_round_of, recent_round_sessions
-from .tuning_handoff import PRESCRIBER as _PRESCRIBER, ROUND, tune_call
+from .tuning_calls import PRESCRIBER as _PRESCRIBER, ROUND, tune_call
 
 PROG = tune_call("view")
 TAKES_THIS_ROUND = "<this-round>"

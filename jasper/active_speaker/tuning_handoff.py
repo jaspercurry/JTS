@@ -17,6 +17,7 @@ from jasper.active_speaker.measurement_programs import (
     RUNNABLE_PROGRAMS, available_presets,
     first_plan, offered_here, preset,
 )
+from jasper.active_speaker.tuning_calls import BIN as _BIN, PRESCRIBER, ROUND, program_call, tune_call
 from jasper.active_speaker.tuning_docs import reading_order
 from jasper.identity.reader import (
     CROSSOVER_PAGE_PATH,
@@ -30,12 +31,6 @@ HANDOFF_NOT_READY = "not_ready"
 
 NO_APPLIED_BASELINE = "no_applied_baseline"
 
-#: Installed console-script paths, not bare names: an SSH session gets no
-#: ``EnvironmentFile=`` and /opt/jasper/.venv is not on the default PATH.
-_BIN = "/opt/jasper/.venv/bin"
-#: The tuning programs not yet moved into ``jts-tune`` (plan #6400): each name is said here only.
-PRESCRIBER = "jasper-crossover-prescriber"
-ROUND = "jasper-round"
 _PRESCRIBER = f"sudo {_BIN}/{PRESCRIBER}"
 
 #: The laptop-side cabinet model can seed these programs (ADR-0353).
@@ -45,20 +40,6 @@ _CABINET_MODEL_NOTE = ("If this machine has the CAD repo with a solved Boundary 
 PROGRAM_NOTES = {**dict.fromkeys((PURPOSE_REAR, PURPOSE_ROOM), _CABINET_MODEL_NOTE),
                  PURPOSE_SPEAKER: ("Apply the fitted speaker change without a preview (a preview needs a branches/express"
                                    " take); trial it only if I ask (ADR-0444).")}
-
-
-#: The one tuning program (ADR-0460).
-TUNE = "jts-tune"
-
-
-def program_call(program: str, *words: str, installed: bool = False) -> str:
-    """How a call of ``program`` is spelled; ``installed`` spells it as an SSH session runs it."""
-    return shlex.join([*(("sudo", f"{_BIN}/{program}") if installed else (program,)), *words])
-
-
-def tune_call(*words: str, installed: bool = False) -> str:
-    """How a ``jts-tune`` call is spelled (see :func:`program_call`)."""
-    return program_call(TUNE, *words, installed=installed)
 
 
 def pointer_commands(program_id: str, round_dir: str | None = None, set_id: str | None = None) -> tuple[str, str, str]:

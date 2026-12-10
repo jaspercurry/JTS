@@ -40,7 +40,7 @@ from tests.crossover_v2_banked_round import (
     bank_verify_round,
     store_banked_evidence,
 )
-from jasper.active_speaker.tuning_handoff import PRESCRIBER, program_call
+from jasper.active_speaker.tuning_calls import PRESCRIBER, program_call
 from jasper.platform import id_prefix
 from jasper.platform.json_fields import sha256_file
 from tests.crossover_v2_fixtures import bank_capture_round

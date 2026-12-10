@@ -27,6 +27,8 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Iterable, Iterator, Mapping, Sequence, TypeVar
 
+from jasper.active_speaker.tuning_calls import PRESCRIBER, program_call
+
 from ._report import render_report
 
 if TYPE_CHECKING:  # type only: the catalog loads NumPy, and jasper-round list|show stay light (ADR-0393)
@@ -198,7 +200,6 @@ def _tune_record(
     """``record`` as ``jts-tune`` answers it: ``detail`` one sentence, the facts it carried in ``evidence``, a
     deciding ``{value, limit, unit}`` in ``failed``, and ``next``, never empty (ADR-0460 §6)."""
     from jasper.active_speaker.crossover_v2.refusal_copy import NEXT_CALLS, REASON_REGISTRY  # lazy: import cost (NumPy)
-    from jasper.active_speaker.tuning_handoff import PRESCRIBER, program_call  # lazy: import cost; only jts-tune spells calls
 
     detail, reason = record["detail"], record["reason"]
     facts = (dict(detail) if isinstance(detail, Mapping) else {} if isinstance(detail, str) else {"detail": detail})

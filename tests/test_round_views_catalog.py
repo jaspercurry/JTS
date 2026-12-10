@@ -18,7 +18,7 @@ from jasper.active_speaker.crossover_v2.round_inputs import INDEX_FILENAME
 from jasper.active_speaker.measurement_programs import PURPOSES, available_presets, preset
 from jasper.active_speaker.round_catalog import round_calls
 from jasper.active_speaker.round_view_artifacts import CATALOG, PROG, READS, READS_LAPTOP, bookkeeping_views
-from jasper.active_speaker.tuning_handoff import TUNE, tune_call
+from jasper.active_speaker.tuning_calls import TUNE, tune_call
 from jasper.cli import crossover_prescriber, round as round_cli, round_views, tune
 from tests.crossover_v2_banked_round import bank_seat_round, located_calls
 from tests.run_manifest_fixture import write_manifest

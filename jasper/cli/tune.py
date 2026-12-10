@@ -10,7 +10,7 @@ import argparse
 import sys
 from typing import NoReturn, Sequence
 
-from jasper.active_speaker.tuning_handoff import TUNE
+from jasper.active_speaker.tuning_calls import TUNE
 from jasper.cli import round_views
 from jasper.cli._refusal import EXIT_UNREADABLE, ArgumentRefused, failed, refuse_unreadable, tune_answers
 from jasper.cli.round import refuse_unreadable_state

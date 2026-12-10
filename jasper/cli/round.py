@@ -26,7 +26,7 @@ from jasper.active_speaker.measurement_programs import (
 from jasper.active_speaker.movers import MOVER_ARM, MOVERS
 from jasper.active_speaker.round_copy import packet_lines, status_lines
 from jasper.active_speaker.state_paths import baseline_profile_state_path
-from jasper.active_speaker.tuning_handoff import ROUND
+from jasper.active_speaker.tuning_calls import ROUND
 from jasper.active_speaker.wizard_client import (
     CSRF_PAGE_PATH, STATUS_PATH, REASON_ANSWER_LOST, REASON_RUN_NOT_LIVE,
     WizardClient, apply_by_fingerprint, error_of, wait_for_round,

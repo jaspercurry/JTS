@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from jasper.active_speaker.crossover_v2 import room_views
-from jasper.active_speaker.tuning_handoff import ROUND, program_call
+from jasper.active_speaker.tuning_calls import ROUND, program_call
 from jasper.active_speaker.crossover_v2.room_prescription import read_room_median
 from jasper.active_speaker.crossover_v2.room_selection import select_seat_takes
 from jasper.active_speaker.crossover_v2.position_cycle import take_artifact_path
