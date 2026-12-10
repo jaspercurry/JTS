@@ -22,7 +22,7 @@ from jasper.audio_routes.output_topology_store import load_output_topology
 from jasper.identity.reader import CROSSOVER_PAGE_PATH, SPEAKER_SETUP_PAGE_PATH, read_identity, speaker_url
 
 from .applied_identity import applied_identity
-from .bundles import list_bundles, sessions_dir
+from .bundles import list_bundles, sessions_dir, started_at_s
 from .baseline_profile import (
     applied_layer_names, applied_layers, applied_previous, load_applied_baseline_profile_state,
     load_baseline_profile_state,
@@ -347,7 +347,7 @@ def speaker_status(*, detail: bool = False) -> dict[str, Any]:
     newest = next(iter(list_bundles(sessions_dir(), limit=1)), {})
     run = ({"open": newest.get("session_id"), "started_at": newest.get("started_at")}
            if newest.get("state") == "open"
-           and now - float(newest.get("started_at") or 0) <= MAX_WALL_CLOCK_CEILING_S else None)
+           and now - started_at_s(newest) <= MAX_WALL_CLOCK_CEILING_S else None)
     wait = [_call("wait", "--timeout", "0", why="a run is open: tells a live run from one a restart cut")] if run else []
     answer: dict[str, Any] = {
         "speaker": {"name": identity.name, "hostname": identity.hostname, "topology": speaker.topology,

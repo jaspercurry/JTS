@@ -844,7 +844,8 @@ def test_cli_refusal_banks_nothing(base, bank, tmp_path, capsys, verb):
     assert tune.main(args) == 1
     answer = json.loads(capsys.readouterr().out)
     assert (answer["status"], answer["evidence"]["section"], answer["code"]) == ("refused", "bass", "bass_descriptor_malformed")
-    assert answer["next"][0]["call"] == tune_call("schema", "bass", installed=True)
+    assert answer["next"][0]["call"] == tune_call("schema", "bass", "--base", base.fingerprint, "--root", str(bank),
+                                                  installed=True)
     assert before == {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
 @pytest.fixture
 def saved_tune(bank):
