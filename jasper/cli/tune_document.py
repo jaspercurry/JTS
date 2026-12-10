@@ -83,7 +83,7 @@ def _on(args: argparse.Namespace, read: Mapping[str, Any]) -> list[str]:
 
 
 def _show_round(args: argparse.Namespace) -> NextCall:
-    return (ROUND, "show", _on(args, {})[1]), "lists the round's sets and takes, to name one"
+    return (TUNE, "facts", "--round", _on(args, {})[1]), "lists the round's sets and takes, to name one"
 
 
 #: Refusals of which set or take the call read: the fix is naming one, not the document.

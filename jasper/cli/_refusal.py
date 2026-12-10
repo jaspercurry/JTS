@@ -32,7 +32,7 @@ from jasper.active_speaker.wizard_client import error_of
 
 from ._report import render_report
 
-if TYPE_CHECKING:  # type only: the catalog loads NumPy, and jasper-round list|show stay light (ADR-0393)
+if TYPE_CHECKING:  # type only: the catalog loads NumPy, and jasper-round list stays light (ADR-0393)
     from jasper.active_speaker.round_view_artifacts import CatalogRow
 
 _T = TypeVar("_T")
@@ -86,6 +86,8 @@ _NEXT_HELP = {False: 'with a "next_action" when its code\n  has one',
 
 #: A call's program and words, and why to make it; only the tuning speller spells it (``program_call``).
 NextCall = tuple[Sequence[str], str]
+#: One next call, or a list of them when the refusal offers each.
+NextCalls = NextCall | list[NextCall]
 
 
 @contextmanager
@@ -196,7 +198,7 @@ def _registered_action(*codes: str | None) -> Mapping[str, Any] | None:
 
 
 def _tune_record(
-    record: dict[str, Any], code: str | None, evidence: Mapping[str, Any] | None, next_call: NextCall | None,
+    record: dict[str, Any], code: str | None, evidence: Mapping[str, Any] | None, next_call: NextCalls | None,
     next_action: Mapping[str, Any] | None = None, person: str | None = None,
 ) -> dict[str, Any]:
     """``record`` as ``jts-tune`` answers it: ``detail`` one sentence, the facts it carried in ``evidence`` (the
@@ -223,15 +225,15 @@ def _tune_record(
     if next_call is None:
         next_call = next((NEXT_CALLS[one] for one in (code, reason) if one in NEXT_CALLS),
                          ((TUNE, "status"), "shows where tuning stands and what to do next"))
-    words, why = next_call
-    record["next"] = [{"call": program_call(*words, installed=True), "why": why, **({"person": person} if person else {})}]
+    record["next"] = [{"call": program_call(*words, installed=True), "why": why, **({"person": person} if person else {})}
+                      for words, why in (next_call if isinstance(next_call, list) else [next_call])]
     return record
 
 
 def refused(
     reason: str, detail: Any, *, exit_code: int, status: str = "refused",
     code: str | None = None, next_action: Mapping[str, Any] | None = None, line: str | None = None,
-    evidence: Mapping[str, Any] | None = None, next_call: NextCall | None = None, person: str | None = None,
+    evidence: Mapping[str, Any] | None = None, next_call: NextCalls | None = None, person: str | None = None,
 ) -> int:
     """Print the outcome on both streams and hand back ``exit_code``.
 
@@ -270,7 +272,7 @@ def refused(
 def failed(
     exit_code: int, reason: str, detail: Any, *,
     code: str | None = None, next_action: Mapping[str, Any] | None = None, line: str | None = None,
-    evidence: Mapping[str, Any] | None = None, next_call: NextCall | None = None, person: str | None = None,
+    evidence: Mapping[str, Any] | None = None, next_call: NextCalls | None = None, person: str | None = None,
 ) -> int:
     """One failing stage, published under the word its code owns."""
 

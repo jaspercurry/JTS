@@ -24,7 +24,7 @@ campaign store is operator-pruned.
 
 A banked round's id is its directory name in the campaign store, the name
 :func:`bank_round` gave it. The catalog (:func:`list_rounds`,
-:func:`resolve_round`, :func:`show_round`) reads only what each round stored,
+:func:`resolve_round`) reads only what each round stored,
 through the reader's own walk
 (:func:`~jasper.active_speaker.crossover_v2.round_inputs.banked_rounds`).
 
@@ -71,7 +71,6 @@ __all__ = [
     "bank_round",
     "list_rounds",
     "resolve_round",
-    "show_round",
 ]
 
 REASON_NOT_A_BUNDLE = "not_a_bundle"
@@ -358,9 +357,8 @@ def _catalog_row(round_dir: Path, packet: Mapping[str, Any], banked_at: float | 
     }
 
 
-def _round_sets(round_dir: Path, *, poses: bool = False) -> list[dict[str, Any]]:
-    """Each set a view accepts, with the selected takes it accepts by ``--set``/``--take``;
-    with ``poses``, each take read with its record for its pose (ADR-0395)."""
+def _round_sets(round_dir: Path) -> list[dict[str, Any]]:
+    """Each set a view accepts, with the selected takes it accepts by ``--set``/``--take``."""
     from .crossover_v2.round_inputs import SetTakes, read_run_manifest, round_inputs  # lazy: the reader's import cost
     from .run_manifest import view_sets  # lazy: measurement types
 
@@ -368,7 +366,6 @@ def _round_sets(round_dir: Path, *, poses: bool = False) -> list[dict[str, Any]]
     sets = []
     for group in view_sets(read_run_manifest(inputs)):
         takes = SetTakes.from_row(group)
-        takes = takes.with_records(inputs.session_dir) if poses else takes
         sets.append({
             "set_id": takes.set_id, "candidate_id": takes.capture_basis.get("candidate_id"),
             "base": bool(group.get("base")),
@@ -384,7 +381,7 @@ def list_rounds(*, program: str | None = None, limit: int | None = None) -> list
     ``program`` keeps the rounds that count for it (``purposes``), as the
     prescriber's ``last_banked`` credits them. ``sets`` maps each set id a view
     accepts to its selected take count; ``None`` when the run manifest cannot
-    be read (:func:`show_round` says why).
+    be read.
     """
     from .crossover_v2.round_inputs import ROUND_INPUT_ERRORS, banked_rounds  # lazy: the reader's import cost
 
@@ -434,16 +431,3 @@ def resolve_round(ref: str) -> Path:
         f"{ref} names both {' and '.join(map(str, named.values()))}; pass ./{ref} for the path or the round's full path",
     )
 
-
-def show_round(ref: str) -> dict[str, Any]:
-    """One round's catalog row, its ``sets`` expanded to the takes a view accepts.
-
-    Raises what :func:`resolve_round` and the round reader raise, so a round a
-    view would refuse is refused here for the same reason.
-    """
-    from .crossover_v2.round_inputs import read_banked_round  # lazy: the reader's import cost
-
-    round_dir = resolve_round(ref)
-    sets = _round_sets(round_dir, poses=True)
-    packet, banked_at = read_banked_round(round_dir, round_dir.stat().st_mtime) or ({}, None)
-    return {**_catalog_row(round_dir, packet, banked_at), "sets": sets}

@@ -15,6 +15,7 @@ import numpy as np
 from jasper.audio_measurement.analysis import smooth_fractional_octave
 from jasper.audio_measurement.band_ladders import LOW_BANDS_HZ, PLOT_REFERENCE_BAND_HZ
 from jasper.audio_measurement.series_stats import power_mean_db
+from jasper.platform.id_prefix import ids_named
 from jasper.platform.json_fields import finite_float
 from .frequency_display import merge_display_intervals, prepare_frequency_curve
 
@@ -57,6 +58,14 @@ def prepare_plot_curve(curve: Mapping[str, Any], metadata: Mapping[str, Any] | N
     }
 
 
+def _named_series(typed: str, keys: Sequence[str]) -> str:
+    """``SLOT:TAKE:REST`` with a unique start of the take id swapped for the full id (ADR-0460 §5)."""
+    slot, _, rest = typed.partition(":")
+    start, _, tail = rest.partition(":")
+    named = ids_named(start, {key.split(":")[1] for key in keys if key.startswith(f"{slot}:")})
+    return f"{slot}:{named[0]}:{tail}" if len(named) == 1 and tail else typed
+
+
 def render_frequency_view(
     view: Mapping[str, Any], path: Path, *, selected: Sequence[str] = (),
     band_hz: Sequence[float] | None = None, ref_band_hz: Sequence[float] = DEFAULT_REF_BAND_HZ,
@@ -66,6 +75,8 @@ def render_frequency_view(
     from matplotlib.backends.backend_agg import FigureCanvasAgg  # lazy: optional plots extra
     from matplotlib.ticker import NullFormatter  # lazy: optional plots extra
 
+    keys = [f"{run['slot']}:{curve['id']}" for run in view["runs"] for curve in run["series"]]
+    selected = [_named_series(one, keys) for one in selected]
     rows = [(run, curve) for run in view["runs"] for curve in run["series"]
             if not selected or f"{run['slot']}:{curve['id']}" in selected]
     if selected and set(selected) != {f"{r['slot']}:{c['id']}" for r, c in rows}:

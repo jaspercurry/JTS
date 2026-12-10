@@ -2,11 +2,10 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""List and show banked rounds, and apply or reset candidates."""
+"""List banked rounds, and apply or reset candidates."""
 from __future__ import annotations
 
 import argparse
-from pathlib import Path
 from typing import Any, Collection, Sequence
 
 from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE
@@ -27,7 +26,7 @@ from ._refusal import (
 )
 
 PROG = ROUND
-AUTHORITY_TIER = "mutating-with-gates (`apply`/`reset` write; `list`/`show` read)"
+AUTHORITY_TIER = "mutating-with-gates (`apply`/`reset` write; `list` reads)"
 LOST_ANSWER_ADVICE = "the apply may have taken effect; read the live candidate before trying again"
 
 
@@ -107,25 +106,6 @@ def _cmd_list(args: argparse.Namespace) -> int:
                   rounds=shown, truncated=len(rows) > args.limit)
 
 
-def _cmd_show(args: argparse.Namespace) -> int:
-    from jasper.active_speaker.crossover_v2.round_inputs import (  # lazy: keeps the CLI parser numpy-free
-        ROUND_INPUT_ERRORS, RoundSetRefused, round_inputs, subject,
-    )
-    from jasper.active_speaker.round_bank import RoundBankError, show_round  # lazy: keeps the CLI parser numpy-free
-
-    try:
-        shown = show_round(args.round)
-    except RoundBankError as exc:
-        return failed(EXIT_UNREADABLE, exc.reason, str(exc), evidence=exc.evidence or None)
-    except RoundSetRefused as exc:
-        return failed(EXIT_REFUSED, exc.reason, exc.detail)
-    except ROUND_INPUT_ERRORS as exc:
-        return failed(EXIT_UNREADABLE, getattr(exc, "code", REASON_UNREADABLE), str(exc))
-    takes = sum(len(group["takes"]) for group in shown["sets"])
-    return answer("show", schema=ANSWER_SCHEMAS[f"{PROG} show"], subject=subject(round_inputs(Path(shown["round_dir"]))),
-                  parameters={}, line=f"{shown['round_id']}: {len(shown['sets'])} set(s), {takes} take(s)", **shown)
-
-
 def connection_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--hostname", help="Host header override (default: derived from --base-url)",
@@ -157,10 +137,6 @@ def build_parser() -> argparse.ArgumentParser:
     listing.add_argument("--program", choices=RUNNABLE_PROGRAMS, help="only rounds that count for this program")
     listing.add_argument("--limit", type=_limit, default=20, help="at most this many rounds (default 20)")
     listing.set_defaults(func=_cmd_list)
-    show_help = "Show one round's sets and selected takes, by the ids every jts-tune view accepts."
-    show = sub.add_parser("show", help=show_help, description=show_help)
-    show.add_argument("round", metavar="<round-id|path>", help="a banked round id from list, or a round directory")
-    show.set_defaults(func=_cmd_show)
     return parser
 
 
@@ -189,7 +165,7 @@ def main(argv: Sequence[str] | None = None, *, opener: Any | None = None) -> int
         parser.error("--keep-timing requires resetting everything or --program speaker")
     if (refused := refuse_unreadable_state(args.command, NO_STATE_VERBS)) is not None:
         return refused
-    if args.command in ("list", "show"):
+    if args.command == "list":
         return int(args.func(args))
     client = WizardClient(
         host_header=args.hostname,

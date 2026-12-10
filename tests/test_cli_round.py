@@ -31,7 +31,7 @@ from jasper.active_speaker.crossover_v2 import prescription_document as prescrip
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverAlignment, compile_candidate_config
 from jasper.active_speaker.design_draft import load_design_draft
 from jasper.web import correction_crossover_v2_apply as v2apply
-from jasper.active_speaker.crossover_v2.round_inputs import round_inputs, resolve_set
+from jasper.active_speaker.crossover_v2.round_inputs import round_inputs
 from jasper.cli import round as cli
 from jasper.cli._refusal import STATUS_BY_CODE
 from tests.active_speaker_fixtures import isolated_candidate_bank as isolated_candidate_bank
@@ -52,7 +52,7 @@ def _unwrapped(answer):
     """An answer's own fields, without the envelope every answer shares."""
     return {key: value for key, value in answer.items() if key not in _ENVELOPE}
 
-@pytest.mark.parametrize("argv,heavy", [(None, "numpy"), (["list"], "scipy"), (["show", "no-such-round"], "scipy")])
+@pytest.mark.parametrize("argv,heavy", [(None, "numpy"), (["list"], "scipy")])
 def test_round_stays_light_enough_for_a_pi_zero(argv, heavy):
     """The parser loads no NumPy, and the reads load no view stack (ADR-0226)."""
     result = subprocess.run(
@@ -418,36 +418,18 @@ def test_retired_round_verbs_are_usage_errors(argv):
 _CATALOG_ROW = {"round_id", "round_dir", "preset", "layout", "purposes", "banked_at", "result", "sets", "applied_identity"}
 
 
-@pytest.mark.parametrize("argv,code,reason", [
-    (["list", "--limit", "1"], cli.EXIT_OK, None),
-    (["show", "r1"], cli.EXIT_OK, None),
-    (["show", "<r1's bundle>"], cli.EXIT_OK, None),
-    (["show", "absent"], cli.EXIT_UNREADABLE, "round_not_found"),
-    (["show", "no-manifest"], cli.EXIT_REFUSED, "round_manifest_missing"),
-])
-def test_list_and_show_answer_through_the_shared_contract(tmp_path, monkeypatch, capsys, argv, code, reason):
+def test_list_answers_through_the_shared_contract(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(bundles, "sessions_dir", lambda: tmp_path / "sessions")
     source = bank_measure_round(tmp_path / "live")
     session_dir = round_inputs(source).session_dir
     mark_state(session_dir, "applied")
     round_bank.bank_round(session_dir, campaign_root=tmp_path / "campaigns", state_path=source / "state.json")
-    next(bank_measure_round(tmp_path / "campaigns", name="no-manifest").rglob("run_manifest.json")).unlink()
-    monkeypatch.chdir(tmp_path)
+    bank_measure_round(tmp_path / "campaigns", name="r0")
     capsys.readouterr()
-    bundle = round_inputs(tmp_path / "campaigns" / "r1").session_dir
 
-    assert cli.main([str(bundle) if arg == "<r1's bundle>" else arg for arg in argv]) == code
+    assert cli.main(["list", "--limit", "1"]) == cli.EXIT_OK
     printed = capsys.readouterr()
     answer = json.loads(printed.out)
     assert printed.err.count("\n") == 1
-    if reason is not None:
-        assert (answer["status"], answer["reason"]) == (STATUS_BY_CODE[code], reason)
-        assert printed.err.startswith(f"{answer['status']} ({reason}): ")
-    elif argv[0] == "list":
-        assert (set(answer), answer["truncated"]) == ({*_ENVELOPE, "rounds", "truncated"}, True)
-        assert [set(row) for row in answer["rounds"]] == [_CATALOG_ROW]
-    else:
-        selected = resolve_set(round_inputs(tmp_path / "campaigns" / "r1"))
-        assert set(answer) == {*_ENVELOPE, *_CATALOG_ROW}
-        assert answer["subject"] == {"round_id": "r1"}
-        assert [take["take_id"] for group in answer["sets"] for take in group["takes"]] == list(selected.selected_ids)
+    assert (set(answer), answer["truncated"]) == ({*_ENVELOPE, "rounds", "truncated"}, True)
+    assert [set(row) for row in answer["rounds"]] == [_CATALOG_ROW]

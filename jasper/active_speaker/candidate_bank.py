@@ -268,8 +268,8 @@ def find_banked_candidate(
 ) -> BankedCandidate:
     """The one banked candidate with exactly this fingerprint, or a typed
     refusal: ``fingerprint_required`` or ``not_found`` (no artifact both
-    matches and verifies). A typed start is expanded first, by
-    :func:`named_candidate_fingerprint`.
+    matches and verifies). An edge where a fingerprint is typed expands a
+    start with :func:`named_candidate_fingerprint` before it calls this.
 
     Copies that carry the same fingerprint are the same candidate, not an
     ambiguity: the fingerprint hashes every field

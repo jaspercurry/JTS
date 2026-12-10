@@ -11,7 +11,7 @@ import sys
 from typing import NoReturn, Sequence
 
 from jasper.active_speaker.tuning_calls import TUNE
-from jasper.cli import round_views, tune_document, tune_fit, tune_run, tune_status
+from jasper.cli import round_views, tune_document, tune_facts, tune_fit, tune_run, tune_status
 from jasper.cli._refusal import EXIT_UNREADABLE, ArgumentRefused, failed, refuse_unreadable, tune_answers
 from jasper.cli.round import refuse_unreadable_state
 
@@ -52,6 +52,7 @@ def build_parser(*, resolve_rounds: bool = True) -> argparse.ArgumentParser:
     tune_document.add_parsers(sub, resolve_rounds=resolve_rounds)
     tune_fit.add_parsers(sub, resolve_rounds=resolve_rounds)
     tune_run.add_parsers(sub)
+    tune_facts.add_parser(sub, resolve_rounds=resolve_rounds)
     return parser
 
 
@@ -80,6 +81,8 @@ def _main(argv: Sequence[str] | None) -> int:
         return int(args.func(args))
     if args.verb in (*tune_document.VERBS, *tune_fit.VERBS):
         return tune_document.run(args)
+    if args.verb == tune_facts.VERB:
+        return tune_facts.run(args)
     return tune_run.run(args) if args.verb in tune_run.VERBS else round_views.run(args)
 
 

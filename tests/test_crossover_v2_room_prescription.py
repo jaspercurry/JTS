@@ -59,7 +59,7 @@ from jasper.active_speaker.crossover_v2.room_prescription import (
 from jasper.active_speaker.round_bank import bank_round
 from jasper.active_speaker.round_bookkeeping import run_bookkeeping
 from jasper.platform.biquad import PeqFilter
-from jasper.active_speaker.tuning_calls import ROUND, program_call
+from jasper.active_speaker.tuning_calls import program_call, tune_call
 from jasper.active_speaker.crossover_v2.refusal_copy import NEXT_CALLS
 from jasper.cli import tune
 from jasper.platform.id_prefix import ID_AMBIGUOUS
@@ -372,14 +372,14 @@ def test_room_check_requires_a_set_on_a_two_set_round(tmp_path, capsys, preview)
                       *(["--preview"] if preview else [])]) == 1
     answer = json.loads(capsys.readouterr().out)
     assert (answer["code"], answer["evidence"]["section"]) == ("set_required", "room")
-    assert answer["next"][0]["call"] == program_call(ROUND, "show", round_dir.name, installed=True)
+    assert answer["next"][0]["call"] == tune_call("facts", "--round", round_dir.name, installed=True)
     assert answer["evidence"]["sets"] == [{"set_id": f"set-{i}", "candidate_id": f"candidate-{i}",
                                                     "role": "summed", "take_count": 0} for i in range(2)]
     # A start both sets share names neither: the refusal lists them to pick from.
     assert tune.main(["check", str(path), "--round", str(round_dir), "--root", str(root), "--set", "set-"]) == 1
     refused = json.loads(capsys.readouterr().out)
     assert (refused["code"], refused["evidence"]["matches"]) == (ID_AMBIGUOUS, ["set-0", "set-1"])
-    assert refused["next"][0]["call"] == program_call(ROUND, "show", round_dir.name, installed=True)
+    assert refused["next"][0]["call"] == tune_call("facts", "--round", round_dir.name, installed=True)
 
 
 @pytest.mark.parametrize("named_set", [False, True])
@@ -509,7 +509,7 @@ def test_a_two_set_room_round_is_filed_and_served_by_the_set_named_and_asks_for_
     assert tune.main(["schema", "room", "--round", str(bank)]) == 0
     short = json.loads(capsys.readouterr().out)
     assert (short["status"], short["detail"], "example" in short) == ("unavailable", served_room["detail"], False)
-    assert [entry["call"] for entry in short["next"]] == [program_call(ROUND, "show", bank.name, installed=True)]
+    assert [entry["call"] for entry in short["next"]] == [tune_call("facts", "--round", bank.name, installed=True)]
     assert tune.main(["schema", "--round", str(bank)]) == 0
     assert not any(" room " in entry["call"] + " " for entry in json.loads(capsys.readouterr().out)["next"])
     code, answer = _prescribe(tmp_path, capsys, bank, ["check", "--set", next(iter(shas))[:6]], next(iter(shas.values())))

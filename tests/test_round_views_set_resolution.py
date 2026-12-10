@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from jasper.active_speaker.crossover_v2 import room_views
-from jasper.active_speaker.tuning_calls import ROUND, program_call
+from jasper.active_speaker.tuning_calls import tune_call
 from jasper.active_speaker.crossover_v2.room_prescription import read_room_median
 from jasper.active_speaker.crossover_v2.room_selection import select_seat_takes
 from jasper.active_speaker.crossover_v2.position_cycle import take_artifact_path
@@ -107,7 +107,7 @@ def test_manifest_refusals_keep_registry_codes(two_sets, capsys, case, reason):
     assert (answer["status"], answer["reason"]) == ("refused", reason)
     assert reason in REASON_REGISTRY
     if case in ("unknown", "ambiguous"):
-        assert answer["next"][0]["call"] == program_call(ROUND, "show", root.name, installed=True)
+        assert answer["next"][0]["call"] == tune_call("facts", "--round", root.name, installed=True)
     assert not list(root.glob("room*.json"))
     if case == "ambiguous":
         assert answer["evidence"]["sets"] == [
