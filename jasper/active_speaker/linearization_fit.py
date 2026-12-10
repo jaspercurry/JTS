@@ -511,7 +511,9 @@ def _left_alone(envelope: EnvelopeCurve, error_db: np.ndarray) -> np.ndarray:
     mask = core.copy()
     for edge in np.flatnonzero(np.diff(core.astype(np.int8))):
         index, step = (edge, -1) if core[edge + 1] else (edge + 1, 1)
-        while 0 <= index < mask.size and error_db[index - step] > 0.0 and error_db[index] > 0.0:
+        if error_db[index - step] <= 0.0:  # the core's own edge bin
+            continue
+        while 0 <= index < mask.size and error_db[index] > 0.0:
             mask[index] = True
             index += step
     return mask
