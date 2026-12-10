@@ -137,9 +137,9 @@ def test_a_detector_below_the_ladders_default_high_pass_still_makes_the_section_
     ({"source": {"hz": 62, "q": 1e-7}}, 1, "bass_linkwitz_transform_invalid",
      {"at": "linkwitz_transform.source_q"}, {"value": 1e-7, "limit": 1e-6, "unit": "Q"}),
     ({"target_hz": 40, "threshold_dbfs": -18, "detector_lowpass_hz": 300}, 1,
-     "bass_detector_lowpass_hz_invalid", {"field": "detector_lowpass_hz"}, None),
+     "bass_detector_lowpass_hz_invalid", {"field": "detector_lowpass_hz"}, {"value": 300.0, "limit": 200.0, "unit": "Hz"}),
 ], ids=["unknown key", "wrong type", "above full scale", "a take no fit holds", "a target above the source",
-        "a Q below the floor", "a detector above its ceiling names no transform bound"])
+        "a Q below the floor", "a detector above its ceiling names its own bound"])
 def test_a_brief_the_fit_cannot_take_is_refused_by_its_code(capsys, bass_round, brief, code, reason, evidence, failed):
     got, refused = _fit(capsys, bass_round, brief)
 
