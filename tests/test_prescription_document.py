@@ -57,6 +57,7 @@ from jasper.bass_extension.dynamic import DYNAMIC_BASS_REFUSAL_REASONS, expected
 from jasper.active_speaker.round_packet import write_round_packet
 from tests.run_manifest_fixture import IN_ROOM_CLEARED, write_manifest
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverAlignment, driver_corrections
+from jasper.active_speaker.tuning_calls import ROUND, program_call, tune_call
 from jasper.cli import crossover_prescriber, tune, tune_document
 from jasper.cli._refusal import EXIT_REFUSED
 from tests.active_speaker_fixtures import bank_applied_fixture, empty_protection, mono_output_topology
@@ -647,7 +648,7 @@ def test_a_refused_set_names_the_section_it_was_read_for(
     argv = ["check", str(path), "--root", str(bank), "--round", str(bass_round), "--set", "missing"]
     assert tune.main(argv) == EXIT_REFUSED
     answer = json.loads(capsys.readouterr().out)
-    assert (answer["code"], answer["detail"]["section"]) == ("round_set_unknown", name)
+    assert (answer["code"], answer["evidence"]["section"]) == ("round_set_unknown", name)
 
 
 def test_bass_below_qualified_floor_is_disclosed_by_judge_and_packet(base, bank, evidence, bass_packet, bass_round, round_bank, tmp_path, capsys):
@@ -695,8 +696,10 @@ def test_a_plain_answer_fits_its_token_budget_and_names_the_next_call(base, bank
     printed = capsys.readouterr().out
     answer = json.loads(printed)
     assert len(printed.encode()) / 4 < budget
-    assert [entry["call"].split()[:2] for entry in answer["next"]] == (
-        [["jts-tune", "save"]] if verb == "check" else [["jasper-round", "trial"], ["jasper-round", "apply"]])
+    fingerprint = answer["candidate_fingerprint"]
+    assert [entry["call"] for entry in answer["next"]] == (
+        [tune_call("save", str(path), "--round", bass_round.name, installed=True)] if verb == "check" else
+        [program_call(ROUND, step, fingerprint, installed=True) for step in ("trial", "apply")])
 
 
 @pytest.mark.parametrize("verb", ["check", "save"])
@@ -707,8 +710,8 @@ def test_cli_refusal_banks_nothing(base, bank, tmp_path, capsys, verb):
     before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
     assert tune.main(args) == 1
     answer = json.loads(capsys.readouterr().out)
-    assert (answer["status"], answer["detail"]["section"], answer["code"]) == ("refused", "bass", "bass_descriptor_malformed")
-    assert answer["detail"]["next"][0]["call"] == "jts-tune schema bass"
+    assert (answer["status"], answer["evidence"]["section"], answer["code"]) == ("refused", "bass", "bass_descriptor_malformed")
+    assert answer["next"][0]["call"] == tune_call("schema", "bass", installed=True)
     assert before == {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
 @pytest.fixture
 def saved_tune(bank):
@@ -965,7 +968,7 @@ def test_saved_base_preview_and_invalid_composition_banks_no_child(bank, saved_t
     assert not {"status", "ok", "code", "error"} & json.loads(capsys.readouterr().out).keys()
     path.write_text(json.dumps(document(base_name, {"bass": {"low_boost_db": 99}})))
     assert tune.main(["save", str(path), "--root", str(bank)]) == 1
-    assert json.loads(capsys.readouterr().out)["detail"]["section"] == "bass"
+    assert json.loads(capsys.readouterr().out)["evidence"]["section"] == "bass"
     assert len(banked_candidates(root=bank)) == 1
 
 

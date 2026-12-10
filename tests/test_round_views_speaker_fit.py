@@ -728,7 +728,7 @@ def test_a_base_that_does_not_reopen_refuses_by_its_code_and_the_packet_still_bu
     contract = json.loads(capsys.readouterr().out)
     assert (fit["status"], fit["code"], contract["status"], contract["reason"]) == ("unreadable", code) * 2
     assert tune.main(["schema", "room", "--round", str(root)]) == round_views.EXIT_OK
-    assert "fields" in json.loads(capsys.readouterr().out)
+    assert json.loads(capsys.readouterr().out)["section"] == "room"
     packet = write_round_packet(root, str(directory / "run_manifest.json"), [])
     digests = packet[EVIDENCE_KEY]["contracts"]
     assert ([entry["reason_summary"] for entry in packet["fits"]], packet["limits"]["speaker-set"], digests.pop("speaker")) == (

@@ -126,7 +126,7 @@ def test_bad_grid_path_refuses_the_call_without_writing(tmp_path, capsys):
     answer = _preview(tmp_path, capsys, {"rear_calibration": rear_seed_document()}, extra=(
         "--vary", "rear_calibration.rear_muted=true,false", "--vary", "rear_calibration.missing=1,2",
         "--out-dir", str(directory)))
-    assert (answer["status"], answer["code"], answer["detail"]["section"]) == ("refused", "prescription_malformed", "rear_calibration")
+    assert (answer["status"], answer["code"], answer["evidence"]["section"]) == ("refused", "prescription_malformed", "rear_calibration")
     assert not directory.exists()
 
 
@@ -255,7 +255,7 @@ def test_preview_refusals(tmp_path, capsys, monkeypatch, case, code):
     root = None if case in ("both", "no_round") else (
         rear_round(tmp_path) if case == "summed" else pair_round(tmp_path))
     answer = _preview(tmp_path, capsys, sections, root)
-    assert (answer["code"], answer["detail"]["section"]) == (code, "rear_calibration")
+    assert (answer["code"], answer["evidence"]["section"]) == (code, "rear_calibration")
 
 
 def test_the_preview_compiles_the_stage_at_the_declared_cabinet(tmp_path, capsys):

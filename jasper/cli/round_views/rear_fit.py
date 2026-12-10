@@ -16,7 +16,7 @@ from jasper.active_speaker.crossover_v2.rear_views import pair_takes
 from jasper.active_speaker.crossover_v2.round_inputs import take_artifact_name
 from jasper.active_speaker.measurement_programs import PURPOSE_REAR
 from jasper.active_speaker.rear_calibration import read_rear_calibration
-from jasper.active_speaker.tuning_handoff import TUNE
+from jasper.active_speaker.tuning_calls import TUNE
 from jasper.active_speaker.rear_fit import (
     ASSUMPTIONS, FIT_BAND_HZ, FIT_POINTS, SUPPRESSION_FLOOR_DB, SUPPRESSION_SWEEP_HZ,
     acoustic_target, build_document, electrical_target, fit, fit_report, measured_ratio,

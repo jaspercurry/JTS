@@ -38,6 +38,8 @@ from jasper.audio_measurement.program_analysis import (
     MeasurementPriors,
     analyze_program_capture,
 )
+from jasper.active_speaker.crossover_v2.refusal_copy import NEXT_CALLS
+from jasper.active_speaker.tuning_calls import program_call, tune_call
 from jasper.cli import tune, tune_document
 from jasper.cli.round_views import ARTIFACT_BY_VIEW
 
@@ -631,12 +633,14 @@ def test_preview_refuses_an_unanswerable_document(emitted_preview, capsys, fault
     Path(args.document).write_text(json.dumps(doc))
     assert tune.main(argv) == status
     answer = json.loads(capsys.readouterr().out)
-    assert (answer["code"], answer["detail"]["section"]) == (code, section)
-    assert answer["detail"]["next"][0]["call"].split()[:3] == ["jts-tune", "schema", section]
+    assert (answer["code"], answer["evidence"]["section"]) == (code, section)
+    # Evidence the round lacks is measured, not written: its next call says how.
+    assert answer["next"][0]["call"].startswith(program_call(*NEXT_CALLS[code][0], installed=True) if code in NEXT_CALLS
+                                                else tune_call("schema", section, installed=True))
     if fault == "wrong-base":
-        assert answer["detail"]["evidence"]["actual_candidate_id"] == target.fingerprint
+        assert answer["evidence"]["actual_candidate_id"] == target.fingerprint
     elif fault == "corrupt-graph":
-        assert answer["detail"]["evidence"]["capture_id"] == "old"
+        assert answer["evidence"]["capture_id"] == "old"
 
 
 def test_a_preview_written_to_a_file_is_one_side_of_compare(emitted_preview, tmp_path, capsys):
@@ -723,5 +727,5 @@ def test_preview_resolves_an_exact_take_from_the_set(emitted_preview, capsys, ta
         assert (answer["subject"]["set_id"], answer["subject"]["take_ids"]) == ("old", [take or "old"])
     else:
         assert status == 1
-        assert (answer["code"], answer["detail"]["section"]) == ("round_take_selection_required", "driver")
-        assert answer["detail"]["evidence"]["set_id"] == "old"
+        assert (answer["code"], answer["evidence"]["section"]) == ("round_take_selection_required", "driver")
+        assert answer["evidence"]["set_id"] == "old"

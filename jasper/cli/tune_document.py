@@ -7,10 +7,8 @@ tune it banks (ADR-0460)."""
 from __future__ import annotations
 
 import argparse
-import shlex
 import json
 import math
-from collections import Counter
 from collections.abc import Callable, Mapping
 from functools import partial
 from pathlib import Path
@@ -27,9 +25,9 @@ from jasper.active_speaker.crossover_v2.corner_rank import rank_corners
 from jasper.active_speaker.crossover_v2.evidence_packet import (
     CrossoverEvidencePacketError, contract_currency, round_evidence,
 )
-from jasper.active_speaker.crossover_v2.prescription_contract import (
-    ADVISORY_CODES_KEY, ADVISORY_THRESHOLDS_KEY, contract_programs, prescription_contracts,
-)
+from jasper.active_speaker.crossover_v2.contract_short import is_available, section_line, short_section
+from jasper.active_speaker.crossover_v2.prescription_contract import contract_programs, prescription_contracts
+from jasper.active_speaker.crossover_v2.refusal_copy import NEXT_CALLS
 from jasper.active_speaker.crossover_v2.prescription_document import (
     DOCUMENT_KIND, SECTION_KINDS, SECTION_PROGRAMS, PrescriptionDocumentRefused, PrescriptionEvidence, blamed_section,
     judge_prescription_document, parse_vary_axis, preview_kind, preview_prescription_document,
@@ -45,19 +43,17 @@ from jasper.active_speaker.crossover_v2.round_inputs import (
     subject,
 )
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverCandidateError
-from jasper.active_speaker.measurement_programs import PRESCRIPTION_SECTIONS
 from jasper.active_speaker.output_contract import classify_output_contract, rear_cabinet_channels
 from jasper.active_speaker.round_view_artifacts import TAKES_THIS_ROUND, CatalogRow, view_rows
-from jasper.active_speaker.tuning_calls import TUNE, tune_call
+from jasper.active_speaker.tuning_calls import PRESCRIBER, ROUND, TUNE, program_call, tune_call
 from jasper.audio_measurement.bundles import BundleError
-from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE, REASON_UNWRITABLE, EvidenceUnavailable
+from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE, REASON_UNWRITABLE, SET_REQUIRED, EvidenceUnavailable
 from jasper.audio_routes.output_topology_store import load_output_topology
 from jasper.platform.atomic_io import atomic_write_json
 
 from ._refusal import (
-    EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, answer, failed, help_from_rows, read_source_bytes,
+    EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, NextCall, answer, failed, help_from_rows, read_source_bytes,
 )
-from .round import PROG as ROUND
 from .round_views._common import _ROUND_DIR_HELP, add_set_argument, round_ref
 
 VERBS = ("schema", "check", "save")
@@ -72,145 +68,40 @@ DOCUMENT = {
     "rationale": "why, in your words",
 }
 
-#: What the judge adds to an authored section, so a document leaves it out.
-_ENVELOPE = {section.name: section.envelope for section in PRESCRIPTION_SECTIONS}
-
-#: The keys of a section's contract its short ``schema`` answer keeps, beside its fields and example.
-_SHORT_KEYS = ("status", "reason", "filters_are_a_total", "bounds", ADVISORY_THRESHOLDS_KEY, ADVISORY_CODES_KEY)
-
-_LIMITS = (("exclusiveMinimum", ">"), ("minimum", ">="), ("exclusiveMaximum", "<"), ("maximum", "<="), ("multipleOf", "x"))
-
-
 def evidence_code(exc: Exception) -> str:
     """The code an evidence error carries, else ``evidence_unreadable``."""
     return str(getattr(exc, "code", REASON_UNREADABLE))
 
 
 def _next(*words: str, why: str) -> dict[str, str]:
-    return {"call": tune_call(*words), "why": why}
+    """A ``jts-tune`` call as the speaker runs it, and why to make it."""
+    return {"call": tune_call(*words, installed=True), "why": why}
 
 
 def _on(args: argparse.Namespace, read: Mapping[str, Any]) -> list[str]:
-    """The round and set a next call reads, as this call named them."""
-    return [*(("--round", read.get("round_id") or args.round) if args.round else ()), *(("--set", args.set) if args.set else ())]
+    """The round, by its id, and the set a next call reads, as this call named them."""
+    named = read.get("round_id") or getattr(args, "round_id", None) or args.round
+    return [*(("--round", named) if args.round else ()), *(("--set", args.set) if args.set else ())]
 
 
-def _rounded(value: Any) -> Any:
-    """``value`` with each float to 4 significant digits; ``--detail`` keeps them whole."""
-    if isinstance(value, float):
-        return float(f"{value:.4g}")
-    if isinstance(value, Mapping):
-        return {key: _rounded(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [_rounded(item) for item in value]
-    return value
+def _show_round(args: argparse.Namespace) -> NextCall:
+    return (ROUND, "show", _on(args, {})[1]), "lists the round's sets and takes, to name one"
 
 
-def _field(schema: Any) -> Any:
-    """One JSON-schema node, short: an object as its fields (an optional one ends in ``?``), a list as
-    ``[item]``, ``=value`` for a constant, ``a|b`` for a choice, else its type and limits."""
-    if not isinstance(schema, Mapping):
-        return schema
-    if "const" in schema:
-        return f"={schema['const']}"
-    if "enum" in schema:
-        return "|".join(map(str, schema["enum"]))
-    if "oneOf" in schema:
-        return {"oneOf": [_field(one) for one in schema["oneOf"]]}
-    extra = schema.get("additionalProperties")
-    if "properties" in schema or isinstance(extra, Mapping):
-        required = set(schema.get("required", ()))
-        fields = {name + ("" if name in required else "?"): _field(one) for name, one in schema.get("properties", {}).items()}
-        return {**fields, **({"*": _field(extra)} if isinstance(extra, Mapping) else {}),
-                **({"allOf": schema["allOf"]} if "allOf" in schema else {})}
-    if "items" in schema:
-        limits = "".join(f" {op}{schema[key]}" for key, op in (("minItems", ">="), ("maxItems", "<=")) if key in schema)
-        return [_field(schema["items"]), *([f"items{limits}"] if limits else [])]
-    kind = schema.get("type", "any")
-    text = ("|".join(kind) if isinstance(kind, list) else kind) + "".join(
-        f" {op}{schema[key]:g}" for key, op in _LIMITS if key in schema)
-    if "default" in schema:
-        text += f" default {schema['default']}"
-    return text + (f": {schema['description']}" if "description" in schema else "")
+#: Refusals of which set or take the call read: the fix is naming one, not the document.
+_SELECTION_CODES = ("round_set", "round_take", SET_REQUIRED)
 
 
-def _hoisted(tree: Any) -> tuple[Any, dict[str, Any]]:
-    """``tree`` with each repeated part written once, under ``#n`` in the second value."""
-    def key(value: Any) -> str:
-        return json.dumps(value, sort_keys=True)
-
-    seen: Counter[str] = Counter()
-
-    def count(value: Any) -> None:
-        if isinstance(value, (dict, list)):
-            seen[key(value)] += 1
-            for item in value.values() if isinstance(value, dict) else value:
-                count(item)
-
-    count(tree)
-    parts: dict[str, Any] = {}
-
-    def put(value: Any, around: int = 1, top: bool = False) -> Any:
-        if not isinstance(value, (dict, list)):
-            return value
-        text = key(value)
-        # A part repeats only where it appears more often than what holds it.
-        if not top and seen[text] > around and len(text) > 40:
-            if text not in parts:
-                parts[text] = None
-                parts[text] = put(value, seen[text], top=True)
-            return f"#{list(parts).index(text) + 1}"
-        if isinstance(value, dict):
-            return {name: put(item, around) for name, item in value.items()}
-        return [put(item, around) for item in value]
-
-    return put(tree, top=True), {f"#{index}": part for index, part in enumerate(parts.values(), 1)}
+def _resolving(args: argparse.Namespace, reason: str) -> NextCall:
+    """The call that resolves an unavailable section's ``reason``."""
+    if args.round and reason.startswith(_SELECTION_CODES):
+        return _show_round(args)
+    return NEXT_CALLS.get(reason, ((PRESCRIBER, "status"), "shows where tuning stands and what to do next"))
 
 
-def _example(schema: Mapping[str, Any], bounds: Mapping[str, Any], name: str = "") -> Any:
-    """A minimal instance of ``schema``: its required fields, each at its default, its constant, its first
-    choice, the middle of its choices or its range (the schema's, else the section's bound of the same name), or empty."""
-    if "default" in schema:
-        return schema["default"]
-    if "const" in schema:
-        return schema["const"]
-    if "enum" in schema:
-        return schema["enum"][len(schema["enum"]) // 2]
-    if "oneOf" in schema:
-        return _example(schema["oneOf"][0], bounds, name)
-    if "properties" in schema:
-        return {key: _example(schema["properties"][key], bounds, key) for key in schema.get("required", ())}
-    kinds = schema.get("type")
-    kinds = kinds if isinstance(kinds, list) else [kinds]
-    if "null" in kinds:
-        return None
-    if "array" in kinds:
-        return [_example(schema["items"], bounds, name)] * schema.get("minItems", 0)
-    if "number" in kinds or "integer" in kinds:
-        lo, hi = schema.get("minimum", schema.get("exclusiveMinimum")), schema.get("maximum", schema.get("exclusiveMaximum"))
-        hint = bounds.get(name)
-        if lo is None and hi is None and isinstance(hint, list) and len(hint) == 2:
-            lo, hi = hint
-        value = (lo + hi) / 2 if lo is not None and hi is not None else next((v for v in (lo, hi) if v is not None), 0)
-        return int(value) if "integer" in kinds else value
-    return {"boolean": False, "string": "", "object": {}}.get(kinds[0])
-
-
-def _short_section(section: str, contract: Mapping[str, Any]) -> dict[str, Any]:
-    """A section's contract, short: what refuses and what only advises, its fields and a minimal example."""
-    schema, envelope = contract["schema"], _ENVELOPE[section]
-    authored = {**schema, "properties": {key: value for key, value in schema["properties"].items() if key not in envelope},
-                "required": [key for key in schema.get("required", ()) if key not in envelope]}
-    fields, parts = _hoisted(_field(authored))
-    bounds = contract.get("bounds") or {}
-    kept = {key: contract[key] for key in _SHORT_KEYS if key in contract and contract[key] not in bounds.values()}
-    return _rounded({**kept, "fields": fields,
-                     **({"parts": parts} if parts else {}), "example": _example(authored, bounds)})
-
-
-def _section_line(contract: Mapping[str, Any]) -> str:
-    status = str(contract.get("status", "available"))
-    return status + (f" ({contract['reason']})" if contract.get("reason") else "")
+def _spelled(call: NextCall) -> dict[str, str]:
+    words, why = call
+    return {"call": program_call(*words, installed=True), "why": why}
 
 
 def _cmd_schema(args: argparse.Namespace) -> int:
@@ -221,21 +112,23 @@ def _cmd_schema(args: argparse.Namespace) -> int:
     on, section = _on(args, read), args.section
     offered = [name for name in SECTION_KINDS if SECTION_PROGRAMS[name] in programs]
     if section is not None and section not in offered:
-        return failed(EXIT_REFUSED, "prescription_section_unavailable",
-                      {"section": section, "sections": offered, "next": [_next("schema", *on, why="the sections offered here")]})
+        return failed(EXIT_REFUSED, "prescription_section_unavailable", f"this speaker offers no {section} section",
+                      evidence={"sections": offered}, next_call=((TUNE, "schema", *on), "the sections offered here"))
     # A named section is built alone, so a section it never reads cannot refuse it.
     contracts = prescription_contracts(programs=(SECTION_PROGRAMS[section],) if section else programs, **sources)
     check = _next("check", "<document.json>", *on, why="check a document you wrote")
     fields: dict[str, Any]
     if section is None:
-        lines = {name: _section_line(section_contract(contracts, name)) for name in offered}
-        first = next((name for name, line in lines.items() if line == "available"), next(iter(lines), None))
+        lines = {name: section_line(section_contract(contracts, name)) for name in offered}
+        first = next((name for name in offered if is_available(section_contract(contracts, name))), None)
         fields = {"document": DOCUMENT, "sections": lines, **({"contracts": contracts} if args.detail else {}),
-                  "next": [*([_next("schema", first, *on, why="one section's fields, bounds and an example")] if first else []), check]}
+                  "next": [_next("schema", first, *on, why="one section's fields, bounds and an example"), check] if first
+                  else [_spelled(((PRESCRIBER, "status"), "no section is available here: where tuning stands"))]}
     else:
         contract = section_contract(contracts, section)
-        fields = {"section": section, **({"contract": contract} if args.detail else _short_section(section, contract)),
-                  "next": [check]}
+        usable = is_available(contract)
+        fields = {"section": section, **({"contract": contract} if args.detail else short_section(section, contract)),
+                  "next": [check] if usable else [_spelled(_resolving(args, str(contract.get("reason", ""))))]}
     return answer("schema", schema=ANSWER_SCHEMAS["schema"], subject=read,
                   parameters={"section": section, "detail": args.detail}, line="", **fields)
 
@@ -260,14 +153,14 @@ def _document_evidence(
     sources = prescription_sources(inputs, set_id=args.set)
     packet = round_evidence(inputs) if inputs is not None and (sections.get("driver") or sections.get("blend")) else {}
     try:
-        sha = room_median(sources.get("room_median", {}))[1] if _reads_median(args, document) else ""
+        sha = _bound_room_median(sources.get("room_median", {}))[1] if _reads_median(args, document) else ""
     except RoomPrescriptionRefused as exc:
         raise PrescriptionDocumentRefused(exc.reason, "room", exc.detail, evidence=exc.evidence) from exc
     return PrescriptionEvidence(sources, packet, sha, Path(args.round).name if args.round else "")
 
 
-def room_median(source: Path | Mapping[str, Any]) -> tuple[RoomMedian, str]:
-    """Bind the canonical median independently of the document's incumbent."""
+def _bound_room_median(source: Path | Mapping[str, Any]) -> tuple[RoomMedian, str]:
+    """The round's seat median and its digest, bound independently of the document's incumbent."""
     try:
         document = json.loads(read_source_bytes(str(source))) if isinstance(source, Path) else source
         median = document.get("median", document) if isinstance(document, Mapping) else document
@@ -315,11 +208,29 @@ def _preview_parameters(result: Mapping[str, Any]) -> dict[str, Any]:
     return {"window_ms": None, "band_hz": summary.get("band_hz")}
 
 
+def _extremes(preview: Mapping[str, Any]) -> dict[str, Any]:
+    """Per side, in the summary's band: the largest residual off its level reference, and the largest change the
+    document makes, each as ``{db, hz}``; an in-room preview only."""
+    residual, band = preview.get("residual"), (preview.get("summary") or {}).get("band_hz")
+    if not residual or not band:
+        return {}
+
+    def peak(freqs: list[float], values: list[float], offset: float = 0.0) -> dict[str, float] | None:
+        inside = [(value - offset, hz) for hz, value in zip(freqs, values) if band[0] <= hz <= band[1]]
+        db, hz = max(inside, key=lambda row: abs(row[0]), default=(None, None))
+        return None if db is None or hz is None else {"db": round(db, 2), "hz": round(hz, 1)}
+
+    return {side: {"largest_residual": peak(residual["freqs_hz"], curve, residual["level_reference_db"]),
+                   "largest_change": peak(preview["freqs_hz"], preview["sides"][side]["composed_db"])}
+            for side, curve in residual["sides"].items()}
+
+
 def _preview_summary(result: Mapping[str, Any]) -> dict[str, Any]:
     """A preview's few numbers; its curves stay in its file."""
     if result["section"] == "rear_calibration":
         return {"program_charge_db": result["program_charge_db"], **summary_rows(result["preview"])}
-    return {"summary": result["preview"].get("summary")}
+    summary = result["preview"].get("summary")
+    return {"summary": summary, **({"extremes": extremes} if (extremes := _extremes(result["preview"])) else {})}
 
 
 def _cmd_vary(args: argparse.Namespace, document: Mapping[str, Any], inputs: RoundInputs | None) -> int:
@@ -374,19 +285,17 @@ def _cmd_preview(args: argparse.Namespace, document: Mapping[str, Any], inputs: 
                   adopted=False, banked=False, next=[_next("check", args.document, *_on(args, read), why="its verdict")])
 
 
-#: Refusals of which set or take the call read: the fix is naming one, not the document.
-_SELECTION_CODES = ("round_set", "round_take", "set_required")
-
-
 def _document_failure(args: argparse.Namespace, refusal: PrescriptionDocumentRefused, exit_code: int | None = None) -> int:
     if exit_code is None:
         exit_code = {REASON_UNREADABLE: EXIT_UNREADABLE, REASON_UNWRITABLE: EXIT_WRITE_FAILED}.get(refusal.code, EXIT_REFUSED)
-    if args.round and refusal.code.startswith(_SELECTION_CODES):
-        pick = {"call": shlex.join([ROUND, "show", args.round]), "why": "the round's sets and takes, to name one"}
+    if args.round and refusal.code.startswith(_SELECTION_CODES) or refusal.code in NEXT_CALLS:
+        call = _resolving(args, refusal.code)
     else:
         words = ("schema", refusal.section) if refusal.section in SECTION_KINDS else ("schema",)
-        pick = _next(*words, *_on(args, {}), why="what the section may write")
-    return failed(exit_code, refusal.code, {**refusal.failure_detail(), "next": [pick]}, code=refusal.code)
+        call = (TUNE, *words, *_on(args, {})), "what the section may write"
+    # The section a refusal names is one of its facts, so it stays when the call names the next step.
+    return failed(exit_code, refusal.code, refusal.failure_detail(), code=refusal.code, next_call=call,
+                  evidence={"section": refusal.section} if refusal.section else None)
 
 
 def _cmd_document(args: argparse.Namespace) -> int:
@@ -422,8 +331,8 @@ def _cmd_document(args: argparse.Namespace) -> int:
                 fields["out"] = publish_authored_candidate(candidate, root=root).path
             except (OSError, BundleError) as exc:
                 raise PrescriptionDocumentRefused(REASON_UNWRITABLE, None, str(exc)) from exc
-            fields["next"] = [{"call": f"{ROUND} trial {candidate.fingerprint}", "why": "measure it in a round"},
-                              {"call": f"{ROUND} apply {candidate.fingerprint}", "why": "apply it without a trial"}]
+            fields["next"] = [_spelled(((ROUND, "trial", candidate.fingerprint), "measure it in a round")),
+                              _spelled(((ROUND, "apply", candidate.fingerprint), "apply it without a trial"))]
     except PrescriptionDocumentRefused as exc:
         return _document_failure(args, exc)
     except RoundSetRefused as exc:
@@ -492,12 +401,14 @@ def usage_error(args: argparse.Namespace) -> str | None:
 def run(args: argparse.Namespace) -> int:
     """One parsed document call; a typed set id is expanded to its full id here, once."""
     try:
-        if args.round and args.set:
-            args.set = named_set_id(round_inputs(Path(args.round)), args.set)
+        inputs = round_inputs(Path(args.round)) if args.round else None
+        args.round_id = subject(inputs).get("round_id") if inputs is not None else None
+        if inputs is not None and args.set:
+            args.set = named_set_id(inputs, args.set)
         return int(args.func(args))
     except RoundSetRefused as exc:
-        pick = {"call": shlex.join([ROUND, "show", args.round]), "why": "the round's sets, to name one"}
-        return failed(EXIT_REFUSED, exc.reason, {**exc.detail, "next": [pick]}, code=exc.reason)
+        return failed(EXIT_REFUSED, exc.reason, f"--set {exc.detail.get('set_id')} names no one set of this round",
+                      evidence=exc.detail, code=exc.reason, next_call=_show_round(args))
     except (CrossoverEvidencePacketError, OSError, ValueError) as exc:
-        return failed(EXIT_UNREADABLE, evidence_code(exc), str(exc))
+        return failed(EXIT_UNREADABLE, evidence_code(exc), str(exc), code=evidence_code(exc))
 

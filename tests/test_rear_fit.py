@@ -30,7 +30,7 @@ from jasper.audio_measurement.evidence_reasons import (
     EvidenceUnavailable,
 )
 from jasper.cli import round_views
-from jasper.active_speaker.tuning_handoff import TUNE
+from jasper.active_speaker.tuning_calls import TUNE
 from jasper.cli import tune
 from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE
 from tests import test_round_views_rear

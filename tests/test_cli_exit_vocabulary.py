@@ -26,7 +26,7 @@ from jasper.active_speaker.bench.replay import DSP_REPLAY_SCHEMA
 from jasper.active_speaker.commissioning_evidence_store import EVIDENCE_ROOT
 from jasper.active_speaker.wizard_client import WizardClient
 from jasper.active_speaker.crossover_v2 import harmonic_evidence, prescription_document, room_selection
-from jasper.active_speaker.crossover_v2.refusal_copy import refusal_copy_for
+from jasper.active_speaker.crossover_v2.refusal_copy import NEXT_CALLS, refusal_copy_for
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
 from jasper.active_speaker.round_view_artifacts import CATALOG
 from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable
@@ -40,7 +40,7 @@ from tests.crossover_v2_banked_round import (
     bank_verify_round,
     store_banked_evidence,
 )
-from jasper.active_speaker.tuning_calls import PRESCRIBER, program_call
+from jasper.active_speaker.tuning_calls import PRESCRIBER, TUNE, program_call
 from jasper.platform import id_prefix
 from jasper.platform.json_fields import sha256_file
 from tests.crossover_v2_fixtures import bank_capture_round
@@ -158,9 +158,9 @@ def test_a_refusal_carries_the_registry_action_of_its_code_else_its_reason(reaso
     assert (json.loads(capsys.readouterr().out).get("next_action") or {}).get("id") == action
 
 
-def test_a_missing_round_refuses_with_its_registry_action(tmp_path, capsys):
+def test_a_missing_round_refuses_with_its_registry_next_call(tmp_path, capsys):
     assert tune.main(["schema", "--round", str(tmp_path / "no-such-round")]) == _refusal.EXIT_UNREADABLE
-    assert json.loads(capsys.readouterr().out)["next_action"]["id"] == "name_round"
+    assert json.loads(capsys.readouterr().out)["next"][0]["call"] == program_call(*NEXT_CALLS["round_not_found"][0], installed=True)
 
 
 _LIST_ROUNDS = ("jasper-round", "list")
@@ -209,7 +209,7 @@ def test_a_tune_refusal_is_one_object_naming_its_facts_and_the_next_call(
     ({"value": 9.0, "limit": 6.0, "unit": "dB", "band": [1, 2]},
      {"failed": {"value": 9.0, "limit": 6.0, "unit": "dB"}, "evidence": {"band": [1, 2]}}, (PRESCRIBER, "status")),
     ({"section": "room", "error": "a sentence", "evidence": {"seat": 1}},
-     {"evidence": {"seat": 1}}, (PRESCRIBER, "contract", "--section", "room")),
+     {"evidence": {"seat": 1}}, (TUNE, "schema", "room")),
 ])
 def test_a_tune_refusal_lifts_its_facts_out_of_the_detail(detail, fields, next_words, capsys):
     with _refusal.tune_answers():
@@ -361,7 +361,7 @@ def test_a_verb_that_reads_no_local_state_runs_for_a_user_who_cannot_read_it(
     ("jasper.cli.round", ["reset", "--program", "rear", "--keep-timing"], (2, None)),
     ("jasper.cli.round", ["run", "--dry-run", "--base-url", "http://speaker.example"],
      (_refusal.EXIT_REFUSED, "dry_run_requires_local_host")),
-    ("jasper.cli.tune", ["check", "doc.json", "--vary", "a=1"], (2, None)),
+    ("jasper.cli.tune", ["check", "doc.json", "--vary", "a=1"], (2, "usage")),
 ])
 def test_an_argument_error_comes_before_the_state_refusal(
     module_name: str, argv: list[str], expected: tuple[int, str | None],
@@ -397,12 +397,18 @@ def test_document_failures_use_the_shared_contract(module_name, verb, tmp_path, 
     assert module.main([verb, *([] if verb == "reset" else [str(path)])]) == _refusal.EXIT_REFUSED
     printed = capsys.readouterr()
     answer = json.loads(printed.out)
-    answer["detail"].pop("next", None)
-    assert answer == {
-        "status": "refused", "reason": error.code, "code": error.code,
-        "detail": {"section": error.section, "error": error.error, "evidence": error.evidence},
-        "next_action": refusal_copy_for(error.code)[1],
-    }
+    if verb == "reset":
+        assert answer == {
+            "status": "refused", "reason": error.code, "code": error.code,
+            "detail": {"section": error.section, "error": error.error, "evidence": error.evidence},
+            "next_action": refusal_copy_for(error.code)[1],
+        }
+    else:
+        assert answer == {
+            "status": "refused", "reason": error.code, "code": error.code, "detail": error.error,
+            "evidence": {**error.evidence, "section": error.section},
+            "next": [{"call": program_call(TUNE, "schema", "bass", installed=True), "why": "what the section may write"}],
+        }
     assert printed.err
 
 

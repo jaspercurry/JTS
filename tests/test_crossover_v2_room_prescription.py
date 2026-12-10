@@ -59,6 +59,8 @@ from jasper.active_speaker.crossover_v2.room_prescription import (
 from jasper.active_speaker.round_bank import bank_round
 from jasper.active_speaker.round_bookkeeping import run_bookkeeping
 from jasper.platform.biquad import PeqFilter
+from jasper.active_speaker.tuning_calls import ROUND, program_call
+from jasper.active_speaker.crossover_v2.refusal_copy import NEXT_CALLS
 from jasper.cli import tune
 from jasper.platform.id_prefix import ID_AMBIGUOUS
 
@@ -369,15 +371,15 @@ def test_room_check_requires_a_set_on_a_two_set_round(tmp_path, capsys, preview)
     assert tune.main(["check", str(path), "--round", str(round_dir), "--root", str(root),
                       *(["--preview"] if preview else [])]) == 1
     answer = json.loads(capsys.readouterr().out)
-    assert (answer["code"], answer["detail"]["section"]) == ("set_required", "room")
-    assert answer["detail"]["next"][0]["call"].split()[:2] == ["jasper-round", "show"]
-    assert answer["detail"]["evidence"]["sets"] == [{"set_id": f"set-{i}", "candidate_id": f"candidate-{i}",
+    assert (answer["code"], answer["evidence"]["section"]) == ("set_required", "room")
+    assert answer["next"][0]["call"] == program_call(ROUND, "show", round_dir.name, installed=True)
+    assert answer["evidence"]["sets"] == [{"set_id": f"set-{i}", "candidate_id": f"candidate-{i}",
                                                     "role": "summed", "take_count": 0} for i in range(2)]
     # A start both sets share names neither: the refusal lists them to pick from.
     assert tune.main(["check", str(path), "--round", str(round_dir), "--root", str(root), "--set", "set-"]) == 1
     refused = json.loads(capsys.readouterr().out)
-    assert (refused["code"], refused["detail"]["matches"]) == (ID_AMBIGUOUS, ["set-0", "set-1"])
-    assert refused["detail"]["next"][0]["call"].split()[:2] == ["jasper-round", "show"]
+    assert (refused["code"], refused["evidence"]["matches"]) == (ID_AMBIGUOUS, ["set-0", "set-1"])
+    assert refused["next"][0]["call"] == program_call(ROUND, "show", round_dir.name, installed=True)
 
 
 @pytest.mark.parametrize("named_set", [False, True])
@@ -399,8 +401,8 @@ def test_a_banked_round_that_banked_no_room_says_so(tmp_path, capsys, named_by, 
     assert (served["status"], served["reason"]) == ("unavailable", ROOM_NOT_BANKED)
     assert tune.main(["check", str(path), "--round", named, "--root", str(root), *flags]) == 1
     answer = json.loads(capsys.readouterr().out)
-    assert (answer["code"], answer["detail"]["section"], answer["next_action"]["id"]) == (
-        ROOM_NOT_BANKED, "room", "measure_room")
+    assert (answer["code"], answer["evidence"]["section"], answer["next"][0]["call"]) == (
+        ROOM_NOT_BANKED, "room", program_call(*NEXT_CALLS[ROOM_NOT_BANKED][0], installed=True))
 
 
 def test_a_multi_set_round_that_banks_no_room_is_not_asked_for_a_set(tmp_path, capsys):
@@ -501,7 +503,7 @@ def test_a_two_set_room_round_is_filed_and_served_by_the_set_named_and_asks_for_
     assert (served_room["status"], served_room["reason"]) == ("unavailable", SET_REQUIRED)
     code, refused = _prescribe(tmp_path, capsys, bank, ["check"], next(iter(shas.values())))
     assert (code, refused["code"]) == (1, SET_REQUIRED)
-    assert served_room["detail"]["sets"] == refused["detail"]["evidence"]["sets"]
+    assert served_room["detail"]["sets"] == refused["evidence"]["sets"]
     assert {row["set_id"] for row in served_room["detail"]["sets"]} == set(shas)
     code, answer = _prescribe(tmp_path, capsys, bank, ["check", "--set", next(iter(shas))[:6]], next(iter(shas.values())))
     assert code == 0, answer
