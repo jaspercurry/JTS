@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from jasper.active_speaker.camilla_yaml import PROGRAM_HEADROOM_EXHAUSTED
+from jasper.active_speaker.crossover_v2.driver_prescription import GAIN_BELOW_PROTECTION_FLOOR
 from jasper.active_speaker.crossover_v2.prescription_contract import ADVISORY_CODES_KEY, ADVISORY_THRESHOLDS_KEY
 from jasper.active_speaker.measurement_programs import PRESCRIPTION_SECTIONS
 
@@ -170,6 +171,12 @@ def _headroom_limit(shared: Mapping[str, Any]) -> dict[str, Any]:
             "charged_layers": shared["charged_layers"], "uncharged_layers": shared["uncharged_layers"]}
 
 
+def _floor_limit(bound: Mapping[str, Any]) -> dict[str, Any]:
+    """The protection-floor bound as fields; its rule and cuts lines stay in ``--detail`` (ADR-0462)."""
+    return {"refuses": GAIN_BELOW_PROTECTION_FLOOR, "floors_hz": bound["floors_hz"], "max_gain_db": bound["max_gain_db"],
+            "margin_octaves": bound["margin_octaves"], "cuts_count": False}
+
+
 def short_section(section: str, contract: Mapping[str, Any]) -> dict[str, Any]:
     """Section ``section``'s contract, short: what refuses and what only advises, its fields and a starting
     example. An unavailable section keeps only why: its status, reason and detail. The example is the
@@ -184,6 +191,9 @@ def short_section(section: str, contract: Mapping[str, Any]) -> dict[str, Any]:
     bounds = contract.get("bounds") or {}
     short: dict[str, Any] = {key: contract[key] for key in _SHORT_KEYS
                              if key in contract and contract[key] not in bounds.values()}
+    if "boost_gain_below_protection_floor" in short.get("bounds", {}):
+        short["bounds"] = {**short["bounds"], "boost_gain_below_protection_floor":
+                           _floor_limit(short["bounds"]["boost_gain_below_protection_floor"])}
     if "shared_headroom" in contract:
         short["program_headroom"] = _headroom_limit(contract["shared_headroom"])
     short.update(fields=fields, **({"parts": parts} if parts else {}))

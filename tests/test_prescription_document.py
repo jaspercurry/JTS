@@ -39,6 +39,7 @@ from jasper.active_speaker.measured_crossover_candidate import (
 )
 from jasper.active_speaker.crossover_v2.blend_prescription import REGION_UNAVAILABLE, prescription_sha256
 from jasper.active_speaker.crossover_v2.room_views import room_median_sha256
+from jasper.active_speaker.crossover_v2.driver_prescription import GAIN_BELOW_PROTECTION_FLOOR
 from jasper.active_speaker.crossover_v2 import room_prescription
 import yaml
 
@@ -691,6 +692,16 @@ def test_the_short_bass_schema_keeps_the_program_headroom_limit_it_refuses_past(
     short = json.loads(capsys.readouterr().out)
     assert (short["status"], short["program_headroom"]["refuses"]) == ("available", PROGRAM_HEADROOM_EXHAUSTED)
     assert short["program_headroom"]["max_charge_db"] == MAX_PROGRAM_HEADROOM_DB
+
+
+def test_the_short_driver_schema_keeps_the_protection_floor_it_refuses_below(round_bank, capsys):
+    assert tune.main(["schema", "driver", "--detail", "--round", str(round_bank[0])]) == 0
+    whole = json.loads(capsys.readouterr().out)["contract"]["bounds"]["boost_gain_below_protection_floor"]
+    assert tune.main(["schema", "driver", "--round", str(round_bank[0])]) == 0
+    floor = json.loads(capsys.readouterr().out)["bounds"]["boost_gain_below_protection_floor"]
+    assert floor == {"refuses": GAIN_BELOW_PROTECTION_FLOOR, "floors_hz": whole["floors_hz"],
+                     "max_gain_db": whole["max_gain_db"], "margin_octaves": whole["margin_octaves"], "cuts_count": False}
+    assert floor["floors_hz"]
 
 
 @pytest.mark.parametrize("round_bank", [False, True], indirect=True, ids=["two_way", "rear_pair"])
