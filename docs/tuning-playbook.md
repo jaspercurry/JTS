@@ -314,7 +314,7 @@ box before deploying and apply a tune in the form above first. On a parked box,
 `sudo /opt/jasper/.venv/bin/jts-tune apply` a tune `sudo /opt/jasper/.venv/bin/jts-tune status` lists, or
 compose one with its fingerprint as `base` and a `bass` section in this form,
 then apply that. What reads the saved tune refuses: `sudo /opt/jasper/.venv/bin/jts-tune apply --reset <stage>`,
-`"base": "saved"`, a round's base stop and the web's re-apply.
+a document that names no `base`, a round's base stop and the web's re-apply.
 
 `compressor_threshold_dbfs` is where the boost starts to give way, in dBFS
 at the front woofer output. Set it from the amp, not by ear. Start from the

@@ -171,3 +171,41 @@ def test_status_leads_to_every_round_that_waits_for_its_document(tmp_path, monke
 
     assert facts == [["facts", "--round", status["stages"]["speaker"]["round"]], ["facts", "--round", room.name]]
     assert walk.next("facts", having=room.name)["subject"]["round_id"] == room.name
+
+
+@pytest.mark.parametrize("named", [False, True])
+def test_a_hand_written_document_checks_on_the_base_status_names(named, tmp_path, monkeypatch, capsys):
+    """Nothing applied: a document that names no base is on the tuning base, and one that names the id status
+    shows for it is too (ADR-0465)."""
+    _speaker(tmp_path, monkeypatch, mono_output_topology())
+    _first_speaker_round(tmp_path)
+    walk = _Walk(capsys, tmp_path / "hand.json")
+    status = walk.call(["status"])
+    base = {"base": status["base"]["id"]} if named else {}
+    walk.document.write_text(json.dumps({"kind": "jts_prescription", "schema": 1, **base, "rationale": "by hand",
+                                         "sections": {}}))
+
+    checked = walk.call(["check", str(walk.document), "--round", status["stages"]["speaker"]["round"]])
+
+    assert checked["resolution"]["driver"] == "base"
+
+
+def test_a_forecast_grid_that_fails_everywhere_is_refused_once(tmp_path, monkeypatch, capsys):
+    """Every variant fails: the grid exits as the round's refusal, counts each code once, names the run to plan,
+    and prints no store path."""
+    _speaker(tmp_path, monkeypatch, mono_output_topology())
+    _first_speaker_round(tmp_path)
+    document = tmp_path / "corner.json"
+    document.write_text(json.dumps({"kind": "jts_prescription", "schema": 1, "rationale": "the corner",
+                                    "sections": {"topology": {"fc_hz": 3000, "order": 4}}}))
+    round_id = _status(capsys)["stages"]["speaker"]["round"]
+
+    code = tune.main(["check", str(document), "--preview", "--round", round_id, "--vary", "topology.fc_hz=1800,3000",
+                      "--vary", "topology.order=2,4", "--out-dir", str(tmp_path / "grid")])
+    printed = capsys.readouterr().out
+    answer = json.loads(printed)
+
+    assert (code, answer["code"]) == (1, "round_no_captures")
+    assert answer["evidence"]["variants"] == sum(answer["evidence"]["failed"].values()) == 4
+    assert [shlex.split(one["call"])[2] for one in answer["next"]] == ["plan"]
+    assert str(tmp_path) not in printed

@@ -93,7 +93,7 @@ def _band_figures(before: Mapping[str, Any], after: Mapping[str, Any], band_hz: 
 def _again(args: argparse.Namespace) -> list[str]:
     """The round, set, bank root and base this call named, for a call that repeats it."""
     return [*_on(args, {}), *(("--root", args.root) if args.root else ()),
-            *(("--base", args.base) if args.base != "saved" else ())]
+            *(("--base", args.base) if args.base else ())]
 
 
 def _fit_room(args: argparse.Namespace, raw_brief: Any) -> int:
@@ -104,7 +104,7 @@ def _fit_room(args: argparse.Namespace, raw_brief: Any) -> int:
         reason = str(contract.get("reason", ""))
         return failed(EXIT_REFUSED, reason, "this round has no room median to fit; plan or measure a room round",
                       code=reason, evidence=contract.get("detail"), next_call=_resolving(args, reason))
-    base, _ = _document_base({"base": args.base}, Path(args.root) if args.root else None)
+    base, _ = _document_base({"base": args.base} if args.base else {}, Path(args.root) if args.root else None)
     sides = SIDES_BY_LAYOUT[base.candidate.source_preset.channel_map.layout]
     thresholds = contract["advisory_thresholds"]
     try:
@@ -113,7 +113,7 @@ def _fit_room(args: argparse.Namespace, raw_brief: Any) -> int:
         return failed(EXIT_UNREADABLE, "fit_brief_malformed", exc.detail, code="fit_brief_malformed",
                       evidence={"field": exc.field, **exc.failed},
                       next_call=((TUNE, "fit", "room", *_again(args)), "prints the default brief, every field filled"))
-    document: dict[str, Any] = {"kind": DOCUMENT_KIND, "schema": 1, "base": args.base,
+    document: dict[str, Any] = {"kind": DOCUMENT_KIND, "schema": 1, **({"base": args.base} if args.base else {}),
                                 "rationale": f"{TUNE} fit room, brief {json.dumps(brief, separators=(',', ':'))}",
                                 "sections": {"room": {"sides": {side: [] for side in sides}}}}
     before, _ = _preview_document(args, document, inputs)
@@ -155,7 +155,7 @@ def _fit_room(args: argparse.Namespace, raw_brief: Any) -> int:
         "advisories": receipt.get("advisories", []), **({"disclosures": disclosed} if disclosed else {}), "notes": notes,
         "next": ([_next("check", str(out), *on, why="its verdict: check the fitted document"),
                   _next("check", str(out), "--preview", *on, why="the predicted seat curves, to judge the fit")] if out else
-                 [_next("fit", "room", *on, *(("--base", args.base) if args.base != "saved" else ()),
+                 [_next("fit", "room", *on, *(("--base", args.base) if args.base else ()),
                         *(("--brief", args.brief) if args.brief else ()), "--out", "<document.json>",
                         why="write the fitted document, then check it"),
                   _next("check", "<document.json>", *on, why="its verdict: check the fitted document")]),
@@ -209,7 +209,7 @@ def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
                       code=NO_KEPT_DRIVER_TAKE, evidence={"kept": 0, "takes": takes},
                       next_call=((TUNE, "plan", "--program", program if program.startswith(PURPOSE_SPEAKER) else PURPOSE_SPEAKER),
                                  "plans a speaker round whose driver takes can be kept"))
-    base, _ = _document_base({"base": args.base}, Path(args.root) if args.root else None)
+    base, _ = _document_base({"base": args.base} if args.base else {}, Path(args.root) if args.root else None)
     bounds = contract["bounds"]
     passbands, floors = bounds["passbands_hz"], bounds["boost_gain_below_protection_floor"]["floors_hz"]
     roles = required_driver_roles(base.candidate.source_preset.way_count)
@@ -236,7 +236,7 @@ def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
     take_id, branches, verdicts, clouds = fits[list(kept).index(chosen)]
     radiating = {role: radiating_band_hz(sections) for role, sections in sections_by_role(list(terms[-1].regions)).items()}
     section = {"filters": [{"role": role, **one.to_dict()} for role, fit in branches.fits.items() for one in fit.filters]}
-    document: dict[str, Any] = {"kind": DOCUMENT_KIND, "schema": 1, "base": args.base,
+    document: dict[str, Any] = {"kind": DOCUMENT_KIND, "schema": 1, **({"base": args.base} if args.base else {}),
                                 "rationale": f"{TUNE} fit driver, brief {json.dumps(briefs, separators=(',', ':'))}",
                                 "sections": {"driver": section}}
     candidate = judge_prescription_document(document, base=base, evidence=_document_evidence(args, document, inputs))
@@ -255,7 +255,7 @@ def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
         "cost": {"composed_boost_db": round(receipt.get("composed_boost_db") or 0.0, 2), "program_charge_db": program_charge_db(candidate)},
         "advisories": receipt.get("advisories", []),
         "next": ([_next("check", str(out), *on, why="its verdict: check the fitted document")] if out else
-                 [_next("fit", "driver", *on, *(("--take", args.take) if args.take else ()), *(("--base", args.base) if args.base != "saved" else ()),
+                 [_next("fit", "driver", *on, *(("--take", args.take) if args.take else ()), *(("--base", args.base) if args.base else ()),
                         *(("--brief", args.brief) if args.brief else ()), "--out", "<document.json>",
                         why="write the fitted document, then check it")]),
     }
@@ -311,7 +311,7 @@ def add_parsers(sub: argparse._SubParsersAction, *, resolve_rounds: bool = True)
     add_set_argument(command)
     command.add_argument("--take", help="driver: the kept take to fit (a unique start of its id); default: the last kept take")
     command.add_argument("--brief", metavar="JSON", help="the brief: JSON, @FILE, or - for stdin; omitted, the default brief")
-    command.add_argument("--base", default="saved", help=f"the document's base: {DOCUMENT['base']}")
+    command.add_argument("--base", metavar="FINGERPRINT", help=f"the document's base: {DOCUMENT['base']}")
     command.add_argument("--root", help="tune bank root")
     command.add_argument("--out", metavar="FILE", help="write the whole document here, for check")
     command.add_argument("--detail", action="store_true", help="add the curves: before, after, target, seat spread")

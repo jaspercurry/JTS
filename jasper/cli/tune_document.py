@@ -16,10 +16,8 @@ from pathlib import Path
 from typing import Any
 
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
-from jasper.active_speaker.candidate_bank import (
-    BankedCandidate, CandidateBankRefusal, find_banked_candidate, named_candidate_fingerprint, publish_authored_candidate,
-)
-from jasper.active_speaker.candidate_parts import program_charge_db
+from jasper.active_speaker.candidate_bank import BankedCandidate, CandidateBankRefusal, publish_authored_candidate
+from jasper.active_speaker.candidate_parts import named_base, program_charge_db
 from jasper.active_speaker.commissioning_coordinator import programs_for_topology
 from jasper.active_speaker.crossover_v2.blend_prescription import BlendPrescriptionRefused, read_prescription_bytes
 from jasper.active_speaker.crossover_v2.corner_rank import rank_corners
@@ -32,7 +30,7 @@ from jasper.active_speaker.crossover_v2.refusal_copy import NEXT_CALLS
 from jasper.active_speaker.crossover_v2.prescription_document import (
     DOCUMENT_KIND, SECTION_KINDS, SECTION_PROGRAMS, PrescriptionDocumentRefused, PrescriptionEvidence, blamed_section,
     judge_prescription_document, parse_vary_axis, preview_kind, preview_prescription_document,
-    read_prescription_document, saved_base, section_contract, vary_document,
+    read_prescription_document, section_contract, unnamed_base, vary_document,
 )
 from jasper.active_speaker.crossover_v2.rear_preview import summary_rows
 from jasper.active_speaker.crossover_v2.room_prescription import (
@@ -66,7 +64,7 @@ _PREVIEW_SCHEMA = ANSWER_SCHEMAS["check --preview"]
 
 #: A document's top level.
 DOCUMENT = {
-    "kind": DOCUMENT_KIND, "schema": 1, "base": "saved (the applied tune, else the declared tune), or a banked tune's fingerprint or a unique start of it",
+    "kind": DOCUMENT_KIND, "schema": 1, "base": "optional: a tune's fingerprint or a unique start of it; left out, the applied tune, else the declared tune",
     "sections": {"<section>": "{...} sets it, null or {} clears it (driver: its filters; the trims stay), left out keeps the base's"},
     "rationale": "why, in your words",
 }
@@ -170,9 +168,9 @@ def _bound_room_median(source: Path | Mapping[str, Any]) -> tuple[RoomMedian, st
 
 
 def _document_base(document: Mapping[str, Any], root: Path | None) -> tuple[BankedCandidate, Mapping[str, Any] | None]:
-    if document["base"] == "saved":
-        return saved_base()
-    return find_banked_candidate(named_candidate_fingerprint(document["base"], root=root), root=root), None
+    if "base" not in document:
+        return unnamed_base()
+    return named_base(document["base"], root=root), None
 
 
 def _preview_document(

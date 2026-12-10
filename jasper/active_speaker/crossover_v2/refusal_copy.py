@@ -495,7 +495,6 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
     ("select_candidate", "Select a candidate with one banked identity"): {
         "authored_candidate_conflict": "A different candidate is already banked under this identity.",
         "candidate_malformed": "The candidate is malformed, so it cannot be read.",
-        "composition_base_required": "The document names no base: it needs a banked candidate fingerprint, or saved.",
         "gate_sweep_mixed_graphs": "The takes played more than one candidate or graph, so their windows cannot compare.",
         "no_previous_tune": "Nothing was applied before this tune, so there is no earlier tune to go back to.",
     },

@@ -44,16 +44,16 @@ __all__ = ["banked_candidates"]
 def cardioid_box(monkeypatch):
     """The declared layout a rear preview compiles its stage at: one mono
     cabinet of front woofer 0, tweeter 1 and rear woofer 2, and its applied
-    tune, the ``saved`` base a preview composes its document on."""
+    tune, the base a preview composes its document on when it names none."""
     preset, topology = _rear_pair("mono")
     monkeypatch.setattr(tune_document, "load_output_topology", lambda: topology)
     saved = BankedCandidate(_candidate(preset=preset, rear_calibration=_rear_document()), "", "", Path())
-    monkeypatch.setattr(tune_document, "saved_base", lambda: (saved, None))
+    monkeypatch.setattr(tune_document, "unnamed_base", lambda: (saved, None))
 
 
 def _preview(tmp_path, capsys, sections, root=None, extra=()):
     path = tmp_path / "document.json"
-    path.write_text(json.dumps(document("saved", sections)))
+    path.write_text(json.dumps(document(None, sections)))
     status = tune.main([
         "check", str(path), "--preview", *(["--round", str(root)] if root else []), *extra,
     ])
@@ -82,7 +82,7 @@ def test_grid_writes_complete_documents_and_full_previews(tmp_path, capsys):
         assert path == directory / f"variant-{index:02d}.json"
         variant = read_prescription_document(json.loads(path.read_text()))
         assert variant["sections"]["rear_calibration"]["assumptions"] == section["assumptions"]
-        assert variant["rationale"] == document("saved")["rationale"]
+        assert variant["rationale"] == document(None)["rationale"]
         assert set(row["values"]) == {*paths, delay}
         for branch, axis_path in zip(("bass", "cancellation"), paths):
             assert variant["sections"]["rear_calibration"]["rear"][branch]["gain_db"] == row["values"][axis_path]

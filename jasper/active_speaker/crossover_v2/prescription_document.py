@@ -101,8 +101,8 @@ def read_prescription_document(raw: Any) -> Mapping[str, Any]:
         raise PrescriptionDocumentRefused("prescription_schema_unsupported", None, "unsupported document schema")
     if set(raw) - {"kind", "schema", "base", "sections", "rationale"}:
         raise PrescriptionDocumentRefused(PRESCRIPTION_MALFORMED, None, "unknown document fields")
-    if not isinstance(raw.get("base"), str) or not raw["base"].strip():
-        raise PrescriptionDocumentRefused("composition_base_required", None, "name a base fingerprint or saved")
+    if "base" in raw and (not isinstance(raw["base"], str) or not raw["base"].strip()):
+        raise PrescriptionDocumentRefused(PRESCRIPTION_MALFORMED, None, "base must be a tune's fingerprint or left out")
     if not isinstance(raw.get("rationale"), str) or not isinstance(raw.get("sections"), Mapping):
         raise PrescriptionDocumentRefused(PRESCRIPTION_MALFORMED, None, "sections must be an object and rationale must be text")
     for name, value in raw["sections"].items():
@@ -404,9 +404,9 @@ def _refused_section(code: str) -> str | None:
     return "rear_calibration" if code.startswith("rear_calibration_") else None
 
 
-def saved_base() -> tuple[BankedCandidate, Mapping[str, Any]]:
-    """A document's ``base: saved``: :func:`tuning_base`, with the applied state it was read from, since composing
-    on it needs the same state and this is the one read of it."""
+def unnamed_base() -> tuple[BankedCandidate, Mapping[str, Any]]:
+    """The base of a document that names none: :func:`tuning_base`, with the applied state it was read from, since
+    composing on it needs the same state and this is the one read of it. See ADR-0465."""
     try:
         base, state, _ = tuning_base()
     except MeasurementGraphRefused as exc:
@@ -415,8 +415,8 @@ def saved_base() -> tuple[BankedCandidate, Mapping[str, Any]]:
 
 
 def saved_document(sections: Mapping[str, Any], rationale: str) -> dict[str, Any]:
-    """A prescription document that composes ``sections`` on the applied baseline (``base: saved``)."""
-    return {"kind": DOCUMENT_KIND, "schema": 1, "base": "saved", "sections": dict(sections), "rationale": rationale}
+    """A prescription document that composes ``sections`` on the tuning base (it names none)."""
+    return {"kind": DOCUMENT_KIND, "schema": 1, "sections": dict(sections), "rationale": rationale}
 
 
 def reset_prescription_document(
@@ -483,10 +483,10 @@ def judge_prescription_document(raw: Any, *, base: BankedCandidate,
         rows, _ = round_alignment({**(evidence.sources.get("manifest") or {}), "round_id": evidence.round_id},
                                  evidence.sources) if evidence.round_id else ([], {})
         read = commissioning_alignment(rows, base.fingerprint)
-        if evidence.round_id and document["base"] != "saved":
+        if evidence.round_id and "base" in document:
             base_profile = evidence.sources.get("applied_profile")
         elif base_profile is None:
-            # Not resolved with the base (:func:`saved_base` hands its state over).
+            # Not resolved with the base (:func:`unnamed_base` hands its state over).
             base_profile = load_applied_baseline_profile_state()
         return compose_candidate(
             base, sections=selected, rationale=document["rationale"],

@@ -342,12 +342,12 @@ def test_document_failures_use_the_shared_contract(module_name, verb, tmp_path, 
         "bass_evidence_unavailable", "bass", "missing takes", evidence={"round_id": "round-1"})
     def refuse(*args, **kwargs):
         raise error
-    monkeypatch.setattr(prescription_document, "saved_base", refuse)
+    monkeypatch.setattr(prescription_document, "unnamed_base", refuse)
     path = tmp_path / "document.json"
-    path.write_text(json.dumps({"kind": "jts_prescription", "schema": 1, "base": "saved",
+    path.write_text(json.dumps({"kind": "jts_prescription", "schema": 1,
                                 "sections": {}, "rationale": "Test a refusal."}))
     module = importlib.import_module(module_name)
-    monkeypatch.setattr(tune_apply if verb == "apply" else tune_document, "saved_base", refuse)
+    monkeypatch.setattr(tune_apply if verb == "apply" else tune_document, "unnamed_base", refuse)
     assert module.main([verb, *(["--reset", "all"] if verb == "apply" else [str(path)])]) == _refusal.EXIT_REFUSED
     printed = capsys.readouterr()
     answer = json.loads(printed.out)
