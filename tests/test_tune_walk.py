@@ -17,7 +17,7 @@ import pytest
 from jasper.active_speaker import wizard_client as wc
 from jasper.active_speaker.applied_tune import compile_commissioning_profile
 from jasper.active_speaker.bundles import SESSIONS_DIR_ENV
-from jasper.active_speaker.measurement_programs import first_plan
+from jasper.active_speaker.measurement_programs import first_plan, preset
 from jasper.active_speaker.tuning_calls import BIN, TUNE
 from jasper.audio_routes.output_topology_store import save_output_topology
 from jasper.cli import tune, tune_apply
@@ -207,5 +207,31 @@ def test_a_forecast_grid_that_fails_everywhere_is_refused_once(tmp_path, monkeyp
 
     assert (code, answer["code"]) == (1, "round_no_captures")
     assert answer["evidence"]["variants"] == sum(answer["evidence"]["failed"].values()) == 4
-    assert [shlex.split(one["call"])[2] for one in answer["next"]] == ["plan"]
+    [words] = [shlex.split(one["call"])[2:] for one in answer["next"]]
+    assert words == ["plan", "--program", "branches/express", "--candidates", answer["evidence"]["base"]]
+    assert preset(words[2]).regime == "branches"
     assert str(tmp_path) not in printed
+
+
+def test_a_forecast_on_an_applied_tune_that_no_longer_loads_is_refused(tmp_path, monkeypatch, capsys):
+    """The applied tune's file holds a field this code does not know: a forecast grid refuses by that, not exit 0."""
+    _speaker(tmp_path, monkeypatch, mono_output_topology())
+    _first_speaker_round(tmp_path)
+    _daemon(tmp_path, monkeypatch)
+    walk = _Walk(capsys, tmp_path / "work" / "speaker.json")
+    round_id = walk.call(["status"])["stages"]["speaker"]["round"]
+    for verb, having in (("facts", ""), ("fit", ""), ("fit", DOCUMENT), ("check", str(walk.document)), ("save", ""),
+                         ("apply", "")):
+        walk.next(verb, having=having)
+    stored = Path(json.loads((tmp_path / "applied.json").read_text())["candidate_artifact_path"])
+    stored.write_text(json.dumps({**json.loads(stored.read_text()), "a_field_from_another_version": 1}))
+    corner = tmp_path / "corner.json"
+    corner.write_text(json.dumps({"kind": "jts_prescription", "schema": 1, "rationale": "the corner",
+                                  "sections": {"topology": {"fc_hz": 3000, "order": 4}}}))
+
+    code = tune.main(["check", str(corner), "--preview", "--round", round_id, "--vary", "topology.fc_hz=1800,3000",
+                      "--out-dir", str(tmp_path / "grid")])
+    answer = json.loads(capsys.readouterr().out)
+
+    assert (code, answer["code"]) == (1, "measurement_baseline_unavailable")
+    assert [shlex.split(one["call"])[2:] for one in answer["next"]] == [["status"]]

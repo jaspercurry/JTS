@@ -37,6 +37,7 @@ from jasper.active_speaker.crossover_v2.room_prescription import (
     ROOM_MEDIAN_UNAVAILABLE, RoomMedian, RoomPrescriptionRefused, read_room_median,
 )
 from jasper.active_speaker.crossover_v2.room_views import room_median_sha256
+from jasper.active_speaker.crossover_v2.round_captures import REFUSE_NO_CAPTURES, REFUSE_ROLE_NOT_RECORDED
 from jasper.active_speaker.crossover_v2.round_inputs import (
     RoundInputs, RoundSetRefused, SetTakes, default_out, named_set_id, prescription_sources, resolve_set, round_inputs,
     subject,
@@ -86,6 +87,10 @@ def _show_round(args: argparse.Namespace) -> NextCall:
 
 #: Refusals of which set or take the call read: the fix is naming one, not the document.
 _SELECTION_CODES = ("round_set", "round_take", SET_REQUIRED)
+#: A forecast reads one take of each driver and the sum on one clock, played through the base: a round with no
+#: such take is answered by the one speaker run that takes it.
+_NO_BRANCH_TAKE = (REFUSE_NO_CAPTURES, REFUSE_ROLE_NOT_RECORDED)
+_BRANCH_RUN = "branches/express"
 
 
 def _resolving(args: argparse.Namespace, reason: str) -> NextCall:
@@ -192,7 +197,8 @@ def _preview_document(
         result = preview_prescription_document(document, round_dir=Path(args.round) if args.round else None,
                                                base=base, evidence=evidence, capture_id=capture_id, cabinet=cabinet)
     except (RoundSetRefused, EvidenceUnavailable) as exc:
-        raise PrescriptionDocumentRefused(exc.reason, blamed_section(document["sections"]), str(exc), evidence=exc.detail) from exc
+        detail = {**exc.detail, "base": base.fingerprint} if exc.reason in _NO_BRANCH_TAKE else exc.detail
+        raise PrescriptionDocumentRefused(exc.reason, blamed_section(document["sections"]), str(exc), evidence=detail) from exc
     return result, subject(inputs, selected, take_ids=None if capture_id is None else [capture_id])
 
 
@@ -261,7 +267,7 @@ def _cmd_vary(args: argparse.Namespace, document: Mapping[str, Any], inputs: Rou
         # Every variant failed: the grid is refused once, a refusal of the round (another call answers it) before
         # the most common refusal of a variant's values.
         codes = Counter(exc.code for exc in refused)
-        lead = max(codes, key=lambda code: (code in NEXT_CALLS, codes[code]))
+        lead = max(codes, key=lambda code: (code in NEXT_CALLS or code in _NO_BRANCH_TAKE, codes[code]))
         first = next(exc for exc in refused if exc.code == lead)
         return _document_failure(args, first, evidence={"variants": len(rows), "failed": dict(codes)})
     band = None
@@ -297,7 +303,10 @@ def _document_failure(args: argparse.Namespace, refusal: PrescriptionDocumentRef
     # A refusal of no section and not of the document's shape (a base, the round, the evidence): `schema`
     # cannot resolve it, so the call that can, else status.
     shaped = refusal.section is not None or refusal.code.startswith("prescription_") or refusal.code == REASON_UNREADABLE
-    if not shaped or args.round and refusal.code.startswith(_SELECTION_CODES) or refusal.code in NEXT_CALLS:
+    if refusal.code in _NO_BRANCH_TAKE and (base := refusal.evidence.get("base")):
+        call = ((TUNE, "plan", "--program", _BRANCH_RUN, "--candidates", base),
+                "the forecast needs one take through a saved tune: each driver and the sum, played through the base")
+    elif not shaped or args.round and refusal.code.startswith(_SELECTION_CODES) or refusal.code in NEXT_CALLS:
         call = _resolving(args, refusal.code)
     else:
         words = ("schema", refusal.section) if refusal.section in SECTION_KINDS else ("schema",)

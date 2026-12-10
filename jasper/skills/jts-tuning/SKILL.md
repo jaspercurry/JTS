@@ -47,9 +47,9 @@ Read `docs measurement` before the first take, and the stage's page
 - Write the document's rationale. Keep prediction, measurement and
   interpretation apart in it, and say why you kept each advisory choice.
 
-**Predict what is linear. Measure what is not.** After one take of each
-driver at a spot, `check --preview` predicts any filter set at that spot with
-no new sound. Take a real measurement for three things only: what changes with
+**Predict what is linear. Measure what is not.** The first run gives driver
+filters, trims, timing. After a `branches/express` take of a saved tune,
+`check --preview` predicts a filter set there, no new sound. Take a real measurement for three things only: what changes with
 loudness (cone travel, clipping, distortion, the bass limiter); a spot that has
 no take yet; one confirm take of the final tune. Before each new take, ask:
 "Can I answer this from the takes I have?"
