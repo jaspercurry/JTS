@@ -25,13 +25,14 @@ typed the lower number on purpose. It is a soft rule, and a soft rule is an advi
 
 ## Decision
 
-1. **With a declared minimum crossover, the floor is that number.** Two records can carry a typed minimum:
-   the base tune (the emit gate and `apply` read the protection floor there) and the round's own declaration of
-   its tweeter targets. Each is read through the owner that already reads it, called, not copied. The crossover
-   floor that the contract prints and the door refuses below is the higher of the two. When they agree, which
-   is the normal case, the door refuses exactly where the emit gate and `apply` refuse. When the round's
-   declaration types a higher minimum than the base tune carries, the door refuses below the higher number: a
-   typed minimum is never an advisory.
+1. **With a declared minimum crossover, the floor is that number.** Two records in the door's reach can carry
+   a typed minimum: the base tune's stored preset (the emit gate reads the floor of the preset it is given) and
+   the round's own declaration of its tweeter targets. Each is read through the owner that already reads it,
+   called, not copied. The crossover floor that the contract prints and the door refuses below is the higher
+   of the two. When the round's declaration types a higher minimum than the base tune carries, the door refuses
+   below the higher number: a typed minimum is never an advisory. `apply` reads the speaker's live declaration
+   and refuses below its typed minimum, whatever the door admitted. When the three records agree, which is the
+   normal case, the door, the emit gate and `apply` refuse at the same number.
 2. **The band edge becomes an advisory.** A crossover at or above the floor and below the low edge of the
    tweeter's band (the band that all the role's targets share,
    [ADR-0462](0462-the-protection-floor-is-judged-on-what-the-boosts-do-below-it.md) rule 4) is admitted with
@@ -47,7 +48,8 @@ typed the lower number on purpose. It is a soft rule, and a soft rule is an advi
 
 ## Why
 
-- One limit, one owner. The number the person typed is the limit; three places now refuse at the same number.
+- One limit. The number the person typed is the limit; when the records agree, the door, the emit gate and
+  `apply` refuse at the same number.
 - The engineer owns the prescription. A corner near the bottom of a tweeter's band is a judgement about
   distortion and excursion. The model can make it when it sees the number; the crossover corner
   table ([ADR-0469](0469-the-first-speaker-round-prices-the-crossover-corner.md)) shows what a lower corner costs.
