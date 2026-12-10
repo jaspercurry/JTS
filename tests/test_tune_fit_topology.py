@@ -17,7 +17,7 @@ from jasper.active_speaker.branch_chain import crossover_response_complex
 from jasper.active_speaker.camilla_names import driver_baseline_gain_name, driver_delay_name
 from jasper.active_speaker.crossover_section import CrossoverSection
 from jasper.active_speaker.crossover_v2.corner_rank import (
-    BankedPair, Corner, Timing, corner_row, model_error_db, moved, predicted_sum, tweeter_travel_db,
+    BankedPair, Corner, Timing, model_error_db, moved, predicted_sum, tweeter_travel_db,
 )
 from jasper.active_speaker.crossover_v2.pose_curve import WINDOW_UNGATED, LateralPoseCurve, pose_curve_record
 from jasper.active_speaker.crossover_v2.position_cycle import parse_curve_complex
