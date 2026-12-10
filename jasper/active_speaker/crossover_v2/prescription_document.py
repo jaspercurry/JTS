@@ -217,7 +217,8 @@ def _seat_median(evidence: PrescriptionEvidence, bass_layer: Mapping[str, Any] |
 
 def _judge_section(name: str, raw: Mapping[str, Any], *, base: BankedCandidate,
                    contracts: Mapping[str, Any], evidence: PrescriptionEvidence,
-                   fc_hz: float | None, bass_layer: Mapping[str, Any] | None = None) -> tuple[Any, Mapping[str, Any]]:
+                   fc_hz: float | None, bass_layer: Mapping[str, Any] | None = None,
+                   timing: Mapping[str, Any] | None = None) -> tuple[Any, Mapping[str, Any]]:
     packet = dict(evidence.packet)
     speaker = contracts.get("speaker", {})
     if name == "driver":
@@ -243,7 +244,7 @@ def _judge_section(name: str, raw: Mapping[str, Any], *, base: BankedCandidate,
         pin = alignment.read_alignment_prescription(
             raw, fc_hz=fc_hz,
             declared_bounds_us=speaker["alignment"][ADVISORY_THRESHOLDS_KEY]["declared_delay_magnitude_us"],
-            way_count=base.candidate.source_preset.way_count,
+            way_count=base.candidate.source_preset.way_count, fit=timing,
         )
         assert pin is not None
         return pin, pin.to_dict()
@@ -452,6 +453,9 @@ def judge_prescription_document(raw: Any, *, base: BankedCandidate,
     selected: dict[str, Any] = {}
     judged: dict[str, Any] = {}
     fc_hz = contracts["speaker"]["alignment"]["bounds"]["fc_hz"] if "speaker" in contracts else None
+    rows, _ = round_alignment({**(evidence.sources.get("manifest") or {}), "round_id": evidence.round_id},
+                             evidence.sources) if evidence.round_id else ([], {})
+    read = commissioning_alignment(rows, base.fingerprint)
     for name in _JUDGE_ORDER:
         if name not in document["sections"]:
             continue
@@ -467,7 +471,7 @@ def judge_prescription_document(raw: Any, *, base: BankedCandidate,
         try:
             selected[name], judged[name] = _judge_section(
                 name, section, base=base, contracts=contracts, evidence=evidence, fc_hz=fc_hz,
-                bass_layer=selected.get("bass"),
+                bass_layer=selected.get("bass"), timing=read,
             )
             if name == "topology":
                 fc_hz = selected[name].fc_hz
@@ -482,9 +486,6 @@ def judge_prescription_document(raw: Any, *, base: BankedCandidate,
         except (ValueError, TypeError, KeyError) as exc:
             raise PrescriptionDocumentRefused(PRESCRIPTION_MALFORMED, name, str(exc)) from exc
     try:
-        rows, _ = round_alignment({**(evidence.sources.get("manifest") or {}), "round_id": evidence.round_id},
-                                 evidence.sources) if evidence.round_id else ([], {})
-        read = commissioning_alignment(rows, base.fingerprint)
         if evidence.round_id and "base" in document:
             base_profile = evidence.sources.get("applied_profile")
         elif base_profile is None:
