@@ -894,7 +894,7 @@ def test_a_take_banked_before_its_bass_reading_refuses_the_bass_view_by_that_fie
     write_manifest(bundle, program="bass")
     assert tune.main(["view", "bass", str(bundle)]) == EXIT_REFUSED
     answer = json.loads(capsys.readouterr().out)
-    assert (answer["reason"], json.loads(answer["detail"])["field"]) == (TAKE_CURVES_NOT_BANKED, "analysis.bass")
+    assert (answer["reason"], answer["evidence"]["field"]) == (TAKE_CURVES_NOT_BANKED, "analysis.bass")
 
 
 def test_a_selected_take_whose_analysis_failed_refuses_the_bass_view_by_name(summed_capture_bundle, tmp_path, capsys):
@@ -905,7 +905,7 @@ def test_a_selected_take_whose_analysis_failed_refuses_the_bass_view_by_name(sum
     write_manifest(bundle, program="bass")
     assert tune.main(["view", "bass", str(bundle), "--out", str(tmp_path / "bass.json")]) == EXIT_REFUSED
     answer = json.loads(capsys.readouterr().out)
-    detail = json.loads(answer["detail"])
+    detail = answer["evidence"]
     assert (answer["reason"], detail["take_id"], detail["analysis_error"]) == (TAKE_CURVES_NOT_BANKED, "failed", error)
 
 

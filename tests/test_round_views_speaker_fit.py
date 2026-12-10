@@ -581,7 +581,7 @@ def test_unknown_set_uses_registry_refusal(speaker_round, capsys):
     assert result["reason"] == "round_set_unknown"
     assert result["reason"] in REASON_REGISTRY
     assert result["status"] == "refused"
-    assert result["detail"]["set_id"] == "unknown"
+    assert result["evidence"]["set_id"] == "unknown"
 
 
 @pytest.mark.parametrize("damaged,field", [
@@ -612,7 +612,7 @@ def test_a_take_banked_without_a_fit_input_refuses_by_that_field(speaker_round, 
     assert tune.main(["view", "speaker-fit", str(root), "--set", "speaker-set", "--take", record["take_id"]]) == (
         round_views.EXIT_REFUSED)
     refusal = json.loads(capsys.readouterr().out)
-    detail = json.loads(refusal["detail"])
+    detail = refusal["evidence"]
     assert (refusal["reason"], detail["field"], detail["role"]) == (
         TAKE_CURVES_NOT_BANKED, "curves" if field == "woofer" else field, "woofer")
 
@@ -662,7 +662,7 @@ def test_a_named_take_the_round_did_not_keep_refuses_with_its_verdict(speaker_ro
     assert tune.main(["view", "speaker-fit", str(root), "--set", "speaker-set", "--take", "refused"]) == (
         round_views.EXIT_REFUSED)
     refusal = json.loads(capsys.readouterr().out)
-    assert (refusal["reason"], {key: refusal["detail"][key] for key in ("status", "fault", "next")}) == (
+    assert (refusal["reason"], {key: refusal["evidence"][key] for key in ("status", "fault", "next")}) == (
         "round_take_not_kept", {"status": "captured", "fault": "level_off_target", "next": "retake_louder"})
 
 

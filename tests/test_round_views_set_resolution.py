@@ -107,7 +107,7 @@ def test_manifest_refusals_keep_registry_codes(two_sets, capsys, case, reason):
     assert reason in REASON_REGISTRY
     assert not list(root.glob("room*.json"))
     if case == "ambiguous":
-        assert answer["detail"]["sets"] == [
+        assert answer["evidence"]["sets"] == [
             {"set_id": group["set_id"], "candidate_id": group["capture_basis"].get("candidate_id"),
              "role": group["capture_basis"]["role"], "take_count": sum(take["selected"] for take in group["takes"])}
             for group in manifest["sets"]
@@ -280,7 +280,7 @@ def test_single_take_views_refuse_an_ambiguous_set(two_sets, capsys):
     assert tune.main(["view", *argv]) == 1
     answer = json.loads(capsys.readouterr().out)
     assert answer["reason"] == "round_take_selection_required"
-    assert answer["detail"]["set_id"] == first
+    assert answer["evidence"]["set_id"] == first
     assert answer["reason"] in REASON_REGISTRY
 
 
@@ -383,7 +383,7 @@ def test_a_round_banked_before_pointer_rows_refuses_by_that_field(tmp_path, caps
     if reader in ("room", "--round"):
         assert tune.main(["view", reader, str(root)]) == EXIT_REFUSED
         answer = json.loads(capsys.readouterr().out)
-        refusal = answer["reason"], answer["detail"]["field"]
+        refusal = answer["reason"], answer["evidence"]["field"]
     else:
         with pytest.raises(RoundSetRefused) as refused:
             if reader == "bank":

@@ -201,7 +201,7 @@ def test_a_placement_states_the_band_its_take_banked_and_a_curve_without_one_ref
                    groups=[{"set_id": "drivers", "capture_basis": {}, "takes": [take, unbanked]}])
     assert tune.main(["view", "nearfield", str(bundle), *out]) == round_views.EXIT_REFUSED
     refusal = json.loads(capsys.readouterr().out)
-    assert (refusal["reason"], {key: json.loads(refusal["detail"])[key] for key in ("field", "take_id", "window")}) == (
+    assert (refusal["reason"], {key: refusal["evidence"][key] for key in ("field", "take_id", "window")}) == (
         TAKE_CURVES_NOT_BANKED, {"field": "trusted_band", "take_id": "w1000", "window": "gated"})
 
 
