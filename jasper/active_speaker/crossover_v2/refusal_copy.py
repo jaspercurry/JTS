@@ -511,8 +511,8 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
     ("speaker_setup", "Finish the protected speaker setup"): {
         "audition_no_applied_profile": "No speaker tune is applied, so there is no graph to reduce.",
         "composition_saved_tune_unavailable": "The saved tune is not available to build on.",
-        "driver_passband_unavailable": "The speaker declares no band for its drivers, so a per-driver prescription "
-                                       "has nothing to check against.",
+        "driver_passband_unavailable": "The speaker declares no band for this driver, so a boost on it has "
+                                       "nothing to check against.",
         "prescription_fc_unknown": "The crossover corner is unknown, so an alignment cannot be checked at it.",
     },
     ("speaker_setup", "Review speaker outputs"): {
@@ -567,16 +567,14 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
         "composition_filters_invalid": "A driver's filters are not a list of filters for a driver role this speaker declares.",
         "composition_topology_required": "The hardware topology section cannot be cleared.",
         "driver_expectation_malformed": "The declared tilt is not a finite number inside its bound.",
-        "driver_filter_count_exceeded": "A driver role carries more filters than its branch may hold.",
         "driver_filter_malformed": "A driver filter, or the filter list, is not in the shape or the range the contract allows.",
-        "driver_filter_outside_passband": "A driver filter boosts outside the band its driver declares.",
-        "driver_filter_q_out_of_range": "A driver filter's Q is past the limit for a boost or a cut.",
+        "driver_filter_outside_passband": "A driver filter boosts below the band its driver declares.",
         "driver_prescription_malformed": "The driver document is not in the shape the contract allows.",
         "driver_prescription_prohibited_field": "The driver document names a field it may not write: configuration, "
                                                 "coefficients or a per-role level.",
         "driver_prescription_schema_unsupported": "The driver document names a schema version this build does not read.",
         "driver_prescription_too_large": "The driver document is larger than one driver document may be.",
-        "driver_role_unknown": "The document names a driver role for which this speaker declares no band.",
+        "driver_role_unknown": "The document names a driver role this speaker does not have.",
         "driver_trim_pin_malformed": "The pinned trim does not name each driver role once, with a finite dB value "
                                      "inside its bound.",
         "filter_count_exceeded": "The document carries more filters than the contract allows.",

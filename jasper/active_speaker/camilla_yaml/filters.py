@@ -205,13 +205,6 @@ def _validated_driver_corrections(
 # linearization_fit.linearization_filters_by_role() reduces it before any caller
 # reaches this module.
 
-# Hard cap on filters per driver (shelf + peaking combined). LOCKSTEP DUPLICATE
-# of linearization_fit.MAX_FILTERS_PER_DRIVER — deliberately not imported,
-# because the emitter independently re-validates whatever a persisted candidate
-# claims rather than inheriting the fit engine's policy. A pinning test asserts
-# the two stay numerically equal.
-MAX_LINEARIZATION_FILTERS_PER_DRIVER = 8
-
 LINEARIZATION_BIQUAD_TYPES = frozenset({"Peaking", "Highshelf", "Lowshelf"})
 
 
@@ -307,11 +300,6 @@ def _validated_linearization(
             raise ActiveSpeakerConfigError(
                 f"linearization filters for {role} must be a list"
             )
-        if len(filters) > MAX_LINEARIZATION_FILTERS_PER_DRIVER:
-            raise ActiveSpeakerConfigError(
-                f"linearization filter count for {role} exceeds "
-                f"{MAX_LINEARIZATION_FILTERS_PER_DRIVER}"
-            )
         role_filters: list[dict[str, Any]] = []
         for entry in filters:
             role_filters.append(_validated_biquad_entry(
@@ -326,9 +314,8 @@ def _validated_linearization(
     return safe
 
 
-# Ceiling on how many blend-correction cuts a candidate may carry, held here for
-# the reason ``MAX_LINEARIZATION_FILTERS_PER_DRIVER`` is. A pinning test asserts
-# it stays numerically equal to the solver's own constant.
+# Ceiling on how many blend-correction cuts a candidate may carry. A pinning
+# test asserts it stays numerically equal to the solver's own constant.
 MAX_BLEND_CORRECTION_FILTERS = 2
 
 
