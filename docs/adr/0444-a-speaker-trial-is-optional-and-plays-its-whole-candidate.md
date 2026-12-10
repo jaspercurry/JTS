@@ -7,7 +7,7 @@
 ## Context
 
 The #6227 plan's rule 1 says a program plays the layers below it, with its own layer and the layers
-above it off, and [doctrine §1a](../measurement-loop-doctrine.md) says the same. A speaker trial
+above it off, and doctrine §1a (`docs/measurement-loop-doctrine.md`, deleted from HEAD; see 4eb31a356) says the same. A speaker trial
 (`jasper-round trial` of a speaker-only document, which routes to `speaker/mark` with candidates)
 plays each candidate whole: it is composed on the applied tune, so the applied rear, bass and room
 layers play too (the speaker row clears nothing;

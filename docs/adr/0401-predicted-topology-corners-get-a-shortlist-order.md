@@ -29,7 +29,7 @@ own analysis (#5928). The owner chose one flatness figure over one shared band
 3. **The rank.** Rows rank by `rms_db` (1 is the flattest) and are listed in rank order.
    Refused rows follow in grid order. The grid answer is `jts_prescription_preview_grid/4`.
 4. **What stays.** The rank only makes a shortlist. The same-round trial measures the pick and
-   decides ([doctrine](../measurement-loop-doctrine.md) §3). ADR-0336 stands for measured
+   decides (doctrine (`docs/measurement-loop-doctrine.md`, deleted from HEAD; see 4eb31a356) §3). ADR-0336 stands for measured
    candidates, and a grid that does not move the corner ranks nothing. When
    [#5661](https://github.com/jaspercurry/JTS/issues/5661) picks its one flatness formula, the
    rank reads that formula.

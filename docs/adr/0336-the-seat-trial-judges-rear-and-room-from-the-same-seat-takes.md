@@ -38,7 +38,7 @@ software never ranks candidates. Shape needs a level figure beside it.
 Reference-trend ripple includes a broad re-tilt; own-trend ripple describes
 roughness. At a seat, late energy describes modal decay, not a direct-sound
 share. A declared front-wall band supports a wall-hole reading; an undeclared
-band does not identify a dip's cause. The [playbook](../tuning-playbook.md#seat)
+band does not identify a dip's cause. The playbook (`docs/tuning-playbook.md`, deleted from HEAD; see 4eb31a356)
 owns the commands and field-reading guide.
 
 The `rear/pair_mark` pair take stays the superposition model. A seat trial
