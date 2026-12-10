@@ -52,7 +52,6 @@ from jasper.active_speaker.crossover_v2.driver_prescription import (
     DRIVER_PRESCRIPTION_SCHEMA_VERSION,
     LINEARIZATION_CANDIDATE_FIELD,
     DriverPrescription,
-    driver_passbands_from_safety_profile,
     driver_prescription_response_format,
     driver_prescription_to_candidate_fields,
     read_driver_prescription,
@@ -72,6 +71,7 @@ from jasper.active_speaker.crossover_v2.feature_classification import (
     UNCERTAINTY_KINDS,
     read_feature_verdicts,
 )
+from jasper.active_speaker.driver_safety import driver_passbands_from_safety_profile
 from jasper.active_speaker.measured_crossover_candidate import linearization_filters_by_role
 from jasper.active_speaker.linearization_fit import (
     MAX_FILTERS_PER_DRIVER,

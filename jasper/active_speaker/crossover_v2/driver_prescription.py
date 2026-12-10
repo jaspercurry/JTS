@@ -7,7 +7,7 @@
 The per-driver intake for the prescriber loop; :mod:`.blend_prescription`
 owns the sibling door onto the SUMMED region (same lifecycle, exception type
 and packet-fingerprint anchoring). The band is
-the DRIVER's declared band (:func:`driver_passbands_from_safety_profile`), not
+the DRIVER's declared band (:func:`~jasper.active_speaker.driver_safety.driver_passbands_from_safety_profile`), not
 the crossover region. The band bounds a boost only (ADR-0367): a boost below
 its lower edge, the declared protection floor, is refused; every taste
 threshold is an advisory in the receipt (ADR-0461).
@@ -44,7 +44,6 @@ from jasper.active_speaker.camilla_yaml import (
     LINEARIZATION_BIQUAD_TYPES,
     linearization_slot,
 )
-from jasper.active_speaker.driver_safety import driver_passbands_from_safety_profile
 from jasper.active_speaker.driver_protection import (
     declared_protection_highpass_floor_hz,
 )
@@ -76,7 +75,6 @@ __all__ = [
     "check_driver_document_size",
     "DriverPassbands",
     "DriverPrescription",
-    "driver_passbands_from_safety_profile",
     "driver_protection_floors_from_safety_profile",
     "driver_prescription_response_format",
     "driver_prescription_to_candidate_fields",

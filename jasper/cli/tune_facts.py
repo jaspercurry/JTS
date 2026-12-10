@@ -24,8 +24,7 @@ from jasper.audio_measurement.evidence_reasons import EVIDENCE_NOT_BANKED, REASO
 from jasper.platform.atomic_io import read_json_mapping
 
 from . import tune_fit
-from ._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE, NextCall, answered, envelope, failed, help_from_rows
-from .round_views._common import round_ref
+from ._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE, NextCall, answered, envelope, failed, help_from_rows, round_ref
 
 VERB = "facts"
 #: A stage the round does not hold.

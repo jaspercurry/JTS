@@ -39,12 +39,12 @@ from jasper.active_speaker.crossover_v2.driver_fit import (
     WHOLE_BRIEF_FIELDS, brief_defaults, briefed, door_judge, driver_brief, role_answers, role_trims,
 )
 from jasper.active_speaker.crossover_v2.room_fit import BRIEF_FIELDS, BriefRefused, From, fit_room, room_brief
-from jasper.active_speaker.crossover_v2.room_prescription import ROOM_MEDIAN_FIELD, RoomPrescriptionRefused
+from jasper.active_speaker.crossover_v2.room_prescription import RoomPrescriptionRefused
 from jasper.active_speaker.crossover_v2.round_inputs import (
     RoundSetRefused, latest_measure_takes, named_set_id, named_take_id, prescription_sources, read_run_manifest,
     round_inputs, take_order, with_records,
 )
-from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverCandidateError
+from jasper.active_speaker.measured_crossover_candidate import ROOM_MEDIAN_FIELD, MeasuredCrossoverCandidateError
 from jasper.active_speaker.measurement_programs import PURPOSE_SPEAKER, REGIME_SUMMED
 from jasper.active_speaker.profile import SIDES_BY_LAYOUT, required_driver_roles
 from jasper.active_speaker.round_view_artifacts import TAKES_THIS_ROUND, CatalogRow
@@ -58,8 +58,11 @@ from jasper.audio_measurement.program_analysis.model import FIT_SAVED_TIMING_KEP
 from jasper.audio_measurement.timing_verification import timing_needs_hint
 from jasper.platform.atomic_io import atomic_write_json
 
-from ._refusal import EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, answer, failed, help_from_rows, read_source_bytes
-from .round_views._common import _ROUND_DIR_HELP, add_set_argument, round_ref
+from ._refusal import (
+    _ROUND_DIR_HELP, EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, answer, failed, help_from_rows, read_source_bytes,
+    round_ref,
+)
+from .round_views._common import add_set_argument
 from .tune_document import (
     _bound_room_median, _document_base, _document_evidence, _document_failure, _next, _on,
     _preview_document, _preview_summary, _resolving, evidence_code,

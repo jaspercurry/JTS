@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from jasper.active_speaker.angle_capture import LevelPolicy, request_for_preset
-from jasper.active_speaker.crossover_section import confirmed_protection_sections
+from jasper.active_speaker.branch_chain import confirmed_protection_sections
 from jasper.active_speaker.commission_wiring import resolve_capture_preset
 from jasper.active_speaker.crossover_v2.measure_spec import branch_channels_for
 from jasper.active_speaker.crossover_v2.programs import SessionExcitation

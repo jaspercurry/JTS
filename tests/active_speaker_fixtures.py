@@ -535,7 +535,7 @@ def bank_applied_fixture(applied, topology=None):
 
 
 def applied_graph_fixture(topology, applied, *, playback_device=None):
-    from jasper.active_speaker.crossover_section import confirmed_protection_sections
+    from jasper.active_speaker.branch_chain import confirmed_protection_sections
     from jasper.active_speaker.measurement_emit import MeasurementGraphProfile
     from jasper.active_speaker.profile import ActiveSpeakerPreset
 

@@ -29,7 +29,7 @@ from jasper.audio_measurement.measurement_geometry import DECLARED_GEOMETRY_UNRE
 from jasper.platform.json_fields import as_mapping
 
 from ...installation import installation_evidence
-from ..driver_prescription import driver_passbands_from_safety_profile
+from ...driver_safety import driver_passbands_from_safety_profile
 from ..prescription_contract import (
     CONTRACT_COMMAND,
     SECTIONS,

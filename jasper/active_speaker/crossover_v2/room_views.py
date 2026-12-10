@@ -32,7 +32,8 @@ from ..run_manifest import view_sets
 
 from .evidence_packet.incumbent import applied_profile_source
 from .prescription_contract import room_analysis_bounds
-from .room_prescription import ROOM_MEDIAN_FIELD, read_room_median
+from ..measured_crossover_candidate import ROOM_MEDIAN_FIELD
+from .room_prescription import read_room_median
 from .room_selection import SeatTake
 
 

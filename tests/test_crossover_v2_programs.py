@@ -34,7 +34,7 @@ from jasper.active_speaker.crossover_v2.programs import (
     program_for_spec,
 )
 from jasper.active_speaker import graph_safety as gs
-from jasper.active_speaker.crossover_section import confirmed_protection_sections
+from jasper.active_speaker.branch_chain import confirmed_protection_sections
 from jasper.active_speaker.crossover_v2.measure_spec import branch_channels_for, branch_probes, solo_target
 from jasper.active_speaker.measurement_emit import MeasurementGraphProfile, emit_measurement_graph
 from jasper.audio_measurement.admission.excitation_admission import FrequencyBand

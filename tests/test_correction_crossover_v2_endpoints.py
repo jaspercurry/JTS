@@ -494,12 +494,12 @@ def test_prepare_refuses_unrepresentable_confirmed_protection_before_bundle(
     def _unrepresentable(*_args):
         raise ValueError("unsupported confirmed filter")
 
-    from jasper.active_speaker import crossover_section
+    from jasper.active_speaker import branch_chain
 
     _ready_inline(monkeypatch)
     v2volume.set_volume_plan_for_tests(_Ready())
     monkeypatch.setattr(v2host, "resolve_conductor_context", lambda _status: _inline_context(mono_output_topology()))
-    monkeypatch.setattr(crossover_section, "confirmed_protection_sections", _unrepresentable)
+    monkeypatch.setattr(branch_chain, "confirmed_protection_sections", _unrepresentable)
     monkeypatch.setattr(
         v2evidence, "open_v2_evidence_store",
         lambda *_: pytest.fail("bundle opened before protection preflight"),
@@ -2752,7 +2752,7 @@ def test_apply_keeps_unsafe_config_refusals(monkeypatch, tmp_path, caplog, fault
             exc.code = None
             raise exc
         if fault == "malformed":
-            monkeypatch.setattr("jasper.active_speaker.measurement_emit.confirmed_protection_sections", refuse)
+            monkeypatch.setattr("jasper.active_speaker.branch_chain.confirmed_protection_sections", refuse)
         else:
             monkeypatch.setattr(v2apply, "compile_tuning_graph", refuse)
     if fault in {"live_floor", "identity"}:

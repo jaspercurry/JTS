@@ -26,7 +26,7 @@ from jasper.active_speaker.camilla_names import driver_baseline_gain_name
 from jasper.active_speaker.commission_wiring import resolve_capture_preset
 from jasper.active_speaker.crossover_v2 import conductor_context
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverCandidate, effective_preset
-from jasper.active_speaker.crossover_section import confirmed_protection_sections
+from jasper.active_speaker.branch_chain import confirmed_protection_sections
 from jasper.platform.speaker_layout import measurement_target_id
 from jasper.active_speaker.crossover_v2.programs import (
     SessionExcitation, compose_summed_probe, excitation_from_context, probe_fader_db, program_for_spec,
