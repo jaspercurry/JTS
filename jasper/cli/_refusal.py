@@ -14,7 +14,7 @@ fields and each tool's ``--help`` are the reference.
 
 Every tool in the runbook's tool menu takes its codes from here; a tool whose
 own failures are finer-grained than three says so in its ``reason`` slug,
-never by numbering them itself. :data:`OWN_EXIT_VOCABULARY` names who does not.
+never by numbering them itself.
 """
 from __future__ import annotations
 
@@ -36,12 +36,6 @@ if TYPE_CHECKING:  # type only: the catalog loads NumPy, and jasper-round list s
     from jasper.active_speaker.round_view_artifacts import CatalogRow
 
 _T = TypeVar("_T")
-
-#: The one tool-menu module that keeps its own numbering: a human-only sudo
-#: ``set``/``show`` config door.
-OWN_EXIT_VOCABULARY = frozenset({
-    "jasper.cli.declare_geometry",
-})
 
 EXIT_OK = 0
 EXIT_REFUSED = 1
@@ -203,8 +197,9 @@ def _tune_record(
 ) -> dict[str, Any]:
     """``record`` as ``jts-tune`` answers it: ``detail`` one sentence, the facts it carried in ``evidence`` (the
     id of the speaker's next action among them), a deciding ``{value, limit, unit}`` in ``failed``, and ``next``,
-    never empty, whose ``person`` says what the person must confirm before that call (ADR-0460 §6)."""
-    from jasper.active_speaker.crossover_v2.refusal_copy import NEXT_CALLS, REASON_REGISTRY  # lazy: import cost (NumPy)
+    never empty, whose ``person`` says what the person must confirm or give before that call (ADR-0460 §6). A code
+    that means setup is missing names its setup call, whatever the caller offered: no run starts without it."""
+    from jasper.active_speaker.crossover_v2.refusal_copy import NEXT_CALLS, REASON_REGISTRY, SETUP_CALLS  # lazy: import cost (NumPy)
 
     detail, reason = record["detail"], record["reason"]
     facts = (dict(detail) if isinstance(detail, Mapping) else {} if isinstance(detail, str) else {"detail": detail})
@@ -220,6 +215,8 @@ def _tune_record(
         record["failed"] = {key: facts.pop(key) for key in ("value", "limit", "unit") if key in facts}
     if facts:
         record["evidence"] = facts
+    if (setup := next((SETUP_CALLS[one] for one in (code, reason) if one in SETUP_CALLS), None)) is not None:
+        next_call, person = (setup.words, setup.why), setup.person
     if next_call is None and section:
         next_call = ((TUNE, "schema", str(section)), "prints what this section may hold")
     if next_call is None:

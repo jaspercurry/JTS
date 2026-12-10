@@ -474,7 +474,7 @@ def store_calibration(
     raw_path = dest_dir / f"{calibration_id}.txt"
     metadata_path = dest_dir / f"{calibration_id}.json"
     # 0640 + the parent directory's group. The registry root is installed
-    # `2770 -g jasper` and the writer (`jasper-mic-calibration`) runs under
+    # `2770 -g jasper` and the writer (`jts-tune setup mic`) runs under
     # sudo, so a root-owned 0600 file is unreadable to every daemon that
     # resolves a calibration. The curve carries no secrets: the serial is
     # stored only as a one-way hash.

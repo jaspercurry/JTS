@@ -2,7 +2,7 @@
 
 ## Entry contract
 
-Register the wired microphone with `jasper-mic-calibration` and confirm its serial and calibration. Each run finds its own level at its first spot and holds it; in a trial, each candidate graph finds its own there ([ADR-0423](adr/0423-each-candidate-graphs-summed-set-levels-itself-at-every-spot.md)). Each take banks its `level_db` and `stimulus_dbfs`, so a DSP change's loudness effect stays visible across rounds. The 85 dB SPL commissioning stop watches every take. Code owns capture, limits, graph composition, and evidence. The human or arm owns microphone movement. The LLM chooses the experiment, candidate, and interpretation. Never claim an unmeasured graph or moved microphone.
+Register the wired microphone with `jts-tune setup mic` and confirm its serial and calibration. Each run finds its own level at its first spot and holds it; in a trial, each candidate graph finds its own there ([ADR-0423](adr/0423-each-candidate-graphs-summed-set-levels-itself-at-every-spot.md)). Each take banks its `level_db` and `stimulus_dbfs`, so a DSP change's loudness effect stays visible across rounds. The 85 dB SPL commissioning stop watches every take. Code owns capture, limits, graph composition, and evidence. The human or arm owns microphone movement. The LLM chooses the experiment, candidate, and interpretation. Never claim an unmeasured graph or moved microphone.
 
 ## New speaker
 
@@ -21,7 +21,7 @@ A run refuses when it opens, before any sound, for a missing tweeter sensitivity
 
 ## The loop
 
-Run every tool as root on the speaker: `sudo /opt/jasper/.venv/bin/<tool>`, as the copied prompts do. The venv is not on an SSH session's `PATH`. Without `sudo`, `jasper-round`, `jasper-round-views`, `jts-tune`, `jasper-audition` and `jasper-mic-calibration show` refuse `local_state_unreadable`, except for a verb that reads none of the speaker's state, such as `jts-tune wait --stop`. The tool menu below shows each call without the prefix.
+Run every tool as root on the speaker: `sudo /opt/jasper/.venv/bin/<tool>`, as the copied prompts do. The venv is not on an SSH session's `PATH`. Without `sudo`, `jasper-round`, `jasper-round-views`, `jts-tune` and `jasper-audition` refuse `local_state_unreadable`, except for a verb that reads none of the speaker's state, such as `jts-tune wait --stop`. The tool menu below shows each call without the prefix.
 
 First run `sudo /opt/jasper/.venv/bin/jts-tune status`. Read `tune`, `stages`, `base` and `next` for the
 current layers, the last banked round per program, what a document may name as its base, and the next calls.
@@ -108,13 +108,10 @@ Each take banks how the playback route's counters moved across its capture in `c
 <!-- BEGIN GENERATED TOOL MENU (scripts/generate-tuning-tool-menu.py -- do not hand-edit) -->
 | Tool | Does | Authority | Where |
 |---|---|---|---|
-| `jasper-basic-profile review` | Review what Save to speaker applies: the current candidate with its tuning layers, or without an applied candidate the saved profile or the declared crossover. Nothing is applied. | advisory (`review` reads) | `jasper/cli/basic_profile.py` |
-| `jasper-mic-calibration models\|fetch\|upload\|show` | Register the household's measurement microphone: fetch its vendor calibration by serial or store a file you already have, and remember that mic so every measurement resolves its calibration from one record. A box with no record measures uncalibrated. | advisory (`fetch`/`upload` write; `models`/`show` do not) | `jasper/cli/mic_calibration.py` |
 | `jasper-angle-capture serve` | Serve the microphone arm against the daemon's position gate. | mutating (`serve` moves the arm) | `jasper/cli/angle_capture.py` |
 | `jasper-round` | List banked rounds. | advisory (`list` reads) | `jasper/cli/round.py` |
-| `jts-tune view\|check\|save\|fit\|measure\|wait\|apply` | The speaker tuning program: `status` says where tuning stands; `view` reads measured rounds; `schema`, `check` and `save` write a prescription document; `fit` fits room filters to a brief; `plan`, `measure` and `wait` run a measurement; `apply` loads a tune. | mutating-with-gates (`status`, `view`, `schema`, `check`, `fit` and `plan` read; the analysis views save artifacts and `fit --out` a document; `save` banks a tune; `measure` plays a run and may move the arm; `wait` confirms placements, stops runs and banks rounds; `apply` loads a tune on the speaker) | `jasper/cli/tune.py` |
+| `jts-tune view\|check\|save\|fit\|measure\|wait\|apply\|setup\|note` | The speaker tuning program: `status` says where tuning stands; `view` reads measured rounds; `schema`, `check` and `save` write a prescription document; `fit` fits room filters to a brief; `plan`, `measure` and `wait` run a measurement; `apply` loads a tune. | mutating-with-gates (`status`, `view`, `schema`, `check`, `fit` and `plan` read; the analysis views save artifacts and `fit --out` a document; `save` banks a tune; `measure` plays a run and may move the arm; `wait` confirms placements, stops runs and banks rounds; `apply` loads a tune on the speaker; `setup geometry set` and `setup mic fetch|upload` store a setup fact; `note` appends a note) | `jasper/cli/tune.py` |
 | `jasper-audition start\|stop\|status` | Play this speaker at a reduced DSP layer, then put it back | mutating (runtime only; durable graph untouched -- ADR-0193) | `jasper/cli/audition.py` |
-| `jasper-declare-geometry set\|show` | Declare measurement rig geometry: speaker/mic heights, distance and the optional ceiling, cabinet-back and side-wall distances, so the gate ends at the first declared bounce and entanglement_floor_hz has a provenance-labeled source (issue #3502, ADR-0427); the wall distances also feed jts-tune view room. | advisory (`set` writes; `show` does not) | `jasper/cli/declare_geometry.py` |
 
 | Tool | Answers | Needs | Reads | Programs |
 |---|---|---|---|---|
@@ -145,7 +142,7 @@ Each take banks how the playback route's counters moved across its capture in `c
 | `jts-tune check --preview <document.json> --round <this-round> --set <set-id>` | What would a prescription document's sections do, predicted from a round without playing? | a document and its round: branches/express for driver, blend or topology, a room/seat or rear/seat set that played no bass or room layer for bass and room, rear/pair for rear | record | speaker, rear, room |
 | `jts-tune check --preview --vary <path=value,value> <document.json> --round <this-round> --set <set-id> --out-dir <dir>` | How does a preview change over a grid of a document's values, and which topology corners forecast flattest, without playing? | what check --preview needs, one --vary axis per parameter, and a directory for the variants | record | speaker, rear, room |
 | `jts-tune schema <section> --round <this-round>` | What may a prescription document write: its sections, or one section's fields, bounds and example? | nothing; --round evaluates the bounds on that round | record | speaker, rear, bass, room |
-| `jts-tune status` | Where does tuning stand: each stage's last round, the applied tune, the base a document can name, the declared drivers and the next calls? | nothing; --round reads that round's evidence packet instead | record | all |
+| `jts-tune status` | Where does tuning stand: each stage's last round, the applied tune, the base a document can name, the declared drivers, the setup a run needs, the last notes and the next calls? | nothing; --round reads that round's evidence packet instead | record | all |
 | `jts-tune status --rounds --program <program>` | Which rounds are banked, newest first, with their preset, layout, age, result, and whether they measured the applied tune? | nothing; --program narrows the list to one program's rounds | record | speaker, rear, bass, room |
 | `jasper-round list --program <program>` | Which rounds are banked, newest first, with their preset, result and applied identity? | nothing; --program narrows the list to one program's rounds | record | speaker, rear, bass, room |
 | `jts-tune facts --round <this-round>` | What did a banked round measure for one stage: its sets by short id, the measured numbers, code's default, and what the packet lacks? | a banked round id, or a unique start of it; --stage picks another stage the round holds | record | speaker, rear, bass, room |

@@ -29,5 +29,10 @@ ANSWER_SCHEMAS = {
     "wait": "jts_round_wait/2",
     "facts": "jts_round_facts/1",
     "apply": "jts_apply/1",
+    "setup geometry": "jts_setup_geometry/1",
+    "setup mic models": "jts_setup_mic_models/1",
+    "setup mic": "jts_setup_mic/1",
+    "setup profile": "jts_setup_profile/1",
+    "note": "jts_note/1",
     "jasper-round list": "jts_round_list/2",
 }

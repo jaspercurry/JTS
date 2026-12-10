@@ -8,7 +8,7 @@ This module owns exactly ONE durable JSON record —
 ``/var/lib/jasper/correction/household_mic.json`` — recording the mic and
 calibration that most recently succeeded. :func:`save_household_mic` is its
 only writer, called from the two points a calibration is ESTABLISHED
-(``jasper-mic-calibration fetch`` / ``upload``), and nowhere else: without it
+(``jts-tune setup mic fetch`` / ``upload``), and nowhere else: without it
 every session made the household re-select a mic model and re-supply the
 calibration (re-type a serial or re-upload a file) from scratch. A session
 that establishes a DIFFERENT mic is never blocked; the new success simply
@@ -252,7 +252,7 @@ def save_household_mic(record: Any, *, serial: str | None = None) -> None:
     measurement mic.
 
     Called from the two points a calibration is NEWLY established —
-    ``jasper-mic-calibration fetch`` and ``upload``. A caller that merely
+    ``jts-tune setup mic fetch`` and ``upload``. A caller that merely
     LOADS an already-established ``calibration_id`` without the household
     saying so does not call this, and neither does a capture resolving the
     reference minted from this record: the household record only moves on a
