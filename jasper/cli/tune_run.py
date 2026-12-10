@@ -24,8 +24,8 @@ from jasper.active_speaker.crossover_v2.contracts import CrossoverV2FlowError
 from jasper.active_speaker.crossover_v2.refusal_copy import NEXT_CALLS, REASON_USER_STOPPED, SETUP_CALLS, CrossoverV2Refused
 from jasper.active_speaker.crossover_v2.round_inputs import round_artifact_dir
 from jasper.active_speaker.measurement_programs import (
-    DriverNotOfferedError, LayoutNotOfferedError, PosesNameALayoutError, available_presets, near_field_drivers,
-    trial_preset,
+    IN_ROOM_OPTIONS, PURPOSE_ROOM, DriverNotOfferedError, LayoutNotOfferedError, PosesNameALayoutError,
+    available_presets, near_field_drivers, trial_preset,
 )
 from jasper.active_speaker.movers import MOVER_ARM, MOVER_CONFIRMED, MOVERS
 from jasper.active_speaker.preflight import PreflightReport, preflight
@@ -180,15 +180,18 @@ def _cmd_plan(args: argparse.Namespace) -> int:
         return _shape_refused(args, exc)
     subject, parameters = run_envelope(report.plan)
     short = _short_preflight(report)
+    # A stage designed on the in-room round's set is planned as that round (ADR-0429).
+    rides = {"rides_on": PURPOSE_ROOM} if args.program in IN_ROOM_OPTIONS else {}
     if report.blocking:
         issue = report.blocking_issue
         return failed(EXIT_REFUSED, issue.code, issue.detail, code=issue.code, next_action=issue.next_action,
-                      evidence={**issue.evidence, "subject": subject, "parameters": parameters, **short},
+                      evidence={**issue.evidence, "subject": subject, "parameters": parameters, **rides, **short},
                       next_call=((TUNE, "plan", *words), "checks this run again"
                                  + (f" after: {label[0].lower()}{label[1:]}" if (label := (issue.next_action or {})
                                                                                   .get("label")) else "")))
     return answer("plan", schema=ANSWER_SCHEMAS["plan --program"], subject=subject, parameters=parameters, line="",
-                  **(report.to_dict() if args.detail else short), next=[_call("measure", *words, why="starts this run")])
+                  **rides, **(report.to_dict() if args.detail else short),
+                  next=[_call("measure", *words, why="starts this run")])
 
 
 def _refused(http: int, reason: str, payload: Any, next_call: NextCall, retry: tuple[str, ...] = ()) -> int:

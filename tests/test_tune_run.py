@@ -419,10 +419,13 @@ def test_measure_posts_its_request_and_returns_at_once(preflight_ready, door, mo
     assert not any(r.full_url.endswith(wc.STATUS_PATH) for r in opener.requests)
 
 
-def test_a_plan_answers_without_posting(preflight_ready, monkeypatch, capsys):
+@pytest.mark.parametrize(("program", "rides_on"), [("speaker", None), ("room", None), ("bass", "room")])
+def test_a_plan_answers_without_posting(preflight_ready, monkeypatch, capsys, program, rides_on):
+    """Each program status lists plans by its bare name; bass is planned as the in-room round it rides on."""
     opener = _opener()
-    code, body = _tune(["plan", "--program", "speaker"], opener, monkeypatch, capsys)
+    code, body = _tune(["plan", "--program", program], opener, monkeypatch, capsys)
     assert code == 0 and body["schema"] == ANSWER_SCHEMAS["plan --program"] and not body["issues"]
+    assert body.get("rides_on") == rides_on
     assert not opener.requests
 
 

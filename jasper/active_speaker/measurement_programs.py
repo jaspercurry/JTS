@@ -681,19 +681,21 @@ def available_presets() -> tuple[str, ...]:
 
 
 def preset(name: str) -> Preset:
-    """The preset with this id (``rear/pair``); a bare program name (``rear``) is the
-    first of its presets in registry order."""
-    found = _PRESETS.get(name) or next(
-        (row for preset_id, row in _PRESETS.items() if preset_id.partition("/")[0] == name), None)
+    """The preset with this id (``rear/pair``); a bare program name (``rear``) is its program's first run: its
+    row's ``start`` (bass starts on the in-room round, ADR-0429), else the first of its presets in registry order."""
+    if (found := _PRESETS.get(name)) is not None:
+        return found
+    if start := next((row.start for row in _PROGRAM_SECTIONS if row.purpose == name and row.start), None):
+        return run_preset(*start)
+    found = next((row for preset_id, row in _PRESETS.items() if preset_id.partition("/")[0] == name), None)
     if found is None:
         raise UnknownPresetError(name, available_presets())
     return found
 
 
 def first_plan(program: str) -> Preset:
-    """The plan the measure page offers first for a program: its row's ``start``, else its default preset."""
-    start = next((row.start for row in _PROGRAM_SECTIONS if row.purpose == program), None)
-    return run_preset(*start) if start else preset(program)
+    """The plan the measure page offers first for a program."""
+    return preset(program)
 
 
 def layouts_without_arm(name: str) -> tuple[str, ...]:
