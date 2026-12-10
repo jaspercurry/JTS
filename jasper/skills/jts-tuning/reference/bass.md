@@ -13,7 +13,8 @@ choose the bass target before you accept a room fit.
 - Ask the person what they play and how loud. Deep bass at low volume and
   clean bass at party volume are different tunes.
 - Bass depends on level. A take at one level shows that level only. Predict the
-  boost shape; measure loud, and have the person listen, for the limits.
+  boost shape; measure loud (the person says yes first), and have the person
+  listen, for the limits.
 - The person listens for pumping (the level breathing with the beat) on loud
   music with deep bass. Pumping means the boost gives way too often at that
   level: trade some depth (a higher target corner) for loudness.

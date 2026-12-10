@@ -1,8 +1,7 @@
 # Active speaker tuning — layer model
 
 This document explains the layer boundaries and fitting rationale. For a tuning
-session, `jts-tune status --detail` gives the reading order in its
-`reading_order` field.
+session, start with `jts-tune docs skill` (the tuning Skill, ADR-0463).
 [measurement-loop-doctrine.md](measurement-loop-doctrine.md) owns the experiment
 contract; [tuning-methodology.md](tuning-methodology.md) is optional scientific
 context. Code owns numerical bounds and supported measurement programs.

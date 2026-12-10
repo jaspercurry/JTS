@@ -30,8 +30,8 @@ references describe how the repository works now.
 
 ## Tuning and measurement
 
-`jts-tune status --detail` gives the reading order in its
-`reading_order` field. Each tool's `--help` owns its calls. Read further only
+A tuning agent starts with `jts-tune docs skill` (the tuning Skill,
+ADR-0463). Each tool's `--help` owns its calls. Read further only
 for the question at hand:
 
 - [Doctrine](measurement-loop-doctrine.md): authority and layer boundaries.
