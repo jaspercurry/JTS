@@ -244,7 +244,7 @@ def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
     trust = {role: {"sweeps": sweeps[role],
                     "repeat_spread_db": repeat_spread_db(branches.envelopes[role], fit) if spread else "no spread",
                     "takes": len(fits) if len(fits) == 1 else [
-                        {"take": take[-4:], "filters": len(other.fits[role].filters),
+                        {"take": take.rsplit("_", 1)[-1], "filters": len(other.fits[role].filters),
                          "largest_boost_db": max([0.0, *(f.gain for f in other.fits[role].filters)])}
                         for take, other, _ in fits]}
              for role, fit in branches.fits.items()}
@@ -318,5 +318,6 @@ def add_parsers(sub: argparse._SubParsersAction, *, resolve_rounds: bool = True)
         "max_cut_db and max_boost_db bound the COMBINED response of the filters at any frequency, in the shape of "
         "the door's spread floor and taper. stop_at_db stops the fit when the band's RMS residual is below it and "
         "no peak is past twice it. predicted.brief_band reads each curve about the band's own median, so its "
-        "figures differ from the level-normalised extremes. A brief that is not JSON, or has an unknown field or a wrong type, exits 2 as a "
-        "refusal."))
+        "figures differ from the level-normalised extremes. A driver brief's top-level fields set every driver and "
+        "a role's own object overrides them; the driver door judges each filter and shrinks or drops what it refuses. "
+        "A brief that is not JSON, or has an unknown field or a wrong type, exits 2 as a refusal."))

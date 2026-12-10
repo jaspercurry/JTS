@@ -8,6 +8,7 @@ judgment of each filter the fit emits (ADR-0460, ADR-0461). Every default is the
 
 from __future__ import annotations
 
+import inspect
 import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
@@ -25,12 +26,14 @@ from jasper.audio_measurement.peq import design_peq
 from jasper.platform.biquad import EVALUABLE_Q_MAX, EVALUABLE_Q_MIN
 
 from ._prescription_common import BlendPrescriptionRefused
-from .driver_prescription import BOOST_ABOVE_PASSBAND, check_driver_bounds, check_protection_floor
+from .driver_prescription import (
+    BOOST_ABOVE_PASSBAND, GAIN_BELOW_PROTECTION_FLOOR, check_driver_bounds, check_protection_floor,
+)
 from .intervention import CloudFitTerms
 from .room_fit import BOOST_MODES, BriefRefused, brief_band, brief_number
 
 #: The smallest filter the fit places; a shrunk boost under it is dropped.
-_MIN_GAIN_DB = float(design_peq.__kwdefaults__["min_filter_gain_db"])
+_MIN_GAIN_DB = float(inspect.signature(design_peq).parameters["min_filter_gain_db"].default)
 #: Brief fields a role's override may also hold.
 FIELDS = ("boost", "max_boost_db", "max_cut_db", "max_filters", "q_range", "band_hz", "leave_hz", "stop_at_db")
 #: Why a stretch of a role's radiating band carries no correction: the brief left it, or the envelope's reason.
@@ -144,7 +147,7 @@ def door_judge(role: str, passbands: Mapping[str, Any], floors: Mapping[str, flo
                 kept.append(one)
                 continue
             shrunk = 0.0
-            if one.gain > 0.0 and verdict["code"] == "driver_gain_below_protection_floor":
+            if one.gain > 0.0 and verdict["code"] == GAIN_BELOW_PROTECTION_FLOOR:
                 low, high = 0.0, one.gain
                 for _ in range(20):
                     middle = (low + high) / 2
@@ -153,7 +156,8 @@ def door_judge(role: str, passbands: Mapping[str, Any], floors: Mapping[str, flo
             if shrunk >= _MIN_GAIN_DB:
                 kept.append(replace(one, gain=shrunk))
             verdicts[role].append({"freq_hz": one.freq, "gain_db": one.gain, "kept_db": shrunk if shrunk >= _MIN_GAIN_DB else None,
-                                   **{key: verdict[key] for key in ("code", "value", "limit", "below_hz") if key in verdict}})
+                                   "code": verdict["code"], **{key: round(verdict[key], 2) for key in ("value", "limit", "below_hz")
+                                                               if key in verdict}})
         return tuple(kept)
 
     return judge
