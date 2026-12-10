@@ -281,6 +281,16 @@ def test_the_take_named_is_the_take_fitted(capsys, tmp_path):
     assert first["driver"] != last["driver"]
 
 
+@pytest.mark.parametrize(("not_kept", "read"), [(None, "take-1"), ({"measurement_status": "captured"}, "take-0")])
+def test_facts_and_the_fit_read_one_default_take(not_kept, read, capsys, tmp_path):
+    """No take named: facts and fit driver read the same take, the last one the round kept."""
+    driver_round = _driver_round(tmp_path, [SHAPES, {role: 1.1 * db for role, db in SHAPES.items()}], not_kept=not_kept)
+    _, fitted = _fit(capsys, driver_round)
+    _, facts = _run(capsys, "facts", "--round", str(driver_round[0]))
+    assert fitted["take"] == read
+    assert {role["take"] for role in (*facts["facts"]["roles"].values(), *facts["default"].values())} == {read}
+
+
 def test_a_named_take_the_round_did_not_keep_refuses_with_its_records_verdict(capsys, tmp_path):
     """#6067: the refusal carries the record's status, fault and next action."""
     verdict = {"measurement_status": "captured", "verdict": {"ok": False, "fault": "level_off_target", "next": "retake_louder"}}

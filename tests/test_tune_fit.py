@@ -98,6 +98,24 @@ def _fit(capsys, room_round, *argv: str) -> tuple[int, dict[str, Any]]:
     return _run(capsys, "fit", "room", "--round", str(bank), "--root", str(root), "--base", base, *argv)
 
 
+def test_the_room_preview_reads_the_base_beside_the_document(capsys, tmp_path):
+    """The residual before is the same preview's residual of the base, which holds no room filter."""
+    room_round = bank, root, base = _room_round(tmp_path, _FEATURED)
+    fitted, empty = tmp_path / "fitted.json", tmp_path / "empty.json"
+    assert _fit(capsys, room_round, "--out", str(fitted))[0] == 0
+    empty.write_text(json.dumps({"kind": "jts_prescription", "schema": 1, "base": base, "rationale": "none",
+                                 "sections": {"room": {"sides": {"mono": []}}}}))
+
+    def side(path: Path) -> dict[str, Any]:
+        _, preview = _run(capsys, "check", str(path), "--preview", "--round", str(bank), "--root", str(root),
+                          "--out", str(tmp_path / f"{path.stem}.preview.json"))
+        return preview["summary"]["sides"]["mono"]
+
+    after, nothing = side(fitted), side(empty)
+    assert after["residual_rms_db_before"] == nothing["residual_rms_db_before"] == nothing["residual_rms_db"]
+    assert after["residual_rms_db"] < after["residual_rms_db_before"]
+
+
 @pytest.mark.parametrize("curve", [pytest.param(_FEATURED, id="featured"), pytest.param(_FLAT, id="flat")])
 def test_the_default_fit_writes_a_document_check_accepts_with_no_advisory(capsys, tmp_path, curve):
     room_round = bank, root, _ = _room_round(tmp_path, curve)
