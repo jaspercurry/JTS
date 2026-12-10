@@ -273,8 +273,7 @@ The boost is the `linkwitz_transform` from the woofers' measured alignment
 full at every volume
 (`0359-the-bass-boost-plays-at-every-volume-and-gives-way-only-near-clip.md`).
 `sudo /opt/jasper/.venv/bin/jasper-round-views bass-alignment` fits the measured alignment: each woofer's
-box alone from a near-field round, or with `--take` an in-room round's base take
-as played, the room included. The in-box alignment comes from the near-field
+box alone from a near-field round. The in-box alignment comes from the near-field
 fit. A seat take carries the room's modes, and a peak pulls the fit. The
 fit reads only bins over the 20 dB SNR floor
 (`0419-the-bass-alignment-fit-reads-only-trusted-bins.md`), yet one seat spot on
@@ -282,8 +281,7 @@ the old jts3 cabinet fitted 96 Hz at Q 1.03 in one run, 102 Hz at Q 1.88 in anot
 corner in a third, where that woofer's near-field fit was 84–86 Hz at Q about 1.0. Read each
 fit's `band_hz` (the band it read) and `residual_db` (its rms miss against the
 sealed box) before you state `source_hz` and `source_q`. After a new cabinet, take the
-alignment from the new box: `bass-alignment --take` on the new in-room base, or on a new
-`nearfield/each` round. A near-field round never goes stale
+alignment from the new box: a new `nearfield/each` round. A near-field round never goes stale
 ([ADR-0420](adr/0420-a-round-goes-stale-only-when-a-layer-under-it-changes.md)), so the old
 cabinet's still reads as current.
 
@@ -316,22 +314,6 @@ box before deploying and apply a tune in the form above first. On a parked box,
 compose one with its fingerprint as `base` and a `bass` section in this form,
 then apply that. What reads the saved tune refuses: `sudo /opt/jasper/.venv/bin/jts-tune apply --reset <stage>`,
 a document that names no `base`, a round's base stop and the web's re-apply.
-
-`compressor_threshold_dbfs` is where the boost starts to give way, in dBFS
-at the front woofer output. Set it from the amp, not by ear. Start from the
-lower of the owner limiter (−1 dBFS) and the amp's clip point, then subtract
-the rear lane's excess over the front in the deep bass (the detector reads
-the front, ADR-0335) and the envelope and 10:1 slope margin; a time-domain run
-of the block is the honest check. On the old jts3 cabinet (tune B) at 36 V, start at about −15 dBFS for
-a bridged board (two TPA3255 chips): only near-full-scale 25–30 Hz content at
-100% then reaches the limiter on B's rear lane, and at 78% a loud 30 Hz note
-keeps about 14 dB of its 19.5 dB boost. For a single-ended board (one chip,
-clipping near −6.5 dBFS), start at about −21 dBFS. To tell
-them apart, switch the power off and measure between the "−" terminals of two
-channels: open means bridged, 0 Ω means single-ended. A new amp or supply
-changes only this number
-([`docs/examples/bass_prescription_example.json`](examples/bass_prescription_example.json)
-is the old jts3 cabinet's tune B, bridged). Then trial the document on the in-room round.
 
 The bass boost spends no program headroom; it reserves its own lift
 (`contract.bass.shared_headroom`;

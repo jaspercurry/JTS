@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Jasper Curry
 # SPDX-License-Identifier: Apache-2.0
 
-"""The sealed-box alignment a curve fits: the corner and Q a Linkwitz transform starts from (ADR-0398, ADR-0419)."""
+"""The sealed-box alignment each woofer's near-field curve fits: the corner and Q a Linkwitz transform starts from
+(ADR-0398, ADR-0419)."""
 
 from __future__ import annotations
 
@@ -11,13 +12,11 @@ from typing import Any
 
 import numpy as np
 
-from jasper.active_speaker.bass_fit import bass_alignment, take_alignment
+from jasper.active_speaker.bass_fit import bass_alignment
 from jasper.active_speaker.crossover_v2.contracts import DRIVER_ROLE_WOOFER
 from jasper.active_speaker.crossover_v2.nearfield_view import nearest_raw
-from jasper.active_speaker.crossover_v2.pose_curve import WINDOW_UNGATED
-from jasper.active_speaker.crossover_v2.position_cycle import take_curve
-from jasper.active_speaker.crossover_v2.round_inputs import RoundInputs, take_artifact_name
-from jasper.active_speaker.measurement_bass import qualified_bands, qualified_bins
+from jasper.active_speaker.crossover_v2.round_inputs import RoundInputs
+from jasper.active_speaker.measurement_bass import qualified_bins
 from jasper.audio_measurement.band_ladders import BASS_ALIGNMENT_BAND_HZ
 from jasper.audio_measurement.evidence_reasons import TAKE_CURVES_NOT_BANKED, EvidenceUnavailable, unavailable
 from jasper.audio_measurement.trusted_band import banked_band
@@ -25,8 +24,8 @@ from jasper.cli._refusal import EXIT_UNREADABLE, stage
 from jasper.platform.speaker_layout import measurement_target_parts
 
 from ._common import (
-    ARTIFACT_BY_VIEW, _ROUND_DIR_HELP, _ROUND_DIR_METAVAR, _ROUND_TOOL_ERRORS, _write, add_set_argument, answer,
-    default_out, resolve_set_take, round_inputs, subject,
+    ARTIFACT_BY_VIEW, _ROUND_DIR_HELP, _ROUND_DIR_METAVAR, _ROUND_TOOL_ERRORS, _write, answer, default_out,
+    round_inputs, subject,
 )
 from .nearfield import round_nearfield
 
@@ -55,14 +54,6 @@ def _nearfield_fits(inputs: RoundInputs, args: argparse.Namespace) -> tuple[dict
     return subject(inputs, take_ids=[take["take_id"] for take in document["takes"]]), fits
 
 
-def _take_fits(round_dir: Path, args: argparse.Namespace) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """One take's banked ungated curve for its set's role, fitted as played through the room."""
-    read, take_id, role, take = resolve_set_take(round_dir, args.set, args.take, None)
-    curve = take_curve(take, role, WINDOW_UNGATED, required=True)
-    fit = stage(EXIT_UNREADABLE, (ValueError,), take_alignment, take, curve, qualified_bands(take), args.band_hz)
-    return read, [{"role": role, "take_ids": [take_id], **fit}]
-
-
 def _refusal_reason(fits: list[dict[str, Any]]) -> str:
     """The reason every gap shares, else a woofer's: the woofers are what the fit is for."""
     reasons = {fit["reason"] for fit in fits}
@@ -78,17 +69,12 @@ def _cmd(args: argparse.Namespace) -> int:
     round_dir = Path(args.round_dir)
     inputs = stage(EXIT_UNREADABLE, _ROUND_TOOL_ERRORS, round_inputs, round_dir)
     spec = ARTIFACT_BY_VIEW[args.command]
-    if args.set is None and args.take is None:
-        read, fits = _nearfield_fits(inputs, args)
-        artifact = spec.artifact
-    else:
-        read, fits = _take_fits(round_dir, args)
-        artifact = take_artifact_name(spec.artifact, fits[0]["take_ids"][0], fits[0]["role"])
+    read, fits = _nearfield_fits(inputs, args)
     if not any(fit["status"] == "available" for fit in fits):
         raise EvidenceUnavailable(_refusal_reason(fits), {"fits": fits})
     parameters = {"band_hz": args.band_hz}
     written = _write({"round_dir": str(round_dir), "parameters": parameters, "fits": fits}, args.out,
-                     default_out(inputs, round_dir, artifact), schema=spec.schema)
+                     default_out(inputs, round_dir, spec.artifact), schema=spec.schema)
     return answer(
         args.command, schema=spec.schema, subject=read, parameters=parameters, out=written,
         fits=[{key: value for key, value in fit.items() if key not in _CURVES} for fit in fits],
@@ -100,9 +86,9 @@ def _cmd(args: argparse.Namespace) -> int:
 
 
 def add_parser(sub: argparse._SubParsersAction) -> None:
-    parser = sub.add_parser("bass-alignment", help="the sealed-box corner and Q a curve fits: the Linkwitz transform's source")
+    parser = sub.add_parser("bass-alignment", help="the sealed-box corner and Q each woofer's near-field curve fits: "
+                                                   "the Linkwitz transform's source")
     parser.add_argument("--round", dest="round_dir", required=True, metavar=_ROUND_DIR_METAVAR, help=_ROUND_DIR_HELP)
-    add_set_argument(parser, take=True)
     parser.add_argument("--band-hz", type=float, nargs=2, metavar=("LOW", "HIGH"), default=list(BASS_ALIGNMENT_BAND_HZ),
                         help="band the fit reads, in Hz, clipped to each curve's trusted band and SNR-qualified bins "
                              f"(default: {' '.join(f'{hz:g}' for hz in BASS_ALIGNMENT_BAND_HZ)})")

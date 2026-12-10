@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Jasper Curry
 # SPDX-License-Identifier: Apache-2.0
 
-"""The sealed-box alignment fit (ADR-0398): each driver's near-field curve, or
-one bass take as played, read as the corner and Q a Linkwitz transform starts from."""
+"""The sealed-box alignment fit (ADR-0398): each driver's near-field curve read as the corner and Q a Linkwitz
+transform starts from."""
 
 import json
 import re
@@ -12,14 +12,13 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from jasper.active_speaker.bass_fit import bass_alignment
-from jasper.active_speaker.round_view_artifacts import PROG
+from jasper.active_speaker.bass_fit import bass_alignment, take_alignment
+from jasper.active_speaker.measurement_bass import qualified_bands
 from jasper.audio_measurement.band_ladders import BASS_BANDS_HZ
 from jasper.audio_measurement.quality_model import DRIVER
 from jasper.audio_measurement.trusted_band import TrustedBand
 from jasper.cli import round_views
 from jasper.cli import tune
-from tests.crossover_v2_banked_round import located_calls
 from tests.run_manifest_fixture import write_manifest
 from tests.test_crossover_v2_nearfield_view import FREQS, _graph, _take
 
@@ -84,21 +83,6 @@ def _bass_take(take_id: str, magnitude_db: list[float], noisy_below_hz: float = 
             "pose": {"kind": "bearing", "azimuth_deg": 0, "elevation_deg": 0}}
 
 
-def bass_round(root: Path, magnitude_db: list[float], noisy_below_hz: float = 0.0) -> Path:
-    return _bundle(root, "bass", [_bass_take("b0", magnitude_db, noisy_below_hz)], {"role": "summed"})
-
-
-def many_set_round(root: Path, magnitude_db: list[float], sets: int = 4) -> Path:
-    """A bass round of several sets, each holding one take: ``b0``, ``b1``, ..."""
-    bundle = root / "sessions" / "bass-sets"
-    bundle.mkdir(parents=True)
-    (bundle / "info.json").write_text(json.dumps({"session_id": bundle.name}))
-    write_manifest(bundle, program="bass", groups=[
-        {"set_id": f"set-{index}", "capture_basis": {"role": "summed"}, "takes": [_bass_take(f"b{index}", magnitude_db)]}
-        for index in range(sets)])
-    return bundle
-
-
 def _states_its_quality(fit: dict, line: str) -> bool:
     """A fit's band and its rms miss are fields of its answer, and its one line carries both."""
     low, high = fit["band_hz"]
@@ -141,17 +125,16 @@ def test_a_curve_that_cannot_place_its_corner_is_a_coverage_gap_that_says_why(
     assert {key: gap["detail"][key] for key in why} == why
 
 
-def test_a_takes_fit_reads_only_the_bins_its_bass_reading_qualifies(tmp_path, monkeypatch, capsys):
+def test_a_takes_fit_reads_only_the_bins_its_bass_reading_qualifies():
     """Under 50 Hz a seat take reads the room's noise, its bands there under the
     SNR floor (#6227 F2). The fit reads only the qualified bins, so it finds the
     box above them (ADR-0419)."""
-    monkeypatch.chdir(tmp_path)
     seat = 80.0 + np.where(FREQS < 50.0, np.random.default_rng(0).normal(-8.0, 4.0, FREQS.size), _box_db(84.0, 1.0))
-    bundle = bass_round(tmp_path, seat.tolist(), noisy_below_hz=50.0)
+    record = _bass_take("b0", seat.tolist(), noisy_below_hz=50.0)
+    curve, = record["curves"]
 
-    assert tune.main(["view", "bass-alignment", "--round", str(bundle), "--take", "b0"]) == round_views.EXIT_OK
+    fit = take_alignment(record, curve, qualified_bands(record))
 
-    fit, = json.loads(capsys.readouterr().out)["fits"]
     assert (fit["source_hz"], fit["source_q"]) == (pytest.approx(84.0, abs=0.5), pytest.approx(1.0, abs=0.02))
     assert fit["band_hz"][0] >= 50.0
 
@@ -160,45 +143,3 @@ def test_a_band_that_does_not_rise_from_above_zero_is_a_usage_error(tmp_path):
     with pytest.raises(SystemExit) as exit_:
         tune.main(["view", "bass-alignment", "--round", str(nearfield_round(tmp_path)), "--band-hz", "300", "25"])
     assert exit_.value.code == 2
-
-
-def test_a_bass_takes_round_call_fits_its_curve_as_played_and_files_where_the_call_says(
-        tmp_path, monkeypatch, capsys):
-    monkeypatch.chdir(tmp_path)
-    bundle = bass_round(tmp_path, (80.0 + _box_db(55.0, 0.8)).tolist())
-    call, = (call for call in located_calls(bundle) if call["tool"] == f"{PROG} bass-alignment --take")
-
-    assert tune.main(call["argv"][1:]) == round_views.EXIT_OK
-
-    heard = capsys.readouterr()
-    answer = json.loads(heard.out)
-    fit, = answer["fits"]
-    assert _states_its_quality(fit, heard.err)
-    assert (fit["role"], fit["take_ids"], fit["source_hz"], fit["source_q"]) == (
-        "summed", ["b0"], pytest.approx(55.0, abs=0.2), pytest.approx(0.8, abs=0.02))
-    assert (answer["subject"]["set_id"], answer["out"]) == ("bass", str(call["out"]))
-
-
-def test_a_take_of_a_many_set_round_names_its_set(tmp_path, monkeypatch, capsys):
-    """A take id belongs to one set, so naming the take is enough; the answer
-    says which set it read."""
-    monkeypatch.chdir(tmp_path)
-    bundle = many_set_round(tmp_path, (80.0 + _box_db(55.0, 0.8)).tolist())
-
-    assert tune.main(["view", "bass-alignment", "--round", str(bundle), "--take", "b2"]) == round_views.EXIT_OK
-
-    answer = json.loads(capsys.readouterr().out)
-    assert (answer["subject"]["set_id"], answer["subject"]["take_ids"]) == ("set-2", ["b2"])
-
-
-@pytest.mark.parametrize("argv", [["--take", "b2", "--set", "set-1"], ["--take", "no-such-take"]],
-                         ids=["a set that is not the take's", "a take no set holds"])
-def test_a_take_that_no_named_set_holds_refuses_by_name(tmp_path, monkeypatch, capsys, argv):
-    monkeypatch.chdir(tmp_path)
-    bundle = many_set_round(tmp_path, (80.0 + _box_db(55.0, 0.8)).tolist())
-
-    assert tune.main(["view", "bass-alignment", "--round", str(bundle), *argv]) == round_views.EXIT_REFUSED
-
-    answer = json.loads(capsys.readouterr().out)
-    assert (answer["status"], answer["code"]) == ("refused", "round_take_unknown")
-    assert not list(tmp_path.rglob("*bass_alignment*.json"))
