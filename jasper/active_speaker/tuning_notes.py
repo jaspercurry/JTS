@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import state_paths
+from .candidate_bank import campaign_root
 
 NOTES_FILE = "agent_notes.md"
 MAX_NOTE_CHARS = 1000
@@ -34,7 +34,7 @@ class NoteRefused(ValueError):
 
 def notes_path() -> Path:
     """The speaker's notes file, in its tuning folder."""
-    return state_paths.DEFAULT_CAMPAIGN_ROOT / NOTES_FILE
+    return campaign_root() / NOTES_FILE
 
 
 def append_note(text: str, *, now: float | None = None) -> dict[str, Any]:

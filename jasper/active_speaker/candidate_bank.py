@@ -101,6 +101,12 @@ def _candidate_roots(root: Path) -> tuple[Path, ...]:
     return (root, root.parent / paired) if paired else (root,)
 
 
+def campaign_root(root: Path | None = None) -> Path:
+    """The campaign store beside the bank root ``root``, this speaker's by default."""
+    stores = _candidate_roots(_bank_root(root))
+    return next((store for store in stores if store.name == state_paths.DEFAULT_CAMPAIGN_ROOT.name), stores[0])
+
+
 def load_applied_candidate(
     fingerprint: str, *, applied_profile: Mapping[str, Any],
 ) -> BankedCandidate:
@@ -180,9 +186,7 @@ def publish_authored_candidate(candidate: Any, *, root: Path | None = None) -> B
     if candidate.analysis.get("measurement_status") != "unmeasured":
         raise CandidateBankRefusal("authored_status_required", "an authored candidate must be unmeasured")
     bundle_id = f"authored-{candidate.fingerprint}"
-    stores = _candidate_roots(_bank_root(root))
-    destination = next((store for store in stores if store.name == state_paths.DEFAULT_CAMPAIGN_ROOT.name), stores[0])
-    path = destination / CANDIDATE_ARTIFACT_GLOB.replace("*", bundle_id, 1).replace("*", "authored", 1)
+    path = campaign_root(root) / CANDIDATE_ARTIFACT_GLOB.replace("*", bundle_id, 1).replace("*", "authored", 1)
     bundle = path.parents[5]
     existing = load_candidate_artifact(path) if path.exists() else None
     if existing is not None:
@@ -285,10 +289,7 @@ def find_banked_candidate(
             "fingerprint_required", "a candidate fingerprint is required"
         )
     bank_root = _bank_root(root)
-    campaign_root = next(
-        (store for store in _candidate_roots(bank_root) if store.name == state_paths.DEFAULT_CAMPAIGN_ROOT.name),
-        None,
-    )
+    campaign = campaign_root(root)
 
     matches: list[BankedCandidate] = []
     examined = unverified = 0
@@ -305,7 +306,7 @@ def find_banked_candidate(
             "not_found", f"no banked candidate matches ({examined} examined; {unverified} unverified)",
         )
 
-    campaign_copies = [m for m in matches if campaign_root is not None and m.path.is_relative_to(campaign_root)]
+    campaign_copies = [m for m in matches if m.path.is_relative_to(campaign)]
     found = (campaign_copies or matches)[-1]
     log_event(
         logger,

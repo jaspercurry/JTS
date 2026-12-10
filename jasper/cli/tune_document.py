@@ -65,8 +65,7 @@ _PREVIEW_SCHEMA = ANSWER_SCHEMAS["check --preview"]
 
 #: A document's top level.
 DOCUMENT = {
-    "kind": DOCUMENT_KIND, "schema": 1, "base": ("saved (the applied tune), or a banked tune's fingerprint or a unique start of it; "
-             "with no tune applied, name one that `jts-tune status` lists"),
+    "kind": DOCUMENT_KIND, "schema": 1, "base": "saved (the applied tune, else the declared tune), or a banked tune's fingerprint or a unique start of it",
     "sections": {"<section>": "{...} sets it, null or {} clears it (driver: its filters; the trims stay), left out keeps the base's"},
     "rationale": "why, in your words",
 }

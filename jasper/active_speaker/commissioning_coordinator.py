@@ -10,7 +10,7 @@ from typing import Any, Mapping
 
 from jasper.identity.reader import SPEAKER_SETUP_PAGE_PATH
 from .driver_safety import driver_floor_issues
-from .applied_identity import applied_identity
+from .applied_identity import applied_identity, layer_fingerprints
 from .crossover_preview import build_crossover_preview
 from .design_draft import load_design_draft
 from jasper.audio_routes.output_topology import OutputTopology
@@ -58,7 +58,7 @@ def next_program_action(
     # Room is designed on a current set that played bass and room off; another program's round need only be current.
     copies = round_.get("set_id") if program == PURPOSE_ROOM else not layers[program] and round_ and not round_.get("stale")
     reason = ("upstream_changed" if program == PURPOSE_ROOM and upstream_changed else "round_available" if copies else
-              "layer_not_applied" if profile is not None else "never_measured")
+              "round_stale" if round_.get("stale") else "layer_not_applied" if profile is not None else "never_measured")
     if copies:
         return {"id": "copy_prompt", "label": f"Copy the {program} prompt", "enabled": True, "program": program,
                 "round_dir": round_["round_dir"], **({"set_id": round_["set_id"]} if round_.get("set_id") else {}),
@@ -164,7 +164,9 @@ def load_commissioning_view(topology: OutputTopology | None = None) -> dict[str,
         crossover_preview=preview,
         baseline_profile=baseline,
         applied_profile=applied,
-        recent_rounds=latest_banked_rounds(applied_identity(applied) or {}, programs=programs, include_stale=True),
+        # With nothing applied, the review is the declared tune's record: its layers are the base's (ADR-0465).
+        recent_rounds=latest_banked_rounds(applied_identity(applied) or {"layer_fingerprints": layer_fingerprints(baseline)},
+                                           programs=programs, include_stale=True),
         programs=programs,
         applied_profile_verdict=read_applied_profile_verdict(applied),
     )

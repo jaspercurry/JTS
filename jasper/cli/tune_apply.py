@@ -53,7 +53,7 @@ def add_parsers(sub: argparse._SubParsersAction) -> None:
     form = apply.add_mutually_exclusive_group(required=True)
     form.add_argument("tune", nargs="?", help="a banked tune's id, or a unique start of it")
     form.add_argument("--reset", metavar="<stage>", choices=(*RUNNABLE_PROGRAMS, ALL),
-                      help=f"apply the applied tune with this stage's sections emptied ({', '.join(RUNNABLE_PROGRAMS)}, "
+                      help=f"apply the applied tune, else the declared tune, with this stage's sections emptied ({', '.join(RUNNABLE_PROGRAMS)}, "
                            f"or {ALL}). {SPEAKER_RESET_NOTE}")
     form.add_argument("--undo", action="store_true", help="apply again the tune applied before, on its own timing")
     apply.add_argument("--keep-timing", action="store_true",
@@ -80,7 +80,7 @@ def run(args: argparse.Namespace) -> int:
 
 
 def _reset_tune(args: argparse.Namespace) -> str | int:
-    """The applied tune with ``--reset``'s sections emptied, judged and banked; or the refusal's exit code."""
+    """The base (ADR-0465) with ``--reset``'s sections emptied, judged and banked; or the refusal's exit code."""
     try:
         base, applied = saved_base()
         trims_db = {role: values["gain_db"] for role, values in (applied.get("corrections") or {}).items()}
