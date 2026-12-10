@@ -80,6 +80,7 @@ from jasper.audio_measurement.comparison_bands import (
 )
 from jasper.audio_measurement.program_analysis import alignment_pairs, dispatch
 from jasper.audio_measurement.program_analysis.summary import timing_fit_json as summary_timing_fit_json
+from jasper.audio_measurement.timing_verification import timing_next_action
 from jasper.audio_measurement.program_analysis.summed_fit import alignment_delay_grid, fit_summed_alignment, summed_fit_comparator
 from jasper.audio_measurement.program_analysis.model import (
     AppliedAlignment,
@@ -6222,29 +6223,35 @@ def test_a_fit_outside_the_seeds_lobe_is_not_committed(monkeypatch, true_delay_u
     assert candidate.timing_verdict == ("needs_measurement" if lobe else "measured")
 
 
-@pytest.mark.parametrize("fc_hz", [400.0, 1600.0, 6000.0])
-def test_the_timing_fit_band_follows_the_crossover(monkeypatch, fc_hz):
-    """ADR-0464: the fit reads the overlap band of this crossover, cut to where the captures are trusted."""
+@pytest.mark.parametrize("fc_hz,floor_hz", [(400.0, 150.0), (1600.0, 150.0), (6000.0, 150.0), (1600.0, 1200.0), (1600.0, 1700.0)])
+def test_the_timing_fit_band_follows_the_crossover(monkeypatch, fc_hz, floor_hz):
+    """ADR-0464: the fit reads the overlap band of this crossover, cut to where the captures are trusted,
+    and only when that band holds the corner."""
     freqs = np.linspace(0, SR / 2, 4097)
     W = np.ones(freqs.size, dtype=complex)
     T = .45 * np.exp(.2j * (freqs / fc_hz) ** 2)
     measured = predicted_branch_sum(W, T, 0, 0, -1, freqs_hz=freqs, residual_delay_us=40)
     reference = SummedAlignmentReference(freqs, 20 * np.log10(abs(measured)),
-        {role: np.ones_like for role in ("woofer", "tweeter")}, (150.0, math.inf))
+        {role: np.ones_like for role in ("woofer", "tweeter")}, (floor_hz, math.inf))
     candidate = _timing_candidate(monkeypatch, W, T, reference, freqs=freqs, tweeter_repeats=(T,), fc_hz=fc_hz)
     lo, hi = overlap_band_hz(fc_hz)
-    assert candidate.timing_fit.band_hz == (max(lo, 150.0), hi)
+    assert (candidate.timing_fit.band_hz if candidate.timing_fit else None) == (
+        (max(lo, floor_hz), hi) if floor_hz < fc_hz else None)
 
 
-def test_a_capture_trusted_above_the_overlap_band_needs_a_measurement(monkeypatch):
+@pytest.mark.parametrize("floor_ratio", [.99, 1.01])
+def test_a_capture_trusted_only_above_the_corner_needs_a_measurement(monkeypatch, floor_ratio):
     freqs = np.linspace(0, SR / 2, 1025)
     W = np.ones(freqs.size, dtype=complex)
     reference = SummedAlignmentReference(freqs, np.zeros(freqs.size),
-        {role: np.ones_like for role in ("woofer", "tweeter")}, (5000.0, math.inf))
+        {role: np.ones_like for role in ("woofer", "tweeter")}, (FC_HZ * floor_ratio, math.inf))
     candidate = _timing_candidate(monkeypatch, W, W, reference, freqs=freqs, tweeter_repeats=(W,))
+    if floor_ratio < 1:
+        assert candidate.timing_fit is not None and candidate.timing_needs is None
+        return
     assert (candidate.timing_verdict, candidate.timing_fit) == ("needs_measurement", None)
-    assert candidate.timing_needs == {"reason": "band_not_covered", "overlap_band_hz": list(overlap_band_hz(FC_HZ)),
-                                      "trusted_band_hz": [5000.0, math.inf]}
+    assert candidate.timing_needs == {"reason": "band_not_covered", "fc_hz": FC_HZ,
+                                      "overlap_band_hz": list(overlap_band_hz(FC_HZ)), "trusted_from_hz": FC_HZ * floor_ratio}
 
 
 @pytest.mark.parametrize("saved", [None, AppliedAlignment(22, "normal", "measured")])
@@ -6333,6 +6340,26 @@ def test_saved_timing_verification_names_why_it_is_not_comparable(monkeypatch, s
     verification = candidate.timing_verification
     assert verification["residual_rms_db"] > verification["residual_floor_db"]
     assert (verification["status"], verification["reasons"]) == ("not_comparable" if reasons else "comparable", reasons)
+
+
+def test_a_wrong_saved_timing_is_judged_on_its_own_pair_not_the_good_fit_beside_it(monkeypatch):
+    """ADR-0464: the verify numbers are the saved pair's; a good searched fit never hides a wrong saved timing."""
+    freqs = np.linspace(0, SR / 2, 1025)
+    W = np.ones(freqs.size, dtype=complex)
+    T = .45 * np.exp(2j * (freqs / FC_HZ) ** 2)
+    measured = predicted_branch_sum(W, T, 0, 0, -1, freqs_hz=freqs, residual_delay_us=40)
+    reference = SummedAlignmentReference(freqs, 20 * np.log10(abs(measured)),
+        {role: np.ones_like for role in ("woofer", "tweeter")}, (1200, 5000))
+    reference = dataclasses.replace(reference, repeat_responses=(dataclasses.replace(
+        reference, magnitude_db=reference.magnitude_db + .002 * np.sin(freqs / 400)),))
+    saved = AppliedAlignment(22, "normal", "measured", {"take_id": "original"})
+    candidate = _timing_candidate(monkeypatch, W, T, reference, freqs=freqs, tweeter_repeats=(T,), saved=saved)
+    fit, verification = candidate.timing_fit, candidate.timing_verification
+    assert fit.delay_us == pytest.approx(40, abs=1) and fit.residual_rms_db < .05
+    assert (verification["residual_rms_db"], verification["repeat_noise_db"]) == (
+        fit.saved_residual_rms_db, fit.saved_repeat_noise_db)
+    assert verification["residual_rms_db"] > verification["residual_floor_db"]
+    assert timing_next_action({"saved": saved, "verification": verification})["id"] == "reset_timing"
 
 
 def test_a_takes_level_is_read_from_its_located_sweeps_not_the_room_before_them():

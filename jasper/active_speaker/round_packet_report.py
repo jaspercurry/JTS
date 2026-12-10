@@ -139,7 +139,7 @@ def packet_index(packet: Mapping[str, Any], target: Path, manifest: Mapping[str,
                   f"  {pair['objective']}; delay {pair['committed']['delay_us']} us; polarity {pair['committed']['polarity']}",
                   "  " + "; ".join(f"{key} {pair[key]}" for key in ("fit_delay_us", "fit_polarity", "fit_band_hz", "fit_minus_saved_us")),
                   "  " + "; ".join(f"{key} {pair[key]}" for key in ("residual_rms_db", "margin_db", "repeat_spread_db", "repeat_spread_us", "repeat_count")),
-                  "  repeat_fits " + ", ".join(f"{fit['delay_us']:g}/{fit['polarity']}" for fit in pair["repeat_fits"] or ()),
+                  "  repeat_fits " + ", ".join(f"{fit['delay_us']:g}/{fit['prefers_polarity']}" for fit in pair["repeat_fits"] or ()),
                   f"  parallax {parallax}", f"  refinement_delta_us {pair['refinement_delta_us']}; epsilon_ppm {pair['epsilon_ppm']}"]
         if pair["timing_needs"]:
             lines.append(f"  timing_needs {json.dumps(pair['timing_needs'])}"

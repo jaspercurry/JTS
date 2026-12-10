@@ -25,7 +25,6 @@
     "polarity": "invert"
   },
   "analysis": {
-    "flatness_improvement_db": 1.9237,
     "polarity": "inverted",
     "predicted_ripple_db": 10.5731,
     "trim_band_average_db": {

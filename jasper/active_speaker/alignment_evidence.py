@@ -12,6 +12,7 @@ from .baseline_profile import profile_driver_corrections
 from .crossover_v2.conductor_context import driver_spacing_source
 from .crossover_v2.contracts import on_design_axis
 from .crossover_v2.round_inputs import SetTakes, capture_identity, latest_measure_takes, take_order
+from .measurement_programs import PURPOSE_SPEAKER, UnknownPresetError, first_plan, preset
 from .tuning_calls import tune_call
 
 
@@ -78,9 +79,21 @@ def _needed_measurement(take: Mapping[str, Any], manifest: Mapping[str, Any]) ->
     """The measurement a take with no summed capture needs for a timing fit (ADR-0464)."""
     if ((take.get("analysis") or {}).get("timing_needs") or {}).get("reason") != TIMING_NO_SUMMED_CAPTURE:
         return {}
-    return {"measure": {"call": tune_call("measure", "--program", str(manifest.get("preset")),
-                                          "--layout", str(manifest.get("layout")), installed=True),
+    program, layout = _timing_plan(manifest)
+    return {"measure": {"call": tune_call("measure", "--program", program, "--layout", layout, installed=True),
                         "why": "takes the summed capture at the mark that the timing fit reads"}}
+
+
+def _timing_plan(manifest: Mapping[str, Any]) -> tuple[str, str]:
+    """The round's own preset and layout when that preset takes the timing take, else the speaker program's first plan."""
+    try:
+        own = preset(str(manifest.get("preset")))
+    except UnknownPresetError:
+        own = first_plan(PURPOSE_SPEAKER)
+    if own.timing_take:
+        return own.preset, str(manifest.get("layout") or own.layout)
+    plan = first_plan(PURPOSE_SPEAKER)
+    return plan.preset, plan.layout
 
 
 def commissioning_alignment(rows: Sequence[Mapping[str, Any]], candidate_id: str | None = None) -> Mapping[str, Any] | None:

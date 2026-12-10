@@ -826,7 +826,7 @@ def test_packet_and_speaker_fit_keep_saved_timing(speaker_round, held, declared,
                 "confidence": candidate.confidence, "residual_rms_db": 0.348, "margin_db": 1.1 if held else 2.12,
                 "repeat_spread_db": .1, "repeat_spread_us": 2, "repeat_count": 3, "timing_verdict": candidate.timing_verdict,
                 "fit_delay_us": 191, "fit_polarity": "inverted", "fit_band_hz": [800.0, 3200.0],
-                "repeat_fits": [{"delay_us": 190, "polarity": "inverted"}] * 2 + [{"delay_us": 192, "polarity": "normal"}],
+                "repeat_fits": [{"delay_us": 190, "prefers_polarity": "inverted"}] * 2 + [{"delay_us": 192, "prefers_polarity": "normal"}],
                 "fit_minus_saved_us": 71 if held else None,
                 "parallax_us": 4.5 if declared else 0, "driver_spacing_source": "declared" if declared else "unknown",
                 "snr": {"woofer": {"verdict": "ok", "shortfall_db": 0},
@@ -1094,17 +1094,19 @@ def test_fit_budget_excludes_replaced_role_but_charges_other_branches(incumbent_
     assert vocabulary.max_gain_db == 2.0
 
 
-@pytest.mark.parametrize("verdict,residual,noise,reasons,action", [
-    ("saved", .15, .01, {}, None),
-    ("saved", TIMING_RESIDUAL_FLOOR_DB + .1, .01, {}, "reset_timing"),
-    ("saved", 10.6, .43, {"snr_short": ("tweeter", "woofer")}, "measure_timing"),
-    ("saved", 10.6, .43, {"graph_mismatch": ("woofer:rear",)}, "remeasure_timing"),
-    ("saved", 10.6, .43, None, "measure_timing"),
-    ("saved", TIMING_RESIDUAL_FLOOR_DB + .1, TIMING_RESIDUAL_FLOOR_DB, {}, None),
-    ("saved", 2, None, {}, None),
-    ("measured", None, None, {}, "apply_timing"), ("needs_measurement", None, None, {}, "measure_timing"),
+@pytest.mark.parametrize("verdict,residual,noise,reasons,action,program", [
+    ("saved", .15, .01, {}, None, "speaker"),
+    ("saved", TIMING_RESIDUAL_FLOOR_DB + .1, .01, {}, "reset_timing", "speaker"),
+    ("saved", 10.6, .43, {"snr_short": ("tweeter", "woofer")}, "measure_timing", "speaker"),
+    ("saved", 10.6, .43, {"graph_mismatch": ("woofer:rear",)}, "remeasure_timing", "speaker"),
+    ("saved", 10.6, .43, None, "measure_timing", "speaker"),
+    ("saved", TIMING_RESIDUAL_FLOOR_DB + .1, TIMING_RESIDUAL_FLOOR_DB, {}, None, "speaker"),
+    ("saved", 2, None, {}, None, "speaker"),
+    ("measured", None, None, {}, "apply_timing", "speaker"),
+    ("needs_measurement", None, None, {}, "measure_timing", "speaker"),
+    ("needs_measurement", None, None, {}, "measure_timing", "branches/express"),
 ])
-def test_packet_timing_verification_and_next_action(speaker_round, verdict, residual, noise, reasons, action):
+def test_packet_timing_verification_and_next_action(speaker_round, verdict, residual, noise, reasons, action, program):
     """#5632 F3: a reading that is not comparable never asks for a reset; the page and envelope say what the packet says."""
     root, record, *_ = speaker_round
     inputs = round_inputs(root)
@@ -1124,15 +1126,15 @@ def test_packet_timing_verification_and_next_action(speaker_round, verdict, resi
                   "timing_needs": {"reason": "no_summed_capture"} if verdict == "needs_measurement" else None})]
     group["takes"].append({**group["takes"][0], "take_id": "off-axis", "pose": {"kind": "bearing", "azimuth_deg": 20, "elevation_deg": 0},
                           "analysis": {**group["takes"][0]["analysis"], "timing_verdict": "needs_measurement"}})
-    write_manifest(root, groups=[group])
+    write_manifest(root, program=program, groups=[group])
     packet = write_round_packet(root, str(directory / "run_manifest.json"), [])
     assert packet["alignment_verdict"] == {"saved": timing, "verification": verification}
     assert (packet["next_action"] or {}).get("id") == action
-    # With no summed capture the packet names the measurement that takes one (ADR-0464).
+    # With no summed capture the packet names a plan that takes one; a plan with no timing take names speaker/mark (ADR-0464).
     assert ("measure" in packet["alignment"][0]) is (verdict == "needs_measurement")
     if verdict == "needs_measurement":
         assert packet["alignment"][0]["measure"]["call"] == tune_call(
-            "measure", "--program", str(packet["preset"]), "--layout", str(packet["layout"]), installed=True)
+            "measure", "--program", "speaker/mark", "--layout", "speaker_mark", installed=True)
     lines = timing_status_lines(json.loads(profile_path.read_text()), {key: packet[key] for key in ("alignment_verdict", "next_action")})
     assert lines["next_action"] == packet["next_action"]
     previous = {"id": "continue"}

@@ -73,7 +73,7 @@ def timing_fit_json(candidate: Any) -> dict[str, Any]:
         "fit_polarity": None if fit is None else polarity_label(fit.polarity_sign),
         "fit_band_hz": None if fit is None else [round(float(edge), 1) for edge in fit.band_hz],
         "repeat_fits": None if fit is None else [
-            {"delay_us": round(float(repeat.delay_us), 3), "polarity": polarity_label(repeat.polarity_sign)}
+            {"delay_us": round(float(repeat.delay_us), 3), "prefers_polarity": polarity_label(repeat.prefers_polarity)}
             for repeat in fit.repeats],
         "fit_minus_saved_us": (round(float(fit.delay_us) - float(saved.delay_us), 3)
                                if fit is not None and saved is not None else None),

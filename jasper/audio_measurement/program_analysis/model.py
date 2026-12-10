@@ -397,10 +397,11 @@ class SummedAlignmentReference:
 
 @dataclass(frozen=True)
 class RepeatFit:
-    """One repeat's timing fit: its best delay and residual at the pooled polarity, and the polarity it prefers alone."""
+    """One repeat's timing fit. The delay and residual are at the fit's polarity;
+    ``prefers_polarity`` is the sign this repeat alone would choose."""
 
     delay_us: float
-    polarity_sign: int
+    prefers_polarity: int
     residual_rms_db: float
 
 

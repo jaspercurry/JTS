@@ -247,7 +247,6 @@ def derive(bundle: Path) -> dict[str, dict[str, Any]]:
         ),
         "alignment": candidate["alignment"],
         "analysis": {
-            "flatness_improvement_db": analysis["flatness_improvement_db"],
             "polarity": analysis["polarity"],
             "predicted_ripple_db": analysis["predicted_ripple_db"],
             "trim_band_average_db": analysis["trim_band_average_db"],

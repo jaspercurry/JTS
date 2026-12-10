@@ -25,7 +25,7 @@ The fit of the measured sum is the only one that measures what we want: how the 
 ## Decision
 
 1. **One estimator.** The fit of the measured sum is the estimator. In: each driver's response for each repeat, the summed capture, a band and a seed. Out: the delay with its repeat spread, the polarity with its margin, and the residual. Every measured delay that code shows or commits comes from it.
-2. **The band comes from the crossover.** The fit band is the overlap band of the two drivers at the declared corner and slope, cut at each driver's trusted floor. There is no fixed band. When the trusted range does not cover the overlap band, the result is "needs a measurement", with the two numbers.
+2. **The band comes from the crossover.** The fit band is the overlap band of the two drivers at the declared corner and slope, cut at each capture's trusted floor. There is no fixed band. When the cut band does not hold the corner frequency, there is no fit: the result is "needs a measurement", with the numbers.
 3. **It always runs.** When a round has the captures, the fit runs, also when a timing is saved. The round keeps each repeat's delay and polarity. With a saved timing the fit does not replace it: the answer shows both, and their difference against the spread.
 4. **Each other producer keeps one role or goes.**
    - The GCC-PHAT estimate is the seed of the search. Answers call it a seed.
@@ -42,4 +42,4 @@ The fit of the measured sum is the only one that measures what we want: how the 
 - The hard limits do not move: a DSP delay stays within 0 to 20 ms at the candidate and at the emitter.
 - The rear (cardioid) path shares the GCC-PHAT function. It stays byte-identical.
 - One hardware session must show a fit whose margin is above its spread on a healthy speaker (the owner's list, issue #6407).
-- A following change adds `jts-tune fit alignment` (the ready `alignment` section with these numbers), labels the landscape view's axis, and makes the timing "next action" a hint.
+- A following change adds `jts-tune fit alignment` (the ready `alignment` section with these numbers), the advisory of decision 5 for a pin that differs from the fit, the label on the landscape view's axis, and makes the timing "next action" a hint.

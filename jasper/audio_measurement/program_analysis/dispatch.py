@@ -625,8 +625,8 @@ def _build_candidate(
     if summed_alignment is None:
         timing_needs = {"reason": TIMING_NO_SUMMED_CAPTURE}
     elif fit_band is None:
-        timing_needs = {"reason": TIMING_BAND_NOT_COVERED, "overlap_band_hz": [lo, hi],
-                        "trusted_band_hz": [max(band[0] for band in trusted_hz), min(band[1] for band in trusted_hz)]}
+        timing_needs = {"reason": TIMING_BAND_NOT_COVERED, "fc_hz": fc_hz, "overlap_band_hz": [lo, hi],
+                        "trusted_from_hz": max(band[0] for band in trusted_hz)}
     elif (design_axis and anchor_delay_us is not None
             and on_design_axis(summed_alignment.position_deg, summed_alignment.vertical_deg)):
         by_role = {response.role: response for response in repeat_responses}
