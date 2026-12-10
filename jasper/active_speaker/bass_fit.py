@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import math
-import operator
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, fields
 from typing import Any, NamedTuple
@@ -17,7 +16,6 @@ from jasper.audio_measurement.band_ladders import BASS_ALIGNMENT_BAND_HZ, BASS_B
 from jasper.audio_measurement.evidence_reasons import REASON_COVERAGE_SHORT, unavailable
 from jasper.audio_measurement.trusted_band import TrustedBand, within_trusted
 from jasper.audio_routes.output_topology import OutputTopology
-from jasper.bass_extension import dynamic
 from jasper.bass_extension.dynamic import (
     COMPRESSOR_THRESHOLD_DBFS_MAX, LINKWITZ_SOURCE_HZ_MAX, OPTIONAL_FIELDS, DynamicBassDescriptor,
     DynamicBassDescriptorError, as_dynamic_bass_descriptor, dynamic_bass_gain_reserve_db, expected_boost_db,
@@ -208,12 +206,12 @@ def bass_section(source: Mapping[str, Any], brief: Mapping[str, Any]) -> dict[st
 
 
 class BassRefused(ValueError):
-    """A section the descriptor refuses: its code and field, and where a refused transform breaks its bound."""
+    """A section the descriptor refuses: its code and field, and the number its bound refused."""
 
-    def __init__(self, error: DynamicBassDescriptorError, section: Mapping[str, Any]) -> None:
+    def __init__(self, error: DynamicBassDescriptorError) -> None:
         super().__init__(str(error))
         self.reason, self.field = error.reason, error.field
-        self.breach = _breach(section["linkwitz_transform"]) if error.field == "linkwitz_transform" else {}
+        self.breach = error.breach
 
 
 def bass_cost(section: Mapping[str, Any]) -> dict[str, Any]:
@@ -223,7 +221,7 @@ def bass_cost(section: Mapping[str, Any]) -> dict[str, Any]:
     try:
         descriptor = as_dynamic_bass_descriptor({**section, "compressor_threshold_dbfs": COMPRESSOR_THRESHOLD_DBFS_MAX})
     except DynamicBassDescriptorError as exc:
-        raise BassRefused(exc, section) from exc
+        raise BassRefused(exc) from exc
     points = sorted({descriptor.linkwitz_transform.target_hz, *(low for low, _ in BASS_BANDS_HZ[:3])})
     return {"boost_db": [[hz, round(db, 1)] for hz, db in zip(points, expected_boost_db(descriptor, points))],
             "reserve_db": round(dynamic_bass_gain_reserve_db(descriptor), 1)}
@@ -245,13 +243,3 @@ def bass_ladder(source: Mapping[str, Any], brief: Mapping[str, Any]) -> tuple[li
             return table, {"at_hz": target, "code": exc.reason}
     return table, None
 
-
-def _breach(shape: Mapping[str, float]) -> dict[str, Any]:
-    """The first bound of :class:`~jasper.bass_extension.dynamic.LinkwitzTransform` the transform breaks: its
-    field, value and bound, from the descriptor's own constants (its refusal names only the field)."""
-    bounds = (("source_q", operator.gt, dynamic.LINKWITZ_Q_MAX, "Q"), ("target_q", operator.gt, dynamic.LINKWITZ_Q_MAX, "Q"),
-              ("source_q", operator.lt, dynamic.LINKWITZ_Q_MIN, "Q"), ("target_q", operator.lt, dynamic.LINKWITZ_Q_MIN, "Q"),
-              ("source_hz", operator.gt, LINKWITZ_SOURCE_HZ_MAX, "Hz"), ("target_hz", operator.ge, shape["source_hz"], "Hz"),
-              ("target_hz", operator.lt, dynamic.LINKWITZ_TARGET_HZ_MIN, "Hz"))
-    return next(({"at": f"linkwitz_transform.{name}", "value": shape[name], "limit": limit, "unit": unit}
-                 for name, broken, limit, unit in bounds if broken(shape[name], limit)), {})

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import functools
 import math
+import operator
 from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, fields
 from typing import Any
@@ -44,10 +45,18 @@ DYNAMIC_BASS_REFUSAL_REASONS = frozenset({"bass_descriptor_malformed"} | {f"bass
 
 
 class DynamicBassDescriptorError(ValueError):
-    def __init__(self, field: str, detail: str) -> None:
+    """``breach``: the number a bound refused, as ``value``, ``limit`` and ``unit`` (``at`` names a transform's
+    own field); empty when no number was refused."""
+
+    def __init__(self, field: str, detail: str, breach: Mapping[str, Any] | None = None) -> None:
         super().__init__(detail)
         self.field = field
         self.reason = f"bass_{field}_invalid" if field in _FIELDS else "bass_descriptor_malformed"
+        self.breach: dict[str, Any] = dict(breach or {})
+
+
+def _breach(value: float, limit: float, unit: str) -> dict[str, Any]:
+    return {"value": value, "limit": limit, "unit": unit}
 
 
 def _finite(value: object, name: str) -> float:
@@ -71,7 +80,17 @@ class LinkwitzTransform:
             object.__setattr__(self, field.name, _finite(getattr(self, field.name), "linkwitz_transform"))
         if not (LINKWITZ_TARGET_HZ_MIN <= self.target_hz < self.source_hz <= LINKWITZ_SOURCE_HZ_MAX
                 and LINKWITZ_Q_MIN <= min(self.source_q, self.target_q) and max(self.source_q, self.target_q) <= LINKWITZ_Q_MAX):
-            raise DynamicBassDescriptorError("linkwitz_transform", "linkwitz_transform is outside its bounds")
+            raise DynamicBassDescriptorError("linkwitz_transform", "linkwitz_transform is outside its bounds",
+                                             self._breach())
+
+    def _breach(self) -> dict[str, Any]:
+        """The first bound the transform breaks, with its field."""
+        bounds = (("source_q", operator.gt, LINKWITZ_Q_MAX, "Q"), ("target_q", operator.gt, LINKWITZ_Q_MAX, "Q"),
+                  ("source_q", operator.lt, LINKWITZ_Q_MIN, "Q"), ("target_q", operator.lt, LINKWITZ_Q_MIN, "Q"),
+                  ("source_hz", operator.gt, LINKWITZ_SOURCE_HZ_MAX, "Hz"), ("target_hz", operator.ge, self.source_hz, "Hz"),
+                  ("target_hz", operator.lt, LINKWITZ_TARGET_HZ_MIN, "Hz"))
+        return next(({"at": f"linkwitz_transform.{name}", **_breach(getattr(self, name), limit, unit)}
+                     for name, broken, limit, unit in bounds if broken(getattr(self, name), limit)), {})
 
 
 @dataclass(frozen=True)
@@ -90,18 +109,22 @@ class DynamicBassDescriptor:
         for name in sorted(_DETECTOR_FIELDS | OPTIONAL_FIELDS):
             object.__setattr__(self, name, _finite(getattr(self, name), name))
         if not self.detector_lowpass_hz <= DETECTOR_CORNER_HZ_MAX:
-            raise DynamicBassDescriptorError("detector_lowpass_hz", "detector_lowpass_hz is outside the measured bass domain")
+            raise DynamicBassDescriptorError("detector_lowpass_hz", "detector_lowpass_hz is outside the measured bass domain",
+                                             _breach(self.detector_lowpass_hz, DETECTOR_CORNER_HZ_MAX, "Hz"))
         if not self.compressor_threshold_dbfs <= COMPRESSOR_THRESHOLD_DBFS_MAX:
-            raise DynamicBassDescriptorError("compressor_threshold_dbfs", "compressor_threshold_dbfs is above 0 dBFS")
+            raise DynamicBassDescriptorError("compressor_threshold_dbfs", "compressor_threshold_dbfs is above 0 dBFS",
+                                             _breach(self.compressor_threshold_dbfs, COMPRESSOR_THRESHOLD_DBFS_MAX, "dBFS"))
         if not self.compressor_factor > COMPRESSOR_FACTOR_MIN:
-            raise DynamicBassDescriptorError("compressor_factor", "compressor_factor must be above 1")
+            raise DynamicBassDescriptorError("compressor_factor", "compressor_factor must be above 1",
+                                             _breach(self.compressor_factor, COMPRESSOR_FACTOR_MIN, "ratio"))
         for name in ("compressor_attack_s", "compressor_release_s"):
             if not getattr(self, name) > 0.0:
-                raise DynamicBassDescriptorError(name, f"{name} must be above 0")
+                raise DynamicBassDescriptorError(name, f"{name} must be above 0", _breach(getattr(self, name), 0.0, "s"))
         corner = _finite(self.delta_highpass_hz, "delta_highpass_hz")
         if not DELTA_HIGHPASS_HZ_MIN <= corner < self.detector_lowpass_hz:
             raise DynamicBassDescriptorError("delta_highpass_hz",
-                "delta_highpass_hz must be in the measured band below detector_lowpass_hz"
+                "delta_highpass_hz must be in the measured band below detector_lowpass_hz",
+                _breach(corner, DELTA_HIGHPASS_HZ_MIN if corner < DELTA_HIGHPASS_HZ_MIN else self.detector_lowpass_hz, "Hz"),
             )
         object.__setattr__(self, "delta_highpass_hz", corner)
         shape = self.linkwitz_transform
