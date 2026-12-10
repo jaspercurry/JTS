@@ -2,11 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Parse inter-driver delay and disclose its residual against an optional basis.
-
-A delay the DSP cannot build refuses; one outside the preset's declared search
-window is an advisory (ADR-0461).
-"""
+"""Parse inter-driver delay, advise on its declared window and disclose its residual against an optional basis."""
 
 from __future__ import annotations
 
@@ -219,10 +215,7 @@ def _parse_prescription(raw: Mapping[str, Any]) -> AlignmentPrescription:
         raw["delay_us"], reason=PRESCRIPTION_DELAY_INVALID, field="delay_us",
     )
     if abs(delay_us) > MAX_DSP_DELAY_US:
-        raise AlignmentPrescriptionRefused(
-            PRESCRIPTION_DELAY_INVALID,
-            f"{delay_us:.1f} us is past the {MAX_DSP_DELAY_US:.0f} us the DSP delay can build",
-        )
+        raise AlignmentPrescriptionRefused(PRESCRIPTION_DELAY_INVALID, f"{delay_us:.1f} us is past the DSP delay's reach")
     basis_delay_us = finite_float(raw.get("basis_delay_us"))
     artifacts = read_artifacts(raw.get("basis_artifacts"))
     note = raw.get("basis_note", "")

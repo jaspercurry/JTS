@@ -262,7 +262,7 @@ def _speaker(draft: Mapping[str, Any], preset: ActiveSpeakerPreset | None,
         topology_advisory["fc_ceiling_hz"] = ceiling
     except (KeyError, TypeError, ValueError, ExcitationSafetyPlanError):
         pass
-    shared ={"basis_artifacts": {"type": "array", "items": {"type": "string"}}}
+    shared = {"basis_artifacts": {"type": "array", "items": {"type": "string"}}}
     one_way = preset is not None and preset.way_count == 1
     return {
         "way_count": preset.way_count if preset else None,

@@ -134,8 +134,7 @@ ROOM_ADVISORY_CODES = frozenset({
 })
 #: ``sides`` is not a mapping of side name to filter list.
 SIDE_MALFORMED = "side_malformed"
-#: The room section past the driver section's byte bound: with the filter count
-#: an advisory, this is what bounds the section's size.
+#: Past the driver section's byte bound; the filter count only advises.
 ROOM_PRESCRIPTION_TOO_LARGE = "room_prescription_too_large"
 
 ROOM_PRESCRIPTION_REFUSAL_REASONS = frozenset({

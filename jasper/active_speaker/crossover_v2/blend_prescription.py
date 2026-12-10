@@ -76,11 +76,6 @@ PACKET_FINGERPRINT_FIELD = "packet_fingerprint"
 PRESCRIPTION_MAX_BYTES = 64 * 1024
 
 
-# A prescribed CUT carries no depth ceiling and no composed ceiling
-# (ADR-0207): a cut only removes level and cannot clip, and the round's own
-# measured verify with auto-restore is the net. What else bounds a cut here is
-# the evaluable range (`EVALUABLE_*`); the region and `BLEND_MAX_FILTERS` advise.
-
 #: The highest gain one prescribed filter may carry, dB: cuts only
 #: (:data:`BOOST_ROUTE_UNAVAILABLE`).
 PRESCRIPTION_MAX_GAIN_DB = 0.0
@@ -96,11 +91,10 @@ PRESCRIPTION_PROHIBITED_FIELD = "prescription_prohibited_field"
 FILTER_MALFORMED = "filter_malformed"
 FILTER_COUNT_EXCEEDED = "filter_count_exceeded"
 FILTER_OUTSIDE_REGION = "filter_outside_region"
+#: These three are the room door's advisories (ADR-0461); this door refuses a
+#: Q outside the evaluable range as :data:`FILTER_MALFORMED` and every boost as
+#: :data:`BOOST_ROUTE_UNAVAILABLE` instead.
 FILTER_Q_OUT_OF_RANGE = "filter_q_out_of_range"
-#: The room door reports these two as advisories (ADR-0461); this door
-#: refuses every boost as :data:`BOOST_ROUTE_UNAVAILABLE` instead. This door
-#: refuses a Q outside the evaluable range as :data:`FILTER_MALFORMED`, and
-#: :data:`FILTER_Q_OUT_OF_RANGE` is the room door's advisory.
 FILTER_BOOST_TOO_HIGH = "filter_boost_too_high"
 COMPOSED_BOOST_EXCEEDED = "composed_boost_exceeded"
 REGION_UNAVAILABLE = "region_unavailable"
@@ -274,11 +268,6 @@ def prescription_response_format() -> dict[str, Any]:
             "max_filters": BLEND_MAX_FILTERS,
             "band_hz": "the blend contract's advisory_thresholds.band_hz",
         },
-        "advisories": (
-            "a choice past an advisory threshold is accepted; the section "
-            "receipt lists it under advisories as {code, section, at, value, "
-            "limit, unit}"
-        ),
         "advisory_codes": sorted(BLEND_ADVISORY_CODES),
         "refusal_reasons": sorted(BLEND_PRESCRIPTION_REFUSAL_REASONS),
         "prohibited_keys": sorted(PROHIBITED_PRESCRIPTION_KEYS),
@@ -370,11 +359,8 @@ def _check_bounds(
         # 10**(gain/40) is exactly 0.0 below ~-12960 dB, and `biquad_coeffs`
         # divides by it — an uncaught ZeroDivisionError at evaluation time.
         if 10.0 ** (gain / 40.0) == 0.0:
-            refuse(
-                FILTER_MALFORMED,
-                f"filter {position} gain {gain:g} dB underflows 64-bit "
-                "arithmetic and cannot be evaluated or emitted",
-            )
+            refuse(FILTER_MALFORMED, f"filter {position} gain {gain:g} dB underflows 64-bit arithmetic "
+                   "and cannot be evaluated or emitted")
     return advisories
 
 
