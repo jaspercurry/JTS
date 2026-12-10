@@ -99,11 +99,9 @@ FILTER_BOOST_TOO_HIGH = "filter_boost_too_high"
 COMPOSED_BOOST_EXCEEDED = "composed_boost_exceeded"
 REGION_UNAVAILABLE = "region_unavailable"
 
-#: Any positive gain. The blend stage is cuts only (the emitter refuses a
-#: positive gain, ``camilla_yaml.filters.MAX_BLEND_CORRECTION_GAIN_DB``), and a
-#: summed packet cannot say which driver a region's deficit belongs to: a
-#: common-mode boost reaches the tweeter with no band here to check it against
-#: the tweeter's declared floor, so a boost is a driver-section proposal.
+#: Any positive gain. A blend filter is emitted before the split, so it reaches
+#: the tweeter channel; the emitter is cuts-only for blend and the blend stage
+#: charges no headroom, so a boost is a driver-section proposal.
 BOOST_ROUTE_UNAVAILABLE = "boost_route_unavailable"
 
 BLEND_PRESCRIPTION_REFUSAL_REASONS = frozenset({

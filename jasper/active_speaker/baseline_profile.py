@@ -126,7 +126,7 @@ def profile_blend_correction(
 
     None means unknown; () means no correction. Never turn unknown into zero:
     that can double-count correction already present in the measured graph.
-    Preserve every entry for blend_filters_from_mapping to validate.
+    Preserve every entry: the emitter validates them.
     """
 
     if not isinstance(profile, Mapping):

@@ -16,7 +16,7 @@ threshold is an advisory in the receipt (ADR-0461).
 from __future__ import annotations
 
 from ._prescription_common import (
-    RATIONALE_MAX_CHARS, Advisory, advise, parse_peq, peq_list, refuse, read_prescriber, read_rationale,
+    RATIONALE_MAX_CHARS, SECTION_PRESCRIPTION_MAX_BYTES, Advisory, advise, parse_peq, peq_list, refuse, read_prescriber, read_rationale,
 )
 
 import math
@@ -67,7 +67,6 @@ __all__ = [
     "DRIVER_MAX_BOOST_Q",
     "DRIVER_MAX_FILTERS_PER_ROLE",
     "DRIVER_PRESCRIPTION_KIND",
-    "DRIVER_PRESCRIPTION_MAX_BYTES",
     "DRIVER_PRESCRIPTION_REFUSAL_REASONS",
     "DRIVER_PRESCRIPTION_TOO_LARGE",
     "DRIVER_PRESCRIPTION_SCHEMA_VERSION",
@@ -87,14 +86,6 @@ __all__ = [
 DRIVER_PRESCRIPTION_SCHEMA_VERSION = 1
 
 DRIVER_PRESCRIPTION_KIND = "jts_crossover_driver_prescription"
-
-#: The byte ceiling on ONE per-driver document, applied once its class is
-#: known: a CONTENT bound, unlike the family's
-#: :data:`~.blend_prescription.PRESCRIPTION_MAX_BYTES` (64 KiB), which runs
-#: before the document names its kind. 32 KiB is five times the largest
-#: legitimate document (8 filters x 4 roles, full provenance and a
-#: 1,200-character rationale: ~6 KiB pretty-printed).
-DRIVER_PRESCRIPTION_MAX_BYTES = 32 * 1024
 
 #: The candidate field a per-driver prescription lands in: the role-keyed
 #: ``MeasuredCrossoverCandidate.linearization``, re-validated by
@@ -346,14 +337,14 @@ def driver_passbands_from_safety_profile(
 def check_driver_document_size(payload: bytes) -> None:
     """This class's own size bound, applied once the document has named itself.
 
-    See :data:`DRIVER_PRESCRIPTION_MAX_BYTES`.
+    See :data:`~._prescription_common.SECTION_PRESCRIPTION_MAX_BYTES`.
     """
-    if len(payload) > DRIVER_PRESCRIPTION_MAX_BYTES:
+    if len(payload) > SECTION_PRESCRIPTION_MAX_BYTES:
         refuse(
             DRIVER_PRESCRIPTION_TOO_LARGE,
             f"a per-driver prescription may be at most "
-            f"{DRIVER_PRESCRIPTION_MAX_BYTES} bytes, got {len(payload)}",
-            max_bytes=DRIVER_PRESCRIPTION_MAX_BYTES,
+            f"{SECTION_PRESCRIPTION_MAX_BYTES} bytes, got {len(payload)}",
+            max_bytes=SECTION_PRESCRIPTION_MAX_BYTES,
             got_bytes=len(payload),
         )
 

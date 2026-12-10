@@ -17,11 +17,7 @@ import pytest
 
 from jasper.active_speaker.camilla_yaml.filters import _validated_blend_correction
 from jasper.active_speaker.branch_chain import chain_response
-from jasper.active_speaker.crossover_v2.blend_correction import (
-    BLEND_MAX_FILTER_CUT_DB,
-    BLEND_MAX_FILTERS,
-    blend_filters_from_mapping,
-)
+from jasper.active_speaker.crossover_v2.blend_correction import BLEND_MAX_FILTERS
 from jasper.active_speaker.crossover_v2 import blend_prescription as bp
 from jasper.active_speaker.crossover_v2.blend_prescription import (
     BLEND_CANDIDATE_FIELD,
@@ -868,20 +864,6 @@ def test_a_positive_gain_refuses_once_naming_the_field_and_the_bound(packet, fil
 
 
 # --------------------------------------------------------------------------- #
-# the relationship to the shipped strict reader
-# --------------------------------------------------------------------------- #
-
-
-@pytest.mark.parametrize("gain", [-0.0, -0.5, -1.5, -BLEND_MAX_FILTER_CUT_DB])
-def test_every_cut_this_gate_accepts_the_shipped_reader_also_vouches_for(packet, gain):
-    """The anti-drift property, in the direction that matters."""
-    accepted = _gate(packet, _document([_cut(gain=gain)], packet))
-    vouched = blend_filters_from_mapping([dict(f) for f in accepted.filters])
-    assert vouched is not None
-    assert [dict(f) for f in vouched] == [dict(f) for f in accepted.filters]
-
-
-# --------------------------------------------------------------------------- #
 # the response format and the round trip
 # --------------------------------------------------------------------------- #
 
@@ -985,7 +967,6 @@ def test_a_deep_narrow_cut_survives_the_emitters_own_re_validation(packet):
     """
     accepted = _gate(packet, _document([_cut(gain=-6.0, q=14.0)], packet))
     filters = list(accepted.filters)
-    assert blend_filters_from_mapping(filters) == tuple(filters)
     revalidated = _validated_blend_correction(filters)
     assert revalidated[0]["q"] == 14.0
     assert "q: 14.0000" in "\n".join(
