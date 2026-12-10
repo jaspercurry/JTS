@@ -216,9 +216,9 @@ def _declared_drivers(*, detail: bool) -> dict[str, Any]:
 
 def _base(profile: Mapping[str, Any] | None) -> tuple[dict[str, Any], list[BankedCandidate], dict[str, Any] | None]:
     """What a document's ``base`` may name here: ``saved`` (the applied tune) when it loads, else a banked
-    tune's id; the banked tunes that load, newest first; and why the bank could not be read. With no base,
-    the first speaker round banks the declared tune (``baseline_candidate_id``), or the person saves the
-    starting tune on the speaker page (ADR-0312)."""
+    tune's id; the banked tunes that load, newest first; and why the bank could not be read. With no profile,
+    the first speaker round banks the declared tune (``baseline_candidate_id``); with a profile that does not
+    load, a run cannot start until the person saves the starting tune on the speaker page (ADR-0312)."""
     saved = (applied_identity(profile) or {}).get("candidate")
     base: dict[str, Any] = {"saved": saved}
     if profile is not None:
@@ -233,7 +233,8 @@ def _base(profile: Mapping[str, Any] | None) -> tuple[dict[str, Any], list[Banke
         error = unavailable(evidence_code(exc), str(exc))
         return {**base, "banked": [], "n_banked": None, "error": error["reason"]}, [], error
     base.update(banked=[tune.fingerprint for tune in tunes[:MAX_BASES]], n_banked=len(tunes))
-    if not base.get("saved_loads") and not tunes:
+    # A run with a profile starts only from the applied tune (``baseline_candidate_id``), whatever the bank holds.
+    if (profile is not None and not base["saved_loads"]) or (profile is None and not tunes):
         base["person_saves_tune_at"] = speaker_url(SPEAKER_SETUP_PAGE_PATH)
     return base, tunes, None
 
@@ -293,8 +294,8 @@ class _Speaker:
             calls.append(_needs_round(program, f"{program} needs a new round ({action['reason_code']}); its first "
                                                f"run is {plan.preset} at {plan.layout}{first}"))
         if self.profile is not None and (page := self.base.get("person_saves_tune_at")):
-            calls[0] = {**calls[0], "person": f"first save the starting tune on {page}: no saved tune "
-                                              f"loads ({self.base.get('reason')})"}
+            calls[0] = {**calls[0], "person": f"first save the starting tune on {page}: the saved tune "
+                                              f"does not load ({self.base.get('reason')})"}
         return calls[:MAX_NEXT]
 
 

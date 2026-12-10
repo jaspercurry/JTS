@@ -410,13 +410,26 @@ def test_a_fresh_speaker_starts_with_its_first_speaker_round(capsys):
     assert "person" not in answer["next"][0]
 
 
-def test_a_speaker_with_only_banked_tunes_names_them_and_no_page(tmp_path, monkeypatch, bank, capsys):
+def test_a_saved_tune_that_does_not_load_comes_first_even_with_a_banked_tune(tmp_path, monkeypatch, bank, capsys):
+    """A run with a profile starts only from the applied tune, so the person's save comes before any run."""
     _write_profile(tmp_path, monkeypatch, _applied_anchor())
+    banked = _candidate()
+    _publish(bank, banked, capture="capture-0")
+
+    _, answer = _tune([], capsys)
+
+    assert (answer["base"]["saved_loads"], answer["base"]["banked"]) == (False, [banked.fingerprint])
+    assert answer["base"]["person_saves_tune_at"] == "http://jts3.local/sound/speaker/"
+    _no_call_is_status_itself(answer)
+    assert answer["next"][0]["person"]
+
+
+def test_a_speaker_with_only_banked_tunes_names_them_and_no_page(bank, capsys):
     _publish(bank, _candidate(), capture="capture-0")
 
     _, answer = _tune([], capsys)
 
-    assert (answer["base"]["saved_loads"], answer["base"]["n_banked"]) == (False, 1)
+    assert (answer["base"]["saved"], answer["base"]["n_banked"]) == (None, 1)
     assert "person_saves_tune_at" not in answer["base"]
     _no_call_is_status_itself(answer)
     assert all("person" not in one for one in answer["next"])
