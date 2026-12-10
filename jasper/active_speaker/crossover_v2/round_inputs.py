@@ -515,6 +515,15 @@ def take_order(take: Mapping[str, Any]) -> tuple[str, int]:
     return take.get("captured_at") or "", take.get("attempt", 0)
 
 
+def default_take(kept: Iterable[Mapping[str, Any]]) -> Mapping[str, Any] | None:
+    """The take a call reads when none is named: the last of the ``kept`` takes in capture order, on the design
+    axis when one is (the newest evidence the person kept)."""
+    ordered = sorted(kept, key=take_order)
+    on_axis = [take for take in ordered if (pose := take.get("pose") or {}).get("kind") == POSE_KIND_BEARING
+               and on_design_axis(pose.get("azimuth_deg"), pose.get("elevation_deg"))]
+    return next(reversed(on_axis or ordered), None)
+
+
 def latest_measure_takes(
     rows: Iterable[tuple[Mapping[str, Any], Mapping[str, Any]]], *,
     key: Callable[[Mapping[str, Any], Mapping[str, Any]], tuple[Any, ...] | None],
@@ -573,11 +582,8 @@ class SetTakes(NamedTuple):
                                       status=held.get("measurement_status"),
                                       fault=verdict.get("fault") or held.get("incident") or None, next=verdict.get("next"))
             raise RoundSetRefused("round_take_unknown", set_id=self.set_id, take_id=requested, take_ids=ids)
-        if len(ids) == 1:
-            return ids[0]
-        on_axis = [take["take_id"] for take in self.on_axis]
-        if len(on_axis) == 1:
-            return on_axis[0]
+        if chosen := default_take(take for take in self.takes if take["selected"]):
+            return str(chosen["take_id"])
         raise RoundSetRefused("round_take_selection_required", set_id=self.set_id, take_ids=ids)
 
     def with_records(self, bundle_dir: Path, *, every_take: bool = False) -> SetTakes:

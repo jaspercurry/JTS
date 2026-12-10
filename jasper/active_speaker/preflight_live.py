@@ -6,12 +6,14 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from typing import Any
 
 from jasper.audio_measurement import measurement_geometry
 from jasper.audio_measurement.household_mic import resolved_household_sensitivity
 from jasper.audio_measurement.band_ladders import NEAR_FIELD_BANDS_HZ
 from jasper.audio_measurement.wired_capture import WiredCaptureError, require_wired_mic
+from jasper.identity.reader import SPEAKER_SETUP_PAGE_PATH, speaker_url
 from jasper.platform.log_event import log_event
 from jasper.platform.control_client import read_output_volume
 
@@ -46,7 +48,11 @@ def read_preflight_facts(
         try:
             context = resolve_conductor_context(conductor_status())
         except CrossoverV2Refused as exc:
-            issues.append(PreflightIssue.from_code(exc.code or "measure_box_not_ready", str(exc)))
+            issue = PreflightIssue.from_code(exc.code or "measure_box_not_ready", str(exc))
+            # The driver declaration's own blockers, and the page where the person sets them.
+            issues.append(replace(issue, evidence={"driver_issues": [one["code"] for one in exc.issues],
+                                                   "person_sets_at": speaker_url(SPEAKER_SETUP_PAGE_PATH)})
+                          if exc.issues else issue)
     device = None
     try:
         device = require_wired_mic()

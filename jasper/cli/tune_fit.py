@@ -26,11 +26,13 @@ from jasper.active_speaker.crossover_v2.alignment_prescription import (
     ALIGNMENT_PRESCRIPTION_KIND, ALIGNMENT_PRESCRIPTION_SCHEMA_VERSION,
 )
 from jasper.active_speaker.crossover_v2.contract_short import is_available
+from jasper.active_speaker.crossover_v2.blend_prescription import BlendPrescriptionRefused, read_prescription_bytes
 from jasper.active_speaker.crossover_v2.contracts import POLARITY_INVERT, POLARITY_KEEP
 from jasper.active_speaker.crossover_v2.evidence_packet import CrossoverEvidencePacketError
 from jasper.active_speaker.crossover_v2.prescription_contract import prescription_contracts
 from jasper.active_speaker.crossover_v2.prescription_document import (
-    DOCUMENT_KIND, SECTION_PROGRAMS, PrescriptionDocumentRefused, judge_prescription_document, section_contract,
+    DOCUMENT_KIND, SECTION_PROGRAMS, PrescriptionDocumentRefused, judge_prescription_document, read_prescription_document,
+    section_contract,
 )
 from jasper.active_speaker.branch_chain import radiating_band_hz
 from jasper.active_speaker.crossover_section import sections_by_role
@@ -41,8 +43,8 @@ from jasper.active_speaker.crossover_v2.driver_fit import (
 from jasper.active_speaker.crossover_v2.room_fit import BRIEF_FIELDS, BriefRefused, From, fit_room, room_brief
 from jasper.active_speaker.crossover_v2.room_prescription import RoomPrescriptionRefused
 from jasper.active_speaker.crossover_v2.round_inputs import (
-    RoundSetRefused, latest_measure_takes, named_set_id, named_take_id, prescription_sources, read_run_manifest,
-    round_inputs, take_order, with_records,
+    RoundSetRefused, default_take, latest_measure_takes, named_set_id, named_take_id, prescription_sources,
+    read_run_manifest, round_inputs, take_order, with_records,
 )
 from jasper.active_speaker.measured_crossover_candidate import ROOM_MEDIAN_FIELD, MeasuredCrossoverCandidateError
 from jasper.active_speaker.measurement_programs import PURPOSE_SPEAKER, REGIME_SUMMED
@@ -59,8 +61,7 @@ from jasper.audio_measurement.timing_verification import timing_needs_hint
 from jasper.platform.atomic_io import atomic_write_json
 
 from ._refusal import (
-    _ROUND_DIR_HELP, EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, answer, failed, help_from_rows, read_source_bytes,
-    round_ref,
+    _ROUND_DIR_HELP, EXIT_REFUSED, EXIT_UNREADABLE, answer, failed, help_from_rows, read_source_bytes, round_ref,
 )
 from .round_views._common import add_set_argument
 from .tune_document import (
@@ -113,6 +114,26 @@ def _again(args: argparse.Namespace) -> list[str]:
             *(("--base", args.base) if args.base else ())]
 
 
+def _write_out(args: argparse.Namespace, document: Mapping[str, Any], stage: str) -> tuple[Path | None, dict[str, Any]]:
+    """Write the fit's one ``stage`` section to ``--out``: a document already there keeps its wrapper and every
+    other section. The path, and the sections the file now holds."""
+    if not args.out:
+        return None, {}
+    out = Path(args.out)
+    if out.exists():
+        try:
+            held = read_prescription_document(read_prescription_bytes(out.read_bytes()))
+        except BlendPrescriptionRefused as exc:
+            raise PrescriptionDocumentRefused(exc.reason, None, exc.detail, evidence=exc.evidence) from exc
+        kept = {name: value for name, value in held["sections"].items() if name != stage}
+        document = {**held, "sections": {**kept, **document["sections"]}}
+    try:
+        atomic_write_json(out, document)
+    except OSError as exc:
+        raise PrescriptionDocumentRefused(REASON_UNWRITABLE, None, str(exc)) from exc
+    return out, {"sections": sorted(document["sections"])}
+
+
 def _fit_room(args: argparse.Namespace, raw_brief: Any) -> int:
     inputs = round_inputs(Path(args.round)) if args.round else None
     sources = prescription_sources(inputs, set_id=args.set)
@@ -144,12 +165,7 @@ def _fit_room(args: argparse.Namespace, raw_brief: Any) -> int:
     after, read = _preview_document(args, document, inputs)
     candidate = judge_prescription_document(document, base=base, evidence=_document_evidence(args, document, inputs))
     receipt = candidate.analysis["evidence"]["prescriptions"]["room"]
-    out = Path(args.out) if args.out else None
-    if out is not None:
-        try:
-            atomic_write_json(out, document)
-        except OSError as exc:
-            return failed(EXIT_WRITE_FAILED, REASON_UNWRITABLE, str(exc))
+    out, written = _write_out(args, document, "room")
     gains = [entry["gain"] for entries in section["sides"].values() for entry in entries]
     if not any(section["sides"].values()):
         notes.append(f"no filter: the curve is within stop_at_db {brief['stop_at_db']:g} dB in the band, or every cap is closed")
@@ -184,25 +200,27 @@ def _fit_room(args: argparse.Namespace, raw_brief: Any) -> int:
                             "sides": {side: {"before_db": before["preview"]["residual"]["sides"][side], "after_db": curve}
                                       for side, curve in residual["sides"].items()}}
     return answer("fit", schema=ANSWER_SCHEMAS["fit"], subject=read, out=out, line="",
-                  parameters={"stage": "room", "detail": args.detail}, **fields)
+                  parameters={"stage": "room", "detail": args.detail}, **fields, **written)
 
 
-def _kept_driver_takes(manifest: Mapping[str, Any], set_id: str | None) -> tuple[dict[str, str], int]:
-    """Each kept speaker take of a driver set, by id in capture order, with a set that holds it; and how many
-    takes the driver sets hold."""
+def _kept_driver_takes(manifest: Mapping[str, Any], set_id: str | None) -> tuple[dict[str, str], int, str | None]:
+    """Each kept speaker take of a driver set, by id in capture order, with a set that holds it; how many takes
+    the driver sets hold; and the default take's id."""
     rows = [(group, take) for group in view_sets(manifest) for take in group["takes"]
             if (group["capture_basis"].get("role") or REGIME_SUMMED) != REGIME_SUMMED and set_id in (None, group["set_id"])]
     latest = latest_measure_takes(rows, key=lambda _, take: (take["take_id"],) if take.get(
         "measurement_purpose") == PURPOSE_SPEAKER else None)
     kept = sorted(latest.values(), key=lambda row: take_order(row[1]))
-    return {take["take_id"]: group["set_id"] for group, take in kept}, len({take["take_id"] for _, take in rows})
+    chosen = default_take(take for _, take in kept)
+    return ({take["take_id"]: group["set_id"] for group, take in kept}, len({take["take_id"] for _, take in rows}),
+            None if chosen is None else chosen["take_id"])
 
 
 def _chosen_take(inputs: Any, manifest: Mapping[str, Any], set_id: str | None, kept: dict[str, str],
-                 typed: str | None, sources: Mapping[str, Any]) -> str:
-    """The kept take ``typed`` names, or the last kept; a take the round did not keep refuses with its record's
-    verdict, or as one no kept driver take holds."""
-    chosen = named_take_id(inputs, typed) if typed else next(reversed(kept))
+                 typed: str | None, sources: Mapping[str, Any], default: str) -> str:
+    """The kept take ``typed`` names, or the default take; a take the round did not keep refuses with its
+    record's verdict, or as one no kept driver take holds."""
+    chosen = named_take_id(inputs, typed) if typed else default
     if chosen not in kept:
         take_fit_terms(inputs, manifest, set_id, chosen, sources=sources)
         raise RoundSetRefused("round_take_unknown", take_id=chosen, take_ids=tuple(kept))
@@ -219,8 +237,8 @@ def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
                       code=reason, evidence=contract.get("detail"), next_call=_resolving(args, reason))
     manifest = with_records(inputs.session_dir, read_run_manifest(inputs), every_take=args.take is not None)
     set_id = named_set_id(inputs, args.set) if args.set else None
-    kept, takes = _kept_driver_takes(manifest, set_id)
-    if not kept:
+    kept, takes, default = _kept_driver_takes(manifest, set_id)
+    if default is None:
         program = str(manifest.get("preset") or "")
         return failed(EXIT_REFUSED, NO_KEPT_DRIVER_TAKE, "this round kept no driver take to fit",
                       code=NO_KEPT_DRIVER_TAKE, evidence={"kept": 0, "takes": takes},
@@ -231,7 +249,7 @@ def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
     passbands, floors = bounds["passbands_hz"], bounds["boost_gain_below_protection_floor"]["floors_hz"]
     roles = required_driver_roles(base.candidate.source_preset.way_count)
     clouds_by_set = design_clouds(manifest)
-    chosen = _chosen_take(inputs, manifest, set_id, kept, args.take, sources)
+    chosen = _chosen_take(inputs, manifest, set_id, kept, args.take, sources, default)
     terms = [take_fit_terms(inputs, manifest, held, take_id, clouds_by_set=clouds_by_set, sources=sources)
              for take_id, held in kept.items()]
     try:
@@ -269,12 +287,7 @@ def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
                                 "sections": {"driver": section}}
     candidate = judge_prescription_document(document, base=base, evidence=_document_evidence(args, document, inputs))
     receipt = candidate.analysis["evidence"]["prescriptions"]["driver"]
-    out = Path(args.out) if args.out else None
-    if out is not None:
-        try:
-            atomic_write_json(out, document)
-        except OSError as exc:
-            return failed(EXIT_WRITE_FAILED, REASON_UNWRITABLE, str(exc))
+    out, written = _write_out(args, document, "driver")
     roles_fitted, trust = role_answers(branches, briefs, verdicts, radiating, clouds,
                                        [(take, other) for take, other, _, _ in fits])
     for role, trim in trims.items():
@@ -295,7 +308,7 @@ def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
                                       "allowed_depth_db": envelope.allowed_depth_db.round(2).tolist()}
                                for role, envelope in branches.envelopes.items()}
     return answer("fit", schema=ANSWER_SCHEMAS["fit"], subject={"round_id": Path(args.round).name}, out=out, line="",
-                  parameters={"stage": "driver", "detail": args.detail}, **fields)
+                  parameters={"stage": "driver", "detail": args.detail}, **fields, **written)
 
 
 #: The alignment brief, one row per key: (key, values, default). ``rule`` writes no section, so the timing is
@@ -373,12 +386,7 @@ def _fit_alignment(args: argparse.Namespace, raw_brief: Any) -> int:
     section = _fit_section(fit, round_id) if brief["use"] == "fit" else None
     if section is not None:
         document, candidate = judged({"alignment": section})
-    out = Path(args.out) if args.out else None
-    if out is not None:
-        try:
-            atomic_write_json(out, document)
-        except OSError as exc:
-            return failed(EXIT_WRITE_FAILED, REASON_UNWRITABLE, str(exc))
+    out, written = _write_out(args, document, "alignment")
     held = None if source == "measured" else {
         "reason": numbers["reason"] or (FIT_SAVED_TIMING_KEPT if source == "saved" else None),
         "margin_db": fit["margin_db"], "spread_db": fit["spread_db"]}
@@ -405,7 +413,7 @@ def _fit_alignment(args: argparse.Namespace, raw_brief: Any) -> int:
     if args.detail:
         fields["repeats"] = (row or {}).get("repeat_fits")
     return answer("fit", schema=ANSWER_SCHEMAS["fit"], subject={"round_id": round_id}, out=out, line="",
-                  parameters={"stage": "alignment", "detail": args.detail}, **fields)
+                  parameters={"stage": "alignment", "detail": args.detail}, **fields, **written)
 
 
 #: Each stage's fitter, by the document section it fills; a stage adds its brief reader and fitter here, never a

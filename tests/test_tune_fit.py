@@ -120,6 +120,8 @@ def test_the_default_fit_writes_a_document_check_accepts_with_no_advisory(capsys
     code, preview = _run(capsys, "check", str(out), "--preview", "--round", str(bank), "--root", str(root),
                          "--out", str(tmp_path / "preview.json"))
     assert code == 0, preview
+    for row in preview["summary"]["sides"].values():
+        del row["residual_rms_db_before"]
     assert (answer["predicted"]["summary"], answer["predicted"].get("extremes")) == (preview["summary"], preview.get("extremes"))
     # The preview's largest residual is the level-normalised curve's own, with no second level offset.
     _, detail = _fit(capsys, room_round, "--detail")

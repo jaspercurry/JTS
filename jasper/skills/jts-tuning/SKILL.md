@@ -25,8 +25,8 @@ against a real take; explain in plain words; say when to stop.
 
 ```
 status → plan → measure (with the person) → wait → facts (view for one question)
-       → fit <stage>, or schema → write the section → check (--preview predicts) → save
-       → measure --tune (a trial, only when it can change your choice)
+       → fit <stage>, or schema → write the section → check → save
+       → measure --tune (a trial: its take lets check --preview predict)
        → apply (the person says yes first) → the person listens → apply --undo if worse
 ```
 

@@ -703,8 +703,10 @@ def test_a_topology_grid_ranks_its_forecast_corners_and_names_each_refused_one(e
     assert moved.pop((1600, 4)) < 1e-6 and min(moved.values()) > 1.0
 
 
-@pytest.mark.parametrize("take,azimuth", [(None, 15.0), (None, 0.0), ("old", 0.0), ("old-off", 15.0)])
-def test_preview_resolves_an_exact_take_from_the_set(emitted_preview, capsys, take, azimuth):
+@pytest.mark.parametrize("take,azimuth,read", [(None, 15.0, "old"), (None, 0.0, "old-off"), ("old", 0.0, "old"),
+                                               ("old-off", 15.0, "old-off")])
+def test_preview_resolves_an_exact_take_from_the_set(emitted_preview, capsys, take, azimuth, read):
+    """A named take, else the default take: the last kept, on the design axis when one is."""
     _, _, doc, argv, args = emitted_preview
     root = Path(args.round)
     bundle = root / "bundle/b0"
@@ -721,11 +723,6 @@ def test_preview_resolves_an_exact_take_from_the_set(emitted_preview, capsys, ta
     Path(args.document).write_text(json.dumps(doc))
     status = tune.main([*argv, *(["--take", take] if take else [])])
     answer = json.loads(capsys.readouterr().out)
-    if take or azimuth:
-        assert status == 0
-        assert answer["summary"]["basis"]["capture_id"] == (take or "old")
-        assert (answer["subject"]["set_id"], answer["subject"]["take_ids"]) == ("old", [take or "old"])
-    else:
-        assert status == 1
-        assert (answer["code"], answer["evidence"]["section"]) == ("round_take_selection_required", "driver")
-        assert answer["evidence"]["set_id"] == "old"
+    assert status == 0, answer
+    assert answer["summary"]["basis"]["capture_id"] == read
+    assert (answer["subject"]["set_id"], answer["subject"]["take_ids"]) == ("old", [read])

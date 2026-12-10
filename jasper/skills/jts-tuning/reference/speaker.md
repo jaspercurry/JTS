@@ -9,9 +9,9 @@ to split the speaker from the room. Judge the end result at the seat.
 2. Timing, polarity and trims.
 3. Linearization filters, last.
 
-Put the structure and the trims in one document. Filters fitted against another
-alignment or crossover are void: refit them. Near the crossover a delay error
-looks like a response error, and EQ fitted to the old timing hides it.
+Put the structure and the trims in one document. `fit driver` fits each driver
+alone, in the band the round's crossover lets it play. After a corner change,
+fit again on a round played through the new corner.
 
 ## Crossover
 
