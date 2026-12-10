@@ -162,14 +162,15 @@ def test_a_brief_of_the_wrong_shape_is_refused_by_field(capsys, tmp_path):
         assert {"--root", "--base"} <= set(shlex.split(answer["next"][0]["call"])), brief
 
 
-@pytest.mark.parametrize("stage", ["room", "driver"])
+@pytest.mark.parametrize("stage", ["room", "driver", "alignment"])
 def test_each_stage_s_help_lists_every_field_its_brief_reader_takes(capsys, tmp_path, stage):
     """``fit <stage> --help`` names each field the stage's default brief holds, and ``fit --help`` names none."""
     median = read_room_median(_room_median())
     contract = {"advisory_thresholds": {**room_prescription_response_format()["advisory_thresholds"],
                                         "band_hz": list(median.band_hz), **room_analysis_bounds(median)},
                 "bounds": room_prescription_response_format()["bounds"]}
-    fields = room_brief(None, contract, ("mono",))[0] if stage == "room" else brief_defaults()
+    fields = {"room": lambda: room_brief(None, contract, ("mono",))[0], "driver": brief_defaults,
+              "alignment": lambda: _alignment_brief({})}[stage]()
     with pytest.raises(SystemExit):
         tune.main(["fit", stage, "--help"])
     shown = {line.split(":")[0].strip() for line in capsys.readouterr().out.split("BRIEF")[1].split("EXAMPLE")[0].splitlines()[1:]}

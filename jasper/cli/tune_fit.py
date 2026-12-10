@@ -466,7 +466,7 @@ def _brief_lines(stage: str) -> str:
         rows = [(name, shape, default) for name, (shape, default) in BRIEF_FIELDS.items()]
         head += ")"
     elif stage == "alignment":
-        rows = [(name, " or ".join(values), default) for name, values, default in ALIGNMENT_BRIEF]
+        rows = [(name, " | ".join(values), default) for name, values, default in ALIGNMENT_BRIEF]
         head += ")"
     else:
         defaults = brief_defaults()
