@@ -28,7 +28,6 @@ ANSWER_SCHEMAS = {
     "measure": "jts_round_run/7",
     "wait": "jts_round_wait/2",
     "facts": "jts_round_facts/1",
-    "jasper-round apply": "jts_round_apply/1",
-    "jasper-round reset": "jts_round_reset/1",
+    "apply": "jts_apply/1",
     "jasper-round list": "jts_round_list/2",
 }

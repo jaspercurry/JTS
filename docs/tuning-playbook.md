@@ -311,9 +311,9 @@ every bass band that overlaps `delta_highpass_hz` to `detector_lowpass_hz`
 A bass section with `low_boost_db` or `reference_level_db` refuses, and a box
 whose applied tune has one parks muted after the deploy (ADR-0381): check each
 box before deploying and apply a tune in the form above first. On a parked box,
-`sudo /opt/jasper/.venv/bin/jasper-round apply` a tune `sudo /opt/jasper/.venv/bin/jts-tune status` lists, or
+`sudo /opt/jasper/.venv/bin/jts-tune apply` a tune `sudo /opt/jasper/.venv/bin/jts-tune status` lists, or
 compose one with its fingerprint as `base` and a `bass` section in this form,
-then apply that. What reads the saved tune refuses: `sudo /opt/jasper/.venv/bin/jasper-round reset`,
+then apply that. What reads the saved tune refuses: `sudo /opt/jasper/.venv/bin/jts-tune apply --reset <stage>`,
 `"base": "saved"`, a round's base stop and the web's re-apply.
 
 `compressor_threshold_dbfs` is where the boost starts to give way, in dBFS
@@ -536,7 +536,7 @@ Keep the cabinet at its wall.
    stage, so it is the rear-off reference. On a re-tune the base plays the applied rear stage: for a rear-off
    reference, compose a copy with `rear_muted: true` and add `--candidates base,<seed-fp>,<muted-fp>`.
    Read the figures below and choose, then apply the choice:
-   `sudo /opt/jasper/.venv/bin/jasper-round apply <chosen-fp>`. If rear off (the base) wins, compose the
+   `sudo /opt/jasper/.venv/bin/jts-tune apply <chosen-fp>`. If rear off (the base) wins, compose the
    seed with `rear_muted: true` and apply that, since an apply needs no trial: the rear layer then reads
    applied and the pointer moves on.
 4. When the seed won, its set is the in-room base: its takes played bass and room off, and ADR-0437
@@ -547,7 +547,7 @@ Keep the cabinet at its wall.
    When rear off won, the in-room round first measures the speaker as applied
    (`sudo /opt/jasper/.venv/bin/jasper-round run --program room --wait`); compose on its base set.
 5. Trial it: `sudo /opt/jasper/.venv/bin/jasper-round trial <document-fp> --wait`.
-   If its packet supports adoption, run `sudo /opt/jasper/.venv/bin/jasper-round apply <document-fp>`.
+   If its packet supports adoption, run `sudo /opt/jasper/.venv/bin/jts-tune apply <document-fp>`.
 
 Takes: **1 + 6 + 6** when the seed wins — one pair take at the mark, the base and the seed at three seats,
 then the base and the in-room document at the same seats; placements 1 + 3 + 3 (`measurement_plans.json`'s

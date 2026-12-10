@@ -794,7 +794,7 @@ def test_a_plain_answer_fits_its_token_budget_and_names_the_next_call(base, bank
     fingerprint = answer["candidate_fingerprint"]
     assert [entry["call"] for entry in answer["next"]] == (
         [tune_call("save", str(path), "--round", bass_round.name, installed=True)] if verb == "check" else
-        [tune_call("measure", "--tune", fingerprint, installed=True), program_call(ROUND, "apply", fingerprint, installed=True)])
+        [tune_call("measure", "--tune", fingerprint, installed=True), tune_call("apply", fingerprint, installed=True)])
     if verb == "save":  # the trial is a call jts-tune's own parser takes, naming the whole new tune id
         _sudo, _path, *argv = shlex.split(answer["next"][0]["call"])
         assert tune.build_parser(resolve_rounds=False).parse_args(argv).tune == fingerprint

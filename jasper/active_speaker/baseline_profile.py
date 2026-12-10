@@ -200,6 +200,17 @@ def load_applied_baseline_profile_state(
     return _frozen_applied_profile(load_baseline_profile_state(path))
 
 
+#: An undo found no ``previous`` in the applied record: nothing was applied before this tune.
+REASON_NO_PREVIOUS_TUNE = "no_previous_tune"
+
+
+def applied_previous(saved: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
+    """The tune applied before the applied one, as the record's ``previous`` holds it: ``tune``, ``at``,
+    ``graph`` (its config's sha256) and, when it played with timing, ``timing``; else None."""
+    previous = (applied_profile_anchor(saved) or {}).get("previous")
+    return previous if isinstance(previous, Mapping) and previous.get("tune") else None
+
+
 #: :func:`applied_profile_displacement`'s answers. ``""`` is the fourth and it
 #: means the record is authoritative — an empty string rather than a word so
 #: the check reads as a guard at every call site.

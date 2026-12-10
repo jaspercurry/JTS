@@ -46,7 +46,7 @@ def crossover_snapshot_state(
     elif not snapshot:
         reason = "active_applied_profile_snapshot_missing"
         detail = ("The applied crossover has no recomposition_snapshot. Use Save to speaker at "
-                  "/sound/speaker/, or apply a banked candidate with jasper-round apply.")
+                  "/sound/speaker/, or apply a banked tune with jts-tune apply.")
     elif snapshot.get("schema_version") != 1:
         reason = "active_applied_profile_snapshot_invalid"
         detail = "The applied crossover snapshot schema is not supported."
