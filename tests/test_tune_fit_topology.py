@@ -229,14 +229,11 @@ def test_each_row_is_the_base_tune_at_that_corner(first_round, capsys, round_inv
         assert (flatness, null) == (pytest.approx(truth, abs=0.05), pytest.approx(null_truth, abs=0.05)), fc_hz
 
 
-def test_the_table_walks_from_status_to_a_checked_document(first_round, capsys):
+def test_the_default_table_prices_each_corner_from_the_floor(first_round, capsys):
+    """The walk from ``status`` through the table to a checked document: ``tests/test_tune_walk.py``."""
     _with_corner_evidence(first_round)
-    assert _call(capsys, "status")[0] == 0
-    round_id = _round_dir(first_round).name
-    code, facts = _call(capsys, "facts", "--round", round_id)
-    assert code == 0 and any(one["call"].split()[2:4] == ["fit", "topology"] for one in facts["next"])
 
-    code, table = _call(capsys, "fit", "topology", "--round", round_id)
+    code, table = _call(capsys, "fit", "topology", "--round", _round_dir(first_round).name)
 
     assert code == 0, table
     assert table["needs"] == ["fc_hz"] and table["advisories"] == [] and "tweeter_band_low_hz" not in table
@@ -246,16 +243,6 @@ def test_the_table_walks_from_status_to_a_checked_document(first_round, capsys):
     assert columns == ["fc_hz", "order", "flatness_db", "reverse_null_db", "tweeter_travel_db"]
     assert [row[0] for row in rows] == sorted(row[0] for row in rows) and rows[0][0] == table["floor_hz"]
     assert all(value is not None for row in rows for value in row)
-    document = first_round / "work" / "speaker.json"
-    code, wrote = _call(capsys, "fit", "topology", "--round", round_id, "--brief", json.dumps({"fc_hz": rows[1][0]}),
-                        "--out", str(document))
-    assert code == 0, wrote
-    assert json.loads(document.read_text())["sections"]["topology"] == {"fc_hz": rows[1][0], "order": 4}
-    assert [one["call"].split()[2:4] for one in wrote["next"]] == [["fit", "driver"], ["check", str(document)]]
-    code, driver = _call(capsys, *wrote["next"][0]["call"].split()[2:])
-    assert code == 0, driver
-    code, verdict = _call(capsys, *wrote["next"][1]["call"].split()[2:])
-    assert code == 0, verdict
 
 
 @pytest.mark.parametrize(("evidence", "outcome"), [
