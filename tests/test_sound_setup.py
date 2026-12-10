@@ -4150,7 +4150,7 @@ def test_tuning_handoff_follows_the_pages_applied_record(monkeypatch, review_rea
 def test_tuning_handoff_prompt_binds_this_speaker_and_carries_no_credential(
     monkeypatch, program_id, has_applied,
 ):
-    """Hostname-derived, revision-stamped, and closed against credentials."""
+    """Hostname-derived, and closed against credentials."""
     from jasper.active_speaker import tuning_handoff
     from jasper.identity.reader import DEFAULT_HOSTNAME
 
@@ -4169,33 +4169,10 @@ def test_tuning_handoff_prompt_binds_this_speaker_and_carries_no_credential(
     )
     prompt = tuning_handoff.build_tuning_handoff_prompt(payload["binding"], program_id)
 
-    assert set(payload["binding"]) == {
-        "speaker_name",
-        "hostname",
-        "declaration_url",
-        "crossover_url",
-        "design_draft_revision",
-        "components",
-        "one_driver_presets",
-        "applied_candidate_fingerprint",
-        "applied_record",
-        "applied_at",
-        "latest_round_dir",
-        "room_round",
-        "bass_round",
-    }
-    document_positions = [prompt.index(entry["path"])
-                          for entry in tuning_handoff.reading_order()]
-    assert document_positions == sorted(document_positions)
-    assert max(document_positions) < prompt.index("This speaker:")
-    assert ("applied-fp" in prompt) is has_applied
-    assert ("record-12" in prompt) is has_applied
-    assert ("2026-09-13T12:00:00Z" in prompt) is has_applied
-    assert ("no baseline applied" in prompt) is not has_applied
-    assert "/var/lib/jasper/active_speaker/campaigns/round-7" in prompt
+    assert set(payload["binding"]) == {"speaker_name", "hostname", "declaration_url", "design_draft_revision"}
+    assert payload["binding"]["declaration_url"] in prompt
     assert "jts7.local" in prompt
     assert DEFAULT_HOSTNAME not in prompt
-    assert str(payload["binding"]["design_draft_revision"]) in prompt
 
 
 def test_tuning_handoff_route_serves_the_minted_payload(tmp_path, monkeypatch):

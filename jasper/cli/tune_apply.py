@@ -37,6 +37,13 @@ _STATUS: NextCall = ((TUNE, "status"), "shows the applied tune and where tuning 
 #: The stage whose measurement checks a moved layer: the base layer is the speaker's crossover and timing.
 _STAGE_OF_LAYER = {BASE_LAYER: PURPOSE_SPEAKER, **{row.candidate_fields[0].name: row.purpose for row in PROGRAM_ROWS}}
 _ID_CHARS = 12
+#: The same words are in the Skill's speaker page.
+SPEAKER_RESET_NOTE = (
+    "A speaker reset empties the driver filters, the blend and the timing; the crossover corner and slope and "
+    "the applied trims stay. Without --keep-timing the saved timing is gone; only apply --undo brings it "
+    "back. The person hears the driver and blend corrections go off, and the driver timing go back to the "
+    "declared crossover's own values."
+)
 
 
 def add_parsers(sub: argparse._SubParsersAction) -> None:
@@ -46,7 +53,7 @@ def add_parsers(sub: argparse._SubParsersAction) -> None:
     form.add_argument("tune", nargs="?", help="a banked tune's id, or a unique start of it")
     form.add_argument("--reset", metavar="<stage>", choices=(*RUNNABLE_PROGRAMS, ALL),
                       help=f"apply the applied tune with this stage's sections emptied ({', '.join(RUNNABLE_PROGRAMS)}, "
-                           f"or {ALL}); the measured trims stay")
+                           f"or {ALL}). {SPEAKER_RESET_NOTE}")
     form.add_argument("--undo", action="store_true", help="apply again the tune applied before, on its own timing")
     apply.add_argument("--keep-timing", action="store_true",
                        help=f"with --reset speaker or all: keep the saved timing. {TIMING_RESET_NOTE}")

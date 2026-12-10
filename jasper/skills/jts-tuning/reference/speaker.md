@@ -39,6 +39,11 @@ only after a driver moves or is replaced, the cabinet changes, or the crossover
 moves far enough to need it. Leave timing out of a document unless the person
 asked for a new reading or a value; the saved timing carries forward.
 
+- `facts --stage speaker` shows `timing`: the timing saved when that round was
+  banked (its delay, polarity and provenance), not the timing applied now.
+  `status` and the `apply` answer show the applied tune. `verification` is the
+  status of this round's check of it. `timing.next_action`, when present, is a
+  label, not a call.
 - Code commits the delay when the polarity margin is larger than the spread.
   Override only with a reason you can state.
 - A geometric estimate from driver spacing is a first guess, not a measured
@@ -89,13 +94,13 @@ maximum loudness.
 | Correction smaller than the repeat spread | Noise | Widen it, drop it, or take a repeat |
 
 Use the views that classify features and sweep the gate before you write the
-brief. An unclassified feature is unknown, not harmless.
+filters. An unclassified feature is unknown, not harmless.
 
-The brief: band, maximum boost, cuts only or not, features to leave, filter
-count. Then review the fit:
+Write the driver filters from the facts. The round's proposed driver fit
+(`view speaker-fit`) is a start, not an answer. Then review them with `check`:
 
-- A filter that sits on the brief's boost limit was sized by your limit, not by
-  the speaker. Question it.
+- A filter that sits on its boost limit was sized by the limit, not by the
+  speaker. Question it.
 - Drop a filter whose effect is inside the repeat spread.
 - A deficit in the summed crossover band cannot tell you which driver to boost.
   Fix each driver on its own curve.
@@ -104,6 +109,14 @@ count. Then review the fit:
 - Spread across spots near 1 dB or less over the crossover octave is a working
   cue for a sound crossover, not a pass mark.
 
-A saved speaker tune can be applied with no trial. Play a trial only when a
-measured comparison could change your choice; then play the finalists in one
-round and apply the winner. Re-do the room stage after the speaker tune changes.
+To start the speaker stage over: `apply --reset speaker` (the person says yes
+first). A speaker reset empties the driver filters, the blend and the timing;
+the crossover corner and slope and the applied trims stay. Without
+`--keep-timing` the saved timing is gone; only `apply --undo` brings it back.
+The person hears the driver and blend corrections go off, and the driver
+timing go back to the declared crossover's own values.
+
+A saved speaker tune can be applied with no trial (the person says yes first).
+Play a trial only when a measured comparison could change your choice; then
+play the finalists in one round and apply the winner (the person says yes
+before each). Re-do the room stage after the speaker tune changes.

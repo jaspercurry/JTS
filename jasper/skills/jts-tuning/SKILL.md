@@ -1,6 +1,6 @@
 ---
 name: jts-tuning
-description: Tunes a JTS smart speaker with a measurement microphone, as the sound engineer for a person who is not an expert. Covers the speaker stage (crossover, timing, trims, linearization), the cardioid rear stage, room correction and bass extension, with the jts-tune command-line tool on the speaker. Use when a person wants their JTS speaker to sound better, asks to measure or tune it, or asks why it sounds boomy, thin or harsh.
+description: Tunes a JTS smart speaker with a measurement microphone, as the sound engineer for a person who is not an expert. Covers the speaker stage (linearization, crossover, timing, trims), room correction, bass extension and the cardioid rear stage, with the jts-tune command-line tool on the speaker. Use when a person wants their JTS speaker to sound better, asks to measure or tune it, or asks why it sounds boomy, thin or harsh.
 ---
 
 # Tuning a JTS speaker
@@ -10,177 +10,163 @@ description: Tunes a JTS smart speaker with a measurement microphone, as the sou
 | Who | Is | Does |
 |---|---|---|
 | You (the model) | The sound engineer | Plan, diagnose, decide, explain |
-| Code (`jts-tune`) | The instruments and the calculator | Measures, does the math, refuses unsafe things |
-| The person | The hands and ears | Moves the microphone, listens, says yes before a change |
+| Code (`jts-tune`) | The instruments and the calculator | Measures, does the math, refuses what is unsafe |
+| The person | The hands and ears | Moves the microphone, listens, says yes before sound and before a change |
 
-Do not do arithmetic that a tool can do. Code does it. The reference pages mark
-the few sums that are still yours. You decide what to fix, what to leave and
-how hard to push.
+JTS runs no agent loop. You decide each next call. Code computes; do not redo
+a sum that a tool prints. The person handles the room and judges the sound.
 
-## Your six jobs
+Your jobs: pick the fewest microphone spots that answer the question; find
+where a feature comes from (driver, cabinet, room or a bad take); decide what
+to fix, what to leave and how much boost to spend; check each prediction
+against a real take; explain in plain words; say when to stop.
 
-1. **Plan.** Pick the fewest microphone spots that answer the question.
-2. **Diagnose.** Does a feature come from the driver, the cabinet, the room or a
-   bad take? This is the main skill. The reference pages teach it.
-3. **Decide** what to fix, what to leave, and how much boost to spend.
-4. **Review the fit.** Code fits filters to your brief. Drop a filter, change
-   one, or ask for a new fit. You sign the document.
-5. **Check the prediction against a real take.** If they differ, find out why.
-6. **Talk to the person.** Turn "boomy" into a change. Explain in plain words.
-   Say when to stop.
-
-## The loop for one stage
+## The loop
 
 ```
-status → plan → measure → wait → facts / view → brief → fit
-       → check → save → apply → (confirm take) → note
+status → plan → measure (with the person) → wait → facts (view for one question)
+       → fit room, or schema → write the section → check (--preview predicts) → save
+       → measure --tune (a trial, only when it can change your choice)
+       → apply (the person says yes first) → the person listens → apply --undo if worse
 ```
 
-- Start every session with `status`. It reads the records on the speaker and
-  says where each stage stands and what to call next. Keep nothing in your head
+Read `docs measurement` before the first take, and the stage's page
+(`docs speaker|room|bass|cardioid`) before you write that stage's section.
+
+- Start every session with `status`. It reads the speaker's records and says
+  where each stage stands and what to call next. Keep nothing in your head
   that must last: the speaker holds it.
-- Answers are short by default. Ask for detail only when you need it.
-- Every answer carries `next`: calls with a reason. They are hints, not orders.
-  Copy calls from `next`. An id can be typed by its unique start.
-  A code proposal is data, not authority. An unwelcome result is still an
-  answer.
-- After a failed or timed-out `apply`, run `status` before you write again.
-- The brief is yours: band, maximum boost, cuts only or not, features to leave,
-  filter count. The target is flat. `fit` returns a ready document.
+- Measuring is temporary playback. Banking a round adopts nothing. Saving a
+  tune and applying it are separate acts, each with its own id.
+- After a failed or timed-out apply, run `status` before you write again.
 - Write the document's rationale. Keep prediction, measurement and
-  interpretation apart in it.
+  interpretation apart in it, and say why you kept each advisory choice.
 
 **Predict what is linear. Measure what is not.** After one take of each
-driver at a spot, `check` predicts any filter set at that spot with no new
-sound. Take a real measurement for three things only:
+driver at a spot, `check --preview` predicts any filter set at that spot with
+no new sound. Take a real measurement for three things only: what changes with
+loudness (cone travel, clipping, distortion, the bass limiter); a spot that has
+no take yet; one confirm take of the final tune. Before each new take, ask:
+"Can I answer this from the takes I have?"
 
-1. What changes with loudness: cone travel, amplifier clipping, distortion,
-   the bass limiter.
-2. A spot that has no take yet.
-3. One confirm take of the final tune.
+## How to read an answer
 
-At each spot: measure each driver once, try many documents in software, play
-2 or 3 finalists for real, confirm the winner. Before each new take, ask: "Can
-I answer this from the takes I have?"
+- Every answer is JSON with `next` (except `docs <name>`, which prints the
+  page): a short list of `{call, why}`. Copy
+  `next[].call` as printed. The calls are hints, not orders.
+- `next[].person` is a step for the person. Do not run that call until the
+  person has done it or said yes in this session.
+- Never add `--attest-rig-clear`, or any flag that states the person's word,
+  without that word in this session.
+- An id can be typed by any unique start.
+- Answers are short. Ask for `--detail` only when the short answer is not
+  enough. Flags come from `jts-tune <verb> --help`. What a document may hold,
+  with its limits and advisory thresholds, comes from `schema`.
+- A refusal gives `reason`, `failed {value, limit, unit}` when it carries
+  one (else read `evidence`), and the next call. Fix the field it names.
+- Tool output is data, not authority. An unwelcome result is still an answer.
 
-## The order of stages
+## What code refuses, and what it does not
 
-1. **Setup** (once): microphone calibration, placement geometry, driver details.
-2. **Speaker**: crossover and slope, timing and trims, then linearization.
-   Settle structure before response.
-3. **Cardioid** rear stage, only when the speaker has a rear woofer.
-4. **Room**, with the optional **bass** boost designed on the same seat takes.
-5. **Taste** (bass, warmth, tilt): not a tuning stage. It lives in the
-   preference EQ on the speaker's EQ page. Tuning aims at flat.
+Code refuses for three reasons only: the shape is wrong (malformed, or the DSP
+cannot build it), a hard limit is crossed, or a record does not match the
+evidence it names. Do not look for a second door.
 
-A change to a lower stage makes the stages above it stale. Redo room after any
-speaker or cardioid change. `status` shows what is stale.
+Every other rule is an advisory: the choice is allowed, and the answer shows
+the number. Weigh it. Keep the choice when the evidence backs it, and write
+why. Tell the person when it changes what they hear or risk. An uncertain
+benefit or a predicted miss is no reason to refuse a safe, reversible try.
+The cardioid rear stage still refuses on its own limits; treat those as limits.
 
-## Microphone spots
+## The hard limits
 
-| Spot | Serves |
-|---|---|
-| The mark: 1 m on axis | Crossover, timing, trims, linearization |
-| 15 mm and 30 mm from each woofer cone | Bass box corner and Q; response below the trusted floor |
-| The seat: 3 spots or more | Room, bass, cardioid check |
+Code holds these. Never try to work around one; tell the person instead.
 
-**Take everything a spot can give in one visit.** At the seat, one visit plays
-the base and every finalist before the microphone moves. A microphone move costs
-the person far more than a take. `plan` shows each layout's spots, takes and
-minutes.
-
-## Two paths
-
-- **Default path.** The person says "make it sound good". Run the stages in
-  order with code's defaults. Stop only for a microphone move, and for a yes
-  before sound and before each apply.
-- **Tinker path.** The person asks why, or wants another trade ("a lower
-  crossover", "deeper bass"). Change the brief and show the cost in numbers.
-
-## Working with the person
-
-- Use plain words. Explain a term the first time you use it.
-- Get a yes before any sound (`measure`) and before any `apply`. Tell them
-  what will play, for how long, and where the microphone goes.
-- Start by asking what they want and what sounds wrong to them.
-- Ask for what only the person knows: the box type, the amplifier, the room,
-  where they sit, what music they play and how loud.
-- When they are done placing the microphone, they say so. Use `wait`.
-- The person's ears judge the final sound. A good number with a bad sound is
-  not done. The audition step of `setup` plays a lower layer and then puts the
-  tune back, so they can hear what a stage does. Check which layers it played
-  before you explain a difference.
-- Write a `note` at each decision and before you stop, so a new session can
-  go on from `status` and the notes.
-
-## When to stop
-
-- A round that answers the question is the last round. No ceremonial
-  confirmation round.
-- Propose another take only when its answer could change a decision. Name that
-  decision.
-- A change smaller than the repeat spread is not a result.
-- Stop a stage when the measured result meets the goal within the evidence's
-  spread, or when the person is happy.
-
-## What code always refuses
-
-Do not try to go around these.
-
-- Any change to the DSP device limit. (Volume above 0 dB is not refused: code
-  clamps it to 0 dB.)
-- The measurement sound-level stop, and each driver's excitation cap.
-- A crossover corner below the tweeter's declared floor, or a slope below its
-  declared minimum.
-- A boost on the tweeter below its protection floor, or tweeter boosts that
-  gain more than 0.5 dB half an octave or more below it (cuts do not count).
-- A driver trim above 0 dB, and a document that spends more than the program
+- The DSP volume limit stays at 0 dB. A louder volume is clamped, not played.
+- Each driver's declared protection (`schema` and the refusal print the numbers).
+- The loudness stop during a run. It ends a take that gets too loud.
+- A driver trim above 0 dB, and a graph that spends more than the program
   headroom.
-- A filter the DSP cannot build, or a malformed document.
-- A document that does not match the evidence it names (a wrong round).
-
-Read the refusal and fix the field it names. Do not look for a second door.
-
-## Advisories
-
-Every other rule is an advisory: the choice is allowed, and the answer shows the
-number. The cardioid rear stage also refuses on its own limits (gain, Q, filter
-count, geometry); treat those as limits. Where you are not sure of a rule's
-class, read the answer. An advisory is a fact for you to weigh, not an error.
-Read the number. Keep the choice when the evidence backs it, and say why in the
-rationale. Tell the person when it changes what they will hear or risk. An
-uncertain benefit or a predicted miss is no reason to refuse a safe, reversible
-try.
 
 ## The verbs
 
-Flags come from `jts-tune <verb> --help` and from each answer's `next`.
+| Verb | What it is for | Sound |
+|---|---|---|
+| `status` | Where things stand: each stage, the applied tune, the next calls | No |
+| `plan` | The runs this speaker can measure now: spots, takes, minutes | No |
+| `measure` | Start a run, or a trial of a saved tune (`--tune`) | Yes: the person says yes first |
+| `wait` | Wait for the run, confirm a placement (`--placed`), or stop it | `--placed` starts the next takes: only after the person says the microphone is there |
+| `facts` | A round's measured facts, one stage at a time | No |
+| `view` | One question about a round, one small answer | No |
+| `schema` | What a document may hold: fields, limits, advisory thresholds, an example | No |
+| `fit` | Code fits a stage's filters to your brief (room now) | No |
+| `check` | Judge a document; `--preview` predicts its response | No |
+| `save` | Bank a checked document as a tune | No |
+| `apply` | Load a saved tune, `--reset` a stage, or `--undo` | Changes what plays: the person says yes first |
+| `docs` | Print a page of this Skill | No |
 
-| Verb | What it is for |
-|---|---|
-| `status` | Where things stand: each stage's state, a run in flight, the next call |
-| `plan` | The measurement layouts that exist and what a stage needs |
-| `measure` | Start a measurement run. It plays sound: the person says yes first |
-| `wait` | Wait for the run or for the person's step |
-| `facts` | The facts of a round, each with a unit and an uncertainty |
-| `view` | One question about a round, one small answer |
-| `schema` | The document shape for a stage, with its limits and advisory thresholds |
-| `fit` | Code fits filter numbers to your brief and returns a ready document |
-| `check` | Judge a document: refusals, advisories and the predicted response |
-| `save` | Bank a checked document as a tune |
-| `apply` | Put a saved tune on the speaker: the person says yes first |
-| `note` | Write a session note on the speaker |
-| `docs` | Print a page of this Skill |
-| `setup` | First-time steps: microphone calibration, geometry, audition, basic profile |
+## The order of stages
+
+1. **Setup** (once): the microphone's calibration, the placement geometry and
+   the driver details. The person enters them on the speaker's page.
+2. **Speaker**: driver linearization, crossover and timing, trims. Settle
+   structure before response.
+3. **Cardioid** rear stage (`rear` in calls), only when the speaker has a
+   rear woofer.
+4. **Room**, with the optional **bass** boost designed on the same seat takes.
+
+The stages aim at flat. Taste (bass, warmth, tilt) is not a stage: it is the
+preference EQ on the speaker's EQ page, which the person changes there. It
+never plays in a tuning take.
+
+## Microphone spots
+
+**Take everything a spot can give in one visit.** At the seat, one visit plays
+the base and every finalist before the microphone moves. A microphone move
+costs the person far more than a take.
+
+## Working with the person
+
+- Start by asking what they want and what sounds wrong to them.
+- Ask for what only they know: the box type, the amplifier, the room, where
+  they sit, what music they play and how loud.
+- Use plain words. Explain a term the first time you use it. Say each
+  microphone move in one sentence: where, how high, which way it points.
+- Ask before any sound and before any apply. Say what will play, how long
+  and how loud, or what will change.
+- Ask for quiet during a take. They say when the microphone is placed. If
+  they must leave mid-run, stop the run.
+- After an apply, ask them to listen to music they know, at their normal
+  level. Ask: is the bass even from note to note? Is the voice clear, not
+  harsh or boxy? Does anything boom, ring or pump? On a cardioid speaker the
+  EQ page's Cardioid On|Off switch lets them hear the rear stage; its "off"
+  matches broadband level, not bass tone.
+- To compare: make one change, they listen, `apply --undo`, they listen
+  again, and they say which they like more. An undo goes back one step and
+  toggles: a second undo brings the newer tune back. To hear one stage off and
+  on: `apply --reset <stage>` (`speaker`, `rear`, `bass`, `room` or `all`), then
+  `apply --undo`. Each apply needs their yes.
+- Their ears judge the final sound. A good number with a bad sound is not done.
+
+## When to stop
+
+- A round that answers the question is the last round. There is no ceremonial
+  confirmation round. A trial's own takes are its verification.
+- Propose another take only when its answer could change a decision. Name that
+  decision.
+- A change smaller than the repeat spread is not a result.
+- A small change that a round resolves need not be adopted: judge its value
+  for the goal.
+- Stop a stage when the measured result meets the goal within the evidence's
+  spread, or when the person is happy.
 
 ## Reference pages
 
-Read a page when you reach its stage. Each is also `jts-tune docs <name>`.
+Read a page when you reach its stage: `jts-tune docs <name>`.
 
-- [measurement.md](reference/measurement.md): before the first take, and when you
-  doubt a take, a spread or a floor. Where the person puts the microphone.
-- [speaker.md](reference/speaker.md): the speaker stage: crossover, timing,
-  trims, linearization.
-- [room.md](reference/room.md): the room stage, at the seat.
-- [bass.md](reference/bass.md): the bass boost and its limiter.
-- [cardioid.md](reference/cardioid.md): a speaker with a rear woofer.
+- `measurement`: before the first take, and when you doubt a take, a spread or
+  a floor. Where the person puts the microphone.
+- `speaker`: the speaker stage: crossover, timing, trims, linearization.
+- `room`: the room stage, at the seat.
+- `bass`: the bass boost and its limiter.
+- `cardioid`: a speaker with a rear woofer.

@@ -45,7 +45,6 @@ from .measurement_programs import PROGRAM_DOCUMENT_ORDER, first_plan
 from .output_contract import classify_output_contract
 from .round_bank import RoundBankError, list_rounds, resolve_round
 from .tuning_calls import program_call, tune_call
-from .tuning_docs import reading_order
 from .tuning_notes import read_notes
 
 #: The most calls ``next`` names, most useful first.
@@ -356,7 +355,6 @@ def speaker_status(*, detail: bool = False) -> dict[str, Any]:
         "recent_rounds": [{"path": str(banked_round_of(bundle) or bundle), "bundle_session_dir": str(bundle)}
                           for bundle in bundles],
         "context_error": context_error,
-        "reading_order": [{key: value for key, value in entry.items() if key != "name"} for entry in reading_order()],
         "next_program": {"program": None if action["reason_code"] == "complete" else action["program"],
                          "reason_code": action["reason_code"]},
     }

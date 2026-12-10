@@ -2,12 +2,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Ordered documents for tuning operators."""
+"""The operator documents the install copies to the speaker (deploy/lib/install/python-runtime.sh)."""
 
 from __future__ import annotations
-
-from pathlib import Path
-from typing import Any
 
 READING_ORDER: tuple[tuple[str, str, str], ...] = (
     (
@@ -31,39 +28,3 @@ READING_ORDER: tuple[tuple[str, str, str], ...] = (
         "roles and physical constraints",
     ),
 )
-
-# See deploy/lib/install/python-runtime.sh:install_jasper.
-_INSTALLED_DOCS_DIR = Path("/opt/jasper/docs")
-_REPO_DOCS_DIR = Path(__file__).resolve().parents[2] / "docs"
-
-
-def doc_path(name: str) -> str:
-    """Resolve an installed or checkout path; otherwise return an identifier."""
-    for candidate in (_INSTALLED_DOCS_DIR / name, _REPO_DOCS_DIR / name):
-        if candidate.exists():
-            return str(candidate)
-    return f"docs/{name}"
-
-
-def reading_order() -> list[dict[str, Any]]:
-    """Playbook, tool menu and references, with each document's size."""
-    order: list[dict[str, Any]] = []
-    for label, name, gives in READING_ORDER:
-        path = doc_path(name)
-        try:
-            blob = Path(path).read_bytes()
-        except OSError:
-            size, lines = None, None
-        else:
-            size, lines = len(blob), blob.count(b"\n")
-        order.append(
-            {
-                "name": name,
-                "label": label,
-                "path": path,
-                "gives": gives,
-                "bytes": size,
-                "lines": lines,
-            }
-        )
-    return order

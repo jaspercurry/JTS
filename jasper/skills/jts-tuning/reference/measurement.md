@@ -15,7 +15,16 @@ trusted bandwidth.
 Ask the person for the driver facts only they can read off a datasheet: the
 tweeter's type, the maker's minimum crossover and slope, each driver's
 sensitivity at 2.83 V / 1 m. A 4 ohm driver rated at 1 W / 1 m: add 3 dB.
-A pad's attenuation is entered apart.
+A pad's attenuation is entered apart. The tweeter's type must be saved on the
+speaker page before the datasheet research is pasted: with no type, the page
+refuses a low minimum crossover. Ask for the
+woofer-to-tweeter spacing too (acoustic centre to acoustic centre): it is the
+timing's parallax correction. The page takes it under "Details and custom
+settings" as `driver_spacing_mm`. A reset of the speaker setup clears the placement: enter every
+field again before the next run.
+
+Absolute SPL needs a valid microphone calibration at the capture gain it was
+made for. Without one, say that the level is relative.
 
 ## Is the take valid?
 
@@ -25,10 +34,17 @@ An invalid take is a tool error, not a bad speaker. An unavailable number is
 unknown, not zero and not a defect.
 
 - Do not pool takes from different spots, levels, tunes or calibrations.
+- Compare two answers only when their `schema` and `parameters` agree.
+  Compare timing only within one recording.
+- A band that an answer could not grade is not graded. It did not pass.
 - After an interruption, say which physical conditions must be set up again.
+  A new placement or a retake needs a new action from the person; trials in a
+  row at one held spot share one start.
 - To confirm a reading, take two and compare. Take a third only when they
   disagree.
 - A retake that cannot change the answer is wasted sound.
+- A failure whose answer names no cause: read
+  `sudo /opt/jasper/.venv/bin/jasper-doctor --json` before you guess.
 
 ## The gate and the trusted floor
 
@@ -78,13 +94,14 @@ How to use them:
 Tell the person exactly where, in words they can follow. Give them the
 measurement page link that `measure` returns; it prompts each spot.
 
-**The mark (1 m on axis).** Microphone at the declared distance and height.
-Ask for quiet.
+**The mark (on axis).** Microphone at the declared distance and height.
+Ask for quiet. With the microphone arm, the run owns the arm: never start a
+second walker beside it.
 
 **Near field (each woofer).** Turn off the fridge and the air conditioner.
 Put the capsule on the dust-cap axis, its tip level with a ruler laid across
-the surround, at 15 mm and then 30 mm. A near-field take is reference evidence
-for the woofer and its box only.
+the surround, at the distances `plan` names. A near-field take is reference
+evidence for the woofer and its box only.
 
 **The seat.** Where the person listens. Spread the seat spots around it.
 Three seat spots 0.3 m apart act almost as one point below about 150 Hz, so their

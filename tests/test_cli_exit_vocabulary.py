@@ -33,7 +33,8 @@ from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
 from jasper.active_speaker.round_view_artifacts import CATALOG
 from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable
 from jasper.cli import (
-    _refusal, round as round_cli, round_views, tune, tune_apply, tune_document, tune_facts, tune_run, tune_status,
+    _refusal, round as round_cli, round_views, tune, tune_apply, tune_docs, tune_document, tune_facts, tune_run,
+    tune_status,
 )
 from tests.active_speaker_fixtures import deny_reading
 from tests.crossover_v2_banked_round import (
@@ -73,9 +74,9 @@ SHARED_RULE = _menu.TUNING_TOOL_MODULES
 
 
 #: The packages a tool's verbs live in, beside its own module.
-_DISPATCHED = {"jasper.cli.tune": ("jasper.cli.round_views", "jasper.cli.tune_document", "jasper.cli.tune_run", "jasper.cli.tune_status",
-                                    "jasper.cli.tune_setup", "jasper.cli.tune_note", "jasper.cli.mic_calibration",
-                                    "jasper.cli.declare_geometry", "jasper.cli.basic_profile")}
+_DISPATCHED = {"jasper.cli.tune": ("jasper.cli.round_views", "jasper.cli.tune_docs", "jasper.cli.tune_document", "jasper.cli.tune_run",
+                                    "jasper.cli.tune_status", "jasper.cli.tune_setup", "jasper.cli.tune_note",
+                                    "jasper.cli.mic_calibration", "jasper.cli.declare_geometry", "jasper.cli.basic_profile")}
 
 
 def _modules(module_name: str) -> tuple[str, ...]:
@@ -318,6 +319,7 @@ def test_a_tuning_cli_refuses_local_state_this_user_cannot_read(
 @pytest.mark.parametrize("module_name, argv", [
     ("jasper.cli.tune", ["view"]),
     ("jasper.cli.tune", ["setup", "mic", "models"]),
+    ("jasper.cli.tune", ["docs"]),
     ("jasper.cli.audition", ["status"]),
     ("jasper.cli.audition", ["stop"]),
 ])
@@ -744,7 +746,7 @@ def _banked_measure_round(root: Path) -> Path:
 #: ``--take`` its rows name must not reach their subjects.
 _OTHER_TOOLS = {"jasper-round": round_cli,
                 **dict.fromkeys((*tune_document.VERBS, *tune_run.VERBS, tune_status.VERB, tune_facts.VERB,
-                                 *tune_apply.VERBS), tune)}
+                                 *tune_apply.VERBS, tune_docs.VERB), tune)}
 _OTHER_ANSWERS: dict[str, Callable[[pytest.FixtureRequest, Path], list[str]]] = {
     "jasper-round list": lambda request, root: ["list"],
     "facts": lambda request, root: ["facts", "--round", str(_banked_measure_round(root))],
@@ -757,6 +759,7 @@ _OTHER_ANSWERS: dict[str, Callable[[pytest.FixtureRequest, Path], list[str]]] = 
     "apply": _round_argv(["apply", "a" * 64]),
     "plan": _presets_argv,
     "status": lambda request, root: ["status"],
+    "docs": lambda request, root: ["docs"],
     "status --round": lambda request, root: ["status", "--round", str(bank_measure_round(root))],
     "status --rounds": lambda request, root: ["status", "--rounds"],
     "schema": lambda request, root: ["schema"],

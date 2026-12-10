@@ -91,8 +91,8 @@ A good room result, predicted and then measured:
 - Nothing is corrected above the ceiling.
 
 A prediction can choose which document to play. It cannot prove the sound.
-Play the base and the finalists at the same seat spots in one visit, then let
-the person listen.
+Play the base and the finalists at the same seat spots in one visit (the person
+says yes first), then let the person listen.
 
 ## When the room must be redone
 

@@ -7,9 +7,8 @@
 """Count the tokens a tuning agent reads from a fresh start to its first judged document.
 
 Tokens are bytes / 4: no tokenizer dependency, so the number is the same on any
-machine. Before a step is counted, the state root reads as /var/lib/jasper, the
-docs as /opt/jasper/docs and the hostname as jts.local, so path length and
-machine name do not move the number.
+machine. Before a step is counted, the state root reads as /var/lib/jasper and
+the hostname as jts.local, so path length and machine name do not move the number.
 
 Default: a fixture banked speaker round in a temp dir (no speaker, nothing paid).
 --live: the newest banked speaker round of the machine it runs on, read-only.
@@ -31,22 +30,23 @@ from pathlib import Path
 from typing import Any
 
 #: The agent's entry path, in reading order. Edit this when that path changes.
-#: A source is ("prompt",), ("documents",) or ("cli", <module>, *argv);
+#: A source is ("prompt",) or ("cli", <module>, *argv);
 #: {round}, {round_id} and {document} are filled in per run.
+#: The Skill's path on a banked speaker round; `plan` is not on it (the round is banked).
 STEPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("copied prompt", ("prompt",)),
-    ("reading-order documents", ("documents",)),
+    ("docs skill", ("cli", "jasper.cli.tune", "docs", "skill")),
     ("status", ("cli", "jasper.cli.tune", "status")),
-    ("view list", ("cli", "jasper.cli.tune", "view", "--round", "{round_id}")),
+    ("docs measurement", ("cli", "jasper.cli.tune", "docs", "measurement")),
     ("round facts", ("cli", "jasper.cli.tune", "facts", "--round", "{round_id}")),
+    ("docs speaker", ("cli", "jasper.cli.tune", "docs", "speaker")),
+    ("view speaker-fit", ("cli", "jasper.cli.tune", "view", "speaker-fit", "{round}")),
     ("schema driver", ("cli", "jasper.cli.tune", "schema", "driver", "--round", "{round}")),
     ("check", ("cli", "jasper.cli.tune", "check", "{document}", "--round", "{round}")),
 )
 
 STATE_ROOT = "/var/lib/jasper"
-DOCS_ROOT = "/opt/jasper/docs"
 HOSTNAME = "jts.local"
-REPO_DOCS = str(Path(__file__).resolve().parents[1] / "docs")
 
 #: The state files a CLI reads, redirected under the fixture root.
 _FIXTURE_ENV = {
@@ -105,35 +105,30 @@ def newest_speaker_round() -> Path:
 
 
 def prompt_text() -> str:
-    from jasper.active_speaker.commissioning_coordinator import load_commissioning_view  # lazy: no jasper import before the fixture env is set
-    from jasper.active_speaker.design_draft import load_design_draft
+    from jasper.active_speaker.design_draft import load_design_draft  # lazy: no jasper import before the fixture env is set
     from jasper.active_speaker.tuning_handoff import build_tuning_handoff_binding, build_tuning_handoff_prompt
 
-    binding = build_tuning_handoff_binding(load_design_draft(), load_commissioning_view())
+    binding = build_tuning_handoff_binding(load_design_draft())
     return build_tuning_handoff_prompt(binding, "speaker")
 
 
-def documents_text() -> str:
-    from jasper.active_speaker.tuning_docs import READING_ORDER, doc_path  # lazy: no jasper import before the fixture env is set
-
-    return "".join(Path(doc_path(name)).read_text() for _label, name, _gives in READING_ORDER)
-
-
 def run_cli(module: str, argv: list[str]) -> str:
-    out = io.StringIO()
+    # A byte stream under the text one: `docs <name>` writes its page's bytes as they are.
+    raw = io.BytesIO()
+    out = io.TextIOWrapper(raw, encoding="utf-8", write_through=True)
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
         try:
             importlib.import_module(module).main(argv)
         except SystemExit:
             pass
-    return out.getvalue()
+    return raw.getvalue().decode()
 
 
 def count(fields: dict[str, str], replacements: dict[str, str]) -> list[dict[str, Any]]:
     rows, total = [], 0
     for label, (kind, *args) in STEPS:
         args = [arg.format(**fields) for arg in args]
-        text = (prompt_text() if kind == "prompt" else documents_text() if kind == "documents"
+        text = (prompt_text() if kind == "prompt"
                 else run_cli(args[0], args[1:]))
         for old, new in replacements.items():
             text = text.replace(old, new)
@@ -161,7 +156,6 @@ def main(argv: list[str] | None = None) -> int:
             replacements = {str(root): STATE_ROOT}
         document = root / "document.json"
         document.write_text(json.dumps(_document(base)))
-        replacements[REPO_DOCS] = DOCS_ROOT
         rows = count({"round": str(round_dir), "round_id": round_dir.name, "document": str(document)}, replacements)
     total = rows[-1]["running_total"]
     if args.json:

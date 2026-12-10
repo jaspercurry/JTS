@@ -587,7 +587,7 @@ def test_detail_keeps_the_long_answer(tmp_path, monkeypatch, capsys):
 
     _, answer = _tune(["--detail"], capsys)
 
-    assert {"reading_order", "recent_rounds", "banked_tunes", "next_program"} <= set(answer)
+    assert {"recent_rounds", "banked_tunes", "next_program"} <= set(answer)
     assert "next_commands" not in answer
 
 

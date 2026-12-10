@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import re
-import shlex
 from dataclasses import replace
 
 from jasper.active_speaker.crossover_envelope_v2 import build_crossover_envelope_v2
@@ -17,7 +16,6 @@ from jasper.active_speaker.commissioning_coordinator import next_program_action,
 from jasper.active_speaker.measurement_programs import RUNNABLE_PROGRAMS, near_field_drivers
 from jasper.active_speaker import tuning_handoff
 from jasper.active_speaker.crossover_v2 import round_inputs
-from jasper.cli import tune
 from jasper.cli.doctor import active_speaker as doctor
 from jasper.platform.doctor_contract import check_row
 from jasper.identity.reader import SPEAKER_SETUP_PAGE_PATH
@@ -348,20 +346,6 @@ def test_the_page_offers_the_next_programs_first_plan(monkeypatch, program, defa
     _plannable(monkeypatch, program)
     choices = round_choices({}, "")
     assert [choice["id"] for choice in choices if choice["default"]] == [default_id]
-
-
-@pytest.mark.parametrize("program", RUNNABLE_PROGRAMS)
-def test_the_copied_prompt_runs_the_plan_the_page_offers_first(monkeypatch, program):
-    """The prompt's Run line is the plan the page offers and the playbook starts with, so the agent and
-    the page agree; the line is one ``jts-tune measure`` takes."""
-    _plannable(monkeypatch, program)
-    offered, = (choice for choice in round_choices({}, "") if choice["default"])
-    run_line, = [line for line in tuning_handoff.build_tuning_handoff_prompt({}, program).splitlines()
-                 if line.startswith("Run: ")]
-    _sudo, _path, *argv = shlex.split(run_line.removeprefix("Run: "))
-    parsed = tune.build_parser().parse_args(argv)
-    assert parsed.verb == "measure"
-    assert {"program": parsed.program, "layout": parsed.layout} == offered["action"]["body"]["request"]
 
 
 @pytest.mark.parametrize("selected_id", ["rear/express", "speaker/mark", "nearfield/each"])

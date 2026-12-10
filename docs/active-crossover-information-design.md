@@ -1,7 +1,7 @@
 # Active Crossover Builder: product and architecture reference
 
-For a tuning session, `jts-tune status --detail` gives the reading
-order in its `reading_order` field. This document explains the crossover's
+For a tuning session, start with `jts-tune docs skill` (the tuning
+Skill, ADR-0463). This document explains the crossover's
 product boundary and measurement reasoning.
 [Measurement loop doctrine](measurement-loop-doctrine.md) owns authority;
 [tuning methodology](tuning-methodology.md) is optional science guidance.

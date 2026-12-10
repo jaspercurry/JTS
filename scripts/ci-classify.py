@@ -85,7 +85,7 @@ DOCS_TEST_FILES = (
     "tests/test_docs_impact.py",
     "tests/test_docs_linkcheck.py",
     "tests/test_launch_blocker_docs_exist.py",
-    "tests/test_tuning_docs.py",
+    "tests/test_tune_docs.py",
     "tests/test_tuning_tool_menu_generator.py",
     "tests/test_voice_eval_registry.py",
 )

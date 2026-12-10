@@ -12,7 +12,7 @@ from typing import NoReturn, Sequence
 
 from jasper.active_speaker.tuning_calls import TUNE
 from jasper.cli import (
-    round_views, tune_apply, tune_document, tune_facts, tune_fit, tune_note, tune_run, tune_setup,
+    round_views, tune_apply, tune_docs, tune_document, tune_facts, tune_fit, tune_note, tune_run, tune_setup,
     tune_status,
 )
 from jasper.cli._refusal import EXIT_UNREADABLE, ArgumentRefused, failed, refuse_unreadable, tune_answers
@@ -61,6 +61,7 @@ def build_parser(*, resolve_rounds: bool = True) -> argparse.ArgumentParser:
     tune_apply.add_parsers(sub)
     tune_setup.add_parser(sub)
     tune_note.add_parser(sub)
+    tune_docs.add_parser(sub)
     return parser
 
 
@@ -81,13 +82,13 @@ def _main(argv: Sequence[str] | None) -> int:
     if args.verb in tune_apply.VERBS and args.keep_timing and args.reset not in tune_apply.TIMED_RESETS:
         parser.error("--keep-timing needs --reset speaker or --reset all")
     again = ((TUNE, *(sys.argv[1:] if argv is None else argv)), "runs the same call as root")
-    if (refused := refuse_unreadable_state(args.command, (*round_views.NO_STATE_VERBS, *tune_run.NO_STATE_VERBS, *tune_setup.NO_STATE_VERBS), next_call=again)) is not None:
+    if (refused := refuse_unreadable_state(args.command, (*round_views.NO_STATE_VERBS, *tune_run.NO_STATE_VERBS, *tune_setup.NO_STATE_VERBS, *tune_docs.NO_STATE_VERBS), next_call=again)) is not None:
         return refused
     try:
         args = build_parser().parse_args(argv)
     except PermissionError as exc:
         return refuse_unreadable(exc, next_call=again)
-    if args.verb in (tune_status.VERB, tune_setup.VERB, tune_note.VERB):
+    if args.verb in (tune_status.VERB, tune_setup.VERB, tune_note.VERB, tune_docs.VERB):
         return int(args.func(args))
     if args.verb in (*tune_document.VERBS, *tune_fit.VERBS):
         return tune_document.run(args)

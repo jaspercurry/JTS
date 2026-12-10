@@ -26,9 +26,8 @@ from jasper.active_speaker.crossover_v2.intervention import LINEARIZATION_MIN_PA
 from jasper.active_speaker.candidate_bank import BankedCandidate
 from jasper.active_speaker.candidate_parts import compose_candidate
 from jasper.active_speaker.crossover_v2 import prescription_document as pd, prescription_contract as pc
-from jasper.active_speaker.design_draft import design_draft_view
 from tests.test_active_speaker_measured_crossover_candidate import _candidate
-from tests.active_speaker_fixtures import mono_output_topology, passive_stereo_output_topology
+from tests.active_speaker_fixtures import mono_output_topology
 from jasper.active_speaker.round_view_artifacts import ARTIFACT_BY_VIEW, BOOKKEEPING_ORDER, bookkeeping_views
 from jasper.audio_measurement.gating import NEAR_FIELD_EXEMPT
 from jasper.audio_measurement.interference_nulls import FEATURE_MIN_DEEP_POSITIONS
@@ -201,124 +200,18 @@ def test_a_layout_passed_as_poses_refuses_by_name():
         mp.POSES_NAME_A_LAYOUT, {"poses": "seat_express", "use": "--layout"})
 
 
-_ROUND_DIR = "/var/lib/jasper/active_speaker/campaigns/round-7"
-
-
-def test_every_programs_prompt_is_one_template_that_lists_the_declared_components():
-    """The copied prompt comes from the rows (#5737 P11). It lists each declared output as its
-    owners resolve it: the rear woofer declares no size or sensitivity, so it takes the front's
-    size (ADR-0384) and its role's sensitivity (ADR-0382 §3); the tweeter's is after its pad."""
-    topology = mono_output_topology(card_id=None)
-    group, = topology.speaker_groups
-    rear = replace(group.channels[0], output_variant="rear", physical_output_index=2)
-    topology = replace(topology, speaker_groups=(replace(group, channels=(*group.channels, rear)),))
-    woofer = {"role": "woofer", "model": "W", "measurement_band_hz": [40, 3000]}
-    manual = {"drivers": [
-        {**woofer, "target_id": "mono:woofer", "radiating_diameter_mm": 115, "sensitivity_db_2v83_1m": 86.0},
-        {"target_id": "mono:tweeter", "role": "tweeter", "model": "T", "measurement_band_hz": [2000, 20000],
-         "recommended_highpass_hz": 2000, "radiating_diameter_mm": 25, "sensitivity_db_2v83_1m": 94.0,
-         "pad": {"kind": "direct_db", "attenuation_db": -3.0}},
-        {**woofer, "target_id": "mono:woofer:rear"},
-    ], "crossover_candidates": []}
-    draft = design_draft_view({"revision": 3, "topology": topology.to_dict(), "manual_settings": manual},
-                              topology=topology)
-    view = cc.build_commissioning_view(topology, design_draft=draft, applied_profile={
-        "source": {"measured_candidate_fingerprint": "a" * 64}, "config": {"sha256": "b" * 64},
-        "applied_at": "2026-09-13T12:00:00Z"}, recent_rounds={mp.PURPOSE_SPEAKER: {"round_dir": _ROUND_DIR}})
-    assert view["next_action"]["round_dir"] == _ROUND_DIR
-    woofer_facts = {"role": "woofer", "role_passband_hz": [40.0, 3000.0], "radiating_diameter_mm": 115,
-                    "effective_sensitivity_db_2v83_1m": 86.0}
-    components = [
-        {"target_id": "mono:woofer", "physical_output_index": 0, **woofer_facts},
-        {"target_id": "mono:tweeter", "role": "tweeter", "physical_output_index": 1,
-         "role_passband_hz": [2000.0, 20000.0], "radiating_diameter_mm": 25, "effective_sensitivity_db_2v83_1m": 91.0},
-        {"target_id": "mono:woofer:rear", "physical_output_index": 2, **woofer_facts},
-    ]
-    templates = set()
-    for row in mp.PROGRAM_ROWS:
-        handoff = th.build_tuning_handoff(commissioning_view=view, design_draft=draft, program_id=row.purpose)
-        binding, prompt = handoff["binding"], handoff["prompt"]
-        assert (binding["components"], binding["one_driver_presets"]) == (components, ["drivers/each", "nearfield/each"])
-        assert {*map(json.dumps, binding["components"]), "drivers/each: " + mp.preset("drivers/each").use_when,
-                "nearfield/each: " + mp.preset("nearfield/each").use_when} <= set(prompt.splitlines())
-        assert tuning_calls.tune_call("view", "--program", mp.PURPOSE_REFERENCE, installed=True) in prompt
-        assert len(prompt.split()) < 300
-        if note := th.PROGRAM_NOTES.get(row.purpose):
-            assert note in prompt.splitlines()
-            prompt = prompt.replace(f"{note}\n", "")
-        run_line, = [line for line in prompt.splitlines() if line.startswith("Run: ")]
-        prompt = prompt.replace(f"{run_line}\n", "")
-        for value, blank in ((row.title, "<title>"), (row.description, "<description>"),
-                             (f"--program {row.purpose}", "--program <p>"),
-                             (f"schema {_first_section(row.purpose)}", "schema <s>")):
-            assert value in prompt
-            prompt = prompt.replace(value, blank)
-        templates.add(prompt)
-    assert len(templates) == 1
-
-
-def test_a_stereo_pairs_outputs_are_named_apart_and_it_offers_no_one_driver_preset():
-    """A component is named by its speaker group too, so a pair's two drivers of one role are two
-    components; a pair plays no driver alone (ADR-0360), so no one-driver preset is listed."""
-    topology = passive_stereo_output_topology()
-    draft = design_draft_view({"revision": 1, "topology": topology.to_dict(), "manual_settings": None},
-                              topology=topology)
-    binding = th.build_tuning_handoff_binding(draft, cc.build_commissioning_view(topology, design_draft=draft))
-    assert ([component["target_id"] for component in binding["components"]], binding["one_driver_presets"]) == (
-        ["left:full_range", "right:full_range"], [])
-
-
-def _first_section(program: str) -> str:
-    return next(row.sections[0].name for row in mp.PROGRAM_DOCUMENT_ORDER if row.purpose == program)
-
-
-@pytest.mark.parametrize("room_round", [None, {"round_dir": _ROUND_DIR, "set_id": "seat-set"}],
-                         ids=["no-room-set", "a-room-set"])
-@pytest.mark.parametrize("round_dir", [None, _ROUND_DIR])
 @pytest.mark.parametrize("program", mp.RUNNABLE_PROGRAMS)
-def test_the_prompt_points_at_status_the_catalog_and_the_contract(program, round_dir, room_round):
-    """Where tuning stands, what the agent can ask and what a document may write (#5928 TB6), each
-    a call its tool's own parser accepts; the contract evaluates its bounds on the latest round.
-    See ADR-0437."""
-    parsers = {tuning_calls.TUNE: tune.build_parser()}
-    prompt = th.build_tuning_handoff_prompt(
-        {"latest_round_dir": round_dir, "room_round": room_round, "bass_round": room_round}, program)
-    design = room_round if program in (mp.PURPOSE_ROOM, mp.PURPOSE_BASS) else None
-    calls = []
-    for line in prompt.splitlines():
-        label, _, command = line.partition(": ")
-        if label in ("Where tuning stands", "What you can ask", "What a document may write", "Preview", "Bank", "Trial", "Run"):
-            _sudo, path, *argv = shlex.split(command)
-            args = vars(parsers[Path(path).name].parse_args(argv))
-            calls.append((Path(path).name, args["command"], args.get("program") or args.get("section"),
-                          args.get("round") or args.get("tune"), args.get("set")))
-    on = (design["round_dir"], design["set_id"]) if design else (round_dir, None)
-    assert [call for call in calls if call[1] != "measure"] == [
-        *(((tuning_calls.TUNE, "check", None, *on), (tuning_calls.TUNE, "save", None, *on))
-          if design else ()),
-        (tuning_calls.TUNE, "status", None, None, None), (tuning_calls.TUNE, "view", program, None, None),
-        (tuning_calls.TUNE, "schema", _first_section(program), *on)]
-    if program in (mp.PURPOSE_ROOM, mp.PURPOSE_BASS):
-        # A design trials its tune by id; a measurement runs the preset the page offers first.
-        assert [bool(call[3]) for call in calls if call[1] == "measure"] == [bool(design)]
-
-
-@pytest.mark.parametrize("next_action,room,bass", [
-    ({"program": mp.PURPOSE_ROOM, "round_dir": _ROUND_DIR, "set_id": "seat-set"}, True, True),
-    ({"program": None, "round_dir": _ROUND_DIR, "set_id": "seat-set"}, False, True),
-    ({"program": None}, False, False),
-    ({"program": mp.PURPOSE_REAR, "round_dir": _ROUND_DIR}, False, False),
-], ids=["room-next", "complete-with-a-set", "complete", "rear-next"])
-def test_the_binding_names_the_in_room_set_room_and_bass_design_on(next_action, room, bass):
-    """Room designs on the pointer's in-room set when room is next; bass whenever the pointer names one, so a
-    complete tune adds bass with a design and a trial (ADR-0441)."""
-    topology = passive_stereo_output_topology()
-    draft = design_draft_view({"revision": 1, "topology": topology.to_dict(), "manual_settings": None},
-                              topology=topology)
-    view = {**cc.build_commissioning_view(topology, design_draft=draft), "next_action": next_action}
-    binding = th.build_tuning_handoff_binding(draft, view)
-    named = {"round_dir": _ROUND_DIR, "set_id": "seat-set"}
-    assert (binding["room_round"], binding["bass_round"]) == (named if room else None, named if bass else None)
+def test_the_prompt_names_the_skill_and_status_and_no_document(program):
+    """The copied prompt reads the Skill, then runs status, each spelled by the one speller and run as the
+    speaker's parser takes it; it lists no document path (ADR-0463)."""
+    prompt = th.build_tuning_handoff_prompt({"hostname": "jts7.local"}, program)
+    calls = [tuning_calls.tune_call("docs", "skill", installed=True), tuning_calls.tune_call("status", installed=True)]
+    assert [call for call in calls if call in prompt] == calls
+    assert prompt.index(calls[0]) < prompt.index(calls[1])
+    for call in calls:
+        _sudo, _path, *argv = shlex.split(call)
+        tune.build_parser(resolve_rounds=False).parse_args(argv)
+    assert re.findall(r"\S+\.md\b", prompt) == []
 
 
 def test_run_help_names_every_registry_pose_set(capsys):
