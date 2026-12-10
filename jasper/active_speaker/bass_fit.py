@@ -145,7 +145,7 @@ BASS_BRIEF: dict[str, tuple[str, Any]] = {
     "threshold_dbfs": (f"dBFS at the woofer output, at most {COMPRESSOR_THRESHOLD_DBFS_MAX:g}",
                        From("none: the engineer's, from the amplifier (docs bass)")),
     "detector_lowpass_hz": ("Hz, above 0", From("the source corner, rounded up to a whole hertz")),
-    "delta_highpass_hz": ("Hz, above 0", From("a third of an octave below the target")),
+    "delta_highpass_hz": ("Hz, above 0", From("target_hz/2^(1/3), to 0.1 Hz")),
 }
 #: The engineer's two choices: without both the answer prices targets and makes no section.
 BASS_CHOICES = ("target_hz", "threshold_dbfs")
@@ -229,22 +229,21 @@ def bass_cost(section: Mapping[str, Any]) -> dict[str, Any]:
             "reserve_db": round(dynamic_bass_gain_reserve_db(descriptor), 1)}
 
 
-def bass_ladder(source: Mapping[str, Any], brief: Mapping[str, Any]) -> list[list[float]]:
+def bass_ladder(source: Mapping[str, Any], brief: Mapping[str, Any]) -> tuple[list[list[float]], dict[str, Any] | None]:
     """``[target_hz, reserve_db]`` from the source corner (no extension) down in thirds of an octave, each a
-    section of its own: the brief's source and ``target_q``, every other field at its default, to the first target
-    the descriptor refuses. A first rung whose transform it refuses raises :class:`BassRefused`: the source or
-    the Q cannot be extended."""
+    section of its own: the brief's source, ``target_q`` and corners, every other field at its default, to the
+    first target the descriptor refuses; with that rung's ``at_hz`` and ``code``, ``None`` for a full ladder. A
+    first rung whose transform it refuses raises :class:`BassRefused`: the source or the Q cannot be extended."""
     table = [[source["hz"], 0.0]]
     for step in range(1, _LADDER_ROWS):
         target = round(source["hz"] / _THIRD_OCTAVE ** step, 1)
         try:
-            table.append([target, bass_cost(bass_section(source, {"target_q": brief["target_q"], "target_hz": target}))[
-                "reserve_db"]])
+            table.append([target, bass_cost(bass_section(source, {**brief, "target_hz": target}))["reserve_db"]])
         except BassRefused as exc:
             if step == 1 and exc.field == "linkwitz_transform":
                 raise
-            break
-    return table
+            return table, {"at_hz": target, "code": exc.reason}
+    return table, None
 
 
 def _breach(shape: Mapping[str, float]) -> dict[str, Any]:

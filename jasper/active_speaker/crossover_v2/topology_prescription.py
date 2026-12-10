@@ -11,8 +11,8 @@ Two hard limits refuse: a corner below the upper driver's declared floor
 (:func:`.corner_admissibility._fc_rejection`) and an ``order * 6`` dB/octave
 slope below the protected role's PUBLISHED condition. The slope check lives
 here because nothing downstream enforces a crossover slope above 12
-dB/octave. A corner above the lower driver's declared band is an advisory
-(ADR-0461). Polarity is refused outright: it is
+dB/octave. A corner above the lower driver's declared band, or below
+the upper driver's band edge, is an advisory (ADR-0461, ADR-0471). Polarity is refused outright: it is
 :mod:`.alignment_prescription`'s field. Refusals raise and are never clamped
 or inherited.
 """
@@ -39,6 +39,7 @@ from .corner_admissibility import (
 __all__ = [
     "TOPOLOGY_ADVISORY_CODES",
     "TOPOLOGY_AUTHORITY_OPERATOR_PINNED",
+    "TOPOLOGY_BELOW_UPPER_DRIVER_BAND",
     "TOPOLOGY_NO_CROSSOVER_REGION",
     "TOPOLOGY_PRESCRIPTION_KIND",
     "TOPOLOGY_PRESCRIPTION_REFUSAL_REASONS",
@@ -85,8 +86,10 @@ TOPOLOGY_PRESCRIPTION_REFUSAL_REASONS = frozenset({
     TOPOLOGY_PRESCRIPTION_SCHEMA_UNSUPPORTED,
     FC_REJECT_BELOW_DECLARED_FLOOR,
 })
-#: The topology's taste rule: reported, never refused. See ADR-0461.
-TOPOLOGY_ADVISORY_CODES = frozenset({FC_REJECT_ABOVE_LOWER_DRIVER_BAND})
+#: At or above the floor, below the upper driver's band edge (ADR-0471).
+TOPOLOGY_BELOW_UPPER_DRIVER_BAND = "below_upper_driver_band"
+#: The topology's taste rules: reported, never refused. See ADR-0461.
+TOPOLOGY_ADVISORY_CODES = frozenset({FC_REJECT_ABOVE_LOWER_DRIVER_BAND, TOPOLOGY_BELOW_UPPER_DRIVER_BAND})
 
 #: The field names a prescription may carry. Anything else is refused, so a
 #: misspelled ``basis_artifact`` cannot leave a round claiming an undeclared
@@ -268,6 +271,7 @@ def read_topology_prescription(
     *,
     declared_floor_hz: float | None,
     lower_driver_ceiling_hz: float | None,
+    upper_driver_band_low_hz: float | None,
     minimum_slope_db_per_octave: float | None,
     beaming_ceiling_hz: float | None,
     way_count: int | None = None,
@@ -284,6 +288,8 @@ def read_topology_prescription(
     ``declared_floor_hz`` and ``lower_driver_ceiling_hz`` are
     :func:`~.corner_admissibility._fc_rejection`'s ``hf_hard_floor_hz`` /
     ``lower_driver_hard_ceiling_hz``: the floor refuses, the ceiling advises.
+    ``upper_driver_band_low_hz`` advises a corner at or above the floor and
+    below it (ADR-0471).
     ``minimum_slope_db_per_octave`` is the PROTECTED (upper) role's PUBLISHED
     high-pass condition only; ``None`` means none is on the safety profile, and
     the commissioning figure never stands in.
@@ -327,8 +333,12 @@ def read_topology_prescription(
                 f"protected driver's published minimum of {published_slope:g} "
                 "dB/octave",
             )
-    advisories = (_advise(reason, {"fc_hz": prescription.fc_hz}, prescription.fc_hz,
-                          ceiling, "Hz"),) if reason == FC_REJECT_ABOVE_LOWER_DRIVER_BAND else ()
+    at = {"fc_hz": prescription.fc_hz}
+    advisories = tuple(one for one in (
+        _advise(reason, at, prescription.fc_hz, ceiling, "Hz") if reason == FC_REJECT_ABOVE_LOWER_DRIVER_BAND else None,
+        _advise(TOPOLOGY_BELOW_UPPER_DRIVER_BAND, at, prescription.fc_hz, float(upper_driver_band_low_hz), "Hz")
+        if upper_driver_band_low_hz is not None and prescription.fc_hz < float(upper_driver_band_low_hz) else None,
+    ) if one is not None)
     # What the bounds were evaluated against, plus the authority caveat.
     return replace(
         prescription,

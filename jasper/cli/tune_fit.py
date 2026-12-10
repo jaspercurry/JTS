@@ -45,7 +45,7 @@ from jasper.active_speaker.crossover_v2._prescription_common import advise
 from jasper.active_speaker.crossover_v2.pose_curve import WINDOW_UNGATED
 from jasper.active_speaker.crossover_v2.position_cycle import parse_curve_complex, take_curve
 from jasper.active_speaker.crossover_v2.topology_prescription import (
-    TOPOLOGY_ORDER_UNSUPPORTED, TOPOLOGY_PRESCRIPTION_KIND, TOPOLOGY_PRESCRIPTION_SCHEMA_VERSION,
+    TOPOLOGY_BELOW_UPPER_DRIVER_BAND, TOPOLOGY_ORDER_UNSUPPORTED, TOPOLOGY_PRESCRIPTION_KIND, TOPOLOGY_PRESCRIPTION_SCHEMA_VERSION,
     TopologyPrescriptionRefused,
 )
 from jasper.active_speaker.crossover_v2.evidence_packet import CrossoverEvidencePacketError
@@ -439,7 +439,7 @@ def _box_lead(args: argparse.Namespace) -> list[NextCall]:
     """The box's own corner and Q: the near-field reference run, then the fit from the numbers it gives."""
     near_field = next(name for name in available_presets() if PURPOSE_REFERENCE in (row := preset(name)).purposes
                       and any(pose.near_field for pose in row.poses))
-    return [((TUNE, "plan", "--program", near_field), "the near-field run: the box's own corner and Q, without the room"),
+    return [((TUNE, "plan", "--program", near_field), "the box's own corner and Q, without the room"),
             ((TUNE, "fit", "bass", *_again(args), "--brief", '{"source":{"hz":<hz>,"q":<q>}}'),
              "the price list from the corner and Q that view bass-alignment reads on the near-field round")]
 
@@ -476,9 +476,9 @@ def _fit_bass(args: argparse.Namespace, raw_brief: Any) -> int:
         source["spread"] = spread
     needs = [key for key in BASS_CHOICES if key not in brief]
     try:
-        table = bass_ladder(source, brief)
+        table, stopped = bass_ladder(source, brief)
         proposed = bass_section(source, brief) if "target_hz" in brief else None
-        cost = bass_cost(proposed) if proposed else {"boost_db": [], "reserve_db": 0.0}
+        cost = bass_cost(proposed) if proposed else None
     except BassRefused as exc:
         lead = (_box_lead(args) if str(exc.breach.get("at", "")).startswith("linkwitz_transform.source")
                 else ((TUNE, "fit", "bass", *_again(args)), "the price list: the targets this source allows"))
@@ -493,6 +493,13 @@ def _fit_bass(args: argparse.Namespace, raw_brief: Any) -> int:
         typed = "{" + ",".join([*given, *(f'"{key}":{_BASS_PLACEHOLDERS[key]}' for key in needs)]) + "}"
         follow = [_next("fit", "bass", *_again(args), "--brief", typed, "--out", "<document.json>",
                         why="the engineer's two choices: a target from the table, the threshold from the amplifier (docs bass)")]
+        if source["from"] == "median":
+            (words, why), _ = _box_lead(args)
+            follow.append(_next(*words[1:], why=why))
+        detector = bass_section(source, {**brief, "target_hz": source["hz"]})["detector_lowpass_hz"]
+        optional = {key: value for key, value in (("detector_lowpass_hz", detector),
+                                                  ("delta_highpass_hz", BASS_BRIEF["delta_highpass_hz"][1].source))
+                    if key not in brief}
     else:
         section = proposed
         base, _ = _document_base({"base": args.base} if args.base else {}, Path(args.root) if args.root else None)
@@ -505,8 +512,10 @@ def _fit_bass(args: argparse.Namespace, raw_brief: Any) -> int:
                   [_next("fit", "bass", *_again(args), "--brief", _compact(raw_brief), "--out", "<document.json>",
                          why="write the fitted document, then check it")])
     fields: dict[str, Any] = {"stage": "bass", "brief": brief, "source": source, "bass": section, "cost": cost,
-                              "table": {"columns": ["target_hz", "reserve_db"], "rows": table},
-                              "advisories": advisories, **({"needs": needs} if needs else {}), "next": follow}
+                              "table": {"columns": ["target_hz", "reserve_db"], "rows": table,
+                                        **({"stopped": stopped} if stopped else {})},
+                              "advisories": advisories, **({"needs": needs, "optional": optional} if needs else {}),
+                              "next": follow}
     return answer("fit", schema=ANSWER_SCHEMAS["fit"], subject={"round_id": Path(args.round).name}, out=out, line="",
                   parameters={"stage": "bass"}, **fields, **written)
 
@@ -606,6 +615,7 @@ def _fit_topology(args: argparse.Namespace, raw_brief: Any) -> int:
         return failed(EXIT_REFUSED, reason, "this speaker has no crossover corner to price", code=reason,
                       evidence=contract.get("detail"), next_call=_resolving(args, reason))
     bounds, ceiling = contract["bounds"], contract[ADVISORY_THRESHOLDS_KEY]["fc_ceiling_hz"]
+    band_low = contract[ADVISORY_THRESHOLDS_KEY]["tweeter_band_low_hz"]
     table_call = ((TUNE, "fit", "topology", *_again(args)), "the table: each corner from the floor to the ceiling")
     try:
         brief = _topology_brief(raw_brief, bounds["supported_orders"])
@@ -647,7 +657,8 @@ def _fit_topology(args: argparse.Namespace, raw_brief: Any) -> int:
             valid = {"valid": bounds["supported_orders"]} if exc.reason == TOPOLOGY_ORDER_UNSUPPORTED else {}
             return failed(EXIT_REFUSED, exc.reason, exc.detail, code=exc.reason, evidence={**(exc.evidence or {}), **valid},
                           next_call=table_call)
-        advisories += [one.to_dict() for one in pin.advisories]
+        # The table shows the band edge once (``tweeter_band_low_hz``), not on each row it is under (ADR-0471).
+        advisories += [one.to_dict() for one in pin.advisories if one.code != TOPOLOGY_BELOW_UPPER_DRIVER_BAND or "fc_hz" in brief]
 
     def document(sections: Mapping[str, Any]) -> dict[str, Any]:
         return {"kind": DOCUMENT_KIND, "schema": 1, **({"base": args.base} if args.base else {}),
@@ -683,6 +694,7 @@ def _fit_topology(args: argparse.Namespace, raw_brief: Any) -> int:
     fields: dict[str, Any] = {
         "stage": "topology", "brief": brief, "take": chosen["take_id"], "base": corner._asdict(),
         "measured_at": measured._asdict(), "floor_hz": bounds["fc_floor_hz"], "ceiling_hz": ceiling_hz,
+        **({"tweeter_band_low_hz": band_low} if band_low is not None and band_low > bounds["fc_floor_hz"] else {}),
         "supported_orders": bounds["supported_orders"],
         "timing": {"delay_us": alignment.delay_us or 0.0, "delay_role": alignment.delay_role,
                    "polarity": alignment.polarity or POLARITY_KEEP, "source": tune.analysis["resolution"]["alignment"]},
@@ -755,7 +767,7 @@ _STAGE_NOTES = {
                   "fit the commit rule passes, else the base). use fit pins the fit; check then advises on it."),
     "bass": ("Without both target_hz and threshold_dbfs the answer is the price list: the source and the table, "
              "no section. Table rows [target_hz, reserve_db] run from the source corner down in thirds of an octave, "
-             "each with the brief's source and target_q and every other field at its default. The door judges the section; "
+             "each with the brief's source, target_q and corners, every other field at its default. The door judges the section; "
              "a source or target it refuses exits 1."),
     "topology": ("Without fc_hz the answer is the table, no section; with fc_hz it prices that corner and the base, "
                  "and --out writes the topology section. A row is the base's trims and timing with only the crossover "
