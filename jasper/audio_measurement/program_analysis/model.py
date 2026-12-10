@@ -21,7 +21,7 @@ from jasper.audio_measurement.recorded_impulse import RecordedImpulse
 
 
 # ``__package__``, not ``__name__``: every submodule logs under the one
-# pre-split name that caplog filters and the operator runbook cite.
+# pre-split name that caplog filters cite.
 logger = logging.getLogger(__package__)
 
 # --- locator / drift / alignment tuning ---

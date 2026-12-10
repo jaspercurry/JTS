@@ -251,8 +251,9 @@ def test_speaker_limits_come_from_the_declared_hardware_and_round(round_bank):
         alignment.alignment_delay_search_bounds_us(preset))
     corner = preset.crossover_regions[0].fc_hz
     assert speaker["alignment"]["bounds"]["lobe_us"] == alignment.half_period_us(corner)
+    # The ceiling is the band owner's woofer top: its declared protective low-pass, not its band (ADR-0470).
     assert (speaker["topology"]["bounds"]["fc_floor_hz"], speaker["topology"]["advisory_thresholds"]) == (
-        1000.0, {"fc_ceiling_hz": 4000.0})
+        1000.0, {"fc_ceiling_hz": 3000.0})
     assert speaker["topology"]["bounds"]["supported_orders"] == sorted(topology.SUPPORTED_LR_ORDERS)
     assert speaker["topology"]["bounds"]["base"] == {"fc_hz": corner, "order": preset.crossover_regions[0].order}
 
@@ -308,6 +309,68 @@ def test_the_crossover_floor_is_the_tweeter_band_raised_to_the_gates_floor(
         return
     assert (door(floor - 1.0), door(floor)) == (FC_REJECT_BELOW_DECLARED_FLOOR, None)
     _assert_tweeter_crossover_honours_declared_floor(recornered_preset(preset, fc_hz=floor))
+
+
+def _topology_contract(slopes=(None, None), tops=(5000.0, 5000.0)) -> dict:
+    """The topology contract of a 2-way whose woofer and tweeter targets (one per side) declare these values."""
+    box = _active_topology("stereo" if len(slopes) == 2 else "mono", "active_2_way")
+    rows = bind_role_rows(box, [{"role": "woofer"},
+                                {"role": "tweeter", "recommended_highpass_hz": 1500.0, "measurement_band_hz": [1500, 20000]}])
+    for row, top in zip((row for row in rows if row["role"] == "woofer"), tops):
+        row["measurement_band_hz"] = [40, top]
+    for row, slope in zip((row for row in rows if row["role"] == "tweeter"), slopes):
+        if slope is not None:
+            row["recommended_highpass_slope_db_per_octave"] = slope
+    preset = ActiveSpeakerPreset.from_mapping(_two_way_preset("stereo" if len(slopes) == 2 else "mono"))
+    draft = design_draft_view(build_design_draft(box, manual_settings={"drivers": rows}))
+    return prescription_contracts(programs=("speaker",), candidate=_candidate(preset=preset).to_dict(),
+                                  draft=draft)["speaker"]["topology"]
+
+
+_SHALLOW = topology.TOPOLOGY_SLOPE_BELOW_DECLARED_REQUIREMENT
+
+
+@pytest.mark.parametrize("slopes,minimum,lr2,lr4", [
+    ((24.0, 12.0), 24.0, _SHALLOW, None),
+    ((12.0, 24.0), 24.0, _SHALLOW, None),
+    ((24.0, None), 24.0, _SHALLOW, None),
+    ((None, 12.0), 12.0, None, None),
+    ((None, None), None, None, None),
+    ((12.0,), 12.0, None, None),
+], ids=["steep-first", "steep-last", "steep-and-undeclared", "undeclared-and-shallow", "none", "one-target"])
+def test_a_roles_minimum_slope_is_the_steepest_that_any_of_its_targets_declares(slopes, minimum, lr2, lr4):
+    """ADR-0470: one crossover drives every tweeter target, so the order of the sides never decides the limit."""
+    contract = _topology_contract(slopes)
+
+    def door(order: int) -> str | None:
+        try:
+            topology.read_topology_prescription(
+                {"kind": topology.TOPOLOGY_PRESCRIPTION_KIND, "artifact_schema_version": 1, "fc_hz": 2500.0,
+                 "order": order},
+                declared_floor_hz=contract["bounds"]["fc_floor_hz"],
+                lower_driver_ceiling_hz=contract["advisory_thresholds"]["fc_ceiling_hz"],
+                minimum_slope_db_per_octave=contract["bounds"]["minimum_slope_db_per_octave"],
+                beaming_ceiling_hz=None, way_count=2)
+        except topology.TopologyPrescriptionRefused as exc:
+            return exc.reason
+        return None
+
+    assert (contract["bounds"]["minimum_slope_db_per_octave"], door(2), door(4)) == (minimum, lr2, lr4)
+
+
+@pytest.mark.parametrize("tops", [(5000.0, 3000.0), (3000.0, 5000.0)])
+def test_the_ceiling_advisory_is_the_lowest_top_edge_of_the_woofer_targets(tops):
+    assert _topology_contract(tops=tops)["advisory_thresholds"]["fc_ceiling_hz"] == 3000.0
+
+
+def test_the_banked_slope_reaches_schema_and_check(round_bank, tmp_path, capsys):
+    bank, _ = round_bank
+    assert tune.main(["schema", "topology", "--round", str(bank)]) == EXIT_OK
+    assert json.loads(capsys.readouterr().out)["bounds"]["minimum_slope_db_per_octave"] == 12.0
+    path = tmp_path / "document.json"
+    path.write_text(json.dumps({"kind": "jts_prescription", "schema": 1, "rationale": "shallow", "sections": {
+        "topology": {"fc_hz": 2500.0, "order": 2}}}))
+    assert tune.main(["check", str(path), "--round", str(bank)]) == EXIT_OK
 
 
 def test_a_corner_below_the_floor_is_refused_by_the_door_with_its_numbers(round_bank, tmp_path, capsys):

@@ -27,9 +27,7 @@ measured woofers. Its `--help` carries the inputs.
 ## Fields and bounds
 
 `jts-tune schema rear_calibration --detail` prints every field, type
-and range a candidate may carry. The playbook's generated
-[Current bounds](tuning-playbook.md#current-bounds) block lists the same Rear
-rows. `read_rear_calibration` also reads the `acoustic_targets` case and the
+and range a candidate may carry. `read_rear_calibration` also reads the `acoustic_targets` case and the
 `fir` rear mode, which a candidate cannot carry; its code owns their fields.
 
 The schema does not state these meanings:
@@ -84,7 +82,7 @@ computation, not a measurement.
 
 **MEASURED:** the front/rear/both pair take reports `rear_polarity` and
 `arrival_gap` in `crossover_v2/rear_views.py`. Measured tunes exist; see the
-[playbook's Rear chapter](tuning-playbook.md#rear) for results and their limits.
+Skill's [cardioid page](../jasper/skills/jts-tuning/reference/cardioid.md) for results and their limits.
 
 **MODEL ONLY:** the CAD ideal target remains an acoustic model, not a
 measured driver transfer or proof that its source-motion weights give the

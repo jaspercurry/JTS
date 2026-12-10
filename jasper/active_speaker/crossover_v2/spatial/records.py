@@ -108,7 +108,7 @@ def phase_composition(analysis: Any, *, protection_emitted: bool) -> str:
     ``""`` (unstated) wherever the question was not put: a CHECK or VERIFY
     capture, whose analyzer never composes, and a box that emitted no
     protection. Both would otherwise read as ``protection_retained``, a
-    contamination claim true of neither (docs/tuning-methodology.md §4 step 1).
+    contamination claim true of neither (ADR-0319).
 
     ``protection_emitted`` is the SESSION's fact (whether the capture graph
     carried a protective high-pass) and is not derivable from the analysis.
