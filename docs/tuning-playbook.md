@@ -529,7 +529,7 @@ Keep the cabinet at its wall.
 2. Read the seed: `schema rear_calibration --round <pair-round> --detail` carries it as `seed`, or a gap that names why there is none and is not a document to copy. Preview it, with no sound:
    `sudo /opt/jasper/.venv/bin/jts-tune check <seed-doc> --preview --round <pair-round>`.
    Only if it misses, add `--vary '<path>=<value>,<value>' --out-dir <variants-dir>` and take the best variant.
-   Compose it (its `base` is `saved`):
+   Compose it (it names no `base`: the tuning base):
    `sudo /opt/jasper/.venv/bin/jts-tune save <doc> --round <pair-round>`.
 3. Trial it at the seats: `sudo /opt/jasper/.venv/bin/jts-tune measure --tune <seed-fp>`, then `jts-tune wait`, plays `rear/seat`,
    the base and the seed at three seats with bass and room off. On a first build the base plays no rear
@@ -542,7 +542,7 @@ Keep the cabinet at its wall.
 4. When the seed won, its set is the in-room base: its takes played bass and room off, and ADR-0437
    (#6227 B3b, staleness per set) keeps it current after the apply. Join the chosen candidate to
    `packet["sets"]` by `candidate_id`, then to `packet["room"]` and `packet["bass"]` by `set_id`. Write the
-   in-room document (room, and bass if wanted; its `base` is `saved`), then preview and compose it on that set:
+   in-room document (room, and bass if wanted; it names no `base`), then preview and compose it on that set:
    `sudo /opt/jasper/.venv/bin/jts-tune save <room-doc> --round <seat-round> --set <chosen-set-id>`.
    When rear off won, the in-room round first measures the speaker as applied
    (`sudo /opt/jasper/.venv/bin/jts-tune measure --program room`, then `jts-tune wait`); compose on its base set.

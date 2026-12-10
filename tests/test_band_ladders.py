@@ -138,7 +138,7 @@ def test_band_payloads_name_the_registry_edges(builder, ladder, rows_key, edge_k
         payload = request.getfixturevalue("direct_only_report")
     elif builder == "gate_sweep_cli":
         root = request.getfixturevalue("gate_sweep_round")
-        assert tune.main(["view", "sweep", "--scope", "round", str(root), "--rungs-ms", "5", "20"]) == 0
+        assert tune.main(["view", "sweep", "--scope", "round", "--round", str(root), "--rungs-ms", "5", "20"]) == 0
         payload = json.loads(capsys.readouterr().out)
     elif builder in ("replay", "bass_replay"):
         manifests = {}

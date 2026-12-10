@@ -92,7 +92,7 @@ def room_round(tmp_path):
 def test_room_views_disclose_spatial_support(tmp_path, capsys, n_positions, sufficient, reason):
     round_dir = bank_seat_round(tmp_path, magnitudes_db=_cube()[:n_positions])
     support = {"n_positions": n_positions, "sufficient": sufficient, "reason": reason}
-    median = _run(capsys, ["room", str(round_dir)])
+    median = _run(capsys, ["room", "--round", str(round_dir)])
     doc = json.loads((round_dir / "room.json").read_text())["median"]
     features = json.loads((round_dir / "room.json").read_text())["persistence"]
 
@@ -142,7 +142,7 @@ def test_room_band_follows_coverage_and_support_counts_positions(tmp_path, floor
 def test_room_persistence_counts_what_holds_across_the_cube(tmp_path: Path, capsys) -> None:
     round_dir = bank_seat_round(tmp_path, magnitudes_db=_cube())
 
-    _run(capsys, ["room", str(round_dir)])
+    _run(capsys, ["room", "--round", str(round_dir)])
     doc = json.loads((round_dir / "room.json").read_text())["persistence"]
     by_kind = {feature["kind"]: feature for feature in doc["features"]}
     assert set(by_kind) == {"dip", "peak"}
@@ -156,7 +156,7 @@ def test_room_persistence_counts_what_holds_across_the_cube(tmp_path: Path, caps
 def test_a_round_with_no_seat_takes_is_refused_by_name(tmp_path: Path, capsys) -> None:
     round_dir = bank_measure_round(tmp_path)
 
-    code = tune.main(["view", "room", str(round_dir)])
+    code = tune.main(["view", "room", "--round", str(round_dir)])
 
     assert code == round_views.EXIT_REFUSED
     assert json.loads(capsys.readouterr().out)["code"] == room.REFUSE_NO_SEAT_TAKES
@@ -187,7 +187,7 @@ def test_the_ceiling_is_the_applied_tunes_trusted_floor_else_the_disclosed_fallb
         "artifact_schema_version": SCHEMA_VERSION, "kind": BASELINE_PROFILE_KIND, "status": "applied",
         "recomposition_snapshot": snapshot}))
 
-    ceiling = json.loads(Path(_run(capsys, ["room", str(round_dir)])["out"]).read_text())["ceiling"]
+    ceiling = json.loads(Path(_run(capsys, ["room", "--round", str(round_dir)])["out"]).read_text())["ceiling"]
 
     provenance = ceiling.pop("provenance")
     reason = provenance.pop("reason")
@@ -208,7 +208,7 @@ def test_room_views_accept_explicit_arm_positions_and_exclude_speaker_takes(tmp_
         record.pop("seat_offset_m")
         take_artifact_path(root, row.path).write_text(json.dumps(record))
     write_manifest(round_dir, program="room")
-    _run(capsys, ["room", str(round_dir)])
+    _run(capsys, ["room", "--round", str(round_dir)])
     result = json.loads((round_dir / "room.json").read_text())["median"]
     assert result["n_positions"] == 3
     assert result["window"] == "ungated"
@@ -236,8 +236,8 @@ def test_room_views_analyze_wired_takes_without_banked_curves(tmp_path, capsys, 
             assert result["n_positions"] == 3
     else:
         if view == "room-grade":
-            _run(capsys, ["room", str(root)])  # room-grade grades the document the room view writes
-        assert _run(capsys, [view, str(root)])["n_positions"] == 3
+            _run(capsys, ["room", "--round", str(root)])  # room-grade grades the document the room view writes
+        assert _run(capsys, [view, "--round", str(root)])["n_positions"] == 3
     median = json.loads((root / "room.json").read_text())["median"]
     assert median["n_positions"] == 3
     assert set(median["evidence"]["pose_keys"]) == {
@@ -258,12 +258,12 @@ def test_room_analysis_refusals_name_their_code(tmp_path, capsys, analyzed_room_
         result = round_views.run_bookkeeping("room", root)
         assert (result["status"], result["reason"]) == ("unavailable", code)
     elif view == "room":
-        assert tune.main(["view", view, str(root)]) == round_views.EXIT_REFUSED
+        assert tune.main(["view", view, "--round", str(root)]) == round_views.EXIT_REFUSED
         assert json.loads(capsys.readouterr().out)["code"] == code
     else:
-        tune.main(["view", "room", str(root)])  # the room view refuses, so no document is written to grade
+        tune.main(["view", "room", "--round", str(root)])  # the room view refuses, so no document is written to grade
         capsys.readouterr()
-        assert tune.main(["view", view, str(root)]) == round_views.EXIT_UNREADABLE
+        assert tune.main(["view", view, "--round", str(root)]) == round_views.EXIT_UNREADABLE
         result = json.loads(capsys.readouterr().out)
         assert (result["status"], result["code"]) == ("unreadable", round_views.REASON_UNREADABLE)
     assert not (root / "room.json").exists()
@@ -284,7 +284,7 @@ def test_room_document_sections_and_owners(room_round, capsys, geometry, walls, 
     inputs = round_inputs(root)
     selected = resolve_set(inputs)
     with patch.object(room_views, "applied_profile_source", wraps=room_views.applied_profile_source) as source:
-        result = _run(capsys, ["room", str(root), "--set", selected.set_id])
+        result = _run(capsys, ["room", "--round", str(root), "--set", selected.set_id])
     source.assert_called_once_with(inputs.applied_profile_path)
     document = json.loads(Path(result["out"]).read_text())
     assert set(document) == {"ceiling", "median", "spread_rms_db", "persistence", "limits", "incumbent",
@@ -339,7 +339,7 @@ def test_room_without_an_incumbent_discloses_null_and_reason(room_round, capsys,
     assert document["incumbent_reason"] == reason
     assert document["boundary_reason"] == "geometry_undeclared"
     (room_round / "room.json").write_text(json.dumps(document))
-    answer = _run(capsys, ["room-grade", str(room_round)])
+    answer = _run(capsys, ["room-grade", "--round", str(room_round)])
     assert answer["incumbent"] is None
     assert answer["incumbent_reason"] == reason
 
@@ -368,7 +368,7 @@ def test_room_grade_never_grades_a_set_against_itself(room_round, capsys):
     )
     assert document["incumbent"]["set_id"] == own
     (room_round / "room.json").write_text(json.dumps(document))
-    answer = _run(capsys, ["room-grade", str(room_round)])
+    answer = _run(capsys, ["room-grade", "--round", str(room_round)])
     assert answer["incumbent"] is answer["incumbent_set_id"] is None
     assert answer["incumbent_reason"] == "room_incumbent_set_unavailable"
 
@@ -377,7 +377,7 @@ def test_room_grade_never_grades_a_set_against_itself(room_round, capsys):
 def test_room_median_digest_tracks_only_the_measured_section(room_round, capsys, monkeypatch, change):
     inputs = round_inputs(room_round)
     selected = resolve_set(inputs)
-    argv = ["room", str(room_round), "--set", selected.set_id]
+    argv = ["room", "--round", str(room_round), "--set", selected.set_id]
     path = Path(_run(capsys, argv)["out"])
     before = json.loads(path.read_text())
     profile_path = room_round / "applied-profile.json"
@@ -411,7 +411,7 @@ def test_room_median_digest_tracks_only_the_measured_section(room_round, capsys,
 def test_room_with_unreadable_geometry(tmp_path, capsys):
     root = bank_seat_round(tmp_path)
     (root / "declared-geometry.json").write_text("{not json")
-    assert tune.main(["view", "room", str(root)]) == round_views.EXIT_UNREADABLE
+    assert tune.main(["view", "room", "--round", str(root)]) == round_views.EXIT_UNREADABLE
     assert json.loads(capsys.readouterr().out)["status"] == "unreadable"
 
 

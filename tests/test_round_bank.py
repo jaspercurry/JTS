@@ -536,7 +536,7 @@ def test_a_one_set_bass_round_is_re_run_where_the_bank_filed_its_view(tmp_path, 
     set_id = resolve_set(round_inputs(banked.path)).set_id
     filed, = (Path(row["out"]) for row in json.loads((banked.path / "packet.json").read_text())["artifacts"]["bass_views"])
     for flags in ([], ["--set", set_id]):
-        assert tune.main(["view", "bass", str(banked.path), *flags]) == 0
+        assert tune.main(["view", "bass", "--round", str(banked.path), *flags]) == 0
         assert Path(json.loads(capsys.readouterr().out)["out"]) == filed
 
 
@@ -831,7 +831,7 @@ def test_candidates_reads_every_pose_and_window_of_a_banked_trial(request, tmp_p
     view = json.loads((root / "frequency_view.json").read_text())
     for wav in root.rglob("*.wav"):
         wav.unlink()
-    assert tune.main(["view", "candidates", str(root)]) == 0
+    assert tune.main(["view", "candidates", "--round", str(root)]) == 0
     document = json.loads((root / "candidates.json").read_text())
     assert document["summary"]["candidates"] == list(candidates)
     assert (document["summary"]["poses"], document["summary"]["pairs"]) == (3, 18)

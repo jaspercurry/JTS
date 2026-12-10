@@ -651,7 +651,7 @@ def test_a_preview_written_to_a_file_is_one_side_of_compare(emitted_preview, tmp
     assert (answer["out"], answer["bytes"]) == (str(out), out.stat().st_size)
     assert json.loads(out.read_text())["schema"] == answer["schema"]
 
-    assert tune.main(["view", "compare", "--a-preview", str(out), args.round, "--b-set", "old", "--b-take", "old",
+    assert tune.main(["view", "compare", "--a-preview", str(out), "--round", args.round, "--b-set", "old", "--b-take", "old",
                              "--out", str(tmp_path / "compare.json")]) == 0
     compared = json.loads(capsys.readouterr().out)
     assert (compared["parameters"]["window_source"], compared["parameters"]["level_removed"]) == ("preview", True)

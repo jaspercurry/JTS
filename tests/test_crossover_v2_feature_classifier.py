@@ -385,7 +385,7 @@ def test_the_cli_gates_ms_flag_reaches_the_banked_artifact(tmp_path, capsys):
     """6.1: ``--gates-ms`` is not merely parsed -- it reaches classify_round."""
     bundle, _ = _bundle(tmp_path, _resonant_ir(+3.0))
     code = tune.main(["view", 
-        "classify-features", str(bundle),
+        "classify-features", "--round", str(bundle),
         "--at", str(RESONANCE_HZ),
         "--gates-ms", "3", "--gates-ms", "9", "--gates-ms", "11",
     ])
@@ -401,7 +401,7 @@ def test_a_single_rung_ladder_refuses_the_ladder_by_name_and_still_classifies(
     """One rung compares with nothing, and that costs the window verdict only."""
     bundle, _ = _bundle(tmp_path, _resonant_ir(+3.0))
     code = tune.main(["view", 
-        "classify-features", str(bundle),
+        "classify-features", "--round", str(bundle),
         "--at", str(RESONANCE_HZ), "--gates-ms", "7",
     ])
     assert code == cli.EXIT_OK
@@ -739,7 +739,7 @@ def test_each_way_to_reach_no_kept_take_refuses_under_its_own_name(tmp_path, cap
     elif manifest is None:
         next(bundle.glob("evidence/v1/artifacts/crossover_v2/*/run_manifest.json")).unlink()
 
-    assert tune.main(["view", "classify-features", str(bundle)]) == cli.EXIT_REFUSED
+    assert tune.main(["view", "classify-features", "--round", str(bundle)]) == cli.EXIT_REFUSED
     answer = json.loads(capsys.readouterr().out)
     assert answer["code"] == expected
     assert answer["evidence"]["phases_seen"] == dict.fromkeys(phases, 1)
@@ -1046,7 +1046,7 @@ def test_the_cli_reads_banked_lateral_poses_into_persistence(tmp_path, capsys):
         )
     write_bundle_manifest(bundle, selected={"lateral_00_a02"})
     code = tune.main(
-        ["view", "classify-features", str(bundle), "--at", str(RESONANCE_HZ)]
+        ["view", "classify-features", "--round", str(bundle), "--at", str(RESONANCE_HZ)]
     )
     assert code == cli.EXIT_OK
     banked = _filed(capsys.readouterr().out)
@@ -1225,7 +1225,7 @@ def test_a_quiet_delayed_copy_stays_minimum_phase():
 
 def test_the_cli_files_the_verdict_where_the_packet_reads_it(tmp_path, capsys):
     bundle, _ = _bundle(tmp_path, _resonant_ir(+3.0))
-    code = tune.main(["view", "classify-features", str(bundle)])
+    code = tune.main(["view", "classify-features", "--round", str(bundle)])
     assert code == cli.EXIT_OK
     answer = json.loads(capsys.readouterr().out)
     banked = json.loads(Path(answer["out"]).read_text())
@@ -1246,7 +1246,7 @@ def test_the_cli_files_the_verdict_where_the_packet_reads_it(tmp_path, capsys):
 def test_a_refusal_exits_two_and_banks_nothing(tmp_path, capsys):
     """A refusal must not leave a file a later reader would act on."""
     bundle, _ = _bundle(tmp_path, _flat_ir())
-    code = tune.main(["view", "classify-features", str(bundle)])
+    code = tune.main(["view", "classify-features", "--round", str(bundle)])
     assert code == cli.EXIT_REFUSED
     assert not list(tmp_path.rglob(f"*{CLASSIFICATION_ARTIFACT}"))
     payload = json.loads(capsys.readouterr().out)
@@ -1259,7 +1259,7 @@ def test_failed_controls_exit_zero_and_bank_their_own_disclosure(
     """The round is not the casualty of its own known-answer check."""
     monkeypatch.setattr(fx.controls, "CONTROL_MAX_FALSE_POSITIVE_US", 0.0)
     bundle, _ = _bundle(tmp_path, _resonant_ir(+3.0))
-    code = tune.main(["view", "classify-features", str(bundle)])
+    code = tune.main(["view", "classify-features", "--round", str(bundle)])
     assert code == cli.EXIT_OK
     captured = capsys.readouterr()
     banked = _filed(captured.out)
@@ -1276,6 +1276,6 @@ def test_a_leaf_directory_is_not_a_readable_round(tmp_path, capsys):
     bundle, _ = _bundle(tmp_path, _flat_ir())
     leaf = bundle / "impulses"
     assert leaf.is_dir()
-    code = tune.main(["view", "classify-features", str(leaf)])
+    code = tune.main(["view", "classify-features", "--round", str(leaf)])
     assert code == cli.EXIT_UNREADABLE
     assert json.loads(capsys.readouterr().out)["reason"] == cli.REASON_UNREADABLE

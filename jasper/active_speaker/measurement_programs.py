@@ -325,7 +325,7 @@ def run_purpose(banked: str | None) -> str:
 def run_purposes(banked: str) -> tuple[str, ...]:
     """The purposes of a run manifest's preset, its program's first."""
     try:
-        return preset(banked).purposes
+        return _registered(banked).purposes
     except UnknownPresetError:
         return (run_purpose(banked),)
 
@@ -680,17 +680,23 @@ def available_presets() -> tuple[str, ...]:
     return tuple(sorted(_PRESETS))
 
 
-def preset(name: str) -> Preset:
-    """The preset with this id (``rear/pair``); a bare program name (``rear``) is its program's first run: its
-    row's ``start`` (bass starts on the in-room round, ADR-0429), else the first of its presets in registry order."""
-    if (found := _PRESETS.get(name)) is not None:
-        return found
-    if start := next((row.start for row in _PROGRAM_SECTIONS if row.purpose == name and row.start), None):
-        return run_preset(*start)
-    found = next((row for preset_id, row in _PRESETS.items() if preset_id.partition("/")[0] == name), None)
+def _registered(name: str) -> Preset:
+    """The preset with this id (``rear/pair``); a bare program name (``rear``) is the
+    first of its presets in registry order."""
+    found = _PRESETS.get(name) or next(
+        (row for preset_id, row in _PRESETS.items() if preset_id.partition("/")[0] == name), None)
     if found is None:
         raise UnknownPresetError(name, available_presets())
     return found
+
+
+def preset(name: str) -> Preset:
+    """The preset with this id; a bare program name is its program's first run: its row's ``start`` (bass starts
+    on the in-room round, ADR-0429), else the first of its presets."""
+    if name not in _PRESETS and (start := next((row.start for row in _PROGRAM_SECTIONS
+                                                 if row.purpose == name and row.start), None)):
+        return run_preset(*start)
+    return _registered(name)
 
 
 def first_plan(program: str) -> Preset:

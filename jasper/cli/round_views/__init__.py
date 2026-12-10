@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import argparse
+from typing import Any
 from functools import partial
 from importlib import import_module
 from pathlib import Path
@@ -78,6 +79,23 @@ _FAMILIES = tuple(import_module(f".{name}", __name__) for name in (
 NO_STATE_VERBS = ("view", "dsp-replay", "dsp-levels")
 
 
+#: A view's round, named as every other verb names a round: ``--round``; a second round ``--b-round``.
+_ROUND_FLAGS = {"round_dir": "--round", "bundle_dir": "--round", "round_dirs": "--round", "source_a": "--round",
+                "source_b": "--b-round"}
+
+
+class _RoundFlags(argparse.ArgumentParser):
+    """A view's parser: a family's round positional is taken as its flag."""
+
+    def add_argument(self, *names: Any, **kwargs: Any) -> argparse.Action:
+        if len(names) == 1 and (flag := _ROUND_FLAGS.get(names[0])):
+            required = kwargs.get("nargs") != "?"
+            if not required:
+                del kwargs["nargs"]
+            return super().add_argument(flag, dest=names[0], required=required, **kwargs)
+        return super().add_argument(*names, **kwargs)
+
+
 def add_parser(sub: argparse._SubParsersAction, *, resolve_rounds: bool = True) -> None:
     """The ``view`` verb: each view by name, and with no name the list of them."""
     parser = sub.add_parser(
@@ -108,7 +126,8 @@ def add_parser(sub: argparse._SubParsersAction, *, resolve_rounds: bool = True) 
         ),
     )
     add_list_arguments(parser)
-    views = parser.add_subparsers(dest="command", metavar="<name>")
+    views = parser.add_subparsers(dest="command", metavar="<name>", 
+                                  parser_class=type("_ViewParser", (_RoundFlags, type(parser)), {}))
     parser.set_defaults(command="view")
 
     for family in _FAMILIES:
