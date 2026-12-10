@@ -84,6 +84,7 @@ def _read(raw, **overrides):
     kwargs = {
         "declared_floor_hz": DECLARED_FLOOR_HZ,
         "lower_driver_ceiling_hz": LOWER_CEILING_HZ,
+        "upper_driver_band_low_hz": None,
         "minimum_slope_db_per_octave": DECLARED_SLOPE,
         "beaming_ceiling_hz": None,
     }

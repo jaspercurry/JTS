@@ -70,7 +70,7 @@ from tests.active_speaker_fixtures import (
 )
 from jasper.active_speaker.crossover_v2.contract_short import short_section
 from jasper.active_speaker.crossover_v2.prescription_document import (
-    SECTION_PROGRAMS, PrescriptionEvidence, judge_prescription_document,
+    SECTION_PROGRAMS, PrescriptionEvidence, judge_prescription_document, judge_topology,
 )
 from jasper.active_speaker.crossover_v2.corner_admissibility import recornered_preset
 from jasper.active_speaker.candidate_bank import BankedCandidate, publish_authored_candidate
@@ -84,10 +84,10 @@ PLAIN_PROGRAMS = programs_for_topology(mono_output_topology())
 
 
 @pytest.mark.parametrize("layout,rear,digest", [
-    ("mono", False, "50df1d43e2b82a60782be32fb2d61711449ee0c1970e203e258b82d66664fbc9"),
-    ("mono", True, "c0116544d236e9e09ae38ed963c74a1b788e86ca26858117410b75e33c3e71c2"),
-    ("stereo", False, "84113ffb767fa753d009d946ec02af17e346280079582f44619a319f5d948a16"),
-    ("stereo", True, "a42e0fed30127e60baa26c6baf00ab4df7696b1e1b109af33130b869c4ccead6"),
+    ("mono", False, "49827d8f49eb29de7020f0e92e4d95a4d4d1ad56a5010cca8597d932ef55431b"),
+    ("mono", True, "6ddbd2467c48a5d24b696f16565f6a5c40aca387d204eb63b5aa81c8d6a39c71"),
+    ("stereo", False, "ccc050620d8684c0cbf0d30ad2ff2b8ae6fa08c7d1b6b9fe7afe9231478a2962"),
+    ("stereo", True, "1a0d9686b528fa2d7831fd7a0bfaaad4c884aff0296a9dd8a6ddc05180730b15"),
 ])
 def test_contracts_publish_only_the_boxes_programs(round_bank, monkeypatch, capsys, layout, rear, digest):
     preset = _rear_pair(layout)[0].to_dict() if rear else _two_way_preset(layout)
@@ -253,31 +253,16 @@ def test_speaker_limits_come_from_the_declared_hardware_and_round(round_bank):
     assert speaker["alignment"]["bounds"]["lobe_us"] == alignment.half_period_us(corner)
     # The ceiling is the band owner's woofer top: its declared protective low-pass, not its band (ADR-0470).
     assert (speaker["topology"]["bounds"]["fc_floor_hz"], speaker["topology"]["advisory_thresholds"]) == (
-        1000.0, {"fc_ceiling_hz": 3000.0})
+        1000.0, {"fc_ceiling_hz": 3000.0, "tweeter_band_low_hz": 1000.0})
     assert speaker["topology"]["bounds"]["supported_orders"] == sorted(topology.SUPPORTED_LR_ORDERS)
     assert speaker["topology"]["bounds"]["base"] == {"fc_hz": corner, "order": preset.crossover_regions[0].order}
 
 
-@pytest.mark.parametrize("recommended,bands,preset_floor,floor,woofer_band", [
-    (1800.0, [1500.0, 1500.0], 1800.0, 1800.0, [40, 5000]),
-    (1500.0, [2000.0, 2000.0], 1500.0, 2000.0, [40, 5000]),
-    (None, [1500.0, 1500.0], None, 1500.0, [40, 5000]),
-    (1800.0, [None, None], 1800.0, None, [40, 5000]),
-    (1800.0, [1500.0, None], 1800.0, None, [40, 5000]),
-    (1800.0, [None, 1500.0], 1800.0, None, [40, 5000]),
-    (None, [1500.0, 1500.0], 2500.0, 2500.0, [40, 5000]),
-    (None, [1800.0, 1500.0], None, 1800.0, [40, 5000]),
-    (1800.0, [1500.0, 1500.0], 1800.0, 1800.0, None),
-], ids=["recommended-above-band", "band-above-recommended", "band-only", "no-tweeter-band",
-        "second-tweeter-band-unreadable", "first-tweeter-band-unreadable", "stale-round-draft", "two-tweeter-targets",
-        "no-woofer-band"])
-def test_the_crossover_floor_is_the_tweeter_band_raised_to_the_gates_floor(
-        recommended, bands, preset_floor, floor, woofer_band):
-    """ADR-0468: ``schema`` prints the floor the door refuses below, never below the emit gate's (the hard limit).
-    Every tweeter target's band is required: without one the section is unavailable and every corner is refused."""
+def _floor_contract(recommended, bands, preset_floor, woofer_band=(40, 5000)) -> tuple[dict, ActiveSpeakerPreset]:
+    """The topology contract of a stereo 2-way whose tweeter targets declare ``recommended`` and these band edges."""
     box = _active_topology("stereo", "active_2_way")
     tweeter = {"role": "tweeter", **({"recommended_highpass_hz": recommended} if recommended else {})}
-    woofer = {"role": "woofer", **({"measurement_band_hz": woofer_band} if woofer_band else {})}
+    woofer = {"role": "woofer", **({"measurement_band_hz": list(woofer_band)} if woofer_band else {})}
     rows = bind_role_rows(box, [woofer, tweeter])
     for row, low in zip((row for row in rows if row["role"] == "tweeter"), bands):
         if low is not None:
@@ -286,29 +271,75 @@ def test_the_crossover_floor_is_the_tweeter_band_raised_to_the_gates_floor(
     raw["drivers"]["tweeter"]["protection_highpass_floor_hz"] = preset_floor
     preset = ActiveSpeakerPreset.from_mapping(raw)
     draft = design_draft_view(build_design_draft(box, manual_settings={"drivers": rows}))
-    contract = prescription_contracts(programs=("speaker",), candidate=_candidate(preset=preset).to_dict(),
-                                      draft=draft)["speaker"]["topology"]
+    return prescription_contracts(programs=("speaker",), candidate=_candidate(preset=preset).to_dict(),
+                                  draft=draft)["speaker"]["topology"], preset
+
+
+def _door(contract: dict, fc_hz: float, order: int = 4) -> str | list[str]:
+    """The door's refusal code, else the codes of its advisories."""
+    try:
+        pin = judge_topology({"kind": topology.TOPOLOGY_PRESCRIPTION_KIND, "artifact_schema_version": 1,
+                              "fc_hz": fc_hz, "order": order}, contract, way_count=2)
+    except topology.TopologyPrescriptionRefused as exc:
+        return exc.reason
+    return [advisory.code for advisory in pin.advisories]
+
+
+@pytest.mark.parametrize("recommended,bands,preset_floor,floor,band_low,woofer_band", [
+    (1800.0, [1500.0, 1500.0], 1800.0, 1800.0, 1800.0, [40, 5000]),
+    (1500.0, [2000.0, 2000.0], 1500.0, 1500.0, 2000.0, [40, 5000]),
+    (None, [1500.0, 1500.0], None, 1500.0, 1500.0, [40, 5000]),
+    (1800.0, [None, None], 1800.0, None, None, [40, 5000]),
+    (1800.0, [1500.0, None], 1800.0, None, None, [40, 5000]),
+    (1800.0, [None, 1500.0], 1800.0, None, None, [40, 5000]),
+    (None, [1500.0, 1500.0], 2500.0, 2500.0, 1500.0, [40, 5000]),
+    (None, [1800.0, 1500.0], None, 1800.0, 1800.0, [40, 5000]),
+    (1800.0, [1500.0, 1500.0], 1800.0, 1800.0, 1800.0, None),
+], ids=["recommended-above-band", "band-above-recommended", "band-only", "no-tweeter-band",
+        "second-tweeter-band-unreadable", "first-tweeter-band-unreadable", "stale-round-draft", "two-tweeter-targets",
+        "no-woofer-band"])
+def test_the_crossover_floor_is_the_gates_floor_else_the_tweeter_band(
+        recommended, bands, preset_floor, floor, band_low, woofer_band):
+    """ADR-0471: ``schema`` prints the floor the door refuses below: the emit gate's (the hard limit) when one is
+    declared, else the tweeter band's low edge. Every tweeter target's band is required: without one the section is
+    unavailable and every corner is refused."""
+    contract, preset = _floor_contract(recommended, bands, preset_floor, woofer_band)
     assert (contract["status"], contract["bounds"]["fc_floor_hz"]) == ("available" if floor else "unavailable", floor)
+    assert contract["advisory_thresholds"]["tweeter_band_low_hz"] == band_low
     assert (contract["advisory_thresholds"]["fc_ceiling_hz"] is None) is (woofer_band is None)
-
-    def door(fc_hz: float) -> str | None:
-        try:
-            topology.read_topology_prescription(
-                {"kind": topology.TOPOLOGY_PRESCRIPTION_KIND, "artifact_schema_version": 1, "fc_hz": fc_hz, "order": 4},
-                declared_floor_hz=contract["bounds"]["fc_floor_hz"],
-                lower_driver_ceiling_hz=contract["advisory_thresholds"]["fc_ceiling_hz"],
-                minimum_slope_db_per_octave=contract["bounds"]["minimum_slope_db_per_octave"],
-                beaming_ceiling_hz=None, way_count=2)
-        except topology.TopologyPrescriptionRefused as exc:
-            return exc.reason
-        return None
-
     if floor is None:
         assert contract["reason"] == topology.TOPOLOGY_MALFORMED
-        assert {door(fc_hz) for fc_hz in (1800.0, 2500.0, 6000.0)} == {topology.TOPOLOGY_MALFORMED}
+        assert {_door(contract, fc_hz) for fc_hz in (1800.0, 2500.0, 6000.0)} == {topology.TOPOLOGY_MALFORMED}
         return
-    assert (door(floor - 1.0), door(floor)) == (FC_REJECT_BELOW_DECLARED_FLOOR, None)
+    assert _door(contract, floor - 1.0) == FC_REJECT_BELOW_DECLARED_FLOOR
+    assert topology.TOPOLOGY_BELOW_UPPER_DRIVER_BAND not in _door(contract, max(floor, band_low))
     _assert_tweeter_crossover_honours_declared_floor(recornered_preset(preset, fc_hz=floor))
+
+
+_BAND = topology.TOPOLOGY_BELOW_UPPER_DRIVER_BAND
+
+
+@pytest.mark.parametrize("recommended,corner_hz,expected", [
+    (1500.0, 1499.0, FC_REJECT_BELOW_DECLARED_FLOOR),
+    (1500.0, 1500.0, [_BAND]),
+    (1500.0, 1750.0, [_BAND]),
+    (1500.0, 1999.0, [_BAND]),
+    (1500.0, 2000.0, []),
+    (1500.0, 2500.0, []),
+    (None, 1750.0, FC_REJECT_BELOW_DECLARED_FLOOR),
+    (None, 2000.0, []),
+], ids=["below-minimum", "at-minimum", "between", "just-below-band", "at-band", "above-band", "no-minimum-between",
+        "no-minimum-at-band"])
+def test_a_corner_below_the_band_edge_and_at_or_above_the_minimum_is_advised(recommended, corner_hz, expected):
+    """ADR-0471: band edge 2000 Hz; the door refuses only below the typed minimum crossover, as the emit gate does."""
+    contract, preset = _floor_contract(recommended, [2000.0, 2000.0], recommended)
+    assert _door(contract, corner_hz) == expected
+    if expected == [_BAND]:
+        _assert_tweeter_crossover_honours_declared_floor(recornered_preset(preset, fc_hz=corner_hz))
+        pin = judge_topology({"kind": topology.TOPOLOGY_PRESCRIPTION_KIND, "artifact_schema_version": 1,
+                              "fc_hz": corner_hz, "order": 4}, contract, way_count=2)
+        assert pin.to_dict()["advisories"] == [{"code": _BAND, "section": "topology", "at": {"fc_hz": corner_hz},
+                                                "value": corner_hz, "limit": 2000.0, "unit": "Hz"}]
 
 
 def _topology_contract(slopes=(None, None), tops=(5000.0, 5000.0)) -> dict:
@@ -343,17 +374,7 @@ def test_a_roles_minimum_slope_is_the_steepest_that_any_of_its_targets_declares(
     contract = _topology_contract(slopes)
 
     def door(order: int) -> str | None:
-        try:
-            topology.read_topology_prescription(
-                {"kind": topology.TOPOLOGY_PRESCRIPTION_KIND, "artifact_schema_version": 1, "fc_hz": 2500.0,
-                 "order": order},
-                declared_floor_hz=contract["bounds"]["fc_floor_hz"],
-                lower_driver_ceiling_hz=contract["advisory_thresholds"]["fc_ceiling_hz"],
-                minimum_slope_db_per_octave=contract["bounds"]["minimum_slope_db_per_octave"],
-                beaming_ceiling_hz=None, way_count=2)
-        except topology.TopologyPrescriptionRefused as exc:
-            return exc.reason
-        return None
+        return _door(contract, 2500.0, order) or None
 
     assert (contract["bounds"]["minimum_slope_db_per_octave"], door(2), door(4)) == (minimum, lr2, lr4)
 
