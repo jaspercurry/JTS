@@ -30,9 +30,15 @@ from jasper.active_speaker.branch_chain import (
     chain_response,
     crossover_response_db,
     _evaluation_grid,
+    radiating_band_hz,
 )
 from jasper.active_speaker.crossover_v2 import driver_prescription as dp
 from jasper.active_speaker.crossover_v2._prescription_common import SECTION_PRESCRIPTION_MAX_BYTES
+from jasper.active_speaker.branch_target import SIGNIFICANT_GAIN_DB, STOPBAND_GAIN_MARGIN_OCTAVES, branch_target
+from jasper.active_speaker.linearization_envelope import compose_envelope
+from jasper.active_speaker.linearization_fit import FitVocabulary, fit_driver_linearization
+from jasper.audio_measurement.program_analysis import DriverResponse
+from jasper.platform.biquad import EVALUABLE_HZ_MIN
 from jasper.active_speaker.crossover_v2.blend_prescription import (
     PRESCRIPTION_KIND,
     PRESCRIPTION_SCHEMA_VERSION,
@@ -283,6 +289,8 @@ def packet_incumbent_linearization(
 
 
 SPEAKER_ROLES = ("woofer", "tweeter")
+#: The fixture's declared floors, read the way production reads them (ADR-0462).
+_FIXTURE_FLOORS = dp.driver_protection_floors_from_safety_profile(_draft()["driver_safety_profile"])
 
 
 def _gate(packet: dict[str, Any], document: Any, *, roles=SPEAKER_ROLES) -> Any:
@@ -292,6 +300,7 @@ def _gate(packet: dict[str, Any], document: Any, *, roles=SPEAKER_ROLES) -> Any:
         passbands_hz=packet_driver_passbands_hz(packet),
         incumbent_filters=packet_incumbent_linearization(packet),
         speaker_roles=roles,
+        protection_floors_hz=_FIXTURE_FLOORS,
     )
 
 
@@ -607,7 +616,8 @@ def test_the_response_format_states_every_bound_the_gate_applies():
     assert set(fmt["boosts"]["refusals"]) <= DRIVER_PRESCRIPTION_REFUSAL_REASONS
     # The declared band is a boost-only bar (ADR-0367), so the block a boost's
     # author reads is where it has to be named.
-    assert set(fmt["boosts"]["refusals"]) == {dp.FILTER_OUTSIDE_PASSBAND, dp.PASSBAND_UNAVAILABLE}
+    assert set(fmt["boosts"]["refusals"]) == {
+        dp.FILTER_OUTSIDE_PASSBAND, dp.PASSBAND_UNAVAILABLE, dp.GAIN_BELOW_PROTECTION_FLOOR}
     # …and all ELEVEN retired slugs are gone from the module entirely, not
     # merely from this block: a prescriber that could still read
     # `driver_feature_not_boostable` in `refusal_reasons` would satisfy a bar
@@ -803,7 +813,8 @@ def test_the_declared_band_bounds_a_boost_and_discloses_a_cut(filters, passbands
     """
     document = _document(filters, {"packet_fingerprint": "fp"}, pinned_trim_db=pins)
     args = dict(packet_fingerprint="fp", passbands_hz=passbands,
-                incumbent_filters={"tweeter": INCUMBENT_TWEETER}, speaker_roles=SPEAKER_ROLES)
+                incumbent_filters={"tweeter": INCUMBENT_TWEETER}, speaker_roles=SPEAKER_ROLES,
+                protection_floors_hz=_FIXTURE_FLOORS)
     if reason is not None:
         with pytest.raises(BlendPrescriptionRefused) as excinfo:
             read_driver_prescription(document, **args)
@@ -812,6 +823,134 @@ def test_the_declared_band_bounds_a_boost_and_discloses_a_cut(filters, passbands
     receipt = read_driver_prescription(document, **args).to_dict()
     assert receipt["cuts_outside_passband"] == outside
     assert receipt["pinned_trim_db"] == pins
+
+
+_FLOOR_HZ = TWEETER_BAND[0]
+_LIMIT_HZ = _FLOOR_HZ * 2.0 ** -STOPBAND_GAIN_MARGIN_OCTAVES
+
+
+def _shelf(kind: str, freq: float, gain: float, role: str = "tweeter") -> dict[str, Any]:
+    return {"role": role, "biquad_type": kind, "freq": freq, "gain": gain}
+
+
+def _judge_floor(filters: list[dict[str, Any]]) -> Any:
+    return read_driver_prescription(
+        _document(filters, {"packet_fingerprint": "fp"}), packet_fingerprint="fp", passbands_hz=_BANDS,
+        incumbent_filters=None, speaker_roles=SPEAKER_ROLES, protection_floors_hz=_FIXTURE_FLOORS)
+
+
+def _gain_at_limit_db(filters: list[dict[str, Any]]) -> float:
+    plain = [{k: v for k, v in f.items() if k != "role"} for f in filters]
+    return 20.0 * math.log10(abs(complex(chain_response(plain, np.array([_LIMIT_HZ]))[0])))
+
+
+#: The strict check's chain: a Q-1e6 cut on the limit frequency hid +1.15 dB from a sampling grid.
+_GRID_HIDER = [
+    _shelf("Lowshelf", 1775.9, -27.3), _boost(freq=2186.8, q=0.167, gain=32.3),
+    _boost(freq=2747.5, q=14.9, gain=35.4), _cut(freq=1057.1, q=20.6, gain=-32.1),
+    _cut(freq=990.1, q=213.6, gain=-27.8), _cut(freq=1131.37, q=1e6, gain=-35.0),
+    _cut(freq=1126.5, q=319.0, gain=-1.63), _shelf("Highshelf", 2147.6, 19.9),
+]
+
+
+@pytest.mark.parametrize(("filters", "reason", "bound_db"), [
+    pytest.param([_shelf("Lowshelf", _FLOOR_HZ, 30.0)], dp.GAIN_BELOW_PROTECTION_FLOOR, 30.0, id="lowshelf at floor"),
+    pytest.param([_boost(freq=_FLOOR_HZ, q=0.1, gain=30.0)], dp.GAIN_BELOW_PROTECTION_FLOOR, 29.36,
+                 id="wide bell at floor"),
+    pytest.param([_boost(freq=_FLOOR_HZ, q=1e-4, gain=30.0)], dp.GAIN_BELOW_PROTECTION_FLOOR, 30.0,
+                 id="widest bell at floor"),
+    pytest.param([_shelf("Highshelf", _FLOOR_HZ, 30.0)], dp.GAIN_BELOW_PROTECTION_FLOOR, 9.43,
+                 id="highshelf at floor"),
+    pytest.param([_boost(freq=2 * _FLOOR_HZ, q=0.5, gain=6.0)], dp.GAIN_BELOW_PROTECTION_FLOOR, 2.35,
+                 id="wide bell an octave up"),
+    pytest.param([_boost(freq=2 * _FLOOR_HZ, q=0.5, gain=6.0), _cut(freq=1000.0, q=0.7, gain=-4.0)],
+                 dp.GAIN_BELOW_PROTECTION_FLOOR, 2.35, id="cuts do not count"),
+    pytest.param(_GRID_HIDER, dp.GAIN_BELOW_PROTECTION_FLOOR, None, id="the strict check's grid hider"),
+    pytest.param([_boost(freq=2 * _FLOOR_HZ, q=1.0, gain=3.0)], None, 0.414, id="bell an octave up"),
+    pytest.param([_boost(freq=_FLOOR_HZ, q=8.0, gain=3.0)], None, 0.092, id="narrow bell on the inclusive edge"),
+    pytest.param([_shelf("Highshelf", 8000.0, 8.0)], None, 0.003, id="highshelf at 8 kHz"),
+    pytest.param([_cut(freq=f, q=1.0, gain=-6.0) for f in (2000.0, 3000.0, 5000.0, 9000.0)], None, None,
+                 id="cuts only"),
+    pytest.param([_boost(freq=_FLOOR_HZ - 0.1, q=8.0, gain=3.0)], dp.FILTER_OUTSIDE_PASSBAND, None,
+                 id="boost corner below floor: the corner test answers first"),
+])
+def test_the_protection_floor_is_judged_on_what_the_boosts_do(filters, reason, bound_db):
+    """ADR-0462: below floor ÷ 2^margin a protected role's boosts may gain at most the fit engine's
+    significant gain, bounded from the range's ends; cuts do not count; the corner test answers first."""
+    assert set(_FIXTURE_FLOORS) == {"tweeter"}
+    if reason is None:
+        assert _judge_floor(filters).filters
+        if bound_db is not None:
+            assert _gain_at_limit_db([f for f in filters if f["gain"] > 0.0]) == pytest.approx(bound_db, abs=0.002)
+        return
+    with pytest.raises(BlendPrescriptionRefused) as excinfo:
+        _judge_floor(filters)
+    assert excinfo.value.reason == reason
+    if reason == dp.GAIN_BELOW_PROTECTION_FLOOR:
+        evidence = excinfo.value.evidence
+        assert evidence["role"] == "tweeter"
+        assert (evidence["limit"], evidence["unit"]) == (SIGNIFICANT_GAIN_DB, "dB")
+        assert evidence["value"] > SIGNIFICANT_GAIN_DB
+        assert evidence["below_hz"] == pytest.approx(_LIMIT_HZ)
+        if bound_db is not None:
+            assert evidence["value"] == pytest.approx(bound_db, abs=0.01)
+
+
+def test_whenever_the_door_accepts_the_chain_stays_under_the_limit():
+    """The bound really bounds: seeded random chains on the protected role, read on a dense grid."""
+    rng = np.random.default_rng(6462)
+    grid = np.geomspace(EVALUABLE_HZ_MIN, _LIMIT_HZ, 20000)
+
+    def corner() -> float:
+        return float(np.exp(rng.uniform(np.log(_FLOOR_HZ), np.log(20000.0))))
+
+    accepted = 0
+    for _ in range(300):
+        filters = [_shelf("Lowshelf", corner(), float(rng.uniform(-12.0, 1.0)))]
+        filters += [_boost(freq=corner(), q=float(np.exp(rng.uniform(np.log(0.1), np.log(50.0)))),
+                           gain=float(rng.uniform(-30.0, 8.0))) for _ in range(int(rng.integers(0, 5)))]
+        filters += [_shelf("Highshelf", corner(), float(rng.uniform(-6.0, 8.0)))]
+        try:
+            _judge_floor(filters)
+        except BlendPrescriptionRefused as exc:
+            assert exc.reason == dp.GAIN_BELOW_PROTECTION_FLOOR
+            continue
+        accepted += 1
+        plain = [{k: v for k, v in f.items() if k != "role"} for f in filters]
+        gain_db = 20.0 * np.log10(np.maximum(np.abs(np.asarray(chain_response(plain, grid))), 1e-300))
+        assert float(np.max(gain_db)) <= SIGNIFICANT_GAIN_DB + 1e-6
+    assert 50 < accepted < 300
+
+
+def test_a_role_with_no_declared_floor_keeps_the_corner_test_alone():
+    """A woofer's baffle-step low shelf lifts 20 Hz and is accepted: it declares no protective high-pass."""
+    assert "woofer" not in _FIXTURE_FLOORS
+    assert _judge_floor([_shelf("Lowshelf", 300.0, 3.0, role="woofer")]).prescription_class == "boost"
+
+
+def test_a_set_the_fit_engine_admits_passes_the_floor():
+    """The door judges boosts alone, as the engine does, on a lower edge (the declared floor) at or
+    below the engine's (the crossover's radiating edge), so an engine-admitted set is not refused."""
+    freqs = np.linspace(100.0, 22_000.0, 4096)
+    sections = (CrossoverSection(fc_hz=_FLOOR_HZ, order=4, highpass=True),)
+    db = crossover_response_db(freqs, sections) - 6.0 * np.exp(-0.5 * (np.log2(freqs / 2200.0) / 0.2) ** 2)
+
+    def response(repeats: tuple[DriverResponse, ...] = ()) -> DriverResponse:
+        return DriverResponse(role="tweeter", freqs_hz=freqs, magnitude_db=db,
+                              complex_tf=(10.0 ** (db / 20.0)).astype(complex), gating={}, snr=None,
+                              validity_floor_hz=140.0, repeat_responses=repeats)
+
+    resp = response((response(), response()))
+    envelope = compose_envelope("tweeter", resp, excited_band_hz=(900.0, 20000.0), mic_tier="reference",
+                                driver_class="unknown")
+    fit = fit_driver_linearization(resp, envelope, vocabulary=FitVocabulary(allow_boost=True),
+                                   radiating_band_hz=radiating_band_hz(sections),
+                                   target=branch_target(sections, envelope.freqs_hz))
+    filters = [{"role": "tweeter", **f.to_dict()} for f in fit.filters]
+    assert [f for f in filters if f["gain"] > 0.0], "the fixture must boost near the floor"
+    assert radiating_band_hz(sections)[0] >= _FLOOR_HZ
+    assert _gain_at_limit_db([f for f in filters if f["gain"] > 0.0]) == pytest.approx(0.200, abs=0.01)
+    assert _judge_floor(filters).prescription_class == "boost"
 
 
 def test_a_composed_cut_past_the_retired_ceiling_is_admitted(packet, tmp_path):
@@ -1957,6 +2096,7 @@ def test_the_driver_filter_list_parses_to_this_or_refuses_with_this_code(filters
         return read_driver_prescription(
             _document(filters, {"packet_fingerprint": "fp"}), packet_fingerprint="fp",
             passbands_hz=_BANDS, incumbent_filters=None, speaker_roles=SPEAKER_ROLES,
+            protection_floors_hz=_FIXTURE_FLOORS,
         )
     if isinstance(expected, str):
         with pytest.raises(BlendPrescriptionRefused) as excinfo:

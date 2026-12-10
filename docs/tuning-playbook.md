@@ -659,6 +659,7 @@ Speaker
 | driver.advisory.filters_per_role | 8 | count | contract.speaker.driver.advisory_thresholds.max_filters_per_role |
 | driver.shelf_rule | "leading a role's chain, or -- a Highshelf only -- ending it after a Lowshelf lead. Anywhere else the emitter cannot name the filter and the document is refused. Peaking sits anywhere" | rule | contract.speaker.driver.bounds.shelf_rule |
 | driver.shelf_Q | 0.7071067811865475 | Q | contract.speaker.driver.bounds.shelf_q |
+| driver.boost_gain_below_protection_floor | {"floors_hz":{},"max_gain_db":0.5,"margin_octaves":0.5,"rule":"for a role with a declared protective high-pass, its boosts together may gain at most 0.5 dB anywhere below its band's lower edge moved down 0.5 octave, judged as each bell and high shelf's gain there plus each low shelf's full gain (ADR-0462). A wide boost near the floor lifts the range below it: narrow the bell or lower its gain","cuts":"cuts do not count in that sum: a cut cannot make room for a boost below the protection floor"} | dB, octaves | contract.speaker.driver.bounds.boost_gain_below_protection_floor |
 | driver.declared_tilt | {"type":"number","minimum":-3.0,"maximum":3.0} | dB/octave | contract.speaker.driver.schema.properties.declared_tilt_db_per_octave |
 | blend.shape.freq | [1.0,23995.2] | Hz | contract.speaker.blend.bounds.freq_hz |
 | blend.shape.Q | [0.0001,1000000.0] | Q | contract.speaker.blend.bounds.q_range |
