@@ -15,7 +15,7 @@ belongs in Git, issues, pull requests, and
 - Run the full operator flow on hardware: establish the measurement level,
   capture the position set, inspect the banked evidence, apply an accepted
   change explicitly, and verify the result. The current procedure is in the
-  [tuning operator runbook](docs/tuning-operator-runbook.md).
+  [tuning Skill](jasper/skills/jts-tuning/SKILL.md).
 - Fix only gaps shown by that run. Keep the captured bundle as evidence and
   keep the hardware constraints and measurement semantics unchanged.
 

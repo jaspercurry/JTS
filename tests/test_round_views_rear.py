@@ -593,7 +593,7 @@ def test_a_rear_round_packets_one_comparison_for_the_whole_batch(tmp_path, banke
 
 def test_the_front_guard_shows_a_narrow_dip_the_band_mean_hid(tmp_path, banked_candidates):
     """A 1.2 dB dip at 500 Hz in front, as the cancellation branch's delay dug on jts3 (#5404
-    item 4): the 350–700 Hz band mean reads it inside the playbook's 0.4 dB; its third octave does not."""
+    item 4): the 350–700 Hz band mean reads it inside 0.4 dB; its third octave does not."""
     dip = 1.2 * np.exp(-0.5 * (np.log2(SEAT_GRID_HZ / 500.0) / 0.1) ** 2)
     curves = {**_CURVES, BASE_CANDIDATE: (np.asarray(_CURVES[BASE_CANDIDATE]) - dip).tolist()}
     entry, = packet_of(rear_round(tmp_path, curves=curves))[0]["rear"]

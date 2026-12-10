@@ -9,7 +9,6 @@ import ast
 import asyncio
 import errno
 import importlib
-import importlib.util
 import json
 from collections.abc import Iterator, Mapping
 from dataclasses import replace
@@ -63,13 +62,7 @@ from tests.test_round_views_repeat import _mark_take as mark_take
 
 CLI_DIR = Path(_refusal.__file__).resolve().parent
 
-_MENU_SCRIPT = CLI_DIR.parents[1] / "scripts" / "generate-tuning-tool-menu.py"
-_spec = importlib.util.spec_from_file_location("generate_tuning_tool_menu", _MENU_SCRIPT)
-assert _spec is not None and _spec.loader is not None
-_menu = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(_menu)
-
-SHARED_RULE = _menu.TUNING_TOOL_MODULES
+SHARED_RULE = ("jasper.cli.tune",)
 
 
 #: The packages a tool's verbs live in, beside its own module.
@@ -606,7 +599,7 @@ _ANSWERED: dict[str, _Answered] = {}
 _VIEW_PARSER = tune.build_parser()._subparsers._group_actions[0].choices["view"]  # type: ignore[union-attr]
 
 
-@pytest.fixture(params=_menu._subcommand_names(_VIEW_PARSER))
+@pytest.fixture(params=tuple(_VIEW_PARSER._subparsers._group_actions[0].choices))  # type: ignore[union-attr]
 def view_answer(
     request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],

@@ -9,7 +9,7 @@
   15 → 30 mm level step within 0.15 dB. The model then predicted the live tune's front/back and
   seat response and fitted the rear stage now on trial on jts3
   ([scripts/cabinet-model/README.md](../../scripts/cabinet-model/README.md) has the numbers).
-  The toolbox is microphone-only ([measurement-loop doctrine](../measurement-loop-doctrine.md)),
+  The toolbox is microphone-only (measurement-loop doctrine (`docs/measurement-loop-doctrine.md`, deleted from HEAD; see 4eb31a356)),
   and Boundary Lab, the enclosure model and the solve live in the CAD repo on a Mac.
 - **Decision:** The cabinet model lives in `scripts/cabinet-model/` as laptop-side scripts,
   pointed to from the tuning runbook and the testing-tools index. It is optional: no speaker

@@ -17,7 +17,7 @@ document, which goes through the same judge → compose → apply gates as any o
   needs sources named `front` and `rear` facing +z and -z, a horizontal polar in
   `observations.json` whose origin sits on the cabinet's front face, and `../source-facts.json`
   with `cabinet.depth`.
-- **A calibrated measurement mic on the speaker** (the runbook's entry contract), a ruler, and a
+- **A calibrated measurement mic on the speaker** (registered with `jts-tune setup mic`), a ruler, and a
   quiet room. Turn off the fridge and the air conditioner for the low end.
 - **The repo venv on the laptop.** Run the tools from the repo root with `.venv/bin/python`, and
   keep every output under `captures/` (gitignored): the recordings are private and large. The
@@ -26,7 +26,7 @@ document, which goes through the same judge → compose → apply gates as any o
 ## Steps
 
 1. **Capture.** On the speaker, run the near-field preset, each woofer the cabinet declares alone at
-   15 and 30 mm ([the runbook's near-field section](../../docs/tuning-operator-runbook.md#near-field)):
+   15 and 30 mm:
    `sudo /opt/jasper/.venv/bin/jts-tune measure --program nearfield/each`, then `jts-tune wait` until it ends. Each
    placement levels itself to 80 dB at the mic under the unchanged 85 dB stop.
 
@@ -83,7 +83,7 @@ document, which goes through the same judge → compose → apply gates as any o
 6. **Design the rear stage (optional).** Measure the wall gap first; the fit depends on it. The
    document keeps the front chain at 0 dB and writes any branch gain above unity as the same flat
    boost on both rear branches (ADR-0327); the headroom charge pays for it. Then
-   judge, compose and apply the document with [the runbook's loop](../../docs/tuning-operator-runbook.md#the-loop),
+   judge, compose and apply the document with [the Skill's loop](../../jasper/skills/jts-tuning/SKILL.md#the-loop),
    and keep the old fingerprint to go back.
 
    ```bash

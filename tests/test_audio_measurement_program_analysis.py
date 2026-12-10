@@ -1946,7 +1946,7 @@ def test_alignment_anchor_resolves_below_one_sample(frac):
 
 
 def test_gcc_local_peak_snap_stays_near_anchor_despite_taller_far_peak():
-    """Wrong-peak regression (methodology §10, 2026-07-22): a TALLER correlation
+    """Wrong-peak regression (2026-07-22): a TALLER correlation
     peak planted ~200 µs from the anchor must NOT steer the selector — the
     radius-gated snap stays on the near-anchor local peak.
     """
@@ -1985,7 +1985,7 @@ def test_gcc_local_peak_snap_stays_near_anchor_despite_taller_far_peak():
 
 
 def test_gcc_local_peak_snap_heals_anchor_jitter():
-    """Anchor-jitter healing (methodology §10, 2026-07-22): the integer argmax
+    """Anchor-jitter healing (2026-07-22): the integer argmax
     anchor is ±1–2 samples unstable on back-to-back captures; snapping both to
     the SAME nearby correlation peak collapses that jitter.
     """
