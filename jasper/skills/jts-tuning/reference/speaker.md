@@ -1,6 +1,6 @@
 # Speaker stage: crossover, timing, trims, linearization
 
-This stage reads gated takes at the mark: only a gated take splits the
+This stage reads takes at the mark; the driver fit gates them, to split the
 speaker from the room. Judge the end result at the seat.
 
 ## Order: structure before response
@@ -10,8 +10,8 @@ speaker from the room. Judge the end result at the seat.
 3. Linearization filters, last.
 
 Put the structure and the trims in one document. `fit driver` fits each driver
-alone, in the band the round's crossover lets it play. After a corner change,
-set `band_hz` to the new band; widening needs a new round.
+alone, in the band of the document's crossover (else the round's); `band_hz`
+only narrows.
 
 ## Crossover
 

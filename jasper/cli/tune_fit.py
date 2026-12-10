@@ -545,7 +545,7 @@ TOPOLOGY_BRIEF = (("fc_hz", "number", From("none: the answer is the table, no se
                   ("orders", "[order, ...]", From("the order alone")))
 _TABLE_COLUMNS = ["fc_hz", "order", "flatness_db", "reverse_null_db", "tweeter_travel_db"]
 #: What a row is, said once in the answer.
-_ROW_IS = "the base's trims and timing; only the crossover moves; the base row is the reference, not judged"
+_ROW_IS = "the base's trims and timing, no driver filter; only the crossover moves; the base row is the reference, not judged"
 #: The take the table reads banked no arrival gap between the drivers: its rows carry no sum metric.
 TABLE_NO_ARRIVAL_GAP = "corner_table_no_arrival_gap"
 #: The round kept no timing take with a banked sum to score the table's model against.
