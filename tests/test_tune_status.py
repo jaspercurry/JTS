@@ -13,6 +13,7 @@ import json
 import os
 import shlex
 import shutil
+import time
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -21,6 +22,7 @@ import pytest
 
 from jasper.active_speaker import baseline_profile, candidate_parts, state_paths, tuning_status
 from jasper.active_speaker.applied_identity import applied_identity
+from jasper.active_speaker.bundles import SESSIONS_DIR_ENV, open_bundle
 from jasper.active_speaker.commissioning_coordinator import build_commissioning_view
 from jasper.active_speaker.crossover_v2 import evidence_packet, round_inputs as round_inputs_mod
 from jasper.active_speaker.crossover_v2.contracts import POLARITY_INVERT
@@ -30,6 +32,7 @@ from jasper.active_speaker.crossover_v2.refusal_copy import (
 )
 from jasper.active_speaker.driver_safety import DriverSafetyProfileError
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverAlignment
+from jasper.active_speaker.session_volume_plan import MAX_WALL_CLOCK_CEILING_S
 from jasper.active_speaker.tuning_calls import BIN, TUNE
 from jasper.audio_measurement import measurement_geometry
 from jasper.audio_measurement.calibration import store_calibration
@@ -677,3 +680,19 @@ def test_status_quotes_the_last_three_notes_and_detail_the_last_twenty(tmp_path,
                                                              "distance_m": 1.0}
     assert detail["setup"]["calibration"]["provider"] == "manual_upload"
     assert "curve" not in detail["setup"]["calibration"]
+
+
+@pytest.mark.parametrize("age_s, open_run", [(None, False), ("not-a-number", False),
+                                             (MAX_WALL_CLOCK_CEILING_S + 60, False), (0.0, True)])
+def test_an_open_bundle_is_a_run_only_while_its_start_reads_as_recent(age_s, open_run, tmp_path, monkeypatch):
+    """A start stamp that cannot be read is no open run, as a missing one is: status answers, it never raises."""
+    monkeypatch.setenv(SESSIONS_DIR_ENV, str(tmp_path / "sessions"))
+    info = open_bundle(mono_output_topology(), calibration_id="", sessions_dir=tmp_path / "sessions")
+    assert info is not None
+    path = Path(info["bundle_dir"]) / "info.json"
+    stored = {key: value for key, value in json.loads(path.read_text()).items() if key != "started_at"}
+    if age_s is not None:
+        stored["started_at"] = age_s if isinstance(age_s, str) else time.time() - age_s
+    path.write_text(json.dumps(stored))
+
+    assert ("run" in tuning_status.speaker_status()) is open_run
