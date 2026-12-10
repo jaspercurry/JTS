@@ -181,7 +181,8 @@ def _base_charge(candidate: Mapping[str, Any]) -> tuple[float | None, str | None
 
 def _blend_band(corner: float | None, takes: list[Mapping[str, Any]]) -> tuple[list[float] | None, dict[str, Any]]:
     """The blend region, Fc ÷ 2 to Fc × 2 clipped to the gated trusted band of every kept MEASURE take
-    whose pose names no driver, and its status (ADR-0402)."""
+    whose pose names no driver, and its status (ADR-0402). With a corner and no band, only the region advisory
+    has no band."""
     if corner is None:
         return None, unavailable(blend.REGION_UNAVAILABLE)
     overlap = overlap_band_hz(corner)
@@ -190,12 +191,13 @@ def _blend_band(corner: float | None, takes: list[Mapping[str, Any]]) -> tuple[l
                    if take.get("phase") == PHASE_MEASURE and not as_mapping(take.get("pose")).get("driver")
                    for curve in take_curves(take, WINDOW_GATED) or ()]
     except EvidenceUnavailable as exc:
-        return None, unavailable(exc.reason, exc.detail)
+        return None, {"status": "available", **_missing(unavailable(exc.reason, exc.detail))}
     band = within_trusted(overlap, *trusted)
     if band is None:
-        return None, unavailable(blend.REGION_UNAVAILABLE, {"overlap_band_hz": list(overlap), "trusted_band_hz": [
-            max((one.low_hz for one in trusted if one.low_hz is not None), default=None),
-            min((one.high_hz for one in trusted if one.high_hz is not None), default=None)]})
+        return None, {"status": "available", **_missing(unavailable(blend.REGION_UNAVAILABLE, {
+            "overlap_band_hz": list(overlap), "trusted_band_hz": [
+                max((one.low_hz for one in trusted if one.low_hz is not None), default=None),
+                min((one.high_hz for one in trusted if one.high_hz is not None), default=None)]}))}
     return list(band), {"status": "available"}
 
 

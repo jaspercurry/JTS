@@ -467,10 +467,11 @@ _AVAILABLE = {"status": "available", "reason": None, "detail": None}
 @pytest.mark.parametrize("take,band,status", [
     (measure_take(1000.0, 2500.0), [1000.0, 2500.0], _AVAILABLE),
     (measure_take(1000.0, 2500.0, driver="woofer"), [800.0, 3200.0], _AVAILABLE),
-    (measure_take(4000.0, None), None, unavailable(blend.REGION_UNAVAILABLE, {
-        "overlap_band_hz": [800.0, 3200.0], "trusted_band_hz": [4000.0, None]})),
+    (measure_take(4000.0, None), None, {"status": "available", "missing_evidence": {"reason": blend.REGION_UNAVAILABLE, "detail": {
+        "overlap_band_hz": [800.0, 3200.0], "trusted_band_hz": [4000.0, None]}}}),
     ({**measure_take(None, None), "curves": [{"role": "woofer", "window": "gated"}]}, None,
-     {"status": "unavailable", "reason": TAKE_CURVES_NOT_BANKED}),
+     {"status": "available", "missing_evidence": {"reason": TAKE_CURVES_NOT_BANKED, "detail": {
+         "record": None, "take_id": None, "field": "trusted_band", "role": "woofer", "window": "gated"}}}),
 ], ids=["far-take-clips", "near-field-take-left-out", "nothing-left", "band-not-banked"])
 def test_the_blend_band_is_the_corners_overlap_band_inside_every_far_measure_takes_trusted_band(take, band, status):
     """ADR-0402: the candidate crosses at 1600 Hz, so its overlap band is 800 to 3200 Hz."""
