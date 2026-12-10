@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+from collections import Counter
 from collections.abc import Callable, Mapping
 from functools import partial
 from pathlib import Path
@@ -237,6 +238,7 @@ def _cmd_vary(args: argparse.Namespace, document: Mapping[str, Any], inputs: Rou
     corners = any(path.split(".")[0] == "topology" for paths, _ in axes for path in paths)
     directory = Path(args.out_dir)
     rows: list[dict[str, Any]] = []
+    refused: list[PrescriptionDocumentRefused] = []
     forecasts: list[tuple[dict[str, Any], float, Mapping[str, Any]]] = []
     read = subject(inputs)
     for index, (values, variant) in enumerate(vary_document(document, axes), 1):
@@ -244,6 +246,7 @@ def _cmd_vary(args: argparse.Namespace, document: Mapping[str, Any], inputs: Rou
             result, read = _preview_document(args, variant, inputs)
         except PrescriptionDocumentRefused as exc:
             rows.append({"out": None, "values": values, "reason": exc.code, "error": exc.error})
+            refused.append(exc)
             continue
         path = directory / f"variant-{index:02d}.json"
         try:
@@ -256,6 +259,13 @@ def _cmd_vary(args: argparse.Namespace, document: Mapping[str, Any], inputs: Rou
         rows.append(row)
         if corners:
             forecasts.append((row, float(variant["sections"]["topology"]["fc_hz"]), result["preview"]["prediction"]))
+    if refused and len(refused) == len(rows):
+        # Every variant failed: the grid is refused once, a refusal of the round (another call answers it) before
+        # the most common refusal of a variant's values.
+        codes = Counter(exc.code for exc in refused)
+        lead = max(codes, key=lambda code: (code in NEXT_CALLS, codes[code]))
+        first = next(exc for exc in refused if exc.code == lead)
+        return _document_failure(args, first, evidence={"variants": len(rows), "failed": dict(codes)})
     band = None
     if forecasts:
         band, figures = rank_corners([(fc_hz, prediction) for _, fc_hz, prediction in forecasts])
@@ -282,7 +292,8 @@ def _cmd_preview(args: argparse.Namespace, document: Mapping[str, Any], inputs: 
                   adopted=False, banked=False, next=[_next("check", args.document, *_on(args, read), why="its verdict")])
 
 
-def _document_failure(args: argparse.Namespace, refusal: PrescriptionDocumentRefused, exit_code: int | None = None) -> int:
+def _document_failure(args: argparse.Namespace, refusal: PrescriptionDocumentRefused, exit_code: int | None = None,
+                      *, evidence: Mapping[str, Any] | None = None) -> int:
     if exit_code is None:
         exit_code = {REASON_UNREADABLE: EXIT_UNREADABLE, REASON_UNWRITABLE: EXIT_WRITE_FAILED}.get(refusal.code, EXIT_REFUSED)
     # A refusal of no section and not of the document's shape (a base, the round, the evidence): `schema`
@@ -295,7 +306,7 @@ def _document_failure(args: argparse.Namespace, refusal: PrescriptionDocumentRef
         call = (TUNE, *words, *_on(args, {})), "what the section may write"
     # The section a refusal names is one of its facts, so it stays when the call names the next step.
     return failed(exit_code, refusal.code, refusal.failure_detail(), code=refusal.code, next_call=call,
-                  evidence={"section": refusal.section} if refusal.section else None)
+                  evidence={**({"section": refusal.section} if refusal.section else {}), **(evidence or {})} or None)
 
 
 def _cmd_document(args: argparse.Namespace) -> int:

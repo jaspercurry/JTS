@@ -1254,6 +1254,7 @@ NEXT_CALLS: dict[str, tuple[tuple[str, ...], str]] = {
     evidence_reasons.REFUSE_NO_NEAR_FIELD_TAKES: _PRESETS,
     evidence_reasons.ROOM_NOT_BANKED: _PRESETS,
     evidence_reasons.TAKE_CURVES_NOT_BANKED: _PRESETS,
+    "round_no_captures": _PRESETS,
 }
 
 
