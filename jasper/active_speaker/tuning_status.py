@@ -311,9 +311,12 @@ class _Speaker:
     def next(self, setup: list[dict[str, str]]) -> list[dict[str, str]]:
         """The one producer of status's ``next`` calls: a ``facts`` call for each round that waits for its
         document, then the ``setup`` calls a run needs, then the call :func:`next_program_action` leads to, each
-        spelled as the speaker runs it. With no base, the first call says how one comes to exist."""
+        spelled as the speaker runs it. With no base, the first call says how one comes to exist. Bass is designed on
+        the room's round, so the room row names it too while that round is bass's and bass is not applied."""
+        bass = (self.rounds.get(PURPOSE_BASS) or {}).get("round_id") if not self.layers.get(PURPOSE_BASS) else None
         calls = [_call("facts", "--round", round_id, *(("--stage", name) if name in IN_ROOM_OPTIONS else ()),
-                       why=f"design the {name} layer on this current round: its measured facts")
+                       why=f"design the {name} layer{' and the bass stage' if name == PURPOSE_ROOM and round_id == bass else ''}"
+                           " on this current round: its measured facts")
                  for name, round_id in self._waiting().items()]
         action = self.action
         program = str(action.get("program"))

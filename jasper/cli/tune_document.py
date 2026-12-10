@@ -10,12 +10,15 @@ import argparse
 import json
 import math
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from functools import partial
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
+from jasper.active_speaker.bass_fit import bass_enclosures
 from jasper.active_speaker.candidate_bank import BankedCandidate, CandidateBankRefusal, publish_authored_candidate
 from jasper.active_speaker.candidate_parts import named_base, program_charge_db
 from jasper.active_speaker.commissioning_coordinator import programs_for_topology
@@ -47,6 +50,7 @@ from jasper.active_speaker.crossover_v2.round_inputs import (
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverCandidateError
 from jasper.active_speaker.output_contract import classify_output_contract, rear_cabinet_channels
 from jasper.active_speaker.profile import SIDES_BY_LAYOUT
+from jasper.active_speaker.round_facts import sealed_advisories
 from jasper.active_speaker.round_view_artifacts import TAKES_THIS_ROUND, CatalogRow, view_rows
 from jasper.active_speaker.tuning_calls import TUNE, program_call, tune_call
 from jasper.audio_measurement.bundles import BundleError
@@ -226,20 +230,28 @@ def _preview_parameters(result: Mapping[str, Any]) -> dict[str, Any]:
     return {"window_ms": None, "band_hz": summary.get("band_hz")}
 
 
-def _extremes(preview: Mapping[str, Any]) -> dict[str, Any]:
+def _extremes(preview: Mapping[str, Any], sections: Collection[str]) -> dict[str, Any]:
     """Per side, in the summary's band: the largest residual (the median is already level-normalised), and the
-    largest change the document makes, each as ``{db, hz}``; an in-room preview only."""
+    largest change the document makes (the composed room filters, plus the bass boost when it writes bass, on the
+    composed curve's grid), each as ``{db, hz}``; an in-room preview only."""
     residual, band = preview.get("residual"), (preview.get("summary") or {}).get("band_hz")
     if not residual or not band:
         return {}
+    boost = preview.get("bass_boost_db") if "bass" in sections else None
 
     def peak(freqs: list[float], values: list[float]) -> dict[str, float] | None:
         inside = [(value, hz) for hz, value in zip(freqs, values) if band[0] <= hz <= band[1]]
         db, hz = max(inside, key=lambda row: abs(row[0]), default=(None, None))
         return None if db is None or hz is None else {"db": round(db, 2), "hz": round(hz, 1)}
 
+    def change(composed: list[float]) -> dict[str, float] | None:
+        if boost is None:
+            return peak(preview["freqs_hz"], composed)
+        grid = preview["freqs_hz"]
+        return peak(grid, (np.asarray(composed) + np.interp(np.log(grid), np.log(residual["freqs_hz"]), boost)).tolist())
+
     return {side: {"largest_residual": peak(residual["freqs_hz"], curve),
-                   "largest_change": peak(preview["freqs_hz"], preview["sides"][side]["composed_db"])}
+                   "largest_change": change(preview["sides"][side]["composed_db"])}
             for side, curve in residual["sides"].items()}
 
 
@@ -248,7 +260,13 @@ def _preview_summary(result: Mapping[str, Any]) -> dict[str, Any]:
     if result["section"] == "rear_calibration":
         return {"program_charge_db": result["program_charge_db"], **summary_rows(result["preview"])}
     summary = result["preview"].get("summary")
-    return {"summary": summary, **({"extremes": extremes} if (extremes := _extremes(result["preview"])) else {})}
+    return {"summary": summary, **({"extremes": extremes} if (extremes := _extremes(result["preview"], result["sections"])) else {})}
+
+
+def _model(kind: str, sections: Collection[str]) -> dict[str, Any]:
+    """The preview's model and the document's sections. The in-room model's name "room" reads as a section beside
+    the document's own, so it is left out of the answer; its file keeps it."""
+    return {"sections": sorted(sections), **({"section": kind} if kind != "room" else {})}
 
 
 def _cmd_vary(args: argparse.Namespace, document: Mapping[str, Any], inputs: RoundInputs | None) -> int:
@@ -295,7 +313,7 @@ def _cmd_vary(args: argparse.Namespace, document: Mapping[str, Any], inputs: Rou
         rows.sort(key=lambda row: row.get("rank", math.inf))
     return answer("check", schema=ANSWER_SCHEMAS["check --preview --vary"], subject=read, line="",
                   parameters={"axes": [{"paths": paths, "values": values} for paths, values in axes], "rank_band_hz": band},
-                  section=kind, variants=rows, adopted=False, banked=False,
+                  **_model(kind, document["sections"]), variants=rows, adopted=False, banked=False,
                   next=[_next("check", "<variant.json>", *_on(args, read), why="check the variant you pick")])
 
 
@@ -317,8 +335,10 @@ def _cmd_preview(args: argparse.Namespace, document: Mapping[str, Any], inputs: 
         before, _ = _preview_document(args, {**document, "sections": {"room": {"sides": sides}}}, inputs)
         for side, row in result["preview"]["summary"]["sides"].items():
             row["residual_rms_db_before"] = before["preview"]["summary"]["sides"][side]["residual_rms_db"]
+    flat = {"residual_from_flat_at_db": round(level, 2)} if (level := (result["preview"].get("residual") or {}).get(
+        "level_reference_db")) is not None else {}
     return answer("check", schema=_PREVIEW_SCHEMA, subject=read, parameters=_preview_parameters(result), out=out, line="",
-                  section=result["section"], sections=result["sections"], **_preview_summary(result),
+                  **_model(result["section"], result["sections"]), **flat, **_preview_summary(result),
                   adopted=False, banked=False, next=[_next("check", args.document, *_on(args, read), why="its verdict")])
 
 
@@ -371,8 +391,11 @@ def _cmd_document(args: argparse.Namespace) -> int:
                           packet_contracts=currency)
         receipts = candidate.analysis["evidence"]["prescriptions"]
         if args.verb == "check":
+            # --detail prints the receipts save banks. The door judges the bass values, not the box: the short
+            # answer adds the round's draft's box, as facts and fit bass read it.
+            sealed = {"bass": sealed_advisories(bass_enclosures(evidence.sources.get("draft") or {}))} if inputs is not None else {}
             fields["sections"] = receipts if args.detail else {
-                name: {"status": "accepted", "advisories": receipt.get("advisories", []),
+                name: {"status": "accepted", "advisories": [*receipt.get("advisories", []), *sealed.get(name, [])],
                        **{key: receipt[key] for key in ("bass_reserve_db",) if key in receipt}} for name, receipt in receipts.items()}
             fields.update(resolution=candidate.analysis["resolution"], contract_current=(currency or {}).get("contract_current"),
                           next=[_next("save", args.document, *_on(args, read), why="bank this tune")])

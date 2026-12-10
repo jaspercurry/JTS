@@ -696,3 +696,19 @@ def test_an_open_bundle_is_a_run_only_while_its_start_reads_as_recent(age_s, ope
     path.write_text(json.dumps(stored))
 
     assert ("run" in tuning_status.speaker_status()) is open_run
+
+
+@pytest.mark.parametrize("bass_round, bass_applied, names_bass", [
+    ("r3", False, True), ("r2", False, False), (None, False, False), ("r3", True, False),
+])
+def test_the_room_row_names_the_bass_stage_designed_on_its_round(bass_round, bass_applied, names_bass):
+    speaker = object.__new__(tuning_status._Speaker)
+    row = {"set_id": "s", "stale": False}
+    speaker.programs = ("speaker", "bass", "room")
+    speaker.rounds = {"room": {**row, "round_id": "r3"}, **({"bass": {**row, "round_id": bass_round}} if bass_round else {})}
+    speaker.layers = {"speaker": True, "bass": bass_applied}
+    speaker.action, speaker.base = {"program": "room", "reason_code": "layer_not_applied"}, {}
+
+    facts = [call for call in speaker.next([]) if "facts --round r3" in call["call"]]
+
+    assert len(facts) == 1 and ("bass" in facts[0]["why"]) is names_bass

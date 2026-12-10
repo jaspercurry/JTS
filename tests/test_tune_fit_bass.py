@@ -112,8 +112,7 @@ def test_the_fits_advisories_are_the_doors_verdict_on_its_section(capsys, bass_r
     assert tune.main(["check", str(out), "--round", str(bank), "--root", str(root)]) == 0
     verdict = json.loads(capsys.readouterr().out)["sections"]["bass"]["advisories"]
 
-    door = [one for one in fitted["advisories"] if one["code"] != "bass_fit_assumes_sealed"]
-    assert door == verdict != []
+    assert fitted["advisories"] == verdict and {one["code"] for one in verdict} > {"bass_fit_assumes_sealed"}
 
 
 def test_a_detector_below_the_ladders_default_high_pass_still_makes_the_section_check_accepts(capsys, bass_round, tmp_path):
