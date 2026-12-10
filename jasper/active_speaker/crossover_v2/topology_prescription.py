@@ -332,6 +332,7 @@ def read_topology_prescription(
                 f"{prescription.slope_db_per_octave:.0f} dB/octave, below the "
                 f"protected driver's published minimum of {published_slope:g} "
                 "dB/octave",
+                evidence={"value": prescription.slope_db_per_octave, "limit": published_slope, "unit": "dB/octave"},
             )
     at = {"fc_hz": prescription.fc_hz}
     advisories = tuple(one for one in (

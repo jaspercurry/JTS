@@ -39,7 +39,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from jasper.platform.json_fields import finite_float
+from jasper.platform.json_fields import finite_float, issue
 from .driver_protection import (
     format_protection_hz,
     protection_highpass_floor_satisfied,
@@ -91,12 +91,14 @@ CROSSOVER_BELOW_DECLARED_FLOOR = "crossover_below_declared_protection_floor"
 class CrossoverBelowDeclaredFloor(ValueError):
     """A crossover corner sits below the protected driver's declared floor.
 
-    Carries :attr:`reason` (the stable slug) beside the household sentence.
+    Carries :attr:`reason` (the stable slug) beside the household sentence, and
+    one blocker issue whose ``evidence`` holds the corner and the floor.
     """
 
-    def __init__(self, message: str) -> None:
+    def __init__(self, message: str, evidence: Mapping[str, Any]) -> None:
         super().__init__(message)
         self.reason = CROSSOVER_BELOW_DECLARED_FLOOR
+        self.issues = [{**issue("blocker", self.reason, message), "evidence": dict(evidence)}]
 
 
 @dataclass(frozen=True)
@@ -284,7 +286,8 @@ def assert_crossover_honours_declared_floor(preset: Any) -> None:
             "that driver's declared required_protection_filters)"
         )
     raise CrossoverBelowDeclaredFloor(
-        "refusing to apply this crossover: " + detail
+        "refusing to apply this crossover: " + detail,
+        {**({} if crossover_hz is None else {"value": crossover_hz}), "limit": floor_hz, "unit": "Hz"},
     )
 
 
