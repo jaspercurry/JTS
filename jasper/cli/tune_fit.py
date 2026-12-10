@@ -33,7 +33,6 @@ from jasper.active_speaker.profile import SIDES_BY_LAYOUT
 from jasper.active_speaker.round_view_artifacts import TAKES_THIS_ROUND, CatalogRow
 from jasper.active_speaker.tuning_calls import TUNE
 from jasper.audio_measurement.evidence_reasons import REASON_UNWRITABLE
-from jasper.audio_measurement.seat_figures import spread_rms_db
 from jasper.platform.atomic_io import atomic_write_json
 
 from ._refusal import EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, answer, failed, help_from_rows, read_source_bytes
@@ -53,19 +52,35 @@ def _read_brief(text: str | None) -> Any:
     return json.loads(read_source_bytes(text[1:]) if text.startswith("@") else read_source_bytes(text) if text == "-" else text)
 
 
-def _band_figures(preview: Mapping[str, Any], band_hz: list[float]) -> dict[str, dict[str, Any]]:
-    """Per side, inside the brief's band: the residual's RMS and its largest deviation ``{db, hz}``."""
-    residual = preview["residual"]
-    freqs = np.asarray(residual["freqs_hz"])
+def _band_figures(before: Mapping[str, Any], after: Mapping[str, Any], band_hz: list[float]) -> dict[str, Any]:
+    """Per side, inside the brief's band, each curve read about its own median there (a cut's level drop is no
+    gain): the largest peak before and after, the deepest dip after, and the RMS before and after, dB."""
+    freqs = np.asarray(after["residual"]["freqs_hz"])
     inside = (freqs >= band_hz[0]) & (freqs <= band_hz[1])
+    if not inside.any():
+        return {}
+
+    def about_median(preview: Mapping[str, Any], side: str) -> np.ndarray:
+        values = np.asarray(preview["residual"]["sides"][side])[inside]
+        return values - np.median(values)
+
     figures = {}
-    for side, curve in residual["sides"].items():
-        values = np.asarray(curve)[inside]
-        worst = int(np.argmax(np.abs(values))) if values.size else None
-        figures[side] = {"rms_db": None if worst is None else round(spread_rms_db(curve, freqs, band_hz=band_hz) or 0.0, 2),
-                         "largest": None if worst is None else {"db": round(float(values[worst]), 2),
-                                                                "hz": round(float(freqs[inside][worst]), 1)}}
+    for side in after["residual"]["sides"]:
+        was, now = about_median(before, side), about_median(after, side)
+        peak, dip = int(np.argmax(now)), int(np.argmin(now))
+        figures[side] = {
+            "largest_peak_db": {"before": round(float(was.max()), 2), "after": round(float(now[peak]), 2),
+                                "at_hz": round(float(freqs[inside][peak]), 1)},
+            "largest_dip_db": {"after": round(float(now[dip]), 2), "at_hz": round(float(freqs[inside][dip]), 1)},
+            "rms_db": {"before": round(float(np.sqrt(np.mean(was ** 2))), 2),
+                       "after": round(float(np.sqrt(np.mean(now ** 2))), 2)}}
     return figures
+
+
+def _again(args: argparse.Namespace) -> list[str]:
+    """The round, set, bank root and base this call named, for a call that repeats it."""
+    return [*_on(args, {}), *(("--root", args.root) if args.root else ()),
+            *(("--base", args.base) if args.base != "saved" else ())]
 
 
 def _fit_room(args: argparse.Namespace, raw_brief: Any) -> int:
@@ -84,7 +99,7 @@ def _fit_room(args: argparse.Namespace, raw_brief: Any) -> int:
     except RoomBriefRefused as exc:
         return failed(EXIT_UNREADABLE, "fit_brief_malformed", exc.detail, code="fit_brief_malformed",
                       evidence={"field": exc.field, **exc.failed},
-                      next_call=((TUNE, "fit", "room", *_on(args, {})), "prints the default brief, every field filled"))
+                      next_call=((TUNE, "fit", "room", *_again(args)), "prints the default brief, every field filled"))
     document: dict[str, Any] = {"kind": DOCUMENT_KIND, "schema": 1, "base": args.base,
                                 "rationale": f"{TUNE} fit room, brief {json.dumps(brief, separators=(',', ':'))}",
                                 "sections": {"room": {"sides": {side: [] for side in sides}}}}
@@ -113,16 +128,18 @@ def _fit_room(args: argparse.Namespace, raw_brief: Any) -> int:
     if unfitted := [side for side in sides if side not in brief["sides"]]:
         notes.append(f"sides {', '.join(unfitted)} are not fitted and carry no filter")
     on = [*_on(args, read), *(("--root", args.root) if args.root else ())]
-    before_band, after_band = _band_figures(before["preview"], brief["band_hz"]), _band_figures(after["preview"], brief["band_hz"])
+    # The door's own disclosures on the result: a cut past the depth the seat spread supports (ADR-0343).
+    disclosed = [{"side": side, "filter": index, "freq_hz": entry["freq"], "cut_beyond_spread_db": entry["cut_beyond_spread_db"]}
+                 for side, entries in receipt["sides"].items() for index, entry in enumerate(entries)
+                 if "cut_beyond_spread_db" in entry]
     fields: dict[str, Any] = {
         "stage": "room", "brief": brief, "room": section,
-        "predicted": {**_preview_summary(after), "brief_band": {
-            side: {"rms_before_db": before_band[side]["rms_db"], "rms_after_db": figures["rms_db"],
-                   "largest_deviation": figures["largest"]} for side, figures in after_band.items()}},
+        "predicted": {**_preview_summary(after),
+                      "brief_band": _band_figures(before["preview"], after["preview"], brief["band_hz"])},
         "cost": {"filters": {side: len(entries) for side, entries in section["sides"].items()},
                  "boost_total_db": receipt["boost_db_total"], "largest_boost_db": max([0.0, *gains]),
                  "program_charge_db": program_charge_db(candidate)},
-        "advisories": receipt.get("advisories", []), "notes": notes,
+        "advisories": receipt.get("advisories", []), **({"disclosures": disclosed} if disclosed else {}), "notes": notes,
         "next": ([_next("check", str(out), *on, why="its verdict: check the fitted document"),
                   _next("check", str(out), "--preview", *on, why="the predicted seat curves, to judge the fit")] if out else
                  [_next("fit", "room", *on, *(("--base", args.base) if args.base != "saved" else ()),
@@ -151,7 +168,7 @@ def _cmd_fit(args: argparse.Namespace) -> int:
         except (OSError, ValueError) as exc:
             return failed(EXIT_UNREADABLE, "fit_brief_malformed", f"--brief is not readable JSON: {exc}",
                           code="fit_brief_malformed", evidence={"field": "brief"},
-                          next_call=((TUNE, "fit", args.stage, *_on(args, {})), "prints the default brief, every field filled"))
+                          next_call=((TUNE, "fit", args.stage, *_again(args)), "prints the default brief, every field filled"))
         return STAGES[args.stage](args, raw_brief)
     except PrescriptionDocumentRefused as exc:
         return _document_failure(args, exc)
@@ -184,5 +201,8 @@ def add_parsers(sub: argparse._SubParsersAction, *, resolve_rounds: bool = True)
     command.add_argument("--out", metavar="FILE", help="write the whole document here, for check")
     command.add_argument("--detail", action="store_true", help="add the curves: before, after, target, seat spread")
     command.set_defaults(func=_cmd_fit, command="fit")
-    help_from_rows(command, {f"{TUNE} fit": _FIT_ROW},
-                   note="A brief that is not JSON, or has an unknown field or a wrong type, exits 2 as a refusal.")
+    help_from_rows(command, {f"{TUNE} fit": _FIT_ROW}, note=(
+        "max_cut_db and max_boost_db bound the COMBINED response of the filters at any frequency, in the shape of "
+        "the door's spread floor and taper. stop_at_db stops the fit when the band's RMS residual is below it and "
+        "no peak is past twice it. A brief that is not JSON, or has an unknown field or a wrong type, exits 2 as a "
+        "refusal."))

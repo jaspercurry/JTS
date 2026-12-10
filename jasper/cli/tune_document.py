@@ -207,18 +207,18 @@ def _preview_parameters(result: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _extremes(preview: Mapping[str, Any]) -> dict[str, Any]:
-    """Per side, in the summary's band: the largest residual off its level reference, and the largest change the
-    document makes, each as ``{db, hz}``; an in-room preview only."""
+    """Per side, in the summary's band: the largest residual (the median is already level-normalised), and the
+    largest change the document makes, each as ``{db, hz}``; an in-room preview only."""
     residual, band = preview.get("residual"), (preview.get("summary") or {}).get("band_hz")
     if not residual or not band:
         return {}
 
-    def peak(freqs: list[float], values: list[float], offset: float = 0.0) -> dict[str, float] | None:
-        inside = [(value - offset, hz) for hz, value in zip(freqs, values) if band[0] <= hz <= band[1]]
+    def peak(freqs: list[float], values: list[float]) -> dict[str, float] | None:
+        inside = [(value, hz) for hz, value in zip(freqs, values) if band[0] <= hz <= band[1]]
         db, hz = max(inside, key=lambda row: abs(row[0]), default=(None, None))
         return None if db is None or hz is None else {"db": round(db, 2), "hz": round(hz, 1)}
 
-    return {side: {"largest_residual": peak(residual["freqs_hz"], curve, residual["level_reference_db"]),
+    return {side: {"largest_residual": peak(residual["freqs_hz"], curve),
                    "largest_change": peak(preview["freqs_hz"], preview["sides"][side]["composed_db"])}
             for side, curve in residual["sides"].items()}
 

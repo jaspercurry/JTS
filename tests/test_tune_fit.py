@@ -22,14 +22,15 @@ from jasper.active_speaker.crossover_v2.prescription_contract import room_analys
 from jasper.active_speaker.crossover_v2.record_index import measurement_documents
 from jasper.active_speaker.crossover_v2.room_fit import fit_room, room_brief
 from jasper.active_speaker.crossover_v2.room_prescription import (
-    read_room_median, read_room_prescription, room_prescription_response_format,
+    ROOM_COMPOSED_TOLERANCE_DB, read_room_median, read_room_prescription, room_prescription_response_format,
 )
 from jasper.active_speaker.crossover_v2.round_inputs import round_inputs
 from jasper.active_speaker.round_bank import bank_round
 from jasper.active_speaker.round_bookkeeping import run_bookkeeping
 from jasper.active_speaker.tuning_calls import BIN, TUNE
 from jasper.cli import tune
-from jasper.platform.biquad import PeqFilter, total_positive_boost_db
+from jasper.audio_measurement.peq import PEQ, predicted_response
+from jasper.platform.biquad import FILTER_EPSILON_DB, PeqFilter, total_positive_boost_db
 
 from tests.crossover_v2_banked_round import SEAT_GRID_HZ, bank_seat_round
 from tests.room_median_fixture import analyzed_room_documents as analyzed_room_documents
@@ -38,6 +39,9 @@ from tests.test_active_speaker_measured_crossover_candidate import _candidate
 from tests.test_crossover_v2_room_prescription import _room_median
 
 SEATS = 5
+#: The door's composed slack, and each filter's skirt where it moves a bin by less than an inactive filter would.
+def _combined_tolerance_db(filters: int) -> float:
+    return ROOM_COMPOSED_TOLERANCE_DB + filters * FILTER_EPSILON_DB + 1e-9
 
 
 def _bump(center_hz: float, db: float, octaves: float) -> np.ndarray:
@@ -87,13 +91,15 @@ def test_the_default_fit_writes_a_document_check_accepts_with_no_advisory(capsys
     code, answer = _fit(capsys, room_round, "--out", str(out))
     assert code == 0, answer
     assert len(json.dumps(answer)) < 8_000
+    assert answer["brief"]["boost"] == "none" and answer["cost"]["boost_total_db"] == 0.0
     assert answer["advisories"] == [] and set(answer["brief"]) >= {"band_hz", "boost", "max_filters", "leave_hz"}
     assert json.loads(out.read_text())["sections"]["room"] == answer["room"]
     (band,) = answer["predicted"]["brief_band"].values()
     if curve is _FLAT:
         assert answer["cost"]["filters"] == {"mono": 0} and answer["notes"]
     else:
-        assert answer["cost"]["filters"]["mono"] > 0 and band["rms_after_db"] < band["rms_before_db"]
+        assert answer["cost"]["filters"]["mono"] > 0 and band["rms_db"]["after"] < band["rms_db"]["before"]
+        assert band["largest_peak_db"]["after"] < band["largest_peak_db"]["before"]
     code, checked = _run(capsys, "check", str(out), "--round", str(bank), "--root", str(root))
     assert code == 0, checked
     assert checked["sections"]["room"]["advisories"] == []
@@ -101,6 +107,11 @@ def test_the_default_fit_writes_a_document_check_accepts_with_no_advisory(capsys
                          "--out", str(tmp_path / "preview.json"))
     assert code == 0, preview
     assert (answer["predicted"]["summary"], answer["predicted"].get("extremes")) == (preview["summary"], preview.get("extremes"))
+    # The preview's largest residual is the level-normalised curve's own, with no second level offset.
+    _, detail = _fit(capsys, room_round, "--detail")
+    curves, (low, high) = detail["curves"], preview["summary"]["band_hz"]
+    inside = [value for hz, value in zip(curves["freqs_hz"], curves["sides"]["mono"]["after_db"]) if low <= hz <= high]
+    assert preview["extremes"]["mono"]["largest_residual"]["db"] == round(max(inside, key=abs), 2)
     words = shlex.split(answer["next"][0]["call"])
     assert words[:2] == ["sudo", f"{BIN}/{TUNE}"]
     parsed = tune.build_parser(resolve_rounds=False).parse_args(words[2:])
@@ -134,6 +145,13 @@ def test_a_brief_of_the_wrong_shape_is_refused_by_field(capsys, tmp_path):
         assert (code, answer["code"], answer["evidence"]["field"]) == (2, "fit_brief_malformed", field), brief
         assert answer.get("failed") == failed, brief
         assert answer["next"][0]["call"].startswith(f"sudo {BIN}/{TUNE} fit room"), brief
+        assert {"--root", "--base"} <= set(shlex.split(answer["next"][0]["call"])), brief
+
+
+def test_a_band_outside_the_coverage_fits_nothing_and_says_so(capsys, tmp_path):
+    code, answer = _fit(capsys, _room_round(tmp_path, _FEATURED), "--brief", '{"band_hz": [5, 10]}')
+    assert code == 0, answer
+    assert answer["cost"]["filters"] == {"mono": 0} and any("coverage" in note for note in answer["notes"])
 
 
 def test_no_room_median_is_refused_with_the_call_schema_names(capsys):
@@ -168,14 +186,20 @@ def test_a_fit_never_breaks_its_brief_nor_draws_a_shape_refusal():
     rng = random.Random(6400)
     for _ in range(40):
         brief, _ = room_brief(_random_brief(rng, median.band_hz), contract, ("mono",))
-        (filters,) = fit_room(brief, median, contract["advisory_thresholds"]).sides.values()
+        thresholds = contract["advisory_thresholds"]
+        (filters,) = fit_room(brief, median, thresholds).sides.values()
         assert len(filters) <= brief["max_filters"]
         for entry in filters:
             assert brief["band_hz"][0] <= entry["freq"] <= brief["band_hz"][1]
             assert not any(low <= entry["freq"] <= high for low, high in brief["leave_hz"])
-            assert -brief["max_cut_db"] <= entry["gain"] <= brief["max_boost_db"]
             assert brief["q_range"][0] <= entry["q"] <= brief["q_range"][1]
             assert brief["boost"] != "none" or entry["gain"] <= 0.0
         assert total_positive_boost_db(PeqFilter(**entry) for entry in filters) <= brief["max_total_boost_db"] + 1e-9
+        # The caps bound the combined response, in the designer's bell model, at every bin.
+        combined = predicted_response([PEQ(**entry) for entry in filters], median.freqs_hz)
+        scale = brief["max_cut_db"] / -min(thresholds["cut_floor_db"])
+        assert np.all(combined >= np.asarray(thresholds["cut_floor_db"]) * scale - _combined_tolerance_db(len(filters)))
+        assert np.all(combined <= np.asarray(thresholds["boost_cap_db"]) * brief["max_boost_db"]
+                      / thresholds["max_filter_boost_db"] + _combined_tolerance_db(len(filters)))
         read_room_prescription({"artifact_schema_version": 1, "kind": "jts_room_prescription", "sides": {"mono": filters}},
                                room_median=median, room_median_sha256="a" * 64, round_id="round-7", sides=("mono",))

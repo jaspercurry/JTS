@@ -79,7 +79,10 @@ filters from the seat curves.
    the caps) and fit again, or edit a filter in the document by hand.
 4. `--out <file>` writes the whole document; `check` it, then `save` it.
 
-Start with `"boost": "none"` when the seat spots disagree.
+The default brief cuts only. Ask for `"boost": "admitted"` only with a
+`band_hz` that starts where the speaker plays: a dip below the speaker's own
+low corner is its roll-off, which every seat shares, and it belongs to the bass
+stage, not the room.
 
 A good room result, predicted and then measured:
 
