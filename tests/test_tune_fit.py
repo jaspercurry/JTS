@@ -22,15 +22,16 @@ from jasper.active_speaker.crossover_v2.prescription_contract import room_analys
 from jasper.active_speaker.crossover_v2.record_index import measurement_documents
 from jasper.active_speaker.crossover_v2.room_fit import fit_room, room_brief
 from jasper.active_speaker.crossover_v2.room_prescription import (
-    ROOM_COMPOSED_TOLERANCE_DB, read_room_median, read_room_prescription, room_prescription_response_format,
+    ROOM_COMPOSED_TOLERANCE_DB, TAPER_VIOLATED, read_room_median, read_room_prescription,
+    room_prescription_response_format,
 )
+from jasper.active_speaker.crossover_v2.room_analysis import room_composition
 from jasper.active_speaker.crossover_v2.round_inputs import round_inputs
 from jasper.active_speaker.round_bank import bank_round
 from jasper.active_speaker.round_bookkeeping import run_bookkeeping
 from jasper.active_speaker.tuning_calls import BIN, TUNE
 from jasper.cli import tune
-from jasper.audio_measurement.peq import PEQ, predicted_response
-from jasper.platform.biquad import FILTER_EPSILON_DB, PeqFilter, total_positive_boost_db
+from jasper.platform.biquad import PeqFilter, total_positive_boost_db
 
 from tests.crossover_v2_banked_round import SEAT_GRID_HZ, bank_seat_round
 from tests.room_median_fixture import analyzed_room_documents as analyzed_room_documents
@@ -39,10 +40,6 @@ from tests.test_active_speaker_measured_crossover_candidate import _candidate
 from tests.test_crossover_v2_room_prescription import _room_median
 
 SEATS = 5
-#: The door's composed slack, and each filter's skirt where it moves a bin by less than an inactive filter would.
-def _combined_tolerance_db(filters: int) -> float:
-    return ROOM_COMPOSED_TOLERANCE_DB + filters * FILTER_EPSILON_DB + 1e-9
-
 
 def _bump(center_hz: float, db: float, octaves: float) -> np.ndarray:
     return db * np.exp(-(np.log2(SEAT_GRID_HZ / center_hz) / octaves) ** 2)
@@ -92,7 +89,7 @@ def test_the_default_fit_writes_a_document_check_accepts_with_no_advisory(capsys
     assert code == 0, answer
     assert len(json.dumps(answer)) < 8_000
     assert answer["brief"]["boost"] == "none" and answer["cost"]["boost_total_db"] == 0.0
-    assert answer["advisories"] == [] and set(answer["brief"]) >= {"band_hz", "boost", "max_filters", "leave_hz"}
+    assert answer["advisories"] == [] and "disclosures" not in answer and set(answer["brief"]) >= {"band_hz", "boost", "max_filters", "leave_hz"}
     assert json.loads(out.read_text())["sections"]["room"] == answer["room"]
     (band,) = answer["predicted"]["brief_band"].values()
     if curve is _FLAT:
@@ -183,10 +180,14 @@ def test_a_fit_never_breaks_its_brief_nor_draws_a_shape_refusal():
     contract = {"advisory_thresholds": {**room_prescription_response_format()["advisory_thresholds"],
                                         "band_hz": list(median.band_hz), **room_analysis_bounds(median, {})},
                 "bounds": room_prescription_response_format()["bounds"]}
+    thresholds = contract["advisory_thresholds"]
     rng = random.Random(6400)
-    for _ in range(40):
-        brief, _ = room_brief(_random_brief(rng, median.band_hz), contract, ("mono",))
-        thresholds = contract["advisory_thresholds"]
+    for index in range(60):
+        raw_brief = _random_brief(rng, median.band_hz)
+        if index % 2:
+            # Half keep the door's own caps: the door then discloses nothing for the result.
+            del raw_brief["max_cut_db"], raw_brief["max_boost_db"]
+        brief, _ = room_brief(raw_brief, contract, ("mono",))
         (filters,) = fit_room(brief, median, thresholds).sides.values()
         assert len(filters) <= brief["max_filters"]
         for entry in filters:
@@ -195,11 +196,14 @@ def test_a_fit_never_breaks_its_brief_nor_draws_a_shape_refusal():
             assert brief["q_range"][0] <= entry["q"] <= brief["q_range"][1]
             assert brief["boost"] != "none" or entry["gain"] <= 0.0
         assert total_positive_boost_db(PeqFilter(**entry) for entry in filters) <= brief["max_total_boost_db"] + 1e-9
-        # The caps bound the combined response, in the designer's bell model, at every bin.
-        combined = predicted_response([PEQ(**entry) for entry in filters], median.freqs_hz)
-        scale = brief["max_cut_db"] / -min(thresholds["cut_floor_db"])
-        assert np.all(combined >= np.asarray(thresholds["cut_floor_db"]) * scale - _combined_tolerance_db(len(filters)))
-        assert np.all(combined <= np.asarray(thresholds["boost_cap_db"]) * brief["max_boost_db"]
-                      / thresholds["max_filter_boost_db"] + _combined_tolerance_db(len(filters)))
-        read_room_prescription({"artifact_schema_version": 1, "kind": "jts_room_prescription", "sides": {"mono": filters}},
-                               room_median=median, room_median_sha256="a" * 64, round_id="round-7", sides=("mono",))
+        # The brief's caps bound the combined response as the door composes it, within the door's slack.
+        door = room_composition({"mono": filters}, median, np.asarray(thresholds["cut_floor_db"]))
+        combined, slack = door.composed_db["mono"], ROOM_COMPOSED_TOLERANCE_DB + 1e-9
+        assert np.all(combined >= door.cut_floor_db * brief["max_cut_db"] / -min(thresholds["cut_floor_db"]) - slack)
+        assert np.all(combined <= door.boost_cap_db * brief["max_boost_db"] / thresholds["max_filter_boost_db"] + slack)
+        judged = read_room_prescription(
+            {"artifact_schema_version": 1, "kind": "jts_room_prescription", "sides": {"mono": filters}},
+            room_median=median, room_median_sha256="a" * 64, round_id="round-7", sides=("mono",))
+        if index % 2:
+            assert not judged.cut_beyond_spread_db
+            assert TAPER_VIOLATED not in {advisory.code for advisory in judged.advisories}

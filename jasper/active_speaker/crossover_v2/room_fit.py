@@ -16,11 +16,10 @@ from typing import Any
 
 import numpy as np
 
-from jasper.audio_measurement.peq import PEQ, design_peq, predicted_response
+from jasper.audio_measurement.peq import PEQ, design_peq
 from jasper.audio_measurement.room_limits import admit_boost
-from jasper.platform.biquad import FILTER_EPSILON_DB
 
-from .room_analysis import RoomMedian
+from .room_analysis import RoomMedian, room_composition
 
 BOOST_MODES = ("none", "admitted", "any")
 _DESIGNER = inspect.signature(design_peq).parameters
@@ -131,10 +130,11 @@ def fit_room(brief: Mapping[str, Any], median: RoomMedian, thresholds: Mapping[s
     for low, high in brief["leave_hz"]:
         inside &= (freqs < low) | (freqs > high)
     # The door's per-bin caps (the spread floor and the taper) keep their shape; the brief scales their depth.
-    floor, deepest = np.asarray(thresholds["cut_floor_db"]), -min(thresholds["cut_floor_db"])
-    floor = floor * (brief["max_cut_db"] / deepest if deepest > 0 else 0.0)
-    ceiling = np.asarray(thresholds["boost_cap_db"]) * (brief["max_boost_db"] / thresholds["max_filter_boost_db"])
-    cut_cap, boost_cap = np.where(inside, floor, 0.0), np.where(inside, ceiling, 0.0)
+    door_floor, deepest = np.asarray(thresholds["cut_floor_db"]), -min(thresholds["cut_floor_db"])
+    cut_scale = brief["max_cut_db"] / deepest if deepest > 0 else 0.0
+    boost_scale = brief["max_boost_db"] / thresholds["max_filter_boost_db"]
+    cut_cap, boost_cap = (np.where(inside, cap * scale, 0.0) for cap, scale in
+                          ((door_floor, cut_scale), (np.asarray(thresholds["boost_cap_db"]), boost_scale)))
     if brief["boost"] == "none":
         boost_cap[:] = 0.0
     elif brief["boost"] == "admitted":
@@ -142,18 +142,26 @@ def fit_room(brief: Mapping[str, Any], median: RoomMedian, thresholds: Mapping[s
                                   n_positions=median.n_positions).admitted for freq in freqs]
     q_min, q_max = brief["q_range"]
     budget, filters = brief["max_total_boost_db"], list[PEQ]()
-    # One designer step per filter, each on the residual the filters so far leave, so the caps can move as the
-    # boosts spend the side's total. A step the skirt bound closes blocks its centre that way; each try blocks
-    # one bin, so the tries are bounded.
+    # The door judges the combined filters: its own composition (biquads, its grid, its slack), with the brief's
+    # scale on its floor and cap. So at the default caps a fit draws no door disclosure.
+    door, slack = room_composition({"": []}, median, door_floor), thresholds["composed_tolerance_db"]
+
+    def judged(chain: list[PEQ]) -> tuple[np.ndarray, np.ndarray]:
+        composed = room_composition({"": [vars(peq) for peq in chain]}, median, door_floor).composed_db[""]
+        return np.maximum(door.cut_floor_db * cut_scale - slack - composed,
+                          composed - door.boost_cap_db * boost_scale - slack), composed
+
+    before = door.composed_db[""]
+    # One designer step per filter, on the residual the filters so far leave. A step the door's judgment closes
+    # blocks its centre that way; each try blocks one bin, so the tries are bounded.
     blocked = {-1.0: np.zeros(freqs.shape, bool), 1.0: np.zeros(freqs.shape, bool)}
     for _ in range(brief["max_filters"] + 2 * freqs.size):
         if len(filters) >= brief["max_filters"]:
             break
-        # The caps bound the COMBINED response: each step gets what the filters so far leave at each bin.
-        composed = predicted_response(filters, freqs)
+        # Each step's centre gets what the filters so far leave of each cap; a boost centres only where it is open.
+        composed = np.interp(freqs, door.freqs_hz, before)
         residual = median.median_db + composed
         cuts = np.minimum(cut_cap - composed, 0.0)
-        # A boost centres only where the brief opens the cap, though a cut below leaves room elsewhere.
         boosts = np.where(boost_cap > 0.0, np.minimum(np.maximum(boost_cap - composed, 0.0), budget), 0.0)
         cuts[blocked[-1.0]], boosts[blocked[1.0]] = 0.0, 0.0
         # The designer stops at the first peak its cap leaves under its smallest gain, so a bin no filter may
@@ -168,19 +176,22 @@ def fit_room(brief: Mapping[str, Any], median: RoomMedian, thresholds: Mapping[s
             break
         # The designer's sub-3 dB peaks take Q 2 whatever the range: the brief's range holds.
         peq = replace(step[0], q=float(np.clip(step[0].q, q_min, q_max)))
-        # The designer caps a filter at its centre; its skirt, added to the filters so far, must stay inside the
-        # scaled floor and boost cap at every bin it moves by more than an inactive filter would, with the door's
-        # composed slack. The bell is linear in its gain.
-        shape = predicted_response([replace(peq, gain=1.0)], freqs)
-        reach, slack = np.abs(peq.gain * shape) >= FILTER_EPSILON_DB, thresholds["composed_tolerance_db"]
-        lowest = min(0.0, float(np.max((floor - slack - composed)[reach] / shape[reach])))
-        highest = max(0.0, float(np.min((ceiling + slack - composed)[reach] / shape[reach])))
-        peq = replace(peq, gain=float(np.clip(peq.gain, lowest, highest)))
-        if abs(peq.gain) < _MIN_GAIN_DB:
+        # Where the door finds the chain past the scaled bounds, the new filter shrinks by the excess over its own
+        # share there (close to linear in its gain).
+        for attempt in range(4):
+            peq = replace(peq, gain=math.trunc(peq.gain * 100.0) / 100.0)
+            over, after = judged([*filters, peq])
+            worst = int(np.argmax(over))
+            if over[worst] <= 0.0 or attempt == 3:
+                break
+            own = abs(after[worst] - before[worst])
+            peq = replace(peq, gain=peq.gain * (1.0 - over[worst] / own) if own > over[worst] else 0.0)
+        if abs(peq.gain) < _MIN_GAIN_DB or over[worst] > 0.0:
             blocked[math.copysign(1.0, step[0].gain)][freqs == step[0].freq] = True
             continue
         budget -= max(peq.gain, 0.0)
         filters.append(peq)
-    # Gains round toward zero, so a gain at its cap stays inside it; a centre is a grid bin, as the door reads it.
-    rows = [{"freq": peq.freq, "q": peq.q, "gain": math.trunc(peq.gain * 100.0) / 100.0} for peq in filters]
+        before = after
+    # Gains are judged as written (two decimals, toward zero); a centre is a grid bin, as the door reads it.
+    rows = [{"freq": peq.freq, "q": peq.q, "gain": peq.gain} for peq in filters]
     return RoomFit({side: list(rows) for side in brief["sides"]}, _runs(freqs, boost_cap >= _MIN_GAIN_DB))

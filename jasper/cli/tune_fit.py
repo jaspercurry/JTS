@@ -204,5 +204,6 @@ def add_parsers(sub: argparse._SubParsersAction, *, resolve_rounds: bool = True)
     help_from_rows(command, {f"{TUNE} fit": _FIT_ROW}, note=(
         "max_cut_db and max_boost_db bound the COMBINED response of the filters at any frequency, in the shape of "
         "the door's spread floor and taper. stop_at_db stops the fit when the band's RMS residual is below it and "
-        "no peak is past twice it. A brief that is not JSON, or has an unknown field or a wrong type, exits 2 as a "
+        "no peak is past twice it. predicted.brief_band reads each curve about the band's own median, so its "
+        "figures differ from the level-normalised extremes. A brief that is not JSON, or has an unknown field or a wrong type, exits 2 as a "
         "refusal."))
