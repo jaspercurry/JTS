@@ -303,6 +303,7 @@ def _document_failure(args: argparse.Namespace, refusal: PrescriptionDocumentRef
     # A refusal of no section and not of the document's shape (a base, the round, the evidence): `schema`
     # cannot resolve it, so the call that can, else status.
     shaped = refusal.section is not None or refusal.code.startswith("prescription_") or refusal.code == REASON_UNREADABLE
+    call: NextCall
     if refusal.code in _NO_BRANCH_TAKE and (base := refusal.evidence.get("base")):
         call = ((TUNE, "plan", "--program", _BRANCH_RUN, "--candidates", base),
                 "the forecast needs one take through a saved tune: each driver and the sum, played through the base")

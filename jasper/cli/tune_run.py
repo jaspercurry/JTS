@@ -181,7 +181,7 @@ def _cmd_plan(args: argparse.Namespace) -> int:
     subject, parameters = run_envelope(report.plan)
     short = _short_preflight(report)
     # A stage designed on the in-room round's set is planned as that round (ADR-0429).
-    rides = {"rides_on": PURPOSE_ROOM} if args.program in IN_ROOM_OPTIONS else {}
+    rides: dict[str, Any] = {"rides_on": PURPOSE_ROOM} if args.program in IN_ROOM_OPTIONS else {}
     if report.blocking:
         issue = report.blocking_issue
         return failed(EXIT_REFUSED, issue.code, issue.detail, code=issue.code, next_action=issue.next_action,
