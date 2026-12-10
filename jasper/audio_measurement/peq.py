@@ -77,17 +77,13 @@ def _estimate_q(
 ) -> float:
     """Estimate Q from the -3 dB width around a peak.
 
-    ``Q = fc / bandwidth``. Returns 2.0 (~half-octave) when the peak is under
-    3 dB and the -3 dB rule does not apply.
+    ``Q = fc / bandwidth``, within ``[q_min, q_max]``; 2.0 (~half-octave) there when the
+    peak is under 3 dB and the -3 dB rule does not apply.
     """
     peak_db = band_residual_db[peak_idx]
     abs_peak = abs(peak_db)
     if abs_peak < 3.0:
-        # The only return path that does NOT clip to [q_min, q_max]. Inert
-        # while every caller's floor is below 2.0, but a floor raised above 2.0
-        # would be silently violated here, and since #1967 that floor bounds a
-        # safety property.
-        return 2.0
+        return float(np.clip(2.0, q_min, q_max))
 
     threshold = abs_peak - 3.0
     n = len(band_residual_db)

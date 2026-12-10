@@ -2371,6 +2371,37 @@ def test_an_arm_plan_opens_only_with_its_arm_and_the_operators_word(monkeypatch,
     assert not opened
 
 
+def test_a_run_naming_the_declared_tune_banks_it_once_its_preflight_passes(monkeypatch, tmp_path):
+    """ADR-0465: the plan reads the declared tune without a write; the door banks it, so the run finds it by id."""
+    from jasper.active_speaker import preflight_live
+    from jasper.active_speaker.candidate_bank import CandidateBankRefusal, find_banked_candidate
+    from jasper.active_speaker.candidate_parts import tuning_base
+    from jasper.audio_routes.output_topology_store import save_output_topology
+    from tests.active_speaker_fixtures import standard_design_draft
+    from tests.test_preflight import ready_facts
+
+    save_output_topology(mono_output_topology(), tmp_path / "output_topology.json")
+    (tmp_path / "draft.json").write_text(json.dumps(standard_design_draft(mono_output_topology())))
+    for name, path in (("JASPER_OUTPUT_TOPOLOGY_PATH", "output_topology.json"),
+                       ("JASPER_ACTIVE_SPEAKER_SESSIONS_DIR", "sessions"),
+                       ("JASPER_ACTIVE_SPEAKER_BASELINE_PROFILE_STATE", "applied.json"),
+                       ("JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE", "draft.json")):
+        monkeypatch.setenv(name, str(tmp_path / path))
+    declared = tuning_base(bank=False)[0]
+    monkeypatch.setattr(preflight_live, "read_preflight_facts", lambda plan, **kwargs: ready_facts(
+        plan, declared_target_ids=tuple(kwargs["context"].role_targets), roles_bands=kwargs["context"].roles_bands,
+        candidates={declared.fingerprint: declared.candidate}))
+    monkeypatch.setattr(v2host, "resolve_conductor_context", lambda _: _inline_context(mono_output_topology()))
+    v2volume.set_volume_plan_for_tests(SimpleNamespace(needs_recovery=False))
+    store = _bundle_store(tmp_path / "bundle")
+    monkeypatch.setattr(v2evidence, "open_v2_evidence_store", lambda _: (store, store.session_id))
+    with pytest.raises(CandidateBankRefusal):
+        find_banked_candidate(declared.fingerprint)
+    v2host.prepare_v2_session({"request": {**_inline_body()["request"], "candidates": ["base", declared.fingerprint]}},
+                              status={}, camilla_factory=None)
+    assert find_banked_candidate(declared.fingerprint).candidate == declared.candidate
+
+
 @pytest.mark.parametrize("prior_capture", [None, {"status": "complete", "kind": "crossover_v2:session"}])
 def test_inline_session_creation_holds_nothing(monkeypatch, tmp_path, prior_capture):
     from jasper.web import correction_capture

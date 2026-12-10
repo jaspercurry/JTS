@@ -150,9 +150,10 @@ def declared_tune(topology: OutputTopology, *, bank: bool = True) -> BankedCandi
     return publish_authored_candidate(declared) if bank else BankedCandidate(declared, "", "", Path())
 
 
-def named_base(typed: str, *, root: Path | None = None) -> BankedCandidate:
+def named_base(typed: str, *, root: Path | None = None, bank: bool = True) -> BankedCandidate:
     """The base a call names: a banked tune by its fingerprint or a unique start of it, else the declared tune by
-    the id ``status`` shows for it, banked or not (banked here, as a run banks it). See ADR-0465."""
+    the id ``status`` shows for it, banked or not (banked here unless not ``bank``, as a run banks it). See
+    ADR-0465."""
     try:
         return find_banked_candidate(named_candidate_fingerprint(typed, root=root), root=root)
     except CandidateBankRefusal as exc:
@@ -164,7 +165,7 @@ def named_base(typed: str, *, root: Path | None = None) -> BankedCandidate:
             raise exc from None
         if source != "declared" or not ids_named(typed.strip(), [declared.fingerprint]):
             raise
-        return publish_authored_candidate(declared.candidate, root=root)
+        return publish_authored_candidate(declared.candidate, root=root) if bank else declared
 
 
 def baseline_candidate_id() -> str:

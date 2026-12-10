@@ -21,7 +21,7 @@ from ._common import (
     _ROUND_DIR_HELP,
     _ROUND_DIR_METAVAR,
     _ROUND_TOOL_ERRORS,
-    resolve_set, resolve_set_take, read_run_manifest, round_inputs,
+    captures_first, resolve_set, resolve_set_take, read_run_manifest, round_inputs,
     _write,
     add_rungs_ms_argument,
     add_set_argument, answer,
@@ -88,6 +88,7 @@ def _cmd_windows(args: argparse.Namespace) -> int:
 
 
 def _cmd_sweep(args: argparse.Namespace) -> int:
+    captures_first(Path(args.round_dir))
     if args.scope == "take" and not args.take:
         args.parser.error("--scope take requires --take")
     if args.scope != "take" and (args.take or args.role or args.image):
@@ -100,8 +101,9 @@ def _cmd_sweep(args: argparse.Namespace) -> int:
 def add_parser(sub: argparse._SubParsersAction) -> None:
     parser = sub.add_parser("sweep", help="read the window ladder over a round or take")
     parser.add_argument("--round", dest="round_dir", required=True, metavar=_ROUND_DIR_METAVAR, help=_ROUND_DIR_HELP)
-    parser.add_argument("--scope", required=True, choices=("round", "take"),
-                        help="round: each band's spread across poses, gate by gate; take: one take through each gate")
+    parser.add_argument("--scope", default="round", choices=("round", "take"),
+                        help="round (default): each band's spread across poses, gate by gate; take: one take through "
+                             "each gate")
     add_set_argument(parser)
     parser.add_argument("--take", help="selected take ID, which names its set; required for take scope")
     parser.add_argument("--role", help=("take scope: the recorded response to read, summed or a target "

@@ -11,20 +11,21 @@ speaker from the room. Judge the end result at the seat.
 
 Put the structure and the trims in one document. `fit driver` fits each driver
 alone, in the band the round's crossover lets it play. After a corner change,
-fit again on a round played through the new corner.
+set `band_hz` to the new band; widening needs a new round.
 
 ## Crossover
 
 - The target is the acoustic slope: driver times filter. A fourth-order
   Linkwitz-Riley pair is in phase and 6 dB down each at the corner.
-- No source gives a number for the corner. It is a trade: a lower corner
+- No source picks the corner. It is a trade: a lower corner
   strains the tweeter; a higher corner lets the woofer beam (narrow its
   coverage) before the hand-over. That trade is yours, with the person.
-- The forecast (`check --preview`) reads a `branches/express` round of a saved
-  tune. For each corner and order it predicts at least the flatness of the sum.
-  Judge the rest (null depth, beaming, tweeter strain, headroom) from the facts
-  and the takes. Use the forecast to make a
-  shortlist. Distortion is not linear: measure 2 or 3 finalists at a real level.
+- `fit topology` prices each corner from the first round, with the base's
+  trims and timing: a low `flatness_db` is a flat sum, a deep
+  `reverse_null_db` means the drivers add in phase, `tweeter_travel_db` is
+  tweeter strain; `error` is the model against the measured sum. It is linear,
+  one spot, on axis: measure 2 or 3 finalists (`branches/express`) at a real
+  level.
 - A corner above the woofer's declared band asks the woofer to play where it
   beams and may break up (its cone stops moving as one piece). The answer shows
   the number and says whether code accepts it. A tweeter corner or slope below
@@ -93,8 +94,8 @@ maximum loudness.
 | Boost at one spot into a dip other spots lack | One spot's interference | Leave it; it harms the other spots |
 | Measured gain smaller than the predicted boost | Level effect, limiter, or wrong frame | Check the level and the layers that played |
 
-Use the views that classify features and sweep the gate before you write the
-brief. An unclassified feature is unknown, not harmless.
+`view classify-features` needs trial or lateral takes; `view sweep`, two spots.
+Unclassified features are unknown, not harmless.
 
 Start the driver filters from `fit driver --round <id>`. Its brief: `leave_hz`
 for a feature that moves or cancels, `stop_at_db` at the repeat spread. If the
