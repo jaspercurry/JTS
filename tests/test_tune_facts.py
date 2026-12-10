@@ -366,3 +366,40 @@ def test_a_view_takes_a_unique_start_of_a_set_take_or_tune_id(two_of_each, capsy
         assert round_views.run(args) == EXIT_REFUSED
     refused = json.loads(capsys.readouterr().out)
     assert (refused["code"], refused["evidence"]["matches"]) == (ID_AMBIGUOUS, sorted([one, two]))
+
+
+#: A 1/12-octave seat grid, 20-320 Hz, and five seats.
+_GRID_HZ = [20.0 * 2 ** (step / 12) for step in range(49)]
+_SEATS = 5
+
+
+def _shape(points: dict[int, float]) -> list[float]:
+    return [points.get(index, 0.0) for index in range(len(_GRID_HZ))]
+
+
+@pytest.mark.parametrize("points, deviations, rows, more", [
+    # A 2.9 dB bump is no feature; a 3.0 dB dip four bins wide is, and the boost rule admits it.
+    ({5: 2.9, **{index: -3.0 for index in range(9, 13)}}, {}, [(9, -3.0, _SEATS, {"admitted": True})], 0),
+    # A smaller extremum inside a larger one's run on its own side is part of it; the peak beside it is not.
+    ({20: -8.0, 21: -4.5, 22: -5.0, 23: 5.0}, {}, [(20, -8.0, _SEATS, "dip"), (23, 5.0, _SEATS, None)], 0),
+    # A peak counts the seats at least 3 dB above 0 dB that agree with the median within 3 dB.
+    ({30: 6.0}, {30: [0.0, 0.0, 0.0, -4.0, 4.0]}, [(30, 6.0, 3, None)], 0),
+    # Ten features: the eight largest print and the rest are counted.
+    ({4 * (k + 1): (-1) ** k * (4.0 + 0.5 * k) for k in range(10)}, {},
+     [(4 * (k + 1), (-1) ** k * (4.0 + 0.5 * k), _SEATS, "dip" if k % 2 else None) for k in range(9, 1, -1)], 2),
+], ids=["threshold", "same_side_run", "peak_seats", "eight_rows"])
+def test_the_room_features_are_the_medians_extrema(points, deviations, rows, more):
+    raw = {"freqs_hz": _GRID_HZ, "median_db": _shape(points), "spread_db": [0.5] * len(_GRID_HZ),
+           "ceiling_hz": _GRID_HZ[-1], "ceiling_source": "fallback", "window": "ungated", "n_positions": _SEATS,
+           "positions": [{"id": f"seat-{seat}", "deviation_db": _shape(
+               {index: offsets[seat] for index, offsets in deviations.items()})} for seat in range(_SEATS)]}
+    packet = {"round_id": "r", "preset": "room/seat", "room": [{"set_id": "s", "median": raw}]}
+    features = round_facts(packet, banked_at=None, stage="room")["facts"]["rooms"][0]["features"]
+    got = [dict(zip(features["columns"], row)) for row in features["rows"]]
+    assert [(row["hz"], row["db"], row["seats"]) for row in got] == [
+        (round(_GRID_HZ[index], 2), db, seats) for index, db, seats, _ in rows]
+    # A peak carries no boost verdict; a dip always does.
+    assert ["dip" if boost == "dip" and isinstance(row["boost"], dict) else row["boost"]
+            for row, (*_, boost) in zip(got, rows)] == [
+        boost for *_, boost in rows]
+    assert features["more"] == more
