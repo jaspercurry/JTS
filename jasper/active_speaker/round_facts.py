@@ -264,7 +264,7 @@ def _third_octave_points(median: RoomMedian) -> list[list[Any]]:
 
 def _features(median: RoomMedian) -> dict[str, Any]:
     """The median's largest features; a dip's ``boost`` is the boost rule's verdict, with the reading that holds
-    it back against its limit."""
+    it back against its limit, and ``evaluated_at_hz`` when the rule judged it at another dip's bottom."""
     found = median_features(median)
     rows = []
     for feature in found[:_ROOM_FEATURES]:
@@ -272,6 +272,8 @@ def _features(median: RoomMedian) -> dict[str, Any]:
         boost = None if finding is None else {"admitted": True} if finding.admitted else {
             "admitted": False, "reason": finding.reason, "value": _n(getattr(finding, BOOST_ADMISSION_BARS[finding.reason][0])),
             "limit": _n(BOOST_ADMISSION_BARS[finding.reason][1])}
+        if finding is not None and boost is not None and finding.evaluated_at_hz != feature["hz"]:
+            boost["evaluated_at_hz"] = _n(finding.evaluated_at_hz)
         rows.append([*(_n(feature[column]) for column in _FEATURE_COLUMNS[:-1]), boost])
     return {"columns": list(_FEATURE_COLUMNS), "rows": rows, "more": len(found) - len(rows)}
 
