@@ -148,3 +148,40 @@ def test_admit_boost_misses_on_unusable_evidence_instead_of_raising():
 
     assert not finding.admitted
     assert finding.reason == "dip_too_shallow"
+
+
+def _dips_median() -> tuple[np.ndarray, np.ndarray]:
+    """A 1/12-octave grid with hand-set dips: a null at each edge of its run, a broad dip, two dips joined by a
+    saddle below -3 dB and two joined by one at exactly -3 dB."""
+    freqs = 20.0 * 2.0 ** (np.arange(64) / 12.0)
+    median = np.zeros_like(freqs)
+    median[10:17] = [-2.0, -20.0, -8.0, -6.0, -5.0, -4.0, -3.5]
+    median[20:29] = [-3.0, -4.0, -5.0, -5.5, -6.0, -5.5, -5.0, -4.0, -3.2]
+    median[32:42] = [-4.0, -8.0, -12.0, -8.0, -3.5, -5.0, -6.0, -5.0, -4.0, -2.9]
+    median[44:51] = [-3.5, -4.0, -5.0, -6.0, -8.0, -20.0, -2.0]
+    median[53:62] = [-4.0, -8.0, -12.0, -8.0, -3.0, -5.0, -6.0, -5.0, -4.0]
+    return freqs, median
+
+
+@pytest.mark.parametrize(
+    ("bins", "bottom", "reason"),
+    [
+        pytest.param(range(11, 17), 11, "dip_too_deep", id="null_flank"),
+        pytest.param(range(20, 29), 24, "", id="broad_dip"),
+        pytest.param(range(32, 41), 34, "dip_too_deep", id="saddle_joins"),
+        pytest.param([41], 41, "dip_too_shallow", id="shallow_beside"),
+        pytest.param(range(44, 50), 49, "dip_too_deep", id="null_at_the_high_edge"),
+        pytest.param(range(53, 62), 55, "dip_too_deep", id="minus_3_db_saddle_joins"),
+    ],
+)
+def test_a_bin_is_judged_at_the_bottom_of_the_dip_that_holds_it(bins, bottom, reason):
+    freqs, median = _dips_median()
+    findings = [
+        room_limits.admit_boost(freqs[index], freqs_hz=freqs, median_db=median,
+                                deviations_db=np.zeros((5, freqs.size)), n_positions=5)
+        for index in bins
+    ]
+
+    assert {(f.admitted, f.reason, f.evaluated_at_hz, f.db) for f in findings} == {
+        (not reason, reason, freqs[bottom], median[bottom])
+    }

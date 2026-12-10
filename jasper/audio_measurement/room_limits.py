@@ -288,8 +288,10 @@ def admit_boost(
     """Whether the cloud's evidence admits a boost at ``freq_hz``.
 
     ``deviations_db`` is positions x bins, each row a position's deviation
-    FROM ``median_db`` on the ``freqs_hz`` grid. The dip is evaluated at the
-    nearest grid bin. Misses are ordered: enough positions, then a dip deep
+    FROM ``median_db`` on the ``freqs_hz`` grid. A bin is judged by the dip
+    that holds it: the run of bins at or below ``-ROOM_BOOST_MIN_DIP_DB``
+    around the nearest grid bin, evaluated at its bottom, so a null's flank
+    shares the null's verdict. Misses are ordered: enough positions, then a dip deep
     enough to matter and shallow enough to be a mode rather than a null, then
     wide enough for a Q <= 8 bell, then present at enough positions. Never
     raises: an unusable input is an un-admitted finding with a reason.
@@ -317,6 +319,9 @@ def admit_boost(
         )
 
     index = int(np.argmin(np.abs(freqs - requested)))
+    if median[index] <= -ROOM_BOOST_MIN_DIP_DB:
+        low, high = _run(median <= -ROOM_BOOST_MIN_DIP_DB, index)
+        index = low + int(np.argmin(median[low:high + 1]))
     return _finding(
         freq_hz=requested,
         evaluated_at_hz=float(freqs[index]),
@@ -341,11 +346,15 @@ def half_depth_run(median_db: np.ndarray, index: int) -> tuple[int, int]:
     """The first and last bin of the run around bin ``index`` at least half as far from 0 dB as it is, on its
     side (a dip below, a peak above)."""
     value = median_db[index]
-    inside = median_db >= value / 2.0 if value > 0.0 else median_db <= value / 2.0
+    return _run(median_db >= value / 2.0 if value > 0.0 else median_db <= value / 2.0, index)
+
+
+def _run(inside: np.ndarray, index: int) -> tuple[int, int]:
+    """The first and last bin of the contiguous ``inside`` run that holds bin ``index``."""
     low = high = index
     while low > 0 and inside[low - 1]:
         low -= 1
-    while high < median_db.size - 1 and inside[high + 1]:
+    while high < inside.size - 1 and inside[high + 1]:
         high += 1
     return low, high
 

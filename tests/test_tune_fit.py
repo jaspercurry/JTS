@@ -336,3 +336,17 @@ def test_the_room_facts_list_the_features_of_the_curve_the_fit_cuts(capsys, tmp_
                               deviations_db=median.deviations_db, n_positions=median.n_positions)
         verdict = {"admitted": finding.admitted, **({} if finding.admitted else {"reason": finding.reason})}
         assert (row["boost"] or {}).items() >= verdict.items() if row["db"] < 0 else row["boost"] is None
+
+
+def test_a_dip_judged_at_another_dips_bottom_names_that_bottom(capsys, tmp_path):
+    """A broad dip joined by a saddle at or below -3 dB to a deeper null takes the null's verdict, and its facts
+    cell says where it was judged; the null's own cell carries no such key. The schema row says the same."""
+    bank = _bank_room_round(tmp_path, -30.0 + _bump(70.0, -12.0, 0.08) + _bump(90.0, -6.0, 0.25))
+    _, facts = _run(capsys, "facts", "--round", str(bank))
+    room, = facts["facts"]["rooms"]
+    (deep_hz, deep), (shallow_hz, shallow) = ((row[0], row[-1]) for row in room["features"]["rows"])
+    assert "evaluated_at_hz" not in deep and deep["reason"] == "dip_too_deep"
+    assert shallow == {**deep, "evaluated_at_hz": deep_hz}
+    _, schema = _run(capsys, "schema", "room", "--round", str(bank))
+    rows = {row["freq_hz"]: row["evaluated_at_hz"] for row in schema["advisory_thresholds"]["admit_boost"]}
+    assert rows == {deep_hz: deep_hz, shallow_hz: deep_hz}
