@@ -88,7 +88,7 @@ def _applied_baseline_profile(**overrides) -> dict:
     ("applied", "profile", None, False, None, ("speaker", "room"), (("bass", False),), "complete"),
     ("applied", "profile", None, False, None, ("speaker", "room", "bass"), (("speaker", False),), "complete"),
     ("not_required", "layout", "copy_prompt", True, "room", (), (("room", False),), None),
-    ("applied", "profile", "run_program", True, "speaker", (), (("speaker", True),), "layer_not_applied"),
+    ("applied", "profile", "run_program", True, "speaker", (), (("speaker", True),), "round_stale"),
 ])
 def test_every_commissioning_state_has_one_next_action(status, current, action, enabled, program, layers, rounds, reason_code):
     draft = _ready_design()

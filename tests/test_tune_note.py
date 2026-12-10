@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from jasper.active_speaker import state_paths
+from jasper.active_speaker.bundles import SESSIONS_DIR_ENV
 from jasper.active_speaker.state_paths import DEFAULT_CAMPAIGN_ROOT as SPEAKER_ROOT
 from jasper.active_speaker.tuning_notes import MAX_NOTE_CHARS, NOTE_CHARS, NOTES_FILE, read_notes
 from jasper.cli import _refusal, tune
@@ -22,7 +22,7 @@ from jasper.cli import _refusal, tune
 def folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     root = tmp_path / "campaigns"
     root.mkdir()
-    monkeypatch.setattr(state_paths, "DEFAULT_CAMPAIGN_ROOT", root)
+    monkeypatch.setenv(SESSIONS_DIR_ENV, str(tmp_path / "sessions"))
     return root
 
 
@@ -54,7 +54,7 @@ def test_two_notes_append_two_lines_in_order_in_a_0640_file(folder, capsys):
 ])
 def test_a_note_of_the_wrong_shape_refuses_with_its_number(folder, capsys, text, failed):
     code, answer = _note(text, capsys)
-    assert (code, answer["reason"], answer["failed"]) == (_refusal.EXIT_REFUSED, "note_shape_invalid", failed)
+    assert (code, answer["code"], answer["failed"]) == (_refusal.EXIT_REFUSED, "note_shape_invalid", failed)
     assert not (folder / NOTES_FILE).exists()
 
 

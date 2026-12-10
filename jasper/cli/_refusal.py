@@ -198,7 +198,7 @@ def _tune_record(
     record: dict[str, Any], code: str | None, evidence: Mapping[str, Any] | None, next_call: NextCalls | None,
     next_action: Mapping[str, Any] | None = None, person: str | None = None,
 ) -> dict[str, Any]:
-    """``record`` as ``jts-tune`` answers it: ``detail`` one sentence, the facts it carried in ``evidence`` (the
+    """``record`` as ``jts-tune`` answers it: ``code`` (with ``reason`` only where it differs), ``detail`` one sentence, the facts it carried in ``evidence`` (the
     id of the speaker's next action among them), a deciding ``{value, limit, unit}`` in ``failed``, and ``next``,
     never empty, whose ``person`` says what the person must confirm or give before that call (ADR-0460 §6). A code
     that means setup is missing names its setup call, whatever the caller offered: no run starts without it."""
@@ -214,6 +214,9 @@ def _tune_record(
         spec = next((REASON_REGISTRY[one] for one in (code, reason) if one in REASON_REGISTRY), None)
         sentence = spec.message if spec else reason.replace("_", " ").capitalize() + "."
     record["detail"] = sentence
+    record["code"] = code or reason
+    if reason == record["code"]:
+        del record["reason"]
     if {"value", "limit"} <= facts.keys():
         record["failed"] = {key: facts.pop(key) for key in ("value", "limit", "unit") if key in facts}
     if facts:

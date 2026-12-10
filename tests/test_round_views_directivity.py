@@ -41,7 +41,7 @@ def test_directivity_grades_each_bearing_against_the_0_0_takes(tmp_path, capsys,
     code = tune.main(["view", "directivity", str(root), "--set", "woofer"])
     answer = json.loads(capsys.readouterr().out)
     if refusal:
-        assert (code, answer["reason"]) == (round_views.EXIT_REFUSED, refusal)
+        assert (code, answer["code"]) == (round_views.EXIT_REFUSED, refusal)
         return
     assert code == round_views.EXIT_OK
     assert answer["set_id"] == "woofer"

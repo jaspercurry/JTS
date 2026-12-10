@@ -470,7 +470,7 @@ def test_an_authored_file_that_no_longer_loads_is_rewritten(tuning_profile, monk
     assert load_candidate_artifact(path) is None
     monkeypatch.setattr(candidate_parts, "load_output_topology_strict", lambda: topology)
     monkeypatch.setattr(candidate_parts, "load_applied_baseline_profile_state", lambda: None)
-    monkeypatch.setattr("jasper.active_speaker.design_draft.load_design_draft", lambda **kw: draft)
+    monkeypatch.setattr("jasper.active_speaker.candidate_parts.load_design_draft", lambda **kw: draft)
 
     assert candidate_parts.baseline_candidate_id() == candidate.fingerprint
     reopened = load_candidate_artifact(path)

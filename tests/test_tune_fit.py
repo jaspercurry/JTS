@@ -51,16 +51,16 @@ _FLAT = np.full(SEAT_GRID_HZ.shape, -30.0)
 
 
 def _bank_room_round(tmp_path: Path, curve: np.ndarray) -> Path:
-    """An in-room round banked for real, every seat a little off ``curve``."""
+    """An in-room round banked as a run banks it, its one set the run's base, every seat a little off ``curve``."""
     seats = [curve + 0.3 * (index - SEATS // 2) for index in range(SEATS)]
     source = bank_seat_round(tmp_path / "source", magnitudes_db=seats)
     inputs = round_inputs(source)
     rows = [(row.path, record) for row, record in measurement_documents(inputs.session_dir)]
-    write_manifest(source, program="room", groups=[manifest_set(rows, cleared_layers=IN_ROOM_CLEARED)])
+    write_manifest(source, program="room", groups=[{**manifest_set(rows, cleared_layers=IN_ROOM_CLEARED), "base": True}])
     mark_state(inputs.session_dir, "applied")
     absent = {name: tmp_path / "absent" / name for name in (
         "design_draft_path", "applied_profile_path", "repeat_floor_path", "declared_geometry_path", "statefile_path")}
-    return bank_round(inputs.session_dir, campaign_root=tmp_path / "bank", state_path=inputs.state_path,
+    return bank_round(inputs.session_dir, campaign_root=tmp_path / "campaigns", state_path=inputs.state_path,
                       view_runner=run_bookkeeping, **absent).path
 
 

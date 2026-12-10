@@ -21,6 +21,7 @@ from .alignment_evidence import commissioning_alignment, round_alignment
 from .baseline_profile import applied_layer_names
 from .baseline_record import candidate_layer_fingerprints
 from .candidate_bank import CandidateBankRefusal, find_banked_candidate
+from .candidate_parts import declared_layer_fingerprints
 from .crossover_v2.evidence_packet import EVIDENCE_KEY, build_round_evidence, fingerprinted
 from .crossover_v2.intervention import CloudFitTerms
 from .crossover_v2.position_cycle import OWN_WINDOW, take_curve
@@ -113,11 +114,11 @@ def _packet_takes(group: Mapping[str, Any]) -> list[dict[str, Any]]:
 
 
 def _set_layers(group: Mapping[str, Any], profile: Mapping[str, Any], root: Path) -> dict[str, Any]:
-    """A view set's ``layer_fingerprints``: the applied tune's for the run's base, else those an apply of
-    its candidate would record. A candidate set the bank cannot read against an applied tune names none
-    (ADR-0437)."""
+    """A view set's ``layer_fingerprints``: for the run's base, the applied tune's, else the declared tune's
+    (ADR-0465); else those an apply of its candidate would record. A candidate set the bank cannot read
+    against an applied tune names none (ADR-0437)."""
     if group.get("base"):
-        return {"layer_fingerprints": layer_fingerprints(profile)}
+        return {"layer_fingerprints": layer_fingerprints(profile) if profile else declared_layer_fingerprints()}
     try:
         candidate = find_banked_candidate(group["capture_basis"]["candidate_id"], root=root).candidate
         return {"layer_fingerprints": candidate_layer_fingerprints(candidate, profile["recomposition_snapshot"])}

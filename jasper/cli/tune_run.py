@@ -21,7 +21,7 @@ from jasper.active_speaker.bundles import sessions_dir
 from jasper.active_speaker.candidate_bank import CandidateBankRefusal, find_banked_candidate, named_candidate_fingerprint
 from jasper.active_speaker.crossover_v2.conductor_context import resolve_conductor_context
 from jasper.active_speaker.crossover_v2.contracts import CrossoverV2FlowError
-from jasper.active_speaker.crossover_v2.refusal_copy import NEXT_CALLS, REASON_USER_STOPPED, CrossoverV2Refused
+from jasper.active_speaker.crossover_v2.refusal_copy import NEXT_CALLS, REASON_USER_STOPPED, SETUP_CALLS, CrossoverV2Refused
 from jasper.active_speaker.crossover_v2.round_inputs import round_artifact_dir
 from jasper.active_speaker.measurement_programs import (
     DriverNotOfferedError, LayoutNotOfferedError, PosesNameALayoutError, available_presets, near_field_drivers,
@@ -293,7 +293,10 @@ def _end(reason: Any) -> str:
 
 
 def _ended_next(code: Any) -> dict[str, str]:
-    """The call after a run that ended before it captured: its code's own next, else a new plan."""
+    """The call after a run that ended before it captured: its code's setup call or own next, else a new plan."""
+    if (setup := SETUP_CALLS.get(str(code))) is not None:
+        return {"call": program_call(*setup.words, installed=True), "why": setup.why,
+                **({"person": setup.person} if setup.person else {})}
     words, why = NEXT_CALLS.get(str(code), ((TUNE, "plan"), "plans a new run"))
     return {"call": program_call(*words, installed=True), "why": why}
 

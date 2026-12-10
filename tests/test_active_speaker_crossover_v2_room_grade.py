@@ -509,7 +509,7 @@ def test_a_median_the_view_cannot_read_is_unreadable(
 
     assert code == EXIT_UNREADABLE
     document = json.loads(capsys.readouterr().out)
-    assert document["reason"] == reason
+    assert document["code"] == reason
     assert document["status"] == "unreadable"
 
 

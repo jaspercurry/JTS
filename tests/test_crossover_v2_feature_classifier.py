@@ -741,7 +741,7 @@ def test_each_way_to_reach_no_kept_take_refuses_under_its_own_name(tmp_path, cap
 
     assert tune.main(["view", "classify-features", str(bundle)]) == cli.EXIT_REFUSED
     answer = json.loads(capsys.readouterr().out)
-    assert answer["reason"] == expected
+    assert answer["code"] == expected
     assert answer["evidence"]["phases_seen"] == dict.fromkeys(phases, 1)
 
 
@@ -1250,7 +1250,7 @@ def test_a_refusal_exits_two_and_banks_nothing(tmp_path, capsys):
     assert code == cli.EXIT_REFUSED
     assert not list(tmp_path.rglob(f"*{CLASSIFICATION_ARTIFACT}"))
     payload = json.loads(capsys.readouterr().out)
-    assert payload["reason"] == fx.NO_FEATURES_DETECTED
+    assert payload["code"] == fx.NO_FEATURES_DETECTED
 
 
 def test_failed_controls_exit_zero_and_bank_their_own_disclosure(

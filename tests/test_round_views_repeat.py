@@ -91,7 +91,7 @@ def test_repeat_refuses_unusable_takes_by_code(repeated_round, bad, capsys):
     write_manifest(root, groups=[group])
     assert tune.main(["view", "repeat", str(root), "--set", "mark"]) == round_views.EXIT_REFUSED
     result = json.loads(capsys.readouterr().out)
-    assert (result["status"], result["reason"]) == ("refused", round_views.REASON_REFUSED)
+    assert (result["status"], result["code"]) == ("refused", round_views.REASON_REFUSED)
 
 
 def test_executor_keeps_each_takes_scalar_analysis(monkeypatch, tmp_path, capsys):
@@ -161,7 +161,7 @@ def test_repeat_compares_each_drivers_mark_takes_within_and_between_rounds(tmp_p
     code = tune.main(["view", "repeat", *roots])
     answer = json.loads(capsys.readouterr().out)
     if drivers is None:
-        assert (code, answer["reason"]) == (round_views.EXIT_REFUSED, REASON_NO_SHARED_MARK_TAKES)
+        assert (code, answer["code"]) == (round_views.EXIT_REFUSED, REASON_NO_SHARED_MARK_TAKES)
         return
     assert code == round_views.EXIT_OK
     assert answer["rounds"] == roots

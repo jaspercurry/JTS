@@ -17,20 +17,19 @@ from typing import Any
 from jasper.active_speaker.candidate_bank import BankedCandidate, CandidateBankRefusal
 from jasper.active_speaker.alignment_evidence import commissioning_alignment, round_alignment
 from jasper.active_speaker.baseline_profile import load_applied_baseline_profile_state
-from jasper.active_speaker.candidate_parts import COMPOSITION_INVALID, candidate_from_applied_profile, compose_candidate, program_charge_db
+from jasper.active_speaker.candidate_parts import COMPOSITION_INVALID, compose_candidate, program_charge_db, tuning_base
 from ..measured_crossover_candidate import (
     MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError,
 )
 from jasper.active_speaker.linearization_fit import linearization_filters_by_role
 from jasper.active_speaker.measurement_programs import PRESCRIPTION_SECTIONS, PROGRAM_DOCUMENT_ORDER, PURPOSE_SPEAKER, prescription_sections
 from jasper.active_speaker.profile import SIDES_BY_LAYOUT, required_driver_roles
-from jasper.active_speaker.state_paths import baseline_profile_state_path
 from jasper.active_speaker import rear_calibration
 from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE
 from jasper.bass_extension.dynamic import as_dynamic_bass_descriptor, expected_boost_db
 from jasper.dsp_control.camilla_config_contract import DEFAULT_SAMPLE_RATE
-from jasper.audio_routes import output_topology_store as output_topology
 from jasper.platform.json_fields import finite_float
+from .._common import MeasurementGraphRefused
 from ._prescription_common import PRESCRIPTION_MALFORMED, advise, refuse
 
 from . import alignment_prescription as alignment
@@ -406,12 +405,13 @@ def _refused_section(code: str) -> str | None:
 
 
 def saved_base() -> tuple[BankedCandidate, Mapping[str, Any]]:
-    """The applied baseline as a composition base (a document's ``base: saved``),
-    with the profile state it was read from: composing that base needs the same
-    state, and this is the one read of it."""
-    state = load_applied_baseline_profile_state() or {}
-    saved = candidate_from_applied_profile(output_topology.load_output_topology_strict(), state)
-    return BankedCandidate(saved, "", "", baseline_profile_state_path()), state
+    """A document's ``base: saved``: :func:`tuning_base`, with the applied state it was read from, since composing
+    on it needs the same state and this is the one read of it."""
+    try:
+        base, state, _ = tuning_base()
+    except MeasurementGraphRefused as exc:
+        raise PrescriptionDocumentRefused(exc.code, None, str(exc.detail)) from exc
+    return base, state
 
 
 def saved_document(sections: Mapping[str, Any], rationale: str) -> dict[str, Any]:

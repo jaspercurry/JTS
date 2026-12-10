@@ -190,7 +190,7 @@ def test_the_cli_answers_the_rounds_own_stage_and_refuses_one_it_does_not_hold(s
 
     assert tune.main(["facts", "--round", str(speaker), "--stage", "room"]) == EXIT_REFUSED
     refused = json.loads(capsys.readouterr().out)
-    assert (refused["reason"], refused["evidence"]["stages"]) == ("round_stage_not_held", ["speaker"])
+    assert (refused["code"], refused["evidence"]["stages"]) == ("round_stage_not_held", ["speaker"])
     assert [entry["call"] for entry in refused["next"]] == [
         f"{_INSTALLED}facts --round {speaker.name} --stage speaker"]
     for entry in refused["next"]:
@@ -229,7 +229,7 @@ def test_a_rear_round_with_no_comparison_calls_no_view(rear):
 def test_a_packet_that_does_not_parse_is_unreadable(speaker, capsys):
     (speaker / PACKET_FILENAME).write_text("{not json")
     assert tune.main(["facts", "--round", str(speaker)]) == EXIT_UNREADABLE
-    assert json.loads(capsys.readouterr().out)["reason"] == "evidence_unreadable"
+    assert json.loads(capsys.readouterr().out)["code"] == "evidence_unreadable"
 
 
 def test_the_room_stage_names_its_fit_call_first(in_room, capsys):
@@ -285,4 +285,4 @@ def test_a_view_takes_a_unique_start_of_a_set_take_or_tune_id(two_of_each, capsy
     with tune_answers():
         assert round_views.run(args) == EXIT_REFUSED
     refused = json.loads(capsys.readouterr().out)
-    assert (refused["reason"], refused["evidence"]["matches"]) == (ID_AMBIGUOUS, sorted([one, two]))
+    assert (refused["code"], refused["evidence"]["matches"]) == (ID_AMBIGUOUS, sorted([one, two]))

@@ -90,7 +90,7 @@ def _driver_round(tmp_path: Path, takes: list[dict[str, np.ndarray]], *, sweeps:
                         if role == "tweeter" and protection else {})}
                     for role, band in BANDS.items()]}}))
     _bank_candidate(directory, analysis_json(analysis))
-    group = manifest_set(rows, set_id="woofer-set", selected={take["take_id"] for _, take in rows[:-1]} if not_kept else None)
+    group = {**manifest_set(rows, set_id="woofer-set", selected={take["take_id"] for _, take in rows[:-1]} if not_kept else None), "base": True}
     group["capture_basis"].update(role="woofer")
     write_manifest(root, groups=[group])
     mark_state(inputs.session_dir, "applied")
@@ -276,7 +276,7 @@ def test_a_named_take_the_round_did_not_keep_refuses_with_its_records_verdict(ca
     verdict = {"measurement_status": "captured", "verdict": {"ok": False, "fault": "level_off_target", "next": "retake_louder"}}
     code, answer = _fit(capsys, _driver_round(tmp_path, [SHAPES, SHAPES], not_kept=verdict), "--take", "take-1")
     assert code != 0
-    assert (answer["reason"], {key: answer["evidence"][key] for key in ("status", "fault", "next")}) == (
+    assert (answer["code"], {key: answer["evidence"][key] for key in ("status", "fault", "next")}) == (
         "round_take_not_kept", {"status": "captured", "fault": "level_off_target", "next": "retake_louder"})
 
 

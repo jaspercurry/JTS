@@ -30,7 +30,7 @@ through the reader's own walk
 
 The banked names and their SSOT paths belong to the reader
 (:mod:`~jasper.active_speaker.crossover_v2.round_inputs`); the campaign home
-is :data:`~jasper.active_speaker.state_paths.DEFAULT_CAMPAIGN_ROOT`.
+is :func:`~jasper.active_speaker.candidate_bank.campaign_root`.
 """
 
 from __future__ import annotations
@@ -53,8 +53,7 @@ from jasper.platform.log_event import log_event
 from jasper.platform.paths import camilla_statefile
 
 from .bundles import _UNFINISHED_STATES, _detect_build_sha
-from .candidate_bank import _directories
-from .state_paths import DEFAULT_CAMPAIGN_ROOT
+from .candidate_bank import _directories, campaign_root as candidate_campaign_root
 
 # The first-char class excludes ".", so it rejects ".", ".." and any
 # "/"-carrying token.
@@ -211,7 +210,7 @@ def _bookkeeping(
 def bank_round(
     session_dir: Path,
     *,
-    campaign_root: Path = DEFAULT_CAMPAIGN_ROOT,
+    campaign_root: Path | None = None,
     view_runner: Callable[..., dict[str, Any]] | None = None,
     state_path: Path | None = None,
     design_draft_path: Path | None = None,
@@ -262,7 +261,7 @@ def bank_round(
             "bank it once the session has finished",
         )
     session_id = str(info.get("session_id") or session_dir.name)
-    target = Path(campaign_root) / session_id
+    target = Path(campaign_root or candidate_campaign_root()) / session_id
     if target.exists():
         existing = json.loads((target / "provenance.json").read_text())
         if existing.get("session_id") == session_id:

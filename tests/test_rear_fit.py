@@ -298,14 +298,14 @@ def _speaker_take(root):
 ])
 def test_a_take_that_is_not_a_rear_pair_refuses_by_name(build, tmp_path, capsys):
     assert _rear_fit(build(tmp_path), _truth_target(tmp_path / "target.json")) == EXIT_REFUSED
-    assert json.loads(capsys.readouterr().out)["reason"] == REFUSE_NOT_A_REAR_PAIR
+    assert json.loads(capsys.readouterr().out)["code"] == REFUSE_NOT_A_REAR_PAIR
 
 
 def test_a_target_short_of_the_fit_band_refuses_by_name(tmp_path, capsys):
     target = tmp_path / "target.json"
     target.write_text(json.dumps(_target(np.array([100.0, 500.0]), np.array([1.0, 1.0]))))
     assert _rear_fit(tmp_path, target) == EXIT_REFUSED
-    assert json.loads(capsys.readouterr().out)["reason"] == REFUSE_TARGET_BAND_SHORT
+    assert json.loads(capsys.readouterr().out)["code"] == REFUSE_TARGET_BAND_SHORT
 
 
 def _moving_rear_over_a_still_front():
@@ -323,4 +323,4 @@ def test_a_target_that_states_no_rear_front_ratio_is_unreadable(target, tmp_path
     path = tmp_path / "target.json"
     path.write_text(target)
     assert _rear_fit(tmp_path, path) == EXIT_UNREADABLE
-    assert json.loads(capsys.readouterr().out)["reason"] == round_views.REASON_UNREADABLE
+    assert json.loads(capsys.readouterr().out)["code"] == round_views.REASON_UNREADABLE

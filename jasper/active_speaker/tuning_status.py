@@ -26,8 +26,9 @@ from .baseline_profile import (
     applied_layer_names, applied_layers, applied_previous, load_applied_baseline_profile_state,
     load_baseline_profile_state,
 )
-from .candidate_bank import BankedCandidate, CandidateBankRefusal, banked_candidates
-from .candidate_parts import candidate_from_applied_profile
+from ._common import MeasurementGraphRefused
+from .candidate_bank import BankedCandidate, banked_candidates
+from .candidate_parts import declared_layer_fingerprints, tuning_base
 from .commissioning_coordinator import next_program_action, programs_for_topology
 from .crossover_declaration import preset_crossover_geometry
 from .crossover_v2.conductor_context import published_driver_caps
@@ -36,12 +37,14 @@ from .crossover_v2.evidence_packet import (
     DERIVED_VIEWS, CrossoverEvidencePacketError, contract_currency, packet_driver_passbands_hz,
     packet_feature_classifications, round_evidence,
 )
-from .crossover_v2.refusal_copy import REASON_MEASURE_SPL_CALIBRATION_REQUIRED, SETUP_CALLS
+from .crossover_v2.refusal_copy import (
+    REASON_MEASURE_SPL_CALIBRATION_REQUIRED, SAVE_STARTING_TUNE, SETUP_CALLS,
+)
 from .crossover_v2.round_inputs import (
     RoundInputs, banked_round_of, latest_banked_rounds, recent_round_sessions, round_inputs,
 )
 from .design_draft import ActiveSpeakerDesignDraftError, load_design_draft
-from .measurement_programs import PROGRAM_DOCUMENT_ORDER, first_plan
+from .measurement_programs import first_plan
 from .output_contract import classify_output_contract
 from .round_bank import RoundBankError, list_rounds, resolve_round
 from .tuning_calls import program_call, tune_call
@@ -53,8 +56,6 @@ MAX_NEXT = 3
 MAX_BASES = 3
 #: The last notes the short answer quotes, and ``--detail``'s.
 NOTES_SHOWN, NOTES_SHOWN_DETAIL = 3, 20
-
-_SECTION = {row.purpose: row.sections[0].name for row in PROGRAM_DOCUMENT_ORDER}
 
 
 def _call(*words: str, why: str) -> dict[str, str]:
@@ -233,27 +234,23 @@ def _declared_drivers(*, detail: bool) -> dict[str, Any]:
 
 
 def _base(profile: Mapping[str, Any] | None) -> tuple[dict[str, Any], list[BankedCandidate], dict[str, Any] | None]:
-    """What a document's ``base`` may name here: ``saved`` (the applied tune) when it loads, else a banked
-    tune's id; the banked tunes that load, newest first; and why the bank could not be read. With no profile,
-    the first speaker round banks the declared tune (``baseline_candidate_id``); with a profile that does not
-    load, a run cannot start until the person saves the starting tune on the speaker page (ADR-0312)."""
-    saved = (applied_identity(profile) or {}).get("candidate")
-    base: dict[str, Any] = {"saved": saved}
-    if profile is not None:
-        try:
-            candidate_from_applied_profile(None, profile)
-            base["saved_loads"] = True
-        except CandidateBankRefusal as exc:
-            base.update(saved_loads=False, reason=exc.code)
+    """The base a call with no ``--base`` uses, its ``id`` and ``source`` (ADR-0465), or why it cannot be made
+    and the page where the person makes it; the banked tunes that load, newest first; and why the bank could not
+    be read."""
+    try:
+        banked, _, source = tuning_base(bank=False)
+        # An applied base is ``tune``.
+        base: dict[str, Any] = {"source": source, **({"id": banked.fingerprint} if source == "declared" else {})}
+    except MeasurementGraphRefused as exc:
+        base = {"source": "declared" if profile is None else "applied",
+                "reason": getattr(exc.__cause__, "code", None) or exc.code,
+                "person_saves_tune_at": speaker_url(SPEAKER_SETUP_PAGE_PATH)}
     try:
         tunes = banked_candidates()
     except OSError as exc:
         error = unavailable(evidence_code(exc), str(exc))
         return {**base, "banked": [], "n_banked": None, "error": error["reason"]}, [], error
     base.update(banked=[tune.fingerprint for tune in tunes[:MAX_BASES]], n_banked=len(tunes))
-    # A run with a profile starts only from the applied tune (``baseline_candidate_id``), whatever the bank holds.
-    if (profile is not None and not base["saved_loads"]) or (profile is None and not tunes):
-        base["person_saves_tune_at"] = speaker_url(SPEAKER_SETUP_PAGE_PATH)
     return base, tunes, None
 
 
@@ -268,7 +265,7 @@ class _Speaker:
     def __init__(self) -> None:
         self.profile = load_applied_baseline_profile_state()
         self.previous = applied_previous(load_baseline_profile_state())
-        identity = applied_identity(self.profile) or {}
+        identity = applied_identity(self.profile) or {"layer_fingerprints": declared_layer_fingerprints()}
         topology = load_output_topology()
         self.programs = programs_for_topology(topology)
         self.topology = classify_output_contract(topology).classification
@@ -292,32 +289,27 @@ class _Speaker:
 
     def next(self, setup: list[dict[str, str]]) -> list[dict[str, str]]:
         """The one producer of status's ``next`` calls, from :func:`next_program_action`, each spelled as the
-        speaker runs it, after the ``setup`` calls a run needs first. With no base, the first program call says how
-        one comes to exist."""
+        speaker runs it, with the ``setup`` calls a run needs. With no base, the first program call says how one
+        comes to exist."""
         calls: list[dict[str, str]] = []
         action = self.action
         program, round_dir, set_id = str(action.get("program")), action.get("round_dir"), action.get("set_id")
-        on = (*(("--round", Path(round_dir).name) if round_dir else ()), *(("--set", set_id) if set_id else ()))
         if action["reason_code"] == "complete":
-            if set_id:
-                calls.append(_call("schema", _SECTION["bass"], *on,
-                                   why="bass is designed on the in-room round's set, with no new round"))
+            if set_id and round_dir:
+                calls.append(_call("facts", "--round", Path(round_dir).name, "--stage", "bass",
+                                   why="bass is designed on the in-room round's set, with no new round: its facts"))
             calls.append(_call("status", "--rounds", why="every program is applied: the banked rounds"))
         elif round_dir:
-            calls.append(_call("schema", _SECTION[program], *on,
-                               why=f"design the {program} layer on this current round: what a document may write"))
-            calls.append(_call("view", "--round", on[1], why="what you can ask about that round"))
+            calls.append(_call("facts", "--round", Path(round_dir).name,
+                               why=f"design the {program} layer on this current round: its measured facts"))
         else:
             plan = first_plan(program)
-            first = (", and this first speaker round banks the declared tune as the base"
-                     if self.profile is None and program == "speaker" else "")
             calls.append(_needs_round(program, f"{program} needs a new round ({action['reason_code']}); its first "
-                                               f"run is {plan.preset} at {plan.layout}{first}"))
-        if self.profile is not None and (page := self.base.get("person_saves_tune_at")):
-            calls[0] = {**calls[0], "person": f"first save the starting tune on {page}: the saved tune "
-                                              f"does not load ({self.base.get('reason')})"}
-        # At most two setup calls come first, so the program call and the person's save step stay in view.
-        return [*setup, *calls][:MAX_NEXT]
+                                               f"run is {plan.preset} at {plan.layout}"))
+        if self.base.get("person_saves_tune_at"):
+            calls[0] = {**calls[0], "person": SAVE_STARTING_TUNE}
+        # A banked round that waits for its document is the work at hand; setup calls are for the next run.
+        return ([*calls, *setup] if set_id or round_dir else [*setup, *calls])[:MAX_NEXT]
 
 
 def speaker_status(*, detail: bool = False) -> dict[str, Any]:
@@ -332,7 +324,8 @@ def speaker_status(*, detail: bool = False) -> dict[str, Any]:
                     "programs": list(speaker.programs)},
         "stages": speaker.stages(time.time()),
         "tune": None if speaker.profile is None else {
-            "id": speaker.base["saved"], "applied_at": (applied_identity(speaker.profile) or {}).get("applied_at"),
+            "id": (applied_identity(speaker.profile) or {}).get("candidate"),
+            "applied_at": (applied_identity(speaker.profile) or {}).get("applied_at"),
             "layers": [name for name, on in applied_layer_names(speaker.profile).items() if on],
             **({"previous": {"tune": str(speaker.previous["tune"])[:12], "at": speaker.previous.get("at")}}
                if speaker.previous else {})},

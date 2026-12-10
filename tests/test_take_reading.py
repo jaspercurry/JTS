@@ -315,7 +315,7 @@ def test_compare_with_one_take_reads_its_comparand_by_the_one_rule(
     answer = json.loads(capsys.readouterr().out)
 
     if expected is None:
-        assert (code, answer["reason"]) == (EXIT_REFUSED, REFUSE_COMPARE_NO_COMPARAND)
+        assert (code, answer["code"]) == (EXIT_REFUSED, REFUSE_COMPARE_NO_COMPARAND)
         return
     a, _b = answer["subject"]["rounds"]
     assert (code, answer["comparand"], a["round_id"], a["take_ids"], answer["parameters"]["roles"]) == (

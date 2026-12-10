@@ -19,18 +19,16 @@ from unittest.mock import Mock
 import pytest
 import yaml
 
-from jasper.active_speaker import baseline_profile, candidate_bank, graph_safety, wizard_client as wc
+from jasper.active_speaker import baseline_profile, candidate_bank, candidate_parts, graph_safety, wizard_client as wc
 from jasper.active_speaker.baseline_profile import REASON_NO_PREVIOUS_TUNE, baseline_candidate_fingerprint
 from jasper.active_speaker.candidate_bank import publish_authored_candidate
 from jasper.active_speaker.candidate_parts import candidate_from_design_draft
 from jasper.active_speaker.crossover_declaration import CROSSOVER_BELOW_DECLARED_FLOOR
-from jasper.active_speaker.crossover_v2 import prescription_document as prescription_document_mod
 from jasper.active_speaker.crossover_v2.prescription_document import judge_prescription_document
 from jasper.active_speaker.crossover_v2.refusal_copy import CrossoverV2Refused
 from jasper.active_speaker.design_draft import load_design_draft
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverAlignment, compile_candidate_config
 from jasper.active_speaker.tuning_calls import BIN, TUNE
-from jasper.audio_routes import output_topology_store
 from jasper.cli import tune, tune_apply
 from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, STATUS_BY_CODE
 from jasper.platform.id_prefix import ID_AMBIGUOUS
@@ -184,7 +182,7 @@ def test_the_exit_code_says_whether_the_tune_is_applied(respond, code, reason, m
     if code == EXIT_OK:
         assert "status" not in body
         return
-    assert (body["status"], body["reason"]) == (STATUS_BY_CODE[code], reason)
+    assert (body["status"], body["code"]) == (STATUS_BY_CODE[code], reason)
     assert body["evidence"]["tune"] == A[:12]
     assert body["evidence"].get("graph_live") is (True if code == EXIT_WRITE_FAILED else None)
     if code in (EXIT_UNREADABLE, EXIT_WRITE_FAILED):
@@ -236,7 +234,7 @@ def test_an_ambiguous_start_refuses_and_lists_the_matches(monkeypatch, capsys):
 def test_anything_but_one_form_is_a_usage_refusal(argv, monkeypatch, capsys):
     opener = _opener()
     code, body, _ = _apply_cli(argv, opener, monkeypatch, capsys)
-    assert (code, body["reason"]) == (EXIT_UNREADABLE, "usage")
+    assert (code, body["code"]) == (EXIT_UNREADABLE, "usage")
     assert not opener.requests
 
 
@@ -435,8 +433,8 @@ def test_reset_composes_and_applies_the_selected_scope(
         if trims_db else {}
     )}
     pre_apply_read = Mock(side_effect=[applied])
-    monkeypatch.setattr(prescription_document_mod, "load_applied_baseline_profile_state", pre_apply_read)
-    monkeypatch.setattr(output_topology_store, "load_output_topology_strict", lambda: topology)
+    monkeypatch.setattr(candidate_parts, "load_applied_baseline_profile_state", pre_apply_read)
+    monkeypatch.setattr(candidate_parts, "load_output_topology_strict", lambda: topology)
     composed_with: dict = {}
 
     def _spy_compose(document, *, base, evidence=None, base_profile=None):

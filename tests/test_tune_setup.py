@@ -144,7 +144,7 @@ def test_geometry_set_takes_exactly_one_unit_for_each_field(tmp_path, capsys, fl
     path = tmp_path / "geometry.json"
     with pytest.raises(SystemExit) as usage:
         tune.main(["setup", "geometry", "set", *flags, "--path", str(path)])
-    assert (usage.value.code, json.loads(capsys.readouterr().out)["reason"]) == (_refusal.EXIT_UNREADABLE, "usage")
+    assert (usage.value.code, json.loads(capsys.readouterr().out)["code"]) == (_refusal.EXIT_UNREADABLE, "usage")
     assert not path.exists()
 
 
@@ -152,7 +152,7 @@ def test_geometry_set_refuses_an_out_of_range_field_by_name(tmp_path, capsys):
     path = tmp_path / "geometry.json"
     code, answer = _run(["geometry", "set", "--speaker-height-m", "0.84", "--mic-height-m", "0.84",
                          "--distance-m", "5.0", "--path", str(path)], capsys)
-    assert (code, answer["reason"], answer["evidence"]["field"]) == (
+    assert (code, answer["code"], answer["evidence"]["field"]) == (
         _refusal.EXIT_REFUSED, "declared_geometry_invalid", "distance_m")
     assert not path.exists()
 
@@ -167,7 +167,7 @@ def test_missing_geometry_names_the_set_call_and_what_the_person_measures(tmp_pa
     if content is not None:
         path.write_text(content)
     exit_code, answer = _run(["geometry", "show", "--path", str(path)], capsys)
-    assert (exit_code, answer["reason"]) == (code, reason)
+    assert (exit_code, answer["code"]) == (code, reason)
     (entry,) = answer["next"]
     assert shlex.split(entry["call"])[2:5] == ["setup", "geometry", "set"] and entry["person"]
     _parses(entry["call"])
@@ -209,7 +209,7 @@ def test_a_failed_vendor_lookup_refuses_by_name_and_names_the_upload(store, monk
 
     exit_code, answer = _run(["mic", "fetch", "--model", "dayton_imm6", "--serial", "700-1234"], capsys)
 
-    assert (exit_code, answer["reason"], answer["status"]) == (code, reason, _refusal.STATUS_BY_CODE[code])
+    assert (exit_code, answer["code"], answer["status"]) == (code, reason, _refusal.STATUS_BY_CODE[code])
     assert shlex.split(answer["next"][0]["call"])[2:5] == ["setup", "mic", "upload"] and answer["next"][0]["person"]
     assert not store.exists()
 
@@ -227,7 +227,7 @@ def test_an_impossible_lookup_refuses_before_the_vendor_is_reached(store, monkey
 
     code, answer = _run(["mic", *argv], capsys)
 
-    assert (code, answer["reason"]) == (_refusal.EXIT_REFUSED, mic_calibration.REFUSE_LOOKUP_INVALID)
+    assert (code, answer["code"]) == (_refusal.EXIT_REFUSED, mic_calibration.REFUSE_LOOKUP_INVALID)
     assert shlex.split(answer["next"][0]["call"])[2:] == ["setup", "mic", "models"]
     assert not store.exists()
 
@@ -280,7 +280,7 @@ def test_a_hostile_vendor_answer_refuses_by_name_and_reaches_nothing_else(
 
     exit_code, document = _run(["mic", "fetch", "--model", "dayton_imm6", "--serial", "700-1234"], capsys)
 
-    assert (exit_code, document["reason"]) == (code, reason)
+    assert (exit_code, document["code"]) == (code, reason)
     assert requested == [DAYTON_TOOL]
     assert not store.exists()
     assert not any((tmp_path / "cal").rglob("*.json"))
@@ -311,7 +311,7 @@ def test_an_unreadable_or_oversized_upload_is_refused(store, tmp_path, capsys, c
 
     code, answer = _run(["mic", "upload", str(path)], capsys)
 
-    assert (code, answer["reason"]) == (_refusal.EXIT_UNREADABLE, mic_calibration.REASON_FILE_UNREADABLE)
+    assert (code, answer["code"]) == (_refusal.EXIT_UNREADABLE, mic_calibration.REASON_FILE_UNREADABLE)
     assert not store.exists()
 
 
@@ -325,7 +325,7 @@ def test_an_upload_that_cannot_be_filed_is_unwritable_not_unreadable(store, tmp_
 
     code, answer = _run(["mic", "upload", str(path)], capsys)
 
-    assert (code, answer["reason"], answer["status"]) == (
+    assert (code, answer["code"], answer["status"]) == (
         _refusal.EXIT_WRITE_FAILED, mic_calibration.REASON_STORE_UNWRITABLE, "unwritable")
     assert not store.exists()
 
@@ -359,7 +359,7 @@ def test_show_refuses_a_record_this_user_cannot_read(store, tmp_path, capsys):
 def test_show_separates_no_record_from_a_record_whose_calibration_is_gone(store, tmp_path, capsys):
     """Two states the person acts on alike: register the microphone, so both name the models call and what to give."""
     code, answer = _run(["mic", "show"], capsys)
-    assert (code, answer["reason"]) == (_refusal.EXIT_REFUSED, mic_calibration.REFUSE_NONE_REGISTERED)
+    assert (code, answer["code"]) == (_refusal.EXIT_REFUSED, mic_calibration.REFUSE_NONE_REGISTERED)
     assert shlex.split(answer["next"][0]["call"])[2:] == ["setup", "mic", "models"] and answer["next"][0]["person"]
 
     _upload(tmp_path, capsys)
@@ -367,7 +367,7 @@ def test_show_separates_no_record_from_a_record_whose_calibration_is_gone(store,
         stale.unlink()
     code, answer = _run(["mic", "show"], capsys)
 
-    assert (code, answer["reason"]) == (_refusal.EXIT_REFUSED, mic_calibration.REFUSE_UNRESOLVABLE)
+    assert (code, answer["code"]) == (_refusal.EXIT_REFUSED, mic_calibration.REFUSE_UNRESOLVABLE)
     assert answer["evidence"]["record_path"] == str(store)
 
 
@@ -390,7 +390,7 @@ def test_a_profile_door_that_does_not_answer_is_not_a_traceback(monkeypatch, cap
 
     code, answer = _run(["profile"], capsys)
 
-    assert (code, answer["reason"], answer["evidence"]["path"]) == (
+    assert (code, answer["code"], answer["evidence"]["path"]) == (
         _refusal.EXIT_UNREADABLE, basic_profile.ANSWER_LOST, basic_profile.REVIEW_PATH)
 
 

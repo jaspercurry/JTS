@@ -17,6 +17,7 @@ from jasper.audio_measurement.gating import SEARCH_T_MAX_MS
 from jasper.audio_measurement.measurement_geometry import DECLARED_GEOMETRY_UNREADABLE
 from jasper.audio_measurement.wired_capture import CODE_CAPTURE_GAIN_UNVERIFIED
 from jasper.active_speaker.tuning_calls import TUNE
+from jasper.identity.reader import SPEAKER_SETUP_PAGE_PATH
 from jasper.platform.speaker_layout import MAIN_DRIVER_ROLES_BY_MODE, measurement_target_name, measurement_target_parts
 
 logger = logging.getLogger(__name__)
@@ -1253,8 +1254,6 @@ NEXT_CALLS: dict[str, tuple[tuple[str, ...], str]] = {
     evidence_reasons.REFUSE_NO_NEAR_FIELD_TAKES: _PRESETS,
     evidence_reasons.ROOM_NOT_BANKED: _PRESETS,
     evidence_reasons.TAKE_CURVES_NOT_BANKED: _PRESETS,
-    REASON_MEASUREMENT_BASELINE_UNAVAILABLE: ((TUNE, "status"), "names the base a run can start from, or the page "
-                                                                "where the person saves the starting tune"),
 }
 
 
@@ -1282,8 +1281,13 @@ _GEOMETRY_SET = SetupCall(
     f"{SEARCH_T_MAX_MS:g} ms with its band marked room_undeclared: the flags that declare it",
     "measure, from the floor, the speaker's acoustic-centre height and the microphone capsule's height, and the "
     "horizontal distance between them")
+SAVE_STARTING_TUNE = f"first finish the speaker on its {SPEAKER_SETUP_PAGE_PATH} page and save its starting tune there"
+_SAVE_STARTING_TUNE = SetupCall(
+    (TUNE, "status"), "names the base a run can start from, or the page where the person saves the starting tune",
+    SAVE_STARTING_TUNE)
 #: The codes that mean setup is missing, and the call each names in place of any other (ADR-0460 §6).
 SETUP_CALLS: dict[str, SetupCall] = {
+    REASON_MEASUREMENT_BASELINE_UNAVAILABLE: _SAVE_STARTING_TUNE,
     **dict.fromkeys(("mic_calibration_none_registered", "mic_calibration_unresolvable", "mic_calibration_lookup_invalid"),
                     _MIC_MODELS),
     REASON_MEASURE_SPL_CALIBRATION_REQUIRED: _MIC_SENSITIVITY,

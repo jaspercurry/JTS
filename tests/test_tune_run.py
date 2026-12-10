@@ -824,7 +824,7 @@ def test_an_unoffered_layout_or_driver_refuses_by_name(preflight_ready, door, mo
     depends on it; a driver this speaker does not play alone refuses at the session door."""
     opener = door(_opener())
     code, body = _tune(["measure", *argv], opener, monkeypatch, capsys)
-    assert (code, body["reason"], body["code"]) == (EXIT_REFUSED, reason, reason)
+    assert (code, body["code"]) == (EXIT_REFUSED, reason)
     assert evidence.items() <= body["evidence"].items()
     assert len(opener.posted_to(wc.SESSION_PATH)) == ("http" in evidence)
 
@@ -1054,7 +1054,7 @@ def test_wait_does_not_bank_before_capture_cleanup(state, monkeypatch, capsys):
 def test_a_run_shape_refusal_is_json(preflight_ready, door, argv, reason, monkeypatch, capsys):
     code, body = _tune(["measure", *argv], door(_opener()), monkeypatch, capsys)
     assert code == 1
-    assert body["reason"] == reason and body["next"]
+    assert body["code"] == reason and body["next"]
 
 
 def test_placement_cannot_join_a_replaced_run(monkeypatch):
@@ -1094,7 +1094,7 @@ def test_measure_posts_the_named_composed_candidate(tuning_profile, door, monkey
 
 def test_measure_names_a_lost_response(preflight_ready, monkeypatch, capsys):
     code, body = _tune(["measure"], _opener(session="bad json"), monkeypatch, capsys)
-    assert code == 2 and body["reason"] == "run_answer_invalid"
+    assert code == 2 and body["code"] == "run_answer_invalid"
 
 
 def test_status_fault_history_keeps_each_code_once():
@@ -1147,7 +1147,7 @@ def test_a_plan_prices_the_run_it_resolves(monkeypatch, capsys, admitted):
         body = answered["evidence"]
         # The human line is the blocking issue's sentence; the report stays on stdout.
         issue = next(issue for issue in body["issues"] if issue["blocking"])
-        assert output.err == f"refused ({answered['reason']}): {issue['detail']}\n"
+        assert output.err == f"refused ({answered['code']}): {issue['detail']}\n"
         assert _calls(answered) == [tune_call("plan", "--program", "room", installed=True)]
     assert (body["subject"], body["parameters"]["program"], body["parameters"]["level_db"]) == ({}, "room/seat", None)
     plan = resolve_plan(RunRequest(program="room"), targets=lambda: ())
@@ -1168,7 +1168,7 @@ def test_run_mover_flag_is_checked_against_registered_constraints(monkeypatch, c
     monkeypatch.setattr(tune_run, "read_preflight_facts", facts)
     for pinned in (["--layout", "room_quick", "--mover", "human"], ["--mover", "arm"]):
         code, body = _tune(["plan", "--program", "room", *pinned], _opener(), monkeypatch, capsys)
-        assert code == 1 and body["reason"] == "walk_mover_mismatch"
+        assert code == 1 and body["code"] == "walk_mover_mismatch"
 
     for mover in ("arm", "human"):
         code, _ = _tune(["plan", "--program", "speaker", "--mover", mover], _opener(), monkeypatch, capsys)
@@ -1207,7 +1207,7 @@ def test_run_refusals_keep_their_exit_and_code(
     words = ["--poses", "0", "--mover", "arm", *(["--attest-rig-clear"] if attested else [])]
     code, body = _tune([verb, *words], opener, monkeypatch, capsys)
     assert code == EXIT_REFUSED
-    assert (body["reason"], body["code"]) == (reason, reason)
+    assert body["code"] == reason and "reason" not in body
     assert body["evidence"]["next_action"] == action
     attest = action == "attest_rig_clear"
     assert _calls(body) == [tune_call("measure" if attest else "plan", *words, *(["--attest-rig-clear"] if attest else []),
@@ -1332,7 +1332,7 @@ def test_arm_park_timeout_prints_one_unreadable_answer(preflight_ready, arm_runt
     monkeypatch.setattr(tune_run, "wait_for_round", lambda *a, **kw: {"status": "terminal", "captured": True})
     code, body = _tune(["measure", "--poses", "0", "--mover", "arm", "--attest-rig-clear"],
                        _opener(session='{"session_id": "run-1"}'), monkeypatch, capsys)
-    assert code == 2 and body["code"] == body["reason"] == "arm_park_unconfirmed"
+    assert code == 2 and body["code"] == "arm_park_unconfirmed"
     assert body["status"] == "unreadable" and body["evidence"]["arm"]["exit"] == "arm_park_unconfirmed"
     for worker in arm_runtime.threads:
         worker.join(2)

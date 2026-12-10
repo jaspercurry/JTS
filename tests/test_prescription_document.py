@@ -721,7 +721,6 @@ def test_status_names_the_one_banked_base_that_loads_past_seventy_that_do_not(
     named = tuning_status.speaker_status()["base"]
 
     assert (named["banked"], named["n_banked"]) == ([base.fingerprint], 1)
-    assert "person_saves_tune_at" not in named
     path = tmp_path / "prescription.json"
     path.write_text(json.dumps(document(named["banked"][0])))
     assert tune.main(["check", str(path), "--root", str(bank), "--round", str(bass_round)]) == 0
@@ -824,7 +823,7 @@ def test_a_plain_answer_fits_its_token_budget_and_names_the_next_call(base, bank
         assert tune.build_parser(resolve_rounds=False).parse_args(argv).tune == fingerprint
 
 
-@pytest.mark.parametrize("named, code", [("saved", "composition_saved_tune_unavailable"), ("f" * 64, "not_found")])
+@pytest.mark.parametrize("named, code", [("saved", "measurement_baseline_unavailable"), ("f" * 64, "not_found")])
 def test_a_refused_base_names_status_not_schema(bank, tmp_path, capsys, named, code):
     """``schema`` cannot resolve a base; status lists the banked tunes a document may name."""
     path = tmp_path / "prescription.json"
@@ -867,8 +866,8 @@ def test_bass_compose_uses_saved_layers_without_reviving_old_candidate(bank, sav
     v2state.set_state_path_for_tests(tmp_path / "v2_state.json")
     topology, applied = saved_tune
     original = deepcopy(applied)
-    monkeypatch.setattr("jasper.audio_routes.output_topology_store.load_output_topology_strict", lambda: topology)
-    monkeypatch.setattr(prescription_document_mod, "load_applied_baseline_profile_state", lambda: applied)
+    monkeypatch.setattr(candidate_parts, "load_output_topology_strict", lambda: topology)
+    monkeypatch.setattr(candidate_parts, "load_applied_baseline_profile_state", lambda: applied)
     bass = tmp_path / "bass.json"
     base = "saved" if base_kind == "saved" else publish_authored_candidate(
         candidate_from_applied_profile(topology, applied), root=bank,
@@ -1090,8 +1089,8 @@ def test_driver_numeric_refusals_keep_the_judges_code(base, evidence, value):
 @pytest.mark.parametrize("base_choice", ["saved", "banked"])
 def test_saved_base_preview_and_invalid_composition_banks_no_child(bank, saved_tune, tmp_path, monkeypatch, capsys, base_choice):
     topology, applied = saved_tune
-    monkeypatch.setattr("jasper.audio_routes.output_topology_store.load_output_topology_strict", lambda: topology)
-    monkeypatch.setattr(prescription_document_mod, "load_applied_baseline_profile_state", lambda: applied)
+    monkeypatch.setattr(candidate_parts, "load_output_topology_strict", lambda: topology)
+    monkeypatch.setattr(candidate_parts, "load_applied_baseline_profile_state", lambda: applied)
     base_name = "saved" if base_choice == "saved" else publish_authored_candidate(candidate_from_applied_profile(topology, applied), root=bank).fingerprint
     path = tmp_path / "prescription.json"
     path.write_text(json.dumps(document(base_name)))
@@ -1108,9 +1107,9 @@ def test_a_saved_base_judge_reads_the_applied_profile_state_once(saved_tune, mon
     serves both, so a judge cannot see two different files."""
     topology, applied = saved_tune
     reads = []
-    monkeypatch.setattr("jasper.audio_routes.output_topology_store.load_output_topology_strict", lambda: topology)
-    monkeypatch.setattr(prescription_document_mod, "load_applied_baseline_profile_state",
-                        lambda: (reads.append(1), applied)[1])
+    monkeypatch.setattr(candidate_parts, "load_output_topology_strict", lambda: topology)
+    for owner in (candidate_parts, prescription_document_mod):
+        monkeypatch.setattr(owner, "load_applied_baseline_profile_state", lambda: (reads.append(1), applied)[1])
 
     base, state = prescription_document_mod.saved_base()
     prescription_document_mod.judge_prescription_document(
@@ -1260,5 +1259,5 @@ def test_cli_names_missing_round_separately_from_read_faults(base, bank, tmp_pat
         args += [str(path), "--root", str(bank)]
     assert tune.main(args) == exit_code
     answer = json.loads(capsys.readouterr().out)
-    assert answer["reason" if verb == "schema" else "code"] == expected
+    assert answer["code"] == expected
     assert len(banked_candidates(root=bank)) == 1

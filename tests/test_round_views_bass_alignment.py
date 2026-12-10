@@ -200,5 +200,5 @@ def test_a_take_that_no_named_set_holds_refuses_by_name(tmp_path, monkeypatch, c
     assert tune.main(["view", "bass-alignment", str(bundle), *argv]) == round_views.EXIT_REFUSED
 
     answer = json.loads(capsys.readouterr().out)
-    assert (answer["status"], answer["reason"]) == ("refused", "round_take_unknown")
+    assert (answer["status"], answer["code"]) == ("refused", "round_take_unknown")
     assert not list(tmp_path.rglob("*bass_alignment*.json"))

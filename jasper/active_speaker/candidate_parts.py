@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Mapping, Sequence
+from pathlib import Path
 from typing import Any, Literal
 
 from jasper.audio_measurement.program_analysis.model import TIMING_MEASURED
@@ -15,13 +16,15 @@ from jasper.audio_routes.output_topology_store import load_output_topology_stric
 
 from .camilla_yaml import ProgramHeadroomExhausted
 from .candidate_bank import BankedCandidate, CandidateBankRefusal, find_banked_candidate, publish_authored_candidate, load_applied_candidate
-from .baseline_profile import (
-    load_applied_baseline_profile_state,
-)
+from .applied_identity import layer_fingerprints
+from .baseline_profile import load_applied_baseline_profile_state
+from .baseline_record import recomposition_snapshot_for
 from .crossover_v2.alignment_prescription import alignment_to_candidate_fields
+from .crossover_v2.refusal_copy import REASON_MEASUREMENT_BASELINE_UNAVAILABLE
 from .crossover_v2.room_prescription import ROOM_MEDIAN_FIELD
 from .crossover_v2.topology_prescription import apply_topology_pin
 from .crossover_preview import build_crossover_preview
+from .design_draft import load_design_draft
 from .commission_wiring import resolve_commission_preset
 from .graph_safety import view_from_emitted_text
 from .measured_crossover_candidate import (
@@ -34,15 +37,18 @@ from .measured_crossover_candidate import (
 
 from .level_trim import declared_driver_gains
 from ._common import MeasurementGraphRefused
+from .measurement_emit import load_tuning_declaration
 from .measurement_programs import PRESCRIPTION_SECTIONS, PROGRAM_ROWS, PURPOSE_SPEAKER
 from .profile import required_driver_roles
 from .program_headroom import graph_headroom_db
+from .state_paths import baseline_profile_state_path
 
 COMPOSITION_KIND = "jts_candidate_composition"
 #: What an emitter refusal that names no code of its own is refused as.
 COMPOSITION_INVALID = "composition_invalid"
 DECLARED_CROSSOVER_PROGRAM_ID = "jts_declared_crossover"
 AlignmentSource = Literal["document", "cleared", "saved", "measured", "base"]
+BaseSource = Literal["applied", "declared"]
 _SPEAKER_SECTIONS = frozenset(section.name for row in PROGRAM_ROWS if row.purpose == PURPOSE_SPEAKER
                               for section in row.sections)
 
@@ -112,16 +118,41 @@ def candidate_from_design_draft(
     )
 
 
-def baseline_candidate_id() -> str:
-    from .design_draft import load_design_draft  # lazy: design draft imports candidate parts
+def _declared(topology: OutputTopology) -> tuple[MeasuredCrossoverCandidate, dict[str, Any]]:
+    """The declared tune and the design draft it is made from."""
+    draft = load_design_draft(topology=topology)
+    return candidate_from_design_draft(topology, draft), draft
 
+
+def tuning_base(*, bank: bool = True) -> tuple[BankedCandidate, Mapping[str, Any], BaseSource]:
+    """The base of a tuning call that names none: the applied tune, else the declared tune, which ``bank`` banks
+    as a run does; with the applied state it was read from, empty for the declared tune. See ADR-0465."""
     try:
-        topology, applied = load_output_topology_strict(), load_applied_baseline_profile_state()
-        if applied is None:
-            return publish_authored_candidate(candidate_from_design_draft(topology, load_design_draft(topology=topology))).fingerprint
-        return candidate_from_applied_profile(topology, applied).fingerprint
+        topology, state = load_output_topology_strict(), load_applied_baseline_profile_state()
+        if state is not None:
+            applied = candidate_from_applied_profile(topology, state)
+            return BankedCandidate(applied, "", "", baseline_profile_state_path()), state, "applied"
+        declared, _ = _declared(topology)
+        return publish_authored_candidate(declared) if bank else BankedCandidate(declared, "", "", Path()), {}, "declared"
     except (CandidateBankRefusal, OSError, ValueError) as exc:
-        raise MeasurementGraphRefused("measurement_baseline_unavailable", str(exc)) from exc
+        raise MeasurementGraphRefused(REASON_MEASUREMENT_BASELINE_UNAVAILABLE, str(exc)) from exc
+
+
+def baseline_candidate_id() -> str:
+    return tuning_base()[0].fingerprint
+
+
+def declared_layer_fingerprints() -> dict[str, str]:
+    """The layer fingerprints an apply of the declared tune would record, or none when it cannot be made: what a
+    round measured with nothing applied played (ADR-0465 §4)."""
+    try:
+        topology = load_output_topology_strict()
+        declared, draft = _declared(topology)
+        snapshot = recomposition_snapshot_for(declared, design_draft=draft,
+                                              declaration=load_tuning_declaration(topology, design_draft=draft))
+    except (CandidateBankRefusal, OSError, ValueError):
+        return {}
+    return layer_fingerprints({"recomposition_snapshot": snapshot})
 
 
 def resolve_alignment(
