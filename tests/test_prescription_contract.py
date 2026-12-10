@@ -48,6 +48,7 @@ from jasper.active_speaker.measurement_bass import BASS_BANDS_HZ
 from jasper.active_speaker.measurement_programs import programs_for_topology
 from jasper.active_speaker.rear_seed import REAR_SEED_GEOMETRY_UNDECLARED
 from jasper.active_speaker.round_packet import banked_evidence
+from jasper.platform.biquad import EVALUABLE_Q_MAX, EVALUABLE_Q_MIN
 from tests.crossover_v2_banked_round import store_banked_evidence
 from jasper.audio_measurement import room_limits as limits
 from jasper.bass_extension import dynamic
@@ -72,10 +73,10 @@ PLAIN_PROGRAMS = programs_for_topology(mono_output_topology())
 
 
 @pytest.mark.parametrize("layout,rear,digest", [
-    ("mono", False, "bfaf1f21ea400b915d6a235aae2f2fc819ea1d82ade31e70b2e5bccc51ca15c3"),
-    ("mono", True, "3b6c39fff9dfc32eb40c53b89f5fd3c92d49115df107bdff2a5b0cf839dbe5e2"),
-    ("stereo", False, "502521e56df0582a01a92976333a45ba787c19e281548c0bf2829c1628d33be4"),
-    ("stereo", True, "1fb7904750c4c5e1473586b6eb291f91333bb2f68698327422f6a3bc562b2b3e"),
+    ("mono", False, "150be1e0e4b393a2cdfe24e0b9b67b01fe3e7484d4da69247a9a6e25e4990842"),
+    ("mono", True, "fcacdc84567198f63c6e273af8abdaff8973025647840047499d332dc13433b8"),
+    ("stereo", False, "ceb217b933e1f8a626dbf067d8b1bcb725f998bb6ad2fd638f80f10c3d4b3082"),
+    ("stereo", True, "5cf0909b8473a21912ad5bd8d5304d8f53c4d0001ef1a88cb423ecb8ce24e6f0"),
 ])
 def test_contracts_publish_only_the_boxes_programs(round_bank, monkeypatch, capsys, layout, rear, digest):
     preset = _rear_pair(layout)[0].to_dict() if rear else _two_way_preset(layout)
@@ -190,16 +191,24 @@ def test_room_curves_and_feature_admission_use_the_medians_grid_and_the_judge(po
     raw.update(positions=raw["positions"][:positions], n_positions=positions)
     median = room.read_room_median(raw)
     persistence = {"features": [{"kind": "dip", "centre_hz": f} for f in (45.0, 90.0)]}
-    bounds = prescription_contracts(room_median=raw, room_persistence=persistence)["room"]["bounds"]
+    contract = prescription_contracts(room_median=raw, room_persistence=persistence)["room"]
+    bounds, advisory = contract["bounds"], contract["advisory_thresholds"]
+    assert set(contract["advisory_codes"]) == room.ROOM_ADVISORY_CODES
+    assert room.ROOM_ADVISORY_CODES.isdisjoint(contract["refusal_codes"])
+    assert advisory["boost_admission"]["insufficient_presence"] == {
+        "field": "presence_fraction", "limit": limits.ROOM_BOOST_PRESENCE_MIN_FRACTION, "unit": "fraction"}
+    assert (advisory["max_filters_per_side"], advisory["max_total_boost_db"]) == (
+        limits.ROOM_MAX_FILTERS_PER_SIDE, limits.ROOM_MAX_TOTAL_BOOST_DB)
     np.testing.assert_array_equal(bounds["freqs_hz"], median.freqs_hz)
-    np.testing.assert_array_equal(bounds["cut_floor_db"], limits.cut_floor_db(
+    np.testing.assert_array_equal(advisory["cut_floor_db"], limits.cut_floor_db(
         median.spread_db, median.freqs_hz, median.ceiling_hz,
     ))
-    np.testing.assert_array_equal(bounds["boost_cap_db"], limits.boost_cap_db(median.freqs_hz, median.ceiling_hz))
-    assert bounds["taper_knee_hz"] == limits.taper_knee_hz(median.ceiling_hz)
-    assert bounds["q_range"] == [limits.ROOM_PEQ_Q_MIN, limits.ROOM_PEQ_Q_MAX]
+    np.testing.assert_array_equal(advisory["boost_cap_db"], limits.boost_cap_db(median.freqs_hz, median.ceiling_hz))
+    assert advisory["taper_knee_hz"] == limits.taper_knee_hz(median.ceiling_hz)
+    assert advisory["q_range"] == [limits.ROOM_PEQ_Q_MIN, limits.ROOM_PEQ_Q_MAX]
+    assert bounds["q_range"] == [EVALUABLE_Q_MIN, EVALUABLE_Q_MAX]
     assert bounds["spatial_support"] == limits.spatial_support(positions)
-    for finding in bounds["admit_boost"]:
+    for finding in advisory["admit_boost"]:
         expected = limits.admit_boost(finding["freq_hz"], freqs_hz=median.freqs_hz,
                                      median_db=median.median_db, deviations_db=median.deviations_db,
                                      n_positions=positions).to_dict()
@@ -326,7 +335,7 @@ def test_contract_without_round_discloses_missing_evidence_and_bass_defaults(cap
     contracts = answer["sections"]
     assert set(contracts) == set(PLAIN_PROGRAMS)
     assert (contracts["room"]["status"], contracts["room"]["reason"]) == ("unavailable", room.ROOM_MEDIAN_UNAVAILABLE)
-    assert contracts["room"]["bounds"]["cut_floor_db"] is None
+    assert contracts["room"]["advisory_thresholds"]["cut_floor_db"] is None
     contract = contracts["bass"]
     assert set(contract["schema"]["properties"]) == dynamic.REQUIRED_FIELDS | dynamic.OPTIONAL_FIELDS | {"round_id"}
     assert set(contract["refusal_codes"]) == {

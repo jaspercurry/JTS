@@ -298,7 +298,7 @@ def test_room_document_sections_and_owners(room_round, capsys, geometry, walls, 
         "cut_floor_db": room_limits.cut_floor_db(value.spread_db, value.freqs_hz, value.ceiling_hz).tolist(),
         "boost_cap_db": room_limits.boost_cap_db(value.freqs_hz, value.ceiling_hz).tolist(),
     }
-    bounds = prescription_contracts(room_median=median, room_persistence=document["persistence"])["room"]["bounds"]
+    bounds = prescription_contracts(room_median=median, room_persistence=document["persistence"])["room"]["advisory_thresholds"]
     assert document["admit_boost"] == bounds["admit_boost"]
     assert [finding["feature"] for finding in document["admit_boost"]] == document["persistence"]["features"]
     assert {key: bounds[key] for key in document["limits"]} == document["limits"]
@@ -479,10 +479,10 @@ def test_a_speaker_packet_holds_driver_fits_and_a_room_packet_holds_the_room(
     assert set(room) == {"ceiling", "median", "spread_rms_db", "persistence", "incumbent", "boundary", "boundary_reason",
                          "incumbent_reason", "room_median_sha256", "admit_boost", "out", "set_id", "schema"}
     limits = packet["limits"]["summed"]
-    assert limits["bounds"]["admit_boost"] == room["admit_boost"]
+    assert limits["advisory_thresholds"]["admit_boost"] == room["admit_boost"]
     assert limits["status"] == "available"
-    assert limits["bounds"]["band_hz"][0] == room["median"]["coverage_hz"][0] == floor_hz
+    assert limits["advisory_thresholds"]["band_hz"][0] == room["median"]["coverage_hz"][0] == floor_hz
     assert limits["bounds"]["freqs_hz"] == room["median"]["freqs_hz"]
-    assert len(limits["bounds"]["cut_floor_db"]) == len(room["median"]["freqs_hz"])
+    assert len(limits["advisory_thresholds"]["cut_floor_db"]) == len(room["median"]["freqs_hz"])
     assert {row["set_id"] for row in views if row["view"] == "room" and row["status"] == "written"} == {"summed"}
     assert room_calls == {"summed"}

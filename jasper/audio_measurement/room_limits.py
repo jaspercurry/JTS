@@ -8,17 +8,16 @@ Three families, one owner: the per-frequency cut depth the cross-position
 spread supports; the taper that returns the correction to flat below the
 ceiling (`See ADR-0256` rules 1-2 — the ceiling is the applied tune's trusted
 floor and arrives here as an argument, never derived); and the evidence a
-proposed low-frequency BOOST must show before it is admitted. A preference
+proposed low-frequency BOOST should show to be admitted. A preference
 tilt is Layer 4 and is never measured, so no target curve lives here.
 
 The boost rule (`See ADR-0369`): a boost spends headroom, so it is admitted
-only on the room's own spatial evidence — a dip that persists across
+on the room's own spatial evidence — a dip that persists across
 positions, shaped like a room mode rather than an interference null (which EQ
 cannot fill), within bounded headroom. One seat cannot establish persistence:
 repeating one seat reduces random error but is no spatial survey. A gated
 high-frequency interference registry cannot classify a low-frequency room
-null. An average dip is not permission to spend headroom on an unresolved
-cancellation.
+null. A boost that is not admitted is reported, not refused (`See ADR-0461`).
 
 Nothing here reads a file, knows what a candidate is, or decides policy: a
 caller supplies the median, the spread and the ceiling, and gets arrays and
@@ -53,6 +52,11 @@ __all__ = [
     "ROOM_SPREAD_MIN_POSITIONS",
     "ROOM_TAPER_OCTAVES",
     "TOLERABLE_STD_DB",
+    "BOOST_ADMISSION_BARS",
+    "DIP_TOO_DEEP",
+    "DIP_TOO_NARROW",
+    "DIP_TOO_SHALLOW",
+    "INSUFFICIENT_PRESENCE",
     "BoostAdmission",
     "admit_boost",
     "allowed_depth_db",
@@ -204,7 +208,22 @@ class BoostAdmission:
         return dataclasses.asdict(self)
 
 
-def _refusal_reason(
+DIP_TOO_SHALLOW = "dip_too_shallow"
+DIP_TOO_DEEP = "dip_too_deep"
+DIP_TOO_NARROW = "dip_too_narrow"
+INSUFFICIENT_PRESENCE = "insufficient_presence"
+
+#: Each miss ``reason``: the finding field it reads, its threshold, and the unit.
+BOOST_ADMISSION_BARS: dict[str, tuple[str, float, str]] = {
+    REASON_TOO_FEW_POSITIONS: ("n_positions", ROOM_BOOST_MIN_POSITIONS, "positions"),
+    DIP_TOO_SHALLOW: ("depth_db", ROOM_BOOST_MIN_DIP_DB, "dB"),
+    DIP_TOO_DEEP: ("depth_db", ROOM_BOOST_MAX_DIP_DB, "dB"),
+    DIP_TOO_NARROW: ("width_octaves", ROOM_BOOST_MIN_WIDTH_OCTAVES, "octaves"),
+    INSUFFICIENT_PRESENCE: ("presence_fraction", ROOM_BOOST_PRESENCE_MIN_FRACTION, "fraction"),
+}
+
+
+def _miss_reason(
     *,
     n_positions: int,
     depth_db: float,
@@ -212,17 +231,17 @@ def _refusal_reason(
     presence_fraction: float,
 ) -> str:
     # Negated `>=`/`<=` rather than `<`/`>`: a non-finite measurement must
-    # refuse at the first check it cannot satisfy, never fall through admitted.
+    # miss at the first check it cannot satisfy, never fall through admitted.
     if n_positions < ROOM_BOOST_MIN_POSITIONS:
         return REASON_TOO_FEW_POSITIONS
     if not depth_db >= ROOM_BOOST_MIN_DIP_DB:
-        return "dip_too_shallow"
+        return DIP_TOO_SHALLOW
     if not depth_db <= ROOM_BOOST_MAX_DIP_DB:
-        return "dip_too_deep"
+        return DIP_TOO_DEEP
     if not width_octaves >= ROOM_BOOST_MIN_WIDTH_OCTAVES:
-        return "dip_too_narrow"
+        return DIP_TOO_NARROW
     if not presence_fraction >= ROOM_BOOST_PRESENCE_MIN_FRACTION:
-        return "insufficient_presence"
+        return INSUFFICIENT_PRESENCE
     return ""
 
 
@@ -236,7 +255,7 @@ def _finding(
     width_octaves: float,
 ) -> BoostAdmission:
     presence = float(n_present) / n_positions if n_positions > 0 else 0.0
-    reason = _refusal_reason(
+    reason = _miss_reason(
         n_positions=n_positions,
         depth_db=depth_db,
         width_octaves=width_octaves,
@@ -267,7 +286,7 @@ def admit_boost(
 
     ``deviations_db`` is positions x bins, each row a position's deviation
     FROM ``median_db`` on the ``freqs_hz`` grid. The dip is evaluated at the
-    nearest grid bin. Refusals are ordered: enough positions, then a dip deep
+    nearest grid bin. Misses are ordered: enough positions, then a dip deep
     enough to matter and shallow enough to be a mode rather than a null, then
     wide enough for a Q <= 8 bell, then present at enough positions. Never
     raises: an unusable input is an un-admitted finding with a reason.

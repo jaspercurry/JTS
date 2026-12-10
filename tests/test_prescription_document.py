@@ -404,7 +404,7 @@ def bass_round(round_bank, bass_packet):
 
 
 @pytest.mark.parametrize("section, payload, code", [
-    ("room", room_document(filters=[{"freq": NULL_HZ, "q": 1, "gain": 1}]), "boost_not_admitted"),
+    ("room", room_document(filters=[{"freq": NULL_HZ, "q": 0, "gain": 1}]), "filter_malformed"),
     ("topology", {}, "composition_topology_required"),
     ("blend", {"kind": "unknown"}, "prescription_kind_unknown"),
 ])
@@ -509,14 +509,26 @@ def test_a_joint_documents_room_admission_reads_the_seat_median_with_its_bass_bo
     room_section = room_document(filters=[{"freq": DIP_HZ, "q": 3.0, "gain": 4.0}])
     plain = judge_prescription_document(document(base.fingerprint, {"room": room_section}), base=base, evidence=evidence)
     finding, = plain.analysis["evidence"]["prescriptions"]["room"]["admissions"]
-    with pytest.raises(PrescriptionDocumentRefused) as refused:
-        judge_prescription_document(document(base.fingerprint, {"bass": bass_document(bass_packet), "room": room_section}),
-                                    base=base, evidence=evidence)
-    boosted = refused.value.evidence["admission"]
-    assert (refused.value.code, refused.value.section, finding["admitted"], boosted["admitted"]) == (
-        "boost_not_admitted", "room", True, False)
+    joint = judge_prescription_document(document(base.fingerprint, {"bass": bass_document(bass_packet), "room": room_section}),
+                                        base=base, evidence=evidence)
+    receipt = joint.analysis["evidence"]["prescriptions"]["room"]
+    boosted, = receipt["admissions"]
+    assert (finding["admitted"], boosted["admitted"]) == (True, False)
+    assert [entry["code"] for entry in receipt["advisories"]] == ["boost_not_admitted"]
     boost, = expected_boost_db(_bass_descriptor(), [finding["evaluated_at_hz"]])
     assert boosted["depth_db"] == pytest.approx(finding["depth_db"] - boost)
+
+
+def test_a_room_boost_past_every_taste_threshold_passes_the_door_and_compose_still_refuses_headroom(base, evidence):
+    """ADR-0461: the room door advises; the program headroom (a shape bound) still refuses at compose."""
+    room_section = room_document(filters=[{"freq": DIP_HZ, "q": 3.0, "gain": 45.0}])
+    judged = room_prescription.read_room_prescription(
+        room_section, room_median=room_prescription.read_room_median(_room_median()),
+        room_median_sha256=MEDIAN_SHA256, round_id="round-7", sides=("mono",))
+    assert {entry.code for entry in judged.advisories} >= {"filter_boost_too_high", "composed_boost_exceeded"}
+    with pytest.raises(PrescriptionDocumentRefused) as refused:
+        judge_prescription_document(document(base.fingerprint, {"room": room_section}), base=base, evidence=evidence)
+    assert (refused.value.code, refused.value.section) == ("program_headroom_exhausted", None)
 
 
 @pytest.mark.parametrize("judged", [False, True])

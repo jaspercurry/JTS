@@ -62,6 +62,10 @@ CONTRACT_COMMAND = "jasper-crossover-prescriber contract"
 #: A round that banked no candidate has no base its packet may charge (ADR-0371).
 BASE_NOT_BANKED = "base_not_banked"
 SECTIONS = tuple(row.purpose for row in PROGRAM_DOCUMENT_ORDER)
+#: Beside ``refusal_codes`` and ``bounds``: the codes a section reports in its
+#: receipt's ``advisories`` and the thresholds behind them. See ADR-0461.
+ADVISORY_CODES_KEY = "advisory_codes"
+ADVISORY_THRESHOLDS_KEY = "advisory_thresholds"
 #: The rear section's name and candidate field; unlike the other layers, no module owns a constant for it.
 _REAR_SECTION = "rear_calibration"
 
@@ -358,7 +362,7 @@ def _room(raw: Mapping[str, Any], persistence: Mapping[str, Any],
           ceiling: Mapping[str, Any], preset: ActiveSpeakerPreset | None) -> dict[str, Any]:
     format_ = room.room_prescription_response_format()
     sides = list(SIDES_BY_LAYOUT[preset.channel_map.layout]) if preset is not None else None
-    filters = {"type": "array", "items": _filter(room_filter=True), "maxItems": rl.ROOM_MAX_FILTERS_PER_SIDE}
+    filters = {"type": "array", "items": _filter(room_filter=True)}
     result: dict[str, Any] = {
         "filters_are_a_total": format_["filters_are_a_total"],
         "schema": _document(format_, {
@@ -367,14 +371,16 @@ def _room(raw: Mapping[str, Any], persistence: Mapping[str, Any],
                       {"type": "object", "additionalProperties": filters}),
         }),
         "refusal_codes": sorted(room.ROOM_PRESCRIPTION_REFUSAL_REASONS),
+        ADVISORY_CODES_KEY: format_["advisory_codes"],
         "prohibited_keys": sorted(blend.PROHIBITED_PRESCRIPTION_KEYS),
-        "bounds": {key: value for key, value in format_["bounds"].items()
-                   if not isinstance(value, str)},
+        "bounds": dict(format_["bounds"]),
+        ADVISORY_THRESHOLDS_KEY: {key: value for key, value in format_["advisory_thresholds"].items()
+                                  if not isinstance(value, str)},
     }
-    result["bounds"].update(band_hz=None, ceiling_hz=None, ceiling_source=None,
-                            freqs_hz=None, cut_floor_db=None, boost_cap_db=None,
-                            taper_knee_hz=None, spatial_support=None, sides=sides,
-                            admit_boost=None)
+    result["bounds"].update(ceiling_hz=None, ceiling_source=None, freqs_hz=None,
+                            spatial_support=None, sides=sides)
+    result[ADVISORY_THRESHOLDS_KEY].update(band_hz=None, cut_floor_db=None, boost_cap_db=None,
+                                           taper_knee_hz=None, admit_boost=None)
     if raw.get("code") == SET_REQUIRED:
         return {**result, **unavailable(SET_REQUIRED, {"sets": raw["sets"]})}
     try:
@@ -385,12 +391,14 @@ def _room(raw: Mapping[str, Any], persistence: Mapping[str, Any],
     features = persistence.get("features")
     result["persistence_status"] = "evaluated" if isinstance(features, list) else "not_evaluated"
     result["bounds"].update(
-        band_hz=list(median.band_hz), ceiling_hz=median.ceiling_hz,
+        ceiling_hz=median.ceiling_hz,
         ceiling_source=median.ceiling_source, ceiling_provenance=dict(ceiling),
         freqs_hz=median.freqs_hz.tolist(),
-        taper_knee_hz=rl.taper_knee_hz(median.ceiling_hz),
         spatial_support=rl.spatial_support(median.n_positions),
         level_reference_db=median.level_reference_db,
+    )
+    result[ADVISORY_THRESHOLDS_KEY].update(
+        band_hz=list(median.band_hz), taper_knee_hz=rl.taper_knee_hz(median.ceiling_hz),
         **room_analysis_bounds(median, persistence),
     )
     return result
