@@ -660,11 +660,12 @@ Speaker
 | driver.shelf_rule | "leading a role's chain, or -- a Highshelf only -- ending it after a Lowshelf lead. Anywhere else the emitter cannot name the filter and the document is refused. Peaking sits anywhere" | rule | contract.speaker.driver.bounds.shelf_rule |
 | driver.shelf_Q | 0.7071067811865475 | Q | contract.speaker.driver.bounds.shelf_q |
 | driver.declared_tilt | {"type":"number","minimum":-3.0,"maximum":3.0} | dB/octave | contract.speaker.driver.schema.properties.declared_tilt_db_per_octave |
-| blend.passband | null | Hz | contract.speaker.blend.bounds.band_hz |
-| blend.cut_Q | [0.0001,1000000.0] | Q | contract.speaker.blend.bounds.q_range_cut |
+| blend.shape.freq | [1.0,23995.2] | Hz | contract.speaker.blend.bounds.freq_hz |
+| blend.shape.Q | [0.0001,1000000.0] | Q | contract.speaker.blend.bounds.q_range |
+| blend.advisory.passband | null | Hz | contract.speaker.blend.advisory_thresholds.band_hz |
 | blend.gain_max | 0.0 | dB | contract.speaker.blend.bounds.max_gain_db |
-| blend.cut_rule | "a cut (gain <= 0) carries no depth ceiling and no composed ceiling: any depth the arithmetic can evaluate is admitted, and the round's own measured verify with auto-restore is the net. Its Q must sit in [0.0001, 1e+06] (ADR-0207) -- not a policy ceiling but the range this system's evaluator and emitter realize faithfully" | rule | blend.bounds.cuts_are_free |
-| blend.filters | 2 | count | contract.speaker.blend.bounds.max_filters |
+| blend.cut_rule | "a cut (gain <= 0) carries no depth ceiling and no composed ceiling: any depth the arithmetic can evaluate is admitted, and the round's own measured verify with auto-restore is the net. Its freq and Q must sit in freq_hz and q_range (ADR-0207) -- not a policy ceiling but the range this system's evaluator and emitter realize faithfully" | rule | blend.bounds.cuts_are_free |
+| blend.advisory.filters | 2 | count | contract.speaker.blend.advisory_thresholds.max_filters |
 | blend.filter_type | "Peaking" | type | contract.speaker.blend.schema.properties.filters.items.properties.biquad_type.const |
 | blend.boost_route | {"status":"unavailable","reason":"boost_route_unavailable","detail":"Propose a boost in the driver section, when the contract offers it."} | rule | contract.speaker.blend.bounds.boost_route |
 | alignment.lobe | half_period_us(fc_hz) | us | timing.half_period_us |

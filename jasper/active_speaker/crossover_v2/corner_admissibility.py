@@ -4,9 +4,9 @@
 
 """Where this speaker may be crossed, and what its preset becomes there.
 
-The corner is executed, not hunted: nothing here ranks corners. Only the two
-drivers' declared hard excitation bands may refuse one, never a bound that
-cannot name the damage mechanism it protects.
+The corner is executed, not hunted: nothing here ranks corners. Only the upper
+driver's declared floor may refuse one; past the lower driver's declared
+ceiling a corner is advised (ADR-0461).
 """
 
 from __future__ import annotations
@@ -41,21 +41,18 @@ def _fc_rejection(
     return None
 
 
-def fc_rejection_scenarios(
-    floor_hz: float, ceiling_hz: float, *, declared_fc_hz: float | None = None,
-) -> dict[str, Any]:
+def fc_rejection_scenarios(floor_hz: float, *, declared_fc_hz: float | None = None) -> dict[str, Any]:
+    """The refusals only: past the lower driver's ceiling is an advisory (ADR-0461)."""
     return {
         "declared_fc_refusal": (
-            _fc_rejection(declared_fc_hz, floor_hz, ceiling_hz)
+            _fc_rejection(declared_fc_hz, floor_hz, math.inf)
             if declared_fc_hz is not None else None
         ),
         "fc_rejection": {
-            name: _fc_rejection(fc_hz, floor_hz, ceiling_hz)
+            name: _fc_rejection(fc_hz, floor_hz, math.inf)
             for name, fc_hz in (
                 ("below_minimum", math.nextafter(floor_hz, -math.inf)),
-                ("above_maximum", math.nextafter(ceiling_hz, math.inf)),
                 ("at_minimum", floor_hz),
-                ("at_maximum", ceiling_hz),
             )
         },
     }

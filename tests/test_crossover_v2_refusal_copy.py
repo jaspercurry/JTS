@@ -156,9 +156,9 @@ _FORWARDED_CODES = {
     # A run with no base set, and one with two.
     *(incumbent_room(None, {"sets": sets})[1] for sets in ([], [_BASE_SET, {**_BASE_SET, "set_id": "b"}])),
     # The evidence store's codes reach ``RoundViewsError`` as ``exc.code.value``, the bass descriptor's reach
-    # ``refuse`` as ``exc.reason``, and a pinned corner's two reach the topology refusal as ``reason``.
+    # ``refuse`` as ``exc.reason``, and a pinned corner's floor reaches the topology refusal as ``reason``.
     *(code.value for code in CommissioningEvidenceStoreErrorCode), *DYNAMIC_BASS_REFUSAL_REASONS,
-    corner_admissibility.FC_REJECT_BELOW_DECLARED_FLOOR, corner_admissibility.FC_REJECT_ABOVE_LOWER_DRIVER_BAND,
+    corner_admissibility.FC_REJECT_BELOW_DECLARED_FLOOR,
     # ``jasper-round``'s three plan refusals carry their code as a class attribute, and its wizard client
     # answers with each ``REASON_*`` it names.
     LAYOUT_NOT_OFFERED, POSES_NAME_A_LAYOUT, DRIVER_NOT_OFFERED,

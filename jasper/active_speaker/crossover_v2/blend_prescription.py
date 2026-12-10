@@ -11,30 +11,34 @@ said no, by slug from :data:`BLEND_PRESCRIPTION_REFUSAL_REASONS` and never by
 prose. Refusals raise and are never clamped to the boundary.
 
 A prescription is cuts only: :func:`_check_bounds` refuses every positive
-gain, and :data:`BOOST_ROUTE_UNAVAILABLE` says why.
+gain, and :data:`BOOST_ROUTE_UNAVAILABLE` says why. The filter count and the
+crossover region are advisories in the receipt (ADR-0461).
 """
 
 from __future__ import annotations
 
 from ._prescription_common import (
     PRESCRIPTION_MALFORMED as _PRESCRIPTION_MALFORMED,
-    RATIONALE_MAX_CHARS, BlendPrescriptionRefused, parse_peq, peq_list, refuse, read_prescriber, read_rationale,
+    RATIONALE_MAX_CHARS, Advisory, BlendPrescriptionRefused, advise, parse_peq, peq_list, refuse, read_prescriber,
+    read_rationale,
 )
 
 import hashlib
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
 # Leaf of the crossover_v2 DAG: no session, no flow, no web. Bounds are
 # imported from the ONE biquad evaluator and the deterministic solver, not
 # restated.
-from jasper.platform.biquad import EVALUABLE_Q_MAX, EVALUABLE_Q_MIN
+from jasper.platform.biquad import EVALUABLE_HZ_MAX, EVALUABLE_HZ_MIN, EVALUABLE_Q_MAX, EVALUABLE_Q_MIN
 
 from .blend_correction import BLEND_MAX_FILTERS
 
 __all__ = [
+    "BLEND_ADVISORY_CODES",
     "BLEND_CANDIDATE_FIELD",
     "BLEND_PRESCRIPTION_MALFORMED",
     "BLEND_PRESCRIPTION_REFUSAL_REASONS",
@@ -72,12 +76,6 @@ PACKET_FINGERPRINT_FIELD = "packet_fingerprint"
 PRESCRIPTION_MAX_BYTES = 64 * 1024
 
 
-# A prescribed CUT carries no depth ceiling and no composed ceiling
-# (ADR-0207): a cut only removes level and cannot clip, and the round's own
-# measured verify with auto-restore is the net. What else bounds a cut here is
-# the region (`FILTER_OUTSIDE_REGION`), `BLEND_MAX_FILTERS`' slots, and the
-# evaluable Q range (`EVALUABLE_Q_MIN`, `EVALUABLE_Q_MAX`).
-
 #: The highest gain one prescribed filter may carry, dB: cuts only
 #: (:data:`BOOST_ROUTE_UNAVAILABLE`).
 PRESCRIPTION_MAX_GAIN_DB = 0.0
@@ -93,17 +91,17 @@ PRESCRIPTION_PROHIBITED_FIELD = "prescription_prohibited_field"
 FILTER_MALFORMED = "filter_malformed"
 FILTER_COUNT_EXCEEDED = "filter_count_exceeded"
 FILTER_OUTSIDE_REGION = "filter_outside_region"
+#: These three are the room door's advisories (ADR-0461); this door refuses a
+#: Q outside the evaluable range as :data:`FILTER_MALFORMED` and every boost as
+#: :data:`BOOST_ROUTE_UNAVAILABLE` instead.
 FILTER_Q_OUT_OF_RANGE = "filter_q_out_of_range"
-#: The room door reports these two as advisories (ADR-0461); this door
-#: refuses every boost as :data:`BOOST_ROUTE_UNAVAILABLE` instead.
 FILTER_BOOST_TOO_HIGH = "filter_boost_too_high"
 COMPOSED_BOOST_EXCEEDED = "composed_boost_exceeded"
 REGION_UNAVAILABLE = "region_unavailable"
 
-#: Any positive gain. The blend stage is cuts only (the emitter refuses a
-#: positive gain, ``camilla_yaml.filters.MAX_BLEND_CORRECTION_GAIN_DB``), and a
-#: summed packet cannot say which driver a region's deficit belongs to, so a
-#: boost is a driver-section proposal.
+#: Any positive gain. A blend filter is emitted before the split, so it reaches
+#: the tweeter channel; the emitter is cuts-only for blend and the blend stage
+#: charges no headroom, so a boost is a driver-section proposal.
 BOOST_ROUTE_UNAVAILABLE = "boost_route_unavailable"
 
 BLEND_PRESCRIPTION_REFUSAL_REASONS = frozenset({
@@ -112,12 +110,11 @@ BLEND_PRESCRIPTION_REFUSAL_REASONS = frozenset({
     PRESCRIPTION_SCHEMA_UNSUPPORTED,
     PRESCRIPTION_PROHIBITED_FIELD,
     FILTER_MALFORMED,
-    FILTER_COUNT_EXCEEDED,
-    FILTER_OUTSIDE_REGION,
-    FILTER_Q_OUT_OF_RANGE,
     REGION_UNAVAILABLE,
     BOOST_ROUTE_UNAVAILABLE,
 })
+#: The blend's taste rules: each is reported, never refused. See ADR-0461.
+BLEND_ADVISORY_CODES = frozenset({FILTER_COUNT_EXCEEDED, FILTER_OUTSIDE_REGION})
 
 #: The candidate field a cut-class prescription lands in: the flat, pre-split,
 #: common-mode list the deterministic solver writes.
@@ -193,6 +190,7 @@ class BlendPrescription:
     #: :data:`RATIONALE_MAX_CHARS`.
     rationale_dropped_chars: int = 0
     answers_packet: bool | None = None
+    advisories: tuple[Advisory, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         """The receipt's view: what was prescribed, and what justifies it."""
@@ -210,6 +208,7 @@ class BlendPrescription:
             },
             "rationale": self.rationale,
             "rationale_dropped_chars": self.rationale_dropped_chars,
+            "advisories": [advisory.to_dict() for advisory in self.advisories],
         }
 
 
@@ -229,9 +228,8 @@ def prescription_response_format() -> dict[str, Any]:
             "artifact_schema_version": PRESCRIPTION_SCHEMA_VERSION,
             "kind": PRESCRIPTION_KIND,
             "filters": (
-                f"0 to {BLEND_MAX_FILTERS} objects, each exactly "
-                "{biquad_type: 'Peaking', freq: <Hz>, q: <number>, "
-                "gain: <dB>}"
+                "a list of objects, each exactly {biquad_type: 'Peaking', "
+                "freq: <Hz>, q: <number>, gain: <dB>}"
             ),
         },
         "optional_top_level": {
@@ -251,20 +249,24 @@ def prescription_response_format() -> dict[str, Any]:
             "measurement was taken through."
         ),
         "bounds": {
-            "max_filters": BLEND_MAX_FILTERS,
+            "freq_hz": [EVALUABLE_HZ_MIN, EVALUABLE_HZ_MAX],
+            "q_range": [EVALUABLE_Q_MIN, EVALUABLE_Q_MAX],
             "biquad_type": "Peaking",
             "max_gain_db": PRESCRIPTION_MAX_GAIN_DB,
             "cuts_are_free": (
                 "a cut (gain <= 0) carries no depth ceiling and no composed "
                 "ceiling: any depth the arithmetic can evaluate is "
                 "admitted, and the round's own measured verify with "
-                "auto-restore is the net. Its Q must sit in "
-                f"[{EVALUABLE_Q_MIN:g}, {EVALUABLE_Q_MAX:g}] (ADR-0207) — "
-                "not a policy ceiling but the range this system's evaluator "
-                "and emitter realize faithfully"
+                "auto-restore is the net. Its freq and Q must sit in freq_hz "
+                "and q_range (ADR-0207) — not a policy ceiling but the range "
+                "this system's evaluator and emitter realize faithfully"
             ),
-            "freq_must_be_inside": "the blend contract's bounds.band_hz",
         },
+        "advisory_thresholds": {
+            "max_filters": BLEND_MAX_FILTERS,
+            "band_hz": "the blend contract's advisory_thresholds.band_hz",
+        },
+        "advisory_codes": sorted(BLEND_ADVISORY_CODES),
         "refusal_reasons": sorted(BLEND_PRESCRIPTION_REFUSAL_REASONS),
         "prohibited_keys": sorted(PROHIBITED_PRESCRIPTION_KEYS),
         "execution_boundary": {
@@ -306,14 +308,6 @@ def find_prohibited_keys(value: Any, *, depth: int = 0) -> list[str]:
 def _parse_filters(raw: Any) -> tuple[dict[str, Any], ...]:
     """The filter list's SHAPE, and none of its bounds."""
     raw = peq_list(raw, reason=FILTER_MALFORMED)
-    if len(raw) > BLEND_MAX_FILTERS:
-        refuse(
-            FILTER_COUNT_EXCEEDED,
-            f"a prescription may carry at most {BLEND_MAX_FILTERS} filters, "
-            f"got {len(raw)}",
-            n_filters=len(raw),
-            max_filters=BLEND_MAX_FILTERS,
-        )
     # Peaking only (the default): a shelf across the blend region re-levels it,
     # which is the trim's fact.
     return tuple(
@@ -322,11 +316,16 @@ def _parse_filters(raw: Any) -> tuple[dict[str, Any], ...]:
     )
 
 
+_advise = partial(advise, "blend")
+
+
 def _check_bounds(
     filters: tuple[dict[str, Any], ...], band_hz: tuple[float, float]
-) -> None:
-    """Every per-filter bound."""
+) -> list[Advisory]:
+    """Refuse a boost and a filter the DSP cannot realise; advise on the count and the region."""
     lo, hi = band_hz
+    advisories = [_advise(FILTER_COUNT_EXCEEDED, {}, len(filters), BLEND_MAX_FILTERS, "filters")
+                  ] if len(filters) > BLEND_MAX_FILTERS else []
     for position, entry in enumerate(filters):
         freq = float(entry["freq"])
         q = float(entry["q"])
@@ -343,39 +342,24 @@ def _check_bounds(
                 gain_db=gain,
                 max_gain_db=PRESCRIPTION_MAX_GAIN_DB,
             )
+        # Past these edges the emitter refuses the corner and the evaluator
+        # clamps or loses the filter. See ADR-0374.
+        if not EVALUABLE_HZ_MIN <= freq <= EVALUABLE_HZ_MAX:
+            refuse(FILTER_MALFORMED, f"filter {position} at {freq:g} Hz is outside {EVALUABLE_HZ_MIN:g}-"
+                   f"{EVALUABLE_HZ_MAX:g} Hz, where this system builds and evaluates it",
+                   freq_hz=freq, evaluable_hz=[EVALUABLE_HZ_MIN, EVALUABLE_HZ_MAX])
+        if not EVALUABLE_Q_MIN <= q <= EVALUABLE_Q_MAX:
+            refuse(FILTER_MALFORMED, f"filter {position} Q {q:g} is outside {EVALUABLE_Q_MIN:g}-{EVALUABLE_Q_MAX:g}",
+                   q=q, evaluable_q=[EVALUABLE_Q_MIN, EVALUABLE_Q_MAX])
         if not lo <= freq <= hi:
-            refuse(
-                FILTER_OUTSIDE_REGION,
-                f"filter {position} at {freq:.1f} Hz is outside the crossover "
-                f"region {lo:.1f}-{hi:.1f} Hz",
-                freq_hz=freq,
-                band_hz=[lo, hi],
-            )
-        # The evaluator's own floor: below EVALUABLE_Q_MIN, `biquad_coeffs`
-        # silently clamps eff_q and the emitter spells the filter "q: 0.0000" —
-        # not a shape this system can realize, whatever the gain's sign.
-        if q < EVALUABLE_Q_MIN:
-            refuse(
-                FILTER_MALFORMED,
-                f"filter {position} q {q:g} is below {EVALUABLE_Q_MIN:g}: "
-                "spelled 'q: 0.0000' by the emitter and clamped by the "
-                "evaluator, not a shape this system can realize",
-            )
-        if q > EVALUABLE_Q_MAX:
-            refuse(
-                FILTER_Q_OUT_OF_RANGE,
-                f"filter {position} Q {q:g} is past {EVALUABLE_Q_MAX:g}",
-                q=q,
-                q_max=EVALUABLE_Q_MAX,
-            )
+            advisories.append(_advise(FILTER_OUTSIDE_REGION, {"filter": position, "freq_hz": freq},
+                                      freq, lo if freq < lo else hi, "Hz"))
         # 10**(gain/40) is exactly 0.0 below ~-12960 dB, and `biquad_coeffs`
         # divides by it — an uncaught ZeroDivisionError at evaluation time.
         if 10.0 ** (gain / 40.0) == 0.0:
-            refuse(
-                FILTER_MALFORMED,
-                f"filter {position} gain {gain:g} dB underflows 64-bit "
-                "arithmetic and cannot be evaluated or emitted",
-            )
+            refuse(FILTER_MALFORMED, f"filter {position} gain {gain:g} dB underflows 64-bit arithmetic "
+                   "and cannot be evaluated or emitted")
+    return advisories
 
 
 def _parse_prescription(
@@ -473,7 +457,7 @@ def read_blend_prescription(
         )
     band = band_hz
 
-    _check_bounds(filters, band)
+    advisories = _check_bounds(filters, band)
 
     prescription = BlendPrescription(
         filters=filters,
@@ -485,6 +469,7 @@ def read_blend_prescription(
         band_hz=band,
         rationale=rationale,
         rationale_dropped_chars=rationale_dropped,
+        advisories=tuple(advisories),
     )
     return prescription
 

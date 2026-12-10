@@ -32,6 +32,7 @@ from jasper.active_speaker.branch_chain import (
     _evaluation_grid,
 )
 from jasper.active_speaker.crossover_v2 import driver_prescription as dp
+from jasper.active_speaker.crossover_v2._prescription_common import SECTION_PRESCRIPTION_MAX_BYTES
 from jasper.active_speaker.crossover_v2.blend_prescription import (
     PRESCRIPTION_KIND,
     PRESCRIPTION_SCHEMA_VERSION,
@@ -258,9 +259,8 @@ def packet_incumbent_linearization(
             if entry.get("biquad_type") not in LINEARIZATION_BIQUAD_TYPES:
                 return None
             # Real numbers, NOT anything ``float()`` will coerce, and ``bool``
-            # excluded because it is an ``int`` subclass — the same test
-            # ``blend_filters_from_mapping`` applies, for the same reason: this
-            # system writes floats, so a string here is by definition a record
+            # excluded because it is an ``int`` subclass: this system writes
+            # floats, so a string here is by definition a record
             # something else wrote.
             numbers: list[float] = []
             for value in (entry.get("freq"), entry.get("q"), entry.get("gain")):
@@ -1560,18 +1560,18 @@ def test_the_class_size_cap_is_reachable_and_clears_the_largest_honest_document(
     # future ceiling that made documents larger fails here rather than silently
     # eating the headroom.
     assert 6_000 <= len(largest) <= 6_100, f"largest honest document: {len(largest)}"
-    assert len(largest) * 5 <= dp.DRIVER_PRESCRIPTION_MAX_BYTES, (
+    assert len(largest) * 5 <= SECTION_PRESCRIPTION_MAX_BYTES, (
         f"the cap must keep a wide margin over the largest honest document "
         f"({len(largest)} bytes)"
     )
     dp.check_driver_document_size(largest)
 
     with pytest.raises(BlendPrescriptionRefused) as excinfo:
-        dp.check_driver_document_size(b"x" * (dp.DRIVER_PRESCRIPTION_MAX_BYTES + 1))
+        dp.check_driver_document_size(b"x" * (SECTION_PRESCRIPTION_MAX_BYTES + 1))
     assert excinfo.value.reason == dp.DRIVER_PRESCRIPTION_TOO_LARGE
     assert excinfo.value.reason in DRIVER_PRESCRIPTION_REFUSAL_REASONS
     # Exactly at the cap is legal, on the family's inclusive-bounds rule.
-    dp.check_driver_document_size(b"x" * dp.DRIVER_PRESCRIPTION_MAX_BYTES)
+    dp.check_driver_document_size(b"x" * SECTION_PRESCRIPTION_MAX_BYTES)
 
 
 def test_every_bound_is_the_constant_the_fit_engine_already_emits_up_to():

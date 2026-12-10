@@ -314,11 +314,6 @@ def _validated_linearization(
     return safe
 
 
-# Ceiling on how many blend-correction cuts a candidate may carry. A pinning
-# test asserts it stays numerically equal to the solver's own constant.
-MAX_BLEND_CORRECTION_FILTERS = 2
-
-
 # The blend correction is CUTS-ONLY. Two independent places hold that: the
 # solver cannot represent a boost, and this gate REFUSES one — between them sits
 # a JSON round trip through a persisted candidate, which is where a value the
@@ -338,9 +333,8 @@ def _validated_blend_correction(
     summed at-the-mark measurement and emitted on the stereo program bus before
     the split mixer. Per-entry fields go through ``_validated_biquad_entry``;
     the policy this gate adds is stage-specific — Peaking only (a shelf across a
-    two-octave blend would re-level the region, which is the trim's job), at
-    most :data:`MAX_BLEND_CORRECTION_FILTERS` entries, and every ``gain`` at or
-    below :data:`MAX_BLEND_CORRECTION_GAIN_DB`.
+    two-octave blend would re-level the region, which is the trim's job), and
+    every ``gain`` at or below :data:`MAX_BLEND_CORRECTION_GAIN_DB`.
 
     An empty correction returns ``[]`` and emits no stage.
     """
@@ -352,11 +346,6 @@ def _validated_blend_correction(
         or isinstance(blend_correction, (str, bytes))
     ):
         raise ActiveSpeakerConfigError("blend correction must be a list")
-    if len(blend_correction) > MAX_BLEND_CORRECTION_FILTERS:
-        raise ActiveSpeakerConfigError(
-            f"blend correction filter count exceeds "
-            f"{MAX_BLEND_CORRECTION_FILTERS}"
-        )
     return [
         _validated_biquad_entry(
             entry,

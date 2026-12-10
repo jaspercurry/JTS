@@ -405,6 +405,7 @@ def bass_round(round_bank, bass_packet):
 
 @pytest.mark.parametrize("section, payload, code", [
     ("room", room_document(filters=[{"freq": NULL_HZ, "q": 0, "gain": 1}]), "filter_malformed"),
+    ("room", room_document(filters=[{"freq": 100.0, "q": 1, "gain": -1}] * 1000), "room_prescription_too_large"),
     ("topology", {}, "composition_topology_required"),
     ("blend", {"kind": "unknown"}, "prescription_kind_unknown"),
 ])
@@ -810,6 +811,25 @@ def test_a_blend_document_judges_over_the_overlap_band_its_round_trusts(bank, ba
     assert judged["blend"]["band_hz"] == [1000.0, 3200.0]
 
 
+@pytest.mark.parametrize("boost", [False, True])
+def test_blend_cuts_past_the_count_and_the_region_pass_and_a_boost_still_refuses(base, evidence, boost):
+    """ADR-0461: six cuts, one far outside the region, are advised and compose; a boost stays
+    refused, since the blend door has no band to check it against the tweeter's floor."""
+    filters = [{"biquad_type": "Peaking", "freq": 1000.0 + 100.0 * i, "q": 2, "gain": -1} for i in range(5)]
+    filters.append({"biquad_type": "Peaking", "freq": 100.0, "q": 2, "gain": 3.0 if boost else -1})
+    raw = document(base.fingerprint, {"blend": blend_document(filters, dict(evidence.packet))})
+    if boost:
+        with pytest.raises(PrescriptionDocumentRefused) as refused:
+            judge_prescription_document(raw, base=base, evidence=evidence)
+        assert (refused.value.section, refused.value.code) == ("blend", "boost_route_unavailable")
+        return
+    child = judge_prescription_document(raw, base=base, evidence=evidence)
+    receipt = child.analysis["evidence"]["prescriptions"]["blend"]
+    assert [entry["code"] for entry in receipt["advisories"]] == ["filter_count_exceeded", "filter_outside_region"]
+    assert len(child.blend_correction) == 6
+    prove_candidate_config(child, compile_candidate_config(child, playback_device="null"))
+
+
 @pytest.mark.parametrize("section, payload, code", [
     ("alignment", {"delay_us": 300, "basis_delay_us": 0, "basis_artifacts": ["alignment.json"]}, None),
     ("topology", {"fc_hz": 2000, "order": 2, "basis_artifacts": ["fc.json"]}, "topology_slope_below_declared_requirement"),
@@ -828,6 +848,26 @@ def test_structural_bounds_use_proposed_topology(base, evidence, section, payloa
     with pytest.raises(PrescriptionDocumentRefused) as refused:
         judge_prescription_document(document(base.fingerprint, sections), base=base, evidence=replace(evidence, sources=sources))
     assert (refused.value.section, refused.value.code) == (section, code)
+
+
+@pytest.mark.parametrize("fc_hz, code", [(9000.0, None), (900.0, "below_declared_floor")])
+def test_a_corner_and_a_delay_past_their_taste_thresholds_pass_and_the_tweeter_floor_still_refuses(
+        base, evidence, fc_hz, code):
+    """ADR-0461: a corner far above the woofer's band and a delay far outside the preset's window
+    are advised; the same document with the corner below the tweeter's declared floor refuses."""
+    sections = {"topology": {"fc_hz": fc_hz, "order": 4, "basis_artifacts": ["fc.json"]},
+                "alignment": {"delay_us": 15_000, "basis_artifacts": ["alignment.json"]}}
+    raw = document(base.fingerprint, sections)
+    if code is not None:
+        with pytest.raises(PrescriptionDocumentRefused) as refused:
+            judge_prescription_document(raw, base=base, evidence=evidence)
+        assert (refused.value.section, refused.value.code) == ("topology", code)
+        return
+    child = judge_prescription_document(raw, base=base, evidence=evidence)
+    receipt = child.analysis["evidence"]["prescriptions"]
+    assert {name: [entry["code"] for entry in receipt[name]["advisories"]] for name in sections} == {
+        "topology": ["above_lower_driver_band"], "alignment": ["prescription_outside_declared_window"]}
+    assert candidate_topology(child)["fc_hz"] == fc_hz
 
 
 def test_whole_graph_proof_refusal_banks_nothing(base, bank, tmp_path, monkeypatch, capsys):

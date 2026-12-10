@@ -28,7 +28,7 @@ from jasper.active_speaker.crossover_v2.evidence_packet import (
     DERIVED_VIEWS, EVIDENCE_KEY, build_crossover_evidence_packet, contract_currency,
 )
 from jasper.active_speaker.crossover_v2.corner_admissibility import (
-    FC_REJECT_ABOVE_LOWER_DRIVER_BAND, FC_REJECT_BELOW_DECLARED_FLOOR,
+    FC_REJECT_BELOW_DECLARED_FLOOR,
     fc_rejection_scenarios,
 )
 from jasper.active_speaker.crossover_v2.prescription_contract import (
@@ -73,10 +73,10 @@ PLAIN_PROGRAMS = programs_for_topology(mono_output_topology())
 
 
 @pytest.mark.parametrize("layout,rear,digest", [
-    ("mono", False, "dee6900f9ac698b990ba871bc80de442d1662d3a4db9672612a80af4b290ec6a"),
-    ("mono", True, "283b2d327b89f2a5fbd6c265a293c8133c56fcc9062f8febee7736e916afcf51"),
-    ("stereo", False, "db3b8b6f3894c9a6d25605efea2c0a703ace30962eb3297b23060eed905ebe5b"),
-    ("stereo", True, "731c910d27f9ebe086e7bc93d15dca54f7925132c13ec0c4d46ac0a67be257ee"),
+    ("mono", False, "c31a8a02ce8c640d2f64d4e1dfb51abe7c22628b2e6f407ad561f063b8f03cde"),
+    ("mono", True, "b0fb237ed90a3f1bbd79a89e5d0da7349da462bc27ec5f834cb1eb94210c89c2"),
+    ("stereo", False, "bb2eb49bfa24213965c289aeddad37d9e07bb37b9af6fb2d0d93f2e23c96918b"),
+    ("stereo", True, "4140a4c9d6e59798b9364cacdfe67c0c2c8283754003298aa3860078e645c265"),
 ])
 def test_contracts_publish_only_the_boxes_programs(round_bank, monkeypatch, capsys, layout, rear, digest):
     preset = _rear_pair(layout)[0].to_dict() if rear else _two_way_preset(layout)
@@ -225,23 +225,24 @@ def test_speaker_limits_come_from_the_declared_hardware_and_round(round_bank):
     assert set(bounds["boost_headroom"]) == set(expected)
     # The blend door publishes no boost ceiling: one bound, gain <= 0, in its bounds and its schema.
     section = speaker["blend"]
-    assert set(section["bounds"]) == {"band_hz", "max_filters", "q_range_cut", "max_gain_db", "boost_route"}
+    assert set(section["bounds"]) == {"freq_hz", "q_range", "max_gain_db", "boost_route"}
     route = section["bounds"]["boost_route"]
     assert (route["status"], route["reason"], section["bounds"]["max_gain_db"]) == (
         "unavailable", blend.BOOST_ROUTE_UNAVAILABLE, 0.0)
     assert section["schema"]["properties"]["filters"]["items"]["properties"]["gain"] == {"type": "number", "maximum": 0.0}
     assert {"filter_boost_too_high", "composed_boost_exceeded"}.isdisjoint(section["refusal_codes"])
     preset = ActiveSpeakerPreset.from_mapping(_two_way_preset())
-    assert speaker["alignment"]["bounds"]["declared_delay_magnitude_us"] == list(alignment.alignment_delay_search_bounds_us(preset))
+    assert speaker["alignment"]["advisory_thresholds"]["declared_delay_magnitude_us"] == list(
+        alignment.alignment_delay_search_bounds_us(preset))
     corner = preset.crossover_regions[0].fc_hz
     assert speaker["alignment"]["bounds"]["lobe_us"] == alignment.half_period_us(corner)
-    assert speaker["topology"]["bounds"]["fc_hz"] == [1000.0, 4000.0]
+    assert (speaker["topology"]["bounds"]["fc_floor_hz"], speaker["topology"]["advisory_thresholds"]) == (
+        1000.0, {"fc_ceiling_hz": 4000.0})
     assert speaker["topology"]["bounds"]["supported_orders"] == sorted(topology.SUPPORTED_LR_ORDERS)
     assert speaker["topology"]["bounds"]["declared_fc_refusal"] is None
     assert speaker["topology"]["bounds"]["fc_rejection"] == {
         "below_minimum": FC_REJECT_BELOW_DECLARED_FLOOR,
-        "above_maximum": FC_REJECT_ABOVE_LOWER_DRIVER_BAND,
-        "at_minimum": None, "at_maximum": None,
+        "at_minimum": None,
     }
 
 
@@ -268,15 +269,15 @@ def test_the_blend_band_is_the_corners_overlap_band_inside_every_far_measure_tak
     manifest = {"sets": [{"set_id": "base", "capture_basis": {}, "takes": [take]}]}
     section = prescription_contracts(programs=("speaker",), candidate=_candidate().to_dict(),
                                      manifest=manifest)["speaker"]["blend"]
-    assert (section["bounds"]["band_hz"], {key: section.get(key) for key in status}) == (band, status)
+    assert (section["advisory_thresholds"]["band_hz"], {key: section.get(key) for key in status}) == (band, status)
 
 
 @pytest.mark.parametrize("corner,refusal", [
     (None, None), (999.0, FC_REJECT_BELOW_DECLARED_FLOOR),
-    (1000.0, None), (4000.0, None), (4001.0, FC_REJECT_ABOVE_LOWER_DRIVER_BAND),
+    (1000.0, None), (4000.0, None), (4001.0, None),
 ])
 def test_declared_corner_uses_the_same_rejection_rule_as_the_bounds(corner, refusal):
-    result = fc_rejection_scenarios(1000.0, 4000.0, declared_fc_hz=corner)
+    result = fc_rejection_scenarios(1000.0, declared_fc_hz=corner)
     assert result["declared_fc_refusal"] == refusal
 
 
@@ -602,8 +603,8 @@ def test_a_base_the_emitter_refuses_names_its_code_and_the_packet_still_builds(r
     """#5909: the contract publishes no charge for a base the emitter refuses, with the refusal's
     code, and the round's packet builds; the fit refuses with that code."""
     bank, session = round_bank
-    cut = {"biquad_type": "Peaking", "freq": 1000.0, "q": 1.0, "gain": -1.0}
-    candidate = replace(_candidate(), blend_correction=[cut] * 3)
+    boost = {"biquad_type": "Peaking", "freq": 1000.0, "q": 1.0, "gain": 1.0}
+    candidate = replace(_candidate(), blend_correction=[boost])
     (session / "evidence/v1/artifacts/crossover_v2/cap_TESTONLY/candidate.json").write_text(
         json.dumps(candidate.to_dict()))
     stored, error = banked_evidence(round_inputs(bank))

@@ -45,7 +45,9 @@ from .forward_model import ForwardModelError
 from .journey import PHASE_MEASURE
 from .pose_curve import WINDOW_GATED
 from .position_cycle import take_curves
-from .prescription_contract import contract_digests, contract_json, contract_programs, prescription_contracts
+from .prescription_contract import (
+    ADVISORY_THRESHOLDS_KEY, contract_digests, contract_json, contract_programs, prescription_contracts,
+)
 from .refusal_copy import refusal_copy_for
 from .rear_preview import preview_rear_section
 from .round_inputs import prescription_sources, read_run_manifest, round_inputs
@@ -231,29 +233,30 @@ def _judge_section(name: str, raw: Mapping[str, Any], *, base: BankedCandidate,
     if name == "blend":
         prescription_blend = blend.read_blend_prescription(
             raw, packet_fingerprint=packet.get("packet_fingerprint"),
-            band_hz=speaker["blend"]["bounds"]["band_hz"],
+            band_hz=speaker["blend"][ADVISORY_THRESHOLDS_KEY]["band_hz"],
         )
         assert prescription_blend is not None
         return blend.blend_prescription_to_candidate_fields(prescription_blend)["blend_correction"], prescription_blend.to_dict()
     if name == "alignment":
         pin = alignment.read_alignment_prescription(
             raw, fc_hz=fc_hz,
-            declared_bounds_us=speaker["alignment"]["bounds"]["declared_delay_magnitude_us"],
+            declared_bounds_us=speaker["alignment"][ADVISORY_THRESHOLDS_KEY]["declared_delay_magnitude_us"],
             way_count=base.candidate.source_preset.way_count,
         )
         assert pin is not None
         return pin, pin.to_dict()
     if name == "topology":
         bounds = speaker["topology"]["bounds"]
-        band = bounds["fc_hz"] or (None, None)
         topology_pin = topology.read_topology_prescription(
-            raw, declared_floor_hz=band[0], lower_driver_ceiling_hz=band[1],
+            raw, declared_floor_hz=bounds["fc_floor_hz"],
+            lower_driver_ceiling_hz=speaker["topology"][ADVISORY_THRESHOLDS_KEY]["fc_ceiling_hz"],
             minimum_slope_db_per_octave=bounds["minimum_slope_db_per_octave"],
             beaming_ceiling_hz=bounds["beaming_ceiling_hz"], way_count=base.candidate.source_preset.way_count,
         )
         assert topology_pin is not None
         return topology_pin, topology_pin.to_dict()
     if name == "room":
+        room.check_room_document_size(json.dumps(raw).encode())
         room_pin = room.read_room_prescription(
             raw, room_median=_seat_median(evidence, bass_layer, ("bass",) if bass_layer else ())[0],
             room_median_sha256=evidence.room_median_sha256, round_id=evidence.round_id,

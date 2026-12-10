@@ -1,6 +1,6 @@
-"""The blend correction's shared bounds, and the reader for a persisted one.
+"""The blend correction's shared bounds.
 
-A blend correction is at most :data:`BLEND_MAX_FILTERS` RBJ Peaking CUTS,
+A blend correction is RBJ Peaking CUTS (more than :data:`BLEND_MAX_FILTERS` is advised),
 emitted PRE-SPLIT on the stereo bus (``camilla_yaml.pipeline._emit_baseline_pipeline``):
 one ``B(f)`` on every role scales the sum and leaves the inter-driver complex
 ratio untouched, so the correction is common-mode by construction. Canonical
@@ -9,20 +9,15 @@ contract: ``docs/active-speaker-tuning-layers-design.md``, decision 10.
 
 from __future__ import annotations
 
-import math
-from collections.abc import Mapping, Sequence
-from typing import Any
-
 __all__ = [
     "BLEND_FILTER_Q",
     "BLEND_MAX_FILTERS",
     "BLEND_MAX_FILTER_CUT_DB",
     "BLEND_MIN_CUT_DB",
-    "blend_filters_from_mapping",
 ]
 
 
-#: How many Peaking cuts one blend correction may carry. Two, because the
+#: How many Peaking cuts one blend correction should carry (an advisory, ADR-0461). Two, because the
 #: evidence does not support fine sculpting: one mono sweep per position, an
 #: honesty mask that removes bins inside the very window being corrected, and
 #: a null detector that is uncalibrated in this band.
@@ -46,50 +41,3 @@ BLEND_MAX_FILTER_CUT_DB = 3.0
 #: error. A correction smaller than the gap between what the model predicts and
 #: what the hardware realizes cannot be honestly claimed.
 BLEND_MIN_CUT_DB = 0.5
-
-
-
-def blend_filters_from_mapping(raw: Any) -> tuple[dict[str, Any], ...] | None:
-    """Normalize a persisted blend-correction list, or ``None`` if unreadable.
-
-    The reader for the incumbent. "The incumbent is empty" and "the incumbent
-    cannot be read" are different facts with different consequences — the first
-    is a normal first round, the second is unknown — so an absent/``None`` input
-    is NOT the same as ``[]`` and callers must keep them apart.
-
-    Cuts-only is re-checked here rather than assumed, because this is where data
-    that left the process comes back into it. A positive gain means the record is
-    not one this module wrote: unreadable, not clampable.
-    """
-
-    if raw is None:
-        return None
-    if isinstance(raw, Mapping) or isinstance(raw, (str, bytes)):
-        return None
-    if not isinstance(raw, Sequence):
-        return None
-    out: list[dict[str, Any]] = []
-    for entry in raw:
-        if not isinstance(entry, Mapping):
-            return None
-        if entry.get("biquad_type") != "Peaking":
-            return None
-        raw = (entry.get("freq"), entry.get("q"), entry.get("gain"))
-        # Real numbers, NOT anything ``float()`` will coerce: this system writes
-        # floats, so a ``"1900"`` is by definition a record something else wrote.
-        # ``bool`` is excluded because it is an ``int`` subclass and
-        # ``gain=True`` would read as a +1 dB boost.
-        if any(
-            not isinstance(value, (int, float)) or isinstance(value, bool)
-            for value in raw
-        ):
-            return None
-        freq, q, gain = (float(value) for value in raw)
-        if not (math.isfinite(freq) and math.isfinite(q) and math.isfinite(gain)):
-            return None
-        if freq <= 0.0 or q <= 0.0 or gain > 0.0:
-            return None
-        out.append({"biquad_type": "Peaking", "freq": freq, "q": q, "gain": gain})
-    if len(out) > BLEND_MAX_FILTERS:
-        return None
-    return tuple(out)

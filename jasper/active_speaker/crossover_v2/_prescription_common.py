@@ -14,8 +14,15 @@ from jasper.platform.biquad import SHELF_Q
 
 RATIONALE_MAX_CHARS = 1_200
 
-#: The reduced filter record ``chain_response``, the emitter and
-#: ``blend_filters_from_mapping`` all speak.
+#: The byte ceiling on ONE driver or room section, applied once its class is
+#: known: a CONTENT bound, unlike the family's
+#: :data:`~.blend_prescription.PRESCRIPTION_MAX_BYTES` (64 KiB), which runs
+#: before the document names its kind. 32 KiB is five times the largest
+#: legitimate driver document (8 filters x 4 roles, full provenance and a
+#: 1,200-character rationale: ~6 KiB pretty-printed).
+SECTION_PRESCRIPTION_MAX_BYTES = 32 * 1024
+
+#: The reduced filter record ``chain_response`` and the emitter both speak.
 PEQ_FIELDS = frozenset({"biquad_type", "freq", "q", "gain"})
 _PEAKING_ONLY = frozenset({"Peaking"})
 
@@ -71,8 +78,7 @@ def finite_number(value: Any, *, reason: str, field: str) -> float:
     """One numeric field, strictly — no coercion, ever.
 
     ``bool`` is refused because it is an ``int`` and ``gain=True`` would read as
-    a +1 dB boost; strings because ``float("1900")`` succeeds, and
-    :func:`~.blend_correction.blend_filters_from_mapping` refuses both.
+    a +1 dB boost; strings because ``float("1900")`` succeeds.
     """
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         refuse(reason, f"{field} must be a number, got {type(value).__name__}")
