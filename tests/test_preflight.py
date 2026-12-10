@@ -2,6 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+import json
 import logging
 import math
 from itertools import groupby
@@ -14,6 +15,8 @@ import pytest
 from jasper.active_speaker.angle_capture import (
     AngleCaptureRequest, AngleStop, REGIME_PER_DRIVER, REGIME_SUMMED, level_sets, request_for_preset,
 )
+from jasper.active_speaker.bundles import SESSIONS_DIR_ENV
+from jasper.active_speaker.candidate_bank import CandidateBankRefusal, find_banked_candidate
 from jasper.active_speaker.capture_schedule import prepare_plan_captures, run_probe_index
 from jasper.active_speaker.crossover_v2.refusal_copy import (
     REASON_MEASUREMENT_PROGRAM_NOT_OFFERED, REASON_REGISTRY, REASON_WALK_BRANCH_PAIR_UNDECLARED,
@@ -31,13 +34,14 @@ from jasper.audio_measurement import measurement_geometry
 from jasper.audio_measurement.calibration import MicSensitivity
 from jasper.audio_measurement.measurement_geometry import DECLARED_GEOMETRY_UNREADABLE
 from jasper.audio_measurement.program import FrequencyBand, RoleBand
-from jasper.cli import tune_run
+from jasper.audio_routes.output_topology_store import save_output_topology
+from jasper.cli import tune, tune_run
 from jasper.platform.speaker_layout import measurement_target_id
 from jasper.platform import control_client
 from jasper.web import correction_crossover_v2 as v2host
 from jasper.web import correction_crossover_v2_evidence as v2evidence
 from jasper.web import correction_crossover_v2_volume as v2volume
-from tests.active_speaker_fixtures import REAR_SEED_DRAFT, REAR_SEED_GEOMETRY, mono_output_topology
+from tests.active_speaker_fixtures import REAR_SEED_DRAFT, REAR_SEED_GEOMETRY, mono_output_topology, standard_design_draft
 from tests._log_events import event_field_maps
 from tests.test_rear_output_foundation import _rear_document, _rear_pair
 from tests.test_active_speaker_program_admission import _profile_and_targets
@@ -112,6 +116,32 @@ def test_preflight_output_mute(monkeypatch, caplog, muted):
         assert report.issues == ()
 
 
+def test_the_base_id_status_prints_is_a_candidate_a_plan_takes_on_a_speaker_that_banked_nothing(
+        tmp_path, monkeypatch, capsys):
+    """ADR-0465: the declared tune's id names it, banked or not; a plan names it whole, so a start of it is not taken.
+    Reading the plan's facts banks nothing."""
+    save_output_topology(mono_output_topology(), tmp_path / "output_topology.json")
+    (tmp_path / "draft.json").write_text(json.dumps(standard_design_draft(mono_output_topology())))
+    for name, path in (("JASPER_OUTPUT_TOPOLOGY_PATH", "output_topology.json"), (SESSIONS_DIR_ENV, "sessions"),
+                       ("JASPER_ACTIVE_SPEAKER_BASELINE_PROFILE_STATE", "applied.json"),
+                       ("JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE", "draft.json")):
+        monkeypatch.setenv(name, str(tmp_path / path))
+    assert tune.main(["status"]) == 0
+    base = json.loads(capsys.readouterr().out)["base"]
+    assert base["source"] == "declared" and base["n_banked"] == 0
+    monkeypatch.setattr(preflight_live, "read_output_volume", dict)
+    context = SimpleNamespace(topology=None, roles_bands=(), safety_profile={}, role_targets={},
+                              preset=SimpleNamespace(safety=SimpleNamespace(max_commissioning_level_db_spl=85)))
+    facts = {}
+    for typed in (base["id"], base["id"][:8]):
+        plan = AngleCaptureRequest((AngleStop(Pose(0, 0), REGIME_SUMMED, purpose="speaker", candidate_id=typed),))
+        facts[typed] = preflight_live.read_preflight_facts(plan, context=context)
+    assert facts[base["id"][:8]].candidates[base["id"][:8]].code == "not_found"
+    with pytest.raises(CandidateBankRefusal):
+        find_banked_candidate(base["id"])
+    assert facts[base["id"]].candidates[base["id"]].fingerprint == base["id"]
+
+
 def test_an_unreadable_declared_geometry_refuses_the_run_before_it_plays(monkeypatch):
     """Every take gates to the declared room, so an unreadable one refuses by its field (ADR-0388)."""
     def unreadable():
@@ -166,7 +196,7 @@ def test_preflight_requires_declared_capture_targets(monkeypatch, tuning_profile
     selected = run_preset(preset, poses)
     plan = request_for_preset(selected, mover=selected.mover or "human",
                                candidates=(candidate.fingerprint,) if name in {"rear", "front_rear", "branches"} else ())
-    monkeypatch.setattr(preflight_live.candidate_bank, "find_banked_candidate", lambda _: SimpleNamespace(candidate=candidate))
+    monkeypatch.setattr(preflight_live, "named_base", lambda name, **_: SimpleNamespace(candidate=candidate, fingerprint=name))
     facts = preflight_live.read_preflight_facts(plan, mover_available=True)
     assert facts.declared_target_ids == tuple(role_targets)
     missing = tuple(sorted({"woofer", "woofer:rear"} - role_targets.keys())) if name in {"rear", "front_rear"} else ()
@@ -198,7 +228,7 @@ def test_a_pair_take_refuses_before_it_composes_while_a_rear_seed_input_is_undec
     topology = _rear_pair("mono")[1]
     context = _live_context(monkeypatch, topology, draft={"manual_settings": {}})
     candidate = _room_candidate(tuning_profile)
-    monkeypatch.setattr(preflight_live.candidate_bank, "find_banked_candidate", lambda _: SimpleNamespace(candidate=candidate))
+    monkeypatch.setattr(preflight_live, "named_base", lambda name, **_: SimpleNamespace(candidate=candidate, fingerprint=name))
     asked = {"program": program, **({"candidates": [candidate.fingerprint]} if program == "front_rear/express" else {})}
     priced = []
     monkeypatch.setattr("jasper.active_speaker.preflight.preview_schedule",
@@ -324,7 +354,8 @@ def test_preflight_issues(change, code):
     elif change == "mover":
         facts = replace(facts, mover="arm")
     elif change == "mic":
-        facts = replace(facts, mic_present=False)
+        # No device, so no sensitivity read off it: the missing microphone is the one blocker.
+        facts = replace(facts, mic_present=False, mic_sensitivity=None)
     elif change == "identity":
         facts = replace(facts, mic_identified=False)
     elif change in {"stop", "context"}:

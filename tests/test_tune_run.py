@@ -52,6 +52,7 @@ from tests.test_arm_walk import (
 )
 from tests.test_correction_crossover_v2_endpoints import _inline_context
 from tests.test_crossover_v2_tuning_scope import tuning_profile as tuning_profile, _room_candidate
+from jasper.active_speaker.preflight import PreflightIssue
 from tests.test_preflight import ready_facts
 from tests.test_rear_output_foundation import _rear_document, _rear_pair
 
@@ -992,6 +993,15 @@ def test_plan_refuses_by_code_when_the_speaker_cannot_measure(monkeypatch, capsy
     assert (code, body["code"]) == (EXIT_REFUSED, "measure_box_not_ready") and body["next"]
 
 
+def test_a_plan_naming_no_banked_candidate_leads_to_the_ids_status_prints(monkeypatch, capsys):
+    """A start of an id, or none at all, is no candidate a run can read: the way on prints whole ids, not this call."""
+    monkeypatch.setattr(tune_run, "read_preflight_facts", lambda plan, **kw: ready_facts(
+        plan, **kw, candidates={"abc123": PreflightIssue.from_code("not_found", "abc123")}))
+    code, body = _tune(["plan", "--program", "speaker", "--candidates", "base,abc123"], _opener(), monkeypatch, capsys)
+    assert (code, body["code"]) == (EXIT_REFUSED, "not_found")
+    assert _calls(body) == [tune_call("status", installed=True)]
+
+
 @pytest.mark.parametrize("state", ["awaiting_join", "starting", "awaiting_capture", "stopping"])
 def test_wait_does_not_bank_before_capture_cleanup(state, monkeypatch, capsys):
     opener = _run_opener({"status": state})
@@ -1042,8 +1052,9 @@ def test_capture_slot_keeps_the_run_id_through_completion(monkeypatch):
     assert capture._get_capture_slot()["session_id"] == "run-1"
 
 
-def test_measure_posts_the_named_composed_candidate(tuning_profile, door, monkeypatch, capsys):
-    candidate = _room_candidate(tuning_profile)
+def test_measure_posts_the_named_composed_candidate(tuning_profile, isolated_candidate_bank, door, monkeypatch, capsys):
+    candidate = publish_authored_candidate(replace(_room_candidate(tuning_profile), analysis={
+        "measurement_status": "unmeasured"})).candidate
     monkeypatch.setattr(tune_run, "read_preflight_facts",
                         lambda plan, **kw: ready_facts(plan, **kw, candidates={candidate.fingerprint: candidate}))
     opener = door(_opener())

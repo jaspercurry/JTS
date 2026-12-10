@@ -1633,39 +1633,43 @@ def _realized_boost_db(fit, freqs_hz):
 #: number is withdrawn rather than re-argued: it is not needed to justify
 #: pinning these two, and a wrong number in shipped source telling the next
 #: maintainer that some fixture family is safe is worse than no number at all.
+#: ``unlock`` asks a 30 dB boost limit: under the default 12 dB its scaled
+#: demand fits the envelope, so the gate it is named for is not reached.
 _NON_MONOTONE_SHAPES = (
     (
         "unlock",
         ((3011.3, 8.04, 0.236), (3265.9, 8.13, 0.416),
          (596.8, 8.86, 0.297), (2888.3, 14.41, 0.144)),
         (1499.8, 4035.1),
+        30.0,
     ),
     (
         "greedy_relocation",
         ((482.8, 14.25, 0.346), (2629.5, 15.45, 0.172), (3244.0, 6.15, 0.298)),
         (1488.2, 4839.7),
+        None,
     ),
 )
 
 
 @pytest.mark.parametrize(
-    "label,specs,excluded", _NON_MONOTONE_SHAPES,
+    "label,specs,excluded,max_boost_db", _NON_MONOTONE_SHAPES,
     ids=[shape[0] for shape in _NON_MONOTONE_SHAPES],
 )
 def test_the_bound_is_monotone_on_the_shapes_that_break_a_request_mask(
-    label, specs, excluded,
+    label, specs, excluded, max_boost_db,
 ):
     """The load-bearing safety property, on the two shapes that falsify the
     obvious implementation.
     """
     resp, envelope = _multi_dip_response(specs)
     base = fit_driver_linearization(
-        resp, envelope, vocabulary=FitVocabulary(allow_boost=True),
+        resp, envelope, vocabulary=FitVocabulary(allow_boost=True, max_boost_db=max_boost_db),
     )
     bounded = fit_driver_linearization(
         resp, envelope,
         vocabulary=FitVocabulary(
-            allow_boost=True, boost_excluded_bands_hz=(excluded,),
+            allow_boost=True, max_boost_db=max_boost_db, boost_excluded_bands_hz=(excluded,),
         ),
     )
     base_db, base_boosts = _realized_boost_db(base, envelope.freqs_hz)
@@ -1690,6 +1694,15 @@ def test_the_bound_is_monotone_on_the_shapes_that_break_a_request_mask(
     # mask produced by feeding design_peq a different residue. Counter rather
     # than set because a set would silently accept a DUPLICATED filter.
     assert not (Counter(bounded_boosts) - Counter(base_boosts)), label
+
+
+def test_a_tight_boost_limit_is_met_by_bells_the_designer_would_place():
+    """``max_boost_db`` bounds the combined boost: the designer solves the residue scaled into it, so a tight
+    limit is met by fewer, larger bells, not by shrinking a full-depth design below the smallest bell it places."""
+    resp, envelope = _multi_dip_response(((2885.4, 9.70, 0.200), (472.6, 7.98, 0.252), (444.9, 3.63, 0.500)))
+    fit = fit_driver_linearization(resp, envelope, vocabulary=FitVocabulary(allow_boost=True, max_boost_db=1.0))
+    boosts = [f.gain for f in fit.filters if f.gain > 0.0]
+    assert boosts and min(boosts) >= _MIN_FILTER_GAIN_DB
 
 
 def test_the_bound_is_monotone_across_a_swept_population():
