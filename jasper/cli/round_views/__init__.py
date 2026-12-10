@@ -11,6 +11,7 @@ from functools import partial
 from importlib import import_module
 from pathlib import Path
 
+from jasper.active_speaker.crossover_v2.gate_sweep import REFUSE_SINGLE_POSE
 from jasper.active_speaker.crossover_v2.round_captures import REFUSE_NO_CAPTURES
 from jasper.active_speaker.crossover_v2.round_inputs import round_inputs
 from jasper.active_speaker.tuning_calls import TUNE
@@ -132,9 +133,10 @@ def add_parser(sub: argparse._SubParsersAction, *, resolve_rounds: bool = True) 
                 action.type = partial(round_ref, action.type if callable(action.type) else str)
 
 
-#: The refusals that the round's own sets and takes answer.
+#: The refusals that the round's own sets and takes answer, and those its facts lead on from: no capture to read,
+#: or one pose for a ladder that needs two.
 _SHOWS_THE_ROUND = frozenset({SET_REQUIRED, ID_AMBIGUOUS, "round_set_unknown", "round_take_unknown",
-                              "round_take_selection_required"})
+                              "round_take_selection_required", REFUSE_NO_CAPTURES, REFUSE_SINGLE_POSE})
 
 
 def _show_round(args: argparse.Namespace) -> NextCall | None:
@@ -151,16 +153,12 @@ def run(args: argparse.Namespace) -> int:
         if (refused := expand_ids(args)) is not None:
             return refused
         return int(args.func(args))
-    except RoundSetRefused as refusal:
+    except (RoundSetRefused, EvidenceUnavailable) as refusal:
+        # Its own reason, never this tool's stage bucket.
         shown = _show_round(args) if refusal.reason in _SHOWS_THE_ROUND else None
         return failed(EXIT_REFUSED, refusal.reason, refusal.detail, next_call=shown)
     except StageFailed as staged:
         return failed(staged.code, _REASON_BY_CODE[staged.code], str(staged), code=getattr(staged.__cause__, "code", None))
-    except EvidenceUnavailable as refusal:
-        # Its own reason, never this tool's stage bucket; a banked round with no capture to read still has its
-        # takes' curves, which facts reads.
-        shown = _show_round(args) if refusal.reason == REFUSE_NO_CAPTURES else None
-        return failed(EXIT_REFUSED, refusal.reason, refusal.detail, next_call=shown)
     except _ROUND_TOOL_ERRORS as exc:
         # What no stage claimed: the round READ, and the view then declined to
         # grade it. That is the refusal exit, not an unreadable one.

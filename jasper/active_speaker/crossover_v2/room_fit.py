@@ -198,8 +198,7 @@ def fit_room(brief: Mapping[str, Any], median: RoomMedian, thresholds: Mapping[s
                           q_min=q_min, q_max=q_max)
         if not step:
             break
-        # The designer's sub-3 dB peaks take Q 2 whatever the range: the brief's range holds.
-        peq = replace(step[0], q=float(np.clip(step[0].q, q_min, q_max)))
+        peq = step[0]
         # Where the door finds the chain past the scaled bounds, the new filter shrinks by the excess over its own
         # share there (close to linear in its gain).
         for attempt in range(4):

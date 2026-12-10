@@ -15,6 +15,7 @@ from typing import Any
 import numpy as np
 import pytest
 
+from jasper.active_speaker.branch_chain import chain_response
 from jasper.active_speaker.bundles import mark_state
 from jasper.active_speaker.candidate_bank import find_banked_candidate, publish_authored_candidate
 from jasper.active_speaker.crossover_v2.driver_prescription import DRIVER_TRIM_CHANGED
@@ -188,13 +189,18 @@ def test_each_brief_field_moves_the_fit_its_way(capsys, tmp_path, brief, holds):
         assert answer["brief"]["woofer"] == default["brief"]["woofer"]
 
 
-@pytest.mark.parametrize("limit", [0.0, 3.0, 6.0])
+@pytest.mark.parametrize("brief", [{"max_boost_db": 0.0}, {"max_boost_db": 3.0}, {"max_boost_db": 6.0},
+                                   {"max_boost_db": 3.0, "q_range": [4, 8]}, {"max_boost_db": 6.0, "q_range": [6, 10]},
+                                   {"max_boost_db": 9.0, "q_range": [6, 10]}, {"max_boost_db": 6.0, "q_range": [3, 5]}])
 def test_max_boost_db_bounds_each_roles_composed_boost_and_no_two_filters_share_a_type_and_frequency(
-        capsys, tmp_path, limit):
-    code, answer = _fit(capsys, _driver_round(tmp_path, [SHAPES]), "--brief", json.dumps({"max_boost_db": limit}))
+        capsys, tmp_path, brief):
+    code, answer = _fit(capsys, _driver_round(tmp_path, [SHAPES]), "--brief", json.dumps(brief))
     assert code == 0, answer
+    fine = np.geomspace(20, 24000, 8192)
     for role in BANDS:
-        assert answer["roles"][role]["composed_boost_db"] <= limit, role
+        composed = 20 * np.log10(np.abs(chain_response(_filters(answer, role), fine)))
+        # The fit's own peak reader samples a coarser grid, so it can read a peak up to about 0.06 dB low.
+        assert composed.max() <= brief["max_boost_db"] + 0.1, role
         placed = [(one["biquad_type"], one["freq"]) for one in _filters(answer, role)]
         assert len(placed) == len(set(placed)), role
 

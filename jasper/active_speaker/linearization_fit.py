@@ -28,9 +28,9 @@ import numpy as np
 
 from jasper.audio_measurement.peq import MIN_FILTER_GAIN_DB, PEQ, design_peq, predicted_response
 from jasper.dsp_control.camilla_config_contract import DEFAULT_SAMPLE_RATE
-from jasper.platform.biquad import PEAK_EPS_DB, SHELF_Q, headroom_charge_db
+from jasper.platform.biquad import PEAK_EPS_DB, SHELF_Q
 
-from .branch_chain import branch_chain_peak_db, chain_response
+from .branch_chain import branch_chain_peak_db, branch_headroom_db, chain_response
 from .branch_target import (
     SIGNIFICANT_GAIN_DB,
     STOPBAND_GAIN_MARGIN_OCTAVES,
@@ -1147,15 +1147,12 @@ def _lift_stage(
         boosts = _boost_exclusion_verdicts(
             boosts, grid_hz, vocabulary.boost_excluded_bands_hz, held,
         )
-    while boosts:
-        peak_db = branch_chain_peak_db([f.to_dict() for f in (*reduced, *boosts)])
-        over = next(((value, limit) for value, limit in ((headroom_charge_db(peak_db), vocabulary.composed_boost_cap_db),
-                                                         (peak_db, asked_db + PEAK_EPS_DB)) if value > limit), None)
-        if over is None:
-            break
+    while boosts and (composed_db := branch_headroom_db(
+        [f.to_dict() for f in (*reduced, *boosts)],
+    )) > vocabulary.composed_boost_cap_db:
         dropped = boosts.pop()
         if held is not None:
-            held.append(Held(dropped, HELD_BY_HEADROOM, None, *over))
+            held.append(Held(dropped, HELD_BY_HEADROOM, None, composed_db, vocabulary.composed_boost_cap_db))
     return (*reduced, *boosts)
 
 

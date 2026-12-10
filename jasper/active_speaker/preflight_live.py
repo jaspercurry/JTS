@@ -19,7 +19,8 @@ from jasper.platform.control_client import read_output_volume
 
 from .angle_capture import REGIME_BRANCHES, AngleCaptureRequest
 from . import candidate_bank
-from .candidate_parts import named_base
+from ._common import MeasurementGraphRefused
+from .candidate_parts import named_base, tuning_base
 from .commission_wiring import commissioning_spl_ceiling_db
 from .crossover_v2.conductor_context import published_driver_caps, resolve_conductor_context
 from .crossover_v2.refusal_copy import REASON_PROGRAM_MEASUREMENT_INPUTS_INVALID, CrossoverV2Refused
@@ -38,6 +39,33 @@ def _declared_geometry() -> tuple[measurement_geometry.DeclaredGeometry | None, 
         return measurement_geometry.load_declared_geometry(), None
     except (OSError, ValueError, TypeError) as exc:
         return None, getattr(exc, "field", None) or type(exc).__name__
+
+
+def _named_candidate(name: str) -> MeasuredCrossoverCandidate:
+    """A banked candidate by its whole id, else the declared tune by the id ``status`` shows for it, read without a
+    write: a run reads each candidate by its whole id, so a start of one is not taken (ADR-0465)."""
+    try:
+        return candidate_bank.find_banked_candidate(name).candidate
+    except candidate_bank.CandidateBankRefusal as exc:
+        if exc.code != "not_found":
+            raise
+        try:
+            declared, _, source = tuning_base(bank=False)
+        except MeasurementGraphRefused:
+            raise exc from None
+        if source != "declared" or declared.fingerprint != name:
+            raise
+        return declared.candidate
+
+
+def bank_declared(facts: PreflightFacts) -> None:
+    """Bank the declared tune a passed preflight named, as a run banks it, so the run finds it by its id."""
+    try:
+        declared, _, source = tuning_base(bank=False)
+    except MeasurementGraphRefused:
+        return
+    if source == "declared" and isinstance(facts.candidates.get(declared.fingerprint), MeasuredCrossoverCandidate):
+        named_base(declared.fingerprint)
 
 
 def read_preflight_facts(
@@ -70,12 +98,7 @@ def read_preflight_facts(
         if name == BASE_CANDIDATE:
             continue
         try:
-            # The id status shows for the declared tune is banked here, as a run banks it; a run reads each
-            # candidate by its whole id, so a start of one is not taken.
-            banked = named_base(name)
-            if banked.fingerprint != name:
-                raise candidate_bank.CandidateBankRefusal("not_found", f"no banked candidate is {name}")
-            candidates[name] = banked.candidate
+            candidates[name] = _named_candidate(name)
         except candidate_bank.CandidateBankRefusal as exc:
             candidates[name] = PreflightIssue.from_code(exc.code, f"{name}: {exc.detail}")
     swept_floors = [(stop.pose.driver, stop.stimulus["band_hz"][0]) for stop in plan.stops

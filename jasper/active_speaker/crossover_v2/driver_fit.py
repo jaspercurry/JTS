@@ -118,16 +118,10 @@ def briefed(brief: Mapping[str, Any], vocabulary: FitVocabulary, cloud: CloudFit
     """The vocabulary and cloud one role's brief asks of the fit: ``band_hz`` narrows the fit's band, and
     ``leave_hz`` joins the bands no cut may be centred in."""
     low, high = brief["q_range"]
-
-    def clipped(filters: tuple[LinearizationFilter, ...]) -> tuple[LinearizationFilter, ...]:
-        # The designer's sub-3 dB peaks take Q 2 whatever the range: the brief's range holds.
-        return judge(tuple(replace(one, q=min(max(one.q, low), high)) if one.biquad_type == "Peaking" else one
-                           for one in filters))
-
     vocabulary = replace(vocabulary, allow_boost=brief["boost"] != "none", boost_checks=brief["boost"] != "any",
                          max_boost_db=brief["max_boost_db"], max_gain_db=brief["max_cut_db"],
                          max_filters=brief["max_filters"], q_range=(low, high), stop_at_db=brief["stop_at_db"],
-                         band_hz=None if brief["band_hz"] is None else tuple(brief["band_hz"]), judge=clipped)
+                         band_hz=None if brief["band_hz"] is None else tuple(brief["band_hz"]), judge=judge)
     if leave := leave_bands_hz(brief):
         cloud = replace(cloud or CloudFitTerms(), excluded_bands_hz=(*(cloud.excluded_bands_hz if cloud else ()), *leave))
     return vocabulary, cloud

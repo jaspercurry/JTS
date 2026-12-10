@@ -193,6 +193,7 @@ def prepare_v2_session(
     issue = next((issue for issue in report.issues if issue.blocking), None)
     if issue is not None:
         raise CrossoverV2Refused(issue.evidence or issue.detail, code=issue.code, next_action=issue.next_action)
+    preflight_live.bank_declared(facts)
     request = report.plan
     captures = prepare_plan_captures(request, roles_bands=context.roles_bands)
     try:

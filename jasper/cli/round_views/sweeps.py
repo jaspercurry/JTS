@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from jasper.active_speaker.crossover_v2.gate_sweep import summary_lines, sweep_round
-from jasper.active_speaker.crossover_v2.round_captures import discover_captures
 from jasper.active_speaker.crossover_v2.round_inputs import take_artifact_name
 from jasper.active_speaker.crossover_v2.window_view import window_view
 from .frequency import add_image_args, render_image
@@ -22,7 +21,7 @@ from ._common import (
     _ROUND_DIR_HELP,
     _ROUND_DIR_METAVAR,
     _ROUND_TOOL_ERRORS,
-    resolve_set, resolve_set_take, read_run_manifest, round_inputs,
+    captures_first, resolve_set, resolve_set_take, read_run_manifest, round_inputs,
     _write,
     add_rungs_ms_argument,
     add_set_argument, answer,
@@ -89,8 +88,7 @@ def _cmd_windows(args: argparse.Namespace) -> int:
 
 
 def _cmd_sweep(args: argparse.Namespace) -> int:
-    # A round with no capture to read refuses that first: no set or take named could help.
-    discover_captures(Path(args.round_dir), select=lambda _: False)
+    captures_first(Path(args.round_dir))
     if args.scope == "take" and not args.take:
         args.parser.error("--scope take requires --take")
     if args.scope != "take" and (args.take or args.role or args.image):

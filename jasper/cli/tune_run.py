@@ -191,9 +191,12 @@ def _cmd_plan(args: argparse.Namespace) -> int:
         issue = report.blocking_issue
         return failed(EXIT_REFUSED, issue.code, issue.detail, code=issue.code, next_action=issue.next_action,
                       evidence={**issue.evidence, "subject": subject, "parameters": parameters, **short},
-                      next_call=((TUNE, "plan", *words), "checks this run again"
-                                 + (f" after: {label[0].lower()}{label[1:]}" if (label := (issue.next_action or {})
-                                                                                  .get("label")) else "")))
+                      # A candidate no bank names is named again from the whole id status prints.
+                      next_call=((TUNE, "status"), "prints the whole id of each candidate")
+                      if issue.code == "not_found" else
+                      ((TUNE, "plan", *words), "checks this run again"
+                       + (f" after: {label[0].lower()}{label[1:]}" if (label := (issue.next_action or {})
+                                                                        .get("label")) else "")))
     return answer("plan", schema=ANSWER_SCHEMAS["plan --program"], subject=subject, parameters=parameters, line="",
                   **(report.to_dict() if args.detail else short), next=[_call("measure", *words, why="starts this run")])
 

@@ -19,7 +19,7 @@ from jasper.active_speaker.crossover_v2.take_reading import (
 from jasper.cli._refusal import EXIT_UNREADABLE
 
 from ._common import (
-    ARTIFACT_BY_VIEW, _ROUND_DIR_HELP, _ROUND_DIR_METAVAR, _write, add_set_argument, answer, refused_by_name,
+    ARTIFACT_BY_VIEW, _ROUND_DIR_HELP, _ROUND_DIR_METAVAR, _write, add_set_argument, answer, captures_first, refused_by_name,
     resolve_set_take, resolved_out,
 )
 
@@ -32,6 +32,7 @@ def _cmd_compare(args: argparse.Namespace) -> int:
         preview_document = json.loads(Path(args.a_preview).read_text()) if args.a_preview else None
     except (OSError, ValueError) as exc:
         return refused_by_name(REFUSE_PREVIEW_UNREADABLE, str(exc), code=EXIT_UNREADABLE)
+    captures_first(b_round)
     b_subject, b_take, b_role, _ = resolve_set_take(b_round, args.b_set, args.b_take, args.b_role)
     b = read_take(b_round, take_id=b_take, role=b_role)
     source: str | None = None

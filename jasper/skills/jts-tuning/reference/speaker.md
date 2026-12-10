@@ -93,8 +93,8 @@ maximum loudness.
 | Boost at one spot into a dip other spots lack | One spot's interference | Leave it; it harms the other spots |
 | Measured gain smaller than the predicted boost | Level effect, limiter, or wrong frame | Check the level and the layers that played |
 
-`view classify-features` needs a trial round; `view sweep`, two spots. An
-unclassified feature is unknown, not harmless.
+`view classify-features` needs trial or lateral takes; `view sweep`, two spots.
+Unclassified features are unknown, not harmless.
 
 Start the driver filters from `fit driver --round <id>`. Its brief: `leave_hz`
 for a feature that moves or cancels, `stop_at_db` at the repeat spread. If the
