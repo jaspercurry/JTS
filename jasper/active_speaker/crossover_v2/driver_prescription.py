@@ -452,7 +452,7 @@ def _cuts_outside_passband(
 _advise = partial(advise, "driver")
 
 
-def _check_bounds(
+def check_driver_bounds(
     filters: tuple[dict[str, Any], ...],
     passbands: DriverPassbands,
     branch_roles: Collection[str],
@@ -550,7 +550,7 @@ def _composed_grid(
     )
 
 
-def _check_protection_floor(
+def check_protection_floor(
     filters: tuple[dict[str, Any], ...], passbands: DriverPassbands, floors: Mapping[str, float],
 ) -> None:
     """Refuse boosts that lift a protected role above the limit below floor ÷ 2^margin (ADR-0462).
@@ -815,10 +815,10 @@ def read_driver_prescription(
     declared_tilt = _declared_tilt(raw)
 
     passbands = dict(passbands_hz or {})
-    prescription_class, advisories = _check_bounds(filters, passbands, speaker_roles)
-    _check_protection_floor(filters, passbands, protection_floors_hz)
+    prescription_class, advisories = check_driver_bounds(filters, passbands, speaker_roles)
+    check_protection_floor(filters, passbands, protection_floors_hz)
     # A pin beside filters names one of their roles (_parse_pinned_trim), and
-    # _check_bounds has judged those.
+    # check_driver_bounds has judged those.
     for role, _ in pinned_trim_db:
         if not filters and role not in passbands and role not in speaker_roles:
             refuse(ROLE_UNKNOWN, "unknown speaker role", role=role,

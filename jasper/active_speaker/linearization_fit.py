@@ -20,6 +20,7 @@ See docs/active-speaker-tuning-layers-design.md "Layer 1a concretely".
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
@@ -73,7 +74,7 @@ SHELF_SLOPE_THRESHOLD_DB_PER_OCT: float = 3.0
 
 # Hard cap on filters per driver (shelf + peaking) — design doc "Fitting
 # policy".
-MAX_FILTERS_PER_DRIVER: int = 8
+MAX_FILTERS_PER_DRIVER: int = DEFAULT_FIT_BUDGET["max_filters"]
 
 # A bin below this allowed-depth is "the envelope permits nothing here"
 # (float noise or a taper's asymptotic tail).
@@ -202,6 +203,16 @@ class FitVocabulary:
     max_gain_db: float = PER_FILTER_CUT_CAP_DB
     max_giveback_db: float = MAX_NORMALIZATION_SPEND_DB
     composed_boost_cap_db: float = MAX_PROGRAM_HEADROOM_DB
+    #: A boost's own ceiling, dB; None: ``max_gain_db``, which bounds a cut.
+    max_boost_db: float | None = None
+    #: A peaking filter's Q bounds and the residual RMS at which a peaking stage stops, dB.
+    q_range: tuple[float, float] = (_PEAKING_Q_MIN, _PEAKING_Q_MAX)
+    stop_at_db: float = _PEAKING_FLATNESS_TARGET_DB
+    #: False: the measured-target and moving-feature bounds hold no boost back (#2599, #1967).
+    boost_checks: bool = True
+    #: The emitted cascade's last word before the claims are graded: it may only shrink or drop filters.
+    judge: Callable[[tuple[LinearizationFilter, ...]], tuple[LinearizationFilter, ...]] | None = field(
+        default=None, compare=False)
 
     def __post_init__(self) -> None:
         normalise_fit_budget(self.budget_dict())
@@ -295,6 +306,8 @@ class LinearizationFit:
     vocabulary: FitVocabulary = CUT_ONLY_VOCABULARY
     position_spread_db: Mapping[str, float | None] | None = None
     class_prior_hz: Mapping[str, float] = field(default_factory=dict)
+    #: The measured curve's RMS and largest residual against the fit's target over the fit band, before any filter, dB.
+    uncorrected_residual_db: tuple[float, float] = (0.0, 0.0)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -744,7 +757,8 @@ def _hf_continuation_stage(
             max_boost_db=0.0,
             cuts_only=True,
             flatness_target_db=_HF_RESIDUAL_FLATNESS_TARGET_DB,
-            q_max=_PEAKING_Q_MAX,
+            q_min=vocabulary.q_range[0],
+            q_max=vocabulary.q_range[1],
             min_filter_gain_db=_MIN_FILTER_GAIN_DB,
         )
         hf_peaks = [
@@ -1038,12 +1052,13 @@ def _lift_stage(
         f_low=f_low, f_high=f_high,
         max_filters=slots_free,
         max_cut_db=0.0,
-        max_boost_db=min(residue_peak_db, vocabulary.per_filter_boost_cap_db, vocabulary.max_gain_db),
+        max_boost_db=min(residue_peak_db, vocabulary.per_filter_boost_cap_db,
+                         vocabulary.max_gain_db if vocabulary.max_boost_db is None else vocabulary.max_boost_db),
         cuts_only=False,
-        flatness_target_db=_PEAKING_FLATNESS_TARGET_DB,
+        flatness_target_db=vocabulary.stop_at_db,
         # Explicit: bounds the #1967 drop radius. See _PEAKING_Q_MIN.
-        q_min=_PEAKING_Q_MIN,
-        q_max=_PEAKING_Q_MAX,
+        q_min=vocabulary.q_range[0],
+        q_max=vocabulary.q_range[1],
         min_filter_gain_db=_MIN_FILTER_GAIN_DB,
     )
     boosts = [
@@ -1073,9 +1088,10 @@ def _lift_stage(
     # #2599's measured-target bound, per filter, placed AFTER both
     # whole-cascade gates above so a refused cascade cannot return as an
     # accepted subset.
-    boosts = _boost_evidence_verdicts(
-        boosts, grid_hz, target_curve_db - measured_db, band_mask,
-    )
+    if vocabulary.boost_checks:
+        boosts = _boost_evidence_verdicts(
+            boosts, grid_hz, target_curve_db - measured_db, band_mask,
+        )
 
     # #1967's boost-evidence bound, enforced the SAME way and for the same
     # reason: on the cascade that will actually be emitted, over the whole grid.
@@ -1094,9 +1110,10 @@ def _lift_stage(
     # never raise the gain at any bin. Placed AFTER both gates above for the
     # same reason, and no re-spend or refit follows — bounded, deterministic,
     # nothing to oscillate.
-    boosts = _boost_exclusion_verdicts(
-        boosts, grid_hz, vocabulary.boost_excluded_bands_hz,
-    )
+    if vocabulary.boost_checks:
+        boosts = _boost_exclusion_verdicts(
+            boosts, grid_hz, vocabulary.boost_excluded_bands_hz,
+        )
     while boosts and branch_headroom_db(
         [f.to_dict() for f in (*reduced, *boosts)],
     ) > vocabulary.composed_boost_cap_db:
@@ -1275,8 +1292,9 @@ def fit_driver_linearization(
             max_cut_db=per_bin_cap_db,
             max_boost_db=0.0,
             cuts_only=True,
-            flatness_target_db=_PEAKING_FLATNESS_TARGET_DB,
-            q_max=_PEAKING_Q_MAX,
+            flatness_target_db=vocabulary.stop_at_db,
+            q_min=vocabulary.q_range[0],
+            q_max=vocabulary.q_range[1],
             min_filter_gain_db=_MIN_FILTER_GAIN_DB,
         )
         if peqs:
@@ -1330,6 +1348,8 @@ def fit_driver_linearization(
     )
     if taper_at is not None and taper_at != len(filters) - 1:
         filters.append(filters.pop(taper_at))
+    if vocabulary.judge is not None:
+        filters = list(vocabulary.judge(tuple(filters)))
 
     # THE CLAIM SEAM (R10b): everything below is a REPORTED NUMBER, graded
     # against the cascade that will actually emit. Rebuilding from
@@ -1362,6 +1382,7 @@ def fit_driver_linearization(
     residual = (working_db - frame_target_db)[band_mask]
     residual_rms_db = float(np.sqrt(np.mean(residual ** 2))) if residual.size else 0.0
     residual_max_db = float(np.max(np.abs(residual))) if residual.size else 0.0
+    uncorrected = (smoothed_db - target_curve_db)[band_mask]
 
     observe_octave_summary = _observe_octave_summary(
         grid_hz, working_db, frame_target_db,
@@ -1393,4 +1414,6 @@ def fit_driver_linearization(
         observe_octave_summary=observe_octave_summary,
         correction_giveback_db=correction_giveback_db,
         vocabulary=vocabulary,
+        uncorrected_residual_db=(float(np.sqrt(np.mean(uncorrected ** 2))), float(np.max(np.abs(uncorrected))))
+        if uncorrected.size else (0.0, 0.0),
     )
