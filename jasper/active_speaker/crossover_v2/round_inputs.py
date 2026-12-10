@@ -470,7 +470,7 @@ def contract_sources(round_: Path | RoundInputs, *, set_id: str | None = None) -
     return {"candidate": candidate,
             "manifest": with_records(inputs.session_dir, manifest) if manifest else {},
             **{f"room_{section}": room.get(section, {})
-               for section in ("median", "persistence", "ceiling")},
+               for section in ("median", "ceiling")},
             # An unreadable file reads as undeclared here; the evidence packet's block names it (ADR-0388).
             "rear_views": rear, "declared_geometry": read_declared_geometry(inputs.declared_geometry_path)[0]}
 

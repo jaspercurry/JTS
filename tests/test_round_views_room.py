@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Room medians, capture selection, and persistence across seats."""
+"""Room medians and capture selection."""
 
 from __future__ import annotations
 
@@ -94,11 +94,8 @@ def test_room_views_disclose_spatial_support(tmp_path, capsys, n_positions, suff
     support = {"n_positions": n_positions, "sufficient": sufficient, "reason": reason}
     median = _run(capsys, ["room", "--round", str(round_dir)])
     doc = json.loads((round_dir / "room.json").read_text())["median"]
-    features = json.loads((round_dir / "room.json").read_text())["persistence"]
 
     assert median["spatial_support"] == doc["spatial_support"] == support
-    assert features["spatial_support"] == support
-    assert all(feature["presence_fraction"] == 1.0 for feature in features["features"])
     at = int(np.argmin(np.abs(np.asarray(doc["freqs_hz"]) - _QUIET_HZ)))
     assert doc["median_db"][at] == pytest.approx(-30.0 + (n_positions - 1) / 2)
     if sufficient:
@@ -119,38 +116,23 @@ def test_room_band_follows_coverage_and_support_counts_positions(tmp_path, floor
         takes, set_id="base", evidence=selected.evidence,
         applied_profile_path=None, geometry_path=None, manifest={},
     )
-    document, persistence = room["median"], room["persistence"]
+    document = room["median"]
 
     support = {"n_positions": n_positions, "sufficient": n_positions > 1,
                "reason": "" if n_positions > 1 else REASON_TOO_FEW_POSITIONS}
-    assert document["freqs_hz"][0] == document["coverage_hz"][0] == persistence["coverage_hz"][0] == floor_hz
-    assert document["spatial_support"] == persistence["spatial_support"] == support
+    assert document["freqs_hz"][0] == document["coverage_hz"][0] == floor_hz
+    assert document["spatial_support"] == support
     freqs = np.asarray(document["freqs_hz"])
     band = (freqs >= floor_hz) & (freqs < document["ceiling_hz"])
     assert "spread_rms_db" not in document
     assert room["spread_rms_db"] == (
         pytest.approx(np.sqrt(np.mean(np.asarray(document["spread_db"])[band] ** 2)))
         if n_positions > 1 else None)
-    assert all(feature["band_hz"][0] >= floor_hz for feature in persistence["features"])
     median = read_room_median(document)
     assert median.coverage_hz == pytest.approx(document["coverage_hz"])
     bands = grade_room_median(median).bands
     assert [band.lo_hz for band in bands] == [floor_hz, *(split for split in (60.0, 120.0) if split > floor_hz)]
     assert all(band.n_bins > 0 for band in bands)
-
-
-def test_room_persistence_counts_what_holds_across_the_cube(tmp_path: Path, capsys) -> None:
-    round_dir = bank_seat_round(tmp_path, magnitudes_db=_cube())
-
-    _run(capsys, ["room", "--round", str(round_dir)])
-    doc = json.loads((round_dir / "room.json").read_text())["persistence"]
-    by_kind = {feature["kind"]: feature for feature in doc["features"]}
-    assert set(by_kind) == {"dip", "peak"}
-    assert by_kind["dip"]["centre_hz"] == pytest.approx(63.0, rel=0.05)
-    assert by_kind["dip"]["median_depth_db"] == pytest.approx(-8.0, abs=1.5)
-    assert (by_kind["dip"]["n_present"], by_kind["dip"]["presence_fraction"]) == (7, 1.0)
-    assert by_kind["peak"]["n_present"] == 3
-    assert by_kind["peak"]["presence_fraction"] == pytest.approx(3 / 7)
 
 
 def test_a_round_with_no_seat_takes_is_refused_by_name(tmp_path: Path, capsys) -> None:
@@ -287,7 +269,7 @@ def test_room_document_sections_and_owners(room_round, capsys, geometry, walls, 
         result = _run(capsys, ["room", "--round", str(root), "--set", selected.set_id])
     source.assert_called_once_with(inputs.applied_profile_path)
     document = json.loads(Path(result["out"]).read_text())
-    assert set(document) == {"ceiling", "median", "spread_rms_db", "persistence", "limits", "incumbent",
+    assert set(document) == {"ceiling", "median", "spread_rms_db", "limits", "incumbent",
                              "boundary", "boundary_reason", "incumbent_reason", "room_median_sha256", "admit_boost",
                              "schema"}
     median = document["median"]
@@ -300,9 +282,8 @@ def test_room_document_sections_and_owners(room_round, capsys, geometry, walls, 
         "cut_floor_db": room_limits.cut_floor_db(value.spread_db, value.freqs_hz, value.ceiling_hz).tolist(),
         "boost_cap_db": room_limits.boost_cap_db(value.freqs_hz, value.ceiling_hz).tolist(),
     }
-    bounds = prescription_contracts(room_median=median, room_persistence=document["persistence"])["room"]["advisory_thresholds"]
+    bounds = prescription_contracts(room_median=median)["room"]["advisory_thresholds"]
     assert document["admit_boost"] == bounds["admit_boost"]
-    assert [finding["feature"] for finding in document["admit_boost"]] == document["persistence"]["features"]
     assert {key: bounds[key] for key in document["limits"]} == document["limits"]
     assert document["incumbent"]["round_id"] == _ROOM_CORRECTION["basis"]["round_id"]
     assert document["incumbent"]["room_median_sha256"] == _ROOM_CORRECTION["basis"]["room_median_sha256"]
@@ -474,9 +455,9 @@ def test_a_speaker_packet_holds_driver_fits_and_a_room_packet_holds_the_room(
         return
     room, = packet["room"]
     assert room["set_id"] == room["incumbent"]["set_id"] == "summed"
-    assert room["median"]["n_positions"] == room["persistence"]["spatial_support"]["n_positions"] == 3
+    assert room["median"]["n_positions"] == 3
     assert room["median"]["window"] == "ungated"
-    assert set(room) == {"ceiling", "median", "spread_rms_db", "persistence", "incumbent", "boundary", "boundary_reason",
+    assert set(room) == {"ceiling", "median", "spread_rms_db", "incumbent", "boundary", "boundary_reason",
                          "incumbent_reason", "room_median_sha256", "admit_boost", "out", "set_id", "schema"}
     limits = packet["limits"]["summed"]
     assert limits["advisory_thresholds"]["admit_boost"] == room["admit_boost"]

@@ -21,9 +21,8 @@ from jasper.audio_measurement.room_limits import BOOST_ADMISSION_BARS
 from jasper.bass_extension.dynamic import LINKWITZ_Q_MAX
 
 from .bass_fit import SEALED, take_alignment
-from .crossover_v2.room_analysis import RoomMedian
+from .crossover_v2.room_analysis import RoomMedian, median_features
 from .crossover_v2.room_prescription import RoomPrescriptionRefused, read_room_median
-from .crossover_v2.room_views import median_features
 from .measurement_programs import (
     PURPOSE_BASS, PURPOSE_REAR, PURPOSE_ROOM, PURPOSE_SPEAKER, prescription_sections, run_purpose,
 )

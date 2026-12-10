@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, Sequence
@@ -16,7 +15,6 @@ import numpy as np
 from jasper.audio_measurement.band_ladders import ROOM_BAND_SPLITS_HZ as ROOM_BAND_SPLITS_HZ
 from jasper.audio_measurement.evidence_identity import json_fingerprint
 from jasper.audio_measurement.evidence_reasons import REASON_COVERAGE_SHORT, EvidenceUnavailable
-from jasper.audio_measurement.excess_phase import local_features
 from jasper.audio_measurement.room_boundary import (
     CEILING_SOURCE_APPLIED,
     CEILING_SOURCE_FALLBACK,
@@ -27,30 +25,16 @@ from jasper.audio_measurement.room_boundary import (
     room_ceiling_hz,
 )
 from jasper.audio_measurement.measurement_geometry import boundary_prior, load_declared_geometry
-from jasper.audio_measurement.room_limits import (
-    admit_boost, half_depth_run, seats_present, spatial_support, width_octaves,
-)
+from jasper.audio_measurement.room_limits import spatial_support
 from jasper.audio_measurement.seat_figures import spread_rms_db
 from jasper.platform.json_fields import finite_float
 from ..run_manifest import view_sets
 
 from .evidence_packet.incumbent import applied_profile_source
 from .prescription_contract import room_analysis_bounds
-from .room_analysis import RoomMedian
 from .room_prescription import ROOM_MEDIAN_FIELD, read_room_median
 from .room_selection import SeatTake
 
-#: A feature is a local excursion at least this deep against the local level,
-#: at least this wide between its half-depth edges; positions agree on it
-#: when their depths sit within the same span.
-FEATURE_DEPTH_DB = 3.0
-FEATURE_MIN_WIDTH_OCTAVES = 1.0 / 6.0
-FEATURE_AGREEMENT_DB = 3.0
-
-#: The robust local level a feature is read against: a running median over
-#: this many octaves either side, in dB, so a mode neither lifts its own
-#: baseline the way a power mean would nor hides in a dip.
-TREND_HALF_WIDTH_OCTAVES = 0.5
 
 
 def band_edges(ceiling_hz: float, floor_hz: float = ROOM_FLOOR_HZ) -> tuple[tuple[float, float], ...]:
@@ -152,135 +136,6 @@ def room_median(takes: Sequence[SeatTake], ceiling: Ceiling) -> dict[str, Any]:
     }
 
 
-def _running_median_db(freqs: np.ndarray, magnitude_db: np.ndarray) -> np.ndarray:
-    factor = 2.0 ** TREND_HALF_WIDTH_OCTAVES
-    lo = np.searchsorted(freqs, freqs / factor, side="left")
-    hi = np.searchsorted(freqs, freqs * factor, side="right")
-    return np.asarray([float(np.median(magnitude_db[a:b])) for a, b in zip(lo, hi)])
-
-
-@dataclass(frozen=True)
-class _Feature:
-    kind: str
-    f_lo: float
-    f_hi: float
-    centre_hz: float
-    depth_db: float
-
-    @property
-    def width_octaves(self) -> float:
-        return math.log2(self.f_hi / self.f_lo)
-
-
-def _features(freqs: np.ndarray, residual: np.ndarray, ceiling_hz: float) -> list[_Feature]:
-    """One position's excursions against its local level, wide enough to count.
-
-    Searched over the margin the grid carries above the ceiling, so an extremum
-    on the ceiling's edge bin is judged against real neighbours; nothing is
-    measured below the coverage floor, so the trend there is one-sided. Only
-    centres inside the band count.
-    """
-    found = []
-    for centre, lo, hi in local_features(
-        freqs, residual, lo_hz=float(freqs[0]), hi_hz=float(freqs[-1]), feature_db=FEATURE_DEPTH_DB,
-    ):
-        feature = _Feature(
-            "peak" if residual[centre] > 0 else "dip",
-            float(freqs[lo]), float(freqs[hi]), float(freqs[centre]), float(residual[centre]),
-        )
-        if (
-            feature.centre_hz <= ceiling_hz
-            and feature.width_octaves >= FEATURE_MIN_WIDTH_OCTAVES
-        ):
-            found.append(feature)
-    return found
-
-
-def room_persistence(takes: Sequence[SeatTake], ceiling: Ceiling) -> dict[str, Any]:
-    """Which features hold across the cube, and at how many positions."""
-    # A half-octave margin above the ceiling keeps the trend window whole there.
-    margin = 2.0 ** TREND_HALF_WIDTH_OCTAVES
-    coverage_hz = _coverage_hz(takes, ceiling)
-    freqs, rows = _stacked(takes, coverage_hz[0], ceiling.ceiling_hz * margin)
-    candidates = sorted(
-        (
-            (position, feature)
-            for position, row in enumerate(rows)
-            for feature in _features(freqs, row - _running_median_db(freqs, row), ceiling.ceiling_hz)
-        ),
-        key=lambda item: -abs(item[1].depth_db),
-    )
-    clusters: list[tuple[_Feature, dict[int, _Feature]]] = []
-    for position, feature in candidates:
-        for seed, members in clusters:
-            if (
-                seed.kind == feature.kind and position not in members
-                and seed.f_lo <= feature.centre_hz <= seed.f_hi
-            ):
-                members[position] = feature
-                break
-        else:
-            clusters.append((feature, {position: feature}))
-    features: list[dict[str, Any]] = []
-    for seed, members in clusters:
-        depths = np.asarray([member.depth_db for member in members.values()])
-        median_depth = float(np.median(depths))
-        present = int(np.count_nonzero(np.abs(depths - median_depth) <= FEATURE_AGREEMENT_DB))
-        features.append({
-            "kind": seed.kind,
-            "centre_hz": float(np.exp(np.mean([math.log(m.centre_hz) for m in members.values()]))),
-            "band_hz": [seed.f_lo, seed.f_hi],
-            "width_octaves": float(np.median([m.width_octaves for m in members.values()])),
-            "median_depth_db": median_depth,
-            "n_present": present,
-            "presence_fraction": present / len(takes),
-        })
-    features.sort(key=lambda f: (-f["presence_fraction"], -abs(f["median_depth_db"])))
-    return {
-        "n_positions": len(takes),
-        "spatial_support": spatial_support(len(takes)),
-        "ceiling_hz": ceiling.ceiling_hz,
-        "ceiling_source": ceiling.source,
-        "window": ROOM_MEDIAN_WINDOW,
-        "coverage_hz": coverage_hz,
-        "thresholds": {
-            "depth_db": FEATURE_DEPTH_DB,
-            "min_width_octaves": FEATURE_MIN_WIDTH_OCTAVES,
-            "agreement_db": FEATURE_AGREEMENT_DB,
-            "trend_half_width_octaves": TREND_HALF_WIDTH_OCTAVES,
-        },
-        "features": features,
-    }
-
-
-def median_features(median: RoomMedian) -> list[dict[str, Any]]:
-    """The features of the level-removed seat median the room fit reads, largest first: each local extremum at
-    least ``FEATURE_DEPTH_DB`` from its 0 dB, at any width, that lies in no larger one's half-depth run. ``db`` is
-    signed (a dip is negative); ``seats`` and ``width_octaves`` are the boost rule's own readings, and a dip
-    carries that rule's verdict."""
-    freqs, curve = median.freqs_hz, median.median_db
-    extrema = [index for index in range(1, curve.size - 1) if abs(curve[index]) >= FEATURE_DEPTH_DB
-               and (curve[index] >= max(curve[index - 1], curve[index + 1]) if curve[index] > 0.0
-                    else curve[index] <= min(curve[index - 1], curve[index + 1]))]
-    runs: list[tuple[float, int, int]] = []
-    features = []
-    for index in sorted(extrema, key=lambda index: -abs(curve[index])):
-        if any(sign == np.sign(curve[index]) and low <= index <= high for sign, low, high in runs):
-            continue
-        runs.append((np.sign(curve[index]), *half_depth_run(curve, index)))
-        feature: dict[str, Any] = {
-            "hz": float(freqs[index]), "db": float(curve[index]),
-            "width_octaves": width_octaves(freqs, curve, index),
-            "seats": seats_present(curve, median.deviations_db, index),
-            "spread_db": None if median.spread_db is None else float(median.spread_db[index]),
-        }
-        if curve[index] < 0.0:
-            feature["boost"] = admit_boost(freqs[index], freqs_hz=freqs, median_db=curve,
-                                           deviations_db=median.deviations_db, n_positions=median.n_positions)
-        features.append(feature)
-    return features
-
-
 def incumbent_room(
     profile: Mapping[str, Any] | None, manifest: Mapping[str, Any], *, set_id: str | None = None,
 ) -> tuple[dict[str, Any] | None, str]:
@@ -311,8 +166,7 @@ def room_document(
     ceiling = room_ceiling(profile)
     median = {**room_median(takes, ceiling), "set_id": set_id, "evidence": dict(evidence)}
     value = read_room_median(median)
-    persistence = room_persistence(takes, ceiling)
-    limits = room_analysis_bounds(value, persistence)
+    limits = room_analysis_bounds(value)
     geometry = load_declared_geometry(geometry_path) if geometry_path is not None else None
     walls, boundary_reason = geometry.boundary_walls() if geometry else ({}, "geometry_undeclared")
     boundary = {"advisory": True, **boundary_prior(value.freqs_hz, walls=walls)} if walls else None
@@ -327,7 +181,6 @@ def room_document(
             median["spread_db"], median["freqs_hz"],
             band_hz=[median["coverage_hz"][0], ceiling.ceiling_hz]),
         ROOM_MEDIAN_FIELD: room_median_sha256(median),
-        "persistence": persistence,
         "admit_boost": limits.pop("admit_boost"),
         "limits": limits,
         "incumbent": incumbent,

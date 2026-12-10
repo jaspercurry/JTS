@@ -225,7 +225,7 @@ def test_a_fit_never_breaks_its_brief_nor_draws_a_shape_refusal():
     raw = _room_median()
     median = read_room_median(raw)
     contract = {"advisory_thresholds": {**room_prescription_response_format()["advisory_thresholds"],
-                                        "band_hz": list(median.band_hz), **room_analysis_bounds(median, {})},
+                                        "band_hz": list(median.band_hz), **room_analysis_bounds(median)},
                 "bounds": room_prescription_response_format()["bounds"]}
     thresholds = contract["advisory_thresholds"]
     rng = random.Random(6400)

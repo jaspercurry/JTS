@@ -198,7 +198,7 @@ rule). The views still answer with the
 available count and spread. State what that evidence supports.
 
 Read each `packet["room"]` entry's `set_id`, `median`, `ceiling.hz` and
-`ceiling.provenance`, then `persistence`. The room contract for that set is
+`ceiling.provenance`. The room contract for that set is
 `packet["limits"][set_id]`: its `bounds` hold `cut_floor_db`, `boost_cap_db`
 and `admit_boost` per bin of `freqs_hz`. Read `incumbent` and
 `incumbent_reason` before comparison. Do not infer an incumbent from a file
@@ -227,8 +227,8 @@ Taper the limit over one-third octave below the ceiling, as ADR-0256 directs
 and `ROOM_TAPER_OCTAVES` implements. Do not end correction at a sharp edge.
 Check the whole composed response, since overlapping filters add.
 
-Shape the cut to the feature. Read each `persistence.features[]` row's
-`band_hz` and `width_octaves` before you choose a Q. A room peak wider than
+Shape the cut to the feature. Read each `jts-tune facts` feature's
+`width_octaves` before you choose a Q. A room peak wider than
 about half an octave is usually several modes side by side; one bell wide
 enough to cover it also takes 1–3 dB from the half octave on each side. Put
 two or three narrower bells (Q 5–8) across the feature's band as a second

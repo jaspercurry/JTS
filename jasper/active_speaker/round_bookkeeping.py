@@ -11,7 +11,8 @@ from typing import Any
 from jasper.platform.atomic_io import atomic_write_json
 from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable, unavailable
 from .crossover_v2.refusal_copy import CrossoverV2Refused, refusal_copy_for
-from .crossover_v2.room_prescription import RoomPrescriptionRefused
+from .crossover_v2.room_analysis import median_features
+from .crossover_v2.room_prescription import RoomPrescriptionRefused, read_room_median
 from .crossover_v2.round_inputs import ROUND_INPUT_ERRORS, RoundSetRefused, default_out, round_inputs
 from .round_view_artifacts import ARTIFACT_BY_VIEW, REASON_UNREADABLE, REASON_UNWRITABLE
 from .round_view_builders import (
@@ -25,7 +26,7 @@ def room(inputs, target, set_id, incumbent) -> _Answer:
     payload = room_payload(inputs, set_id)
     return payload, {**{key: payload["median"][key] for key in (
         "set_id", "ceiling_hz", "n_positions", "spatial_support", "coverage_hz")},
-        "features": len(payload["persistence"]["features"]),
+        "features": len(median_features(read_room_median(payload["median"]))),
         "incumbent": payload["incumbent"], "incumbent_reason": payload["incumbent_reason"]}
 
 

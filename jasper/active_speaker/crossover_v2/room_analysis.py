@@ -13,7 +13,10 @@ import numpy as np
 
 from jasper.active_speaker.branch_chain import chain_response
 from jasper.audio_measurement.room_boundary import ROOM_FLOOR_HZ
-from jasper.audio_measurement.room_limits import boost_cap_db, cut_floor_db, spatial_support
+from jasper.audio_measurement.room_limits import (
+    ROOM_BOOST_MIN_DIP_DB, admit_boost, boost_cap_db, cut_floor_db, half_depth_run, seats_present, spatial_support,
+    width_octaves,
+)
 from jasper.audio_measurement.seat_figures import spread_rms_db
 
 #: Points in a composed check's own log sweep, when it is the denser axis.
@@ -42,6 +45,34 @@ class RoomMedian:
     @property
     def band_hz(self) -> tuple[float, float]:
         return self.coverage_hz or (ROOM_FLOOR_HZ, self.ceiling_hz)
+
+
+def median_features(median: RoomMedian) -> list[dict[str, Any]]:
+    """The features of the level-removed seat median the room fit reads, largest first: each local extremum at
+    least ``ROOM_BOOST_MIN_DIP_DB`` from its 0 dB, at any width, that lies in no larger one's half-depth run. ``db`` is
+    signed (a dip is negative); ``seats`` and ``width_octaves`` are the boost rule's own readings, and a dip
+    carries that rule's verdict."""
+    freqs, curve = median.freqs_hz, median.median_db
+    extrema = [index for index in range(1, curve.size - 1) if abs(curve[index]) >= ROOM_BOOST_MIN_DIP_DB
+               and (curve[index] >= max(curve[index - 1], curve[index + 1]) if curve[index] > 0.0
+                    else curve[index] <= min(curve[index - 1], curve[index + 1]))]
+    runs: list[tuple[float, int, int]] = []
+    features = []
+    for index in sorted(extrema, key=lambda index: -abs(curve[index])):
+        if any(sign == np.sign(curve[index]) and low <= index <= high for sign, low, high in runs):
+            continue
+        runs.append((np.sign(curve[index]), *half_depth_run(curve, index)))
+        feature: dict[str, Any] = {
+            "hz": float(freqs[index]), "db": float(curve[index]),
+            "width_octaves": width_octaves(freqs, curve, index),
+            "seats": seats_present(curve, median.deviations_db, index),
+            "spread_db": None if median.spread_db is None else float(median.spread_db[index]),
+        }
+        if curve[index] < 0.0:
+            feature["boost"] = admit_boost(freqs[index], freqs_hz=freqs, median_db=curve,
+                                           deviations_db=median.deviations_db, n_positions=median.n_positions)
+        features.append(feature)
+    return features
 
 
 def _response_db(entries: Sequence[Mapping[str, Any]], grid: np.ndarray) -> np.ndarray:
