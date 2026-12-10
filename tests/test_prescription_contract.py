@@ -28,7 +28,7 @@ from jasper.active_speaker.crossover_v2.evidence_packet import (
     DERIVED_VIEWS, EVIDENCE_KEY, build_crossover_evidence_packet, contract_currency,
 )
 from jasper.active_speaker.crossover_v2.corner_admissibility import (
-    FC_REJECT_ABOVE_LOWER_DRIVER_BAND, FC_REJECT_BELOW_DECLARED_FLOOR,
+    FC_REJECT_BELOW_DECLARED_FLOOR,
     fc_rejection_scenarios,
 )
 from jasper.active_speaker.crossover_v2.prescription_contract import (
@@ -232,16 +232,17 @@ def test_speaker_limits_come_from_the_declared_hardware_and_round(round_bank):
     assert section["schema"]["properties"]["filters"]["items"]["properties"]["gain"] == {"type": "number", "maximum": 0.0}
     assert {"filter_boost_too_high", "composed_boost_exceeded"}.isdisjoint(section["refusal_codes"])
     preset = ActiveSpeakerPreset.from_mapping(_two_way_preset())
-    assert speaker["alignment"]["bounds"]["declared_delay_magnitude_us"] == list(alignment.alignment_delay_search_bounds_us(preset))
+    assert speaker["alignment"]["advisory_thresholds"]["declared_delay_magnitude_us"] == list(
+        alignment.alignment_delay_search_bounds_us(preset))
     corner = preset.crossover_regions[0].fc_hz
     assert speaker["alignment"]["bounds"]["lobe_us"] == alignment.half_period_us(corner)
-    assert speaker["topology"]["bounds"]["fc_hz"] == [1000.0, 4000.0]
+    assert (speaker["topology"]["bounds"]["fc_floor_hz"], speaker["topology"]["advisory_thresholds"]) == (
+        1000.0, {"fc_ceiling_hz": 4000.0})
     assert speaker["topology"]["bounds"]["supported_orders"] == sorted(topology.SUPPORTED_LR_ORDERS)
     assert speaker["topology"]["bounds"]["declared_fc_refusal"] is None
     assert speaker["topology"]["bounds"]["fc_rejection"] == {
         "below_minimum": FC_REJECT_BELOW_DECLARED_FLOOR,
-        "above_maximum": FC_REJECT_ABOVE_LOWER_DRIVER_BAND,
-        "at_minimum": None, "at_maximum": None,
+        "at_minimum": None,
     }
 
 
@@ -273,10 +274,10 @@ def test_the_blend_band_is_the_corners_overlap_band_inside_every_far_measure_tak
 
 @pytest.mark.parametrize("corner,refusal", [
     (None, None), (999.0, FC_REJECT_BELOW_DECLARED_FLOOR),
-    (1000.0, None), (4000.0, None), (4001.0, FC_REJECT_ABOVE_LOWER_DRIVER_BAND),
+    (1000.0, None), (4000.0, None), (4001.0, None),
 ])
 def test_declared_corner_uses_the_same_rejection_rule_as_the_bounds(corner, refusal):
-    result = fc_rejection_scenarios(1000.0, 4000.0, declared_fc_hz=corner)
+    result = fc_rejection_scenarios(1000.0, declared_fc_hz=corner)
     assert result["declared_fc_refusal"] == refusal
 
 

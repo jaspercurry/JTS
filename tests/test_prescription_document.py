@@ -830,6 +830,26 @@ def test_structural_bounds_use_proposed_topology(base, evidence, section, payloa
     assert (refused.value.section, refused.value.code) == (section, code)
 
 
+@pytest.mark.parametrize("fc_hz, code", [(9000.0, None), (900.0, "below_declared_floor")])
+def test_a_corner_and_a_delay_past_their_taste_thresholds_pass_and_the_tweeter_floor_still_refuses(
+        base, evidence, fc_hz, code):
+    """ADR-0461: a corner far above the woofer's band and a delay far outside the preset's window
+    are advised; the same document with the corner below the tweeter's declared floor refuses."""
+    sections = {"topology": {"fc_hz": fc_hz, "order": 4, "basis_artifacts": ["fc.json"]},
+                "alignment": {"delay_us": 15_000, "basis_artifacts": ["alignment.json"]}}
+    raw = document(base.fingerprint, sections)
+    if code is not None:
+        with pytest.raises(PrescriptionDocumentRefused) as refused:
+            judge_prescription_document(raw, base=base, evidence=evidence)
+        assert (refused.value.section, refused.value.code) == ("topology", code)
+        return
+    child = judge_prescription_document(raw, base=base, evidence=evidence)
+    receipt = child.analysis["evidence"]["prescriptions"]
+    assert {name: [entry["code"] for entry in receipt[name]["advisories"]] for name in sections} == {
+        "topology": ["above_lower_driver_band"], "alignment": ["prescription_outside_declared_window"]}
+    assert candidate_topology(child)["fc_hz"] == fc_hz
+
+
 def test_whole_graph_proof_refusal_banks_nothing(base, bank, tmp_path, monkeypatch, capsys):
 
     def refuse(candidate, config):

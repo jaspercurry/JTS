@@ -547,7 +547,6 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
         )},
     },
     ("read_contract", "Read the section's contract"): {
-        "above_lower_driver_band": "The crossover corner is above the band the lower driver declares.",
         "alignment_no_crossover_region": "A one-way speaker has no crossover, so there is nothing to align.",
         "alignment_prescription_schema_unsupported": "The alignment document names a schema version this build does not read.",
         "bass_compressor_attack_s_invalid": "The compressor attack time is not a finite number inside its allowed range.",
@@ -581,10 +580,10 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
         "filter_malformed": "A filter, or the filter list, is not in the shape or the range the contract allows.",
         "filter_outside_region": "A filter sits outside the band its section allows.",
         "filter_q_out_of_range": "A filter's Q is outside the range its section allows.",
-        "prescription_delay_invalid": "The alignment document states no delay, or a delay that is not a finite number.",
+        "prescription_delay_invalid": "The alignment document states no delay, or one that is not a finite number the "
+                                      "DSP delay can build.",
         "prescription_kind_unknown": "The document, or one of its sections, is not of a kind this build knows.",
         "prescription_malformed": "The document or the request is not in the shape the contract allows.",
-        "prescription_outside_declared_window": "The delay is outside the window the preset declares for it.",
         "prescription_polarity_invalid": "The polarity is not one of the two words an alignment may pin.",
         "prescription_prohibited_field": "The document names a field it may not write: configuration, coefficients or a "
                                          "per-role value.",

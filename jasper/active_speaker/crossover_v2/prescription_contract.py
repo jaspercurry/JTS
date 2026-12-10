@@ -234,13 +234,14 @@ def _speaker(draft: Mapping[str, Any], preset: ActiveSpeakerPreset | None,
     diameter = declared_by_target(draft, "radiating_diameter_mm").get("woofer")
     topology_bounds: dict[str, Any] = {
         "supported_orders": sorted(topology.SUPPORTED_LR_ORDERS),
-        "fc_hz": None, "minimum_slope_db_per_octave": None,
+        "fc_floor_hz": None, "minimum_slope_db_per_octave": None,
         # A stable rule id, not a module path: it is hashed into the contract
         # digests every round packet carries, so it keeps its name across renames.
         "fc_rejection_rule": "fc_sweep._fc_rejection",
         "beaming_is_a_refusal": False,
         "beaming_ceiling_hz": beaming_onset_hz(diameter) if diameter is not None else None,
     }
+    topology_advisory: dict[str, Any] = {"fc_ceiling_hz": None}
     raw_targets = safety.get("targets")
     targets = {t.get("role"): t for t in (raw_targets if isinstance(raw_targets, list) else [])
                if isinstance(t, Mapping)}
@@ -250,17 +251,18 @@ def _speaker(draft: Mapping[str, Any], preset: ActiveSpeakerPreset | None,
         floor = resolve_driver_measurement_band_hz(safety, upper)[0]
         ceiling = resolve_driver_measurement_band_hz(safety, lower)[1]
         topology_bounds.update(
-            fc_hz=[floor, ceiling],
+            fc_floor_hz=floor,
             minimum_slope_db_per_octave=resolve_driver_protection_slope_db_per_octave(safety, upper),
-            **fc_rejection_scenarios(floor, ceiling, declared_fc_hz=corner),
+            **fc_rejection_scenarios(floor, declared_fc_hz=corner),
             slope_db_per_octave_by_order={
                 str(order): topology.TopologyPrescription(corner or floor, order, ()).slope_db_per_octave
                 for order in topology.SUPPORTED_LR_ORDERS
             },
         )
+        topology_advisory["fc_ceiling_hz"] = ceiling
     except (KeyError, TypeError, ValueError, ExcitationSafetyPlanError):
         pass
-    shared = {"basis_artifacts": {"type": "array", "items": {"type": "string"}}}
+    shared ={"basis_artifacts": {"type": "array", "items": {"type": "string"}}}
     one_way = preset is not None and preset.way_count == 1
     return {
         "way_count": preset.way_count if preset else None,
@@ -326,14 +328,16 @@ def _speaker(draft: Mapping[str, Any], preset: ActiveSpeakerPreset | None,
                                       {"delay_us": _number()},
                                       {**shared, "basis_delay_us": _number(), "basis_note": {"type": "string"},
                                        "polarity": {"enum": sorted(alignment._PINNABLE_POLARITIES)}}),
-            "bounds": {"declared_delay_magnitude_us": list(delay) if delay else None,
+            "bounds": {"max_delay_magnitude_us": alignment.MAX_DSP_DELAY_US,
                        "fc_hz": corner, "lobe_us": alignment.half_period_us(corner) if corner else None,
                        "lobe_applies_to": "abs(delay_us - basis_delay_us), disclosure only"},
             "refusal_codes": sorted(alignment.ALIGNMENT_PRESCRIPTION_REFUSAL_REASONS),
+            ADVISORY_CODES_KEY: alignment_format["advisory_codes"],
+            ADVISORY_THRESHOLDS_KEY: {"declared_delay_magnitude_us": list(delay) if delay else None},
         },
         "topology": {
             **(unavailable(topology.TOPOLOGY_NO_CROSSOVER_REGION) if one_way else {"status": "available"}
-               if topology_bounds["fc_hz"] else unavailable(topology.TOPOLOGY_MALFORMED)),
+               if topology_advisory["fc_ceiling_hz"] else unavailable(topology.TOPOLOGY_MALFORMED)),
             "schema": _request_schema(topology_format, topology.TOPOLOGY_PRESCRIPTION_KIND,
                                       topology.TOPOLOGY_PRESCRIPTION_SCHEMA_VERSION,
                                       {"fc_hz": _number(),
@@ -341,6 +345,8 @@ def _speaker(draft: Mapping[str, Any], preset: ActiveSpeakerPreset | None,
                                       {**shared, "basis_note": {"type": "string"}}),
             "bounds": topology_bounds,
             "refusal_codes": sorted(topology.TOPOLOGY_PRESCRIPTION_REFUSAL_REASONS),
+            ADVISORY_CODES_KEY: topology_format["advisory_codes"],
+            ADVISORY_THRESHOLDS_KEY: topology_advisory,
         },
     }
 
