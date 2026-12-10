@@ -257,31 +257,34 @@ def test_speaker_limits_come_from_the_declared_hardware_and_round(round_bank):
 
 
 @pytest.mark.parametrize("recommended,bands,preset_floor,floor,woofer_band", [
-    (1800.0, [1500.0], 1800.0, 1800.0, [40, 5000]),
-    (1500.0, [2000.0], 1500.0, 2000.0, [40, 5000]),
-    (None, [1500.0], None, 1500.0, [40, 5000]),
-    (1800.0, [], 1800.0, 1800.0, [40, 5000]),
-    (None, [1500.0], 2500.0, 2500.0, [40, 5000]),
+    (1800.0, [1500.0, 1500.0], 1800.0, 1800.0, [40, 5000]),
+    (1500.0, [2000.0, 2000.0], 1500.0, 2000.0, [40, 5000]),
+    (None, [1500.0, 1500.0], None, 1500.0, [40, 5000]),
+    (1800.0, [None, None], 1800.0, None, [40, 5000]),
+    (1800.0, [1500.0, None], 1800.0, None, [40, 5000]),
+    (None, [1500.0, 1500.0], 2500.0, 2500.0, [40, 5000]),
     (None, [1800.0, 1500.0], None, 1800.0, [40, 5000]),
-    (1800.0, [1500.0], 1800.0, 1800.0, None),
-], ids=["recommended-above-band", "band-above-recommended", "band-only", "recommended-only", "stale-round-draft",
-        "two-tweeter-targets", "no-woofer-band"])
-def test_the_crossover_floor_is_the_higher_of_the_gates_floor_and_the_tweeter_bands(
+    (1800.0, [1500.0, 1500.0], 1800.0, 1800.0, None),
+], ids=["recommended-above-band", "band-above-recommended", "band-only", "no-tweeter-band",
+        "second-tweeter-band-unreadable", "stale-round-draft", "two-tweeter-targets", "no-woofer-band"])
+def test_the_crossover_floor_is_the_tweeter_band_raised_to_the_gates_floor(
         recommended, bands, preset_floor, floor, woofer_band):
-    """ADR-0468: ``schema`` prints the floor the door refuses below, never below the emit gate's (the hard limit)."""
+    """ADR-0468: ``schema`` prints the floor the door refuses below, never below the emit gate's (the hard limit).
+    Every tweeter target's band is required: without one the section is unavailable and every corner is refused."""
     box = _active_topology("stereo", "active_2_way")
     tweeter = {"role": "tweeter", **({"recommended_highpass_hz": recommended} if recommended else {})}
     woofer = {"role": "woofer", **({"measurement_band_hz": woofer_band} if woofer_band else {})}
     rows = bind_role_rows(box, [woofer, tweeter])
-    for row, low in zip((row for row in rows if row["role"] == "tweeter"), bands * 2 if len(bands) == 1 else bands):
-        row["measurement_band_hz"] = [low, 20000]
+    for row, low in zip((row for row in rows if row["role"] == "tweeter"), bands):
+        if low is not None:
+            row["measurement_band_hz"] = [low, 20000]
     raw = _two_way_preset("stereo")
     raw["drivers"]["tweeter"]["protection_highpass_floor_hz"] = preset_floor
     preset = ActiveSpeakerPreset.from_mapping(raw)
     draft = design_draft_view(build_design_draft(box, manual_settings={"drivers": rows}))
     contract = prescription_contracts(programs=("speaker",), candidate=_candidate(preset=preset).to_dict(),
                                       draft=draft)["speaker"]["topology"]
-    assert (contract["status"], contract["bounds"]["fc_floor_hz"]) == ("available", floor)
+    assert (contract["status"], contract["bounds"]["fc_floor_hz"]) == ("available" if floor else "unavailable", floor)
     assert (contract["advisory_thresholds"]["fc_ceiling_hz"] is None) is (woofer_band is None)
 
     def door(fc_hz: float) -> str | None:
@@ -296,6 +299,10 @@ def test_the_crossover_floor_is_the_higher_of_the_gates_floor_and_the_tweeter_ba
             return exc.reason
         return None
 
+    if floor is None:
+        assert contract["reason"] == topology.TOPOLOGY_MALFORMED
+        assert {door(fc_hz) for fc_hz in (1800.0, 2500.0, 6000.0)} == {topology.TOPOLOGY_MALFORMED}
+        return
     assert (door(floor - 1.0), door(floor)) == (FC_REJECT_BELOW_DECLARED_FLOOR, None)
     _assert_tweeter_crossover_honours_declared_floor(recornered_preset(preset, fc_hz=floor))
 

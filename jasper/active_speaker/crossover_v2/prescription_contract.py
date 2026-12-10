@@ -242,12 +242,12 @@ def _speaker(draft: Mapping[str, Any], preset: ActiveSpeakerPreset | None,
     if preset is not None:
         delay = alignment.alignment_delay_search_bounds_us(preset)
     diameter = declared_by_target(draft, "radiating_diameter_mm").get("woofer")
-    # The higher of the emit gate's floor and the tweeter band's shared low edge (ADR-0468).
-    floors = [hz for hz in (declared_protection_floor_hz(preset, "tweeter") if preset else None,
-                            passbands.get("tweeter", (None,))[0]) if hz is not None]
+    # The tweeter band's shared low edge, raised to the emit gate's floor; no band, no floor (ADR-0468).
+    tweeter_band = passbands.get("tweeter")
+    gate = declared_protection_floor_hz(preset, "tweeter") if preset else None
     topology_bounds: dict[str, Any] = {
         "supported_orders": sorted(topology.SUPPORTED_LR_ORDERS),
-        "fc_floor_hz": max(floors, default=None), "minimum_slope_db_per_octave": None,
+        "fc_floor_hz": max(tweeter_band[0], gate or 0.0) if tweeter_band else None, "minimum_slope_db_per_octave": None,
         "beaming_ceiling_hz": beaming_onset_hz(diameter) if diameter is not None else None,
         "base": {"fc_hz": fc["fc_hz"], "order": fc["order"]} if fc else None,
     }

@@ -40,15 +40,17 @@ On the one real speaker in reach (four declarations) the two sources give the sa
 2. **The crossover floor in the contract is the number the door refuses below, and it is never below the emit
    gate's floor.** It is the higher of two numbers:
    - the protection floor that the emit gate reads from the base's preset: the gate's own function is called,
-     not copied;
+     not copied. A tweeter with no declared protection floor has no such number;
    - the low edge of the tweeter's declared band, the strictest across the role's targets
-     ([ADR-0462](0462-the-protection-floor-is-judged-on-what-the-boosts-do-below-it.md), rule 4).
+     ([ADR-0462](0462-the-protection-floor-is-judged-on-what-the-boosts-do-below-it.md), rule 4). This number
+     must exist: when the band of a tweeter target cannot be read, the section stays unavailable, as before.
 
-   No corner that the door refused before is admitted now.
+   No corner that the door refused before is admitted now, with the one exception of rule 4.
 3. **The contract shows the base's crossover:** `fc_hz` and `order`. The example in the contract is the base's
    crossover, so an example that is not edited changes nothing.
 4. **An advisory number does not gate the section.** With no declared band for the woofer there is no ceiling
-   advisory, and the section is available.
+   advisory, and the section is available. Before, the door refused every corner in that case. The floor of
+   rule 2 still refuses.
 5. **The four keys go,** with the function that only they used.
 
 ## Why
