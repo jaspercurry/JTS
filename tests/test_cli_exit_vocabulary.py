@@ -35,7 +35,7 @@ from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable
 from jasper.cli import (
     _refusal, round_views, tune, tune_apply, tune_docs, tune_document, tune_facts, tune_run, tune_status,
 )
-from tests.active_speaker_fixtures import deny_reading
+from tests.active_speaker_fixtures import base_is, deny_reading
 from tests.crossover_v2_banked_round import (
     bank_executor_take,
     bank_measure_round,
@@ -738,7 +738,8 @@ _OTHER_ANSWERS: dict[str, Callable[[pytest.FixtureRequest, Path], list[str]]] = 
     "docs": lambda request, root: ["docs"],
     "status --round": lambda request, root: ["status", "--round", str(bank_measure_round(root))],
     "status --rounds": lambda request, root: ["status", "--rounds"],
-    "schema": lambda request, root: ["schema"],
+    "schema": lambda request, root: (base_is(request.getfixturevalue("monkeypatch"), request.getfixturevalue("base").candidate),
+                                     ["schema"])[1],
     "check": _prescription_argv("check"),
     "save": _prescription_argv("save"),
     "check --preview": _prescription_argv("check --preview", "--take", "no-such-take", room=True),

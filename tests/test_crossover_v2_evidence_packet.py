@@ -33,8 +33,8 @@ def test_packet_json_bytes(tmp_path):
     session = _bundle(tmp_path)
     packet = build_crossover_evidence_packet(session)
     assert sha256(json.dumps(packet, allow_nan=False).encode()).hexdigest() == (
-        "ff79d52343f9e93a61414135f7eab2da720692c733437b6ef6de4acf2fd95da9")
-    assert packet["packet_fingerprint"] == "c2b8fd5ede83c5cddb03d835fa7d2321375c34c04eae2af0172a551a8e2869f5"
+        "c3964f7ab400c6d850bbf6282d83c8ccdd78d8ec441098c7751e07f0fa0920ca")
+    assert packet["packet_fingerprint"] == "3f86e32dd00c48cbada2f64f8886f89da1810f2ad50c67acab53b5fab40ee2b0"
 
 
 def _bank_candidate_take(

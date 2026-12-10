@@ -19,6 +19,7 @@ or inherited.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, replace
 from functools import partial
 from typing import Any, Mapping
@@ -277,8 +278,8 @@ def read_topology_prescription(
     :class:`TopologyPrescription`, or :class:`TopologyPrescriptionRefused`.
 
     Every keyword is required and undefaulted so a caller cannot silently lose
-    the hardware's own opinion. ``None`` is a legal VALUE for the two that admit
-    it: that bound was not declared.
+    the hardware's own opinion. ``None`` is a legal VALUE: that bound was not
+    declared. With no floor every corner is refused; with no ceiling none is advised.
 
     ``declared_floor_hz`` and ``lower_driver_ceiling_hz`` are
     :func:`~.corner_admissibility._fc_rejection`'s ``hf_hard_floor_hz`` /
@@ -299,27 +300,22 @@ def read_topology_prescription(
             "this speaker is full_range_passive (way-1): it has no crossover "
             "region, so there is no corner or order to re-topologize",
         )
-    if declared_floor_hz is None or lower_driver_ceiling_hz is None:
-        # The gate above refused the no-second-role shape; reaching here would
-        # admit a pin against bounds nobody supplied.
+    if declared_floor_hz is None:
         raise TopologyPrescriptionRefused(
-            TOPOLOGY_MALFORMED,
-            "the role bands a corner must sit between were not declared",
+            TOPOLOGY_MALFORMED, "the upper driver declares no floor a corner must sit above",
         )
+    ceiling = math.inf if lower_driver_ceiling_hz is None else float(lower_driver_ceiling_hz)
     prescription = _parse_prescription(raw)
     # Frequency before slope: they send a prescriber to different places.
     # ``corner_admissibility._fc_rejection`` names the bound a corner crosses.
     # It has no beaming term; the onset rides ``beaming_ceiling_hz`` as disclosure.
-    reason = _fc_rejection(
-        prescription.fc_hz,
-        float(declared_floor_hz),
-        float(lower_driver_ceiling_hz),
-    )
+    reason = _fc_rejection(prescription.fc_hz, float(declared_floor_hz), ceiling)
     if reason == FC_REJECT_BELOW_DECLARED_FLOOR:
         raise TopologyPrescriptionRefused(
             reason,
             f"{prescription.fc_hz:.1f} Hz is below the upper driver's declared "
             f"floor of {float(declared_floor_hz):.1f} Hz",
+            evidence={"value": prescription.fc_hz, "limit": float(declared_floor_hz), "unit": "Hz"},
         )
     if minimum_slope_db_per_octave is not None:
         published_slope = float(minimum_slope_db_per_octave)
@@ -332,13 +328,13 @@ def read_topology_prescription(
                 "dB/octave",
             )
     advisories = (_advise(reason, {"fc_hz": prescription.fc_hz}, prescription.fc_hz,
-                          float(lower_driver_ceiling_hz), "Hz"),) if reason == FC_REJECT_ABOVE_LOWER_DRIVER_BAND else ()
+                          ceiling, "Hz"),) if reason == FC_REJECT_ABOVE_LOWER_DRIVER_BAND else ()
     # What the bounds were evaluated against, plus the authority caveat.
     return replace(
         prescription,
         authority=TOPOLOGY_AUTHORITY_OPERATOR_PINNED,
         checked_against_floor_hz=float(declared_floor_hz),
-        checked_against_ceiling_hz=float(lower_driver_ceiling_hz),
+        checked_against_ceiling_hz=None if lower_driver_ceiling_hz is None else ceiling,
         checked_against_slope_db_per_octave=(
             None if minimum_slope_db_per_octave is None
             else float(minimum_slope_db_per_octave)
