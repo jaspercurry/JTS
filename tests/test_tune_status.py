@@ -389,23 +389,15 @@ def _no_call_is_status_itself(answer: dict[str, Any]) -> None:
         tune.build_parser().parse_args(_local(one["call"]))
 
 
-@pytest.mark.parametrize("applied,designed,source,page", [
-    (False, True, "declared", False),
-    (False, False, "declared", True),
-    (True, True, "applied", True),
-], ids=["new-speaker", "no-ready-design", "applied-not-banked"])
-def test_status_names_the_base_a_call_uses_and_its_source(
-    tmp_path, monkeypatch, bank, capsys, applied, designed, source, page,
-):
-    """The applied tune, else the declared tune (ADR-0465); when neither can be made, the page where the person
-    makes one, and the first call says so."""
+@pytest.mark.parametrize("designed,page", [(True, False), (False, True)], ids=["new-speaker", "no-ready-design"])
+def test_status_names_the_base_a_call_uses_and_its_source(tmp_path, monkeypatch, bank, capsys, designed, page):
+    """Nothing applied: the declared tune (ADR-0465); when it cannot be made, the page where the person makes one,
+    and the first call says so. An applied tune that does not load is ``test_tune_walk``'s."""
     topology = mono_output_topology()
     draft = standard_design_draft(topology)
     if designed:
         monkeypatch.setattr(candidate_parts, "load_output_topology_strict", lambda: topology)
         monkeypatch.setattr(candidate_parts, "load_design_draft", lambda **_kw: draft)
-    if applied:
-        _write_profile(tmp_path, monkeypatch, _applied_anchor())
     banked = _candidate()
     _publish(bank, banked, capture="capture-0")
 
@@ -413,9 +405,9 @@ def test_status_names_the_base_a_call_uses_and_its_source(
 
     declared = candidate_parts.candidate_from_design_draft(topology, draft).fingerprint
     assert {key: answer["base"].get(key) for key in ("source", "id", "banked")} == {
-        "source": source, "id": None if page else declared, "banked": [banked.fingerprint]}
+        "source": "declared", "id": None if page else declared, "banked": [banked.fingerprint]}
     assert (answer["base"].get("person_saves_tune_at") == "http://jts3.local/sound/speaker/") is page
-    assert _local(answer["next"][0]["call"]) == NEEDS_ROUND["room" if applied else "speaker"]
+    assert _local(answer["next"][0]["call"]) == NEEDS_ROUND["speaker"]
     assert ("person" in answer["next"][0]) is page
     _no_call_is_status_itself(answer)
     if page:
@@ -502,9 +494,9 @@ def test_status_reports_stages_tune_and_next(tmp_path, monkeypatch, capsys, rear
     assert detail["next_program"] == dict(zip(("program", "reason_code"), expected))
     web_action = build_commissioning_view(topology, applied_profile=profile, recent_rounds=recent)["next_action"]
     assert (web_action["program"], web_action["reason_code"]) == expected
-    # The applied tune is not banked here and loads as no base: the first call says what the person does first.
+    # The applied tune is not banked here and loads as no base: the first call plays the declared tune.
     _no_call_is_status_itself(answer)
-    assert answer["next"][0]["person"]
+    assert _local(answer["next"][0]["call"]) == ["apply", "--reset", "all"]
     assert packet_builder == []
     assert _tree(tmp_path) == before
 
@@ -659,10 +651,10 @@ def test_missing_setup_keeps_the_person_s_save_step_on_the_run_call(tmp_path, mo
     """A run needs the microphone and the placement before it starts from the saved tune: the setup calls come
     first, and the run call after them still carries the person's save."""
     _declare_setup(tmp_path, monkeypatch, mic=False, geometry=False)
-    _write_profile(tmp_path, monkeypatch, _applied_anchor())
 
     _, answer = _tune([], capsys)
 
+    assert answer["base"]["person_saves_tune_at"]
     assert len(answer["next"]) == 3
     assert [_setup_words(one)[0] for one in answer["next"][:2]] == ["setup", "setup"]
     assert _local(answer["next"][2]["call"])[0] == "plan" and answer["next"][2]["person"]

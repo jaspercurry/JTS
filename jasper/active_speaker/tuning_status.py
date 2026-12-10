@@ -22,6 +22,7 @@ from jasper.audio_routes.output_topology_store import load_output_topology
 from jasper.identity.reader import CROSSOVER_PAGE_PATH, SPEAKER_SETUP_PAGE_PATH, read_identity, speaker_url
 
 from .applied_identity import applied_identity
+from .bundles import list_bundles, sessions_dir
 from .baseline_profile import (
     applied_layer_names, applied_layers, applied_previous, load_applied_baseline_profile_state,
     load_baseline_profile_state,
@@ -33,7 +34,7 @@ from .commissioning_coordinator import next_program_action, programs_for_topolog
 from .crossover_declaration import preset_crossover_geometry
 from .crossover_v2.conductor_context import published_driver_caps
 from .crossover_v2.refusal_copy import (
-    REASON_MEASURE_SPL_CALIBRATION_REQUIRED, SAVE_STARTING_TUNE, SETUP_CALLS,
+    NEXT_CALLS, REASON_MEASURE_SPL_CALIBRATION_REQUIRED, REASON_SAVED_TUNE_UNAVAILABLE, SAVE_STARTING_TUNE, SETUP_CALLS,
 )
 from .crossover_v2.round_inputs import (
     CrossoverEvidencePacketError, RoundInputs, banked_round_of, latest_banked_rounds, recent_round_sessions,
@@ -246,9 +247,11 @@ def _base(profile: Mapping[str, Any] | None) -> tuple[dict[str, Any], list[Banke
         # An applied base is ``tune``.
         base: dict[str, Any] = {"source": source, **({"id": banked.fingerprint} if source == "declared" else {})}
     except MeasurementGraphRefused as exc:
+        # An applied tune that does not load is left by ``apply --reset all``, not on the page.
+        stranded = exc.code == REASON_SAVED_TUNE_UNAVAILABLE
         base = {"source": "declared" if profile is None else "applied",
-                "reason": getattr(exc.__cause__, "code", None) or exc.code,
-                "person_saves_tune_at": speaker_url(SPEAKER_SETUP_PAGE_PATH)}
+                "reason": exc.code if stranded else getattr(exc.__cause__, "code", None) or exc.code,
+                **({} if stranded else {"person_saves_tune_at": speaker_url(SPEAKER_SETUP_PAGE_PATH)})}
     try:
         tunes = banked_candidates()
     except OSError as exc:
@@ -321,6 +324,9 @@ class _Speaker:
                                           f"run is {plan.preset} at {plan.layout}")]
         if self.base.get("person_saves_tune_at") and (first := calls or tail):
             first[0] = {**first[0], "person": SAVE_STARTING_TUNE}
+        if self.base.get("reason") == REASON_SAVED_TUNE_UNAVAILABLE:
+            words, why = NEXT_CALLS[REASON_SAVED_TUNE_UNAVAILABLE]
+            calls.insert(0, {"call": program_call(*words, installed=True), "why": why})
         # A waiting round is the work at hand and is never cut; setup calls are for the next run.
         return [*calls, *setup, *tail][:MAX_NEXT]
 
@@ -332,6 +338,10 @@ def speaker_status(*, detail: bool = False) -> dict[str, Any]:
     bundles, context_error = _recent(None)
     context_error = context_error or speaker.bank_error
     setup, setup_calls = _setup(detail=detail)
+    # A run lives in the daemon; a bundle still open on disk is a live run or one a restart cut.
+    newest = next(iter(list_bundles(sessions_dir(), limit=1)), {})
+    run = {"open": newest.get("session_id"), "started_at": newest.get("started_at")} if newest.get("state") == "open" else None
+    wait = [_call("wait", "--timeout", "0", why="a run is open: tells a live run from one a restart cut")] if run else []
     answer: dict[str, Any] = {
         "speaker": {"name": identity.name, "hostname": identity.hostname, "topology": speaker.topology,
                     "programs": list(speaker.programs)},
@@ -346,8 +356,9 @@ def speaker_status(*, detail: bool = False) -> dict[str, Any]:
         "declared": _declared_drivers(detail=detail),
         "setup": setup,
         **({"context_error": context_error} if context_error else {}),
+        **({"run": run} if run else {}),
         "notes": read_notes(NOTES_SHOWN_DETAIL if detail else NOTES_SHOWN),
-        "next": speaker.next(setup_calls),
+        "next": [*wait, *speaker.next(setup_calls)][:MAX_NEXT],
     }
     if not detail:
         return answer

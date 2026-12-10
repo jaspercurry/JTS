@@ -22,7 +22,7 @@ from .candidate_bank import (
 from .applied_identity import layer_fingerprints
 from .baseline_profile import load_applied_baseline_profile_state
 from .baseline_record import recomposition_snapshot_for
-from .crossover_v2.refusal_copy import REASON_MEASUREMENT_BASELINE_UNAVAILABLE
+from .crossover_v2.refusal_copy import REASON_MEASUREMENT_BASELINE_UNAVAILABLE, REASON_SAVED_TUNE_UNAVAILABLE
 from .crossover_v2.topology_prescription import apply_topology_pin
 from .crossover_preview import build_crossover_preview
 from .design_draft import load_design_draft
@@ -89,7 +89,7 @@ def candidate_from_applied_profile(
 ) -> MeasuredCrossoverCandidate:
     """Look up the applied candidate in the candidate bank."""
     if applied_profile.get("status") != "applied":
-        raise CandidateBankRefusal("composition_saved_tune_unavailable", "there is no applied candidate")
+        raise CandidateBankRefusal(REASON_SAVED_TUNE_UNAVAILABLE, "there is no applied candidate")
     if find_candidate is None and applied_profile.get("candidate_artifact_path"):
         return load_applied_candidate(
             (applied_profile.get("source") or {}).get("measured_candidate_fingerprint", ""),
@@ -98,13 +98,13 @@ def candidate_from_applied_profile(
     find_candidate = find_candidate or find_banked_candidate
     fingerprint = (applied_profile.get("source") or {}).get("measured_candidate_fingerprint")
     if not fingerprint:
-        raise CandidateBankRefusal("composition_saved_tune_unavailable", "the applied tune names no candidate")
+        raise CandidateBankRefusal(REASON_SAVED_TUNE_UNAVAILABLE, "the applied tune names no candidate")
     try:
         return find_candidate(fingerprint).candidate
     except CandidateBankRefusal as exc:
         if exc.code != "not_found":
             raise
-        raise CandidateBankRefusal("composition_saved_tune_unavailable", "the applied candidate is not banked") from exc
+        raise CandidateBankRefusal(REASON_SAVED_TUNE_UNAVAILABLE, "the applied candidate is not banked") from exc
 
 
 def candidate_from_design_draft(
@@ -128,16 +128,26 @@ def _declared(topology: OutputTopology) -> tuple[MeasuredCrossoverCandidate, dic
 
 def tuning_base(*, bank: bool = True) -> tuple[BankedCandidate, Mapping[str, Any], BaseSource]:
     """The base of a tuning call that names none: the applied tune, else the declared tune, which ``bank`` banks
-    as a run does; with the applied state it was read from, empty for the declared tune. See ADR-0465."""
+    as a run does; with the applied state it was read from, empty for the declared tune. See ADR-0465.
+
+    An applied tune that does not load refuses as :data:`REASON_SAVED_TUNE_UNAVAILABLE`: ``apply --reset all`` plays
+    the declared tune in its place."""
+    code = REASON_MEASUREMENT_BASELINE_UNAVAILABLE
     try:
         topology, state = load_output_topology_strict(), load_applied_baseline_profile_state()
         if state is not None:
+            code = REASON_SAVED_TUNE_UNAVAILABLE
             applied = candidate_from_applied_profile(topology, state)
             return BankedCandidate(applied, "", "", baseline_profile_state_path()), state, "applied"
-        declared, _ = _declared(topology)
-        return publish_authored_candidate(declared) if bank else BankedCandidate(declared, "", "", Path()), {}, "declared"
+        return declared_tune(topology, bank=bank), {}, "declared"
     except (CandidateBankRefusal, OSError, ValueError) as exc:
-        raise MeasurementGraphRefused(REASON_MEASUREMENT_BASELINE_UNAVAILABLE, str(exc)) from exc
+        raise MeasurementGraphRefused(code, str(exc)) from exc
+
+
+def declared_tune(topology: OutputTopology, *, bank: bool = True) -> BankedCandidate:
+    """The declared tune, banked as a run banks it unless not ``bank`` (ADR-0465)."""
+    declared, _ = _declared(topology)
+    return publish_authored_candidate(declared) if bank else BankedCandidate(declared, "", "", Path())
 
 
 def named_base(typed: str, *, root: Path | None = None) -> BankedCandidate:

@@ -13,11 +13,11 @@ from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
 from jasper.active_speaker.applied_identity import BASE_LAYER, layer_fingerprints
 from jasper.active_speaker.baseline_profile import applied_previous, applied_profile_anchor, load_baseline_profile_state
 from jasper.active_speaker.candidate_bank import CandidateBankRefusal, named_candidate_fingerprint, publish_authored_candidate
-from jasper.active_speaker.candidate_parts import BaseSource, declared_layer_fingerprints
+from jasper.active_speaker.candidate_parts import BaseSource, declared_layer_fingerprints, declared_tune
 from jasper.active_speaker.crossover_v2.prescription_document import (
     PrescriptionDocumentRefused, judge_prescription_document, reset_prescription_document, unnamed_base,
 )
-from jasper.active_speaker.crossover_v2.refusal_copy import TIMING_RESET_NOTE
+from jasper.active_speaker.crossover_v2.refusal_copy import REASON_SAVED_TUNE_UNAVAILABLE, TIMING_RESET_NOTE
 from jasper.active_speaker.measurement_programs import (
     PROGRAM_ROWS, PURPOSE_SPEAKER, RUNNABLE_PROGRAMS, first_plan,
 )
@@ -25,6 +25,7 @@ from jasper.active_speaker.tuning_calls import TUNE, tune_call
 from jasper.active_speaker.wizard_client import (
     CSRF_PAGE_PATH, REASON_ANSWER_LOST, WizardClient, apply_by_fingerprint, connection_args,
 )
+from jasper.audio_routes.output_topology_store import load_output_topology_strict
 from jasper.audio_measurement.bundles import BundleError
 from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE
 
@@ -81,9 +82,15 @@ def run(args: argparse.Namespace) -> int:
 
 
 def _reset_tune(args: argparse.Namespace) -> str | int:
-    """The base (ADR-0465) with ``--reset``'s sections emptied, judged and banked; or the refusal's exit code."""
+    """The base (ADR-0465) with ``--reset``'s sections emptied, judged and banked, or for ``all`` on an applied
+    tune that does not load the declared tune; or the refusal's exit code."""
     try:
-        base, applied = unnamed_base()
+        try:
+            base, applied = unnamed_base()
+        except PrescriptionDocumentRefused as exc:
+            if (args.reset, exc.code) != (ALL, REASON_SAVED_TUNE_UNAVAILABLE):
+                raise
+            return declared_tune(load_output_topology_strict()).fingerprint
         trims_db = {role: values["gain_db"] for role, values in (applied.get("corrections") or {}).items()}
         document = reset_prescription_document(keep_timing=args.keep_timing, trims_db=trims_db,
                                                program=None if args.reset == ALL else args.reset)

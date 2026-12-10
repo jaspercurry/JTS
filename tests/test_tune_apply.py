@@ -25,7 +25,7 @@ from jasper.active_speaker.candidate_bank import publish_authored_candidate
 from jasper.active_speaker.candidate_parts import candidate_from_design_draft
 from jasper.active_speaker.crossover_declaration import CROSSOVER_BELOW_DECLARED_FLOOR
 from jasper.active_speaker.crossover_v2.prescription_document import judge_prescription_document
-from jasper.active_speaker.crossover_v2.refusal_copy import CrossoverV2Refused
+from jasper.active_speaker.crossover_v2.refusal_copy import REASON_SAVED_TUNE_UNAVAILABLE, CrossoverV2Refused
 from jasper.active_speaker.design_draft import load_design_draft
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverAlignment, compile_candidate_config
 from jasper.active_speaker.tuning_calls import BIN, TUNE
@@ -346,12 +346,12 @@ def test_undo_refuses_when_the_previous_tune_no_longer_loads(two_tunes, monkeypa
     Path(a.path).unlink()
     with pytest.raises(CrossoverV2Refused) as refused:
         _apply(cam, undo=True)
-    assert refused.value.code == "not_found"
+    assert refused.value.code == REASON_SAVED_TUNE_UNAVAILABLE
     assert baseline_profile.load_baseline_profile_state()["source"]["measured_candidate_fingerprint"] == b.fingerprint
 
     code, body, _ = _apply_cli(["--undo"], _opener(raises={wc.APPLY_PATH: _refusing(refused.value)}), monkeypatch,
                                capsys, before=baseline_profile.load_baseline_profile_state())
-    assert (code, body["code"]) == (EXIT_REFUSED, "not_found")
+    assert (code, body["code"]) == (EXIT_REFUSED, REASON_SAVED_TUNE_UNAVAILABLE)
     assert body["evidence"]["tune"] == a.fingerprint[:12]
     assert [_parsed(entry["call"]).verb for entry in body["next"]] == ["status"]
 
