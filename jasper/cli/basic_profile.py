@@ -15,6 +15,7 @@ import sys
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from jasper.active_speaker.tuning_calls import tune_call
 from jasper.active_speaker.wizard_client import WizardClient
 from jasper.platform.json_fields import as_float
 
@@ -173,9 +174,9 @@ def build_parser() -> argparse.ArgumentParser:
             "\n"
             "WHEN NOT TO USE\n"
             "  - you want an applied speaker back on its saved tune -- use\n"
-            "    `jasper-round reset`\n"
+            f"    `{tune_call('apply', '--reset', 'all', installed=True)}`\n"
             "  - you want a banked candidate applied -- use\n"
-            "    `jasper-round apply <fp>`\n"
+            f"    `{tune_call('apply', '<tune>', installed=True)}`\n"
             "\n"
             "EXIT CODES\n"
             "  0  the door answered and `review` printed the candidate\n"

@@ -184,10 +184,10 @@ class WizardClient:
             return 409, {"code": REASON_RUN_NOT_LIVE, "run_id": run_id}
         return self.post_json(CAPTURE_CANCEL_PATH, {"reason": REASON_USER_STOPPED})
 
-    def apply(self, expected_fingerprint: str) -> tuple[int, Any]:
-        """Post the banked identity; the daemon owns admission."""
+    def apply(self, expected_fingerprint: str, *, undo: bool = False) -> tuple[int, Any]:
+        """Post the banked identity, or ask for the tune applied before; the daemon owns admission."""
         return self.post_json(
-            APPLY_PATH, {"expected_candidate_fingerprint": expected_fingerprint}
+            APPLY_PATH, {"undo": True} if undo else {"expected_candidate_fingerprint": expected_fingerprint}
         )
 
 
@@ -216,12 +216,13 @@ def error_of(payload: Any) -> str | dict[str, Any]:
 
 
 def apply_by_fingerprint(
-    client: WizardClient, expected_fingerprint: str
+    client: WizardClient, expected_fingerprint: str, *, undo: bool = False
 ) -> dict[str, Any]:
+    """Apply the named banked tune; ``undo`` applies the one the speaker's record names as applied before."""
     named = (expected_fingerprint or "").strip()
-    if not named:
+    if not named and not undo:
         return _blocked(REASON_NO_FINGERPRINT, named, "")
-    http, payload = client.apply(named)
+    http, payload = client.apply(named, undo=undo)
     outcome = str(payload.get("status") or "") if isinstance(payload, Mapping) else ""
     applied = http == 200 and outcome == "applied"
     # The graph is live, but a record after it failed (e.g. declaration_update_failed).

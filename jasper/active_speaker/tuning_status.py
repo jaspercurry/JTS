@@ -18,7 +18,10 @@ from jasper.audio_routes.output_topology_store import load_output_topology
 from jasper.identity.reader import CROSSOVER_PAGE_PATH, SPEAKER_SETUP_PAGE_PATH, read_identity, speaker_url
 
 from .applied_identity import applied_identity
-from .baseline_profile import applied_layer_names, applied_layers, load_applied_baseline_profile_state
+from .baseline_profile import (
+    applied_layer_names, applied_layers, applied_previous, load_applied_baseline_profile_state,
+    load_baseline_profile_state,
+)
 from .candidate_bank import BankedCandidate, CandidateBankRefusal, banked_candidates
 from .candidate_parts import candidate_from_applied_profile
 from .commissioning_coordinator import next_program_action, programs_for_topology
@@ -249,6 +252,7 @@ class _Speaker:
 
     def __init__(self) -> None:
         self.profile = load_applied_baseline_profile_state()
+        self.previous = applied_previous(load_baseline_profile_state())
         identity = applied_identity(self.profile) or {}
         topology = load_output_topology()
         self.programs = programs_for_topology(topology)
@@ -312,7 +316,9 @@ def speaker_status(*, detail: bool = False) -> dict[str, Any]:
         "stages": speaker.stages(time.time()),
         "tune": None if speaker.profile is None else {
             "id": speaker.base["saved"], "applied_at": (applied_identity(speaker.profile) or {}).get("applied_at"),
-            "layers": [name for name, on in applied_layer_names(speaker.profile).items() if on]},
+            "layers": [name for name, on in applied_layer_names(speaker.profile).items() if on],
+            **({"previous": {"tune": str(speaker.previous["tune"])[:12], "at": speaker.previous.get("at")}}
+               if speaker.previous else {})},
         "base": speaker.base,
         "declared": _declared_drivers(detail=detail),
         **({"context_error": context_error} if context_error else {}),

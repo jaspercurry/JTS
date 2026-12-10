@@ -39,7 +39,6 @@ from jasper.active_speaker.round_copy import round_lines
 from jasper.active_speaker.run_request import RunRequest, resolve_plan
 from jasper.active_speaker.tuning_calls import tune_call
 from jasper.cli import tune, tune_run
-from jasper.cli import round as round_cli
 from jasper.cli.round import LOCAL_STATE_PATHS
 from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE
 from jasper.platform.speaker_layout import measurement_target_id
@@ -475,21 +474,14 @@ def test_wait_placed_refuses_a_confirmation_for_another_spot(monkeypatch, capsys
     assert (code, body["code"]) == (EXIT_REFUSED, "position_mismatch") and not opener.posts()
 
 
-@pytest.mark.parametrize("argv,posted", [(["wait", "--stop", "--timeout", "0"], wc.CAPTURE_CANCEL_PATH),
-                                         (["apply", "a" * 64], wc.APPLY_PATH)])
-def test_a_verb_that_only_calls_the_speaker_runs_for_a_user_who_cannot_read_its_state(argv, posted, monkeypatch,
-                                                                                      capsys):
-    """``wait --stop`` ends a sounding run and ``jasper-round apply`` only posts: no guard stands in front of them."""
+def test_wait_stop_runs_for_a_user_who_cannot_read_the_speaker_state(monkeypatch, capsys):
+    """``wait --stop`` ends a sounding run: no guard stands in front of it."""
     deny_reading(monkeypatch, *(resolve() for resolve in LOCAL_STATE_PATHS))
     opener = _run_opener({"status": "running"})
     opener.pages[wc.CAPTURE_CANCEL_PATH] = '{"capture": {"session_id": "run-1", "status": "stopping"}}'
-    if argv[0] == "apply":
-        code = round_cli.main(argv, opener=opener)
-        body = json.loads(capsys.readouterr().out)
-    else:
-        code, body = _tune(argv, opener, monkeypatch, capsys)
+    code, body = _tune(["wait", "--stop", "--timeout", "0"], opener, monkeypatch, capsys)
     assert code == EXIT_OK and body.get("code") is None
-    assert opener.posted_to(posted)
+    assert opener.posted_to(wc.CAPTURE_CANCEL_PATH)
 
 
 def test_wait_with_a_zero_timeout_reads_the_run_once(monkeypatch, capsys):

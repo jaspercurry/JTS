@@ -17,7 +17,7 @@ Examples: [`docs/examples/rear_calibration_handoff.json`](examples/rear_calibrat
 An authored `electrical_dsp` document enters as the `rear_calibration`
 section of a `jts_prescription` document. `jts-tune
 save` banks it onto the document's `base` (`saved` or a fingerprint); the existing
-baseline-profile apply (`jasper-round apply <fingerprint>`) is the only
+baseline-profile apply (`jts-tune apply <fingerprint>`) is the only
 path that carries a banked candidate onto the box.
 See [ADR-0322](adr/0322-rear-calibration-is-a-candidate-section.md).
 `jts-tune view rear-fit` fits the branch filters: it turns an

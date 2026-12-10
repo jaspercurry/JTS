@@ -2,97 +2,26 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""List banked rounds, and apply or reset candidates."""
+"""List banked rounds."""
 from __future__ import annotations
 
 import argparse
-from typing import Any, Collection, Sequence
+from typing import Collection, Sequence
 
-from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE
 from jasper.audio_measurement.household_mic import household_mic_path
 from jasper.audio_routes.output_topology_store import topology_path
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
 from jasper.active_speaker.measurement_programs import RUNNABLE_PROGRAMS
 from jasper.active_speaker.state_paths import baseline_profile_state_path
 from jasper.active_speaker.tuning_calls import ROUND
-from jasper.active_speaker.wizard_client import (
-    CSRF_PAGE_PATH, REASON_ANSWER_LOST, WizardClient, apply_by_fingerprint,
-)
 
 from ._refusal import (
     EXIT_OK as EXIT_OK,
-    EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, NextCall, answer, failed, refuse_unreadable_paths,
-    speaker_refused,
+    NextCall, answer, refuse_unreadable_paths,
 )
 
 PROG = ROUND
-AUTHORITY_TIER = "mutating-with-gates (`apply`/`reset` write; `list` reads)"
-LOST_ANSWER_ADVICE = "the apply may have taken effect; read the live candidate before trying again"
-
-
-class _RoundSubparser(argparse.ArgumentParser):
-    def format_help(self) -> str:
-        if self.prog.endswith(" reset"):
-            from jasper.active_speaker.crossover_v2.refusal_copy import TIMING_RESET_NOTE  # lazy: help-only operator copy
-            self.description = TIMING_RESET_NOTE
-        return super().format_help()
-
-
-def _cmd_apply(client: WizardClient, args: argparse.Namespace) -> int:
-    result = apply_by_fingerprint(client, args.fingerprint)
-    fingerprint = str(result["candidate_fingerprint"])
-    if result["status"] == "applied":
-        return answer("apply", schema=ANSWER_SCHEMAS[f"{PROG} apply"], subject={"candidate_id": fingerprint},
-                      parameters={}, line=f"applied {fingerprint}", http=result["http"], outcome=result["outcome"])
-    lost = result["reason"] == REASON_ANSWER_LOST
-    return speaker_refused(
-        EXIT_UNREADABLE if lost else EXIT_WRITE_FAILED if result["status"] == "needs_attention" else EXIT_REFUSED,
-        str(result["reason"]),
-        result["payload"] if result["payload"] is not None else "refused before any request left this speaker",
-        detail={"refused_by": result["refused_by"],
-                "expected_candidate_fingerprint": result["expected_candidate_fingerprint"],
-                "candidate_fingerprint": fingerprint, "http": result["http"], "outcome": result["outcome"],
-                **({"advice": LOST_ANSWER_ADVICE} if lost else {})},
-    )
-
-
-def _cmd_reset(client: WizardClient, args: argparse.Namespace) -> int:
-    from jasper.active_speaker.baseline_profile import load_applied_baseline_profile_state  # lazy: reset-only state
-    from jasper.active_speaker.candidate_bank import (  # lazy: reset-only bank
-        CandidateBankRefusal, publish_authored_candidate,
-    )
-    from jasper.active_speaker.crossover_v2.prescription_document import (  # lazy: reset-only prescription stack imports NumPy
-        PrescriptionDocumentRefused, judge_prescription_document, reset_prescription_document, saved_base,
-    )
-    from jasper.audio_measurement.bundles import BundleError  # lazy: reset-only bank writer
-
-    try:
-        base, applied = saved_base()
-        corrections = applied.get("corrections") or {}
-        trims_db = {role: values["gain_db"] for role, values in corrections.items()}
-        document = reset_prescription_document(
-            keep_timing=args.keep_timing, trims_db=trims_db, program=args.program,
-        )
-        candidate = judge_prescription_document(document, base=base, base_profile=applied)
-        published = publish_authored_candidate(candidate)
-    except PrescriptionDocumentRefused as exc:
-        return failed(EXIT_UNREADABLE if exc.code == REASON_UNREADABLE else EXIT_REFUSED, exc.code,
-                      exc.failure_detail(), code=exc.code)
-    except (CandidateBankRefusal, BundleError, OSError, TypeError, ValueError) as exc:
-        return failed(EXIT_UNREADABLE, "reset_compose_failed", str(exc))
-    result = apply_by_fingerprint(client, published.fingerprint)
-    fingerprint = str(result["candidate_fingerprint"])
-    if result["status"] != "applied":
-        return speaker_refused(EXIT_WRITE_FAILED if result["status"] == "needs_attention" else EXIT_REFUSED,
-                               str(result["reason"]), result.get("payload"), detail={"candidate_fingerprint": fingerprint})
-    timing = (load_applied_baseline_profile_state() or {}).get("timing")
-    return answer(
-        "reset", schema=ANSWER_SCHEMAS[f"{PROG} reset"], subject={"candidate_id": fingerprint},
-        parameters={"program": args.program, "keep_timing": args.keep_timing}, line=f"applied {fingerprint}",
-        http=result["http"], outcome=result["outcome"], trims_db=trims_db,
-        timing={"saved": timing is not None,
-                "provenance": timing.get("provenance") if isinstance(timing, dict) else None},
-    )
+AUTHORITY_TIER = "advisory (`list` reads)"
 
 
 def _cmd_list(args: argparse.Namespace) -> int:
@@ -122,16 +51,7 @@ def _limit(value: str) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog=PROG, description=__doc__)
-    sub = parser.add_subparsers(dest="command", required=True, parser_class=_RoundSubparser)
-    apply = sub.add_parser("apply", help="apply the named banked candidate")
-    connection_args(apply)
-    apply.add_argument("fingerprint", help="banked candidate fingerprint")
-    apply.set_defaults(func=_cmd_apply)
-    reset = sub.add_parser("reset", help="reset one program or all tuning")
-    connection_args(reset)
-    reset.add_argument("--program", choices=RUNNABLE_PROGRAMS, help="reset only this program; omitted resets everything")
-    reset.add_argument("--keep-timing", action="store_true", help="keep saved timing and its provenance (all tuning or speaker only)")
-    reset.set_defaults(func=_cmd_reset)
+    sub = parser.add_subparsers(dest="command", required=True)
     list_help = "List banked rounds, newest first: id, directory, program, result, sets and applied identity."
     listing = sub.add_parser("list", help=list_help, description=list_help)
     listing.add_argument("--program", choices=RUNNABLE_PROGRAMS, help="only rounds that count for this program")
@@ -142,9 +62,6 @@ def build_parser() -> argparse.ArgumentParser:
 
 #: The speaker's local state the tuning CLIs read, each resolved at call time.
 LOCAL_STATE_PATHS = (topology_path, baseline_profile_state_path, household_mic_path)
-
-#: The verbs that read none of it: each only calls the speaker's web service.
-NO_STATE_VERBS = ("apply",)
 
 
 def refuse_unreadable_state(command: str, no_state: Collection[str] = (), *, next_call: NextCall | None = None) -> int | None:
@@ -158,20 +75,11 @@ def refuse_unreadable_state(command: str, no_state: Collection[str] = (), *, nex
     return refuse_unreadable_paths((resolve() for resolve in LOCAL_STATE_PATHS), next_call=next_call)
 
 
-def main(argv: Sequence[str] | None = None, *, opener: Any | None = None) -> int:
-    parser = build_parser()
-    args = parser.parse_args(argv)
-    if args.command == "reset" and args.keep_timing and args.program not in (None, "speaker"):
-        parser.error("--keep-timing requires resetting everything or --program speaker")
-    if (refused := refuse_unreadable_state(args.command, NO_STATE_VERBS)) is not None:
+def main(argv: Sequence[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    if (refused := refuse_unreadable_state(args.command)) is not None:
         return refused
-    if args.command == "list":
-        return int(args.func(args))
-    client = WizardClient(
-        host_header=args.hostname,
-        base_url=args.base_url, csrf_page_path=CSRF_PAGE_PATH, opener=opener,
-    )
-    return int(args.func(client, args))
+    return int(args.func(args))
 
 
 if __name__ == "__main__":

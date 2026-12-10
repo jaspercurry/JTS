@@ -45,7 +45,7 @@ from jasper.active_speaker.crossover_v2.round_inputs import (
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverCandidateError
 from jasper.active_speaker.output_contract import classify_output_contract, rear_cabinet_channels
 from jasper.active_speaker.round_view_artifacts import TAKES_THIS_ROUND, CatalogRow, view_rows
-from jasper.active_speaker.tuning_calls import ROUND, TUNE, program_call, tune_call
+from jasper.active_speaker.tuning_calls import TUNE, program_call, tune_call
 from jasper.audio_measurement.bundles import BundleError
 from jasper.audio_measurement.evidence_reasons import (
     REASON_UNREADABLE, REASON_UNWRITABLE, SET_REQUIRED, EvidenceUnavailable, evidence_code,
@@ -334,7 +334,8 @@ def _cmd_document(args: argparse.Namespace) -> int:
             except (OSError, BundleError) as exc:
                 raise PrescriptionDocumentRefused(REASON_UNWRITABLE, None, str(exc)) from exc
             fields["next"] = [_spelled(((TUNE, "measure", "--tune", candidate.fingerprint), "trials it beside base in a round")),
-                              _spelled(((ROUND, "apply", candidate.fingerprint), "apply it without a trial"))]
+                              {**_spelled(((TUNE, "apply", candidate.fingerprint), "apply it without a trial")),
+                               "person": "hears the speaker change: tell them what will change and get a yes first"}]
     except PrescriptionDocumentRefused as exc:
         return _document_failure(args, exc)
     except RoundSetRefused as exc:

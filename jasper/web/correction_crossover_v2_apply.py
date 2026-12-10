@@ -38,12 +38,20 @@ async def apply_candidate(
     candidate: MeasuredCrossoverCandidate | str | None = None, *,
     camilla_factory: Callable[[], Any],
     validate_before_load: bool = False,
+    undo: bool = False,
 ) -> dict[str, Any]:
-    from_saved_draft = candidate is None
+    """Compose, prove, load and record ``candidate``: a banked fingerprint, a candidate, or None for the saved
+    draft. ``undo`` applies the record's ``previous`` tune again, on the timing it played with."""
+    from_saved_draft = candidate is None and not undo
     expected = candidate if isinstance(candidate, str) else ""
     prepared: dict[str, Any] = {}
     async with dsp_writer_lock(baseline_config_path().parent, source="active_speaker_baseline_apply"):
         try:
+            restored = baseline_profile.applied_previous(baseline_profile.load_baseline_profile_state()) if undo else None
+            if undo and restored is None:
+                raise CrossoverV2Refused("Nothing was applied before this tune.", code=baseline_profile.REASON_NO_PREVIOUS_TUNE)
+            if restored is not None:
+                candidate = expected = str(restored["tune"])
             if isinstance(candidate, str):
                 banked = find_banked_candidate(candidate)
                 selected = banked.candidate
@@ -74,7 +82,7 @@ async def apply_candidate(
             target = baseline_candidate_config_path(text)
             prepared = baseline_record.prepare_applied_baseline_profile(banked or bank_candidate(selected), declaration=declaration, design_draft=draft,
                 config_path=target, config_sha256=sha,
-                saved_timing=(incumbent or {}).get("timing"))
+                saved_timing=(restored if restored is not None else incumbent or {}).get("timing"))
             prepared.update(issues=list(selected.analysis.get("issues") or []),
                             candidate_fingerprint=baseline_profile.baseline_candidate_fingerprint(prepared))
             if from_saved_draft or validate_before_load:
@@ -133,4 +141,4 @@ def _persisted_text(profile: Mapping[str, Any] | None) -> str | None:
 
 def handle_v2_apply(raw: Mapping[str, Any], run_async: Any, camilla_factory: Any) -> dict[str, Any]:
     return run_async(apply_candidate(str(raw.get("expected_candidate_fingerprint") or "").strip(),
-                                    camilla_factory=camilla_factory))
+                                    camilla_factory=camilla_factory, undo=raw.get("undo") is True))
