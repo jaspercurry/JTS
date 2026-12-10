@@ -72,7 +72,7 @@ def held_stages(packet: Mapping[str, Any]) -> tuple[str, ...]:
 def round_facts(
     packet: Mapping[str, Any], *, banked_at: float | None, stage: str | None = None, detail: bool = False,
     unviewed: Mapping[str, str] = MappingProxyType({}), fit_stages: Sequence[str] = (),
-    enclosures: Mapping[str, str] = MappingProxyType({}),
+    enclosures: Mapping[str, str] = MappingProxyType({}), measured_at: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The short answer for one stage of a banked round's ``packet``; ``detail`` adds the stage's stored slice.
 
@@ -81,6 +81,8 @@ def round_facts(
     answer names that word, never the set's id, so every id it prints is one a view accepts. A stage whose first
     section is in ``fit_stages`` (those ``jts-tune fit`` fits) names its fit call first, unless ``missing`` names it.
     ``enclosures`` maps each target the bass extension boosts to its declared box (:func:`~.bass_fit.bass_enclosures`).
+    A speaker stage prints ``measured_at``, the crossover its round was measured with, when one is given; it names
+    ``fit topology`` when ``fit_stages`` holds it, else ``schema topology``.
     """
     held = held_stages(packet)
     stage = stage or _own_stage(packet)
@@ -96,12 +98,16 @@ def round_facts(
         fit.insert(0, _fit_call(packet, PURPOSE_BASS, round_id))
     answer: dict[str, Any] = {
         "round": _header(packet, banked_at), "applied": _applied(packet.get("applied") or {}),
+        **({"measured_at": dict(measured_at)} if measured_at and stage == PURPOSE_SPEAKER else {}),
         "sets": [_set_row(group) for group in packet.get("sets") or () if group.get("set_id") not in unviewed],
         "stage": stage, "facts": facts, **({"default": default} if default else {}), "missing": missing,
         "next": [*(one for one in fit if one["call"] not in {row.get("call") for row in missing}),
                  _call("schema", section, "--round", round_id,
                        why=f"prints what the {section} section may hold, its bounds read on this round"),
-                 *([_call("fit", "topology", "--round", round_id, why="prices each crossover corner from this round")]
+                 *(([_call("fit", "topology", "--round", round_id, why="prices each crossover corner from this round")]
+                    if "topology" in fit_stages else
+                    [_call("schema", "topology", "--round", round_id,
+                           why="prints what the topology section may hold, its bounds read on this round")])
                    if stage == PURPOSE_SPEAKER else []),
                  *([view] if view else [])],
     }
