@@ -18,9 +18,9 @@ from jasper.active_speaker.crossover_v2.prescription_document import (
 )
 from jasper.active_speaker.crossover_v2.refusal_copy import TIMING_RESET_NOTE
 from jasper.active_speaker.measurement_programs import (
-    PROGRAM_ROWS, PURPOSE_SPEAKER, RUNNABLE_PROGRAMS, UnknownPresetError, first_plan,
+    PROGRAM_ROWS, PURPOSE_SPEAKER, RUNNABLE_PROGRAMS, first_plan,
 )
-from jasper.active_speaker.tuning_calls import PRESCRIBER, TUNE, program_call, tune_call
+from jasper.active_speaker.tuning_calls import PRESCRIBER, program_call, tune_call
 from jasper.active_speaker.wizard_client import CSRF_PAGE_PATH, REASON_ANSWER_LOST, WizardClient, apply_by_fingerprint
 from jasper.audio_measurement.bundles import BundleError
 from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE
@@ -98,17 +98,9 @@ def _changed(before: Mapping[str, Any], after: Mapping[str, Any]) -> list[str]:
     return [row.purpose for row in PROGRAM_ROWS if row.purpose in moved]
 
 
-def _plan_words(stage: str) -> tuple[str, ...]:
-    """The ``plan`` call whose run measures ``stage``: the run its program offers first."""
-    try:
-        return ("plan", "--program", first_plan(stage).preset)
-    except UnknownPresetError:
-        return ("plan",)
-
-
 def _answer(args: argparse.Namespace, result: Mapping[str, Any], before: Mapping[str, Any]) -> int:
     payload = result["payload"] if isinstance(result["payload"], Mapping) else {}
-    profile = payload.get("profile") if isinstance(payload.get("profile"), Mapping) else {}
+    profile: Mapping[str, Any] = payload["profile"] if isinstance(payload.get("profile"), Mapping) else {}
     tune = _entry(profile)["tune"] or result["candidate_fingerprint"] or (applied_previous(before) or {}).get("tune")
     evidence = {"tune": str(tune)[:_ID_CHARS]} if tune else {}
     if result["status"] == "needs_attention":
@@ -118,7 +110,8 @@ def _answer(args: argparse.Namespace, result: Mapping[str, Any], before: Mapping
         lost = result["reason"] == REASON_ANSWER_LOST
         return speaker_refused(
             EXIT_UNREADABLE if lost else EXIT_REFUSED, str(result["reason"]),
-            payload or "refused before any request left this speaker", evidence={**evidence, "http": result["http"]},
+            result["payload"] if result["payload"] is not None else "refused before any request left this speaker",
+            evidence={**evidence, "http": result["http"]},
             next_call=(_STATUS[0], "the apply may have taken effect: shows the applied tune") if lost
             else _STATUS if args.undo else None,
         )
@@ -126,7 +119,7 @@ def _answer(args: argparse.Namespace, result: Mapping[str, Any], before: Mapping
     previous = applied_previous(profile)
     changed = _changed(before, profile)
     proof = {"apply": state.get("result"), "op_id": state.get("op_id"),
-             "graph_sha256": (profile.get("config") or {}).get("sha256") or state.get("config_sha256"),
+             "graph_sha256": (profile.get("config") or {}).get("sha256"),
              "expected_post_apply_offset_db": payload.get("expected_post_apply_offset_db"),
              "declaration_update": (payload.get("declaration_update") or {}).get("status")}
     if args.undo:
@@ -134,8 +127,9 @@ def _answer(args: argparse.Namespace, result: Mapping[str, Any], before: Mapping
         proof["same_graph"] = proof["graph_sha256"] == (applied_previous(before) or {}).get("graph")
         next_calls = [{"call": program_call(*_STATUS[0], installed=True), "why": _STATUS[1]}]
     else:
-        next_calls = [{"call": tune_call(*_plan_words(changed[0] if changed else PURPOSE_SPEAKER), installed=True),
-                       "why": f"measures the {changed[0] if changed else PURPOSE_SPEAKER} stage, to check the result"}]
+        stage = changed[0] if changed else PURPOSE_SPEAKER
+        next_calls = [{"call": tune_call("plan", "--program", first_plan(stage).preset, installed=True),
+                       "why": f"the run that measures the {stage} stage, to check the result"}]
         if previous:
             next_calls.append({"call": tune_call("apply", "--undo", installed=True),
                                "why": f"puts back the previous tune {str(previous['tune'])[:_ID_CHARS]}",
