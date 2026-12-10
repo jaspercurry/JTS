@@ -40,9 +40,8 @@ STEPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("view list", ("cli", "jasper.cli.tune", "view", "--round", "{round_id}")),
     ("round index.md", ("file", "{round}/index.md")),
     ("round show", ("cli", "jasper.cli.round", "show", "{round_id}")),
-    ("prescriber contract", ("cli", "jasper.cli.crossover_prescriber", "contract", "--round", "{round}",
-                             "--section", "speaker")),
-    ("prescriber judge", ("cli", "jasper.cli.crossover_prescriber", "judge", "{document}", "--round", "{round}")),
+    ("schema driver", ("cli", "jasper.cli.tune", "schema", "driver", "--round", "{round}")),
+    ("check", ("cli", "jasper.cli.tune", "check", "{document}", "--round", "{round}")),
 )
 
 STATE_ROOT = "/var/lib/jasper"

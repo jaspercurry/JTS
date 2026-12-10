@@ -53,7 +53,8 @@ from tests.crossover_v2_banked_round import store_banked_evidence
 from jasper.audio_measurement import room_limits as limits
 from jasper.bass_extension import dynamic
 from jasper.dsp_control.camilla_config_contract import DEFAULT_SAMPLE_RATE
-from jasper.cli import crossover_prescriber as cli
+from jasper.cli import crossover_prescriber, tune, tune_document
+from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE
 
 from tests.test_active_speaker_profile import _two_way_preset
 from tests.test_bass_extension_dynamic import _descriptor
@@ -63,6 +64,8 @@ from tests.test_crossover_v2_room_prescription import _room_median
 from tests.test_crossover_v2_harmonic_evidence import _artifact, _bundle as harmonic_bundle
 from tests.run_manifest_fixture import write_manifest
 from tests.active_speaker_fixtures import REAR_SEED_DRAFT, bind_role_rows, mono_output_topology, rear_seed_document
+from jasper.active_speaker.crossover_v2.contract_short import short_section
+from jasper.active_speaker.crossover_v2.prescription_document import SECTION_PROGRAMS
 from tests.test_rear_output_foundation import _rear_document, _rear_pair
 from tests.test_round_views_rear import _CABINET, _PAIR_LEVEL_GAP_DB, packet_of, pair_round
 from tests.test_active_speaker_measured_crossover_candidate import _candidate
@@ -96,11 +99,11 @@ def test_contracts_publish_only_the_boxes_programs(round_bank, monkeypatch, caps
     draft = json.loads(draft_path.read_text())
     draft["manual_settings"]["drivers"] = bind_role_rows(box, draft["manual_settings"]["drivers"])
     draft_path.write_text(json.dumps({**draft, "topology": box.to_dict()}))
-    monkeypatch.setattr(cli, "load_output_topology", lambda: box)
+    monkeypatch.setattr(tune_document, "load_output_topology", lambda: box)
     for args in ([], ["--round", str(bank)]):
-        assert cli.main(["contract", *args]) == cli.EXIT_OK
-        assert set(json.loads(capsys.readouterr().out)["sections"]) == set(programs)
-        assert cli.main(["contract", "--section", "rear", *args]) == (cli.EXIT_OK if rear else cli.EXIT_REFUSED)
+        assert tune.main(["schema", "--detail", *args]) == EXIT_OK
+        assert set(json.loads(capsys.readouterr().out)["contracts"]) == set(programs)
+        assert tune.main(["schema", "rear_calibration", *args]) == (EXIT_OK if rear else EXIT_REFUSED)
         answer = json.loads(capsys.readouterr().out)
         assert answer.get("reason") == (None if rear else "prescription_section_unavailable")
     packet = build_crossover_evidence_packet(session, driver_draft_path=draft_path)
@@ -296,8 +299,8 @@ def test_round_context_is_read_once(round_bank, monkeypatch, capsys, surface):
 
     monkeypatch.setattr(Path, "open", counted_open)
     if surface == "contract":
-        assert cli.main(["contract", "--round", str(bank)]) == 0
-        assert set(json.loads(capsys.readouterr().out)["sections"]) == set(PLAIN_PROGRAMS)
+        assert tune.main(["schema", "--detail", "--round", str(bank)]) == 0
+        assert set(json.loads(capsys.readouterr().out)["contracts"]) == set(PLAIN_PROGRAMS)
     else:
         packet = build_crossover_evidence_packet(
             session, driver_draft_path=bank / "design-draft.json", applied_profile_path=profile,
@@ -310,30 +313,23 @@ def test_round_context_is_read_once(round_bank, monkeypatch, capsys, surface):
     *[(False, section) for section in PLAIN_PROGRAMS],
     pytest.param(True, "rear", id="cardioid-rear"),
 ], indirect=["round_bank"])
-def test_served_bytes_digest_matches_packet_and_status(round_bank, tmp_path, capsys, section):
+def test_served_contracts_digest_matches_packet_and_status(round_bank, capsys, section):
     bank, session = round_bank
-    output = tmp_path / f"{section}.json"
-    assert cli.main(["contract", "--round", str(bank), "--section", section, "--out", str(output)]) == 0
-    answer = json.loads(capsys.readouterr().out)
-    served = output.read_bytes()
-    assert (answer["out"], answer["bytes"], "sections" in answer) == (str(output), len(served), False)
+    assert tune.main(["schema", "--detail", "--round", str(bank)]) == 0
+    served = json.loads(capsys.readouterr().out)["contracts"]
     packet = build_crossover_evidence_packet(session, driver_draft_path=bank / "design-draft.json")
-    assert packet["contracts"][section] == answer["sha256"] == hashlib.sha256(served).hexdigest()
+    assert packet["contracts"][section] == contract_digests(served)[section]
     assert packet["contracts"] == contract_digests(_contracts(*round_bank))
     assert {"response_format", "driver_response_format"}.isdisjoint(packet)
     assert packet["capture_snr"]["uncertainty"] == CONTRACT_COMMAND
-    assert cli.main(["status", str(bank)]) == 0
+    assert crossover_prescriber.main(["status", str(bank)]) == 0
     status = json.loads(capsys.readouterr().out)
     assert status["contracts"] == packet["contracts"]
 
 
 def test_contract_without_round_discloses_missing_evidence_and_bass_defaults(capsys):
-    assert cli.main(["contract"]) == 0
-    printed = capsys.readouterr().out
-    answer = json.loads(printed)
-    # Served in the contracts' own compact serialization, so the envelope costs bytes, not a multiple.
-    assert printed == contract_json(answer) + "\n"
-    contracts = answer["sections"]
+    assert tune.main(["schema", "--detail"]) == 0
+    contracts = json.loads(capsys.readouterr().out)["contracts"]
     assert set(contracts) == set(PLAIN_PROGRAMS)
     assert (contracts["room"]["status"], contracts["room"]["reason"]) == ("unavailable", room.ROOM_MEDIAN_UNAVAILABLE)
     assert contracts["room"]["advisory_thresholds"]["cut_floor_db"] is None
@@ -368,8 +364,8 @@ def test_bass_contract_reads_the_saved_packet(round_bank, bass_packet, capsys):
     bank, _ = round_bank
     bass_packet["round_id"] = bank.name
     (bank / "packet.json").write_text(json.dumps(bass_packet))
-    assert cli.main(["contract", "--round", str(bank), "--section", "bass"]) == 0
-    contract = json.loads(capsys.readouterr().out)["sections"]["bass"]
+    assert tune.main(["schema", "bass", "--detail", "--round", str(bank)]) == 0
+    contract = json.loads(capsys.readouterr().out)["contract"]
     assert contract["status"] == "available"
     assert set(contract["refusal_codes"]) == dynamic.DYNAMIC_BASS_REFUSAL_REASONS
 
@@ -441,14 +437,14 @@ def test_a_banked_round_serves_the_room_its_bank_stored(round_bank, capsys, name
     (bank / "packet.json").write_text(json.dumps({
         "schema": ROUND_PACKET_SCHEMA, "room": [{**stored, "out": str(view), "set_id": set_id}]}))
     view.write_text(json.dumps({}))
-    assert cli.main(["contract", "--round", str(bank), "--section", "room",
-                     *(["--set", set_id] if named_set else [])]) == cli.EXIT_OK
-    served = json.loads(capsys.readouterr().out)["sections"]["room"]
+    assert tune.main(["schema", "room", "--detail", "--round", str(bank),
+                      *(["--set", set_id] if named_set else [])]) == EXIT_OK
+    served = json.loads(capsys.readouterr().out)["contract"]
     assert served["status"] == "available"
     assert served["bounds"]["freqs_hz"] == stored["median"]["freqs_hz"]
 
 
-@pytest.mark.parametrize("section,code", [("speaker", cli.EXIT_UNREADABLE), ("room", cli.EXIT_OK)])
+@pytest.mark.parametrize("section,code", [("driver", EXIT_UNREADABLE), ("room", EXIT_OK)])
 def test_a_named_section_is_built_alone(round_bank, capsys, section, code):
     """A declared woofer diameter of 0 cannot be built into the speaker section; a room request
     never builds that section, so it still answers."""
@@ -456,8 +452,8 @@ def test_a_named_section_is_built_alone(round_bank, capsys, section, code):
     draft = json.loads((bank / "design-draft.json").read_text())
     next(row for row in draft["manual_settings"]["drivers"] if row["role"] == "woofer")["radiating_diameter_mm"] = 0.0
     (bank / "design-draft.json").write_text(json.dumps(draft))
-    assert cli.main(["contract", "--round", str(bank), "--section", section]) == code
-    assert set(json.loads(capsys.readouterr().out).get("sections", ())) == ({section} if code == cli.EXIT_OK else set())
+    assert tune.main(["schema", section, "--round", str(bank)]) == code
+    assert json.loads(capsys.readouterr().out).get("section") == (section if code == EXIT_OK else None)
 
 
 def test_live_contract_reads_the_view_writers_path(tmp_path, monkeypatch, capsys):
@@ -465,8 +461,8 @@ def test_live_contract_reads_the_view_writers_path(tmp_path, monkeypatch, capsys
     session, _ = _bundle(tmp_path)
     output = default_out(round_inputs(session), session, "room.json")
     output.write_text(json.dumps({"median": _room_median()}))
-    assert cli.main(["contract", "--round", str(session), "--section", "room"]) == 0
-    served = json.loads(capsys.readouterr().out)["sections"]
+    assert tune.main(["schema", "--detail", "--round", str(session)]) == 0
+    served = json.loads(capsys.readouterr().out)["contracts"]
     assert served["room"]["status"] == "available"
     assert served["room"]["bounds"]["freqs_hz"] == _room_median()["freqs_hz"]
     packet = build_crossover_evidence_packet(session)
@@ -497,8 +493,8 @@ def test_applied_preset_fallback_matches_the_packets_reader(round_bank, capsys, 
         profile["kind"] = "unknown"
     path = bank / "applied-profile.json"
     path.write_text(json.dumps(profile))
-    assert cli.main(["contract", "--round", str(bank)]) == 0
-    contracts = json.loads(capsys.readouterr().out)["sections"]
+    assert tune.main(["schema", "--detail", "--round", str(bank)]) == 0
+    contracts = json.loads(capsys.readouterr().out)["contracts"]
     packet = build_crossover_evidence_packet(
         session, driver_draft_path=bank / "design-draft.json", applied_profile_path=path,
     )
@@ -782,11 +778,11 @@ def test_rear_document_agrees_with_the_validator_at_each_bound_edge(mutate, expe
 
 
 def test_contract_cli_rear_shares_rooms_top_level_shape(capsys, monkeypatch):
-    monkeypatch.setattr(cli, "load_output_topology", lambda: _rear_pair("mono")[1])
-    assert cli.main(["contract", "--section", "rear"]) == 0
-    rear = json.loads(capsys.readouterr().out)["sections"]["rear"]
-    assert cli.main(["contract", "--section", "room"]) == 0
-    room_contract = json.loads(capsys.readouterr().out)["sections"]["room"]
+    monkeypatch.setattr(tune_document, "load_output_topology", lambda: _rear_pair("mono")[1])
+    assert tune.main(["schema", "rear_calibration", "--detail"]) == 0
+    rear = json.loads(capsys.readouterr().out)["contract"]
+    assert tune.main(["schema", "room", "--detail"]) == 0
+    room_contract = json.loads(capsys.readouterr().out)["contract"]
     assert {"schema", "bounds"} <= set(rear) & set(room_contract)
     # A contract that names no round reads no declaration, so its seed names each one.
     assert rear["seed"] == unavailable(REAR_SEED_GEOMETRY_UNDECLARED, {"missing": [
@@ -801,8 +797,8 @@ def test_a_pair_rounds_packet_and_contract_carry_one_rear_seed(tmp_path, capsys,
     (root / DESIGN_DRAFT_FILENAME).write_text(json.dumps(
         {"topology": _rear_pair("mono")[1].to_dict(), "manual_settings": manual_settings}))
     packet, _views = packet_of(root)
-    assert cli.main(["contract", "--round", str(root), "--section", "rear"]) == 0
-    rear = json.loads(capsys.readouterr().out)["sections"]["rear"]
+    assert tune.main(["schema", "--detail", "--round", str(root)]) == 0
+    rear = json.loads(capsys.readouterr().out)["contracts"]["rear"]
     if manual_settings:
         seed = rear_cal.read_rear_calibration(rear["seed"], sample_rate=DEFAULT_SAMPLE_RATE)
         assert seed["conditions"] == {"trim_db": -_PAIR_LEVEL_GAP_DB, "level_gap_db": _PAIR_LEVEL_GAP_DB,
@@ -814,3 +810,33 @@ def test_a_pair_rounds_packet_and_contract_carry_one_rear_seed(tmp_path, capsys,
         json.loads(json.dumps(limits["seed"])) == rear["seed"] for limits in packet["limits"].values())
     assert packet[EVIDENCE_KEY]["contracts"]["rear"] == contract_digests({"rear": rear})["rear"]
     assert contract_currency(round_inputs(root))["contract_current"] is True
+    # The short answer starts the agent from the seed, the one document the rear door reads as it is.
+    assert tune.main(["schema", "rear_calibration", "--round", str(root)]) == 0
+    printed = capsys.readouterr().out
+    short = json.loads(printed)
+    assert len(printed.encode()) / 4 < 1500
+    if manual_settings:
+        assert short["example"] == rear["seed"]
+        rear_cal.read_rear_calibration(short["example"], sample_rate=DEFAULT_SAMPLE_RATE)
+    else:
+        assert "example" not in short and short["seed"] == {"status": "unavailable", "reason": REAR_SEED_GEOMETRY_UNDECLARED}
+
+
+def test_a_room_whose_round_names_no_sides_prints_no_example(capsys, monkeypatch):
+    """``{"sides": {}}`` is refused ``side_malformed``: the short form names what is missing instead."""
+    monkeypatch.setattr(tune_document, "load_output_topology", mono_output_topology)
+    assert tune.main(["schema", "room", "--detail"]) == 0
+    contract = json.loads(capsys.readouterr().out)["contract"]
+    assert contract["bounds"]["sides"] is None
+    short = short_section("room", {**contract, "status": "available"})
+    assert "example" not in short and short["no_example"]
+
+
+@pytest.mark.parametrize("round_bank", [True], indirect=True)
+@pytest.mark.parametrize("section,budget", [(None, 1000), *((name, 1500) for name in SECTION_PROGRAMS)])
+def test_a_schema_answer_fits_its_token_budget(round_bank, monkeypatch, capsys, section, budget):
+    """A token is 4 bytes (ADR-0460); ``--detail`` is the whole contract, and has no budget."""
+    monkeypatch.setattr(tune_document, "load_output_topology", lambda: _rear_pair("mono")[1])
+    assert tune.main(["schema", *([section] if section else []), "--round", str(round_bank[0])]) == EXIT_OK
+    answer = capsys.readouterr().out
+    assert len(answer.encode()) / 4 < budget and json.loads(answer)["next"]

@@ -125,7 +125,7 @@ grid with a repeated coordinate. Do not claim a predicted delay was confirmed.
 Nor must every resolved small change be adopted: judge its value for the goal.
 
 The alignment door uses µs and `(D_woofer − D_tweeter)`; a positive value delays
-the tweeter. Read `jasper-crossover-prescriber contract --round <dir> --section speaker`
+the tweeter. Read `jts-tune schema alignment --round <dir>`
 for its alignment basis and lobe bound. A one-period shift can yield a similar null; an honest
 basis and suitable summed evidence distinguish it.
 

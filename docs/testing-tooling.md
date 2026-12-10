@@ -443,9 +443,9 @@ tuning CLI.
   rounds, and applies candidates. See `jasper-round --help`.
 - `jts-tune view` reads the evidence of a banked round. See
   `jts-tune view --help`.
-- `jasper-crossover-prescriber` prints contracts, judges and composes
-  prescription documents, and reports where the speaker stands. See
-  `jasper-crossover-prescriber --help`.
+- `jts-tune schema`, `check` and `save` print what a prescription document
+  may write, judge it and bank its tune; `jasper-crossover-prescriber status`
+  reports where the speaker stands. See `jts-tune --help`.
 - `jasper-round run --mover arm` walks the lab turntable arm.
   [`arm_walk.py`](../jasper/active_speaker/arm_walk.py) owns its loop and
   safety checks.

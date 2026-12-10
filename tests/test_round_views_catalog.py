@@ -36,7 +36,8 @@ _VIEWS = _subcommands(_subcommands(_PARSERS[TUNE]).choices["view"])
 #: The tools whose verbs' --help renders from their rows.
 _VERBS = {PROG: _VIEWS, crossover_prescriber.PROG: _subcommands(_PARSERS[crossover_prescriber.PROG])}
 #: A value each placeholder's parser accepts; any other placeholder takes "value".
-_VALUES = {"<db>": "1", "<start>": "0", "<stop>": "1", "<change>": "candidate", "<program>": "room"}
+_VALUES = {"<db>": "1", "<start>": "0", "<stop>": "1", "<change>": "candidate", "<program>": "room",
+           "<section>": "room"}
 #: The list answer stays small: names and questions only (ADR-0460 §3), counted as bytes / 4.
 _LIST_TOKENS = 800
 

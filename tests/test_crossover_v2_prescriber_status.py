@@ -147,7 +147,7 @@ def test_status_finds_notes_and_current_evidence(
         "path": str(note), "present": True, "bytes": note.stat().st_size,
     }
     # No view run is a next step: a view changes no evidence, and the catalog lists them.
-    assert [shlex.split(command)[1] for command in status["next_commands"][:2]] == ["view", "contract"]
+    assert [shlex.split(command)[1] for command in status["next_commands"][:2]] == ["view", "schema"]
     assert tune.main(shlex.split(status["next_commands"][0])[1:]) == 0
     capsys.readouterr()
     assert "frozen_packet" not in status
@@ -733,7 +733,7 @@ def test_both_prescription_classes_are_offered_when_both_have_a_bound(
     assert payload["banked"]["classification"]["status"] == "available"
     # The next verb, carrying the flag this report was read with: a rebuild
     # without it resolves --drivers against the machine and answers differently.
-    assert f"{cli.PROG} contract --round {session}" in payload["next_commands"]
+    assert f"jts-tune schema --round {session}" in payload["next_commands"]
 
 
 def _full_range_draft() -> dict[str, Any]:
@@ -772,8 +772,8 @@ def test_the_state_file_is_asked_for_only_when_it_was_not_supplied(tmp_path, cap
 
     # Runnable as printed: the flag carries the file that was named, and is
     # absent when none was — a placeholder path would refuse on the read.
-    assert f"{cli.PROG} contract --round {session}" in without["next_commands"]
-    assert f"{cli.PROG} contract --round {session}" in with_state["next_commands"]
+    assert f"jts-tune schema --round {session}" in without["next_commands"]
+    assert f"jts-tune schema --round {session}" in with_state["next_commands"]
 
 
 # --------------------------------------------------------------------------- #

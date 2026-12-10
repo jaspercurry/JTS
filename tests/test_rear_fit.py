@@ -5,6 +5,7 @@
 """What the rear-branch fit guarantees about the document it writes."""
 
 import json
+import shlex
 from pathlib import Path
 
 import numpy as np
@@ -29,7 +30,8 @@ from jasper.audio_measurement.evidence_reasons import (
     REFUSE_TARGET_BAND_SHORT,
     EvidenceUnavailable,
 )
-from jasper.cli import crossover_prescriber, round_views
+from jasper.cli import round_views
+from jasper.active_speaker.tuning_calls import tune_call
 from jasper.cli import tune
 from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE
 from tests import test_round_views_rear
@@ -261,10 +263,11 @@ def test_the_fitted_document_is_one_judge_previews(fitted, capsys):
     the pair round they were fitted on."""
     root, code, answer = fitted
     assert code == EXIT_OK
-    assert crossover_prescriber.main(["judge", "--preview", answer["document"], "--round", str(root)]) == EXIT_OK
+    assert tune.main(["check", answer["document"], "--preview", "--round", str(root)]) == EXIT_OK
     assert json.loads(capsys.readouterr().out)["section"] == "rear_calibration"
-    assert answer["preview"][0] == crossover_prescriber.PROG
-    assert crossover_prescriber.main(answer["preview"][1:]) == EXIT_OK
+    words = shlex.split(answer["preview"])
+    assert words[:2] == shlex.split(tune_call(installed=True))
+    assert tune.main(words[2:]) == EXIT_OK
     variant, = json.loads(capsys.readouterr().out)["variants"]
     assert variant["out"] and variant["positions"]
 

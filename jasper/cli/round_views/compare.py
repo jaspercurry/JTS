@@ -80,7 +80,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
                             help=f"side {side.upper()}'s recorded response: summed, or a driver role; "
                                  "default: its set's own")
     parser.add_argument("--a-preview", metavar="PREVIEW.json",
-                        help="side A is this forecast (judge --preview --out), read through its own window")
+                        help="side A is this forecast (check --preview), read through its own window")
     parser.add_argument("--window-ms", type=float,
                         help="read both sides through this window; default: the shorter take window")
     parser.add_argument("--smoothing", type=int, default=6, metavar="N",

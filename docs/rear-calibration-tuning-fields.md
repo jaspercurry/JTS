@@ -15,8 +15,8 @@ Examples: [`docs/examples/rear_calibration_handoff.json`](examples/rear_calibrat
 ## Authoring path
 
 An authored `electrical_dsp` document enters as the `rear_calibration`
-section of a `jts_prescription` document. `jasper-crossover-prescriber
-compose` banks it onto the document's `base` (`saved` or a fingerprint); the existing
+section of a `jts_prescription` document. `jts-tune
+save` banks it onto the document's `base` (`saved` or a fingerprint); the existing
 baseline-profile apply (`jasper-round apply <fingerprint>`) is the only
 path that carries a banked candidate onto the box.
 See [ADR-0322](adr/0322-rear-calibration-is-a-candidate-section.md).
@@ -26,7 +26,7 @@ measured woofers. Its `--help` carries the inputs.
 
 ## Fields and bounds
 
-`jasper-crossover-prescriber contract --section rear` prints every field, type
+`jts-tune schema rear_calibration --detail` prints every field, type
 and range a candidate may carry. The playbook's generated
 [Current bounds](tuning-playbook.md#current-bounds) block lists the same Rear
 rows. `read_rear_calibration` also reads the `acoustic_targets` case and the
@@ -70,9 +70,9 @@ conversion and causal fitting.
 
 **OPERATIONAL** (live code): document validation (`read_rear_calibration`);
 stage compile for `electrical_dsp`/`branches` (`compile_rear_stage`),
-reachable via `jasper-crossover-prescriber judge --preview <doc> --round
+reachable via `jts-tune check <doc> --preview --round
 <pair round>` at the declared cabinet's outputs (`compiled_stage`); the seed
-in `jasper-crossover-prescriber contract --round <round> --section rear` (`seed`).
+in `jts-tune schema rear_calibration --round <round> --detail` (`seed`).
 The seed is computed from that round's declared rear woofer spacing and wall
 gap, and its trim from the round's pair take at the mark (ADR-0425).
 

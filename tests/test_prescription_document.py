@@ -33,12 +33,13 @@ from jasper.active_speaker.measured_crossover_candidate import compile_candidate
 from tests.crossover_v2_banked_round import store_banked_evidence
 from jasper.audio_measurement.piston import beaming_onset_hz
 from jasper.active_speaker import candidate_parts
-from jasper.active_speaker.camilla_yaml import ProgramHeadroomExhausted
+from jasper.active_speaker.camilla_yaml import MAX_PROGRAM_HEADROOM_DB, PROGRAM_HEADROOM_EXHAUSTED, ProgramHeadroomExhausted
 from jasper.active_speaker.measured_crossover_candidate import (
     MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError,
 )
 from jasper.active_speaker.crossover_v2.blend_prescription import REGION_UNAVAILABLE, prescription_sha256
 from jasper.active_speaker.crossover_v2.room_views import room_median_sha256
+from jasper.active_speaker.crossover_v2.driver_prescription import GAIN_BELOW_PROTECTION_FLOOR
 from jasper.active_speaker.crossover_v2 import room_prescription
 import yaml
 
@@ -57,7 +58,9 @@ from jasper.bass_extension.dynamic import DYNAMIC_BASS_REFUSAL_REASONS, expected
 from jasper.active_speaker.round_packet import write_round_packet
 from tests.run_manifest_fixture import IN_ROOM_CLEARED, write_manifest
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverAlignment, driver_corrections
-from jasper.cli import crossover_prescriber
+from jasper.active_speaker.tuning_calls import PRESCRIBER, ROUND, program_call, tune_call
+from jasper.cli import crossover_prescriber, tune, tune_document
+from jasper.cli._refusal import EXIT_REFUSED
 from tests.active_speaker_fixtures import bank_applied_fixture, empty_protection, mono_output_topology
 from tests.test_active_speaker_measured_crossover_candidate import (
     _acoustic_rear_document, _candidate, _rear_document, _room_correction,
@@ -139,16 +142,18 @@ def test_vary_document_checks_all_paths_before_yielding(path, section):
 
 
 def test_room_grid_preserves_the_full_preview(base, bank, evidence, tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(crossover_prescriber, "_document_evidence", lambda *args: evidence)
+    monkeypatch.setattr(tune_document, "_document_evidence", lambda *args: evidence)
     base = publish_authored_candidate(replace(base.candidate, bass_extension={}), root=bank)
     seed = tmp_path / "room.json"
     prescription = document(base.fingerprint, {"room": room_document(filters=[{"freq": 277, "q": 1, "gain": -3}])})
     seed.write_text(json.dumps(prescription))
-    args = ["judge", "--preview", str(seed), "--root", str(bank)]
-    assert crossover_prescriber.main(args) == 0
-    single = json.loads(capsys.readouterr().out)
-    assert single["sections"] == ["room"]
-    assert single["parameters"] == {"window_ms": None, "band_hz": single["preview"]["summary"]["band_hz"]}
+    args = ["check", str(seed), "--preview", "--root", str(bank)]
+    assert tune.main([*args, "--out", str(tmp_path / "single.json")]) == 0
+    answer = json.loads(capsys.readouterr().out)
+    single = json.loads((tmp_path / "single.json").read_text())
+    assert answer["sections"] == single["sections"] == ["room"]
+    assert answer["parameters"] == {"window_ms": None, "band_hz": single["preview"]["summary"]["band_hz"]}
+    assert answer["summary"] == single["preview"]["summary"]
     assert single["preview"] == {**room_prescription.preview_room_prescription(
         {"rationale": prescription["rationale"], **prescription["sections"]["room"]},
         room_median=room_prescription.read_room_median(evidence.sources["room_median"]),
@@ -156,13 +161,12 @@ def test_room_grid_preserves_the_full_preview(base, bank, evidence, tmp_path, mo
         sides=SIDES_BY_LAYOUT[base.candidate.source_preset.channel_map.layout],
     ), "resolution": {"bass": "base", "room": "document"}, "bass_boost_db": None}
     out_dir = tmp_path / "variants"
-    assert crossover_prescriber.main([*args, "--vary", "room.sides.mono[0].gain=-3,-6", "--out-dir", str(out_dir)]) == 0
+    assert tune.main([*args, "--vary", "room.sides.mono[0].gain=-3,-6", "--out-dir", str(out_dir)]) == 0
     answer = json.loads(capsys.readouterr().out)
     assert answer["section"] == "room" and len(answer["variants"]) == 2
-    assert answer["variants"][0]["preview"] == single["preview"]
+    assert answer["variants"][0]["summary"] == single["preview"]["summary"]
     assert all("positions" not in row for row in answer["variants"])
-    assert json.loads((out_dir / "variant-01.preview.json").read_text()) == {
-        key: value for key, value in single.items() if key not in ("view", "subject", "parameters")}
+    assert json.loads((out_dir / "variant-01.preview.json").read_text()) == single
 
 
 @pytest.fixture
@@ -583,14 +587,14 @@ def test_a_seat_median_whose_takes_played_a_layer_added_to_it_refuses(
         ROOM_MEDIAN_PLAYED_LAYER, "room", {"sections": adds, "set_id": "base"})
 
 
-@pytest.mark.parametrize("verb", ["judge", "compose"])
+@pytest.mark.parametrize("verb", ["check", "save"])
 def test_cli_proves_without_writes_until_composition(base, bank, tmp_path, capsys, bass_round, bass_packet, verb):
     raw = document(base.fingerprint, {"bass": bass_document(bass_packet)})
     path = tmp_path / "prescription.json"
     path.write_text(json.dumps(raw))
     before = {p for p in tmp_path.rglob("*")}
-    args = [verb, str(path), "--root", str(bank), "--round", str(bass_round)]
-    assert crossover_prescriber.main(args) == 0
+    args = [verb, str(path), "--detail", "--root", str(bank), "--round", str(bass_round)]
+    assert tune.main(args) == 0
     answer = json.loads(capsys.readouterr().out)
     assert not {"status", "ok", "code", "error"} & answer.keys()
     descriptor = _bass_descriptor().payload()
@@ -605,12 +609,12 @@ def test_cli_proves_without_writes_until_composition(base, bank, tmp_path, capsy
     assert answer["candidate_fingerprint"] == direct.fingerprint
     assert answer["resolution"]["bass"] == "document"
     assert answer["program_charge_db"] == candidate_parts.program_charge_db(direct)
-    if verb == "judge":
+    if verb == "check":
         assert {p for p in tmp_path.rglob("*")} == before
         assert answer["sections"]["bass"] == receipt
     else:
         assert find_banked_candidate(direct.fingerprint, root=bank).candidate.to_dict() == direct.to_dict()
-    assert len(banked_candidates(root=bank)) == (1 if verb == "judge" else 2)
+    assert len(banked_candidates(root=bank)) == (1 if verb == "check" else 2)
 
 
 def test_a_section_authored_without_its_envelope_is_judged_and_carries_the_rationale_its_reader_names(
@@ -642,10 +646,10 @@ def test_a_refused_set_names_the_section_it_was_read_for(
     path.write_text(json.dumps(document(base.fingerprint, {
         **({"room": None} if clears_room else {}),
         name: bass_document(bass_packet) if name == "bass" else _rear_document()})))
-    argv = ["judge", str(path), "--root", str(bank), "--round", str(bass_round), "--set", "missing"]
-    assert crossover_prescriber.main(argv) == crossover_prescriber.EXIT_REFUSED
+    argv = ["check", str(path), "--root", str(bank), "--round", str(bass_round), "--set", "missing"]
+    assert tune.main(argv) == EXIT_REFUSED
     answer = json.loads(capsys.readouterr().out)
-    assert (answer["code"], answer["detail"]["section"]) == ("round_set_unknown", name)
+    assert (answer["code"], answer["evidence"]["section"]) == ("round_set_unknown", name)
 
 
 def test_bass_below_qualified_floor_is_disclosed_by_judge_and_packet(base, bank, evidence, bass_packet, bass_round, round_bank, tmp_path, capsys):
@@ -660,7 +664,7 @@ def test_bass_below_qualified_floor_is_disclosed_by_judge_and_packet(base, bank,
     (bass_round / "packet.json").write_text(json.dumps(bass_packet))
     path = tmp_path / "prescription.json"
     path.write_text(json.dumps(raw))
-    assert crossover_prescriber.main(["judge", str(path), "--root", str(bank), "--round", str(bass_round)]) == 0
+    assert tune.main(["check", str(path), "--detail", "--root", str(bank), "--round", str(bass_round)]) == 0
     assert json.loads(capsys.readouterr().out)["sections"]["bass"] == receipt
     directory = round_bank[1] / "evidence/v1/artifacts/crossover_v2/cap_TESTONLY"
     (directory / "candidate.json").write_text(json.dumps(child.to_dict()))
@@ -683,15 +687,85 @@ def test_bass_qualification_uses_boost_bands_and_any_qualified_take(base, eviden
     assert child.analysis["evidence"]["prescriptions"]["bass"]["unqualified_boost_bands_hz"] == unqualified
 
 
-@pytest.mark.parametrize("verb", ["judge", "compose"])
+def test_the_short_bass_schema_keeps_the_program_headroom_limit_it_refuses_past(bass_round, capsys):
+    assert tune.main(["schema", "bass", "--round", str(bass_round)]) == 0
+    short = json.loads(capsys.readouterr().out)
+    assert (short["status"], short["program_headroom"]["refuses"]) == ("available", PROGRAM_HEADROOM_EXHAUSTED)
+    assert short["program_headroom"]["max_charge_db"] == MAX_PROGRAM_HEADROOM_DB
+
+
+def test_the_short_driver_schema_keeps_the_protection_floor_it_refuses_below(round_bank, capsys):
+    assert tune.main(["schema", "driver", "--detail", "--round", str(round_bank[0])]) == 0
+    whole = json.loads(capsys.readouterr().out)["contract"]["bounds"]["boost_gain_below_protection_floor"]
+    assert tune.main(["schema", "driver", "--round", str(round_bank[0])]) == 0
+    floor = json.loads(capsys.readouterr().out)["bounds"]["boost_gain_below_protection_floor"]
+    assert floor == {"refuses": GAIN_BELOW_PROTECTION_FLOOR, "floors_hz": whole["floors_hz"],
+                     "max_gain_db": whole["max_gain_db"], "margin_octaves": whole["margin_octaves"], "cuts_count": False}
+    assert floor["floors_hz"]
+
+
+@pytest.mark.parametrize("round_bank", [False, True], indirect=True, ids=["two_way", "rear_pair"])
+@pytest.mark.parametrize("bass", [False, True], ids=["crossover", "bass"])
+def test_each_printed_example_passes_its_own_sections_door(base, bank, tmp_path, capsys, monkeypatch, round_bank,
+                                                          bass_packet, bass):
+    """``schema <section>`` prints an example only when its own door accepts it, on every round kind here."""
+    round_dir = round_bank[0]
+    if bass:
+        bass_packet["round_id"] = round_dir.name
+        (round_dir / "packet.json").write_text(json.dumps(bass_packet))
+    monkeypatch.setattr(tune_document, "load_output_topology", lambda: _rear_pair("mono")[1])
+    assert tune.main(["schema", "--round", str(round_dir)]) == 0
+    printed = 0
+    for section in json.loads(capsys.readouterr().out)["sections"]:
+        assert tune.main(["schema", section, "--round", str(round_dir)]) == 0
+        example = json.loads(capsys.readouterr().out).get("example")
+        if example is None:
+            continue
+        printed += 1
+        path = tmp_path / f"{section}.json"
+        path.write_text(json.dumps(document(base.fingerprint, {section: example})))
+        code = tune.main(["check", str(path), "--root", str(bank), "--round", str(round_dir)])
+        answer = json.loads(capsys.readouterr().out)
+        assert code == 0 or answer.get("evidence", {}).get("section") != section, (section, answer["code"])
+    assert printed
+
+
+@pytest.mark.parametrize("verb,budget", [("check", 1000), ("save", 500)])
+def test_a_plain_answer_fits_its_token_budget_and_names_the_next_call(base, bank, tmp_path, capsys, bass_round,
+                                                                       bass_packet, verb, budget):
+    """A token is 4 bytes (ADR-0460); ``--detail`` is the whole answer, and has no budget."""
+    path = tmp_path / "prescription.json"
+    path.write_text(json.dumps(document(base.fingerprint, {"bass": bass_document(bass_packet)})))
+    assert tune.main([verb, str(path), "--root", str(bank), "--round", str(bass_round)]) == 0
+    printed = capsys.readouterr().out
+    answer = json.loads(printed)
+    assert len(printed.encode()) / 4 < budget
+    fingerprint = answer["candidate_fingerprint"]
+    assert [entry["call"] for entry in answer["next"]] == (
+        [tune_call("save", str(path), "--round", bass_round.name, installed=True)] if verb == "check" else
+        [program_call(ROUND, step, fingerprint, installed=True) for step in ("trial", "apply")])
+
+
+@pytest.mark.parametrize("named, code", [("saved", "composition_saved_tune_unavailable"), ("f" * 64, "not_found")])
+def test_a_refused_base_names_status_not_schema(bank, tmp_path, capsys, named, code):
+    """``schema`` cannot resolve a base; status lists the banked tunes a document may name."""
+    path = tmp_path / "prescription.json"
+    path.write_text(json.dumps(document(named)))
+    assert tune.main(["check", str(path), "--root", str(bank)]) == EXIT_REFUSED
+    answer = json.loads(capsys.readouterr().out)
+    assert (answer["code"], answer["next"][0]["call"]) == (code, program_call(PRESCRIBER, "status", installed=True))
+
+
+@pytest.mark.parametrize("verb", ["check", "save"])
 def test_cli_refusal_banks_nothing(base, bank, tmp_path, capsys, verb):
     path = tmp_path / "bad.json"
     path.write_text(json.dumps(document(base.fingerprint, {"room": {}, "bass": {**BASS_EXTENSION, "low_boost_db": 99}})))
     args = [verb, str(path), "--root", str(bank)]
     before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
-    assert crossover_prescriber.main(args) == 1
+    assert tune.main(args) == 1
     answer = json.loads(capsys.readouterr().out)
-    assert (answer["status"], answer["detail"]["section"], answer["code"]) == ("refused", "bass", "bass_descriptor_malformed")
+    assert (answer["status"], answer["evidence"]["section"], answer["code"]) == ("refused", "bass", "bass_descriptor_malformed")
+    assert answer["next"][0]["call"] == tune_call("schema", "bass", installed=True)
     assert before == {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
 @pytest.fixture
 def saved_tune(bank):
@@ -722,8 +796,8 @@ def test_bass_compose_uses_saved_layers_without_reviving_old_candidate(bank, sav
         candidate_from_applied_profile(topology, applied), root=bank,
     ).fingerprint
     bass.write_text(json.dumps(document(base, {"bass": bass_document(bass_packet)})))
-    assert crossover_prescriber.main([
-        "compose", str(bass), "--root", str(bank), "--round", str(bass_round),
+    assert tune.main([
+        "save", str(bass), "--root", str(bank), "--round", str(bass_round),
     ]) == 0
     answer = json.loads(capsys.readouterr().out)
     child = find_banked_candidate(answer["candidate_fingerprint"], root=bank).candidate
@@ -765,8 +839,8 @@ def test_bass_compose_refuses_malformed_descriptor(bank, tmp_path, capsys, descr
     _publish(bank, base)
     path = tmp_path / "bass.json"
     path.write_text(json.dumps(document(base.fingerprint, {"bass": descriptor})))
-    assert crossover_prescriber.main([
-        "compose", str(path), "--root", str(bank),
+    assert tune.main([
+        "save", str(path), "--root", str(bank),
     ]) == 1
     answer = json.loads(capsys.readouterr().out)
     assert answer["code"] == code
@@ -878,7 +952,7 @@ def test_whole_graph_proof_refusal_banks_nothing(base, bank, tmp_path, monkeypat
     monkeypatch.setattr(candidate_parts, "prove_candidate_config", refuse)
     path = tmp_path / "prescription.json"
     path.write_text(json.dumps(document(base.fingerprint)))
-    assert crossover_prescriber.main(["compose", str(path), "--root", str(bank)]) == 1
+    assert tune.main(["save", str(path), "--root", str(bank)]) == 1
     assert json.loads(capsys.readouterr().out)["code"] == "composed_graph_invalid"
     assert len(banked_candidates(root=bank)) == 1
 
@@ -906,14 +980,14 @@ def test_cli_round_evidence_judges_and_banks_one_combined_document(base, bank, t
     })
     path = tmp_path / "prescription.json"
     path.write_text(json.dumps(raw))
-    assert crossover_prescriber.main(["judge", str(path), "--round", str(round_dir), "--root", str(bank)]) == 0
+    assert tune.main(["check", str(path), "--detail", "--round", str(round_dir), "--root", str(bank)]) == 0
     preview = json.loads(capsys.readouterr().out)
     assert set(preview["sections"]) == set(raw["sections"])
     assert "displaced_filters" in preview["sections"]["driver"]
     ceiling = preview["sections"]["topology"]["beaming_ceiling_hz"]
     assert ceiling == (None if diameter is None else pytest.approx(beaming_onset_hz(diameter)))
     assert len(banked_candidates(root=bank)) == 1
-    assert crossover_prescriber.main(["compose", str(path), "--round", str(round_dir), "--root", str(bank)]) == 0
+    assert tune.main(["save", str(path), "--round", str(round_dir), "--root", str(bank)]) == 0
     answer = json.loads(capsys.readouterr().out)
     assert answer["candidate_fingerprint"] == preview["candidate_fingerprint"]
     child = find_banked_candidate(answer["candidate_fingerprint"], root=bank).candidate
@@ -944,11 +1018,11 @@ def test_saved_base_preview_and_invalid_composition_banks_no_child(bank, saved_t
     base_name = "saved" if base_choice == "saved" else publish_authored_candidate(candidate_from_applied_profile(topology, applied), root=bank).fingerprint
     path = tmp_path / "prescription.json"
     path.write_text(json.dumps(document(base_name)))
-    assert crossover_prescriber.main(["judge", str(path), "--root", str(bank)]) == 0
+    assert tune.main(["check", str(path), "--root", str(bank)]) == 0
     assert not {"status", "ok", "code", "error"} & json.loads(capsys.readouterr().out).keys()
     path.write_text(json.dumps(document(base_name, {"bass": {"low_boost_db": 99}})))
-    assert crossover_prescriber.main(["compose", str(path), "--root", str(bank)]) == 1
-    assert json.loads(capsys.readouterr().out)["detail"]["section"] == "bass"
+    assert tune.main(["save", str(path), "--root", str(bank)]) == 1
+    assert json.loads(capsys.readouterr().out)["evidence"]["section"] == "bass"
     assert len(banked_candidates(root=bank)) == 1
 
 
@@ -1086,7 +1160,7 @@ def test_a_refused_rear_calibration_names_its_section(rear_base, section, code):
     assert (caught.value.code, caught.value.section) == (code, "rear_calibration")
 
 
-@pytest.mark.parametrize("verb", ["judge", "compose", "contract"])
+@pytest.mark.parametrize("verb", ["check", "save", "schema"])
 @pytest.mark.parametrize("round_kind,expected,exit_code", [
     ("missing", "round_not_found", 2), ("empty", "round_not_found", 2),
     ("malformed", "evidence_unreadable", 2), ("io", "evidence_unreadable", 2),
@@ -1103,11 +1177,11 @@ def test_cli_names_missing_round_separately_from_read_faults(base, bank, tmp_pat
     elif round_kind == "io":
         def unreadable(_path):
             raise PermissionError()
-        monkeypatch.setattr(crossover_prescriber, "round_inputs", unreadable)
+        monkeypatch.setattr(tune_document, "round_inputs", unreadable)
     args = [verb, "--round", str(round_path)]
-    if verb != "contract":
+    if verb != "schema":
         args += [str(path), "--root", str(bank)]
-    assert crossover_prescriber.main(args) == exit_code
+    assert tune.main(args) == exit_code
     answer = json.loads(capsys.readouterr().out)
-    assert answer["reason" if verb == "contract" else "code"] == expected
+    assert answer["reason" if verb == "schema" else "code"] == expected
     assert len(banked_candidates(root=bank)) == 1

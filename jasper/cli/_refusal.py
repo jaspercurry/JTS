@@ -27,7 +27,7 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Iterable, Iterator, Mapping, Sequence, TypeVar
 
-from jasper.active_speaker.tuning_calls import PRESCRIBER, program_call
+from jasper.active_speaker.tuning_calls import PRESCRIBER, TUNE, program_call
 
 from ._report import render_report
 
@@ -215,7 +215,7 @@ def _tune_record(
     if facts:
         record["evidence"] = facts
     if next_call is None and section:
-        next_call = ((PRESCRIBER, "contract", "--section", str(section)), "prints what this section may hold")
+        next_call = ((TUNE, "schema", str(section)), "prints what this section may hold")
     if next_call is None:
         next_call = next((NEXT_CALLS[one] for one in (code, reason) if one in NEXT_CALLS),
                          ((PRESCRIBER, "status"), "shows where tuning stands and what to do next"))

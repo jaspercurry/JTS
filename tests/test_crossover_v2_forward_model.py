@@ -38,7 +38,9 @@ from jasper.audio_measurement.program_analysis import (
     MeasurementPriors,
     analyze_program_capture,
 )
-from jasper.cli import crossover_prescriber, tune
+from jasper.active_speaker.crossover_v2.refusal_copy import NEXT_CALLS
+from jasper.active_speaker.tuning_calls import program_call, tune_call
+from jasper.cli import tune, tune_document
 from jasper.cli.round_views import ARTIFACT_BY_VIEW
 
 from tests.crossover_v2_fixtures import bank_capture_round, capture_record
@@ -53,6 +55,7 @@ from tests.test_rear_output_foundation import _rear_pair
 from jasper.active_speaker.candidate_bank import find_banked_candidate
 from tests.crossover_v2_banked_round import store_banked_evidence
 from jasper.active_speaker.crossover_v2.prescription_document import judge_prescription_document
+from jasper.active_speaker.crossover_v2.evidence_packet import round_evidence
 from jasper.active_speaker.crossover_v2.round_inputs import round_inputs
 from tests.test_crossover_v2_candidate_republish import _publish
 from tests.test_crossover_v2_driver_prescription import _draft, _document as driver_document
@@ -550,10 +553,9 @@ def emitted_preview(diagnostic_round, tuning_profile, tmp_path):
     (diagnostic_round / "design-draft.json").write_text(json.dumps(_draft()))
     store_banked_evidence(diagnostic_round)
     path = tmp_path / "document.json"
-    argv = ["judge", "--preview", str(path), "--round", str(diagnostic_round), "--set", "old", "--root", str(bank)]
-    args = crossover_prescriber.build_parser().parse_args(argv)
-    args.session_dir = args.round
-    packet = crossover_prescriber._load_packet(args)
+    argv = ["check", str(path), "--preview", "--round", str(diagnostic_round), "--set", "old", "--root", str(bank)]
+    args = tune.build_parser().parse_args(argv)
+    packet = round_evidence(round_inputs(diagnostic_round))
     doc = document(source.fingerprint, {
         "driver": driver_document([{"role": "woofer", **target.linearization["woofer"]["filters"][0]}],
                                   packet, pinned_trim_db={"woofer": -1.0}),
@@ -568,14 +570,17 @@ def test_judge_previews_the_composed_emitted_graph(emitted_preview, capsys, sect
     _, _, doc, argv, args = emitted_preview
     doc["sections"] = {name: doc["sections"][name] for name in sections}
     Path(args.document).write_text(json.dumps(doc))
-    assert crossover_prescriber.main(argv) == 0
+    assert tune.main(argv) == 0
     answer = json.loads(capsys.readouterr().out)
-    assert answer.keys() == {"view", "schema", "subject", "parameters", "section", "sections", "preview", "adopted", "banked"}
+    assert answer.keys() == {"view", "schema", "subject", "parameters", "section", "sections", "out", "bytes", "summary",
+                             "adopted", "banked", "next"}
     assert answer["section"] == "emitted_graph" and answer["sections"] == sorted(sections)
     assert "status" not in answer and answer["adopted"] is False and answer["banked"] is False
-    assert answer["preview"]["kind"] == "jts_capture_prediction"
-    assert all(answer["preview"]["relative_graph"]["usable_bins_by_role"][role] > 0 for role in ("woofer", "tweeter"))
-    summary = answer["preview"]["summary"]
+    preview = json.loads(Path(answer["out"]).read_text())["preview"]
+    assert preview["kind"] == "jts_capture_prediction"
+    assert all(preview["relative_graph"]["usable_bins_by_role"][role] > 0 for role in ("woofer", "tweeter"))
+    summary = answer["summary"]
+    assert summary == preview["summary"]
     assert answer["parameters"] == {"window_ms": summary["window"]["window_ms"],
                                     "band_hz": summary["reconstruction"]["compared_band_hz"]}
 
@@ -584,12 +589,12 @@ def test_preview_matches_the_old_forward_model_exactly(emitted_preview, capsys):
     """Composition adds provenance and filter metadata to identity; compare both paths in-process to avoid platform-dependent float hashes."""
     source, target, doc, argv, args = emitted_preview
     base = find_banked_candidate(source.fingerprint, root=Path(args.root))
-    evidence = crossover_prescriber._document_evidence(args, doc, round_inputs(Path(args.round)))
+    evidence = tune_document._document_evidence(args, doc, round_inputs(Path(args.round)))
     composed = judge_prescription_document(doc, base=base, evidence=evidence)
     assert composed.fingerprint != target.fingerprint
     golden = capture_prediction(Path(args.round), capture_id="old", candidate=target, basis_candidate=source)
-    assert crossover_prescriber.main(argv) == 0
-    preview = json.loads(capsys.readouterr().out)["preview"]
+    assert tune.main(argv) == 0
+    preview = json.loads(Path(json.loads(capsys.readouterr().out)["out"]).read_text())["preview"]
     assert preview["kind"] == "jts_capture_prediction"
     assert preview["summary"]["candidate_id"] == composed.fingerprint
     for key in ("predicted_db", "freqs_hz"):
@@ -622,26 +627,27 @@ def test_preview_refuses_an_unanswerable_document(emitted_preview, capsys, fault
         argv = argv[:3] + argv[7:]
     else:
         doc["sections"][fault] = {}
-    packet = crossover_prescriber._load_packet(args)
+    packet = round_evidence(round_inputs(root))
     for name in ("driver", "blend"):
         doc["sections"][name]["packet_fingerprint"] = packet["packet_fingerprint"]
     Path(args.document).write_text(json.dumps(doc))
-    assert crossover_prescriber.main(argv) == status
+    assert tune.main(argv) == status
     answer = json.loads(capsys.readouterr().out)
-    assert (answer["code"], answer["detail"]["section"]) == (code, section)
+    assert (answer["code"], answer["evidence"]["section"]) == (code, section)
+    # Evidence the round lacks is measured, not written: its next call says how.
+    assert answer["next"][0]["call"].startswith(program_call(*NEXT_CALLS[code][0], installed=True) if code in NEXT_CALLS
+                                                else tune_call("schema", section, installed=True))
     if fault == "wrong-base":
-        assert answer["detail"]["evidence"]["actual_candidate_id"] == target.fingerprint
+        assert answer["evidence"]["actual_candidate_id"] == target.fingerprint
     elif fault == "corrupt-graph":
-        assert answer["detail"]["evidence"]["capture_id"] == "old"
+        assert answer["evidence"]["capture_id"] == "old"
 
 
 def test_a_preview_written_to_a_file_is_one_side_of_compare(emitted_preview, tmp_path, capsys):
     _, _, _, argv, args = emitted_preview
     out = tmp_path / "preview.json"
-    assert crossover_prescriber.main([*argv, "--out", str(out)]) == 0
+    assert tune.main([*argv, "--out", str(out)]) == 0
     answer = json.loads(capsys.readouterr().out)
-    assert answer.keys() == {"view", "schema", "subject", "parameters", "section", "sections", "out", "bytes", "summary",
-                             "adopted", "banked"}
     assert (answer["out"], answer["bytes"]) == (str(out), out.stat().st_size)
     assert json.loads(out.read_text())["schema"] == answer["schema"]
 
@@ -655,7 +661,7 @@ def test_a_preview_written_to_a_file_is_one_side_of_compare(emitted_preview, tmp
 def test_driver_grid_writes_full_previews_but_reports_only_summaries(emitted_preview, tmp_path, capsys):
     _, _, _, argv, _ = emitted_preview
     directory = tmp_path / "variants"
-    assert crossover_prescriber.main([*argv, "--vary", "driver.filters[0].gain=-3,-4", "--out-dir", str(directory)]) == 0
+    assert tune.main([*argv, "--vary", "driver.filters[0].gain=-3,-4", "--out-dir", str(directory)]) == 0
     answer = json.loads(capsys.readouterr().out)
     assert answer["section"] == "emitted_graph"
     assert len(answer["variants"]) == 2
@@ -675,7 +681,7 @@ def test_a_topology_grid_ranks_its_forecast_corners_and_names_each_refused_one(e
     source, _, _, argv, args = emitted_preview
     Path(args.document).write_text(json.dumps(document(source.fingerprint, {
         "topology": {"fc_hz": 1600.0, "order": 4, "basis_artifacts": ["fc.json"]}})))
-    assert crossover_prescriber.main([*argv, "--vary", "topology.fc_hz=1400,1600,2000", "--vary", "topology.order=2,4,8",
+    assert tune.main([*argv, "--vary", "topology.fc_hz=1400,1600,2000", "--vary", "topology.order=2,4,8",
                                       "--out-dir", str(tmp_path / "corners")]) == 0
     answer = json.loads(capsys.readouterr().out)
     rows = answer["variants"]
@@ -709,17 +715,17 @@ def test_preview_resolves_an_exact_take_from_the_set(emitted_preview, capsys, ta
     extra_path.write_text(json.dumps(extra))
     write_manifest(root, groups=[manifest_set([(str(path.relative_to(bundle)), record),
                                               (str(extra_path.relative_to(bundle)), extra)], set_id="old")])
-    packet = crossover_prescriber._load_packet(args)
+    packet = round_evidence(round_inputs(root))
     for section in doc["sections"].values():
         section["packet_fingerprint"] = packet["packet_fingerprint"]
     Path(args.document).write_text(json.dumps(doc))
-    status = crossover_prescriber.main([*argv, *(["--take", take] if take else [])])
+    status = tune.main([*argv, *(["--take", take] if take else [])])
     answer = json.loads(capsys.readouterr().out)
     if take or azimuth:
         assert status == 0
-        assert answer["preview"]["summary"]["basis"]["capture_id"] == (take or "old")
+        assert answer["summary"]["basis"]["capture_id"] == (take or "old")
         assert (answer["subject"]["set_id"], answer["subject"]["take_ids"]) == ("old", [take or "old"])
     else:
         assert status == 1
-        assert (answer["code"], answer["detail"]["section"]) == ("round_take_selection_required", "driver")
-        assert answer["detail"]["evidence"]["set_id"] == "old"
+        assert (answer["code"], answer["evidence"]["section"]) == ("round_take_selection_required", "driver")
+        assert answer["evidence"]["set_id"] == "old"

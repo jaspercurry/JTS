@@ -11,11 +11,11 @@ import sys
 from typing import NoReturn, Sequence
 
 from jasper.active_speaker.tuning_calls import TUNE
-from jasper.cli import round_views
+from jasper.cli import round_views, tune_document
 from jasper.cli._refusal import EXIT_UNREADABLE, ArgumentRefused, failed, refuse_unreadable, tune_answers
 from jasper.cli.round import refuse_unreadable_state
 
-AUTHORITY_TIER = "advisory (`view` reads rounds; the analysis views save artifacts)"
+AUTHORITY_TIER = "advisory (`view`, `schema` and `check` read; the analysis views save artifacts; `save` banks a tune)"
 
 
 class _Parser(argparse.ArgumentParser):
@@ -43,9 +43,10 @@ class _Parser(argparse.ArgumentParser):
 
 
 def build_parser(*, resolve_rounds: bool = True) -> argparse.ArgumentParser:
-    parser = _Parser(prog=TUNE, description="The speaker tuning program: `view` reads measured rounds.")
+    parser = _Parser(prog=TUNE, description="The speaker tuning program: `view` reads measured rounds; `schema`, `check` and `save` write a prescription document.")
     sub = parser.add_subparsers(dest="verb", required=True)
     round_views.add_parser(sub, resolve_rounds=resolve_rounds)
+    tune_document.add_parsers(sub, resolve_rounds=resolve_rounds)
     return parser
 
 
@@ -57,7 +58,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 def _main(argv: Sequence[str] | None) -> int:
     # Resolving a round id reads the round store, which faults for a user the
     # speaker's state is closed to: the guard runs before that parse.
-    args = build_parser(resolve_rounds=False).parse_args(argv)
+    parser = build_parser(resolve_rounds=False)
+    args = parser.parse_args(argv)
+    if args.verb in tune_document.VERBS and (usage := tune_document.usage_error(args)):
+        parser.error(usage)
     again = ((TUNE, *(sys.argv[1:] if argv is None else argv)), "runs the same call as root")
     if (refused := refuse_unreadable_state(args.command, round_views.NO_STATE_VERBS, next_call=again)) is not None:
         return refused
@@ -65,7 +69,7 @@ def _main(argv: Sequence[str] | None) -> int:
         args = build_parser().parse_args(argv)
     except PermissionError as exc:
         return refuse_unreadable(exc, next_call=again)
-    return round_views.run(args)
+    return tune_document.run(args) if args.verb in tune_document.VERBS else round_views.run(args)
 
 
 if __name__ == "__main__":

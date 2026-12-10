@@ -7,18 +7,18 @@ It imports nothing: ``jasper-round list|show`` read their rows, and must list a
 Pi Zero's rounds without loading the view stack (ADR-0226).
 """
 
-#: Keyed by command; a view's omits ``jts-tune view``. A view that writes
+#: Keyed by command; a ``jts-tune`` verb's omits ``jts-tune``, and a view's ``jts-tune view``. A view that writes
 #: an artifact answers under that artifact's row instead (ADR-0344 §4).
 #: ``trial`` answers under ``run``'s rows, and ``run|trial --wait`` under ``wait``'s (ADR-0389).
 ANSWER_SCHEMAS = {
     "view": "jts_view_list/1",
     "speaker-fit": "jts_speaker_fit/1",
     "repeat --set": "jts_repeat/1",
-    "jasper-crossover-prescriber judge": "jts_prescription_judgement/4",
-    "jasper-crossover-prescriber judge --preview": "jts_prescription_preview/4",
-    "jasper-crossover-prescriber judge --preview --vary": "jts_prescription_preview_grid/5",
-    "jasper-crossover-prescriber compose": "jts_prescription_candidate/2",
-    "jasper-crossover-prescriber contract": "jts_prescription_contract/4",
+    "schema": "jts_prescription_contract/5",
+    "check": "jts_prescription_judgement/5",
+    "check --preview": "jts_prescription_preview/4",
+    "check --preview --vary": "jts_prescription_preview_grid/6",
+    "save": "jts_prescription_candidate/3",
     "jasper-crossover-prescriber status": "jts_prescriber_status/6",
     "jasper-round run": "jts_round_run/6",
     "jasper-round run --dry-run": "jts_round_preflight/6",

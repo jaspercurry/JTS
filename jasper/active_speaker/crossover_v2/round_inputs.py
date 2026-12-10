@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Collection, Iterable, Iterator, Mapping, NamedTuple, Sequence
 
+from jasper.platform.id_prefix import ID_AMBIGUOUS, ambiguity, ids_named
 from jasper.platform.json_fields import finite_float, parse_utc_iso
 from jasper.audio_measurement.evidence_reasons import (
     CAPTURE_UNREADABLE_SIDECAR, EVIDENCE_NOT_BANKED, ROOM_NOT_BANKED, SET_REQUIRED, unavailable,
@@ -656,6 +657,16 @@ def resolve_set(
         raise RoundSetRefused("round_set_unknown", set_id=set_id, sets=[row["set_id"] for row in sets])
     row, = matches
     return SetTakes.from_row(row)
+
+
+def named_set_id(inputs: RoundInputs, typed: str) -> str:
+    """The full id of the one set ``typed`` names (:func:`~jasper.platform.id_prefix.ids_named`), for an edge
+    where a set id is typed; a start that names none passes as typed, for :func:`resolve_set` to refuse.
+    Refuses :data:`~jasper.platform.id_prefix.ID_AMBIGUOUS`."""
+    named = ids_named(typed, [row["set_id"] for row in view_sets(read_run_manifest(inputs))])
+    if len(named) > 1:
+        raise RoundSetRefused(ID_AMBIGUOUS, set_id=typed, **ambiguity(named))
+    return named[0] if named else typed
 
 
 def subject(

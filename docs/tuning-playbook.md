@@ -21,7 +21,7 @@ and `packet["bass"]`, one entry per set. A room view run after the bank is not
 the round's evidence; the room contract of a round that banked none answers
 `room_not_banked`. On a round of several sets, name one with `--set`; with none
 named, the room contract answers `set_required` and lists the sets in
-`detail.sets`. In `status` and `judge`, `packet_contracts.contract_current` is
+`detail.sets`. In `status` and `check --detail`, `packet_contracts.contract_current` is
 false when the contracts served now differ from the ones the bank stored.
 Artifact paths remain as fallbacks for failed views. Read `alignment` per pair. After the
 timing block, read each fit's `verdict` and `crossover_band_spread`,
@@ -42,7 +42,7 @@ onset, noise, decay), `group-delay` (phase and group delay by octave, and the
 excess that EQ cannot remove), `decay` (EDT, T20 and T30 by octave: how long
 each octave rings) or `compare` (b minus a in dB: two named takes, two roles of
 one take with side A's named by `--a-role`, one take against its comparand when
-no `--a-*` flag names side A, or a `judge --preview --out` forecast against its
+no `--a-*` flag names side A, or a `check --preview` forecast against its
 trial). `comparand` says how side A was found and `basis` what differs: the
 same-round A/B decides, and an earlier round's take is context.
 Each reads the take's kept impulse through the window its analysis used and
@@ -112,7 +112,7 @@ rest on its `budget.max_gain_db` rail. Measure the composed graph, then stop
 when it answers the question.
 
 Settle structure before response. Decide topology and trims in the same document. Re-derive filters fitted to another alignment (`0203-the-incumbent-tune-retires-recommissioning-is-structure-first.md`).
-`judge --preview <topology-doc> --round <branches/express round> --vary 'topology.fc_hz=<hz>,<hz>' --vary 'topology.order=<n>,<n>' --out-dir <dir>` forecasts each corner and order, and a corner the contract refuses carries its code.
+`check <topology-doc> --preview --round <branches/express round> --vary 'topology.fc_hz=<hz>,<hz>' --vary 'topology.order=<n>,<n>' --out-dir <dir>` forecasts each corner and order, and a corner the contract refuses carries its code.
 The rows come back in `rank` order: `rank` 1 has the smallest `flatness.rms_db`, the forecast's deviation from a flat line over `parameters.rank_band_hz` (ADR-0401).
 A predicted corner makes the shortlist; a trial measures the pick, and the same-round A/B decides.
 
@@ -142,14 +142,14 @@ fits and timing at the mark, and five spots off axis at one sweep per driver,
 in one round (ADR-0435); `baseline_full` adds poses. Room evidence comes
 from a room round (`room/seat`) or a rear seat round (`rear/seat`).
 Write one document with every section the evidence supports.
-`sudo /opt/jasper/.venv/bin/jasper-crossover-prescriber judge --help` shows the document's envelope, and
-`sudo /opt/jasper/.venv/bin/jasper-crossover-prescriber contract --round <dir> --section speaker` prints
+`sudo /opt/jasper/.venv/bin/jts-tune schema --round <dir>` shows the document's envelope and its sections, and
+`sudo /opt/jasper/.venv/bin/jts-tune schema <section> --round <dir>` prints
 each section's schema. Normally omit `alignment`: saved timing carries forward. See Timing
 below for when to include it. A refusal names the crossed bound; correct that field.
 
 A document that states only speaker sections is applied with no preview and no trial by default
 ([ADR-0449](adr/0449-a-speaker-change-applies-without-a-preview-by-default.md)). Preview it only when
-a forecast could change your choice: `judge --preview` reads woofer, tweeter and sum from one take, so
+a forecast could change your choice: `check --preview` reads woofer, tweeter and sum from one take, so
 it needs a `branches/express` take of the document's base
 (`sudo /opt/jasper/.venv/bin/jasper-round run --program branches/express --candidates <base-FP> --wait`),
 and a `speaker/mark` round refuses it as `round_role_not_recorded`. Trial it
@@ -241,7 +241,7 @@ beside the feature that differs between positions is noise or the room, not
 the filter. Near the sweep's low edge, where the level is 10–15 dB down, a
 single take can swing ±4 dB.
 
-`sudo /opt/jasper/.venv/bin/jasper-crossover-prescriber judge --preview` answers limits and predicted
+`sudo /opt/jasper/.venv/bin/jts-tune check --preview` answers limits and predicted
 residual without banking a candidate; `--vary PATH[,PATH]=v1,v2 --out-dir DIR` expands a seed over a grid and previews every variant. It previews bass and room sections on the seat median of a set that played bass and room off (ADR-0421), or a `rear_calibration` section against `--round <pair round>`.
 The in-room preview adds the composed bass's boost and room set to the median; `resolution` says which
 layer is the document's, cleared, or the base's, and `bass_boost_db` is the boost on the residual's grid.
@@ -449,7 +449,7 @@ fitted at 106 Hz without a cardioid dug a −19 dB notch after the cardioid
 had already flattened that peak, while the cuts on the 54–59 Hz room mode
 still earned their place. Refit room after the rear stage changes.
 
-The contract's `seed` (`contract --round <pair round> --section rear`) is a
+The contract's `seed` (`schema rear_calibration --round <pair round> --detail`) is a
 first tune computed from the declared rear woofer spacing and wall gap, with
 its trim from that round's level gap at the mark (ADR-0425). Preview it, vary
 from it only when the preview misses, and trial it at the seat. When the round reads no level gap, the trim is 0 dB
@@ -500,8 +500,8 @@ copy alone is not fair: the rear stage also changes the bass at the mic, so
 the ear judges tone and level, not the pattern. Write a second document
 with `rear_muted: true` and `front.filters` (Peaking or Lowshelf, inside
 the +6 dB chain cap) that put its previewed curve on tune A's from 30 to
-350 Hz at the 0° position (`judge --preview`, `figures.predicted`; `--vary`
-the filter gains), `compose` it, and trial both in ONE round:
+350 Hz at the 0° position (`check --preview`, `figures.predicted`; `--vary`
+the filter gains), `save` it, and trial both in ONE round:
 `sudo /opt/jasper/.venv/bin/jasper-round trial <A fp> --candidates base,<A fp>,<off fp> --wait`. Keep
 the pair when `low_bass` and `band_level_db` agree within about 1 dB at each
 seat.
@@ -526,11 +526,11 @@ Keep the cabinet at its wall.
 1. At the mark, run `sudo /opt/jasper/.venv/bin/jasper-round run --program speaker --wait`.
    Fit and apply the speaker there (no preview and no trial by default). Declare the rear seed's inputs: "Front-to-rear woofer spacing (mm)" under Driver details, and "Cabinet back to wall (m)", "Cabinet depth (m)" and "Toe-in (degrees)" in the placement form; while one is missing, a `rear/pair` run refuses `rear_seed_geometry_undeclared` when it opens, before any sound. Then take the pair model, one `rear/pair` take at the mark:
    `sudo /opt/jasper/.venv/bin/jasper-round run --program rear --wait`.
-2. Read the seed: `contract --round <pair-round> --section rear` carries it as `seed`, or a gap that names why there is none and is not a document to copy. Preview it, with no sound:
-   `sudo /opt/jasper/.venv/bin/jasper-crossover-prescriber judge --preview <seed-doc> --round <pair-round>`.
+2. Read the seed: `schema rear_calibration --round <pair-round> --detail` carries it as `seed`, or a gap that names why there is none and is not a document to copy. Preview it, with no sound:
+   `sudo /opt/jasper/.venv/bin/jts-tune check <seed-doc> --preview --round <pair-round>`.
    Only if it misses, add `--vary '<path>=<value>,<value>' --out-dir <variants-dir>` and take the best variant.
    Compose it (its `base` is `saved`):
-   `sudo /opt/jasper/.venv/bin/jasper-crossover-prescriber compose <doc> --round <pair-round>`.
+   `sudo /opt/jasper/.venv/bin/jts-tune save <doc> --round <pair-round>`.
 3. Trial it at the seats: `sudo /opt/jasper/.venv/bin/jasper-round trial <seed-fp> --wait` plays `rear/seat`,
    the base and the seed at three seats with bass and room off. On a first build the base plays no rear
    stage, so it is the rear-off reference. On a re-tune the base plays the applied rear stage: for a rear-off
@@ -543,7 +543,7 @@ Keep the cabinet at its wall.
    (#6227 B3b, staleness per set) keeps it current after the apply. Join the chosen candidate to
    `packet["sets"]` by `candidate_id`, then to `packet["room"]` and `packet["bass"]` by `set_id`. Write the
    in-room document (room, and bass if wanted; its `base` is `saved`), then preview and compose it on that set:
-   `sudo /opt/jasper/.venv/bin/jasper-crossover-prescriber compose <room-doc> --round <seat-round> --set <chosen-set-id>`.
+   `sudo /opt/jasper/.venv/bin/jts-tune save <room-doc> --round <seat-round> --set <chosen-set-id>`.
    When rear off won, the in-room round first measures the speaker as applied
    (`sudo /opt/jasper/.venv/bin/jasper-round run --program room --wait`); compose on its base set.
 5. Trial it: `sudo /opt/jasper/.venv/bin/jasper-round trial <document-fp> --wait`.

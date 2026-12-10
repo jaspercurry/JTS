@@ -33,7 +33,7 @@ from jasper.audio_measurement.room_boundary import (
     ROOM_BOUNDARY_MIN_HZ,
     room_ceiling_hz,
 )
-from jasper.cli import crossover_prescriber, round_views
+from jasper.cli import round_views, tune_document
 from jasper.cli import tune
 from jasper.cli.round_views import room
 from jasper.cli.round_views._common import resolve_set
@@ -399,7 +399,7 @@ def test_room_median_digest_tracks_only_the_measured_section(room_round, capsys,
     if change == "median":
         after["median"]["median_db"][0] += 1.0
         path.write_text(json.dumps(after))
-    median, read_digest = crossover_prescriber._room_median(path)
+    median, read_digest = tune_document._bound_room_median(path)
     assert (read_digest == digest) is (change != "median")
     prescription = _document(sha256=digest, filters=[{"freq": 33.0, "q": 3.0, "gain": -1.0}])
     kwargs = dict(room_median=median, room_median_sha256=read_digest, round_id="round-7", sides=("mono",))

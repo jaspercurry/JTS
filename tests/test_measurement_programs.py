@@ -249,7 +249,8 @@ def test_every_programs_prompt_is_one_template_that_lists_the_declared_component
         run_line, = [line for line in prompt.splitlines() if line.startswith("Run: ")]
         prompt = prompt.replace(f"{run_line}\n", "")
         for value, blank in ((row.title, "<title>"), (row.description, "<description>"),
-                             (f"--program {row.purpose}", "--program <p>"), (f"--section {row.purpose}", "--section <p>")):
+                             (f"--program {row.purpose}", "--program <p>"),
+                             (f"schema {_first_section(row.purpose)}", "schema <s>")):
             assert value in prompt
             prompt = prompt.replace(value, blank)
         templates.add(prompt)
@@ -265,6 +266,10 @@ def test_a_stereo_pairs_outputs_are_named_apart_and_it_offers_no_one_driver_pres
     binding = th.build_tuning_handoff_binding(draft, cc.build_commissioning_view(topology, design_draft=draft))
     assert ([component["target_id"] for component in binding["components"]], binding["one_driver_presets"]) == (
         ["left:full_range", "right:full_range"], [])
+
+
+def _first_section(program: str) -> str:
+    return next(row.sections[0].name for row in mp.PROGRAM_DOCUMENT_ORDER if row.purpose == program)
 
 
 @pytest.mark.parametrize("room_round", [None, {"round_dir": _ROUND_DIR, "set_id": "seat-set"}],
@@ -289,10 +294,10 @@ def test_the_prompt_points_at_status_the_catalog_and_the_contract(program, round
                           args.get("round"), args.get("set")))
     on = (design["round_dir"], design["set_id"]) if design else (round_dir, None)
     assert [call for call in calls if call[0] != round_cli.PROG] == [
-        *(((crossover_prescriber.PROG, "judge", None, *on), (crossover_prescriber.PROG, "compose", None, *on))
+        *(((tuning_calls.TUNE, "check", None, *on), (tuning_calls.TUNE, "save", None, *on))
           if design else ()),
         (crossover_prescriber.PROG, "status", None, None, None), (tuning_calls.TUNE, "view", program, None, None),
-        (crossover_prescriber.PROG, "contract", program, *on)]
+        (tuning_calls.TUNE, "schema", _first_section(program), *on)]
     if program in (mp.PURPOSE_ROOM, mp.PURPOSE_BASS):
         assert [call[1] for call in calls if call[0] == round_cli.PROG] == ["trial" if design else "run"]
 

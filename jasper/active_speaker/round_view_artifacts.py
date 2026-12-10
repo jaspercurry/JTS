@@ -20,7 +20,7 @@ from .measurement_programs import (
 from .frequency_view import FREQUENCY_VIEW_FILENAME, SCHEMA as FREQUENCY_VIEW_SCHEMA
 from .crossover_v2.evidence_packet.offline_reads import CLASSIFICATION_ARTIFACT, HARMONICS_ARTIFACT
 from .crossover_v2.round_inputs import REAR_ARTIFACT, ROOM_ARTIFACT, RoundInputs, banked_round_of, recent_round_sessions
-from .tuning_calls import PRESCRIBER as _PRESCRIBER, ROUND, tune_call
+from .tuning_calls import PRESCRIBER as _PRESCRIBER, ROUND, TUNE, tune_call
 
 PROG = tune_call("view")
 TAKES_THIS_ROUND = "<this-round>"
@@ -131,7 +131,7 @@ ARTIFACT_BY_VIEW: dict[str, CatalogRow] = {
                           schema="jts_compare/3", per_take=True,
         question="How does take B differ from take A, or from a forecast, through one window and smoothing?",
         needs=("two takes by their ids, from one round or two; one take and its comparand (no --a-* flag); "
-               "or one take and a judge --preview --out forecast"),
+               "or one take and a check --preview forecast"),
         avoid="more than two sides; frequency overlays whole rounds",
         answer_fields=("bands", "basis", "bins", "comparand", "level_offset_db", "max_abs_db", "max_abs_hz",
                        "mean_abs_db", "relative_arrival_ms", "rms_db", "same_recording")),
@@ -214,7 +214,7 @@ ARTIFACT_BY_VIEW: dict[str, CatalogRow] = {
                            programs=(PURPOSE_REAR,), schema="jts_rear_fit/1", per_take=True,
         question="Which rear branches realize an acoustic rear/front target on one pair take's two woofers?",
         needs="one rear/pair take (each woofer alone at one pose) and an acoustic_targets rear calibration document",
-        avoid="a ready tune: it writes a muted seed, and its answer names the judge --preview call that unmutes it",
+        avoid="a ready tune: it writes a muted seed, and its answer names the check --preview call that unmutes it",
         answer_fields=("document", "preview", "suppression")),
     # The banker writes this view; agents read it in packet["rear"].
     "rear": CatalogRow(REAR_ARTIFACT, producer="jasper-round wait", programs=(PURPOSE_REAR,), bookkeeping=(PURPOSE_REAR,),
@@ -243,28 +243,27 @@ CATALOG: dict[str, CatalogRow] = {
         needs="one speaker/mark set with each driver's take at the mark (per_driver)",
         avoid="a set with no per-driver take at the mark",
         answer_fields=("alignment", "boost_evidence", "linearization", "set_id", "take_id", "trim_decision")),
-    f"{_PRESCRIBER} judge --preview": CatalogRow(argv=("<document.json>", "--round", TAKES_THIS_ROUND, "--set", "<set-id>"),
-                                                 programs=_PREVIEW_PROGRAMS,
-                                                 schema=ANSWER_SCHEMAS[f"{_PRESCRIBER} judge --preview"],
+    f"{TUNE} check --preview": CatalogRow(argv=("<document.json>", "--round", TAKES_THIS_ROUND, "--set", "<set-id>"),
+                                          programs=_PREVIEW_PROGRAMS, schema=ANSWER_SCHEMAS["check --preview"],
         question="What would a prescription document's sections do, predicted from a round without playing?",
         needs="a document and its round: branches/express for driver, blend or topology, a room/seat or rear/seat "
               "set that played no bass or room layer for bass and room, rear/pair for rear",
-        avoid="checking a document's gates; judge without --preview does that",
-        answer_fields=("adopted", "banked", "compiled_stage", "preview", "program_charge_db", "section", "sections")),
-    f"{_PRESCRIBER} judge --preview --vary": CatalogRow(
+        avoid="checking a document's gates; check without --preview does that",
+        answer_fields=("adopted", "banked", "extremes", "next", "positions", "program_charge_db", "section", "sections", "summary")),
+    f"{TUNE} check --preview --vary": CatalogRow(
         argv=("<path=value,value>", "<document.json>", "--round", TAKES_THIS_ROUND, "--set", "<set-id>", "--out-dir", "<dir>"),
-        programs=_PREVIEW_PROGRAMS, schema=ANSWER_SCHEMAS[f"{_PRESCRIBER} judge --preview --vary"],
+        programs=_PREVIEW_PROGRAMS, schema=ANSWER_SCHEMAS["check --preview --vary"],
         question="How does a preview change over a grid of a document's values, and which topology corners "
                  "forecast flattest, without playing?",
-        needs="what judge --preview needs, one --vary axis per parameter, and a directory for the variants",
-        avoid="one document's preview; judge --preview answers that",
-        answer_fields=("adopted", "banked", "section", "variants")),
-    f"{_PRESCRIBER} contract": CatalogRow(argv=("--round", TAKES_THIS_ROUND, "--section", "<program>"),
-                                          programs=RUNNABLE_PROGRAMS, schema=ANSWER_SCHEMAS[f"{_PRESCRIBER} contract"],
-        question="What may a prescription document write for a program: its schema and bounds, evaluated on a round?",
+        needs="what check --preview needs, one --vary axis per parameter, and a directory for the variants",
+        avoid="one document's preview; check --preview answers that",
+        answer_fields=("adopted", "banked", "next", "section", "variants")),
+    f"{TUNE} schema": CatalogRow(argv=("<section>", "--round", TAKES_THIS_ROUND), programs=RUNNABLE_PROGRAMS,
+                                 schema=ANSWER_SCHEMAS["schema"],
+        question="What may a prescription document write: its sections, or one section's fields, bounds and example?",
         needs="nothing; --round evaluates the bounds on that round",
-        avoid="grading a document; judge checks it against these bounds",
-        answer_fields=("sections",)),
+        avoid="grading a document; check checks it against these bounds",
+        answer_fields=("next", "section", "sections")),
     f"{_PRESCRIBER} status": CatalogRow(argv=(), schema=ANSWER_SCHEMAS[f"{_PRESCRIBER} status"],
         question="Where does tuning stand: applied layers, the last banked rounds and the next program?",
         needs="nothing; a round directory adds its evidence packet",
