@@ -45,8 +45,9 @@ engineer's decision. This ADR does not bring it back.
    corner on a ladder (and each order asked for). A row is the tune that would play if only the crossover
    changed, predicted on the round's own driver curves:
    - each curve is moved to the row's corner by exact filter math, `S·C_row/C_round`. Both transfers come from
-     the one owner of a tune's crossover, each with its own tune's polarity. `C_round` is read from the round's
-     own banked record of the tune it was run with, never from the base;
+     the one owner of a tune's crossover, each with its own tune's polarity. `C_round` is compiled from the
+     design draft that the round ran with (a banked round: its own banked copy; a round that is still open: the
+     current draft), never from the base;
    - the level trims and the timing are the ones the composition would use for a document that changes only
      the `topology` section: the base's trims, and the timing that carries forward, with the delay as the
      speaker plays it (whole samples).
@@ -67,7 +68,7 @@ engineer's decision. This ADR does not bring it back.
    - With no banked gap between the drivers' arrivals, a sum cannot be predicted: the rows keep the travel
      only, and one advisory names the cause.
    - With no kept driver take the call refuses as the driver fit does.
-   - When the round's record of its own tune cannot be read, the call refuses (`evidence_unreadable`).
+   - When that draft is missing, cannot be read or holds no crossover, the call refuses; it never guesses.
 4. **Linear, one spot, on axis.** The table predicts what is linear at the microphone's spot. It says nothing
    about distortion, power handling or the response off axis. Those are measured for the finalists
    (`branches/express`), as before. `check --preview` stays the measured forecast and is not changed here.
