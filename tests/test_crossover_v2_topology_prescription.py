@@ -129,6 +129,13 @@ def test_a_prescription_must_be_a_mapping():
     assert excinfo.value.reason == TOPOLOGY_MALFORMED
 
 
+@pytest.mark.parametrize("ceiling_hz,advised", [(None, []), (LOWER_CEILING_HZ, [FC_REJECT_ABOVE_LOWER_DRIVER_BAND])])
+def test_a_ceiling_only_advises_and_no_ceiling_advises_nothing(ceiling_hz, advised):
+    """ADR-0468: the woofer band's top is advisory, so its absence admits the corner."""
+    pinned = _read(_pin(9000.0), lower_driver_ceiling_hz=ceiling_hz)
+    assert pinned is not None and [advisory.code for advisory in pinned.advisories] == advised
+
+
 def test_the_receipt_carries_kind_and_schema_version():
     """The envelope, on the established shape."""
     pinned = _read(_pin(2400.0))

@@ -39,10 +39,11 @@ from jasper.active_speaker.crossover_v2.round_inputs import (
 )
 from jasper.active_speaker import candidate_bank, candidate_parts, program_headroom
 from jasper.active_speaker.camilla_yaml import ProgramHeadroomExhausted
+from jasper.active_speaker.camilla_yaml.gates import _assert_tweeter_crossover_honours_declared_floor
 from jasper.active_speaker.measured_crossover_candidate import compile_candidate_config
 from jasper.active_speaker.speaker_fit import _fit_vocabularies
 from jasper.active_speaker.profile import ActiveSpeakerPreset
-from jasper.active_speaker.design_draft import design_draft_view
+from jasper.active_speaker.design_draft import build_design_draft, design_draft_view
 from jasper.active_speaker.measurement_bass import BASS_BANDS_HZ
 from jasper.active_speaker.measurement_programs import programs_for_topology
 from jasper.active_speaker.rear_seed import REAR_SEED_GEOMETRY_UNDECLARED
@@ -52,6 +53,7 @@ from tests.crossover_v2_banked_round import store_banked_evidence
 from jasper.audio_measurement import room_limits as limits
 from jasper.bass_extension import dynamic
 from jasper.dsp_control.camilla_config_contract import DEFAULT_SAMPLE_RATE
+from jasper.active_speaker.tuning_calls import tune_call
 from jasper.cli import tune, tune_document
 from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE
 
@@ -66,7 +68,11 @@ from tests.active_speaker_fixtures import (
     REAR_SEED_DRAFT, base_is, bind_role_rows, mono_output_topology, rear_seed_document,
 )
 from jasper.active_speaker.crossover_v2.contract_short import short_section
-from jasper.active_speaker.crossover_v2.prescription_document import SECTION_PROGRAMS
+from jasper.active_speaker.crossover_v2.prescription_document import (
+    SECTION_PROGRAMS, PrescriptionEvidence, judge_prescription_document,
+)
+from jasper.active_speaker.crossover_v2.corner_admissibility import recornered_preset
+from jasper.active_speaker.candidate_bank import BankedCandidate
 from tests.test_rear_output_foundation import _rear_document, _rear_pair
 from tests.test_round_views_rear import _CABINET, _PAIR_LEVEL_GAP_DB, packet_of, pair_round
 from tests.test_active_speaker_measured_crossover_candidate import _candidate
@@ -250,6 +256,62 @@ def test_speaker_limits_come_from_the_declared_hardware_and_round(round_bank):
     assert speaker["topology"]["bounds"]["base"] == {"fc_hz": corner, "order": preset.crossover_regions[0].order}
 
 
+@pytest.mark.parametrize("recommended,bands,preset_floor,floor,woofer_band", [
+    (1800.0, [1500.0], 1800.0, 1800.0, [40, 5000]),
+    (1500.0, [2000.0], 1500.0, 2000.0, [40, 5000]),
+    (None, [1500.0], None, 1500.0, [40, 5000]),
+    (1800.0, [], 1800.0, 1800.0, [40, 5000]),
+    (None, [1500.0], 2500.0, 2500.0, [40, 5000]),
+    (None, [1800.0, 1500.0], None, 1800.0, [40, 5000]),
+    (1800.0, [1500.0], 1800.0, 1800.0, None),
+], ids=["recommended-above-band", "band-above-recommended", "band-only", "recommended-only", "stale-round-draft",
+        "two-tweeter-targets", "no-woofer-band"])
+def test_the_crossover_floor_is_the_higher_of_the_gates_floor_and_the_tweeter_bands(
+        recommended, bands, preset_floor, floor, woofer_band):
+    """ADR-0468: ``schema`` prints the floor the door refuses below, never below the emit gate's (the hard limit)."""
+    box = _active_topology("stereo", "active_2_way")
+    tweeter = {"role": "tweeter", **({"recommended_highpass_hz": recommended} if recommended else {})}
+    woofer = {"role": "woofer", **({"measurement_band_hz": woofer_band} if woofer_band else {})}
+    rows = bind_role_rows(box, [woofer, tweeter])
+    for row, low in zip((row for row in rows if row["role"] == "tweeter"), bands * 2 if len(bands) == 1 else bands):
+        row["measurement_band_hz"] = [low, 20000]
+    raw = _two_way_preset("stereo")
+    raw["drivers"]["tweeter"]["protection_highpass_floor_hz"] = preset_floor
+    preset = ActiveSpeakerPreset.from_mapping(raw)
+    draft = design_draft_view(build_design_draft(box, manual_settings={"drivers": rows}))
+    contract = prescription_contracts(programs=("speaker",), candidate=_candidate(preset=preset).to_dict(),
+                                      draft=draft)["speaker"]["topology"]
+    assert (contract["status"], contract["bounds"]["fc_floor_hz"]) == ("available", floor)
+    assert (contract["advisory_thresholds"]["fc_ceiling_hz"] is None) is (woofer_band is None)
+
+    def door(fc_hz: float) -> str | None:
+        try:
+            topology.read_topology_prescription(
+                {"kind": topology.TOPOLOGY_PRESCRIPTION_KIND, "artifact_schema_version": 1, "fc_hz": fc_hz, "order": 4},
+                declared_floor_hz=contract["bounds"]["fc_floor_hz"],
+                lower_driver_ceiling_hz=contract["advisory_thresholds"]["fc_ceiling_hz"],
+                minimum_slope_db_per_octave=contract["bounds"]["minimum_slope_db_per_octave"],
+                beaming_ceiling_hz=None, way_count=2)
+        except topology.TopologyPrescriptionRefused as exc:
+            return exc.reason
+        return None
+
+    assert (door(floor - 1.0), door(floor)) == (FC_REJECT_BELOW_DECLARED_FLOOR, None)
+    _assert_tweeter_crossover_honours_declared_floor(recornered_preset(preset, fc_hz=floor))
+
+
+def test_a_corner_below_the_floor_is_refused_by_the_door_with_its_numbers(round_bank, tmp_path, capsys):
+    bank, _ = round_bank
+    path = tmp_path / "document.json"
+    path.write_text(json.dumps({"kind": "jts_prescription", "schema": 1, "rationale": "lower", "sections": {
+        "topology": {"fc_hz": 900.0, "order": 4}}}))
+    assert tune.main(["check", str(path), "--round", str(bank)]) == EXIT_REFUSED
+    answer = json.loads(capsys.readouterr().out)
+    assert (answer["code"], answer["failed"], [entry["call"] for entry in answer["next"]]) == (
+        FC_REJECT_BELOW_DECLARED_FLOOR, {"value": 900.0, "limit": 1000.0, "unit": "Hz"},
+        [tune_call("schema", "topology", "--round", bank.name, installed=True)])
+
+
 def measure_take(low_hz: float | None, high_hz: float | None, *, driver: str | None = None) -> dict:
     """A kept MEASURE take whose gated curves bank one trusted band."""
     band = asdict(TrustedBand(low_hz=low_hz, high_hz=high_hz))
@@ -301,22 +363,32 @@ def test_round_context_is_read_once(round_bank, monkeypatch, capsys, surface):
     assert list(reads.values()) == [1, 1]
 
 
-@pytest.mark.parametrize("round_bank,section", [
-    *[(False, section) for section in PLAIN_PROGRAMS],
-    pytest.param(True, "rear", id="cardioid-rear"),
-], indirect=["round_bank"])
-def test_served_contracts_digest_matches_packet_and_status(round_bank, capsys, section):
+@pytest.mark.parametrize("round_bank", [False, True], indirect=True, ids=["plain", "cardioid-rear"])
+def test_the_packet_and_status_give_the_banked_contracts(round_bank, capsys):
     bank, session = round_bank
-    assert tune.main(["schema", "--detail", "--round", str(bank)]) == 0
-    served = json.loads(capsys.readouterr().out)["contracts"]
     packet = build_crossover_evidence_packet(session, driver_draft_path=bank / "design-draft.json")
-    assert packet["contracts"][section] == contract_digests(served)[section]
     assert packet["contracts"] == contract_digests(_contracts(*round_bank))
     assert {"response_format", "driver_response_format"}.isdisjoint(packet)
     assert packet["capture_snr"]["uncertainty"] == CONTRACT_COMMAND
     assert tune.main(["status", "--detail", "--round", str(bank)]) == 0
     status = json.loads(capsys.readouterr().out)
     assert status["contracts"] == packet["contracts"]
+
+
+def test_the_contract_schema_prints_is_the_contract_check_judges(round_bank, monkeypatch, capsys):
+    """On a round whose base is not the round's own tune, both read the base (ADR-0468)."""
+    bank, session = round_bank
+    preset = ActiveSpeakerPreset.from_mapping(_two_way_preset())
+    base = BankedCandidate(_candidate(preset=recornered_preset(preset, fc_hz=2500.0)), "", "", Path())
+    base_is(monkeypatch, base.candidate)
+    assert tune.main(["schema", "--detail", "--round", str(bank)]) == 0
+    served = contract_digests(json.loads(capsys.readouterr().out)["contracts"])
+    judged = judge_prescription_document(
+        {"kind": "jts_prescription", "schema": 1, "sections": {}, "rationale": "none"}, base=base,
+        evidence=PrescriptionEvidence(prescription_sources(round_inputs(bank))), base_profile={},
+    ).analysis["evidence"]["contracts"]
+    assert served == judged
+    assert served["speaker"] != contract_digests(_contracts(*round_bank))["speaker"]
 
 
 def test_contract_without_round_discloses_missing_evidence_and_bass_defaults(capsys, monkeypatch):
