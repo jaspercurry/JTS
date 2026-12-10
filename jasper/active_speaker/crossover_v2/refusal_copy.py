@@ -1261,8 +1261,7 @@ NEXT_CALLS: dict[str, tuple[tuple[str, ...], str]] = {
     evidence_reasons.ROOM_NOT_BANKED: _PRESETS,
     evidence_reasons.TAKE_CURVES_NOT_BANKED: _PRESETS,
     "round_no_captures": _PRESETS,
-    "crossover_below_declared_protection_floor": ((TUNE, "schema", "topology"),
-                                                  "the topology section's bounds, the protected driver's floor among them"),
+    "crossover_below_declared_protection_floor": ((TUNE, "schema", "topology"), "a corner's bounds, the floor among them"),
     REASON_SAVED_TUNE_UNAVAILABLE: ((TUNE, "apply", "--reset", "all"),
                                     "the tune that plays cannot be read (older software saved it): this plays the "
                                     "declared starting tune; the rounds stay"),
