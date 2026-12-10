@@ -45,9 +45,11 @@ from jasper.active_speaker.crossover_v2.round_inputs import (
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverCandidateError
 from jasper.active_speaker.output_contract import classify_output_contract, rear_cabinet_channels
 from jasper.active_speaker.round_view_artifacts import TAKES_THIS_ROUND, CatalogRow, view_rows
-from jasper.active_speaker.tuning_calls import PRESCRIBER, ROUND, TUNE, program_call, tune_call
+from jasper.active_speaker.tuning_calls import ROUND, TUNE, program_call, tune_call
 from jasper.audio_measurement.bundles import BundleError
-from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE, REASON_UNWRITABLE, SET_REQUIRED, EvidenceUnavailable
+from jasper.audio_measurement.evidence_reasons import (
+    REASON_UNREADABLE, REASON_UNWRITABLE, SET_REQUIRED, EvidenceUnavailable, evidence_code,
+)
 from jasper.audio_routes.output_topology_store import load_output_topology
 from jasper.platform.atomic_io import atomic_write_json
 
@@ -64,15 +66,10 @@ _PREVIEW_SCHEMA = ANSWER_SCHEMAS["check --preview"]
 #: A document's top level.
 DOCUMENT = {
     "kind": DOCUMENT_KIND, "schema": 1, "base": ("saved (the applied tune), or a banked tune's fingerprint or a unique start of it; "
-             "with no tune applied, name one that `jasper-crossover-prescriber status` lists"),
+             "with no tune applied, name one that `jts-tune status` lists"),
     "sections": {"<section>": "{...} sets it, null or {} clears it, left out keeps the base's"},
     "rationale": "why, in your words",
 }
-
-def evidence_code(exc: Exception) -> str:
-    """The code an evidence error carries, else ``evidence_unreadable``."""
-    return str(getattr(exc, "code", REASON_UNREADABLE))
-
 
 def _next(*words: str, why: str) -> dict[str, str]:
     """A ``jts-tune`` call as the speaker runs it, and why to make it."""
@@ -97,7 +94,7 @@ def _resolving(args: argparse.Namespace, reason: str) -> NextCall:
     """The call that resolves an unavailable section's ``reason``."""
     if args.round and reason.startswith(_SELECTION_CODES):
         return _show_round(args)
-    return NEXT_CALLS.get(reason, ((PRESCRIBER, "status"), "shows where tuning stands and what to do next"))
+    return NEXT_CALLS.get(reason, ((TUNE, "status"), "shows where tuning stands and what to do next"))
 
 
 def _spelled(call: NextCall) -> dict[str, str]:
@@ -124,7 +121,7 @@ def _cmd_schema(args: argparse.Namespace) -> int:
         first = next((name for name in offered if is_available(section_contract(contracts, name))), None)
         fields = {"document": DOCUMENT, "sections": lines, **({"contracts": contracts} if args.detail else {}),
                   "next": [_next("schema", first, *on, why="one section's fields, bounds and an example"), check] if first
-                  else [_spelled(((PRESCRIBER, "status"), "no section is available here: where tuning stands"))]}
+                  else [_spelled(((TUNE, "status"), "no section is available here: where tuning stands"))]}
     else:
         contract = section_contract(contracts, section)
         usable = is_available(contract)

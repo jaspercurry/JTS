@@ -507,14 +507,14 @@ def contract_currency(inputs: RoundInputs) -> dict[str, Any] | None:
     return {"contract_current": stored == now, "stored": stored, "now": now}
 
 
-def build_round_evidence(inputs: RoundInputs, *, state_path: Path | None = None) -> dict[str, Any]:
+def build_round_evidence(inputs: RoundInputs) -> dict[str, Any]:
     """The packet built from the round's own inputs, as its bank builds it.
 
     Never its flow state or CamillaDSP statefile, which a live session rewrites
-    as it runs; ``state_path`` is a ``status`` what-if's.
+    as it runs.
     """
     return build_crossover_evidence_packet(
-        inputs.session_dir, round_context=inputs, state_path=state_path,
+        inputs.session_dir, round_context=inputs,
         driver_draft_path=inputs.design_draft_path, applied_profile_path=inputs.applied_profile_path,
         repeat_floor_path=inputs.repeat_floor_path, declared_geometry_path=inputs.declared_geometry_path,
     )

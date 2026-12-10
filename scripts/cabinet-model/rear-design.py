@@ -19,7 +19,7 @@ The result leans on the wall: set --wall-gap-m from the room and read the robust
         --live live.yml --out prescription.json
 
 Writes a jts_prescription with the rear unmuted, for a listening trial through the speaker's
-jasper-crossover-prescriber (README.md has the steps). A fitted branch gain above unity is written
+jts-tune (README.md has the steps). A fitted branch gain above unity is written
 as the same flat boost on both rear branches with the front chain at 0 dB (ADR-0327), so the
 woofer/tweeter balance holds and the headroom charge pays for the boost.
 """

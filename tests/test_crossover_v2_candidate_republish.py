@@ -40,12 +40,12 @@ def test_default_candidate_lookup_survives_live_session_retention(bank):
     candidate = _candidate()
     live = _publish(bank, candidate)
     saved = _publish(bank.parent / "campaigns" / "round-1" / "bundle", candidate)
-    assert len(banked_candidates()) == 2
+    assert [row.fingerprint for row in banked_candidates()] == [candidate.fingerprint]
     assert find_banked_candidate(candidate.fingerprint).path == saved
     live.unlink()
     for index in range(65):
         _publish(bank, _candidate(program_id=f"new-{index}"), bundle=f"new-{index:03}")
-    assert len(banked_candidates()) == 64
+    assert len(banked_candidates()) == 66
     assert saved.is_file()
     assert find_banked_candidate(candidate.fingerprint).path == saved
 

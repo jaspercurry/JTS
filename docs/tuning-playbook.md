@@ -2,7 +2,7 @@
 
 ## How to read any round
 
-`sudo /opt/jasper/.venv/bin/jasper-crossover-prescriber status` gives the reading order in its
+`sudo /opt/jasper/.venv/bin/jts-tune status --detail` gives the reading order in its
 `reading_order` field. The [runbook](tuning-operator-runbook.md) is the command
 reference. The [methodology](tuning-methodology.md) explains the science.
 The [doctrine](measurement-loop-doctrine.md) defines roles and physical limits.
@@ -311,7 +311,7 @@ every bass band that overlaps `delta_highpass_hz` to `detector_lowpass_hz`
 A bass section with `low_boost_db` or `reference_level_db` refuses, and a box
 whose applied tune has one parks muted after the deploy (ADR-0381): check each
 box before deploying and apply a tune in the form above first. On a parked box,
-`sudo /opt/jasper/.venv/bin/jasper-round apply` a tune `sudo /opt/jasper/.venv/bin/jasper-crossover-prescriber status` lists, or
+`sudo /opt/jasper/.venv/bin/jasper-round apply` a tune `sudo /opt/jasper/.venv/bin/jts-tune status` lists, or
 compose one with its fingerprint as `base` and a `bass` section in this form,
 then apply that. What reads the saved tune refuses: `sudo /opt/jasper/.venv/bin/jasper-round reset`,
 `"base": "saved"`, a round's base stop and the web's re-apply.

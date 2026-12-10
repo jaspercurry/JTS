@@ -53,7 +53,7 @@ from tests.crossover_v2_banked_round import store_banked_evidence
 from jasper.audio_measurement import room_limits as limits
 from jasper.bass_extension import dynamic
 from jasper.dsp_control.camilla_config_contract import DEFAULT_SAMPLE_RATE
-from jasper.cli import crossover_prescriber, tune, tune_document
+from jasper.cli import tune, tune_document
 from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE
 
 from tests.test_active_speaker_profile import _two_way_preset
@@ -322,7 +322,7 @@ def test_served_contracts_digest_matches_packet_and_status(round_bank, capsys, s
     assert packet["contracts"] == contract_digests(_contracts(*round_bank))
     assert {"response_format", "driver_response_format"}.isdisjoint(packet)
     assert packet["capture_snr"]["uncertainty"] == CONTRACT_COMMAND
-    assert crossover_prescriber.main(["status", str(bank)]) == 0
+    assert tune.main(["status", "--detail", "--round", str(bank)]) == 0
     status = json.loads(capsys.readouterr().out)
     assert status["contracts"] == packet["contracts"]
 

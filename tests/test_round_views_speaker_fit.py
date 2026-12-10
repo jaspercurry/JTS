@@ -54,8 +54,7 @@ from jasper.audio_measurement.program_analysis.model import (
     AlignmentEstimate,
     CrossoverCandidate,
 )
-from jasper.cli import crossover_prescriber, round_views
-from jasper.cli import tune
+from jasper.cli import round_views, tune
 from tests.crossover_v2_banked_round import bank_executor_take, bank_measure_round
 from tests.engine_twin import FakeRecords
 from jasper.active_speaker.crossover_v2.round_inputs import INDEX_FILENAME
@@ -1010,7 +1009,7 @@ def test_banked_speaker_packet_fits_every_selected_pose_and_role(
         assert stats["flatness_rms_db"]["band_hz"] == [f_trusted_floor_hz(.007), 10000]
         assert stats["tilt_db_per_decade"]["below_trusted_floor"] is False
         assert all(row["below_trusted_floor"] == (row["value"] is not None) for row in stats["low_end_means_db"].values())
-    assert crossover_prescriber.main(["status", str(banked.path)]) == 0
+    assert tune.main(["status", "--round", str(banked.path)]) == 0
     assert packet["packet_fingerprint"] == json.loads(capsys.readouterr().out)["packet_fingerprint"]
 
 

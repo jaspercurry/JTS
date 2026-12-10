@@ -7,6 +7,7 @@ each view's and prescriber verb's --help rendered from its rows, and the view li
 every view, or with a round the views that read it."""
 
 import argparse
+from types import SimpleNamespace
 import json
 import shlex
 from pathlib import Path
@@ -19,13 +20,13 @@ from jasper.active_speaker.measurement_programs import PURPOSES, available_prese
 from jasper.active_speaker.round_catalog import round_calls
 from jasper.active_speaker.round_view_artifacts import CATALOG, PROG, READS, READS_LAPTOP, bookkeeping_views
 from jasper.active_speaker.tuning_calls import TUNE, tune_call
-from jasper.cli import crossover_prescriber, round as round_cli, round_views, tune
+from jasper.cli import round as round_cli, round_views, tune
 from tests.crossover_v2_banked_round import bank_seat_round, located_calls
 from tests.run_manifest_fixture import write_manifest
 from tests.test_round_views_rear import packet_of
 
 ROOT = Path(__file__).resolve().parents[1]
-_PARSERS = {TUNE: tune.build_parser(), **{module.PROG: module.build_parser() for module in (crossover_prescriber, round_cli)}}
+_PARSERS = {TUNE: tune.build_parser(), round_cli.PROG: round_cli.build_parser()}
 
 
 def _subcommands(parser: argparse.ArgumentParser) -> argparse._SubParsersAction:
@@ -34,7 +35,7 @@ def _subcommands(parser: argparse.ArgumentParser) -> argparse._SubParsersAction:
 
 _VIEWS = _subcommands(_subcommands(_PARSERS[TUNE]).choices["view"])
 #: The tools whose verbs' --help renders from their rows.
-_VERBS = {PROG: _VIEWS, crossover_prescriber.PROG: _subcommands(_PARSERS[crossover_prescriber.PROG])}
+_VERBS = {PROG: _VIEWS, f"{TUNE} status": SimpleNamespace(choices={"status": _subcommands(_PARSERS[TUNE]).choices["status"]})}
 #: A value each placeholder's parser accepts; any other placeholder takes "value".
 _VALUES = {"<db>": "1", "<start>": "0", "<stop>": "1", "<change>": "candidate", "<program>": "room",
            "<section>": "room"}

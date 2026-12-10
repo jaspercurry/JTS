@@ -1,6 +1,6 @@
 # Active Crossover Builder: product and architecture reference
 
-For a tuning session, `jasper-crossover-prescriber status` gives the reading
+For a tuning session, `jts-tune status --detail` gives the reading
 order in its `reading_order` field. This document explains the crossover's
 product boundary and measurement reasoning.
 [Measurement loop doctrine](measurement-loop-doctrine.md) owns authority;

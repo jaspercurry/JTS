@@ -33,7 +33,7 @@ from jasper.active_speaker.round_view_artifacts import ARTIFACT_BY_VIEW, BOOKKEE
 from jasper.audio_measurement.gating import NEAR_FIELD_EXEMPT
 from jasper.audio_measurement.interference_nulls import FEATURE_MIN_DEEP_POSITIONS
 from jasper.audio_measurement.piston import NEAR_FIELD_MAX_DISTANCE_M
-from jasper.cli import crossover_prescriber, tune
+from jasper.cli import tune
 
 
 @pytest.mark.parametrize("actual,expected", [
@@ -280,7 +280,7 @@ def test_the_prompt_points_at_status_the_catalog_and_the_contract(program, round
     """Where tuning stands, what the agent can ask and what a document may write (#5928 TB6), each
     a call its tool's own parser accepts; the contract evaluates its bounds on the latest round.
     See ADR-0437."""
-    parsers = {tuning_calls.TUNE: tune.build_parser(), crossover_prescriber.PROG: crossover_prescriber.build_parser()}
+    parsers = {tuning_calls.TUNE: tune.build_parser()}
     prompt = th.build_tuning_handoff_prompt(
         {"latest_round_dir": round_dir, "room_round": room_round, "bass_round": room_round}, program)
     design = room_round if program in (mp.PURPOSE_ROOM, mp.PURPOSE_BASS) else None
@@ -296,7 +296,7 @@ def test_the_prompt_points_at_status_the_catalog_and_the_contract(program, round
     assert [call for call in calls if call[1] != "measure"] == [
         *(((tuning_calls.TUNE, "check", None, *on), (tuning_calls.TUNE, "save", None, *on))
           if design else ()),
-        (crossover_prescriber.PROG, "status", None, None, None), (tuning_calls.TUNE, "view", program, None, None),
+        (tuning_calls.TUNE, "status", None, None, None), (tuning_calls.TUNE, "view", program, None, None),
         (tuning_calls.TUNE, "schema", _first_section(program), *on)]
     if program in (mp.PURPOSE_ROOM, mp.PURPOSE_BASS):
         # A design trials its tune by id; a measurement runs the preset the page offers first.

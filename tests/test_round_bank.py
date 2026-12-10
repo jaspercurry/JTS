@@ -29,7 +29,6 @@ from jasper.active_speaker.frequency_reference import band_limited_curve
 from jasper.active_speaker.frequency_view import FrequencyRun, build_frequency_view, frequency_series
 from jasper.active_speaker.crossover_v2 import evidence_packet
 from jasper.active_speaker.crossover_v2.evidence_packet import EVIDENCE_KEY, EVIDENCE_NOT_BANKED
-from jasper.cli import crossover_prescriber
 from jasper.cli import tune
 from jasper.active_speaker.round_bookkeeping import run_bookkeeping
 from jasper.active_speaker.crossover_v2.position_cycle import take_artifact_path
@@ -558,7 +557,7 @@ def test_a_round_answers_with_the_packet_its_bank_stored(tmp_path, monkeypatch, 
         with pytest.raises(RoundViewsError) as refused:
             evidence_packet.round_evidence(round_inputs(banked.path))
         assert refused.value.code == EVIDENCE_NOT_BANKED
-        assert crossover_prescriber.main(["status", str(banked.path)]) == 0
+        assert tune.main(["status", "--detail", "--round", str(banked.path)]) == 0
         status = json.loads(capsys.readouterr().out)
         gaps = (status["declared"], status["banked"], status["banked"]["walk"], status["banked"]["classification"],
                 status["applied"]["from_applied_profile"])
@@ -569,7 +568,7 @@ def test_a_round_answers_with_the_packet_its_bank_stored(tmp_path, monkeypatch, 
     artifacts, _ = round_artifact_dir(round_inputs(later).session_dir)
     (artifacts / "candidate.json").write_text(json.dumps({"alignment": {"delay_us": 125.0}}))
 
-    assert crossover_prescriber.main(["status", str(banked.path)]) == 0
+    assert tune.main(["status", "--detail", "--round", str(banked.path)]) == 0
     status = json.loads(capsys.readouterr().out)
     assert status["packet_fingerprint"] == packet["packet_fingerprint"] is not None
     assert status["contracts"] == packet[EVIDENCE_KEY]["contracts"]
@@ -596,11 +595,10 @@ def test_a_banked_round_says_whether_its_stored_contracts_are_current(tmp_path, 
     document.write_text(json.dumps({"kind": "jts_prescription", "schema": 1, "base": base.fingerprint,
                                     "rationale": "none", "sections": {}}))
     named = banked.path if named_by == "bank" else round_inputs(banked.path).session_dir
-    main = crossover_prescriber.main if verb == "status" else tune.main
-    argv = ["status", str(named)] if verb == "status" else [
+    argv = ["status", "--detail", "--round", str(named)] if verb == "status" else [
         "check", str(document), "--detail", "--round", str(named), "--root", str(root)]
 
-    assert main(argv) == 0
+    assert tune.main(argv) == 0
     assert json.loads(capsys.readouterr().out)["packet_contracts"] == {
         "contract_current": not stale, "stored": packet[EVIDENCE_KEY]["contracts"], "now": now}
 
@@ -619,13 +617,11 @@ def test_a_prescriber_verb_takes_a_banked_round_by_its_id_as_by_its_directory(tm
     document = tmp_path / "prescription.json"
     document.write_text(json.dumps({"kind": "jts_prescription", "schema": 1, "base": base.fingerprint,
                                     "rationale": "none", "sections": {}}))
-    argv = {"schema": ["schema", "--round"], "status": ["status"],
+    argv = {"schema": ["schema", "--round"], "status": ["status", "--round"],
             "check": ["check", str(document), "--root", str(root), "--round"]}[verb]
-    main = crossover_prescriber.main if verb == "status" else tune.main
-
     answers = []
     for ref in (banked.path.name, str(banked.path)):
-        assert main([*argv, ref]) == 0
+        assert tune.main([*argv, ref]) == 0
         answers.append(json.loads(capsys.readouterr().out))
 
     assert answers[0] == answers[1]

@@ -4,8 +4,7 @@
 """The tuning tool catalog (ADR-0393), and the round artifacts with the command that makes each."""
 from __future__ import annotations
 
-from pathlib import Path
-from typing import Any, NamedTuple
+from typing import NamedTuple
 from jasper.audio_measurement.evidence_reasons import (
     REASON_REFUSED as REASON_REFUSED,
     REASON_UNREADABLE as REASON_UNREADABLE,
@@ -19,8 +18,8 @@ from .measurement_programs import (
 )
 from .frequency_view import FREQUENCY_VIEW_FILENAME, SCHEMA as FREQUENCY_VIEW_SCHEMA
 from .crossover_v2.evidence_packet.offline_reads import CLASSIFICATION_ARTIFACT, HARMONICS_ARTIFACT
-from .crossover_v2.round_inputs import REAR_ARTIFACT, ROOM_ARTIFACT, RoundInputs, banked_round_of, recent_round_sessions
-from .tuning_calls import PRESCRIBER as _PRESCRIBER, ROUND, TUNE, tune_call
+from .crossover_v2.round_inputs import REAR_ARTIFACT, ROOM_ARTIFACT
+from .tuning_calls import ROUND, TUNE, tune_call
 
 PROG = tune_call("view")
 TAKES_THIS_ROUND = "<this-round>"
@@ -264,13 +263,19 @@ CATALOG: dict[str, CatalogRow] = {
         needs="nothing; --round evaluates the bounds on that round",
         avoid="grading a document; check checks it against these bounds",
         answer_fields=("next", "section", "sections")),
-    f"{_PRESCRIBER} status": CatalogRow(argv=(), schema=ANSWER_SCHEMAS[f"{_PRESCRIBER} status"],
-        question="Where does tuning stand: applied layers, the last banked rounds and the next program?",
-        needs="nothing; a round directory adds its evidence packet",
+    f"{TUNE} status": CatalogRow(argv=(), schema=ANSWER_SCHEMAS["status"],
+        question="Where does tuning stand: each stage's last round, the applied tune, the base a document can name, "
+                 "the declared drivers and the next calls?",
+        needs="nothing; --round reads that round's evidence packet instead",
         avoid=f"a round's measured results; {PROG} --round lists the views that read them",
-        answer_fields=("applied", "banked", "context_error", "contracts", "declared", "driver_caps_live", "last_banked",
-                       "latest_agent_note", "next", "next_commands", "packet_contracts",
-                       "packet_fingerprint", "reading_order", "recent_rounds", "selected_round", "speaker")),
+        answer_fields=("base", "context_error", "declared", "next", "notes", "speaker", "stages", "tune")),
+    f"{TUNE} status --rounds": CatalogRow(argv=("--program", "<program>"), programs=RUNNABLE_PROGRAMS,
+                                          schema=ANSWER_SCHEMAS["status --rounds"],
+        question="Which rounds are banked, newest first, with their preset, layout, age, result, and whether they "
+                 "measured the applied tune?",
+        needs="nothing; --program narrows the list to one program's rounds",
+        avoid="one round's evidence; status --round reads it",
+        answer_fields=("next", "rounds", "truncated")),
     f"{ROUND} list": CatalogRow(argv=("--program", "<program>"), programs=RUNNABLE_PROGRAMS,
                                  schema=ANSWER_SCHEMAS[f"{ROUND} list"],
         question="Which rounds are banked, newest first, with their preset, result and applied identity?",
@@ -305,28 +310,6 @@ def view_rows(view: str, prog: str = PROG) -> dict[str, CatalogRow]:
     """The catalog rows of one subcommand of ``prog`` (``jts-tune view`` unless named), by command, one per mode it answers in."""
     words = [*prog.split(), view]
     return {command: row for command, row in CATALOG.items() if command.split()[:len(words)] == words}
-
-
-def context_artifacts(inputs: RoundInputs, round_dir: Path) -> dict[str, Any]:
-    """Paths and sizes only; optional agent prose never becomes measurement data."""
-    bundles = recent_round_sessions(inputs.session_dir)
-    latest_note = next((
-        path
-        for bundle in bundles
-        for path in dict.fromkeys((
-            (banked_round_of(bundle) or bundle) / "agent_notes.md",
-            bundle / "agent_notes.md",
-        ))
-        if path.is_file()
-    ), None)
-    return {
-        key: {
-            "path": str(path) if path else None,
-            "present": path is not None and path.is_file(),
-            "bytes": path.stat().st_size if path and path.is_file() else None,
-        }
-        for key, path in (("latest_agent_note", latest_note),)
-    }
 
 
 def bookkeeping_views(purposes: tuple[str, ...]) -> tuple[tuple[str, bool, bool], ...]:

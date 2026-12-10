@@ -396,11 +396,6 @@ def topology_prescription_response_format() -> dict[str, Any]:
             "clamped to a legal corner and never partially applied"
         ),
         "authority": TOPOLOGY_AUTHORITY_OPERATOR_PINNED,
-        "authority_detail": (
-            "a pinned corner is an operator's choice, not a measured ranking: "
-            "judge --preview --vary ranks corners by a forecast to make a "
-            "shortlist (ADR-0401), and only a trial measures one"
-        ),
         "fields": {
             "kind": (
                 f"required, must be exactly {TOPOLOGY_PRESCRIPTION_KIND!r}"
