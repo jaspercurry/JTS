@@ -29,10 +29,15 @@ The same contract read the advisory ceiling (the top of the lower driver's band)
    A target that declares none adds nothing. When no target declares one, the role has no minimum slope, as
    before.
 2. **No reader takes the last target.** The topology contract reads each limit of a role across all of the
-   role's targets: the minimum slope by rule 1, and the advisory ceiling as the lowest top edge, which is what
-   the band owner already gives (ADR-0462 rule 4).
-3. **This only adds refusals.** For a role with one target, or with targets that declare the same slope, no
-   result changes. No order that was refused is now admitted.
+   role's targets: the minimum slope by rule 1, and the advisory ceiling from the owner of a role's band
+   ([ADR-0462](0462-the-protection-floor-is-judged-on-what-the-boosts-do-below-it.md) rule 4): the lowest top
+   edge of the woofer's targets, lowered to a declared low-pass. When the band of one woofer target cannot be
+   read there is no ceiling, and the section stays available
+   ([ADR-0468](0468-the-contract-that-schema-prints-is-the-contract-that-check-judges.md) rule 4).
+3. **This only adds refusals.** No order that was refused is now admitted. For a role with one target, or with
+   targets that declare the same slope, no refusal changes. The ceiling is an advisory and refuses nothing: it
+   can start lower than before, also for one target, when the woofer declares a low-pass below the top of its
+   band.
 4. **Where it is enforced does not change.** The door refuses, with both numbers, as before. The emit gate and
    `apply` do not read the slope, as before. A tune that already plays a shallower order on such a speaker keeps
    playing; the limit meets it when a document next writes the `topology` section.
