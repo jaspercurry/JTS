@@ -105,7 +105,7 @@ def test_contracts_publish_only_the_boxes_programs(round_bank, monkeypatch, caps
         assert set(json.loads(capsys.readouterr().out)["contracts"]) == set(programs)
         assert tune.main(["schema", "rear_calibration", *args]) == (EXIT_OK if rear else EXIT_REFUSED)
         answer = json.loads(capsys.readouterr().out)
-        assert answer.get("reason") == (None if rear else "prescription_section_unavailable")
+        assert answer.get("code") == (None if rear else "prescription_section_unavailable")
     packet = build_crossover_evidence_packet(session, driver_draft_path=draft_path)
     monkeypatch.setattr(rear_cal, "MAX_ALLPASS_Q", rear_cal.MAX_ALLPASS_Q + 1)
     changed = prescription_contracts(programs=programs, candidate=candidate)

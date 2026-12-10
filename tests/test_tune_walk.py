@@ -18,8 +18,9 @@ from jasper.active_speaker.bundles import SESSIONS_DIR_ENV
 from jasper.active_speaker.tuning_calls import BIN, TUNE
 from jasper.audio_routes.output_topology_store import save_output_topology
 from jasper.cli import tune
-from tests.active_speaker_fixtures import _full_range_mono, _full_range_stereo
+from tests.active_speaker_fixtures import _full_range_mono, _full_range_stereo, mono_output_topology, standard_design_draft
 from tests.test_tune_fit import _FEATURED, _bank_room_round
+from tests.test_tune_fit_driver import SHAPES, _driver_round
 from tests.test_tune_status import _declare_setup
 
 #: The placeholder a ``next`` call leaves for the file the agent names.
@@ -63,10 +64,20 @@ class _Walk:
         return self.call(words[2:])
 
 
-def test_a_first_room_session_walks_to_a_banked_tune_by_next_alone(tmp_path, monkeypatch, capsys):
-    _speaker(tmp_path, monkeypatch, _full_range_mono())
-    _bank_room_round(tmp_path, _FEATURED)
-    walk = _Walk(capsys, tmp_path / "work" / "room.json")
+def _first_speaker_round(tmp_path: Path) -> None:
+    (tmp_path / "draft.json").write_text(json.dumps(standard_design_draft(mono_output_topology())))
+    _driver_round(tmp_path, [SHAPES])
+
+
+@pytest.mark.parametrize(("stage", "topology", "first_round"), [
+    ("speaker", mono_output_topology, _first_speaker_round),
+    ("room", _full_range_mono, lambda tmp_path: _bank_room_round(tmp_path, _FEATURED)),
+])
+def test_a_first_session_walks_to_a_banked_tune_by_next_alone(stage, topology, first_round, tmp_path, monkeypatch,
+                                                               capsys):
+    _speaker(tmp_path, monkeypatch, topology())
+    first_round(tmp_path)
+    walk = _Walk(capsys, tmp_path / "work" / f"{stage}.json")
 
     status = walk.call(["status"])
     walk.next("facts")
@@ -76,7 +87,7 @@ def test_a_first_room_session_walks_to_a_banked_tune_by_next_alone(tmp_path, mon
     saved = walk.next("save")
 
     assert walk.verbs == ["status", "facts", "fit", "fit", "check", "save"]
-    assert (status["base"]["source"], status["stages"]["room"]["stale"]) == ("declared", False)
+    assert (status["base"]["source"], status["stages"][stage]["stale"]) == ("declared", False)
     assert [shlex.split(one["call"])[2] for one in saved["next"]] == ["measure", "apply"]
 
 

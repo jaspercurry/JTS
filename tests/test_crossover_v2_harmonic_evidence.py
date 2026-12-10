@@ -436,7 +436,7 @@ def test_a_take_banked_before_its_reading_refuses_the_view_by_that_field(banked_
 
     assert tune.main(["view", "distortion", str(bundle), "--out", str(tmp_path / "harmonics.json")]) == EXIT_REFUSED
     answer = json.loads(capsys.readouterr().out)
-    assert (answer["reason"], answer["evidence"]["field"]) == (TAKE_CURVES_NOT_BANKED, "analysis.distortion")
+    assert (answer["code"], answer["evidence"]["field"]) == (TAKE_CURVES_NOT_BANKED, "analysis.distortion")
 
 
 @pytest.mark.parametrize("provenance,drive", [

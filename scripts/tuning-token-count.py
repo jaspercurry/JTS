@@ -25,7 +25,6 @@ import json
 import os
 import sys
 import tempfile
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -40,7 +39,7 @@ STEPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("docs measurement", ("cli", "jasper.cli.tune", "docs", "measurement")),
     ("round facts", ("cli", "jasper.cli.tune", "facts", "--round", "{round_id}")),
     ("docs speaker", ("cli", "jasper.cli.tune", "docs", "speaker")),
-    ("fit driver", ("cli", "jasper.cli.tune", "fit", "driver", "--round", "{round}", "--base", "{base}")),
+    ("fit driver", ("cli", "jasper.cli.tune", "fit", "driver", "--round", "{round}")),
     ("schema driver", ("cli", "jasper.cli.tune", "schema", "driver", "--round", "{round}")),
     ("check", ("cli", "jasper.cli.tune", "check", "{document}", "--round", "{round}")),
 )
@@ -60,26 +59,24 @@ _FIXTURE_ENV = {
 }
 
 
-def _document(base: str) -> dict[str, Any]:
-    """The minimal valid document every run judges."""
-    return {"kind": "jts_prescription", "schema": 1, "base": base, "rationale": "none", "sections": {}}
+def _document() -> dict[str, Any]:
+    """The minimal valid document every run judges, on the base a call takes (ADR-0465)."""
+    return {"kind": "jts_prescription", "schema": 1, "base": "saved", "rationale": "none", "sections": {}}
 
 
-def build_fixture(root: Path) -> tuple[Path, str]:
-    """Bank one speaker round with a kept driver take under ``root``; answer its directory and a judgeable base."""
-    from jasper.active_speaker.candidate_bank import publish_authored_candidate  # lazy: fixture env first
-    from tests.test_active_speaker_measured_crossover_candidate import _candidate
+def build_fixture(root: Path) -> Path:
+    """A speaker with its design saved and nothing applied, and its first round banked under ``root`` with a kept
+    driver take; answer the round's directory."""
+    from tests.active_speaker_fixtures import mono_output_topology, standard_design_draft  # lazy: fixture env first
     from tests.test_tune_fit_driver import SHAPES, _driver_round
 
+    topology = mono_output_topology()
+    (root / _FIXTURE_ENV["JASPER_OUTPUT_TOPOLOGY_PATH"]).write_text(json.dumps(topology.to_dict()))
+    (root / _FIXTURE_ENV["JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE"]).write_text(json.dumps(standard_design_draft(topology)))
     banked, _, _ = _driver_round(root, [SHAPES])
     (root / "active_speaker").mkdir(exist_ok=True)
     (root / "active_speaker/campaigns").symlink_to(root / "campaigns")  # the round's bank, where the CLI reads
-    draft = json.loads(next((root / "round").rglob("design-draft.json")).read_text())
-    (root / _FIXTURE_ENV["JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE"]).write_text(json.dumps(draft))
-    (root / _FIXTURE_ENV["JASPER_OUTPUT_TOPOLOGY_PATH"]).write_text(json.dumps(draft["topology"]))
-    base = publish_authored_candidate(replace(_candidate(), analysis={"measurement_status": "unmeasured"}),
-                                      root=root / "active_speaker/sessions")
-    return banked, base.fingerprint
+    return banked
 
 
 def newest_speaker_round() -> Path:
@@ -136,16 +133,15 @@ def main(argv: list[str] | None = None) -> int:
         if args.live:
             from jasper.identity.reader import resolve_hostname  # lazy: no jasper import before the fixture env is set
 
-            round_dir, base = newest_speaker_round(), "saved"
+            round_dir = newest_speaker_round()
             replacements = {str(root): STATE_ROOT, resolve_hostname(): HOSTNAME}
         else:
             os.environ.update({key: str(root / rel) for key, rel in _FIXTURE_ENV.items()}, JASPER_HOSTNAME=HOSTNAME)
-            round_dir, base = build_fixture(root)
+            round_dir = build_fixture(root)
             replacements = {str(root): STATE_ROOT}
         document = root / "document.json"
-        document.write_text(json.dumps(_document(base)))
-        rows = count({"round": str(round_dir), "round_id": round_dir.name, "document": str(document), "base": base},
-                     replacements)
+        document.write_text(json.dumps(_document()))
+        rows = count({"round": str(round_dir), "round_id": round_dir.name, "document": str(document)}, replacements)
     total = rows[-1]["running_total"]
     if args.json:
         print(json.dumps({"steps": rows, "total_tokens": total}, indent=2))

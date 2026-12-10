@@ -140,7 +140,7 @@ def test_curves_that_cannot_span_the_shoulders_carry_refusal_fields(
 
     assert code == 1
     assert payload["status"] == "refused"
-    assert payload["reason"] == REFUSAL_FC_OUTSIDE_OVERLAP
+    assert payload["code"] == REFUSAL_FC_OUTSIDE_OVERLAP
 
     with pytest.raises(DelayLandscapeError) as refusal:
         compute_landscape(
@@ -162,7 +162,7 @@ def test_a_bundle_with_no_round_refuses_before_it_reads_anything(
 ) -> None:
     code, payload, err = _propose(tmp_path, capsys)
     assert code == 1
-    assert payload["reason"] == "delay_landscape_no_round"
+    assert payload["code"] == "delay_landscape_no_round"
     assert isinstance(payload["detail"], str) and payload["detail"]
 
 
@@ -176,7 +176,7 @@ def test_delay_landscape_counts_separate_driver_takes_without_pairing_them(tmp_p
           take_id="p1_a01")
     code, payload, err = _propose(bundle, capsys)
     assert code == 1
-    assert payload["reason"] == "delay_landscape_no_banked_curves"
+    assert payload["code"] == "delay_landscape_no_banked_curves"
     assert isinstance(payload["detail"], str) and payload["detail"]
     assert payload["evidence"] == {
         "bundle_dir": str(bundle),
@@ -297,7 +297,7 @@ def test_delay_landscape_reads_only_the_common_gate_coverage(tmp_path, capsys):
     _bank(tmp_path, curves=[lower, upper])
     code, payload, _err = _propose(tmp_path, capsys)
     assert code == 1
-    assert payload["reason"] == "shoulder_overlap_excludes_fc"
+    assert payload["code"] == "shoulder_overlap_excludes_fc"
 
 
 @pytest.mark.parametrize("override", [False, True])

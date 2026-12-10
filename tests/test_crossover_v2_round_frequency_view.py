@@ -875,7 +875,7 @@ def test_a_take_is_read_from_its_record_never_its_recording(summed_capture_bundl
     assert [take.record["take_id"] for take in analyzed_measurements(bundle)] == read
     if not read:
         assert tune.main(["view", "frequency", str(bundle), "--out", str(tmp_path / "f.json")]) == EXIT_REFUSED
-        assert json.loads(capsys.readouterr().out)["reason"] == TAKE_CURVES_NOT_BANKED
+        assert json.loads(capsys.readouterr().out)["code"] == TAKE_CURVES_NOT_BANKED
 
 
 def test_a_take_banked_before_its_bass_reading_refuses_the_bass_view_by_that_field(
@@ -894,7 +894,7 @@ def test_a_take_banked_before_its_bass_reading_refuses_the_bass_view_by_that_fie
     write_manifest(bundle, program="bass")
     assert tune.main(["view", "bass", str(bundle)]) == EXIT_REFUSED
     answer = json.loads(capsys.readouterr().out)
-    assert (answer["reason"], answer["evidence"]["field"]) == (TAKE_CURVES_NOT_BANKED, "analysis.bass")
+    assert (answer["code"], answer["evidence"]["field"]) == (TAKE_CURVES_NOT_BANKED, "analysis.bass")
 
 
 def test_a_selected_take_whose_analysis_failed_refuses_the_bass_view_by_name(summed_capture_bundle, tmp_path, capsys):
@@ -906,7 +906,7 @@ def test_a_selected_take_whose_analysis_failed_refuses_the_bass_view_by_name(sum
     assert tune.main(["view", "bass", str(bundle), "--out", str(tmp_path / "bass.json")]) == EXIT_REFUSED
     answer = json.loads(capsys.readouterr().out)
     detail = answer["evidence"]
-    assert (answer["reason"], detail["take_id"], detail["analysis_error"]) == (TAKE_CURVES_NOT_BANKED, "failed", error)
+    assert (answer["code"], detail["take_id"], detail["analysis_error"]) == (TAKE_CURVES_NOT_BANKED, "failed", error)
 
 
 @pytest.mark.parametrize('summed_capture_bundle', [20000, 200], indirect=True)
