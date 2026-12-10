@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from jasper.active_speaker import state_paths
+from jasper.active_speaker.state_paths import DEFAULT_CAMPAIGN_ROOT as SPEAKER_ROOT
 from jasper.active_speaker.tuning_notes import MAX_NOTE_CHARS, NOTE_CHARS, NOTES_FILE, read_notes
 from jasper.cli import _refusal, tune
 
@@ -42,7 +43,8 @@ def test_two_notes_append_two_lines_in_order_in_a_0640_file(folder, capsys):
     assert (second["path"], second["notes"], second["noted"]["chars"]) == (str(path), 2, 32)
     assert second["noted"]["at"] == lines[1].split(" ", 1)[0]
     assert stat.S_IMODE(path.stat().st_mode) == 0o640
-    assert len(json.dumps(second, separators=(",", ":"))) < 400
+    # Measured with the speaker's own path, not the test's longer temp one.
+    assert len(json.dumps({**second, "path": str(SPEAKER_ROOT / NOTES_FILE)}, separators=(",", ":"))) < 400
 
 
 @pytest.mark.parametrize(("text", "failed"), [
