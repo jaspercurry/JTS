@@ -36,7 +36,8 @@ On the one real speaker in reach (four declarations) the two sources give the sa
 ## Decision
 
 1. **One build, on the base.** `schema` and `check` build a section's contract with one function, on the base
-   of ADR-0465. When the base cannot be read, `schema` refuses as `check` does, with the same next call.
+   of ADR-0465. `schema` takes `--base`, as `fit` does, so a document that names a base has a contract that can
+   be printed. When the base cannot be read, `schema` refuses as `check` does, with the same next call.
 2. **The crossover floor in the contract is the number the door refuses below, and it is never below the emit
    gate's floor.** It is the higher of two numbers:
    - the protection floor that the emit gate reads from the base's preset: the gate's own function is called,
@@ -47,7 +48,10 @@ On the one real speaker in reach (four declarations) the two sources give the sa
 
    No corner that the door refused before is admitted now, with the one exception of rule 4.
 3. **The contract shows the base's crossover:** `fc_hz` and `order`. The example in the contract is the base's
-   crossover, so an example that is not edited changes nothing.
+   crossover, so an example that is not edited changes nothing. One case differs: the person raised the
+   tweeter's limit after the base was made, and the base's own corner is now below the floor. The example is
+   still the truth about the base. The door refuses it like any corner below the floor, and the refusal names
+   the floor.
 4. **An advisory number does not gate the section.** With no declared band for the woofer there is no ceiling
    advisory, and the section is available. Before, the door refused every corner in that case. The floor of
    rule 2 still refuses.

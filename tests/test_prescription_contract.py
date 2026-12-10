@@ -72,7 +72,7 @@ from jasper.active_speaker.crossover_v2.prescription_document import (
     SECTION_PROGRAMS, PrescriptionEvidence, judge_prescription_document,
 )
 from jasper.active_speaker.crossover_v2.corner_admissibility import recornered_preset
-from jasper.active_speaker.candidate_bank import BankedCandidate
+from jasper.active_speaker.candidate_bank import BankedCandidate, publish_authored_candidate
 from tests.test_rear_output_foundation import _rear_document, _rear_pair
 from tests.test_round_views_rear import _CABINET, _PAIR_LEVEL_GAP_DB, packet_of, pair_round
 from tests.test_active_speaker_measured_crossover_candidate import _candidate
@@ -262,11 +262,13 @@ def test_speaker_limits_come_from_the_declared_hardware_and_round(round_bank):
     (None, [1500.0, 1500.0], None, 1500.0, [40, 5000]),
     (1800.0, [None, None], 1800.0, None, [40, 5000]),
     (1800.0, [1500.0, None], 1800.0, None, [40, 5000]),
+    (1800.0, [None, 1500.0], 1800.0, None, [40, 5000]),
     (None, [1500.0, 1500.0], 2500.0, 2500.0, [40, 5000]),
     (None, [1800.0, 1500.0], None, 1800.0, [40, 5000]),
     (1800.0, [1500.0, 1500.0], 1800.0, 1800.0, None),
 ], ids=["recommended-above-band", "band-above-recommended", "band-only", "no-tweeter-band",
-        "second-tweeter-band-unreadable", "stale-round-draft", "two-tweeter-targets", "no-woofer-band"])
+        "second-tweeter-band-unreadable", "first-tweeter-band-unreadable", "stale-round-draft", "two-tweeter-targets",
+        "no-woofer-band"])
 def test_the_crossover_floor_is_the_tweeter_band_raised_to_the_gates_floor(
         recommended, bands, preset_floor, floor, woofer_band):
     """ADR-0468: ``schema`` prints the floor the door refuses below, never below the emit gate's (the hard limit).
@@ -386,7 +388,8 @@ def test_the_contract_schema_prints_is_the_contract_check_judges(round_bank, mon
     """On a round whose base is not the round's own tune, both read the base (ADR-0468)."""
     bank, session = round_bank
     preset = ActiveSpeakerPreset.from_mapping(_two_way_preset())
-    base = BankedCandidate(_candidate(preset=recornered_preset(preset, fc_hz=2500.0)), "", "", Path())
+    # Off the midpoint of the round's floor (1000 Hz) and ceiling (4000 Hz), so the example is the base's.
+    base = BankedCandidate(_candidate(preset=recornered_preset(preset, fc_hz=2400.0)), "", "", Path())
     base_is(monkeypatch, base.candidate)
     assert tune.main(["schema", "--detail", "--round", str(bank)]) == 0
     served = contract_digests(json.loads(capsys.readouterr().out)["contracts"])
@@ -396,6 +399,28 @@ def test_the_contract_schema_prints_is_the_contract_check_judges(round_bank, mon
     ).analysis["evidence"]["contracts"]
     assert served == judged
     assert served["speaker"] != contract_digests(_contracts(*round_bank))["speaker"]
+    assert tune.main(["schema", "topology", "--round", str(bank)]) == 0
+    short = json.loads(capsys.readouterr().out)
+    assert short["example"] == short["bounds"]["base"] == {"fc_hz": 2400.0, "order": 4}
+
+
+def test_schema_base_prints_the_contract_check_judges_for_a_document_naming_that_base(round_bank, tmp_path, capsys):
+    """``schema --base`` reads the base a document names, as ``fit --base`` writes it (ADR-0468)."""
+    bank, _ = round_bank
+    root = tmp_path / "tunes"
+    preset = ActiveSpeakerPreset.from_mapping(_two_way_preset())
+    named = publish_authored_candidate(replace(_candidate(preset=recornered_preset(preset, fc_hz=3000.0)),
+                                               analysis={"measurement_status": "unmeasured"}), root=root)
+    assert tune.main(["schema", "--detail", "--round", str(bank), "--base", named.fingerprint[:12],
+                      "--root", str(root)]) == 0
+    served = json.loads(capsys.readouterr().out)["contracts"]
+    document = {"kind": "jts_prescription", "schema": 1, "base": named.fingerprint, "sections": {}, "rationale": "none"}
+    judged = judge_prescription_document(
+        document, base=tune_document._document_base(document, root)[0],
+        evidence=PrescriptionEvidence(prescription_sources(round_inputs(bank))), base_profile={},
+    ).analysis["evidence"]["contracts"]
+    assert contract_digests(served) == judged
+    assert served["speaker"]["alignment"]["bounds"]["fc_hz"] == 3000.0
 
 
 def test_contract_without_round_discloses_missing_evidence_and_bass_defaults(capsys, monkeypatch):

@@ -117,9 +117,11 @@ def _cmd_schema(args: argparse.Namespace) -> int:
         return failed(EXIT_REFUSED, "prescription_section_unavailable", f"this speaker offers no {section} section",
                       evidence={"sections": offered}, next_call=((TUNE, "schema", *on), "the sections offered here"))
     try:
-        base, _ = unnamed_base()
+        base, _ = _document_base({"base": args.base} if args.base else {}, Path(args.root) if args.root else None)
     except PrescriptionDocumentRefused as exc:
         return _document_failure(args, exc)
+    except CandidateBankRefusal as exc:
+        return _document_failure(args, PrescriptionDocumentRefused(exc.code, None, exc.detail))
     # A named section is built alone, so a section it never reads cannot refuse it.
     contracts = base_contracts(sources, base, (SECTION_PROGRAMS[section],) if section else programs)
     check = _next("check", "<document.json>", *on, why="check a document you wrote")
@@ -413,6 +415,9 @@ def add_parsers(sub: argparse._SubParsersAction, *, resolve_rounds: bool = True)
         command.add_argument("--round", metavar="DIR", type=round_type, help=f"the round to read: {_ROUND_DIR_HELP}")
         if verb == "schema":
             add_set_argument(command)
+            command.add_argument("--base", metavar="FINGERPRINT", help="a tune's fingerprint or a unique start of it; "
+                                 "omitted, the document names no base: the applied tune, else the declared tune")
+            command.add_argument("--root", help="tune bank root")
         command.add_argument("--detail", action="store_true", help="the full answer")
         command.set_defaults(command=verb)
         help_from_rows(command, {**_UNCATALOGUED.get(verb, {}), **view_rows(verb, TUNE)}, note="" if verb == "schema" else _DOCUMENT_NOTE)
