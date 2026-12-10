@@ -133,31 +133,21 @@ ALIGNMENT_OK = "ok"
 ALIGNMENT_DELAY_EXCEEDS_SEARCH_WINDOW = "delay_exceeds_search_window"
 
 # --- Joint (polarity, delay) alignment selection ---
-# Coarse search span: +/- one period at Fc, shared by the ripple and summed-fit objectives.
+# The timing fit's coarse search span: +/- one period at Fc.
 ALIGNMENT_FLATNESS_SPAN_PERIODS = 1.0
 ALIGNMENT_FLATNESS_STEP_US = 10.0
 # Point-count cap for bounded CPU: a low Fc widens the step to fit rather
 # than scaling count as 1/Fc. Inactive at Fc >= ~500 Hz.
 ALIGNMENT_FLATNESS_MAX_STEPS = 200
-# Flat-minimum regularization, dB: within this much of the global minimum,
-# keep the SEED pair so an applied alignment does not wander between
-# re-measurements. Deliberately a separate constant from
-# RIPPLE_TRIM_FLAT_MINIMUM_EPSILON_DB so neither silently retunes the other.
-ALIGNMENT_FLAT_MINIMUM_EPSILON_DB = 0.25
 
-ALIGNMENT_ESTIMATED_FLAT_SUM = "flat_sum_estimate"
 ALIGNMENT_COMMITTED_SUMMED_FIT = "summed_fit_committed"
 ALIGNMENT_SAVED_TIMING = "saved_timing"
 TIMING_MEASURED = "measured"
 TIMING_NEEDS_MEASUREMENT = "needs_measurement"
 TIMING_SAVED = "saved"
-TIMING_ESTIMATE = "estimate"
-#: Commitments where the flat-sum objective chose the POLARITY: the ones
-#: :attr:`AlignmentPairSelection.polarity_agrees_with_sum` answers for.
-_FLAT_SUM_POLARITY_OBJECTIVES = frozenset({
-    ALIGNMENT_ESTIMATED_FLAT_SUM,
-    ALIGNMENT_COMMITTED_SUMMED_FIT,
-})
+#: Why a candidate's timing ``needs_measurement`` before any fit ran (``CrossoverCandidate.timing_needs``).
+TIMING_NO_SUMMED_CAPTURE = "no_summed_capture"
+TIMING_BAND_NOT_COVERED = "band_not_covered"
 #: Verdict at which a branch stops being evidence a polarity flip may rest on
 #: (the ALIGNMENT decision class, 35 dB ``DRIVER.alignment_snr_ok_db``, no
 #: ``reduced`` rung); ``unknown``/absent means never computed.
@@ -334,8 +324,7 @@ VERIFY_NOTCH_EXCLUSION_DB = 12.0
 # as designed?" is `verify_absolute` below. The cloud gauge cannot own the
 # last two: it is assembled after the VERIFY verdict, some paths have no
 # post-apply cloud at all, and its spatial mean/self-reference answer a
-# different question. `CrossoverCandidate.flatness_improvement_db` is an
-# unrelated Layer-1b metric, not a spec claim.
+# different question.
 
 
 @dataclass(frozen=True)
@@ -396,6 +385,7 @@ class SummedAlignmentReference:
     freqs_hz: np.ndarray
     magnitude_db: np.ndarray
     response_by_role: Mapping[str, Callable[[np.ndarray], np.ndarray]]
+    #: Where this capture is trusted: its validity floor up; the fit band is cut to it (ADR-0464).
     band_hz: tuple[float, float]
     position_deg: float = 0.0
     vertical_deg: float = 0.0
@@ -403,6 +393,36 @@ class SummedAlignmentReference:
     graph_fingerprint: str = ""
     #: Measurement targets the played graph left audible that ``response_by_role`` does not model.
     unmodelled_targets: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class RepeatFit:
+    """One repeat's timing fit: its best delay and residual at the pooled polarity, and the polarity it prefers alone."""
+
+    delay_us: float
+    polarity_sign: int
+    residual_rms_db: float
+
+
+@dataclass(frozen=True)
+class SummedFit:
+    """The timing fit's numbers (ADR-0464). A spread is ``None`` with one repeat.
+    ``saved_*`` score a given pair (the saved timing) on the same captures and band."""
+
+    delay_us: float
+    polarity_sign: int
+    residual_rms_db: float
+    margin_db: float
+    band_hz: tuple[float, float]
+    repeats: tuple[RepeatFit, ...]
+    repeat_spread_us: float | None
+    repeat_spread_db: float | None
+    saved_residual_rms_db: float | None = None
+    saved_repeat_noise_db: float | None = None
+
+    @property
+    def repeat_count(self) -> int:
+        return len(self.repeats)
 
 
 @dataclass(frozen=True)
@@ -638,8 +658,8 @@ class AlignmentEstimate:
     then.
 
     Polarity follows the same seed-then-selection shape as the delay.
-    ``polarity_agrees_with_sum`` is ``True``/``False`` once a flat-sum
-    selection has answered it, ``None`` on a fresh/hand-built estimate; a
+    ``polarity_agrees_with_sum`` is ``True``/``False`` once a committed
+    timing fit has answered it, ``None`` on a fresh/hand-built estimate; a
     disagreement is ordinary operation, recorded rather than raised.
     """
 
@@ -666,16 +686,15 @@ class CrossoverCandidate:
 
     ``alignment_objective`` names the joint delay/polarity commitment.
     ``seed_polarity_sign`` retains correlation's answer. ``left_anchor_lobe``
-    records a commitment more than half a period at Fc from the physical anchor.
-    Timing confidence compares the polarity margin with this read's repeat
-    spread, both in dB. Missing repeats cannot establish confidence.
+    records a fit more than half a period at Fc from the physical anchor.
+    ``timing_fit`` is the measured-sum fit, also beside a saved timing;
+    ``timing_needs`` says why no fit ran (ADR-0464). Timing confidence
+    compares the fit's polarity margin with its repeat spread, both in dB.
+    Missing repeats cannot establish confidence.
 
     ``anchor_delay_us`` is the bare anchor; ``snap_delta_us`` is
     ``committed - anchor``; ``snap_found`` records whether a local
     correlation peak existed inside the snap radius.
-    ``alignment_seed_ripple_db`` is ripple at the SEED pair,
-    ``flatness_improvement_db`` is ``seed_ripple - committed_ripple``:
-    a disclosure on the driver-only estimate, never timing confidence.
 
     ``predicted_ripple_db`` is measured on the INDEPENDENTLY ALIGNED
     (zero-residual) branch sum at the committed polarity — deliberately not
@@ -695,9 +714,7 @@ class CrossoverCandidate:
     delay_us: float
     predicted_ripple_db: float
     confidence: float
-    alignment_seed_ripple_db: float | None = None
     alignment_seed_delay_us: float | None = None
-    flatness_improvement_db: float | None = None
     anchor_delay_us: float | None = None
     snap_delta_us: float | None = None
     snap_found: bool = False
@@ -705,21 +722,16 @@ class CrossoverCandidate:
     alignment_objective: str = ""
     seed_polarity_sign: int | None = None
     left_anchor_lobe: bool = False
-    #: Did correlation's polarity answer survive the objective that chose it?
-    #: Carried from :attr:`AlignmentPairSelection.polarity_agrees_with_sum`.
-    #: ``None`` means no flat sum ever answered it.
+    #: Did correlation's polarity answer survive a committed timing fit? ``None`` when none committed.
     polarity_agrees_with_sum: bool | None = None
     #: The ripple polish's SIGNED trim excursion, dB, when REJECTED; ``None``
     #: when nothing was thrown away. Distinguishes a rejected polish from an
     #: admitted no-op and a one-sided skip (all three share
     #: ``trim_db[tweeter] == trim_band_average_db[tweeter]``).
     ripple_polish_rejected_delta_db: float | None = None
-    residual_rms_db: float | None = None
-    margin_db: float | None = None
-    repeat_spread_db: float | None = None
-    repeat_spread_us: float | None = None
-    repeat_count: int | None = None
-    timing_verdict: str = TIMING_ESTIMATE
+    timing_fit: SummedFit | None = None
+    timing_needs: Mapping[str, Any] | None = None
+    timing_verdict: str = TIMING_NEEDS_MEASUREMENT
     timing_saved: AppliedAlignment | None = None
     #: :func:`~jasper.audio_measurement.timing_verification.timing_verification`'s verdict.
     timing_verification: Mapping[str, Any] | None = None

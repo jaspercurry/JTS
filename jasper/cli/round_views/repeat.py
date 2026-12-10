@@ -50,9 +50,12 @@ def _cmd_repeat_set(args: argparse.Namespace) -> int:
                                (trims, analysis["trim_db"])):
             for metric, value in values.items():
                 number = finite_float(value)
+                if number is None and metric == "delay_us" and value is None:
+                    continue  # no measured timing on this take (ADR-0464)
                 if number is None:
                     raise RoundViewsError(f"take analysis lacks {metric}")
                 target.setdefault(metric, []).append(number)
+    take_values = {metric: values for metric, values in take_values.items() if len(values) == len(takes)}
     if not trims or any(len(values) != len(takes) for values in trims.values()):
         raise RoundViewsError("takes have different driver roles")
     samples = {**take_values, **{f"{role}_trim_db": values for role, values in trims.items()}}

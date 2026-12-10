@@ -50,9 +50,11 @@ from jasper.audio_measurement.program import RoleBand, build_measure_program
 from jasper.audio_measurement.timing_verification import TIMING_RESIDUAL_FLOOR_DB, timing_verification
 from jasper.audio_measurement.program_analysis import ALIGNMENT_OK, DriverResponse, ProgramAnalysis
 from jasper.audio_measurement.program_analysis.model import (
-    ALIGNMENT_ESTIMATED_FLAT_SUM,
     AlignmentEstimate,
+    AppliedAlignment,
     CrossoverCandidate,
+    RepeatFit,
+    SummedFit,
 )
 from jasper.cli import round_views, tune
 from tests.crossover_v2_banked_round import bank_executor_take, bank_measure_round
@@ -116,8 +118,8 @@ def speaker_round(tmp_path):
                                     polarity="inverted", polarity_sign=-1, confidence=0.9, seed_delay_us=-205, polarity_agrees_with_sum=False),
         candidate=CrossoverCandidate(trim_db={"woofer": 0, "tweeter": -3}, polarity="inverted",
                                      delay_us=157.5, predicted_ripple_db=1.25, confidence=0.9,
-                                     seed_polarity_sign=1, alignment_seed_ripple_db=3.5, alignment_seed_delay_us=120,
-                                     alignment_objective="flat_sum_estimate", flatness_improvement_db=2.25,
+                                     seed_polarity_sign=1, alignment_seed_delay_us=120,
+                                     alignment_objective="summed_fit_committed", timing_verdict="measured",
                                      anchor_delay_us=150, snap_delta_us=7.5),
     )
     record.update(program=program.to_dict(), stimulus_id=program.stimulus_id,
@@ -166,7 +168,7 @@ def test_speaker_fit_matches_explicit_math_and_banked_decisions(speaker_round, c
     assert alignment["committed"] == {"delay_us": 157.5, "polarity": "inverted"}
     assert alignment["seed"] == {"delay_us": 120, "polarity": "normal"}
     assert alignment["polarity_agrees_with_sum"] is False
-    assert alignment["gcc_delay_us"] == -205
+    assert alignment["gcc_seed_delay_us"] == -205
     assert set(result["trim_decision"]["committed_db"]) == set(bands)
     pending = [result]
     while pending:
@@ -809,8 +811,10 @@ def test_packet_and_speaker_fit_keep_saved_timing(speaker_round, held, declared,
     candidate = CrossoverCandidate(trim_db={"woofer": 0, "tweeter": -3}, delay_us=120 if held else 191,
         polarity="normal" if held else "inverted", predicted_ripple_db=0.348, confidence=0 if held else 0.9,
         alignment_objective="saved_timing" if held else "summed_fit_committed",
-        residual_rms_db=0.348, margin_db=1.1 if held else 2.12,
-        timing_verdict="saved" if held else "measured", repeat_spread_db=.1, repeat_spread_us=2, repeat_count=3, seed_polarity_sign=1, alignment_seed_delay_us=120)
+        timing_fit=SummedFit(191, -1, 0.348, 1.1 if held else 2.12, (800.0, 3200.0), (RepeatFit(190, -1, .3),) * 2
+                             + (RepeatFit(192, 1, .4),), repeat_spread_us=2, repeat_spread_db=.1),
+        timing_saved=AppliedAlignment(120, "normal", "measured") if held else None,
+        timing_verdict="saved" if held else "measured", seed_polarity_sign=1, alignment_seed_delay_us=120)
     analysis = analysis_json(ProgramAnalysis(phase="measure", stimulus_id=program.stimulus_id, locations=(),
         candidate=candidate, alignment=AlignmentEstimate(delay_us=candidate.delay_us, raw_delay_us=candidate.delay_us,
             parallax_us=4.5 if declared else 0, polarity=candidate.polarity, polarity_sign=1 if held else -1,
@@ -818,8 +822,11 @@ def test_packet_and_speaker_fit_keep_saved_timing(speaker_round, held, declared,
     expected = {"objective": candidate.alignment_objective,
                 "committed": {"delay_us": candidate.delay_us, "polarity": candidate.polarity},
                 "seed": {"delay_us": 120, "polarity": "normal"},
-                "confidence": candidate.confidence, "residual_rms_db": 0.348, "margin_db": candidate.margin_db,
+                "confidence": candidate.confidence, "residual_rms_db": 0.348, "margin_db": 1.1 if held else 2.12,
                 "repeat_spread_db": .1, "repeat_spread_us": 2, "repeat_count": 3, "timing_verdict": candidate.timing_verdict,
+                "fit_delay_us": 191, "fit_polarity": "inverted", "fit_band_hz": [800.0, 3200.0],
+                "repeat_fits": [{"delay_us": 190, "polarity": "inverted"}] * 2 + [{"delay_us": 192, "polarity": "normal"}],
+                "fit_minus_saved_us": 71 if held else None,
                 "parallax_us": 4.5 if declared else 0, "driver_spacing_source": "declared" if declared else "unknown",
                 "snr": {"woofer": {"verdict": "ok", "shortfall_db": 0},
                         "tweeter": {"verdict": "insufficient", "shortfall_db": 8.5}}}
@@ -1016,7 +1023,7 @@ def test_banked_speaker_packet_fits_every_selected_pose_and_role(
 @pytest.mark.parametrize("trial,delay,seed,polarity,objective,confidence", [
     (False, 157.5, 120, "inverted", "summed_fit_committed", 0.9),
     (True, -157.5, -120, "normal", "summed_fit_committed", 0.9),
-    (False, 0, 0, "normal", ALIGNMENT_ESTIMATED_FLAT_SUM, 0),
+    (False, 0, 0, "normal", "needs_measurement", 0),
 ])
 def test_first_speaker_round_banks_its_timing_read_and_no_candidate(
     speaker_round, tmp_path, monkeypatch, trial, delay, seed, polarity, objective, confidence,
@@ -1028,7 +1035,7 @@ def test_first_speaker_round_banks_its_timing_read_and_no_candidate(
     assert analysis["alignment_status"] == ALIGNMENT_OK
     analysis.update(delay_us=delay, polarity=polarity, trim_db={"woofer": 0, "tweeter": -3},
                     alignment_seed_delay_us=seed, alignment_status=ALIGNMENT_OK, alignment_objective=objective,
-                    alignment_confidence=confidence, timing_verdict="measured" if objective == "summed_fit_committed" else "estimate",
+                    alignment_confidence=confidence, timing_verdict="measured" if objective == "summed_fit_committed" else objective,
                     residual_rms_db=.2, margin_db=.4, repeat_spread_db=.1, repeat_spread_us=2,
                     timing_graph_fingerprint="played-timing" if objective == "summed_fit_committed" else None)
     topology = mono_output_topology()
