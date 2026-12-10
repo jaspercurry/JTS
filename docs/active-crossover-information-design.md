@@ -3,8 +3,6 @@
 For a tuning session, start with `jts-tune docs skill` (the tuning
 Skill, ADR-0463). This document explains the crossover's
 product boundary and measurement reasoning.
-[Measurement loop doctrine](measurement-loop-doctrine.md) owns authority;
-[tuning methodology](tuning-methodology.md) is optional science guidance.
 The [ADR index](adr/README.md) records stable scope, and command help owns the
 supported calls and inputs.
 
@@ -256,8 +254,8 @@ captured; a successful calculation is not proof of successful cleanup.
 
 ### Runtime surface
 
-Use the current command's status and returned artifact paths. The runbook's
-entry contract and generated menu describe the public route.
+Use the current command's status and returned artifact paths. The
+[tuning Skill](../jasper/skills/jts-tuning/SKILL.md) and `jts-tune --help` describe the public route.
 
 ### Structured events
 

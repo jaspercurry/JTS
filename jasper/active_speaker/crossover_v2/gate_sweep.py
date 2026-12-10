@@ -117,8 +117,7 @@ SIGMA_GROWTH_MIN_SIGMA_DB = 0.2
 #: How far the null-model-corrected depth may move between the shortest and
 #: longest resolution-valid rung before the window is judged to have been
 #: reading the room. dB on the CORRECTED quantity, which is smaller than a raw
-#: swing: docs/tuning-methodology.md sec 6's ~1-2 dB prudence bar carried onto
-#: it. Window-invariant HF bins correct to 0.06-0.11 dB, room features to
+#: swing. Window-invariant HF bins correct to 0.06-0.11 dB, room features to
 #: 1.7-3.2 dB.
 GATE_DELTA_SLACK_DB = 0.5
 

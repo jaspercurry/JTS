@@ -238,7 +238,7 @@ class DriverPrescription:
     #: The prescriber's own words. NEVER parsed for behaviour.
     rationale: str = ""
     #: The declared voicing tilt, dB/octave, negative for a downward in-room
-    #: tilt (methodology §8). Read by no gate.
+    #: tilt. Read by no gate.
     declared_tilt_db_per_octave: float | None = None
     answers_packet: bool | None = None
 

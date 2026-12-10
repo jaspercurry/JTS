@@ -80,4 +80,4 @@ Owner ruling, 2026-09-08:
   earning, and the deadness tests stop being what keeps them honest — the
   production caller and its hardware evidence do.
 
-Status note: the referenced HANDOFF bass plan is retired; use the [tuning operator runbook](../tuning-operator-runbook.md).
+Status note: the referenced HANDOFF bass plan is retired; use the tuning operator runbook (`docs/tuning-operator-runbook.md`, deleted from HEAD; see 4eb31a356).

@@ -13,7 +13,7 @@
 lives on #5384 and in issues labelled `audit`. Ids are the per-agent ids (A: `S1`–`S7`,
 `A-D1`–`A-D10`; B: `F1`–`F6`, `X1`–`X8`; C: `C-PR1`–`C-PR12` and §4 row numbers). See
 [README.md](README.md) for the archive rules and
-[docs/measurement-loop-doctrine.md](../measurement-loop-doctrine.md) for the program's
+docs/measurement-loop-doctrine.md (`docs/measurement-loop-doctrine.md`, deleted from HEAD; see 4eb31a356) for the program's
 own doctrine.
 
 ---
