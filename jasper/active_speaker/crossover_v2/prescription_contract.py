@@ -20,11 +20,7 @@ from jasper.audio_measurement.comparison_bands import overlap_band_hz
 from jasper.audio_measurement.evidence_reasons import SET_REQUIRED, EvidenceUnavailable, unavailable
 from jasper.audio_measurement.piston import beaming_onset_hz
 from jasper.audio_measurement.trusted_band import within_trusted
-from jasper.active_speaker.excitation_safety_plan import (
-    ExcitationSafetyPlanError,
-    resolve_driver_measurement_band_hz,
-    resolve_driver_protection_slope_db_per_octave,
-)
+from jasper.active_speaker.excitation_safety_plan import resolve_driver_protection_slope_db_per_octave
 from jasper.active_speaker.branch_chain import branch_chain_peak_db
 from jasper.active_speaker.branch_target import SIGNIFICANT_GAIN_DB, STOPBAND_GAIN_MARGIN_OCTAVES
 from jasper.active_speaker.camilla_yaml import MAX_PROGRAM_HEADROOM_DB, PROGRAM_HEADROOM_BINDING, PROGRAM_HEADROOM_EXHAUSTED
@@ -251,20 +247,15 @@ def _speaker(draft: Mapping[str, Any], preset: ActiveSpeakerPreset | None,
         "beaming_ceiling_hz": beaming_onset_hz(diameter) if diameter is not None else None,
         "base": {"fc_hz": fc["fc_hz"], "order": fc["order"]} if fc else None,
     }
-    topology_advisory: dict[str, Any] = {"fc_ceiling_hz": None}
+    # Every limit of a role is read across all its targets: the steepest slope, the lowest top edge (ADR-0470).
     raw_targets = safety.get("targets")
-    targets = {t.get("role"): t for t in (raw_targets if isinstance(raw_targets, list) else [])
-               if isinstance(t, Mapping)}
-    try:
-        topology_bounds["minimum_slope_db_per_octave"] = resolve_driver_protection_slope_db_per_octave(
-            safety, targets["tweeter"]["target_fingerprint"])
-    except (KeyError, TypeError, ValueError, ExcitationSafetyPlanError):
-        pass
-    try:
-        topology_advisory["fc_ceiling_hz"] = resolve_driver_measurement_band_hz(
-            safety, targets["woofer"]["target_fingerprint"])[1]
-    except (KeyError, TypeError, ValueError, ExcitationSafetyPlanError):
-        pass
+    slopes = [slope for t in (raw_targets if isinstance(raw_targets, list) else [])
+              if isinstance(t, Mapping) and t.get("role") == "tweeter"
+              and (slope := resolve_driver_protection_slope_db_per_octave(safety, t.get("target_fingerprint", "")))
+              is not None]
+    topology_bounds["minimum_slope_db_per_octave"] = max(slopes, default=None)
+    woofer_band = passbands.get("woofer")
+    topology_advisory: dict[str, Any] = {"fc_ceiling_hz": woofer_band[1] if woofer_band else None}
     shared = {"basis_artifacts": {"type": "array", "items": {"type": "string"}}}
     one_way = preset is not None and preset.way_count == 1
     return {
