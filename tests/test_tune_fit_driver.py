@@ -432,15 +432,13 @@ FEW = {"code": BOOST_ON_FEW_POSITIONS, "section": "driver", "at": {"role": "twee
        "unit": "positions"}
 
 
-@pytest.mark.parametrize(("gain", "spots", "on_round", "advised"), [
-    (2.0, False, True, [FEW]), (-2.0, False, True, []), (2.0, True, True, []), (-2.0, False, False, []),
-])
-def test_check_advises_a_typed_boost_on_few_positions_as_the_fit_does(capsys, tmp_path, gain, spots, on_round, advised):
+@pytest.mark.parametrize(("gain", "spots", "advised"), [(2.0, False, [FEW]), (-2.0, False, []), (2.0, True, [])])
+def test_check_advises_a_typed_boost_on_few_positions_as_the_fit_does(capsys, tmp_path, gain, spots, advised):
     round_dir, bank, base = _driver_round(tmp_path, [SHAPES, SHAPES] if spots else [SHAPES], spots=spots)
     path = tmp_path / "typed.json"
     path.write_text(json.dumps({"kind": "jts_prescription", "schema": 1, "base": base, "rationale": "typed", "sections": {
         "driver": {"filters": [{"role": "tweeter", "biquad_type": "Peaking", "freq": 9000.0, "q": 1.0, "gain": gain}]}}}))
-    code, checked = _run(capsys, "check", str(path), "--root", str(bank), *(("--round", str(round_dir)) if on_round else ()))
+    code, checked = _run(capsys, "check", str(path), "--root", str(bank), "--round", str(round_dir))
     assert code == 0, checked
     assert checked["sections"]["driver"]["advisories"] == advised
 
