@@ -200,7 +200,7 @@ def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
         reason = str(contract.get("reason", "")) or "round_required"
         return failed(EXIT_REFUSED, reason, "this round declares no driver band to fit against; name a speaker round",
                       code=reason, evidence=contract.get("detail"), next_call=_resolving(args, reason))
-    manifest = with_records(inputs.session_dir, read_run_manifest(inputs))
+    manifest = with_records(inputs.session_dir, read_run_manifest(inputs), every_take=args.take is not None)
     set_id = named_set_id(inputs, args.set) if args.set else None
     kept, takes = _kept_driver_takes(manifest, set_id)
     if not kept:

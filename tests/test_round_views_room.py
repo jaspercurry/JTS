@@ -17,7 +17,7 @@ import pytest
 from jasper.active_speaker.crossover_v2 import room_views
 from jasper.active_speaker.round_bank import _bookkeeping
 from jasper.active_speaker.round_packet import write_round_packet
-from tests.test_round_views_speaker_fit import speaker_round as speaker_round
+from tests.test_speaker_fit import speaker_round as speaker_round
 from jasper.active_speaker.crossover_v2.prescription_contract import prescription_contracts
 from jasper.active_speaker.baseline_profile import BASELINE_PROFILE_KIND, SCHEMA_VERSION
 from jasper.active_speaker.baseline_record import recomposition_snapshot_for

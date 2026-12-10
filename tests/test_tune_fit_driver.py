@@ -37,7 +37,7 @@ from tests.active_speaker_fixtures import mono_output_topology
 from tests.crossover_v2_banked_round import bank_measure_round
 from tests.run_manifest_fixture import manifest_set, write_manifest
 from tests.test_active_speaker_measured_crossover_candidate import _candidate
-from tests.test_round_views_speaker_fit import _bank_candidate
+from tests.test_speaker_fit import _bank_candidate
 
 GRID = np.geomspace(100, 22000, 512)
 BANDS = {"woofer": [100.0, 5000.0], "tweeter": [1500.0, 20000.0]}
@@ -52,8 +52,10 @@ SHAPES = {"woofer": _bump(700, 7, 0.18), "tweeter": _bump(5000, 6, 0.15) + _bump
 
 
 def _driver_round(tmp_path: Path, takes: list[dict[str, np.ndarray]], *, sweeps: int = 3,
-                  floor_hz: float | None = None, tweeter: str = "soft_dome") -> tuple[Path, Path, str]:
-    """A banked speaker round whose kept MEASURE takes hold ``takes``' curves; the tune bank root; the base."""
+                  floor_hz: float | None = None, tweeter: str = "soft_dome",
+                  not_kept: dict[str, Any] | None = None) -> tuple[Path, Path, str]:
+    """A banked speaker round whose kept MEASURE takes hold ``takes``' curves; the tune bank root; the base.
+    With ``not_kept``, the last take is banked but not kept, its record carrying those fields."""
     root = bank_measure_round(tmp_path / "round")
     inputs = round_inputs(root)
     directory, _ = round_artifact_dir(inputs.session_dir)
@@ -74,7 +76,8 @@ def _driver_round(tmp_path: Path, takes: list[dict[str, np.ndarray]], *, sweeps:
                 "curves": analysis_curve_records(analysis, program), "analysis": analysis_json(analysis),
                 "take_id": f"take-{index}", "measurement_purpose": "speaker",
                 "capture_setup": {"calibration": {"model": "minidsp_umik2", "calibration_id": "mic-1"}},
-                "capture_calibration": {"applied": True, "calibration_id": "mic-1", "curve_fingerprint": "curve-1"}}
+                "capture_calibration": {"applied": True, "calibration_id": "mic-1", "curve_fingerprint": "curve-1"},
+                **(not_kept or {} if index == len(takes) - 1 else {})}
         path = directory / "positions" / f"take-{index}.json"
         path.parent.mkdir(exist_ok=True)
         path.write_text(json.dumps(take))
@@ -87,7 +90,7 @@ def _driver_round(tmp_path: Path, takes: list[dict[str, np.ndarray]], *, sweeps:
                         if role == "tweeter" and protection else {})}
                     for role, band in BANDS.items()]}}))
     _bank_candidate(directory, analysis_json(analysis))
-    group = manifest_set(rows, set_id="woofer-set")
+    group = manifest_set(rows, set_id="woofer-set", selected={take["take_id"] for _, take in rows[:-1]} if not_kept else None)
     group["capture_basis"].update(role="woofer")
     write_manifest(root, groups=[group])
     mark_state(inputs.session_dir, "applied")
@@ -114,7 +117,7 @@ def _filters(answer: dict[str, Any], role: str) -> list[dict[str, Any]]:
     return [entry for entry in answer["driver"]["filters"] if entry["role"] == role]
 
 
-def test_the_default_fit_is_the_views_fit_and_check_accepts_it_with_no_advisory(capsys, tmp_path):
+def test_the_default_fit_is_the_packets_fit_and_check_accepts_it_with_no_advisory(capsys, tmp_path):
     driver_round = round_dir, bank, _ = _driver_round(tmp_path, [SHAPES])
     out = tmp_path / "fitted.json"
     code, answer = _fit(capsys, driver_round, "--out", str(out))
@@ -122,8 +125,8 @@ def test_the_default_fit_is_the_views_fit_and_check_accepts_it_with_no_advisory(
     assert len(json.dumps(answer)) < 6_000
     assert answer["advisories"] == [] and json.loads(out.read_text())["sections"]["driver"] == answer["driver"]
     inputs = round_inputs(round_dir)
-    view = speaker_fit(inputs, with_records(inputs.session_dir, read_run_manifest(inputs)), "woofer-set", "take-0")
-    for role, proposal in view["linearization"].items():
+    packet_fit = speaker_fit(inputs, with_records(inputs.session_dir, read_run_manifest(inputs)), "woofer-set", "take-0")
+    for role, proposal in packet_fit["linearization"].items():
         fitted = _filters(answer, role)
         assert len(fitted) == len(proposal["fit"]["filters"]) > 0, role
         for mine, theirs in zip(fitted, proposal["fit"]["filters"]):
@@ -266,6 +269,15 @@ def test_the_take_named_is_the_take_fitted(capsys, tmp_path):
     _, last = _fit(capsys, driver_round)
     assert (first["take"], last["take"]) == ("take-0", "take-1")
     assert first["driver"] != last["driver"]
+
+
+def test_a_named_take_the_round_did_not_keep_refuses_with_its_records_verdict(capsys, tmp_path):
+    """#6067: the refusal carries the record's status, fault and next action."""
+    verdict = {"measurement_status": "captured", "verdict": {"ok": False, "fault": "level_off_target", "next": "retake_louder"}}
+    code, answer = _fit(capsys, _driver_round(tmp_path, [SHAPES, SHAPES], not_kept=verdict), "--take", "take-1")
+    assert code != 0
+    assert (answer["reason"], {key: answer["evidence"][key] for key in ("status", "fault", "next")}) == (
+        "round_take_not_kept", {"status": "captured", "fault": "level_off_target", "next": "retake_louder"})
 
 
 def test_a_horn_stage_tweeter_left_alone_at_its_lowshelf_corner_hands_over_a_section_the_door_accepts(capsys, tmp_path):

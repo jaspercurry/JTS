@@ -509,7 +509,6 @@ _VIEW_RUN: dict[str, str | _ViewRun] = {
         _on_fixture_round(_directivity_argv),
         frozenset({"reference_pose", "ladder", "smoothing_fraction", "band_hz", "grid", "calibration_id"}),
         _ROUND_SET_TAKES, lambda p, a: p["band_hz"] == a["parameters"]["band_hz"]),
-    "speaker-fit": "answer-only fit inputs are covered in test_round_views_speaker_fit",
     "sweep": _ViewRun(
         _sweep_argv, frozenset({"rungs_ms", "smoothing_fraction", "at_hz", "role"}), frozenset({"round_id", "take_ids"}),
         lambda p, a: p["rungs_ms"] == a["frame"]["rungs_ms"]),

@@ -57,8 +57,6 @@ class CatalogRow(NamedTuple):
     ``packet`` is the analysis family carrying it in ``packet.json``.
     ``per_take`` marks a view that files one artifact per take it reads
     (:func:`~.crossover_v2.round_inputs.take_artifact_name`).
-    ``driver_sets`` marks a tool that reads only a set that measured one
-    driver, never a summed set.
     """
 
     artifact: str = ""
@@ -71,7 +69,6 @@ class CatalogRow(NamedTuple):
     packet: str | None = None
     schema: str = ""
     per_take: bool = False
-    driver_sets: bool = False
     question: str = ""
     needs: str = ""
     avoid: str = ""
@@ -236,12 +233,6 @@ CATALOG: dict[str, CatalogRow] = {
         needs="one set with two or more takes at one 0°/0° pose, each with its banked analysis (speaker/mark)",
         avoid="comparing rounds; repeat without --set reads those",
         answer_fields=("floor", "mark_pairs", "roles", "set_id", "take", "take_ids")),
-    f"{PROG} speaker-fit": CatalogRow(argv=TAKES_ONE_TAKE, programs=(PURPOSE_SPEAKER,), driver_sets=True,
-                                      schema=ANSWER_SCHEMAS["speaker-fit"],
-        question="Which driver filters does the fit propose, and which alignment and trims did the round bank?",
-        needs="one speaker/mark set with each driver's take at the mark (per_driver)",
-        avoid="a set with no per-driver take at the mark",
-        answer_fields=("alignment", "boost_evidence", "linearization", "set_id", "take_id", "trim_decision")),
     f"{TUNE} check --preview": CatalogRow(argv=("<document.json>", "--round", TAKES_THIS_ROUND, "--set", "<set-id>"),
                                           programs=_PREVIEW_PROGRAMS, schema=ANSWER_SCHEMAS["check --preview"],
         question="What would a prescription document's sections do, predicted from a round without playing?",

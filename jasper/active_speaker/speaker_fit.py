@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Jasper Curry
 # SPDX-License-Identifier: Apache-2.0
 
-"""Speaker fit proposals, resolved trims, and banked alignment evidence."""
+"""Each kept driver take's fit: its filters, boost evidence and resolved trims."""
 
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ from jasper.active_speaker.design_draft import design_draft_view
 from jasper.active_speaker.design_inputs import declared_by_target
 from jasper.active_speaker.crossover_section import sections_by_role
 from jasper.active_speaker.camilla_yaml import MAX_PROGRAM_HEADROOM_DB
-from jasper.active_speaker.alignment_evidence import alignment_evidence
 from jasper.active_speaker.candidate_parts import COMPOSITION_INVALID, candidate_from_applied_profile, program_charge_db
 from jasper.active_speaker.crossover_v2.intervention import (
     BranchFits, CloudFitTerms, DriverEvidence, NonFiniteTrimError, fit_branches, resolve_trims_after_fit,
@@ -24,8 +23,8 @@ from jasper.active_speaker.crossover_v2.position_cycle import take_curve
 from jasper.active_speaker.crossover_v2.round_inputs import RoundInputs, RoundViewsError, capture_identity, latest_measure_takes, prescription_sources, resolve_set
 from jasper.active_speaker.crossover_v2.round_views import response_from_banked_curve
 from jasper.active_speaker.crossover_v2.spatial import _primary_sweep_bands
-from jasper.active_speaker.linearization_envelope import DEFAULT_ENVELOPE_GRID_HZ, EnvelopeCurve, ladder_smooth
-from jasper.active_speaker.linearization_budget import fit_budgets_by_role, normalise_fit_budget
+from jasper.active_speaker.linearization_envelope import DEFAULT_ENVELOPE_GRID_HZ, ladder_smooth
+from jasper.active_speaker.linearization_budget import fit_budgets_by_role
 from jasper.active_speaker.linearization_fit import (
     FitVocabulary, LinearizationFit, complex_correction_response, unavailable_fit,
 )
@@ -38,24 +37,7 @@ from jasper.audio_measurement.interference_nulls import POSITION_VARIANT, featur
 from jasper.audio_measurement.mic_identity import mic_tier_for_model
 from jasper.audio_measurement.program import ExcitationProgram, stimulus_shape_id
 from jasper.audio_measurement.series_stats import power_mean_db
-from jasper.audio_measurement.spatial_combine import _band_spread, octave_bands_hz
-
-
-class SpeakerFitUnreadable(RoundViewsError):
-    pass
-
-
-def _envelope_answer(envelope: EnvelopeCurve) -> dict[str, Any]:
-    bands = []
-    for center, lo, hi in octave_bands_hz(envelope.freqs_hz[0], envelope.freqs_hz[-1]):
-        mask = (envelope.freqs_hz >= lo) & (envelope.freqs_hz <= hi)
-        depth = envelope.allowed_depth_db[mask]
-        if depth.size:
-            bands.append({
-                "center_hz": center, "band_hz": [lo, hi],
-                "min_depth_db": float(np.min(depth)), "max_depth_db": float(np.max(depth)),
-            })
-    return {"ladder": "octave", "bands": bands, "sigma_source": "paired_repeats" if envelope.sigma_db is not None else "unavailable"}
+from jasper.audio_measurement.spatial_combine import _band_spread
 
 
 def _round_candidate(sources: Mapping[str, Any]) -> MeasuredCrossoverCandidate:
@@ -63,7 +45,7 @@ def _round_candidate(sources: Mapping[str, Any]) -> MeasuredCrossoverCandidate:
         return MeasuredCrossoverCandidate.from_mapping(candidate)
     if applied := sources.get("applied_profile"):
         return candidate_from_applied_profile(None, applied)
-    raise RoundViewsError("speaker-fit requires the round's candidate or a banked base")
+    raise RoundViewsError("the driver fit requires the round's candidate or a banked base")
 
 
 def design_clouds(
@@ -145,7 +127,7 @@ def _fit_vocabularies(
         spent = {role: program_charge_db(replace(base, linearization={
             name: fit for name, fit in base.linearization.items() if name != role})) for role in budgets}
     except (MeasuredCrossoverCandidateError, ActiveSpeakerConfigError) as exc:
-        raise SpeakerFitUnreadable(str(exc), code=getattr(exc, "code", COMPOSITION_INVALID)) from exc
+        raise RoundViewsError(str(exc), code=getattr(exc, "code", COMPOSITION_INVALID)) from exc
     vocabularies = {}
     for role, budget in budgets.items():
         remaining = max(0.0, MAX_PROGRAM_HEADROOM_DB - spent[role])
@@ -163,11 +145,7 @@ def _filters_finite(fit: LinearizationFit) -> bool:
 class TakeFitTerms:
     """One kept take's fit inputs, as :func:`fit_take` reads them."""
 
-    set_id: str
-    set_role: str
     take_id: str
-    record: Mapping[str, Any]
-    sources: Mapping[str, Any]
     drivers: tuple[DriverEvidence, ...]
     tiers: Mapping[str, str]
     regions: tuple[CrossoverRegion, ...]
@@ -177,28 +155,26 @@ class TakeFitTerms:
 
 def take_fit_terms(
     inputs: RoundInputs, manifest: Mapping[str, Any], set_id: str | None, take_id: str | None = None,
-    *, budget: Mapping[str, Any] | None = None,
-    clouds_by_set: Mapping[str, CloudFitTerms] | None = None, sources: Mapping[str, Any] | None = None,
+    *, clouds_by_set: Mapping[str, CloudFitTerms] | None = None, sources: Mapping[str, Any] | None = None,
 ) -> TakeFitTerms:
     selected = resolve_set(inputs, set_id, take=take_id, manifest=manifest)
     take_id = selected.take_id(take_id)
     record = next(take for take in selected.takes if take["take_id"] == take_id)
     program = ExcitationProgram.from_dict(record["program"])
     if program.phase != "measure":
-        raise RoundViewsError("speaker-fit requires a Speaker MEASURE take")
+        raise RoundViewsError("the driver fit requires a Speaker MEASURE take")
     if stimulus_shape_id(record["program"]) != selected.capture_basis.get("stimulus_shape_id"):
         raise RoundViewsError("selected take does not match its manifest")
     sources = prescription_sources(inputs) if sources is None else sources
     try:
         base = _round_candidate(sources)
     except (OSError, ValueError, TypeError, LookupError) as exc:
-        raise SpeakerFitUnreadable(str(exc), code=getattr(exc, "code", None)) from exc
+        raise RoundViewsError(str(exc), code=getattr(exc, "code", None)) from exc
     if not inputs.banked or inputs.design_draft_path is None:
-        raise RoundViewsError("speaker-fit requires the banked driver declaration")
+        raise RoundViewsError("the driver fit requires the banked driver declaration")
     draft = sources.get("draft") or {}
     classes = declared_by_target(draft, "driver_class")
     budgets = fit_budgets_by_role(design_draft_view(draft).get("driver_safety_profile") or {})
-    overrides = normalise_fit_budget(budget or {})
     calibration = (record.get("capture_setup") or {}).get("calibration") or {}
     applied = record.get("capture_calibration") or {}
     model = calibration.get("model") if (
@@ -207,8 +183,8 @@ def take_fit_terms(
     tier = mic_tier_for_model(model)
     bands = _primary_sweep_bands(program)
     if not 1 <= len(bands) <= 2:
-        raise RoundViewsError("speaker-fit requires one or two measured driver roles")
-    vocabularies = _fit_vocabularies(base, {role: {**budgets.get(role, {}), **overrides} for role in bands})
+        raise RoundViewsError("the driver fit requires one or two measured driver roles")
+    vocabularies = _fit_vocabularies(base, {role: budgets.get(role, {}) for role in bands})
     if clouds_by_set is None:
         clouds_by_set = design_clouds(manifest)
     clouds = {group["capture_basis"].get("role") or "": clouds_by_set[group["set_id"]]
@@ -216,7 +192,7 @@ def take_fit_terms(
               and any(t["selected"] and t["take_id"] == take_id for t in group["takes"])}
     drivers = tuple(DriverEvidence(role, response_from_banked_curve(take_curve(record, role, WINDOW_GATED, required=True))[0],
                                    band, classes.get(role, "unknown")) for role, band in bands.items())
-    return TakeFitTerms(selected.set_id, selected.role, take_id, record, sources, drivers, {driver.role: tier for driver in drivers},
+    return TakeFitTerms(take_id, drivers, {driver.role: tier for driver in drivers},
                         tuple(base.source_preset.crossover_regions), vocabularies,
                         {role: clouds[role] for role in bands if role in clouds})
 
@@ -243,12 +219,12 @@ def fit_take(terms: TakeFitTerms, *, spread_required: bool = True) -> tuple[Bran
 
 def speaker_fit(
     inputs: RoundInputs, manifest: Mapping[str, Any], set_id: str | None, take_id: str | None = None,
-    *, budget: Mapping[str, Any] | None = None,
-    clouds_by_set: Mapping[str, CloudFitTerms] | None = None, sources: Mapping[str, Any] | None = None,
+    *, clouds_by_set: Mapping[str, CloudFitTerms] | None = None, sources: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    terms = take_fit_terms(inputs, manifest, set_id, take_id, budget=budget, clouds_by_set=clouds_by_set,
-                           sources=sources)
-    take_id, record, drivers, regions = terms.take_id, terms.record, terms.drivers, list(terms.regions)
+    """One kept take's fit of each driver it measured, and the trims resolved after it, as the round packet
+    carries them."""
+    terms = take_fit_terms(inputs, manifest, set_id, take_id, clouds_by_set=clouds_by_set, sources=sources)
+    drivers, regions = terms.drivers, list(terms.regions)
     sections = sections_by_role(regions)
     branches, clouds, vocabularies = fit_take(terms)
     trim_decision: dict[str, Any] | None = None
@@ -273,16 +249,8 @@ def speaker_fit(
                            "excluded_bands_hz": [list(band) for band in cloud.excluded_bands_hz]},
         "per_filter_boost_cap_db": vocabularies[driver.role].per_filter_boost_cap_db,
         "composed_boost_cap_db": vocabularies[driver.role].composed_boost_cap_db,
-        "excited_band_hz": list(driver.excited_band_hz),
-        "envelope": _envelope_answer(branches.envelopes[driver.role]),
         "handover_level_shift_db": handover_shifts[driver.role],
         "fit": (branches.fits[driver.role].to_dict() if finite[driver.role]
                 else unavailable_fit(driver.role, REASON_FIT_NOT_FINITE)),
     } for driver in drivers for cloud in [clouds.get(driver.role, CloudFitTerms())]}
-    selected_fit = linearization.get(terms.set_role, linearization[drivers[0].role])
-    return dict(
-        set_id=terms.set_id, take_id=take_id,
-        boost_evidence=selected_fit["boost_evidence"], linearization=linearization,
-        alignment=alignment_evidence(record, terms.sources),
-        trim_decision=trim_decision,
-    )
+    return {"linearization": linearization, "trim_decision": trim_decision}

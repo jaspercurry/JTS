@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import json
-import shlex
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -23,14 +22,14 @@ from jasper.active_speaker.branch_chain import radiating_band_hz
 from jasper.active_speaker.crossover_section import sections_by_role
 from jasper.active_speaker.branch_target import branch_target
 from jasper.active_speaker.crossover_v2.intervention import (
-    LINEARIZATION_MIN_PAIRED_OCCURRENCES, CloudFitTerms, compose_sigma_db, fit_branches,
+    CloudFitTerms, compose_sigma_db, fit_branches,
 )
 from jasper.active_speaker.crossover_v2.driver_prescription import _check_composed
 from jasper.active_speaker.crossover_v2.planning import analysis_json
 from jasper.active_speaker.crossover_v2.position_cycle import take_artifact_path
 from jasper.active_speaker.crossover_v2.programs import predictive_program_for_spec
 from jasper.active_speaker.crossover_v2.record_index import measurement_documents
-from jasper.active_speaker.crossover_v2.refusal_copy import REASON_REGISTRY, TakeVerdict, exception_detail
+from jasper.active_speaker.crossover_v2.refusal_copy import TakeVerdict, exception_detail
 from jasper.active_speaker.crossover_v2.round_inputs import (
     RoundViewsError, prescription_sources, read_run_manifest, round_artifact_dir, round_inputs, with_records,
 )
@@ -91,7 +90,7 @@ def _bank_candidate(directory: Path, analysis: dict, preset: ActiveSpeakerPreset
 
 
 def _joined(inputs) -> dict:
-    """The round's run manifest as speaker-fit reads it: each kept take with its record."""
+    """The round's run manifest as the fit reads it: each kept take with its record."""
     return with_records(inputs.session_dir, read_run_manifest(inputs))
 
 
@@ -140,13 +139,10 @@ def speaker_round(tmp_path):
     return root, record, program, classes, region
 
 
-def test_speaker_fit_matches_explicit_math_and_banked_decisions(speaker_round, capsys):
+def test_speaker_fit_matches_explicit_math_and_banked_decisions(speaker_round):
     root, record, program, classes, region = speaker_round
-    before = {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
-    assert tune.main(["view", "speaker-fit", str(root), "--set", "speaker-set"]) == 0
-    result = json.loads(capsys.readouterr().out)
-    assert {"linearization", "alignment", "trim_decision"} <= result.keys()
-    assert result["boost_evidence"]["design_poses"] == 1
+    inputs = round_inputs(root)
+    result = json.loads(json.dumps(speaker_fit(inputs, _joined(inputs), "speaker-set")))
     bands = _primary_sweep_bands(program)
     responses = {curve["role"]: response_from_banked_curve(curve)[0] for curve in record["curves"]}
     sections = sections_by_role([CrossoverRegion.from_mapping(region)])
@@ -162,24 +158,14 @@ def test_speaker_fit_matches_explicit_math_and_banked_decisions(speaker_round, c
                                        radiating_band_hz=radiating[role],
                                        target=branch_target(sections[role], envelopes[role].freqs_hz))
         assert result["linearization"][role]["fit"] == json.loads(json.dumps(fit.to_dict()))
-        assert result["linearization"][role]["excited_band_hz"] == list(bands[role])
-        assert result["linearization"][role]["envelope"]["sigma_source"] == "paired_repeats"
-    alignment = result["alignment"]
+    assert result["linearization"]["woofer"]["boost_evidence"]["design_poses"] == 1
+    alignment, = round_alignment(_joined(inputs), prescription_sources(inputs))[0]
     assert alignment["refinement_delta_us"] == alignment["committed"]["delay_us"] - alignment["seed"]["delay_us"]
     assert alignment["committed"] == {"delay_us": 157.5, "polarity": "inverted"}
     assert alignment["seed"] == {"delay_us": 120, "polarity": "normal"}
     assert alignment["polarity_agrees_with_sum"] is False
     assert alignment["gcc_seed_delay_us"] == -205
     assert set(result["trim_decision"]["committed_db"]) == set(bands)
-    pending = [result]
-    while pending:
-        value = pending.pop()
-        if isinstance(value, dict):
-            pending.extend(value.values())
-        elif isinstance(value, list):
-            assert len(value) <= 16
-            pending.extend(value)
-    assert before == {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
 
 
 @pytest.mark.parametrize("gain_db", [-6.0, float("nan")])
@@ -253,7 +239,7 @@ def test_fit_resolves_trim_after_tweeter_cut(speaker_round, monkeypatch, cut_db)
     {"poses": 1}, {"poses": 2}, {}, {"role": "woofer"}, {"role": "main"}, {"floor": 100.0}, {"floor": 8000.0},
     {"horn_positions": 3}, {"horn_positions": 1}, {"disagree": True}, {"stimulus": "reference_axis"}, {"basis_role": "summed"},
 ])
-def test_design_cloud_discloses_evidence_for_each_roles_fit(speaker_round, capsys, changes):
+def test_design_cloud_discloses_evidence_for_each_roles_fit(speaker_round, changes):
     root, record, program, *_ = speaker_round
     inputs = round_inputs(root)
     role, poses = changes.get("role", "tweeter"), changes.get("poses", 3)
@@ -268,6 +254,12 @@ def test_design_cloud_discloses_evidence_for_each_roles_fit(speaker_round, capsy
         (root / "design-draft.json").write_text(json.dumps({"topology": mono_output_topology().to_dict(), "manual_settings": {
             "drivers": [{"role": role, "target_id": f"mono:{role}", "driver_class": "compression_horn"}],
         }}))
+    if "floor" in changes:
+        draft = json.loads((root / "design-draft.json").read_text())
+        for driver in draft["manual_settings"]["drivers"]:
+            if driver["role"] == role:
+                driver["fit_budget"] = {"boost_floor_hz": changes["floor"]}
+        (root / "design-draft.json").write_text(json.dumps(draft))
     response = replace(response_from_banked_curve(record["curves"][1])[0], role=role, repeat_responses=())
     rows = []
     for index, (deg, kind, phase) in enumerate([
@@ -297,11 +289,8 @@ def test_design_cloud_discloses_evidence_for_each_roles_fit(speaker_round, capsy
     group["capture_basis"].update(role=changes.get("basis_role", role), stimulus=changes.get("stimulus"))
     write_manifest(root, groups=[group])
     manifest = _joined(inputs)
-    flags = ["--boost-floor-hz", str(changes["floor"])] if "floor" in changes else []
-    assert tune.main(["view", "speaker-fit", str(root), "--set", role, "--take", "design-0", *flags]) == 0
-    result = json.loads(capsys.readouterr().out)
-    proposal, fit = result["linearization"][role], result["linearization"][role]["fit"]
-    assert result["boost_evidence"] == proposal["boost_evidence"]
+    proposal = json.loads(json.dumps(speaker_fit(inputs, manifest, role, "design-0")["linearization"][role]))
+    fit = proposal["fit"]
     assert proposal["boost_evidence"]["design_poses"] == (0 if changes.get("basis_role") else poses)
     floor = changes.get("floor")
     assert fit["budget"]["boost_floor_hz"] == floor
@@ -436,10 +425,6 @@ async def test_a_six_spot_round_keeps_each_driver_in_one_set_that_every_angle_re
     with pytest.raises(EvidenceUnavailable) as refused:
         speaker_fit(inputs, joined, tweeter_set, "six-3")
     assert refused.value.reason == REASON_FIT_TOO_FEW_SWEEPS
-    assert tune.main(["view", "speaker-fit", str(root), "--set", tweeter_set, "--take", "six-3"]) == round_views.EXIT_REFUSED
-    answer = json.loads(capsys.readouterr().out)
-    assert (answer["reason"], answer["failed"]) == (
-        REASON_FIT_TOO_FEW_SWEEPS, {"value": 1, "limit": LINEARIZATION_MIN_PAIRED_OCCURRENCES, "unit": "sweeps"})
     rows =_fits(inputs, joined, prescription_sources(inputs), design_clouds(joined))
     assert {(row["take_id"], row["role"]): row["reason_summary"].get("unavailable") for row in rows} == {
         (f"six-{index}", role): None if index <= 2 else REASON_FIT_TOO_FEW_SWEEPS
@@ -474,7 +459,7 @@ def test_current_round_packet_uses_mark_pairs(speaker_round, marks, pairs, sprea
 
 
 @pytest.mark.parametrize("trusted_floor_hz", [357.0, None])
-def test_speaker_fit_respects_banked_trusted_floor(speaker_round, capsys, trusted_floor_hz):
+def test_speaker_fit_respects_banked_trusted_floor(speaker_round, trusted_floor_hz):
     root, record, program, *_ = speaker_round
     inputs = round_inputs(root)
     directory, _ = round_artifact_dir(inputs.session_dir)
@@ -507,8 +492,7 @@ def test_speaker_fit_respects_banked_trusted_floor(speaker_round, capsys, truste
     group = manifest_set(rows, set_id="speaker-set")
     group["capture_basis"]["role"] = "woofer"
     write_manifest(root, groups=[group])
-    assert tune.main(["view", "speaker-fit", str(root), "--set", "speaker-set", "--take", "floor-0"]) == 0
-    proposal = json.loads(capsys.readouterr().out)["linearization"]["woofer"]
+    proposal = json.loads(json.dumps(speaker_fit(inputs, _joined(inputs), "speaker-set", "floor-0")["linearization"]["woofer"]))
     fit = proposal["fit"]
     assert all(f["freq"] >= (trusted_floor_hz or 150) for f in fit["filters"])
     assert fit["reason_summary"]["250"] == ("envelope_out_of_band" if trusted_floor_hz else "envelope_fitted")
@@ -521,18 +505,18 @@ def test_speaker_fit_respects_banked_trusted_floor(speaker_round, capsys, truste
 
 
 @pytest.mark.parametrize("run_program", ["speaker", "speaker/mark"])
-def test_speaker_fit_reads_the_run_purpose_behind_a_sized_program(speaker_round, capsys, run_program):
+def test_speaker_fit_reads_the_run_purpose_behind_a_sized_program(speaker_round, run_program):
     root, record, program, *_ = speaker_round
     group = manifest_set([(next(row.path for row, _ in measurement_documents(round_inputs(root).session_dir)
                                if row.phase == "measure"), record)], set_id="speaker-set")
     group["capture_basis"].update(role="woofer")
     write_manifest(root, program=run_program, groups=[group])
-    assert tune.main(["view", "speaker-fit", str(root), "--set", "speaker-set"]) == 0
-    assert json.loads(capsys.readouterr().out)["set_id"] == "speaker-set"
+    inputs = round_inputs(root)
+    assert set(speaker_fit(inputs, _joined(inputs), "speaker-set")["linearization"]) == {"woofer", "tweeter"}
 
 
 @pytest.mark.parametrize("trial", [False, True])
-def test_speaker_fit_reads_the_rounds_candidate_or_applied_profile(speaker_round, capsys, monkeypatch, trial):
+def test_speaker_fit_reads_the_rounds_candidate_or_applied_profile(speaker_round, monkeypatch, trial):
     root, record, *_ = speaker_round
     inputs = round_inputs(root)
     directory, _ = round_artifact_dir(inputs.session_dir)
@@ -560,13 +544,10 @@ def test_speaker_fit_reads_the_rounds_candidate_or_applied_profile(speaker_round
         return SimpleNamespace(candidate=MeasuredCrossoverCandidate.from_mapping(stored))
 
     monkeypatch.setattr(candidate_parts, "find_banked_candidate", find)
-    assert tune.main(["view", "speaker-fit", str(root), "--set", "speaker-set"]) == 0
-    assert looked_up == ([] if trial else ["base-fp"])
-    proposal = json.loads(capsys.readouterr().out)["linearization"]["woofer"]["fit"]
     inputs = round_inputs(root)
     fit, = _fits(inputs, _joined(inputs), prescription_sources(inputs), {})
-    assert fit["filters"] == proposal["filters"] and fit["filters"]
-    assert fit["residual_rms_db"] == proposal["residual_rms_db"] is not None
+    assert looked_up == ([] if trial else ["base-fp"])
+    assert fit["filters"] and fit["residual_rms_db"] is not None
 
 
 def test_packet_preserves_missing_round_base_error(speaker_round):
@@ -582,21 +563,11 @@ def test_packet_preserves_missing_round_base_error(speaker_round):
     assert fit["filters"] is fit["residual_rms_db"] is None
 
 
-def test_unknown_set_uses_registry_refusal(speaker_round, capsys):
-    root, *_ = speaker_round
-    assert tune.main(["view", "speaker-fit", str(root), "--set", "unknown"]) == round_views.EXIT_REFUSED
-    result = json.loads(capsys.readouterr().out)
-    assert result["reason"] == "round_set_unknown"
-    assert result["reason"] in REASON_REGISTRY
-    assert result["status"] == "refused"
-    assert result["evidence"]["set_id"] == "unknown"
-
-
 @pytest.mark.parametrize("damaged,field", [
     ("take", "curves"), ("take", "woofer"), ("take", "validity_floor_hz"), ("take", "repeat_curves"),
     ("design_pose", "woofer"),
 ])
-def test_a_take_banked_without_a_fit_input_refuses_by_that_field(speaker_round, capsys, damaged, field):
+def test_a_take_banked_without_a_fit_input_refuses_by_that_field(speaker_round, damaged, field):
     """#2902: every banked take carries a curve for each role it swept, and every
     curve both fit inputs, so the fitted take or a design pose beside it without
     one refuses by that field and role; the run manifest's copy is never read."""
@@ -617,11 +588,10 @@ def test_a_take_banked_without_a_fit_input_refuses_by_that_field(speaker_round, 
     group = manifest_set(rows, set_id="speaker-set")
     group["capture_basis"].update(role="woofer")
     write_manifest(root, groups=[group])
-    assert tune.main(["view", "speaker-fit", str(root), "--set", "speaker-set", "--take", record["take_id"]]) == (
-        round_views.EXIT_REFUSED)
-    refusal = json.loads(capsys.readouterr().out)
-    detail = refusal["evidence"]
-    assert (refusal["reason"], detail["field"], detail["role"]) == (
+    with pytest.raises(EvidenceUnavailable) as refused:
+        speaker_fit(inputs, _joined(inputs), "speaker-set", record["take_id"])
+    detail = refused.value.detail
+    assert (refused.value.reason, detail["field"], detail["role"]) == (
         TAKE_CURVES_NOT_BANKED, "curves" if field == "woofer" else field, "woofer")
 
 
@@ -652,42 +622,19 @@ def test_a_design_cloud_that_refuses_is_disclosed_and_its_takes_fit_nothing(spea
         (fit["reason_summary"], fit["filters"]) == ({"unavailable": TAKE_CURVES_NOT_BANKED}, None) for fit in packet["fits"])
 
 
-def test_a_named_take_the_round_did_not_keep_refuses_with_its_verdict(speaker_round, capsys):
-    """#6067: a take the operator names that the run banked but did not keep
-    refuses ``round_take_not_kept`` with its record's status, fault and next
-    action, so the view joins every take of the set it names (ADR-0395)."""
-    root, record, *_ = speaker_round
-    inputs = round_inputs(root)
-    row = next(row for row, _ in measurement_documents(inputs.session_dir) if row.phase == "measure")
-    refused = {**record, "take_id": "refused", "measurement_status": "captured",
-               "verdict": {"ok": False, "fault": "level_off_target", "next": "retake_louder"}}
-    path = str(Path(row.path).with_name("refused.json"))
-    take_artifact_path(inputs.session_dir, path).write_text(json.dumps(refused))
-    group = manifest_set([(row.path, record), (path, refused)], set_id="speaker-set", selected={record["take_id"]})
-    group["capture_basis"].update(role="woofer")
-    write_manifest(root, groups=[group])
-
-    assert tune.main(["view", "speaker-fit", str(root), "--set", "speaker-set", "--take", "refused"]) == (
-        round_views.EXIT_REFUSED)
-    refusal = json.loads(capsys.readouterr().out)
-    assert (refusal["reason"], {key: refusal["evidence"][key] for key in ("status", "fault", "next")}) == (
-        "round_take_not_kept", {"status": "captured", "fault": "level_off_target", "next": "retake_louder"})
-
-
 @pytest.mark.parametrize("applied", [False, True])
-def test_mic_tier_uses_the_recorded_calibration(speaker_round, capsys, applied):
+def test_mic_tier_uses_the_recorded_calibration(speaker_round, applied):
     root, record, *_ = speaker_round
     inputs = round_inputs(root)
     row = next(row for row, _ in measurement_documents(inputs.session_dir) if row.phase == "measure")
     record["capture_setup"]["calibration"]["model"] = "dayton_umm6"
     record["capture_calibration"]["applied"] = applied
     take_artifact_path(inputs.session_dir, row.path).write_text(json.dumps(record))
-    assert tune.main(["view", "speaker-fit", str(root), "--set", "speaker-set"]) == 0
-    result = json.loads(capsys.readouterr().out)
+    result = speaker_fit(inputs, _joined(inputs), "speaker-set")
     assert {entry["fit"]["mic_tier"] for entry in result["linearization"].values()} == {"consumer" if applied else "phone"}
 
 
-def test_speaker_fit_uses_executor_umik2_provenance(speaker_round, capsys, tmp_path, monkeypatch):
+def test_speaker_fit_uses_executor_umik2_provenance(speaker_round, tmp_path, monkeypatch):
     root, record, program, *_ = speaker_round
     executor = bank_executor_take(tmp_path / "executor", monkeypatch, program=program)
     inputs = round_inputs(root)
@@ -695,8 +642,7 @@ def test_speaker_fit_uses_executor_umik2_provenance(speaker_round, capsys, tmp_p
     for key in ("capture_setup", "capture_calibration", "gating_applied", "stimulus_dbfs", "mark_distance_m", "side"):
         record[key] = executor[key]
     take_artifact_path(inputs.session_dir, row.path).write_text(json.dumps(record))
-    assert tune.main(["view", "speaker-fit", str(root), "--set", "speaker-set"]) == 0
-    result = json.loads(capsys.readouterr().out)
+    result = speaker_fit(inputs, _joined(inputs), "speaker-set")
     assert {entry["fit"]["mic_tier"] for entry in result["linearization"].values()} == {"reference"}
 
 
@@ -724,11 +670,11 @@ def test_a_base_that_does_not_reopen_refuses_by_its_code_and_the_packet_still_bu
     speaker["capture_basis"].update(role="woofer")
     speaker["takes"][0].update(role="woofer")
     write_manifest(root, groups=[speaker])
-    assert tune.main(["view", "speaker-fit", str(root), "--set", "speaker-set"]) == round_views.EXIT_UNREADABLE
-    fit = json.loads(capsys.readouterr().out)
+    with pytest.raises(RoundViewsError) as refused:
+        speaker_fit(inputs, _joined(inputs), "speaker-set")
     assert tune.main(["schema", "--round", str(root)]) == round_views.EXIT_UNREADABLE
     contract = json.loads(capsys.readouterr().out)
-    assert (fit["status"], fit["code"], contract["status"], contract["reason"]) == ("unreadable", code) * 2
+    assert (refused.value.code, contract["status"], contract["reason"]) == (code, "unreadable", code)
     assert tune.main(["schema", "room", "--round", str(root)]) == round_views.EXIT_OK
     assert json.loads(capsys.readouterr().out)["section"] == "room"
     packet = write_round_packet(root, str(directory / "run_manifest.json"), [])
@@ -739,8 +685,7 @@ def test_a_base_that_does_not_reopen_refuses_by_its_code_and_the_packet_still_bu
     assert digests and all(isinstance(digest, str) for digest in digests.values())
 
 
-@pytest.mark.parametrize("overrides", [[], ["--max-filters", "1", "--boost-floor-hz", "600", "--max-gain-db", "2", "--max-giveback-db", "1"]])
-def test_speaker_fit_reads_declared_budgets_and_only_overrides_stdout(speaker_round, capsys, overrides):
+def test_speaker_fit_reads_declared_budgets(speaker_round):
     root, *_ = speaker_round
     path = root / "design-draft.json"
     draft = json.loads(path.read_text())
@@ -750,17 +695,14 @@ def test_speaker_fit_reads_declared_budgets_and_only_overrides_stdout(speaker_ro
         if driver["role"] == "woofer":
             driver["fit_budget"] = budget
     path.write_text(json.dumps(draft))
-    before = {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
-    assert tune.main(["view", "speaker-fit", str(root), "--set", "speaker-set", *overrides]) == 0
-    result = json.loads(capsys.readouterr().out)
-    expected = {"max_filters": 1, "boost_floor_hz": 600, "max_gain_db": 2, "max_giveback_db": 1} if overrides else budget
+    inputs = round_inputs(root)
+    result = json.loads(json.dumps(speaker_fit(inputs, _joined(inputs), "speaker-set")))
     fit = result["linearization"]["woofer"]["fit"]
-    assert fit["budget"] == expected
-    assert len(fit["filters"]) <= expected["max_filters"]
-    assert all(abs(f["gain"]) <= expected["max_gain_db"] for f in fit["filters"])
-    assert fit["correction_giveback_db"] <= expected["max_giveback_db"]
-    assert result["linearization"]["tweeter"]["fit"]["budget"]["max_filters"] == (1 if overrides else 8)
-    assert before == {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+    assert fit["budget"] == budget
+    assert len(fit["filters"]) <= budget["max_filters"]
+    assert all(abs(f["gain"]) <= budget["max_gain_db"] for f in fit["filters"])
+    assert fit["correction_giveback_db"] <= budget["max_giveback_db"]
+    assert result["linearization"]["tweeter"]["fit"]["budget"]["max_filters"] == 8
 
 
 def test_empty_manifest_has_no_packet_fits(speaker_round):
@@ -800,12 +742,12 @@ def test_design_cloud_joins_retakes_without_borrowing_graphs(speaker_round, othe
     for selected, expected in (("first", 2 if anonymous else 3), ("other", 1)):
         take = group["takes"][1] if selected == "first" else other["takes"][0]
         result = speaker_fit(inputs, manifest, selected, take["take_id"])
-        assert result["boost_evidence"]["design_poses"] == expected
+        assert result["linearization"]["tweeter"]["boost_evidence"]["design_poses"] == expected
         assert result["linearization"]["tweeter"]["composed_boost_cap_db"] == 40.0
 
 
 @pytest.mark.parametrize("held,declared,fault", [(False, False, "capture_clipped"), (True, True, "capture_clipped"), (True, False, None)])
-def test_packet_and_speaker_fit_keep_saved_timing(speaker_round, held, declared, fault):
+def test_packet_keeps_saved_timing(speaker_round, held, declared, fault):
     root, record, program, *_ = speaker_round
     inputs = round_inputs(root)
     directory, _ = round_artifact_dir(inputs.session_dir)
@@ -867,14 +809,11 @@ def test_packet_and_speaker_fit_keep_saved_timing(speaker_round, held, declared,
     pair, off_axis = packet["alignment"]
     assert off_axis["pose"]["azimuth_deg"] == 20
     assert off_axis["committed"]["delay_us"] == 900
-    inputs = round_inputs(root)
-    fit = speaker_fit(inputs, _joined(inputs), "timing", take["take_id"])
-    for answer in (pair, json.loads(json.dumps(fit["alignment"]))):
-        assert {key: answer[key] for key in expected} == expected
-        assert answer["applied"]["candidate"] == "applied-candidate"
-        assert answer["applied"]["record"] == "a" * 12
-        assert answer["applied"]["corrections"] == corrections
-        assert answer["levels"] == levels
+    assert {key: pair[key] for key in expected} == expected
+    assert pair["applied"]["candidate"] == "applied-candidate"
+    assert pair["applied"]["record"] == "a" * 12
+    assert pair["applied"]["corrections"] == corrections
+    assert pair["levels"] == levels
     assert all(t["alignment"] == levels for group in packet["sets"] for t in group["takes"])
     assert pair["take_id"] == take["take_id"]
     lines = (root / INDEX_FILENAME).read_text().splitlines()
@@ -1000,10 +939,7 @@ def test_banked_speaker_packet_fits_every_selected_pose_and_role(
              "gate ", "series ", "fit ", "null ceiling ", "## Artifacts", "## Tools", "Fingerprint:")
     positions = [next(i for i, line in enumerate(index) if line.startswith(head)) for head in heads]
     assert positions == sorted(positions)
-    tools = [shlex.split(line[3:-1]) for line in index if line.startswith("- `")]
     for group in packet["sets"]:
-        first = next(take["take_id"] for take in group["takes"] if take["selected"])
-        assert ["jts-tune", "view", "speaker-fit", str(banked.path), "--set", group["set_id"], "--take", first] in tools
         for take in group["takes"]:  # a deselected take's record is never read, so it states no gate
             gates = {"gate_window_ms": 7.0, "validity_floor_hz": 142.9,
                      "trusted_floor_hz": f_trusted_floor_hz(.007), "floor_source": FLOOR_SEARCH_BOUND}

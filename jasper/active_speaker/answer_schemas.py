@@ -8,7 +8,6 @@
 #: ``measure --mover arm`` answers under ``wait``'s row (ADR-0389).
 ANSWER_SCHEMAS = {
     "view": "jts_view_list/1",
-    "speaker-fit": "jts_speaker_fit/1",
     "repeat --set": "jts_repeat/1",
     "schema": "jts_prescription_contract/5",
     "check": "jts_prescription_judgement/5",
