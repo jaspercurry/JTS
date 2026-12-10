@@ -176,6 +176,7 @@ def design_peq(
     band_leave = None if leave is None else np.asarray(leave, dtype=bool)[band_mask]
 
     # A left peak's own filter brings its bin to zero for good (cuts only lower the residual): one per bin at most.
+    # That holds for cuts only; no caller passes ``leave`` to a search that may boost.
     for _ in range(max_filters + (0 if band_leave is None else int(band_leave.sum()))):
         if len(peqs) == max_filters:
             break

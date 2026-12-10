@@ -1266,12 +1266,14 @@ def fit_driver_linearization(
         else centred_target.target_curve_db(target_level_db)
     )
 
+    # A left run stays in the search band, so a peak in it at the band's edge still gets its virtual cut.
+    searchable = envelope_mask if (leave := _leave(envelope)) is None else envelope_mask | leave
     fit_lo_idx, fit_hi_idx = _adaptive_band_trim(
-        grid_hz, smoothed_db, envelope_mask, target_level_db,
+        grid_hz, smoothed_db, searchable, target_level_db,
     )
     band_mask = np.zeros_like(envelope_mask)
     band_mask[fit_lo_idx:fit_hi_idx + 1] = True
-    band_mask &= envelope_mask
+    band_mask &= searchable
 
     # THE SOLVE BAND (#2523): the fit band narrowed to where this branch
     # still materially reaches the summed response — see

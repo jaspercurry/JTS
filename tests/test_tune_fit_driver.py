@@ -296,6 +296,20 @@ def test_an_excluded_core_takes_its_whole_feature_and_a_peak_elsewhere_is_still_
     assert [row["reason"] for row in answer["roles"]["woofer"]["uncorrected_hz"]].count("left_by_brief") == 0
 
 
+@pytest.mark.parametrize(("role", "centre", "band"), [("tweeter", 2200.0, [2100.0, 2300.0]),
+                                                     ("woofer", 2500.0, [2400.0, 2700.0])])
+def test_a_left_peak_at_the_fit_bands_edge_is_cut_on_paper_and_its_shoulder_is_not_cut_in_full(
+        capsys, tmp_path, role, centre, band):
+    driver_round = _driver_round(tmp_path, [{**SHAPES, role: SHAPES[role] + _bump(centre, 9, 0.06)}])
+    code, answer = _fit(capsys, driver_round, "--brief", json.dumps({role: {"leave_hz": [band]}}))
+    assert code == 0, answer
+    assert any(row["code"] == "left_by_brief" and band[0] <= row["freq_hz"] <= band[1]
+               for row in answer["roles"][role]["held"])
+    near = [entry for entry in _filters(answer, role) if entry["biquad_type"] == "Peaking"
+            and band[0] / 2 ** 0.25 <= entry["freq"] <= band[1] * 2 ** 0.25]
+    assert all(entry["gain"] > -3.0 for entry in near), near
+
+
 def test_a_narrow_left_band_on_a_curve_above_target_on_both_sides_costs_only_the_cuts_centred_in_it(capsys, tmp_path):
     # A narrow peak on a broad hump: the curve stays above the target around the left band.
     woofer = _bump(700, 7, 0.18) + _bump(1500, 6, 0.08) + _bump(1200, 2.5, 1.0)

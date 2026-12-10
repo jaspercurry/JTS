@@ -95,12 +95,12 @@ maximum loudness.
 Use the views that classify features and sweep the gate before you write the
 brief. An unclassified feature is unknown, not harmless.
 
-Code fits the driver filters: start from `fit driver --round <id>`. Its brief:
-`leave_hz` for a feature that moves or cancels, `stop_at_db` at the repeat
-spread. Below 3 sweeps `trust` says "no spread"; filters that swing between
-takes need one more take. `uncorrected_hz` is each part of the fit band left
-alone, and why; `held` is each filter cut short, and its code. Review with
-`check`:
+Start the driver filters from `fit driver --round <id>`. Its brief: `leave_hz`
+for a feature that moves or cancels, `stop_at_db` at the repeat spread. If the
+`trust` takes swing, take one more. `uncorrected_hz`: no filter is centred
+there, and why. A neighbour still changes a left band by `left[].changed_db`;
+if too much, edit that filter by hand. `held`: each filter cut short. Review
+with `check`:
 
 - A deficit in the summed crossover band cannot tell you which driver to boost.
   Fix each driver on its own curve.
