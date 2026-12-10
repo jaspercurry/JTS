@@ -48,8 +48,7 @@ def round_calls(round_dir: Path, manifest: Mapping[str, Any], *, purposes: Colle
     """Every call of a catalog tool that reads this round, its argv filled from the round.
 
     ``<this-round>`` is the round; ``<set-id>`` each set whose purpose the tool's
-    programs read, less the base for a tool that grades against it and a summed
-    set for one that reads ``driver_sets``; ``<take-id>`` that set's
+    programs read, less the base for a tool that grades against it; ``<take-id>`` that set's
     :func:`_first_takes`; ``<program>`` each program the round serves. A view
     the bank publishes is filed where the bank files it, in a one-set round too
     (:func:`~.crossover_v2.round_inputs.files_by_set`); every other view, under
@@ -78,7 +77,6 @@ def round_calls(round_dir: Path, manifest: Mapping[str, Any], *, purposes: Colle
             calls += [_call(command, row, round_dir, set_id=group.set_id, take_id=take["take_id"] if take else None,
                             role=group.role, by_set=files_by_set(sets))
                       for group, base, firsts in groups if not (base and row.grades_against_base)
-                      and not (row.driver_sets and group.role == "summed")
                       for take in (firsts if "<take-id>" in holes else [None])]
         else:
             calls.append(_call(command, row, round_dir))

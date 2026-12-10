@@ -32,7 +32,7 @@ from tests.run_manifest_fixture import manifest_set, write_manifest
 from tests.test_crossover_v2_candidate_republish import _publish, _two_sharing_a_start
 from tests.test_crossover_v2_round_frequency_view import summed_capture_bundle as summed_capture_bundle
 from tests.test_round_views_rear import banked_candidates as banked_candidates, packet_of, rear_round
-from tests.test_round_views_speaker_fit import speaker_round as speaker_round
+from tests.test_speaker_fit import speaker_round as speaker_round
 
 #: The most a short answer may be on a real round (ADR-0460 §3 aims each verb below 2,000 tokens).
 SHORT_BYTES = 8000

@@ -36,12 +36,12 @@ from jasper.active_speaker.crossover_v2.prescription_contract import (
 )
 from jasper.active_speaker.crossover_v2.round_inputs import (
     DESIGN_DRAFT_FILENAME, ROUND_PACKET_SCHEMA, contract_sources, default_out, prescription_sources, read_run_manifest,
-    round_inputs,
+    RoundViewsError, round_inputs,
 )
 from jasper.active_speaker import candidate_bank, candidate_parts, program_headroom
 from jasper.active_speaker.camilla_yaml import ProgramHeadroomExhausted
 from jasper.active_speaker.measured_crossover_candidate import compile_candidate_config
-from jasper.active_speaker.speaker_fit import SpeakerFitUnreadable, _fit_vocabularies
+from jasper.active_speaker.speaker_fit import _fit_vocabularies
 from jasper.active_speaker.profile import ActiveSpeakerPreset
 from jasper.active_speaker.design_draft import design_draft_view
 from jasper.active_speaker.measurement_bass import BASS_BANDS_HZ
@@ -613,7 +613,7 @@ def test_a_base_the_emitter_refuses_names_its_code_and_the_packet_still_builds(r
     rows = prescription_contracts(candidate=candidate.to_dict())["speaker"]["driver"]["bounds"]["boost_headroom"]
     assert {role: (row["program_headroom_spent_db"], row["reason"]) for role, row in rows.items()} == {
         role: (None, candidate_parts.COMPOSITION_INVALID) for role in ("woofer", "tweeter")}
-    with pytest.raises(SpeakerFitUnreadable) as refused:
+    with pytest.raises(RoundViewsError) as refused:
         _fit_vocabularies(candidate, {"woofer": {}})
     assert refused.value.code == candidate_parts.COMPOSITION_INVALID
 

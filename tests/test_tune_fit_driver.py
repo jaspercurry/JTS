@@ -20,13 +20,12 @@ from jasper.active_speaker.candidate_bank import publish_authored_candidate
 from jasper.active_speaker.crossover_v2.planning import analysis_json
 from jasper.active_speaker.crossover_v2.record_index import measurement_documents
 from jasper.active_speaker.crossover_v2.round_inputs import (
-    PACKET_FILENAME, read_run_manifest, round_artifact_dir, round_inputs, with_records,
+    PACKET_FILENAME, round_artifact_dir, round_inputs,
 )
 from jasper.active_speaker.crossover_v2.spatial import analysis_curve_records
 from jasper.active_speaker.round_bank import bank_round
 from jasper.active_speaker.round_bookkeeping import run_bookkeeping
 from jasper.active_speaker.round_facts import round_facts
-from jasper.active_speaker.speaker_fit import speaker_fit
 from jasper.active_speaker.tuning_calls import BIN, TUNE
 from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
 from jasper.audio_measurement.program import RoleBand, build_measure_program
@@ -37,7 +36,7 @@ from tests.active_speaker_fixtures import mono_output_topology
 from tests.crossover_v2_banked_round import bank_measure_round
 from tests.run_manifest_fixture import manifest_set, write_manifest
 from tests.test_active_speaker_measured_crossover_candidate import _candidate
-from tests.test_round_views_speaker_fit import _bank_candidate
+from tests.test_speaker_fit import _bank_candidate
 
 GRID = np.geomspace(100, 22000, 512)
 BANDS = {"woofer": [100.0, 5000.0], "tweeter": [1500.0, 20000.0]}
@@ -114,23 +113,15 @@ def _filters(answer: dict[str, Any], role: str) -> list[dict[str, Any]]:
     return [entry for entry in answer["driver"]["filters"] if entry["role"] == role]
 
 
-def test_the_default_fit_is_the_views_fit_and_check_accepts_it_with_no_advisory(capsys, tmp_path):
+def test_the_default_fit_cuts_each_drivers_residual_and_check_accepts_it_with_no_advisory(capsys, tmp_path):
     driver_round = round_dir, bank, _ = _driver_round(tmp_path, [SHAPES])
     out = tmp_path / "fitted.json"
     code, answer = _fit(capsys, driver_round, "--out", str(out))
     assert code == 0, answer
     assert len(json.dumps(answer)) < 6_000
     assert answer["advisories"] == [] and json.loads(out.read_text())["sections"]["driver"] == answer["driver"]
-    inputs = round_inputs(round_dir)
-    view = speaker_fit(inputs, with_records(inputs.session_dir, read_run_manifest(inputs)), "woofer-set", "take-0")
-    for role, proposal in view["linearization"].items():
-        fitted = _filters(answer, role)
-        assert len(fitted) == len(proposal["fit"]["filters"]) > 0, role
-        for mine, theirs in zip(fitted, proposal["fit"]["filters"]):
-            assert mine["biquad_type"] == theirs["biquad_type"]
-            assert mine["freq"] == pytest.approx(theirs["freq"], abs=0.05)
-            assert mine["q"] == pytest.approx(theirs["q"], abs=5e-4)
-            assert mine["gain"] == pytest.approx(theirs["gain"], abs=0.01)
+    for role in ("woofer", "tweeter"):
+        assert _filters(answer, role), role
         result = answer["roles"][role]
         assert result["residual_db"]["after"]["rms"] < result["residual_db"]["before"]["rms"]
     assert answer["trust"]["tweeter"] == {"sweeps": 3, "repeat_spread_db": answer["trust"]["tweeter"]["repeat_spread_db"],

@@ -131,9 +131,8 @@ def _one_set(preset: str, role: str) -> dict:
 
 @pytest.mark.parametrize("preset,role", [("speaker/mark", "woofer"), ("speaker/mark", "summed"), ("room/seat", "summed")])
 def test_a_one_set_rounds_calls_parse_name_their_set_and_file_apart(preset, role):
-    """Every call that takes a set names it, and a view the bank publishes names the file the
-    bank files. speaker-fit reads only a set that measured one driver, and each take's call
-    files its own artifact."""
+    """Every call that takes a set names it, a view the bank publishes names the file the
+    bank files, and each take's call files its own artifact."""
     ready = [call for call in round_calls(Path("round"), _one_set(preset, role)) if not call["needs"]]
     for call in ready:
         _PARSERS[call["argv"][0]].parse_args(call["argv"][1:])
@@ -143,5 +142,3 @@ def test_a_one_set_rounds_calls_parse_name_their_set_and_file_apart(preset, role
             assert call["artifact"] == row.artifact
     artifacts = [call["artifact"] for call in ready if call["take_id"] and call["artifact"]]
     assert artifacts and len(set(artifacts)) == len(artifacts)
-    assert {call["take_id"] for call in ready if call["tool"] == f"{PROG} speaker-fit"} == (
-        {"bearing", "behind"} if preset == "speaker/mark" and role != "summed" else set())

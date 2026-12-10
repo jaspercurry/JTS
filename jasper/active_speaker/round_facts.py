@@ -225,17 +225,9 @@ def _speaker(packet: Mapping[str, Any], round_id: str, unviewed: Mapping[str, st
     replan = _call("plan", "--program", str(packet.get("preset")), why="plans this run again")
     if unkept:
         missing.append(_missing(", ".join(unkept), "no take of this role was kept", replan))
-    drivers = [role for role in kept if role != "summed"]
     if not fits:
-        in_view = [row for role in drivers for row in kept[role] if row.get("set_id") not in unviewed]
-        if in_view:
-            row = _on_axis_first(in_view)[0]
-            fit_view = _call("view", "speaker-fit", round_id, "--set", _short(row["set_id"]), "--take", row["take_id"],
-                             why="fits one kept driver take")
-        else:
-            fit_view = replan
         missing.append(_missing("default, repeat_spread_db, crossover_band_spread_db",
-                                "the packet holds no driver fit", fit_view))
+                                "the packet holds no driver fit", _fit_call(packet, "driver", round_id)))
     return facts, default, missing, _call("view", "frequency", round_id, why="draws each take's response")
 
 
