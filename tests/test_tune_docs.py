@@ -44,7 +44,7 @@ def test_an_unknown_page_refuses_as_a_usage_error_with_the_names(capsys):
         tune.main(["docs", "playbook"])
     refusal = json.loads(capsys.readouterr().out)
 
-    assert (stopped.value.code, refusal["status"], refusal["reason"]) == (_refusal.EXIT_UNREADABLE, "unreadable", "usage")
+    assert (stopped.value.code, refusal["status"], refusal["code"]) == (_refusal.EXIT_UNREADABLE, "unreadable", "usage")
     assert refusal["evidence"]["names"] == list(tune_docs.pages())
     assert [one["call"] for one in refusal["next"]] == [tune_call("docs", installed=True)]
 

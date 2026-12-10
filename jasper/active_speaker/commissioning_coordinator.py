@@ -10,7 +10,7 @@ from typing import Any, Mapping
 
 from jasper.identity.reader import SPEAKER_SETUP_PAGE_PATH
 from .driver_safety import driver_floor_issues
-from .applied_identity import applied_identity, layer_fingerprints
+from .applied_identity import applied_identity
 from .crossover_preview import build_crossover_preview
 from .design_draft import load_design_draft
 from jasper.audio_routes.output_topology import OutputTopology
@@ -149,6 +149,7 @@ def load_commissioning_view(topology: OutputTopology | None = None) -> dict[str,
     """Share commissioning inputs between /sound/ and the crossover envelope."""
     from jasper.active_speaker.applied_tune import compile_commissioning_profile  # lazy: import cost (graph compilation)
     from jasper.active_speaker.baseline_profile import load_applied_baseline_profile_state  # lazy: import cost
+    from jasper.active_speaker.candidate_parts import declared_layer_fingerprints  # lazy: import cost (graph compilation)
     from jasper.active_speaker.crossover_v2.round_inputs import latest_banked_rounds  # lazy: reader imports baseline
 
     if topology is None:
@@ -164,8 +165,7 @@ def load_commissioning_view(topology: OutputTopology | None = None) -> dict[str,
         crossover_preview=preview,
         baseline_profile=baseline,
         applied_profile=applied,
-        # With nothing applied, the review is the declared tune's record: its layers are the base's (ADR-0465).
-        recent_rounds=latest_banked_rounds(applied_identity(applied) or {"layer_fingerprints": layer_fingerprints(baseline)},
+        recent_rounds=latest_banked_rounds(applied_identity(applied) or {"layer_fingerprints": declared_layer_fingerprints()},
                                            programs=programs, include_stale=True),
         programs=programs,
         applied_profile_verdict=read_applied_profile_verdict(applied),

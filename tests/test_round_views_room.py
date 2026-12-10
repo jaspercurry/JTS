@@ -159,7 +159,7 @@ def test_a_round_with_no_seat_takes_is_refused_by_name(tmp_path: Path, capsys) -
     code = tune.main(["view", "room", str(round_dir)])
 
     assert code == round_views.EXIT_REFUSED
-    assert json.loads(capsys.readouterr().out)["reason"] == room.REFUSE_NO_SEAT_TAKES
+    assert json.loads(capsys.readouterr().out)["code"] == room.REFUSE_NO_SEAT_TAKES
 
 
 @pytest.mark.parametrize("trusted_floor_hz,ceiling_hz", [
@@ -259,13 +259,13 @@ def test_room_analysis_refusals_name_their_code(tmp_path, capsys, analyzed_room_
         assert (result["status"], result["reason"]) == ("unavailable", code)
     elif view == "room":
         assert tune.main(["view", view, str(root)]) == round_views.EXIT_REFUSED
-        assert json.loads(capsys.readouterr().out)["reason"] == code
+        assert json.loads(capsys.readouterr().out)["code"] == code
     else:
         tune.main(["view", "room", str(root)])  # the room view refuses, so no document is written to grade
         capsys.readouterr()
         assert tune.main(["view", view, str(root)]) == round_views.EXIT_UNREADABLE
         result = json.loads(capsys.readouterr().out)
-        assert (result["status"], result["reason"]) == ("unreadable", round_views.REASON_UNREADABLE)
+        assert (result["status"], result["code"]) == ("unreadable", round_views.REASON_UNREADABLE)
     assert not (root / "room.json").exists()
 
 

@@ -166,7 +166,7 @@ _LIST_ROUNDS = ("jts-tune", "status", "--rounds")
     (["view", "frequency"], "usage", set(), ("jts-tune", "view", "frequency", "--help")),
     (["bogus"], "usage", set(), ("jts-tune", "--help")),
     (["view", "frequency", "abcd"], "id_ambiguous", {"evidence"}, _LIST_ROUNDS),
-    (["view", "frequency", "no-such-round"], "evidence_unreadable", {"code"}, _LIST_ROUNDS),
+    (["view", "frequency", "no-such-round"], "round_not_found", {"reason"}, _LIST_ROUNDS),
 ])
 def test_a_tune_refusal_is_one_object_naming_its_facts_and_the_next_call(
     argv, reason, facts, next_words, tmp_path, monkeypatch, capsys,
@@ -190,8 +190,8 @@ def test_a_tune_refusal_is_one_object_naming_its_facts_and_the_next_call(
     assert code == _refusal.EXIT_UNREADABLE
     out = capsys.readouterr().out
     document = json.loads(out)
-    assert (document["status"], document["reason"], type(document["detail"])) == ("unreadable", reason, str)
-    assert document.keys() - {"status", "reason", "detail"} == facts | {"next"}
+    assert (document["status"], document["code"], type(document["detail"])) == ("unreadable", reason, str)
+    assert document.keys() - {"status", "code", "detail"} == facts | {"next"}
     assert [entry["call"] for entry in document["next"]] == [program_call(*next_words, installed=True)]
     assert len(out.encode()) < 2000
     if "evidence" in facts:
@@ -329,7 +329,7 @@ def test_an_argument_error_comes_before_the_state_refusal(
     except SystemExit as usage_error:
         code = usage_error.code
     answered = capsys.readouterr().out
-    assert (code, json.loads(answered)["reason"] if answered else None) == expected
+    assert (code, json.loads(answered)["code"] if answered else None) == expected
 
 
 @pytest.mark.parametrize("module_name,verb", [
@@ -353,14 +353,14 @@ def test_document_failures_use_the_shared_contract(module_name, verb, tmp_path, 
     answer = json.loads(printed.out)
     if verb == "apply":
         assert answer == {
-            "status": "refused", "reason": error.code, "code": error.code, "detail": error.error,
+            "status": "refused", "code": error.code, "detail": error.error,
             "evidence": error.evidence,
             "next": [{"call": program_call(TUNE, "schema", "bass", installed=True),
                       "why": "prints what this section may hold"}],
         }
     else:
         assert answer == {
-            "status": "refused", "reason": error.code, "code": error.code, "detail": error.error,
+            "status": "refused", "code": error.code, "detail": error.error,
             "evidence": {**error.evidence, "section": error.section},
             "next": [{"call": program_call(TUNE, "schema", "bass", installed=True), "why": "what the section may write"}],
         }
@@ -875,7 +875,7 @@ def test_a_view_that_cannot_grade_what_it_read_refuses_by_its_reason(
     monkeypatch.chdir(tmp_path)
     assert tune.main(["view", *argv(request, tmp_path)]) == _refusal.EXIT_REFUSED
     record = json.loads(capsys.readouterr().out)
-    assert (record["reason"], type(record["detail"]), len(record["next"])) == (reason, str, 1)
+    assert (record["code"], type(record["detail"]), len(record["next"])) == (reason, str, 1)
     assert "next_action" not in record
 
 
@@ -898,4 +898,4 @@ def test_what_a_view_cannot_read_is_unreadable_not_refused(
     monkeypatch.chdir(tmp_path)
     assert tune.main(["view", *argv(request, tmp_path)]) == _refusal.EXIT_UNREADABLE
     record = json.loads(capsys.readouterr().out)
-    assert (record["reason"], record.get("code")) == (round_views.REASON_UNREADABLE, code)
+    assert record["code"] == (code or round_views.REASON_UNREADABLE)

@@ -408,7 +408,7 @@ def test_cli_gate_sweep_refusal_names_the_missing_input(tmp_path, capsys):
 
     payload = json.loads(capsys.readouterr().out)
     assert payload["status"] == "refused"
-    assert payload["reason"] == REFUSE_NO_CAPTURES
+    assert payload["code"] == REFUSE_NO_CAPTURES
 
 
 @pytest.mark.parametrize("bad", [1, 2])
@@ -435,7 +435,7 @@ def test_cli_gate_sweep_names_the_captures_it_left_out(gate_sweep_round, capsys,
         assert json.loads(artifact.read_text())["omitted"] == omitted
     else:
         assert rc == cli.EXIT_REFUSED
-        assert payload["reason"] == REFUSE_SINGLE_POSE
+        assert payload["code"] == REFUSE_SINGLE_POSE
         assert payload["evidence"]["omitted"] == omitted
 
 
@@ -455,7 +455,7 @@ def test_cli_gate_sweep_an_unusable_request_is_the_unreadable_exit(
     ).exists()
     payload = json.loads(capsys.readouterr().out)
     assert payload["status"] == "unreadable"
-    assert payload["reason"] == cli.REASON_UNREADABLE
+    assert payload["code"] == cli.REASON_UNREADABLE
 
 
 def test_cli_gate_sweep_an_unwritable_out_is_the_write_exit(gate_sweep_round, capsys):
@@ -473,7 +473,7 @@ def test_cli_gate_sweep_an_unwritable_out_is_the_write_exit(gate_sweep_round, ca
     assert rc == cli.EXIT_WRITE_FAILED
     payload = json.loads(capsys.readouterr().out)
     assert payload["status"] == "unwritable"
-    assert payload["reason"] == cli.REASON_UNWRITABLE
+    assert payload["code"] == cli.REASON_UNWRITABLE
 
 
 # --------------------------------------------------------------------------- #
@@ -493,4 +493,4 @@ def test_cli_candidates_publishes_the_ladders_named_refusal(tmp_path, capsys):
 
     record = json.loads(capsys.readouterr().out)
     assert record["status"] == "refused"
-    assert record["reason"] == REFUSE_NO_LADDER
+    assert record["code"] == REFUSE_NO_LADDER

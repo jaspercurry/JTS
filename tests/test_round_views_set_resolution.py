@@ -104,7 +104,7 @@ def test_manifest_refusals_keep_registry_codes(two_sets, capsys, case, reason):
     flag = [] if case == "ambiguous" else ["--set", "unknown" if case == "unknown" else manifest["sets"][0]["set_id"]]
     assert tune.main(["view", "room", str(root), *flag]) == 1
     answer = json.loads(capsys.readouterr().out)
-    assert (answer["status"], answer["reason"]) == ("refused", reason)
+    assert (answer["status"], answer["code"]) == ("refused", reason)
     assert reason in REASON_REGISTRY
     if case in ("unknown", "ambiguous"):
         assert answer["next"][0]["call"] == tune_call("facts", "--round", root.name, installed=True)
@@ -187,7 +187,7 @@ def test_take_sweep_uses_the_same_record_and_artifact_bytes(tmp_path, capsys, ta
     expected = window_view(root, capture_id="cloud_verify_00", rungs_ms=[5, 20])
     assert tune.main(["view", "sweep", str(root), "--scope", "take", "--take", take_id, "--rungs-ms", "5", "20"]) == code
     if code:
-        assert json.loads(capsys.readouterr().out)["reason"] == "round_take_unknown"
+        assert json.loads(capsys.readouterr().out)["code"] == "round_take_unknown"
     else:
         answer, _ = artifact_answer(capsys)
         assert Path(answer["out"]).read_bytes() == (render_report(expected) + "\n").encode()
@@ -238,7 +238,7 @@ def test_room_views_select_one_measured_set_and_count_physical_poses(tmp_path, c
     write_manifest(round_dir, program="room", groups=groups)
     assert tune.main(["view", "room", str(round_dir)]) == 1
     refused = json.loads(capsys.readouterr().out)
-    assert refused["reason"] == "set_required"
+    assert refused["code"] == "set_required"
     assert not (round_dir / "room.json").exists()
 
     for record, level in [(original, -30.0), (second, -20.0)]:
@@ -282,9 +282,9 @@ def test_single_take_views_refuse_an_ambiguous_set(two_sets, capsys):
     argv = ["compare", str(root), str(root), "--a-set", second, "--b-set", first]
     assert tune.main(["view", *argv]) == 1
     answer = json.loads(capsys.readouterr().out)
-    assert answer["reason"] == "round_take_selection_required"
+    assert answer["code"] == "round_take_selection_required"
     assert answer["evidence"]["set_id"] == first
-    assert answer["reason"] in REASON_REGISTRY
+    assert answer["code"] in REASON_REGISTRY
 
 
 def test_a_take_names_the_set_that_holds_it_kept_or_not(two_sets):
@@ -386,7 +386,7 @@ def test_a_round_banked_before_pointer_rows_refuses_by_that_field(tmp_path, caps
     if reader in ("room", "--round"):
         assert tune.main(["view", reader, str(root)]) == EXIT_REFUSED
         answer = json.loads(capsys.readouterr().out)
-        refusal = answer["reason"], answer["evidence"]["field"]
+        refusal = answer["code"], answer["evidence"]["field"]
     else:
         with pytest.raises(RoundSetRefused) as refused:
             if reader == "bank":

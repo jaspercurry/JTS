@@ -674,7 +674,7 @@ def test_a_base_that_does_not_reopen_refuses_by_its_code_and_the_packet_still_bu
         speaker_fit(inputs, _joined(inputs), "speaker-set")
     assert tune.main(["schema", "--round", str(root)]) == round_views.EXIT_UNREADABLE
     contract = json.loads(capsys.readouterr().out)
-    assert (refused.value.code, contract["status"], contract["reason"]) == (code, "unreadable", code)
+    assert (refused.value.code, contract["status"], contract["code"]) == (code, "unreadable", code)
     assert tune.main(["schema", "room", "--round", str(root)]) == round_views.EXIT_OK
     assert json.loads(capsys.readouterr().out)["section"] == "room"
     packet = write_round_packet(root, str(directory / "run_manifest.json"), [])
@@ -981,7 +981,7 @@ def test_first_speaker_round_banks_its_timing_read_and_no_candidate(
     monkeypatch.setattr("jasper.active_speaker.bundles.sessions_dir", lambda: tmp_path / "sessions")
     monkeypatch.setattr("jasper.active_speaker.candidate_parts.load_output_topology_strict", lambda: topology)
     monkeypatch.setattr("jasper.active_speaker.candidate_parts.load_applied_baseline_profile_state", lambda: None)
-    monkeypatch.setattr("jasper.active_speaker.design_draft.load_design_draft", lambda **kw: draft)
+    monkeypatch.setattr("jasper.active_speaker.candidate_parts.load_design_draft", lambda **kw: draft)
     assert baseline_candidate_id() == declared.fingerprint
     assert find_banked_candidate(declared.fingerprint).candidate == declared
     (root / "design-draft.json").write_text(json.dumps(draft))

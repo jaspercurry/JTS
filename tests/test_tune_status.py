@@ -19,7 +19,7 @@ from typing import Any
 
 import pytest
 
-from jasper.active_speaker import baseline_profile, state_paths, tuning_status
+from jasper.active_speaker import baseline_profile, candidate_parts, state_paths, tuning_status
 from jasper.active_speaker.applied_identity import applied_identity
 from jasper.active_speaker.commissioning_coordinator import build_commissioning_view
 from jasper.active_speaker.crossover_v2 import evidence_packet, round_inputs as round_inputs_mod
@@ -41,7 +41,7 @@ from jasper.cli._refusal import EXIT_UNREADABLE
 from jasper.identity.reader import CROSSOVER_PAGE_PATH, SPEAKER_SETUP_PAGE_PATH
 from jasper.platform.json_fields import parse_utc_iso
 from tests import nginx_site
-from tests.active_speaker_fixtures import mono_output_topology
+from tests.active_speaker_fixtures import mono_output_topology, standard_design_draft
 from tests.crossover_v2_banked_round import store_banked_evidence
 from tests.run_manifest_fixture import write_manifest
 from tests.test_active_speaker_commissioning_coordinator import _applied_anchor
@@ -357,8 +357,7 @@ def test_status_lists_the_banked_tunes_a_document_can_name(tmp_path, bank):
     detail = tuning_status.speaker_status(detail=True)
 
     names = {one.fingerprint for one in (plain, flipped, filtered)}
-    assert (short["saved"], short["n_banked"], set(short["banked"]) <= names) == (None, 3, True)
-    assert "person_saves_tune_at" not in short
+    assert (short["n_banked"], set(short["banked"]) <= names) == (3, True)
     listed = {record["fingerprint"]: record for record in detail["banked_tunes"]}
     assert set(listed) == set(detail["base"]["banked"]) == names
     assert listed[flipped.fingerprint]["corner"] == {
@@ -405,41 +404,35 @@ def _no_call_is_status_itself(answer: dict[str, Any]) -> None:
         tune.build_parser().parse_args(_local(one["call"]))
 
 
-def test_a_fresh_speaker_starts_with_its_first_speaker_round(capsys):
-    """No tune applied and none banked: the first speaker round banks the declared tune as the base."""
-    code, answer = _tune([], capsys)
-
-    assert code == 0
-    assert (answer["tune"], answer["base"]["saved"], answer["base"]["banked"]) == (None, None, [])
-    assert answer["base"]["person_saves_tune_at"] == "http://jts3.local/sound/speaker/"
-    _no_call_is_status_itself(answer)
-    assert _local(answer["next"][0]["call"]) == NEEDS_ROUND["speaker"]
-    assert "person" not in answer["next"][0]
-
-
-def test_a_saved_tune_that_does_not_load_comes_first_even_with_a_banked_tune(tmp_path, monkeypatch, bank, capsys):
-    """A run with a profile starts only from the applied tune, so the person's save comes before any run."""
-    _write_profile(tmp_path, monkeypatch, _applied_anchor())
+@pytest.mark.parametrize("applied,designed,source,page", [
+    (False, True, "declared", False),
+    (False, False, "declared", True),
+    (True, True, "applied", True),
+], ids=["new-speaker", "no-ready-design", "applied-not-banked"])
+def test_status_names_the_base_a_call_uses_and_its_source(
+    tmp_path, monkeypatch, bank, capsys, applied, designed, source, page,
+):
+    """The applied tune, else the declared tune (ADR-0465); when neither can be made, the page where the person
+    makes one, and the first call says so."""
+    topology = mono_output_topology()
+    draft = standard_design_draft(topology)
+    if designed:
+        monkeypatch.setattr(candidate_parts, "load_output_topology_strict", lambda: topology)
+        monkeypatch.setattr(candidate_parts, "load_design_draft", lambda **_kw: draft)
+    if applied:
+        _write_profile(tmp_path, monkeypatch, _applied_anchor())
     banked = _candidate()
     _publish(bank, banked, capture="capture-0")
 
     _, answer = _tune([], capsys)
 
-    assert (answer["base"]["saved_loads"], answer["base"]["banked"]) == (False, [banked.fingerprint])
-    assert answer["base"]["person_saves_tune_at"] == "http://jts3.local/sound/speaker/"
+    declared = candidate_parts.candidate_from_design_draft(topology, draft).fingerprint
+    assert {key: answer["base"].get(key) for key in ("source", "id", "banked")} == {
+        "source": source, "id": None if page else declared, "banked": [banked.fingerprint]}
+    assert (answer["base"].get("person_saves_tune_at") == "http://jts3.local/sound/speaker/") is page
+    assert _local(answer["next"][0]["call"]) == NEEDS_ROUND["room" if applied else "speaker"]
+    assert ("person" in answer["next"][0]) is page
     _no_call_is_status_itself(answer)
-    assert answer["next"][0]["person"]
-
-
-def test_a_speaker_with_only_banked_tunes_names_them_and_no_page(bank, capsys):
-    _publish(bank, _candidate(), capture="capture-0")
-
-    _, answer = _tune([], capsys)
-
-    assert (answer["base"]["saved"], answer["base"]["n_banked"]) == (None, 1)
-    assert "person_saves_tune_at" not in answer["base"]
-    _no_call_is_status_itself(answer)
-    assert all("person" not in one for one in answer["next"])
 
 
 def test_an_unreadable_bank_is_a_context_error_not_an_empty_one(tmp_path, monkeypatch, capsys):
@@ -451,7 +444,6 @@ def test_an_unreadable_bank_is_a_context_error_not_an_empty_one(tmp_path, monkey
 
     assert (code, answer["base"]["error"]) == (0, answer["context_error"]["reason"])
     assert answer["context_error"]["reason"] in REASON_REGISTRY
-    assert "person_saves_tune_at" not in answer["base"]
 
 
 @pytest.mark.parametrize("argv", [["--program", "speaker"], ["--limit", "3"], ["--rounds", "--detail"]])
@@ -459,7 +451,7 @@ def test_a_flag_that_does_nothing_here_is_a_usage_refusal(capsys, argv):
     with pytest.raises(SystemExit) as exited:
         tune.main(["status", *argv])
 
-    assert (exited.value.code, json.loads(capsys.readouterr().out)["reason"]) == (EXIT_UNREADABLE, "usage")
+    assert (exited.value.code, json.loads(capsys.readouterr().out)["code"]) == (EXIT_UNREADABLE, "usage")
 
 
 @pytest.mark.parametrize("stale", [False, True])
@@ -484,7 +476,7 @@ def test_status_reports_stages_tune_and_next(tmp_path, monkeypatch, capsys, rear
     programs = ("speaker", "rear", "bass", "room") if rear else ("speaker", "bass", "room")
     if stale:
         missing = next((name for name in programs if name not in layers), None)
-        expected = ((missing, "layer_not_applied") if missing else
+        expected = ((missing, "round_stale" if missing in rounds else "layer_not_applied") if missing else
                     ("room", "upstream_changed") if "room" in rounds else (None, "complete"))
     recent = {}
     for name, age in rounds.items():
@@ -577,7 +569,7 @@ def test_the_short_answer_is_small_and_every_next_call_runs_as_printed(tmp_path,
 
     assert code == 0 and set(answer) == _SHORT_KEYS | _ENVELOPE
     assert len(printed.encode()) <= 4000
-    assert answer["base"]["saved_loads"] is True and "person_saves_tune_at" not in answer["base"]
+    assert answer["base"]["source"] == "applied" and "person_saves_tune_at" not in answer["base"]
     assert len(answer["next"]) <= tuning_status.MAX_NEXT and all("person" not in one for one in answer["next"])
     _no_call_is_status_itself(answer)
 
@@ -602,7 +594,7 @@ def test_a_round_is_named_by_a_unique_start_and_an_ambiguous_one_refuses_with_th
     with pytest.raises(SystemExit) as exited:
         tune.main(["status", "--round", "e712"])
     refusal = json.loads(capsys.readouterr().out)
-    assert (exited.value.code, refusal["reason"]) == (2, "id_ambiguous")
+    assert (exited.value.code, refusal["code"]) == (2, "id_ambiguous")
     assert set(refusal["evidence"]["matches"]) == {"e712e1f3a23a", "e712ab000000"}
 
 
