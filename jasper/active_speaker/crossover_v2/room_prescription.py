@@ -394,7 +394,8 @@ def room_prescription_response_format() -> dict[str, Any]:
             "sides": (
                 "one entry per side this speaker declares, keyed by exactly "
                 "those side names (a mono layout declares one side, named "
-                "`mono`), each a list of {freq: <Hz>, q: <number>, gain: <dB>}"
+                "`mono`), each a list of {freq: <Hz>, q: <number>, gain: <dB>}; "
+                "one list plays on every side, so the lists must be equal"
             ),
         },
         "optional_top_level": {

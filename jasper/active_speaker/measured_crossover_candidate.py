@@ -196,14 +196,6 @@ def _validated_room_correction(
 
     if not raw:
         return {}
-    if len(layout_sides) > 1:
-        _refuse(
-            _ROOM_INVALID,
-            "the emitter takes one room PEQ list, so a room set on a "
-            f"{len(layout_sides)}-sided layout would emit only "
-            f"{layout_sides[0]!r}; remove this bound when per-side room "
-            "emission lands (ADR-0258)",
-        )
     if set(raw) != _ROOM_CORRECTION_KEYS:
         _refuse(
             _ROOM_INVALID,
@@ -275,6 +267,15 @@ def _validated_room_correction(
                 )
             peqs.append(PeqFilter(freq=freq, q=q, gain=gain))
         side_boosts.append(total_positive_boost_db(peqs))
+    # One list plays on every side, so the record must say so. See ADR-0467.
+    unequal = [side for side in layout_sides if sides[side] != sides[layout_sides[0]]]
+    if unequal:
+        _refuse(
+            _ROOM_INVALID,
+            f"sides {sorted(layout_sides)} must carry the same filters in the same "
+            f"order: one room list plays on every side, and {unequal} differ "
+            f"from {layout_sides[0]!r}",
+        )
     boost_db_total = finite_float(raw["boost_db_total"])
     if boost_db_total is None or not math.isclose(
         boost_db_total, max(side_boosts), abs_tol=1e-9
@@ -653,7 +654,10 @@ def room_peqs_from_correction(
     room_correction: Mapping[str, Any],
     preset: ActiveSpeakerPreset,
 ) -> tuple[PeqFilter, ...]:
-    """Decode an accepted room correction into the emitter's mono PEQ list."""
+    """Decode an accepted room correction into the emitter's one PEQ list.
+
+    Every side carries the same list (ADR-0467), so the first side's is it.
+    """
 
     if not room_correction:
         return ()
@@ -675,11 +679,7 @@ def room_peqs_from_correction(
 def candidate_room_peqs(
     candidate: MeasuredCrossoverCandidate,
 ) -> tuple[PeqFilter, ...]:
-    """The room PEQs of the layout's one declared side; ``()`` when absent.
-
-    The emitter takes one list, which is why ``_validated_room_correction``
-    refuses a room set on a multi-sided layout at all (ADR-0258).
-    """
+    """The room PEQs that play on every side; ``()`` when absent (ADR-0467)."""
 
     return room_peqs_from_correction(
         candidate.room_correction,
