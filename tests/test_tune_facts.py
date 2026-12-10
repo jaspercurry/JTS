@@ -18,7 +18,6 @@ from jasper.active_speaker.bundles import mark_state
 from jasper.active_speaker.crossover_v2.position_cycle import take_artifact_path
 from jasper.active_speaker.crossover_v2.record_index import measurement_documents
 from jasper.active_speaker.crossover_v2.round_inputs import PACKET_FILENAME, named_set_id, resolve_set, round_inputs
-from jasper.active_speaker.frequency_plot import _named_series
 from jasper.active_speaker.round_bank import bank_round
 from jasper.active_speaker.round_bookkeeping import run_bookkeeping
 from jasper.active_speaker.round_facts import SHORT_ID_CHARS, round_facts
@@ -208,13 +207,16 @@ def test_every_set_id_facts_prints_names_a_set_a_view_takes(speaker, capsys):
         assert resolve_set(inputs, named_set_id(inputs, short)).set_id.startswith(short)
 
 
-def test_a_role_measured_in_a_timing_set_names_the_scope_not_the_set(speaker):
+def test_a_role_measured_in_a_timing_set_names_the_scope_and_no_id_of_it(speaker):
     packet = _stored(speaker)
-    for row in packet["series"]:
+    for row in [*packet["series"], *packet["fits"]]:
         if row["role"] == "woofer":
-            row["set_id"] = "timing-set"
-    woofer = round_facts(packet, banked_at=None, unviewed={"timing-set": "timing"})["facts"]["roles"]["woofer"]
-    assert (woofer["scope"], "set" in woofer) == ("timing", False)
+            row.update(set_id="timing-set", take_id="timing-take")
+    packet["sets"].append({"set_id": "timing-set", "takes": [{"take_id": "timing-take", "role": "woofer"}]})
+    answer = round_facts(packet, banked_at=None, unviewed={"timing-set": "timing"})
+    woofer = answer["facts"]["roles"]["woofer"]
+    assert (woofer["scope"], {"set", "take"} & woofer.keys()) == ("timing", set())
+    assert "timing-set" not in json.dumps(answer) and "timing-take" not in json.dumps(answer)
 
 
 def test_a_rear_round_with_no_comparison_calls_no_view(rear):
@@ -228,16 +230,6 @@ def test_a_packet_that_does_not_parse_is_unreadable(speaker, capsys):
     (speaker / PACKET_FILENAME).write_text("{not json")
     assert tune.main(["facts", "--round", str(speaker)]) == EXIT_UNREADABLE
     assert json.loads(capsys.readouterr().out)["reason"] == "evidence_unreadable"
-
-
-@pytest.mark.parametrize("typed,named", [
-    ("A:take-o:woofer:gated", "A:take-one:woofer:gated"),
-    ("A:take:woofer:gated", "A:take:woofer:gated"),
-    ("B:take-o:woofer:gated", "B:take-o:woofer:gated"),
-])
-def test_a_frequency_series_names_its_take_by_a_unique_start(typed, named):
-    keys = ["A:take-one:woofer:gated", "A:take-two:woofer:gated", "B:take-two:woofer:gated"]
-    assert _named_series(typed, keys) == named
 
 
 def test_a_twelve_character_set_id_from_facts_names_the_set_in_a_view(in_room, capsys):

@@ -104,7 +104,7 @@ def _cmd_frequency(args: argparse.Namespace) -> int:
 def add_image_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--image", type=Path, help="render PNG/SVG/PDF from this view (requires matplotlib)")
     parser.add_argument("--series", nargs="+", default=(), metavar="SLOT:ID",
-                        help="image curves by slot:id (a unique start of its take id); omit to show all")
+                        help="image curves by exact slot:id; omit to show all")
     parser.add_argument("--plot-band-hz", type=float, nargs=2, metavar=("LOW", "HIGH"), help="image frequency range; saved numerical data stays complete")
     parser.add_argument("--ref-band-hz", type=float, nargs=2, default=DEFAULT_REF_BAND_HZ, metavar=("LOW", "HIGH"),
                         help="per-curve power-mean reference band (default: 200–5000 Hz)")

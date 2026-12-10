@@ -38,6 +38,7 @@ def add_parser(sub: argparse._SubParsersAction, *, resolve_rounds: bool = True) 
     parser.add_argument("--detail", action="store_true", help="add the stage's slice of the stored packet")
     parser.set_defaults(command=VERB)
     help_from_rows(parser, view_rows(VERB, TUNE), codes=(EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE), tune=True)
+    parser.epilog += "\n\nscope: these facts come from a timing or level-probe capture that no view reads."
 
 
 def _scope(row: dict[str, Any]) -> str:

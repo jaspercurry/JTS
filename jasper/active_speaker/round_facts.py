@@ -111,9 +111,17 @@ def _applied(applied: Mapping[str, Any]) -> dict[str, Any]:
     return {"tune": applied.get("candidate"), "layers": [name for name, on in (applied.get("layers") or {}).items() if on]}
 
 
-def _set_ref(set_id: Any, unviewed: Mapping[str, str]) -> dict[str, Any]:
-    """Where facts come from: the set's short id, or the manifest's word for a set no view takes."""
-    return {"scope": unviewed[set_id]} if set_id in unviewed else {"set": _short(set_id)}
+def _set_ref(set_id: Any, unviewed: Mapping[str, str], take_id: Any = None) -> dict[str, Any]:
+    """Where facts come from: the set's short id and the take's id, or only the manifest's word for a set no view
+    takes, since every view refuses its ids."""
+    if set_id in unviewed:
+        return {"scope": unviewed[set_id]}
+    return {"set": _short(set_id), **({"take": take_id} if take_id is not None else {})}
+
+
+def _viewed_takes(packet: Mapping[str, Any], unviewed: Mapping[str, str]) -> set[Any]:
+    return {take.get("take_id") for group in packet.get("sets") or () if group.get("set_id") not in unviewed
+            for take in group.get("takes") or ()}
 
 
 def _set_row(group: Mapping[str, Any]) -> dict[str, Any]:
@@ -156,12 +164,13 @@ def _speaker(packet: Mapping[str, Any], round_id: str, unviewed: Mapping[str, st
         fits.setdefault(fit["role"], []).append(fit)
     roles: dict[str, Any] = {}
     default: dict[str, Any] = {}
+    viewed = _viewed_takes(packet, unviewed)
     for role, rows in kept.items():
         row = _on_axis_first([one for one in rows if one.get("window") == "gated"] or rows)[0]
         stats = row.get("stats") or {}
         flatness = stats.get("flatness_rms_db") or {}
         roles[role] = {
-            "take": row.get("take_id"), **_set_ref(row.get("set_id"), unviewed), "window": row.get("window"),
+            **_set_ref(row.get("set_id"), unviewed, row.get("take_id")), "window": row.get("window"),
             "takes_kept": len({one.get("take_id") for one in rows}),
             "trusted_floor_hz": _n(row.get("trusted_floor_hz")), "gate_ms": _n(row.get("gate_window_ms")),
             "band_means_db": {hz: _n(band["value"]) for hz, band in (stats.get("band_means_db") or {}).items()
@@ -184,7 +193,7 @@ def _speaker(packet: Mapping[str, Any], round_id: str, unviewed: Mapping[str, st
         })
         filters = fit.get("filters")
         default[role] = {
-            "take": fit.get("take_id"), "fits": len(rows),
+            **({"take": fit.get("take_id")} if fit.get("take_id") in viewed else {}), "fits": len(rows),
             "filters": len(filters) if isinstance(filters, list) else None,
             "residual_rms_db": _n(fit.get("residual_rms_db")), "residual_max_db": _n(fit.get("residual_max_db")),
             "position_spread_db": _n(fit.get("position_spread_db")),
@@ -206,9 +215,9 @@ def _speaker(packet: Mapping[str, Any], round_id: str, unviewed: Mapping[str, st
         missing.append(_missing(", ".join(unkept), "no take of this role was kept", replan))
     drivers = [role for role in kept if role != "summed"]
     if not fits:
-        viewed = [row for role in drivers for row in kept[role] if row.get("set_id") not in unviewed]
-        if viewed:
-            row = _on_axis_first(viewed)[0]
+        in_view = [row for role in drivers for row in kept[role] if row.get("set_id") not in unviewed]
+        if in_view:
+            row = _on_axis_first(in_view)[0]
             fit_view = _call("view", "speaker-fit", round_id, "--set", _short(row["set_id"]), "--take", row["take_id"],
                              why="fits one kept driver take")
         else:
@@ -279,7 +288,7 @@ def _bass(packet: Mapping[str, Any], round_id: str, unviewed: Mapping[str, str])
             weakest = min(snr, key=lambda row: row[0]) if snr else None
             harmonics = take.get("harmonics") or {}
             takes.append({
-                **_set_ref(entry.get("set_id"), unviewed), "take": (take.get("record") or {}).get("take_id"),
+                **_set_ref(entry.get("set_id"), unviewed, (take.get("record") or {}).get("take_id")),
                 "sweep_band_hz": take.get("sweep_band_hz"),
                 "weakest_snr": {"db": _n(weakest[0]), "band_hz": weakest[1]} if weakest else None,
                 "response": {"columns": ["hz", "db", "qualified"],
