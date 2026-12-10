@@ -28,11 +28,13 @@ choose the bass target before you accept a room fit.
   sealed gets the advisory `bass_fit_assumes_sealed`: its fit is a shape, not
   a corner to cancel.
 - `facts --stage bass` gives each take's `fit` (corner `source_hz`, `source_q`,
-  `residual_db`, `band_hz`) and its `capture`, and per capture kind the
-  `spread` (max minus min) of corner and Q.
-- `room_not_box` means every fit is a seat take (the room, not the box), and
-  `limit` is the transform's Q bound that a fit stands above, which `check`
-  refuses as the source.
+  `residual_db`, `band_hz`) and its `capture`, the `spread` (max minus min)
+  of corner and Q over the fits, and `limit`: the transform's Q bound that a
+  fit stands above, which `check` refuses as the source.
+- Every fit in a bass round is made on an in-room take, so it is the room and
+  the box together (a room mode can show as a high Q). The box alone comes
+  from a near-field take of a reference round (`nearfield/each`), fitted by
+  `jts-tune view bass-alignment <round-id>`.
 - The near-field fit of each woofer is the box's own corner and Q. Prefer it.
 - A fit from a seat take carries the room's modes, and a peak pulls the fit.
   Seat fits have scattered widely between runs at one spot (corner 96 to

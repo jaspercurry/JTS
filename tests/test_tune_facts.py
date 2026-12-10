@@ -232,14 +232,16 @@ def _bass_take(take_id: str, corner_hz: float, q: float, capture: str) -> dict[s
             "bands": qualified_bands(record)}
 
 
-@pytest.mark.parametrize("fits,capture,enclosures,spread,room_not_box", [
+@pytest.mark.parametrize("fits,capture,enclosures,spread,limited,advisory", [
     ([(84.0, 1.0), (102.0, 2.8)], "seat", {"woofer": "sealed"},
-     {"seat": {"n_takes": 2, "source_hz": pytest.approx(18.0, abs=0.5), "source_q": pytest.approx(1.8, abs=0.05)}}, True),
-    ([(84.0, 1.0)], "bearing", {"woofer": "vented", "woofer:rear": "vented"}, {"bearing": {"n_takes": 1}}, False),
-    ([(84.0, 1.0)], "seat", {}, {"seat": {"n_takes": 1}}, True),
-], ids=["two seat takes, a sealed box", "one take at the mark, a vented box", "no declared box"])
+     {"n_fits": 2, "source_hz": pytest.approx(18.0, abs=0.5), "source_q": pytest.approx(1.8, abs=0.05)}, True, None),
+    ([(84.0, 1.5)], "seat", {"woofer": "sealed"}, {"n_fits": 1}, False, None),
+    ([(84.0, 1.0)], "bearing", {"woofer": "vented", "woofer:rear": "sealed"}, {"n_fits": 1}, False,
+     (["woofer"], ["vented"])),
+    ([(84.0, 1.0)], "seat", {}, {"n_fits": 1}, False, ([], ["unknown"])),
+], ids=["two seat takes, a sealed box", "a Q on the bound", "one take at the mark, one target vented", "no declared box"])
 def test_the_bass_block_carries_each_takes_fit_its_spread_the_q_bound_and_the_box(
-        fits, capture, enclosures, spread, room_not_box):
+        fits, capture, enclosures, spread, limited, advisory):
     takes = [_bass_take(f"b{index}", corner, q, capture) for index, (corner, q) in enumerate(fits)]
     packet = {"round_id": "r", "preset": "room/seat", "bass": [{"set_id": "s", "takes": takes}]}
 
@@ -253,14 +255,14 @@ def test_the_bass_block_carries_each_takes_fit_its_spread_the_q_bound_and_the_bo
         assert (row["fit"]["source_hz"], row["fit"]["source_q"]) == (pytest.approx(corner, abs=0.5),
                                                                        pytest.approx(q, abs=0.05))
     alignment = facts["alignment"]
-    assert alignment["spread"] == spread and alignment.get("room_not_box", False) is room_not_box
+    assert alignment["spread"] == spread
     highest = max(row["fit"]["source_q"] for row in facts["takes"])
     assert alignment.get("limit") == ({"at": "linkwitz_transform.source_q", "value": highest, "limit": LINKWITZ_Q_MAX,
-                                       "unit": "Q"} if highest > LINKWITZ_Q_MAX else None)
-    kinds = set(enclosures.values()) or {"unknown"}
-    assert alignment["enclosure_kind"] == (kinds.pop() if len(kinds) == 1 else enclosures)
-    assert [(one["code"], one["value"], one["limit"]) for one in alignment.get("advisories", ())] == [
-        (BASS_FIT_ASSUMES_SEALED, kind, "sealed") for kind in (enclosures or {None: "unknown"}).values() if kind != "sealed"]
+                                       "unit": "Q"} if limited else None)
+    assert alignment["enclosure_kind"] == enclosures
+    assert alignment.get("advisories") == ([{"code": BASS_FIT_ASSUMES_SEALED, "section": "bass",
+                                             "at": {"targets": advisory[0]}, "value": advisory[1], "limit": "sealed"}]
+                                           if advisory else None)
 
 
 def test_a_take_whose_curve_cannot_place_a_corner_names_why_and_counts_in_no_spread():
@@ -271,7 +273,7 @@ def test_a_take_whose_curve_cannot_place_a_corner_names_why_and_counts_in_no_spr
     facts = round_facts(packet, banked_at=None, stage="bass")["facts"]
 
     assert facts["takes"][0]["fit"] == {"reason": "take_curves_not_banked"}
-    assert facts["alignment"]["spread"] == {} and "room_not_box" not in facts["alignment"]
+    assert facts["alignment"]["spread"] == {"n_fits": 0}
 
 
 @pytest.mark.parametrize("cabinet,kind", [(None, "unknown"), ({"enclosure_kind": "vented"}, "vented")])
@@ -293,7 +295,7 @@ def test_the_cli_reads_the_box_from_the_rounds_banked_declaration(in_room, capsy
 
     assert tune.main(["facts", "--round", str(in_room), "--stage", "bass"]) == EXIT_OK
 
-    assert json.loads(capsys.readouterr().out)["facts"]["alignment"]["enclosure_kind"] == "vented"
+    assert json.loads(capsys.readouterr().out)["facts"]["alignment"]["enclosure_kind"] == {"woofer": "vented"}
 
 
 def test_a_rear_round_with_no_comparison_calls_no_view(rear):

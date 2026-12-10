@@ -20,7 +20,7 @@ from jasper.bass_extension.dynamic import LINKWITZ_Q_MAX
 
 from .bass_fit import SEALED, take_alignment
 from .measurement_programs import (
-    POSE_KIND_SEAT, PURPOSE_BASS, PURPOSE_REAR, PURPOSE_ROOM, PURPOSE_SPEAKER, prescription_sections, run_purpose,
+    PURPOSE_BASS, PURPOSE_REAR, PURPOSE_ROOM, PURPOSE_SPEAKER, prescription_sections, run_purpose,
 )
 from .tuning_calls import tune_call
 
@@ -332,26 +332,20 @@ def _take_fit(record: Mapping[str, Any], take: Mapping[str, Any]) -> dict[str, A
 
 
 def _alignment(takes: Sequence[Mapping[str, Any]], enclosures: Mapping[str, str]) -> dict[str, Any]:
-    """Over the fitted takes: the spread of corner and Q per capture kind, whether every one is a seat (the room,
-    not the box), the transform's Q bound when a fit stands above it, and the declared box type."""
-    fitted = [take for take in takes if "source_q" in take["fit"]]
-    spread = {}
-    for capture in dict.fromkeys(take["capture"] for take in fitted):
-        fits = [take["fit"] for take in fitted if take["capture"] == capture]
-        spread[str(capture)] = {"n_takes": len(fits), **({key: _n(max(fit[key] for fit in fits) - min(fit[key] for fit in fits))
-                                                          for key in ("source_hz", "source_q")} if len(fits) > 1 else {})}
-    highest = max((take["fit"]["source_q"] for take in fitted), default=None)
-    declared: list[tuple[str | None, str]] = list(enclosures.items()) or [(None, "unknown")]
-    kinds = sorted({kind for _, kind in declared})
-    advisories = [{"code": BASS_FIT_ASSUMES_SEALED, "section": PURPOSE_BASS, "at": {"target": target} if target else {},
-                   "value": kind, "limit": SEALED} for target, kind in declared if kind != SEALED]
+    """Over the fitted takes: the spread of corner and Q, the transform's Q bound when a fit stands above it, and
+    the declared box of each boosted target; one advisory names the targets not declared sealed."""
+    fits = [take["fit"] for take in takes if "source_q" in take["fit"]]
+    highest = max((fit["source_q"] for fit in fits), default=None)
+    unsealed = {target: kind for target, kind in enclosures.items() if kind != SEALED}
     return {
-        "spread": spread,
-        **({"room_not_box": True} if fitted and all(take["capture"] == POSE_KIND_SEAT for take in fitted) else {}),
+        "spread": {"n_fits": len(fits), **({key: _n(max(fit[key] for fit in fits) - min(fit[key] for fit in fits))
+                                            for key in ("source_hz", "source_q")} if len(fits) > 1 else {})},
         **({"limit": {"at": "linkwitz_transform.source_q", "value": highest, "limit": LINKWITZ_Q_MAX, "unit": "Q"}}
            if highest is not None and highest > LINKWITZ_Q_MAX else {}),
-        "enclosure_kind": kinds[0] if len(kinds) == 1 else dict(enclosures),
-        **({"advisories": advisories} if advisories else {}),
+        "enclosure_kind": dict(enclosures),
+        **({"advisories": [{"code": BASS_FIT_ASSUMES_SEALED, "section": PURPOSE_BASS, "at": {"targets": sorted(unsealed)},
+                            "value": sorted(set(unsealed.values())) or ["unknown"], "limit": SEALED}]}
+           if unsealed or not enclosures else {}),
     }
 
 
