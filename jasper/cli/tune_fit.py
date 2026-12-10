@@ -250,7 +250,7 @@ def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
     set_id = named_set_id(inputs, args.set) if args.set else None
     kept, takes, default = kept_driver_takes(manifest, set_id)
     if default is None:
-        return _no_kept_driver_take(manifest, "this round kept no driver take to fit", {"kept": 0, "takes": takes})
+        return _no_kept_driver_take(manifest, takes)
     base, _ = _document_base({"base": args.base} if args.base else {}, Path(args.root) if args.root else None)
     bounds = contract["bounds"]
     passbands, floors = bounds["passbands_hz"], bounds["boost_gain_below_protection_floor"]["floors_hz"]
@@ -558,11 +558,19 @@ def _topology_brief(raw: Any, orders: list[int]) -> dict[str, Any]:
     return dict(raw)
 
 
-class _RoundTuneUnreadable(Exception):
+class RoundTuneUnreadable(Exception):
     pass
 
 
-def _round_preset(draft: Mapping[str, Any]) -> tuple[Any, Corner]:
+class NoCornerTake(Exception):
+    """No kept driver take holds both ungated curves: ``kept`` of the driver sets' ``takes`` kept."""
+
+    def __init__(self, kept: int, takes: int) -> None:
+        super().__init__(kept, takes)
+        self.kept, self.takes = kept, takes
+
+
+def round_preset(draft: Mapping[str, Any]) -> tuple[Any, Corner]:
     """The preset MEASURE composed into the round's driver curves: the crossover compiled from the design draft the
     round banked, by the function the measurement used (``conductor_context.resolve_conductor_context``)."""
     try:
@@ -571,8 +579,24 @@ def _round_preset(draft: Mapping[str, Any]) -> tuple[Any, Corner]:
             design_draft_view(draft, topology=topology)))
         region, = preset.crossover_regions
     except (ValueError, TypeError, KeyError, AttributeError) as exc:
-        raise _RoundTuneUnreadable(str(exc)) from exc
+        raise RoundTuneUnreadable(str(exc)) from exc
     return preset, Corner(float(region.fc_hz), int(region.order))
+
+
+def corner_evidence(manifest: Mapping[str, Any], draft: Mapping[str, Any], set_id: str | None,
+                    ) -> tuple[dict[str, tuple[Any, Any]], Mapping[str, Any], Any, Corner]:
+    """Whether a round can price a corner, and what from: each kept driver take's ungated woofer and tweeter curves
+    by take id, the default take of those, and :func:`round_preset` of the round's ``draft``. ``manifest`` is read
+    with its records. Raises :class:`NoCornerTake` or :class:`RoundTuneUnreadable`."""
+    kept, takes, _ = kept_driver_takes(manifest, set_id)
+    held = {take["take_id"]: take for group in view_sets(manifest) for take in group["takes"] if take["take_id"] in kept}
+    curves = {take_id: (w, t) for take_id, take in held.items()
+              if (w := parse_curve_complex(take_curve(take, "woofer", WINDOW_UNGATED) or {})) is not None
+              and (t := parse_curve_complex(take_curve(take, "tweeter", WINDOW_UNGATED) or {})) is not None}
+    chosen = default_take(held[take_id] for take_id in curves)
+    if chosen is None:
+        raise NoCornerTake(len(held), takes)
+    return curves, chosen, *round_preset(draft)
 
 
 def _model_error(manifest: Mapping[str, Any], pair: BankedPair, measured_fc_hz: float, anchor_us: float | None,
@@ -595,7 +619,11 @@ def _model_error(manifest: Mapping[str, Any], pair: BankedPair, measured_fc_hz: 
     return {"sum_rms_db": round(model_error_db(pair, measured_fc_hz, anchor_us, played), 2), "take": take["take_id"]}, []
 
 
-def _no_kept_driver_take(manifest: Mapping[str, Any], detail: str, evidence: Mapping[str, Any]) -> int:
+def _no_kept_driver_take(manifest: Mapping[str, Any], takes: int, kept: int = 0) -> int:
+    """The refusal by its true cause: no driver take kept, or none of the ``kept`` holds both ungated curves."""
+    detail, evidence = (("this round kept no driver take to fit", {"kept": 0, "takes": takes}) if not kept else
+                        ("this round kept no driver take with both ungated curves to price a corner with",
+                         {"kept": kept, "with_ungated_curves": 0}))
     program = str(manifest.get("preset") or "")
     return failed(EXIT_REFUSED, NO_KEPT_DRIVER_TAKE, detail, code=NO_KEPT_DRIVER_TAKE, evidence=evidence,
                   next_call=((TUNE, "plan", "--program", program if program.startswith(PURPOSE_SPEAKER) else PURPOSE_SPEAKER),
@@ -623,18 +651,12 @@ def _fit_topology(args: argparse.Namespace, raw_brief: Any) -> int:
         return failed(EXIT_UNREADABLE, "fit_brief_malformed", exc.detail, code="fit_brief_malformed",
                       evidence={"field": exc.field, **exc.failed}, next_call=table_call)
     manifest = with_records(inputs.session_dir, read_run_manifest(inputs))
-    kept, _, _ = kept_driver_takes(manifest, named_set_id(inputs, args.set) if args.set else None)
-    held = {take["take_id"]: take for group in view_sets(manifest) for take in group["takes"] if take["take_id"] in kept}
-    curves = {take_id: (w, t) for take_id, take in held.items()
-              if (w := parse_curve_complex(take_curve(take, "woofer", WINDOW_UNGATED) or {})) is not None
-              and (t := parse_curve_complex(take_curve(take, "tweeter", WINDOW_UNGATED) or {})) is not None}
-    chosen = default_take(held[take_id] for take_id in curves)
-    if chosen is None:
-        return _no_kept_driver_take(manifest, "this round kept no driver take with both ungated curves to price a corner with",
-                                    {"kept": len(held), "with_ungated_curves": 0})
     try:
-        round_preset, measured = _round_preset(sources["draft"])
-    except _RoundTuneUnreadable as exc:
+        curves, chosen, measured_preset, measured = corner_evidence(
+            manifest, sources["draft"], named_set_id(inputs, args.set) if args.set else None)
+    except NoCornerTake as exc:
+        return _no_kept_driver_take(manifest, exc.takes, exc.kept)
+    except RoundTuneUnreadable as exc:
         return failed(EXIT_REFUSED, REASON_UNREADABLE, "the round's record of the tune it was run with cannot be read",
                       code=REASON_UNREADABLE, evidence={"record": DESIGN_DRAFT_FILENAME, "error": str(exc)},
                       next_call=_resolving(args, REASON_UNREADABLE))
@@ -647,7 +669,7 @@ def _fit_topology(args: argparse.Namespace, raw_brief: Any) -> int:
                                           corner_ladder(float(bounds["fc_floor_hz"]), ceiling_hz, corner.fc_hz))
     rows = [row for row in dict.fromkeys(Corner(float(hz), one) for one in brief.get("orders", [order]) for hz in corners)
             if row != corner]
-    error, advisories = _model_error(manifest, pair, measured.fc_hz, anchor_us, round_preset)
+    error, advisories = _model_error(manifest, pair, measured.fc_hz, anchor_us, measured_preset)
     for row in rows:
         try:
             pin = judge_topology({"kind": TOPOLOGY_PRESCRIPTION_KIND, "artifact_schema_version": TOPOLOGY_PRESCRIPTION_SCHEMA_VERSION,
@@ -657,8 +679,10 @@ def _fit_topology(args: argparse.Namespace, raw_brief: Any) -> int:
             valid = {"valid": bounds["supported_orders"]} if exc.reason == TOPOLOGY_ORDER_UNSUPPORTED else {}
             return failed(EXIT_REFUSED, exc.reason, exc.detail, code=exc.reason, evidence={**(exc.evidence or {}), **valid},
                           next_call=table_call)
-        # The table shows the band edge once (``tweeter_band_low_hz``), not on each row it is under (ADR-0471).
-        advisories += [one.to_dict() for one in pin.advisories if one.code != TOPOLOGY_BELOW_UPPER_DRIVER_BAND or "fc_hz" in brief]
+        # The table shows the band edge once (``tweeter_band_low_hz``), not on each row it is under (ADR-0471); a
+        # written corner carries the door's advisories, below.
+        if "fc_hz" not in brief:
+            advisories += [one.to_dict() for one in pin.advisories if one.code != TOPOLOGY_BELOW_UPPER_DRIVER_BAND]
 
     def document(sections: Mapping[str, Any]) -> dict[str, Any]:
         return {"kind": DOCUMENT_KIND, "schema": 1, **({"base": args.base} if args.base else {}),
@@ -671,21 +695,23 @@ def _fit_topology(args: argparse.Namespace, raw_brief: Any) -> int:
     delays = {role: played_delay(pair.freqs_hz, (alignment.delay_us or 0.0) / 1000.0 if alignment.delay_role == role else 0.0)
               for role in ("woofer", "tweeter")}
     timing = Chain(delays["woofer"], delays["tweeter"] * (-1 if alignment.polarity == POLARITY_INVERT else 1))
-    if anchor_us is None:
-        advisories.append(advise("topology", TABLE_NO_ARRIVAL_GAP, {"take": chosen["take_id"]}, 0, 1, "gaps").to_dict())
-    on = [*_on(args, {}), *(("--root", args.root) if args.root else ())]
     out, written, section = None, dict[str, Any](), None
     if "fc_hz" in brief:
         written_document = document({"topology": {"fc_hz": brief["fc_hz"], "order": order}})
         section = written_document["sections"]["topology"]
-        judge_prescription_document(written_document, base=base, evidence=_document_evidence(args, written_document, inputs))
+        door = judge_prescription_document(written_document, base=base,
+                                           evidence=_document_evidence(args, written_document, inputs))
+        advisories += door.analysis["evidence"]["prescriptions"]["topology"].get("advisories", [])
         out, written = _write_out(args, written_document, "topology")
+    if anchor_us is None:
+        advisories.append(advise("topology", TABLE_NO_ARRIVAL_GAP, {"take": chosen["take_id"]}, 0, 1, "gaps").to_dict())
+    on = [*_on(args, {}), *(("--root", args.root) if args.root else ())]
     follow = ([_next("fit", "driver", *on, *(("--base", args.base) if args.base else ()), "--out", str(out),
                      why="the driver filters on the round, into the same document"),
                _next("check", str(out), *on, why="its verdict: check the document")] if out else
               [_next("fit", "topology", *_again(args), "--brief", json.dumps(brief, separators=(",", ":")) if section else
                      '{"fc_hz":<hz>}', "--out", "<document.json>", why="writes the topology section for the corner you pick")])
-    measured_c = tune_crossover(pair.freqs_hz, round_preset)
+    measured_c = tune_crossover(pair.freqs_hz, measured_preset)
 
     def crossover(row: Corner) -> Chain:
         return tune_crossover(pair.freqs_hz, recornered_preset(base.candidate.source_preset, fc_hz=row.fc_hz, order=row.order))
