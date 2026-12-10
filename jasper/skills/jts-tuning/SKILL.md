@@ -36,6 +36,11 @@ Read `docs measurement` before the first take, and the stage's page
 - Start every session with `status`. It reads the speaker's records and says
   where each stage stands and what to call next. Keep nothing in your head
   that must last: the speaker holds it.
+- When `status` names a `setup` call with `person`, the person gives the data
+  first: the microphone's model and serial, or its calibration file; the two
+  heights and the distance.
+- Write a `note` at each decision and at the end of a session, so that the
+  next session starts from `status`.
 - Measuring is temporary playback. Banking a round adopts nothing. Saving a
   tune and applying it are separate acts, each with its own id.
 - After a failed or timed-out apply, run `status` before you write again.
@@ -103,12 +108,14 @@ Code holds these. Never try to work around one; tell the person instead.
 | `check` | Judge a document; `--preview` predicts its response | No |
 | `save` | Bank a checked document as a tune | No |
 | `apply` | Load a saved tune, `--reset` a stage, or `--undo` | Changes what plays: the person says yes first |
+| `setup` | Rare setup with the person: `setup mic …`, `setup geometry …`, `setup profile` | No |
+| `note` | Append one line to the session log on the speaker; `status` shows the last notes | No |
 | `docs` | Print a page of this Skill | No |
 
 ## The order of stages
 
 1. **Setup** (once): the microphone's calibration, the placement geometry and
-   the driver details. The person enters them on the speaker's page.
+   the driver details: the person's data, through `setup` or the speaker's page.
 2. **Speaker**: driver linearization, crossover and timing, trims. Settle
    structure before response.
 3. **Cardioid** rear stage (`rear` in calls), only when the speaker has a
