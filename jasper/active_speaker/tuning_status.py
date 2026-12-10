@@ -60,6 +60,20 @@ def _call(*words: str, why: str) -> dict[str, str]:
     return {"call": tune_call(*words, installed=True), "why": why}
 
 
+def read_round(round_dir: Path) -> tuple[RoundInputs | None, dict[str, Any] | None, dict[str, Any] | None]:
+    """A round's inputs, its packet, and why the packet did not build, as a gap (#5928 TB2)."""
+    from .crossover_v2.evidence_packet import round_evidence  # lazy: import cost
+
+    inputs = None
+    try:
+        inputs = round_inputs(round_dir)
+        return inputs, round_evidence(inputs), None
+    except (CrossoverEvidencePacketError, OSError) as exc:
+        return inputs, None, unavailable(evidence_code(exc), str(exc))
+    except EvidenceUnavailable as exc:
+        return inputs, None, unavailable(exc.reason, exc.detail)
+
+
 def _recent(session_dir: Path | None) -> tuple[list[Path], dict[str, Any] | None]:
     """The recent round bundles beside ``session_dir`` (this box's by default), or why they cannot be read."""
     try:
@@ -354,20 +368,10 @@ def speaker_status(*, detail: bool = False) -> dict[str, Any]:
 
 def round_status(round_dir: Path, *, detail: bool = False) -> tuple[RoundInputs | None, dict[str, Any]]:
     """Where one round stands as evidence for a document: its packet as three sections, whether its contracts
-    are current, and the calls that read it; with ``detail`` its contracts too. A packet that did not build is
-    a gap (#5928 TB2)."""
-    from .crossover_v2.evidence_packet import contract_currency, round_evidence  # lazy: import cost
+    are current, and the calls that read it; with ``detail`` its contracts too."""
+    from .crossover_v2.evidence_packet import contract_currency  # lazy: import cost
 
-    inputs: RoundInputs | None = None
-    packet: dict[str, Any] | None = None
-    packet_gap: dict[str, Any] | None = None
-    try:
-        inputs = round_inputs(round_dir)
-        packet = round_evidence(inputs)
-    except (CrossoverEvidencePacketError, OSError) as exc:
-        packet_gap = unavailable(evidence_code(exc), str(exc))
-    except EvidenceUnavailable as exc:
-        packet_gap = unavailable(exc.reason, exc.detail)
+    inputs, packet, packet_gap = read_round(round_dir)
     round_id = round_dir.name
     try:
         # A call names the round by its id where the id finds it, else by its path.

@@ -34,7 +34,7 @@ REASON_STAGE_NOT_HELD = "round_stage_not_held"
 
 def add_parser(sub: argparse._SubParsersAction, *, resolve_rounds: bool = True) -> None:
     round_type: Callable[[str], Any] = partial(round_ref, str) if resolve_rounds else str
-    parser = sub.add_parser(VERB, help="a banked round's measured facts, one stage at a time")
+    parser = sub.add_parser(VERB)
     parser.add_argument("--round", required=True, metavar="<round-id>", type=round_type,
                         help="a banked round id, or a unique start of it")
     parser.add_argument("--stage", choices=STAGES, help="a stage the round holds; default: the round's own")

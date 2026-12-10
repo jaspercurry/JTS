@@ -50,7 +50,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
 
 def add_parser(sub: argparse._SubParsersAction, *, resolve_rounds: bool = True) -> None:
     round_type: Callable[[str], Any] = partial(round_ref, str) if resolve_rounds else str
-    status = sub.add_parser(VERB, help="where tuning stands and the calls to make next; writes nothing")
+    status = sub.add_parser(VERB)
     mode = status.add_mutually_exclusive_group()
     mode.add_argument("--round", metavar="DIR", type=round_type, help=f"read this round's evidence: {_ROUND_DIR_HELP}")
     mode.add_argument("--rounds", action="store_true", help="list the banked rounds, newest first")

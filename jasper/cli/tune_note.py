@@ -32,7 +32,6 @@ def _cmd_note(args: argparse.Namespace) -> int:
 
 
 def add_parser(sub: argparse._SubParsersAction) -> None:
-    note = sub.add_parser(VERB, help="append one line to the speaker's notes, for the next session; status shows "
-                                     "the last ones")
+    note = sub.add_parser(VERB)
     note.add_argument("text", help=f"one line, at most {MAX_NOTE_CHARS} characters; quote it")
     note.set_defaults(func=_cmd_note, command=VERB)

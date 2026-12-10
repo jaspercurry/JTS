@@ -49,7 +49,7 @@ SPEAKER_RESET_NOTE = (
 
 
 def add_parsers(sub: argparse._SubParsersAction) -> None:
-    apply = sub.add_parser("apply", help="load a banked tune on the speaker, reset one stage, or undo the last apply")
+    apply = sub.add_parser("apply")
     connection_args(apply)
     form = apply.add_mutually_exclusive_group(required=True)
     form.add_argument("tune", nargs="?", help="a banked tune's id, or a unique start of it")

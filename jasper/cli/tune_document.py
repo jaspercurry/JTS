@@ -387,13 +387,12 @@ _DOCUMENT_NOTE = ("A document that is not valid JSON, or does not fit the docume
 def add_parsers(sub: argparse._SubParsersAction, *, resolve_rounds: bool = True) -> None:
     """The ``schema``, ``check`` and ``save`` verbs."""
     round_type: Callable[[str], Any] = partial(round_ref, str) if resolve_rounds else str
-    schema = sub.add_parser("schema", help="what a prescription document may write; with a section, its fields and bounds")
+    schema = sub.add_parser("schema")
     schema.add_argument("section", nargs="?", choices=tuple(SECTION_KINDS), help="one section; omitted lists the sections")
     schema.set_defaults(func=_cmd_schema)
     document_help = (f'a file, or - for stdin: {json.dumps(DOCUMENT)}; sections: {", ".join(SECTION_KINDS)}')
-    for verb, help_text in (("check", "judge every section of a document; --preview predicts it"),
-                            ("save", "judge, prove and bank one tune")):
-        command = sub.add_parser(verb, help=help_text)
+    for verb in ("check", "save"):
+        command = sub.add_parser(verb)
         command.add_argument("document", metavar="DOC", help=document_help)
         add_set_argument(command, take=verb == "check")
         if verb == "check":
