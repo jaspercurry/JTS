@@ -34,7 +34,7 @@ from jasper.active_speaker.measured_crossover_candidate import compile_candidate
 from tests.crossover_v2_banked_round import store_banked_evidence
 from jasper.audio_measurement.piston import beaming_onset_hz
 from jasper.active_speaker import candidate_parts
-from jasper.active_speaker.camilla_yaml import MAX_PROGRAM_HEADROOM_DB, PROGRAM_HEADROOM_EXHAUSTED, ProgramHeadroomExhausted
+from jasper.active_speaker.camilla_yaml import ProgramHeadroomExhausted
 from jasper.active_speaker.measured_crossover_candidate import (
     MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError,
 )
@@ -53,9 +53,10 @@ from jasper.active_speaker.crossover_v2.prescription_document import (
     ROOM_MEDIAN_PLAYED_LAYER, PrescriptionDocumentRefused, PrescriptionEvidence, judge_prescription_document,
     parse_vary_axis, preview_prescription_document, vary_document,
 )
+from jasper.active_speaker.crossover_v2.bass_prescription import BASS_VALUE_OUT_OF_RANGE
 from jasper.active_speaker.crossover_v2.round_inputs import BASS_PACKET_ROUND_MISMATCH
 from jasper.active_speaker.branch_chain import chain_response
-from jasper.bass_extension.dynamic import DYNAMIC_BASS_REFUSAL_REASONS, expected_boost_db
+from jasper.bass_extension.dynamic import DYNAMIC_BASS_REFUSAL_REASONS, dynamic_bass_gain_reserve_db, expected_boost_db
 from jasper.active_speaker.round_packet import write_round_packet
 from tests.run_manifest_fixture import IN_ROOM_CLEARED, write_manifest
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverAlignment, driver_corrections
@@ -445,6 +446,29 @@ def test_a_malformed_bass_descriptor_refuses_with_its_field_code(base, evidence,
     assert {"ok", "code", "section", "next_action", "error", "evidence"} <= answer.keys()
 
 
+@pytest.mark.parametrize("change, field, limit, unit", [
+    ({"detector_lowpass_hz": 15.0, "delta_highpass_hz": 12.0}, "detector_lowpass_hz", 20.0, "Hz"),
+    ({"compressor_threshold_dbfs": -70.0}, "compressor_threshold_dbfs", -60.0, "dBFS"),
+    ({"compressor_factor": 40.0}, "compressor_factor", 20.0, "ratio"),
+    ({"compressor_attack_s": 0.0005}, "compressor_attack_s", 0.001, "s"),
+    ({"compressor_release_s": 3.0}, "compressor_release_s", 2.0, "s"),
+    ({"linkwitz_transform": {"source_hz": 18.0, "source_q": 0.6, "target_hz": 12.0, "target_q": 0.707}},
+     "source_hz", 20.0, "Hz"),
+    ({"linkwitz_transform": {"source_hz": 90.0, "source_q": 0.2, "target_hz": 30.0, "target_q": 0.707}},
+     "source_q", 0.3, "Q"),
+])
+def test_a_bass_value_past_its_taste_range_is_accepted_with_an_advisory(base, evidence, bass_packet, change, field,
+                                                                       limit, unit):
+    """ADR-0461: the section is accepted; its receipt carries the advisory and the boost it asked for."""
+    section = {**bass_document(bass_packet), "delta_highpass_hz": 25, "detector_lowpass_hz": 100, **change}
+    child = judge_prescription_document(document(base.fingerprint, {"bass": section}), base=base, evidence=evidence)
+    receipt = child.analysis["evidence"]["prescriptions"]["bass"]
+    value = {**section, **section["linkwitz_transform"]}[field]
+    assert receipt["advisories"] == [{"code": BASS_VALUE_OUT_OF_RANGE, "section": "bass", "at": {"field": field},
+                                      "value": value, "limit": limit, "unit": unit}]
+    assert receipt["bass_reserve_db"] == dynamic_bass_gain_reserve_db(child.bass_extension) > 0.0
+
+
 @pytest.mark.parametrize("change, reason, code", [
     (None, None, None),
     ("no_round", "bass_evidence_unavailable", None),
@@ -600,8 +624,8 @@ def test_cli_proves_without_writes_until_composition(base, bank, tmp_path, capsy
     assert not {"status", "ok", "code", "error"} & answer.keys()
     descriptor = _bass_descriptor().payload()
     receipt = {**descriptor, "round_id": bass_packet["round_id"], "answers_round": True, "status": "available",
-               "detail": {},
-               "unqualified_boost_bands_hz": []}
+               "detail": {}, "unqualified_boost_bands_hz": [],
+               "bass_reserve_db": dynamic_bass_gain_reserve_db(descriptor), "advisories": []}
     sources = {**prescription_sources(round_inputs(bass_round)), "candidate": base.candidate.to_dict()}
     contracts = prescription_contracts(programs=contract_programs(sources), **sources)
     direct = compose_candidate(base, sections={"bass": descriptor}, rationale=raw["rationale"], evidence={
@@ -688,11 +712,10 @@ def test_bass_qualification_uses_boost_bands_and_any_qualified_take(base, eviden
     assert child.analysis["evidence"]["prescriptions"]["bass"]["unqualified_boost_bands_hz"] == unqualified
 
 
-def test_the_short_bass_schema_keeps_the_program_headroom_limit_it_refuses_past(bass_round, capsys):
+def test_the_short_bass_schema_says_the_boost_is_not_charged_against_program_headroom(bass_round, capsys):
     assert tune.main(["schema", "bass", "--round", str(bass_round)]) == 0
     short = json.loads(capsys.readouterr().out)
-    assert (short["status"], short["program_headroom"]["refuses"]) == ("available", PROGRAM_HEADROOM_EXHAUSTED)
-    assert short["program_headroom"]["max_charge_db"] == MAX_PROGRAM_HEADROOM_DB
+    assert (short["status"], short["program_headroom"]) == ("available", {"charged": False, "receipt_field": "bass_reserve_db"})
 
 
 def test_the_short_driver_schema_keeps_the_protection_floor_it_refuses_below(round_bank, capsys):

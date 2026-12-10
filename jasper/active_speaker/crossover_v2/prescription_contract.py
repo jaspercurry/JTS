@@ -131,6 +131,12 @@ def _request_schema(format_: dict[str, Any], kind: str, version: int,
     return schema
 
 
+def _missing(gap: Mapping[str, Any], effect: str) -> dict[str, Any]:
+    """An evidence gap the door accepts the section without: what is missing and what it costs."""
+    return {"missing_evidence": {**{key: value for key, value in gap.items() if key != "status" and value},
+                                 "effect": effect}}
+
+
 def _preset(candidate: Mapping[str, Any], applied_profile: Mapping[str, Any]) -> ActiveSpeakerPreset | None:
     for raw in (candidate.get("source_preset"), as_mapping(applied_profile.get("recomposition_snapshot")).get("preset")):
         try:
@@ -330,7 +336,9 @@ def _speaker(draft: Mapping[str, Any], preset: ActiveSpeakerPreset | None,
         },
         "alignment": {
             **(unavailable(alignment.ALIGNMENT_NO_CROSSOVER_REGION) if one_way else {"status": "available"}
-               if corner else unavailable(alignment.PRESCRIPTION_FC_UNKNOWN)),
+               if corner else {"status": "available", **_missing(unavailable(alignment.PRESCRIPTION_FC_UNKNOWN),
+                                                                 "lobe_us is null unless the document's topology "
+                                                                 "section states fc_hz")}),
             "schema": _request_schema(alignment_format, alignment.ALIGNMENT_PRESCRIPTION_KIND,
                                       alignment.ALIGNMENT_PRESCRIPTION_SCHEMA_VERSION,
                                       {"delay_us": _number()},
@@ -422,19 +430,18 @@ def _room(raw: Mapping[str, Any], persistence: Mapping[str, Any],
 
 def _bass(evidence: Mapping[str, Any]) -> dict[str, Any]:
     format_ = bass_prescription.bass_prescription_response_format()
+    positive = _number(0.0, exclusive_lo=True)
+    q = _number(0.0, bass.LINKWITZ_Q_MAX, exclusive_lo=True)
     properties = {
-        "detector_lowpass_hz": _number(bass.DETECTOR_CORNER_HZ_MIN, bass.DETECTOR_CORNER_HZ_MAX),
-        "compressor_threshold_dbfs": _number(bass.COMPRESSOR_THRESHOLD_DBFS_MIN, bass.COMPRESSOR_THRESHOLD_DBFS_MAX),
-        "compressor_factor": {"type": "number", "exclusiveMinimum": bass.COMPRESSOR_FACTOR_MIN,
-                              "maximum": bass.COMPRESSOR_FACTOR_MAX},
-        "compressor_attack_s": _number(bass.COMPRESSOR_ATTACK_S_MIN, bass.COMPRESSOR_ATTACK_S_MAX),
-        "compressor_release_s": _number(bass.COMPRESSOR_RELEASE_S_MIN, bass.COMPRESSOR_RELEASE_S_MAX),
+        "detector_lowpass_hz": _number(hi=bass.DETECTOR_CORNER_HZ_MAX),
+        "compressor_threshold_dbfs": _number(hi=bass.COMPRESSOR_THRESHOLD_DBFS_MAX),
+        "compressor_factor": _number(bass.COMPRESSOR_FACTOR_MIN, exclusive_lo=True),
+        "compressor_attack_s": dict(positive),
+        "compressor_release_s": dict(positive),
         "delta_highpass_hz": _number(bass.DELTA_HIGHPASS_HZ_MIN),
         "linkwitz_transform": _object({
-            "source_hz": _number(bass.LINKWITZ_SOURCE_HZ_MIN, bass.LINKWITZ_SOURCE_HZ_MAX),
-            "source_q": _number(bass.LINKWITZ_Q_MIN, bass.LINKWITZ_Q_MAX),
-            "target_hz": _number(bass.LINKWITZ_TARGET_HZ_MIN),
-            "target_q": _number(bass.LINKWITZ_Q_MIN, bass.LINKWITZ_Q_MAX),
+            "source_hz": _number(hi=bass.LINKWITZ_SOURCE_HZ_MAX), "source_q": q,
+            "target_hz": _number(bass.LINKWITZ_TARGET_HZ_MIN), "target_q": dict(q),
         }, sorted(field.name for field in fields(bass.LinkwitzTransform))),
     }
     for field in fields(bass.DynamicBassDescriptor):
@@ -442,12 +449,17 @@ def _bass(evidence: Mapping[str, Any]) -> dict[str, Any]:
             properties[field.name]["default"] = field.default
     properties.update({name: {"type": "string", "minLength": 1, "description": description}
                        for name, description in format_["optional_top_level"].items()})
+    summary = bass_prescription.bass_evidence_summary(evidence)
     return {
+        "status": "available",
+        **({} if summary["status"] == "available" else
+           _missing(summary, "every boost band is listed under unqualified_boost_bands_hz")),
         "schema": _object(properties, sorted(bass.REQUIRED_FIELDS)),
         "bounds": {"delta_highpass_hz_exclusive_upper_field": "detector_lowpass_hz",
                    "linkwitz_transform": {"adr": "ADR-0359", "target_hz_exclusive_upper_field": "source_hz"}},
         "refusal_codes": format_["refusal_reasons"],
-        **bass_prescription.bass_evidence_summary(evidence),
+        ADVISORY_CODES_KEY: format_["advisory_codes"],
+        ADVISORY_THRESHOLDS_KEY: {name: [lo, hi] for name, (lo, hi, _) in bass_prescription.ADVISED_RANGES.items()},
         "shared_headroom": {
             "adrs": ["ADR-0385", "ADR-0359", "ADR-0121"],
             "charge_function": "jasper.active_speaker.program_headroom.charge_db",

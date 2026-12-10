@@ -76,10 +76,10 @@ PLAIN_PROGRAMS = programs_for_topology(mono_output_topology())
 
 
 @pytest.mark.parametrize("layout,rear,digest", [
-    ("mono", False, "ef0b4be5058f7c00a415325c76575784c576610c4a1b1de8dbe6fd077c5d0d57"),
-    ("mono", True, "cf6ab323606c9b13750f2a779ce3345098cc8f42ea9f44a3a51f1a594cbe2652"),
-    ("stereo", False, "10dd9dfdee0eef31e1c9ea9b10fa4c332cf737fd5f02deb70c1289f3f40972db"),
-    ("stereo", True, "52ba2e8f9177b6fce1dc16ad5af3fa693bee63261670e290aa6ead4041c704b5"),
+    ("mono", False, "20281168f2784649a645c24a902857ca2f0962b03993c5e0f60840d5a244eaad"),
+    ("mono", True, "5bc9eb0a5f54ca56c81a3894fa726d080dcbd9d3c7cd1364bf83b5878489e936"),
+    ("stereo", False, "a7b124101a78b40ef13f77d0a236171d3fc8d21f1be38d77834320524a889a76"),
+    ("stereo", True, "d1cbd85138203ff9fbaf49058f70b06812e303d40dfd814d55069927c21c8e80"),
 ])
 def test_contracts_publish_only_the_boxes_programs(round_bank, monkeypatch, capsys, layout, rear, digest):
     preset = _rear_pair(layout)[0].to_dict() if rear else _two_way_preset(layout)
@@ -343,7 +343,12 @@ def test_contract_without_round_discloses_missing_evidence_and_bass_defaults(cap
     assert contract["schema"]["required"] == sorted(dynamic.REQUIRED_FIELDS)
     assert {name: contract["schema"]["properties"][name]["default"] for name in dynamic.OPTIONAL_FIELDS} == {
         "compressor_factor": 10.0, "compressor_attack_s": 0.01, "compressor_release_s": 0.25}
-    assert (contract["status"], contract["reason"]) == ("unavailable", bass.BASS_EVIDENCE_UNAVAILABLE)
+    # The doors accept these sections without the evidence: available, and the gap is named.
+    assert (contract["status"], contract["missing_evidence"]["reason"]) == ("available", bass.BASS_EVIDENCE_UNAVAILABLE)
+    assert contract["advisory_codes"] == [bass.BASS_VALUE_OUT_OF_RANGE]
+    assert contract["advisory_thresholds"] == {name: [lo, hi] for name, (lo, hi, _) in bass.ADVISED_RANGES.items()}
+    aligned = contracts["speaker"]["alignment"]
+    assert (aligned["status"], aligned["missing_evidence"]["reason"]) == ("available", alignment.PRESCRIPTION_FC_UNKNOWN)
 
 
 def test_the_layers_the_bass_contract_calls_uncharged_leave_the_charge_unmoved():
@@ -414,11 +419,13 @@ def test_linkwitz_schema_edges_match_the_validator(name):
     def validate(value, **changes):
         return dynamic.validate_dynamic_bass_descriptor({**baseline, **changes, "linkwitz_transform": {**shape, name: value}})
 
-    for bound, direction in (("minimum", -math.inf), ("maximum", math.inf)):
+    for bound, direction in (("minimum", -math.inf), ("exclusiveMinimum", -math.inf), ("maximum", math.inf)):
         if bound in prop:
-            assert validate(prop[bound])["linkwitz_transform"][name] == prop[bound]
+            edge = prop[bound]
+            accepted = math.nextafter(edge, math.inf) if bound == "exclusiveMinimum" else edge
+            assert validate(accepted)["linkwitz_transform"][name] == accepted
             with pytest.raises(ValueError):
-                validate(math.nextafter(prop[bound], direction))
+                validate(edge if bound == "exclusiveMinimum" else math.nextafter(edge, direction))
     if name == "target_hz":
         with pytest.raises(ValueError):
             validate(shape[name], delta_highpass_hz=None)

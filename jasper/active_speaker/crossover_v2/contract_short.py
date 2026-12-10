@@ -10,7 +10,6 @@ from collections import Counter
 from collections.abc import Mapping
 from typing import Any
 
-from jasper.active_speaker.camilla_yaml import PROGRAM_HEADROOM_EXHAUSTED
 from jasper.active_speaker.crossover_v2.driver_prescription import GAIN_BELOW_PROTECTION_FLOOR
 from jasper.active_speaker.crossover_v2.prescription_contract import ADVISORY_CODES_KEY, ADVISORY_THRESHOLDS_KEY
 from jasper.active_speaker.measurement_programs import PRESCRIPTION_SECTIONS
@@ -19,7 +18,7 @@ from jasper.active_speaker.measurement_programs import PRESCRIPTION_SECTIONS
 _ENVELOPE = {section.name: section.envelope for section in PRESCRIPTION_SECTIONS}
 
 #: The keys of a section's contract its short form keeps, beside its fields and example.
-_SHORT_KEYS = ("status", "reason", "filters_are_a_total", "bounds", ADVISORY_THRESHOLDS_KEY, ADVISORY_CODES_KEY)
+_SHORT_KEYS = ("status", "reason", "missing_evidence", "filters_are_a_total", "bounds", ADVISORY_THRESHOLDS_KEY, ADVISORY_CODES_KEY)
 
 _LIMITS = (("exclusiveMinimum", ">"), ("minimum", ">="), ("exclusiveMaximum", "<"), ("maximum", "<="), ("multipleOf", "x"))
 
@@ -111,11 +110,12 @@ def _hoisted(tree: Any) -> tuple[Any, dict[str, Any]]:
 
 
 def _range(limits: Mapping[str, Any], name: str) -> tuple[Any, Any] | None:
-    """The ``[low, high]`` the contract names for number ``name``: a pair under its own name, else
+    """The ``[low, high]`` the contract names for number ``name``: a pair under its own name (``null`` names no
+    end), else
     ``max_<stem>_magnitude_<unit>`` either side of zero, else ``<stem>_floor_<unit>`` to ``<stem>_ceiling_<unit>``
     (``fc_hz`` reads ``fc_floor_hz`` and ``fc_ceiling_hz``)."""
     pair = limits.get(name)
-    if isinstance(pair, list) and len(pair) == 2 and None not in pair:
+    if isinstance(pair, list) and len(pair) == 2:
         return pair[0], pair[1]
     stem, _, unit = name.rpartition("_")
     if not stem:
@@ -128,7 +128,7 @@ def _range(limits: Mapping[str, Any], name: str) -> tuple[Any, Any] | None:
 
 def _example(schema: Mapping[str, Any], limits: Mapping[str, Any], name: str = "") -> Any:
     """A minimal instance of ``schema``: its required fields, each at its default, its constant, the middle of
-    its choices or its range (the schema's, else the one the contract names, see :func:`_range`), else its one
+    its choices or its range (each end the contract names, see :func:`_range`, else the schema's), else its one
     inclusive limit, or empty.
     A required number with no range, or a map whose keys only the round can name, raises :class:`_Missing`:
     an example never holds a value the contract does not give."""
@@ -155,8 +155,10 @@ def _example(schema: Mapping[str, Any], limits: Mapping[str, Any], name: str = "
         count = schema.get("minItems", 0)
         return [_example(schema["items"], limits, name)] * count if count else []
     if "number" in kinds or "integer" in kinds:
-        lo, hi = schema.get("minimum", schema.get("exclusiveMinimum")), schema.get("maximum", schema.get("exclusiveMaximum"))
-        span = (lo, hi) if lo is not None and hi is not None else _range(limits, name)
+        named = _range(limits, name) or (None, None)
+        lo = named[0] if named[0] is not None else schema.get("minimum", schema.get("exclusiveMinimum"))
+        hi = named[1] if named[1] is not None else schema.get("maximum", schema.get("exclusiveMaximum"))
+        span = (lo, hi) if lo is not None and hi is not None else None
         edge = schema.get("minimum", schema.get("maximum"))
         if span is None and edge is None:
             raise _Missing(f"this round's contract gives no range for {name}")
@@ -165,10 +167,9 @@ def _example(schema: Mapping[str, Any], limits: Mapping[str, Any], name: str = "
     return {"boolean": False, "string": "", "object": {}}.get(kinds[0])
 
 
-def _headroom_limit(shared: Mapping[str, Any]) -> dict[str, Any]:
-    """The hard limit a section shares with the other charged layers: composition refuses past it."""
-    return {"refuses": PROGRAM_HEADROOM_EXHAUSTED, "max_charge_db": shared["max_charge_db"],
-            "charged_layers": shared["charged_layers"], "uncharged_layers": shared["uncharged_layers"]}
+def _headroom(shared: Mapping[str, Any]) -> dict[str, Any]:
+    """The bass boost is not charged against program headroom; its receipt carries its own reserve."""
+    return {"charged": "bass_extension" in shared["charged_layers"], "receipt_field": "bass_reserve_db"}
 
 
 def _floor_limit(bound: Mapping[str, Any]) -> dict[str, Any]:
@@ -195,7 +196,7 @@ def short_section(section: str, contract: Mapping[str, Any]) -> dict[str, Any]:
         short["bounds"] = {**short["bounds"], "boost_gain_below_protection_floor":
                            _floor_limit(short["bounds"]["boost_gain_below_protection_floor"])}
     if "shared_headroom" in contract:
-        short["program_headroom"] = _headroom_limit(contract["shared_headroom"])
+        short["program_headroom"] = _headroom(contract["shared_headroom"])
     short.update(fields=fields, **({"parts": parts} if parts else {}))
     seed = contract.get("seed")
     if isinstance(seed, Mapping) and is_available(seed):
