@@ -1,12 +1,12 @@
 # SPDX-FileCopyrightText: 2026 Jasper Curry
 # SPDX-License-Identifier: Apache-2.0
 
-"""Saved timing evidence shared by the round packet and speaker fit view."""
+"""Timing evidence shared by the round packet, ``facts``, ``fit alignment`` and the alignment door (ADR-0464)."""
 
 from typing import Any, Mapping, Sequence
 
 from jasper.audio_measurement.program import ExcitationProgram
-from jasper.audio_measurement.program_analysis.model import TIMING_NO_SUMMED_CAPTURE
+from jasper.audio_measurement.program_analysis.model import TIMING_NO_SUMMED_CAPTURE, fit_held_back
 
 from .applied_identity import applied_identity
 from .baseline_profile import profile_driver_corrections
@@ -84,12 +84,33 @@ def round_alignment(
     }
 
 
+def timing_numbers(row: Mapping[str, Any] | None, saved: Mapping[str, Any] | None) -> dict[str, Any]:
+    """One crossover's timing numbers: the fit with its repeat spread, the saved timing, fit minus saved, and the
+    verdict with its reason (why no fit ran, or why the commit rule holds the fit back). See ADR-0464."""
+    row = row or {}
+    fit = None if row.get("fit_delay_us") is None else {
+        "delay_us": row["fit_delay_us"], "spread_us": row.get("repeat_spread_us"), "polarity": row.get("fit_polarity"),
+        "margin_db": row.get("margin_db"), "spread_db": row.get("repeat_spread_db"),
+        "residual_rms_db": row.get("residual_rms_db"), "band_hz": row.get("fit_band_hz"), "repeats": row.get("repeat_count")}
+    held = None if fit is None else fit_held_back(fit["margin_db"], fit["spread_db"], bool(row.get("left_anchor_lobe")))
+    saved_pair = {key: saved.get(key) for key in ("delay_us", "polarity", "provenance")} if saved else None
+    return {"roles": row.get("roles"), "fit": fit, "saved": saved_pair,
+            "difference_us": (round(float(fit["delay_us"]) - float(saved_pair["delay_us"]), 1)
+                              if fit and saved_pair and saved_pair["delay_us"] is not None else None),
+            "verdict": row.get("timing_verdict"), "reason": (row.get("timing_needs") or {}).get("reason") or held}
+
+
+def timing_measurement(manifest: Mapping[str, Any]) -> tuple[str, ...]:
+    """The ``--program`` and ``--layout`` of the run that takes the summed capture the timing fit reads (ADR-0464)."""
+    program, layout = _timing_plan(manifest)
+    return ("--program", program, "--layout", layout)
+
+
 def _needed_measurement(take: Mapping[str, Any], manifest: Mapping[str, Any]) -> dict[str, Any]:
     """The measurement a take with no summed capture needs for a timing fit (ADR-0464)."""
     if ((take.get("analysis") or {}).get("timing_needs") or {}).get("reason") != TIMING_NO_SUMMED_CAPTURE:
         return {}
-    program, layout = _timing_plan(manifest)
-    return {"measure": {"call": tune_call("measure", "--program", program, "--layout", layout, installed=True),
+    return {"measure": {"call": tune_call("measure", *timing_measurement(manifest), installed=True),
                         "why": "takes the summed capture at the mark that the timing fit reads"}}
 
 

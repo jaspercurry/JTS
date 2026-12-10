@@ -274,11 +274,8 @@ def test_delay_landscape_banks_itself_beside_the_round(tmp_path, capsys) -> None
     assert payload["bytes"] == banked.stat().st_size
 
 
-@pytest.mark.parametrize("composition,coordinate_basis", [
-    ("complete_tune_measured", "residual addition to measured tune"),
-    ("crossover_composed", "neutral branch delay"),
-])
-def test_delay_proposal_selects_one_take_and_reports_coordinate_basis(tmp_path, capsys, composition, coordinate_basis):
+@pytest.mark.parametrize("composition", ["complete_tune_measured", "crossover_composed"])
+def test_delay_proposal_selects_one_take_and_names_its_axis_an_offset(tmp_path, capsys, composition):
     _bank(tmp_path, curves=[_curve("woofer", arrival_us=100), _curve("tweeter")],
           phase="lateral", composition=composition, take_id="p0_a01")
     _bank(tmp_path, curves=[_curve("woofer", arrival_us=-100), _curve("tweeter")],
@@ -288,7 +285,8 @@ def test_delay_proposal_selects_one_take_and_reports_coordinate_basis(tmp_path, 
     assert code == 0
     assert payload["take_path"] == take
     assert payload["best_coordinate_us"] == pytest.approx(100)
-    assert _banked(payload)["delay_coordinates"] == coordinate_basis
+    assert _banked(payload)["axis"] == payload["axis"] == {
+        "name": "offset_us", "frame": "each_driver_own_peak", "dsp_delay": False}
 
 
 def test_delay_landscape_reads_only_the_common_gate_coverage(tmp_path, capsys):

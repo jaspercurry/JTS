@@ -372,6 +372,11 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
                                                       "compares between rounds.",
         "unmeasured": "The speaker has no banked repeat floor.",
     },
+    ("measure_timing", "Plan the run that takes the summed capture at the mark"): {
+        "band_not_covered": "The takes do not cover the crossover band above their trusted floor, so no timing fit ran.",
+        "fit_no_timing_fit": "The take at the mark holds no timing fit and states no reason.",
+        "no_summed_capture": "The round has no summed capture at the mark, so no timing fit ran.",
+    },
     ("measure_positions", "Measure more positions"): {
         evidence_reasons.REASON_NO_REFERENCE_TAKE: "The reference take is missing at this position, so no comparison zero exists.",
         evidence_reasons.REASON_NO_ROW: "This position has no measured row.",
@@ -434,6 +439,7 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
         "not_a_bundle": "The directory is not a session bundle: it has no readable info.json object.",
         "round_ambiguous": "The id names a banked round and is also the name of another path.",
         "round_not_found": "The name is neither a banked round nor a live session bundle.",
+        "round_required": "The call reads a banked round and names none.",
     },
     ("name_frequencies", "Name the frequencies to classify"): {
         evidence_reasons.NO_FEATURES_DETECTED: "No feature in the pooled response rises above the scatter between recordings.",

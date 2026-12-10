@@ -39,13 +39,13 @@ only after a driver moves or is replaced, the cabinet changes, or the crossover
 moves far enough to need it. Leave timing out of a document unless the person
 asked for a new reading or a value; the saved timing carries forward.
 
-- `facts --stage speaker` shows `timing`: the timing saved when that round was
-  banked (its delay, polarity and provenance), not the timing applied now.
-  `status` and the `apply` answer show the applied tune. `verification` is the
-  status of this round's check of it. `timing.next_action`, when present, is a
-  label, not a call.
-- Code commits the delay when the polarity margin is larger than the spread.
-  Override only with a reason you can state.
+- `facts --stage speaker` shows `timing`: the fit, the timing saved at banking
+  (`status` shows the applied one), their difference, and the verdict and why.
+  `timing.next_action` is a hint, not a call.
+- Start timing from `fit alignment --round <id>`; `held` says why the rule holds
+  a fit. A margin near the spread cannot tell the polarities apart: measure
+  again at the mark before you pin with `{"use": "fit"}`. The delay-landscape
+  axis is an offset, not a DSP delay.
 - A geometric estimate from driver spacing is a first guess, not a measured
   delay.
 - The null repeats once per period at the corner. Pick the one the geometry

@@ -2,7 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Propose delay coordinates from banked curves."""
+"""The reverse-null landscape of banked curves: a prediction view whose axis is an offset, not a DSP delay
+(ADR-0464). The delay comes from ``fit alignment``."""
 
 from __future__ import annotations
 
@@ -35,7 +36,8 @@ from ._common import (
     subject,
 )
 
-_TRIAL = tune_call("measure", "--tune", "<id>", installed=True)
+#: The landscape's axis: an offset between the two drivers, each curve in its own peak's time frame (ADR-0464).
+AXIS = {"name": "offset_us", "frame": "each_driver_own_peak", "dsp_delay": False}
 
 
 def _landscape_from_bank(
@@ -85,29 +87,27 @@ def _cmd_delay_landscape(args: argparse.Namespace) -> int:
     except DelayLandscapeError as exc:
         return failed(EXIT_REFUSED, exc.refusal_reason, exc.detail or str(exc))
 
+    take_id = pair.document.get("take_id")
+    read = subject(inputs, take_ids=[take_id] if take_id else None)
     payload = {
         "outcome": "proposed",
         "take_path": take_path,
         "phase": pair.take.phase,
         "phase_composition": composition,
         "landscape": landscape.to_dict(),
-        "delay_coordinates": "residual addition to measured tune" if composition == "complete_tune_measured" else "neutral branch delay",
+        "axis": AXIS,
         "confirm_with": [
-            "Author full candidate variants with these residual delay changes added to the measured tune's alignment; "
-            f"compare their summed captures with {_TRIAL}."
-            if composition == "complete_tune_measured" else
-            f"Author candidate variants whose branch delay is set to these coordinates; compare their summed captures with {_TRIAL}."
-        ],
+            "These are offsets in each driver's own-peak frame, not DSP delays; the delay and polarity come from "
+            + tune_call("fit", "alignment", "--round", read.get("round_id") or "<round-id>", installed=True)],
     }
     spec = ARTIFACT_BY_VIEW[args.command]
     beside = resolved_out(Path(args.bundle_dir), spec.artifact)
     written = _write(payload, None, Path(args.out) if args.out else beside, schema=spec.schema, make_parents=True)
-    take_id = pair.document.get("take_id")
     return answer(
-        args.command, schema=spec.schema, subject=subject(inputs, take_ids=[take_id] if take_id else None),
+        args.command, schema=spec.schema, subject=read,
         parameters={"fc_hz": landscape.spec.crossover_fc_hz, "step_us": landscape.spec.step_us,
                     "path_difference_m": args.path_difference_m, "inverted_role": landscape.inverted_role},
-        out=written, take_path=take_path, phase=payload["phase"], phase_composition=composition,
+        out=written, take_path=take_path, phase=payload["phase"], phase_composition=composition, axis=AXIS,
         best_coordinate_us=landscape.best_coordinate_us,
         confirmation_coordinates_us=list(landscape.confirmation_coordinates_us),
         next=payload["confirm_with"],
