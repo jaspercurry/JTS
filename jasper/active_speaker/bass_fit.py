@@ -141,11 +141,11 @@ def bass_enclosures(draft: Mapping[str, Any]) -> dict[str, str]:
 BASS_BRIEF: dict[str, tuple[str, Any]] = {
     "source": ('"median" | {"take": "<id start>"} | {"hz": n, "q": n}', "median"),
     "target_hz": ("Hz, below the source corner", From("none: the answer is the price list")),
-    "target_q": ("Q", 0.707),
+    "target_q": ("Q, above 0", 0.707),
     "threshold_dbfs": (f"dBFS at the woofer output, at most {COMPRESSOR_THRESHOLD_DBFS_MAX:g}",
                        From("none: the engineer's, from the amplifier (docs bass)")),
-    "detector_lowpass_hz": ("Hz", From("the source corner, rounded up to a whole hertz")),
-    "delta_highpass_hz": ("Hz", From("a third of an octave below the target")),
+    "detector_lowpass_hz": ("Hz, above 0", From("the source corner, rounded up to a whole hertz")),
+    "delta_highpass_hz": ("Hz, above 0", From("a third of an octave below the target")),
 }
 #: The engineer's two choices: without both the answer prices targets and makes no section.
 BASS_CHOICES = ("target_hz", "threshold_dbfs")
@@ -169,11 +169,12 @@ def bass_brief(raw: Any) -> dict[str, Any]:
     numbers = {key: brief[key] for key in BASS_BRIEF.keys() - {"source"} if key in brief}
     numbers.update({f"source.{key}": source[key] for key in ("hz", "q")} if isinstance(source, Mapping) and "hz" in source else {})
     for key, value in numbers.items():
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
-            raise BriefRefused(key, f"{key} must be a finite number")
         limit = COMPRESSOR_THRESHOLD_DBFS_MAX if key == "threshold_dbfs" else 0.0
+        failed = {"value": value, "limit": limit, "valid": BASS_BRIEF.get(key, ("a number above 0",))[0]}
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            raise BriefRefused(key, f"{key} must be a finite number", failed)
         if value > limit if key == "threshold_dbfs" else value <= limit:
-            raise BriefRefused(key, f"{key} is outside its range", {"value": value, "limit": limit})
+            raise BriefRefused(key, f"{key} is outside its range", failed)
     return brief
 
 
@@ -206,39 +207,50 @@ def bass_section(source: Mapping[str, Any], brief: Mapping[str, Any]) -> dict[st
             **{field.name: field.default for field in fields(DynamicBassDescriptor) if field.name in OPTIONAL_FIELDS}}
 
 
+class BassRefused(ValueError):
+    """A section the descriptor refuses: its code and field, and where a refused transform breaks its bound."""
+
+    def __init__(self, error: DynamicBassDescriptorError, section: Mapping[str, Any]) -> None:
+        super().__init__(str(error))
+        self.reason, self.field = error.reason, error.field
+        self.breach = _breach(section["linkwitz_transform"]) if error.field == "linkwitz_transform" else {}
+
+
 def bass_cost(section: Mapping[str, Any]) -> dict[str, Any]:
-    """The boost at the target and at the low bass bands' floors, its peak, and the reserve it holds, dB. The
-    threshold enters neither, so a section the engineer has not set one on is priced at full scale. Raises
-    :class:`~jasper.bass_extension.dynamic.DynamicBassDescriptorError` for a section the descriptor refuses."""
-    descriptor = as_dynamic_bass_descriptor({**section, "compressor_threshold_dbfs": COMPRESSOR_THRESHOLD_DBFS_MAX})
-    target = descriptor.linkwitz_transform.target_hz
-    points = [target, *(low for low, _ in BASS_BANDS_HZ[:3] if low != target)]
-    grid = np.geomspace(dynamic.LINKWITZ_TARGET_HZ_MIN, LINKWITZ_SOURCE_HZ_MAX, 105)  # 1/24 octave
+    """The boost at the target and at the low bass bands' floors, by hertz, and the reserve the owner prices, dB.
+    The threshold enters neither, so a section the engineer has not set one on is priced at full scale. Raises
+    :class:`BassRefused` for a section the descriptor refuses."""
+    try:
+        descriptor = as_dynamic_bass_descriptor({**section, "compressor_threshold_dbfs": COMPRESSOR_THRESHOLD_DBFS_MAX})
+    except DynamicBassDescriptorError as exc:
+        raise BassRefused(exc, section) from exc
+    points = sorted({descriptor.linkwitz_transform.target_hz, *(low for low, _ in BASS_BANDS_HZ[:3])})
     return {"boost_db": [[hz, round(db, 1)] for hz, db in zip(points, expected_boost_db(descriptor, points))],
-            "max_boost_db": round(max(expected_boost_db(descriptor, grid)), 1),
             "reserve_db": round(dynamic_bass_gain_reserve_db(descriptor), 1)}
 
 
 def bass_ladder(source: Mapping[str, Any], brief: Mapping[str, Any]) -> list[list[float]]:
-    """``[target_hz, max_boost_db, reserve_db]`` from the source corner (no extension) down in thirds of an
-    octave, to the first target the descriptor refuses."""
-    table = [[source["hz"], 0.0, 0.0]]
+    """``[target_hz, reserve_db]`` from the source corner (no extension) down in thirds of an octave, each with
+    the brief's source and ``target_q`` and its own default high-pass, to the first target the descriptor
+    refuses. A first rung it refuses raises :class:`BassRefused`: the source itself cannot be extended."""
+    table = [[source["hz"], 0.0]]
+    rule = {key: value for key, value in brief.items() if key != "delta_highpass_hz"}
     for step in range(1, _LADDER_ROWS):
         target = round(source["hz"] / THIRD_OCTAVE ** step, 1)
-        rule = {key: value for key, value in brief.items() if key != "delta_highpass_hz"}
         try:
-            cost = bass_cost(bass_section(source, {**rule, "target_hz": target}))
-        except DynamicBassDescriptorError:
+            table.append([target, bass_cost(bass_section(source, {**rule, "target_hz": target}))["reserve_db"]])
+        except BassRefused:
+            if step == 1:
+                raise
             break
-        table.append([target, cost["max_boost_db"], cost["reserve_db"]])
     return table
 
 
-def bass_breach(section: Mapping[str, Any]) -> dict[str, Any]:
-    """Where a transform the descriptor refuses breaks its bound: the field, its value and the bound, from the
-    descriptor's own constants (its refusal names only the field)."""
-    shape = section["linkwitz_transform"]
+def _breach(shape: Mapping[str, float]) -> dict[str, Any]:
+    """The first bound of :class:`~jasper.bass_extension.dynamic.LinkwitzTransform` the transform breaks: its
+    field, value and bound, from the descriptor's own constants (its refusal names only the field)."""
     bounds = (("source_q", operator.gt, dynamic.LINKWITZ_Q_MAX, "Q"), ("target_q", operator.gt, dynamic.LINKWITZ_Q_MAX, "Q"),
+              ("source_q", operator.lt, dynamic.LINKWITZ_Q_MIN, "Q"), ("target_q", operator.lt, dynamic.LINKWITZ_Q_MIN, "Q"),
               ("source_hz", operator.gt, LINKWITZ_SOURCE_HZ_MAX, "Hz"), ("target_hz", operator.ge, shape["source_hz"], "Hz"),
               ("target_hz", operator.lt, dynamic.LINKWITZ_TARGET_HZ_MIN, "Hz"))
     return next(({"at": f"linkwitz_transform.{name}", "value": shape[name], "limit": limit, "unit": unit}

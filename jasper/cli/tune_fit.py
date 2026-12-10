@@ -21,7 +21,7 @@ from jasper.active_speaker.alignment_evidence import (
 )
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
 from jasper.active_speaker.bass_fit import (
-    BASS_BRIEF, BASS_CHOICES, THIRD_OCTAVE, bass_breach, bass_brief, bass_cost, bass_enclosures, bass_ladder, bass_section, bass_source,
+    BASS_BRIEF, BASS_CHOICES, BassRefused, bass_brief, bass_cost, bass_enclosures, bass_ladder, bass_section, bass_source,
 )
 from jasper.active_speaker.candidate_bank import CandidateBankRefusal
 from jasper.active_speaker.candidate_parts import program_charge_db
@@ -64,7 +64,6 @@ from jasper.active_speaker.tuning_calls import TUNE
 from jasper.audio_measurement.evidence_reasons import REASON_UNWRITABLE, EvidenceUnavailable
 from jasper.audio_measurement.program_analysis.model import FIT_SAVED_TIMING_KEPT
 from jasper.audio_measurement.timing_verification import timing_needs_hint
-from jasper.bass_extension.dynamic import DynamicBassDescriptorError
 from jasper.platform.atomic_io import atomic_write_json, read_json_mapping
 
 from ._refusal import (
@@ -428,12 +427,20 @@ def _fit_alignment(args: argparse.Namespace, raw_brief: Any) -> int:
 NO_BASS_FIT = "fit_no_bass_fit"
 
 
+#: The engineer's choices as a ``next`` form leaves them open, each by its placeholder.
+_BASS_PLACEHOLDERS = {"target_hz": "<hz>", "threshold_dbfs": "<dBFS>"}
+
+
+def _compact(value: Any) -> str:
+    return json.dumps(value, separators=(",", ":"))
+
+
 def _box_lead(args: argparse.Namespace) -> list[NextCall]:
     """The box's own corner and Q: the near-field reference run, then the fit from the numbers it gives."""
     near_field = next(name for name in available_presets() if PURPOSE_REFERENCE in (row := preset(name)).purposes
                       and any(pose.near_field for pose in row.poses))
     return [((TUNE, "plan", "--program", near_field), "the near-field run: the box's own corner and Q, without the room"),
-            ((TUNE, "fit", "bass", *_again(args), "--brief", '{"source": {"hz": <hz>, "q": <q>}}'),
+            ((TUNE, "fit", "bass", *_again(args), "--brief", '{"source":{"hz":<hz>,"q":<q>}}'),
              "the price list from the corner and Q that view bass-alignment reads on the near-field round")]
 
 
@@ -464,48 +471,44 @@ def _fit_bass(args: argparse.Namespace, raw_brief: Any) -> int:
     if source is None:
         return failed(EXIT_REFUSED, NO_BASS_FIT, "this round holds no bass take whose curve fits a corner",
                       code=NO_BASS_FIT, evidence={"takes": len(facts["takes"])}, next_call=_box_lead(args))
-    if spread := {key: value for key, value in facts["alignment"].get("spread", {}).items() if key != "n_fits"}:
+    spread = {key: value for key, value in facts["alignment"].get("spread", {}).items() if key != "n_fits"}
+    if source["from"] == "median" and spread:
         source["spread"] = spread
     needs = [key for key in BASS_CHOICES if key not in brief]
-    # With no target, the first rung below the source: it refuses for the same source fields any target would.
-    probe = bass_section(source, {"target_hz": round(source["hz"] / THIRD_OCTAVE, 1), **brief})
     try:
-        cost = bass_cost(probe)
-    except DynamicBassDescriptorError as exc:
-        breach = bass_breach(probe)
-        lead = (_box_lead(args) if str(breach.get("at", "")).startswith("linkwitz_transform.source")
+        table = bass_ladder(source, brief)
+        proposed = bass_section(source, brief) if "target_hz" in brief else None
+        cost = bass_cost(proposed) if proposed else {"boost_db": [], "reserve_db": 0.0}
+    except BassRefused as exc:
+        lead = (_box_lead(args) if str(exc.breach.get("at", "")).startswith("linkwitz_transform.source")
                 else ((TUNE, "fit", "bass", *_again(args)), "the price list: the targets this source allows"))
         return failed(EXIT_REFUSED, exc.reason, str(exc), code=exc.reason,
-                      evidence={"section": "bass", "field": exc.field, **breach},
-                      next_call=lead)
+                      evidence={"section": "bass", "field": exc.field, **exc.breach}, next_call=lead)
     on = [*_on(args, {}), *(("--root", args.root) if args.root else ())]
     advisories = sealed_advisories(enclosures)
     written: dict[str, Any] = {}
     out = section = None
     if needs:
-        typed = json.dumps({**(raw_brief or {}), **{key: f"<{key}>" for key in needs}}, separators=(",", ":"))
-        follow = [_next("fit", "bass", *_again(args), "--brief", typed.replace('"<target_hz>"', "<hz>").replace(
-            '"<threshold_dbfs>"', "<dBFS>"), "--out", "<document.json>",
-            why="the engineer's two choices: a target from the table, the threshold from the amplifier (docs bass)")]
-        cost = cost if "target_hz" in brief else {"boost_db": [], "max_boost_db": 0.0, "reserve_db": 0.0}
+        given = [f"{_compact(key)}:{_compact(value)}" for key, value in (raw_brief or {}).items()]
+        typed = "{" + ",".join([*given, *(f'"{key}":{_BASS_PLACEHOLDERS[key]}' for key in needs)]) + "}"
+        follow = [_next("fit", "bass", *_again(args), "--brief", typed, "--out", "<document.json>",
+                        why="the engineer's two choices: a target from the table, the threshold from the amplifier (docs bass)")]
     else:
-        section = probe
+        section = proposed
         base, _ = _document_base({"base": args.base} if args.base else {}, Path(args.root) if args.root else None)
         document: dict[str, Any] = {"kind": DOCUMENT_KIND, "schema": 1, **({"base": args.base} if args.base else {}),
-                                    "rationale": f"{TUNE} fit bass, brief {json.dumps(brief, separators=(',', ':'))}",
-                                    "sections": {"bass": section}}
+                                    "rationale": f"{TUNE} fit bass, brief {_compact(brief)}", "sections": {"bass": section}}
         candidate = judge_prescription_document(document, base=base, evidence=_document_evidence(args, document, inputs))
         advisories = [*candidate.analysis["evidence"]["prescriptions"]["bass"].get("advisories", []), *advisories]
         out, written = _write_out(args, document, "bass")
         follow = ([_next("check", str(out), *on, why="its verdict: check the fitted document")] if out else
-                  [_next("fit", "bass", *_again(args), "--brief", args.brief, "--out", "<document.json>",
+                  [_next("fit", "bass", *_again(args), "--brief", _compact(raw_brief), "--out", "<document.json>",
                          why="write the fitted document, then check it")])
     fields: dict[str, Any] = {"stage": "bass", "brief": brief, "source": source, "bass": section, "cost": cost,
-                              "table": {"columns": ["target_hz", "max_boost_db", "reserve_db"],
-                                        "rows": bass_ladder(source, brief)},
+                              "table": {"columns": ["target_hz", "reserve_db"], "rows": table},
                               "advisories": advisories, **({"needs": needs} if needs else {}), "next": follow}
     return answer("fit", schema=ANSWER_SCHEMAS["fit"], subject={"round_id": Path(args.round).name}, out=out, line="",
-                  parameters={"stage": "bass", "detail": args.detail}, **fields, **written)
+                  parameters={"stage": "bass"}, **fields, **written)
 
 
 #: Each stage's fitter, by the document section it fills; a stage adds its brief reader and fitter here, never a
@@ -561,8 +564,10 @@ _STAGE_NOTES = {
                "each filter and shrinks or drops what it refuses; a shelf is judged by its corner frequency."),
     "alignment": ("The default writes no alignment section: the timing is what composition resolves (saved, else a "
                   "fit the commit rule passes, else the base). use fit pins the fit; check then advises on it."),
-    "bass": ("Without both target_hz and threshold_dbfs the answer is the price list: the source, the cost of each "
-             "target in the table, and no section. The door judges the section; a source or target it refuses exits 1."),
+    "bass": ("Without both target_hz and threshold_dbfs the answer is the price list: the source and the table, "
+             "no section. Table rows [target_hz, reserve_db] run from the source corner down in thirds of an octave, "
+             "each with the brief's source and target_q and its own default high-pass. The door judges the section; "
+             "a source or target it refuses exits 1."),
 }
 
 
@@ -605,15 +610,17 @@ def add_parsers(sub: argparse._SubParsersAction, *, resolve_rounds: bool = True)
     for stage in STAGES:
         child = stages.add_parser(stage, help=f"fit {stage} filters; its --help lists the brief's fields")
         child.add_argument("--round", metavar="DIR", type=round_type, help=f"the round to read: {_ROUND_DIR_HELP}")
-        add_set_argument(child)
+        if stage != "bass":
+            add_set_argument(child)
         if stage == "driver":
             child.add_argument("--take", help="the kept take to fit (a unique start of its id); default: the last kept take")
         child.add_argument("--brief", metavar="JSON", help="the brief: JSON, @FILE, or - for stdin; omitted, the default brief")
         child.add_argument("--base", metavar="FINGERPRINT", help=_BASE_HELP)
         child.add_argument("--root", help="tune bank root")
         child.add_argument("--out", metavar="FILE", help="write the whole document here, for check")
-        child.add_argument("--detail", action="store_true", help="add the curves: before, after, target, seat spread")
-        child.set_defaults(func=_cmd_fit, command="fit", take=None)
+        if stage != "bass":
+            child.add_argument("--detail", action="store_true", help="add the curves: before, after, target, seat spread")
+        child.set_defaults(func=_cmd_fit, command="fit", take=None, set=None, detail=False)
         help_from_rows(child, {f"{TUNE} fit {stage}": _FIT_ROWS[stage]}, note=f"{_STAGE_NOTES[stage]} {_BRIEF_NOTE}")
         child.epilog = f"{_brief_lines(stage)}\n\n{child.epilog}"
     command.set_defaults(func=_cmd_fit, command="fit")

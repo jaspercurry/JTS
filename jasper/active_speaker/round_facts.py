@@ -91,6 +91,9 @@ def round_facts(
     facts, default, missing, view = reader(packet, round_id, unviewed)
     section = prescription_sections(stage)[0]
     fit = [_fit_call(packet, section, round_id)] if section in fit_stages else []
+    # The bass target is chosen before a room fit is accepted (reference/bass.md).
+    if stage == PURPOSE_ROOM and PURPOSE_BASS in fit_stages and any(entry.get("takes") for entry in packet.get("bass") or ()):
+        fit.insert(0, _fit_call(packet, PURPOSE_BASS, round_id))
     answer: dict[str, Any] = {
         "round": _header(packet, banked_at), "applied": _applied(packet.get("applied") or {}),
         "sets": [_set_row(group) for group in packet.get("sets") or () if group.get("set_id") not in unviewed],
@@ -114,7 +117,7 @@ def _fit_call(packet: Mapping[str, Any], section: str, round_id: str) -> dict[st
     if section == "driver" and not any(series.get("selected") and series.get("role") not in (None, "summed")
                                        for series in packet.get("series") or ()):
         return _call("plan", "--program", str(packet.get("preset")), why="measures a driver take the fit can use")
-    return _call("fit", section, "--round", round_id, why="prices each target from the box fit" if section == PURPOSE_BASS
+    return _call("fit", section, "--round", round_id, why="prices bass extension from the box fit" if section == PURPOSE_BASS
                  else f"fits {section} filters to the default brief")
 
 

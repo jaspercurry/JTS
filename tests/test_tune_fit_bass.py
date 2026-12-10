@@ -49,15 +49,17 @@ def _fit(capsys, bass_round, brief: dict[str, Any] | None = None, *argv: str) ->
     return code, json.loads(capsys.readouterr().out)
 
 
-def test_the_walk_from_facts_prices_targets_then_writes_the_section_beside_the_room(tmp_path, monkeypatch, capsys):
-    """facts -> fit bass (the price list) -> the call form, its two choices filled -> check: every call a ``next``
-    of the answer before, the brief's choices and the document's name apart; the room fit's section stays."""
+def test_the_walk_from_the_room_facts_prices_targets_then_writes_the_section_beside_the_room(
+        tmp_path, monkeypatch, capsys):
+    """status -> the room facts -> fit bass (the price list) -> the call form, its two choices filled -> check:
+    every call a ``next`` of the answer before, the brief's choices and the document's name apart; the room fit's
+    section stays."""
     _speaker(tmp_path, monkeypatch, _full_range_stereo())
     _with_bass(_bank_room_round(tmp_path, _FEATURED))
     walk = _Walk(capsys, tmp_path / "work" / "tune.json")
-    room = _status(capsys)["stages"]["room"]["round"]
-    walk.call(["facts", "--round", room, "--stage", "bass"])
-    walk.call(["fit", "room", "--round", room, "--out", str(walk.document)])
+    walk.call(["status"])
+    facts = walk.next("facts")
+    walk.call(["fit", "room", "--round", facts["round"]["id"], "--out", str(walk.document)])
 
     prices = walk.next("fit", having=" bass ")
     target = prices["table"]["rows"][2][0]
@@ -66,9 +68,10 @@ def test_the_walk_from_facts_prices_targets_then_writes_the_section_beside_the_r
     fitted = walk.call(shlex.split(form)[2:])
     verdict = walk.next("check", having=str(walk.document))
 
-    assert walk.verbs == ["facts", "fit", "fit", "fit", "check"]
+    assert walk.verbs == ["status", "facts", "fit", "fit", "fit", "check"]
+    assert [shlex.split(one["call"])[2:4] for one in facts["next"][:2]] == [["fit", "bass"], ["fit", "room"]]
     assert (prices["bass"], prices["needs"], prices["source"]["n_fits"]) == (None, ["target_hz", "threshold_dbfs"], 2)
-    assert prices["table"]["rows"][0] == [prices["source"]["hz"], 0.0, 0.0]
+    assert prices["table"]["rows"][0] == [prices["source"]["hz"], 0.0]
     assert fitted["sections"] == ["bass", "room"]
     assert fitted["bass"]["linkwitz_transform"]["target_hz"] == target
     assert verdict["sections"]["bass"]["status"] == "accepted"
@@ -113,16 +116,38 @@ def test_the_fits_advisories_are_the_doors_verdict_on_its_section(capsys, bass_r
     assert door == verdict != []
 
 
-@pytest.mark.parametrize("brief,code,reason,evidence", [
-    ({"nope": 1}, 2, "fit_brief_malformed", {"field": "nope"}),
-    ({"target_q": "deep"}, 2, "fit_brief_malformed", {"field": "target_q"}),
-    ({"threshold_dbfs": 3}, 2, "fit_brief_malformed", {"field": "threshold_dbfs"}),
-    ({"source": {"take": "zz"}}, 2, "fit_brief_malformed", {"field": "source", "valid": ["b0", "b1"]}),
+@pytest.mark.parametrize("brief,code,reason,evidence,failed", [
+    ({"nope": 1}, 2, "fit_brief_malformed", {"field": "nope"}, None),
+    ({"target_q": "deep"}, 2, "fit_brief_malformed", {"field": "target_q"}, None),
+    ({"threshold_dbfs": 3}, 2, "fit_brief_malformed", {"field": "threshold_dbfs"}, {"value": 3, "limit": 0.0}),
+    ({"source": {"take": "zz"}}, 2, "fit_brief_malformed", {"field": "source", "valid": ["b0", "b1"]}, None),
     ({"target_hz": 70, "threshold_dbfs": -18}, 1, "bass_linkwitz_transform_invalid",
-     {"at": "linkwitz_transform.target_hz", "section": "bass"}),
-], ids=["unknown key", "wrong type", "above full scale", "a take no fit holds", "a target above the source"])
-def test_a_brief_the_fit_cannot_take_is_refused_by_its_code(capsys, bass_round, brief, code, reason, evidence):
+     {"at": "linkwitz_transform.target_hz", "section": "bass"}, {"value": 70, "limit": 62.0, "unit": "Hz"}),
+    ({"source": {"hz": 62, "q": 1e-7}}, 1, "bass_linkwitz_transform_invalid",
+     {"at": "linkwitz_transform.source_q"}, {"value": 1e-7, "limit": 1e-6, "unit": "Q"}),
+    ({"source": {"hz": 62, "q": 1.6}, "target_hz": 40, "threshold_dbfs": -18, "detector_lowpass_hz": 300}, 1,
+     "bass_detector_lowpass_hz_invalid", {"field": "detector_lowpass_hz"}, None),
+], ids=["unknown key", "wrong type", "above full scale", "a take no fit holds", "a target above the source",
+        "a Q below the floor", "a detector above its ceiling names no transform bound"])
+def test_a_brief_the_fit_cannot_take_is_refused_by_its_code(capsys, bass_round, brief, code, reason, evidence, failed):
     got, refused = _fit(capsys, bass_round, brief)
 
     assert (got, refused["code"]) == (code, reason)
     assert {key: refused["evidence"][key] for key in evidence} == evidence
+    assert ("valid" in refused["evidence"]) == (code == 2)
+    if failed is None:
+        assert "failed" not in refused or code == 2
+    else:
+        assert {key: refused["failed"][key] for key in failed} == failed
+
+
+def test_a_round_with_no_box_fit_leads_to_the_near_field_run_and_the_fit_takes_no_set(capsys, tmp_path):
+    bank, root, base = _room_round(tmp_path, _FLAT)
+
+    assert tune.main(["fit", "bass", "--round", str(bank)]) == 1
+    refused = json.loads(capsys.readouterr().out)
+    assert refused["code"] == "fit_no_bass_fit"
+    tune.build_parser(resolve_rounds=False).parse_args(shlex.split(refused["next"][0]["call"])[2:])
+    with pytest.raises(SystemExit) as usage:
+        tune.main(["fit", "bass", "--round", str(bank), "--set", "x"])
+    assert usage.value.code == 2
