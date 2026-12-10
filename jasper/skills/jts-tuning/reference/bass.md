@@ -27,9 +27,6 @@ choose the bass target before you accept a room fit.
   does not fit it, and a high-pass below the tuning is normal there. A box not
   declared sealed gets `bass_fit_assumes_sealed` in `facts`, `fit bass` and
   `check`: its fit is a shape, not a corner to cancel.
-- `facts --stage bass` gives each take's `fit` (corner `source_hz`, `source_q`,
-  `residual_db`, `band_hz`), the `spread` of the fits, and `limit` when a Q
-  stands above the transform's bound.
 - Every fit in a bass round is made on an in-room take: the room and the box
   together, and a room mode can show as a high Q. Seat fits have scattered
   widely between runs at one spot (corner 96 to 102 Hz, Q 1.03 to 1.88) where
@@ -37,22 +34,18 @@ choose the bass target before you accept a room fit.
   a near-field take of a reference round (`nearfield/each`), fitted by
   `jts-tune view bass-alignment --round <round-id>`, given to `fit bass` as
   `"source": {"hz": ..., "q": ...}`.
-- Read each fit's band and its error before you trust its corner and Q.
 - After a new cabinet, fit the new box: new near-field takes, or the new seat
   base. An old near-field round never goes stale by itself, so it still looks
   current.
 
 ## The fit: what the engineer decides
 
-`jts-tune fit bass --round <id>` prints the price list: the source corner and
-Q, and each target's reserve, a third of an octave apart. Pick
-the target with the person (how deep against how loud) and the threshold from
-the recipe below; the fit makes the section from both. Distrust a source from
-a seat fit when the spread is wide or a Q is high: measure the box near field.
-
-- Move `delta_highpass_hz` nearer the target to drive the cone less below
-  20 Hz, at a little depth.
-- Lower `detector_lowpass_hz` only where the chain already cuts above it.
+`jts-tune fit bass --round <id>` prints the price list. Pick the target with
+the person (how deep against how loud) and the threshold from the recipe
+below. Distrust a seat-fit source when the spread is wide or a Q is high.
+A `delta_highpass_hz` nearer the target drives the cone less below 20 Hz, at
+a little depth. Lower `detector_lowpass_hz` only where the chain already cuts
+above it.
 
 ## Recipe: the compressor threshold
 
