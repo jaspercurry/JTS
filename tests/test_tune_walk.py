@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from jasper.active_speaker import wizard_client as wc
+from jasper.active_speaker import design_draft, wizard_client as wc
 from jasper.active_speaker.applied_tune import compile_commissioning_profile
 from jasper.active_speaker.bundles import SESSIONS_DIR_ENV
 from jasper.active_speaker.measurement_programs import first_plan, preset
@@ -233,6 +233,22 @@ def test_a_forecast_grid_that_fails_everywhere_is_refused_once(named, tmp_path, 
     assert [shlex.split(one["call"])[2:] for one in plan["next"]] == [words]
 
 
+def test_a_speaker_with_no_driver_profile_is_led_to_the_page_that_sets_it(tmp_path, monkeypatch, capsys):
+    """No driver safety profile at all: the plan refusal still names the page where the person sets the limits."""
+    _speaker(tmp_path, monkeypatch, mono_output_topology())
+    _first_speaker_round(tmp_path)
+    base = _status(capsys)["base"]["id"]
+    read = design_draft.load_design_draft
+    monkeypatch.setattr(design_draft, "load_design_draft",
+                        lambda *args, **kwargs: {**read(*args, **kwargs), "driver_safety_profile": None})
+
+    assert tune.main(["plan", "--program", "branches/express", "--candidates", base]) == 1
+    plan = json.loads(capsys.readouterr().out)
+    assert plan["code"] == "program_measurement_inputs_invalid"
+    assert {key: plan["evidence"][key] for key in ("driver_issues", "person_sets_at")} == {
+        "driver_issues": [], "person_sets_at": speaker_url(SPEAKER_SETUP_PAGE_PATH)}
+
+
 def test_a_forecast_on_an_applied_tune_that_no_longer_loads_is_refused(tmp_path, monkeypatch, capsys):
     """The applied tune's file holds a field this code does not know: a forecast grid refuses by that, not exit 0."""
     _speaker(tmp_path, monkeypatch, mono_output_topology())
@@ -276,8 +292,37 @@ def test_a_fit_sets_its_one_section_of_an_existing_document(tmp_path, monkeypatc
     assert (driver["sections"], fitted["sections"]) == (["driver", "topology"], ["driver", "room", "topology"])
     assert held == {**wrapper, "sections": {"topology": {"fc_hz": 3000, "order": 4}, "driver": driver["driver"],
                                             "room": fitted["room"]}}
-    other = tmp_path / "other.json"
-    other.write_text('{"not": "a document"}')
-    assert tune.main(["fit", "room", "--round", room.name, "--out", str(other)]) == 1
-    assert json.loads(capsys.readouterr().out)["code"] == "prescription_kind_unknown"
-    assert other.read_text() == '{"not": "a document"}'
+    for text, code in (('{"not": "a document"}', "prescription_kind_unknown"), ("not json", "prescription_malformed")):
+        other = tmp_path / "other.json"
+        other.write_text(text)
+        assert tune.main(["fit", "room", "--round", room.name, "--out", str(other)]) == 1
+        assert json.loads(capsys.readouterr().out)["code"] == code
+        assert other.read_text() == text
+
+
+@pytest.mark.parametrize("held_names_base", [True, False])
+def test_a_fit_on_another_base_than_the_documents_sections_is_refused(held_names_base, tmp_path, monkeypatch, capsys):
+    """The document's other sections are on one base and this fit is on another: refused with both bases, the file
+    unchanged, and the next call writes a new document. A document with no section takes the fit's base."""
+    _speaker(tmp_path, monkeypatch, mono_output_topology())
+    _first_speaker_round(tmp_path)
+    room = _bank_room_round(tmp_path, _FEATURED)
+    base = _status(capsys)["base"]["id"]
+    document = tmp_path / "tune.json"
+    held = {"kind": "jts_prescription", "schema": 1, "rationale": "mine", **({"base": base} if held_names_base else {}),
+            "sections": {"topology": {"fc_hz": 3000, "order": 4}}}
+    document.write_text(text := json.dumps(held))
+    fit_base = [] if held_names_base else ["--base", base]
+
+    assert tune.main(["fit", "room", "--round", room.name, *fit_base, "--out", str(document)]) == 1
+    answer = json.loads(capsys.readouterr().out)
+    assert (answer["code"], document.read_text()) == ("fit_out_base_differs", text)
+    assert answer["evidence"] == ({"document_base": base, "fit_base": None} if held_names_base else
+                                  {"document_base": None, "fit_base": base})
+    assert [shlex.split(one["call"])[2:] for one in answer["next"]] == [
+        ["fit", "room", "--round", room.name, *fit_base, "--out", DOCUMENT]]
+
+    document.write_text(json.dumps({**held, "sections": {}}))
+    assert tune.main(["fit", "room", "--round", room.name, *fit_base, "--out", str(document)]) == 0
+    capsys.readouterr()
+    assert json.loads(document.read_text()).get("base") == (None if held_names_base else base)

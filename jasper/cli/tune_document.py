@@ -412,7 +412,7 @@ def add_parsers(sub: argparse._SubParsersAction, *, resolve_rounds: bool = True)
         add_set_argument(command, take=verb == "check")
         if verb == "check":
             command.add_argument("--preview", action="store_true", help="predict driver, blend or topology with --round <branch diagnostic round>, bass and room with --round <room round>, or rear_calibration with --round <pair round>, compiling its stage at the declared cabinet's outputs; banks nothing")
-            command.add_argument("--vary", action="append", metavar="AXIS", help="PATH[,PATH...]=VALUE[,VALUE...] axis; repeat for a Cartesian grid; a speaker axis reads a trial's round")
+            command.add_argument("--vary", action="append", metavar="AXIS", help="PATH[,PATH...]=VALUE[,VALUE...] axis; repeat for a Cartesian grid; a speaker axis reads a branches/express round")
             command.add_argument("--out-dir", metavar="DIR", help="write grid documents and full previews")
             command.add_argument("--out", metavar="FILE", help="write the full preview here (default: beside the round); "
                                  "jts-tune view compare --a-preview reads it")

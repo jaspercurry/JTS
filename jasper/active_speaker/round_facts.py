@@ -199,8 +199,10 @@ def _speaker(packet: Mapping[str, Any], round_id: str, unviewed: Mapping[str, st
     default: dict[str, Any] = {}
     viewed = _viewed_takes(packet, unviewed)
     taken: dict[str, Any] = {}
+    # The default take is the base set's, as the run marks it; a trial's set is read only when named.
+    based = {group.get("set_id") for group in packet.get("sets") or () if group.get("base")}
     for role, rows in kept.items():
-        taken[role] = (default_take(rows) or {}).get("take_id")
+        taken[role] = (default_take([one for one in rows if one.get("set_id") in based] or rows) or {}).get("take_id")
         mine = [one for one in rows if one.get("take_id") == taken[role]]
         row = next((one for one in mine if one.get("window") == "gated"), mine[0])
         stats = row.get("stats") or {}

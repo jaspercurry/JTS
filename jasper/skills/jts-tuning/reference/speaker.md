@@ -20,8 +20,9 @@ fit again on a round played through the new corner.
 - No source gives a number for the corner. It is a trade: a lower corner
   strains the tweeter; a higher corner lets the woofer beam (narrow its
   coverage) before the hand-over. That trade is yours, with the person.
-- The forecast for each corner and order shows what code can predict, at
-  least the flatness of the sum. Judge the rest (null depth, beaming, tweeter
+- The forecast (`check --preview`) reads a `branches/express` round of a saved
+  tune. For each corner and order it shows what code can predict, at least the
+  flatness of the sum. Judge the rest (null depth, beaming, tweeter
   strain, headroom) from the facts and the takes. Use the forecast to make a
   shortlist. Distortion is not linear: measure 2 or 3 finalists at a real level.
 - A corner above the woofer's declared band asks the woofer to play where it

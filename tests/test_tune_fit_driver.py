@@ -55,9 +55,10 @@ SHAPES = {"woofer": _bump(700, 7, 0.18), "tweeter": _bump(5000, 6, 0.15) + _bump
 
 def _driver_round(tmp_path: Path, takes: list[dict[str, np.ndarray]], *, sweeps: int = 3,
                   floor_hz: float | None = None, tweeter: str = "soft_dome",
-                  not_kept: dict[str, Any] | None = None, spots: bool = False) -> tuple[Path, Path, str]:
+                  not_kept: dict[str, Any] | None = None, spots: bool = False, trial: bool = False) -> tuple[Path, Path, str]:
     """A banked speaker round whose kept MEASURE takes hold ``takes``' curves; the tune bank root; the base.
-    With ``not_kept``, the last take is banked but not kept, its record carrying those fields."""
+    With ``not_kept``, the last take is banked but not kept, its record carrying those fields; with ``trial``, the
+    last take is a trial candidate's set beside the base set."""
     root = bank_measure_round(tmp_path / "round")
     inputs = round_inputs(root)
     directory, _ = round_artifact_dir(inputs.session_dir)
@@ -92,9 +93,14 @@ def _driver_round(tmp_path: Path, takes: list[dict[str, np.ndarray]], *, sweeps:
                         if role == "tweeter" and protection else {})}
                     for role, band in BANDS.items()]}}))
     _bank_candidate(directory, analysis_json(analysis))
-    group = {**manifest_set(rows, set_id="woofer-set", selected={take["take_id"] for _, take in rows[:-1]} if not_kept else None), "base": True}
+    based = rows[:-1] if trial else rows
+    group = {**manifest_set(based, set_id="woofer-set", selected={take["take_id"] for _, take in rows[:-1]} if not_kept else None), "base": True}
     group["capture_basis"].update(role="woofer")
-    write_manifest(root, groups=[group])
+    groups = [group]
+    if trial:
+        groups.append({**manifest_set(rows[-1:], set_id="trial-set"), "base": False})
+        groups[-1]["capture_basis"].update(role="woofer", candidate_id="trial-candidate")
+    write_manifest(root, groups=groups)
     mark_state(inputs.session_dir, "applied")
     absent = {name: tmp_path / "absent" / name for name in (
         "applied_profile_path", "repeat_floor_path", "declared_geometry_path", "statefile_path")}
@@ -281,14 +287,19 @@ def test_the_take_named_is_the_take_fitted(capsys, tmp_path):
     assert first["driver"] != last["driver"]
 
 
-@pytest.mark.parametrize(("not_kept", "read"), [(None, "take-1"), ({"measurement_status": "captured"}, "take-0")])
-def test_facts_and_the_fit_read_one_default_take(not_kept, read, capsys, tmp_path):
-    """No take named: facts and fit driver read the same take, the last one the round kept."""
-    driver_round = _driver_round(tmp_path, [SHAPES, {role: 1.1 * db for role, db in SHAPES.items()}], not_kept=not_kept)
+@pytest.mark.parametrize(("shape", "read"), [({}, "take-1"), ({"not_kept": {"measurement_status": "captured"}}, "take-0"),
+                                             ({"trial": True}, "take-0")])
+def test_facts_and_the_fit_read_one_default_take(shape, read, capsys, tmp_path):
+    """No take named: facts and fit driver read the same take, the last one the base set kept; a trial's set is
+    read when named."""
+    driver_round = _driver_round(tmp_path, [SHAPES, {role: 1.1 * db for role, db in SHAPES.items()}], **shape)
     _, fitted = _fit(capsys, driver_round)
     _, facts = _run(capsys, "facts", "--round", str(driver_round[0]))
     assert fitted["take"] == read
-    assert {role["take"] for role in (*facts["facts"]["roles"].values(), *facts["default"].values())} == {read}
+    assert {(role["set"], role["take"]) for role in facts["facts"]["roles"].values()} == {("woofer-set", read)}
+    assert {role["take"] for role in facts["default"].values()} == {read}
+    if "trial" in shape:
+        assert _fit(capsys, driver_round, "--set", "trial-set")[1]["take"] == "take-1"
 
 
 def test_a_named_take_the_round_did_not_keep_refuses_with_its_records_verdict(capsys, tmp_path):

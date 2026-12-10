@@ -21,7 +21,7 @@ from .angle_capture import REGIME_BRANCHES, AngleCaptureRequest
 from . import candidate_bank
 from .commission_wiring import commissioning_spl_ceiling_db
 from .crossover_v2.conductor_context import published_driver_caps, resolve_conductor_context
-from .crossover_v2.refusal_copy import CrossoverV2Refused
+from .crossover_v2.refusal_copy import REASON_PROGRAM_MEASUREMENT_INPUTS_INVALID, CrossoverV2Refused
 from .design_draft import load_design_draft
 from .measured_crossover_candidate import MeasuredCrossoverCandidate
 from .measurement_programs import BASE_CANDIDATE, PURPOSE_REAR, candidate_identity, near_field_drivers
@@ -52,7 +52,7 @@ def read_preflight_facts(
             # The driver declaration's own blockers, and the page where the person sets them.
             issues.append(replace(issue, evidence={"driver_issues": [one["code"] for one in exc.issues],
                                                    "person_sets_at": speaker_url(SPEAKER_SETUP_PAGE_PATH)})
-                          if exc.issues else issue)
+                          if exc.code == REASON_PROGRAM_MEASUREMENT_INPUTS_INVALID else issue)
     device = None
     try:
         device = require_wired_mic()
