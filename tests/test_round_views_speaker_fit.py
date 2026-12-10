@@ -22,7 +22,9 @@ from jasper.active_speaker.round_bank import bank_round
 from jasper.active_speaker.branch_chain import radiating_band_hz
 from jasper.active_speaker.crossover_section import sections_by_role
 from jasper.active_speaker.branch_target import branch_target
-from jasper.active_speaker.crossover_v2.intervention import CloudFitTerms, compose_sigma_db, fit_branches
+from jasper.active_speaker.crossover_v2.intervention import (
+    LINEARIZATION_MIN_PAIRED_OCCURRENCES, CloudFitTerms, compose_sigma_db, fit_branches,
+)
 from jasper.active_speaker.crossover_v2.driver_prescription import _check_composed
 from jasper.active_speaker.crossover_v2.planning import analysis_json
 from jasper.active_speaker.crossover_v2.position_cycle import take_artifact_path
@@ -432,7 +434,11 @@ async def test_a_six_spot_round_keeps_each_driver_in_one_set_that_every_angle_re
     with pytest.raises(EvidenceUnavailable) as refused:
         speaker_fit(inputs, joined, tweeter_set, "six-3")
     assert refused.value.reason == REASON_FIT_TOO_FEW_SWEEPS
-    rows = _fits(inputs, joined, prescription_sources(inputs), design_clouds(joined))
+    assert tune.main(["view", "speaker-fit", str(root), "--set", tweeter_set, "--take", "six-3"]) == round_views.EXIT_REFUSED
+    answer = json.loads(capsys.readouterr().out)
+    assert (answer["reason"], answer["failed"]) == (
+        REASON_FIT_TOO_FEW_SWEEPS, {"value": 1, "limit": LINEARIZATION_MIN_PAIRED_OCCURRENCES, "unit": "sweeps"})
+    rows =_fits(inputs, joined, prescription_sources(inputs), design_clouds(joined))
     assert {(row["take_id"], row["role"]): row["reason_summary"].get("unavailable") for row in rows} == {
         (f"six-{index}", role): None if index <= 2 else REASON_FIT_TOO_FEW_SWEEPS
         for index in range(1, len(measures) + 1) for role in ("woofer", "tweeter")}
@@ -581,7 +587,7 @@ def test_unknown_set_uses_registry_refusal(speaker_round, capsys):
     assert result["reason"] == "round_set_unknown"
     assert result["reason"] in REASON_REGISTRY
     assert result["status"] == "refused"
-    assert result["detail"]["set_id"] == "unknown"
+    assert result["evidence"]["set_id"] == "unknown"
 
 
 @pytest.mark.parametrize("damaged,field", [
@@ -612,7 +618,7 @@ def test_a_take_banked_without_a_fit_input_refuses_by_that_field(speaker_round, 
     assert tune.main(["view", "speaker-fit", str(root), "--set", "speaker-set", "--take", record["take_id"]]) == (
         round_views.EXIT_REFUSED)
     refusal = json.loads(capsys.readouterr().out)
-    detail = json.loads(refusal["detail"])
+    detail = refusal["evidence"]
     assert (refusal["reason"], detail["field"], detail["role"]) == (
         TAKE_CURVES_NOT_BANKED, "curves" if field == "woofer" else field, "woofer")
 
@@ -662,7 +668,7 @@ def test_a_named_take_the_round_did_not_keep_refuses_with_its_verdict(speaker_ro
     assert tune.main(["view", "speaker-fit", str(root), "--set", "speaker-set", "--take", "refused"]) == (
         round_views.EXIT_REFUSED)
     refusal = json.loads(capsys.readouterr().out)
-    assert (refusal["reason"], {key: refusal["detail"][key] for key in ("status", "fault", "next")}) == (
+    assert (refusal["reason"], {key: refusal["evidence"][key] for key in ("status", "fault", "next")}) == (
         "round_take_not_kept", {"status": "captured", "fault": "level_off_target", "next": "retake_louder"})
 
 

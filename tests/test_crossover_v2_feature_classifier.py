@@ -742,7 +742,7 @@ def test_each_way_to_reach_no_kept_take_refuses_under_its_own_name(tmp_path, cap
     assert tune.main(["view", "classify-features", str(bundle)]) == cli.EXIT_REFUSED
     answer = json.loads(capsys.readouterr().out)
     assert answer["reason"] == expected
-    assert json.loads(answer["detail"])["phases_seen"] == dict.fromkeys(phases, 1)
+    assert answer["evidence"]["phases_seen"] == dict.fromkeys(phases, 1)
 
 
 def test_only_the_kept_speaker_takes_are_read(tmp_path):

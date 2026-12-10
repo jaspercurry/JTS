@@ -9,14 +9,18 @@ from __future__ import annotations
 import argparse
 from functools import partial
 from importlib import import_module
+from pathlib import Path
 
-from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable
+from jasper.active_speaker.crossover_v2.round_inputs import round_inputs
+from jasper.active_speaker.tuning_calls import ROUND
+from jasper.audio_measurement.evidence_reasons import SET_REQUIRED, EvidenceUnavailable
 from jasper.cli._report import output_path
 from jasper.cli._refusal import (
     EXIT_OK,
     EXIT_REFUSED,
     EXIT_UNREADABLE,
     EXIT_WRITE_FAILED,
+    NextCall,
     StageFailed,
     exit_codes_help,
     failed,
@@ -97,7 +101,7 @@ def add_parser(sub: argparse._SubParsersAction, *, resolve_rounds: bool = True) 
             "  A take is named by its id: --take, or --<side>-take where a view\n"
             "  reads two (jasper-round show lists them).\n"
             "\n"
-            f"{exit_codes_help()}"
+            f"{exit_codes_help(tune=True)}"
         ),
     )
     add_list_arguments(parser)
@@ -114,7 +118,7 @@ def add_parser(sub: argparse._SubParsersAction, *, resolve_rounds: bool = True) 
             choice.help = f"[{programs}] {choice.help}"
             writes = any(row.artifact for row in rows.values())
             help_from_rows(views.choices[choice.dest], rows,
-                           codes=(EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE, *((EXIT_WRITE_FAILED,) if writes else ())))
+                           codes=(EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE, *((EXIT_WRITE_FAILED,) if writes else ())), tune=True)
 
     for child in (parser, *views.choices.values()):
         child.allow_abbrev = False
@@ -125,12 +129,26 @@ def add_parser(sub: argparse._SubParsersAction, *, resolve_rounds: bool = True) 
                 action.type = partial(round_ref, action.type if callable(action.type) else str)
 
 
+#: The refusals that the round's own sets and takes answer.
+_SHOWS_THE_ROUND = frozenset({SET_REQUIRED, "round_set_unknown", "round_take_selection_required"})
+
+
+def _show_round(args: argparse.Namespace) -> NextCall | None:
+    """The call that lists the sets and takes of the one round ``args`` names, by its full id when banked."""
+    rounds = [value for dest in sorted(ROUND_ARGUMENTS) if isinstance(value := getattr(args, dest, None), (str, Path))]
+    if len(rounds) != 1:
+        return None
+    path = Path(rounds[0])
+    return (ROUND, "show", path.name if round_inputs(path).banked else str(path)), "lists this round's sets and takes"
+
+
 def run(args: argparse.Namespace) -> int:
     """One parsed view call, each failure under the exit code its stage owns."""
     try:
         return int(args.func(args))
     except RoundSetRefused as refusal:
-        return failed(EXIT_REFUSED, refusal.reason, refusal.detail)
+        shown = _show_round(args) if refusal.reason in _SHOWS_THE_ROUND else None
+        return failed(EXIT_REFUSED, refusal.reason, refusal.detail, next_call=shown)
     except StageFailed as staged:
         return failed(staged.code, _REASON_BY_CODE[staged.code], str(staged), code=getattr(staged.__cause__, "code", None))
     except EvidenceUnavailable as refusal:

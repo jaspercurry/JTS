@@ -18,7 +18,7 @@ from tests.program_baseline_fixtures import banked_program_baselines  # noqa: F4
 
 from jasper.active_speaker import baseline_record
 from jasper.active_speaker import measurement_programs as mp, baseline_profile as bp, commissioning_coordinator as cc
-from jasper.active_speaker import measured_crossover_candidate as mc, measurement_emit as me, tuning_handoff as th
+from jasper.active_speaker import measured_crossover_candidate as mc, measurement_emit as me, tuning_handoff as th, tuning_calls
 from jasper.active_speaker import angle_capture as ac
 from jasper.active_speaker.capture_schedule import prepare_plan_captures
 from jasper.active_speaker.crossover_v2.contracts import CrossoverV2FlowError
@@ -241,7 +241,7 @@ def test_every_programs_prompt_is_one_template_that_lists_the_declared_component
         assert (binding["components"], binding["one_driver_presets"]) == (components, ["drivers/each", "nearfield/each"])
         assert {*map(json.dumps, binding["components"]), "drivers/each: " + mp.preset("drivers/each").use_when,
                 "nearfield/each: " + mp.preset("nearfield/each").use_when} <= set(prompt.splitlines())
-        assert th.tune_call("view", "--program", mp.PURPOSE_REFERENCE, installed=True) in prompt
+        assert tuning_calls.tune_call("view", "--program", mp.PURPOSE_REFERENCE, installed=True) in prompt
         assert len(prompt.split()) < 300
         if note := th.PROGRAM_NOTES.get(row.purpose):
             assert note in prompt.splitlines()
@@ -275,7 +275,7 @@ def test_the_prompt_points_at_status_the_catalog_and_the_contract(program, round
     """Where tuning stands, what the agent can ask and what a document may write (#5928 TB6), each
     a call its tool's own parser accepts; the contract evaluates its bounds on the latest round.
     See ADR-0437."""
-    parsers = {th.TUNE: tune.build_parser(), **{module.PROG: module.build_parser() for module in (crossover_prescriber, round_cli)}}
+    parsers = {tuning_calls.TUNE: tune.build_parser(), **{module.PROG: module.build_parser() for module in (crossover_prescriber, round_cli)}}
     prompt = th.build_tuning_handoff_prompt(
         {"latest_round_dir": round_dir, "room_round": room_round, "bass_round": room_round}, program)
     design = room_round if program in (mp.PURPOSE_ROOM, mp.PURPOSE_BASS) else None
@@ -291,7 +291,7 @@ def test_the_prompt_points_at_status_the_catalog_and_the_contract(program, round
     assert [call for call in calls if call[0] != round_cli.PROG] == [
         *(((crossover_prescriber.PROG, "judge", None, *on), (crossover_prescriber.PROG, "compose", None, *on))
           if design else ()),
-        (crossover_prescriber.PROG, "status", None, None, None), (th.TUNE, "view", program, None, None),
+        (crossover_prescriber.PROG, "status", None, None, None), (tuning_calls.TUNE, "view", program, None, None),
         (crossover_prescriber.PROG, "contract", program, *on)]
     if program in (mp.PURPOSE_ROOM, mp.PURPOSE_BASS):
         assert [call[1] for call in calls if call[0] == round_cli.PROG] == ["trial" if design else "run"]

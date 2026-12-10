@@ -22,8 +22,12 @@ import argparse
 import json
 import sys
 import textwrap
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Iterable, Mapping, Sequence, TypeVar
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Iterator, Mapping, Sequence, TypeVar
+
+from jasper.active_speaker.tuning_calls import PRESCRIBER, program_call
 
 from ._report import render_report
 
@@ -60,17 +64,46 @@ STATUS_BY_CODE = {
 }
 
 
-def exit_codes_help(codes: Sequence[int] = tuple(EXIT_MEANINGS)) -> str:
-    """The ``EXIT CODES`` block of a ``--help``, each failure under the ``status`` its record carries."""
+def exit_codes_help(codes: Sequence[int] = tuple(EXIT_MEANINGS), *, tune: bool = False) -> str:
+    """The ``EXIT CODES`` block of a ``--help``, each failure under the ``status`` its record carries;
+    ``tune`` words it as ``jts-tune`` answers (:func:`tune_answers`)."""
     failing = [code for code in codes if code in STATUS_BY_CODE]
     return "\n".join((
         "EXIT CODES",
         *(f"  {code}  {STATUS_BY_CODE[code] + ': ' if code in failing else ''}{EXIT_MEANINGS[code]}"
           for code in codes),
-        *(['  a failure prints "<status> (<reason>): <detail>" on stderr and the\n'
-           '  same record as JSON on stdout, with a "next_action" when its code\n'
-           '  has one'] if failing else []),
+        *([f'  a failure prints "<status> (<reason>): <detail>" on stderr and the\n'
+           f'  same record as JSON on stdout, {_NEXT_HELP[tune]}'] if failing else []),
     ))
+
+
+#: True while ``jts-tune`` answers: a refusal names its facts and the next call, never a web page (ADR-0460 §6).
+#: Remove it when ``jts-tune`` is the only program on this envelope (plan #6400, slice C6).
+_TUNE_ANSWER: ContextVar[bool] = ContextVar("tune_answer", default=False)
+_NEXT_HELP = {False: 'with a "next_action" when its code\n  has one',
+              True: 'with "evidence", the facts it read,\n  and "next", the call to make next'}
+
+#: A call's program and words, and why to make it; only the tuning speller spells it (``program_call``).
+NextCall = tuple[Sequence[str], str]
+
+
+@contextmanager
+def tune_answers() -> Iterator[None]:
+    """Answer each refusal inside as ``jts-tune``'s (ADR-0460 §6)."""
+    token = _TUNE_ANSWER.set(True)
+    try:
+        yield
+    finally:
+        _TUNE_ANSWER.reset(token)
+
+
+class ArgumentRefused(argparse.ArgumentTypeError):
+    """An argument type's refusal by name: argparse prints its sentence as usage, and ``jts-tune`` answers
+    its reason, its evidence and the next call."""
+
+    def __init__(self, reason: str, detail: str, *, evidence: Mapping[str, Any], next_call: NextCall) -> None:
+        super().__init__(detail)
+        self.reason, self.detail, self.evidence, self.next_call = reason, detail, dict(evidence), next_call
 
 
 #: argparse wraps its own help at 78 columns on an 80-column terminal; a verb's rendered text matches it.
@@ -79,7 +112,7 @@ _HELP_WIDTH = 78
 
 def help_from_rows(
     parser: argparse.ArgumentParser, rows: Mapping[str, CatalogRow], *,
-    codes: Sequence[int] = tuple(EXIT_MEANINGS), note: str = "",
+    codes: Sequence[int] = tuple(EXIT_MEANINGS), note: str = "", tune: bool = False,
 ) -> None:
     """A verb's ``--help`` from its catalog rows (ADR-0393): each mode's question and
     when not to use it, its example, and the exit ``codes`` it returns.
@@ -92,7 +125,7 @@ def help_from_rows(
         modes.append(textwrap.fill(f"{mode}: {row.question}" if mode else row.question, _HELP_WIDTH) + "\n"
                      + textwrap.fill(f"Not for {row.avoid}.", _HELP_WIDTH, initial_indent="  ", subsequent_indent="  "))
     examples = [f"  {' '.join((command, *row.argv))}" for command, row in rows.items()]
-    exits = [exit_codes_help(codes)]
+    exits = [exit_codes_help(codes, tune=tune)]
     if note:
         exits.append(textwrap.fill(note, _HELP_WIDTH, initial_indent="  ", subsequent_indent="  "))
     parser.formatter_class = argparse.RawDescriptionHelpFormatter
@@ -161,31 +194,70 @@ def _registered_action(*codes: str | None) -> Mapping[str, Any] | None:
     return next((spec.next_action for code in codes if code and (spec := REASON_REGISTRY.get(code)) and spec.next_action), None)
 
 
+def _tune_record(
+    record: dict[str, Any], code: str | None, evidence: Mapping[str, Any] | None, next_call: NextCall | None,
+) -> dict[str, Any]:
+    """``record`` as ``jts-tune`` answers it: ``detail`` one sentence, the facts it carried in ``evidence``, a
+    deciding ``{value, limit, unit}`` in ``failed``, and ``next``, never empty (ADR-0460 §6)."""
+    from jasper.active_speaker.crossover_v2.refusal_copy import NEXT_CALLS, REASON_REGISTRY  # lazy: import cost (NumPy)
+
+    detail, reason = record["detail"], record["reason"]
+    facts = (dict(detail) if isinstance(detail, Mapping) else {} if isinstance(detail, str) else {"detail": detail})
+    sentence = detail if isinstance(detail, str) else facts.pop("error", None) or facts.pop("message", None)
+    section = facts.pop("section", None)
+    facts = {**(facts.pop("evidence", None) or {}), **facts, **(evidence or {})}
+    if not isinstance(sentence, str):
+        spec = next((REASON_REGISTRY[one] for one in (code, reason) if one in REASON_REGISTRY), None)
+        sentence = spec.message if spec else reason.replace("_", " ").capitalize() + "."
+    record["detail"] = sentence
+    if {"value", "limit"} <= facts.keys():
+        record["failed"] = {key: facts.pop(key) for key in ("value", "limit", "unit") if key in facts}
+    if facts:
+        record["evidence"] = facts
+    if next_call is None and section:
+        next_call = ((PRESCRIBER, "contract", "--section", str(section)), "prints what this section may hold")
+    if next_call is None:
+        next_call = next((NEXT_CALLS[one] for one in (code, reason) if one in NEXT_CALLS),
+                         ((PRESCRIBER, "status"), "shows where tuning stands and what to do next"))
+    words, why = next_call
+    record["next"] = [{"call": program_call(*words, installed=True), "why": why}]
+    return record
+
+
 def refused(
     reason: str, detail: Any, *, exit_code: int, status: str = "refused",
     code: str | None = None, next_action: Mapping[str, Any] | None = None, line: str | None = None,
+    evidence: Mapping[str, Any] | None = None, next_call: NextCall | None = None,
 ) -> int:
     """Print the outcome on both streams and hand back ``exit_code``.
 
     ``detail`` is a sentence or the fields the failure carried -- everything the
     tool would otherwise have published as top-level keys goes here, so one
-    reader parses every refusal. ``line``, when given, is the stderr sentence
-    in place of ``detail``'s own. ``next_action`` is the caller's, else the
-    registry's for ``code`` or ``reason``, whichever has one.
+    reader parses every refusal. ``evidence`` is the structured facts beside it.
+    ``line``, when given, is the stderr sentence in place of ``detail``'s own.
+    ``next_action`` is the caller's, else the registry's for ``code`` or
+    ``reason``, whichever has one. Under :func:`tune_answers` the record names
+    ``next_call`` (the caller's, else the registry's) and no ``next_action``.
     """
 
+    record: dict[str, Any] = {"status": status, "reason": reason, "detail": detail}
+    if code is not None:
+        record["code"] = code
+    if _TUNE_ANSWER.get():
+        record = _tune_record(record, code, evidence, next_call)
+    else:
+        if evidence is not None:
+            record["evidence"] = dict(evidence)
+        if next_action is None:
+            next_action = _registered_action(code, reason)
+        if next_action is not None:
+            record["next_action"] = dict(next_action)
+    detail = record["detail"]
     sentence = (
         line if line is not None
         else detail if isinstance(detail, str)
         else json.dumps(detail, sort_keys=True, default=str)
     )
-    record = {"status": status, "reason": reason, "detail": detail}
-    if code is not None:
-        record["code"] = code
-    if next_action is None:
-        next_action = _registered_action(code, reason)
-    if next_action is not None:
-        record["next_action"] = dict(next_action)
     print(render_report(record, compact=True))
     print(f"{status} ({reason}): {sentence}", file=sys.stderr)
     return exit_code
@@ -194,22 +266,23 @@ def refused(
 def failed(
     exit_code: int, reason: str, detail: Any, *,
     code: str | None = None, next_action: Mapping[str, Any] | None = None, line: str | None = None,
+    evidence: Mapping[str, Any] | None = None, next_call: NextCall | None = None,
 ) -> int:
     """One failing stage, published under the word its code owns."""
 
     return refused(
         reason, detail, exit_code=exit_code, status=STATUS_BY_CODE[exit_code],
-        code=code, next_action=next_action, line=line,
+        code=code, next_action=next_action, line=line, evidence=evidence, next_call=next_call,
     )
 
 
-def refuse_unreadable(exc: PermissionError) -> int:
+def refuse_unreadable(exc: PermissionError, *, next_call: NextCall | None = None) -> int:
     """The refusal for local state this user cannot read: the path ``exc`` names."""
     return failed(EXIT_REFUSED, "local_state_unreadable", {"evidence": {"path": exc.filename}},
-                  code="local_state_unreadable")
+                  code="local_state_unreadable", next_call=next_call)
 
 
-def refuse_unreadable_paths(paths: Iterable[Path]) -> int | None:
+def refuse_unreadable_paths(paths: Iterable[Path], *, next_call: NextCall | None = None) -> int | None:
     """The refusal exit code when this user cannot read one of ``paths``, else ``None``.
 
     Shared loaders suppress read faults, so a non-root run would otherwise answer from a speaker
@@ -220,7 +293,7 @@ def refuse_unreadable_paths(paths: Iterable[Path]) -> int | None:
             with path.open("rb"):
                 pass
         except PermissionError as exc:
-            return refuse_unreadable(exc)
+            return refuse_unreadable(exc, next_call=next_call)
         except OSError:
             pass
     return None

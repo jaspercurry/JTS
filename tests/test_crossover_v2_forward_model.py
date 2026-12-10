@@ -171,6 +171,7 @@ def test_forward_model_is_absent_from_the_cli_and_catalog(diagnostic_round, caps
     with pytest.raises(SystemExit) as caught:
         tune.build_parser().parse_args(["view", "forward-model", str(diagnostic_round)])
     assert caught.value.code == 2
+    capsys.readouterr()
     capture_record(diagnostic_round, "old").write_text("{")
     assert tune.main(["view", "--round", str(diagnostic_round)]) == 0
     assert "forward-model" not in json.loads(capsys.readouterr().out)["views"]

@@ -20,7 +20,7 @@ from .measurement_programs import (
 from .frequency_view import FREQUENCY_VIEW_FILENAME, SCHEMA as FREQUENCY_VIEW_SCHEMA
 from .crossover_v2.evidence_packet.offline_reads import CLASSIFICATION_ARTIFACT, HARMONICS_ARTIFACT
 from .crossover_v2.round_inputs import REAR_ARTIFACT, ROOM_ARTIFACT, RoundInputs, banked_round_of, recent_round_sessions
-from .tuning_handoff import tune_call
+from .tuning_calls import PRESCRIBER as _PRESCRIBER, ROUND, tune_call
 
 PROG = tune_call("view")
 TAKES_THIS_ROUND = "<this-round>"
@@ -35,8 +35,6 @@ READS_RECORDING = "recording"
 READS_LAPTOP = "laptop"
 READS = (READS_RECORD, READS_RECORDING, READS_LAPTOP)
 
-_PRESCRIBER = "jasper-crossover-prescriber"
-_ROUND = "jasper-round"
 _CABINET = ".venv/bin/python scripts/cabinet-model"
 _PREVIEW_PROGRAMS = tuple(row.purpose for row in PROGRAM_ROWS if row.preview)
 _BASS_ALIGNMENT_SCHEMA = "jts_bass_alignment/1"
@@ -274,17 +272,17 @@ CATALOG: dict[str, CatalogRow] = {
         answer_fields=("applied", "banked", "context_error", "contracts", "declared", "driver_caps_live", "last_banked",
                        "latest_agent_note", "next", "next_commands", "packet_contracts",
                        "packet_fingerprint", "reading_order", "recent_rounds", "selected_round", "speaker")),
-    f"{_ROUND} list": CatalogRow(argv=("--program", "<program>"), programs=RUNNABLE_PROGRAMS,
-                                 schema=ANSWER_SCHEMAS[f"{_ROUND} list"],
+    f"{ROUND} list": CatalogRow(argv=("--program", "<program>"), programs=RUNNABLE_PROGRAMS,
+                                 schema=ANSWER_SCHEMAS[f"{ROUND} list"],
         question="Which rounds are banked, newest first, with their preset, result and applied identity?",
         needs="nothing; --program narrows the list to one program's rounds",
         answer_fields=("rounds", "truncated")),
-    f"{_ROUND} show": CatalogRow(schema=ANSWER_SCHEMAS[f"{_ROUND} show"],
+    f"{ROUND} show": CatalogRow(schema=ANSWER_SCHEMAS[f"{ROUND} show"],
         question="Which sets and selected takes does a banked round hold, by the ids the views take?",
         needs="a banked round id from jasper-round list, or a round directory",
         answer_fields=("applied_identity", "banked_at", "layout", "preset", "purposes", "result", "round_dir",
                        "round_id", "sets")),
-    f"{_ROUND} presets": CatalogRow(argv=("--json",), schema=ANSWER_SCHEMAS[f"{_ROUND} presets"],
+    f"{ROUND} presets": CatalogRow(argv=("--json",), schema=ANSWER_SCHEMAS[f"{ROUND} presets"],
         question="Which measurement presets exist, what does each play, and what do its layouts cost here?",
         needs="nothing",
         answer_fields=("presets",)),

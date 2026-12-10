@@ -15,6 +15,7 @@ from jasper.audio_measurement.ramp import SPL_CEILING_EXCEEDED
 from jasper.audio_measurement.frame_ledger import LOST_AT_CAPTURE_OVERRUN
 from jasper.audio_measurement.measurement_geometry import DECLARED_GEOMETRY_UNREADABLE
 from jasper.audio_measurement.wired_capture import CODE_CAPTURE_GAIN_UNVERIFIED
+from jasper.active_speaker.tuning_calls import ROUND
 from jasper.platform.speaker_layout import MAIN_DRIVER_ROLES_BY_MODE, measurement_target_name, measurement_target_parts
 
 logger = logging.getLogger(__name__)
@@ -637,6 +638,7 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
         "unknown_provider": "The tool knows no voice provider with that name.",
         "unknown_voice": "The provider offers no voice with that name.",
         "unusable_value": "The value holds a character that a settings file cannot store.",
+        "usage": "The call names an argument the tool does not take, or leaves out one it needs.",
         "walk_refused": "The settle time is under the floor a landed arm needs, or the poll interval is not above zero.",
     },
     ("check_settings_file", "Check the settings file"): {
@@ -1225,6 +1227,20 @@ REASON_REGISTRY: dict[str, ReasonSpec] = {
         ),
         capture_quality=True,
     ),
+}
+
+
+#: The call a ``jts-tune`` refusal names next, as the program and its words and why, for the codes whose default
+#: (the tuning status) is wrong (ADR-0460 §6).
+_LIST_ROUNDS = ((ROUND, "list"), "lists the banked round ids")
+_PRESETS = ((ROUND, "presets"), "lists the programs that measure it")
+NEXT_CALLS: dict[str, tuple[tuple[str, ...], str]] = {
+    "round_not_found": _LIST_ROUNDS,
+    evidence_reasons.EVIDENCE_NOT_BANKED: _PRESETS,
+    evidence_reasons.REASON_FIT_TOO_FEW_SWEEPS: _PRESETS,
+    evidence_reasons.REFUSE_NO_NEAR_FIELD_TAKES: _PRESETS,
+    evidence_reasons.ROOM_NOT_BANKED: _PRESETS,
+    evidence_reasons.TAKE_CURVES_NOT_BANKED: _PRESETS,
 }
 
 

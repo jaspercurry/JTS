@@ -340,7 +340,7 @@ def test_compose_sigma_db_refuses_when_either_driver_is_under_the_paired_floor(o
         _compose_sigma_db(own, sibling, tier="reference", valid_band_hz=(150.0, 4000.0))
     assert (refused.value.reason, refused.value.detail) == (REASON_FIT_TOO_FEW_SWEEPS, {
         "occurrences": {"woofer": own_repeats + 1, "tweeter": sibling_repeats + 1},
-        "min_occurrences": LINEARIZATION_MIN_PAIRED_OCCURRENCES})
+        "value": min(own_repeats, sibling_repeats) + 1, "limit": LINEARIZATION_MIN_PAIRED_OCCURRENCES, "unit": "sweeps"})
 
 
 def test_compose_sigma_db_returns_array_when_both_meet_threshold():

@@ -152,9 +152,8 @@ def test_curves_that_cannot_span_the_shoulders_carry_refusal_fields(
             ),
             inverted_role="tweeter",
         )
-    message = payload["detail"].pop("message")
-    assert isinstance(message, str) and message
-    assert payload["detail"] == refusal.value.detail
+    assert payload["detail"] == str(refusal.value)
+    assert payload["failed"] == refusal.value.detail
     assert err.strip(), "an operator running this by hand gets a line on stderr"
 
 
@@ -178,9 +177,8 @@ def test_delay_landscape_counts_separate_driver_takes_without_pairing_them(tmp_p
     code, payload, err = _propose(bundle, capsys)
     assert code == 1
     assert payload["reason"] == "delay_landscape_no_banked_curves"
-    message = payload["detail"].pop("message")
-    assert isinstance(message, str) and message
-    assert payload["detail"] == {
+    assert isinstance(payload["detail"], str) and payload["detail"]
+    assert payload["evidence"] == {
         "bundle_dir": str(bundle),
         "phases_searched": [PHASE_MEASURE, PHASE_LATERAL],
         "purposes_searched": [PURPOSE_SPEAKER],

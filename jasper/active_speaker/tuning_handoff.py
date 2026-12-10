@@ -17,6 +17,7 @@ from jasper.active_speaker.measurement_programs import (
     RUNNABLE_PROGRAMS, available_presets,
     first_plan, offered_here, preset,
 )
+from jasper.active_speaker.tuning_calls import BIN as _BIN, PRESCRIBER, ROUND, program_call, tune_call
 from jasper.active_speaker.tuning_docs import reading_order
 from jasper.identity.reader import (
     CROSSOVER_PAGE_PATH,
@@ -30,10 +31,7 @@ HANDOFF_NOT_READY = "not_ready"
 
 NO_APPLIED_BASELINE = "no_applied_baseline"
 
-#: Installed console-script paths, not bare names: an SSH session gets no
-#: ``EnvironmentFile=`` and /opt/jasper/.venv is not on the default PATH.
-_BIN = "/opt/jasper/.venv/bin"
-_PRESCRIBER = f"sudo {_BIN}/jasper-crossover-prescriber"
+_PRESCRIBER = f"sudo {_BIN}/{PRESCRIBER}"
 
 #: The laptop-side cabinet model can seed these programs (ADR-0353).
 _CABINET_MODEL_NOTE = ("If this machine has the CAD repo with a solved Boundary Lab case for this cabinet, "
@@ -44,20 +42,12 @@ PROGRAM_NOTES = {**dict.fromkeys((PURPOSE_REAR, PURPOSE_ROOM), _CABINET_MODEL_NO
                                    " take); trial it only if I ask (ADR-0444).")}
 
 
-#: The one tuning program (ADR-0460).
-TUNE = "jts-tune"
-
-
-def tune_call(*words: str, installed: bool = False) -> str:
-    """How a ``jts-tune`` call is spelled; ``installed`` spells it as an SSH session runs it."""
-    return shlex.join([*(("sudo", f"{_BIN}/{TUNE}") if installed else (TUNE,)), *words])
-
-
 def pointer_commands(program_id: str, round_dir: str | None = None, set_id: str | None = None) -> tuple[str, str, str]:
     """Where tuning stands, what the agent can ask, and what a document may write, its bounds
     evaluated on ``round_dir``, and its set ``set_id``, when there is one (#5928 TB6)."""
-    on_round = (f" --round {shlex.quote(round_dir)}" if round_dir else "") + (f" --set {shlex.quote(set_id)}" if set_id else "")
-    return (f"{_PRESCRIBER} status", tune_call("view", "--program", program_id, installed=True), f"{_PRESCRIBER} contract{on_round} --section {program_id}")
+    on_round = (*(("--round", round_dir) if round_dir else ()), *(("--set", set_id) if set_id else ()))
+    return (program_call(PRESCRIBER, "status", installed=True), tune_call("view", "--program", program_id, installed=True),
+            program_call(PRESCRIBER, "contract", *on_round, "--section", program_id, installed=True))
 
 
 def _design_lines(round_dir: str, set_id: str) -> tuple[str, ...]:
@@ -69,7 +59,7 @@ def _design_lines(round_dir: str, set_id: str) -> tuple[str, ...]:
             " so measure no new room round unless the speaker, the seats or the microphone moved.",
             f"Preview: {_PRESCRIBER} judge --preview <document.json> {on}",
             f"Bank: {_PRESCRIBER} compose <document.json> {on}",
-            f"Trial: sudo {_BIN}/jasper-round trial <fingerprint>")
+            f"Trial: sudo {_BIN}/{ROUND} trial <fingerprint>")
 
 
 def _declared_components(design_draft: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -189,7 +179,7 @@ def build_tuning_handoff_prompt(binding: Mapping[str, Any], program_id: str) -> 
         entry["description"],
         *((PROGRAM_NOTES[program_id],) if program_id in PROGRAM_NOTES else ()),
         *(_design_lines(design["round_dir"], design["set_id"]) if design else (
-            f"Run: sudo {_BIN}/jasper-round run --program {first.preset} --layout {first.layout}",)),
+            f"Run: sudo {_BIN}/{ROUND} run --program {first.preset} --layout {first.layout}",)),
         "",
         f"Use existing SSH access to {hostname}; ask for a login only if access is missing.",
         f"Where tuning stands: {status}",

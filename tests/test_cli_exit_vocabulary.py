@@ -40,6 +40,8 @@ from tests.crossover_v2_banked_round import (
     bank_verify_round,
     store_banked_evidence,
 )
+from jasper.active_speaker.tuning_calls import PRESCRIBER, program_call
+from jasper.platform import id_prefix
 from jasper.platform.json_fields import sha256_file
 from tests.crossover_v2_fixtures import bank_capture_round
 from tests.test_take_impulses import bank_kept_impulse_take
@@ -156,12 +158,66 @@ def test_a_refusal_carries_the_registry_action_of_its_code_else_its_reason(reaso
     assert (json.loads(capsys.readouterr().out).get("next_action") or {}).get("id") == action
 
 
-@pytest.mark.parametrize("main, argv", [
-    (tune.main, ["view", "frequency"]), (crossover_prescriber.main, ["contract", "--round"]),
-], ids=["view", "contract"])
-def test_a_missing_round_refuses_with_its_registry_action(main, argv, tmp_path, capsys):
-    assert main([*argv, str(tmp_path / "no-such-round")]) == _refusal.EXIT_UNREADABLE
+def test_a_missing_round_refuses_with_its_registry_action(tmp_path, capsys):
+    assert crossover_prescriber.main(["contract", "--round", str(tmp_path / "no-such-round")]) == _refusal.EXIT_UNREADABLE
     assert json.loads(capsys.readouterr().out)["next_action"]["id"] == "name_round"
+
+
+_LIST_ROUNDS = ("jasper-round", "list")
+
+
+@pytest.mark.parametrize(("argv", "reason", "facts", "next_words"), [
+    (["view", "--bogus"], "usage", set(), ("jts-tune", "view", "--help")),
+    (["view", "frequency", "--bogus"], "usage", set(), ("jts-tune", "view", "frequency", "--help")),
+    (["view", "frequency"], "usage", set(), ("jts-tune", "view", "frequency", "--help")),
+    (["bogus"], "usage", set(), ("jts-tune", "--help")),
+    (["view", "frequency", "abcd"], "id_ambiguous", {"evidence"}, _LIST_ROUNDS),
+    (["view", "frequency", "no-such-round"], "evidence_unreadable", {"code"}, _LIST_ROUNDS),
+])
+def test_a_tune_refusal_is_one_object_naming_its_facts_and_the_next_call(
+    argv, reason, facts, next_words, tmp_path, monkeypatch, capsys,
+):
+    """ADR-0460 §6: stdout holds one small JSON object whose ``next`` is a call, never a web page."""
+    real = round_bank.resolve_round
+
+    def resolve(ref: str) -> Path:
+        if ref == "abcd":
+            ids = [f"abcd{n:08d}" for n in range(11)]
+            raise round_bank.RoundBankError(id_prefix.ID_AMBIGUOUS, "ambiguous", evidence=id_prefix.ambiguity(ids))
+        return real(ref)
+
+    monkeypatch.setattr(round_bank, "resolve_round", resolve)
+    monkeypatch.chdir(tmp_path)
+
+    try:
+        code = tune.main(argv)
+    except SystemExit as usage_error:
+        code = usage_error.code
+    assert code == _refusal.EXIT_UNREADABLE
+    out = capsys.readouterr().out
+    document = json.loads(out)
+    assert (document["status"], document["reason"], type(document["detail"])) == ("unreadable", reason, str)
+    assert document.keys() - {"status", "reason", "detail"} == facts | {"next"}
+    assert [entry["call"] for entry in document["next"]] == [program_call(*next_words, installed=True)]
+    assert len(out.encode()) < 2000
+    if "evidence" in facts:
+        assert (document["evidence"]["match_count"], len(document["evidence"]["matches"])) == (11, 8)
+
+
+@pytest.mark.parametrize(("detail", "fields", "next_words"), [
+    ("a sentence", {}, (PRESCRIBER, "status")),
+    ({"value": 9.0, "limit": 6.0, "unit": "dB", "band": [1, 2]},
+     {"failed": {"value": 9.0, "limit": 6.0, "unit": "dB"}, "evidence": {"band": [1, 2]}}, (PRESCRIBER, "status")),
+    ({"section": "room", "error": "a sentence", "evidence": {"seat": 1}},
+     {"evidence": {"seat": 1}}, (PRESCRIBER, "contract", "--section", "room")),
+])
+def test_a_tune_refusal_lifts_its_facts_out_of_the_detail(detail, fields, next_words, capsys):
+    with _refusal.tune_answers():
+        _refusal.failed(_refusal.EXIT_REFUSED, "a_slug", detail)
+    document = json.loads(capsys.readouterr().out)
+    assert {key: document[key] for key in fields} == fields
+    assert type(document["detail"]) is str and "next_action" not in document
+    assert [entry["call"] for entry in document["next"]] == [program_call(*next_words, installed=True)]
 
 
 def test_the_failing_codes_are_exactly_one_two_three() -> None:
@@ -229,7 +285,8 @@ def test_every_tuning_cli_publishes_the_shared_refusal_document(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Every CLI emits status, reason and detail, with optional code and next_action."""
+    """Every CLI emits status, reason and detail, with optional code and next_action; jts-tune names
+    evidence, the failed number and the next call in place of next_action."""
 
     module = importlib.import_module(module_name)
 
@@ -239,7 +296,8 @@ def test_every_tuning_cli_publishes_the_shared_refusal_document(
     assert code in _refusal.STATUS_BY_CODE
     document = json.loads(printed.out)
     required = {"status", "reason", "detail"}
-    assert required <= document.keys() <= required | {"code", "next_action"}
+    optional = {"code", "evidence", "failed", "next"} if module_name == "jasper.cli.tune" else {"code", "next_action"}
+    assert required <= document.keys() <= required | optional
     assert document["status"] == _refusal.STATUS_BY_CODE[code]
     assert printed.err.startswith(
         f"{document['status']} ({document['reason']}): "
@@ -274,8 +332,12 @@ def test_a_tuning_cli_refuses_local_state_this_user_cannot_read(
 
     document = json.loads(capsys.readouterr().out)
     assert code == _refusal.EXIT_REFUSED
-    assert (document["code"], document["detail"]["evidence"]) == ("local_state_unreadable", {"path": str(path)})
-    assert document["next_action"]["id"] == "run_as_root"
+    if module_name == "jasper.cli.tune":
+        assert (document["code"], document["evidence"], [entry["call"] for entry in document["next"]]) == (
+            "local_state_unreadable", {"path": str(path)}, [program_call("jts-tune", *argv, installed=True)])
+    else:
+        assert (document["code"], document["detail"]["evidence"]) == ("local_state_unreadable", {"path": str(path)})
+        assert document["next_action"]["id"] == "run_as_root"
 
 
 @pytest.mark.parametrize("module_name, argv", [
@@ -848,7 +910,8 @@ def test_a_view_that_cannot_grade_what_it_read_refuses_by_its_reason(
     monkeypatch.chdir(tmp_path)
     assert tune.main(["view", *argv(request, tmp_path)]) == _refusal.EXIT_REFUSED
     record = json.loads(capsys.readouterr().out)
-    assert (record["reason"], record.get("next_action")) == (reason, refusal_copy_for(reason)[1])
+    assert (record["reason"], type(record["detail"]), len(record["next"])) == (reason, str, 1)
+    assert "next_action" not in record
 
 
 #: Input a view cannot read, and the code its refusal carries: a set that names

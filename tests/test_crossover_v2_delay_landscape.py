@@ -10,6 +10,7 @@ from typing import Any
 import numpy as np
 import pytest
 
+from jasper.audio_measurement.analysis import MIN_SHOULDER_SAMPLES
 from jasper.active_speaker.crossover_v2.delay_landscape import (
     REFUSAL_FC_OUTSIDE_OVERLAP,
     REFUSAL_SHOULDER_RUN_UP,
@@ -223,9 +224,12 @@ def test_shoulders_clamp_into_the_measured_overlap_instead_of_refusing(
             compute_landscape(lower, upper, spec=spec, inverted_role="tweeter")
         assert refused.value.refusal_reason == refusal
         # The numbers an operator needs travel as fields, not as prose.
-        assert refused.value.detail["crossover_fc_hz"] == fc_hz
-        assert refused.value.detail["overlap_lo_hz"] == max(bands[0][0], bands[1][0])
-        assert refused.value.detail["overlap_hi_hz"] == min(bands[0][1], bands[1][1])
+        overlap = [max(bands[0][0], bands[1][0]), min(bands[0][1], bands[1][1])]
+        detail = refused.value.detail
+        assert {key: detail[key] for key in ("value", "limit", "unit")} == (
+            {"value": fc_hz, "limit": overlap, "unit": "Hz"} if refusal == REFUSAL_FC_OUTSIDE_OVERLAP
+            else {"value": min(detail["samples_below_fc"], detail["samples_above_fc"]),
+                  "limit": MIN_SHOULDER_SAMPLES, "unit": "points"})
         return
 
     landscape = compute_landscape(lower, upper, spec=spec, inverted_role="tweeter")

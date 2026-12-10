@@ -26,6 +26,7 @@ from jasper.active_speaker.measurement_programs import (
 from jasper.active_speaker.movers import MOVER_ARM, MOVERS
 from jasper.active_speaker.round_copy import packet_lines, status_lines
 from jasper.active_speaker.state_paths import baseline_profile_state_path
+from jasper.active_speaker.tuning_calls import ROUND
 from jasper.active_speaker.wizard_client import (
     CSRF_PAGE_PATH, STATUS_PATH, REASON_ANSWER_LOST, REASON_RUN_NOT_LIVE,
     WizardClient, apply_by_fingerprint, error_of, wait_for_round,
@@ -35,10 +36,10 @@ from jasper.platform.logging_setup import configure_logging
 
 from ._refusal import (
     EXIT_OK as EXIT_OK,
-    EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, answer, answered, envelope, failed, refuse_unreadable_paths,
+    EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, NextCall, answer, answered, envelope, failed, refuse_unreadable_paths,
 )
 
-PROG = "jasper-round"
+PROG = ROUND
 DEFAULT_TIMEOUT_S = 900.0
 AUTHORITY_TIER = "mutating-with-gates (`run`/`trial`/`placed`/`stop`/`wait`/`apply`/`reset` write; `run`/`trial` may move the arm; `status` reads)"
 LOST_ANSWER_ADVICE = "the apply may have taken effect; read the live candidate before trying again"
@@ -351,7 +352,7 @@ def _cmd_show(args: argparse.Namespace) -> int:
     try:
         shown = show_round(args.round)
     except RoundBankError as exc:
-        return failed(EXIT_UNREADABLE, exc.reason, str(exc))
+        return failed(EXIT_UNREADABLE, exc.reason, str(exc), evidence=exc.evidence or None)
     except RoundSetRefused as exc:
         return failed(EXIT_REFUSED, exc.reason, exc.detail)
     except ROUND_INPUT_ERRORS as exc:
@@ -459,7 +460,7 @@ LOCAL_STATE_PATHS = (topology_path, baseline_profile_state_path, household_mic_p
 NO_STATE_VERBS = ("placed", "stop", "status", "apply")
 
 
-def refuse_unreadable_state(command: str, no_state: Collection[str] = ()) -> int | None:
+def refuse_unreadable_state(command: str, no_state: Collection[str] = (), *, next_call: NextCall | None = None) -> int | None:
     """The refusal exit code when this user cannot read the speaker's local state, else ``None``.
 
     The tuning CLIs call it at entry with their verb. A verb in ``no_state`` reads none of that state and is
@@ -467,7 +468,7 @@ def refuse_unreadable_state(command: str, no_state: Collection[str] = ()) -> int
     """
     if command in no_state:
         return None
-    return refuse_unreadable_paths(resolve() for resolve in LOCAL_STATE_PATHS)
+    return refuse_unreadable_paths((resolve() for resolve in LOCAL_STATE_PATHS), next_call=next_call)
 
 
 def main(argv: Sequence[str] | None = None, *, opener: Any | None = None) -> int:
