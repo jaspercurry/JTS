@@ -409,7 +409,8 @@ def check_driver_bounds(
     filters: tuple[dict[str, Any], ...],
     passbands: DriverPassbands,
     branch_roles: Collection[str],
-    floors: Mapping[str, float] | None = None,
+    *,
+    floors: Mapping[str, float] | None,
 ) -> tuple[str, list[Advisory]]:
     """Refuse a shape the DSP cannot realise and a boost below its role's
     declared protection floor; advise on each taste threshold. Returns the class
@@ -776,7 +777,7 @@ def read_driver_prescription(
     declared_tilt = _declared_tilt(raw)
 
     passbands = dict(passbands_hz or {})
-    prescription_class, advisories = check_driver_bounds(filters, passbands, speaker_roles, protection_floors_hz)
+    prescription_class, advisories = check_driver_bounds(filters, passbands, speaker_roles, floors=protection_floors_hz)
     check_protection_floor(filters, passbands, protection_floors_hz)
     # A pin beside filters names one of their roles (_parse_pinned_trim), and
     # check_driver_bounds has judged those.

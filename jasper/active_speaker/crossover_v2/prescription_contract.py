@@ -243,8 +243,9 @@ def _speaker(draft: Mapping[str, Any], preset: ActiveSpeakerPreset | None,
     # The higher typed minimum of the base's gate and the round's declaration, else the tweeter band's shared low
     # edge; no band, no floor (ADR-0468, ADR-0471).
     tweeter_band = passbands.get("tweeter")
+    floors = driver.driver_protection_floors_from_safety_profile(safety)
     typed = [floor for floor in (declared_protection_floor_hz(preset, "tweeter") if preset else None,
-                                 driver.driver_protection_floors_from_safety_profile(safety).get("tweeter"))
+                                 floors.get("tweeter"))
              if floor]
     topology_bounds: dict[str, Any] = {
         "supported_orders": sorted(topology.SUPPORTED_LR_ORDERS),
@@ -260,7 +261,6 @@ def _speaker(draft: Mapping[str, Any], preset: ActiveSpeakerPreset | None,
               is not None]
     topology_bounds["minimum_slope_db_per_octave"] = max(slopes, default=None)
     woofer_band = passbands.get("woofer")
-    floors = driver.driver_protection_floors_from_safety_profile(safety)
     topology_advisory: dict[str, Any] = {"fc_ceiling_hz": woofer_band[1] if woofer_band else None,
                                          "tweeter_band_low_hz": tweeter_band[0] if tweeter_band else None}
     shared = {"basis_artifacts": {"type": "array", "items": {"type": "string"}}}
