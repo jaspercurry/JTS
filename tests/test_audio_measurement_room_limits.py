@@ -128,7 +128,7 @@ def test_admit_boost_reasons(freq_hz, n_positions, reason):
         "n_positions",
         "n_present",
         "presence_fraction",
-        "depth_db",
+        "db",
         "width_octaves",
         "admitted",
         "reason",

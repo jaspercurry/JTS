@@ -250,7 +250,7 @@ _TAPER = [{"freq": 250.0, "q": 1.0, "gain": 4.0}, {"freq": 282.0, "q": 8.0, "gai
                  {"filter": 1, "reason": "insufficient_presence"}, ROOM_BOOST_PRESENCE_MIN_FRACTION, "fraction",
                  4 / SEATS, id="boost_the_seats_do_not_agree_on"),
     pytest.param([{"freq": NULL_HZ, "q": 4.0, "gain": 3.0}], {}, BOOST_NOT_ADMITTED,
-                 {"filter": 0, "reason": "dip_too_deep"}, ROOM_BOOST_MAX_DIP_DB, "dB", None,
+                 {"filter": 0, "reason": "dip_too_deep"}, -ROOM_BOOST_MAX_DIP_DB, "dB", None,
                  id="boost_into_an_interference_null"),
 ])
 def test_a_taste_rule_is_accepted_with_an_advisory_carrying_its_number(
@@ -266,7 +266,7 @@ def test_a_taste_rule_is_accepted_with_an_advisory_carrying_its_number(
     if value is not None:
         assert advisory["value"] == pytest.approx(value)
     else:
-        assert advisory["value"] - advisory["limit"] > ROOM_COMPOSED_TOLERANCE_DB
+        assert advisory["limit"] - advisory["value"] > ROOM_COMPOSED_TOLERANCE_DB
     assert list(prescription.sides["mono"]) == filters
     fields = room_prescription_to_candidate_fields(prescription)["room_correction"]
     assert candidate_room_peqs(_candidate(room_correction=fields)) == tuple(PeqFilter(**entry) for entry in filters)

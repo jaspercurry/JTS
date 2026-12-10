@@ -34,6 +34,7 @@ from jasper.active_speaker.crossover_v2.corner_admissibility import (
 from jasper.active_speaker.crossover_v2.prescription_contract import (
     BASE_NOT_BANKED, CONTRACT_COMMAND, contract_digests, contract_json, contract_programs, prescription_contracts,
 )
+from jasper.active_speaker.crossover_v2.room_analysis import median_features
 from jasper.active_speaker.crossover_v2.round_inputs import (
     DESIGN_DRAFT_FILENAME, ROUND_PACKET_SCHEMA, contract_sources, default_out, prescription_sources, read_run_manifest,
     RoundViewsError, round_inputs,
@@ -76,10 +77,10 @@ PLAIN_PROGRAMS = programs_for_topology(mono_output_topology())
 
 
 @pytest.mark.parametrize("layout,rear,digest", [
-    ("mono", False, "5de99c7b08741a24348b8cfcb5a0063023ecd247a6c4f85c47835f3b2601d756"),
-    ("mono", True, "3880e207c84000ff13b03549f7e0759d0b4972d7eb5dac9d584a423f39593304"),
-    ("stereo", False, "49243692d049701cf164a70565a5126e7ad69861d2f16a309203c8d4c86558af"),
-    ("stereo", True, "8f88cd4456e54249a428c446abd1e81363ffd65a5291b4e3cccc5c1209343854"),
+    ("mono", False, "05d8463780466f82acda2e310adca569ef5a45ce2e067250dcce07fa9cac2f57"),
+    ("mono", True, "e73b2cf73334621e1c07945383dfc84651155985114294eb6d0b334dfdfa096e"),
+    ("stereo", False, "fc6fcbc877dd644950a18fd6da0c19e789713d5977660866d452202b3bb7d32b"),
+    ("stereo", True, "69b4267e20a06fb69cf721096525de9bbb268195c5e5e47b81725c303fbf24cf"),
 ])
 def test_contracts_publish_only_the_boxes_programs(round_bank, monkeypatch, capsys, layout, rear, digest):
     preset = _rear_pair(layout)[0].to_dict() if rear else _two_way_preset(layout)
@@ -148,8 +149,6 @@ def round_bank(tmp_path, request):
             "ceiling_hz": median["ceiling_hz"], "ceiling_source": median["ceiling_source"],
             "trusted_floor_hz": median["ceiling_hz"],
         }},
-        "persistence": {"ceiling_hz": median["ceiling_hz"], "n_positions": median["n_positions"],
-                        "features": [{"kind": "dip", "centre_hz": f} for f in (45.0, 90.0)]},
     }))
     store_banked_evidence(bank)
     return bank, session
@@ -193,8 +192,7 @@ def test_room_curves_and_feature_admission_use_the_medians_grid_and_the_judge(po
     raw = _room_median()
     raw.update(positions=raw["positions"][:positions], n_positions=positions)
     median = room.read_room_median(raw)
-    persistence = {"features": [{"kind": "dip", "centre_hz": f} for f in (45.0, 90.0)]}
-    contract = prescription_contracts(room_median=raw, room_persistence=persistence)["room"]
+    contract = prescription_contracts(room_median=raw)["room"]
     bounds, advisory = contract["bounds"], contract["advisory_thresholds"]
     assert set(contract["advisory_codes"]) == room.ROOM_ADVISORY_CODES
     assert room.ROOM_ADVISORY_CODES.isdisjoint(contract["refusal_codes"])
@@ -211,6 +209,8 @@ def test_room_curves_and_feature_admission_use_the_medians_grid_and_the_judge(po
     assert advisory["q_range"] == [limits.ROOM_PEQ_Q_MIN, limits.ROOM_PEQ_Q_MAX]
     assert bounds["q_range"] == [EVALUABLE_Q_MIN, EVALUABLE_Q_MAX]
     assert bounds["spatial_support"] == limits.spatial_support(positions)
+    assert [finding["freq_hz"] for finding in advisory["admit_boost"]] == [
+        feature["hz"] for feature in median_features(median) if feature["db"] < 0] != []
     for finding in advisory["admit_boost"]:
         expected = limits.admit_boost(finding["freq_hz"], freqs_hz=median.freqs_hz,
                                      median_db=median.median_db, deviations_db=median.deviations_db,

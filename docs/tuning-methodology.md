@@ -269,10 +269,8 @@ Below it speaker, room and bass are read together across the cloud.
 - `median`: per frequency the median across positions (the trend), the
   spread (population sigma, the confidence) and each position's deviation,
   20 Hz to the ceiling.
-- `persistence`: the peaks and dips each position shows against its own
-  local level, clustered across the seats with the fraction of positions that
-  carry each at an agreeing depth. A feature most positions share is the
-  room's; one position's is that seat's.
+- `admit_boost`: the boost rule's verdict at every dip of the level-removed
+  median; `jts-tune facts` shows the eight largest peaks and dips.
 - `limits`, `incumbent`, and `boundary`: correction bounds, the applied room
   set, and the boundary prior when room geometry is declared.
 

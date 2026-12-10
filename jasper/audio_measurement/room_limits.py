@@ -60,6 +60,9 @@ __all__ = [
     "BoostAdmission",
     "admit_boost",
     "allowed_depth_db",
+    "half_depth_run",
+    "seats_present",
+    "width_octaves",
     "boost_cap_db",
     "ceiling_taper",
     "cut_floor_db",
@@ -186,8 +189,8 @@ def boost_cap_db(freqs_hz: Any, ceiling_hz: float) -> np.ndarray:
 class BoostAdmission:
     """What the spatial evidence says about one proposed boost frequency.
 
-    ``depth_db`` is the median's dip depth at the evaluated bin as a positive
-    number, ``width_octaves`` the dip's half-depth width. ``reason`` is ``""``
+    ``db`` is the median at the evaluated bin against its 0 dB (a dip is
+    negative), ``width_octaves`` the dip's half-depth width. ``reason`` is ``""``
     when admitted and otherwise one of ``too_few_positions``,
     ``insufficient_presence``, ``dip_too_shallow``, ``dip_too_deep``,
     ``dip_too_narrow``.
@@ -198,7 +201,7 @@ class BoostAdmission:
     n_positions: int
     n_present: int
     presence_fraction: float
-    depth_db: float
+    db: float
     width_octaves: float
     admitted: bool
     reason: str
@@ -216,8 +219,8 @@ INSUFFICIENT_PRESENCE = "insufficient_presence"
 #: Each miss ``reason``: the finding field it reads, its threshold, and the unit.
 BOOST_ADMISSION_BARS: dict[str, tuple[str, float, str]] = {
     REASON_TOO_FEW_POSITIONS: ("n_positions", ROOM_BOOST_MIN_POSITIONS, "positions"),
-    DIP_TOO_SHALLOW: ("depth_db", ROOM_BOOST_MIN_DIP_DB, "dB"),
-    DIP_TOO_DEEP: ("depth_db", ROOM_BOOST_MAX_DIP_DB, "dB"),
+    DIP_TOO_SHALLOW: ("db", -ROOM_BOOST_MIN_DIP_DB, "dB"),
+    DIP_TOO_DEEP: ("db", -ROOM_BOOST_MAX_DIP_DB, "dB"),
     DIP_TOO_NARROW: ("width_octaves", ROOM_BOOST_MIN_WIDTH_OCTAVES, "octaves"),
     INSUFFICIENT_PRESENCE: ("presence_fraction", ROOM_BOOST_PRESENCE_MIN_FRACTION, "fraction"),
 }
@@ -226,7 +229,7 @@ BOOST_ADMISSION_BARS: dict[str, tuple[str, float, str]] = {
 def _miss_reason(
     *,
     n_positions: int,
-    depth_db: float,
+    db: float,
     width_octaves: float,
     presence_fraction: float,
 ) -> str:
@@ -234,9 +237,9 @@ def _miss_reason(
     # miss at the first check it cannot satisfy, never fall through admitted.
     if n_positions < ROOM_BOOST_MIN_POSITIONS:
         return REASON_TOO_FEW_POSITIONS
-    if not depth_db >= ROOM_BOOST_MIN_DIP_DB:
+    if not db <= -ROOM_BOOST_MIN_DIP_DB:
         return DIP_TOO_SHALLOW
-    if not depth_db <= ROOM_BOOST_MAX_DIP_DB:
+    if not db >= -ROOM_BOOST_MAX_DIP_DB:
         return DIP_TOO_DEEP
     if not width_octaves >= ROOM_BOOST_MIN_WIDTH_OCTAVES:
         return DIP_TOO_NARROW
@@ -251,13 +254,13 @@ def _finding(
     evaluated_at_hz: float,
     n_positions: int,
     n_present: int,
-    depth_db: float,
+    db: float,
     width_octaves: float,
 ) -> BoostAdmission:
     presence = float(n_present) / n_positions if n_positions > 0 else 0.0
     reason = _miss_reason(
         n_positions=n_positions,
-        depth_db=depth_db,
+        db=db,
         width_octaves=width_octaves,
         presence_fraction=presence,
     )
@@ -267,7 +270,7 @@ def _finding(
         n_positions=n_positions,
         n_present=n_present,
         presence_fraction=presence,
-        depth_db=depth_db,
+        db=db,
         width_octaves=width_octaves,
         admitted=not reason,
         reason=reason,
@@ -309,33 +312,45 @@ def admit_boost(
             evaluated_at_hz=requested,
             n_positions=positions,
             n_present=0,
-            depth_db=0.0,
+            db=0.0,
             width_octaves=0.0,
         )
 
     index = int(np.argmin(np.abs(freqs - requested)))
-    depth_db = float(-median[index])
-
-    at_bin = deviations[:, index]
-    present = (median[index] + at_bin <= -ROOM_BOOST_MIN_DIP_DB) & (
-        np.abs(at_bin) <= ROOM_BOOST_DEPTH_AGREEMENT_DB
-    )
-
-    in_dip = median <= -depth_db / 2.0
-    low = high = index
-    while low > 0 and in_dip[low - 1]:
-        low -= 1
-    while high < freqs.size - 1 and in_dip[high + 1]:
-        high += 1
-    width = (
-        float(np.log2(freqs[high] / freqs[low])) if freqs[low] > 0.0 else 0.0
-    )
-
     return _finding(
         freq_hz=requested,
         evaluated_at_hz=float(freqs[index]),
         n_positions=positions,
-        n_present=int(np.count_nonzero(present)),
-        depth_db=depth_db,
-        width_octaves=width,
+        n_present=seats_present(median, deviations, index),
+        db=float(median[index]),
+        width_octaves=width_octaves(freqs, median, index),
     )
+
+
+def seats_present(median_db: np.ndarray, deviations_db: np.ndarray, index: int) -> int:
+    """The positions that show the median's feature at bin ``index``: their own level at least
+    ``ROOM_BOOST_MIN_DIP_DB`` from 0 dB on the median's side (a dip below, a peak above), and within
+    ``ROOM_BOOST_DEPTH_AGREEMENT_DB`` of the median. ``deviations_db`` is positions x bins, FROM ``median_db``."""
+    at_bin = deviations_db[:, index]
+    level = median_db[index] + at_bin
+    seen = level >= ROOM_BOOST_MIN_DIP_DB if median_db[index] > 0.0 else level <= -ROOM_BOOST_MIN_DIP_DB
+    return int(np.count_nonzero(seen & (np.abs(at_bin) <= ROOM_BOOST_DEPTH_AGREEMENT_DB)))
+
+
+def half_depth_run(median_db: np.ndarray, index: int) -> tuple[int, int]:
+    """The first and last bin of the run around bin ``index`` at least half as far from 0 dB as it is, on its
+    side (a dip below, a peak above)."""
+    value = median_db[index]
+    inside = median_db >= value / 2.0 if value > 0.0 else median_db <= value / 2.0
+    low = high = index
+    while low > 0 and inside[low - 1]:
+        low -= 1
+    while high < median_db.size - 1 and inside[high + 1]:
+        high += 1
+    return low, high
+
+
+def width_octaves(freqs_hz: np.ndarray, median_db: np.ndarray, index: int) -> float:
+    """The half-depth width of the median's feature at bin ``index``, octaves; one bin is 0."""
+    low, high = half_depth_run(median_db, index)
+    return float(np.log2(freqs_hz[high] / freqs_hz[low])) if freqs_hz[low] > 0.0 else 0.0

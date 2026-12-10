@@ -4,8 +4,9 @@
 """A banked round's measured facts, one stage at a time, selected from its stored packet (ADR-0460).
 
 It computes nothing the packet already holds: :func:`~.round_packet.write_round_packet` computes; this module
-selects and names. The one fit it runs is each bass take's sealed-box alignment, the bass-alignment view's own.
-A fact the packet does not hold is listed in ``missing`` with the call that gives it.
+selects and names. The one fit it runs is each bass take's sealed-box alignment, the bass-alignment view's own;
+a room's features are read from its stored median by their owner. A fact the packet does not hold is listed in
+``missing`` with the call that gives it.
 """
 
 from __future__ import annotations
@@ -16,9 +17,12 @@ from types import MappingProxyType
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE, EvidenceUnavailable
+from jasper.audio_measurement.room_limits import BOOST_ADMISSION_BARS
 from jasper.bass_extension.dynamic import LINKWITZ_Q_MAX
 
 from .bass_fit import SEALED, take_alignment
+from .crossover_v2.room_analysis import RoomMedian, median_features
+from .crossover_v2.room_prescription import RoomPrescriptionRefused, read_room_median
 from .measurement_programs import (
     PURPOSE_BASS, PURPOSE_REAR, PURPOSE_ROOM, PURPOSE_SPEAKER, prescription_sections, run_purpose,
 )
@@ -34,7 +38,9 @@ _PLACES = 2
 _BASS_POINTS = 10
 #: The bass block's advisory: the box is not the sealed box the fit's model describes.
 BASS_FIT_ASSUMES_SEALED = "bass_fit_assumes_sealed"
-
+#: Features of a room median the short answer prints, largest first.
+_ROOM_FEATURES = 8
+_FEATURE_COLUMNS = ("hz", "db", "width_octaves", "seats", "spread_db", "boost")
 
 #: A stage reader's facts, default, missing facts and the one view to call next (``None`` when none helps).
 _Read = tuple[Any, Any, list[Any], "dict[str, str] | None"]
@@ -244,17 +250,42 @@ def _speaker(packet: Mapping[str, Any], round_id: str, unviewed: Mapping[str, st
     return facts, default, missing, _call("view", "frequency", "--round", round_id, why="draws each take's response")
 
 
-def _third_octave_points(median: Mapping[str, Any]) -> list[list[Any]]:
-    """The median's bins nearest each third-octave centre in its coverage: ``[hz, median_db, spread_db]``."""
-    freqs = median.get("freqs_hz") or []
-    low, high = median.get("coverage_hz") or (freqs[0] if freqs else 0, freqs[-1] if freqs else 0)
+def _third_octave_points(median: RoomMedian) -> list[list[Any]]:
+    """The median's bins nearest each third-octave centre: ``[hz, median_db, spread_db]``, against its 0 dB."""
+    freqs, (low, high) = median.freqs_hz.tolist(), median.band_hz
     picked: dict[int, None] = {}
     for step in range(-17, 14):
         centre = 1000.0 * 2 ** (step / 3)
-        if freqs and low <= centre <= high:
+        if low <= centre <= high:
             picked[min(range(len(freqs)), key=lambda index: abs(freqs[index] / centre - centre / freqs[index]))] = None
-    spread = median.get("spread_db") or [None] * len(freqs)
-    return [[_n(freqs[index]), _n(median["median_db"][index]), _n(spread[index])] for index in sorted(picked)]
+    spread = [None] * len(freqs) if median.spread_db is None else median.spread_db.tolist()
+    return [[_n(freqs[index]), _n(float(median.median_db[index])), _n(spread[index])] for index in sorted(picked)]
+
+
+def _features(median: RoomMedian) -> dict[str, Any]:
+    """The median's largest features; a dip's ``boost`` is the boost rule's verdict, with the reading that holds
+    it back against its limit."""
+    found = median_features(median)
+    rows = []
+    for feature in found[:_ROOM_FEATURES]:
+        finding = feature.get("boost")
+        boost = None if finding is None else {"admitted": True} if finding.admitted else {
+            "admitted": False, "reason": finding.reason, "value": _n(getattr(finding, BOOST_ADMISSION_BARS[finding.reason][0])),
+            "limit": _n(BOOST_ADMISSION_BARS[finding.reason][1])}
+        rows.append([*(_n(feature[column]) for column in _FEATURE_COLUMNS[:-1]), boost])
+    return {"columns": list(_FEATURE_COLUMNS), "rows": rows, "more": len(found) - len(rows)}
+
+
+def _room_median(raw: Mapping[str, Any]) -> dict[str, Any]:
+    """The seat median ``fit room`` reads, level removed: its 3-per-octave table and its features, both against
+    its 0 dB; the measurement level it removed is ``level_db``."""
+    try:
+        median = read_room_median(raw)
+    except RoomPrescriptionRefused as exc:
+        return {"reason": exc.reason}
+    return {"level_db": _n(median.level_reference_db),
+            "median": {"columns": ["hz", "median_db", "spread_db"], "rows": _third_octave_points(median)},
+            "features": _features(median)}
 
 
 def _room(packet: Mapping[str, Any], round_id: str, unviewed: Mapping[str, str]) -> _Read:
@@ -263,22 +294,15 @@ def _room(packet: Mapping[str, Any], round_id: str, unviewed: Mapping[str, str])
         median = entry.get("median") or {}
         ceiling = entry.get("ceiling") or {}
         rooms.append({
-            **_set_ref(entry.get("set_id"), unviewed), "positions": median.get("n_positions"),
+            **_set_ref(entry.get("set_id"), unviewed), "n_seats": median.get("n_positions"),
             "ceiling_hz": _n(ceiling.get("hz")), "ceiling_source": (ceiling.get("provenance") or {}).get("ceiling_source"),
             "spread_rms_db": _n(entry.get("spread_rms_db")),
-            "median": {"columns": ["hz", "median_db", "spread_db"], "rows": _third_octave_points(median)},
-            "features": [{"hz": _n(feature.get("centre_hz")), "kind": feature.get("kind"),
-                          "depth_db": _n(feature.get("median_depth_db")), "width_octaves": _n(feature.get("width_octaves")),
-                          "seats": feature.get("n_present")}
-                         for feature in (entry.get("persistence") or {}).get("features") or ()],
-            "admit_boost": [{"hz": _n(row.get("freq_hz")), "admitted": row.get("admitted"),
-                             **({"reason": row["reason"]} if row.get("reason") else {})}
-                            for row in entry.get("admit_boost") or ()],
+            **_room_median(median),
             "room_median_sha256": entry.get("room_median_sha256"),
         })
     first = _short((packet.get("room") or [{}])[0].get("set_id"))
     return {"rooms": rooms}, None, [], _call("view", "room", "--round", round_id, "--set", str(first),
-                                             why="the room view: the median and spread at every bin")
+                                             why="writes the median, spread and each seat at every bin to the file it names")
 
 
 def _worst_harmonic(order: Mapping[str, Any] | None) -> dict[str, Any] | None:

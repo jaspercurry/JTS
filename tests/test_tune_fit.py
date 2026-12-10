@@ -40,6 +40,7 @@ from jasper.active_speaker.profile import SIDES_BY_LAYOUT
 from jasper.active_speaker.round_bank import bank_round
 from jasper.active_speaker.round_bookkeeping import run_bookkeeping
 from jasper.active_speaker.tuning_calls import BIN, TUNE
+from jasper.audio_measurement.room_limits import admit_boost
 from jasper.cli import tune
 from jasper.platform.biquad import PeqFilter, total_positive_boost_db
 
@@ -165,7 +166,7 @@ def test_each_stage_s_help_lists_every_field_its_brief_reader_takes(capsys, tmp_
     """``fit <stage> --help`` names each field the stage's default brief holds, and ``fit --help`` names none."""
     median = read_room_median(_room_median())
     contract = {"advisory_thresholds": {**room_prescription_response_format()["advisory_thresholds"],
-                                        "band_hz": list(median.band_hz), **room_analysis_bounds(median, {})},
+                                        "band_hz": list(median.band_hz), **room_analysis_bounds(median)},
                 "bounds": room_prescription_response_format()["bounds"]}
     fields = room_brief(None, contract, ("mono",))[0] if stage == "room" else DRIVER_FIELDS
     with pytest.raises(SystemExit):
@@ -182,7 +183,7 @@ def test_an_empty_brief_holds_the_defaults_the_help_prints():
     driver brief with nothing named is the help's vocabulary's own values."""
     median = read_room_median(_room_median())
     contract = {"advisory_thresholds": {**room_prescription_response_format()["advisory_thresholds"],
-                                        "band_hz": list(median.band_hz), **room_analysis_bounds(median, {})},
+                                        "band_hz": list(median.band_hz), **room_analysis_bounds(median)},
                 "bounds": room_prescription_response_format()["bounds"]}
     room, _ = room_brief({}, contract, ("mono",))
     fixed = {field: default for field, (_, default) in BRIEF_FIELDS.items() if not isinstance(default, From)}
@@ -224,7 +225,7 @@ def test_a_fit_never_breaks_its_brief_nor_draws_a_shape_refusal():
     raw = _room_median()
     median = read_room_median(raw)
     contract = {"advisory_thresholds": {**room_prescription_response_format()["advisory_thresholds"],
-                                        "band_hz": list(median.band_hz), **room_analysis_bounds(median, {})},
+                                        "band_hz": list(median.band_hz), **room_analysis_bounds(median)},
                 "bounds": room_prescription_response_format()["bounds"]}
     thresholds = contract["advisory_thresholds"]
     rng = random.Random(6400)
@@ -309,3 +310,25 @@ def test_a_two_sided_room_tune_plays_one_list_on_both_sides_charged_as_on_mono(t
     on_mono = replace(mono, bass_extension=candidate.bass_extension,
                       room_correction={**candidate.room_correction, "sides": {"mono": json.loads(filters)}})
     assert program_charge_db(candidate) == program_charge_db(on_mono) > program_charge_db(replace(candidate, room_correction={}))
+
+
+def test_the_room_facts_list_the_features_of_the_curve_the_fit_cuts(capsys, tmp_path):
+    """Each default filter of 3 dB or more sits on a facts feature, signed against the fitted median's 0 dB, and
+    each dip carries the boost rule's verdict there."""
+    room_round = bank, _, _ = _room_round(tmp_path, _FEATURED)
+    _, facts = _run(capsys, "facts", "--round", str(bank))
+    _, fitted = _fit(capsys, room_round)
+    room, = facts["facts"]["rooms"]
+    rows = [dict(zip(room["features"]["columns"], row)) for row in room["features"]["rows"]]
+    median = read_room_median(json.loads((bank / "packet.json").read_text())["room"][0]["median"])
+    by_hz = {row["hz"]: row for row in rows}
+    cuts = [entry for entry in fitted["room"]["sides"]["mono"] if abs(entry["gain"]) >= 3.0]
+    assert cuts
+    for entry in cuts:
+        index = int(np.argmin(np.abs(median.freqs_hz - entry["freq"])))
+        assert by_hz[round(entry["freq"], 2)]["db"] == round(float(median.median_db[index]), 2) > 0
+    for row in rows:
+        finding = admit_boost(row["hz"], freqs_hz=median.freqs_hz, median_db=median.median_db,
+                              deviations_db=median.deviations_db, n_positions=median.n_positions)
+        verdict = {"admitted": finding.admitted, **({} if finding.admitted else {"reason": finding.reason})}
+        assert (row["boost"] or {}).items() >= verdict.items() if row["db"] < 0 else row["boost"] is None

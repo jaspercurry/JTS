@@ -11,6 +11,8 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from jasper.active_speaker.crossover_v2.room_analysis import median_features
+from jasper.active_speaker.crossover_v2.room_prescription import read_room_median
 from jasper.active_speaker.crossover_v2.round_inputs import RoundInputs, RoundSetRefused, round_inputs
 from jasper.active_speaker.round_view_builders import room_payload, REFUSE_NO_SEAT_TAKES as REFUSE_NO_SEAT_TAKES
 from jasper.cli._refusal import EXIT_UNREADABLE, StageFailed, stage
@@ -37,7 +39,8 @@ def _cmd_room(args: argparse.Namespace) -> int:
     if args.applied_profile:
         inputs = replace(inputs, applied_profile_path=Path(args.applied_profile))
     payload, written = write_room(inputs, args.set)
-    median, features = payload["median"], payload["persistence"]["features"]
+    median = payload["median"]
+    features = median_features(read_room_median(median))
     evidence = median["evidence"]
     return answer(
         args.command, schema=ARTIFACT_BY_VIEW[args.command].schema,
@@ -53,7 +56,7 @@ def _cmd_room(args: argparse.Namespace) -> int:
 
 
 def add_parser(sub: argparse._SubParsersAction) -> None:
-    parser = sub.add_parser("room", help="ceiling, median, persistence, limits, incumbent and boundary")
+    parser = sub.add_parser("room", help="ceiling, median, limits, incumbent and boundary")
     parser.add_argument("--round", dest="round_dir", required=True, metavar=_ROUND_DIR_METAVAR, help=_ROUND_DIR_HELP)
     parser.add_argument("--applied-profile", metavar="PATH", help="applied profile for this room")
     add_set_argument(parser)

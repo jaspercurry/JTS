@@ -57,6 +57,7 @@ from . import topology_prescription as topology
 from .feature_classification import UNCERTAINTY_RANDOM
 from .corner_admissibility import fc_rejection_scenarios
 from .journey import PHASE_MEASURE
+from .room_analysis import median_features
 from .pose_curve import WINDOW_GATED
 from .position_cycle import curve_band, take_curves
 
@@ -368,23 +369,15 @@ def _speaker(draft: Mapping[str, Any], preset: ActiveSpeakerPreset | None,
     }
 
 
-def room_analysis_bounds(median: room.RoomMedian, persistence: Mapping[str, Any]) -> dict[str, Any]:
-    features = persistence.get("features")
+def room_analysis_bounds(median: room.RoomMedian) -> dict[str, Any]:
     return {
         "cut_floor_db": rl.cut_floor_db(median.spread_db, median.freqs_hz, median.ceiling_hz).tolist(),
         "boost_cap_db": rl.boost_cap_db(median.freqs_hz, median.ceiling_hz).tolist(),
-        "admit_boost": ([{
-            "feature": dict(feature),
-            **rl.admit_boost(freq, freqs_hz=median.freqs_hz, median_db=median.median_db,
-                             deviations_db=median.deviations_db, n_positions=median.n_positions).to_dict(),
-        } for feature in features
-            if isinstance(feature, Mapping) and (freq := finite_float(feature.get("centre_hz"))) is not None]
-            if isinstance(features, list) else None),
+        "admit_boost": [feature["boost"].to_dict() for feature in median_features(median) if "boost" in feature],
     }
 
 
-def _room(raw: Mapping[str, Any], persistence: Mapping[str, Any],
-          ceiling: Mapping[str, Any], preset: ActiveSpeakerPreset | None) -> dict[str, Any]:
+def _room(raw: Mapping[str, Any], ceiling: Mapping[str, Any], preset: ActiveSpeakerPreset | None) -> dict[str, Any]:
     format_ = room.room_prescription_response_format()
     sides = list(SIDES_BY_LAYOUT[preset.channel_map.layout]) if preset is not None else None
     filters = {"type": "array", "items": _filter(room_filter=True)}
@@ -415,8 +408,6 @@ def _room(raw: Mapping[str, Any], persistence: Mapping[str, Any],
     except room.RoomPrescriptionRefused as exc:
         return {**result, **unavailable(exc.reason)}
     result["status"] = "available"
-    features = persistence.get("features")
-    result["persistence_status"] = "evaluated" if isinstance(features, list) else "not_evaluated"
     result["bounds"].update(
         ceiling_hz=median.ceiling_hz,
         ceiling_source=median.ceiling_source, ceiling_provenance=dict(ceiling),
@@ -426,7 +417,7 @@ def _room(raw: Mapping[str, Any], persistence: Mapping[str, Any],
     )
     result[ADVISORY_THRESHOLDS_KEY].update(
         band_hz=list(median.band_hz), taper_knee_hz=rl.taper_knee_hz(median.ceiling_hz),
-        **room_analysis_bounds(median, persistence),
+        **room_analysis_bounds(median),
     )
     return result
 
@@ -639,7 +630,6 @@ def _rear(draft: Mapping[str, Any], geometry: DeclaredGeometry | None,
 def prescription_contracts(*, programs: Collection[str] = SECTIONS, draft: Mapping[str, Any] | None = None,
                            candidate: Mapping[str, Any] | None = None,
                            room_median: Mapping[str, Any] | None = None,
-                           room_persistence: Mapping[str, Any] | None = None,
                            room_ceiling: Mapping[str, Any] | None = None,
                            bass_evidence: Mapping[str, Any] | None = None,
                            applied_profile: Mapping[str, Any] | None = None,
@@ -649,7 +639,7 @@ def prescription_contracts(*, programs: Collection[str] = SECTIONS, draft: Mappi
     candidate = candidate or {}
     preset = _preset(candidate, applied_profile or {})
     return {name: (_speaker(draft or {}, preset, candidate, manifest or {}) if name == "speaker" else
-                   _room(room_median or {}, room_persistence or {}, room_ceiling or {}, preset) if name == "room" else
+                   _room(room_median or {}, room_ceiling or {}, preset) if name == "room" else
                    _bass(bass_evidence or {}) if name == "bass" else
                    _rear(draft or {}, declared_geometry, rear_views or ())) for name in SECTIONS if name in programs}
 
