@@ -181,8 +181,8 @@ class BlendPrescription:
     packet_fingerprint: str
     prescriber_model: str
     prescriber_operator: str
-    #: The region the proposal was checked against, echoed from the packet.
-    band_hz: tuple[float, float]
+    #: The region the proposal was checked against, echoed from the packet; None when it names no band.
+    band_hz: tuple[float, float] | None
     #: The prescriber's own words. NEVER parsed for behaviour — no branch here
     #: or in any caller reads it.
     rationale: str = ""
@@ -199,7 +199,7 @@ class BlendPrescription:
             "kind": PRESCRIPTION_KIND,
             "prescription_class": self.prescription_class,
             "filters": [dict(f) for f in self.filters],
-            "band_hz": [self.band_hz[0], self.band_hz[1]],
+            "band_hz": None if self.band_hz is None else [self.band_hz[0], self.band_hz[1]],
             PACKET_FINGERPRINT_FIELD: self.packet_fingerprint,
             "answers_packet": self.answers_packet,
             "prescriber": {
@@ -320,10 +320,9 @@ _advise = partial(advise, "blend")
 
 
 def _check_bounds(
-    filters: tuple[dict[str, Any], ...], band_hz: tuple[float, float]
+    filters: tuple[dict[str, Any], ...], band_hz: tuple[float, float] | None
 ) -> list[Advisory]:
     """Refuse a boost and a filter the DSP cannot realise; advise on the count and the region."""
-    lo, hi = band_hz
     advisories = [_advise(FILTER_COUNT_EXCEEDED, {}, len(filters), BLEND_MAX_FILTERS, "filters")
                   ] if len(filters) > BLEND_MAX_FILTERS else []
     for position, entry in enumerate(filters):
@@ -350,9 +349,9 @@ def _check_bounds(
         if not EVALUABLE_Q_MIN <= q <= EVALUABLE_Q_MAX:
             refuse(FILTER_MALFORMED, f"filter {position} Q {q:g} is outside {EVALUABLE_Q_MIN:g}-{EVALUABLE_Q_MAX:g}",
                    q=q, evaluable_q=[EVALUABLE_Q_MIN, EVALUABLE_Q_MAX])
-        if not lo <= freq <= hi:
+        if band_hz is not None and not band_hz[0] <= freq <= band_hz[1]:
             advisories.append(_advise(FILTER_OUTSIDE_REGION, {"filter": position, "freq_hz": freq},
-                                      freq, lo if freq < lo else hi, "Hz"))
+                                      freq, min(max(freq, band_hz[0]), band_hz[1]), "Hz"))
         # 10**(gain/40) is exactly 0.0 below ~-12960 dB, and `biquad_coeffs`
         # divides by it — an uncaught ZeroDivisionError at evaluation time.
         if 10.0 ** (gain / 40.0) == 0.0:
@@ -425,6 +424,7 @@ def read_blend_prescription(
     *,
     packet_fingerprint: Any,
     band_hz: tuple[float, float] | None,
+    fc_hz: float | None,
 ) -> BlendPrescription | None:
     """THE request gate. One point, and the one place every bound is applied.
 
@@ -432,9 +432,9 @@ def read_blend_prescription(
     :class:`BlendPrescription`, or :class:`BlendPrescriptionRefused` naming
     which gate said no.
 
-    The two keywords are the evidence's answers: the packet's fingerprint and
-    the blend contract's ``bounds.band_hz``. Taking VALUES keeps this module a
-    leaf of the DAG. Both are required and undefaulted: a prescriber willing
+    The keywords are the evidence's answers: the packet's fingerprint, the
+    blend contract's advisory band and the crossover corner. Taking VALUES keeps
+    this module a leaf of the DAG. All are required and undefaulted: a prescriber willing
     to lie cannot forge them, and a caller that forgot one would lose the
     evidence's opinion silently.
 
@@ -448,14 +448,9 @@ def read_blend_prescription(
         filters, fingerprint, model, operator, rationale, rationale_dropped,
     ) = _parse_prescription(raw)
 
-    if band_hz is None:
-        refuse(
-            REGION_UNAVAILABLE,
-            "the blend contract names no band (bounds.band_hz), so there is no "
-            "band a prescription could be checked against",
-        )
+    if fc_hz is None:
+        refuse(REGION_UNAVAILABLE, "the speaker has no crossover corner, so there is no blend region")
     band = band_hz
-
     advisories = _check_bounds(filters, band)
 
     prescription = BlendPrescription(

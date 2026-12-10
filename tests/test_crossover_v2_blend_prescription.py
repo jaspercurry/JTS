@@ -62,6 +62,7 @@ pytestmark = pytest.mark.usefixtures("no_real_pi_paths")
 
 REPO = Path(__file__).resolve().parents[1]
 BAND = (824.35, 3297.4)
+FC = 1648.7
 
 
 def _bundle(tmp_path: Path) -> Path:
@@ -94,12 +95,14 @@ def packet(tmp_path: Path) -> dict[str, Any]:
     return build_crossover_evidence_packet(session)
 
 
-def _gate(packet: dict[str, Any], document: Any, band_hz: tuple[float, float] | None = BAND) -> Any:
-    """The gate, its band the contract's."""
+def _gate(packet: dict[str, Any], document: Any, band_hz: tuple[float, float] | None = BAND,
+          fc_hz: float | None = FC) -> Any:
+    """The gate, its band and corner the contract's."""
     return read_blend_prescription(
         document,
         packet_fingerprint=packet.get("packet_fingerprint"),
         band_hz=band_hz,
+        fc_hz=fc_hz,
     )
 
 
@@ -703,10 +706,13 @@ def test_a_cut_is_admitted_at_any_depth_width_and_composition(packet):
     assert [f["gain"] for f in accepted.filters] == [-6.0, -2.5]
 
 
-def test_no_region_refuses_rather_than_inventing_a_band(packet):
+def test_no_corner_refuses_and_a_corner_without_a_band_admits_with_no_region_advisory(packet):
+    """ADR-0461: the band feeds only the region advisory, so its absence refuses nothing."""
     with pytest.raises(BlendPrescriptionRefused) as excinfo:
-        _gate(packet, _document([_cut()], packet), band_hz=None)
+        _gate(packet, _document([_cut()], packet), band_hz=None, fc_hz=None)
     assert excinfo.value.reason == "region_unavailable"
+    accepted = _gate(packet, _document([_cut(), _cut(freq=100.0)], packet), band_hz=None)
+    assert (accepted.to_dict()["band_hz"], accepted.advisories) == (None, ())
 
 
 # --------------------------------------------------------------------------- #
@@ -1083,10 +1089,10 @@ def test_the_blend_filter_list_parses_to_this_or_refuses_with_this_code(filters,
     document = _document(filters, {"packet_fingerprint": "fp"})
     if isinstance(expected, str):
         with pytest.raises(BlendPrescriptionRefused) as excinfo:
-            read_blend_prescription(document, packet_fingerprint="fp", band_hz=BAND)
+            read_blend_prescription(document, packet_fingerprint="fp", band_hz=BAND, fc_hz=FC)
         assert excinfo.value.reason == expected
     else:
-        accepted = read_blend_prescription(document, packet_fingerprint="fp", band_hz=BAND)
+        accepted = read_blend_prescription(document, packet_fingerprint="fp", band_hz=BAND, fc_hz=FC)
         assert [list(f.items()) for f in accepted.filters] == [list(f.items()) for f in expected]
 
 
@@ -1094,7 +1100,7 @@ def test_the_count_and_the_region_are_advisories():
     """ADR-0461: three cuts, one below the region, are accepted and the receipt names both thresholds."""
     filters = [_PEAK, _PEAK, {**_PEAK, "freq": 100.0}]
     accepted = read_blend_prescription(_document(filters, {"packet_fingerprint": "fp"}),
-                                       packet_fingerprint="fp", band_hz=BAND)
+                                       packet_fingerprint="fp", band_hz=BAND, fc_hz=FC)
     assert accepted.to_dict()["advisories"] == [
         {"code": "filter_count_exceeded", "section": "blend", "at": {}, "value": 3.0,
          "limit": float(BLEND_MAX_FILTERS), "unit": "filters"},
