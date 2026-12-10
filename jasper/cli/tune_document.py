@@ -37,13 +37,16 @@ from jasper.active_speaker.crossover_v2.room_prescription import (
     ROOM_MEDIAN_UNAVAILABLE, RoomMedian, RoomPrescriptionRefused, read_room_median,
 )
 from jasper.active_speaker.crossover_v2.room_views import room_median_sha256
-from jasper.active_speaker.crossover_v2.round_captures import REFUSE_NO_CAPTURES, REFUSE_ROLE_NOT_RECORDED
+from jasper.active_speaker.crossover_v2.round_captures import (
+    REFUSE_NO_CAPTURES, REFUSE_ROLE_NOT_RECORDED, discover_captures,
+)
 from jasper.active_speaker.crossover_v2.round_inputs import (
     RoundInputs, RoundSetRefused, SetTakes, default_out, named_set_id, prescription_sources, resolve_set, round_inputs,
     subject,
 )
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverCandidateError
 from jasper.active_speaker.output_contract import classify_output_contract, rear_cabinet_channels
+from jasper.active_speaker.profile import SIDES_BY_LAYOUT
 from jasper.active_speaker.round_view_artifacts import TAKES_THIS_ROUND, CatalogRow, view_rows
 from jasper.active_speaker.tuning_calls import TUNE, program_call, tune_call
 from jasper.audio_measurement.bundles import BundleError
@@ -193,6 +196,8 @@ def _preview_document(
             selected = _document_set(args, document, inputs)
         evidence = _document_evidence(args, document, inputs)
         if kind == "emitted_graph" and inputs is not None:
+            # A round with no summed take cannot forecast: that reason comes before which set or take it read.
+            discover_captures(Path(args.round), select=lambda _: False)
             selected = selected or resolve_set(inputs, args.set, take=args.take)
             capture_id = selected.with_records(inputs.session_dir, every_take=args.take is not None).take_id(args.take)
         result = preview_prescription_document(document, round_dir=Path(args.round) if args.round else None,
@@ -292,6 +297,15 @@ def _cmd_preview(args: argparse.Namespace, document: Mapping[str, Any], inputs: 
         atomic_write_json(out, {**result, "schema": _PREVIEW_SCHEMA})
     except OSError as exc:
         return failed(EXIT_WRITE_FAILED, REASON_UNWRITABLE, str(exc))
+    if result["section"] == "room":
+        # The same preview of the base: its room filters, its bass (left out = the base's, ADR-0421). The answer
+        # carries it; the file stays the preview of the document.
+        base, _ = _document_base(document, Path(args.root) if args.root else None)
+        sides = base.candidate.room_correction.get("sides") or {
+            side: [] for side in SIDES_BY_LAYOUT[base.candidate.source_preset.channel_map.layout]}
+        before, _ = _preview_document(args, {**document, "sections": {"room": {"sides": sides}}}, inputs)
+        for side, row in result["preview"]["summary"]["sides"].items():
+            row["residual_rms_db_before"] = before["preview"]["summary"]["sides"][side]["residual_rms_db"]
     return answer("check", schema=_PREVIEW_SCHEMA, subject=read, parameters=_preview_parameters(result), out=out, line="",
                   section=result["section"], sections=result["sections"], **_preview_summary(result),
                   adopted=False, banked=False, next=[_next("check", args.document, *_on(args, read), why="its verdict")])
@@ -398,7 +412,7 @@ def add_parsers(sub: argparse._SubParsersAction, *, resolve_rounds: bool = True)
         add_set_argument(command, take=verb == "check")
         if verb == "check":
             command.add_argument("--preview", action="store_true", help="predict driver, blend or topology with --round <branch diagnostic round>, bass and room with --round <room round>, or rear_calibration with --round <pair round>, compiling its stage at the declared cabinet's outputs; banks nothing")
-            command.add_argument("--vary", action="append", metavar="AXIS", help="PATH[,PATH...]=VALUE[,VALUE...] axis; repeat for a Cartesian grid")
+            command.add_argument("--vary", action="append", metavar="AXIS", help="PATH[,PATH...]=VALUE[,VALUE...] axis; repeat for a Cartesian grid; a speaker axis reads a branches/express round")
             command.add_argument("--out-dir", metavar="DIR", help="write grid documents and full previews")
             command.add_argument("--out", metavar="FILE", help="write the full preview here (default: beside the round); "
                                  "jts-tune view compare --a-preview reads it")

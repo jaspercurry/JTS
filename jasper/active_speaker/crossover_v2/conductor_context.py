@@ -227,7 +227,7 @@ def resolve_conductor_context(status: Mapping[str, Any], *, topology: Any = None
             level=logging.WARNING, gate="session_open", code=code,
             issues=",".join(issue["code"] for issue in (safety_profile or {}).get("issues", [])),
         )
-        raise CrossoverV2Refused(REASON_REGISTRY[code].message, code=code) from exc
+        raise declaration_refusals(safety_profile or {})[0] from exc
     assert isinstance(safety_profile, Mapping)
     targets_raw = status.get("targets")
     drivers = (

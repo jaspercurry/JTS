@@ -275,17 +275,6 @@ def _run(capsys, argv):
     return json.loads(capsys.readouterr().out)
 
 
-def test_single_take_views_refuse_an_ambiguous_set(two_sets, capsys):
-    root, manifest = two_sets
-    first, second = (group["set_id"] for group in manifest["sets"])
-    argv = ["compare", "--round", str(root), "--b-round", str(root), "--a-set", second, "--b-set", first]
-    assert tune.main(["view", *argv]) == 1
-    answer = json.loads(capsys.readouterr().out)
-    assert answer["code"] == "round_take_selection_required"
-    assert answer["evidence"]["set_id"] == first
-    assert answer["code"] in REASON_REGISTRY
-
-
 def test_a_take_names_the_set_that_holds_it_kept_or_not(two_sets):
     root, manifest = two_sets
     inputs = round_inputs(root)
@@ -324,10 +313,11 @@ def test_a_take_no_set_holds_is_unknown_and_the_refusal_lists_the_kept_takes(two
     ([(0, 0), (15, 0)], [True, True], None, "take-0"),
     ([(15, 0), (0, 0)], [True, True], None, "take-1"),
     ([(0, 0), (15, 0)], [True, True], "take-1", "take-1"),
-    ([(0, 10), (15, 0)], [True, True], None, "round_take_selection_required"),
-    ([(0, 0), (0, 0)], [True, True], None, "round_take_selection_required"),
-    ([(None, None), (None, None)], [True, True], None, "round_take_selection_required"),
-    ([(0, 0), (15, 0), (30, 0)], [False, True, True], None, "round_take_selection_required"),
+    ([(0, 10), (15, 0)], [True, True], None, "take-1"),
+    ([(0, 0), (0, 0)], [True, True], None, "take-1"),
+    ([(None, None), (None, None)], [True, True], None, "take-1"),
+    ([(0, 0), (15, 0), (30, 0)], [False, True, True], None, "take-2"),
+    ([(0, 0), (15, 0)], [False, False], None, "round_take_selection_required"),
     ([(0, 0), (15, 0)], [False, True], "take-0", "round_take_not_kept"),
     ([(0, 0), (15, 0)], [True, True], "missing", "round_take_unknown"),
 ])

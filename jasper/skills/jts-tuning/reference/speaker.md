@@ -1,7 +1,7 @@
 # Speaker stage: crossover, timing, trims, linearization
 
-All of this stage reads gated takes at the mark. A gated take is the only way
-to split the speaker from the room. Judge the end result at the seat.
+This stage reads gated takes at the mark: only a gated take splits the
+speaker from the room. Judge the end result at the seat.
 
 ## Order: structure before response
 
@@ -9,9 +9,9 @@ to split the speaker from the room. Judge the end result at the seat.
 2. Timing, polarity and trims.
 3. Linearization filters, last.
 
-Put the structure and the trims in one document. Filters fitted against another
-alignment or crossover are void: refit them. Near the crossover a delay error
-looks like a response error, and EQ fitted to the old timing hides it.
+Put the structure and the trims in one document. `fit driver` fits each driver
+alone, in the band the round's crossover lets it play. After a corner change,
+fit again on a round played through the new corner.
 
 ## Crossover
 
@@ -20,9 +20,10 @@ looks like a response error, and EQ fitted to the old timing hides it.
 - No source gives a number for the corner. It is a trade: a lower corner
   strains the tweeter; a higher corner lets the woofer beam (narrow its
   coverage) before the hand-over. That trade is yours, with the person.
-- The forecast for each corner and order shows what code can predict, at
-  least the flatness of the sum. Judge the rest (null depth, beaming, tweeter
-  strain, headroom) from the facts and the takes. Use the forecast to make a
+- The forecast (`check --preview`) reads a `branches/express` round of a saved
+  tune. For each corner and order it predicts at least the flatness of the sum.
+  Judge the rest (null depth, beaming, tweeter strain, headroom) from the facts
+  and the takes. Use the forecast to make a
   shortlist. Distortion is not linear: measure 2 or 3 finalists at a real level.
 - A corner above the woofer's declared band asks the woofer to play where it
   beams and may break up (its cone stops moving as one piece). The answer shows
