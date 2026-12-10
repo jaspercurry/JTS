@@ -1253,8 +1253,9 @@ def test_an_arm_measure_owns_the_arm_until_parked(ending, preflight_ready, arm_r
         emit(action, **kw)
         if action == "up":
             started.set()
+        if action == "parked":
+            ended.set()
     monkeypatch.setattr(trail, "emit", record)
-    monkeypatch.setattr(trail, "close", ended.set)
     if ending in {"complete", "stopped"}:
         arm_runtime.session.side_effect = lambda **kw: LiveThen(_COMPLETE if ending == "complete" else _STOPPED)
     else:
