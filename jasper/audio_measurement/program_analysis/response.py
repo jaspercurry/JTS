@@ -26,7 +26,6 @@ from jasper.audio_measurement.program import (
 )
 from jasper.audio_measurement.quality_model import DRIVER
 from jasper.audio_measurement.recorded_impulse import kept_end
-from jasper.platform.driver_gain import DRIVER_TRIM_MIN_DB
 from .model import (
     DRIVER_SNR_ALIGNMENT_KEY,
     DriverResponse,
@@ -34,10 +33,6 @@ from .model import (
     IR_POST_MS,
     IR_PRE_MS,
     MeasurementGeometry,
-    RIPPLE_TRIM_FLAT_MINIMUM_EPSILON_DB,
-    RIPPLE_TRIM_MAX_DB,
-    RIPPLE_TRIM_SEARCH_STEP_DB,
-    RIPPLE_TRIM_SEARCH_WINDOW_DB,
     SEGMENT_SEARCH_S,
 )
 from .signals import _above_modal_tails_hz, _band_average_db, _complex_tf
@@ -583,121 +578,6 @@ def solve_branch_trims(
     )
     target = min(level_w, level_t)  # attenuate the louder branch
     return target - level_w, target - level_t, level_w, level_t
-
-
-def ripple_at_trim(
-    freqs: np.ndarray,
-    w_tf: np.ndarray,
-    t_tf: np.ndarray,
-    *,
-    lo_hz: float,
-    hi_hz: float,
-    trim_w_db: float,
-    trim_t_db: float,
-    sign: int,
-) -> float:
-    """The summed pair's ripple (max-min dB) over ``[lo_hz, hi_hz]`` at ONE trim.
-
-    The shared computation behind the trim-rejection telemetry PAIR:
-    :func:`solve_ripple_optimal_trim` evaluates every scanned candidate
-    through it, and the linearization planner calls it once more at the
-    ANCHORED trim, so the two logged ripples differ in exactly one
-    variable. No delay term: this is the zero-residual frame the
-    scan optimizes in. ``inf`` when the band holds no bins.
-    """
-    return _ripple_db(
-        freqs,
-        predicted_branch_sum(
-            w_tf, t_tf, float(trim_w_db), float(trim_t_db), int(sign),
-        ),
-        float(lo_hz),
-        float(hi_hz),
-    )
-
-
-def solve_ripple_optimal_trim(
-    freqs: np.ndarray,
-    w_tf: np.ndarray,
-    t_tf: np.ndarray,
-    fc_hz: float,
-    *,
-    lo_hz: float | None = None,
-    hi_hz: float | None = None,
-    seed_trim_db: float,
-    trim_w_db: float = 0.0,
-    sign: int,
-    window_db: float = RIPPLE_TRIM_SEARCH_WINDOW_DB,
-    step_db: float = RIPPLE_TRIM_SEARCH_STEP_DB,
-    flat_minimum_epsilon_db: float = RIPPLE_TRIM_FLAT_MINIMUM_EPSILON_DB,
-) -> tuple[float, float, float]:
-    """Ripple-minimizing tweeter trim, scanned around the band-average seed
-    and regularized toward that seed on a flat minimum.
-
-    A flatness POLISH on an already-correct level (``_build_candidate``
-    runs it only where the band straddles Fc). The woofer trim
-    (``trim_w_db``) is held FIXED at 0.0 by default — ripple depends only
-    on RELATIVE gain, so scanning one side explores the full space.
-
-    Search window: ``seed_trim_db +/- window_db`` at ``step_db`` steps
-    (default +/-10 dB / 0.1 dB), clamped to
-    [:data:`DRIVER_TRIM_MIN_DB`, :data:`RIPPLE_TRIM_MAX_DB`] so the scan
-    never evaluates an unphysical candidate.
-
-    Selection is flat-minimum-regularized: among candidates within
-    ``flat_minimum_epsilon_db`` of the global minimum, the one closest to
-    the seed wins — trading inaudible flatness for session-to-session
-    repeatability on a shallow bowl.
-
-    Returns ``(trim_t_db, ripple_db, seed_trim_db)``. ``lo_hz``/``hi_hz``
-    default to Fc +/- 1 octave; every caller passes its own gating-clamped
-    band explicitly.
-    """
-    lo = lo_hz if lo_hz is not None else fc_hz / OVERLAP_OCTAVE_RATIO
-    hi = hi_hz if hi_hz is not None else fc_hz * OVERLAP_OCTAVE_RATIO
-    band = (freqs >= lo) & (freqs <= hi)
-    if not np.any(band):
-        raise ValueError("overlap band has no frequency bins")
-    freqs_band = freqs[band]
-    w_band = w_tf[band]
-    t_band = t_tf[band]
-
-    n_steps = int(round(window_db / step_db))
-    raw_candidates = [seed_trim_db + i * step_db for i in range(-n_steps, n_steps + 1)]
-    candidate_trims = [
-        trim for trim in raw_candidates if DRIVER_TRIM_MIN_DB <= trim <= RIPPLE_TRIM_MAX_DB
-    ]
-    if not candidate_trims:
-        # No physically valid value in the seed's own window: clamp the seed itself.
-        candidate_trims = [min(max(seed_trim_db, DRIVER_TRIM_MIN_DB), RIPPLE_TRIM_MAX_DB)]
-    ripples_db = [
-        ripple_at_trim(
-            freqs_band,
-            w_band,
-            t_band,
-            lo_hz=lo,
-            hi_hz=hi,
-            trim_w_db=trim_w_db,
-            trim_t_db=candidate_trim,
-            sign=sign,
-        )
-        for candidate_trim in candidate_trims
-    ]
-
-    min_ripple = min(ripples_db)
-    best_trim = seed_trim_db
-    best_ripple = min_ripple
-    best_distance = math.inf
-    for candidate_trim, ripple in zip(candidate_trims, ripples_db):
-        # Flat-minimum regularization: closest-to-seed within epsilon of the
-        # global minimum (see docstring); a sharp minimum has only one such candidate.
-        if ripple > min_ripple + flat_minimum_epsilon_db:
-            continue
-        distance = abs(candidate_trim - seed_trim_db)
-        if distance < best_distance:
-            best_distance = distance
-            best_trim = candidate_trim
-            best_ripple = ripple
-    return best_trim, best_ripple, seed_trim_db
 
 
 def n_fft_for(*irs: np.ndarray) -> int:

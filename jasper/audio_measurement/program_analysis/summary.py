@@ -154,12 +154,6 @@ def analysis_diagnostic_summary(analysis: Any) -> dict[str, Any]:
             else polarity_label(int(seed_polarity_sign))
         )
         out["left_anchor_lobe"] = bool(getattr(candidate, "left_anchor_lobe", False))
-        rejected_polish_db = getattr(
-            candidate, "ripple_polish_rejected_delta_db", None
-        )
-        out["ripple_polish_rejected_delta_db"] = (
-            None if rejected_polish_db is None else round(float(rejected_polish_db), 3)
-        )
         anchor_delay_us = getattr(candidate, "anchor_delay_us", None)
         if anchor_delay_us is not None:
             out["anchor_delay_us"] = round(float(anchor_delay_us), 3)

@@ -17,7 +17,6 @@ from fractions import Fraction
 import numpy as np
 import pytest
 
-from jasper.platform.driver_gain import DRIVER_TRIM_MIN_DB
 from jasper.audio_measurement.program_analysis.response import (
     _aligned_branch_tf,
     _gate_floor_hz,
@@ -25,7 +24,6 @@ from jasper.audio_measurement.program_analysis.response import (
     n_fft_for,
     branch_level_bands_hz,
     predicted_branch_sum,
-    solve_ripple_optimal_trim,
     summed_model_residual_delay_us,
     driver_response,
 )
@@ -106,14 +104,10 @@ from jasper.audio_measurement.program_analysis.model import (
     LINEARITY_TOLERANCE_DB,
     MEASURE_SNR_SOLVE_MARGIN_DB,
     PILOT_MIN_SNR_DB,
-    RIPPLE_TRIM_FLAT_MINIMUM_EPSILON_DB,
-    RIPPLE_TRIM_MAX_DB,
-    RIPPLE_TRIM_SEARCH_WINDOW_DB,
     SWEEP_PEAK_TO_RMS_DB,
     AlignmentEstimate,
     PilotObservation,
     DRIVER_SNR_ALIGNMENT_KEY,
-    REALIZED_LEVEL_MATCH_TOLERANCE_DB,
     CHANNEL_MAP_TARGET_RISE_DB,
     CHANNEL_MAP_MIN_ISOLATION_DB,
     MAX_DRIFT_PPM,
@@ -179,7 +173,7 @@ from tests._flat_lin_corpus import (
     requires_cdhorn,
     sweep_anchored_global_offset,
 )
-from tests._log_events import event_field_maps, event_fields, event_records
+from tests._log_events import event_field_maps, event_fields
 
 SR = 48_000
 FC_HZ = 1600.0
@@ -4997,7 +4991,7 @@ def test_build_candidate_threads_overlap_band_into_trim_and_ripple(monkeypatch):
     assert expected_hi == pytest.approx(3000.0)  # hi clamped DOWN from the nominal 2*Fc=4000
 
 
-# PR-L3 — the level-match frame, and #1667's ripple-optimal trim solve
+# PR-L3 — the level-match frame
 #
 # solve_branch_trims band-energy-averages |W| and |T|, which is a LEVEL match
 # only when each branch is weighted symmetrically about Fc. It used to read
@@ -5007,13 +5001,7 @@ def test_build_candidate_threads_overlap_band_into_trim_and_ripple(monkeypatch):
 # entirely inside the woofer's own rolloff skirt. That measured skirt depth,
 # not sensitivity, and shipped a ~10 dB-dark tweeter.
 #
-# #1667 tried to absorb it by changing the OBJECTIVE (solve_ripple_optimal_trim,
-# a summed-ripple re-solve seeded by the band-average). PR-L3's offline replay
-# of the archived JTS3 captures showed that recovered only 2.1-4.1 dB of a
-# 10.9-13.1 dB error, because on the same one-sided band the summed ripple is
-# the tweeter's own ripple and barely responds to the tweeter's gain. The frame
-# is now fixed at the source — each branch is read on its OWN side of Fc — and
-# the ripple polish runs only where its band straddles Fc.
+# The frame is fixed at the source: each branch is read on its OWN side of Fc.
 
 
 def _lr_pair_irs(fc_hz: float, order: float, *, delay: int = 300, n: int = 8192):
@@ -5185,157 +5173,6 @@ def test_build_candidate_refuses_a_tweeter_swept_above_fc():
         )
 
 
-def test_realized_level_match_tolerance_clears_the_measured_frame_noise():
-    """The tolerance's own floor argument, pinned rather than asserted in prose."""
-    worst_measured_frame_disagreement_db = 1.30
-    assert REALIZED_LEVEL_MATCH_TOLERANCE_DB > worst_measured_frame_disagreement_db
-    assert REALIZED_LEVEL_MATCH_TOLERANCE_DB >= 2.0 * MIRRORED_HALVES_BIAS_DB
-    # ...and its ceiling argument: a level error of this size already puts each
-    # side of Fc at the tightest spec band's tolerance, so nothing the spec
-    # calls a pass is reported as mislevelled here.
-    from jasper.active_speaker.flat_spec import SPEC_BANDS
-
-    assert REALIZED_LEVEL_MATCH_TOLERANCE_DB == pytest.approx(
-        2.0 * SPEC_BANDS[0][2]
-    )
-
-
-def test_solve_ripple_optimal_trim_recovers_lr4_pair_from_a_biased_seed():
-    """#1667 core regression, re-seated on the geometry where the ripple
-    polish still runs (PR-L3): a band that straddles Fc."""
-    fc_hz = 2000.0
-    freqs = np.geomspace(200.0, 8000.0, 2000)
-    W, T = _lr4_branch_magnitudes(fc_hz, freqs)
-
-    lo, hi = overlap_band_hz(
-        fc_hz, tweeter_sweep_lo_hz=fc_hz / 2.0, woofer_sweep_hi_hz=4.0 * fc_hz,
-    )
-    assert (lo, hi) == pytest.approx((1000.0, 4000.0))  # straddles Fc
-    biased_seed = -8.0
-
-    # Sharp optimum: epsilon effectively disabled, recovers the
-    # analytically known 0.0 dB truth to within one scan step
-    # (RIPPLE_TRIM_SEARCH_STEP_DB = 0.1 dB) — exactly the pre-
-    # regularization behavior.
-    trim_t_sharp, ripple_sharp, seed = solve_ripple_optimal_trim(
-        freqs, W, T, fc_hz, lo_hz=lo, hi_hz=hi,
-        seed_trim_db=biased_seed, trim_w_db=0.0, sign=1,
-        flat_minimum_epsilon_db=1e-9,
-    )
-    assert seed == biased_seed
-    assert trim_t_sharp == pytest.approx(0.0, abs=0.15)
-    assert ripple_sharp < 0.1  # near-perfect LR4 cancellation at the sharp optimum
-
-    # Regularized (default epsilon): pulled toward the (very negative)
-    # seed, away from 0.0 -- asserted on ripple, not the trim value.
-    trim_t_reg, ripple_reg, _seed = solve_ripple_optimal_trim(
-        freqs, W, T, fc_hz, lo_hz=lo, hi_hz=hi,
-        seed_trim_db=biased_seed, trim_w_db=0.0, sign=1,
-    )
-    assert ripple_reg <= ripple_sharp + RIPPLE_TRIM_FLAT_MINIMUM_EPSILON_DB
-    assert trim_t_reg < trim_t_sharp  # pulled toward the very-negative seed
-    assert trim_t_reg > biased_seed  # but nowhere near all the way back
-
-
-def test_solve_ripple_optimal_trim_ties_break_toward_seed():
-    """The exact-tie case, a special case of the broader flat-minimum
-    epsilon-region rule (architect follow-up): a frequency-independent
-    (flat) branch pair sums to a CONSTANT for every trim — no frequency-
-    dependent magnitude on either side to create ripple — so every
-    candidate in the scan window ties for minimum ripple (~0 exactly, an
-    epsilon-region spanning the ENTIRE window)."""
-    freqs = np.linspace(500.0, 4000.0, 256)
-    W = np.full_like(freqs, 1.0)
-    T = np.full_like(freqs, 0.5)
-    seed = -6.02  # an arbitrary, non-grid-aligned seed
-    trim_t, ripple_db, returned_seed = solve_ripple_optimal_trim(
-        freqs, W, T, 1600.0, lo_hz=800.0, hi_hz=3200.0,
-        seed_trim_db=seed, trim_w_db=0.0, sign=1,
-    )
-    assert returned_seed == seed
-    assert trim_t == pytest.approx(seed, abs=1e-9)
-    assert ripple_db < 1e-6
-
-
-def test_solve_ripple_optimal_trim_prefers_near_seed_shallow_bowl_over_far_global_min():
-    """Flat-minimum regularization (architect follow-up, #1667): a
-    synthetic shallow bowl with TWO distinct, well-separated, comparably-low
-    ripple minima -- built from a flat background region plus a second
-    region whose T is ~180 degrees out of phase with W (a genuine magnitude
-    interference null)."""
-    n_bg, n_null = 200, 200
-    freqs = np.linspace(1000.0, 3000.0, n_bg + n_null)
-    W = np.empty(freqs.size, dtype=complex)
-    T = np.empty(freqs.size, dtype=complex)
-    W[:n_bg] = 0.5
-    T[:n_bg] = 0.15
-    W[n_bg:] = 1.0
-    T[n_bg:] = -0.5  # ~180 degrees out of phase from W -> an interference null
-    lo, hi = float(freqs[0]), float(freqs[-1])
-
-    seed = -3.28  # close to the near minimum, far from the far one
-
-    # Sharp (epsilon effectively disabled): confirms the fixture's TRUE
-    # global minimum is the NEAR basin, not the far one -- the premise the
-    # rest of this test depends on.
-    trim_sharp, ripple_sharp, _seed = solve_ripple_optimal_trim(
-        freqs, W, T, 2000.0, lo_hz=lo, hi_hz=hi,
-        seed_trim_db=seed, trim_w_db=0.0, sign=1, window_db=20.0,
-        flat_minimum_epsilon_db=1e-9,
-    )
-    assert trim_sharp == pytest.approx(-2.28, abs=0.15)
-
-    trim_reg, ripple_reg, seed_out = solve_ripple_optimal_trim(
-        freqs, W, T, 2000.0, lo_hz=lo, hi_hz=hi,
-        seed_trim_db=seed, trim_w_db=0.0, sign=1, window_db=20.0,
-    )
-    assert seed_out == seed
-    # Stays in the NEAR basin (close to seed), nowhere near the far one.
-    assert trim_reg < 5.0
-    assert abs(trim_reg - seed) < abs(trim_reg - 12.6)
-    # Within the promised epsilon budget of the true sharp optimum -- the
-    # regularization traded distance for flatness within budget, not an
-    # unbounded amount.
-    assert ripple_reg <= ripple_sharp + RIPPLE_TRIM_FLAT_MINIMUM_EPSILON_DB
-
-    # The far basin's own best discrete candidate is a GENUINE, comparable
-    # alternative (also within epsilon of the global min) -- confirms this
-    # is a real two-option test, not one where the far option was
-    # accidentally excluded by the search window or grid.
-    far_summed = predicted_branch_sum(W, T, 0.0, 12.6, 1)
-    far_ripple = _ripple_db(freqs, far_summed, lo, hi)
-    assert far_ripple <= ripple_sharp + RIPPLE_TRIM_FLAT_MINIMUM_EPSILON_DB
-    assert far_ripple < ripple_reg  # objectively flatter, yet regularization declines it
-
-
-def test_solve_ripple_optimal_trim_never_exceeds_physical_attenuation_bounds():
-    """A degenerate 'flat reference branch' scenario has NO interior ripple
-    minimum: attenuating the only-varying branch toward silence is always
-    'more flat' against a perfectly flat reference (nothing on the
-    reference side to trade off against), so an unconstrained scan would
-    walk all the way to a physically invalid net-gain trim."""
-    freqs = np.linspace(500.0, 4000.0, 256)
-    W = np.full_like(freqs, 1.0)  # perfectly flat reference
-    T = 1.0 + 0.3 * np.sin(2 * np.pi * (freqs - 500.0) / 700.0)  # a varying branch
-
-    # A seed near the physical ceiling: the (degenerate, monotonic)
-    # objective wants to walk further toward 0 dB / positive gain, but must
-    # never cross it. window_db is deliberately huge to exercise the
-    # physical clamp rather than the ordinary search window.
-    trim_t, _ripple, _seed = solve_ripple_optimal_trim(
-        freqs, W, T, 1600.0, lo_hz=800.0, hi_hz=3200.0,
-        seed_trim_db=-0.05, trim_w_db=0.0, sign=1, window_db=100.0,
-    )
-    assert DRIVER_TRIM_MIN_DB <= trim_t <= RIPPLE_TRIM_MAX_DB
-
-    # A seed near the attenuation floor: same clamp, the other side.
-    trim_t2, _ripple2, _seed2 = solve_ripple_optimal_trim(
-        freqs, W, T, 1600.0, lo_hz=800.0, hi_hz=3200.0,
-        seed_trim_db=-59.95, trim_w_db=0.0, sign=1, window_db=100.0,
-    )
-    assert DRIVER_TRIM_MIN_DB <= trim_t2 <= RIPPLE_TRIM_MAX_DB
-
-
 def _candidate_alignment() -> AlignmentEstimate:
     return AlignmentEstimate(
         delay_us=0.0, raw_delay_us=0.0, parallax_us=0.0,
@@ -5344,11 +5181,8 @@ def _candidate_alignment() -> AlignmentEstimate:
     )
 
 
-# Sweep bounds whose overlap band STRADDLES Fc (tweeter swept from Fc/2), the
-# geometry where the ripple polish still runs, vs. the real JTS3 ONE-SIDED
-# geometry (tweeter swept from Fc). Both give the level match the same
-# per-branch spans — that is the point: the level match no longer depends on
-# where the tweeter sweep starts, because it never reads the tweeter below Fc.
+# Sweep bounds with the tweeter swept from Fc/2 vs. from Fc. Both give the
+# level match the same per-branch spans: it never reads the tweeter below Fc.
 def _straddling_sweeps(fc_hz: float) -> dict[str, float]:
     return dict(
         tweeter_sweep_lo_hz=fc_hz / 2.0, woofer_sweep_hi_hz=4.0 * fc_hz,
@@ -5363,55 +5197,18 @@ def _one_sided_sweeps(fc_hz: float) -> dict[str, float]:
     )
 
 
-def test_build_candidate_applies_ripple_optimal_trim_with_band_average_evidence():
-    """#1667 wiring (raw/program_analysis population): `_build_candidate`'s
-    applied ``trim_db`` is the ripple-optimal solve, and
-    ``trim_band_average_db`` preserves the band-average seed as evidence —
-    both populated, and they differ whenever the ripple-optimal search
-    genuinely moves the trim."""
+@pytest.mark.parametrize("sweeps", [_straddling_sweeps, _one_sided_sweeps])
+def test_build_candidate_trim_is_the_branch_solver(sweeps):
+    """The candidate's trim is ``solve_branch_trims``'s answer, with no second
+    pass on top, on either sweep geometry (ADR-0466)."""
     fc_hz = 2000.0
     woofer_ir, tweeter_ir = _lr_pair_irs(fc_hz, order=4)
-    n_fft = n_fft_for(woofer_ir, tweeter_ir)
     candidate, _pred = _build_candidate(
-        woofer_ir, tweeter_ir, SR, n_fft, fc_hz, "woofer", "tweeter",
-        _candidate_alignment(), None, **_straddling_sweeps(fc_hz),
+        woofer_ir, tweeter_ir, SR, n_fft_for(woofer_ir, tweeter_ir), fc_hz, "woofer", "tweeter",
+        _candidate_alignment(), None, **sweeps(fc_hz),
     )
-    assert candidate.trim_band_average_db is not None
-    assert candidate.trim_db["woofer"] == candidate.trim_band_average_db["woofer"]
-    assert candidate.trim_db["tweeter"] != candidate.trim_band_average_db["tweeter"]
-    # The seed is now within ~0.6 dB of this fixture's analytic 0.0 dB truth,
-    # so the polish only ever nudges — and stays inside the sanity guard
-    # (otherwise it would have fallen back and the two would be equal).
-    assert candidate.trim_band_average_db["tweeter"] == pytest.approx(
-        -MIRRORED_HALVES_BIAS_DB, abs=0.1
-    )
-    assert candidate.trim_db["tweeter"] > candidate.trim_band_average_db["tweeter"]
-    assert abs(
-        candidate.trim_db["tweeter"] - candidate.trim_band_average_db["tweeter"]
-    ) <= REALIZED_LEVEL_MATCH_TOLERANCE_DB
-    assert candidate.ripple_polish_rejected_delta_db is None
-
-
-def test_build_candidate_skips_the_ripple_polish_on_a_one_sided_band(caplog):
-    """PR-L3: on the real JTS3 geometry (tweeter swept from Fc) the shared
-    ripple band clamps to ``[Fc, 2*Fc]``, where the woofer is 20+ dB down its
-    skirt — the summed ripple is the tweeter's own and cannot express the
-    handoff LEVEL."""
-    caplog.set_level(logging.INFO, logger="jasper.audio_measurement.program_analysis")
-    fc_hz = 2000.0
-    woofer_ir, tweeter_ir = _lr_pair_irs(fc_hz, order=4)
-    n_fft = n_fft_for(woofer_ir, tweeter_ir)
-    candidate, _pred = _build_candidate(
-        woofer_ir, tweeter_ir, SR, n_fft, fc_hz, "woofer", "tweeter",
-        _candidate_alignment(), None, **_one_sided_sweeps(fc_hz),
-    )
-    assert candidate.trim_db == candidate.trim_band_average_db
-    assert candidate.trim_db["tweeter"] == pytest.approx(
-        -MIRRORED_HALVES_BIAS_DB, abs=0.1
-    )
-    fields = event_fields(caplog, "program_analysis.ripple_trim_skipped")
-    assert fields["reason"] == "ripple_band_one_sided"
-    assert not event_records(caplog, "program_analysis.ripple_trim_rejected")
+    assert candidate.trim_db["woofer"] == 0.0
+    assert candidate.trim_db["tweeter"] == pytest.approx(-MIRRORED_HALVES_BIAS_DB, abs=0.1)
 
 
 def test_build_candidate_logs_the_level_match_frame_ledger(caplog):
@@ -5449,68 +5246,6 @@ def test_the_sum_prediction_gates_each_branch_as_far_as_its_take(caplog, geometr
         _candidate_alignment(), None, **_one_sided_sweeps(500.0), geometry=geometry,
     )
     assert event_fields(caplog, "program_analysis.branch_level_match")["woofer_band_hz"] == woofer_band_hz
-
-
-@pytest.mark.parametrize("excursion_db", [-4.0, 4.0])
-def test_build_candidate_rejects_a_polish_the_level_gate_could_not_grade(
-    caplog, monkeypatch, excursion_db,
-):
-    """The coupling, and it is the whole point of the guard now."""
-    caplog.set_level(logging.WARNING, logger="jasper.audio_measurement.program_analysis")
-    assert abs(excursion_db) > REALIZED_LEVEL_MATCH_TOLERANCE_DB
-    fc_hz = 2000.0
-    woofer_ir, tweeter_ir = _lr_pair_irs(fc_hz, order=4)
-    n_fft = n_fft_for(woofer_ir, tweeter_ir)
-    monkeypatch.setattr(
-        program_analysis.dispatch,
-        "solve_ripple_optimal_trim",
-        lambda *a, **kw: (
-            kw["seed_trim_db"] + excursion_db, 0.0, kw["seed_trim_db"],
-        ),
-    )
-    candidate, _pred = _build_candidate(
-        woofer_ir, tweeter_ir, SR, n_fft, fc_hz, "woofer", "tweeter",
-        _candidate_alignment(), None, **_straddling_sweeps(fc_hz),
-    )
-    # Rejected: the applied trim falls back to the band-average seed exactly.
-    assert candidate.trim_db == candidate.trim_band_average_db
-    fields = event_fields(caplog, "program_analysis.ripple_trim_rejected")
-    assert fields["tolerance_db"] == str(REALIZED_LEVEL_MATCH_TOLERANCE_DB)
-    assert fields["rejected_delta_db"] == str(excursion_db)
-    # The candidate carries it too — without this the three ways `trim_db` can
-    # equal the seed are indistinguishable downstream.
-    assert candidate.ripple_polish_rejected_delta_db == pytest.approx(excursion_db)
-    # The guard still has real teeth: the scan can reach further than the bound.
-    assert RIPPLE_TRIM_SEARCH_WINDOW_DB > REALIZED_LEVEL_MATCH_TOLERANCE_DB
-
-
-def test_build_candidate_admits_a_polish_the_level_gate_can_grade(
-    caplog, monkeypatch,
-):
-    """The other side of the coupled bound, and the half a one-sided test
-    would miss: a polish INSIDE the tolerance is applied, not rejected."""
-    caplog.set_level(logging.WARNING, logger="jasper.audio_measurement.program_analysis")
-    excursion_db = 2.5
-    assert abs(excursion_db) < REALIZED_LEVEL_MATCH_TOLERANCE_DB
-    fc_hz = 2000.0
-    woofer_ir, tweeter_ir = _lr_pair_irs(fc_hz, order=4)
-    n_fft = n_fft_for(woofer_ir, tweeter_ir)
-    monkeypatch.setattr(
-        program_analysis.dispatch,
-        "solve_ripple_optimal_trim",
-        lambda *a, **kw: (
-            kw["seed_trim_db"] + excursion_db, 0.0, kw["seed_trim_db"],
-        ),
-    )
-    candidate, _pred = _build_candidate(
-        woofer_ir, tweeter_ir, SR, n_fft, fc_hz, "woofer", "tweeter",
-        _candidate_alignment(), None, **_straddling_sweeps(fc_hz),
-    )
-    assert candidate.trim_db["tweeter"] == pytest.approx(
-        candidate.trim_band_average_db["tweeter"] + excursion_db
-    )
-    assert candidate.ripple_polish_rejected_delta_db is None
-    assert not event_records(caplog, "program_analysis.ripple_trim_rejected")
 
 
 # drive-gain invariance — the frame every MEASURE consumer works in
@@ -5604,10 +5339,8 @@ def test_measure_analysis_is_invariant_to_the_programmed_drive_gain():
         _sweep_t_peak_dbfs(even) + DRIVE_GAIN_SKEW_DB, abs=0.01
     )
 
-    # The two level-frame inputs the candidate carries.
+    # The level-frame input the candidate carries.
     for label, even_map, skew_map in (
-        ("trim_band_average_db",
-         even.candidate.trim_band_average_db, skew.candidate.trim_band_average_db),
         ("trim_db", even.candidate.trim_db, skew.candidate.trim_db),
     ):
         assert even_map is not None and skew_map is not None
@@ -5794,10 +5527,10 @@ def test_level_match_frame_agrees_with_the_fit_frame_on_the_jts3_corpus(monkeypa
     fit_gap_db = fit_levels["tweeter"] - fit_levels["woofer"]
     assert fit_gap_db == pytest.approx(L3_RUN5_FIT_FRAME_GAP_DB, abs=0.01)
 
-    trim_gap_db = -candidate.trim_band_average_db["tweeter"]
+    trim_gap_db = -candidate.trim_db["tweeter"]
     assert trim_gap_db - fit_gap_db == pytest.approx(-1.08, abs=0.25)
     # ...and nowhere near the frame that shipped.
-    assert candidate.trim_band_average_db["tweeter"] > L3_RUN5_BROKEN_TRIM_DB + 10.0
+    assert candidate.trim_db["tweeter"] > L3_RUN5_BROKEN_TRIM_DB + 10.0
 
     # The applied trim leaves the MEASURED summed response near as flat as
     # this raw (uncorrected) pair can be: within 1 dB of the best achievable

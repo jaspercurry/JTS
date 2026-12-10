@@ -1085,7 +1085,7 @@ def _linearization_summary(linearization=None, *, analysis=None):
             or {
                 "alignment_confidence": 0.9,
                 "predicted_ripple_db": 1.1,
-                "trim_band_average_db": {"woofer": 0.0, "tweeter": -12.4},
+                "trim_db": {"woofer": 0.0, "tweeter": -12.4},
             },
             source_preset=_preset(),
             role_attenuations_db={"woofer": 0.0, "tweeter": -2.0},
@@ -1458,7 +1458,7 @@ def _run6_measured_candidate(preset):
         ),
         analysis={"epsilon_ppm": 29.924, "predicted_ripple_db": 29.6952,
               "alignment_confidence": 0.82,
-              "trim_band_average_db": {"woofer": 0.0, "tweeter": -12.4}},
+              "trim_db": {"woofer": 0.0, "tweeter": -12.4}},
         source_preset=preset,
         role_attenuations_db={"tweeter": -13.0327, "woofer": 0.0},
         alignment=MeasuredCrossoverAlignment(
@@ -2006,7 +2006,7 @@ def _prior_measured_candidate(preset):
         program_id="prog-prior-1",
         analysis={"epsilon_ppm": 5.0, "predicted_ripple_db": 1.2,
               "alignment_confidence": 0.82,
-              "trim_band_average_db": {"woofer": 0.0, "tweeter": -12.4}},
+              "trim_db": {"woofer": 0.0, "tweeter": -12.4}},
         source_preset=preset,
         role_attenuations_db={"tweeter": -2.0, "woofer": 0.0},
         alignment=MeasuredCrossoverAlignment(

@@ -84,19 +84,6 @@ def analysis_json(analysis: ProgramAnalysis) -> dict[str, Any]:
         "trim_db": (
             {k: round(float(v), 4) for k, v in cand.trim_db.items()} if cand else None
         ),
-        # The band-average seed the ripple-optimal solve started from.
-        # Evidence only, and kept even when it coincides with ``trim_db``.
-        "trim_band_average_db": (
-            {k: round(float(v), 4) for k, v in cand.trim_band_average_db.items()}
-            if cand and cand.trim_band_average_db is not None else None
-        ),
-        # Why the two maps above coincide, when they do: the only field that
-        # says a flatness answer was computed and discarded, and by how much.
-        # ``None`` on the two paths that discarded nothing.
-        "ripple_polish_rejected_delta_db": (
-            round(float(cand.ripple_polish_rejected_delta_db), 4)
-            if cand and cand.ripple_polish_rejected_delta_db is not None else None
-        ),
         "predicted_ripple_db": (
             round(float(cand.predicted_ripple_db), 4) if cand else None
         ),
