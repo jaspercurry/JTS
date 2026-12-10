@@ -944,7 +944,8 @@ def test_the_floor_bound_holds_for_any_band_and_at_its_edge(filters, passbands, 
     assert excinfo.value.reason == reason
 
 
-def _stereo_profile(left_floor_hz: float, right_floor_hz: float, *, reverse: bool) -> dict[str, Any]:
+def _stereo_profile(left: dict[str, Any], right: dict[str, Any], *, reverse: bool) -> dict[str, Any]:
+    """Two cabinets; each tweeter's declaration is the default band with ``left``/``right`` laid over it."""
     def driver(side: str, role: str, **declared: Any) -> dict[str, Any]:
         return {"role": role, "target_id": f"{side}:{role}", **declared}
     drivers = [
@@ -953,9 +954,9 @@ def _stereo_profile(left_floor_hz: float, right_floor_hz: float, *, reverse: boo
                                              "minimum_slope_db_per_octave": 24}])
         for side in ("left", "right")
     ] + [
-        driver(side, "tweeter", measurement_band_hz=[1000, 20000], hard_excitation_band_hz=[900, 22000],
-               recommended_highpass_hz=floor, recommended_highpass_slope_db_per_octave=24)
-        for side, floor in (("left", left_floor_hz), ("right", right_floor_hz))
+        driver(side, "tweeter", **{"measurement_band_hz": [1000, 20000], "hard_excitation_band_hz": [900, 22000],
+                                   "recommended_highpass_slope_db_per_octave": 24, **declared})
+        for side, declared in (("left", left), ("right", right))
     ]
     profile = design_draft_view(build_design_draft(
         _active_topology("stereo", "active_2_way"), manual_settings={"drivers": drivers}))["driver_safety_profile"]
@@ -964,17 +965,32 @@ def _stereo_profile(left_floor_hz: float, right_floor_hz: float, *, reverse: boo
     return profile
 
 
+def _floor(hz: float) -> dict[str, Any]:
+    return {"recommended_highpass_hz": hz}
+
+
+#: The right tweeter declares a floor and no band at all.
+_UNREADABLE_RIGHT = {"recommended_highpass_hz": 3000.0, "measurement_band_hz": None}
+
+
 @pytest.mark.parametrize("reverse", [False, True])
-@pytest.mark.parametrize(("bell_hz", "reason"), [
-    (2900.0, dp.FILTER_OUTSIDE_PASSBAND), (2500.0, dp.FILTER_OUTSIDE_PASSBAND), (8000.0, None),
+@pytest.mark.parametrize(("left", "right", "bell_hz", "band", "reason"), [
+    (_floor(3000.0), _floor(1600.0), 2900.0, (3000.0, 20000.0), dp.FILTER_OUTSIDE_PASSBAND),
+    (_floor(3000.0), _floor(1600.0), 2500.0, (3000.0, 20000.0), dp.FILTER_OUTSIDE_PASSBAND),
+    (_floor(3000.0), _floor(1600.0), 8000.0, (3000.0, 20000.0), None),
+    # A target with no readable band leaves its role with none: the no-band path answers.
+    (_floor(1600.0), _UNREADABLE_RIGHT, 2900.0, None, dp.PASSBAND_UNAVAILABLE),
 ])
-def test_a_roles_band_is_the_band_all_its_targets_share(reverse, bell_hz, reason):
+def test_a_roles_band_is_the_band_all_its_targets_share(reverse, left, right, bell_hz, band, reason):
     """ADR-0462: one chain drives every target of a role, so the band is their shared band."""
-    profile = _stereo_profile(3000.0, 1600.0, reverse=reverse)
+    profile = _stereo_profile(left, right, reverse=reverse)
     passbands = driver_passbands_from_safety_profile(profile)
-    assert passbands["tweeter"] == (3000.0, 20000.0)
-    agreeing = _stereo_profile(1600.0, 1600.0, reverse=reverse)
+    assert passbands.get("tweeter") == band
+    agreeing = _stereo_profile(_floor(1600.0), _floor(1600.0), reverse=reverse)
     assert driver_passbands_from_safety_profile(agreeing) == {"woofer": WOOFER_BAND, "tweeter": TWEETER_BAND}
+    narrower_top = _stereo_profile(_floor(1600.0), {**_floor(1600.0), "measurement_band_hz": [1000, 16000]},
+                                   reverse=reverse)
+    assert driver_passbands_from_safety_profile(narrower_top)["tweeter"] == (1600.0, 16000.0)
     document = _document([_boost(freq=bell_hz, q=30.0, gain=20.0)], {"packet_fingerprint": "fp"})
     args = dict(packet_fingerprint="fp", passbands_hz=passbands, incumbent_filters=None,
                 speaker_roles=SPEAKER_ROLES,

@@ -57,7 +57,9 @@ Three facts set the rule:
    judges boosts alone, as the fit engine does. One rule has one owner.
 4. **A role's band is the band that all its targets share.** The first test now reads, for each
    role, the highest lower edge and the lowest upper edge across the role's targets. One filter
-   chain drives all of them, so a boost must be inside every target's band.
+   chain drives all of them, so a boost must be inside every target's band. When one target's
+   band cannot be read, or the targets share no band, the role has no band, and a boost on it is
+   refused (`driver_passband_unavailable`).
 5. **Both changes only add refusals.** No document that was refused is now accepted. The first
    test's code and its test rows do not change. For a role with one target, or with targets that
    declare the same band, its result does not change either.
