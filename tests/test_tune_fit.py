@@ -42,6 +42,7 @@ from jasper.active_speaker.round_bookkeeping import run_bookkeeping
 from jasper.active_speaker.tuning_calls import BIN, TUNE
 from jasper.audio_measurement.room_limits import admit_boost
 from jasper.cli import tune
+from jasper.cli.tune_fit import ALIGNMENT_BRIEF, _alignment_brief
 from jasper.platform.biquad import PeqFilter, total_positive_boost_db
 
 from tests.active_speaker_fixtures import (
@@ -191,6 +192,7 @@ def test_an_empty_brief_holds_the_defaults_the_help_prints():
     assert fixed and {field: room[field] for field in fixed} == fixed and set(room) == set(BRIEF_FIELDS)
     whole, briefs = driver_brief({}, {"woofer": HELP_VOCABULARY})
     assert {**whole, **briefs["woofer"]} == brief_defaults() and whole == {"trims": "keep"}
+    assert _alignment_brief({}) == {name: default for name, _, default in ALIGNMENT_BRIEF}
 
 
 def test_a_band_outside_the_coverage_fits_nothing_and_says_so(capsys, tmp_path):

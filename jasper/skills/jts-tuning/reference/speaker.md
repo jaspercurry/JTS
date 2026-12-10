@@ -39,17 +39,13 @@ only after a driver moves or is replaced, the cabinet changes, or the crossover
 moves far enough to need it. Leave timing out of a document unless the person
 asked for a new reading or a value; the saved timing carries forward.
 
-- `facts --stage speaker` shows `timing`: the fit of the measured sum, the
-  timing saved when that round was banked (not the timing applied now), their
-  difference, and the verdict with its reason. `status` and the `apply` answer
-  show the applied tune. `timing.next_action`, when present, is a hint, not a
-  call and not a gate.
-
-Start timing from `fit alignment --round <id>`: `source` and `held` say what
-the rule does and why. A margin near the spread means the takes cannot tell the
-polarities apart: measure once more at the mark before you pin. Brief
-`{"use": "fit"}` pins a held fit; `check` then advises. The delay-landscape
-axis is an offset, not a DSP delay: never pin it.
+- `facts --stage speaker` shows `timing`: the fit, the timing saved at banking
+  (`status` shows the applied one), their difference, and the verdict and why.
+  `timing.next_action` is a hint, not a call.
+- Start timing from `fit alignment --round <id>`; `held` says why the rule holds
+  a fit. A margin near the spread cannot tell the polarities apart: measure
+  again at the mark before you pin with `{"use": "fit"}`. The delay-landscape
+  axis is an offset, not a DSP delay.
 - A geometric estimate from driver spacing is a first guess, not a measured
   delay.
 - The null repeats once per period at the corner. Pick the one the geometry

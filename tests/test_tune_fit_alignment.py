@@ -116,7 +116,8 @@ def test_a_held_fit_leaves_the_base_and_use_fit_pins_it_with_the_advisory(capsys
     code, answer = _fit(capsys, made)
     assert code == 0, answer
     assert (answer["alignment"], answer["source"], answer["held"]) == (None, "base", held)
-    words = shlex.split(answer["next"][0]["call"])
+    measure, words = (shlex.split(one["call"]) for one in answer["next"])
+    assert measure[2:4] == ["plan", "--program"]
     assert words[2:4] == ["fit", "alignment"] and json.loads(words[words.index("--brief") + 1]) == {"use": "fit"}
     out = tmp_path / "doc.json"
     code, answer = _fit(capsys, made, "--brief", '{"use": "fit"}', "--out", str(out))
