@@ -243,8 +243,9 @@ def _speaker(draft: Mapping[str, Any], preset: ActiveSpeakerPreset | None,
     # The higher typed minimum of the base's gate and the round's declaration, else the tweeter band's shared low
     # edge; no band, no floor (ADR-0468, ADR-0471).
     tweeter_band = passbands.get("tweeter")
+    floors = driver.driver_protection_floors_from_safety_profile(safety)
     typed = [floor for floor in (declared_protection_floor_hz(preset, "tweeter") if preset else None,
-                                 driver.driver_protection_floors_from_safety_profile(safety).get("tweeter"))
+                                 floors.get("tweeter"))
              if floor]
     topology_bounds: dict[str, Any] = {
         "supported_orders": sorted(topology.SUPPORTED_LR_ORDERS),
@@ -285,6 +286,7 @@ def _speaker(draft: Mapping[str, Any], preset: ActiveSpeakerPreset | None,
             }),
             "bounds": {
                 "passbands_hz": {role: list(band) for role, band in sorted(passbands.items())},
+                "boost_floor_hz": {role: floors.get(role) for role in sorted(passbands)},
                 "passband_scope": driver_format["bounds"]["freq_must_be_inside"],
                 "chain_scope": driver_format["filters_are_a_total"],
                 "trim_pin_scope": driver_format["optional_top_level"]["pinned_trim_db"],
@@ -297,7 +299,7 @@ def _speaker(draft: Mapping[str, Any], preset: ActiveSpeakerPreset | None,
                 "shelf_rule": driver_format["bounds"]["where_a_shelf_may_sit"],
                 "shelf_q": SHELF_Q,
                 "boost_gain_below_protection_floor": {
-                    "floors_hz": driver.driver_protection_floors_from_safety_profile(safety),
+                    "floors_hz": floors,
                     "max_gain_db": SIGNIFICANT_GAIN_DB,
                     "margin_octaves": STOPBAND_GAIN_MARGIN_OCTAVES,
                     "rule": driver_format["bounds"]["boost_gain_below_protection_floor"],
