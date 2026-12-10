@@ -19,6 +19,7 @@ from jasper.platform.control_client import read_output_volume
 
 from .angle_capture import REGIME_BRANCHES, AngleCaptureRequest
 from . import candidate_bank
+from .candidate_parts import named_base
 from .commission_wiring import commissioning_spl_ceiling_db
 from .crossover_v2.conductor_context import published_driver_caps, resolve_conductor_context
 from .crossover_v2.refusal_copy import REASON_PROGRAM_MEASUREMENT_INPUTS_INVALID, CrossoverV2Refused
@@ -69,7 +70,12 @@ def read_preflight_facts(
         if name == BASE_CANDIDATE:
             continue
         try:
-            candidates[name] = candidate_bank.find_banked_candidate(name).candidate
+            # The id status shows for the declared tune is banked here, as a run banks it; a run reads each
+            # candidate by its whole id, so a start of one is not taken.
+            banked = named_base(name)
+            if banked.fingerprint != name:
+                raise candidate_bank.CandidateBankRefusal("not_found", f"no banked candidate is {name}")
+            candidates[name] = banked.candidate
         except candidate_bank.CandidateBankRefusal as exc:
             candidates[name] = PreflightIssue.from_code(exc.code, f"{name}: {exc.detail}")
     swept_floors = [(stop.pose.driver, stop.stimulus["band_hz"][0]) for stop in plan.stops
