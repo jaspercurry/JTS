@@ -716,7 +716,7 @@ def _banked_measure_round(root: Path) -> Path:
     source = bank_measure_round(root / "live")
     session_dir = round_inputs(source).session_dir
     mark_state(session_dir, "applied")
-    return round_bank.bank_round(session_dir, campaign_root=root / "campaigns", state_path=source / "state.json").path
+    return round_bank.bank_round(session_dir, campaign_root=root / "campaigns").path
 
 
 #: The tools whose answers are not views, and one success per answer each

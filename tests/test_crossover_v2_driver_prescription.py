@@ -186,13 +186,11 @@ def _speaker(
     draft: dict[str, Any] | None = _draft(),
     classification: dict[str, Any] | None = None,
     incumbent: dict[str, Any] | None = None,
-    stash: dict[str, Any] | None = None,
-    statefile_config_path: str | None = None,
 ) -> dict[str, Any]:
     """A bundle plus the two per-driver evidence sources, as a packet."""
     # Nested under bank/bundle/ (like a real bank) so a classification write
     # resolves beside the round instead of falling back to the cwd.
-    session, _ = _bundle(tmp_path / "bank" / "bundle")
+    session = _bundle(tmp_path / "bank" / "bundle")
     if classification is None:
         classification = _classification()
     if classification is not False:
@@ -207,23 +205,10 @@ def _speaker(
     if incumbent is not None:
         applied_path = tmp_path / "applied-profile.json"
         applied_path.write_text(json.dumps(applied_profile(incumbent)))
-    state_path = None
-    if stash is not None:
-        state_path = tmp_path / "state.json"
-        state_path.write_text(json.dumps({
-            "kind": "jts_crossover_v2_flow_state",
-            "pre_apply_profile": {"linearization": stash},
-        }))
-    statefile_path = None
-    if statefile_config_path is not None:
-        statefile_path = tmp_path / "camilla-statefile.yml"
-        statefile_path.write_text(f"config_path: {statefile_config_path}\n")
     return build_crossover_evidence_packet(
         session,
         driver_draft_path=draft_path,
-        state_path=state_path,
         applied_profile_path=applied_path,
-        statefile_path=statefile_path,
     )
 
 
@@ -442,10 +427,6 @@ def test_a_missing_draft_is_reported_not_papered_over(tmp_path):
     packet = _speaker(tmp_path, draft=None)
 
     assert (packet["drivers"]["status"], packet["drivers"]["reason"]) == ("unavailable", "source_absent")
-    assert any(
-        entry["field"] == "drivers.passbands_hz"
-        for entry in packet["not_evaluated"]
-    )
 
 
 def test_a_missing_classification_is_reported_not_papered_over(tmp_path):
@@ -1816,7 +1797,7 @@ def test_a_new_class_does_not_bump_the_blend_classs_schema_version(tmp_path):
         _gate as _blend_gate,
     )
 
-    session, _ = _bundle(tmp_path)
+    session = _bundle(tmp_path)
     packet = build_crossover_evidence_packet(session)
 
     assert PRESCRIPTION_SCHEMA_VERSION == 1
@@ -1851,22 +1832,12 @@ def test_the_packet_enumerates_the_incumbent_linearization_a_document_replaces(
     }
 
 
-#: A stash that is NOT what the speaker is playing: one filter where the live
-#: graph carries four, so a count alone says which record answered.
-STASH_TWEETER = [
-    {"biquad_type": "Peaking", "freq": 9000.0, "gain": -9.0, "q": 3.0},
-]
-
-
 @pytest.mark.parametrize("live_profile", (True, False))
-def test_the_incumbent_is_the_applied_profile_never_the_undo_stash(
-    tmp_path, live_profile
-):
-    """The packet describes the GRAPH, and a flow-state stash is not the graph."""
+def test_the_incumbent_is_the_applied_profile(tmp_path, live_profile):
+    """The packet describes the GRAPH the applied profile records."""
     packet = _speaker(
         tmp_path,
         incumbent={"tweeter": INCUMBENT_TWEETER} if live_profile else None,
-        stash={"tweeter": STASH_TWEETER},
     )
 
     block = packet["incumbent"]
@@ -1881,37 +1852,6 @@ def test_the_incumbent_is_the_applied_profile_never_the_undo_stash(
         assert packet_incumbent_linearization(packet) is None
         assert block["identity"]["status"] == "unavailable"
         assert block["linearization"]["from_applied_profile"]["status"] == "unavailable"
-        assert "incumbent" in {
-            entry["field"] for entry in packet["not_evaluated"]
-        }
-
-
-@pytest.mark.parametrize(
-    "statefile_config_path, expected",
-    [
-        ("/var/lib/jasper/x.yml", ""),
-        ("/var/lib/jasper/some-other.yml", "applied_profile_displaced"),
-        (None, None),
-    ],
-    ids=["matches-running-config", "names-a-different-config", "no-statefile-banked"],
-)
-def test_incumbent_identity_carries_applied_profile_displacement(
-    tmp_path, statefile_config_path, expected
-):
-    """The question one layer up from WHICH profile (#2537, #3316): is that
-    profile still what the speaker is PLAYING?
-    """
-    packet = _speaker(
-        tmp_path,
-        incumbent={"tweeter": INCUMBENT_TWEETER},
-        statefile_config_path=statefile_config_path,
-    )
-
-    field = packet["incumbent"]["identity"]["applied_profile_displacement"]
-    if expected is None:
-        assert (field["status"], field["reason"], field["field"]) == ("unavailable", "source_absent", "camilla_statefile")
-    else:
-        assert field == expected
 
 
 def test_a_document_displaces_the_filters_the_graph_is_actually_carrying(tmp_path):
@@ -1919,7 +1859,6 @@ def test_a_document_displaces_the_filters_the_graph_is_actually_carrying(tmp_pat
     packet = _speaker(
         tmp_path,
         incumbent={"tweeter": INCUMBENT_TWEETER},
-        stash={"tweeter": STASH_TWEETER},
     )
 
     prescription = _gate(packet, _document([_cut()], packet))

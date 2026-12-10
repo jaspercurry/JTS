@@ -64,7 +64,7 @@ REPO = Path(__file__).resolve().parents[1]
 BAND = (824.35, 3297.4)
 
 
-def _bundle(tmp_path: Path, *, state: dict[str, Any] | None = None) -> tuple[Path, Path | None]:
+def _bundle(tmp_path: Path) -> Path:
     """A commissioning bundle on disk, in the real tree shape."""
     session = tmp_path / "session"
     round_dir = session / "evidence/v1/artifacts/crossover_v2/cap_TESTONLY"
@@ -85,16 +85,12 @@ def _bundle(tmp_path: Path, *, state: dict[str, Any] | None = None) -> tuple[Pat
             "build_sha": "200d54578",
         },
     }))
-    state_path = None
-    if state is not None:
-        state_path = tmp_path / "state.json"
-        state_path.write_text(json.dumps({"session_id": round_dir.name, **state}))
-    return session, state_path
+    return session
 
 
 @pytest.fixture
 def packet(tmp_path: Path) -> dict[str, Any]:
-    session, _ = _bundle(tmp_path)
+    session = _bundle(tmp_path)
     return build_crossover_evidence_packet(session)
 
 
@@ -129,66 +125,27 @@ def _cut(gain: float = -1.5, freq: float = 1000.0, q: float = 2.0) -> dict[str, 
 # --------------------------------------------------------------------------- #
 
 
-def test_the_packet_names_every_question_this_round_cannot_answer(packet):
-    """The honesty block is the packet's first duty, so it is pinned by field."""
-    fields = {entry["field"] for entry in packet["not_evaluated"]}
-    assert {"lateral_poses[].position_deg", "capture_snr", "vertical_plane_response"} <= fields
-    for entry in packet["not_evaluated"]:
-        assert entry["reason"].strip(), f"{entry['field']} claims absence with no reason"
-
-
-def test_the_vertical_plane_is_disclosed_once_and_refuses_nothing(packet):
-    """Owner ruling, 2026-08-21: the boost door is open on exactly this risk."""
-    stated = [
-        entry for entry in packet["not_evaluated"]
-        if entry["field"] == "vertical_plane_response"
-    ]
-
-    assert len(stated) == 1
-
-
-def test_a_missing_state_file_is_reported_not_papered_over(tmp_path):
-    session, _ = _bundle(tmp_path)
-    packet = build_crossover_evidence_packet(session)
-    assert any(e["field"] == "flow_state" for e in packet["not_evaluated"])
-
-
 @pytest.mark.parametrize("needle", [
     pytest.param("/var/lib/jasper", id="an-absolute-capture-path"),
-    pytest.param("my flat, second bedroom", id="household-authored-prose"),
     pytest.param("should-be-redacted", id="an-identity-field-off-the-allowlist"),
 ])
 def test_the_packet_emits_no_path_no_prose_and_nothing_off_the_allowlist(
     tmp_path, needle
 ):
     """Redaction is an allowlist, so a new upstream field cannot leak by default."""
-    session, state_path = _bundle(tmp_path, state={
-        "household_findings": [{"at": 1.0, "household_copy": "my flat, second bedroom"}],
-        "verify": {"claims": {}},
-    })
+    session = _bundle(tmp_path)
     take = _bank_lateral_walk(session, [0])[0]
     take_path = next(session.rglob(f"positions/{take['take_id']}.json"))
     banked = json.loads(take_path.read_text())
     take_path.write_text(json.dumps({**banked, "wav_path": "/var/lib/jasper/commissioning/take.wav"}))
-    packet = build_crossover_evidence_packet(session, state_path=state_path)
+    packet = build_crossover_evidence_packet(session)
     assert packet["lateral_poses"]["status"] == "available"
     assert needle not in json.dumps(packet)
 
 
-def test_the_packet_reports_what_it_withheld_rather_than_narrowing_silently(tmp_path):
-    session, state_path = _bundle(tmp_path, state={
-        "household_findings": [{"household_copy": "private"}],
-    })
-    packet = build_crossover_evidence_packet(session, state_path=state_path)
-    assert packet["identity"]["redacted_fields"] == [
-        "comparison_set_id"
-    ] or "comparison_set_id" in packet["identity"]["redacted_fields"]
-    assert packet["privacy"]["withheld_state_fields"] == ["household_findings"]
-
-
 def test_two_different_rounds_do_not_share_a_fingerprint(tmp_path):
-    a, _ = _bundle(tmp_path / "a")
-    b, _ = _bundle(tmp_path / "b")
+    a = _bundle(tmp_path / "a")
+    b = _bundle(tmp_path / "b")
     _bank_lateral_walk(b, [0])
     pa = build_crossover_evidence_packet(a)
     pb = build_crossover_evidence_packet(b)
@@ -204,7 +161,7 @@ def test_a_directory_that_is_not_a_bundle_refuses_rather_than_emitting_a_shell(t
 
 def test_two_rounds_in_one_bundle_refuse_rather_than_guess(tmp_path):
     """Picking one would silently grade a proposal against the wrong round."""
-    session, _ = _bundle(tmp_path)
+    session = _bundle(tmp_path)
     (session / "evidence/v1/artifacts/crossover_v2/cap_SECOND").mkdir()
     with pytest.raises(CrossoverEvidencePacketError, match="more than one round"):
         build_crossover_evidence_packet(session)
@@ -268,7 +225,7 @@ def _bank_cloud_sidecar(session: Path) -> Path:
 
 def test_the_packet_carries_the_signed_bearings_a_lateral_walk_banked(tmp_path):
     """The row the packet used to call unanswerable, answered from the bank."""
-    session, _ = _bundle(tmp_path)
+    session = _bundle(tmp_path)
     _bank_lateral_walk(session, [0, 7, -7])
 
     block = build_crossover_evidence_packet(session)["lateral_poses"]
@@ -286,7 +243,7 @@ def test_the_packet_carries_the_signed_bearings_a_lateral_walk_banked(tmp_path):
 
 def test_a_cloud_sidecar_is_never_read_as_a_lateral_pose(tmp_path):
     """Two record shapes in one directory, and the lateral reader takes one."""
-    session, _ = _bundle(tmp_path)
+    session = _bundle(tmp_path)
     _bank_lateral_walk(session, [0, 22])
     _bank_cloud_sidecar(session)
 
@@ -298,26 +255,9 @@ def test_a_cloud_sidecar_is_never_read_as_a_lateral_pose(tmp_path):
     }
 
 
-def test_the_corpus_wide_angle_claim_closes_when_a_walk_was_banked(tmp_path):
-    """"No numeric microphone angle is banked" was false, so it had to go."""
-    session, _ = _bundle(tmp_path)
-    without = {
-        entry["field"]
-        for entry in build_crossover_evidence_packet(session)["not_evaluated"]
-    }
-    assert "lateral_poses[].position_deg" in without
-
-    _bank_lateral_walk(session, [0])
-    with_walk = {
-        entry["field"]
-        for entry in build_crossover_evidence_packet(session)["not_evaluated"]
-    }
-    assert "lateral_poses[].position_deg" not in with_walk
-
-
 def test_a_hand_edited_pose_sidecar_costs_a_sort_order_not_the_packet(tmp_path):
     """The packet never dies over one bad artifact — a bad take is reported."""
-    session, _ = _bundle(tmp_path)
+    session = _bundle(tmp_path)
     _bank_lateral_walk(session, [7])
     round_dir = next((session / "evidence/v1/artifacts/crossover_v2").iterdir())
     bad = round_dir / "positions" / "lateral_99_a01.json"
@@ -341,7 +281,7 @@ def test_a_hand_edited_pose_sidecar_costs_a_sort_order_not_the_packet(tmp_path):
 
 def test_the_packet_reads_a_pose_through_the_index_s_own_accept_rule(tmp_path):
     """One vocabulary for "what is a lateral take", not two."""
-    session, _ = _bundle(tmp_path)
+    session = _bundle(tmp_path)
     _bank_lateral_walk(session, [0, 7])
     assert build_crossover_evidence_packet(session)["lateral_poses"]["status"] == "available"
 
@@ -403,7 +343,7 @@ _DEFAULT_DIAGNOSTIC: dict[str, Any] = {
 
 def test_per_capture_snr_is_published_from_the_rounds_own_banked_takes(tmp_path):
     """The SNR comes out of the bundle, so there is nothing to attribute."""
-    session, _ = _bundle(tmp_path)
+    session = _bundle(tmp_path)
     _bank_take_with_diagnostic(
         session, "measure_01_a01", diagnostic=dict(_DEFAULT_DIAGNOSTIC),
     )
@@ -428,7 +368,7 @@ def test_per_capture_snr_is_published_from_the_rounds_own_banked_takes(tmp_path)
 
 def test_a_banked_take_with_no_snr_still_gets_its_row(tmp_path):
     """The block counts what it does not publish, so it drops nothing quietly."""
-    session, _ = _bundle(tmp_path)
+    session = _bundle(tmp_path)
     _bank_take_with_diagnostic(
         session, "check_01_a01", phase="check",
         diagnostic={"phase": "check", "delay_us": 1.0},
@@ -442,7 +382,7 @@ def test_a_banked_take_with_no_snr_still_gets_its_row(tmp_path):
 
 def test_a_take_that_carried_no_analysis_is_counted_rather_than_hidden(tmp_path):
     """``n_takes_seen`` is every take; the difference is what carried nothing."""
-    session, _ = _bundle(tmp_path)
+    session = _bundle(tmp_path)
     _bank_take_with_diagnostic(session, "measure_01_a01", diagnostic=None)
     _bank_take_with_diagnostic(
         session, "measure_02_a01", diagnostic=dict(_DEFAULT_DIAGNOSTIC),
@@ -458,7 +398,7 @@ def test_a_non_finite_snr_becomes_null_and_names_its_column(tmp_path):
     """A banked take is written with the store's canonical JSON, but a rescan
     of one hand-edited on a laptop CAN carry ``NaN``.
     """
-    session, _ = _bundle(tmp_path)
+    session = _bundle(tmp_path)
     _bank_take_with_diagnostic(session, "measure_01_a01", diagnostic={
         "woofer_snr_db": float("nan"),
         "tweeter_snr_db": 30.0,
@@ -503,7 +443,7 @@ _REAL_SNR_COLUMNS: dict[str, Any] = {
 
 
 def test_every_snr_figure_says_which_kind_of_uncertainty_it_is_not(tmp_path):
-    session, _ = _bundle(tmp_path)
+    session = _bundle(tmp_path)
     _bank_take_with_diagnostic(session, "measure_01_a01", diagnostic={
         "phase": "measure", "delay_us": 421.0, **_REAL_SNR_COLUMNS,
     })
@@ -528,7 +468,7 @@ def test_an_undeclared_snr_shape_is_named_rather_than_travelling_unlabelled(
     tmp_path,
 ):
     """The enrichment rule is checkable because the block reports its own gaps."""
-    session, _ = _bundle(tmp_path)
+    session = _bundle(tmp_path)
     _bank_take_with_diagnostic(session, "measure_01_a01", diagnostic={
         "woofer_snr_db": 30.0, "thermal_snr_margin_db": 4.0,
     })
@@ -543,16 +483,13 @@ def test_a_round_whose_takes_carry_no_analysis_says_so_rather_than_looking_empty
     tmp_path,
 ):
     """An absence with the count behind it, never a bare empty list."""
-    session, _ = _bundle(tmp_path)
+    session = _bundle(tmp_path)
     _bank_take_with_diagnostic(session, "measure_01_a01", diagnostic=None)
 
     packet = build_crossover_evidence_packet(session)
 
     assert (packet["capture_snr"]["status"], packet["capture_snr"]["reason"]) == ("unavailable", "field_null")
     assert packet["capture_snr"]["n_takes_seen"] == 1
-    stated = [e for e in packet["not_evaluated"] if e["field"] == "capture_snr"]
-    assert len(stated) == 1
-    assert stated[0]["reason"] == packet["capture_snr"]["detail"]
 
 
 # --------------------------------------------------------------------------- #

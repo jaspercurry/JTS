@@ -12,12 +12,11 @@ reads, plus the bookkeeping views the round-view table declares::
 
     <campaign-root>/<round-id>/
       bundle/<session-id>/...    the live session bundle, hard-linked
-      state.json                 crossover-v2 flow state (optional)
       design-draft.json          active-speaker design draft (optional)
       applied-profile.json       applied baseline profile SSOT (optional)
       repeat-floor.json          measured repeat floor SSOT (optional)
       declared-geometry.json     declared rig geometry SSOT (optional)
-      provenance.json            when it was banked, off which build
+      provenance.json            when it was banked, its session, its views
 
 ``provenance.json``'s key set is owned here. Nothing here evicts — the
 campaign store is operator-pruned.
@@ -38,7 +37,6 @@ from __future__ import annotations
 import errno
 import json
 import logging
-from contextlib import suppress
 import os
 import re
 import shutil
@@ -47,12 +45,11 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, NamedTuple
 
 from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable, unavailable
-from jasper.platform.atomic_io import advisory_file_lock, atomic_write_json
+from jasper.platform.atomic_io import advisory_file_lock
 from jasper.platform.id_prefix import ID_AMBIGUOUS, ambiguity, ids_named
 from jasper.platform.log_event import log_event
-from jasper.platform.paths import camilla_statefile
 
-from .bundles import _UNFINISHED_STATES, _detect_build_sha
+from .bundles import _UNFINISHED_STATES
 from .candidate_bank import _directories, campaign_root as candidate_campaign_root
 
 # The first-char class excludes ".", so it rejects ".", ".." and any
@@ -99,15 +96,12 @@ class RoundBankError(Exception):
 
 
 def _ssot_documents(
-    session_dir: Path,
-    state_path: Path | None,
     design_draft_path: Path | None,
     applied_profile_path: Path | None,
     repeat_floor_path: Path | None,
     declared_geometry_path: Path | None,
-    statefile_path: Path | None,
 ) -> tuple[tuple[str, Path | None], ...]:
-    """``(banked filename, source path)`` for the six documents beside the
+    """``(banked filename, source path)`` for the four documents beside the
     bundle, defaulting to each document's own on-box SSOT path.
 
     Both halves are the ones ``round_inputs``, the reader that opens them,
@@ -116,9 +110,6 @@ def _ssot_documents(
     from .crossover_v2 import round_inputs as reader  # lazy: reader imports this module
 
     return (
-        (reader.STATE_FILENAME, reader.matching_state_path(
-            session_dir, state_path or reader.STATE_DEFAULT_PATH,
-        )[0]),
         (
             reader.DESIGN_DRAFT_FILENAME,
             design_draft_path or reader.DRIVERS_DEFAULT_PATH,
@@ -135,7 +126,6 @@ def _ssot_documents(
             reader.DECLARED_GEOMETRY_FILENAME,
             declared_geometry_path or reader.DECLARED_GEOMETRY_DEFAULT_PATH,
         ),
-        (reader.STATEFILE_FILENAME, camilla_statefile(statefile_path)),
     )
 
 
@@ -212,12 +202,10 @@ def bank_round(
     *,
     campaign_root: Path | None = None,
     view_runner: Callable[..., dict[str, Any]] | None = None,
-    state_path: Path | None = None,
     design_draft_path: Path | None = None,
     applied_profile_path: Path | None = None,
     repeat_floor_path: Path | None = None,
     declared_geometry_path: Path | None = None,
-    statefile_path: Path | None = None,
 ) -> BankedRound:
     """Bank one live session bundle and its SSOT documents into the campaign home.
 
@@ -227,15 +215,14 @@ def bank_round(
 
     Returns the banked round directory and the ``provenance.json`` payload
     written beside the bundle: when it was banked, which session it came from,
-    and the installed build's SHA (``None`` with ``git_absent`` when the box
-    records none).
+    and the views its bookkeeping ran.
 
     Raises :class:`RoundBankError` with ``reason`` :data:`REASON_NOT_A_BUNDLE`,
     :data:`REASON_SESSION_UNFINISHED` (banking an ``open``/``proposal_ready``
     session would claim its round id mid-flight, and an id is never re-banked)
     or :data:`REASON_ALREADY_BANKED` — a banked round is never overwritten. An
-    SSOT document that was absent is named in ``provenance.json``'s
-    ``missing``: a partially banked round is a normal thing to read.
+    absent SSOT document is not banked: a partially banked round is a normal
+    thing to read.
 
     A filesystem failure is not a refusal: the :class:`OSError` propagates, so
     the CLI exits on its filesystem-failure code rather than telling the
@@ -269,13 +256,10 @@ def bank_round(
         raise RoundBankError(REASON_ALREADY_BANKED, f"{target} is already banked")
 
     documents = _ssot_documents(
-        session_dir,
-        state_path,
         design_draft_path,
         applied_profile_path,
         repeat_floor_path,
         declared_geometry_path,
-        statefile_path,
     )
     target.mkdir(parents=True)
     banked = False
@@ -285,29 +269,20 @@ def bank_round(
             target / "bundle" / session_dir.name,
             copy_function=_link_or_copy,
         )
-        missing: list[str] = []
         for name, source in documents:
             if source is not None and source.is_file():
                 shutil.copy2(source, target / name)
-            else:
-                missing.append(name)
         manifest, views = _bookkeeping(
             target, target / "bundle" / session_dir.name, view_runner,
         )
         from .round_packet import write_round_packet  # lazy: packet imports this banker
 
         write_round_packet(target, manifest, views)
-        sha = _detect_build_sha()
         provenance: dict[str, Any] = {
             "banked_at_utc": datetime.now(timezone.utc).strftime(
                 "%Y-%m-%dT%H:%M:%SZ"
             ),
             "session_id": session_id,
-            "source": "on-box",
-            "installed_sha": sha,
-            "git_absent": sha is None,
-            "missing": missing,
-            "manifest": manifest,
             "views": views,
         }
         (target / "provenance.json").write_text(
@@ -324,8 +299,6 @@ def bank_round(
 
 def finish_round(bundle: Path) -> tuple[BankedRound | None, Exception | None]:
     from .crossover_v2.refusal_copy import exception_detail  # lazy: banking-only measurement imports
-    from .crossover_v2.round_inputs import round_artifact_dir  # lazy: banking-only evidence imports
-    from .run_manifest import RUN_MANIFEST_FILENAME  # lazy: banking-only evidence imports
     from .round_bookkeeping import run_bookkeeping  # lazy: banking-only view analysis
 
     try:
@@ -335,11 +308,6 @@ def finish_round(bundle: Path) -> tuple[BankedRound | None, Exception | None]:
     except (OSError, ValueError, RoundBankError, EvidenceUnavailable) as exc:
         detail = exception_detail(exc)
         log_event(logging.getLogger(__name__), "active_speaker.round_packet_save_failed", level=logging.ERROR, detail=detail)
-        with suppress(OSError, ValueError):
-            artifacts, _ = round_artifact_dir(bundle)
-            if artifacts:
-                path = artifacts / RUN_MANIFEST_FILENAME
-                atomic_write_json(path, {**json.loads(path.read_text()), "packet_error_detail": detail})
         return None, exc
 
 

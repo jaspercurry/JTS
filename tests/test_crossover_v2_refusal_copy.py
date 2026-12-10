@@ -150,8 +150,7 @@ _BASE_SET = {"set_id": "a", "base": True, "capture_basis": {}}
 
 #: Codes a gap or a refusal forwards through a variable: no raise site names them, so the scan below cannot see them.
 _FORWARDED_CODES = {
-    evidence_packet.NO_CANDIDATE_TAKES, evidence_packet.REPEAT_FLOOR_UNMEASURED,
-    evidence_packet.REPEAT_FLOOR_UNREADABLE, evidence_packet.REPEAT_FLOOR_UNUSABLE,
+    evidence_packet.NO_CANDIDATE_TAKES,
     offline_reads.FIELD_MALFORMED, offline_reads.SOURCE_UNREADABLE, intervention.NonFiniteTrimError.refusal_reason,
     # A run with no base set, and one with two.
     *(incumbent_room(None, {"sets": sets})[1] for sets in ([], [_BASE_SET, {**_BASE_SET, "set_id": "b"}])),

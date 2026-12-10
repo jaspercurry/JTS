@@ -28,27 +28,6 @@ def gate_fields(curve: Mapping[str, Any] | None) -> dict[str, Any]:
             "trusted_floor_hz": finite_float(f_trusted_floor_hz(window / 1000)) if window is not None else None}
 
 
-def _decision(contract: Mapping[str, Any]) -> str:
-    schema = contract.get("schema", {})
-    fields: dict[str, Any] = {}
-
-    def visit(node: Mapping[str, Any], path: str) -> None:
-        constraints = {key: node[key] for key in ("enum", "const", "minimum", "maximum", "maxItems") if key in node}
-        if constraints:
-            fields[path] = constraints
-        for name, child in node.get("properties", {}).items():
-            visit(child, f"{path}.{name}" if path else name)
-        for key, suffix in (("items", "[]"), ("additionalProperties", ".*")):
-            if isinstance(node.get(key), Mapping):
-                visit(node[key], path + suffix)
-
-    visit(schema, "")
-    bounds = {key: value if len(json.dumps(value)) < 350 else "see packet.json limits"
-              for key, value in contract.get("bounds", {}).items()}
-    return json.dumps({"required": schema.get("required", []), "fields": fields, "bounds": bounds}, separators=(",", ":"))
-
-
-
 def _pose_token(pose: Mapping[str, Any]) -> str:
     if pose.get("kind") == "seat":
         return str(pose.get("name") or pose.get("id") or f"seat{tuple(pose.get('seat_offset_m') or ())}")
@@ -116,14 +95,6 @@ def packet_index(packet: Mapping[str, Any], target: Path, manifest: Mapping[str,
     """The round's readable index; its tools are :func:`~.round_catalog.round_calls` that need nothing else."""
     commands = [tune_call("view", "--round", str(target)), *(shlex.join(call["argv"]) for call in round_calls(target, manifest)
                                            if not call["needs"])]
-    decisions: dict[str, dict[str, list[str]]] = {}
-    for set_id, limits in packet["limits"].items():
-        if limits.get("status") == "unavailable" and "schema" not in limits:
-            decisions.setdefault("unavailable", {}).setdefault(limits["reason"], []).append(set_id)
-        sections = {"decision": limits} if "schema" in limits else limits
-        for name, contract in sections.items():
-            if isinstance(contract, Mapping) and "schema" in contract:
-                decisions.setdefault(name, {}).setdefault(_decision(contract), []).append(set_id)
     # A take whose program never played has no record, so no pose (ADR-0395 §7).
     poses = list(dict.fromkeys(_pose_token(t["pose"]) for group in packet["sets"] for t in group["takes"] if t["pose"]))
     lines = [f"# {packet['round_id']} · {packet['preset']}",
@@ -166,9 +137,6 @@ def packet_index(packet: Mapping[str, Any], target: Path, manifest: Mapping[str,
     lines += list(dict.fromkeys(f"retakes: {take['take_id']} {fault}"
                                for group in packet["sets"] for take in group["takes"]
                                if not take["selected"] and (fault := take["fault"])))
-    lines.append("## Decisions")
-    lines += [f"{name}: " + "; ".join(f"sets {', '.join(ids)}: {summary}" for summary, ids in values.items())
-              for name, values in decisions.items()]
     takes = {(group["set_id"], take["take_id"], take["role"]): take for group in packet["sets"]
              for take in group["takes"] if take["selected"]}
     by_role: dict[str, list[Mapping[str, Any]]] = {}

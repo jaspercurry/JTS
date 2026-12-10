@@ -6,8 +6,6 @@
 
 from __future__ import annotations
 
-from jasper.web import correction_crossover_v2_state as v2state
-
 import asyncio
 from dataclasses import replace
 import errno
@@ -37,7 +35,7 @@ from jasper.audio_measurement.evidence_reasons import (
     CAPTURE_UNREADABLE_SIDECAR, TAKE_CURVES_NOT_BANKED, EvidenceUnavailable, unavailable,
 )
 from jasper.active_speaker.crossover_v2.round_inputs import (
-    CAPTURE_STATE_FILENAME, RoundSetRefused, RoundViewsError, packet_purposes, resolve_set, round_artifact_dir,
+    RoundSetRefused, RoundViewsError, packet_purposes, resolve_set, round_artifact_dir,
     round_inputs,
 )
 from jasper.active_speaker.crossover_v2.round_views import load_banked_round
@@ -64,11 +62,11 @@ from tests.test_active_speaker_measured_crossover_candidate import _candidate, _
 from tests.test_crossover_v2_driver_prescription import _draft
 
 
-def _live_session(tmp_path: Path, *, state: str = "applied") -> tuple[Path, Path]:
+def _live_session(tmp_path: Path, *, state: str = "applied") -> Path:
     source = bank_measure_round(tmp_path / "live")
     session_dir = round_inputs(source).session_dir
     mark_state(session_dir, state)
-    return session_dir, source / "state.json"
+    return session_dir
 
 
 def _ssot(tmp_path: Path, *, present: bool, absent: str = "") -> dict[str, Path]:
@@ -77,7 +75,6 @@ def _ssot(tmp_path: Path, *, present: bool, absent: str = "") -> dict[str, Path]
         "applied_profile_path": tmp_path / "ssot" / "applied_profile.json",
         "repeat_floor_path": tmp_path / "ssot" / "repeat_floor.json",
         "declared_geometry_path": tmp_path / "ssot" / "declared_geometry.json",
-        "statefile_path": tmp_path / "ssot" / "statefile.yml",
     }
     if present:
         for key, path in paths.items():
@@ -90,19 +87,16 @@ def _ssot(tmp_path: Path, *, present: bool, absent: str = "") -> dict[str, Path]
 
 @pytest.mark.parametrize("present, absent, missing", [
     (True, "", []),
-    (False, "", ["design-draft.json", "applied-profile.json", "repeat-floor.json",
-                 "declared-geometry.json", "camilla-statefile.yml"]),
+    (False, "", ["design-draft.json", "applied-profile.json", "repeat-floor.json", "declared-geometry.json"]),
     (True, "repeat_floor_path", ["repeat-floor.json"]),
     (True, "declared_geometry_path", ["declared-geometry.json"]),
-    (True, "statefile_path", ["camilla-statefile.yml"]),
 ])
 def test_banked_tree_is_the_one_round_views_reads(tmp_path, present, absent, missing):
-    session_dir, state_path = _live_session(tmp_path)
+    session_dir = _live_session(tmp_path)
 
     banked = bank_round(
         session_dir,
         campaign_root=tmp_path / "campaigns",
-        state_path=state_path,
         **_ssot(tmp_path, present=present, absent=absent),
     )
 
@@ -112,16 +106,13 @@ def test_banked_tree_is_the_one_round_views_reads(tmp_path, present, absent, mis
     assert load_banked_round(banked.path).session_dir == round_inputs(banked.path).session_dir
     provenance = json.loads((banked.path / "provenance.json").read_text())
     assert provenance == banked.provenance
-    assert provenance["source"] == "on-box"
     assert provenance["session_id"] == session_dir.name
-    assert provenance["missing"] == missing
+    assert provenance["banked_at_utc"].endswith("Z")
     for name in (
-        "state.json",
         "design-draft.json",
         "applied-profile.json",
         "repeat-floor.json",
         "declared-geometry.json",
-        "camilla-statefile.yml",
     ):
         assert (banked.path / name).is_file() is (name not in missing)
 
@@ -129,50 +120,24 @@ def test_banked_tree_is_the_one_round_views_reads(tmp_path, present, absent, mis
 def test_a_take_banked_before_its_pose_kind_is_named_and_the_round_still_banks(tmp_path):
     """The stored evidence is best-effort: it names the field the take lacks,
     and does not unwind the round (#2902)."""
-    session_dir, state_path = _live_session(tmp_path)
+    session_dir = _live_session(tmp_path)
     take = next(session_dir.rglob("positions/lateral_*.json"))
     take.write_text(json.dumps({key: value for key, value in json.loads(take.read_text()).items() if key != "pose_kind"}))
 
     banked = bank_round(
         session_dir,
         campaign_root=tmp_path / "campaigns",
-        state_path=state_path,
         **_ssot(tmp_path, present=False),
     )
 
     packet = json.loads((banked.path / "packet.json").read_text())
-    assert [(row["reason"], row["detail"]["field"]) for row in packet["unavailable"]
-            if row["artifact"] == "evidence"] == [(TAKE_CURVES_NOT_BANKED, "pose_kind")]
-
-
-@pytest.mark.parametrize(
-    "sha, git_absent", [("abc1234", False), (None, True)], ids=["sha", "no-sha"]
-)
-def test_provenance_records_the_installed_build_or_says_it_cannot(
-    tmp_path, monkeypatch, sha, git_absent
-):
-    session_dir, state_path = _live_session(tmp_path)
-    monkeypatch.setattr(
-        "jasper.active_speaker.round_bank._detect_build_sha", lambda: sha
-    )
-
-    banked = bank_round(
-        session_dir,
-        campaign_root=tmp_path / "campaigns",
-        state_path=state_path,
-        **_ssot(tmp_path, present=False),
-    )
-
-    assert banked.provenance["installed_sha"] == sha
-    assert banked.provenance["git_absent"] is git_absent
-    assert banked.provenance["banked_at_utc"].endswith("Z")
+    assert packet[EVIDENCE_KEY] is None
 
 
 def test_a_banked_round_is_never_overwritten(tmp_path):
-    session_dir, state_path = _live_session(tmp_path)
+    session_dir = _live_session(tmp_path)
     kwargs = {
         "campaign_root": tmp_path / "campaigns",
-        "state_path": state_path,
         **_ssot(tmp_path, present=False),
     }
     first = bank_round(session_dir, **kwargs)
@@ -182,11 +147,11 @@ def test_a_banked_round_is_never_overwritten(tmp_path):
 
 
 def test_a_round_its_bookkeeping_refuses_leaves_no_half_built_round(tmp_path):
-    session_dir, state_path = _live_session(tmp_path)
+    session_dir = _live_session(tmp_path)
     write_manifest(session_dir, program="close/woofer")
 
     with pytest.raises(measurement_programs.UnknownPresetError):
-        bank_round(session_dir, campaign_root=tmp_path / "campaigns", state_path=state_path)
+        bank_round(session_dir, campaign_root=tmp_path / "campaigns")
 
     assert not any((tmp_path / "campaigns").iterdir())
 
@@ -206,62 +171,25 @@ def test_a_directory_that_is_not_a_bundle_is_refused(tmp_path):
 def test_an_unfinished_session_is_refused_rather_than_claiming_its_round_id(
     tmp_path, state
 ):
-    session_dir, state_path = _live_session(tmp_path, state=state)
+    session_dir = _live_session(tmp_path, state=state)
 
     with pytest.raises(RoundBankError) as excinfo:
         bank_round(
-            session_dir, campaign_root=tmp_path / "campaigns", state_path=state_path
+            session_dir, campaign_root=tmp_path / "campaigns"
         )
 
     assert excinfo.value.reason == REASON_SESSION_UNFINISHED
     assert not (tmp_path / "campaigns").exists()
 
 
-@pytest.mark.parametrize("snapshot", [True, False])
-def test_delayed_bank_preserves_capture_state_without_borrowing_a_later_round(
-    tmp_path, monkeypatch, snapshot,
-):
-
-    session, state_path = _live_session(tmp_path)
-    calibration = {"measure": {"calibration_id": "capture-1"}}
-    if snapshot:
-        monkeypatch.setattr("jasper.active_speaker.bundles.sessions_dir", lambda: session.parent)
-        from tests.crossover_v2_fixtures import FakeSeams, _conductor
-
-        conductor = _conductor(FakeSeams())
-        conductor.session_id = "capture-1"
-        v2state.set_state_path_for_tests(state_path)
-        try:
-            v2state.persist_conductor_state(conductor, failure_code=None, evidence={
-                "bundle_session_id": session.name, "calibration": calibration})
-        finally:
-            v2state.set_state_path_for_tests(None)
-        assert json.loads((session / CAPTURE_STATE_FILENAME).read_text())["session_id"] == "capture-1"
-    state_path.write_text(json.dumps({
-        "session_id": "capture-B", "verify": {"outcome": "fail"},
-        "evidence": {"calibration": {"measure": {"calibration_id": "capture-B"}}},
-    }))
-    banked = bank_round(session, campaign_root=tmp_path / "campaigns", state_path=state_path)
-    packet = load_banked_round(banked.path).packet
-    assert packet["session"]["capture_session_id"] == "capture-1"
-    assert ("state.json" in banked.provenance["missing"]) is not snapshot
-
-    def banked_calibration():
-        state = round_inputs(banked.path).state_path
-        return json.loads(state.read_text())["evidence"]["calibration"] if state else {}
-
-    assert banked_calibration() == (calibration if snapshot else {})
-    (banked.path / "state.json").write_text(state_path.read_text())
-    assert banked_calibration() == (calibration if snapshot else {})
-
 @pytest.mark.parametrize("fallback", [None, errno.EXDEV, errno.EPERM, errno.EACCES])
 def test_banking_hard_links_the_bundle_and_copies_where_a_link_is_refused(tmp_path, monkeypatch, fallback):
-    session, state = _live_session(tmp_path / "live")
+    session = _live_session(tmp_path / "live")
     if fallback:
         def denied(*args, **kwargs):
             raise OSError(fallback, "link unavailable")
         monkeypatch.setattr("jasper.active_speaker.round_bank.os.link", denied)
-    bank = bank_round(session, campaign_root=tmp_path / "bank", state_path=state, **_ssot(tmp_path, present=False))
+    bank = bank_round(session, campaign_root=tmp_path / "bank", **_ssot(tmp_path, present=False))
     bundle = round_inputs(bank.path).session_dir
     for source in session.rglob("*"):
         if source.is_file():
@@ -272,18 +200,17 @@ def test_banking_hard_links_the_bundle_and_copies_where_a_link_is_refused(tmp_pa
 
 @pytest.mark.parametrize("view,reason", [("unregistered-view", "verb_not_registered"), ("compare", "inputs_required")])
 def test_bookkeeping_unavailable_does_not_fail_the_bank(tmp_path, monkeypatch, view, reason):
-    session, state = _live_session(tmp_path)
+    session = _live_session(tmp_path)
     artifacts, _ = round_artifact_dir(session)
     (artifacts / RUN_MANIFEST_FILENAME).write_text(json.dumps({"preset": "room/seat", "run_id": session.name}))
     monkeypatch.setattr(round_view_artifacts, "bookkeeping_views", lambda program, **kwargs: ((view, False, False),))
-    banked = bank_round(session, campaign_root=tmp_path / "campaigns", state_path=state, view_runner=run_bookkeeping)
+    banked = bank_round(session, campaign_root=tmp_path / "campaigns", view_runner=run_bookkeeping)
     assert banked.provenance["views"] == [{"view": view, "status": "unavailable", "reason": reason}]
-    assert Path(banked.provenance["manifest"]).is_file()
 
 
 @pytest.mark.parametrize("real_set", [False, True])
 def test_bank_keeps_an_aggregate_view_beside_timing_evidence(tmp_path, real_set):
-    session, state = _live_session(tmp_path)
+    session = _live_session(tmp_path)
     groups = [{"set_id": "timing", "capture_basis": {"graph_scope": "timing"}, "takes": []}]
     if real_set:
         groups.append({"set_id": "speaker", "capture_basis": {"graph_scope": "drivers"}, "takes": []})
@@ -295,7 +222,7 @@ def test_bank_keeps_an_aggregate_view_beside_timing_evidence(tmp_path, real_set)
         assert resolve_set(round_inputs(target), set_id).set_id == "speaker"
         return {"view": view, "status": "written"}
 
-    banked = bank_round(session, campaign_root=tmp_path / "bank", state_path=state, view_runner=run if real_set else None)
+    banked = bank_round(session, campaign_root=tmp_path / "bank", view_runner=run if real_set else None)
     assert calls == ([None] if real_set else [])
     answer = {"status": "written"} if real_set else {"status": "unavailable", "reason": "view_runner_unavailable"}
     assert banked.provenance["views"] == [{"view": "frequency", **answer}]
@@ -311,9 +238,9 @@ def test_bank_keeps_an_aggregate_view_beside_timing_evidence(tmp_path, real_set)
     ("bass", ("bass", "frequency")),
 ])
 def test_bank_runs_the_programs_registered_views(tmp_path, capsys, purpose, expected):
-    session, state = _live_session(tmp_path)
+    session = _live_session(tmp_path)
     write_manifest(session, program=purpose)
-    banked = bank_round(session, campaign_root=tmp_path / "campaigns", state_path=state, view_runner=run_bookkeeping)
+    banked = bank_round(session, campaign_root=tmp_path / "campaigns", view_runner=run_bookkeeping)
     views = banked.provenance["views"]
     assert tuple(row["view"] for row in views) == expected
     for row in views:
@@ -342,7 +269,6 @@ def test_bank_fans_out_views_with_the_base(tmp_path, request, capsys, purpose, b
     trials = [group for group in groups if not group["base"]]
     if purpose == "rear/seat":
         session, _, _, bank = request.getfixturevalue("summed_capture_bundle")
-        state = None
         for group in groups:
             records = []
             for index, pose in enumerate(measurement_programs.preset("rear/seat").poses):
@@ -355,7 +281,7 @@ def test_bank_fans_out_views_with_the_base(tmp_path, request, capsys, purpose, b
             group.update(manifest_set(records, set_id=group["set_id"]))
         mark_state(session, "applied")
     else:
-        session, state = _live_session(tmp_path)
+        session = _live_session(tmp_path)
     write_manifest(session, program=purpose, groups=groups)
     calls = []
 
@@ -364,7 +290,7 @@ def test_bank_fans_out_views_with_the_base(tmp_path, request, capsys, purpose, b
         return (run_bookkeeping(view, target, set_id=set_id, incumbent=incumbent) if purpose == "rear/seat"
                 else {"view": view, "status": "written"})
 
-    banked = bank_round(session, campaign_root=tmp_path / "bank", state_path=state, view_runner=run)
+    banked = bank_round(session, campaign_root=tmp_path / "bank", view_runner=run)
     if purpose == "speaker":
         assert calls == [("frequency", None, None)]
     else:
@@ -450,7 +376,7 @@ def test_every_bookkeeping_view_writes_from_one_run(tmp_path, monkeypatch, reque
 
 @pytest.mark.parametrize("purpose", ["room", "bass"])
 @pytest.mark.parametrize("failed", [False, True])
-def test_packet_keeps_program_analysis_views_limits_and_series_stats(tmp_path, request, purpose, failed):
+def test_packet_keeps_program_analysis_views_and_series_stats(tmp_path, request, purpose, failed):
     if purpose == "room":
         source = bank_seat_round(tmp_path / "source")
     else:
@@ -468,8 +394,7 @@ def test_packet_keeps_program_analysis_views_limits_and_series_stats(tmp_path, r
                 return {**answer, "status": "unavailable", "reason": "analysis_fixture_unavailable"}
         return answer
 
-    banked = bank_round(inputs.session_dir, campaign_root=tmp_path / "bank", state_path=inputs.state_path,
-                        view_runner=views, **_ssot(tmp_path, present=False))
+    banked = bank_round(inputs.session_dir, campaign_root=tmp_path / "bank", view_runner=views, **_ssot(tmp_path, present=False))
     packet = json.loads((banked.path / "packet.json").read_text())
     assert packet["preset"] == purpose and packet["fits"] == []
     assert packet["bass" if purpose == "room" else "room"] == []
@@ -485,7 +410,6 @@ def test_packet_keeps_program_analysis_views_limits_and_series_stats(tmp_path, r
         entry, = packet[purpose]
         assert entry == {**{key: value for key, value in document.items() if purpose != "room" or key != "limits"},
                          "set_id": packet["sets"][0]["set_id"], "out": pointer["out"]}
-        assert entry["set_id"] in packet["limits"]
         if purpose == "room":
             assert entry["room_median_sha256"] == document["room_median_sha256"]
             assert entry["median"]["ceiling_hz"] == document["median"]["ceiling_hz"]
@@ -501,22 +425,17 @@ def test_packet_keeps_program_analysis_views_limits_and_series_stats(tmp_path, r
     assert all(candidates.values())
     assert len(packet["series"]) == (7 if purpose == "room" else 1)
     for series in packet["series"]:
-        assert series["set_id"] in packet["limits"]
         assert series["candidate_id"] == candidates[series["set_id"]]
         assert series["stats"]["flatness_rms_db"]["value"] < 0.5
         assert abs(series["stats"]["tilt_db_per_decade"]["value"]) < 0.5
         assert series["stats"]["band_means_db"] and series["stats"]["low_end_means_db"]
         if purpose == "room":
             assert series["pose"]["kind"] == "seat"
-    if purpose == "room":
-        limits, = packet["limits"].values()
-        assert limits["bounds"]["freqs_hz"] and limits["advisory_thresholds"]["taper_knee_hz"] is not None
-        assert len(limits["advisory_thresholds"]["cut_floor_db"]) == len(limits["bounds"]["freqs_hz"])
     index = (banked.path / INDEX_FILENAME).read_text().splitlines()
     assert f"Fingerprint: {packet['packet_fingerprint']}" in index
     for series in packet["series"]:
         assert any(f"candidate {series['candidate_id']}; set {series['set_id']}; take {series['take_id']}" in line for line in index)
-    heads = ("Measured:", "Applied:", "Result:", "## Decisions", "decision:", "gate ", "series ",
+    heads = ("Measured:", "Applied:", "Result:", "gate ", "series ",
              "## Artifacts", "## Tools", "Fingerprint:")
     positions = [next(i for i, line in enumerate(index) if line.startswith(head)) for head in heads]
     assert positions == sorted(positions)
@@ -531,8 +450,7 @@ def test_a_one_set_bass_round_is_re_run_where_the_bank_filed_its_view(tmp_path, 
     write_manifest(source, program="bass", probe=probe)
     inputs = round_inputs(source)
     mark_state(inputs.session_dir, "applied")
-    banked = bank_round(inputs.session_dir, campaign_root=tmp_path / "bank", state_path=inputs.state_path,
-                        view_runner=run_bookkeeping, **_ssot(tmp_path, present=False))
+    banked = bank_round(inputs.session_dir, campaign_root=tmp_path / "bank", view_runner=run_bookkeeping, **_ssot(tmp_path, present=False))
     set_id = resolve_set(round_inputs(banked.path)).set_id
     filed, = (Path(row["out"]) for row in json.loads((banked.path / "packet.json").read_text())["artifacts"]["bass_views"])
     for flags in ([], ["--set", set_id]):
@@ -546,8 +464,8 @@ def test_a_round_answers_with_the_packet_its_bank_stored(tmp_path, monkeypatch, 
     nothing rebuilds a banked round's packet (ADR-0371): one whose packet.json
     holds no evidence refuses by that key (ADR-0383), and so does one another
     packet schema wrote (#2902)."""
-    session, state = _live_session(tmp_path)
-    banked = bank_round(session, campaign_root=tmp_path / "campaigns", state_path=state)
+    session = _live_session(tmp_path)
+    banked = bank_round(session, campaign_root=tmp_path / "campaigns")
     path = banked.path / "packet.json"
     packet = json.loads(path.read_text())
     monkeypatch.setattr(evidence_packet, "build_crossover_evidence_packet", Mock(side_effect=AssertionError))
@@ -579,10 +497,10 @@ def test_a_round_answers_with_the_packet_its_bank_stored(tmp_path, monkeypatch, 
 @pytest.mark.parametrize("stale", [False, True], ids=["current", "stale"])
 def test_a_banked_round_says_whether_its_stored_contracts_are_current(tmp_path, capsys, stale, verb, named_by):
     """A contract code change can move the contracts from the ones the bank stored (ADR-0371)."""
-    session, state = _live_session(tmp_path)
+    session = _live_session(tmp_path)
     draft = tmp_path / "design-draft.json"
     draft.write_text(json.dumps(_draft()))
-    banked = bank_round(session, campaign_root=tmp_path / "campaigns", state_path=state, design_draft_path=draft)
+    banked = bank_round(session, campaign_root=tmp_path / "campaigns", design_draft_path=draft)
     path = banked.path / "packet.json"
     packet = json.loads(path.read_text())
     now = packet[EVIDENCE_KEY]["contracts"]
@@ -608,10 +526,10 @@ def test_a_prescriber_verb_takes_a_banked_round_by_its_id_as_by_its_directory(tm
     """One verb for each round argument: ``schema --round``, ``check --round`` and status's positional."""
     monkeypatch.setattr("jasper.active_speaker.bundles.sessions_dir", lambda: tmp_path / "sessions")
     monkeypatch.chdir(tmp_path)
-    session, state = _live_session(tmp_path)
+    session = _live_session(tmp_path)
     draft = tmp_path / "design-draft.json"
     draft.write_text(json.dumps(_draft()))
-    banked = bank_round(session, campaign_root=tmp_path / "campaigns", state_path=state, design_draft_path=draft)
+    banked = bank_round(session, campaign_root=tmp_path / "campaigns", design_draft_path=draft)
     root = tmp_path / "candidates"
     base = publish_authored_candidate(replace(_candidate(), analysis={"measurement_status": "unmeasured"}), root=root)
     document = tmp_path / "prescription.json"
@@ -629,7 +547,7 @@ def test_a_prescriber_verb_takes_a_banked_round_by_its_id_as_by_its_directory(tm
 
 @pytest.mark.parametrize("contents", [None, "{"], ids=["missing", "corrupt"])
 def test_packet_skips_unreadable_written_room_artifact(tmp_path, contents):
-    session, state = _live_session(tmp_path)
+    session = _live_session(tmp_path)
     manifest = write_manifest(session, program="room")
     artifact = tmp_path / "room.json"
     if contents is not None:
@@ -641,8 +559,7 @@ def test_packet_skips_unreadable_written_room_artifact(tmp_path, contents):
             "view": view, "status": "unavailable", "reason": "view_runner_unavailable",
         }
 
-    banked = bank_round(session, campaign_root=tmp_path / "bank", state_path=state,
-                        view_runner=views, **_ssot(tmp_path, present=False))
+    banked = bank_round(session, campaign_root=tmp_path / "bank", view_runner=views, **_ssot(tmp_path, present=False))
     packet = json.loads((banked.path / "packet.json").read_text())
     assert packet["room"] == []
     assert {**pointer, "set_id": manifest["sets"][0]["set_id"]} in packet["artifacts"]["room_views"]
@@ -651,7 +568,7 @@ def test_packet_skips_unreadable_written_room_artifact(tmp_path, contents):
 def test_a_kept_take_whose_record_cannot_be_read_is_listed_with_the_gap(tmp_path):
     """One unreadable record never costs the round (#5737 C1b): the packet lists
     its take unselected, with the gap as its record, beside the takes it read."""
-    session, state = _live_session(tmp_path)
+    session = _live_session(tmp_path)
     take = {"take_id": "lost", "curves": [], "selected": True, "pose": {"kind": "seat"}}
     manifest = write_manifest(session, program="room", groups=[{
         "set_id": "set", "base": True, "capture_basis": {"candidate_id": "base"},
@@ -659,7 +576,7 @@ def test_a_kept_take_whose_record_cannot_be_read_is_listed_with_the_gap(tmp_path
     record_id = manifest["sets"][0]["takes"][0]["record_id"]
     take_artifact_path(session, record_id).write_text("{")
 
-    banked = bank_round(session, campaign_root=tmp_path / "bank", state_path=state)
+    banked = bank_round(session, campaign_root=tmp_path / "bank")
 
     listed = {row["take_id"]: row for row in json.loads((banked.path / "packet.json").read_text())["sets"][0]["takes"]}
     assert (listed["lost"]["selected"], listed["lost"]["record"]) == (
@@ -679,7 +596,7 @@ def test_the_bank_tags_every_series_and_draws_the_kept_takes(tmp_path, monkeypat
     monkeypatch.setattr("jasper.active_speaker.round_view_builders.render_frequency_view",
                         lambda view, path, *, selected, **kwargs: drawn.extend(selected))
 
-    banked = bank_round(session, campaign_root=tmp_path / "bank", state_path=source / "state.json",
+    banked = bank_round(session, campaign_root=tmp_path / "bank",
                         view_runner=run_bookkeeping)
 
     packet = json.loads((banked.path / "packet.json").read_text())
@@ -694,7 +611,7 @@ def test_the_bank_tags_every_series_and_draws_the_kept_takes(tmp_path, monkeypat
 def test_each_view_set_banks_the_layers_it_played(tmp_path):
     """A trial's base set banks the applied tune's layers, and a candidate's set the layers an apply of that
     candidate records over it; a set no view reads names none (ADR-0437)."""
-    session, state = _live_session(tmp_path)
+    session = _live_session(tmp_path)
     applied = _candidate()
     seed = replace(_candidate(room_correction=_room_correction()), analysis={"measurement_status": "unmeasured"})
     publish_authored_candidate(seed, root=tmp_path / "bank")
@@ -713,7 +630,7 @@ def test_each_view_set_banks_the_layers_it_played(tmp_path):
     paths = _ssot(tmp_path, present=True)
     paths["applied_profile_path"].write_text(json.dumps(record(applied)))
 
-    banked = bank_round(session, campaign_root=tmp_path / "bank", state_path=state, **paths)
+    banked = bank_round(session, campaign_root=tmp_path / "bank", **paths)
 
     sets = json.loads((banked.path / "packet.json").read_text())["sets"]
     assert {row["set_id"]: row.get("layer_fingerprints") for row in sets} == {
@@ -726,7 +643,7 @@ def test_each_view_set_banks_the_layers_it_played(tmp_path):
 ])
 def test_packet_stats_measure_flatness_about_the_series_mean(tmp_path, window, level, ripple, expected):
 
-    session, state = _live_session(tmp_path)
+    session = _live_session(tmp_path)
     group = {"set_id": "set", "base": True, "capture_basis": {"candidate_id": "base"},
              "takes": [{"take_id": "take", "curves": [], "selected": True, "pose": {"kind": "seat"}}]}
     write_manifest(session, program="room", groups=[group])
@@ -751,7 +668,7 @@ def test_packet_stats_measure_flatness_about_the_series_mean(tmp_path, window, l
                 id="run", measurement_family="room", series=(series,)))))
         return {"view": view, "status": "unavailable"}
 
-    banked = bank_round(session, campaign_root=tmp_path / "bank", state_path=state, view_runner=views, **paths)
+    banked = bank_round(session, campaign_root=tmp_path / "bank", view_runner=views, **paths)
     packet = json.loads((banked.path / "packet.json").read_text())
     stats = packet["series"][0]["stats"]
     assert stats["flatness_rms_db"] == {
@@ -857,7 +774,7 @@ def test_candidates_reads_every_pose_and_window_of_a_banked_trial(request, tmp_p
 ], ids=["banked", "disk", "evidence"])
 def test_finish_round_banks_packet_or_records_save_failure(tmp_path, monkeypatch, failure):
     """A bank that fails, on the disk or on evidence that refuses by code, is
-    recorded on the run manifest and handed back, never raised (#5737 C1b)."""
+    logged and handed back, never raised (#5737 C1b)."""
     from jasper.active_speaker import round_bank
 
     def bank(*args, **kwargs):
@@ -874,8 +791,6 @@ def test_finish_round_banks_packet_or_records_save_failure(tmp_path, monkeypatch
     assert (banked is None, error) == (failure is not None, failure)
     if banked:
         assert banked.path == tmp_path
-    written = json.loads(manifest.read_text())
-    assert written.pop("packet_error_detail", None) == (logged.call_args.kwargs["detail"] if failure else None)
-    assert written == {"status": "complete", "sets": []}
+    assert json.loads(manifest.read_text()) == {"status": "complete", "sets": []}
     if failure is None:
         logged.assert_not_called()

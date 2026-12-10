@@ -25,7 +25,6 @@ from jasper.active_speaker.crossover_v2.round_views import (
 from jasper.active_speaker.crossover_v2.gate_sweep import REFUSE_SINGLE_POSE
 from jasper.active_speaker.crossover_v2.round_captures import REFUSE_CAPTURE_UNREADABLE, REFUSE_NO_CAPTURES
 from jasper.active_speaker.measurement_programs import PURPOSE_SPEAKER
-from jasper.active_speaker.repeat_floor import derive_repeat_floor
 from jasper.cli import tune
 
 from tests.crossover_v2_banked_round import bank_measure_round, store_banked_evidence
@@ -96,24 +95,6 @@ def test_a_round_loads_from_its_banked_tree_or_from_the_live_bundle(
     assert loaded.session_dir == session_dir
 
 
-def test_a_live_bundle_takes_the_flow_state_only_when_it_names_that_session(
-    tmp_path, monkeypatch
-):
-    """One flow state on the speaker, a dozen retained session directories."""
-    mine = _make_round_dir(tmp_path, "r1") / "bundle" / "sess1"
-    other = _make_round_dir(tmp_path, "r2") / "bundle" / "sess1"
-    capture = other / "evidence/v1/artifacts/crossover_v2"
-    (capture / "cap1").rename(capture / "cap2")
-    state = tmp_path / "flow-state.json"
-    state.write_text(json.dumps({"session_id": "cap2"}))
-    monkeypatch.setattr(round_inputs_mod, "STATE_DEFAULT_PATH", state)
-
-    assert round_inputs_mod.round_inputs(other).state_path == state
-    stale = round_inputs_mod.round_inputs(mine)
-    assert stale.state_path is None
-    assert stale.state_reason == round_inputs_mod.STATE_SESSION_UNKNOWN
-
-
 def test_a_directory_of_neither_shape_refuses(tmp_path):
     """No ``bundle/`` and no ``info.json`` is neither round shape, and the
     refusal keeps this module's own type so the CLI's load stage catches it."""
@@ -128,23 +109,6 @@ def test_load_banked_round_refuses_multiple_bundle_sessions(tmp_path):
     (round_dir / "bundle" / "second_session").mkdir()
     with pytest.raises(RoundViewsError, match="expected exactly one"):
         load_banked_round(round_dir)
-
-
-def test_load_banked_round_reads_a_repeat_floor_banked_beside_it(tmp_path):
-    """The side file reaches the packet the bank builds exactly as
-    applied-profile.json does: present, the accuracy budget's repeat-floor
-    component is available."""
-    round_dir = _make_round_dir(tmp_path, "r1")
-    component = "in_capture_repeat_floor"
-    absent = load_banked_round(round_dir)
-    assert absent.packet["accuracy_budget"]["components"][component]["status"] == "unavailable"
-
-    # The record the REAL deriver banks from two repeats, never a hand-typed one.
-    floor = derive_repeat_floor(samples={"residual_db": [0.0, 0.2]}, rounds=[{}, {}])
-    (round_dir / "repeat-floor.json").write_text(json.dumps({**floor, "aggregate_metric": "residual_db"}))
-    store_banked_evidence(round_dir)
-    present = load_banked_round(round_dir)
-    assert present.packet["accuracy_budget"]["components"][component]["status"] == "available"
 
 
 # --------------------------------------------------------------------------- #

@@ -96,7 +96,7 @@ def _declare_setup(tmp_path: Path, monkeypatch, *, mic: bool, geometry: bool, se
 
 def _speaker_dirs(tmp_path: Path, *, classification: dict[str, Any] | None = None, live: bool = False) -> Path:
     """A round: nested under bank/bundle/ like a real bank, or a live session's bare bundle."""
-    session, _ = _bundle(tmp_path / "live" if live else tmp_path / "bank" / "bundle")
+    session = _bundle(tmp_path / "live" if live else tmp_path / "bank" / "bundle")
     write_manifest(session)
     if classification is not None:
         round_views.default_out(round_inputs_mod.round_inputs(session), session, CLASSIFICATION_ARTIFACT
@@ -184,7 +184,6 @@ def test_a_live_round_is_built_from_the_resolvers_defaults(tmp_path, monkeypatch
         "session_dir": session, "round_context": round_inputs_mod.round_inputs(session),
         "driver_draft_path": round_inputs_mod.DRIVERS_DEFAULT_PATH,
         "applied_profile_path": round_inputs_mod.APPLIED_PROFILE_DEFAULT_PATH,
-        "repeat_floor_path": round_inputs_mod.REPEAT_FLOOR_DEFAULT_PATH,
         "declared_geometry_path": round_inputs_mod.DECLARED_GEOMETRY_DEFAULT_PATH,
     }
     # The default was read and found absent: the packet's own word, not a bespoke "not supplied".
@@ -206,20 +205,6 @@ def test_the_drivers_and_applied_profile_defaults_are_read(tmp_path, monkeypatch
 
     assert (answer["declared"]["status"], answer["declared"]["roles"]) == ("available", ["tweeter", "woofer"])
     assert answer["applied"]["from_applied_profile"] == {"status": "available", "n_filters": 0}
-
-
-def test_the_packet_discloses_the_trim_the_round_re_solved(tmp_path):
-    """F-5: the automatic per-driver trim re-solves every round, unannounced."""
-    session, state_path = _bundle(tmp_path, state={"candidate": {"trims_db": {"tweeter": -2.105}, "trims_pinned": {}}})
-    applied = tmp_path / "applied-profile.json"
-    applied.write_text(json.dumps(applied_profile(corrections={"tweeter": {"gain_db": -1.361}})))
-
-    packet = evidence_packet.build_crossover_evidence_packet(session, state_path=state_path, applied_profile_path=applied)
-
-    assert packet["incumbent"]["trim"]["tweeter"] == {
-        "applied_db": -1.361, "round_resolved_db": -2.105, "delta_db": pytest.approx(-2.105 - (-1.361)),
-        "pinned_this_round": False,
-    }
 
 
 def test_a_round_status_reads_the_builder_the_doors_read(tmp_path, monkeypatch):

@@ -18,7 +18,7 @@ from jasper.active_speaker.branch_chain import (
     crossover_response_db,
 )
 from jasper.active_speaker.crossover_section import CrossoverSection
-from jasper.active_speaker.crossover_v2_flow import CrossoverV2Session, V2FlowSeams, V2RecordPublishers
+from jasper.active_speaker.crossover_v2_flow import CrossoverV2Session, V2FlowSeams
 from jasper.active_speaker.profile import ActiveSpeakerPreset
 from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
 from jasper.audio_measurement.program import RoleBand
@@ -103,7 +103,6 @@ def _conductor() -> CrossoverV2Session:
     """A conductor at the incident's CONFIGURED corner, with inert seams."""
     seams = V2FlowSeams(
         analyze=lambda *a, **k: None,
-        records=V2RecordPublishers(check=lambda plan, ambient: None),
     )
     conductor = CrossoverV2Session(
         session_id=SESSION_ID,

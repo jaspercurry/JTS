@@ -265,60 +265,6 @@ def _record_store(store: Any, capture_session_id: str) -> Any:
     return BankedRecordStore(evidence=store, capture_session_id=capture_session_id)
 
 
-def _bank(
-    records: Any, run_async: Any, record: Mapping[str, Any],
-) -> tuple[str, Any]:
-    """Bank one record; answer its store id and the artifact it wrote.
-
-    The store owns the path, the envelope, the discriminator and the
-    reopen-and-compare, and answers with the id that finds the record again;
-    the identity every ``refs`` column needs is re-read from it. Driven through ``run_async`` because the publishing seams are
-    synchronous and run on a worker thread.
-    """
-    from jasper.active_speaker.commissioning_evidence_store import EVIDENCE_ROOT
-
-    record_id = str(run_async(records.bank(record)))
-    return record_id, records.evidence.identify_artifact(
-        f"{EVIDENCE_ROOT}/artifacts/{record_id}"
-    )
-
-
-def bind_evidence_publishers(
-    store: Any, capture_session_id: str, run_async: Any
-) -> tuple[Callable[[Any, Mapping[str, Any]], None], dict[str, Any]]:
-    """The real ``publish_check`` seam (§5.6) and the ``refs`` it writes.
-
-    CHECK banks the ambient report + solved gain plan. The artifact fingerprint
-    lands in the returned ``refs`` mapping (persisted into the durable state for
-    the status surface). Not fail-soft: a CHECK whose evidence did not land has
-    nothing for the household to review.
-    """
-    from jasper.active_speaker.crossover_v2.record_store import CHECK_EVIDENCE_KIND
-
-    records = _record_store(store, capture_session_id)
-    refs: dict[str, Any] = {"bundle_session_id": store.session_id}
-
-    def publish_check(gain_plan: Any, ambient_report: Mapping[str, Any]) -> None:
-        _, artifact = _bank(records, run_async, {
-            "kind": CHECK_EVIDENCE_KIND,
-            "gain_plan_db": dict(gain_plan.gain_db),
-            "predicted_peak_dbfs": gain_plan.predicted_peak_dbfs,
-            "snr_floor_ok": gain_plan.snr_floor_ok,
-            # #1825: the per-role derivation behind ``gain_plan_db`` — which
-            # limit chose each driver's MEASURE level and the ambient evidence
-            # it rests on. Empty for a legacy plan that carries no solves
-            # (never a claim that nothing moved).
-            "role_solves": {
-                role: solve.to_dict()
-                for role, solve in (gain_plan.role_solves or {}).items()
-            },
-            "ambient_report": dict(ambient_report),
-        })
-        refs["check_artifact"] = artifact.fingerprint
-
-    return publish_check, refs
-
-
 @dataclass(frozen=True)
 class _HeldSession:
     """What one prepared capture hosting holds between ``open`` and the run.
