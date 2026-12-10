@@ -464,6 +464,7 @@ def test_reset_composes_and_applies_the_selected_scope(
             assert not getattr(candidate, field)
     if "driver" in sections:
         assert composed_with["document"]["sections"]["driver"]["pinned_trim_db"] == trims_db
+        assert candidate.analysis["evidence"]["prescriptions"]["driver"]["advisories"] == []
     if "rear_calibration" in sections:
         assert composed_with["document"]["sections"]["rear_calibration"] is None
         if cardioid:

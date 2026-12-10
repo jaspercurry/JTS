@@ -31,7 +31,7 @@ from jasper.bass_extension.dynamic import as_dynamic_bass_descriptor, expected_b
 from jasper.dsp_control.camilla_config_contract import DEFAULT_SAMPLE_RATE
 from jasper.audio_routes import output_topology_store as output_topology
 from jasper.platform.json_fields import finite_float
-from ._prescription_common import PRESCRIPTION_MALFORMED, refuse
+from ._prescription_common import PRESCRIPTION_MALFORMED, advise, refuse
 
 from . import alignment_prescription as alignment
 from . import bass_prescription as bass
@@ -46,7 +46,7 @@ from .journey import PHASE_MEASURE
 from .pose_curve import WINDOW_GATED
 from .position_cycle import take_curves
 from .prescription_contract import (
-    ADVISORY_THRESHOLDS_KEY, contract_digests, contract_json, contract_programs, prescription_contracts,
+    ADVISORY_THRESHOLDS_KEY, DRIVER_TRIM_CHANGED, contract_digests, contract_json, contract_programs, prescription_contracts,
 )
 from .refusal_copy import refusal_copy_for
 from .rear_preview import preview_rear_section
@@ -431,6 +431,14 @@ def reset_prescription_document(
     return saved_document(sections, "Reset the applied tuning layers.")
 
 
+def _with_trim_moves(receipt: Mapping[str, Any], base_trims: Mapping[str, float],
+                     pins: Mapping[str, float]) -> Mapping[str, Any]:
+    """The driver receipt with one advisory per role whose pinned trim differs from the base's."""
+    moves = [advise("driver", DRIVER_TRIM_CHANGED, {"role": role, "from_db": was, "to_db": db}, db - was, 0.0, "dB").to_dict()
+             for role, db in sorted(pins.items()) if round(db - (was := base_trims.get(role, 0.0)), 2)]
+    return {**receipt, "advisories": [*receipt["advisories"], *moves]} if moves else receipt
+
+
 def judge_prescription_document(raw: Any, *, base: BankedCandidate,
                                evidence: PrescriptionEvidence | None = None,
                                base_profile: Mapping[str, Any] | None = None) -> MeasuredCrossoverCandidate:
@@ -445,6 +453,8 @@ def judge_prescription_document(raw: Any, *, base: BankedCandidate,
         if name not in document["sections"]:
             continue
         section = document["sections"][name]
+        if not section and name == "driver" and SECTION_PROGRAMS[name] in contracts:
+            section = {"filters": []}  # judged as no filters, so it makes the same tune
         if not section:
             selected[name] = None
             continue
@@ -458,6 +468,9 @@ def judge_prescription_document(raw: Any, *, base: BankedCandidate,
             )
             if name == "topology":
                 fc_hz = selected[name].fc_hz
+            if name == "driver":
+                judged[name] = _with_trim_moves(judged[name], base.candidate.role_attenuations_db,
+                                                selected[name]["role_attenuations_db"])
         except (blend.BlendPrescriptionRefused, alignment.AlignmentPrescriptionRefused,
                 topology.TopologyPrescriptionRefused) as exc:
             raise PrescriptionDocumentRefused(exc.reason, name, exc.detail, evidence=getattr(exc, "evidence", {})) from exc
