@@ -132,7 +132,8 @@ Do not try to go around these.
 - The measurement sound-level stop, and each driver's excitation cap.
 - A crossover corner below the tweeter's declared floor, or a slope below its
   declared minimum.
-- A boost on the tweeter below its protection floor.
+- A boost on the tweeter below its protection floor, or tweeter boosts that
+  gain more than 0.5 dB half an octave or more below it (cuts do not count).
 - A driver trim above 0 dB, and a document that spends more than the program
   headroom.
 - A filter the DSP cannot build, or a malformed document.

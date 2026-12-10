@@ -569,6 +569,8 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
         "driver_expectation_malformed": "The declared tilt is not a finite number inside its bound.",
         "driver_filter_malformed": "A driver filter, or the filter list, is not in the shape or the range the contract allows.",
         "driver_filter_outside_passband": "A driver filter boosts below the band its driver declares.",
+        "driver_gain_below_protection_floor": "A driver's boosts add more than the limit below its declared "
+                                              "protection floor.",
         "driver_prescription_malformed": "The driver document is not in the shape the contract allows.",
         "driver_prescription_prohibited_field": "The driver document names a field it may not write: configuration, "
                                                 "coefficients or a per-role level.",

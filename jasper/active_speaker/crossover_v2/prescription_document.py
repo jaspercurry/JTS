@@ -226,6 +226,7 @@ def _judge_section(name: str, raw: Mapping[str, Any], *, base: BankedCandidate,
             passbands_hz=speaker["driver"]["bounds"]["passbands_hz"],
             incumbent_filters=linearization_filters_by_role(base.candidate.linearization),
             speaker_roles=required_driver_roles(base.candidate.source_preset.way_count),
+            protection_floors_hz=speaker["driver"]["bounds"]["boost_gain_below_protection_floor"]["floors_hz"],
         )
         assert prescription is not None
         fields = driver.driver_prescription_to_candidate_fields(prescription, fitted=None)

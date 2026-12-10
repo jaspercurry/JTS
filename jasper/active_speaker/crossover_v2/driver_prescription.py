@@ -39,6 +39,7 @@ from jasper.active_speaker.branch_chain import (
     _evaluation_grid,
     chain_response,
 )
+from jasper.active_speaker.branch_target import SIGNIFICANT_GAIN_DB, STOPBAND_GAIN_MARGIN_OCTAVES, octave_scaled
 from jasper.active_speaker.camilla_yaml import (
     LINEARIZATION_BIQUAD_TYPES,
     linearization_slot,
@@ -75,6 +76,7 @@ __all__ = [
     "DriverPassbands",
     "DriverPrescription",
     "driver_passbands_from_safety_profile",
+    "driver_protection_floors_from_safety_profile",
     "driver_prescription_response_format",
     "driver_prescription_to_candidate_fields",
     "read_driver_prescription",
@@ -119,6 +121,8 @@ ROLE_UNKNOWN = "driver_role_unknown"
 PASSBAND_UNAVAILABLE = "driver_passband_unavailable"
 #: A boost below its role's band floor: a hard limit (the declared protection floor).
 FILTER_OUTSIDE_PASSBAND = "driver_filter_outside_passband"
+#: The same floor judged on the composed chain (ADR-0462): a hard limit.
+GAIN_BELOW_PROTECTION_FLOOR = "driver_gain_below_protection_floor"
 FILTER_Q_OUT_OF_RANGE = "driver_filter_q_out_of_range"
 BOOST_ABOVE_PASSBAND = "driver_boost_above_passband"
 TRIM_PIN_MALFORMED = "driver_trim_pin_malformed"
@@ -134,6 +138,7 @@ DRIVER_PRESCRIPTION_REFUSAL_REASONS = frozenset({
     ROLE_UNKNOWN,
     PASSBAND_UNAVAILABLE,
     FILTER_OUTSIDE_PASSBAND,
+    GAIN_BELOW_PROTECTION_FLOOR,
     TRIM_PIN_MALFORMED,
     DRIVER_EXPECTATION_MALFORMED,
 })
@@ -296,26 +301,28 @@ def driver_passbands_from_safety_profile(
     ``measurement_band_hz`` (the driver's published response range) narrowed by
     the declared protective high-pass and low-pass, then clamped at Nyquist.
     An undeclared protection edge is not invented (the published lower edge
-    stands). A target with no readable band, or whose composed edges cross, is
-    OMITTED rather than guessed.
+    stands). One chain drives every target of a role, so the role's band is the
+    band all its targets share (ADR-0462). A role with a target that has no
+    readable band, or whose shared edges cross, is OMITTED rather than guessed.
     """
     targets = profile.get("targets") if isinstance(profile, Mapping) else None
     if not isinstance(targets, Sequence) or isinstance(targets, (str, bytes)):
         return {}
-    out: dict[str, tuple[float, float]] = {}
+    out: dict[str, tuple[float, float] | None] = {}
     for target in targets:
         if not isinstance(target, Mapping):
             continue
         role = target.get("role")
         if not isinstance(role, str) or not role.strip():
             continue
+        role = role.strip()
         band = target.get("measurement_band_hz")
-        if not isinstance(band, Sequence) or isinstance(band, (str, bytes)):
-            continue
-        if len(band) != 2:
+        if not isinstance(band, Sequence) or isinstance(band, (str, bytes)) or len(band) != 2:
+            out[role] = None
             continue
         lo, hi = finite_float(band[0]), finite_float(band[1])
         if lo is None or hi is None or not 0.0 < lo < hi:
+            out[role] = None
             continue
         floor = declared_protection_highpass_floor_hz(target)
         if floor is not None and floor > lo:
@@ -327,11 +334,28 @@ def driver_passbands_from_safety_profile(
         # supertweeter published to 40 kHz is honest, but a bound past Nyquist is
         # aliased. The edge is clamped, never dropped, and the packet publishes it.
         hi = min(hi, RESPONSE_NYQUIST_HZ)
-        if not 0.0 < lo < hi:
-            continue
-        out[role.strip()] = (lo, hi)
-    return out
+        if role in out:
+            shared = out[role]
+            if shared is None:
+                continue
+            lo, hi = max(lo, shared[0]), min(hi, shared[1])
+        out[role] = (lo, hi) if 0.0 < lo < hi else None
+    return {role: band for role, band in out.items() if band is not None}
 
+
+def driver_protection_floors_from_safety_profile(profile: Any) -> dict[str, float]:
+    """Each role's declared protective high-pass floor, Hz, strictest target wins.
+
+    A role that declares none is absent: it keeps the corner test alone (ADR-0462).
+    """
+    targets = profile.get("targets") if isinstance(profile, Mapping) else None
+    out: dict[str, float] = {}
+    for target in targets if isinstance(targets, list) else ():
+        role = target.get("role") if isinstance(target, Mapping) else None
+        floor = declared_protection_highpass_floor_hz(target)
+        if isinstance(role, str) and role.strip() and floor is not None:
+            out[role.strip()] = max(floor, out.get(role.strip(), floor))
+    return out
 
 
 def check_driver_document_size(payload: bytes) -> None:
@@ -524,6 +548,36 @@ def _composed_grid(
             CHAIN_GRID_HZ, np.geomspace(lo, hi, _COMPOSED_GRID_POINTS),
         ]),
     )
+
+
+def _check_protection_floor(
+    filters: tuple[dict[str, Any], ...], passbands: DriverPassbands, floors: Mapping[str, float],
+) -> None:
+    """Refuse boosts that lift a protected role above the limit below floor ÷ 2^margin (ADR-0462).
+
+    Cuts do not count. Below the limit frequency a bell centred at or above it and a
+    high shelf only rise with frequency and a low shelf only falls, so the sum of each
+    one's gain at the limit (a low shelf's full gain; a bell centred below the limit,
+    its full gain) bounds the boosts' composed gain there, with no sampling grid.
+    """
+    for role, declared in sorted(floors.items()):
+        below_hz = octave_scaled(max(passbands.get(role, (declared,))[0], declared), -STOPBAND_GAIN_MARGIN_OCTAVES)
+        bound_db = 0.0
+        for entry in filters:
+            gain = float(entry["gain"])
+            if entry["role"] != role or gain <= 0.0:
+                continue
+            kind = str(entry["biquad_type"])
+            if kind == "Lowshelf" or (kind == "Peaking" and float(entry["freq"]) < below_hz):
+                bound_db += gain
+                continue
+            alone = [{k: v for k, v in entry.items() if k != "role"}]
+            bound_db += 20.0 * math.log10(abs(complex(chain_response(alone, np.array([below_hz]))[0])))
+        if bound_db > SIGNIFICANT_GAIN_DB:
+            refuse(GAIN_BELOW_PROTECTION_FLOOR,
+                   f"the {role}'s boosts may gain up to {bound_db:.2f} dB below {below_hz:.1f} Hz; there they "
+                   f"may gain at most {SIGNIFICANT_GAIN_DB:g} dB, and cuts do not count",
+                   role=role, value=bound_db, limit=SIGNIFICANT_GAIN_DB, unit="dB", below_hz=below_hz)
 
 
 def _check_composed(
@@ -742,11 +796,15 @@ def read_driver_prescription(
     passbands_hz: DriverPassbands | None,
     incumbent_filters: Mapping[str, Sequence[Mapping[str, Any]]] | None,
     speaker_roles: Collection[str],
+    protection_floors_hz: Mapping[str, float],
 ) -> DriverPrescription | None:
     """Validate total role replacements for a speaker with ``speaker_roles``.
 
     Unnamed roles keep their incumbent filters; an empty filter list clears all
     roles. Composition judges the program headroom the result spends.
+    ``protection_floors_hz`` names the roles with a declared protective
+    high-pass (:func:`driver_protection_floors_from_safety_profile`); empty
+    means none declares one.
     """
     if raw is None:
         return None
@@ -758,6 +816,7 @@ def read_driver_prescription(
 
     passbands = dict(passbands_hz or {})
     prescription_class, advisories = _check_bounds(filters, passbands, speaker_roles)
+    _check_protection_floor(filters, passbands, protection_floors_hz)
     # A pin beside filters names one of their roles (_parse_pinned_trim), and
     # _check_bounds has judged those.
     for role, _ in pinned_trim_db:
@@ -950,6 +1009,18 @@ def driver_prescription_response_format() -> dict[str, Any]:
                 "prescription.cuts_outside_passband (ADR-0367). Every filter, "
                 "cut or boost, must sit within freq_hz (ADR-0374)"
             ),
+            "boost_gain_below_protection_floor": (
+                "for a role with a declared protective high-pass, its boosts "
+                f"together may gain at most {SIGNIFICANT_GAIN_DB:g} dB anywhere "
+                f"below its band's lower edge moved down {STOPBAND_GAIN_MARGIN_OCTAVES:g} "
+                "octave, judged as each bell and high shelf's gain there plus "
+                "each low shelf's full gain (ADR-0462). A wide boost near the "
+                "floor lifts the range below it: narrow the bell or lower its gain"
+            ),
+            "cuts_do_not_cancel_a_boost_below_the_floor": (
+                "cuts do not count in that sum: a cut cannot make room for a "
+                "boost below the protection floor"
+            ),
             "composed_cap_is_evaluated": (
                 "the composed cap is checked per role on the evaluated biquad "
                 "cascade over that role's whole band, not on a sum of gains: "
@@ -1002,7 +1073,7 @@ def driver_prescription_response_format() -> dict[str, Any]:
                 "1 dB. A boost buried in that branch's own crossover stopband "
                 "reaches nothing and is charged nothing"
             ),
-            "refusals": sorted({FILTER_OUTSIDE_PASSBAND, PASSBAND_UNAVAILABLE}),
+            "refusals": sorted({FILTER_OUTSIDE_PASSBAND, PASSBAND_UNAVAILABLE, GAIN_BELOW_PROTECTION_FLOOR}),
         },
         "refusal_reasons": sorted(DRIVER_PRESCRIPTION_REFUSAL_REASONS),
         "prohibited_keys": sorted(PROHIBITED_PRESCRIPTION_KEYS),

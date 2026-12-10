@@ -26,6 +26,7 @@ from jasper.active_speaker.excitation_safety_plan import (
     resolve_driver_protection_slope_db_per_octave,
 )
 from jasper.active_speaker.branch_chain import branch_chain_peak_db
+from jasper.active_speaker.branch_target import SIGNIFICANT_GAIN_DB, STOPBAND_GAIN_MARGIN_OCTAVES
 from jasper.active_speaker.camilla_yaml import MAX_PROGRAM_HEADROOM_DB, PROGRAM_HEADROOM_BINDING, PROGRAM_HEADROOM_EXHAUSTED
 from jasper.active_speaker.candidate_parts import COMPOSITION_INVALID, program_charge_db
 from jasper.active_speaker.linearization_fit import linearization_filters_by_role
@@ -295,6 +296,13 @@ def _speaker(draft: Mapping[str, Any], preset: ActiveSpeakerPreset | None,
                                         f"composition refuses {PROGRAM_HEADROOM_EXHAUSTED} past it"),
                 "shelf_rule": driver_format["bounds"]["where_a_shelf_may_sit"],
                 "shelf_q": SHELF_Q,
+                "boost_gain_below_protection_floor": {
+                    "floors_hz": driver.driver_protection_floors_from_safety_profile(safety),
+                    "max_gain_db": SIGNIFICANT_GAIN_DB,
+                    "margin_octaves": STOPBAND_GAIN_MARGIN_OCTAVES,
+                    "rule": driver_format["bounds"]["boost_gain_below_protection_floor"],
+                    "cuts": driver_format["bounds"]["cuts_do_not_cancel_a_boost_below_the_floor"],
+                },
             },
             "refusal_codes": sorted(driver.DRIVER_PRESCRIPTION_REFUSAL_REASONS),
             ADVISORY_CODES_KEY: driver_format["advisory_codes"],

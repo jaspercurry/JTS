@@ -1012,7 +1012,7 @@ def test_driver_door_prices_the_resolved_program(base, bank, evidence, gain, tri
     )
     base = publish_authored_candidate(replace(base.candidate, room_correction=boosted_room), root=bank)
     section = driver_document([
-        {"role": "tweeter", "biquad_type": "Peaking", "freq": 12000.0, "q": 1.0, "gain": gain},
+        {"role": "tweeter", "biquad_type": "Peaking", "freq": 12000.0, "q": 4.0, "gain": gain},
     ], dict(evidence.packet), pinned_trim_db={"tweeter": trim})
     child = judge_prescription_document(document(base.fingerprint, {"driver": section, "room": {}}),
                                         base=base, evidence=evidence)
