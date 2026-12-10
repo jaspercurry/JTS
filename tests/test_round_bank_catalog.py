@@ -14,11 +14,9 @@ from jasper.active_speaker import baseline_profile, bundles
 from jasper.active_speaker.applied_identity import applied_identity
 from jasper.active_speaker.bundles import mark_state
 from jasper.active_speaker.crossover_v2.position_cycle import take_artifact_path
-from jasper.active_speaker.crossover_v2.round_inputs import RoundSetRefused, resolve_set, round_inputs
-from jasper.audio_measurement.evidence_reasons import CAPTURE_UNREADABLE_SIDECAR
+from jasper.active_speaker.crossover_v2.round_inputs import resolve_set, round_inputs
 from jasper.active_speaker.round_bank import (
     REASON_ROUND_AMBIGUOUS, REASON_ROUND_NOT_FOUND, RoundBankError, bank_round, list_rounds, resolve_round,
-    show_round,
 )
 from jasper.cli import tune
 from jasper.platform.id_prefix import ID_AMBIGUOUS
@@ -127,30 +125,15 @@ def test_a_path_wins_over_a_start(campaign, tmp_path, monkeypatch):
     assert resolve_round("abcd") == Path("abcd")
 
 
-def test_show_names_the_takes_every_view_accepts(campaign):
-    shown = show_round("r1")
-    selected = resolve_set(round_inputs(campaign / "r1"))
-
-    assert {key: value for key, value in shown.items() if key != "sets"} == {
-        key: value for key, value in list_rounds()[0].items() if key != "sets"}
-    assert [(group["set_id"], [take["take_id"] for take in group["takes"]]) for group in shown["sets"]] == [
-        (selected.set_id, list(selected.selected_ids))]
-
-
-def test_list_reads_manifest_rows_and_show_reads_each_kept_takes_pose(campaign):
-    """``list`` counts a round's kept takes from its run manifest's rows; ``show``
-    names each kept take's pose, which only its record holds (ADR-0395)."""
+def test_list_counts_kept_takes_from_the_manifest_rows(campaign):
+    """``list`` counts a round's kept takes from its run manifest's rows, so an unreadable record
+    does not hide them (ADR-0395)."""
     inputs = round_inputs(campaign / "r1")
-    selected = resolve_set(inputs).with_records(inputs.session_dir)
-    assert [take["pose"] for take in show_round("r1")["sets"][0]["takes"]] == [
-        take["pose"] for take in selected.takes if take["selected"]]
+    selected = resolve_set(inputs)
     for take in selected.takes:
         take_artifact_path(inputs.session_dir, take["record_id"]).write_text("{")
 
     assert list_rounds()[0]["sets"] == {selected.set_id: len(selected.selected_ids)}
-    with pytest.raises(RoundSetRefused) as refused:
-        show_round("r1")
-    assert refused.value.reason == CAPTURE_UNREADABLE_SIDECAR
 
 
 def test_a_view_reads_a_round_by_id_as_by_its_path(campaign, tmp_path, monkeypatch, capsys):

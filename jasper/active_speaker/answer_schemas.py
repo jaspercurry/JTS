@@ -3,7 +3,7 @@
 
 """The answer version of each tuning answer that no artifact row names (ADR-0387).
 
-It imports nothing: ``jasper-round list|show`` read their rows, and must list a
+It imports nothing: ``jasper-round list`` reads its row, and must list a
 Pi Zero's rounds without loading the view stack (ADR-0226).
 """
 
@@ -27,8 +27,8 @@ ANSWER_SCHEMAS = {
     "plan --program": "jts_round_preflight/7",
     "measure": "jts_round_run/7",
     "wait": "jts_round_wait/2",
+    "facts": "jts_round_facts/1",
     "jasper-round apply": "jts_round_apply/1",
     "jasper-round reset": "jts_round_reset/1",
     "jasper-round list": "jts_round_list/2",
-    "jasper-round show": "jts_round_show/3",
 }

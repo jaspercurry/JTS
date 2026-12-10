@@ -11,7 +11,7 @@ Software and a person run the experiment. The LLM reads the completed packet
 once, asks analysis views for missing answers, and writes one prescription.
 It does not direct an active measurement.
 
-`packet.json` holds the numbers. `index.md` names them and the commands.
+`jts-tune facts --round <id>` reads the numbers from `packet.json`, one stage at a time.
 `frequency.png` shows the response. `evidence` is the round's evidence packet,
 built once when the round was banked; `packet_fingerprint` names it, and every
 candidate composed against the round records it (ADR-0371). Read `result` and

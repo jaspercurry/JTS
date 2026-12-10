@@ -24,14 +24,18 @@ import pytest
 from jasper.active_speaker import baseline_profile, bundles, candidate_bank, commissioning_coordinator, round_bank
 from jasper.active_speaker import round_view_builders
 from jasper.active_speaker.bench.replay import DSP_REPLAY_SCHEMA
+from jasper.active_speaker.bundles import mark_state
 from jasper.active_speaker.commissioning_evidence_store import EVIDENCE_ROOT
+from jasper.active_speaker.crossover_v2.round_inputs import round_inputs
 from jasper.active_speaker.wizard_client import WizardClient
 from jasper.active_speaker.crossover_v2 import harmonic_evidence, prescription_document, room_selection
 from jasper.active_speaker.crossover_v2.refusal_copy import NEXT_CALLS, refusal_copy_for
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
 from jasper.active_speaker.round_view_artifacts import CATALOG
 from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable
-from jasper.cli import _refusal, round as round_cli, round_views, tune, tune_document, tune_run, tune_status
+from jasper.cli import (
+    _refusal, round as round_cli, round_views, tune, tune_document, tune_facts, tune_run, tune_status,
+)
 from tests.active_speaker_fixtures import deny_reading
 from tests.crossover_v2_banked_round import (
     bank_executor_take,
@@ -267,7 +271,8 @@ _REFUSING_ARGV: dict[str, Callable[[Path, pytest.MonkeyPatch], list[str]]] = {
     "jasper.cli.angle_capture": lambda tmp, mp: [
         "serve", "--attest-rig-clear", "--hostname", "jts.local", "--settle-s", "-1",
     ],
-    "jasper.cli.round": lambda tmp, mp: ["show", str(tmp / "absent-round")],
+    "jasper.cli.round": lambda tmp, mp: (
+        deny_reading(mp, *(resolve() for resolve in round_cli.LOCAL_STATE_PATHS)), ["list"])[1],
     "jasper.cli.tune": lambda tmp, mp: ["view", "--round", str(tmp / "absent-round")],
     "jasper.cli.audition": _audition_argv,
 }
@@ -755,14 +760,21 @@ def _presets_argv(request: pytest.FixtureRequest, root: Path) -> list[str]:
     return ["plan"]
 
 
+def _banked_measure_round(root: Path) -> Path:
+    source = bank_measure_round(root / "live")
+    session_dir = round_inputs(source).session_dir
+    mark_state(session_dir, "applied")
+    return round_bank.bank_round(session_dir, campaign_root=root / "campaigns", state_path=source / "state.json").path
+
+
 #: The tools whose answers are not views, and one success per answer each
 #: gives, by its ``ANSWER_SCHEMAS`` row. A room preview reads no take, so the
 #: ``--take`` its rows name must not reach their subjects.
 _OTHER_TOOLS = {"jasper-round": round_cli,
-                **dict.fromkeys((*tune_document.VERBS, *tune_run.VERBS, tune_status.VERB), tune)}
+                **dict.fromkeys((*tune_document.VERBS, *tune_run.VERBS, tune_status.VERB, tune_facts.VERB), tune)}
 _OTHER_ANSWERS: dict[str, Callable[[pytest.FixtureRequest, Path], list[str]]] = {
     "jasper-round list": lambda request, root: ["list"],
-    "jasper-round show": lambda request, root: ["show", str(bank_measure_round(root))],
+    "facts": lambda request, root: ["facts", "--round", str(_banked_measure_round(root))],
     "measure": _round_argv(["measure", "--program", "room", "--layout", "seat_express", "--level-db", "-25",
                             "--candidates", "base"], open_session={
         "capture": {"session_id": "run-1"},

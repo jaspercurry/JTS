@@ -31,15 +31,14 @@ from pathlib import Path
 from typing import Any
 
 #: The agent's entry path, in reading order. Edit this when that path changes.
-#: A source is ("prompt",), ("documents",), ("file", <path>) or ("cli", <module>, *argv);
+#: A source is ("prompt",), ("documents",) or ("cli", <module>, *argv);
 #: {round}, {round_id} and {document} are filled in per run.
 STEPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("copied prompt", ("prompt",)),
     ("reading-order documents", ("documents",)),
     ("status", ("cli", "jasper.cli.tune", "status")),
     ("view list", ("cli", "jasper.cli.tune", "view", "--round", "{round_id}")),
-    ("round index.md", ("file", "{round}/index.md")),
-    ("round show", ("cli", "jasper.cli.round", "show", "{round_id}")),
+    ("round facts", ("cli", "jasper.cli.tune", "facts", "--round", "{round_id}")),
     ("schema driver", ("cli", "jasper.cli.tune", "schema", "driver", "--round", "{round}")),
     ("check", ("cli", "jasper.cli.tune", "check", "{document}", "--round", "{round}")),
 )
@@ -135,7 +134,7 @@ def count(fields: dict[str, str], replacements: dict[str, str]) -> list[dict[str
     for label, (kind, *args) in STEPS:
         args = [arg.format(**fields) for arg in args]
         text = (prompt_text() if kind == "prompt" else documents_text() if kind == "documents"
-                else Path(args[0]).read_text() if kind == "file" else run_cli(args[0], args[1:]))
+                else run_cli(args[0], args[1:]))
         for old, new in replacements.items():
             text = text.replace(old, new)
         size = len(text.encode())

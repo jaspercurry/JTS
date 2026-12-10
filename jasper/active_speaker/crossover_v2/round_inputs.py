@@ -659,14 +659,25 @@ def resolve_set(
     return SetTakes.from_row(row)
 
 
+def _named(field: str, typed: str, known: Iterable[str]) -> str:
+    named = ids_named(typed, known)
+    if len(named) > 1:
+        raise RoundSetRefused(ID_AMBIGUOUS, **{field: typed}, **ambiguity(named))
+    return named[0] if named else typed
+
+
 def named_set_id(inputs: RoundInputs, typed: str) -> str:
     """The full id of the one set ``typed`` names (:func:`~jasper.platform.id_prefix.ids_named`), for an edge
     where a set id is typed; a start that names none passes as typed, for :func:`resolve_set` to refuse.
     Refuses :data:`~jasper.platform.id_prefix.ID_AMBIGUOUS`."""
-    named = ids_named(typed, [row["set_id"] for row in view_sets(read_run_manifest(inputs))])
-    if len(named) > 1:
-        raise RoundSetRefused(ID_AMBIGUOUS, set_id=typed, **ambiguity(named))
-    return named[0] if named else typed
+    return _named("set_id", typed, [row["set_id"] for row in view_sets(read_run_manifest(inputs))])
+
+
+def named_take_id(inputs: RoundInputs, typed: str) -> str:
+    """The full id of the one take of the round's view sets that ``typed`` names, as :func:`named_set_id` names a
+    set; a start that names none passes as typed, for the take's reader to refuse."""
+    return _named("take_id", typed, {take["take_id"] for row in view_sets(read_run_manifest(inputs))
+                                     for take in row["takes"]})
 
 
 def subject(

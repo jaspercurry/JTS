@@ -669,6 +669,9 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
     ("name_set", "Name a set this round banked"): {
         "round_set_unknown": "Select a set listed in the run manifest.",
     },
+    ("name_stage", "Name a stage this round holds"): {
+        "round_stage_not_held": "This round holds no facts of that stage; name one of the stages it holds.",
+    },
     # No page control answers these three, so each label names the CLI flag (and round kind) that does.
     ("name_set", "Name a set with --set"): {
         "set_required": "Name --set with one of the listed set ids.",

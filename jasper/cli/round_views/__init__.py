@@ -12,8 +12,9 @@ from importlib import import_module
 from pathlib import Path
 
 from jasper.active_speaker.crossover_v2.round_inputs import round_inputs
-from jasper.active_speaker.tuning_calls import ROUND
+from jasper.active_speaker.tuning_calls import TUNE
 from jasper.audio_measurement.evidence_reasons import SET_REQUIRED, EvidenceUnavailable
+from jasper.platform.id_prefix import ID_AMBIGUOUS
 from jasper.cli._report import output_path
 from jasper.cli._refusal import (
     EXIT_OK,
@@ -39,6 +40,7 @@ from ._common import (
     _ROUND_TOOL_ERRORS,
     add_rungs_ms_argument,
     default_out,
+    expand_ids,
     refused_by_name,
     round_ref,
     view_rows,
@@ -98,8 +100,9 @@ def add_parser(sub: argparse._SubParsersAction, *, resolve_rounds: bool = True) 
             "  candidate ids it read (\"rounds\" lists one per round for a view\n"
             "  that compares rounds); \"parameters\", the analysis settings it\n"
             "  used; \"out\" and \"bytes\" for its artifact; then its own fields.\n"
-            "  A take is named by its id: --take, or --<side>-take where a view\n"
-            "  reads two (jasper-round show lists them).\n"
+            "  A set, take or tune is named by its id or a unique start of it:\n"
+            "  --set, --take, or --<side>-take where a view reads two (jts-tune\n"
+            "  facts lists them).\n"
             "\n"
             f"{exit_codes_help(tune=True)}"
         ),
@@ -130,21 +133,23 @@ def add_parser(sub: argparse._SubParsersAction, *, resolve_rounds: bool = True) 
 
 
 #: The refusals that the round's own sets and takes answer.
-_SHOWS_THE_ROUND = frozenset({SET_REQUIRED, "round_set_unknown", "round_take_selection_required"})
+_SHOWS_THE_ROUND = frozenset({SET_REQUIRED, ID_AMBIGUOUS, "round_set_unknown", "round_take_unknown",
+                              "round_take_selection_required"})
 
 
 def _show_round(args: argparse.Namespace) -> NextCall | None:
-    """The call that lists the sets and takes of the one round ``args`` names, by its full id when banked."""
+    """The call that lists the sets and takes of the one banked round ``args`` names."""
     rounds = [value for dest in sorted(ROUND_ARGUMENTS) if isinstance(value := getattr(args, dest, None), (str, Path))]
-    if len(rounds) != 1:
+    if len(rounds) != 1 or not round_inputs(path := Path(rounds[0])).banked:
         return None
-    path = Path(rounds[0])
-    return (ROUND, "show", path.name if round_inputs(path).banked else str(path)), "lists this round's sets and takes"
+    return (TUNE, "facts", "--round", path.name), "lists this round's sets and takes"
 
 
 def run(args: argparse.Namespace) -> int:
     """One parsed view call, each failure under the exit code its stage owns."""
     try:
+        if (refused := expand_ids(args)) is not None:
+            return refused
         return int(args.func(args))
     except RoundSetRefused as refusal:
         shown = _show_round(args) if refusal.reason in _SHOWS_THE_ROUND else None

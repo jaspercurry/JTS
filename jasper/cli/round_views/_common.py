@@ -15,6 +15,7 @@ from typing import Any
 
 from jasper.active_speaker import round_bank
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS as ANSWER_SCHEMAS
+from jasper.active_speaker.candidate_bank import CandidateBankRefusal, named_candidate_fingerprint
 from jasper.active_speaker.round_view_artifacts import (
     PROG as PROG, ARTIFACT_BY_VIEW as ARTIFACT_BY_VIEW, CATALOG as CATALOG,
     view_rows as view_rows,
@@ -26,7 +27,7 @@ from jasper.active_speaker.crossover_v2.round_inputs import (
     resolve_set as resolve_set, ROUND_INPUT_ERRORS,
     default_out as default_out, set_artifact_name as set_artifact_name, set_view_out as set_view_out,
     round_artifact_dir as round_artifact_dir, subject as subject,
-    RoundViewsError, round_inputs,
+    RoundViewsError, named_set_id, named_take_id, round_inputs,
 )
 from jasper.audio_measurement.evidence_reasons import (
     REASON_REFUSED as REASON_REFUSED,
@@ -77,6 +78,41 @@ def round_ref(convert: Callable[[str], Any], value: str) -> Any:
             raise ArgumentRefused(exc.reason, str(exc), evidence=exc.evidence,
                                   next_call=NEXT_CALLS[round_bank.REASON_ROUND_NOT_FOUND]) from exc
         return convert(value)
+
+
+#: Each argument that names a set or a take by its id, and the arguments naming its round, the first given first.
+_ID_ARGUMENTS = {
+    "set": ("round_dir", "round_dirs", "bundle_dir"), "incumbent": ("round_dir",),
+    "take": ("round_dir", "bundle_dir"), "a_set": ("source_a",), "a_take": ("source_a",),
+    "b_set": ("source_b", "source_a"), "b_take": ("source_b", "source_a"),
+}
+_TAKE_ARGUMENTS = frozenset({"take", "a_take", "b_take"})
+
+
+def expand_ids(args: argparse.Namespace) -> int | None:
+    """Swap each typed unique start of a set, take or tune id in ``args`` for its full id, in place (ADR-0460
+    §5). An ambiguous start refuses with its matches: the refusal's exit code, else ``None``. A start that names
+    nothing, or a round with no manifest, passes as typed, for the view to refuse."""
+    for dest, rounds in _ID_ARGUMENTS.items():
+        typed = getattr(args, dest, None)
+        where = next((value for name in rounds if (value := getattr(args, name, None))), None)
+        if not isinstance(typed, str) or where is None:
+            continue
+        try:
+            inputs = round_inputs(Path(where[0] if isinstance(where, list) else where))
+            setattr(args, dest, (named_take_id if dest in _TAKE_ARGUMENTS else named_set_id)(inputs, typed))
+        except RoundSetRefused as refusal:
+            if refusal.reason == ID_AMBIGUOUS:
+                raise
+        except _ROUND_TOOL_ERRORS:
+            pass
+    if isinstance(candidate := getattr(args, "candidate", None), str):
+        try:
+            args.candidate = named_candidate_fingerprint(candidate)
+        except CandidateBankRefusal as refusal:
+            if refusal.code == ID_AMBIGUOUS:
+                return failed(EXIT_REFUSED, ID_AMBIGUOUS, refusal.detail, evidence=refusal.evidence)
+    return None
 
 
 #: The named ``reason`` each failing stage publishes. The bucket is the STAGE,
