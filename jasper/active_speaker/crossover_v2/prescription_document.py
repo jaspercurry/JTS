@@ -17,7 +17,9 @@ from typing import Any
 from jasper.active_speaker.candidate_bank import BankedCandidate, CandidateBankRefusal
 from jasper.active_speaker.alignment_evidence import commissioning_alignment, round_alignment
 from jasper.active_speaker.baseline_profile import load_applied_baseline_profile_state
-from jasper.active_speaker.candidate_parts import COMPOSITION_INVALID, compose_candidate, program_charge_db, tuning_base
+from jasper.active_speaker.candidate_parts import (
+    COMPOSITION_INVALID, compose_candidate, program_charge_db, resolve_alignment, tuning_base,
+)
 from ..measured_crossover_candidate import (
     MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError,
 )
@@ -443,6 +445,19 @@ def _with_trim_moves(receipt: Mapping[str, Any], base_trims: Mapping[str, float]
     return {**receipt, "advisories": [*receipt["advisories"], *moves]} if moves else receipt
 
 
+def _without_rule_hold(receipt: Mapping[str, Any], pin: Any, *, base: BankedCandidate,
+                       saved: Mapping[str, Any] | None, read: Mapping[str, Any]) -> Mapping[str, Any]:
+    """The alignment receipt, less the held-back advisory when the pin is the timing the rule resolves with no
+    pin (ADR-0464 decision 5)."""
+    roles = required_driver_roles(base.candidate.source_preset.way_count)
+    rule, pinned = (resolve_alignment(base.candidate, selected, roles=roles, saved=saved, read=read)[0]
+                    for selected in ({}, {"alignment": pin}))
+    if rule != pinned:
+        return receipt
+    return {**receipt, "advisories": [advisory for advisory in receipt["advisories"]
+                                      if advisory["code"] != alignment.PRESCRIPTION_FIT_HELD_BACK]}
+
+
 def judge_prescription_document(raw: Any, *, base: BankedCandidate,
                                evidence: PrescriptionEvidence | None = None,
                                base_profile: Mapping[str, Any] | None = None) -> MeasuredCrossoverCandidate:
@@ -453,9 +468,12 @@ def judge_prescription_document(raw: Any, *, base: BankedCandidate,
     selected: dict[str, Any] = {}
     judged: dict[str, Any] = {}
     fc_hz = contracts["speaker"]["alignment"]["bounds"]["fc_hz"] if "speaker" in contracts else None
-    rows, _ = round_alignment({**(evidence.sources.get("manifest") or {}), "round_id": evidence.round_id},
-                             evidence.sources) if evidence.round_id else ([], {})
-    read = commissioning_alignment(rows, base.fingerprint)
+    try:
+        rows, _ = round_alignment({**(evidence.sources.get("manifest") or {}), "round_id": evidence.round_id},
+                                 evidence.sources) if evidence.round_id else ([], {})
+        read = commissioning_alignment(rows, base.fingerprint)
+    except (ValueError, TypeError, KeyError) as exc:
+        raise PrescriptionDocumentRefused(COMPOSITION_INVALID, None, str(exc)) from exc
     for name in _JUDGE_ORDER:
         if name not in document["sections"]:
             continue
@@ -491,6 +509,9 @@ def judge_prescription_document(raw: Any, *, base: BankedCandidate,
         elif base_profile is None:
             # Not resolved with the base (:func:`unnamed_base` hands its state over).
             base_profile = load_applied_baseline_profile_state()
+        if selected.get("alignment"):
+            judged["alignment"] = _without_rule_hold(judged["alignment"], selected["alignment"], base=base,
+                                                     saved=(base_profile or {}).get("timing"), read=read or {})
         return compose_candidate(
             base, sections=selected, rationale=document["rationale"],
             base_profile=base_profile, trusted_floor_hz=_woofer_floor_hz(evidence.sources.get("manifest") or {}),
