@@ -114,7 +114,8 @@ def _fit_call(packet: Mapping[str, Any], section: str, round_id: str) -> dict[st
     if section == "driver" and not any(series.get("selected") and series.get("role") not in (None, "summed")
                                        for series in packet.get("series") or ()):
         return _call("plan", "--program", str(packet.get("preset")), why="measures a driver take the fit can use")
-    return _call("fit", section, "--round", round_id, why=f"fits {section} filters to the default brief")
+    return _call("fit", section, "--round", round_id, why="prices each target from the box fit" if section == PURPOSE_BASS
+                 else f"fits {section} filters to the default brief")
 
 
 def _n(value: Any) -> Any:

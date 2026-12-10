@@ -1,0 +1,128 @@
+# SPDX-FileCopyrightText: 2026 Jasper Curry
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""``jts-tune fit bass``: the price list of targets from the box fit, and the section the engineer's two choices
+make; the door judges it."""
+
+from __future__ import annotations
+
+import json
+import shlex
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from jasper.active_speaker.crossover_v2.round_inputs import PACKET_FILENAME
+from jasper.active_speaker.measurement_programs import PURPOSE_REFERENCE, preset
+from jasper.cli import tune
+
+from tests.active_speaker_fixtures import _full_range_stereo
+from tests.test_tune_facts import _bass_take
+from tests.test_tune_fit import _FEATURED, _FLAT, _bank_room_round, _room_round
+from tests.test_tune_walk import DOCUMENT, _Walk, _speaker, _status
+
+#: Two seat takes' sealed-box fits: corner Hz, Q. Their median is 62 Hz, Q 0.95.
+_FITS = ((60.0, 0.9), (64.0, 1.0))
+
+
+def _with_bass(bank: Path, fits: tuple[tuple[float, float], ...] = _FITS) -> Path:
+    """The banked round, its packet holding one bass set of a seat take per fit."""
+    packet = json.loads((bank / PACKET_FILENAME).read_text())
+    packet["bass"] = [{"set_id": "bass-set", "takes": [_bass_take(f"b{index}", corner, q, "seat")
+                                                       for index, (corner, q) in enumerate(fits)]}]
+    (bank / PACKET_FILENAME).write_text(json.dumps(packet))
+    return bank
+
+
+@pytest.fixture
+def bass_round(tmp_path: Path) -> tuple[Path, Path, str]:
+    bank, root, base = _room_round(tmp_path, _FLAT)
+    return _with_bass(bank), root, base
+
+
+def _fit(capsys, bass_round, brief: dict[str, Any] | None = None, *argv: str) -> tuple[int, dict[str, Any]]:
+    bank, root, base = bass_round
+    code = tune.main(["fit", "bass", "--round", str(bank), "--root", str(root), "--base", base,
+                      *(("--brief", json.dumps(brief)) if brief is not None else ()), *argv])
+    return code, json.loads(capsys.readouterr().out)
+
+
+def test_the_walk_from_facts_prices_targets_then_writes_the_section_beside_the_room(tmp_path, monkeypatch, capsys):
+    """facts -> fit bass (the price list) -> the call form, its two choices filled -> check: every call a ``next``
+    of the answer before, the brief's choices and the document's name apart; the room fit's section stays."""
+    _speaker(tmp_path, monkeypatch, _full_range_stereo())
+    _with_bass(_bank_room_round(tmp_path, _FEATURED))
+    walk = _Walk(capsys, tmp_path / "work" / "tune.json")
+    room = _status(capsys)["stages"]["room"]["round"]
+    walk.call(["facts", "--round", room, "--stage", "bass"])
+    walk.call(["fit", "room", "--round", room, "--out", str(walk.document)])
+
+    prices = walk.next("fit", having=" bass ")
+    target = prices["table"]["rows"][2][0]
+    form = prices["next"][0]["call"].replace("<hz>", f"{target:g}").replace("<dBFS>", "-18").replace(
+        DOCUMENT, str(walk.document))
+    fitted = walk.call(shlex.split(form)[2:])
+    verdict = walk.next("check", having=str(walk.document))
+
+    assert walk.verbs == ["facts", "fit", "fit", "fit", "check"]
+    assert (prices["bass"], prices["needs"], prices["source"]["n_fits"]) == (None, ["target_hz", "threshold_dbfs"], 2)
+    assert prices["table"]["rows"][0] == [prices["source"]["hz"], 0.0, 0.0]
+    assert fitted["sections"] == ["bass", "room"]
+    assert fitted["bass"]["linkwitz_transform"]["target_hz"] == target
+    assert verdict["sections"]["bass"]["status"] == "accepted"
+
+
+def test_a_source_q_above_the_ceiling_is_the_doors_refusal_and_leads_to_the_near_field_run(
+        tmp_path, monkeypatch, capsys):
+    _speaker(tmp_path, monkeypatch, _full_range_stereo())
+    _with_bass(_bank_room_round(tmp_path, _FLAT), fits=((84.0, 1.8),))
+    room = _status(capsys)["stages"]["room"]["round"]
+
+    assert tune.main(["fit", "bass", "--round", room]) == 1
+    refused = json.loads(capsys.readouterr().out)
+    plan = shlex.split(refused["next"][0]["call"])[2:]
+
+    assert (refused["code"], refused["evidence"]["at"], refused["failed"]) == (
+        "bass_linkwitz_transform_invalid", "linkwitz_transform.source_q",
+        {"value": pytest.approx(1.8, abs=0.05), "limit": 1.5, "unit": "Q"})
+    assert plan[:2] == ["plan", "--program"] and tune.build_parser(resolve_rounds=False).parse_args(plan)
+    assert preset(plan[2]).purposes == (PURPOSE_REFERENCE,) and all(pose.near_field for pose in preset(plan[2]).poses)
+
+
+def test_the_section_is_the_one_a_person_writes_by_hand(capsys, bass_round):
+    code, fitted = _fit(capsys, bass_round, {"target_hz": 40, "target_q": 0.6, "threshold_dbfs": -20})
+
+    assert code == 0
+    assert fitted["bass"] == {
+        "linkwitz_transform": {"source_hz": 62.0, "source_q": 0.95, "target_hz": 40, "target_q": 0.6},
+        "detector_lowpass_hz": 62, "delta_highpass_hz": 31.7, "compressor_threshold_dbfs": -20,
+        "compressor_factor": 10.0, "compressor_attack_s": 0.01, "compressor_release_s": 0.25}
+
+
+def test_the_fits_advisories_are_the_doors_verdict_on_its_section(capsys, bass_round, tmp_path):
+    bank, root, _ = bass_round
+    out = tmp_path / "bass.json"
+    code, fitted = _fit(capsys, bass_round, {"target_hz": 30, "threshold_dbfs": -70}, "--out", str(out))
+    assert code == 0
+    assert tune.main(["check", str(out), "--round", str(bank), "--root", str(root)]) == 0
+    verdict = json.loads(capsys.readouterr().out)["sections"]["bass"]["advisories"]
+
+    door = [one for one in fitted["advisories"] if one["code"] != "bass_fit_assumes_sealed"]
+    assert door == verdict != []
+
+
+@pytest.mark.parametrize("brief,code,reason,evidence", [
+    ({"nope": 1}, 2, "fit_brief_malformed", {"field": "nope"}),
+    ({"target_q": "deep"}, 2, "fit_brief_malformed", {"field": "target_q"}),
+    ({"threshold_dbfs": 3}, 2, "fit_brief_malformed", {"field": "threshold_dbfs"}),
+    ({"source": {"take": "zz"}}, 2, "fit_brief_malformed", {"field": "source", "valid": ["b0", "b1"]}),
+    ({"target_hz": 70, "threshold_dbfs": -18}, 1, "bass_linkwitz_transform_invalid",
+     {"at": "linkwitz_transform.target_hz", "section": "bass"}),
+], ids=["unknown key", "wrong type", "above full scale", "a take no fit holds", "a target above the source"])
+def test_a_brief_the_fit_cannot_take_is_refused_by_its_code(capsys, bass_round, brief, code, reason, evidence):
+    got, refused = _fit(capsys, bass_round, brief)
+
+    assert (got, refused["code"]) == (code, reason)
+    assert {key: refused["evidence"][key] for key in evidence} == evidence
