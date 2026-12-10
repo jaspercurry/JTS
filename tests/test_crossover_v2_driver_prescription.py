@@ -662,7 +662,7 @@ def test_no_prescription_is_the_deterministic_path_untouched(packet):
     (TWEETER_BAND[1] + 0.1, True),
 ])
 def test_the_passband_edges_are_inclusive_and_refuse_by_name(packet, freq, ok):
-    """A boost's band is inclusive; one step past is `driver_filter_outside_passband`."""
+    """A boost's band is inclusive; one step below the lower edge is `driver_filter_outside_passband`."""
     document = _document([_boost(freq=freq)], packet)
     if ok:
         assert _gate(packet, document).filters[0]["freq"] == freq

@@ -6,7 +6,7 @@
 
 The per-driver intake for the prescriber loop; :mod:`.blend_prescription`
 owns the sibling door onto the SUMMED region (same lifecycle, exception type
-and packet-fingerprint anchoring). Every admission bar is SHAPE. The band is
+and packet-fingerprint anchoring). The band is
 the DRIVER's declared band (:func:`driver_passbands_from_safety_profile`), not
 the crossover region. The band bounds a boost only (ADR-0367): a boost below
 its lower edge, the declared protection floor, is refused; every taste
@@ -16,13 +16,14 @@ threshold is an advisory in the receipt (ADR-0461).
 from __future__ import annotations
 
 from ._prescription_common import (
-    RATIONALE_MAX_CHARS, Advisory, parse_peq, peq_list, refuse, read_prescriber, read_rationale,
+    RATIONALE_MAX_CHARS, Advisory, advise, parse_peq, peq_list, refuse, read_prescriber, read_rationale,
 )
 
 import math
 from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
 import numpy as np
@@ -433,8 +434,7 @@ def _cuts_outside_passband(
     )
 
 
-def _advise(code: str, at: Mapping[str, Any], value: float, limit: float, unit: str) -> Advisory:
-    return Advisory(code=code, section="driver", at=at, value=float(value), limit=float(limit), unit=unit)
+_advise = partial(advise, "driver")
 
 
 def _check_bounds(
