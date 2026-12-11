@@ -148,13 +148,14 @@ def _held(args: argparse.Namespace) -> Mapping[str, Any] | None:
         raise PrescriptionDocumentRefused(exc.reason, None, exc.detail, evidence=exc.evidence) from exc
 
 
-def _write_out(args: argparse.Namespace, document: Mapping[str, Any], stage: str) -> tuple[Path | None, dict[str, Any]]:
-    """Write the fit's one ``stage`` section to ``--out``: a document already there keeps its wrapper and every
-    other section. The path, and the sections the file now holds."""
+def _write_out(args: argparse.Namespace, document: Mapping[str, Any], stage: str,
+               held: Mapping[str, Any] | None = None) -> tuple[Path | None, dict[str, Any]]:
+    """Write the fit's one ``stage`` section to ``--out``: a document already there (``held``, when the caller read
+    it) keeps its wrapper and every other section. The path, and the sections the file now holds."""
     if not args.out:
         return None, {}
     out = Path(args.out)
-    if (held := _held(args)) is not None:
+    if (held := held or _held(args)) is not None:
         kept = {name: value for name, value in held["sections"].items() if name != stage}
         document = {**held, "sections": {**kept, **document["sections"]}}
     try:
@@ -268,9 +269,11 @@ def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
         composed, measured = round_preset(sources.get("draft") or {})
     except RoundTuneUnreadable as exc:
         unreadable = exc
-    if topology := ((_held(args) or {}).get("sections") or {}).get("topology"):
+    out_document = _held(args)
+    if topology := ((out_document or {}).get("sections") or {}).get("topology"):
         if unreadable is not None:
-            return _round_tune_unreadable(args, unreadable)
+            return _round_tune_unreadable(args, unreadable, (
+                (TUNE, "fit", "driver", *_again(args)), "fits at the round's own corner; this round cannot move a corner"))
         try:
             corner = Corner(float(topology["fc_hz"]), int(topology["order"]))
         except (KeyError, TypeError, ValueError) as exc:
@@ -315,14 +318,15 @@ def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
                                 "sections": {"driver": section}}
     candidate = judge_prescription_document(document, base=base, evidence=_document_evidence(args, document, inputs))
     receipt = candidate.analysis["evidence"]["prescriptions"]["driver"]
-    out, written = _write_out(args, document, "driver")
+    out, written = _write_out(args, document, "driver", out_document)
     roles_fitted, trust = role_answers(branches, briefs, verdicts, radiating, clouds,
                                        [(take, other) for take, other, _, _ in fits])
     for role, trim in trims.items():
         roles_fitted[role]["trim"] = trim
     on = [*_on(args, {}), *(("--root", args.root) if args.root else ())]
     fields: dict[str, Any] = {
-        "stage": "driver", "take": take_id, **({"fitted_at": fitted_at._asdict()} if fitted_at else {}), "brief": brief, "driver": section, "roles": roles_fitted, "trust": trust,
+        "stage": "driver", "take": take_id, **({"fitted_at": fitted_at._asdict()} if fitted_at else {}),
+        "brief": brief, "driver": section, "roles": roles_fitted, "trust": trust,
         "cost": {"composed_boost_db": round(receipt.get("composed_boost_db") or 0.0, 2), "program_charge_db": program_charge_db(candidate)},
         "advisories": [*receipt.get("advisories", []), *few_position_boosts(section, manifest, set_id)],
         **({"trims_not_pinned": {"roles": unpinnable, "code": TRIM_ROLE_WITHOUT_FILTER}} if unpinnable else {}),
@@ -640,10 +644,10 @@ def _model_error(manifest: Mapping[str, Any], pair: BankedPair, measured_fc_hz: 
     return {"sum_rms_db": round(model_error_db(pair, measured_fc_hz, anchor_us, played), 2), "take": take["take_id"]}, []
 
 
-def _round_tune_unreadable(args: argparse.Namespace, exc: RoundTuneUnreadable) -> int:
+def _round_tune_unreadable(args: argparse.Namespace, exc: RoundTuneUnreadable, next_call: NextCall | None = None) -> int:
     return failed(EXIT_REFUSED, REASON_UNREADABLE, "the round's record of the tune it was run with cannot be read",
                   code=REASON_UNREADABLE, evidence={"record": DESIGN_DRAFT_FILENAME, "error": str(exc)},
-                  next_call=_resolving(args, REASON_UNREADABLE))
+                  next_call=next_call or _resolving(args, REASON_UNREADABLE))
 
 
 def _no_kept_driver_take(manifest: Mapping[str, Any], takes: int, kept: int = 0) -> int:

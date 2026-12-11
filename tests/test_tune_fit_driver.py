@@ -460,3 +460,19 @@ def test_solve_pins_no_trim_when_a_solved_role_has_no_filter_to_carry_its_pin(ca
     assert "solved_db" in answer["roles"]["woofer"]["trim"] and not _filters(answer, "woofer")
     assert "pinned_trim_db" not in answer["driver"]
     assert answer["trims_not_pinned"] == {"roles": ["woofer"], "code": TRIM_ROLE_WITHOUT_FILTER}
+
+
+def test_a_document_corner_on_a_round_whose_tune_cannot_be_read_refuses_and_leads_to_the_fit_at_its_own(capsys, tmp_path):
+    """ADR-0474: this round's draft compiles no crossover, so no corner can move; the next call fits without the
+    document."""
+    driver_round = round_dir, bank, base = _driver_round(tmp_path, [SHAPES])
+    out = tmp_path / "tune.json"
+    out.write_text(json.dumps({"kind": "jts_prescription", "schema": 1, "rationale": "corner",
+                               "sections": {"topology": {"fc_hz": 3000, "order": 4}}}))
+
+    code, refused = _fit(capsys, driver_round, "--out", str(out))
+
+    assert (code, refused["code"], refused["evidence"]["record"]) == (1, "evidence_unreadable", "design-draft.json")
+    assert [shlex.split(one["call"])[2:] for one in refused["next"]] == [
+        ["fit", "driver", "--round", round_dir.name, "--root", str(bank), "--base", base]]
+    assert _fit(capsys, driver_round)[0] == 0
