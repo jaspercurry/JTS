@@ -1,6 +1,6 @@
 # Speaker stage: crossover, timing, trims, linearization
 
-This stage reads takes at the mark; the driver fit gates them, to split the
+This stage reads takes at the mark; the driver fit gates them to split the
 speaker from the room. Judge the end result at the seat.
 
 ## Order: structure before response
@@ -22,13 +22,14 @@ only narrows.
   coverage) before the hand-over. That trade is yours, with the person.
 - `fit topology` prices each corner from the first round. A row is the tune
   `fit driver` makes there (default brief, solved trims) with the base's
-  timing. Pin those trims (`"trims":"solve"`) or the tune is not the one the
-  row priced. `fit driver` shows `base_db` (in the tune now; on a new speaker,
-  from the datasheet: a first guess) beside `solved_db` (from the takes). A
-  positive `reverse_null_db` is a notch with the tweeter reversed: the drivers
-  add in phase. `tweeter_travel_db` is tweeter strain; `error` is the model
-  against the measured sum. Linear, one spot, on axis: measure 2 or 3
-  finalists (`branches/express`) at a real level.
+  timing. Pin those trims (`"trims":"solve"`), or the tune is not the row's.
+  `fit driver` shows `base_db` (the tune's; on a new speaker, the datasheet's
+  guess) beside `solved_db` (from the takes). Low `flatness_db` is a flat sum.
+  `reverse_null_db` is the notch with the tweeter reversed: 10 dB or more means
+  the drivers add in phase; about 3 dB, 90 degrees apart. `tweeter_travel_db`
+  is tweeter strain; `error`: the model against the measured sum. Linear,
+  one spot, on axis: measure 2 or 3 finalists (`branches/express`) at a real
+  level.
 - A corner above the woofer's declared band asks the woofer to play where it
   beams and may break up (its cone stops moving as one piece). A tweeter corner
   or slope below the declared one is refused.
@@ -60,7 +61,7 @@ asked for a new reading or a value; the saved timing carries forward.
 - A shallow reverse null with a large level gap between the drivers is a level
   ceiling, not a timing error. The answer shows the null ceiling the gap allows.
   Read the gap before you blame timing.
-- When the predicted sum and the measured sum differ, report it. Do not call a
+- When the predicted and measured sums differ, report it. Do not call a
   predicted delay confirmed.
 - Never infer a summed delay or a polarity from driver magnitudes. Only the
   complex sum counts: equal magnitudes can still sum differently.
@@ -104,10 +105,10 @@ if too much, edit that filter by hand. `held`: each filter cut short. Keep the
 base's trims unless each `trim` spreads little against the change. Review
 with `check`:
 
-- A deficit in the summed crossover band cannot tell you which driver to boost.
+- A deficit in the summed crossover band cannot say which driver to boost.
   Fix each driver on its own curve.
-- If a filter did what was predicted and the target is still missed, pushing it
-  harder does not help. Look for another cause.
+- If a filter did what was predicted and the target is still missed, more of
+  it does not help. Look for another cause.
 - Spread across spots near 1 dB or less over the crossover octave is a working
   cue for a sound crossover, not a pass mark.
 
@@ -115,8 +116,8 @@ To start the speaker stage over: `apply --reset speaker` (the person says yes
 first). A speaker reset empties the driver filters, the blend and the timing;
 the crossover corner and slope and the applied trims stay. Without
 `--keep-timing` the saved timing is gone; only `apply --undo` brings it back.
-The person hears the driver and blend corrections go off, and the driver
-timing go back to the declared crossover's own values.
+The person hears the driver and blend corrections go off and the timing
+return to the declared crossover's.
 
 A saved speaker tune can be applied with no trial (the person says yes first).
 Play a trial only when a measured comparison could change your choice; then

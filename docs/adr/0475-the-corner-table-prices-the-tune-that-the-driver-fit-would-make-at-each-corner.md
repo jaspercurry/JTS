@@ -19,18 +19,23 @@ prototype on the walk's round found the cause:
 
 - In a first session the base is the declared tune. Its trims are datasheet and operator numbers
   ([ADR-0466](0466-driver-level-trims-have-one-solver-and-the-solver-never-writes.md) decision 4). Nothing has
-  measured them. On the walk's round they were about 22 dB from the balance that the takes show. The step in
+  measured them. On the walk's round they were about 19 dB from the balance that the takes show. The step in
   level between the two drivers filled the column.
-- The driver filters alone do not repair the column. With the default driver fit and the base's trims the column
-  moved by 0.1 to 0.5 dB.
-- With the trims that the solver gives after that fit, the column went from 2.4 dB at the best corner to 6.9 dB
-  at the worst.
+- The driver filters alone do not repair the column. On a copy of that round whose gated curves hold the
+  round's crossover, as a real round's do, the default driver fit with the base's trims moved the column by
+  0.1 to 0.5 dB.
+- With the trims that the solver gives after that fit, the column on that copy went from 2.4 dB at the best
+  corner to 6.9 dB at the worst.
 
 So a row priced a tune that no engineer would save: a new corner with levels that nobody matched. Since
 [ADR-0474](0474-the-driver-fit-fits-at-the-corner-the-tune-will-have.md) the driver fit can fit at any corner
 from the same round, with its trims, by exact filter math.
 
-These numbers come from a test round. The real rounds in the bank do not load under today's code (no backward
+A second test round, built apart with a woofer peak at 3 kHz and a base 15 dB off the takes' balance, gave the
+same picture on the built code: 6.9 to 11.6 dB in the old column, 0.9 to 2.1 dB in the new one, flattest at the
+corner where the base's timing puts the drivers in phase.
+
+These numbers come from test rounds. The real rounds in the bank do not load under today's code (no backward
 support), so no real round has confirmed them.
 
 ## Decision
@@ -51,8 +56,11 @@ support), so no real round has confirmed them.
 6. **The trims stay the model's pin** (ADR-0466). The table reads the solved trims for its forecast and writes
    nothing. The default of `fit driver` stays `"keep"`. The Skill says it: a row holds the solved trims, so a
    document that keeps other trims is not the tune that the row priced.
-7. **`reverse_null_db` says its sign** where the Skill explains it: positive is a notch with the tweeter
-   reversed, so the drivers add in phase.
+7. **`reverse_null_db` says its sign and its scale** where the Skill explains it. It is the depth of the notch at
+   the corner with the tweeter reversed, positive for a notch. With matched levels the depth is about
+   −20·log10(sin(φ/2)) for a phase gap φ between the drivers: 10 dB and more means that the drivers add in phase
+   (within about 40 degrees); about 3 dB means 90 degrees apart. The Skill also says that a low `flatness_db` is
+   a flat sum.
 
 ## Why
 
@@ -73,8 +81,8 @@ Not chosen:
 ## Consequences
 
 - `flatness_db` and `reverse_null_db` change their meaning. No record, digest or fingerprint stores them.
-- The table costs one driver fit for each row. On a laptop one fit took 21 to 36 ms, so a ladder of 9 rows adds
-  about 0.3 s; a Raspberry Pi 5 is about 1.8 times slower.
+- The table costs one driver fit for each row. On a laptop a row costs about 37 ms more, so a ladder of 9 rows
+  adds about 0.3 s; a Raspberry Pi 5 is about 1.8 times slower. The take's records are read once for the table.
 - On a speaker with a tuned base, a row no longer says "only the crossover changed". It holds the solver's
   trims. On one real speaker those were 4 dB from the tuned trims and moved by 4.4 dB from take to take
   (ADR-0466). All rows share one take, so a comparison between rows holds; the absolute number carries that
