@@ -51,6 +51,10 @@ from tests.test_arm_walk import (
     FakeMover, FakeSession, FakeWalkClock, LiveThen, _COMPLETE, _STOPPED, _IN_FLIGHT_QUIET, _RecordingTrail, _own_signals,
 )
 from tests.test_correction_crossover_v2_endpoints import _inline_context
+from tests.test_correction_crossover_v2_conductor_context import stereo_declaration
+from jasper.active_speaker import design_draft
+from jasper.active_speaker.playback_route import ACTIVE_PLAYBACK_DEVICE_ENV
+from jasper.audio_routes import output_topology_store
 from tests.test_crossover_v2_tuning_scope import tuning_profile as tuning_profile, _room_candidate
 from jasper.active_speaker.preflight import PreflightIssue
 from tests.test_preflight import ready_facts
@@ -991,6 +995,26 @@ def test_plan_refuses_by_code_when_the_speaker_cannot_measure(monkeypatch, capsy
     monkeypatch.setattr(tune_run, "conductor_status", lambda: {})
     code, body = _tune(["plan"], _opener(), monkeypatch, capsys)
     assert (code, body["code"]) == (EXIT_REFUSED, "measure_box_not_ready") and body["next"]
+
+
+@pytest.mark.parametrize("words", [(), ("--program", "speaker")])
+def test_plan_refuses_two_sides_with_different_caps_with_each_sides_number(monkeypatch, capsys, words):
+    """ADR-0477, through the real context; the catalog and the preflight answer it alike."""
+    topology, view, status = stereo_declaration(caps=(-40.0, -30.0))
+    monkeypatch.setattr(output_topology_store, "load_output_topology", lambda *a, **k: topology)
+    monkeypatch.setattr(design_draft, "load_design_draft", lambda **kw: view)
+    monkeypatch.setenv(ACTIVE_PLAYBACK_DEVICE_ENV, "hw:Lab")
+    monkeypatch.setattr(tune_run, "conductor_status", lambda: status)
+    monkeypatch.setattr(preflight_live, "conductor_status", lambda: status)
+    for name, value in (("require_wired_mic", lambda: SimpleNamespace(model_key="minidsp_umik2")),
+                        ("resolved_household_sensitivity", lambda device: None), ("read_output_volume", dict)):
+        monkeypatch.setattr(preflight_live, name, value)
+
+    code, body = _tune(["plan", *words], _opener(), monkeypatch, capsys)
+
+    assert (code, body["code"]) == (EXIT_REFUSED, "driver_protection_invalid") and body["next"]
+    assert {key: body["evidence"][key] for key in ("role", "number", "unit", "outputs")} == {
+        "role": "tweeter", "number": "cap", "unit": "dBFS", "outputs": {"left:tweeter": -40.0, "right:tweeter": -30.0}}
 
 
 def test_a_plan_naming_no_banked_candidate_leads_to_the_ids_status_prints(monkeypatch, capsys):

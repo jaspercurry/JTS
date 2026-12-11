@@ -40,7 +40,9 @@ from jasper.active_speaker.crossover_v2 import conductor_context as v2ctx
 from jasper.web import correction_crossover_v2 as v2host
 from tests._log_events import event_fields
 from tests.crossover_v2_fixtures import fake_measurement_mic
-from tests.active_speaker_fixtures import current_research
+from tests.active_speaker_fixtures import _active_topology, current_research
+from tests.test_active_speaker_protection_floor import _driver_research
+from jasper.active_speaker.measurement import active_driver_targets
 from tests.test_active_speaker_crossover_preview import _research as preview_research
 from tests.test_active_speaker_profile import _three_way_preset
 from tests.test_rear_output_foundation import _rear_pair
@@ -98,6 +100,34 @@ def _status() -> dict[str, Any]:
     }
 
 
+def _stub_draft(drivers) -> dict[str, Any]:
+    """A confirmed profile carrying each driver's protection, the same for every output of a role."""
+    return {"driver_safety_profile": {"targets": [{
+        "role": driver["role"], "target_fingerprint": driver["target_fingerprint"],
+        "required_protection_filters": [{"kind": "lowpass" if driver["role"] == "woofer" else "highpass",
+                                         "cutoff_hz": 6000.0 if driver["role"] == "woofer" else 300.0,
+                                         "minimum_slope_db_per_octave": 24.0}],
+    } for driver in drivers]}}
+
+
+def stereo_declaration(*, floors=(3000.0, 3000.0), caps=(-30.0, -30.0), sweeps=(6.0, 6.0),
+                       woofer_tops=(8000.0, 8000.0)) -> tuple[OutputTopology, dict[str, Any], dict[str, Any]]:
+    """A two-sided two-way speaker: its topology, today's declaration and its status. Each pair is (left, right)."""
+    topology = _active_topology("stereo", "active_2_way")
+    research, inputs = current_research(topology, _driver_research(fc_hz=3600.0, tweeter_floor_hz=floors[1]))
+    for driver in research["drivers"]:
+        side, tweeter = (0 if driver["target_id"].startswith("left") else 1), driver["role"] == "tweeter"
+        driver.update(hard_excitation_band_hz=[1000.0, 20000.0] if tweeter else [40.0, woofer_tops[side]],
+                      measurement_band_hz=[1000.0, 20000.0] if tweeter else [45.0, woofer_tops[side]],
+                      level_duration_limits={"max_effective_peak_dbfs": caps[side] if tweeter else -12.0,
+                                             "max_sweep_duration_s": sweeps[side] if tweeter else 6.0},
+                      **({"recommended_highpass_hz": floors[side]} if tweeter else {}))
+    draft = design_draft.build_design_draft(topology, driver_research=research, operator_inputs=inputs,
+                                            created_at="2026-08-14T12:00:00Z")
+    return (topology, design_draft.design_draft_view(draft, topology=topology),
+            {"active": True, "setup": {"status": "ready"}, "targets": {"drivers": active_driver_targets(topology)}})
+
+
 # The REAL derivation functions, stashed at import time BEFORE the autouse
 # stub below replaces the module attributes — the W6.5 context-caps test
 # restores them so the true resolver runs against a real profile.
@@ -119,25 +149,7 @@ def _stub_non_topology_inputs(monkeypatch):
     # resolves it (``confirmed_protection_sections``) before any capture — a
     # bare ``{}`` refuses the session for a reason unrelated to this test. The
     # resolver itself is covered in tests/test_active_speaker_branch_chain.py.
-    monkeypatch.setattr(
-        design_draft, "load_design_draft",
-        lambda **kw: {"driver_safety_profile": {
-            "targets": [
-                {
-                    "role": role,
-                    "target_fingerprint": f"fp-{role}",
-                    "required_protection_filters": [{
-                        "kind": kind,
-                        "cutoff_hz": cutoff,
-                        "minimum_slope_db_per_octave": 24.0,
-                    }],
-                }
-                for role, kind, cutoff in (
-                    ("woofer", "lowpass", 6000.0), ("tweeter", "highpass", 300.0),
-                )
-            ],
-        }},
-    )
+    monkeypatch.setattr(design_draft, "load_design_draft", lambda **kw: _stub_draft(_status()["targets"]["drivers"]))
     # W6.11 landed a real crossover-preview ensure step at the top of
     # resolve_conductor_context (before resolve_capture_preset runs). It reads
     # real global state (load_output_topology, the on-disk design draft) that
@@ -254,10 +266,12 @@ def test_the_session_refuses_by_a_registered_code(
 @pytest.mark.parametrize("layout", ["mono", "stereo"])
 def test_cardioid_opens_a_session(monkeypatch, layout):
     preset, topology = _rear_pair(layout)
+    status = _passive_status(topology)
     monkeypatch.setattr(commission_wiring, "resolve_capture_preset", lambda topo: preset)
+    monkeypatch.setattr(design_draft, "load_design_draft", lambda **kw: _stub_draft(status["targets"]["drivers"]))
     monkeypatch.setenv(ACTIVE_PLAYBACK_DEVICE_ENV, "hw:Lab")
 
-    context = v2ctx.resolve_conductor_context(_passive_status(topology), topology=topology)
+    context = v2ctx.resolve_conductor_context(status, topology=topology)
 
     assert tuple(rb.role for rb in context.roles_bands) == DRIVER_ROLES_BY_WAY[2]
     assert set(context.role_targets) == {"woofer", "woofer:rear", "tweeter"}
@@ -664,3 +678,63 @@ def test_a_run_needs_no_saved_level(monkeypatch):
     context = v2ctx.resolve_conductor_context(_status(), topology=topology)
 
     assert set(context.driver_caps_dbfs) == {"woofer", "tweeter"}
+
+
+def _open_with_real_readers(monkeypatch, topology, view, status):
+    monkeypatch.setattr(excitation_safety_plan_mod, "resolve_driver_excitation_ceilings", _REAL_RESOLVE_CEILINGS)
+    monkeypatch.setattr(excitation_safety_plan_mod, "effective_sweep_duration_limit_s", _REAL_SWEEP_DURATION_LIMIT)
+    monkeypatch.setattr(design_draft, "load_design_draft", lambda **kw: view)
+    monkeypatch.setenv(ACTIVE_PLAYBACK_DEVICE_ENV, "hw:Lab")
+    return v2ctx.resolve_conductor_context(status, topology=topology)
+
+
+def _lr4(fc_hz: float) -> list[dict[str, Any]]:
+    return [{"fc_hz": fc_hz, "order": 4, "highpass": True}]
+
+
+@pytest.mark.parametrize(("declared", "role", "number", "unit", "left", "right"), [
+    ({"floors": (3500.0, 2500.0)}, "tweeter", "protective_filter", "Hz", _lr4(3500.0), _lr4(2500.0)),
+    ({"floors": (2500.0, 3500.0)}, "tweeter", "protective_filter", "Hz", _lr4(2500.0), _lr4(3500.0)),
+    ({"woofer_tops": (8000.0, 6000.0)}, "woofer", "band", "Hz", [20.0, 8000.0], [20.0, 6000.0]),
+    ({"woofer_tops": (6000.0, 8000.0)}, "woofer", "band", "Hz", [20.0, 6000.0], [20.0, 8000.0]),
+    ({"caps": (-40.0, -30.0)}, "tweeter", "cap", "dBFS", -40.0, -30.0),
+    ({"caps": (-30.0, -40.0)}, "tweeter", "cap", "dBFS", -30.0, -40.0),
+    # The session reads min(declared, the code's 4 s): 2 s and 6 s are read as 2 and 4.
+    ({"sweeps": (2.0, 6.0)}, "tweeter", "sweep_duration_limit", "s", 2.0, 4.0),
+    ({"sweeps": (6.0, 2.0)}, "tweeter", "sweep_duration_limit", "s", 4.0, 2.0),
+])
+def test_a_role_whose_outputs_differ_in_a_protection_number_opens_no_session(
+    monkeypatch, declared, role, number, unit, left, right,
+):
+    """ADR-0477: either side the stricter, the session refuses with the number each output gives it."""
+    with pytest.raises(CrossoverV2Refused) as refused:
+        _open_with_real_readers(monkeypatch, *stereo_declaration(**declared))
+
+    assert refused.value.code == "driver_protection_invalid"
+    assert refused.value.evidence == {"role": role, "number": number, "unit": unit,
+                                      "outputs": {f"left:{role}": left, f"right:{role}": right}}
+
+
+def test_outputs_whose_typed_limits_differ_but_read_the_same_open_as_equal_ones(monkeypatch):
+    """6 s and 8 s are both read as the code's 4 s: the context is the one equal outputs make."""
+    unequal = _open_with_real_readers(monkeypatch, *stereo_declaration(sweeps=(6.0, 8.0)))
+    equal = _open_with_real_readers(monkeypatch, *stereo_declaration())
+
+    assert unequal.driver_sweep_duration_limits_s == {"woofer": 6.0, "tweeter": 4.0}
+    assert replace(unequal, safety_profile={}) == replace(equal, safety_profile={})
+
+
+def test_every_output_of_a_role_is_judged_not_the_first_and_last_alone(monkeypatch):
+    status = _status()
+    status["targets"]["drivers"] += [{"role": "tweeter", "target_id": f"{side}:tweeter",
+                                      "target_fingerprint": f"fp-{side}"} for side in ("a", "b")]
+    monkeypatch.setattr(design_draft, "load_design_draft", lambda **kw: _stub_draft(status["targets"]["drivers"]))
+    monkeypatch.setattr(excitation_safety_plan_mod, "resolve_driver_excitation_ceilings",
+                        lambda safety_profile, fingerprint, **kw: (FrequencyBand(20.0, 20000.0),
+                                                                    -40.0 if fingerprint == "fp-a" else -30.0))
+    monkeypatch.setenv(ACTIVE_PLAYBACK_DEVICE_ENV, "hw:Lab")
+
+    with pytest.raises(CrossoverV2Refused) as refused:
+        v2ctx.resolve_conductor_context(status, topology=_topology(HIFIBERRY_DAC8X.id, 8))
+
+    assert refused.value.evidence["outputs"] == {"fp-tweeter": -30.0, "a:tweeter": -40.0, "b:tweeter": -30.0}
