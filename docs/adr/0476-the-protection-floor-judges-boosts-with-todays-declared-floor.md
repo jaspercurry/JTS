@@ -106,10 +106,15 @@ Not chosen:
 - A lowered floor does not lower the limit on an older round at the desk. The compile step judges with
   today's floor alone; before this record it did not judge boosts.
 - The corner's test before sound does not change here. It reads a role's floor from the bound preset, which
-  keeps the first of the role's front targets. That is the role's floor on every path that builds a graph for
-  sound: the loader of today's declaration first refuses a tweeter whose targets declare different floors, or
-  a floor on one side only. The strict check of this change looked at that reading; a read of the code with
-  runs found no path around the loader.
+  keeps the first of the role's front targets. For `apply`, the carrier of the preference EQ and the re-emit
+  that is the role's floor: the loader of today's declaration first refuses a tweeter whose targets declare
+  different floors, or a floor on one side only.
+- The opening of a measurement session does not pass that refusal for different floors (it refuses a floor
+  on one side only). It reads one target of a role for the protective sections and the bound preset for the
+  rest. The strict check of this change found that, on a stereo declaration with 2500 Hz on one side and
+  3500 Hz on the other: one of the two readings was the higher floor each way, and the check saw no exposure
+  there. It did not prove that there is none, and it ran no real session. The code before this change does
+  the same. It is an open call for the owner; this record does not change it.
 - In the older records these sentences no longer hold as written: in ADR-0471 rule 1, "Two records in the
   door's reach" and "the higher of the two" (three records; the highest); in ADR-0471 rule 5 and ADR-0472
   rule 6, that `apply` does not change (its compile step now judges boosts); in ADR-0462 rule 7, that the
