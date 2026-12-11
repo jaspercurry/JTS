@@ -617,7 +617,7 @@ def test_each_view_set_banks_the_layers_it_played(tmp_path):
     seed = replace(_candidate(room_correction=_room_correction()), analysis={"measurement_status": "unmeasured"})
     publish_authored_candidate(seed, root=tmp_path / "bank")
     declaration = MeasurementGraphProfile(applied.source_preset, mono_output_topology(), {}, "null",
-                                          sections_by_role(applied.source_preset.crossover_regions), protection_floors_hz={})
+                                          sections_by_role(applied.source_preset.crossover_regions))
 
     def record(candidate):
         return {"kind": bp.BASELINE_PROFILE_KIND, "artifact_schema_version": bp.SCHEMA_VERSION, "status": "applied",

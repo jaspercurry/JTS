@@ -203,7 +203,7 @@ def _blend_band(corner: float | None, takes: list[Mapping[str, Any]]) -> tuple[l
 
 def _speaker(draft: Mapping[str, Any], preset: ActiveSpeakerPreset | None,
              candidate: Mapping[str, Any], manifest: Mapping[str, Any],
-             today_safety_profile: Mapping[str, Any]) -> dict[str, Any]:
+             today_floors_hz: Mapping[str, float]) -> dict[str, Any]:
     blend_format = blend.prescription_response_format()
     driver_format = driver.driver_prescription_response_format()
     alignment_format = alignment.alignment_prescription_response_format()
@@ -243,7 +243,7 @@ def _speaker(draft: Mapping[str, Any], preset: ActiveSpeakerPreset | None,
     diameter = declared_by_target(draft, "radiating_diameter_mm").get("woofer")
     # A role's binding floor is the higher of the round's copy and today's declaration (ADR-0476).
     floors = driver.driver_protection_floors_from_safety_profile(safety)
-    for role, hz in driver.driver_protection_floors_from_safety_profile(today_safety_profile).items():
+    for role, hz in today_floors_hz.items():
         floors[role] = max(hz, floors.get(role, hz))
     # The higher typed minimum of the base's gate and the binding floor, else the tweeter band's shared low
     # edge; no band, no floor (ADR-0468, ADR-0471, ADR-0476).
@@ -632,10 +632,10 @@ def prescription_contracts(*, programs: Collection[str] = SECTIONS, draft: Mappi
                            manifest: Mapping[str, Any] | None = None,
                            rear_views: Sequence[Mapping[str, Any]] | None = None,
                            declared_geometry: DeclaredGeometry | None = None,
-                           today_safety_profile: Mapping[str, Any] | None = None) -> dict[str, Any]:
+                           today_floors_hz: Mapping[str, float] | None = None) -> dict[str, Any]:
     candidate = candidate or {}
     preset = _preset(candidate, applied_profile or {})
-    return {name: (_speaker(draft or {}, preset, candidate, manifest or {}, today_safety_profile or {})
+    return {name: (_speaker(draft or {}, preset, candidate, manifest or {}, today_floors_hz or {})
                    if name == "speaker" else
                    _room(room_median or {}, room_ceiling or {}, preset) if name == "room" else
                    _bass(bass_evidence or {}) if name == "bass" else

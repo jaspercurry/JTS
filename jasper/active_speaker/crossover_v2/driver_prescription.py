@@ -44,6 +44,7 @@ from jasper.active_speaker.camilla_yaml import (
     LINEARIZATION_BIQUAD_TYPES,
     linearization_slot,
 )
+from jasper.active_speaker.design_draft import load_design_draft
 from jasper.active_speaker.driver_protection import (
     declared_protection_highpass_floor_hz,
 )
@@ -309,6 +310,11 @@ def driver_protection_floors_from_safety_profile(profile: Any) -> dict[str, floa
         if isinstance(role, str) and role.strip() and floor is not None:
             out[role.strip()] = max(floor, out.get(role.strip(), floor))
     return out
+
+
+def today_protection_floors_hz() -> dict[str, float]:
+    """:func:`driver_protection_floors_from_safety_profile` of today's declaration; none saved, none. See ADR-0476."""
+    return driver_protection_floors_from_safety_profile(load_design_draft().get("driver_safety_profile") or {})
 
 
 def check_driver_document_size(payload: bytes) -> None:

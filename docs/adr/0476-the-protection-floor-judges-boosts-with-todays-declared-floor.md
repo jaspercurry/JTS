@@ -106,8 +106,10 @@ Not chosen:
 - A lowered floor does not lower the limit on an older round at the desk. The compile step judges with
   today's floor alone; before this record it did not judge boosts.
 - The corner's test before sound does not change here. It reads a role's floor from the bound preset, which
-  keeps the first of the role's front targets. When a role's targets declare different floors, that number
-  can be below the highest one. The strict check of this change found it. It is an open call for the owner.
+  keeps the first of the role's front targets. That is the role's floor on every path that builds a graph for
+  sound: the loader of today's declaration first refuses a tweeter whose targets declare different floors, or
+  a floor on one side only. The strict check of this change looked at that reading; a read of the code with
+  runs found no path around the loader.
 - In the older records these sentences no longer hold as written: in ADR-0471 rule 1, "Two records in the
   door's reach" and "the higher of the two" (three records; the highest); in ADR-0471 rule 5 and ADR-0472
   rule 6, that `apply` does not change (its compile step now judges boosts); in ADR-0462 rule 7, that the

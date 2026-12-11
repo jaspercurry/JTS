@@ -690,7 +690,7 @@ def test_a_one_driver_take_routes_its_target_alone(rear, target):
     preset = _rear_pair("mono")[0] if rear else _preset()
     profile = MeasurementGraphProfile(
         preset, topology, {"woofer": 0, "tweeter": 1}, ACTIVE_PCM,
-        protection_sections_by_role=confirmed_protection_sections(safety, targets), protection_floors_hz={})
+        protection_sections_by_role=confirmed_protection_sections(safety, targets))
     spec = MeasureSpec(kind="baseline", branch_target_ids=(target,))
 
     payload = yaml.safe_load(emit_measurement_graph(profile, excited_channels=branch_channels_for(spec)))
