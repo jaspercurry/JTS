@@ -53,7 +53,8 @@ def read_preflight_facts(
             # The driver declaration's own blockers, and the page where the person sets them.
             issues.append(replace(issue, evidence={"driver_issues": [one["code"] for one in exc.issues],
                                                    "person_sets_at": speaker_url(SPEAKER_SETUP_PAGE_PATH)})
-                          if exc.code == REASON_PROGRAM_MEASUREMENT_INPUTS_INVALID else issue)
+                          if exc.code == REASON_PROGRAM_MEASUREMENT_INPUTS_INVALID
+                          else replace(issue, evidence=exc.evidence))
     device = None
     try:
         device = require_wired_mic()

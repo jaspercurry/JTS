@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any, Mapping
 
 from jasper.platform.log_event import log_event
@@ -49,6 +49,7 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 _BOX_NOT_READY = "measure_box_not_ready"
+_PROTECTION_INVALID = "driver_protection_invalid"
 
 
 def driver_spacing_source(draft: Mapping[str, Any]) -> str:
@@ -171,6 +172,36 @@ def declaration_refusals(safety_profile: Mapping[str, Any]) -> list[CrossoverV2R
     return list({str(cap): cap for cap in caps if isinstance(cap, CrossoverV2Refused)}.values())
 
 
+def _require_one_set_of_numbers(
+    safety_profile: Mapping[str, Any], target_id: str, outputs: Mapping[str, str],
+) -> None:
+    """Refuse a role whose outputs would give the session different protection numbers (ADR-0477)."""
+    from jasper.active_speaker.branch_chain import confirmed_protection_sections  # lazy: import cost (NumPy)
+    from jasper.active_speaker.excitation_safety_plan import (  # lazy: test_correction_crossover_v2_conductor_context patches excitation_safety_plan
+        effective_sweep_duration_limit_s,
+        resolve_driver_excitation_ceilings,
+    )
+
+    read: dict[str, dict[str, Any]] = {}
+    for output, fingerprint in outputs.items():
+        try:
+            band, cap = resolve_driver_excitation_ceilings(safety_profile, fingerprint, program_admission=True)
+            sweep_s = effective_sweep_duration_limit_s(safety_profile, fingerprint)
+        except (ExcitationSafetyPlanError, ValueError) as exc:
+            raise _cap_refused(target_id, exc) from exc
+        try:
+            (sections,) = confirmed_protection_sections(safety_profile, {target_id: fingerprint}).values()
+        except ValueError as exc:
+            raise CrossoverV2Refused(REASON_REGISTRY[_PROTECTION_INVALID].message, code=_PROTECTION_INVALID) from exc
+        read[output] = {"protective_filter": [asdict(section) for section in sections],
+                        "band": [band.lower_hz, band.upper_hz], "cap": cap, "sweep_duration_limit": sweep_s}
+    for number, unit in (("protective_filter", "Hz"), ("band", "Hz"), ("cap", "dBFS"), ("sweep_duration_limit", "s")):
+        values = {output: numbers[number] for output, numbers in read.items()}
+        if any(value != next(iter(values.values())) for value in values.values()):
+            raise CrossoverV2Refused(REASON_REGISTRY[_PROTECTION_INVALID].message, code=_PROTECTION_INVALID,
+                                     evidence={"role": target_id, "number": number, "unit": unit, "outputs": values})
+
+
 def resolve_conductor_context(status: Mapping[str, Any], *, topology: Any = None) -> V2ConductorContext:
     """Resolve confirmed limits before capture starts, not at play time."""
     from jasper.active_speaker.commission_wiring import resolve_capture_preset, resolve_commission_preset  # lazy: test_correction_crossover_v2_conductor_context patches commission_wiring
@@ -237,6 +268,7 @@ def resolve_conductor_context(status: Mapping[str, Any], *, topology: Any = None
     # role: a rear woofer is a third target of a two-way speaker, and collapsing
     # it onto its role hides it from the play-door admission map.
     role_targets: dict[str, str] = {}
+    outputs: dict[str, dict[str, str]] = {}
     primary_roles: set[str] = set()
     for target in drivers:
         if isinstance(target, Mapping):
@@ -245,6 +277,8 @@ def resolve_conductor_context(status: Mapping[str, Any], *, topology: Any = None
             fingerprint = str(target.get("target_fingerprint") or "")
             if role and fingerprint:
                 role_targets[measurement_target_id(role, variant)] = fingerprint
+                outputs.setdefault(measurement_target_id(role, variant), {})[
+                    str(target.get("target_id") or fingerprint)] = fingerprint
                 if variant == "primary":
                     primary_roles.add(role)
     if primary_roles != set(roles):
@@ -262,6 +296,10 @@ def resolve_conductor_context(status: Mapping[str, Any], *, topology: Any = None
             REASON_REGISTRY[REASON_MEASUREMENT_TARGETS_MISSING].message,
             code=REASON_MEASUREMENT_TARGETS_MISSING,
         )
+    # One role, one set of numbers: the session keeps the last output's (ADR-0477).
+    for target_id, role_outputs in outputs.items():
+        if len(role_outputs) > 1:
+            _require_one_set_of_numbers(safety_profile, target_id, role_outputs)
     roles_bands = []
     caps: dict[str, float] = {}
     bands = {}
