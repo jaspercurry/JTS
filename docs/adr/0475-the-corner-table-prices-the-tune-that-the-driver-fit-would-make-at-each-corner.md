@@ -54,8 +54,10 @@ support), so no real round has confirmed them.
 5. **`error` does not change.** It is the model with the crossover, the trims and the timing that the timing take
    played, and no driver filter, against the measured sum.
 6. **The trims stay the model's pin** (ADR-0466). The table reads the solved trims for its forecast and writes
-   nothing. The default of `fit driver` stays `"keep"`. The Skill says it: a row holds the solved trims, so a
-   document that keeps other trims is not the tune that the row priced.
+   nothing. The default of `fit driver` stays `"keep"`. The ready call that `fit topology --out` prints for the
+   driver fit carries `"trims":"solve"`, so that call makes the tune that the row priced. The model drops that
+   brief to keep the base's trims, and the Skill says that the tune is then not the row's. (A walk on the built
+   code, with a ready call that kept the trims, lost three calls there.)
 7. **`reverse_null_db` says its sign and its scale** where the Skill explains it. It is the depth of the notch at
    the corner with the tweeter reversed, positive for a notch. With matched levels the depth is about
    −20·log10(sin(φ/2)) for a phase gap φ between the drivers: 10 dB and more means that the drivers add in phase

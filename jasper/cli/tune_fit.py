@@ -725,8 +725,8 @@ def _fit_topology(args: argparse.Namespace, raw_brief: Any) -> int:
     if anchor_us is None:
         advisories.append(advise("topology", TABLE_NO_ARRIVAL_GAP, {"take": chosen["take_id"]}, 0, 1, "gaps").to_dict())
     on = [*_on(args, {}), *(("--root", args.root) if args.root else ())]
-    follow = ([_next("fit", "driver", *on, *(("--base", args.base) if args.base else ()), "--out", str(out),
-                     why="the driver filters on the round, into the same document"),
+    follow = ([_next("fit", "driver", *on, *(("--base", args.base) if args.base else ()), "--brief", '{"trims":"solve"}',
+                     "--out", str(out), why="the row's driver filters and solved trims, into the same document"),
                _next("check", str(out), *on, why="its verdict: check the document")] if out else
               [_next("fit", "topology", *_again(args), "--brief", json.dumps(brief, separators=(",", ":")) if section else
                      '{"fc_hz":<hz>}', "--out", "<document.json>", why="writes the topology section for the corner you pick")])
