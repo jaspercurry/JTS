@@ -205,7 +205,7 @@ def tuning_profile():
     preset = replace(preset, crossover_regions=(region,))
     applied["recomposition_snapshot"]["preset"] = preset.to_dict()
     return MeasurementGraphProfile(
-        preset, topology, {"woofer": 0, "tweeter": 1}, ACTIVE_PCM, empty_protection(preset),
+        preset, topology, {"woofer": 0, "tweeter": 1}, ACTIVE_PCM, empty_protection(preset), protection_floors_hz={},
     )
 
 

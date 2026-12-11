@@ -15,7 +15,8 @@ import pytest
 from jasper.active_speaker.camilla_yaml.emit_baseline import emit_active_speaker_baseline_config
 from jasper.active_speaker.camilla_yaml.decorate_dynamic_bass import _with_dynamic_bass
 from jasper.active_speaker.candidate_bank import BankedCandidate, bank_candidate
-from jasper.active_speaker.design_draft import DRIVER_RESEARCH_KIND, build_design_draft
+from jasper.active_speaker.crossover_v2.driver_prescription import driver_protection_floors_from_safety_profile
+from jasper.active_speaker.design_draft import DRIVER_RESEARCH_KIND, build_design_draft, design_draft_view
 from jasper.active_speaker.driver_safety import driver_research_targets
 from jasper.active_speaker.output_contract import ACTIVE_BASELINE_SOURCE, ACTIVE_DRIVER_DOMAIN_SOURCE
 from jasper.active_speaker.profile import required_driver_roles
@@ -544,7 +545,8 @@ def applied_graph_fixture(topology, applied, *, playback_device=None):
     preset = ActiveSpeakerPreset.from_mapping(snapshot["preset"])
     protection = snapshot.get("driver_protection")
     declaration = MeasurementGraphProfile(preset, topology, {}, playback_device or snapshot["playback_device"],
-        confirmed_protection_sections(protection) if protection else empty_protection(preset))
+        confirmed_protection_sections(protection) if protection else empty_protection(preset),
+        protection_floors_hz=driver_protection_floors_from_safety_profile(protection or {}))
     return declaration, bank_applied_fixture(applied, topology)
 
 
@@ -627,7 +629,8 @@ def declared_graph_fixture(topology, draft):
 
     candidate = candidate_from_design_draft(topology, draft)
     return MeasurementGraphProfile(candidate.source_preset, topology, {}, resolve_active_playback_device(topology)[0],
-                                   empty_protection(candidate.source_preset)), candidate
+                                   empty_protection(candidate.source_preset), protection_floors_hz=driver_protection_floors_from_safety_profile(
+                                       design_draft_view(draft).get("driver_safety_profile"))), candidate
 
 
 def base_is(monkeypatch: pytest.MonkeyPatch, candidate) -> None:

@@ -27,7 +27,6 @@ from jasper.active_speaker.measured_crossover_candidate import (
     compile_candidate_config, linearization_filters_by_role,
     prove_candidate_config,
 )
-from jasper.active_speaker.test_signal_plan import declared_protection_floor_hz
 from jasper.active_speaker.camilla_names import STARTUP_MUTE_GAIN_DB, output_rear_pending_mute_name
 from jasper.active_speaker.graph_safety import output_terminally_muted, view_from_emitted_text, view_from_yaml_dict
 from jasper.active_speaker.measurement_programs import GRAPH_LAYERS
@@ -59,6 +58,8 @@ class MeasurementGraphProfile:
     role_channels: Mapping[str, int]
     playback_device: str
     protection_sections_by_role: Mapping[str, Sequence[Any]]
+    #: Hz by role, the desk's owner function on this declaration's safety profile. See ADR-0476.
+    protection_floors_hz: Mapping[str, float]
     #: Physical targets this take deliberately silences. A role absent from
     #: ``role_channels`` must be named here or the graph refuses to emit —
     #: silence is a decision, never an omission.
@@ -81,6 +82,7 @@ def load_tuning_declaration(
     if issues:
         raise MeasurementGraphRefused(issues[0]["code"], issues[0])
     from jasper.active_speaker.branch_chain import confirmed_protection_sections  # lazy: import cost (jts-tune status start time)
+    from jasper.active_speaker.crossover_v2.driver_prescription import driver_protection_floors_from_safety_profile  # lazy: import cost (jts-tune status start time)
 
     try:
         protection = confirmed_protection_sections(safety)
@@ -93,6 +95,7 @@ def load_tuning_declaration(
             topology, playback_device=playback_device, required_output_count=camilla_yaml._output_count(preset),
         )[0]),
         protection_sections_by_role=protection,
+        protection_floors_hz=driver_protection_floors_from_safety_profile(safety),
     )
 
 
@@ -152,13 +155,12 @@ def timing_candidate(candidate: MeasuredCrossoverCandidate, *, headroom_db: floa
                    role_attenuations_db={role: gain - headroom_db for role, gain in candidate.role_attenuations_db.items()})
 
 
-def _judge_boosts_with_todays_floors(candidate: MeasuredCrossoverCandidate) -> None:
-    """The driver filters the graph will hold, judged with the bound preset's floors. See ADR-0476."""
+def _judge_boosts_with_todays_floors(candidate: MeasuredCrossoverCandidate, floors: Mapping[str, float]) -> None:
+    """The driver filters the graph holds, after the emitter has checked their shape, judged with today's
+    floors. See ADR-0476."""
     from jasper.active_speaker.crossover_v2.driver_prescription import check_protection_floor  # lazy: import cost (jts-tune status start time)
 
     by_role = linearization_filters_by_role(candidate.linearization)
-    floors = {role: floor for role in by_role
-              if (floor := declared_protection_floor_hz(candidate.source_preset, role)) is not None}
     try:
         check_protection_floor(tuple({**entry, "role": role} for role, entries in by_role.items() for entry in entries),
                                floors)
@@ -203,7 +205,6 @@ def compile_tuning_graph(
         for value in candidate.linearization.values()
     ):
         raise MeasurementGraphRefused("measurement_filters_invalid", candidate.fingerprint)
-    _judge_boosts_with_todays_floors(candidate)
     excited_target_ids: tuple[str, ...] = ()
     branches: dict[str, int] = {}
     if scope == "candidate_branches":
@@ -226,6 +227,7 @@ def compile_tuning_graph(
         excited_target_ids=excited_target_ids,
     )
     prove_candidate_config(candidate, candidate_text)
+    _judge_boosts_with_todays_floors(candidate, profile.protection_floors_hz)
     if scope == "candidate_branches":
         mixers = yaml.safe_load(candidate_text)["mixers"]
         mixers.update(yaml.safe_load(camilla_yaml._emit_role_routed_mixer(candidate.source_preset, branches)))

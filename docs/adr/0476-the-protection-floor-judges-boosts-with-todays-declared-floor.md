@@ -49,7 +49,9 @@ For the corner, the refusal before sound was there. With a named older base it c
    today's declaration judges the tune's driver filters with both boost tests and today's floors. `apply`, a
    take or a trial with a tune, the carrier of the preference EQ, the re-emit and the bond all build their
    graph there. The filters are the ones the graph will hold: the document's own, or the ones a document with
-   no driver section takes over from its base.
+   no driver section takes over from its base. Today's floor for a role is the highest that today's
+   declaration gives across the role's targets, from the owner function that the desk reads: the two doors
+   cannot read two numbers.
 3. **The two boost tests have one function.** It takes the filters and the floors (ADR-0473 rule 3) and holds
    both tests. The desk's judge and the compile step call it. There is no second copy of either test.
 4. **A breach before sound is a refusal for a hard limit** (ADR-0461). It is typed, with the same code as at
@@ -64,8 +66,8 @@ For the corner, the refusal before sound was there. With a named older base it c
 
 - A protection floor is a fact about the driver as it is today. A measured round is a fact about what played
   then. Evidence does not go out of date. A limit that is read from the older record can.
-- One rule at two doors: the desk, so that the refusal comes before the work, and the last step before a
-  graph exists, so that no path goes around it.
+- One rule at two doors: the desk, so that the refusal comes before the work, and the one step that builds
+  every graph for sound, so that no path goes around it.
 - The limit only gets stronger. With an unchanged setup the two records are equal, and no result changes.
 
 Not chosen:
@@ -101,7 +103,11 @@ Not chosen:
   number until the speaker stage is tuned again or reset.
 - A tune with driver filters from before ADR-0462 that break a boost test is refused at the compile step even
   with an unchanged setup. Such a tune breaks the limit as it stands today.
-- A lowered floor does not lower the limit on an older round.
+- A lowered floor does not lower the limit on an older round at the desk. The compile step judges with
+  today's floor alone; before this record it did not judge boosts.
+- The corner's test before sound does not change here. It reads a role's floor from the bound preset, which
+  keeps the first of the role's front targets. When a role's targets declare different floors, that number
+  can be below the highest one. The strict check of this change found it. It is an open call for the owner.
 - In the older records these sentences no longer hold as written: in ADR-0471 rule 1, "Two records in the
   door's reach" and "the higher of the two" (three records; the highest); in ADR-0471 rule 5 and ADR-0472
   rule 6, that `apply` does not change (its compile step now judges boosts); in ADR-0462 rule 7, that the

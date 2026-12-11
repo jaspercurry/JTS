@@ -1582,7 +1582,7 @@ def _crossover_v2_program_site(
         topology=topology,
         role_channels={"woofer": 0, "tweeter": 1},
         playback_device=playback_device,
-        protection_sections_by_role=sections_by_role(preset.crossover_regions),
+        protection_sections_by_role=sections_by_role(preset.crossover_regions), protection_floors_hz={},
     )
 
     def call_site():

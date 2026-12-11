@@ -90,7 +90,7 @@ def _profile() -> MeasurementGraphProfile:
         topology=mono_output_topology(),
         role_channels={"woofer": 0, "tweeter": 1},
         playback_device="plughw:CARD=Loopback,DEV=0",
-        protection_sections_by_role=sections_by_role(preset.crossover_regions),
+        protection_sections_by_role=sections_by_role(preset.crossover_regions), protection_floors_hz={},
     )
 
 

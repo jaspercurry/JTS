@@ -84,7 +84,7 @@ def speaker(request, tmp_path_factory):
         durations[role] = effective_sweep_duration_limit_s(safety, targets[role])
     profile = MeasurementGraphProfile(
         preset, topology, {role: channel for channel, role in enumerate(roles)}, 'hw:CARD=DAC8x,DEV=0',
-        protection_sections_by_role=confirmed_protection_sections(safety, targets),
+        protection_sections_by_role=confirmed_protection_sections(safety, targets), protection_floors_hz={},
     )
     candidate = _trial_candidate(SimpleNamespace(preset=_rear_pair('mono')[0]))
     candidate = replace(candidate, source_preset=preset,

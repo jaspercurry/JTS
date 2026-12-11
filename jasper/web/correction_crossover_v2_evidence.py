@@ -305,6 +305,7 @@ def bind_production_play(
     """Bind the shared graph and stimulus owners to this session's state."""
     from jasper.active_speaker.crossover_v2.composition import bind_program_composer
     from jasper.active_speaker.crossover_v2.door import bind_measurement_graph
+    from jasper.active_speaker.crossover_v2.driver_prescription import driver_protection_floors_from_safety_profile
     from jasper.active_speaker.measurement_emit import MeasurementGraphProfile, measurement_graph_evidence
     from jasper.active_speaker.staging import DEFAULT_CAMILLA_CONFIG_DIR
 
@@ -314,6 +315,7 @@ def bind_production_play(
             preset=preset, topology=topology, role_channels=role_channels,
             playback_device=playback_device,
             protection_sections_by_role=protection_sections_by_role,
+            protection_floors_hz=driver_protection_floors_from_safety_profile(safety_profile),
         ), camilla_factory=camilla_factory, config_dir=resolved_config_dir,
     )
 

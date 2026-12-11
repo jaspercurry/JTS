@@ -207,7 +207,7 @@ def test_way1_summed_full_band_is_admitted(tmp_path, scope, probe):
     preset = resolve_capture_preset(topology)
     profile = MeasurementGraphProfile(
         preset, topology, {"full_range": 0}, ACTIVE_PCM,
-        protection_sections_by_role=confirmed_protection_sections(safety, targets),
+        protection_sections_by_role=confirmed_protection_sections(safety, targets), protection_floors_hz={},
     )
     candidate = MeasuredCrossoverCandidate(
         program_id="way1", analysis={"source": "prescribed"}, source_preset=preset,
@@ -703,7 +703,7 @@ def test_summed_admission_proves_the_whole_graph_and_actual_audio(tmp_path, chan
     applied = _applied_profile(topology)
     preset = ActiveSpeakerPreset.from_mapping(applied["recomposition_snapshot"]["preset"])
     graph_yaml = compile_tuning_graph(MeasurementGraphProfile(
-        preset, topology, {"woofer": 0, "tweeter": 1}, ACTIVE_PCM, empty_protection(preset),
+        preset, topology, {"woofer": 0, "tweeter": 1}, ACTIVE_PCM, empty_protection(preset), protection_floors_hz={},
     ), candidate=snapshot_candidate(applied["recomposition_snapshot"]))
     program = SessionExcitation(
         roles=tuple(_roles()), caps_dbfs={"woofer": 0.0, "tweeter": -65.0},
@@ -766,7 +766,7 @@ def test_summed_scopes_preserve_declared_protection_before_admission(tmp_path, s
     saved = deepcopy(applied)
     measurement = MeasurementGraphProfile(
         preset, topology, {"woofer": 0, "tweeter": 1}, ACTIVE_PCM,
-        protection_sections_by_role=confirmed_protection_sections(safety, targets),
+        protection_sections_by_role=confirmed_protection_sections(safety, targets), protection_floors_hz={},
     )
     text = compile_tuning_graph(
         measurement, scope=scope, candidate=_trial_candidate(measurement),
@@ -862,7 +862,7 @@ def test_branch_admission_checks_both_input_routes_and_actual_channels(tmp_path,
     applied = _applied_profile(topology)
     preset = ActiveSpeakerPreset.from_mapping(applied["recomposition_snapshot"]["preset"])
     profile = MeasurementGraphProfile(preset, topology, {}, ACTIVE_PCM,
-        protection_sections_by_role=confirmed_protection_sections(safety, targets))
+        protection_sections_by_role=confirmed_protection_sections(safety, targets), protection_floors_hz={})
     graph = compile_tuning_graph(profile, scope="candidate_branches", candidate=_trial_candidate(profile),
         branch_channels={"woofer": 1, "tweeter": 0} if damage == "swapped_inputs" else CROSSOVER_TAKE)
     program = build_branch_program(SessionExcitation(
@@ -893,7 +893,7 @@ def test_dynamic_bass_admission_proves_graph_and_reserves_its_maximum_lift(tmp_p
     measurement = MeasurementGraphProfile(
         ActiveSpeakerPreset.from_mapping(applied["recomposition_snapshot"]["preset"]),
         topology, {"woofer": 0, "tweeter": 1}, ACTIVE_PCM,
-        protection_sections_by_role=confirmed_protection_sections(safety, targets),
+        protection_sections_by_role=confirmed_protection_sections(safety, targets), protection_floors_hz={},
     )
     text = compile_tuning_graph(measurement, candidate=snapshot_candidate(applied["recomposition_snapshot"]))
     if change == "processor":
@@ -931,7 +931,7 @@ def test_summed_admission_proves_the_candidate_rear_stage(tmp_path, evidence_cha
     channels = {"woofer": 0, "woofer:rear": 1} if scope == "candidate_branches" else {"woofer": 0, "tweeter": 1}
     profile = MeasurementGraphProfile(
         _rear_pair("mono")[0], topology, channels, ACTIVE_PCM,
-        protection_sections_by_role=confirmed_protection_sections(safety, targets),
+        protection_sections_by_role=confirmed_protection_sections(safety, targets), protection_floors_hz={},
     )
     candidate = replace(_trial_candidate(profile), bass_extension=BASS_EXTENSION,
                         rear_calibration=_rear_document())
@@ -970,7 +970,7 @@ def test_a_take_is_admitted_only_against_the_layers_it_plays(tmp_path, evidence_
     topology, safety, targets = _profile_and_targets(woofer_floor=40, woofer_highpass=40, max_sweep_duration_s=4)
     profile = MeasurementGraphProfile(
         _preset(), topology, {"woofer": 0, "tweeter": 1}, ACTIVE_PCM,
-        protection_sections_by_role=confirmed_protection_sections(safety, targets),
+        protection_sections_by_role=confirmed_protection_sections(safety, targets), protection_floors_hz={},
     )
     candidate = replace(_trial_candidate(profile), bass_extension=BASS_EXTENSION)
     graph = compile_tuning_graph(profile, candidate=candidate, cleared_layers=("room_correction", "bass_extension"))
@@ -995,7 +995,7 @@ def test_cardioid_timing_admits_full_band_without_rear_lowpass(tmp_path, monkeyp
     )
     profile = MeasurementGraphProfile(
         _rear_pair("mono")[0], topology, {"woofer": 0, "tweeter": 1}, ACTIVE_PCM,
-        protection_sections_by_role=confirmed_protection_sections(safety, targets),
+        protection_sections_by_role=confirmed_protection_sections(safety, targets), protection_floors_hz={},
     )
     candidate = replace(_trial_candidate(profile), rear_calibration=_rear_document())
     graph = compile_tuning_graph(profile, scope="timing", candidate=candidate)
@@ -1050,7 +1050,7 @@ def test_cardioid_timing_graph_plays_only_the_front_drivers_at_the_candidate_lev
     )
     profile = MeasurementGraphProfile(
         _rear_pair("mono")[0], topology, {"woofer": 0, "tweeter": 1}, ACTIVE_PCM,
-        protection_sections_by_role=confirmed_protection_sections(safety, targets),
+        protection_sections_by_role=confirmed_protection_sections(safety, targets), protection_floors_hz={},
     )
     candidate = replace(_trial_candidate(profile), linearization={}, blend_correction=(),
                         rear_calibration=_rear_document())
@@ -1083,7 +1083,7 @@ def test_a_front_boost_its_candidate_netted_makes_the_timing_take_quieter_never_
     topology, safety, targets = _profile_and_targets(
         rear=True, woofer_floor=30, woofer_upper=4000, tweeter_peak=0, max_sweep_duration_s=4)
     profile = MeasurementGraphProfile(_rear_pair("mono")[0], topology, {"woofer": 0, "tweeter": 1}, ACTIVE_PCM,
-                                      protection_sections_by_role=confirmed_protection_sections(safety, targets))
+                                      protection_sections_by_role=confirmed_protection_sections(safety, targets), protection_floors_hz={})
     front = {**_rear_document()["front"], "gain_db": -2.0, "filters": [
         {"type": "Biquad", "parameters": {"type": "Peaking", "freq": 60.0, "q": 1.0, "gain": 3.0}}]}
     candidate = replace(_trial_candidate(profile), blend_correction=(), rear_calibration=_rear_document(rear_muted=True, front=front),
@@ -1119,7 +1119,7 @@ def test_cardioid_composer_respects_the_rear_target_cap(tmp_path, monkeypatch):
     assert max(segment.effective_peak_dbfs for segment in program.stimulus_segments()) <= -36
     profile = MeasurementGraphProfile(
         preset, topology, context.role_channels, ACTIVE_PCM,
-        protection_sections_by_role=confirmed_protection_sections(safety, targets),
+        protection_sections_by_role=confirmed_protection_sections(safety, targets), protection_floors_hz={},
     )
     candidate = replace(_trial_candidate(profile), rear_calibration=_rear_document())
     graph = compile_tuning_graph(profile, scope="candidate", candidate=candidate)
@@ -1341,7 +1341,7 @@ def test_summed_room_band_uses_resolved_floor_without_adding_highpass(tmp_path, 
     measurement = MeasurementGraphProfile(
         ActiveSpeakerPreset.from_mapping(applied["recomposition_snapshot"]["preset"]),
         topology, {"woofer": 0, "tweeter": 1}, ACTIVE_PCM,
-        protection_sections_by_role=confirmed_protection_sections(safety, targets),
+        protection_sections_by_role=confirmed_protection_sections(safety, targets), protection_floors_hz={},
     )
     graph = compile_tuning_graph(measurement, candidate=snapshot_candidate(applied["recomposition_snapshot"]))
     program = SessionExcitation(
@@ -1370,7 +1370,7 @@ def test_summed_segment_refusal_codes_and_fields(tmp_path, caplog, failed):
     applied = _applied_profile(topology)
     preset = ActiveSpeakerPreset.from_mapping(applied["recomposition_snapshot"]["preset"])
     graph = compile_tuning_graph(MeasurementGraphProfile(
-        preset, topology, {"woofer": 0, "tweeter": 1}, ACTIVE_PCM, empty_protection(preset),
+        preset, topology, {"woofer": 0, "tweeter": 1}, ACTIVE_PCM, empty_protection(preset), protection_floors_hz={},
     ), candidate=snapshot_candidate(applied["recomposition_snapshot"]))
     program = build_verify_program(
         1600, gain_db=-6, downstream_gain_db=-20, sweep_s=2,
@@ -1428,7 +1428,7 @@ def _rear_take_inputs(branch_channels, *, layout="mono"):
     # emitter as the take's own argument, never from the box's acoustic roles.
     graph_profile = MeasurementGraphProfile(
         preset, topology, {}, ACTIVE_PCM,
-        protection_sections_by_role=confirmed_protection_sections(safety, targets),
+        protection_sections_by_role=confirmed_protection_sections(safety, targets), protection_floors_hz={},
     )
     graph = compile_tuning_graph(
         graph_profile, scope="candidate_branches", candidate=_trial_candidate(graph_profile),
@@ -1562,7 +1562,7 @@ def test_a_measurement_program_graph_is_refused_by_its_own_name(tmp_path):
     graph = emit_measurement_graph(MeasurementGraphProfile(
         _rear_pair("mono")[0], topology, CARDIOID_TAKE, ACTIVE_PCM,
         protection_sections_by_role=confirmed_protection_sections(safety, targets),
-        parked_target_ids=("tweeter",),
+        parked_target_ids=("tweeter",), protection_floors_hz={},
     ))
     result = classify_bass_extension_graph(
         topology, evidence_source="desired", graph_text=graph,
@@ -1585,7 +1585,7 @@ def _fresh_cardioid(monkeypatch, *, rear_calibration=None, woofer_peak=-30.0, tw
     context = conductor_context.resolve_conductor_context(
         {"active": True, "targets": {"drivers": active_driver_targets(topology)}}, topology=topology)
     profile = MeasurementGraphProfile(cardioid, topology, context.role_channels, ACTIVE_PCM,
-                                      protection_sections_by_role=confirmed_protection_sections(safety, targets))
+                                      protection_sections_by_role=confirmed_protection_sections(safety, targets), protection_floors_hz={})
     return topology, safety, context, profile, replace(_trial_candidate(profile), rear_calibration=rear_calibration or {})
 
 
@@ -1817,7 +1817,7 @@ def test_a_base_that_mutes_nothing_parks_nothing_for_any_shipped_take(monkeypatc
     if base == "two_way":
         topology, safety, targets = _profile_and_targets(woofer_floor=20, woofer_highpass=20)
         profile = MeasurementGraphProfile(_preset(), topology, {"woofer": 0, "tweeter": 1}, ACTIVE_PCM,
-                                          protection_sections_by_role=confirmed_protection_sections(safety, targets))
+                                          protection_sections_by_role=confirmed_protection_sections(safety, targets), protection_floors_hz={})
         candidate = _trial_candidate(profile)
     else:
         topology, _safety, _context, profile, candidate = _fresh_cardioid(monkeypatch, rear_calibration=_rear_document())
@@ -1839,7 +1839,7 @@ async def test_take_composer_uses_installed_scope_gain_and_all_programs_remain_a
     profile = MeasurementGraphProfile(
         _rear_pair("mono")[0] if rear else _preset(), topology,
         {"woofer": 0, "tweeter": 1}, ACTIVE_PCM,
-        protection_sections_by_role=confirmed_protection_sections(safety, targets))
+        protection_sections_by_role=confirmed_protection_sections(safety, targets), protection_floors_hz={})
     stage = full_band_rear_document({}, {"gain_db": -0.84, "inverted": True, "delay_ms": 1.14})
     candidate = replace(_trial_candidate(profile, gain=-8), rear_calibration=stage if rear else {})
     graphs = {"candidate": compile_tuning_graph(profile, candidate),
