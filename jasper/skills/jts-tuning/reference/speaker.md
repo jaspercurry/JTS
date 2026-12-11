@@ -25,10 +25,10 @@ only narrows.
   timing. Its ready call pins those trims (`"trims":"solve"`); with the
   base's trims it is not the row's tune. `fit driver` shows `base_db` (the
   tune's; on a new speaker, the datasheet's guess) beside `solved_db` (from the
-  takes). Solved trims are relative (the louder driver cut to the quieter, none
-  above 0 dB): 0.0 is the anchor, not a clip. Low `flatness_db` is a flat sum.
-  `reverse_null_db` is the notch with the tweeter reversed: 10 dB or more means
-  the drivers add in phase; about 3 dB, 90 degrees apart. `tweeter_travel_db`
+  takes). Solved trims are relative; none is above 0 dB. 0.0 marks the
+  reference driver, not a value cut at the limit. Low `flatness_db` is a flat
+  sum. `reverse_null_db` is the notch with the tweeter reversed: 10 dB or more
+  means the drivers add in phase; about 3 dB, 90 degrees apart. `tweeter_travel_db`
   is tweeter strain; `error`: the model against the measured sum. Linear,
   one spot, on axis: measure 2 or 3 finalists (`branches/express`) at a real
   level.
@@ -86,8 +86,8 @@ trusted floor.
 
 **Cut peaks. Leave dips.** A boost must be wide; a cut may be narrow. A broad,
 low-Q peak can be heard at about a quarter of a dB. A narrow, high-Q peak can
-need about 10 dB. Both depend on the music. Cuts cost nothing. A boost spends
-headroom, which is maximum loudness.
+need about 10 dB before it is heard. Both depend on the music. Cuts cost
+nothing. A boost spends headroom, which is maximum loudness.
 
 | What you see | What it likely is | What to do |
 |---|---|---|
@@ -111,14 +111,14 @@ with `check`:
 
 - A deficit in the summed crossover band cannot say which driver to boost.
   Fix each driver on its own curve.
-- If a filter did what was predicted and the target is still missed, more of
+- If a filter did as predicted and the target is still missed, more of
   it does not help. Look for another cause.
 - Spread across spots near 1 dB or less over the crossover octave is a
   cue for a sound crossover, not a pass mark.
 
-To start the speaker stage over: `apply --reset speaker`. A speaker reset
-empties the driver filters, the blend and the timing; the crossover corner
-and slope and the applied trims stay. Without `--keep-timing` the saved timing
+To start the speaker stage over: `apply --reset speaker`. A reset empties the
+driver filters, the blend and the timing; the crossover corner and slope and
+the applied trims stay. Without `--keep-timing` the saved timing
 is gone; only `apply --undo` brings it back.
 The person hears the driver and blend corrections go off and the timing
 return to the declared crossover's.
