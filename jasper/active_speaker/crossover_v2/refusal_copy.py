@@ -176,11 +176,12 @@ class CrossoverV2Refused(ValueError):
     """
 
     def __init__(self, *args: Any, code: str = "", next_action: Mapping[str, Any] | None = None,
-                 issues: Iterable[Mapping[str, str]] = ()) -> None:
+                 issues: Iterable[Mapping[str, str]] = (), evidence: Mapping[str, Any] | None = None) -> None:
         super().__init__(*args)
         self.code = code
         self.next_action = next_action
         self.issues = [dict(issue) for issue in issues]
+        self.evidence = dict(evidence or {})
 
 
 #: A ``channel_map_mismatch`` verdict's evidence names each driver whose pilot failed

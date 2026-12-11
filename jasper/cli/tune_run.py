@@ -161,7 +161,7 @@ def _cmd_catalog(args: argparse.Namespace) -> int:
         context = resolve_conductor_context(conductor_status())
     except CrossoverV2Refused as exc:
         code = exc.code or "measure_box_not_ready"
-        return failed(EXIT_REFUSED, code, str(exc), code=code)
+        return failed(EXIT_REFUSED, code, str(exc), code=code, evidence=exc.evidence or None)
     presets = preset_catalog(context)
     rows = presets if args.detail else [_catalog_row(row) for row in presets]
     action = commissioning_coordinator.load_commissioning_view().get("next_action") or {}
