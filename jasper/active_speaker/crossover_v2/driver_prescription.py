@@ -511,18 +511,17 @@ def _composed_grid(
     )
 
 
-def check_protection_floor(
-    filters: tuple[dict[str, Any], ...], passbands: DriverPassbands, floors: Mapping[str, float],
-) -> None:
-    """Refuse boosts that lift a protected role above the limit below floor ÷ 2^margin (ADR-0462).
+def check_protection_floor(filters: tuple[dict[str, Any], ...], floors: Mapping[str, float]) -> None:
+    """Refuse boosts that lift a protected role above the limit below its declared floor ÷ 2^margin.
 
+    The limit frequency reads the declared floor, never a band (ADR-0462, ADR-0473).
     Cuts do not count. Below the limit frequency a bell centred at or above it and a
     high shelf only rise with frequency and a low shelf only falls, so the sum of each
     one's gain at the limit (a low shelf's full gain; a bell centred below the limit,
     its full gain) bounds the boosts' composed gain there, with no sampling grid.
     """
     for role, declared in sorted(floors.items()):
-        below_hz = octave_scaled(max(passbands.get(role, (declared,))[0], declared), -STOPBAND_GAIN_MARGIN_OCTAVES)
+        below_hz = octave_scaled(declared, -STOPBAND_GAIN_MARGIN_OCTAVES)
         bound_db = 0.0
         for entry in filters:
             gain = float(entry["gain"])
@@ -536,7 +535,8 @@ def check_protection_floor(
             bound_db += 20.0 * math.log10(abs(complex(chain_response(alone, np.array([below_hz]))[0])))
         if bound_db > SIGNIFICANT_GAIN_DB:
             refuse(GAIN_BELOW_PROTECTION_FLOOR,
-                   f"the {role}'s boosts may gain up to {bound_db:.2f} dB below {below_hz:.1f} Hz; there they "
+                   f"the {role}'s boosts may gain up to {bound_db:.2f} dB below {below_hz:.1f} Hz (its declared protection "
+                   f"floor moved down {STOPBAND_GAIN_MARGIN_OCTAVES:g} octave); there they "
                    f"may gain at most {SIGNIFICANT_GAIN_DB:g} dB, and cuts do not count",
                    role=role, value=bound_db, limit=SIGNIFICANT_GAIN_DB, unit="dB", below_hz=below_hz)
 
@@ -778,7 +778,7 @@ def read_driver_prescription(
 
     passbands = dict(passbands_hz or {})
     prescription_class, advisories = check_driver_bounds(filters, passbands, speaker_roles, floors=protection_floors_hz)
-    check_protection_floor(filters, passbands, protection_floors_hz)
+    check_protection_floor(filters, protection_floors_hz)
     # A pin beside filters names one of their roles (_parse_pinned_trim), and
     # check_driver_bounds has judged those.
     for role, _ in pinned_trim_db:
@@ -968,7 +968,7 @@ def driver_prescription_response_format() -> dict[str, Any]:
             "boost_gain_below_protection_floor": (
                 "for a role with a declared protective high-pass, its boosts "
                 f"together may gain at most {SIGNIFICANT_GAIN_DB:g} dB anywhere "
-                f"below its band's lower edge moved down {STOPBAND_GAIN_MARGIN_OCTAVES:g} "
+                f"below its declared protection floor moved down {STOPBAND_GAIN_MARGIN_OCTAVES:g} "
                 "octave, judged as each bell and high shelf's gain there plus "
                 "each low shelf's full gain (ADR-0462). A wide boost near the "
                 "floor lifts the range below it: narrow the bell or lower its gain"
