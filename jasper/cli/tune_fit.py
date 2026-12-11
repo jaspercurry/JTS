@@ -76,7 +76,7 @@ from jasper.active_speaker.round_facts import StageNotHeld, round_facts, sealed_
 from jasper.active_speaker.round_view_artifacts import TAKES_THIS_ROUND, CatalogRow
 from jasper.active_speaker.run_manifest import view_sets
 from jasper.active_speaker.speaker_fit import (
-    design_clouds, few_position_boosts, fit_take, kept_driver_takes, solved_trims, take_fit_terms,
+    corners, design_clouds, few_position_boosts, fit_take, kept_driver_takes, solved_trims, take_fit_terms,
 )
 from jasper.active_speaker.tuning_calls import TUNE
 from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE, REASON_UNWRITABLE, EvidenceUnavailable
@@ -263,20 +263,23 @@ def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
     roles = required_driver_roles(base.candidate.source_preset.way_count)
     clouds_by_set = design_clouds(manifest)
     chosen = _chosen_take(inputs, manifest, set_id, kept, args.take, sources, default)
-    moved, fitted_at = None, None
+    composed, measured, unreadable, target = None, None, None, None
+    try:
+        composed, measured = round_preset(sources.get("draft") or {})
+    except RoundTuneUnreadable as exc:
+        unreadable = exc
     if topology := ((_held(args) or {}).get("sections") or {}).get("topology"):
-        try:
-            composed, measured = round_preset(sources.get("draft") or {})
-        except RoundTuneUnreadable as exc:
-            return _round_tune_unreadable(args, exc)
+        if unreadable is not None:
+            return _round_tune_unreadable(args, unreadable)
         try:
             corner = Corner(float(topology["fc_hz"]), int(topology["order"]))
         except (KeyError, TypeError, ValueError) as exc:
             raise PrescriptionDocumentRefused(PRESCRIPTION_MALFORMED, "topology", str(exc)) from exc
-        if corner != measured:
-            fitted_at, moved = corner, (composed, recornered_preset(composed, fc_hz=corner.fc_hz, order=corner.order))
-    terms = [take_fit_terms(inputs, manifest, held, take_id, clouds_by_set=clouds_by_set, sources=sources, moved=moved)
-             for take_id, held in kept.items()]
+        target = recornered_preset(composed, fc_hz=corner.fc_hz, order=corner.order)
+    terms = [take_fit_terms(inputs, manifest, held, take_id, clouds_by_set=clouds_by_set, sources=sources,
+                            composed=composed, target=target) for take_id, held in kept.items()]
+    fitted = corners(terms[-1].regions)
+    fitted_at = Corner(*fitted[0]) if measured is not None and fitted != (tuple(measured),) else None
     try:
         whole, briefs = driver_brief(raw_brief, terms[-1].vocabularies)
     except BriefRefused as exc:

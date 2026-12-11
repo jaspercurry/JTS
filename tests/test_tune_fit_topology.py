@@ -443,8 +443,8 @@ def test_a_brief_at_the_base_corner_under_the_band_edge_carries_checks_advisorie
 
 @pytest.mark.parametrize("fc_hz", [3150.0, BASE[0]])
 def test_the_driver_fit_fits_at_the_documents_corner(first_round, capsys, fc_hz):
-    """ADR-0474: a document's corner above the measured one widens the woofer's band and is named; the measured
-    corner fits as with no document."""
+    """ADR-0474: a document's corner above the measured one widens the woofer's band and is named; at the measured
+    corner nothing is named. With no document the fit is at the round candidate's corner (2400 Hz here), named."""
     _with_corner_evidence(first_round)
     on = ("--round", _round_dir(first_round).name)
     document = first_round / "work" / "tune.json"
@@ -454,8 +454,9 @@ def test_the_driver_fit_fits_at_the_documents_corner(first_round, capsys, fc_hz)
     code, fitted = _call(capsys, "fit", "driver", *on, "--out", str(document))
 
     assert code == 0, fitted
+    assert plain["fitted_at"] == {"fc_hz": 2400.0, "order": BASE[1]}
     if fc_hz == BASE[0]:
-        assert "fitted_at" not in fitted and fitted["roles"] == plain["roles"]
+        assert "fitted_at" not in fitted
         return
     assert fitted["fitted_at"] == {"fc_hz": fc_hz, "order": BASE[1]}
     assert fitted["roles"]["woofer"]["fit_band_hz"][1] > plain["roles"]["woofer"]["fit_band_hz"][1]

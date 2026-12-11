@@ -172,9 +172,10 @@ def test_speaker_fit_matches_explicit_math_and_banked_decisions(speaker_round):
     assert set(result["trim_decision"]["committed_db"]) == set(bands)
 
 
-def test_a_fit_moved_to_a_corner_equals_the_fit_of_a_round_composed_there(speaker_round):
-    """ADR-0474: the same raw drivers, (A) composed at 2500 Hz and fitted for 3150 Hz, (B) composed at 3150 Hz and
-    fitted there: the same filters, bands and trims."""
+@pytest.mark.parametrize("source", ["document", "candidate"])
+def test_a_fit_moved_to_a_corner_equals_the_fit_of_a_round_composed_there(speaker_round, source):
+    """ADR-0474: the same raw drivers, (A) composed at 2500 Hz and fitted for 3150 Hz, the document's corner or the
+    round candidate's, (B) composed at 3150 Hz and fitted there: the same filters, bands and trims."""
     root, record, program, *_ = speaker_round
     inputs = round_inputs(root)
     directory, _ = round_artifact_dir(inputs.session_dir)
@@ -183,9 +184,9 @@ def test_a_fit_moved_to_a_corner_equals_the_fit_of_a_round_composed_there(speake
     two_way = _two_way_preset()
     two_way["crossover_regions"][0].update(fc_hz=2500.0, order=4)
     composed_at = ActiveSpeakerPreset.from_mapping(two_way)
-    target = recornered_preset(composed_at, fc_hz=3150.0, order=4)
+    there = recornered_preset(composed_at, fc_hz=3150.0, order=4)
 
-    def fitted(preset, moved):
+    def fitted(preset, candidate, target):
         transfers, _ = configured_crossover_transfers(preset)
 
         def composed(one):
@@ -197,19 +198,20 @@ def test_a_fit_moved_to_a_corner_equals_the_fit_of_a_round_composed_there(speake
                                    driver_responses=tuple(composed(one) for one in raw))
         take_artifact_path(inputs.session_dir, row.path).write_text(
             json.dumps({**record, "curves": analysis_curve_records(analysis, program)}))
-        _bank_candidate(directory, record["analysis"], preset)
-        terms = take_fit_terms(inputs, _joined(inputs), "speaker-set", moved=moved)
+        _bank_candidate(directory, record["analysis"], candidate)
+        terms = take_fit_terms(inputs, _joined(inputs), "speaker-set", composed=preset, target=target)
         branches, _, _ = fit_take(terms, spread_required=False)
         return branches.fits, solved_trims(terms.drivers, branches.fits, terms.regions)
 
-    moved, there = fitted(composed_at, (composed_at, target)), fitted(target, None)
+    moved = (fitted(composed_at, composed_at, there) if source == "document" else fitted(composed_at, there, None))
+    measured = fitted(there, there, None)
 
-    for role, fit in there[0].items():
+    for role, fit in measured[0].items():
         assert [one.biquad_type for one in moved[0][role].filters] == [one.biquad_type for one in fit.filters], role
         assert np.array([*moved[0][role].fit_band_hz, *(value for one in moved[0][role].filters
                                                         for value in (one.freq, one.q, one.gain))]) == pytest.approx(
             [*fit.fit_band_hz, *(value for one in fit.filters for value in (one.freq, one.q, one.gain))], abs=0.01), role
-    assert moved[1]["committed_db"] == pytest.approx(there[1]["committed_db"], abs=0.01)
+    assert moved[1]["committed_db"] == pytest.approx(measured[1]["committed_db"], abs=0.01)
 
 
 @pytest.mark.parametrize("gain_db", [-6.0, float("nan")])

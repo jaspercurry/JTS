@@ -170,13 +170,18 @@ def _recornered(response: DriverResponse, measured: Any, played: Any) -> DriverR
         _recornered(repeat, measured, played) for repeat in response.repeat_responses))
 
 
+def corners(regions: Sequence[CrossoverRegion]) -> tuple[tuple[float, int], ...]:
+    """Each region's ``(fc_hz, order)``."""
+    return tuple((float(region.fc_hz), int(region.order)) for region in regions)
+
+
 def take_fit_terms(
     inputs: RoundInputs, manifest: Mapping[str, Any], set_id: str | None, take_id: str | None = None,
     *, clouds_by_set: Mapping[str, CloudFitTerms] | None = None, sources: Mapping[str, Any] | None = None,
-    moved: tuple[Any, Any] | None = None,
+    composed: Any = None, target: Any = None,
 ) -> TakeFitTerms:
-    """With ``moved``, ``(the preset the analysis composed into the curves, the preset to fit at)``: each curve and the
-    fit's sections follow the second (ADR-0474)."""
+    """The fit's sections come from ``target``, else the round's candidate. With ``composed``, the preset the analysis
+    put into the curves, each curve moves to the sections' crossover when the two corners differ (ADR-0474)."""
     selected = resolve_set(inputs, set_id, take=take_id, manifest=manifest)
     take_id = selected.take_id(take_id)
     record = next(take for take in selected.takes if take["take_id"] == take_id)
@@ -210,12 +215,13 @@ def take_fit_terms(
     clouds = {group["capture_basis"].get("role") or "": clouds_by_set[group["set_id"]]
               for group in manifest["sets"] if group["set_id"] in clouds_by_set
               and any(t["selected"] and t["take_id"] == take_id for t in group["takes"])}
+    target = base.source_preset if target is None else target
     responses = {role: response_from_banked_curve(take_curve(record, role, WINDOW_GATED, required=True))[0] for role in bands}
-    if moved is not None:
-        responses = {role: _recornered(response, *moved) for role, response in responses.items()}
+    if composed is not None and corners(composed.crossover_regions) != corners(target.crossover_regions):
+        responses = {role: _recornered(response, composed, target) for role, response in responses.items()}
     drivers = tuple(DriverEvidence(role, responses[role], band, classes.get(role, "unknown")) for role, band in bands.items())
     return TakeFitTerms(take_id, drivers, {driver.role: tier for driver in drivers},
-                        tuple((base.source_preset if moved is None else moved[1]).crossover_regions), vocabularies,
+                        tuple(target.crossover_regions), vocabularies,
                         {role: clouds[role] for role in bands if role in clouds})
 
 
