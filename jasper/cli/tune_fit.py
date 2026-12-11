@@ -58,12 +58,12 @@ from jasper.active_speaker.branch_chain import radiating_band_hz
 from jasper.active_speaker.crossover_section import sections_by_role
 from jasper.active_speaker.crossover_v2.driver_fit import FIELDS as DRIVER_BRIEF_FIELDS
 from jasper.active_speaker.crossover_v2.driver_fit import (
-    WHOLE_BRIEF_FIELDS, brief_defaults, briefed, door_judge, driver_brief, role_answers, role_trims,
+    WHOLE_BRIEF_FIELDS, brief_defaults, driver_brief, role_answers, role_trims,
 )
 from jasper.active_speaker.crossover_v2.room_fit import BRIEF_FIELDS, BriefRefused, From, fit_room, room_brief
 from jasper.active_speaker.crossover_v2.room_prescription import RoomPrescriptionRefused
 from jasper.active_speaker.crossover_v2.round_inputs import (
-    DESIGN_DRAFT_FILENAME, RoundSetRefused, banked_packet, default_take, named_set_id,
+    DESIGN_DRAFT_FILENAME, RoundSetRefused, RoundViewsError, banked_packet, default_take, named_set_id,
     named_take_id, prescription_sources,
     read_run_manifest, round_inputs, with_records,
 )
@@ -76,7 +76,7 @@ from jasper.active_speaker.round_facts import StageNotHeld, round_facts, sealed_
 from jasper.active_speaker.round_view_artifacts import TAKES_THIS_ROUND, CatalogRow
 from jasper.active_speaker.run_manifest import view_sets
 from jasper.active_speaker.speaker_fit import (
-    corners, design_clouds, few_position_boosts, fit_take, kept_driver_takes, solved_trims, take_fit_terms,
+    briefed_fit, corner_tunes, corners, design_clouds, few_position_boosts, kept_driver_takes, solved_trims, take_fit_terms,
 )
 from jasper.active_speaker.tuning_calls import TUNE
 from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE, REASON_UNWRITABLE, EvidenceUnavailable
@@ -289,16 +289,7 @@ def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
         return failed(EXIT_UNREADABLE, "fit_brief_malformed", exc.detail, code="fit_brief_malformed",
                       evidence={"field": exc.field, **exc.failed},
                       next_call=((TUNE, "fit", "driver", *_again(args)), "prints the default brief, every field filled"))
-    fits = []
-    for one in terms:
-        verdicts: dict[str, list[dict[str, Any]]] = {}
-        vocabularies, clouds = dict(one.vocabularies), dict(one.clouds)
-        for role, brief in briefs.items():
-            judge = door_judge(role, passbands, floors, roles, verdicts, brief)
-            vocabularies[role], cloud = briefed(brief, one.vocabularies[role], one.clouds.get(role), judge)
-            clouds.update({role: cloud} if cloud is not None else {})
-        branches, clouds, _ = fit_take(replace(one, vocabularies=vocabularies, clouds=clouds), spread_required=False)
-        fits.append((one.take_id, branches, verdicts, clouds))
+    fits = [(one.take_id, *briefed_fit(one, briefs, passbands, floors, roles)) for one in terms]
     index = list(kept).index(chosen)
     take_id, branches, verdicts, clouds = fits[index]
     radiating = {role: radiating_band_hz(sections) for role, sections in sections_by_role(list(terms[-1].regions)).items()}
@@ -552,7 +543,7 @@ TOPOLOGY_BRIEF = (("fc_hz", "number", From("none: the answer is the table, no se
                   ("orders", "[order, ...]", From("the order alone")))
 _TABLE_COLUMNS = ["fc_hz", "order", "flatness_db", "reverse_null_db", "tweeter_travel_db"]
 #: What a row is, said once in the answer.
-_ROW_IS = "the base's trims and timing, no driver filter; only the crossover moves; the base row is the reference, not judged"
+_ROW_IS = "the tune fit driver makes at the corner: default brief, solved trims, the base's timing; the base row is the reference, not judged"
 #: The take the table reads banked no arrival gap between the drivers: its rows carry no sum metric.
 TABLE_NO_ARRIVAL_GAP = "corner_table_no_arrival_gap"
 #: The round kept no timing take with a banked sum to score the table's model against.
@@ -682,9 +673,9 @@ def _fit_topology(args: argparse.Namespace, raw_brief: Any) -> int:
         return failed(EXIT_UNREADABLE, "fit_brief_malformed", exc.detail, code="fit_brief_malformed",
                       evidence={"field": exc.field, **exc.failed}, next_call=table_call)
     manifest = with_records(inputs.session_dir, read_run_manifest(inputs))
+    set_id = named_set_id(inputs, args.set) if args.set else None
     try:
-        curves, chosen, measured_preset, measured = corner_evidence(
-            manifest, sources["draft"], named_set_id(inputs, args.set) if args.set else None)
+        curves, chosen, measured_preset, measured = corner_evidence(manifest, sources["draft"], set_id)
     except NoCornerTake as exc:
         return _no_kept_driver_take(manifest, exc.takes, exc.kept)
     except RoundTuneUnreadable as exc:
@@ -717,9 +708,8 @@ def _fit_topology(args: argparse.Namespace, raw_brief: Any) -> int:
         return {"kind": DOCUMENT_KIND, "schema": 1, **({"base": args.base} if args.base else {}),
                 "rationale": f"{TUNE} fit topology, brief {json.dumps(brief, separators=(',', ':'))}", "sections": dict(sections)}
 
-    # A row's trims and timing are those any topology-only document composes: the base's, whatever its corner.
+    # A row's timing is the one any topology-only document composes: the base's, whatever its corner.
     tune = judge_prescription_document(document({}), base=base, evidence=_document_evidence(args, document({}), inputs))
-    trims = (float(tune.role_attenuations_db.get("woofer", 0.0)), float(tune.role_attenuations_db.get("tweeter", 0.0)))
     alignment = tune.alignment
     delays = {role: played_delay(pair.freqs_hz, (alignment.delay_us or 0.0) / 1000.0 if alignment.delay_role == role else 0.0)
               for role in ("woofer", "tweeter")}
@@ -735,17 +725,26 @@ def _fit_topology(args: argparse.Namespace, raw_brief: Any) -> int:
     if anchor_us is None:
         advisories.append(advise("topology", TABLE_NO_ARRIVAL_GAP, {"take": chosen["take_id"]}, 0, 1, "gaps").to_dict())
     on = [*_on(args, {}), *(("--root", args.root) if args.root else ())]
-    follow = ([_next("fit", "driver", *on, *(("--base", args.base) if args.base else ()), "--out", str(out),
-                     why="the driver filters on the round, into the same document"),
+    follow = ([_next("fit", "driver", *on, *(("--base", args.base) if args.base else ()), "--brief", '{"trims":"solve"}',
+                     "--out", str(out), why="the row's driver filters and solved trims, into the same document"),
                _next("check", str(out), *on, why="its verdict: check the document")] if out else
               [_next("fit", "topology", *_again(args), "--brief", json.dumps(brief, separators=(",", ":")) if section else
                      '{"fc_hz":<hz>}', "--out", "<document.json>", why="writes the topology section for the corner you pick")])
     measured_c = tune_crossover(pair.freqs_hz, measured_preset)
-
-    def crossover(row: Corner) -> Chain:
-        return tune_crossover(pair.freqs_hz, recornered_preset(base.candidate.source_preset, fc_hz=row.fc_hz, order=row.order))
-
-    base_c = crossover(corner)
+    presets = {row: recornered_preset(base.candidate.source_preset, fc_hz=row.fc_hz, order=row.order)
+               for row in sorted({corner, *rows})}
+    driver = section_contract(prescription_contracts(programs=(SECTION_PROGRAMS["driver"],), **sources), "driver")
+    take = chosen["take_id"]
+    try:
+        terms = take_fit_terms(inputs, manifest, kept_driver_takes(manifest, set_id)[0][take], take, sources=sources,
+                               composed=measured_preset, target=measured_preset)
+        tunes, lacks = corner_tunes(terms, measured_preset, presets, pair.freqs_hz, driver["bounds"],
+                                    required_driver_roles(base.candidate.source_preset.way_count))
+    except (EvidenceUnavailable, RoundViewsError) as exc:
+        tunes, lacks = {}, [advise("topology", getattr(exc, "reason", None) or evidence_code(exc), {"take": take}, 0, 1,
+                                   "takes").to_dict()]
+    advisories += lacks
+    base_c = tune_crossover(pair.freqs_hz, presets[corner])
     fields: dict[str, Any] = {
         "stage": "topology", "brief": brief, "take": chosen["take_id"], "base": corner._asdict(),
         "measured_at": measured._asdict(), "floor_hz": bounds["fc_floor_hz"], "ceiling_hz": ceiling_hz,
@@ -756,9 +755,9 @@ def _fit_topology(args: argparse.Namespace, raw_brief: Any) -> int:
         "error": error,
         "table": {"row": _ROW_IS, "columns": _TABLE_COLUMNS, "rows": [
             [figures[column] for column in _TABLE_COLUMNS]
-            for row in sorted({corner, *rows})
-            for figures in (corner_row(pair, measured_c, base_c, row, base_c if row == corner else crossover(row), timing,
-                                       trims, anchor_us),)]},
+            for row, preset in presets.items()
+            for figures in (corner_row(pair, measured_c, base_c, row, tune_crossover(pair.freqs_hz, preset), timing,
+                                       tunes.get(row), anchor_us),)]},
         "topology": section, "advisories": advisories, **({} if section else {"needs": ["fc_hz"]}), "next": follow}
     return answer("fit", schema=ANSWER_SCHEMAS["fit"], subject={"round_id": Path(args.round).name}, out=out, line="",
                   parameters={"stage": "topology"}, **fields, **written)
@@ -825,8 +824,8 @@ _STAGE_NOTES = {
              "each with the brief's source, target_q and corners, every other field at its default. The door judges the section; "
              "a source or target it refuses exits 1."),
     "topology": ("Without fc_hz the answer is the table, no section; with fc_hz it prices that corner and the base, "
-                 "and --out writes the topology section. A row is the base's trims and timing with only the crossover "
-                 "moved; linear, at the mark, on axis. error is this model against the timing take's measured sum. "
+                 "and --out writes the topology section. A row is the tune fit driver makes at the corner (default brief, "
+                 "solved trims) with the base's timing; linear, at the mark, on axis. error is this model against the timing take's measured sum. "
                  "A corner below the floor exits 1. To write the section by hand: schema topology."),
 }
 

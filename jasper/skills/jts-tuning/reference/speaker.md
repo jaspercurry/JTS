@@ -1,6 +1,6 @@
 # Speaker stage: crossover, timing, trims, linearization
 
-This stage reads takes at the mark; the driver fit gates them, to split the
+This stage reads takes at the mark; the driver fit gates them to split the
 speaker from the room. Judge the end result at the seat.
 
 ## Order: structure before response
@@ -20,19 +20,22 @@ only narrows.
 - No source picks the corner. It is a trade: a lower corner
   strains the tweeter; a higher corner lets the woofer beam (narrow its
   coverage) before the hand-over. That trade is yours, with the person.
-- `fit topology` prices each corner from the first round, with the base's
-  trims and timing: a low `flatness_db` is a flat sum, a deep
-  `reverse_null_db` means the drivers add in phase, `tweeter_travel_db` is
-  tweeter strain; `error` is the model against the measured sum. It is linear,
+- `fit topology` prices each corner from the first round. A row is the tune
+  `fit driver` makes there (default brief, solved trims) with the base's
+  timing. Its ready call pins those trims (`"trims":"solve"`); with the
+  base's trims it is not the row's tune. `fit driver` shows `base_db` (the
+  tune's; on a new speaker, the datasheet's guess) beside `solved_db` (from the
+  takes). Low `flatness_db` is a flat sum.
+  `reverse_null_db` is the notch with the tweeter reversed: 10 dB or more means
+  the drivers add in phase; about 3 dB, 90 degrees apart. `tweeter_travel_db`
+  is tweeter strain; `error`: the model against the measured sum. Linear,
   one spot, on axis: measure 2 or 3 finalists (`branches/express`) at a real
   level.
 - A corner above the woofer's declared band asks the woofer to play where it
-  beams and may break up (its cone stops moving as one piece). The answer shows
-  the number and says whether code accepts it. A tweeter corner or slope below
-  the declared one is refused.
+  beams and may break up (its cone stops moving as one piece). A tweeter corner
+  or slope below the declared one is refused.
 - Do not make the sound power flat because the on-axis target is flat. A
   speaker's coverage narrows with frequency, so the two curves differ.
-- Missing vertical spots cannot show vertical behaviour.
 
 ## Timing and polarity
 
@@ -48,26 +51,24 @@ asked for a new reading or a value; the saved timing carries forward.
   a fit. A margin near the spread cannot tell the polarities apart: measure
   again at the mark before you pin with `{"use": "fit"}`. The delay-landscape
   axis is an offset, not a DSP delay.
-- A geometric estimate from driver spacing is a first guess, not a measured
+- A geometric estimate from driver spacing is a guess, not a measured
   delay.
 - The null repeats once per period at the corner. Pick the one the geometry
   allows. A delay one period away can give a similar null.
 - A low-passed impulse peaks late. Do not read the woofer's arrival from its
   peak.
 - A deep reverse null proves a match at one frequency only. Check the sum over
-  the whole crossover band.
+  the crossover band.
 - A shallow reverse null with a large level gap between the drivers is a level
   ceiling, not a timing error. The answer shows the null ceiling the gap allows.
   Read the gap before you blame timing.
-- When the predicted sum and the measured sum differ, report it. Do not call a
+- When the predicted and measured sums differ, report it. Do not call a
   predicted delay confirmed.
 - Never infer a summed delay or a polarity from driver magnitudes. Only the
   complex sum counts: equal magnitudes can still sum differently.
 
 ## Trims
 
-- A trim from the maker's sensitivity is a first guess. It may describe the
-  maker's cabinet or waveguide, not this one.
 - Read whether a trim was measured, declared or pinned. A pin is carried
   intent, not a measurement.
 - A filter chain carried from another round was shaped at that round's trim.
@@ -76,7 +77,7 @@ asked for a new reading or a value; the saved timing carries forward.
 
 ## Linearization
 
-Speaker resonances are minimum phase, so a matched cut fixes both the level and
+Speaker resonances are minimum phase, so a matched cut fixes the level and
 the ringing. Correct the driver, not the room or the take. Read only above the
 trusted floor.
 
@@ -102,24 +103,24 @@ for a feature that moves or cancels, `stop_at_db` at the repeat spread. If the
 `trust` takes swing, take one more. `uncorrected_hz`: no filter is centred
 there, and why. A neighbour still changes a left band by `left[].changed_db`;
 if too much, edit that filter by hand. `held`: each filter cut short. Keep the
-base's trims unless each `trim` spreads little against the change;
-`"trims":"solve"` pins the solved pair. Review with `check`:
+base's trims unless each `trim` spreads little against the change. Review
+with `check`:
 
-- A deficit in the summed crossover band cannot tell you which driver to boost.
+- A deficit in the summed crossover band cannot say which driver to boost.
   Fix each driver on its own curve.
-- If a filter did what was predicted and the target is still missed, pushing it
-  harder does not help. Look for another cause.
-- Spread across spots near 1 dB or less over the crossover octave is a working
+- If a filter did what was predicted and the target is still missed, more of
+  it does not help. Look for another cause.
+- Spread across spots near 1 dB or less over the crossover octave is a
   cue for a sound crossover, not a pass mark.
 
 To start the speaker stage over: `apply --reset speaker` (the person says yes
 first). A speaker reset empties the driver filters, the blend and the timing;
 the crossover corner and slope and the applied trims stay. Without
 `--keep-timing` the saved timing is gone; only `apply --undo` brings it back.
-The person hears the driver and blend corrections go off, and the driver
-timing go back to the declared crossover's own values.
+The person hears the driver and blend corrections go off and the timing
+return to the declared crossover's.
 
 A saved speaker tune can be applied with no trial (the person says yes first).
 Play a trial only when a measured comparison could change your choice; then
 play the finalists in one round and apply the winner (the person says yes
-before each). Re-do the room stage after the speaker tune changes.
+before each). Redo the room stage after the speaker tune changes.

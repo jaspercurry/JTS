@@ -145,12 +145,14 @@ def test_a_speaker_round_with_corner_evidence_walks_through_the_table_by_next_al
     table = walk.next("fit", having="topology")
     corner = {"fc_hz": table["table"]["rows"][1][0], "order": table["base"]["order"]}
     walk.next("fit", having=DOCUMENT, brief=json.dumps({"fc_hz": corner["fc_hz"]}))
-    walk.next("fit", having=str(walk.document))
+    fitted = walk.next("fit", having=str(walk.document))
     walk.next("check", having=str(walk.document))
 
     assert walk.verbs == ["status", "facts", "fit", "fit", "fit", "check"]
     sections = json.loads(walk.document.read_text())["sections"]
     assert (sections["topology"], sorted(sections)) == (corner, ["driver", "topology"])
+    # ADR-0475: the ready call pins the solved trims the row was priced with.
+    assert sections["driver"]["pinned_trim_db"] == {role: one["trim"]["solved_db"] for role, one in fitted["roles"].items()}
 
 
 def test_a_reset_with_nothing_applied_changes_no_stage_of_the_declared_tune(tmp_path, monkeypatch, capsys):

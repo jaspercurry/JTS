@@ -104,7 +104,7 @@ Code holds these. Never try to work around one; tell the person instead.
 | `facts` | A round's measured facts, one stage at a time | No |
 | `view` | One question about a round, one small answer | No |
 | `schema` | What a document may hold: fields, limits, advisory thresholds, an example | No |
-| `fit` | Code fits a stage's filters to your brief (room now) | No |
+| `fit` | Code fits a stage's filters to your brief | No |
 | `check` | Judge a document; `--preview` predicts its response | No |
 | `save` | Bank a checked document as a tune | No |
 | `apply` | Load a saved tune, `--reset` a stage, or `--undo` | Changes what plays: the person says yes first |
