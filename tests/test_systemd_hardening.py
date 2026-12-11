@@ -605,79 +605,6 @@ def test_secrets_compartment_phase4b():
     assert int_dir not in input_rwpaths
 
 
-def test_streambox_spotify_uses_intsecrets_compartment():
-    """The streambox profile serves /spotify/ too, so its web unit must use the
-    same Phase 4b compartment as the full profile. This guards against
-    split-brain saves where the shared wizard writes /var/lib/jasper-intsecrets
-    but the profile-specific unit still sources the retired /var/lib/jasper
-    path."""
-    int_spotify = "/var/lib/jasper-intsecrets/spotify_credentials.env"
-    int_dir = "/var/lib/jasper-intsecrets"
-    old_spotify = "/var/lib/jasper/spotify_credentials.env"
-
-    streambox = ROOT / "deploy/systemd/jasper-web-streambox.service"
-    directives = list(_directives(streambox))
-    envfiles = " ".join(v for k, v in directives if k == "EnvironmentFile")
-    rwpaths = " ".join(v for k, v in directives if k == "ReadWritePaths")
-
-    assert int_spotify in envfiles
-    assert old_spotify not in envfiles
-    assert int_dir in rwpaths
-
-
-# The one env file the streambox web unit may omit: /assistant/wake/ is a WAKE_DETECTION
-# wizard and this board class never gets that capability.
-STREAMBOX_EXEMPT_ENVFILES = {"/var/lib/jasper/wake_model.env"}
-
-
-def test_streambox_web_unit_sources_every_env_its_wizards_write():
-    """Same process, same wizards, same files — derived from the full unit.
-
-    A streambox runs every wizard but the wake-side ones, /voice, /google,
-    /transit and /weather included. A wizard whose env file the unit does not
-    source renders operator defaults for its env-backed fields after a save
-    that appeared to work. Only the wake-side file is exempt.
-    """
-
-    def envfiles(path):
-        return {v.lstrip("-") for k, v in _directives(path) if k == "EnvironmentFile"}
-
-    full = envfiles(TIER_A["jasper-web"])
-    streambox = envfiles(ROOT / "deploy/systemd/jasper-web-streambox.service")
-
-    assert full - STREAMBOX_EXEMPT_ENVFILES <= streambox, (
-        "streambox jasper-web is missing env files the full unit sources: "
-        f"{sorted(full - STREAMBOX_EXEMPT_ENVFILES - streambox)}"
-    )
-    assert not (streambox & STREAMBOX_EXEMPT_ENVFILES), (
-        "streambox jasper-web sources a wake-side env file"
-    )
-
-    # It writes the compartment through the /voice + /google wizards, so it
-    # needs the same write grant the full unit carries.
-    rw = " ".join(
-        v
-        for k, v in _directives(ROOT / "deploy/systemd/jasper-web-streambox.service")
-        if k == "ReadWritePaths"
-    )
-    assert "/var/lib/jasper-secrets" in rw
-
-
-def test_streambox_web_unit_stays_root_until_validated():
-    """The streambox web unit intentionally stays root — it's a Pi class
-    (Pi Zero 2 W) the drop could not be hardware-validated on. install.sh installs
-    the web polkit rule + group-writable dirs in BOTH profiles, so dropping it is
-    a one-line `User=`/`Group=` edit here once validated. Guard against an
-    accidental half-drop (a User= without the validation) by pinning the
-    deferral — when it's deliberately dropped, this test is updated in the same PR."""
-    streambox = ROOT / "deploy/systemd/jasper-web-streambox.service"
-    assert streambox.is_file(), f"missing {streambox}"
-    assert not any(k == "User" for k, _ in _directives(streambox)), (
-        "deploy/systemd/jasper-web-streambox.service gained User= — the streambox web "
-        "drop needs streambox-hardware validation first."
-    )
-
-
 # --------------------------------------------------------------------------
 # Remaining scope - Tier-B / adjacent privileged support units.
 #
@@ -1074,7 +1001,6 @@ _SHARED_STATE_WRITERS = {
     "jasper-mux": TIER_A["jasper-mux"],
     "jasper-control": TIER_A["jasper-control"],
     "jasper-web": TIER_A["jasper-web"],
-    "jasper-web-streambox": ROOT / "deploy/systemd/jasper-web-streambox.service",
 }
 
 

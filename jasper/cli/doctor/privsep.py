@@ -138,9 +138,6 @@ MANIFEST: tuple[DaemonReadSpec, ...] = (
     ),
     DaemonReadSpec(
         unit="jasper-web",
-        # The full (non-root) unit. The streambox variant
-        # (deploy/systemd/jasper-web-streambox.service) runs as root and self-skips at
-        # runtime; the drift test pins against this non-root unit.
         unit_file="deploy/systemd/jasper-web.service",
         user="jasper-web",
         group="jasper",

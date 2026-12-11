@@ -284,15 +284,11 @@ install_voice_unit_files() {
 
 
 install_web_unit_files() {
-    local web_unit="$1" unit source_unit extension
+    local unit extension
     for unit in "${WIZARD_UNITS[@]}"; do
-        source_unit="${unit}"
-        if [[ "${unit}" == jasper-web ]]; then
-            source_unit="${web_unit}"
-        fi
         for extension in service socket; do
             install -m 0644 \
-                "${REPO_DIR}/deploy/systemd/${source_unit}.${extension}" \
+                "${REPO_DIR}/deploy/systemd/${unit}.${extension}" \
                 "${SYSTEMD_DIR}/${unit}.${extension}"
         done
     done
@@ -1410,7 +1406,7 @@ mask_distro_background_units() {
 }
 
 _stage_streambox_unit_files() {
-    install_web_unit_files jasper-web-streambox
+    install_web_unit_files
     install_resilience_identity_unit_files
     install_usbsink_unit_files
     install_grouping_unit_files
@@ -1435,7 +1431,7 @@ install_streambox_systemd_units() {
 
 _stage_full_unit_files() {
     install_voice_unit_files
-    install_web_unit_files jasper-web
+    install_web_unit_files
     install_hid_accessory_unit_files
     # AEC bridge + boot-time chip init + reconciler. The reconciler is
     # the policy layer that keeps JASPER_MIC_DEVICE, AEC services, and
