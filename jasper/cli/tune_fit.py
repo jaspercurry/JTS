@@ -41,7 +41,7 @@ from jasper.active_speaker.crossover_v2.priors import configured_crossover_trans
 from jasper.active_speaker.crossover_v2.summed_alignment import played_delay, reference_from_graph
 from jasper.active_speaker.design_draft import design_draft_view
 from jasper.audio_routes.output_topology import OutputTopology
-from jasper.active_speaker.crossover_v2._prescription_common import advise
+from jasper.active_speaker.crossover_v2._prescription_common import PRESCRIPTION_MALFORMED, advise
 from jasper.active_speaker.crossover_v2.pose_curve import WINDOW_UNGATED
 from jasper.active_speaker.crossover_v2.position_cycle import parse_curve_complex, take_curve
 from jasper.active_speaker.crossover_v2.topology_prescription import (
@@ -76,7 +76,7 @@ from jasper.active_speaker.round_facts import StageNotHeld, round_facts, sealed_
 from jasper.active_speaker.round_view_artifacts import TAKES_THIS_ROUND, CatalogRow
 from jasper.active_speaker.run_manifest import view_sets
 from jasper.active_speaker.speaker_fit import (
-    design_clouds, few_position_boosts, fit_take, kept_driver_takes, solved_trims, take_fit_terms,
+    corners, design_clouds, few_position_boosts, fit_take, kept_driver_takes, solved_trims, take_fit_terms,
 )
 from jasper.active_speaker.tuning_calls import TUNE
 from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE, REASON_UNWRITABLE, EvidenceUnavailable
@@ -138,17 +138,24 @@ def _again(args: argparse.Namespace) -> list[str]:
             *(("--base", args.base) if args.base else ())]
 
 
-def _write_out(args: argparse.Namespace, document: Mapping[str, Any], stage: str) -> tuple[Path | None, dict[str, Any]]:
-    """Write the fit's one ``stage`` section to ``--out``: a document already there keeps its wrapper and every
-    other section. The path, and the sections the file now holds."""
+def _held(args: argparse.Namespace) -> Mapping[str, Any] | None:
+    """The document ``--out`` names, when it exists."""
+    if not args.out or not Path(args.out).exists():
+        return None
+    try:
+        return read_prescription_document(read_prescription_bytes(Path(args.out).read_bytes()))
+    except BlendPrescriptionRefused as exc:
+        raise PrescriptionDocumentRefused(exc.reason, None, exc.detail, evidence=exc.evidence) from exc
+
+
+def _write_out(args: argparse.Namespace, document: Mapping[str, Any], stage: str,
+               held: Mapping[str, Any] | None = None) -> tuple[Path | None, dict[str, Any]]:
+    """Write the fit's one ``stage`` section to ``--out``: a document already there (``held``, when the caller read
+    it) keeps its wrapper and every other section. The path, and the sections the file now holds."""
     if not args.out:
         return None, {}
     out = Path(args.out)
-    if out.exists():
-        try:
-            held = read_prescription_document(read_prescription_bytes(out.read_bytes()))
-        except BlendPrescriptionRefused as exc:
-            raise PrescriptionDocumentRefused(exc.reason, None, exc.detail, evidence=exc.evidence) from exc
+    if (held := held or _held(args)) is not None:
         kept = {name: value for name, value in held["sections"].items() if name != stage}
         document = {**held, "sections": {**kept, **document["sections"]}}
     try:
@@ -257,8 +264,25 @@ def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
     roles = required_driver_roles(base.candidate.source_preset.way_count)
     clouds_by_set = design_clouds(manifest)
     chosen = _chosen_take(inputs, manifest, set_id, kept, args.take, sources, default)
-    terms = [take_fit_terms(inputs, manifest, held, take_id, clouds_by_set=clouds_by_set, sources=sources)
-             for take_id, held in kept.items()]
+    composed, measured, unreadable, target = None, None, None, None
+    try:
+        composed, measured = round_preset(sources.get("draft") or {})
+    except RoundTuneUnreadable as exc:
+        unreadable = exc
+    out_document = _held(args)
+    if topology := ((out_document or {}).get("sections") or {}).get("topology"):
+        if unreadable is not None:
+            return _round_tune_unreadable(args, unreadable, (
+                (TUNE, "fit", "driver", *_again(args)), "fits at the round's own corner; this round cannot move a corner"))
+        try:
+            corner = Corner(float(topology["fc_hz"]), int(topology["order"]))
+        except (KeyError, TypeError, ValueError) as exc:
+            raise PrescriptionDocumentRefused(PRESCRIPTION_MALFORMED, "topology", str(exc)) from exc
+        target = recornered_preset(composed, fc_hz=corner.fc_hz, order=corner.order)
+    terms = [take_fit_terms(inputs, manifest, held, take_id, clouds_by_set=clouds_by_set, sources=sources,
+                            composed=composed, target=target) for take_id, held in kept.items()]
+    fitted = corners(terms[-1].regions)
+    fitted_at = Corner(*fitted[0]) if measured is not None and fitted != (tuple(measured),) else None
     try:
         whole, briefs = driver_brief(raw_brief, terms[-1].vocabularies)
     except BriefRefused as exc:
@@ -294,14 +318,15 @@ def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
                                 "sections": {"driver": section}}
     candidate = judge_prescription_document(document, base=base, evidence=_document_evidence(args, document, inputs))
     receipt = candidate.analysis["evidence"]["prescriptions"]["driver"]
-    out, written = _write_out(args, document, "driver")
+    out, written = _write_out(args, document, "driver", out_document)
     roles_fitted, trust = role_answers(branches, briefs, verdicts, radiating, clouds,
                                        [(take, other) for take, other, _, _ in fits])
     for role, trim in trims.items():
         roles_fitted[role]["trim"] = trim
     on = [*_on(args, {}), *(("--root", args.root) if args.root else ())]
     fields: dict[str, Any] = {
-        "stage": "driver", "take": take_id, "brief": brief, "driver": section, "roles": roles_fitted, "trust": trust,
+        "stage": "driver", "take": take_id, **({"fitted_at": fitted_at._asdict()} if fitted_at else {}),
+        "brief": brief, "driver": section, "roles": roles_fitted, "trust": trust,
         "cost": {"composed_boost_db": round(receipt.get("composed_boost_db") or 0.0, 2), "program_charge_db": program_charge_db(candidate)},
         "advisories": [*receipt.get("advisories", []), *few_position_boosts(section, manifest, set_id)],
         **({"trims_not_pinned": {"roles": unpinnable, "code": TRIM_ROLE_WITHOUT_FILTER}} if unpinnable else {}),
@@ -527,7 +552,7 @@ TOPOLOGY_BRIEF = (("fc_hz", "number", From("none: the answer is the table, no se
                   ("orders", "[order, ...]", From("the order alone")))
 _TABLE_COLUMNS = ["fc_hz", "order", "flatness_db", "reverse_null_db", "tweeter_travel_db"]
 #: What a row is, said once in the answer.
-_ROW_IS = "the base's trims and timing; only the crossover moves; the base row is the reference, not judged"
+_ROW_IS = "the base's trims and timing, no driver filter; only the crossover moves; the base row is the reference, not judged"
 #: The take the table reads banked no arrival gap between the drivers: its rows carry no sum metric.
 TABLE_NO_ARRIVAL_GAP = "corner_table_no_arrival_gap"
 #: The round kept no timing take with a banked sum to score the table's model against.
@@ -619,6 +644,12 @@ def _model_error(manifest: Mapping[str, Any], pair: BankedPair, measured_fc_hz: 
     return {"sum_rms_db": round(model_error_db(pair, measured_fc_hz, anchor_us, played), 2), "take": take["take_id"]}, []
 
 
+def _round_tune_unreadable(args: argparse.Namespace, exc: RoundTuneUnreadable, next_call: NextCall | None = None) -> int:
+    return failed(EXIT_REFUSED, REASON_UNREADABLE, "the round's record of the tune it was run with cannot be read",
+                  code=REASON_UNREADABLE, evidence={"record": DESIGN_DRAFT_FILENAME, "error": str(exc)},
+                  next_call=next_call or _resolving(args, REASON_UNREADABLE))
+
+
 def _no_kept_driver_take(manifest: Mapping[str, Any], takes: int, kept: int = 0) -> int:
     """The refusal by its true cause: no driver take kept, or none of the ``kept`` holds both ungated curves."""
     detail, evidence = (("this round kept no driver take to fit", {"kept": 0, "takes": takes}) if not kept else
@@ -657,9 +688,7 @@ def _fit_topology(args: argparse.Namespace, raw_brief: Any) -> int:
     except NoCornerTake as exc:
         return _no_kept_driver_take(manifest, exc.takes, exc.kept)
     except RoundTuneUnreadable as exc:
-        return failed(EXIT_REFUSED, REASON_UNREADABLE, "the round's record of the tune it was run with cannot be read",
-                      code=REASON_UNREADABLE, evidence={"record": DESIGN_DRAFT_FILENAME, "error": str(exc)},
-                      next_call=_resolving(args, REASON_UNREADABLE))
+        return _round_tune_unreadable(args, exc)
     (w, t), anchor_us = curves[chosen["take_id"]], (chosen.get("analysis") or {}).get("anchor_delay_us")
     pair = BankedPair(w[0], w[1], t[1], w[2], t[2])
     corner = Corner(float(bounds["base"]["fc_hz"]), int(bounds["base"]["order"]))

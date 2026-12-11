@@ -439,3 +439,44 @@ def test_a_brief_at_the_base_corner_under_the_band_edge_carries_checks_advisorie
     assert (code, check_code) == (0, 0), (wrote, verdict)
     assert [one["code"] for one in wrote["advisories"]] == ["below_upper_driver_band"]
     assert wrote["advisories"] == verdict["sections"]["topology"]["advisories"]
+
+
+@pytest.mark.parametrize("fc_hz", [3150.0, BASE[0]])
+def test_the_driver_fit_fits_at_the_documents_corner(first_round, capsys, fc_hz):
+    """ADR-0474: a document's corner above the measured one widens the woofer's band and is named; at the measured
+    corner nothing is named. With no document the fit is at the round candidate's corner (2400 Hz here), named."""
+    _with_corner_evidence(first_round)
+    on = ("--round", _round_dir(first_round).name)
+    document = first_round / "work" / "tune.json"
+    assert _call(capsys, "fit", "topology", *on, "--brief", json.dumps({"fc_hz": fc_hz}), "--out", str(document))[0] == 0
+
+    plain = _call(capsys, "fit", "driver", *on)[1]
+    code, fitted = _call(capsys, "fit", "driver", *on, "--out", str(document))
+
+    assert code == 0, fitted
+    assert plain["fitted_at"] == {"fc_hz": 2400.0, "order": BASE[1]}
+    if fc_hz == BASE[0]:
+        assert "fitted_at" not in fitted
+        return
+    assert fitted["fitted_at"] == {"fc_hz": fc_hz, "order": BASE[1]}
+    assert fitted["roles"]["woofer"]["fit_band_hz"][1] > plain["roles"]["woofer"]["fit_band_hz"][1]
+
+
+def test_a_corner_moved_down_fits_no_tweeter_boost_below_its_floor(first_round, capsys):
+    """ADR-0474: the tweeter's protective high-pass at 1600 Hz, the corner moved from 2500 to 2000 Hz: its fit band
+    stays above the floor, no boost is centred below it, and check accepts the document."""
+    draft = json.loads((first_round / "draft.json").read_text())
+    tweeter, = (one for one in draft["driver_research"]["drivers"] if one["role"] == "tweeter")
+    tweeter["recommended_highpass_hz"] = 1600.0
+    (first_round / "draft.json").write_text(json.dumps(draft))
+    _with_corner_evidence(first_round, floor_hz=1600.0)
+    on = ("--round", _round_dir(first_round).name)
+    document = first_round / "work" / "tune.json"
+    assert _call(capsys, "fit", "topology", *on, "--brief", '{"fc_hz":2000}', "--out", str(document))[0] == 0
+
+    code, fitted = _call(capsys, "fit", "driver", *on, "--brief", '{"boost":"any"}', "--out", str(document))
+
+    assert code == 0 and fitted["fitted_at"] == {"fc_hz": 2000.0, "order": BASE[1]}, fitted
+    assert fitted["roles"]["tweeter"]["fit_band_hz"][0] > 1600.0
+    assert all(one["freq"] >= 1600.0 for one in fitted["driver"]["filters"] if one["gain"] > 0)
+    assert _call(capsys, "check", str(document), *on)[0] == 0

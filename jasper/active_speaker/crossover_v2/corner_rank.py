@@ -109,11 +109,18 @@ def tweeter_travel_db(freqs: np.ndarray, base: Chain, row: Chain) -> float:
     return float(20.0 * np.log10(row_peak / base_peak))
 
 
+def recomposed(curve: np.ndarray, role: str, measured: Chain, played: Chain) -> np.ndarray:
+    """``role``'s banked curve (``M·C_measured/P``) with ``played`` in place of ``measured``: the crossover the analysis
+    composed in divides out exactly (ADR-0474)."""
+    return curve * getattr(played, role) / getattr(measured, role)
+
+
 def predicted_sum(pair: BankedPair, measured: Chain, played: Chain, trims_db: tuple[float, float], anchor_delay_us: float,
                   sign: int = 1) -> np.ndarray:
     """The predicted complex sum when ``played`` replaces the chain ``measured`` composed into the curves: the
     ``(woofer, tweeter)`` trims, the tweeter times ``sign``, the take's arrival gap."""
-    return predicted_branch_sum(pair.woofer * played.woofer / measured.woofer, pair.tweeter * played.tweeter / measured.tweeter,
+    return predicted_branch_sum(recomposed(pair.woofer, "woofer", measured, played),
+                                recomposed(pair.tweeter, "tweeter", measured, played),
                                 *trims_db, sign, freqs_hz=pair.freqs_hz,
                                 residual_delay_us=summed_model_residual_delay_us(anchor_delay_us, 0.0))
 

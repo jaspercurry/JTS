@@ -62,7 +62,11 @@ from tests.engine_twin import FakeRecords
 from jasper.active_speaker.crossover_v2.round_inputs import INDEX_FILENAME
 from jasper.active_speaker.crossover_v2.evidence_packet import EVIDENCE_KEY
 from jasper.active_speaker.round_packet import _fits, write_round_packet
-from jasper.active_speaker.speaker_fit import _fit_vocabularies, design_clouds, fit_feature_curves, speaker_fit
+from jasper.active_speaker.speaker_fit import (
+    _fit_vocabularies, design_clouds, fit_feature_curves, fit_take, solved_trims, speaker_fit, take_fit_terms,
+)
+from jasper.active_speaker.crossover_v2.corner_admissibility import recornered_preset
+from jasper.active_speaker.crossover_v2.priors import configured_crossover_transfers
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverCandidate, compile_candidate_config
 from tests.test_active_speaker_measured_crossover_candidate import _candidate
 from tests.test_active_speaker_profile import _two_way_preset
@@ -166,6 +170,48 @@ def test_speaker_fit_matches_explicit_math_and_banked_decisions(speaker_round):
     assert alignment["polarity_agrees_with_sum"] is False
     assert alignment["gcc_seed_delay_us"] == -205
     assert set(result["trim_decision"]["committed_db"]) == set(bands)
+
+
+@pytest.mark.parametrize("source", ["document", "candidate"])
+def test_a_fit_moved_to_a_corner_equals_the_fit_of_a_round_composed_there(speaker_round, source):
+    """ADR-0474: the same raw drivers, (A) composed at 2500 Hz and fitted for 3150 Hz, the document's corner or the
+    round candidate's, (B) composed at 3150 Hz and fitted there: the same filters, bands and trims."""
+    root, record, program, *_ = speaker_round
+    inputs = round_inputs(root)
+    directory, _ = round_artifact_dir(inputs.session_dir)
+    row = next(row for row, _ in measurement_documents(inputs.session_dir) if row.phase == "measure")
+    raw = [response_from_banked_curve(curve)[0] for curve in record["curves"]]
+    two_way = _two_way_preset()
+    two_way["crossover_regions"][0].update(fc_hz=2500.0, order=4)
+    composed_at = ActiveSpeakerPreset.from_mapping(two_way)
+    there = recornered_preset(composed_at, fc_hz=3150.0, order=4)
+
+    def fitted(preset, candidate, target):
+        transfers, _ = configured_crossover_transfers(preset)
+
+        def composed(one):
+            tf = one.complex_tf * transfers[one.role](one.freqs_hz)
+            return replace(one, complex_tf=tf, magnitude_db=20 * np.log10(np.abs(tf)), gating={"window_ms": 50.0},
+                           repeat_responses=tuple(composed(repeat) for repeat in one.repeat_responses))
+
+        analysis = ProgramAnalysis(phase="measure", stimulus_id=program.stimulus_id, locations=(),
+                                   driver_responses=tuple(composed(one) for one in raw))
+        take_artifact_path(inputs.session_dir, row.path).write_text(
+            json.dumps({**record, "curves": analysis_curve_records(analysis, program)}))
+        _bank_candidate(directory, record["analysis"], candidate)
+        terms = take_fit_terms(inputs, _joined(inputs), "speaker-set", composed=preset, target=target)
+        branches, _, _ = fit_take(terms, spread_required=False)
+        return branches.fits, solved_trims(terms.drivers, branches.fits, terms.regions)
+
+    moved = (fitted(composed_at, composed_at, there) if source == "document" else fitted(composed_at, there, None))
+    measured = fitted(there, there, None)
+
+    for role, fit in measured[0].items():
+        assert [one.biquad_type for one in moved[0][role].filters] == [one.biquad_type for one in fit.filters], role
+        assert np.array([*moved[0][role].fit_band_hz, *(value for one in moved[0][role].filters
+                                                        for value in (one.freq, one.q, one.gain))]) == pytest.approx(
+            [*fit.fit_band_hz, *(value for one in fit.filters for value in (one.freq, one.q, one.gain))], abs=0.01), role
+    assert moved[1]["committed_db"] == pytest.approx(measured[1]["committed_db"], abs=0.01)
 
 
 @pytest.mark.parametrize("gain_db", [-6.0, float("nan")])

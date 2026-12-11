@@ -16,6 +16,7 @@ from jasper.active_speaker.crossover_section import sections_by_role
 from jasper.active_speaker.camilla_yaml import MAX_PROGRAM_HEADROOM_DB
 from jasper.active_speaker.candidate_parts import COMPOSITION_INVALID, candidate_from_applied_profile, program_charge_db
 from jasper.active_speaker.crossover_v2._prescription_common import advise
+from jasper.active_speaker.crossover_v2.corner_rank import recomposed, tune_crossover
 from jasper.active_speaker.crossover_v2.intervention import (
     BranchFits, CloudFitTerms, DriverEvidence, NonFiniteTrimError, fit_branches, resolve_trims_after_fit,
 )
@@ -36,6 +37,7 @@ from jasper.active_speaker.run_manifest import view_sets
 from jasper.audio_measurement.evidence_reasons import REASON_FIT_NOT_FINITE, EvidenceUnavailable, unavailable
 from jasper.audio_measurement.interference_nulls import POSITION_VARIANT, feature_position_variance
 from jasper.audio_measurement.mic_identity import mic_tier_for_model
+from jasper.audio_measurement.program_analysis import DriverResponse
 from jasper.audio_measurement.program import ExcitationProgram, stimulus_shape_id
 from jasper.audio_measurement.series_stats import power_mean_db
 from jasper.audio_measurement.spatial_combine import _band_spread
@@ -160,10 +162,26 @@ class TakeFitTerms:
     clouds: Mapping[str, CloudFitTerms]
 
 
+def _recornered(response: DriverResponse, measured: Any, played: Any) -> DriverResponse:
+    """``response`` and its repeats with ``played``'s crossover in place of the ``measured`` preset's (ADR-0474)."""
+    freqs = response.freqs_hz
+    tf = recomposed(response.complex_tf, response.role, tune_crossover(freqs, measured), tune_crossover(freqs, played))
+    return replace(response, complex_tf=tf, magnitude_db=20.0 * np.log10(np.abs(tf)), repeat_responses=tuple(
+        _recornered(repeat, measured, played) for repeat in response.repeat_responses))
+
+
+def corners(regions: Sequence[CrossoverRegion]) -> tuple[tuple[float, int], ...]:
+    """Each region's ``(fc_hz, order)``."""
+    return tuple((float(region.fc_hz), int(region.order)) for region in regions)
+
+
 def take_fit_terms(
     inputs: RoundInputs, manifest: Mapping[str, Any], set_id: str | None, take_id: str | None = None,
     *, clouds_by_set: Mapping[str, CloudFitTerms] | None = None, sources: Mapping[str, Any] | None = None,
+    composed: Any = None, target: Any = None,
 ) -> TakeFitTerms:
+    """The fit's sections come from ``target``, else the round's candidate. With ``composed``, the preset the analysis
+    put into the curves, each curve moves to the sections' crossover when the two corners differ (ADR-0474)."""
     selected = resolve_set(inputs, set_id, take=take_id, manifest=manifest)
     take_id = selected.take_id(take_id)
     record = next(take for take in selected.takes if take["take_id"] == take_id)
@@ -197,10 +215,13 @@ def take_fit_terms(
     clouds = {group["capture_basis"].get("role") or "": clouds_by_set[group["set_id"]]
               for group in manifest["sets"] if group["set_id"] in clouds_by_set
               and any(t["selected"] and t["take_id"] == take_id for t in group["takes"])}
-    drivers = tuple(DriverEvidence(role, response_from_banked_curve(take_curve(record, role, WINDOW_GATED, required=True))[0],
-                                   band, classes.get(role, "unknown")) for role, band in bands.items())
+    target = base.source_preset if target is None else target
+    responses = {role: response_from_banked_curve(take_curve(record, role, WINDOW_GATED, required=True))[0] for role in bands}
+    if composed is not None and corners(composed.crossover_regions) != corners(target.crossover_regions):
+        responses = {role: _recornered(response, composed, target) for role, response in responses.items()}
+    drivers = tuple(DriverEvidence(role, responses[role], band, classes.get(role, "unknown")) for role, band in bands.items())
     return TakeFitTerms(take_id, drivers, {driver.role: tier for driver in drivers},
-                        tuple(base.source_preset.crossover_regions), vocabularies,
+                        tuple(target.crossover_regions), vocabularies,
                         {role: clouds[role] for role in bands if role in clouds})
 
 
