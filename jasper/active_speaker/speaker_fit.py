@@ -17,6 +17,7 @@ from jasper.active_speaker.camilla_yaml import MAX_PROGRAM_HEADROOM_DB
 from jasper.active_speaker.candidate_parts import COMPOSITION_INVALID, candidate_from_applied_profile, program_charge_db
 from jasper.active_speaker.crossover_v2._prescription_common import advise
 from jasper.active_speaker.crossover_v2.corner_rank import recomposed, tune_crossover
+from jasper.active_speaker.crossover_v2.driver_fit import briefed, door_judge
 from jasper.active_speaker.crossover_v2.intervention import (
     BranchFits, CloudFitTerms, DriverEvidence, NonFiniteTrimError, fit_branches, resolve_trims_after_fit,
 )
@@ -215,14 +216,35 @@ def take_fit_terms(
     clouds = {group["capture_basis"].get("role") or "": clouds_by_set[group["set_id"]]
               for group in manifest["sets"] if group["set_id"] in clouds_by_set
               and any(t["selected"] and t["take_id"] == take_id for t in group["takes"])}
-    target = base.source_preset if target is None else target
-    responses = {role: response_from_banked_curve(take_curve(record, role, WINDOW_GATED, required=True))[0] for role in bands}
+    drivers = tuple(DriverEvidence(role, response_from_banked_curve(take_curve(record, role, WINDOW_GATED, required=True))[0],
+                                   band, classes.get(role, "unknown")) for role, band in bands.items())
+    return terms_at(TakeFitTerms(take_id, drivers, {driver.role: tier for driver in drivers}, (), vocabularies,
+                                 {role: clouds[role] for role in bands if role in clouds}),
+                    composed, base.source_preset if target is None else target)
+
+
+def terms_at(terms: TakeFitTerms, composed: Any, target: Any) -> TakeFitTerms:
+    """``terms`` with ``target``'s sections. With ``composed``, the preset the analysis put into the curves, each
+    curve moves to ``target``'s crossover when the two corners differ (ADR-0474)."""
+    drivers = terms.drivers
     if composed is not None and corners(composed.crossover_regions) != corners(target.crossover_regions):
-        responses = {role: _recornered(response, composed, target) for role, response in responses.items()}
-    drivers = tuple(DriverEvidence(role, responses[role], band, classes.get(role, "unknown")) for role, band in bands.items())
-    return TakeFitTerms(take_id, drivers, {driver.role: tier for driver in drivers},
-                        tuple(target.crossover_regions), vocabularies,
-                        {role: clouds[role] for role in bands if role in clouds})
+        drivers = tuple(replace(driver, response=_recornered(driver.response, composed, target)) for driver in drivers)
+    return replace(terms, drivers=drivers, regions=tuple(target.crossover_regions))
+
+
+def briefed_fit(terms: TakeFitTerms, briefs: Mapping[str, Mapping[str, Any]], passbands: Mapping[str, Any],
+                floors: Mapping[str, float], roles: Sequence[str],
+                ) -> tuple[BranchFits, dict[str, list[dict[str, Any]]], dict[str, CloudFitTerms]]:
+    """One take fitted to each role's brief, the driver door judging each filter: the fits, what the door shrank or
+    dropped by role, and the clouds the fit read."""
+    verdicts: dict[str, list[dict[str, Any]]] = {}
+    vocabularies, clouds = dict(terms.vocabularies), dict(terms.clouds)
+    for role, brief in briefs.items():
+        judge = door_judge(role, passbands, floors, roles, verdicts, brief)
+        vocabularies[role], cloud = briefed(brief, terms.vocabularies[role], terms.clouds.get(role), judge)
+        clouds.update({role: cloud} if cloud is not None else {})
+    branches, fitted_clouds, _ = fit_take(replace(terms, vocabularies=vocabularies, clouds=clouds), spread_required=False)
+    return branches, verdicts, fitted_clouds
 
 
 def fit_take(terms: TakeFitTerms, *, spread_required: bool = True) -> tuple[BranchFits, dict[str, CloudFitTerms], dict[str, FitVocabulary]]:

@@ -58,7 +58,7 @@ from jasper.active_speaker.branch_chain import radiating_band_hz
 from jasper.active_speaker.crossover_section import sections_by_role
 from jasper.active_speaker.crossover_v2.driver_fit import FIELDS as DRIVER_BRIEF_FIELDS
 from jasper.active_speaker.crossover_v2.driver_fit import (
-    WHOLE_BRIEF_FIELDS, brief_defaults, briefed, door_judge, driver_brief, role_answers, role_trims,
+    WHOLE_BRIEF_FIELDS, brief_defaults, driver_brief, role_answers, role_trims,
 )
 from jasper.active_speaker.crossover_v2.room_fit import BRIEF_FIELDS, BriefRefused, From, fit_room, room_brief
 from jasper.active_speaker.crossover_v2.room_prescription import RoomPrescriptionRefused
@@ -76,7 +76,7 @@ from jasper.active_speaker.round_facts import StageNotHeld, round_facts, sealed_
 from jasper.active_speaker.round_view_artifacts import TAKES_THIS_ROUND, CatalogRow
 from jasper.active_speaker.run_manifest import view_sets
 from jasper.active_speaker.speaker_fit import (
-    corners, design_clouds, few_position_boosts, fit_take, kept_driver_takes, solved_trims, take_fit_terms,
+    briefed_fit, corners, design_clouds, few_position_boosts, kept_driver_takes, solved_trims, take_fit_terms,
 )
 from jasper.active_speaker.tuning_calls import TUNE
 from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE, REASON_UNWRITABLE, EvidenceUnavailable
@@ -289,16 +289,7 @@ def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
         return failed(EXIT_UNREADABLE, "fit_brief_malformed", exc.detail, code="fit_brief_malformed",
                       evidence={"field": exc.field, **exc.failed},
                       next_call=((TUNE, "fit", "driver", *_again(args)), "prints the default brief, every field filled"))
-    fits = []
-    for one in terms:
-        verdicts: dict[str, list[dict[str, Any]]] = {}
-        vocabularies, clouds = dict(one.vocabularies), dict(one.clouds)
-        for role, brief in briefs.items():
-            judge = door_judge(role, passbands, floors, roles, verdicts, brief)
-            vocabularies[role], cloud = briefed(brief, one.vocabularies[role], one.clouds.get(role), judge)
-            clouds.update({role: cloud} if cloud is not None else {})
-        branches, clouds, _ = fit_take(replace(one, vocabularies=vocabularies, clouds=clouds), spread_required=False)
-        fits.append((one.take_id, branches, verdicts, clouds))
+    fits = [(one.take_id, *briefed_fit(one, briefs, passbands, floors, roles)) for one in terms]
     index = list(kept).index(chosen)
     take_id, branches, verdicts, clouds = fits[index]
     radiating = {role: radiating_band_hz(sections) for role, sections in sections_by_role(list(terms[-1].regions)).items()}
