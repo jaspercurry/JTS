@@ -24,7 +24,7 @@ from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
-from typing import Any
+from typing import Any, NoReturn
 
 import numpy as np
 
@@ -44,6 +44,7 @@ from jasper.active_speaker.camilla_yaml import (
     LINEARIZATION_BIQUAD_TYPES,
     linearization_slot,
 )
+from jasper.active_speaker.design_draft import load_design_draft
 from jasper.active_speaker.driver_protection import (
     declared_protection_highpass_floor_hz,
 )
@@ -311,6 +312,11 @@ def driver_protection_floors_from_safety_profile(profile: Any) -> dict[str, floa
     return out
 
 
+def today_protection_floors_hz() -> dict[str, float]:
+    """:func:`driver_protection_floors_from_safety_profile` of today's declaration; none saved, none. See ADR-0476."""
+    return driver_protection_floors_from_safety_profile(load_design_draft().get("driver_safety_profile") or {})
+
+
 def check_driver_document_size(payload: bytes) -> None:
     """This class's own size bound, applied once the document has named itself.
 
@@ -410,16 +416,16 @@ def check_driver_bounds(
     passbands: DriverPassbands,
     branch_roles: Collection[str],
     *,
-    floors: Mapping[str, float] | None,
+    refuse_below_band: bool = False,
 ) -> tuple[str, list[Advisory]]:
-    """Refuse a shape the DSP cannot realise and a boost below its role's
-    declared protection floor; advise on each taste threshold. Returns the class
-    the gains add up to: ``"boost"`` when any gain is positive, else ``"cut"``.
+    """Refuse a shape the DSP cannot realise; advise on each taste threshold.
+    Returns the class the gains add up to: ``"boost"`` when any gain is
+    positive, else ``"cut"``.
 
     Only a boost is judged against its role's band (ADR-0367); outside it a
-    boost is advised (ADR-0472). ``floors`` is
-    :func:`driver_protection_floors_from_safety_profile`; ``None`` (the fit's
-    judge) makes the band's lower edge refuse instead.
+    boost is advised (ADR-0472). ``refuse_below_band`` (the fit's judge) makes
+    the band's lower edge refuse a boost. The protection floor is
+    :func:`check_protection_floor`'s.
     """
     advisories = [
         _advise(FILTER_COUNT_EXCEEDED, {"role": role}, count, DRIVER_MAX_FILTERS_PER_ROLE, "filters")
@@ -466,18 +472,8 @@ def check_driver_bounds(
                 role=role,
             )
         lo, hi = band
-        refused_below = lo if floors is None else floors.get(role)
-        if refused_below is not None and freq < refused_below:
-            refuse(
-                FILTER_OUTSIDE_PASSBAND,
-                f"filter {position} boosts at {freq:.1f} Hz, below {refused_below:.1f} Hz, "
-                f"the lowest frequency the {role} takes a boost",
-                role=role,
-                value=freq,
-                limit=refused_below,
-                unit="Hz",
-                passband_hz=[lo, hi],
-            )
+        if refuse_below_band and freq < lo:
+            _refuse_below(position, entry, lo, band)
         at = {"role": role, "filter": position, "freq_hz": freq}
         if freq < lo:
             advisories.append(_advise(BOOST_BELOW_PASSBAND, at, freq, lo, "Hz"))
@@ -511,7 +507,34 @@ def _composed_grid(
     )
 
 
-def check_protection_floor(filters: tuple[dict[str, Any], ...], floors: Mapping[str, float]) -> None:
+def _refuse_below(position: int, entry: Mapping[str, Any], limit: float,
+                  band: tuple[float, float] | None) -> NoReturn:
+    role, freq = str(entry["role"]), float(entry["freq"])
+    refuse(
+        FILTER_OUTSIDE_PASSBAND,
+        f"filter {position} boosts at {freq:.1f} Hz, below {limit:.1f} Hz, "
+        f"the lowest frequency the {role} takes a boost",
+        role=role, value=freq, limit=limit, unit="Hz",
+        **({} if band is None else {"passband_hz": list(band)}),
+    )
+
+
+def check_protection_floor(filters: Sequence[Mapping[str, Any]], floors: Mapping[str, float],
+                           passbands: DriverPassbands | None = None) -> None:
+    """The protection floor's two tests on boosts, in this order: a boost centred
+    below its role's floor is refused (ADR-0472), then the boosts' gain below the
+    floor ÷ 2^margin (ADR-0462, ADR-0473). ``floors`` is
+    :func:`driver_protection_floors_from_safety_profile`; ``passbands`` only add
+    the band to the first test's evidence. See ADR-0476.
+    """
+    for position, entry in enumerate(filters):
+        floor = floors.get(str(entry["role"]))
+        if float(entry["gain"]) > 0.0 and floor is not None and float(entry["freq"]) < floor:
+            _refuse_below(position, entry, floor, (passbands or {}).get(str(entry["role"])))
+    _check_gain_below_floor(filters, floors)
+
+
+def _check_gain_below_floor(filters: Sequence[Mapping[str, Any]], floors: Mapping[str, float]) -> None:
     """Refuse boosts that lift a protected role above the limit below its declared floor ÷ 2^margin.
 
     The limit frequency reads the declared floor, never a band (ADR-0462, ADR-0473).
@@ -777,8 +800,8 @@ def read_driver_prescription(
     declared_tilt = _declared_tilt(raw)
 
     passbands = dict(passbands_hz or {})
-    prescription_class, advisories = check_driver_bounds(filters, passbands, speaker_roles, floors=protection_floors_hz)
-    check_protection_floor(filters, protection_floors_hz)
+    prescription_class, advisories = check_driver_bounds(filters, passbands, speaker_roles)
+    check_protection_floor(filters, protection_floors_hz, passbands)
     # A pin beside filters names one of their roles (_parse_pinned_trim), and
     # check_driver_bounds has judged those.
     for role, _ in pinned_trim_db:

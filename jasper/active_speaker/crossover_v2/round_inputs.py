@@ -441,6 +441,8 @@ BASS_PACKET_ROUND_MISMATCH = "bass_packet_round_mismatch"
 
 
 def prescription_sources(inputs: RoundInputs | None, *, set_id: str | None = None) -> dict[str, Any]:
+    from .driver_prescription import today_protection_floors_hz  # lazy: import cost (jts-tune status start time)
+
     if inputs is None:
         return {"bass_evidence": {}}
     if set_id is not None:
@@ -451,7 +453,9 @@ def prescription_sources(inputs: RoundInputs | None, *, set_id: str | None = Non
             "bass_evidence": (packet if packet.get("round_id") == inputs.session_dir.parent.parent.name
                               else {"code": BASS_PACKET_ROUND_MISMATCH} if packet else {}),
             "draft": (_read_json_mapping(inputs.design_draft_path) or {}) if inputs.design_draft_path else {},
-            "applied_profile": load_applied_baseline_profile_state(inputs.applied_profile_path) if inputs.applied_profile_path else None}
+            "applied_profile": load_applied_baseline_profile_state(inputs.applied_profile_path) if inputs.applied_profile_path else None,
+            # Today's declaration, for the floors alone (ADR-0476).
+            "today_floors_hz": today_protection_floors_hz()}
 
 
 ROUND_INPUT_ERRORS = (OSError, EOFError, ValueError, KeyError, TypeError)

@@ -23,12 +23,19 @@ from jasper.active_speaker.camilla_yaml.gates import (
     EMIT_GATE_TWEETER_CROSSOVER_BELOW_DECLARED_FLOOR,
     _assert_tweeter_crossover_honours_declared_floor,
 )
+from jasper.active_speaker.candidate_bank import BankedCandidate
 from jasper.active_speaker.crossover_preview import build_crossover_preview
-from jasper.active_speaker.design_draft import DRIVER_RESEARCH_KIND
+from jasper.active_speaker.crossover_v2.driver_prescription import (
+    driver_protection_floors_from_safety_profile, today_protection_floors_hz,
+)
+from jasper.active_speaker.crossover_v2.prescription_document import judge_prescription_document
+from jasper.active_speaker.crossover_v2.measure_spec import CANDIDATE_SCOPES
+from jasper.active_speaker.design_draft import DESIGN_DRAFT_PATH_ENV, DRIVER_RESEARCH_KIND, build_design_draft, design_draft_view
 from jasper.active_speaker.driver_protection import (
     declared_protection_highpass_floor_hz,
     protection_highpass_floor_satisfied,
 )
+from jasper.active_speaker.measurement_emit import MeasurementGraphRefused, compile_tuning_graph
 from jasper.active_speaker.profile import ActiveSpeakerConfigError
 from jasper.active_speaker.preset_binding import compile_preset_from_crossover_preview
 from jasper.active_speaker.staging import stage_protected_startup_config
@@ -40,6 +47,9 @@ from jasper.active_speaker.test_signal_plan import (
 from jasper.audio_routes.output_topology import OutputTopology
 from tests._log_events import event_fields
 from tests.active_speaker_fixtures import (
+    _active_topology,
+    current_research,
+    declared_graph_fixture,
     mono_output_topology,
     research_design_draft,
     valid_camilla_config as _valid_config,
@@ -508,3 +518,113 @@ def test_the_ungated_emitters_still_emit_a_below_floor_graph(emitter: str) -> No
     # Emitted, not refused -- and carrying the below-floor corner, so this
     # cannot pass by emitting some other graph.
     assert "freq: 2000.0000" in text
+
+
+# --- (d) before sound: today's floor judges a tune's boosts (ADR-0476) -------
+
+
+_PEAK_BELOW_FLOOR = {"biquad_type": "Peaking", "freq": 3200.0, "q": 2.0, "gain": 3.0}
+#: Centred above 3500 Hz; 0.87 dB at 3500 / sqrt(2), 0.28 dB at 2500 / sqrt(2).
+_PEAK_GAINING_BELOW_FLOOR = {"biquad_type": "Peaking", "freq": 3600.0, "q": 2.0, "gain": 3.0}
+
+
+def _floor_draft(tweeter_floor_hz: float) -> dict[str, Any]:
+    return research_design_draft(mono_output_topology(), _driver_research(fc_hz=3500, tweeter_floor_hz=tweeter_floor_hz),
+                                 created_at="2026-08-14T12:00:00Z")
+
+
+@pytest.fixture
+def today(monkeypatch, tmp_path):
+    """Save ``draft`` as today's declaration; answer the declaration's graph profile and declared tune."""
+    def save(draft: dict[str, Any], topology: OutputTopology | None = None):
+        path = tmp_path / "today-draft.json"
+        path.write_text(json.dumps(draft))
+        monkeypatch.setenv(DESIGN_DRAFT_PATH_ENV, str(path))
+        return declared_graph_fixture(topology or mono_output_topology(), draft)
+    return save
+
+
+def _tune(*filters: dict[str, Any]):
+    """A tune banked at a 2500 Hz floor, its corner at 3500 Hz, with these tweeter filters."""
+    _, candidate = declared_graph_fixture(mono_output_topology(), _floor_draft(2500.0))
+    return dataclasses.replace(candidate, linearization={"tweeter": {"filters": list(filters)}} if filters else {})
+
+
+@pytest.mark.parametrize(("peak", "code", "evidence"), [
+    pytest.param(_PEAK_BELOW_FLOOR, "driver_filter_outside_passband",
+                 {"role": "tweeter", "value": 3200.0, "limit": 3500.0, "unit": "Hz"}, id="centred below the floor"),
+    pytest.param(_PEAK_GAINING_BELOW_FLOOR, "driver_gain_below_protection_floor",
+                 {"role": "tweeter", "value": pytest.approx(0.8655, abs=1e-3), "limit": 0.5, "unit": "dB",
+                  "below_hz": pytest.approx(2474.874, abs=1e-3)}, id="gains below floor / sqrt(2)"),
+])
+def test_the_compile_step_judges_a_tunes_boosts_with_todays_floor(peak, code, evidence, today) -> None:
+    tune = _tune(peak)
+    raised, _ = today(_floor_draft(3500.0))
+    with pytest.raises(MeasurementGraphRefused) as refused:
+        compile_tuning_graph(raised, tune)
+    assert (refused.value.code, refused.value.detail) == (code, evidence)
+    unchanged, _ = today(_floor_draft(2500.0))
+    assert compile_tuning_graph(unchanged, tune)
+
+
+def test_a_tune_with_no_driver_filters_compiles_under_a_raised_floor(today) -> None:
+    raised, _ = today(_floor_draft(3500.0))
+    assert compile_tuning_graph(raised, _tune())
+
+
+def test_a_document_with_no_driver_section_takes_over_its_bases_boost_and_is_refused_there(today) -> None:
+    base = BankedCandidate(_tune(_PEAK_BELOW_FLOOR), "", "", Path())
+    taken_over = judge_prescription_document(
+        {"kind": "jts_prescription", "schema": 1, "rationale": "keep the base's drivers", "sections": {}},
+        base=base, base_profile={})
+    assert taken_over.linearization == base.candidate.linearization
+    raised, _ = today(_floor_draft(3500.0))
+    with pytest.raises(MeasurementGraphRefused) as refused:
+        compile_tuning_graph(raised, taken_over)
+    assert refused.value.code == "driver_filter_outside_passband"
+
+
+@pytest.mark.parametrize("scope", sorted(CANDIDATE_SCOPES))
+def test_every_scope_that_compiles_a_candidate_judges_its_boosts(scope: str, today) -> None:
+    raised, _ = today(_floor_draft(3500.0))
+    with pytest.raises(MeasurementGraphRefused) as refused:
+        compile_tuning_graph(raised, _tune(_PEAK_BELOW_FLOOR), scope=scope,
+                             branch_channels={"woofer": 0, "tweeter": 1} if scope == "candidate_branches" else None)
+    assert refused.value.code == "driver_filter_outside_passband"
+
+
+@pytest.mark.parametrize("entry", [
+    {"biquad_type": "Peaking", "freq": 5000.0, "q": 2.0},
+    {"biquad_type": "Peaking", "gain": 3.0, "q": 2.0},
+    {"biquad_type": "Peaking", "freq": 5000.0, "q": 2.0, "gain": "x"},
+], ids=["no-gain", "no-freq", "gain-not-a-number"])
+def test_a_malformed_driver_filter_keeps_the_emitters_typed_refusal(entry, today) -> None:
+    raised, _ = today(_floor_draft(3500.0))
+    with pytest.raises(ActiveSpeakerConfigError):
+        compile_tuning_graph(raised, _tune(entry))
+
+
+def _stereo_floor_draft(left: float | None, right: float | None) -> tuple[OutputTopology, dict[str, Any]]:
+    """A stereo 2-way whose left and right tweeters declare these floors (None: none); crossover 3600 Hz."""
+    topology = _active_topology("stereo", "active_2_way")
+    research, inputs = current_research(topology, _driver_research(fc_hz=3600, tweeter_floor_hz=None))
+    for driver in research["drivers"]:
+        floor = left if driver["target_id"].startswith("left") else right
+        if driver["role"] == "tweeter" and floor is not None:
+            driver["recommended_highpass_hz"] = floor
+    return topology, build_design_draft(topology, driver_research=research, operator_inputs=inputs,
+                                        created_at="2026-08-14T12:00:00Z")
+
+
+@pytest.mark.parametrize(("left", "right"), [(2500.0, 3500.0), (3500.0, 2500.0), (None, 3500.0)],
+                         ids=["first-lower", "first-higher", "first-declares-none"])
+def test_the_compile_step_reads_the_highest_floor_of_a_roles_targets(left, right, today) -> None:
+    """ADR-0473 rule 2 at the gate: the floor is the highest any tweeter declares, read by the desk's function."""
+    topology, draft = _stereo_floor_draft(left, right)
+    declaration, declared = today(draft, topology)
+    desk = driver_protection_floors_from_safety_profile(design_draft_view(draft)["driver_safety_profile"])
+    assert today_protection_floors_hz() == desk == {"tweeter": 3500.0}
+    tune = dataclasses.replace(declared, linearization={"tweeter": {"filters": [_PEAK_BELOW_FLOOR]}})
+    with pytest.raises(MeasurementGraphRefused) as refused:
+        compile_tuning_graph(declaration, tune)
+    assert (refused.value.code, refused.value.detail["limit"]) == ("driver_filter_outside_passband", 3500.0)

@@ -994,7 +994,7 @@ def test_a_role_with_no_declared_floor_keeps_the_corner_test_alone():
 def test_the_floor_bound_reads_the_floor_when_the_band_edge_is_below_it():
     """ADR-0462: a bell between the band edge and the floor counts with its full gain, whatever the corner test does."""
     with pytest.raises(BlendPrescriptionRefused) as excinfo:
-        dp.check_protection_floor((_boost(freq=1800.0, q=30.0, gain=20.0),), {"tweeter": 3000.0})
+        dp._check_gain_below_floor((_boost(freq=1800.0, q=30.0, gain=20.0),), {"tweeter": 3000.0})
     assert excinfo.value.reason == dp.GAIN_BELOW_PROTECTION_FLOOR
 
 

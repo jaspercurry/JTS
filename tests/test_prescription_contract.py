@@ -44,7 +44,7 @@ from jasper.active_speaker.camilla_yaml.gates import _assert_tweeter_crossover_h
 from jasper.active_speaker.measured_crossover_candidate import compile_candidate_config
 from jasper.active_speaker.speaker_fit import _fit_vocabularies
 from jasper.active_speaker.profile import ActiveSpeakerPreset
-from jasper.active_speaker.design_draft import build_design_draft, design_draft_view
+from jasper.active_speaker.design_draft import DESIGN_DRAFT_PATH_ENV, build_design_draft, design_draft_view
 from jasper.active_speaker.measurement_bass import BASS_BANDS_HZ
 from jasper.active_speaker.measurement_programs import programs_for_topology
 from jasper.active_speaker.rear_seed import REAR_SEED_GEOMETRY_UNDECLARED
@@ -452,6 +452,82 @@ def test_a_refusal_of_a_document_naming_a_base_leads_to_that_base_s_contract(rou
     monkeypatch.chdir(tmp_path)  # the lead names the round by its id
     assert tune.main(words) == 0
     assert json.loads(capsys.readouterr().out)["bounds"]["fc_floor_hz"] == 1500.0
+
+
+def _mono_declaration(tweeter: float | None, woofer: float | None = None) -> dict:
+    """A mono 2-way declaration whose drivers declare these protection floors (None: none)."""
+    rows = [{"role": "woofer", "target_id": "mono:woofer", "measurement_band_hz": [40, 4000]},
+            {"role": "tweeter", "target_id": "mono:tweeter", "measurement_band_hz": [1000, 20000]}]
+    for row, floor in zip(rows, (woofer, tweeter)):
+        if floor is not None:
+            row["recommended_highpass_hz"] = floor
+    return design_draft_view(build_design_draft(mono_output_topology(), manual_settings={"drivers": rows}))
+
+
+@pytest.mark.parametrize("round_floors,today_floors,binding", [
+    ((1200.0, None), (1600.0, None), {"tweeter": 1600.0}),
+    ((1600.0, None), (1200.0, None), {"tweeter": 1600.0}),
+    ((1200.0, None), (1200.0, 60.0), {"tweeter": 1200.0, "woofer": 60.0}),
+    ((1200.0, 60.0), (1200.0, None), {"tweeter": 1200.0, "woofer": 60.0}),
+    ((1200.0, None), (None, None), {"tweeter": 1200.0}),
+    ((None, None), (1600.0, None), {"tweeter": 1600.0}),
+    ((1200.0, None), None, {"tweeter": 1200.0}),
+], ids=["today-higher", "today-lower", "role-only-today", "role-only-round", "tweeter-only-round", "tweeter-only-today",
+        "no-live-draft"])
+def test_the_binding_floor_is_the_per_role_higher_of_the_rounds_copy_and_todays_declaration(
+        round_floors, today_floors, binding):
+    """ADR-0476 rule 1: the boost tests and the crossover floor read one value; a lowered floor never lowers it."""
+    today = None if today_floors is None else driver.driver_protection_floors_from_safety_profile(
+        _mono_declaration(*today_floors)["driver_safety_profile"])
+    speaker = prescription_contracts(
+        programs=("speaker",), candidate=_candidate(preset=ActiveSpeakerPreset.from_mapping(_two_way_preset())).to_dict(),
+        draft=_mono_declaration(*round_floors), today_floors_hz=today)["speaker"]
+    bounds = speaker["driver"]["bounds"]
+    assert bounds["boost_gain_below_protection_floor"]["floors_hz"] == binding
+    assert bounds["boost_floor_hz"] == {"tweeter": binding.get("tweeter"), "woofer": binding.get("woofer")}
+    assert speaker["topology"]["bounds"]["fc_floor_hz"] == binding["tweeter"]
+
+
+def _boost_document(freq: float, *, base: str | None = None) -> dict:
+    return {"kind": "jts_prescription", "schema": 1, "rationale": "between the floors", **({"base": base} if base else {}),
+            "sections": {"driver": {"filters": [
+                {"role": "tweeter", "biquad_type": "Peaking", "freq": freq, "gain": 3.0, "q": 2.0}]}}}
+
+
+@pytest.mark.parametrize("raised", [False, True], ids=["unchanged", "floor-raised-after-the-bank"])
+def test_a_floor_raised_after_the_bank_refuses_at_check_and_save(raised, round_bank, tmp_path, monkeypatch, capsys):
+    """ADR-0476: the round banked the tweeter's floor at 1000 Hz; today's declaration raises it to 1400 Hz."""
+    bank, _ = round_bank
+    live = tmp_path / "live-draft.json"
+    monkeypatch.setenv(DESIGN_DRAFT_PATH_ENV, str(live))
+    if raised:
+        draft = json.loads((bank / DESIGN_DRAFT_FILENAME).read_text())
+        draft["manual_settings"]["drivers"][1]["recommended_highpass_hz"] = 1400.0
+        live.write_text(json.dumps(draft))
+    root = tmp_path / "tunes"
+    older = publish_authored_candidate(replace(
+        _candidate(preset=ActiveSpeakerPreset.from_mapping(_two_way_preset())),
+        analysis={"measurement_status": "unmeasured"}), root=root)
+    corner = {"kind": "jts_prescription", "schema": 1, "rationale": "between the floors", "base": older.fingerprint[:12],
+              "sections": {"topology": {"fc_hz": 1200.0, "order": 4}}}
+    cases = [
+        ("check", _boost_document(1300.0), ("driver_filter_outside_passband", {"value": 1300.0, "limit": 1400.0, "unit": "Hz"})),
+        ("check", _boost_document(1440.0), ("driver_gain_below_protection_floor", {"limit": 0.5, "unit": "dB"})),
+        ("save", _boost_document(1300.0), ("driver_filter_outside_passband", {"value": 1300.0, "limit": 1400.0, "unit": "Hz"})),
+        ("check", corner, (FC_REJECT_BELOW_DECLARED_FLOOR, {"value": 1200.0, "limit": 1400.0, "unit": "Hz"})),
+    ]
+    for verb, document, (code, failed) in cases:
+        path = tmp_path / "document.json"
+        path.write_text(json.dumps(document))
+        exit_code = tune.main([verb, str(path), "--round", str(bank), "--root", str(root)])
+        answer = json.loads(capsys.readouterr().out)
+        if not raised:
+            assert exit_code == EXIT_OK, answer
+            continue
+        assert (exit_code, answer["code"]) == (EXIT_REFUSED, code)
+        assert answer["failed"] | failed == answer["failed"]
+        if code == "driver_gain_below_protection_floor":
+            assert answer["failed"]["value"] == pytest.approx(0.894, abs=1e-3)
 
 
 def measure_take(low_hz: float | None, high_hz: float | None, *, driver: str | None = None) -> dict:
