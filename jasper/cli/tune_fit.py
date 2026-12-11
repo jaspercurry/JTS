@@ -270,11 +270,11 @@ def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
         except RoundTuneUnreadable as exc:
             return _round_tune_unreadable(args, exc)
         try:
-            fitted_at = Corner(float(topology["fc_hz"]), int(topology["order"]))
+            corner = Corner(float(topology["fc_hz"]), int(topology["order"]))
         except (KeyError, TypeError, ValueError) as exc:
             raise PrescriptionDocumentRefused(PRESCRIPTION_MALFORMED, "topology", str(exc)) from exc
-        if fitted_at != measured:
-            moved = composed, recornered_preset(composed, fc_hz=fitted_at.fc_hz, order=fitted_at.order)
+        if corner != measured:
+            fitted_at, moved = corner, (composed, recornered_preset(composed, fc_hz=corner.fc_hz, order=corner.order))
     terms = [take_fit_terms(inputs, manifest, held, take_id, clouds_by_set=clouds_by_set, sources=sources, moved=moved)
              for take_id, held in kept.items()]
     try:
@@ -319,7 +319,7 @@ def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
         roles_fitted[role]["trim"] = trim
     on = [*_on(args, {}), *(("--root", args.root) if args.root else ())]
     fields: dict[str, Any] = {
-        "stage": "driver", "take": take_id, **({"fitted_at": fitted_at._asdict()} if moved else {}), "brief": brief, "driver": section, "roles": roles_fitted, "trust": trust,
+        "stage": "driver", "take": take_id, **({"fitted_at": fitted_at._asdict()} if fitted_at else {}), "brief": brief, "driver": section, "roles": roles_fitted, "trust": trust,
         "cost": {"composed_boost_db": round(receipt.get("composed_boost_db") or 0.0, 2), "program_charge_db": program_charge_db(candidate)},
         "advisories": [*receipt.get("advisories", []), *few_position_boosts(section, manifest, set_id)],
         **({"trims_not_pinned": {"roles": unpinnable, "code": TRIM_ROLE_WITHOUT_FILTER}} if unpinnable else {}),
