@@ -327,6 +327,19 @@ def test_a_reapply_of_the_applied_tune_keeps_its_previous(two_tunes):
     assert baseline_profile.load_baseline_profile_state()["previous"] == previous
 
 
+def test_apply_refuses_a_boost_below_todays_floor_before_any_load(monkeypatch, tmp_path, isolated_candidate_bank):
+    """ADR-0476: the compile step judges the tune's driver filters with today's floor (the seeded tweeter's 2000 Hz)."""
+    topology, _ = _seed_baseline_apply_environment(monkeypatch, tmp_path)
+    declared = candidate_from_design_draft(topology, load_design_draft(topology=topology))
+    tune = publish_authored_candidate(replace(declared, linearization={"tweeter": {"filters": [
+        {"biquad_type": "Peaking", "freq": 1800.0, "q": 2.0, "gain": 3.0}]}}))
+    cam = _FakeApplyCam()
+    with pytest.raises(CrossoverV2Refused) as refused:
+        _apply(cam, tune.fingerprint)
+    assert (refused.value.code, cam.path) == ("driver_filter_outside_passband", None)
+    assert _apply(cam, publish_authored_candidate(declared).fingerprint)["profile"]["status"] == "applied"
+
+
 def test_undo_refuses_when_nothing_was_applied_before(two_tunes, monkeypatch, capsys):
     cam = _FakeApplyCam()
     _apply(cam, two_tunes[0].fingerprint)

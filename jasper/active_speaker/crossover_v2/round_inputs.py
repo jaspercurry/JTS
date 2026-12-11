@@ -37,7 +37,7 @@ from jasper.active_speaker.state_paths import (
     DEFAULT_BASELINE_PROFILE_STATE_PATH as APPLIED_PROFILE_DEFAULT_PATH,
 )
 from jasper.active_speaker.design_draft import (
-    DEFAULT_DESIGN_DRAFT_PATH as DRIVERS_DEFAULT_PATH,
+    DEFAULT_DESIGN_DRAFT_PATH as DRIVERS_DEFAULT_PATH, load_design_draft,
 )
 from jasper.audio_measurement.measurement_geometry import (
     DEFAULT_PATH as _DECLARED_GEOMETRY_DEFAULT_PATH, read_declared_geometry,
@@ -451,7 +451,9 @@ def prescription_sources(inputs: RoundInputs | None, *, set_id: str | None = Non
             "bass_evidence": (packet if packet.get("round_id") == inputs.session_dir.parent.parent.name
                               else {"code": BASS_PACKET_ROUND_MISMATCH} if packet else {}),
             "draft": (_read_json_mapping(inputs.design_draft_path) or {}) if inputs.design_draft_path else {},
-            "applied_profile": load_applied_baseline_profile_state(inputs.applied_profile_path) if inputs.applied_profile_path else None}
+            "applied_profile": load_applied_baseline_profile_state(inputs.applied_profile_path) if inputs.applied_profile_path else None,
+            # Today's declaration, for the floors alone (ADR-0476).
+            "today_safety_profile": load_design_draft().get("driver_safety_profile") or {}}
 
 
 ROUND_INPUT_ERRORS = (OSError, EOFError, ValueError, KeyError, TypeError)

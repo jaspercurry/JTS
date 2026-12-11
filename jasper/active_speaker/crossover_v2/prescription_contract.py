@@ -202,7 +202,8 @@ def _blend_band(corner: float | None, takes: list[Mapping[str, Any]]) -> tuple[l
 
 
 def _speaker(draft: Mapping[str, Any], preset: ActiveSpeakerPreset | None,
-             candidate: Mapping[str, Any], manifest: Mapping[str, Any]) -> dict[str, Any]:
+             candidate: Mapping[str, Any], manifest: Mapping[str, Any],
+             today_safety_profile: Mapping[str, Any]) -> dict[str, Any]:
     blend_format = blend.prescription_response_format()
     driver_format = driver.driver_prescription_response_format()
     alignment_format = alignment.alignment_prescription_response_format()
@@ -240,10 +241,13 @@ def _speaker(draft: Mapping[str, Any], preset: ActiveSpeakerPreset | None,
     if preset is not None:
         delay = alignment.alignment_delay_search_bounds_us(preset)
     diameter = declared_by_target(draft, "radiating_diameter_mm").get("woofer")
-    # The higher typed minimum of the base's gate and the round's declaration, else the tweeter band's shared low
-    # edge; no band, no floor (ADR-0468, ADR-0471).
-    tweeter_band = passbands.get("tweeter")
+    # A role's binding floor is the higher of the round's copy and today's declaration (ADR-0476).
     floors = driver.driver_protection_floors_from_safety_profile(safety)
+    for role, hz in driver.driver_protection_floors_from_safety_profile(today_safety_profile).items():
+        floors[role] = max(hz, floors.get(role, hz))
+    # The higher typed minimum of the base's gate and the binding floor, else the tweeter band's shared low
+    # edge; no band, no floor (ADR-0468, ADR-0471, ADR-0476).
+    tweeter_band = passbands.get("tweeter")
     typed = [floor for floor in (declared_protection_floor_hz(preset, "tweeter") if preset else None,
                                  floors.get("tweeter"))
              if floor]
@@ -627,10 +631,12 @@ def prescription_contracts(*, programs: Collection[str] = SECTIONS, draft: Mappi
                            applied_profile: Mapping[str, Any] | None = None,
                            manifest: Mapping[str, Any] | None = None,
                            rear_views: Sequence[Mapping[str, Any]] | None = None,
-                           declared_geometry: DeclaredGeometry | None = None) -> dict[str, Any]:
+                           declared_geometry: DeclaredGeometry | None = None,
+                           today_safety_profile: Mapping[str, Any] | None = None) -> dict[str, Any]:
     candidate = candidate or {}
     preset = _preset(candidate, applied_profile or {})
-    return {name: (_speaker(draft or {}, preset, candidate, manifest or {}) if name == "speaker" else
+    return {name: (_speaker(draft or {}, preset, candidate, manifest or {}, today_safety_profile or {})
+                   if name == "speaker" else
                    _room(room_median or {}, room_ceiling or {}, preset) if name == "room" else
                    _bass(bass_evidence or {}) if name == "bass" else
                    _rear(draft or {}, declared_geometry, rear_views or ())) for name in SECTIONS if name in programs}
