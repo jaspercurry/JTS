@@ -284,7 +284,7 @@ print_install_plan() {
 ==> JTS install plan (dry run) - profile: $1
 Nothing below is executed. Ahead of the table main() reports the hardware tier
 (refusing a non-arm64 host unless JASPER_ALLOW_UNSUPPORTED_ARCH=1), requires
-root, arms the exit trap, marks the install in progress, and persists the tier
+root and the uv.lock export deploy-to-pi.sh ships, arms the exit trap, marks the install in progress, and persists the tier
 in ${INSTALL_PROFILE_MARKER}. An explicit JASPER_INSTALL_PROFILE selects a
 conversion; an unset profile keeps the persisted tier.
 
@@ -331,11 +331,12 @@ main() {
     fi
 
     echo "==> install.sh starting (profile: ${install_profile})"
-    # Fixed prologue, not table rows: the tier report and the root check are
-    # read-only and must precede every mutation, the trap can only be armed
+    # Fixed prologue, not table rows: the tier report and the root and
+    # requirements checks are read-only and must precede every mutation, the trap can only be armed
     # once root is proven, and the gate the trap clears is set with it.
     hardware_tier_preflight
     require_root
+    require_python_requirements "${install_profile}"
     INSTALL_CURRENT_STEP="prologue"
     trap install_exit_cleanup EXIT
     mark_install_in_progress

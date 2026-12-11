@@ -93,7 +93,8 @@ on Trixie when public-key SSH is selected.
 
 ## 3. Onboard
 
-On your computer:
+Install [uv](https://docs.astral.sh/uv/) on your computer (the deploy
+exports the Python lock file with it). Then, on your computer:
 
 ```sh
 git clone https://github.com/jaspercurry/JTS.git
