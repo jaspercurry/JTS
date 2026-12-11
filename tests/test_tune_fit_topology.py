@@ -14,7 +14,7 @@ from typing import Any
 import numpy as np
 import pytest
 
-from jasper.active_speaker.branch_chain import crossover_response_complex
+from jasper.active_speaker.branch_chain import chain_response, crossover_response_complex
 from jasper.active_speaker.camilla_names import driver_baseline_gain_name, driver_delay_name
 from jasper.active_speaker.candidate_bank import publish_authored_candidate
 from jasper.active_speaker.crossover_section import CrossoverSection
@@ -30,10 +30,14 @@ from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossover
 from jasper.audio_measurement.analysis import crossover_null_depth_db, shoulder_span
 from jasper.audio_measurement.comparison_bands import overlap_band_hz
 from jasper.audio_measurement.evidence_grid import evidence_bins
+from jasper.audio_measurement.program import ExcitationProgram
+from jasper.audio_measurement.program_analysis import DriverResponse
 from jasper.cli import tune
+from jasper.cli.tune_fit import round_preset
 from jasper.cli.tune_document import _document_base
 from tests.active_speaker_fixtures import mono_output_topology
 from tests.crossover_v2_fixtures import _preset
+from tests.test_speaker_fit import composed_curves
 from tests.test_tune_walk import _first_speaker_round, _speaker
 
 BANDS = {"woofer": (40.0, 6000.0), "tweeter": (900.0, 20000.0)}
@@ -139,9 +143,10 @@ def _with_corner_evidence(tmp_path: Path, *, ungated: bool = True, gap: bool = T
                           round_tune: tuple[float, int, bool] = (*BASE, False), floor_hz: float | None = None,
                           band_low_hz: float | None = None) -> None:
     """The first round banked as a real round banks it: its design draft with the crossover MEASURE compiled
-    (here at ``round_tune``), each driver take's ungated curves and arrival gap, and a kept timing take whose banked sum
-    played a chain with no crossover filter. ``floor_hz`` is the round's typed minimum crossover, ``band_low_hz`` its
-    data-sheet band edge."""
+    (here at ``round_tune``), each driver take's gated and ungated curves of the same drivers through it and its
+    arrival gap, and a kept timing take whose banked sum played a chain with no crossover filter. ``floor_hz`` is the
+    round's typed minimum crossover, ``band_low_hz`` its data-sheet band edge; the woofer's band is the span its takes
+    swept."""
     fc_hz, order, inverted = round_tune
     banked = _round_dir(tmp_path) / "design-draft.json"
     draft = {**json.loads(banked.read_text()),
@@ -155,11 +160,19 @@ def _with_corner_evidence(tmp_path: Path, *, ungated: bool = True, gap: bool = T
                 {"kind": "highpass", "cutoff_hz": floor_hz, "minimum_slope_db_per_octave": 24.0}])
         if driver["role"] == "tweeter" and band_low_hz:
             driver["measurement_band_hz"] = [band_low_hz, 20000.0]
+        if driver["role"] == "woofer":
+            driver["measurement_band_hz"] = [40.0, 4000.0]
     banked.write_text(json.dumps(draft))
+    preset, _ = round_preset(draft)
+    raw = [DriverResponse(role=role, freqs_hz=GRID, magnitude_db=20 * np.log10(np.abs(tf)), complex_tf=tf,
+                          gating={"window_ms": 50.0}, snr=None, validity_floor_hz=180)
+           for role in BANDS for tf in (_driver(GRID, role),)]
     artifacts = next(tmp_path.glob("campaigns/*/bundle/*/evidence/v1/artifacts/crossover_v2/*"))
     for path in artifacts.glob("positions/take-*.json"):
         record = json.loads(path.read_text())
-        record["curves"] += list(_banked(fc_hz, order, -1 if inverted else 1).values()) if ungated else []
+        program = ExcitationProgram.from_dict(record["program"])
+        record["curves"] = [*composed_curves([replace(one, repeat_responses=(one, one)) for one in raw], preset, program),
+                            *(_banked(fc_hz, order, -1 if inverted else 1).values() if ungated else ())]
         record["analysis"]["anchor_delay_us"] = ANCHOR_US if gap else None
         path.write_text(json.dumps(record))
     if not timing_take:
@@ -195,38 +208,72 @@ TRIMS = (-1.0, -4.0)
 DELAY_US = 37.3
 
 
-@pytest.mark.parametrize(("round_inverted", "base_inverted", "alignment"), [
-    (False, True, "keep"), (True, False, "invert")])
-def test_each_row_is_the_base_tune_at_that_corner(first_round, capsys, round_inverted, base_inverted, alignment):
-    """Direct simulation: a round run with one tune (its own corner, order and polarity) and a base with another
-    (trims, a delay, a polarity). Each row's metrics are those of the sum the base would play at that corner, the
-    delay in whole samples, within 0.05 dB."""
-    _with_corner_evidence(first_round, round_tune=(2000.0, 8, round_inverted))
+def _base(tmp_path: Path, trims: tuple[float, float], inverted: bool = False, alignment: str = "keep") -> str:
+    """A base unlike the round, published beside it: ``trims``, a delay, a polarity; its fingerprint."""
     declared = _document_base({}, None)[0].candidate
     region, = declared.source_preset.crossover_regions
     preset = replace(declared.source_preset, crossover_regions=(
-        replace(region, upper_polarity="inverted" if base_inverted else "non-inverted"),))
-    base = publish_authored_candidate(replace(
-        declared, source_preset=preset, role_attenuations_db={"woofer": TRIMS[0], "tweeter": TRIMS[1]},
+        replace(region, upper_polarity="inverted" if inverted else "non-inverted"),))
+    return publish_authored_candidate(replace(
+        declared, source_preset=preset, role_attenuations_db={"woofer": trims[0], "tweeter": trims[1]},
         alignment=MeasuredCrossoverAlignment(DELAY_US, "tweeter", alignment),
-        analysis={"measurement_status": "unmeasured"}), root=first_round / "bank")
+        analysis={"measurement_status": "unmeasured"}), root=tmp_path / "bank").fingerprint
 
-    code, table = _call(capsys, "fit", "topology", "--round", _round_dir(first_round).name,
-                        "--root", str(first_round / "bank"), "--base", base.fingerprint)
+
+@pytest.mark.parametrize(("round_inverted", "base_inverted", "alignment"), [
+    (False, True, "keep"), (True, False, "invert")])
+def test_each_row_is_the_tune_the_driver_fit_makes_at_that_corner(first_round, capsys, round_inverted, base_inverted,
+                                                                   alignment):
+    """ADR-0475, direct simulation: a round run with one tune (its own corner, order and polarity) and a base with
+    another (trims, a delay, a polarity). Each row's metrics are those of the sum of the tune ``fit driver`` writes at
+    that corner (its filters, its solved trims) with the base's timing, the delay in whole samples, within 0.05 dB."""
+    _with_corner_evidence(first_round, round_tune=(2000.0, 8, round_inverted))
+    on = ("--round", _round_dir(first_round).name, "--root", str(first_round / "bank"),
+          "--base", _base(first_round, TRIMS, base_inverted, alignment))
+
+    code, table = _call(capsys, "fit", "topology", *on)
 
     assert code == 0, table
     assert table["measured_at"] == {"fc_hz": 2000.0, "order": 8} and table["base"] == {"fc_hz": BASE[0], "order": BASE[1]}
     sign = (-1 if base_inverted else 1) * (-1 if alignment == "invert" else 1)
     lag_s = ARRIVAL_S["tweeter"] - ARRIVAL_S["woofer"] + round(DELAY_US * 48e-3) / 48000
     for fc_hz, order, flatness, null, _ in table["table"]["rows"]:
-        woofer = _driver(GRID, "woofer") * _lr(GRID, fc_hz, order, False) * 10 ** (TRIMS[0] / 20)
-        tweeter = _driver(GRID, "tweeter") * _lr(GRID, fc_hz, order, True) * 10 ** (TRIMS[1] / 20) * np.exp(
-            -2j * np.pi * GRID * lag_s)
+        document = first_round / "work" / f"{fc_hz:g}.json"
+        assert _call(capsys, "fit", "topology", *on, "--brief", json.dumps({"fc_hz": fc_hz}), "--out", str(document))[0] == 0
+        tune = _call(capsys, "fit", "driver", *on, "--out", str(document))[1]
+        woofer, tweeter = (_driver(GRID, role) * _lr(GRID, fc_hz, order, role == "tweeter")
+                           * 10 ** (tune["roles"][role]["trim"]["solved_db"] / 20)
+                           * chain_response([one for one in tune["driver"]["filters"] if one["role"] == role], GRID)
+                           for role in ("woofer", "tweeter"))
+        tweeter = tweeter * np.exp(-2j * np.pi * GRID * lag_s)
         band = overlap_band_hz(fc_hz, tweeter_sweep_lo_hz=BANDS["tweeter"][0], woofer_sweep_hi_hz=BANDS["woofer"][1])
         truth = sum_flatness(GRID, 20 * np.log10(np.abs(woofer + sign * tweeter)), band)["rms_db"]
         shoulders = shoulder_span(GRID, crossover_fc_hz=fc_hz, overlap_hz=band).used_hz
         null_truth = crossover_null_depth_db(GRID, 20 * np.log10(np.abs(woofer - sign * tweeter)), fc_hz, shoulders_hz=shoulders)
         assert (flatness, null) == (pytest.approx(truth, abs=0.05), pytest.approx(null_truth, abs=0.05)), fc_hz
+
+
+def test_the_rows_hold_no_base_trim_and_the_error_holds_the_played_one(first_round, capsys):
+    """ADR-0475: a base whose tweeter trim is 10 dB lower prices the same rows; the error is the played chain's."""
+    _with_corner_evidence(first_round)
+    tables = [_call(capsys, "fit", "topology", "--round", _round_dir(first_round).name, "--root", str(first_round / "bank"),
+                    "--base", _base(first_round, trims))[1] for trims in (TRIMS, (TRIMS[0], TRIMS[1] - 10.0))]
+
+    assert tables[0]["table"]["rows"] == tables[1]["table"]["rows"]
+    assert tables[0]["error"] == tables[1]["error"] and tables[0]["error"]["sum_rms_db"] < 0.05
+
+
+def test_a_row_the_solver_cannot_solve_has_no_sum_and_says_why(first_round, capsys):
+    """ADR-0475: the woofer's takes do not reach a 5000 Hz corner: no trim, no sum, never the base's trims."""
+    _with_corner_evidence(first_round)
+
+    code, answer = _call(capsys, "fit", "topology", "--round", _round_dir(first_round).name,
+                         "--brief", '{"corners_hz":[5000]}')
+
+    rows = {row[0]: row for row in answer["table"]["rows"]}
+    assert code == 0 and rows[5000.0][2:4] == [None, None] and None not in rows[BASE[0]]
+    assert [(one["code"], one["at"]) for one in answer["advisories"] if one["unit"] == "trims"] == [
+        ("handover_band_unmeasured", {"fc_hz": 5000.0, "order": BASE[1]})]
 
 
 def test_the_default_table_prices_each_corner_from_the_floor(first_round, capsys):

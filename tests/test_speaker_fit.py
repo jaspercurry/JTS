@@ -172,6 +172,20 @@ def test_speaker_fit_matches_explicit_math_and_banked_decisions(speaker_round):
     assert set(result["trim_decision"]["committed_db"]) == set(bands)
 
 
+def composed_curves(raw, preset, program) -> list[dict]:
+    """The gated curves MEASURE banks for the ``raw`` driver responses played through ``preset``: its crossover
+    composed into each response and its repeats."""
+    transfers, _ = configured_crossover_transfers(preset)
+
+    def composed(one):
+        tf = one.complex_tf * transfers[one.role](one.freqs_hz)
+        return replace(one, complex_tf=tf, magnitude_db=20 * np.log10(np.abs(tf)), gating={"window_ms": 50.0},
+                       repeat_responses=tuple(composed(repeat) for repeat in one.repeat_responses))
+
+    return analysis_curve_records(ProgramAnalysis(phase="measure", stimulus_id=program.stimulus_id, locations=(),
+                                                  driver_responses=tuple(composed(one) for one in raw)), program)
+
+
 @pytest.mark.parametrize("source", ["document", "candidate"])
 def test_a_fit_moved_to_a_corner_equals_the_fit_of_a_round_composed_there(speaker_round, source):
     """ADR-0474: the same raw drivers, (A) composed at 2500 Hz and fitted for 3150 Hz, the document's corner or the
@@ -187,17 +201,8 @@ def test_a_fit_moved_to_a_corner_equals_the_fit_of_a_round_composed_there(speake
     there = recornered_preset(composed_at, fc_hz=3150.0, order=4)
 
     def fitted(preset, candidate, target):
-        transfers, _ = configured_crossover_transfers(preset)
-
-        def composed(one):
-            tf = one.complex_tf * transfers[one.role](one.freqs_hz)
-            return replace(one, complex_tf=tf, magnitude_db=20 * np.log10(np.abs(tf)), gating={"window_ms": 50.0},
-                           repeat_responses=tuple(composed(repeat) for repeat in one.repeat_responses))
-
-        analysis = ProgramAnalysis(phase="measure", stimulus_id=program.stimulus_id, locations=(),
-                                   driver_responses=tuple(composed(one) for one in raw))
         take_artifact_path(inputs.session_dir, row.path).write_text(
-            json.dumps({**record, "curves": analysis_curve_records(analysis, program)}))
+            json.dumps({**record, "curves": composed_curves(raw, preset, program)}))
         _bank_candidate(directory, record["analysis"], candidate)
         terms = take_fit_terms(inputs, _joined(inputs), "speaker-set", composed=preset, target=target)
         branches, _, _ = fit_take(terms, spread_required=False)

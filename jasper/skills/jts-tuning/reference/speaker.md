@@ -20,19 +20,20 @@ only narrows.
 - No source picks the corner. It is a trade: a lower corner
   strains the tweeter; a higher corner lets the woofer beam (narrow its
   coverage) before the hand-over. That trade is yours, with the person.
-- `fit topology` prices each corner from the first round, with the base's
-  trims and timing: a low `flatness_db` is a flat sum, a deep
-  `reverse_null_db` means the drivers add in phase, `tweeter_travel_db` is
-  tweeter strain; `error` is the model against the measured sum. It is linear,
-  one spot, on axis: measure 2 or 3 finalists (`branches/express`) at a real
-  level.
+- `fit topology` prices each corner from the first round. A row is the tune
+  `fit driver` makes there (default brief, solved trims) with the base's
+  timing. Pin those trims (`"trims":"solve"`) or the tune is not the one the
+  row priced. `fit driver` shows `base_db` (in the tune now; on a new speaker,
+  from the datasheet: a first guess) beside `solved_db` (from the takes). A
+  positive `reverse_null_db` is a notch with the tweeter reversed: the drivers
+  add in phase. `tweeter_travel_db` is tweeter strain; `error` is the model
+  against the measured sum. Linear, one spot, on axis: measure 2 or 3
+  finalists (`branches/express`) at a real level.
 - A corner above the woofer's declared band asks the woofer to play where it
-  beams and may break up (its cone stops moving as one piece). The answer shows
-  the number and says whether code accepts it. A tweeter corner or slope below
-  the declared one is refused.
+  beams and may break up (its cone stops moving as one piece). A tweeter corner
+  or slope below the declared one is refused.
 - Do not make the sound power flat because the on-axis target is flat. A
   speaker's coverage narrows with frequency, so the two curves differ.
-- Missing vertical spots cannot show vertical behaviour.
 
 ## Timing and polarity
 
@@ -66,8 +67,6 @@ asked for a new reading or a value; the saved timing carries forward.
 
 ## Trims
 
-- A trim from the maker's sensitivity is a first guess. It may describe the
-  maker's cabinet or waveguide, not this one.
 - Read whether a trim was measured, declared or pinned. A pin is carried
   intent, not a measurement.
 - A filter chain carried from another round was shaped at that round's trim.
@@ -102,8 +101,8 @@ for a feature that moves or cancels, `stop_at_db` at the repeat spread. If the
 `trust` takes swing, take one more. `uncorrected_hz`: no filter is centred
 there, and why. A neighbour still changes a left band by `left[].changed_db`;
 if too much, edit that filter by hand. `held`: each filter cut short. Keep the
-base's trims unless each `trim` spreads little against the change;
-`"trims":"solve"` pins the solved pair. Review with `check`:
+base's trims unless each `trim` spreads little against the change. Review
+with `check`:
 
 - A deficit in the summed crossover band cannot tell you which driver to boost.
   Fix each driver on its own curve.

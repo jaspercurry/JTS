@@ -130,16 +130,17 @@ def _overlap(pair: BankedPair, fc_hz: float) -> tuple[float, float]:
 
 
 def corner_row(pair: BankedPair, measured: Chain, base: Chain, row: Corner, crossover: Chain, timing: Chain,
-               trims_db: tuple[float, float], anchor_delay_us: float | None) -> dict[str, Any]:
-    """One row of the corner table: the tune with only its ``crossover`` moved to the row, the same ``timing`` (each
-    driver's played delay and polarity) and trims. No arrival gap, or no measured bin in the overlap band, leaves the
-    sum metrics ``None``."""
+               tune: tuple[Chain, tuple[float, float]] | None, anchor_delay_us: float | None) -> dict[str, Any]:
+    """One row of the corner table: the row's ``crossover``, the ``timing`` (each driver's played delay and
+    polarity), and the ``tune``'s driver filters (each driver's response) and ``(woofer, tweeter)`` trims. No tune,
+    no arrival gap, or no measured bin in the overlap band leaves the sum metrics ``None``."""
     freqs = pair.freqs_hz
     figures: dict[str, Any] = {"fc_hz": row.fc_hz, "order": row.order, "flatness_db": None, "reverse_null_db": None,
                                "tweeter_travel_db": round(tweeter_travel_db(freqs, base, crossover), 2)}
-    if anchor_delay_us is None:
+    if anchor_delay_us is None or tune is None:
         return figures
-    played = Chain(crossover.woofer * timing.woofer, crossover.tweeter * timing.tweeter)
+    filters, trims_db = tune
+    played = Chain(*(getattr(crossover, role) * getattr(timing, role) * getattr(filters, role) for role in Chain._fields))
 
     def db(sign: int) -> np.ndarray:
         assert anchor_delay_us is not None

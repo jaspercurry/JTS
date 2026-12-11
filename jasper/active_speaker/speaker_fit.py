@@ -16,8 +16,8 @@ from jasper.active_speaker.crossover_section import sections_by_role
 from jasper.active_speaker.camilla_yaml import MAX_PROGRAM_HEADROOM_DB
 from jasper.active_speaker.candidate_parts import COMPOSITION_INVALID, candidate_from_applied_profile, program_charge_db
 from jasper.active_speaker.crossover_v2._prescription_common import advise
-from jasper.active_speaker.crossover_v2.corner_rank import recomposed, tune_crossover
-from jasper.active_speaker.crossover_v2.driver_fit import briefed, door_judge
+from jasper.active_speaker.crossover_v2.corner_rank import Chain, recomposed, tune_crossover
+from jasper.active_speaker.crossover_v2.driver_fit import briefed, door_judge, driver_brief
 from jasper.active_speaker.crossover_v2.intervention import (
     BranchFits, CloudFitTerms, DriverEvidence, NonFiniteTrimError, fit_branches, resolve_trims_after_fit,
 )
@@ -278,6 +278,30 @@ def solved_trims(drivers: Sequence[DriverEvidence], fits: Mapping[str, Lineariza
         return unavailable(exc.refusal_reason)
     except ValueError:
         return unavailable("handover_band_unmeasured")
+
+
+def corner_tunes(terms: TakeFitTerms, composed: Any, presets: Mapping[Any, Any], freqs: np.ndarray,
+                 bounds: Mapping[str, Any], roles: Sequence[str],
+                 ) -> tuple[dict[Any, tuple[Chain, tuple[float, float]]], list[dict[str, Any]]]:
+    """The tune ``fit driver`` makes from ``terms`` (the take, ``composed`` in its curves) at each row's preset: the
+    default brief's filters as each driver's response on ``freqs``, and the solved ``(woofer, tweeter)`` trims; and
+    an advisory for each row that has none. See ADR-0475."""
+    _, briefs = driver_brief(None, terms.vocabularies)
+    floors = bounds["boost_gain_below_protection_floor"]["floors_hz"]
+    tunes, lacks = {}, []
+    for row, preset in presets.items():
+        at = terms_at(terms, composed, preset)
+        try:
+            branches, _, _ = briefed_fit(at, briefs, bounds["passbands_hz"], floors, roles)
+            solved = solved_trims(at.drivers, branches.fits, at.regions) or {}
+        except EvidenceUnavailable as exc:
+            solved = unavailable(exc.reason)
+        if "committed_db" not in solved:
+            lacks.append(advise("topology", solved["reason"], row._asdict(), 0, 1, "trims").to_dict())
+            continue
+        tunes[row] = (Chain(*(complex_correction_response(branches.fits[role].filters, freqs) for role in ("woofer", "tweeter"))),
+                      (solved["committed_db"]["woofer"], solved["committed_db"]["tweeter"]))
+    return tunes, lacks
 
 
 def kept_driver_takes(manifest: Mapping[str, Any], set_id: str | None) -> tuple[dict[str, str], int, str | None]:
