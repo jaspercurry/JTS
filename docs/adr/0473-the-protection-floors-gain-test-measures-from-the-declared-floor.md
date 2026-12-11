@@ -62,6 +62,6 @@ band's edge were still refused, by the second test, because that test measured f
   band's low edge equals its declared floor, a fitted result does not change.
 - Below the declared floor the driver keeps three protections: the protective high-pass that the emitter
   compiles from the declaration, the first test, and this test below floor ÷ √2.
-- For a role whose band's low edge is above its declared floor, the printed bound's frequency moves down,
-  and the printed text changes for every speaker. So the driver section's digest moves. A banked round then
-  reads `contract_current: false`; nothing gates on that field.
+- The printed rule now names the declared protection floor, for every speaker, so the driver section's
+  digest moves. The document rules print the floors and the two constants, and no frequency of their own, so
+  no printed number changes. A banked round then reads `contract_current: false`; nothing gates on that field.

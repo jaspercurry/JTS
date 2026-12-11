@@ -514,7 +514,8 @@ def _composed_grid(
 def check_protection_floor(filters: tuple[dict[str, Any], ...], floors: Mapping[str, float]) -> None:
     """Refuse boosts that lift a protected role above the limit below its declared floor ÷ 2^margin.
 
-    The limit frequency reads the declared floor, never a band (ADR-0462, ADR-0473). Cuts do not count. Below the limit frequency a bell centred at or above it and a
+    The limit frequency reads the declared floor, never a band (ADR-0462, ADR-0473).
+    Cuts do not count. Below the limit frequency a bell centred at or above it and a
     high shelf only rise with frequency and a low shelf only falls, so the sum of each
     one's gain at the limit (a low shelf's full gain; a bell centred below the limit,
     its full gain) bounds the boosts' composed gain there, with no sampling grid.
