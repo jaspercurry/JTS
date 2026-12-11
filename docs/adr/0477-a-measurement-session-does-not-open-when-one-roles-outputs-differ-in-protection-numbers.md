@@ -46,11 +46,16 @@ refusal.
    same numbers, open as before.
 3. **One place.** The test is in the one function that makes the session's context from today's
    declaration. Every door that asks for that context gets the same answer.
-4. **It is a refusal for a hard limit** (ADR-0461). It is typed. It carries the role, the name of the
-   number, and each output with its value. It comes before the session's bundle opens and before a sound
-   plays.
-5. **Nothing else changes.** The session still keeps one set of numbers for a role. No number is merged from
-   two outputs. The numbers, the filters and the admission at play time are as they were.
+4. **It is a refusal for a hard limit** (ADR-0461). It is typed, and it comes before the session's bundle
+   opens and before a sound plays. The refusal that the function raises holds the role, the name of the
+   number, and each output with its value. `jts-tune plan` and the preflight give these to the agent. The
+   web doors (the opening of a session and the measurement page) give the code and its sentence without
+   the values.
+5. **Every output of such a role is read.** To compare the outputs, the function reads the numbers of each
+   one. An output whose numbers cannot be read is refused there, with the code of the reader that failed.
+6. **The session's design does not change.** The session still keeps one set of numbers for a role. No
+   number is merged from two outputs. The numbers, the filters and the admission at play time are as they
+   were.
 
 ## Why
 
@@ -71,15 +76,28 @@ Not chosen:
   a speaker whose two sides are not the same. It is a larger design, and no speaker asks for it today.
 - **The floor's test alone, at the place where the protective filters are made.** One line. It lets a
   different cap and a different sweep limit through.
+- **The values on the web doors.** The web answer has no field for them, and the page that its sentence
+  points to marks no fault for this case: the person compares the numbers of the two outputs there. A
+  reasonable person might want the values on the page; it is cut. The agent's doors give them.
 
 ## Consequences
 
 - A speaker with one output for each role sees no change. A speaker whose outputs of a role give the
   session the same numbers sees no change.
-- A speaker whose outputs of a role differ in one of these numbers gets the refusal, with the values, each
-  time a context is asked for. The person makes the two outputs equal in the declaration. When the two
-  drivers are not the same part, the stricter number for both is the safe entry.
+- A speaker whose outputs of a role differ in one of these numbers gets the refusal each time a context is
+  asked for: at `jts-tune plan`, at the preflight, at the opening of a session and on the measurement page.
+  The person makes the two outputs equal in the declaration. When the two drivers are not the same part,
+  the stricter number for both is the safe entry.
 - A declaration that was admitted before only because the stricter output was the last in the list is now
   refused too. The refusal does not depend on the order of the outputs.
+- Decision 5 moves two results on a role with more than one output. A level cap that is declared on one
+  output only was admitted before when that output was the last in the list; it is now refused in both
+  orders, with the code for a level cap that is not declared. A protective filter that cannot be made was
+  refused before at the opening of a session; it is now refused each time a context is asked for.
+- A session that is open keeps the numbers that it read when it opened. Nothing reads the declaration again
+  before a take. A change of the declaration counts from the next session. This record does not change
+  that.
+- One field of the context, the measurement band of a role, is still read from the last output and is not
+  compared. No code reads that field.
 - In ADR-0476 this sentence no longer holds as written: that the opening of a measurement session does not
   pass the refusal for different floors.
