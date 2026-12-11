@@ -147,7 +147,7 @@ def door_judge(role: str, passbands: Mapping[str, Any], floors: Mapping[str, flo
             return {"code": SHELF_UNPLACEABLE}
         try:
             _, advisories = check_driver_bounds(entries, bands, roles, floors=None)
-            check_protection_floor(entries, bands, floors)
+            check_protection_floor(entries, floors)
         except BlendPrescriptionRefused as exc:
             return {"code": exc.reason, **dict(exc.evidence or {})}
         last = len(chain) - 1
