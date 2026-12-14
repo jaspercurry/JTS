@@ -897,7 +897,7 @@ _FIT_ROWS = {
                        question="How deep may the box play, what does each target cost, and what section does it make?"),
     "topology": CatalogRow(argv=_FIT_ARGV, avoid="a rank: the table has no best row; check judges the section",
                            question="What does each crossover corner cost, predicted from this round's driver curves?"),
-    "rear": CatalogRow(argv=_FIT_ARGV, avoid="editing the rear document by hand; the brief sets the recipe's inputs",
+    "rear": CatalogRow(argv=_FIT_ARGV[2:], avoid="editing the rear document by hand; the brief sets the recipe's inputs",
                        question="What rear stage does the declared cabinet give, and what do the cabinet and the wall cost it?"),
 }
 _BRIEF_NOTE = "A brief that is not JSON, or has an unknown field or a wrong type, exits 2 as a refusal."
