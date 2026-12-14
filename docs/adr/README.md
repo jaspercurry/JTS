@@ -6,7 +6,15 @@ issue #4405 before a PR is opened. Status is `accepted`, `superseded by NNNN` (t
 Status line says so), or `amended by NNNN` (a later ADR narrows one clause and says "supersedes
 (partial)").
 
-## Operating model & docs
+Read **In force** for the rule today: records not superseded in full, grouped by subject; a
+status of `amended by` or `superseded` for a clause names the later record to read with it. A
+record superseded in full moves to **Superseded**, listed by number with the record that replaced
+it. The record's own Status line stays the source; it cannot name a later record, so check the
+later records' Status lines too.
+
+## In force
+
+### Operating model & docs
 
 | ADR | Decision | Status |
 |---|---|---|
@@ -16,7 +24,6 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0226](0226-constrained-hardware-doctrine-push-dont-pull-no-spawns-one-interpreter.md) | Constrained-hardware doctrine — push don't pull, no spawns, one interpreter | accepted |
 | [0227](0227-owner-rulings-the-prose-pass-surfaced.md) | Owner rulings the tuning prose pass surfaced with no ADR home | §9 amended by 0382; §§7–8 superseded by 0418; §10's site by 0426, its slope figure by 0446 |
 | [0228](0228-rulings-carried-out-of-refactor-tuning-on-its-retirement.md) | Rulings carried out of REFACTOR-TUNING-2026-08 on its retirement | amended by 0230, 0369; §7's `measure_spec.py` citation superseded by 0380 |
-| [0229](0229-the-bass-extension-plan-is-exempt-from-the-handoff-deletion.md) | The bass-extension plan is exempt from the HANDOFF deletion | superseded by 0304 |
 | [0231](0231-four-rulings-that-lived-only-in-code-comments.md) | Four rulings that lived only in code comments are recorded here, and one boundary note | §5 superseded by 0259 |
 | [0334](0334-the-repository-root-holds-only-entry-points-and-build-contracts.md) | The repository root holds only entry points and build contracts | accepted |
 | [0347](0347-ci-tests-python-3-13-only.md) | CI tests Python 3.13 only | accepted |
@@ -26,18 +33,15 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0453](0453-the-2026-12-08-cleanup-review-is-closed.md) | The 2026-12-08 clean-up review is closed: its owner rulings stand (chip AEC only, one input path, one echo-cancel reader, no wake corpus, Live kept with its talk-over cut on, dual Apple DAC trimmed, one web server, multiroom parked, cardioid untouched); open work lives on its `audit` tracking issue | accepted |
 | [0489](0489-a-package-is-a-subject-and-web-control-and-cli-are-shells.md) | A package is a subject; `web`, `control` and `cli` are shells: the bucket packages dissolve into `volume`, `camilla`, `route` and `output`; one owner per fact, inside its subject's package; `platform` is plumbing only; the layers contract ranks every package; a move carries its tests and no shim; the tuning engine keeps its shape until after the first real session | accepted |
 
-## Deploy, install & system
+### Deploy, install & system
 
 | ADR | Decision | Status |
 |---|---|---|
 | [0105](0105-each-speaker-derives-its-own-usb-subnet.md) | Each speaker derives its own USB /30 from its CPU serial | accepted |
 | [0145](0145-remote-updates-stay-a-laptop-deploy.md) | Remote updates stay a laptop deploy | accepted |
 | [0163](0163-installer-builds-run-the-inverse-of-the-audio-daemon-memory-policy.md) | Installer builds run the inverse of the audio-daemon memory policy | accepted |
-| [0164](0164-a-pi-image-is-a-cached-versioned-input-to-the-installer-not-a-second-installer.md) | A Pi image is a cached, versioned input to the installer, not a second installer | superseded by 0348 |
 | [0172](0172-full-a-b-install-generations-stay-deferred.md) | Full A-B install generations stay deferred | accepted |
-| [0173](0173-post-deploy-health-is-surfaced-never-gating.md) | Post-deploy health is surfaced, never gating | accepted |
 | [0174](0174-install-window-oom-kills-are-surfaced-not-gated.md) | Install-window OOM kills are surfaced, not gated | accepted |
-| [0232](0232-studio-driver-stack-is-canonical-for-hifiberry-studio-silicon.md) | Studio driver stack is canonical for HiFiBerry Studio silicon | superseded by 0448 |
 | [0234](0234-detected-hardware-is-used-automatically.md) | Detected hardware is used automatically; only undetectable hardware gets a toggle | amended by 0448 |
 | [0235](0235-attached-hardware-one-owner-per-fact-and-no-facts-in-shell.md) | Attached hardware has one owner per fact, and the shell holds no hardware facts | accepted |
 | [0241](0241-the-install-runs-as-a-transient-unit-and-the-deploy-exits-on-its-status.md) | The install runs as a transient unit and the deploy exits on its status | accepted |
@@ -51,7 +55,7 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0487](0487-one-resiliency-protocol.md) | One resiliency protocol: systemd restarts a crash; when the burst is spent, one shell path (`jasper-recover`, a timer sweep plus `OnFailure=` for a class action) records the park and starts the unit again every three minutes; only fan-in and outputd reboot the box; a deliberate park (exit 78, exit 66, the topology gate) is not retried; the unit file owns its restart values and OOM score; one park record; no prefix drop-in | accepted; supersedes 0267 and parts of 0146, 0175, 0264; decision 2 amended by 0491 |
 | [0491](0491-the-aec-bridge-parks-with-the-voice-cue.md) | The AEC bridge parks with the voice cue, and a park's cue is owed until it plays: the bridge gets `OnFailure=jasper-recover@%n.service` and speaks voice's park cue when its burst is spent (exits 66 and 78 stay silent); the park record carries whether the cue played and the sweep plays an owed cue; an edge that cannot take the lock leaves the park to the sweep; control has no class action | accepted; amends 0487 decision 2 |
 
-## Audio path & output (ring/fanin/outputd/DAC)
+### Audio path & output (ring/fanin/outputd/DAC)
 
 | ADR | Decision | Status |
 |---|---|---|
@@ -61,13 +65,10 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0123](0123-an-active-leaders-crossover-runs-after-the-round-trip.md) | An active leader's crossover runs after the round-trip, in a second CamillaDSP | accepted |
 | [0124](0124-one-rate-loop-and-the-summer-never-merges-with-the-reference-publisher.md) | One rate loop, and the summer never merges with the reference publisher | accepted |
 | [0125](0125-leader-tts-and-the-follower-cue-inject-pre-crossover.md) | Leader TTS and the follower fail-closed cue inject pre-crossover | accepted |
-| [0126](0126-a-subwoofer-crossover-executes-on-the-receiver.md) | A subwoofer's crossover executes on the receiver, on the one shared stereo stream | superseded by 0236 |
-| [0141](0141-outputd-parks-out-of-band-rather-than-riding-its-restart-limit-to-a-reboot.md) | outputd parks out-of-band rather than riding its restart limit to a reboot | superseded by 0269 |
 | [0169](0169-the-outputd-ordering-guard-compares-recorded-instants-not-computed-ages.md) | the outputd ordering guard compares recorded instants, not computed ages | accepted |
 | [0175](0175-a-failed-camilla-recovery-parks-the-core-graph-once.md) | a failed Camilla recovery parks the core graph once | amended by 0264; its park superseded by 0487 |
 | [0178](0178-every-shape-the-ring-cannot-serve-parks-under-its-own-name.md) | Every shape the ring cannot serve parks under its own name | amended by 0187 |
 | [0184](0184-a-resolvable-width-with-no-armed-endpoint-signals-rather-than-parks.md) | A resolvable width with no armed endpoint signals, it does not park | accepted |
-| [0186](0186-the-endpoint-gate-stays.md) | The endpoint gate stays | superseded by 0262 |
 | [0189](0189-an-armed-endpoint-under-no-active-modes-discloses-on-non-composite-sinks.md) | An armed endpoint under no active modes discloses, on non-composite sinks | accepted |
 | [0220](0220-the-dac-content-marker-is-served-and-its-contradiction-parks.md) | The dac-content marker is served, and its contradiction parks | amended by 0262 |
 | [0236](0236-independent-subwoofers-are-deleted-a-dac-channel-sub-stays.md) | Independent subwoofers are deleted; a subwoofer on a DAC channel stays the active-speaker crossover's concern | accepted |
@@ -75,20 +76,18 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0490](0490-outputds-period-is-the-ring-slot.md) | outputd's period is the ring slot, not a setting: no period env key, default or per-DAC period floor; the DAC buffer stays a setting with a rule of at least two ring slots; Python reads the slot from one owner; the `outputd.env` writer drops the retired key | accepted; supersedes part of 0261 |
 | [0262](0262-the-fifo-leg-and-the-snd-aloop-pairing-gate-retire-without-a-metal-run.md) | The FIFO leg and the snd-aloop pairing gate retire without a metal run | amended by 0273 |
 | [0264](0264-the-camilla-recovery-is-evidence-and-one-bounded-restart.md) | The Camilla recovery is evidence and one bounded restart | its park superseded by 0487; the evidence capture stands |
-| [0269](0269-the-outputd-failure-reconciler-parks-on-exit-78-and-rate-limits-one-pass-per-window.md) | The outputd failure reconciler parks on exit 78 and rate-limits one pass per window | superseded by 0409 |
 | [0273](0273-a-graph-naming-the-retired-snd-aloop-lane-is-refused-not-preserved.md) | A graph naming the retired snd-aloop lane is refused, not preserved | accepted |
 | [0281](0281-renderer-ingress-is-aloop-lanes-plus-usb-direct-capture.md) | Renderer ingress is snd-aloop lanes plus USB direct capture — nothing else | accepted |
 | [0282](0282-the-pre-mix-lives-in-fan-in.md) | The pre-mix lives in fan-in, because CamillaDSP captures one device | accepted |
 | [0409](0409-outputds-stop-hook-only-records-the-park.md) | outputd's stop hook only records the park: on exit 78 it writes the park record and runs or starts no reconcile pass (its inline pass could never write `/etc` inside outputd's sandbox) | accepted |
 
-## Volume & hearing
+### Volume & hearing
 
 | ADR | Decision | Status |
 |---|---|---|
 | [0004](0004-duck-release-algebra-and-reference.md) | The duck release algebra — `min(reference, current + own depth)`, and the reference is a reader | amended by 0375 |
 | [0121](0121-preference-boosts-boost-room-boosts-are-compensated.md) | Preference boosts boost; room-correction boosts are headroom-compensated | room rule superseded by 0385 (active path) and 0399 (passive path) |
 | [0176](0176-the-airplay-sender-slider-is-not-a-control-surface.md) | The AirPlay sender slider is not a control surface — AirPlay 2 took the back-channel away | accepted |
-| [0177](0177-duck-ownership-is-asked-of-the-owner-never-inferred-from-a-db-gap.md) | Duck ownership is asked of the owner, never inferred from a dB gap | superseded by 0376 |
 | [0206](0206-the-airplay-sender-slider-is-an-inbound-control-surface.md) | The AirPlay sender slider is an inbound control surface — shairport's volume hook drives the master fader | accepted |
 | [0211](0211-a-live-eq-edit-ducks-only-when-camilladsp-rebuilds.md) | A live EQ edit ducks only when CamillaDSP rebuilds | accepted |
 | [0213](0213-the-reconciler-asks-the-dsp-writer-lock-before-it-corrects-the-fader.md) | The reconciler asks the DSP writer lock before it corrects the fader | amended by 0368, 0375 |
@@ -99,7 +98,7 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0399](0399-the-passive-stereo-prefix-charges-the-room-chains-netted-peak.md) | The passive stereo prefix charges the room chain's netted peak: `room_headroom` is `headroom_charge_db` of the louder room chain's peak, read numpy-free by the one Peaking-cascade function the room-off rise also reads, and the charge rule moves to `jasper/platform/biquad.py` | accepted |
 | [0452](0452-the-path-door-refuses-a-graph-file-it-cannot-read.md) | The path door refuses a graph file it cannot read: `set_config_file_path` and `dsp_apply`'s apply gate refuse a graph file they cannot read or decode with `VolumeLimitViolation` code `volume_limit_missing`, because CamillaDSP runs as root and could load a file the door never checked | accepted |
 
-## Local sources & renderers
+### Local sources & renderers
 
 | ADR | Decision | Status |
 |---|---|---|
@@ -109,7 +108,6 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0118](0118-the-airplay-latency-offset-is-derived-never-hand-set.md) | The AirPlay backend latency offset is derived from the live chain, never hand-set | accepted |
 | [0119](0119-dlna-is-the-phone-casting-surface.md) | DLNA/UPnP is the phone-casting surface; Google Cast is closed | accepted |
 | [0147](0147-one-source-coordinator-with-three-appliers-no-lifecycle-daemon.md) | The local-source lifecycle is one coordinator with three appliers — no resident daemon, no plugin API | accepted |
-| [0148](0148-every-source-unit-re-reads-canonical-intent-at-its-own-start-boundary.md) | Every source-owned unit re-reads canonical intent at its own start boundary; derived enablement is never household preference | superseded by 0221 |
 | [0149](0149-a-blocking-unit-start-client-waits-past-pid-1s-legal-maximum.md) | A blocking unit-start client waits past PID 1's legal maximum, not a generic ceiling | accepted |
 | [0150](0150-source-adapters-hint-the-mux-reconciler-decides.md) | Source adapters hint; the mux reconciler decides | accepted |
 | [0151](0151-a-new-source-is-camilla-master-until-it-proves-an-observable-volume-surface.md) | A new source is Camilla-master until it proves an observable volume surface | accepted |
@@ -125,7 +123,7 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0276](0276-usb-buffer-acquisition-overlaps-the-timing-check.md) | USB buffer acquisition overlaps the timing check | accepted |
 | [0279](0279-airplay-session-release-belongs-to-source-takeover.md) | AirPlay session release belongs to source takeover | accepted |
 
-## Multiroom & grouping
+### Multiroom & grouping
 
 | ADR | Decision | Status |
 |---|---|---|
@@ -135,7 +133,7 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0113](0113-the-leader-self-loop-is-never-a-single-point-of-failure.md) | The leader's self-loop is never a single point of failure for its own music | accepted |
 | [0218](0218-rate-adjust-follows-the-sink.md) | `enable_rate_adjust` follows the sink, not grouping membership | accepted |
 
-## Voice loop & providers
+### Voice loop & providers
 
 | ADR | Decision | Status |
 |---|---|---|
@@ -150,7 +148,6 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0160](0160-the-model-catalog-is-curated-metadata-not-a-runtime-allow-list.md) | The model catalog is curated metadata, not a runtime allow-list | accepted |
 | [0161](0161-an-unpriced-model-costs-zero-and-says-so.md) | An unpriced model costs zero and says so — a rate is never inferred | accepted |
 | [0162](0162-the-pre-response-idle-anchor-stays-turn-open.md) | The pre-response idle anchor stays turn-open; a new endpointer derives its own bound instead | accepted |
-| [0165](0165-the-active-voice-provider-lives-in-one-file-and-unconfigured-parks.md) | The active voice provider lives in exactly one file, has no default, and an unconfigured speaker parks | superseded by 0293 |
 | [0166](0166-a-resumption-handle-is-dropped-on-the-first-failure.md) | A session-resumption handle is dropped on the first failure of any kind | accepted |
 | [0167](0167-each-transit-network-is-its-own-provider-module.md) | Each transit network is its own provider module | accepted |
 | [0168](0168-voice-model-rates-are-entered-by-hand-never-fetched.md) | Voice-model rates are entered by hand, never fetched | accepted |
@@ -162,7 +159,7 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0293](0293-the-no-provider-park-is-owned-by-the-voice-daemon.md) | The no-provider park is owned by the voice daemon — jasper-aec-reconcile no longer disables jasper-voice on that axis | accepted |
 | [0294](0294-interruptible-seam-is-exclusive-to-host-reconciled-adapters.md) | The `Interruptible` seam is exclusive to host-reconciled adapters | accepted; amended by 0456 stage 2 (#6370) |
 
-## Wake, mic & AEC
+### Wake, mic & AEC
 
 | ADR | Decision | Status |
 |---|---|---|
@@ -186,7 +183,6 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0152](0152-local-silero-on-the-aec-stream-is-the-endpointer-server-vad-stays-off.md) | Local Silero on the AEC stream is the endpointer; provider server VAD stays off | accepted |
 | [0153](0153-failure-cues-are-pre-rendered-and-content-addressed-never-streamed.md) | Failure cues are pre-rendered and content-addressed on disk, never streamed at play time | accepted |
 | [0154](0154-reactive-cues-never-cool-down-proactive-cues-are-rate-limited.md) | Reactive cues never cool down; proactive cues are rate-limited | amended by 0215 |
-| [0170](0170-a-selectable-audio-input-profile-owns-its-whole-wake-leg-set.md) | A selectable audio-input profile owns its whole wake-leg set | superseded by 0458 |
 | [0190](0190-chip-aec-identity-keys-only-physics.md) | Chip-AEC alignment identity compares only physics | amended by 0223 |
 | [0217](0217-a-streambox-runs-the-assistant-only-while-a-mic-bearing-remote-is-paired.md) | A streambox runs the assistant only while a mic-bearing remote is paired | amended by 0363, 0372 |
 | [0223](0223-a-moved-reference-queue-is-what-k-absorbs.md) | A moved reference queue is what K absorbs, not a staleness signal | accepted |
@@ -195,10 +191,9 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0240](0240-mic-absence-reason-is-a-code-vocabulary.md) | The voice-input-absent marker's `reason=` is a closed code vocabulary; `detail=` carries the prose | accepted |
 | [0244](0244-the-server-vad-path-is-deleted-not-kept-as-a-knob.md) | The server-VAD path is deleted, not kept as a knob | amended by 0294 |
 | [0246](0246-arbitration-is-the-whole-of-peering.md) | Arbitration is the whole of peering | accepted |
-| [0267](0267-the-aec-bridge-restart-ladder-matches-controls.md) | The AEC bridge's restart ladder matches control's | superseded by 0487 |
 | [0450](0450-the-xvf3800-chip-is-the-only-echo-canceller.md) | The XVF3800 chip is the only echo canceller: any 6-channel XVF with a beam plan runs chip AEC whatever the output DAC; K is banked, else shipped, else the default delay, disclosed `disclosed_stale`; an unproven delay is never a park and never another engine; a chip fault with the mic present and any other mic run direct, disclosed | accepted |
 
-## Control plane, state & observability
+### Control plane, state & observability
 
 | ADR | Decision | Status |
 |---|---|---|
@@ -213,14 +208,13 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0245](0245-state-audio-graph-section-deleted.md) | `/state.audio_graph` section deleted | accepted |
 | [0251](0251-jasper-control-parks-on-a-bind-failure.md) | jasper-control parks on a bind failure instead of rebooting the box | its exit-78 handler removed by 0487 |
 | [0270](0270-state-is-the-daemons-posture-and-a-health-fact-is-a-snapshot.md) | `/state` is the daemon's posture, and a health fact is a snapshot | accepted |
-| [0271](0271-jasper-heal-is-a-control-supervisor-that-observes-before-it-acts.md) | jasper-heal is a control supervisor that observes before it acts | superseded by 0349 |
 | [0349](0349-jasper-heal-is-deleted.md) | jasper-heal is deleted | accepted |
 | [0350](0350-agents-change-settings-through-the-owner-function-and-jasper-settings.md) | Agents change settings through the owner function and `jasper-settings` | accepted |
 | [0372](0372-a-remote-mic-is-armed-only-after-its-adapter-runs.md) | A remote mic is armed only after its adapter runs | accepted |
 | [0451](0451-the-lan-is-the-trust-boundary.md) | The LAN is the trust boundary: no login, no control token; the Host / Origin / Fetch-Metadata guard and wizard CSRF stay, and a paired speaker's `/grouping/set` keeps the household credential | accepted |
 | [0488](0488-the-doctors-report-is-a-contract.md) | The doctor's report is a contract: a row has `id`, `module`, `evidence`, `remedy` and `unit`; a check whose needed row failed is `skipped` with `blocked_by`, so failing rows are root causes; the doctor reads and reports and never heals; a threshold lives in one Python `snapshot()` owner and every surface projects it; `--core` keeps every probe | accepted; extends 0233, 0270; amends 0242 |
 
-## Web & UI
+### Web & UI
 
 | ADR | Decision | Status |
 |---|---|---|
@@ -230,14 +224,13 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0253](0253-web-ia-manifest-and-url-policy.md) | Web IA — manifest ownership, hub scope, and URL-move policy | §7 amended by 0268 |
 | [0268](0268-the-conf-parity-exception-set-lives-in-the-test.md) | The conf-parity exception set lives in the test | accepted |
 
-## Tuning & measurement
+### Tuning & measurement
 
 | ADR | Decision | Status |
 |---|---|---|
 | [0002](0002-measure-again-discriminator.md) | "Would measuring again plausibly fix it?" separates a capture defect from a description of the world | accepted |
 | [0003](0003-prediction-gate-frame.md) | A gate's two terms must be the same instrument at the same position — the prediction gate's frame | accepted |
 | [0005](0005-fader-bound-asymmetric-record-point.md) | A fader position tracked across a fallible write is a LOWER BOUND, recorded on an asymmetric point | accepted |
-| [0006](0006-staged-walk-refuses-the-open.md) | A staged request the session cannot honour refuses the open — it never degrades to a different session | superseded by 0297 |
 | [0007](0007-refuse-dont-mislead-when-begins-are-gated.md) | Refuse, don't mislead — a gated session never prompts a pose its mover cannot reach | accepted |
 | [0008](0008-every-begin-is-gated-no-release-order-coupling.md) | Every begin is gated, including the on-axis ones — and a gated shape may not introduce release-order coupling | accepted |
 | [0009](0009-measurement-volume-hold-is-not-gated-on-observation.md) | The measurement-volume hold is the safety ledger's integrity, not forensics — it is never gated on a diagnostics flag | accepted |
@@ -249,20 +242,15 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0015](0015-only-an-accepted-verdict-grades-the-round.md) | Only an accepted verdict grades the round — a session ending on a terminal rejection writes no receipt | accepted |
 | [0016](0016-reference-mark-is-an-identity-not-a-coordinate.md) | The reference mark is a stable identity, not a coordinate — and it has exactly one owner | accepted |
 | [0017](0017-retention-keeps-the-raw-capture.md) | Position retention keeps the RAW capture, never a derived summary — and the fail-soft boundary sits at the caller | accepted |
-| [0018](0018-bass-extension-stays-parked.md) | `jasper/bass_extension/` stays PARKED — neither wired up nor deleted | superseded by 0257 |
 | [0019](0019-declared-metadata-gap-never-refuses-a-session.md) | A declared-metadata gap on an optional surface never refuses the session — it degrades to the default | accepted |
 | [0179](0179-the-tuning-engines-seams-are-async-and-a-release-completes-before-cancellation-propagates.md) | The tuning engine's seams are async, and a release completes before cancellation propagates | accepted |
 | [0180](0180-the-alignment-trust-floor-discloses-it-does-not-refuse.md) | The alignment trust floor discloses; it stopped refusing at the nanny burn-down | accepted |
 | [0181](0181-the-ripple-disclosure-corpus-is-thirteen-captures-counted-once.md) | The ripple disclosure's corpus is thirteen captures, counted in one place | accepted |
-| [0182](0182-the-verify-pilot-transfer-ceiling-rests-on-one-clean-session.md) | The VERIFY pilot-transfer ceiling rests on one clean multi-attempt session | superseded by 0415 |
 | [0183](0183-the-verify-repeat-floor-is-twice-a-measured-consecutive-pair-p95.md) | The VERIFY repeat floor is twice a measured consecutive-pair p95 | accepted |
 | [0188](0188-wired-first-measurement-relay-parked.md) | Wired-first measurement; relay parked | §§2–3 superseded by 0222, §1 amended by 0296 |
 | [0192](0192-the-campaign-is-the-validation.md) | The campaign is the validation | §3 superseded in part by 0360; §2 superseded by 0416 |
 | [0193](0193-the-audition-door-is-a-runtime-only-swap.md) | The audition door is a runtime-only swap | accepted |
 | [0194](0194-the-flat-spec-frame-and-its-ceiling.md) | The flat-spec reference is the low-mid band, and the graded ceiling follows the microphone | accepted |
-| [0195](0195-a-rebuild-that-knows-less-is-not-a-supersede.md) | A rebuild that knows less is not a supersede | superseded by 0312 |
-| [0196](0196-the-commissioning-record-read-path-takes-no-lock.md) | The commissioning record's read path takes no lock, and says what it found | superseded by 0288 |
-| [0197](0197-the-commissioning-capture-stack-is-deleted.md) | The commissioning capture stack is deleted | superseded by 0288 |
 | [0198](0198-the-unwired-engine-verb-half-is-deleted.md) | The unwired engine verb half is deleted | ledger lines superseded by 0410 |
 | [0200](0200-the-measurement-toolbox-is-microphone-only.md) | The measurement toolbox is microphone-only | point 3 amended by 0360 |
 | [0201](0201-fdw-stays-out-of-the-correction-path-funded-as-diagnostic-evidence.md) | FDW stays out of the correction path; funded as diagnostic evidence | accepted |
@@ -270,7 +258,6 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0203](0203-the-incumbent-tune-retires-recommissioning-is-structure-first.md) | The incumbent tune retires; recommissioning is structure-first | accepted |
 | [0204](0204-per-tool-contracts-live-in-the-tool-the-operator-surface-is-tiered.md) | Per-tool contracts live in the tool; the operator surface is tiered | §1-§2 amended by 0393; §3-§4 superseded by 0460; §3 also by 0463 |
 | [0207](0207-tier-1-prescription-bounds-demote-a-cut-is-the-prescribers-to-spend.md) | Tier-1 prescription bounds demote — a cut is the prescriber's to spend | amended by 0367; §3 emitter count lockstep and blend filter-outside-region bar superseded by 0461 |
-| [0208](0208-the-correction-observable-subtracts-the-cushion-decay-demand.md) | The correction observable subtracts the cushion-decay demand | superseded by 0275 |
 | [0209](0209-the-quieter-direction-relaxer-follows-the-claim-not-the-verdict-name.md) | The quieter-direction relaxer follows the claim, not the verdict name | accepted |
 | [0210](0210-polarity-has-two-frames-and-one-conversion-owner.md) | Polarity has two frames, and one conversion owner | accepted |
 | [0212](0212-way-1-reuses-the-existing-layers-it-does-not-fork-them.md) | Way-1 reuses the existing layers; it does not fork them | base-trim refusal and journal line superseded by 0418; the `full_range` level figure by 0486 |
@@ -306,9 +293,7 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0301](0301-an-intact-trial-capture-is-the-measured-requirement.md) | The listening flag retires; an intact trial capture is the measured requirement; verification is advice | accepted |
 | [0302](0302-the-speaker-program-is-explicit.md) | The Speaker program is explicit | accepted |
 | [0303](0303-a-trial-plays-the-candidate-as-composed.md) | A trial plays the candidate as composed; the layer order is speaker → room → bass; the composer owns inherit/clear semantics | accepted; line 19 superseded in part by 0436 (a rear trial plays bass and room off) |
-| [0304](0304-the-bass-level-axis-is-fixed-level-windows.md) | Level windows | superseded by 0311 |
 | [0305](0305-the-measurement-hold-spans-a-whole-run.md) | The measurement hold spans a whole run from the mover's join | accepted |
-| [0306](0306-one-auto-level-tool-levels-a-session-once.md) | One auto-level tool levels a session once | superseded by 0403 |
 | [0307](0307-only-a-measured-excess-boost-acts.md) | Only a measured excess-boost finding acts | accepted |
 | [0308](0308-the-leveling-verb-levels-with-the-measurement-sweep.md) | The leveling verb levels with the measurement sweep | amended by 0309, 0310 |
 | [0309](0309-the-level-statistic-is-the-loudest-half-second.md) | The level statistic is the loudest half-second | accepted |
@@ -466,3 +451,31 @@ Status line says so), or `amended by NNNN` (a later ADR narrows one clause and s
 | [0484](0484-a-takes-side-resolves-to-physical-outputs-from-the-topology-alone.md) | A take's side resolves to physical outputs from the topology alone: `side_outputs(topology, side)` over `active_driver_targets` is the one mapping; the role-routed mixer takes the output indexes that may play and parks the rest, and no longer reads the preset's `side`; a side with no output is refused by the preflight and the admission (`program_target_not_mapped`), not the emitter; the admission's proof stays; no emitted graph moves | accepted |
 | [0485](0485-a-full-range-side-of-a-speaker-needs-no-driver-declaration.md) | A full-range side of a speaker needs no driver declaration: a `full_range` target passes the session door and the play-time admission with no model, bands or longest sweep; with none declared it plays the audio band, the protocol's sweep and no protective filter; a declared cap, longest sweep or minimum crossover still acts; what the code fills is not stored as a declaration; every other role keeps every demand | accepted |
 | [0486](0486-the-microphone-finds-the-level-of-a-measurement-on-a-full-range-side.md) | The microphone finds the level of a measurement on a full-range side: the `full_range` class figure is 0 dBFS, the low-frequency figure, so an undeclared cap runs at fader 0 dB, the probe steps from -60 to -12 dBFS and a take peaks at -12 dBFS at most; a declared cap still wins; the tweeter keeps -65 dBFS; `volume_limit`, the fader clamp and the SPL stop do not move | accepted |
+
+## Superseded
+
+| ADR | Decision | Status |
+|---|---|---|
+| [0006](0006-staged-walk-refuses-the-open.md) | A staged request the session cannot honour refuses the open — it never degrades to a different session | superseded by 0297 |
+| [0018](0018-bass-extension-stays-parked.md) | `jasper/bass_extension/` stays PARKED — neither wired up nor deleted | superseded by 0257 |
+| [0126](0126-a-subwoofer-crossover-executes-on-the-receiver.md) | A subwoofer's crossover executes on the receiver, on the one shared stereo stream | superseded by 0236 |
+| [0141](0141-outputd-parks-out-of-band-rather-than-riding-its-restart-limit-to-a-reboot.md) | outputd parks out-of-band rather than riding its restart limit to a reboot | superseded by 0269 |
+| [0148](0148-every-source-unit-re-reads-canonical-intent-at-its-own-start-boundary.md) | Every source-owned unit re-reads canonical intent at its own start boundary; derived enablement is never household preference | superseded by 0221 |
+| [0164](0164-a-pi-image-is-a-cached-versioned-input-to-the-installer-not-a-second-installer.md) | A Pi image is a cached, versioned input to the installer, not a second installer | superseded by 0348 |
+| [0165](0165-the-active-voice-provider-lives-in-one-file-and-unconfigured-parks.md) | The active voice provider lives in exactly one file, has no default, and an unconfigured speaker parks | superseded by 0293 |
+| [0170](0170-a-selectable-audio-input-profile-owns-its-whole-wake-leg-set.md) | A selectable audio-input profile owns its whole wake-leg set | superseded by 0458 |
+| [0173](0173-post-deploy-health-is-surfaced-never-gating.md) | Post-deploy health is surfaced, never gating | superseded by 0248 |
+| [0177](0177-duck-ownership-is-asked-of-the-owner-never-inferred-from-a-db-gap.md) | Duck ownership is asked of the owner, never inferred from a dB gap | superseded by 0376 |
+| [0182](0182-the-verify-pilot-transfer-ceiling-rests-on-one-clean-session.md) | The VERIFY pilot-transfer ceiling rests on one clean multi-attempt session | superseded by 0415 |
+| [0186](0186-the-endpoint-gate-stays.md) | The endpoint gate stays | superseded by 0262 |
+| [0195](0195-a-rebuild-that-knows-less-is-not-a-supersede.md) | A rebuild that knows less is not a supersede | superseded by 0312 |
+| [0196](0196-the-commissioning-record-read-path-takes-no-lock.md) | The commissioning record's read path takes no lock, and says what it found | superseded by 0288 |
+| [0197](0197-the-commissioning-capture-stack-is-deleted.md) | The commissioning capture stack is deleted | superseded by 0288 |
+| [0208](0208-the-correction-observable-subtracts-the-cushion-decay-demand.md) | The correction observable subtracts the cushion-decay demand | superseded by 0275 |
+| [0229](0229-the-bass-extension-plan-is-exempt-from-the-handoff-deletion.md) | The bass-extension plan is exempt from the HANDOFF deletion | superseded by 0304 |
+| [0232](0232-studio-driver-stack-is-canonical-for-hifiberry-studio-silicon.md) | Studio driver stack is canonical for HiFiBerry Studio silicon | superseded by 0448 |
+| [0267](0267-the-aec-bridge-restart-ladder-matches-controls.md) | The AEC bridge's restart ladder matches control's | superseded by 0487 |
+| [0269](0269-the-outputd-failure-reconciler-parks-on-exit-78-and-rate-limits-one-pass-per-window.md) | The outputd failure reconciler parks on exit 78 and rate-limits one pass per window | superseded by 0409 |
+| [0271](0271-jasper-heal-is-a-control-supervisor-that-observes-before-it-acts.md) | jasper-heal is a control supervisor that observes before it acts | superseded by 0349 |
+| [0304](0304-the-bass-level-axis-is-fixed-level-windows.md) | Level windows | superseded by 0311 |
+| [0306](0306-one-auto-level-tool-levels-a-session-once.md) | One auto-level tool levels a session once | superseded by 0403 |
