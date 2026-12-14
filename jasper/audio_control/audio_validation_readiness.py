@@ -19,7 +19,6 @@ from jasper.platform.service_units import (
     JASPER_VOICE_SERVICE,
 )
 from jasper.playback_state.install_profile import BUILD_MANIFEST_FILE
-from jasper.audio_control.audio_validation_probes import _env_path
 
 
 DEFAULT_CHIP_WAKE_LEGS = ("on",)
@@ -77,9 +76,7 @@ def _readiness_recommendation(checks: Mapping[str, Mapping[str, Any]]) -> str:
 def _runtime_identity_check(
     system_env: Mapping[str, str],
 ) -> dict[str, artifacts.JsonValue]:
-    build_env = parse_env_file(
-        str(_env_path("JASPER_BUILD_MANIFEST", BUILD_MANIFEST_FILE)),
-    )
+    build_env = parse_env_file(str(BUILD_MANIFEST_FILE))
     observed = {
         "system_hostname": socket.gethostname(),
         "jasper_hostname": (

@@ -110,7 +110,10 @@ def check_camilla_service() -> CheckResult:
     return CheckResult(label, "ok", "enabled and active")
 
 
-@doctor_check(label="CamillaDSP websocket", needs_cfg=True, is_async=True)
+@doctor_check(
+    label="CamillaDSP websocket", needs_cfg=True, is_async=True,
+    needs=("check_camilla_service",),
+)
 async def check_camilla_websocket(cfg: Config) -> CheckResult:
     controller: CamillaController | None = None
     try:

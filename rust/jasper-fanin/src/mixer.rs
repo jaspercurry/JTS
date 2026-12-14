@@ -30,7 +30,6 @@ use std::sync::Arc;
 use alsa::pcm::{Frames, State, IO, PCM};
 use anyhow::{Context, Result};
 use jasper_alsa::is_xrun_errno;
-use jasper_daemon::HELPER_STACK_BYTES;
 use log::{info, warn};
 
 use jasper_ring::{Geometry, RingWriter, SAMPLE_FORMAT_S32LE};
@@ -559,10 +558,10 @@ impl Mixer {
         let (stall_log_tx, stall_log_rx) =
             std::sync::mpsc::sync_channel::<FaninLogEvent>(FANIN_LOG_CHANNEL_CAPACITY);
         let direct_device = config.usb_direct_device.clone();
-        let ring_stall_log_writer = std::thread::Builder::new()
-            .name("fanin-ring-log".into())
-            .stack_size(HELPER_STACK_BYTES)
-            .spawn(move || run_ring_stall_log_writer(stall_log_rx, direct_device))
+        let ring_stall_log_writer =
+            jasper_daemon::spawn_helper("fanin-ring-log".into(), move || {
+                run_ring_stall_log_writer(stall_log_rx, direct_device)
+            })
             .context("spawning fanin-ring-log thread")?;
 
         let mut inputs = Vec::with_capacity(INPUT_LANES.len());

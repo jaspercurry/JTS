@@ -274,30 +274,27 @@ impl DirectOpener {
     pub(super) fn spawn(pending_gauge: Arc<AtomicBool>) -> std::io::Result<Self> {
         let (req_tx, req_rx) = std::sync::mpsc::channel::<DirectOpenRequest>();
         let (res_tx, res_rx) = std::sync::mpsc::channel::<DirectOpenOutcome>();
-        std::thread::Builder::new()
-            .name("fanin-direct-opener".to_string())
-            .stack_size(crate::HELPER_STACK_BYTES)
-            .spawn(move || {
-                while let Ok(req) = req_rx.recv() {
-                    // Close the retired handle before opening a replacement:
-                    // some gadget rebuilds refuse a second open while the old
-                    // fd is still open.
-                    drop(req.retire);
-                    let outcome = match open_direct_capture(&req.device, req.open_period) {
-                        Ok((pcm, negotiated_buffer)) => DirectOpenOutcome::Opened {
-                            pcm,
-                            negotiated_buffer,
-                        },
-                        Err(e) => DirectOpenOutcome::Failed {
-                            errno: errno_of(&e),
-                            detail: format!("{e:#}"),
-                        },
-                    };
-                    if res_tx.send(outcome).is_err() {
-                        break;
-                    }
+        jasper_daemon::spawn_helper("fanin-direct-opener".into(), move || {
+            while let Ok(req) = req_rx.recv() {
+                // Close the retired handle before opening a replacement:
+                // some gadget rebuilds refuse a second open while the old
+                // fd is still open.
+                drop(req.retire);
+                let outcome = match open_direct_capture(&req.device, req.open_period) {
+                    Ok((pcm, negotiated_buffer)) => DirectOpenOutcome::Opened {
+                        pcm,
+                        negotiated_buffer,
+                    },
+                    Err(e) => DirectOpenOutcome::Failed {
+                        errno: errno_of(&e),
+                        detail: format!("{e:#}"),
+                    },
+                };
+                if res_tx.send(outcome).is_err() {
+                    break;
                 }
-            })?;
+            }
+        })?;
         Ok(Self {
             req_tx,
             res_rx,
