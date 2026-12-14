@@ -235,8 +235,8 @@ class AecRoutes(ControlHandlerMixin):
         # Serialize the read/write/apply decision across ThreadingHTTPServer
         # workers. Same-value saves are true no-ops. A deliberate changed
         # value clears systemd's crash-loop counter before restart so rapid
-        # authenticated changes cannot spend StartLimitAction=reboot's
-        # recovery budget (the reconciler uses the same safety contract).
+        # authenticated changes cannot spend the restart burst (the
+        # reconciler uses the same safety contract).
         with _usb_mic_leg_apply_lock:
             persisted_matches = read_usb_mic_leg() == leg
             if persisted_matches:

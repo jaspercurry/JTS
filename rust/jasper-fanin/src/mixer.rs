@@ -37,8 +37,8 @@ use jasper_ring::{Geometry, RingWriter, SAMPLE_FORMAT_S32LE};
 use jasper_resampler::RMS_DBFS_FLOOR;
 
 use crate::config::{
-    periods_for_ms, Config, DEFAULT_PERIOD_FRAMES, DEFAULT_SAMPLE_RATE, INPUT_LANES,
-    MEASUREMENT_LANE, RING_SLOT_FRAMES, USB_DIRECT_LANE,
+    periods_for_ms, Config, DEFAULT_SAMPLE_RATE, INPUT_LANES, MEASUREMENT_LANE, PERIOD_FRAMES,
+    RING_SLOT_FRAMES, TTS_DUCK_ATTACK_MS, TTS_DUCK_RELEASE_MS, USB_DIRECT_LANE,
 };
 use crate::lane_resampler::{LaneResampler, LaneResamplerObservability};
 use crate::log_writer::{
@@ -202,7 +202,7 @@ const DRAIN_STATS_LOG_EVERY: u64 = 1 << 15;
 /// INDEPENDENT of `config.period_frames`: the lane's `read_buf` is
 /// `period_frames × CHANNELS` (the render-period contract), and reusing it for
 /// the chunk read would slice out of bounds whenever `period_frames <
-/// DIRECT_PERIOD_FRAMES` (e.g. `JASPER_FANIN_PERIOD_FRAMES=128`). That OOB is a
+/// DIRECT_PERIOD_FRAMES`. That OOB is a
 /// `panic=abort` in the hot loop → the `jasper-fanin` `StartLimitAction=reboot`
 /// ladder, so the chunk scratch is deliberately its own fixed buffer.
 const fn direct_narrow_scratch_samples() -> usize {
@@ -212,20 +212,15 @@ const fn direct_narrow_scratch_samples() -> usize {
 /// Millisecond intent of the direct lane's two ~2 s recovery cadences, and of
 /// the ~1 s liveness probe below. Each is COUNTED in render periods so the hot
 /// loop never reads a wall clock; the conversion happens once, here, at the
-/// default render geometry. A box overriding `JASPER_FANIN_PERIOD_FRAMES` or
-/// `_SAMPLE_RATE` drifts the wall time these span — harmless, because all three
-/// are detection latency, not correctness.
+/// render geometry.
 const DIRECT_RECOVERY_MS: u64 = 2_000;
 const DIRECT_LIVENESS_PROBE_MS: u64 = 1_000;
 
 /// USB DIRECT reopen retry cadence, in render PERIODS. While the gadget is
 /// Absent, the lane attempts a reopen at most once per this many periods it
 /// renders.
-const DIRECT_REOPEN_RETRY_PERIODS: u64 = periods_for_ms(
-    DIRECT_RECOVERY_MS,
-    DEFAULT_PERIOD_FRAMES,
-    DEFAULT_SAMPLE_RATE,
-);
+const DIRECT_REOPEN_RETRY_PERIODS: u64 =
+    periods_for_ms(DIRECT_RECOVERY_MS, PERIOD_FRAMES, DEFAULT_SAMPLE_RATE);
 
 /// Consecutive zero-avail drains that mark a ZOMBIE capture handle. When the
 /// gadget function is REBUILT underneath fan-in (a UDC rebind / usbsink
@@ -240,11 +235,8 @@ const DIRECT_REOPEN_RETRY_PERIODS: u64 = periods_for_ms(
 /// is no longer feeding this handle at all: either a zombie (reopen fixes it) or
 /// a clean host-stream-stop (reopen re-establishes an identical handle, harmless
 /// since no audio was flowing).
-const DIRECT_ZOMBIE_ZERO_AVAIL_PERIODS: u64 = periods_for_ms(
-    DIRECT_RECOVERY_MS,
-    DEFAULT_PERIOD_FRAMES,
-    DEFAULT_SAMPLE_RATE,
-);
+const DIRECT_ZOMBIE_ZERO_AVAIL_PERIODS: u64 =
+    periods_for_ms(DIRECT_RECOVERY_MS, PERIOD_FRAMES, DEFAULT_SAMPLE_RATE);
 
 /// Pure zombie-handle predicate. Both conditions must hold: frames have
 /// actually flowed on this handle since the last open, AND the zero-avail run
@@ -321,11 +313,8 @@ pub(crate) fn direct_health_str_from_obs(d: &DirectObservability) -> &'static st
 /// `snd_pcm_status(2)` ioctl on the open capture handle. The probe is a real
 /// syscall (unlike the mmap-served `avail_update`), so it rides the drain-stats
 /// housekeeping cadence rather than the per-period hot path.
-const DIRECT_LIVENESS_PROBE_EVERY_PERIODS: u64 = periods_for_ms(
-    DIRECT_LIVENESS_PROBE_MS,
-    DEFAULT_PERIOD_FRAMES,
-    DEFAULT_SAMPLE_RATE,
-);
+const DIRECT_LIVENESS_PROBE_EVERY_PERIODS: u64 =
+    periods_for_ms(DIRECT_LIVENESS_PROBE_MS, PERIOD_FRAMES, DEFAULT_SAMPLE_RATE);
 
 /// Pure handle-liveness decision: map the result of one `snd_pcm_status` ioctl
 /// on the open capture handle to "is this handle dead (force a reopen) or live
@@ -394,7 +383,7 @@ pub struct Mixer {
     /// temporarily selected NONE.
     selected_input_index: Arc<AtomicI32>,
     period_frames: u32,
-    tts: Option<TtsMixer>,
+    tts: TtsMixer,
     /// Smoothed program-lane duck gain (linear), persisted across periods.
     /// 1.0 = no duck. `step()` glides this toward the per-period target
     /// (1.0, or the configured duck level while TTS/cue/chirp audio is
@@ -545,7 +534,7 @@ impl Mixer {
     /// a missing lane means one renderer silently drops out of the summed music
     /// reference. The USB lane is the sole exception (see
     /// [`planned_lane_source`]).
-    pub fn new(config: &Config, tts: Option<TtsInput>) -> Result<Self> {
+    pub fn new(config: &Config, tts: TtsInput) -> Result<Self> {
         let period_samples = (config.period_frames as usize) * (CHANNELS as usize);
 
         // Ring-stall events are edge-triggered and rare, but when they DO fire
@@ -678,21 +667,13 @@ impl Mixer {
             // Production always wires a real `log_tx` here, overriding whatever
             // the caller's `TtsInput` set — `main.rs` cannot see this channel
             // before `Mixer::new` creates it.
-            tts: tts.map(|input| {
-                TtsMixer::new(TtsInput {
-                    log_tx: Some(tts_log_tx),
-                    ..input
-                })
+            tts: TtsMixer::new(TtsInput {
+                log_tx: Some(tts_log_tx),
+                ..tts
             }),
             program_duck_current: 1.0,
-            program_duck_attack_step: duck_step_per_frame(
-                config.tts_duck_attack_ms,
-                config.sample_rate,
-            ),
-            program_duck_release_step: duck_step_per_frame(
-                config.tts_duck_release_ms,
-                config.sample_rate,
-            ),
+            program_duck_attack_step: duck_step_per_frame(TTS_DUCK_ATTACK_MS, config.sample_rate),
+            program_duck_release_step: duck_step_per_frame(TTS_DUCK_RELEASE_MS, config.sample_rate),
             ring_observability,
             ring_stall_log_writer: Some(ring_stall_log_writer),
             // Init to the inert state (not-l0, 0 ppm) so decay never leaves the
@@ -823,10 +804,8 @@ impl Mixer {
         // attenuates only renderer/program lanes; TTS is mixed after the duck so
         // it stays unattenuated.
         let mut program_target = 1.0f32;
-        if let Some(tts) = self.tts.as_mut() {
-            if tts.prepare_period() {
-                program_target = tts.program_duck_gain();
-            }
+        if self.tts.prepare_period() {
+            program_target = self.tts.program_duck_gain();
         }
 
         let period_frames = self.period_frames as usize;
@@ -931,13 +910,11 @@ impl Mixer {
             // hi-res source sent reach the summed write.
             mix_into(&mut self.sum_buf[..active], &input.read_buf[..active]);
         }
-        if let Some(tts) = self.tts.as_mut() {
-            // Skip the whole-period narrow while the meter is paused — it would
-            // only be discarded inside `observe_content_period`.
-            if !tts.content_meter_paused() {
-                saturate_to_i16(&self.sum_buf, &mut self.content_meter_buf);
-                tts.observe_content_period(&self.content_meter_buf);
-            }
+        // Skip the whole-period narrow while the meter is paused — it would
+        // only be discarded inside `observe_content_period`.
+        if !self.tts.content_meter_paused() {
+            saturate_to_i16(&self.sum_buf, &mut self.content_meter_buf);
+            self.tts.observe_content_period(&self.content_meter_buf);
         }
         // Apply the program-lane duck as a per-sample ramp toward the period
         // target, so a ~25 dB duck engages/releases smoothly rather than stepping
@@ -956,9 +933,7 @@ impl Mixer {
                 self.program_duck_release_step,
             );
         }
-        if let Some(tts) = self.tts.as_mut() {
-            tts.mix_period(&mut self.sum_buf);
-        }
+        self.tts.mix_period(&mut self.sum_buf);
 
         // Build the slot payload from the SAME post-duck post-TTS sum. No scale
         // change happens here — only the i64→i32 saturation and the explicit
@@ -2144,7 +2119,7 @@ mod tests {
             frames_written: Arc::new(AtomicU64::new(0)),
             selected_input_index: Arc::new(AtomicI32::new(-2)),
             period_frames,
-            tts: Some(tts),
+            tts,
             // A SETTLED duck — the steady state of a voice turn, where the
             // per-period target and the persisted gain already agree.
             program_duck_current: duck_gain,

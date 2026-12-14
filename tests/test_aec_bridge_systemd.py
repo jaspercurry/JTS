@@ -88,6 +88,5 @@ def test_bridge_gates_on_the_reconciler_published_ready_marker() -> None:
 
 # The permanent-fault exit codes (66/78 as SuccessExitStatus AND
 # RestartPreventExitStatus, so a config/no-mic fault parks instead of
-# spending the StartLimitAction=reboot budget) and RestartSec=5 are pinned
-# for every reboot-ladder unit, this one included, by
+# spending the restart burst) and RestartSec=5 are pinned by
 # tests/test_systemd_hardening.py's RESTART_POLICY table (R22, #4416).

@@ -5,7 +5,7 @@ Description=Record failed unit %i (ADR-0487)
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/jasper-recover %i
-# 4 evidence captures x 5 s.
+# 4 evidence captures x 5 s, or one 30 s park cue.
 TimeoutStartSec=60
 CPUWeight=20
 Nice=10

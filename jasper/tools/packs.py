@@ -332,7 +332,7 @@ def _register_pack(
     registry: "ToolRegistry", deps: Any, pack: CapabilityPack,
     disabled: frozenset[str], disabled_packs: frozenset[str], claimed_names: set[str],
 ) -> PackOutcome:
-    originals: dict[str, tuple[bool, Any, bool, str | None]] = {}
+    originals: dict[str, tuple[bool, Any, str | None]] = {}
     pack_claimed_names: list[str] = []
 
     def remember_original(name: str) -> None:
@@ -340,7 +340,6 @@ def _register_pack(
             originals[name] = (
                 name in registry.tools,
                 registry.tools.get(name),
-                name in registry.tool_packs,
                 registry.tool_packs.get(name),
             )
 
@@ -387,14 +386,14 @@ def _register_pack(
         # Treat gate, build, and registration as one pack transaction. A
         # bad contributor must not stop sibling packs or leave a
         # half-registered pack behind.
-        for name, (had_tool, old_tool, had_pack, old_pack) in reversed(
+        for name, (had_tool, old_tool, old_pack) in reversed(
             list(originals.items()),
         ):
             if had_tool:
                 registry.tools[name] = old_tool
             else:
                 registry.tools.pop(name, None)
-            if had_pack:
+            if old_pack is not None:
                 registry.tool_packs[name] = old_pack
             else:
                 registry.tool_packs.pop(name, None)

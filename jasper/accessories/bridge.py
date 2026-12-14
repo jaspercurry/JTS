@@ -329,7 +329,7 @@ class _HoldController:
         if resp is not None and resp.ok:
             self._started = True
             return
-        if not _is_retryable_hold_start(self._action.on_press, resp):
+        if resp is None or not _is_retryable_hold_start(self._action.on_press, resp):
             return
         _log_key_action(
             "knob.hold.retry",

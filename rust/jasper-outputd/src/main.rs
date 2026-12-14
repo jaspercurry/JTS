@@ -37,6 +37,8 @@ use jasper_outputd::tts::{spawn_tts_server, tts_channels, TtsBridge};
 use jasper_outputd::types::{i16_bytes, narrow_period, ProgramSample, SampleFormat};
 use jasper_outputd::{CHANNELS, SAMPLE_RATE};
 use jasper_tts_protocol::assistant_reference;
+use jasper_tts_protocol::flush::MAX_PENDING_FRAMES;
+use jasper_tts_protocol::loudness::AssistantLoudnessConfig;
 use signal_hook::consts::signal::{SIGINT, SIGTERM};
 use signal_hook::flag;
 
@@ -91,8 +93,10 @@ fn main() -> Result<()> {
 
     let result = match config.backend {
         BackendMode::Fake => {
-            let mut core =
-                OutputCore::new_for_daemon(config.period_frames, config.assistant_loudness);
+            let mut core = OutputCore::new_for_daemon(
+                config.period_frames,
+                AssistantLoudnessConfig::default(),
+            );
             run_fake(&config, &mut core, &state, once, &shutdown)
         }
         BackendMode::Alsa => run_alsa(&config, &state, once, &shutdown),
@@ -483,15 +487,15 @@ fn run_alsa(
     // sender (held inside OutputCore) has a live receiver; dropped at shutdown.
     let mut _assistant_reference_writer: Option<thread::JoinHandle<()>> = None;
     let mut tts: Option<(OutputCore, TtsBridge)> = if let Some(path) = &config.tts_socket_path {
-        let (tx, rx, flush_tx, flush_rx, metrics, epoch) =
-            tts_channels(config.tts_max_pending_frames);
+        let (tx, rx, flush_tx, flush_rx, metrics, epoch) = tts_channels(MAX_PENDING_FRAMES);
         spawn_tts_server(PathBuf::from(path), tx, flush_tx, epoch, metrics.clone())?;
         state.set_tts(path.clone(), metrics.clone());
         eprintln!(
             "event=outputd.tts.enabled socket={} budget_frames={} program_duck_db={}",
-            path, config.tts_max_pending_frames, config.tts_program_duck_db,
+            path, MAX_PENDING_FRAMES, config.tts_program_duck_db,
         );
-        let mut core = OutputCore::new_for_daemon(config.period_frames, config.assistant_loudness);
+        let mut core =
+            OutputCore::new_for_daemon(config.period_frames, AssistantLoudnessConfig::default());
         // Publish the assistant-loudness snapshot into the shared STATUS cell
         // each period (the same shape fan-in exposes under tts.assistant_loudness).
         core.set_loudness_sink(Arc::clone(&metrics.loudness));
@@ -1081,7 +1085,6 @@ fn period_duration(period_frames: u32) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jasper_tts_protocol::flush::DEFAULT_MAX_PENDING_FRAMES;
     // Only the test `Config` literal names this type; importing it at
     // module scope would be an unused import in a non-test build.
     use jasper_outputd::config::ContentBridgeMode;
@@ -1343,17 +1346,15 @@ mod tests {
             shm_ring: None,
             chip_ref_pcm: Some("test-unavailable-chip-ref".to_string()),
             chip_ref_sample_rate: 16_000,
-            chip_ref_period_frames: 320,
-            chip_ref_buffer_frames: 1280,
+            chip_ref_period_frames: jasper_outputd::config::CHIP_REF_PERIOD_FRAMES,
+            chip_ref_buffer_frames: jasper_outputd::config::CHIP_REF_BUFFER_FRAMES,
             reference_udp_target: None,
             control_socket_path: None,
             dac_content_ring: None,
             dac_content_channel: jasper_outputd::dac_content::ChannelPick::Stereo,
             dac_content_trim_db: 0.0,
             tts_socket_path: None,
-            tts_max_pending_frames: DEFAULT_MAX_PENDING_FRAMES,
             tts_program_duck_db: -25.0,
-            assistant_loudness: Default::default(),
             active_lane: false,
             ring_active_endpoint: false,
         }

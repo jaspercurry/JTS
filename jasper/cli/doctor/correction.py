@@ -438,7 +438,7 @@ def check_measurement_hold() -> CheckResult:
         return CheckResult(label, "ok", "no measurement in progress")
     owner = str(hold.get("owner") or "unknown")
     mode = str(hold.get("mode") or "unknown")
-    held_for = hold.get("held_for_s")
+    held_for = hold.get("held_for_s", "")
     try:
         held_for_s = float(held_for)
     except (TypeError, ValueError):

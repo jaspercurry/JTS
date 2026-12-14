@@ -39,7 +39,7 @@ class InputDeviceUnavailable(RuntimeError):
     device matching ...", busy capture, or a malformed/unbindable UDP
     transport). The daemon's ``main()`` catches it and exits
     ``VOICE_MIC_UNAVAILABLE_EXIT`` so systemd parks the unit cleanly
-    instead of crash-looping toward ``StartLimitAction=reboot``."""
+    instead of crash-looping into a ``failed`` park."""
 
     def __init__(self, device: str, cause: BaseException | None = None) -> None:
         self.device = device

@@ -230,16 +230,10 @@ class Reconcile:
             "JASPER_OUTPUTD_CHIP_REF_PCM": self.chip_ref_pcm if chip else "",
             "JASPER_OUTPUTD_REFERENCE_UDP_TARGET": f"127.0.0.1:{port}" if running else "",
         }
-        timing = {
-            "JASPER_OUTPUTD_CHIP_REF_SAMPLE_RATE": str(xvf3800.CHIP_AEC_REFERENCE_SAMPLE_RATE_HZ),
-            "JASPER_OUTPUTD_CHIP_REF_PERIOD_FRAMES": str(xvf3800.CHIP_AEC_REFERENCE_PERIOD_FRAMES),
-            "JASPER_OUTPUTD_CHIP_REF_BUFFER_FRAMES": str(xvf3800.CHIP_AEC_REFERENCE_BUFFER_FRAMES),
-        }
-        producer_active = bool(self.values.get("JASPER_OUTPUTD_CHIP_REF_PCM") or self.values.get("JASPER_OUTPUTD_REFERENCE_UDP_TARGET"))
-        for key, value in (output | (timing if chip or producer_active else {})).items():
+        for key, value in output.items():
             if self.values.get(key, "") != value:
                 self.outputd_restart_needed = True
-        self.publish(updates | output | timing)
+        self.publish(updates | output)
 
     def stop_aec(self) -> None:
         if self.system("is-active", "--quiet", "jasper-aec-bridge.service"):

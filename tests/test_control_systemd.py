@@ -168,23 +168,3 @@ def test_unit_caps_tasks_without_memorymax_kill_boundary():
 # TimeoutStopSec=10s (a wedged shutdown must not block whatever stopped the
 # unit indefinitely) is pinned, with the rest of the restart ladder, by
 # tests/test_systemd_hardening.py's RESTART_POLICY table (R22, #4416).
-
-
-def test_bind_failure_parks_the_unit_instead_of_rebooting_the_box():
-    """The unit half of ADR-0251."""
-    from jasper.control.server import CONTROL_BIND_FAILED_EXIT
-
-    unit = _read_unit()
-    park = str(CONTROL_BIND_FAILED_EXIT)
-    assert park == "78"
-    assert park in _values_for(unit, "SuccessExitStatus"), (
-        "jasper-control.service must list CONTROL_BIND_FAILED_EXIT in "
-        f"SuccessExitStatus so a bind failure parks `inactive`. Got "
-        f"{_values_for(unit, 'SuccessExitStatus')!r}"
-    )
-    assert park in _values_for(unit, "RestartPreventExitStatus"), (
-        "jasper-control.service must list CONTROL_BIND_FAILED_EXIT in "
-        "RestartPreventExitStatus so a permanent bind fault cannot climb "
-        f"StartLimitBurst into a reboot. Got "
-        f"{_values_for(unit, 'RestartPreventExitStatus')!r}"
-    )
