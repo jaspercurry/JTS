@@ -652,7 +652,7 @@ def _host_clock_health_from_status(data: dict[str, object]) -> CheckResult:
     )
 
 
-@doctor_check()
+@doctor_check(needs=("check_fanin_service",))
 def check_fanin_host_clock() -> CheckResult:
     """Report persistent USB host-clock recovery/fallback with exact cause."""
     status = evidence.fanin_status()
@@ -667,7 +667,7 @@ def check_fanin_host_clock() -> CheckResult:
         )
     return _host_clock_health_from_status(status.payload)
 
-@doctor_check()
+@doctor_check(needs=("check_fanin_service",))
 def check_fanin_tts_drops() -> CheckResult:
     """Report fan-in TTS protocol errors and pending-budget drops.
 
@@ -788,7 +788,7 @@ def check_fanin_tts_drops() -> CheckResult:
     return CheckResult(name, "ok", f"none since fan-in start ({budget})")
 
 
-@doctor_check()
+@doctor_check(needs=("check_fanin_service",))
 def check_fanin_sched_policy() -> CheckResult:
     """jasper-fanin's mixer loop must be running SCHED_FIFO.
 
