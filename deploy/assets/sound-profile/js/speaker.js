@@ -235,21 +235,23 @@ function startingCard() {
     ['apply', 'tune'].includes(view.stage) && baseSummary(),
     !detailsIssues() && issueLines(),
     advancedSettings(),
-    ['apply', 'tune'].includes(view.stage) && button('Save to speaker', async () => {
-      // setup/apply rebuilds the declared base without its measured layers (#5925).
-      if (view.stage === 'tune' && !await jtsConfirm('This removes all corrections that came from your measurements. The speaker then uses the starting values on this page.',
-        { title: 'Save to speaker?', confirmLabel: 'Save to speaker', danger: true })) return;
-      return run(async () => {
-        const response = await postJSON('./setup/apply', {});
-        if (response.result?.status !== 'applied') {
-          if (response.setup) adopt(response.setup);
-          const issue = response.result?.issues?.[0];
-          throw new Error(issue ? `${issue.message} (${issue.code})` :
-            'The configuration could not be applied. Check the details and try again.');
-        }
-        return response;
-      }, 'Base setup is active.');
-    }, true));
+    ['apply', 'tune'].includes(view.stage) && button('Save to speaker', saveToSpeaker, true));
+}
+
+async function saveToSpeaker() {
+  // setup/apply rebuilds the declared base without its measured layers (#5925).
+  if (view.stage === 'tune' && !await jtsConfirm('This removes all corrections that came from your measurements. The speaker then uses the starting values on this page.',
+    { title: 'Save to speaker?', confirmLabel: 'Save to speaker', danger: true })) return;
+  return run(async () => {
+    const response = await postJSON('./setup/apply', {});
+    if (response.result?.status !== 'applied') {
+      if (response.setup) adopt(response.setup);
+      const issue = response.result?.issues?.[0];
+      throw new Error(issue ? `${issue.message} (${issue.code})` :
+        'The configuration could not be applied. Check the details and try again.');
+    }
+    return response;
+  }, 'Base setup is active.');
 }
 
 function placementForm() {
@@ -271,7 +273,8 @@ function tuningCard() {
     view.programs.map(program =>
       h('div.speaker-program', {}, h('h3', {}, program.title), h('p', {}, program.description),
         program.applied && h('p.form-hint', {}, 'Correction applied'),
-        promptCopy(() => getJSON(`./active-speaker/tuning-handoff?program=${program.id}`)))));
+        promptCopy(() => getJSON(`./active-speaker/tuning-handoff?program=${program.id}`)))),
+    view.kind === 'normal' && view.programs.some(program => program.applied) && button('Remove tuning', saveToSpeaker));
 }
 
 function render() {

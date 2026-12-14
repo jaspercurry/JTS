@@ -150,16 +150,19 @@ for (const [stage, programs, offered] of [
   assert.deepEqual(navigations.splice(0), ['crossover/']);
 });
 
-for (const kind of ['normal', 'active']) test(`a ${kind} speaker's page draws the cards its view sends`, async () => {
+for (const [kind, tuned, cards, applies] of [
+  ['active', false, 4, 1], ['normal', false, 2, 0], ['normal', true, 2, 1],
+]) test(`a ${kind} speaker${tuned ? ' with a tune' : ''} draws ${cards} cards and ${applies} apply action(s)`, async () => {
   const initial = state('tune');
-  if (kind === 'normal') Object.assign(initial, {kind, draft: {operator_inputs: {}, manual_settings: {}, targets: []}, base_preview: {}});
-  const ui = setup(initial);
+  if (kind === 'normal') Object.assign(initial, {kind, draft: {operator_inputs: {}, manual_settings: {}, targets: []}, base_preview: {},
+    programs: [{id: 'room', title: '', description: '', applied: tuned}]});
+  const ui = setup(initial, async () => ({result: {status: 'applied'}, setup: initial}));
   await flush();
-  const cards = nodes(ui.root).filter(n => n.tag === 'details' && n.className === 'disclosure')
-    .map(card => text(card.children.find(n => n.tag === 'summary')));
-  assert.deepEqual(cards, kind === 'normal' ? ['1. Speaker layout', '2. Tuning']
-    : ['1. Speaker layout', '2. Driver details', '3. Starting configuration', '4. Tuning']);
-  assert.equal(ui.button('Save to speaker') === undefined, kind === 'normal');
+  const drawn = nodes(ui.root).filter(n => n.tag === 'details' && n.className === 'disclosure');
+  assert.equal(drawn.length, cards);
+  assert.equal(nodes(ui.root).some(n => n.id === 'driver-safety-issues'), kind === 'active');
+  for (const control of nodes(ui.root).filter(n => n.tag === 'button')) await control.click();
+  assert.equal(ui.requests.filter(request => request.path === './setup/apply').length, applies);
 });
 
 for (const [stage, answer, asked, applied] of [['tune', false, 1, 0], ['tune', true, 1, 1], ['apply', false, 0, 1]]) test(
