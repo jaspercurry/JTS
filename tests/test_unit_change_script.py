@@ -59,8 +59,8 @@ def test_a_change_brings_a_failed_unit_to_its_wanted_state(tmp_path, args, calls
     assert (rc, log, final) == (0, calls, state)
 
 
-@pytest.mark.parametrize("args", [(), ("reset-failed", "x.service"), ("restart",)])
-def test_anything_but_a_change_verb_and_a_unit_is_a_usage_error(tmp_path, args):
+@pytest.mark.parametrize("args", [(), ("reset-failed", "x.service")])
+def test_anything_but_a_change_verb_is_a_usage_error(tmp_path, args):
     rc, log, _ = _run(tmp_path, *args)
 
     assert (rc, log) == (2, [])

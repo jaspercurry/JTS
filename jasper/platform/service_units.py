@@ -14,7 +14,7 @@ import json
 import logging
 import subprocess
 import time
-from typing import Any, Mapping, Sequence
+from typing import Any, Mapping, Protocol, Sequence
 
 from jasper.platform.log_event import log_event
 
@@ -336,20 +336,6 @@ def _change_step(
     return rc
 
 
-def _for_change(
-    verb: str, units: Sequence[str], *, no_block: bool, timeout: float | None,
-    executable: str,
-) -> int:
-    action = ["--no-block", verb, *units] if no_block else [verb, *units]
-    reset = ["reset-failed", *units]
-    if verb != "stop":
-        _change_step(reset, executable=executable, timeout=SYSTEMCTL_TIMEOUT_SEC)
-    rc = _change_step(action, executable=executable, timeout=timeout)
-    if verb == "stop":
-        _change_step(reset, executable=executable, timeout=SYSTEMCTL_TIMEOUT_SEC)
-    return rc
-
-
 # The one door for a JTS process that changes another unit's state because its
 # config or its hardware changed (ADR-0487 decisions 1 and 6). `reset-failed`
 # brackets the verb: before a start, so a unit inside its start-limit window
@@ -359,34 +345,32 @@ def _for_change(
 # still reach their reboot action (ADR-0409). Each returns the verb's exit code
 # (127: no systemctl, 124: timed out) and never raises. `timeout` bounds the
 # verb; None leaves a blocking verb to the caller unit's own TimeoutStartSec.
-def restart_for_change(
-    *units: str, no_block: bool = False,
-    timeout: float | None = SYSTEMCTL_TIMEOUT_SEC, executable: str = "systemctl",
-) -> int:
-    return _for_change(
-        "restart", units, no_block=no_block, timeout=timeout,
-        executable=executable,
-    )
+class ChangeDoor(Protocol):
+    def __call__(
+        self, *units: str, no_block: bool = ..., timeout: float | None = ...,
+        executable: str = ...,
+    ) -> int: ...
 
 
-def start_for_change(
-    *units: str, no_block: bool = False,
-    timeout: float | None = SYSTEMCTL_TIMEOUT_SEC, executable: str = "systemctl",
-) -> int:
-    return _for_change(
-        "start", units, no_block=no_block, timeout=timeout,
-        executable=executable,
-    )
+def _change_door(verb: str) -> ChangeDoor:
+    def change(
+        *units: str, no_block: bool = False,
+        timeout: float | None = SYSTEMCTL_TIMEOUT_SEC, executable: str = "systemctl",
+    ) -> int:
+        reset = ["reset-failed", *units]
+        if verb != "stop":
+            _change_step(reset, executable=executable, timeout=SYSTEMCTL_TIMEOUT_SEC)
+        action = ["--no-block", verb, *units] if no_block else [verb, *units]
+        rc = _change_step(action, executable=executable, timeout=timeout)
+        if verb == "stop":
+            _change_step(reset, executable=executable, timeout=SYSTEMCTL_TIMEOUT_SEC)
+        return rc
+    return change
 
 
-def stop_for_change(
-    *units: str, no_block: bool = False,
-    timeout: float | None = SYSTEMCTL_TIMEOUT_SEC, executable: str = "systemctl",
-) -> int:
-    return _for_change(
-        "stop", units, no_block=no_block, timeout=timeout,
-        executable=executable,
-    )
+restart_for_change = _change_door("restart")
+start_for_change = _change_door("start")
+stop_for_change = _change_door("stop")
 
 
 class JournalctlUnavailable(Exception):

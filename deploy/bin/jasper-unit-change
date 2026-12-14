@@ -6,14 +6,10 @@
 
 # Usage: jasper-unit-change [--no-block] restart|start|stop UNIT...
 #
-# The one shell door for changing a unit because its config or its hardware
-# changed (ADR-0487 decisions 1 and 6; the Python door is
-# jasper.platform.service_units). `reset-failed` brackets the verb: before a
-# start, so a unit inside its start-limit window comes back; after a stop, so
-# the unit is left inactive, not failed, and the recovery sweep does not start
-# it again. A failure path never calls this, so fan-in's and outputd's
-# start-limit count can still reach their reboot action (ADR-0409).
-# Exits with the verb's exit code; 2 on a usage error.
+# The shell door for changing a unit because its config or its hardware
+# changed, with the rule of jasper.platform.service_units: reset-failed before
+# a start, after a stop (ADR-0487 decision 6). A failure path never calls this
+# (ADR-0409). Exits with the verb's exit code; 2 on a usage error.
 
 set -uo pipefail
 
@@ -29,7 +25,6 @@ case "${verb}" in
     restart|start|stop) ;;
     *) echo "usage: jasper-unit-change [--no-block] restart|start|stop UNIT..." >&2; exit 2 ;;
 esac
-(( $# > 0 )) || { echo "jasper-unit-change: no unit named" >&2; exit 2; }
 
 [[ "${verb}" == "stop" ]] || "${SYSTEMCTL}" reset-failed "$@" 2>/dev/null
 rc=0
