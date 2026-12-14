@@ -48,7 +48,7 @@ from .graph_safety import (
     protection_requirement_present,
     view_from_yaml_dict,
 )
-from .measurement import active_driver_targets
+from .measurement import active_driver_targets, side_outputs
 from .test_signal_plan import MIN_DRIVER_TEST_FREQUENCY_HZ
 from .graph.active_verifier import ACTIVE_SPLIT_MIXER_PREFIX
 from .graph.bass_extension import desired_graph_approved, prove_desired_graph
@@ -708,9 +708,11 @@ def readmit_summed_program_from_wav(
         target_id for target_id, channel in channels.items() if channel is not None
     )
 
+    playing = side_outputs(topology, side)
+
     def parked(fingerprint: str) -> bool:
         return (channels.get(keys[fingerprint]) is None
-                or bool(side) and physical[fingerprint]["speaker_group_kind"] != side)
+                or playing is not None and physical[fingerprint]["output_index"] not in playing)
 
     if side and not excited <= {keys[fingerprint] for fingerprint in physical if not parked(fingerprint)}:
         return _refused_program(program, session_volume_db, ProgramAdmissionRefusal.TARGET_NOT_MAPPED)
