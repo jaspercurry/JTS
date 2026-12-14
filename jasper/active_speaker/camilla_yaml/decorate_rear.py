@@ -8,7 +8,7 @@ import re
 from typing import Any, Collection, Mapping
 
 from jasper.audio_routes.camilla_emit import emit_gain_filter
-from jasper.platform.speaker_layout import cardioid_cabinet_channels, measurement_target_id
+from jasper.platform.speaker_layout import CardioidCabinet, cardioid_cabinets, measurement_target_id
 
 from ..profile import ActiveSpeakerConfigError, ActiveSpeakerPreset
 from ..rear_calibration import RearCalibrationError, compile_rear_stage, read_rear_calibration
@@ -16,22 +16,17 @@ from ..camilla_names import STARTUP_MUTE_GAIN_DB, output_rear_pending_mute_name
 from .topology import _output_count
 
 
-def _rear_stage_channels(preset: ActiveSpeakerPreset) -> tuple[int, int, int] | None:
-    """``(front woofer, rear woofer, tweeter)`` of the one cabinet a rear
-    calibration document describes, or ``None`` when this preset is not one.
-
-    ADR-0318: one document, one mono cabinet of exactly three declared outputs.
-    """
-    outputs = preset.channel_map.outputs
-    if (
-        preset.channel_map.layout != "mono"
-        or preset.local_subwoofer is not None
-        or len(outputs) != 3
-    ):
-        return None
-    return cardioid_cabinet_channels(
-        (output.driver_role, output.output_variant, output.index) for output in outputs
+def _rear_stage_channels(preset: ActiveSpeakerPreset) -> CardioidCabinet | None:
+    """The one cabinet a rear calibration document describes, or ``None``
+    when this preset is not one."""
+    cabinets = cardioid_cabinets(
+        (output.side, output.driver_role, output.output_variant, output.index)
+        for output in preset.channel_map.outputs
     )
+    # ADR-0318: one document, one mono cabinet.
+    if preset.local_subwoofer is not None or len(cabinets) != 1:
+        return None
+    return next(iter(cabinets.values()))
 
 
 def _validated_rear_calibration(
