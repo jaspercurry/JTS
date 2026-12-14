@@ -2,7 +2,16 @@
   "kind": "jts_rear_calibration",
   "schema": 2,
   "sample_rate_hz": 48000,
-  "direct_allpass": [],
+  "direct_allpass": [
+    {
+      "freq": 100.0,
+      "q": 0.7071067811865475
+    },
+    {
+      "freq": 335.4851,
+      "q": 0.7071067811865475
+    }
+  ],
   "rear": {
     "bass": {
       "gain_db": 0.0,
@@ -14,17 +23,8 @@
           "type": "BiquadCombo",
           "parameters": {
             "type": "LinkwitzRileyLowpass",
-            "freq": 114.3333,
+            "freq": 100.0,
             "order": 4
-          }
-        },
-        {
-          "type": "Biquad",
-          "parameters": {
-            "type": "Lowshelf",
-            "freq": 16000.0,
-            "q": 0.7071,
-            "gain": 0.0
           }
         }
       ]
@@ -32,32 +32,23 @@
     "cancellation": {
       "gain_db": 0.0,
       "inverted": true,
-      "delay_ms": 0.0,
+      "delay_ms": 1.25,
       "muted": false,
       "filters": [
         {
           "type": "BiquadCombo",
           "parameters": {
             "type": "LinkwitzRileyHighpass",
-            "freq": 114.3333,
+            "freq": 100.0,
             "order": 4
           }
         },
         {
           "type": "BiquadCombo",
           "parameters": {
-            "type": "ButterworthLowpass",
-            "freq": 259.8485,
-            "order": 8
-          }
-        },
-        {
-          "type": "Biquad",
-          "parameters": {
-            "type": "Lowshelf",
-            "freq": 16000.0,
-            "q": 0.7071,
-            "gain": 0.0
+            "type": "LinkwitzRileyLowpass",
+            "freq": 335.4851,
+            "order": 4
           }
         }
       ]
@@ -65,8 +56,18 @@
   },
   "rear_muted": false,
   "basis": {
-    "trim_db": 0.0,
-    "level_gap_db": null,
-    "level_gap_reason": "no_pair_take"
+    "source": "geometry",
+    "cabinet_width_m": 0.2,
+    "cabinet_height_m": 0.35,
+    "cabinet_depth_m": 0.22,
+    "toe_in_degrees": 0.0,
+    "seat_angle_degrees": 0.0,
+    "sides": 1,
+    "path_m": 0.426,
+    "r": 1.0,
+    "handover_hz": 100.0,
+    "top_hz": 335.4851,
+    "level_db": 0.0,
+    "overridden": []
   }
 }

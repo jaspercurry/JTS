@@ -46,14 +46,6 @@ worst, so start near 0.6 and let the seat takes decide: sweep `r` from 1.0 to
 front response near 1 / (`T` + delay): a shorter delay moves that dip up and
 makes it smaller.
 
-**Recipe: effective lateness.** The rear chain's lateness is its delay plus
-the group delay of its own low-pass at the band centre. That group delay
-depends on the low-pass order: for a Butterworth low-pass, about 225 / corner
-(Hz) ms for order 2, about 816 / corner (Hz) ms for the seed's order 8, and
-more near the corner. Order 8 at 260 Hz gives about 3 ms, against a `T` near
-1 ms, so the low-pass can carry most of the lateness. State which order the
-chain uses before you compute a ratio.
-
 ## How exact it must be
 
 | Null depth | Level error alone | Timing error alone, at 150 Hz |
@@ -106,28 +98,12 @@ spend over the rear-off reference's. When two tunes' direct all-passes differ, t
 early-to-late changes have different zeros: compare the absolute values each
 one carries.
 
-## Recipe: a first document when there is no seed
+## The computed document
 
-When code gives no seed (it names why), write the first document from the
-pair take. Use the seed's filter shapes:
-
-1. Bass branch: a fourth-order Linkwitz-Riley low-pass. Cancellation branch: a
-   fourth-order Linkwitz-Riley high-pass at the same corner, near 80 to 100 Hz.
-   Complementary slopes leave no hole at the hand-over.
-2. Put the cancellation low-pass, an eighth-order Butterworth, below
-   1 / (4·`T`).
-3. Invert the cancellation branch. Set its delay from the pattern ratio, minus
-   the low-pass group delay (recipe above).
-4. Start its gain at 0 dB. If the rear reads louder than the front at the low
-   end of the band, shape it with a low shelf, not a flat cut.
-5. Below 1 / (4·`T`), put the same Peaking boost on both rear branches to pay
-   back the lost forward level. Program headroom pays for it.
-6. Keep the bass branch in phase. The direct path takes only all-pass sections,
-   the same on the front woofer and the tweeter (ADR-0480). A filter that
-   flattens the front woofer belongs to linearization, not here.
-
-Where the rear is short of level in part of the band, use a narrow Peaking lift
-(Q 2 to 3). One wide bell spoils its neighbours.
+Code computes the rear document from the cabinet's width, height and depth and
+its toe-in (`jasper/active_speaker/rear_recipe.py`, ADR-0479). The contract's
+`seed` is that document. When an input is undeclared, `seed` names it: declare
+it on the speaker page.
 
 ## Listening: a fair "off"
 
