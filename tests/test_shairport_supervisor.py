@@ -17,7 +17,6 @@ from jasper.platform.busctl import BusctlResult
 from jasper.control.shairport_supervisor import (
     ShairportSupervisor,
     _OPTIONS_REQUEST,
-    snapshot,
 )
 
 

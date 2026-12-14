@@ -11,7 +11,6 @@ import pytest
 from jasper.platform.control_client import PEER_DETAIL_MAX_CHARS, ControlResponse
 from jasper.control.grouping_supervisor import (
     GroupingSupervisor,
-    snapshot,
 )
 from jasper.control.grouping_supervisor import logger as _gs_logger
 from jasper.multiroom.config import GroupingConfig
