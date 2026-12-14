@@ -153,7 +153,7 @@ def _require_usable_input(
 
     Fails the same fatal-but-CLEAN way a primary mic-open failure does:
     `InputDeviceUnavailable` → `main()` exits VOICE_MIC_UNAVAILABLE_EXIT →
-    systemd parks the unit instead of crash-looping toward a reboot.
+    systemd parks the unit instead of crash-looping into `failed`.
     """
     if legs or manual_mics:
         return
@@ -181,10 +181,10 @@ def _wake_detection_supported() -> bool:
 
     ``read_install_profile()`` raises ``ValueError`` on an unparseable
     marker token; letting that propagate would climb
-    ``Restart=on-failure`` to ``StartLimitAction=reboot`` (`main()` only
+    ``Restart=on-failure`` into a ``failed`` park (`main()` only
     parks on the exceptions in ``_BOOT_PARK_ARMS``). Fail OPEN instead
     (pre-ADR-0217 behaviour: wake detection supported, legs planned as
-    always) rather than reboot a speaker over a corrupt marker file.
+    always) rather than park a speaker over a corrupt marker file.
     Mirrors ``jasper.control.server._control_install_profile``, which
     fails the opposite way because its stakes are a route allowlist,
     not a daemon crash.
@@ -833,7 +833,7 @@ async def _open_wake_legs(
     The one leg ("on") carries session audio plus the Tier-1 heartbeat, so a
     mic-open failure is fatal-but-CLEAN — re-raised as
     `InputDeviceUnavailable` so `main()` parks the unit rather than
-    crash-loop toward StartLimitAction=reboot. It is the backstop for what
+    crash-loop into `failed`. It is the backstop for what
     the AEC reconciler's marker gate cannot pre-empt (custom mic,
     present-but-unopenable, first boot); recovery is udev →
     jasper-aec-reconcile → restart_voice.

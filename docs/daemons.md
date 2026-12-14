@@ -9,12 +9,12 @@ Class `core` is the reboot class of ADR-0487 (see below); `std` is every other u
 | Unit | Does | Code | Listens on | Runs as | Class | Restart |
 |---|---|---|---|---|---|---|
 | [`bt-agent.service`](../deploy/systemd/bt-agent.service) | Bluetooth no-code pairing agent | `jasper.bluetooth.no_code_agent` | see unit | root | std | always 5 s; 20 in 600 s |
-| [`jasper-aec-bridge.service`](../deploy/systemd/jasper-aec-bridge.service) | XVF mic beam to voice daemon (†) | `jasper.cli.aec_bridge` | none (sends UDP 9876) | root | std | on-failure 5 s; 4 in 300 s; reboot at limit; watchdog 30 s |
+| [`jasper-aec-bridge.service`](../deploy/systemd/jasper-aec-bridge.service) | XVF mic beam to voice daemon (†) | `jasper.cli.aec_bridge` | none (sends UDP 9876) | root | std | on-failure 5 s; 4 in 300 s, no reboot; watchdog 30 s |
 | [`jasper-bluetooth-web.service`](../deploy/systemd/jasper-bluetooth-web.service) | Bluetooth control page | `jasper.web.bluetooth_setup` | 127.0.0.1:8769 (socket) | jasper-web | std | on-failure 2 s; 20 in 600 s; watchdog 30 s |
 | [`jasper-camilla-crossover.service`](../deploy/systemd/jasper-camilla-crossover.service) | Second CamillaDSP, endpoint crossover | CamillaDSP (`/opt/camilladsp/camilladsp`) | 127.0.0.1:1235 | root | std | on-failure 2 s; 5 in 60 s |
 | [`jasper-camilla.service`](../deploy/systemd/jasper-camilla.service) | Main CamillaDSP, always on | CamillaDSP (`/opt/camilladsp/camilladsp`) | 127.0.0.1:1234 | root | std | always 2 s; 5 in 60 s, no reboot; `OnFailure=` jasper-recover@ |
 | [`jasper-chat-web.service`](../deploy/systemd/jasper-chat-web.service) | Conversation history page | `jasper.web.chat_setup` | 127.0.0.1:8787 (socket) | jasper-web | std | on-failure 2 s; 20 in 600 s; watchdog 30 s |
-| [`jasper-control.service`](../deploy/systemd/jasper-control.service) | HTTP control API and restart broker | `jasper.control.server` | 0.0.0.0:8780 (code default); `/run/jasper-control/restart.sock` | jasper-control | std | on-failure 5 s; 4 in 300 s; reboot at limit; watchdog 30 s |
+| [`jasper-control.service`](../deploy/systemd/jasper-control.service) | HTTP control API and restart broker | `jasper.control.server` | 0.0.0.0:8780 (code default); `/run/jasper-control/restart.sock` | jasper-control | std | on-failure 5 s; 4 in 300 s, no reboot; watchdog 30 s |
 | [`jasper-correction-web.service`](../deploy/systemd/jasper-correction-web.service) | Room correction wizard | `jasper.web.correction_setup` | 127.0.0.1:8770 (socket) | jasper-web | std | on-failure 2 s; 20 in 600 s; watchdog 30 s |
 | [`jasper-fanin.service`](../deploy/systemd/jasper-fanin.service) | Sums renderer lanes into one music stream | Rust `rust/jasper-fanin` | `/run/jasper-fanin/control.sock`, `/run/jasper-fanin/tts.sock` | root | core | on-failure 5 s; 5 in 300 s; reboot at limit; watchdog 30 s |
 | [`jasper-input.service`](../deploy/systemd/jasper-input.service) | HID buttons and accessory mics | `jasper.accessories.bridge` | see unit | jasper-input | std | on-failure 2 s; default burst |
@@ -27,7 +27,7 @@ Class `core` is the reboot class of ADR-0487 (see below); `std` is every other u
 | [`jasper-usbmic.service`](../deploy/systemd/jasper-usbmic.service) | Sends the mic to a USB host (†) | `jasper.cli.usb_mic` | see unit | jasper-usbmic | std | on-failure 2 s; default burst |
 | [`jasper-usbnet-dhcp.service`](../deploy/systemd/jasper-usbnet-dhcp.service) | DHCP on the USB network | dnsmasq | see unit | root | std | on-failure 2 s; default burst |
 | [`jasper-usbsink-volume.service`](../deploy/systemd/jasper-usbsink-volume.service) | Watches USB host volume | `jasper.cli.usbsink_volume_main` | see unit | root | std | on-failure 2 s; default burst |
-| [`jasper-voice.service`](../deploy/systemd/jasper-voice.service) | Wake word, live LLM, tools (†) | `jasper.voice_daemon` | `/run/jasper/voice.sock`; UDP 9876 mic in | jasper-voice | std | on-failure 5 s; 20 in 300 s; reboot at limit; watchdog 30 s |
+| [`jasper-voice.service`](../deploy/systemd/jasper-voice.service) | Wake word, live LLM, tools (†) | `jasper.voice_daemon` | `/run/jasper/voice.sock`; UDP 9876 mic in | jasper-voice | std | on-failure 5 s; 20 in 300 s, no reboot; watchdog 30 s; `OnFailure=` jasper-recover@ |
 | [`jasper-web-streambox.service`](../deploy/systemd/jasper-web-streambox.service) | Setup wizards, streambox set (‡) | `jasper.web` | 127.0.0.1: 8765, 8767, 8768, 8773, 8775, 8777-8779, 8783-8786 (socket) | root | std | on-failure 2 s; 20 in 600 s; watchdog 30 s |
 | [`jasper-web.service`](../deploy/systemd/jasper-web.service) | Setup wizards, full speaker (‡) | `jasper.web` | 127.0.0.1: 8765, 8767, 8768, 8773-8775, 8777-8779, 8783-8786 (socket) | jasper-web | std | on-failure 2 s; 20 in 600 s; watchdog 30 s |
 | [`librespot.service`](../deploy/systemd/librespot.service) | Spotify Connect renderer | librespot (`/usr/bin/librespot`) | see unit | pi | std | always 5 s; 20 in 600 s |
@@ -59,7 +59,7 @@ Web pages listen on loopback only. nginx (`:80`, [`nginx-jasper.conf`](../deploy
 | [`jasper-identity-reconcile.timer`](../deploy/systemd/jasper-identity-reconcile.timer) | 45 s after boot, then every 5 min | Starts the identity reconcile |
 | [`jasper-recover.service`](../deploy/systemd/jasper-recover.service) | timer below | Start failed units again |
 | [`jasper-recover.timer`](../deploy/systemd/jasper-recover.timer) | 5 min after boot, then every 3 min | Starts the recover sweep |
-| [`jasper-recover@.service`](../deploy/systemd/jasper-recover@.service) | `OnFailure=` of jasper-camilla | Record the park, capture ALSA evidence |
+| [`jasper-recover@.service`](../deploy/systemd/jasper-recover@.service) | `OnFailure=` of jasper-camilla, jasper-voice | Record the park; capture ALSA evidence (camilla) or play the park cue (voice) |
 | [`jasper-source-intent-reconcile.service`](../deploy/systemd/jasper-source-intent-reconcile.service) | boot; udev, Bluetooth adapter add | Reconcile local-source intent |
 | [`jasper-usb-network-plan.service`](../deploy/systemd/jasper-usb-network-plan.service) | boot | Gate the USB network address plan |
 | [`jasper-usbgadget.service`](../deploy/systemd/jasper-usbgadget.service) | boot | Compose the USB gadget |

@@ -79,8 +79,7 @@ VOICE_STARTUP_CONFIG_ERROR_EXIT = EX_CONFIG_EXIT
 # tell "no usable mic" from "no provider configured". Listed in
 # jasper-voice.service's SuccessExitStatus + RestartPreventExitStatus so
 # the daemon parks cleanly (waiting for the AEC reconciler / udev to
-# restart it on plug-in) instead of crash-looping toward
-# StartLimitAction=reboot.
+# restart it on plug-in) instead of crash-looping into a `failed` park.
 VOICE_MIC_UNAVAILABLE_EXIT = 66
 
 
@@ -506,11 +505,11 @@ class WakeLoop:
         else:
             if self._mic is None:
                 # Unreachable by construction (see above); the guard only
-                # chooses park-over-reboot if that invariant breaks.
+                # chooses the clean park if that invariant breaks.
                 # Without it `self._mic.frames()` raises a bare
                 # AttributeError, which main() does not special-case, so
                 # it exits 1 and Restart=on-failure walks the unit into
-                # StartLimitAction=reboot instead of the clean
+                # a `failed` park instead of the clean
                 # VOICE_MIC_UNAVAILABLE_EXIT park every other input
                 # failure gets.
                 raise InputDeviceUnavailable(

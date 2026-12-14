@@ -394,9 +394,9 @@ def test_usb_host_mic_missing_selected_beam_falls_back_to_primary(
 # ---------------------------------------------------------------------------
 # main()'s exit contract: a permanent fault parks, a transient restarts.
 #
-# jasper-aec-bridge.service carries RestartSec=5 / StartLimitBurst=4 /
-# StartLimitAction=reboot, so a fault systemd counts as a failure reboots the
-# box in ~20 s and comes back to the same fault. The permanent faults exit
+# jasper-aec-bridge.service carries RestartSec=5 / StartLimitBurst=4, so a
+# fault systemd counts as a failure spends the burst in ~20 s and comes back
+# to the same fault. The permanent faults exit
 # on codes the unit lists in SuccessExitStatus + RestartPreventExitStatus
 # (66 78) so the unit parks instead; BridgeStalled is transient and keeps 1.
 # ---------------------------------------------------------------------------
