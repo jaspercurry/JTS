@@ -16,6 +16,7 @@ import pytest
 
 from jasper.active_speaker.crossover_v2.round_inputs import PACKET_FILENAME
 from jasper.active_speaker.measurement_programs import PURPOSE_REFERENCE, preset
+from jasper.active_speaker.rear_calibration import KIND, SCHEMA, chain, combo, flat_shelf
 from jasper.cli import tune
 
 from tests.active_speaker_fixtures import _full_range_stereo
@@ -102,6 +103,34 @@ def test_the_section_is_the_one_a_person_writes_by_hand(capsys, bass_round):
         "linkwitz_transform": {"source_hz": 62.0, "source_q": 0.95, "target_hz": 40, "target_q": 0.6},
         "detector_lowpass_hz": 62, "delta_highpass_hz": 31.7, "compressor_threshold_dbfs": -20,
         "compressor_factor": 10.0, "compressor_attack_s": 0.01, "compressor_release_s": 0.25}
+
+
+def _rear(bass_gain_db: float, *, muted: bool = False) -> dict[str, Any]:
+    """A rear stage whose bass branch is in phase, ``bass_gain_db`` by a flat shelf, under a 114 Hz LR4 low-pass; the
+    cancellation branch muted. Far below 114 Hz the rear woofer's channel runs ``bass_gain_db`` over the front's."""
+    return {"kind": KIND, "schema": SCHEMA, "sample_rate_hz": 48000, "direct_allpass": [{"freq": 300.0, "q": 0.7}],
+            "rear": {"bass": chain(0.0, 0.0, [combo("LinkwitzRileyLowpass", 114.0, 4), flat_shelf(bass_gain_db)]),
+                     "cancellation": {**chain(0.0, 1.0, [], inverted=True), "muted": True}},
+            "rear_muted": muted, "basis": {}}
+
+
+@pytest.mark.parametrize("rear,excess,origin", [
+    (None, 0.0, None), (_rear(0.0), 0.0, "document"), (_rear(3.0), 3.0, "document"),
+    (_rear(3.0, muted=True), 0.0, "document")],
+    ids=["no rear stage", "equal levels", "a rear branch 3 dB over the front", "a muted rear"])
+def test_the_threshold_gives_up_the_rear_woofers_excess_over_the_front(capsys, bass_round, tmp_path, rear, excess, origin):
+    """The detector reads the front; the rear channel's peak over it below the detector corner comes off the typed
+    threshold, read from the rear stage the written document composes."""
+    out = tmp_path / "tune.json"
+    if rear is not None:
+        out.write_text(json.dumps({"kind": "jts_prescription", "schema": 1, "rationale": "rear",
+                                   "sections": {"rear_calibration": rear}}))
+    code, fitted = _fit(capsys, bass_round, {"target_hz": 40, "threshold_dbfs": -20}, "--out", str(out))
+
+    assert code == 0
+    assert (fitted["rear_excess"]["db"], fitted["rear_excess"]["from"]) == (pytest.approx(excess, abs=0.1), origin)
+    assert fitted["bass"]["compressor_threshold_dbfs"] == pytest.approx(-20 - excess, abs=0.1)
+    assert json.loads(out.read_text())["sections"]["bass"] == fitted["bass"]
 
 
 def test_the_fits_advisories_are_the_doors_verdict_on_its_section(capsys, bass_round, tmp_path):
