@@ -20,6 +20,7 @@ import numpy as np
 from jasper.audio_measurement.peq import MIN_FILTER_GAIN_DB, PEQ, design_peq
 from jasper.audio_measurement.room_limits import admit_boost
 
+from ._prescription_common import BriefRefused
 from .room_analysis import RoomMedian, room_composition
 
 BOOST_MODES = ("none", "admitted", "any")
@@ -48,14 +49,6 @@ BRIEF_FIELDS: dict[str, tuple[str, Any]] = {
     "leave_hz": ("[[low, high], ...] Hz, bands no filter is centred in", []),
     "sides": ("[side, ...]", From("the round's sides")),
 }
-
-
-class BriefRefused(ValueError):
-    """A fit brief whose shape is wrong: the field, and the number that failed where one did."""
-
-    def __init__(self, field: str, detail: str, failed: Mapping[str, Any] | None = None) -> None:
-        super().__init__(detail)
-        self.field, self.detail, self.failed = field, detail, dict(failed or {})
 
 
 def brief_number(field: str, value: Any, *, integer: bool = False) -> float:

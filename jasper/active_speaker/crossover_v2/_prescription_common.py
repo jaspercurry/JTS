@@ -33,6 +33,14 @@ _PEAKING_ONLY = frozenset({"Peaking"})
 PRESCRIPTION_MALFORMED = "prescription_malformed"
 
 
+class BriefRefused(ValueError):
+    """A fit brief whose shape is wrong: the field, and the number that failed where one did."""
+
+    def __init__(self, field: str, detail: str, failed: Mapping[str, Any] | None = None) -> None:
+        super().__init__(detail)
+        self.field, self.detail, self.failed = field, detail, dict(failed or {})
+
+
 class BlendPrescriptionRefused(ValueError):
     """A judge refusal with its code and measured evidence."""
 

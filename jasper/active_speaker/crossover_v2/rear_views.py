@@ -27,6 +27,7 @@ filled-in figure, and nothing here reads which mover placed the microphone.
 from __future__ import annotations
 
 import math
+import statistics
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
@@ -54,6 +55,7 @@ from jasper.audio_measurement.evidence_reasons import (
     unavailable,
 )
 from ..measurement_programs import BRANCH_PAIR_FRONT_REAR, POSE_KIND_BEARING, POSE_KIND_BEHIND, PURPOSE_REAR
+from jasper.active_speaker.rear_recipe import REAR_TAKE_GAP_UNREAD, REAR_TAKE_NOT_OPEN_SPACE, MeasuredCabinet
 from jasper.active_speaker.rear_calibration import (
     RearCalibrationError, changed_section_paths, read_rear_calibration, rear_is_silent, rear_operating_facts,
     section_change_family,
@@ -76,6 +78,7 @@ from jasper.audio_measurement.seat_figures import (
 from jasper.audio_measurement.series_stats import band_change_db
 from jasper.platform.json_fields import finite_float
 
+from ._prescription_common import Advisory, advise
 from .contracts import on_design_axis
 from .evidence_packet.incumbent import applied_profile_source
 from .measure_spec import branch_target_ids_for
@@ -823,3 +826,32 @@ def _pair_document(
         "geometry_reason": geometry_reason,
         "stack": _applied_stack(profile),
     }
+
+
+#: A pair take gives the cabinet's own path and level only with every declared wall this far or more, m:
+#: nearer, the wall's image arrives inside the gap's window (ADR-0479).
+OPEN_SPACE_WALL_M = 1.0
+
+
+def measured_cabinet(pair_view: Mapping[str, Any], round_id: str) -> tuple[MeasuredCabinet | None, list[Advisory]]:
+    """The cabinet's numbers from a pair round's rear view, or ``None`` and an advisory with the numbers.
+
+    The gap is the median of the on-axis positions' confident arrival gaps; the walls are the round's own
+    declared geometry. A take with a wall nearer than :data:`OPEN_SPACE_WALL_M`, or none declared, gives none.
+    """
+    positions = {key: row for key, row in (pair_view.get("pair") or {}).get("positions", {}).items()
+                 if key.startswith(ON_AXIS_KEY_PREFIX)}
+    gaps = [gap * 1e3 for row in positions.values() if (gap := confident_arrival_gap_s(row["arrival_gap"])) and gap > 0]
+    if not gaps:
+        return None, [advise("rear", REAR_TAKE_GAP_UNREAD, {"round_id": round_id, "positions": sorted(positions)},
+                             0, 1, "positions")]
+    gap_ms = round(statistics.median(gaps), 4)
+    geometry = pair_view.get("geometry") or {}
+    walls = {name: geometry.get(name) for name in ("cabinet_back_wall_m", "side_wall_m")}
+    nearest = min((wall for wall in walls.values() if wall is not None), default=0.0)
+    if walls["cabinet_back_wall_m"] is None or nearest < OPEN_SPACE_WALL_M:
+        return None, [advise("rear", REAR_TAKE_NOT_OPEN_SPACE, {"round_id": round_id, "gap_ms": gap_ms, **walls},
+                             nearest, OPEN_SPACE_WALL_M, "m")]
+    bands = tuple((band["band_hz"][0], band["band_hz"][1], band["level_gap_db"])
+                  for row in positions.values() for band in row["bands"])
+    return MeasuredCabinet(round_id, gap_ms, bands), []

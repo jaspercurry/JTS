@@ -42,7 +42,7 @@ from jasper.active_speaker.crossover_v2.priors import configured_crossover_trans
 from jasper.active_speaker.crossover_v2.summed_alignment import played_delay, reference_from_graph
 from jasper.active_speaker.design_draft import design_draft_view
 from jasper.audio_routes.output_topology import OutputTopology
-from jasper.active_speaker.crossover_v2._prescription_common import PRESCRIPTION_MALFORMED, advise
+from jasper.active_speaker.crossover_v2._prescription_common import PRESCRIPTION_MALFORMED, BriefRefused, advise
 from jasper.active_speaker.crossover_v2.pose_curve import WINDOW_UNGATED
 from jasper.active_speaker.crossover_v2.position_cycle import parse_curve_complex, take_curve
 from jasper.active_speaker.crossover_v2.topology_prescription import (
@@ -61,7 +61,7 @@ from jasper.active_speaker.crossover_v2.driver_fit import FIELDS as DRIVER_BRIEF
 from jasper.active_speaker.crossover_v2.driver_fit import (
     WHOLE_BRIEF_FIELDS, brief_defaults, driver_brief, role_answers, role_trims,
 )
-from jasper.active_speaker.crossover_v2.room_fit import BRIEF_FIELDS, BriefRefused, From, fit_room, room_brief
+from jasper.active_speaker.crossover_v2.room_fit import BRIEF_FIELDS, From, fit_room, room_brief
 from jasper.active_speaker.crossover_v2.room_prescription import RoomPrescriptionRefused
 from jasper.active_speaker.crossover_v2.round_inputs import (
     DESIGN_DRAFT_FILENAME, RoundSetRefused, RoundViewsError, banked_packet, default_take, named_set_id,
@@ -77,9 +77,9 @@ from jasper.active_speaker.measurement_programs import (
 from jasper.active_speaker.output_contract import topology_rear_cabinets
 from jasper.active_speaker.profile import SIDES_BY_LAYOUT, required_driver_roles
 from jasper.active_speaker.rear_calibration import RearCalibrationError
-from jasper.active_speaker.crossover_v2.rear_views import rear_document
+from jasper.active_speaker.crossover_v2.rear_views import measured_cabinet, rear_document
 from jasper.active_speaker.rear_recipe import (
-    BRIEF_DEFAULTS, measured_cabinet, null_degrees, rear_recipe, rear_recipe_advice,
+    BRIEF_DEFAULTS, null_degrees, rear_recipe, rear_recipe_advice,
 )
 from jasper.active_speaker.round_facts import StageNotHeld, round_facts, sealed_advisories
 from jasper.active_speaker.round_view_artifacts import TAKES_THIS_ROUND, CatalogRow

@@ -26,7 +26,8 @@ from jasper.platform.speaker_layout import measurement_target_id
 from .branch_chain import rear_stage_response
 from .crossover_v2.bass_prescription import ADVISED_RANGES
 from .crossover_v2.position_cycle import curve_band, measured_curve_band
-from .crossover_v2.room_fit import BriefRefused, From
+from .crossover_v2._prescription_common import BriefRefused
+from .crossover_v2.room_fit import From
 from .design_inputs import declared_by_target
 from .measurement_bass import qualified_bins
 from .output_contract import bass_extension_output_indexes, classify_output_contract
