@@ -59,7 +59,6 @@ _RESAMPLER_KEYS = (
     "held_target_frames",
     "decay",
 )
-_INPUT_RING_KEYS = ("attached", "writer_pid", "epoch_resets")
 # Ring A back-pressure: `occupancy` counts SLOTS (not frames), and
 # `full_waits` climbs once per publish that had to wait for a live
 # reader to drain one -- the "running too tight" signal (issue #4124).
@@ -177,7 +176,6 @@ def _input_observation(
 ) -> dict[str, Any]:
     """One declared source's slot, present or not."""
     direct = _block(entry, "direct")
-    ring = _block(entry, "ring")
     frames_rate = rates["input_frames"][spec.id.value]
     xrun_rate = rates["input_xruns"][spec.id.value]
     return {
@@ -198,7 +196,6 @@ def _input_observation(
         "health": direct.get("health") if direct is not None else None,
         "direct": _subset(direct, _DIRECT_KEYS),
         "resampler": _subset(_block(entry, "resampler"), _RESAMPLER_KEYS),
-        "ring": _subset(ring, _INPUT_RING_KEYS),
     }
 
 
