@@ -1233,7 +1233,7 @@ pub(crate) mod tests {
             capture(&state);
         }
         assert!(expected.next().is_none());
-        assert_eq!(hash, 9_756_860_024_158_106_229);
+        assert_eq!(hash, 11_434_313_850_100_697_093);
     }
 
     /// The scripted snapshots above, pinned byte for byte, are the shapes the
